@@ -74,6 +74,18 @@ pub fn import(store: &Store, path: &Path, cancel: &AtomicBool, progress: impl Fn
     run_import(store, path, cancel, progress, || pkg::OpenPackage::open(path))
 }
 
+pub(crate) fn destination(store: &Store, identity: &Identity) -> Result<PathBuf> {
+    Ok(to_display_path(&target_for(&engine_root(store)?, identity)))
+}
+
+pub(crate) fn pin_store(store: &Store) -> Result<Vec<fs::File>> {
+    pin_chain(&store.dir, true).map_err(|error| recovery_error(&store.dir, error))
+}
+
+pub(crate) fn import_verified(store: &Store, path: &Path, package: pkg::OpenPackage, cancel: &AtomicBool, progress: impl FnMut(Event)) -> Report {
+    run_import(store, path, cancel, progress, || Ok(package))
+}
+
 pub fn import_confirmed(store: &Store, path: &Path, preview: &Preview, cancel: &AtomicBool, progress: impl FnMut(Event)) -> Report {
     run_import(store, path, cancel, progress, || {
         let package = pkg::OpenPackage::open(path)?;

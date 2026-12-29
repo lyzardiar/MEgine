@@ -9,7 +9,7 @@ pub fn run(store: Store) -> Result<()> {
     let error = |err: winit::error::EventLoopError| ProjectError::new("GraphicsInitFailed", err.to_string());
     let event_loop = EventLoop::new().map_err(error)?;
     let mut app = HubWindow { state: State::new(store, false), surface: None, layout: None, cursor: None, hover: None,
-        down: None, mods: ModifiersState::empty(), error: None };
+        down: None, mods: ModifiersState::empty(), error: None, close_after_online: false };
     event_loop.run_app(&mut app).map_err(error)?;
     app.error.map_or(Ok(()), Err)
 }
@@ -23,6 +23,7 @@ struct HubWindow {
     down: Option<(String, Option<ProjectBinding>)>,
     mods: ModifiersState,
     error: Option<ProjectError>,
+    close_after_online: bool,
 }
 
 struct Surface {
@@ -103,8 +104,13 @@ impl HubWindow {
         }
     }
 
-    fn close(&self, event_loop: &ActiveEventLoop) {
-        if !matches!(&self.state.modal, Some(Modal::New(draft)) if draft.busy) { event_loop.exit(); }
+    fn close(&mut self, event_loop: &ActiveEventLoop) {
+        if matches!(&self.state.modal, Some(Modal::New(draft)) if draft.busy) { return; }
+        if self.state.online.busy() {
+            self.close_after_online = true;
+            self.state.cancel_online();
+            self.redraw();
+        } else { event_loop.exit(); }
     }
 
     fn resize_edge(&self) -> Option<(ResizeDirection, CursorIcon)> {
@@ -252,6 +258,7 @@ impl ApplicationHandler for HubWindow {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.state.poll() { self.redraw(); }
+        if self.close_after_online && !self.state.online.busy() { event_loop.exit(); return; }
         event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(50)));
     }
 }

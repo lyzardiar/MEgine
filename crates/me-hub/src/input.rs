@@ -72,6 +72,7 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
     state.set_focus(id);
     if id.starts_with("HubCache") { return state.cache_action(id); }
     if id.starts_with("HubOffline") { return state.offline_action(id); }
+    if id.starts_with("HubOnline") { return state.online_action(id); }
     if let Some(Modal::New(draft)) = &mut state.modal && let Some(card) = CARDS.iter().find(|card| card.id == id) {
         draft.template = card.template;
         state.modal_error = None;
@@ -151,6 +152,7 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
 
 fn indexed_action(state: &mut State, id: &str, row_menu: Option<PathBuf>) -> Option<Effect> {
     let (name, index) = indexed_id(id)?;
+    if name == "HubRemoveEngine" && state.engine_change_busy() { return None; }
     match name {
         "HubProjectEngine" => { state.choose_project_engine(index); state.set_focus("HubProjEnginePickBtn"); return None; }
         "NewProjEngineChoice" => {
@@ -255,7 +257,7 @@ fn dismiss_menu(state: &mut State) -> bool {
             state.offset = index;
             state.set_focus(&format!("ProjMenu_{index}"));
         } else { state.set_focus("HubPinnedOnly"); }
-    } else if state.offline_escape() || state.cache_escape() {}
+    } else if state.offline_escape() || state.online_escape() || state.cache_escape() {}
     else if state.add_menu { state.add_menu = false; state.set_focus("HubAddBtn"); }
     else if state.engine_menu { state.engine_menu = false; state.set_focus("HubProjEnginePickBtn"); }
     else { return false; }

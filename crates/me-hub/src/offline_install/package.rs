@@ -1,5 +1,4 @@
-use super::{Preview, target_for};
-use super::paths::engine_root;
+use super::{Preview, destination};
 use crate::{catalog::Store, engine_package::{Identity, OpenPackage, PackagePreview}};
 use me_project::{EngineManifest, ProjectError, Result, SCHEMA_VERSION};
 use std::{path::Path, sync::atomic::AtomicBool};
@@ -21,8 +20,7 @@ impl Package for OpenPackage {
 pub(super) fn preview(store: &Store, package: &Path) -> Result<Preview> {
     let open = OpenPackage::open(package)?;
     let info = open.preview();
-    let target = target_for(&engine_root(store)?, &info.identity);
-    Ok(Preview { identity: info.identity.clone(), roles: info.roles.clone(), target: me_project::cache_paths::to_display_path(&target),
+    Ok(Preview { identity: info.identity.clone(), roles: info.roles.clone(), target: destination(store, &info.identity)?,
         payload_fingerprint: info.payload_fingerprint.clone() })
 }
 

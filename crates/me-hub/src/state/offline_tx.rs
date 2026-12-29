@@ -30,14 +30,7 @@ impl Backend for Transaction {
                 publish(Event::Bytes { done: event.bytes_read, total: event.total_bytes });
             }
         });
-        let recovery = report.recovery.into_iter().find_map(recovery_error);
-        match report.status {
-            txn::Status::Installed => Ok(Outcome::Installed { recovery }),
-            txn::Status::AlreadyInstalled => Ok(Outcome::AlreadyInstalled { recovery }),
-            txn::Status::Cancelled => Ok(Outcome::Cancelled),
-            txn::Status::Failed => Err(Failure { error: report.error.unwrap_or_else(|| ProjectError::new("EngineInstallFailed", "transaction reported a failure")),
-                path: report.path, phase: Some(phase(report.phase)) }),
-        }
+        self::report(report)
     }
 
     fn recover(&self, store: &Store) -> Report {
@@ -54,7 +47,18 @@ impl Backend for Transaction {
     }
 }
 
-fn phase(phase: txn::Phase) -> Phase {
+pub(super) fn report(report: txn::Report) -> Report {
+    let recovery = report.recovery.into_iter().find_map(recovery_error);
+    match report.status {
+        txn::Status::Installed => Ok(Outcome::Installed { recovery }),
+        txn::Status::AlreadyInstalled => Ok(Outcome::AlreadyInstalled { recovery }),
+        txn::Status::Cancelled => Ok(Outcome::Cancelled),
+        txn::Status::Failed => Err(Failure { error: report.error.unwrap_or_else(|| ProjectError::new("EngineInstallFailed", "transaction reported a failure")),
+            path: report.path, phase: Some(phase(report.phase)) }),
+    }
+}
+
+pub(super) fn phase(phase: txn::Phase) -> Phase {
     match phase { txn::Phase::Extracting => Phase::Extracting, txn::Phase::Verified => Phase::Verified,
         txn::Phase::Publishing => Phase::Publishing, txn::Phase::Registered => Phase::Registered }
 }

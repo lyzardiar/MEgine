@@ -46,6 +46,24 @@ pub(super) fn recover(store: &Store) -> ExitCode {
     }
 }
 
+pub(super) fn release(store: &Store, tag: Option<&str>, install: bool) -> std::result::Result<ExitCode, Failure> {
+    use crate::online;
+    install_console_handler()?;
+    let Some(tag) = tag else {
+        emit(&online::discover(&CANCEL)?);
+        return Ok(ExitCode::SUCCESS);
+    };
+    if !tag.starts_with("mengine-v") { return Err(error("expected a release tag such as mengine-v2.0.0-alpha.0").into()); }
+    let preview = online::preview(store, tag, &CANCEL)?;
+    if !install {
+        emit(&preview);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let report = online::install(store, &preview, &CANCEL, |_| {})?;
+    emit(&report);
+    Ok(ExitCode::from(report.exit_code()))
+}
+
 #[cfg(windows)]
 fn install_console_handler() -> Result<()> {
     use windows::{core::BOOL, Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, GetConsoleCP, SetConsoleCtrlHandler}};

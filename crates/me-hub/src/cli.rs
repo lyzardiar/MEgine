@@ -14,6 +14,7 @@ me-hub [--state-dir DIR] --verify-hub-pinning-ui DIR
 me-hub [--state-dir DIR] --verify-hub-cache-ui DIR
 me-hub [--state-dir DIR] --verify-hub-offline-ui PACKAGE OUTPUT-DIR
 me-hub [--state-dir DIR] engine add DIR | engine describe
+me-hub [--state-dir DIR] engine releases | engine preview TAG | engine install TAG
 me-hub [--state-dir DIR] engine import PACKAGE [--phase-control DIR [--pause-at Extracting|Verified|Renamed|Registered]]
 me-hub [--state-dir DIR] engine recover
 me-hub [--state-dir DIR] project list | scan DIR | add DIR-OR-MANIFEST | relocate OLD NEW
@@ -62,6 +63,8 @@ pub fn execute(store: &Store, args: &[OsString]) -> Result<ExitCode, Failure> {
     match (name(0), name(1), args.len()) {
         ("project", command @ ("cache-inspect" | "cache-clean" | "cache-rebuild" | "cache-recover"), _) => cache::execute(store, command, &args[2..])?,
         ("engine", "import", _) => return offline::import(store, &args[2..]),
+        ("engine", "releases", 2) => return offline::release(store, None, false),
+        ("engine", command @ ("preview" | "install"), 3) => return offline::release(store, Some(name(2)), command == "install"),
         ("engine", "recover", 2) => return Ok(offline::recover(store)),
         ("engine", "describe", 2) => {
             let info = EngineInfo::current(Role::Cli);
@@ -185,6 +188,8 @@ pub fn failure_exit(failure: &Failure) -> u8 {
     if failure.attempt_dir.is_some() { return 5; }
     match failure.error.code.as_str() {
         "InvalidArgument" => 2,
+        "EngineInstallCancelled" => 6,
+        "EngineReleaseInvalid" | "EngineDownloadFailed" | "EngineReleaseUnsupported" => 4,
         "EngineUnavailable" | "EngineIdentityMismatch" | "EnginePackageConflict" | "EngineInstallControlFailed" | "EngineInstallRecoveryRequired" |
         "VersionMismatch" | "SelectEngine" | "UnsupportedTemplate" => 4,
         "LaunchInProgress" | "LaunchLogFailed" | "CacheInUse" | "CacheMaintenanceInProgress" | "RebuildFailedRestored" |

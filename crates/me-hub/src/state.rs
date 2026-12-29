@@ -10,6 +10,7 @@ mod pinning_tests;
 mod cache;
 pub(crate) mod offline;
 mod offline_tx;
+pub(crate) mod online;
 
 pub use new_project::Draft;
 
@@ -118,6 +119,8 @@ pub struct State {
     pub active: HashSet<PathBuf>,
     pub cache: cache::Cache,
     pub offline: offline::Offline,
+    pub online: online::Online,
+    pub engine_registration_running: bool,
     pub timeouts: HashSet<PathBuf>,
     pub diagnostics: HashMap<PathBuf, Failure>,
     requests: HashMap<PathBuf, Request>,
@@ -140,6 +143,7 @@ enum Update {
     Engine(Result<Install>),
     Cache(Box<cache::Event>),
     Offline(Box<offline::Message>),
+    Online(Box<online::Message>),
 }
 
 impl State {
@@ -150,7 +154,8 @@ impl State {
         let mut state = Self { store, snapshot: Snapshot::default(), page: Page::Projects, query: String::new(), selected: None,
             focus: String::new(), ime: ImeState::default(), replace_text: false, modal: None, add_menu: false, engine_menu: false,
             row_menu: None, state_error, projects_loading, notice: String::new(), modal_error: None, offset: 0, detail: true, detail_offset: 0, headless,
-            active: HashSet::new(), cache: cache::Cache::default(), offline: offline::Offline::default(), timeouts: HashSet::new(), diagnostics: HashMap::new(), requests: HashMap::new(),
+            active: HashSet::new(), cache: cache::Cache::default(), offline: offline::Offline::default(), online: online::Online::default(), engine_registration_running: false,
+            timeouts: HashSet::new(), diagnostics: HashMap::new(), requests: HashMap::new(),
             attempts: HashMap::new(), scene_overrides: HashMap::new(), scene_prompt_root: None, retry_engines: HashMap::new(),
             queued_retries: HashSet::new(), verifying_engines: false, verified_generation: 0, generation: 0, tx, rx };
         state.refresh_snapshot();
@@ -200,13 +205,15 @@ impl State {
                     Err(error) => self.failed(key, error, generation),
                 },
                 Update::Engine(Ok(install)) => {
+                    self.engine_registration_running = false;
                     self.modal = None;
                     self.notice = format!("Verified {} [{}]", install.manifest.engine_version, install.manifest.build_id);
                     self.refresh();
                 }
-                Update::Engine(Err(error)) => self.notice = error.to_string(),
+                Update::Engine(Err(error)) => { self.engine_registration_running = false; self.notice = error.to_string(); }
                 Update::Cache(event) => self.accept_cache(*event),
                 Update::Offline(message) => self.accept_offline(*message),
+                Update::Online(message) => self.accept_online(*message),
             }
         }
 
@@ -417,13 +424,18 @@ impl State {
 
     pub fn open_prompt(&mut self, kind: Prompt) {
         if kind == Prompt::Remove && self.selected.as_deref().is_some_and(|root| self.cache.is_running(root)) { return; }
-        if kind == Prompt::OfflinePackage && !self.offline.may_choose() { return; }
+        if kind == Prompt::OfflinePackage && !self.may_choose_offline() { return; }
+        if kind == Prompt::Engine && self.engine_change_busy() { return; }
         self.add_menu = false;
         self.scene_prompt_root = if kind == Prompt::Scene { self.selected.clone() } else { None };
         self.modal = Some(Modal::Path { kind, value: String::new(), duplicate: false });
         self.modal_error = None;
         self.set_focus(if kind == Prompt::Remove { "ConfirmPath" } else { "HubPathInput" });
     }
+
+    pub fn engine_change_busy(&self) -> bool { self.engine_registration_running || self.offline.working() || self.online.busy() }
+
+    pub fn may_choose_offline(&self) -> bool { self.state_error.is_none() && self.offline.may_choose() && !self.engine_change_busy() }
 
     pub fn submit_prompt(&mut self, merge: bool) {
         let Some(Modal::Path { kind, value, .. }) = &self.modal else { return; };
@@ -433,7 +445,9 @@ impl State {
             Prompt::OfflinePackage => { if !path.as_os_str().is_empty() { self.preview_offline(path); } return; }
             Prompt::Scan => add_scan(&self.store, &path),
             Prompt::Engine => {
+                if self.engine_change_busy() { return; }
                 let (store, tx) = (self.store.clone(), self.tx.clone());
+                self.engine_registration_running = true;
                 self.modal_error = None;
                 self.notice = "Verifying engine installation…".into();
                 self.modal = None;

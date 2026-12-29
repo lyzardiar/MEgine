@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0-alpha.0",
+  "build_id": "win-x64-76274f634056",
+  "commit": "76274f6340567360bcf88608dc5112a15fc616fb",
+  "target": "x86_64-pc-windows-msvc",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "player_features": [
+    "lan"
+  ],
+  "artifacts": {
+    "MEngine-2.0.0-alpha.0-win-x64-76274f634056.zip": {
+      "bytes": 118218263,
+      "sha256": "c63ccbe22d717af1ef1aceb7340b378cb3c3f702743a2070feb788a996dbf13b"
+    },
+    "MEngine-Hub-2.0.0-alpha.0-win-x64-76274f634056.zip": {
+      "bytes": 6103912,
+      "sha256": "870c3b11bb8ec68f3ab16713306e8e535d711529af4742ef612461e7d03c5fcb"
+    },
+    "MEngine-Editor-2.0.0-alpha.0-win-x64-76274f634056.me-engine.zip": {
+      "bytes": 122663780,
+      "sha256": "997fc6e5e30dfe8085fbc79b12db702b4cb03756d5a528f407855d4a4d50c394"
+    }
+  },
+  "signing": {
+    "certificate": "MEngine-CodeSigning.cer",
+    "certificate_sha256": "561806ebea565cab939d5066076c6249c2cf5f4bc6e278d15d135623ef01c897",
+    "signature": "SHA256SUMS.txt.p7s",
+    "authenticode": [
+      "me-hub.exe",
+      "me-editor.exe",
+      "me-cli.exe",
+      "me-player.exe"
+    ]
+  }
+}

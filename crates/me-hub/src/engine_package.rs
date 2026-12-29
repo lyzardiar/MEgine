@@ -91,7 +91,11 @@ pub struct OpenPackage {
 
 impl OpenPackage {
     pub fn open(path: &Path) -> Result<Self> {
-        let mut file = BufReader::new(read_regular(path, "preview", INTEGRITY)?);
+        Self::from_file(path, read_regular(path, "preview", INTEGRITY)?)
+    }
+
+    pub(crate) fn from_file(path: &Path, file: File) -> Result<Self> {
+        let mut file = BufReader::new(file);
         let layout = zip_layout::Layout::read(&mut file, path)?;
         let config = Config { archive_offset: ArchiveOffset::Known(0) };
         let mut archive = ZipArchive::with_config(config, file).map_err(|err| failure(INTEGRITY, "preview", path, err))?;

@@ -99,7 +99,8 @@ pub(super) enum Message { Preview(PreviewResult), Event(Event), Done(Report) }
 
 impl State {
     pub fn preview_offline(&mut self, path: PathBuf) {
-        if !self.offline.may_choose() { return; }
+        if !self.may_choose_offline() { return; }
+        self.online.status = super::online::Status::Idle;
         let backend = self.offline.backend.clone();
         self.offline.last_package = Some(path.clone());
         self.offline.status = Status::Reading(path.clone());
@@ -114,7 +115,8 @@ impl State {
     }
 
     pub fn recover_offline(&mut self) {
-        if self.offline.busy() || self.state_error.is_some() { return; }
+        if self.offline.busy() || self.engine_change_busy() || self.state_error.is_some() { return; }
+        self.online.status = super::online::Status::Idle;
         let backend = self.offline.backend.clone();
         self.offline.status = Status::Recovering;
         let (store, tx) = (self.store.clone(), self.tx.clone());
@@ -122,7 +124,7 @@ impl State {
     }
 
     fn import_offline(&mut self) {
-        if self.state_error.is_some() || self.offline.recovery_required { return; }
+        if !self.may_choose_offline() || self.online.active() { return; }
         let Status::Review(preview) = &self.offline.status else { return; };
         let backend = self.offline.backend.clone();
         let preview = preview.clone();

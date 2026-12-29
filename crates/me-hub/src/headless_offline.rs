@@ -10,6 +10,10 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 const SIZE: [u32; 2] = [1120, 720];
 const NARROW: [u32; 2] = [200, 900];
 
+#[cfg(test)]
+#[path = "headless_offline/online.rs"]
+mod online;
+
 #[derive(Serialize)]
 struct Evidence {
     schema_version: u32,

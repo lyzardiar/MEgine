@@ -1,4 +1,5 @@
 mod offline;
+mod online;
 
 use crate::{diagnostics_view::WrappedLabel, install::ROLES, path_fmt::{clean_error_text, display_path, middle_elide_path}, shell::*, state::Page};
 use me_ui::{UiNodeId, UiStyle};
@@ -10,12 +11,18 @@ pub fn build(ui: &mut Ui<'_>, parent: UiNodeId, width: f32) {
         let wide = width >= 526.0;
         let toolbar = if wide { ui.row(body, "HubSettingsToolbar", Some(42.0), CLEAR) }
             else { ui.panel(body, "HubSettingsToolbar", UiStyle { gap: 4.0, flex_shrink: 0.0, ..Default::default() }) };
-        let choose = ui.state.state_error.is_none() && ui.state.offline.may_choose();
+        let choose = ui.state.may_choose_offline();
         ui.button(toolbar, "HubImportOfflinePackage", "Import Offline Package…", (wide.then_some(184.0), 30.0), PINK, choose);
         ui.button(toolbar, "HubAddEngineBtn", if width < 194.0 { "+ Locate Engine…" } else { "+ Locate Engine Installation…" }, (wide.then_some(194.0), 30.0), CARD,
-            ui.state.state_error.is_none() && !ui.state.offline.working());
+            ui.state.state_error.is_none() && !ui.state.engine_change_busy());
         ui.button(toolbar, "HubReverifyEnginesBtn", "Re-verify All", (wide.then_some(102.0), 30.0), CARD, true);
-        offline::build(ui, body, width);
+        if ui.state.online.active() { online::build(ui, body, width); }
+        else {
+            if ui.state.online.backend.supported() && matches!(ui.state.offline.status, crate::state::offline::Status::Idle | crate::state::offline::Status::Done(_)) {
+                ui.button(body, "HubOnlineQuery", "Check Online Releases…", ((width >= 194.0).then_some(184.0), 30.0), CARD, ui.state.may_query_online());
+            }
+            offline::build(ui, body, width);
+        }
         for (index, item) in ui.state.snapshot.installs.iter().enumerate().skip(ui.state.offset) {
             let id = format!("HubInstall_{index}");
             let card = ui.panel(body, &id, UiStyle { padding: 7.0, fill_color: CARD, ..Default::default() });
@@ -37,7 +44,7 @@ pub fn build(ui: &mut Ui<'_>, parent: UiNodeId, width: f32) {
             let registered = ui.state.snapshot.catalog.engines.contains(&item.root);
             ui.wrapped_label(card, &format!("{id}::path"), &WrappedLabel::new(&display_path(&item.root), width - 14.0, 11.0, 4), MUTED);
             if registered {
-                ui.button(card, &format!("HubRemoveEngine_{index}"), "Remove Installation", (Some(130.0), 24.0), DETAIL, !ui.state.offline.working());
+                ui.button(card, &format!("HubRemoveEngine_{index}"), "Remove Installation", (Some(130.0), 24.0), DETAIL, !ui.state.engine_change_busy());
             }
         }
     } else {

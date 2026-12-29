@@ -2182,6 +2182,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "me-distribution"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "log",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "ureq",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "me-ecs"
 version = "2.0.0-alpha.0"
 dependencies = [
@@ -2270,6 +2284,7 @@ version = "2.0.0-alpha.0"
 dependencies = [
  "blake3",
  "image",
+ "me-distribution",
  "me-gpu",
  "me-platform",
  "me-project",

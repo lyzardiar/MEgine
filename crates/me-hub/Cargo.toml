@@ -8,6 +8,7 @@ authors.workspace = true
 [dependencies]
 me-platform.workspace = true
 me-project.workspace = true
+me-distribution.workspace = true
 me-gpu.workspace = true
 me-ui.workspace = true
 ron.workspace = true
