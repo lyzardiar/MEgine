@@ -30,6 +30,16 @@ fn plain_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
+fn writer_lock(root: &Path) -> Result<fs::File> {
+    let dir = root.join("Library");
+    if let Err(error) = fs::create_dir(&dir) && error.kind() != ErrorKind::AlreadyExists { return Err(failed(&dir, error)); }
+    let _dir = pin_plain_directory(&dir).map_err(|e| failed(&dir, e))?;
+    let path = dir.join(".environment-settings.lock");
+    let lock = open_plain_file(&path, true, true).map_err(|e| failed(&path, e))?;
+    lock.try_lock().map_err(|e| ProjectError::at("EnvironmentBusy", &path, e))?;
+    Ok(lock)
+}
+
 impl EnvironmentRevision {
     pub fn read(root: &Path) -> Result<Self> {
         let _project = pin_plain_directory(root).map_err(|e| failed(root, e))?;
@@ -66,6 +76,9 @@ impl EnvironmentRevision {
         let _project = pin_plain_directory(root).map_err(|e| failed(root, e))?;
         self.check(root)?;
         if self.shadows == Some(value) { return Ok(self.clone()); }
+        // Shared editor sessions may save concurrently. Recheck under a separate writer lock.
+        let _writer = writer_lock(&self.root)?;
+        self.check(root)?;
         let source = self.source.as_deref().unwrap_or(b"()\n");
         let next = edit_shadows(source, value, self.shadows).map_err(|e| ProjectError::at("CannotPreserveEnvironment", &path, e))?;
         let mut expected = ProjectEnvironmentSettings::from_ron_bytes(source)?;
@@ -90,11 +103,13 @@ impl EnvironmentRevision {
 fn edit_shadows(source: &[u8], value: MainLightShadows, previous: Option<MainLightShadows>) -> std::result::Result<Vec<u8>, String> {
     const KEY: &str = "main_light_shadows";
     let source = std::str::from_utf8(source).map_err(|e| e.to_string())?;
+    let extensions = ron::de::Deserializer::from_str(source.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?.extensions();
+    let unwrap = extensions.contains(ron::extensions::Extensions::UNWRAP_VARIANT_NEWTYPES);
     let fields = ron_fields::top_level_fields(source, [KEY])?;
     let mut edits = Vec::new();
     if let Some(previous) = previous {
         let range = fields.values[0].as_ref().ok_or("Missing main light shadows")?.range.clone();
-        let inner = ron_fields::option_payload(&source[range.clone()])?;
+        let inner = if unwrap { 0..range.len() } else { ron_fields::option_payload(&source[range.clone()])? };
         let start = range.start + inner.start;
         let block = &source[start..range.start + inner.end];
         let members = ron_fields::top_level_fields(block, ["resolution", "soft_shadows", "softness"])?;
@@ -109,9 +124,15 @@ fn edit_shadows(source: &[u8], value: MainLightShadows, previous: Option<MainLig
             edits.push((start + field.range.start..start + field.range.end, text));
         }
     } else {
-        let text = ron::to_string(&Some(value)).map_err(|e| e.to_string())?;
-        if let Some(span) = &fields.values[0] { edits.push((span.range.clone(), text)); }
-        else { fields.insert(&mut edits, source, KEY, &text); }
+        let text = if unwrap {
+            format!("Some{}", ron::to_string(&value).map_err(|e| e.to_string())?)
+        } else {
+            ron::to_string(&Some(value)).map_err(|e| e.to_string())?
+        };
+        if let Some(span) = &fields.values[0] {
+            if span.comment { return Err("Cannot safely replace an annotated shadow field".into()); }
+            edits.push((span.range.clone(), text));
+        } else { fields.insert(&mut edits, source, KEY, &text); }
     }
     Ok(ron_fields::apply(source, edits))
 }

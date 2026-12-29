@@ -79,6 +79,45 @@ fn insertion_and_implicit_some_preserve_line_endings_and_other_fields() {
 }
 
 #[test]
+fn concurrent_environment_writers_cannot_publish_over_a_live_writer() {
+    let (temp, path) = project();
+    let root = temp.path();
+    let revision = EnvironmentRevision::read(root).unwrap().save_shadows(root, HIGH).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let lock = super::writer_lock(root).unwrap();
+    assert_eq!(revision.save_shadows(root, LOW).unwrap_err().code, "EnvironmentBusy");
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    drop(lock);
+    revision.save_shadows(root, LOW).unwrap();
+    assert!(revision.save_shadows(root, HIGH).is_err());
+    assert_eq!(EnvironmentRevision::read(root).unwrap().shadows(), Some(LOW));
+}
+
+#[test]
+fn variant_newtype_and_raw_extension_names_survive_insert_and_update() {
+    let (temp, path) = project();
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    let source = "#![enable(unwrap_variant_newtypes)]\n(r#future-field: true)";
+    fs::write(&path, source).unwrap();
+    let updated = EnvironmentRevision::read(temp.path()).unwrap().save_shadows(temp.path(), LOW).unwrap();
+    updated.save_shadows(temp.path(), HIGH).unwrap();
+    let saved = fs::read_to_string(path).unwrap();
+    assert!(saved.contains("r#future-field: true") && saved.contains("Some(resolution:4096"));
+    assert_eq!(EnvironmentRevision::read(temp.path()).unwrap().shadows(), Some(HIGH));
+}
+
+#[test]
+fn updating_none_keeps_ron_spacing_and_line_comments_with_embedded_cr() {
+    let (temp, path) = project();
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    let source = "(main_light_shadows\u{200e}:\u{85}None\u{2028} // keep this\rlegacy note\n)";
+    fs::write(&path, source).unwrap();
+    let revision = EnvironmentRevision::read(temp.path()).unwrap();
+    revision.save_shadows(temp.path(), HIGH).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), source.replace("None", &ron::to_string(&Some(HIGH)).unwrap()));
+}
+
+#[test]
 fn stale_body_sidecar_manifest_or_replaced_project_cannot_be_overwritten() {
     let (temp, path) = project();
     let root = temp.path();

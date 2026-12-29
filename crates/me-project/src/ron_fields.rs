@@ -98,20 +98,32 @@ impl Scanner<'_> {
 
     fn identifier(&mut self) -> ScanResult<Range<usize>> {
         let start = self.pos;
-        if self.tail().starts_with(b"r#") { self.pos += 2; }
+        let raw = self.tail().starts_with(b"r#");
+        if raw { self.pos += 2; }
         let body = self.pos;
-        while self.peek().is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80) { self.pos += 1; }
+        while self.peek().is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_' || (raw && matches!(b, b'.' | b'+' | b'-')) || (b >= 0x80 && self.whitespace_len() == 0)) { self.pos += 1; }
         if self.pos == body { return Err(UNSUPPORTED); }
         Ok(start..self.pos)
+    }
+
+    // Match RON's Pattern_White_Space so authored spacing stays outside replacement spans.
+    fn whitespace_len(&self) -> usize {
+        match self.tail() {
+            [b' ' | b'\t'..=b'\r', ..] => 1,
+            [0xc2, 0x85, ..] => 2,
+            [0xe2, 0x80, 0x8e | 0x8f | 0xa8 | 0xa9, ..] => 3,
+            _ => 0,
+        }
     }
 
     fn trivia(&mut self) -> ScanResult<Option<usize>> {
         let mut comment = None;
         loop {
-            if self.peek().is_some_and(|b| b.is_ascii_whitespace()) { self.pos += 1; }
+            let width = self.whitespace_len();
+            if width != 0 { self.pos += width; }
             else if self.tail().starts_with(b"//") {
                 comment.get_or_insert(self.pos);
-                while self.peek().is_some_and(|b| b != b'\n' && b != b'\r') { self.pos += 1; }
+                while self.peek().is_some_and(|b| b != b'\n') { self.pos += 1; }
             } else if self.tail().starts_with(b"/*") {
                 comment.get_or_insert(self.pos);
                 self.pos += 2;
