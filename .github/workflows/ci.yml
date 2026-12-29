@@ -14,6 +14,7 @@ concurrency:
 
 env:
   CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
   PYTHONUTF8: '1'
   RUST_MIN_STACK: '16777216'
@@ -48,3 +49,65 @@ jobs:
       - run: 'cargo +stable test --locked --lib -p me-platform --no-default-features -- dialog:: gamepad::'
       - if: runner.os == 'Windows'
         run: cargo +stable test --locked --lib -p me-script
+
+  desktop:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo +stable build --locked -p me-editor -p me-hub -p me-cli -p me-player
+      - run: 'cargo +stable test --locked -p me-cli --bin me-cli desktop_build::'
+      - run: 'cargo +stable test --locked -p me-editor --bin me-editor player_build::tests::desktop_tests::'
+      - name: Open a project and start its packaged Player outside the project
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -m
+          bin="$PWD/target/debug"
+          work=$(mktemp -d "$RUNNER_TEMP/mengine-smoke.XXXXXX")
+          project="$work/Smoke Project"
+          "$bin/me-cli" new "$project" --template empty
+          "$bin/me-hub" --state-dir "$work/hub" project add "$project"
+          "$bin/me-editor" --nographics --project "$project" --hub-result "$work/editor.ron"
+          grep -F 'status: Ready' "$work/editor.ron"
+          cp -R "$project" "$work/inputs"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            target=macos
+            out="$work/Player.app"
+            player="$out/Contents/MacOS/me-player"
+            resources="$out/Contents/Resources"
+          else
+            target=linux
+            out="$work/Player"
+            player="$out/me-player"
+            resources="$out"
+          fi
+          "$bin/me-cli" editor-build "$work/inputs" "$project" --target "$target" --out "$out"
+          if [[ "$target" == macos ]]; then plutil -lint "$out/Contents/Info.plist"; fi
+          test -x "$player"
+          test -s "$resources/build-manifest.ron"
+          cd "$work"
+          "$player" --headless-audio-capture "$work/frame.wav" --frames 1 --hub-result "$work/player.ron"
+          test -s "$work/frame.wav"
+          grep -F 'status: Ready' "$work/player.ron"
+          grep -F '.mscene.bin' "$work/player.ron"
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown --no-self-update
+      - run: cargo +stable check --locked -p me-web-player --target wasm32-unknown-unknown --no-default-features --features minimal-scene
+      - run: cargo +stable check --locked -p me-web-player --target wasm32-unknown-unknown --features surface-shader,ktx2
