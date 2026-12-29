@@ -113,7 +113,10 @@ fn completion_sdk_prefab_pool() {
         assert_eq!(item.insert, if method { format!("{member}()") } else { member.to_owned() });
     }
     assert_eq!(pick("import type { PrefabPool as Pool } from '@mengine/sdk'; let cache: Pool; cache.av|", "ts", "available").detail, "available: number");
-    assert_eq!(pick(&format!("{prefix} class Actor {{ private pool = new Pool('actor', 5); onStart() {{ this.pool.pre| }} }}"), "ts", "pending").detail, "pending: number");
+    assert_eq!(pick(&format!("{prefix} class Actor {{ private pool = new Pool('actor', 5); onStart() {{ this.pool.pen| }} }}"), "ts", "pending").detail, "pending: number");
+    let unmatched = format!("{prefix} class Actor {{ private pool = new Pool('actor', 5); onStart() {{ this.pool.pre }} }}");
+    let cursor = unmatched.find(".pre ").unwrap() + 4;
+    assert!(!complete(&unmatched, cursor, "ts", false).iter().any(|item| item.label == "pending"));
     assert_eq!(pick(&format!("{prefix} class Actor {{ private pool!: Pool; onStart() {{ this.pool.acq| }} }}"), "ts", "acquire").insert, "acquire()");
     for text in [
         "const pool = {}; pool.|",
