@@ -437,6 +437,7 @@ fn project_material_reference_panel_and_delete_readback() {
 #[test]
 #[ignore = "explicit GPU Inspector redraw, reuse and composited pixel readback"]
 fn project_inspector_preview_gpu_reuse() {
+    use crate::mesh_inspector::{resolve_mesh_meta, sync_mesh_inspector};
     use crate::state::PreviewMode;
     use crate::tool_state::frame_debugger_actions::{Status, Target};
     use me_render::{MeshRenderer, primitives};
@@ -497,13 +498,26 @@ fn project_inspector_preview_gpu_reuse() {
     run.app.world.get_mut::<MeshRenderer>(owner).unwrap().albedo_tex = 0;
     let mesh = run.compositor.scene_renderer.upload_mesh(&primitives::create_cube_mesh(0.5)).unwrap();
     run.app.world.get_mut::<MeshRenderer>(owner).unwrap().mesh_id = mesh;
-    run.state.mesh_registry_snapshot = run.compositor.scene_renderer.all_meshes().to_vec();
+    sync_mesh_inspector(&mut run.state, &mut run.compositor.scene_renderer);
     let before = redraw_and_reuse(&mut run);
     run.compositor.scene_renderer.clear_custom_assets();
-    let sphere = primitives::create_sphere_mesh(0.5, 16, 24);
+    let mut sphere = primitives::create_sphere_mesh(0.5, 16, 24);
     assert_eq!(run.compositor.scene_renderer.upload_mesh(&sphere), Some(mesh));
-    run.state.mesh_registry_snapshot = run.compositor.scene_renderer.all_meshes().to_vec();
+    sync_mesh_inspector(&mut run.state, &mut run.compositor.scene_renderer);
     assert!(redraw_and_reuse(&mut run) != before);
+
+    // Reuse the slot with the same name and draw data, changing only bounds.
+    let mut expected = resolve_mesh_meta(&run.state, mesh).unwrap();
+    sphere.aabb_max[1] += 0.25;
+    sphere.sphere_radius += 0.25;
+    expected.aabb_max = sphere.aabb_max;
+    expected.sphere_radius = sphere.sphere_radius;
+    run.compositor.scene_renderer.clear_custom_assets();
+    assert_eq!(run.compositor.scene_renderer.upload_mesh(&sphere), Some(mesh));
+    assert_eq!(run.compositor.scene_renderer.mesh_metadata(mesh), Some(&expected));
+    sync_mesh_inspector(&mut run.state, &mut run.compositor.scene_renderer);
+    assert_eq!(resolve_mesh_meta(&run.state, mesh), Some(expected));
+    redraw_and_reuse(&mut run);
     run.compositor.scene_renderer.reset_default_environment();
     redraw_and_reuse(&mut run);
     run.compositor.ensure_viewport(1, 73, 73);

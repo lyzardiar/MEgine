@@ -535,12 +535,7 @@ pub fn build_glb_model_inspector(tree: &mut UiTree, state: &EditorState, path: &
 pub(crate) fn sync_mesh_inspector(state: &mut EditorState, renderer: &mut me_render::SceneRenderer) {
     crate::inspector_skinned_3d::sync_preview(state, renderer);
     let meshes = renderer.all_meshes();
-    let unchanged = meshes.len() == state.mesh_registry_snapshot.len()
-        && meshes.iter().zip(&state.mesh_registry_snapshot).all(|(a, b)| {
-            (a.mesh_id, a.vertex_count, a.triangle_count, a.submesh_count, a.vram_bytes, &a.name, &a.source_path)
-                == (b.mesh_id, b.vertex_count, b.triangle_count, b.submesh_count, b.vram_bytes, &b.name, &b.source_path)
-        });
-    if !unchanged { meshes.clone_into(&mut state.mesh_registry_snapshot); }
+    if meshes != state.mesh_registry_snapshot.as_slice() { meshes.clone_into(&mut state.mesh_registry_snapshot); }
 }
 
 fn compute_world_bounds(wt: &WorldTransform, min: [f32; 3], max: [f32; 3]) -> (Vec3, Vec3) {

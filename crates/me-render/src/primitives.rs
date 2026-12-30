@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// Read-only CPU metadata retained by `SceneRenderer` for every uploaded mesh slot.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MeshMetadata {
     pub mesh_id: u32,
     pub name: String,

@@ -10,6 +10,7 @@ use me_ecs::{Component, Entity};
 use me_gpu::{wgpu, GpuDevice};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::sync::Arc;
 
 pub const MAX_SKIN_MATRICES: usize = 65_536;
 const INITIAL_SKIN_MATRICES: usize = 4096;
@@ -18,7 +19,13 @@ const _: () = assert!(MATRIX_BYTES == 64);
 
 /// One bind-space box per joint, shared by all instances and Inspector snapshots.
 #[derive(Clone, Debug)]
-pub struct SkinBounds(std::sync::Arc<[(Vec3, Vec3)]>);
+pub struct SkinBounds(Arc<[(Vec3, Vec3)]>);
+
+impl PartialEq for SkinBounds {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0.as_ref() == other.0.as_ref()
+    }
+}
 
 impl SkinBounds {
     pub(crate) fn from_stream(mesh: &CookedMesh, stream: &[u8], joint_count: usize) -> Option<Self> {
@@ -320,6 +327,18 @@ impl ExtractedScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skin_bounds_compare_joint_boxes_across_allocations() {
+        let boxes = [(Vec3::ZERO, Vec3::ONE), (Vec3::X, Vec3::ONE)];
+        let bounds = SkinBounds(boxes.to_vec().into());
+        let same = SkinBounds(boxes.to_vec().into());
+        let different = SkinBounds(vec![boxes[0], (Vec3::X, Vec3::ONE * 2.0)].into());
+        assert_eq!(bounds, bounds.clone());
+        assert!(!Arc::ptr_eq(&bounds.0, &same.0));
+        assert_eq!(bounds, same);
+        assert_ne!(bounds, different);
+    }
 
     #[test]
     fn skin_bounds_enclose_blended_vertices_under_mirrored_nonuniform_scale() {
