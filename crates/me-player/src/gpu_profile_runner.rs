@@ -109,7 +109,7 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
         report["forward_prewarm_enabled"] = json!(forward_prewarm);
         Some(report)
     } else { None };
-    run.drain();
+    run.finish()?;
     let mut report = report::continuous(&run, &cpu_frames);
     if let Some(mode) = trace_finish {
         report["finish_trace_schema_version"] = json!(1);
@@ -154,7 +154,7 @@ fn device(disable_timestamp_query: bool) -> Result<Arc<GpuDevice>, String> {
         .map_err(|error| format!("initialize GPU profiler device: {error}"))
 }
 
-fn check_script_faults(app: &mut App, capture_frame: u64) -> Result<(), String> {
+fn check_script_faults(app: &mut App, phase: impl std::fmt::Display) -> Result<(), String> {
     use std::fmt::Write;
 
     let Some(mut host) = app.world.get_non_send_mut::<ScriptHost>() else { return Ok(()); };
@@ -162,16 +162,18 @@ fn check_script_faults(app: &mut App, capture_frame: u64) -> Result<(), String> 
     let mut error = None;
     for log in host.drain_faults() {
         let Some(kind) = log.fault_kind else { continue; };
-        let error = error.get_or_insert_with(|| {
-            if capture_frame == 0 { "GPU profile script fault during session startup".to_owned() }
-            else { format!("GPU profile script fault before rendering frame {capture_frame}") }
-        });
+        let error = error.get_or_insert_with(|| format!("GPU profile script fault {phase}"));
         let origin = log.origin;
         let _ = write!(error, "\n  {kind:?} script={:?} hook={:?} script_frame={} slot={:?} entity={:?} stable_id={:?} line={:?} col={:?}: {}",
             origin.script_path, origin.hook, origin.frame, origin.slot_id, origin.entity_name, origin.entity_stable_id, origin.line, origin.col, log.message);
         if !origin.stack_trace.is_empty() { let _ = write!(error, "\n{}", origin.stack_trace); }
     }
     error.map_or(Ok(()), Err)
+}
+
+fn finish_scripts(app: &mut App) -> Result<(), String> {
+    me_script::end_play_session(&mut app.world);
+    check_script_faults(app, "during session teardown")
 }
 
 struct Run {
@@ -192,7 +194,7 @@ impl Run {
     fn new(mut app: App, gpu: Arc<GpuDevice>, project: &Path, legacy: Option<&Path>, script: Option<String>, size: [u32; 2], live: bool, startup: &mut StartupProfile) -> Result<Self, String> {
         let canvas = PlayerCanvas::new(&mut app, size[0], size[1], 1.0, gpu.device.limits().max_texture_dimension_2d)?;
         startup.mark("canvas");
-        begin_player_session(&mut app, project, script).and_then(|()| check_script_faults(&mut app, 0))
+        begin_player_session(&mut app, project, script).and_then(|()| check_script_faults(&mut app, "during session startup"))
             .inspect_err(|_| me_script::end_play_session(&mut app.world))?;
         startup.mark("player_session");
         let [width, height] = canvas.target_size();
@@ -213,7 +215,7 @@ impl Run {
         let start = Instant::now();
         if !self.canvas.tick_fixed(&mut self.app) { return Err("GPU profile requires an active viewport".into()); }
         self.frame_no += 1;
-        check_script_faults(&mut self.app, self.frame_no)?;
+        check_script_faults(&mut self.app, format_args!("before rendering frame {}", self.frame_no))?;
         let submit = Instant::now();
         let target = FrameTarget { color: &self.target.view, depth: None, size: self.canvas.target_size(), format: self.target.format };
         let render = || {
@@ -240,25 +242,30 @@ impl Run {
             (render()?, None)
         };
         let render_submit = submit.elapsed();
+        // Preparing render textures can dispatch more Canvas callbacks, even on the final frame.
+        check_script_faults(&mut self.app, format_args!("while rendering frame {}", self.frame_no))?;
         if self.profiler.is_recording() && self.profiler.has_gpu_pool() {
             std::hint::black_box(self.profiler.measure_window_stats(None));
         }
         Ok(CpuSample { frame: start.elapsed(), pacing_wait: Duration::ZERO, render_submit, render_cpu, direct_us: self.profiler.cpu_overhead_us(), geometry: stats.geometry, overlay: stats.overlay })
     }
 
-    fn drain(&mut self) {
+    fn finish(&mut self) -> Result<(), String> {
         self.profiler.set_recording(false);
         for offset in 1..=3 {
             if self.profiler.in_flight_count() == 0 { break; }
             self.profiler.tick(&self.gpu, self.frame_no + offset, GENERATION);
         }
+        finish_scripts(&mut self.app)
     }
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
         self.profiler.close(&self.gpu);
-        me_script::end_play_session(&mut self.app.world);
+        if self.app.world.get_non_send::<ScriptHost>().is_some_and(|host| host.enabled) {
+            me_script::end_play_session(&mut self.app.world);
+        }
     }
 }
 
@@ -336,7 +343,7 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
     result["gpu_timing_mode"] = json!(report::timing_name(&modes[2].profiler));
     result["device_modes"] = json!(modes.each_ref().map(|mode| report::device(&mode.gpu)));
     result["initialization_and_warmup"] = json!(initial);
-    for mode in &mut *modes { mode.drain(); }
+    for mode in &mut *modes { mode.finish()?; }
     result["final_mode_counters"] = json!(modes.each_ref().map(|mode| report::counters(&mode.profiler).json()));
     result["timestamp_outcome_checkpoints"] = json!({
         "warmup_end": warmup[2].json(), "measured_end": measured[2].json(),
@@ -384,7 +391,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     fn profile_rejects_awake_fault_before_first_frame() {
         let (_project, mut app) = script_app(r#"export default { onAwake() { throw Error("startup boom"); } };"#);
-        let error = check_script_faults(&mut app, 0).unwrap_err();
+        let error = check_script_faults(&mut app, "during session startup").unwrap_err();
         for expected in ["session startup", "RuntimeException", "hook=\"onAwake\"", "script_frame=0", "assets/ProfileFault.js", "slot=Some(7)", "startup boom"] {
             assert!(error.contains(expected), "missing {expected}: {error}");
         }
@@ -397,11 +404,25 @@ mod tests {
             onAwake(ctx) { ctx.log.error("ordinary diagnostic"); },
             onUpdate() { throw Error("update boom"); },
         };"#);
-        check_script_faults(&mut app, 0).unwrap();
+        check_script_faults(&mut app, "during session startup").unwrap();
         app.tick_fixed_once();
-        let error = check_script_faults(&mut app, 1).unwrap_err();
+        let error = check_script_faults(&mut app, "before rendering frame 1").unwrap_err();
         for expected in ["before rendering frame 1", "RuntimeException", "hook=\"onUpdate\"", "script_frame=1", "assets/ProfileFault.js", "slot=Some(7)", "update boom"] {
             assert!(error.contains(expected), "missing {expected}: {error}");
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn profile_rejects_teardown_faults_before_publishing_results() {
+        for hook in ["onDisable", "onDestroy"] {
+            let (_project, mut app) = script_app(&format!(r#"export default {{ {hook}() {{ throw Error("end boom"); }} }};"#));
+            app.tick_fixed_once();
+            check_script_faults(&mut app, "before teardown").unwrap();
+            let error = finish_scripts(&mut app).unwrap_err();
+            assert!(error.contains("during session teardown") && error.contains(hook) && error.contains("end boom"), "{error}");
+            assert!(!app.world.get_non_send::<ScriptHost>().unwrap().enabled);
+            check_script_faults(&mut app, "after teardown").unwrap();
         }
     }
 
