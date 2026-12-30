@@ -1,5 +1,6 @@
 use super::*;
-use me_scene::{AgentState, NavMeshAssetStatus3D, NavPathStatus3D, bake_scene_navmesh_3d, load_scene_ron, save_scene_bin};
+use me_scene::{AgentState, NavMeshAssetStatus3D, NavPathStatus3D, bake_scene_navmesh_3d, save_scene_bin};
+use me_scene_importer::load_scene_ron;
 
 const SCENE: &str = "assets/static-navmesh-3d/NavObstacleCourse.mscene.ron";
 const SCRIPT: &str = "assets/static-navmesh-3d/scripts/NavGoalDriver.js";
@@ -14,6 +15,7 @@ fn nav_state_report_replays_cooked_scene_offscreen() {
     fs::create_dir_all(project.join(SCRIPT).parent().unwrap()).unwrap();
     for path in [SCRIPT.to_owned(), format!("{SCRIPT}.meta")] { fs::copy(root.join(&path), project.join(path)).unwrap(); }
     let mut scene = load_scene_ron(&root.join(SCENE)).unwrap();
+    assert_eq!(scene.schema_version, me_scene::SCENE_SCHEMA_VERSION);
     let mut baking = crate::new_player_app(true);
     let entities = me_scene::format::try_restore_scene_snapshot(&mut baking.world, &scene).unwrap();
     let (guid, path) = bake_scene_navmesh_3d(&mut baking.world, project, SCENE, entities[&3], |_| None).unwrap();
