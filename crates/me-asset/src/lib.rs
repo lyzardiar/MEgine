@@ -87,7 +87,7 @@ pub use rule_tile::{NeighborCondition, QuadTransform2D, RULE_NEIGHBOR_OFFSETS, R
 pub use rule_tile_variant::{RuleTileBaseRef, RuleTileOverrideSprite, RuleTileRuleOverride, RuleTileVariantAsset, RuleTileVariantAssetSource};
 pub use script_index::{ScriptAssetIndex, is_script_asset};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-pub use server::{AssetEvent, AssetServer, AssetState, LoadedAsset};
+pub use server::{AssetEvent, AssetLease, AssetServer, AssetServerStats, AssetState, LoadedAsset, ReadyAssetServer, SharedAudioClip};
 pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteAtlasNormalSummary, SpriteAtlasPage, SpriteAtlasRegion, bake_sprite_atlases, bake_sprite_atlases_for_cook};
 pub use sprite_index::{ResolvedSpriteNormal, SpriteAssetIndex, SpriteAssetSource, SpriteKey, SpriteNormalIssue, SpriteNormalMissingReason, SpriteNormalScaleIssue, effective_sprite_normal_scale};
 pub use sprite_rig::{BoneWeight2D, Joint2DDef, JointPose2D, Skeleton2DAsset, SkinVertex2D, SpriteRig2DAsset, SpriteRigAssetIndex, SpriteRigAssetSource, SpriteRigError, SpriteRigFaultCode, SpriteSkinMesh2D};

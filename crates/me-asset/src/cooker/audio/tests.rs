@@ -299,6 +299,71 @@ fn async_mount_retries_after_cook_and_returns_a_file_region() {
     assert_eq!(**mounted, clip);
 }
 
+#[test]
+fn shared_audio_reuses_the_pending_guid_slot_and_ignores_its_completion() {
+    use crate::{AssetEvent, AssetServer, AssetState, LoadedAsset, SharedAudioClip};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    me_jobs::init_task_pools(me_jobs::TaskPoolConfig::default());
+    let f = Fixture::new();
+    let source = f.source("shared.wav", &wave(1, 16, 1, 48_000, &[0; 4096], &[]));
+    let mut meta = AssetMeta::for_path("assets/shared.wav", ImporterKind::Audio);
+    meta.audio.load_type = AudioLoadType::Streaming;
+    let cooked = cook_audio(&f.cache, &source, &meta).unwrap();
+    let shared = Arc::new(SharedAudioClip { header: Arc::new(cooked.header), path: cooked.path, payload_offset: cooked.payload_offset });
+    let mut server = AssetServer::new(Arc::new(me_platform::Vfs::new()), Arc::new(f.cache));
+    let pinned = server.load_audio_async(&f.root, meta.guid);
+    let lease = server.lease_audio_ready(&f.root, shared.clone());
+    assert_eq!(lease.handle(), pinned);
+    assert_eq!(server.state(pinned), Some(AssetState::Ready));
+    assert_eq!(server.stats().pending_slots, 0);
+    assert_eq!(server.stats().pending_jobs, 1);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while server.stats().pending_jobs != 0 {
+        server.drain_completed();
+        assert!(Instant::now() < deadline, "stale audio job did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(matches!(&server.get(pinned).unwrap().payload, Some(LoadedAsset::SharedAudio(resident)) if Arc::ptr_eq(resident, &shared)));
+    assert!(matches!(server.take_events().as_slice(), [AssetEvent::Modified(handle)] if *handle == pinned));
+    drop(lease);
+    assert_eq!(server.collect_unused(), 0);
+}
+
+#[test]
+fn ready_only_shares_audio_headers_across_leases_and_reclaims_after_drop() {
+    use crate::{AssetServer, AssetState, LoadedAsset, SharedAudioClip};
+    use std::sync::Arc;
+
+    let f = Fixture::new();
+    let source = f.source("resident.wav", &wave(1, 16, 1, 48_000, &[0; 4096], &[]));
+    let mut meta = AssetMeta::for_path("assets/resident.wav", ImporterKind::Audio);
+    meta.audio.load_type = AudioLoadType::Streaming;
+    let cooked = cook_audio(&f.cache, &source, &meta).unwrap();
+    let header = Arc::new(cooked.header);
+    let first = Arc::new(SharedAudioClip { header: header.clone(), path: cooked.path, payload_offset: cooked.payload_offset });
+    let second = Arc::new((*first).clone());
+    let mut server = AssetServer::ready_only();
+    let lease = server.lease_audio_ready(&f.root, first.clone());
+    let replacement = server.lease_audio_ready(&f.root, second.clone());
+    let other = server.lease_audio_ready(&f.root.join("other"), first.clone());
+    assert_eq!(lease.handle(), replacement.handle());
+    assert_ne!(other.handle(), replacement.handle());
+    assert!(matches!(&server.get(replacement.handle()).unwrap().payload, Some(LoadedAsset::SharedAudio(resident)) if Arc::ptr_eq(resident, &second) && Arc::ptr_eq(&resident.header, &header)));
+    assert_eq!(server.stats().resident_payload_bytes, 2 * first.path.as_os_str().as_encoded_bytes().len() + std::mem::size_of_val(header.seek_table.as_slice()));
+    assert_eq!(server.stats().pending_jobs, 0);
+    assert_eq!(server.collect_unused(), 0);
+
+    let retired = lease.handle();
+    let active = other.handle();
+    drop((lease, replacement));
+    assert_eq!(server.collect_unused(), 1);
+    assert_eq!(server.state(retired), None);
+    assert_eq!(server.state(active), Some(AssetState::Ready));
+}
+
 fn page_end(bytes: &[u8], offset: usize) -> usize {
     let lacing = &bytes[offset + 27..offset + 27 + bytes[offset + 26] as usize];
     offset + 27 + lacing.len() + lacing.iter().map(|&value| value as usize).sum::<usize>()
