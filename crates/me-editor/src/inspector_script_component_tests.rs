@@ -24,6 +24,7 @@ fn setup() -> (Fixture, App, EditorState, Entity, Entity, Entity) {
         export default class Motor extends Behaviour {
             @serializeField motor: CharacterController3D | null = null;
             @serializeField amount: number = 0;
+            onFixedUpdate() { this.ctx.log.info("motor target: " + (this.motor?.gameObject.name ?? "None")); }
         }
     "#).unwrap();
     std::fs::write(fixture.0.join(PLAIN), r#"export default {fields:{
@@ -163,4 +164,61 @@ fn typed_component_paste_preflights_source_and_destination_schemas() {
     actions::slot_action(&mut state, &mut app, owner, 2, "PasteNew");
     assert_eq!(undo_len(&app), before_paste + 1);
     assert_eq!(actions::slot(&app, owner, 4).unwrap().fields, actions::slot(&app, owner, 1).unwrap().fields);
+}
+
+#[test]
+fn typed_component_play_rebind_and_clear_restore_edit_value_and_history() {
+    let (_fixture, mut app, mut state, owner, controller, replacement) = setup();
+    let replacement_id = STABLE_ID + 1;
+    app.world.entity_mut(replacement).insert((SceneRecordId(replacement_id), disabled_controller()));
+    let motor = field(owner, 1, "motor");
+    assets::assign_entity(&mut state, &mut app, &motor, Some(controller));
+    assets::assign_entity(&mut state, &mut app, &motor, Some(replacement));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("set_script_field"));
+
+    let history = |app: &App| (undo_len(app), app.world.resource::<TransactionLog>().redo_len());
+    let bound_to = |app: &App, owner, stable_id| {
+        let Some(Value::EntityRef(reference)) = saved(app, owner, 1, "motor") else { panic!("Missing saved motor reference") };
+        let entity = actions::entity_ref(app, reference).expect("live motor reference");
+        assert_eq!(me_scene::scene_record_id(&app.world, entity), Some(stable_id));
+        assert!(app.world.get::<CharacterController3D>(entity).is_some());
+    };
+    let choose = |state: &mut EditorState, app: &mut App, row: &str| {
+        assert!(find_rect(&layout(app, state), MOTOR).is_some());
+        assert!(script_input::press(state, app, MOTOR, [0.0; 2], false));
+        assert!(find_rect(&layout(app, state), row).is_some());
+        assert!(script_input::press(state, app, row, [0.0; 2], false));
+    };
+    let observe = |state: &mut EditorState, app: &mut App, expected| {
+        let count = state.console_logs.len();
+        state.step_play_frame(app);
+        let marker = format!("motor target: {expected}");
+        assert!(state.console_logs.iter().skip(count).any(|entry| entry.message.ends_with(&marker)), "{marker}: {}", state.status_message);
+    };
+    assert_eq!(history(&app), (1, 1));
+    bound_to(&app, owner, STABLE_ID);
+    state.enter_play_mode(&mut app);
+    assert!(state.is_playing);
+    assert_eq!(history(&app), (0, 0));
+    bound_to(&app, owner, STABLE_ID);
+    observe(&mut state, &mut app, "Disabled controller");
+
+    choose(&mut state, &mut app, &picker_row(replacement));
+    bound_to(&app, owner, replacement_id);
+    observe(&mut state, &mut app, "Plain entity");
+    choose(&mut state, &mut app, "ScriptPick_None");
+    assert_eq!(saved(&app, owner, 1, "motor"), None);
+    observe(&mut state, &mut app, "None");
+    assert_eq!(history(&app), (0, 0));
+
+    state.exit_play_mode(&mut app);
+    assert!(!state.is_playing);
+    let owner = state.inspected_entity().expect("restored script owner");
+    bound_to(&app, owner, STABLE_ID);
+    assert_eq!(history(&app), (1, 1));
+    assert_eq!(state.redo(&mut app).as_deref(), Some("set_script_field"));
+    bound_to(&app, owner, replacement_id);
+    assert_eq!(state.undo(&mut app).as_deref(), Some("set_script_field"));
+    bound_to(&app, owner, STABLE_ID);
+    assert_eq!(history(&app), (1, 1));
 }
