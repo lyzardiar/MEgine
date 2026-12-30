@@ -1,4 +1,4 @@
-//! Asynchronous chat completions for the editor's explicitly configured endpoint.
+//! Asynchronous chat completions for the editor's selected provider.
 
 use serde_json::{Value, json};
 use std::io::Read;
@@ -7,12 +7,14 @@ use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc};
 use std::time::{Duration, Instant};
 use ureq::http::{HeaderValue, Uri, header};
 
+pub mod copilot;
 mod scene;
 pub use scene::SceneProposal;
 
 pub enum Completion {
     Text(String),
     Scene(SceneProposal),
+    Models(Vec<copilot::Model>),
 }
 
 const TIMEOUT: Duration = Duration::from_secs(45);
@@ -115,7 +117,7 @@ impl Config {
             let result = request_completion(endpoint, payload, auth, &worker_cancelled, scene_tools);
             if !worker_cancelled.load(Ordering::Relaxed) { let _ = send.send(result); }
         }).map_err(|_| "Could not start the model request.")?;
-        Ok(Request { receive: Some(receive), cancelled, deadline: Instant::now() + TIMEOUT })
+        Ok(Request { receive: Some(receive), cancelled, deadline: Instant::now() + TIMEOUT, deltas: None, partial: String::new() })
     }
 }
 
@@ -123,17 +125,26 @@ pub struct Request {
     receive: Option<mpsc::Receiver<Result<Completion, String>>>,
     cancelled: Arc<AtomicBool>,
     deadline: Instant,
+    deltas: Option<Arc<std::sync::Mutex<String>>>,
+    partial: String,
 }
 
 impl Request {
+    pub fn partial(&self) -> &str { &self.partial }
+
     pub fn poll(&mut self) -> Option<Result<String, String>> {
         self.poll_completion().map(|result| result.and_then(|completion| match completion {
             Completion::Text(text) => Ok(text),
             Completion::Scene(_) => Err("Scene tool proposal requires editor review.".into()),
+            Completion::Models(_) => Err("Expected a chat response.".into()),
         }))
     }
 
     pub fn poll_completion(&mut self) -> Option<Result<Completion, String>> {
+        if let Some(deltas) = &self.deltas && let Ok(mut pending) = deltas.lock() && !pending.is_empty() {
+            self.partial.push_str(&pending);
+            pending.clear();
+        }
         let result = match self.receive.as_ref()?.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) if Instant::now() < self.deadline => return None,

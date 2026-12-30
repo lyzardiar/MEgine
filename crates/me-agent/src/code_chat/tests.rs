@@ -129,7 +129,7 @@ fn bounds_model_replies_and_discards_cancelled_requests() {
 
     let (_send, receive) = mpsc::channel();
     let cancelled = Arc::new(AtomicBool::new(false));
-    let mut request = Request { receive: Some(receive), cancelled: cancelled.clone(), deadline: Instant::now() + TIMEOUT };
+    let mut request = Request { receive: Some(receive), cancelled: cancelled.clone(), deadline: Instant::now() + TIMEOUT, deltas: None, partial: String::new() };
     assert!(request.poll().is_none());
     drop(request);
     assert!(cancelled.load(Ordering::Relaxed));
