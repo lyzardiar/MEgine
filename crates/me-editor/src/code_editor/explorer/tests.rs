@@ -105,6 +105,151 @@ fn compact_explorer_preserves_document_width_and_scrolls_to_offscreen_files() {
 }
 
 #[test]
+fn compact_explorer_keeps_open_files_disclosure_visible_while_scrolling() {
+    let (_stage, mut state) = project();
+    let scripts = "CodeExplorerDir_assets/scripts";
+    let last = "CodeExplorerFile_assets/scripts/file_19.ts";
+    for i in 0..20 {
+        let path = state.assets_root.join(format!("scripts/file_{i:02}.ts"));
+        fs::write(&path, "").unwrap();
+        if i < 12 { super::super::open(&mut state, &path); }
+    }
+    state.refresh_assets();
+
+    let tree = ui(&state, 580.0, 194.0);
+    click(&mut state, &tree, super::TOGGLE);
+    let tree = ui(&state, 580.0, 194.0);
+    let header = find_named_rect(&tree, super::OPEN_FILES).unwrap();
+    let rows = find_named_rect(&tree, "CodeExplorerRows").unwrap();
+    let scroll = [rows.x + 10.0, rows.y + 10.0];
+    assert!(super::super::wheel(&mut state, &tree, scroll, 0.0, -32.0, false));
+    let tree = ui(&state, 580.0, 194.0);
+    assert_eq!(find_named_rect(&tree, super::OPEN_FILES).unwrap().y, header.y);
+    click(&mut state, &tree, super::OPEN_FILES);
+
+    let tree = ui(&state, 580.0, 194.0);
+    assert!(find_named_rect(&tree, "CodeExplorerOpen_11").is_none());
+    assert!(super::super::wheel(&mut state, &tree, scroll, 0.0, 32.0, false));
+    let tree = ui(&state, 580.0, 194.0);
+    assert!(find_named_rect(&tree, super::PROJECT).is_some());
+    if find_named_rect(&tree, last).is_none() && !state.code.explorer.catalog.borrow().expanded(Path::new("assets/scripts")) {
+        click(&mut state, &tree, scripts);
+    }
+    let tree = ui(&state, 580.0, 194.0);
+    assert!(super::super::wheel(&mut state, &tree, scroll, 0.0, -32.0, false));
+    let tree = ui(&state, 580.0, 194.0);
+    assert!(find_named_rect(&tree, last).is_some());
+    click(&mut state, &tree, super::OPEN_FILES);
+    let tree = ui(&state, 580.0, 194.0);
+    assert!(find_named_rect(&tree, "CodeExplorerOpen_0").is_some());
+    assert_eq!(state.code.active, 11);
+}
+
+#[test]
+fn explorer_adds_whole_open_and_closed_files_to_chat_without_activating_them() {
+    use crate::state::FocusedInput;
+
+    let (_stage, mut state) = project();
+    let alpha = state.assets_root.join("scripts/alpha.ts");
+    let beta = state.assets_root.join("scripts/beta.ts");
+    let gamma = state.assets_root.join("scripts/gamma.ts");
+    for path in [&alpha, &beta, &gamma] { fs::write(path, "first\nsecond\n").unwrap(); }
+    state.refresh_assets();
+    super::super::open(&mut state, &alpha);
+    let draft = &mut state.code.current().unwrap().buffer;
+    draft.insert("draft\n");
+    draft.set(0, false);
+    draft.set(5, true);
+    super::super::open(&mut state, &beta);
+    let active = &mut state.code.current().unwrap().buffer;
+    active.set(1, false);
+    active.set(4, true);
+    state.agent.draft = "Explain these files".into();
+
+    let tree = ui(&state, 920.0, 360.0);
+    if !state.code.explorer.catalog.borrow().expanded(Path::new("assets/scripts")) {
+        click(&mut state, &tree, "CodeExplorerDir_assets/scripts");
+    }
+    let open_action = "CodeExplorerAttachOpen_assets/scripts/alpha.ts";
+    let tree = ui(&state, 920.0, 360.0);
+    assert!(find_named_rect(&tree, open_action).is_none());
+    state.hovered = "CodeExplorerOpen_0".into();
+    let tree = ui(&state, 920.0, 360.0);
+    assert!(find_named_rect(&tree, open_action).is_some());
+    state.hovered = open_action.into();
+    let tree = ui(&state, 920.0, 360.0);
+    click(&mut state, &tree, open_action);
+    assert_eq!(state.agent.ui.code.context.len(), 1);
+    assert_eq!(state.agent.ui.code.context[0].label, "file · alpha.ts");
+    assert_eq!(state.focused_input, FocusedInput::AgentPrompt);
+    assert!(state.dock.is_tab_active("copilot"));
+
+    // The on-disk file and selection fit. Only the complete unsaved buffer exceeds the limit.
+    let draft = &mut state.code.docs[0].buffer;
+    draft.set(0, false);
+    draft.insert(&"x".repeat(64 * 1024));
+    draft.set(5, false);
+    draft.set(8, true);
+
+    for (path, count) in [("alpha.ts", 1), ("gamma.ts", 2)] {
+        super::super::show(&mut state);
+        state.hovered = format!("CodeExplorerFile_assets/scripts/{path}");
+        let tree = ui(&state, 920.0, 360.0);
+        click(&mut state, &tree, &format!("CodeExplorerAttachFile_assets/scripts/{path}"));
+        assert_eq!(state.agent.ui.code.context.len(), count);
+        if count == 1 { assert!(state.agent.ui.status.contains("64 KiB")); }
+        else { assert_eq!(state.agent.ui.code.context[1].label, "file · gamma.ts"); }
+    }
+    assert_eq!(state.code.active, 1);
+    assert_eq!(state.code.docs.len(), 2);
+    assert_eq!(state.code.docs[0].buffer.selection(), 5..8);
+    assert_eq!(state.code.docs[1].buffer.selection(), 1..4);
+    assert_eq!(fs::read_to_string(alpha).unwrap(), "first\nsecond\n");
+    assert_eq!(state.agent.draft, "Explain these files");
+    assert!(state.agent.orchestrator.sessions.active().turns.is_empty());
+    assert!(!state.agent_busy());
+}
+
+#[test]
+fn explorer_rejects_unavailable_and_ineligible_chat_attachments() {
+    let (_stage, mut state) = project();
+    let source = state.assets_root.join("scripts/alpha.ts");
+    fs::write(&source, "text").unwrap();
+    fs::write(state.assets_root.join("scripts/preview.png"), "bytes").unwrap();
+    state.refresh_assets();
+    let tree = ui(&state, 920.0, 360.0);
+    click(&mut state, &tree, "CodeExplorerDir_assets/scripts");
+    state.hovered = "CodeExplorerFile_assets/scripts/preview.png".into();
+    let tree = ui(&state, 920.0, 360.0);
+    assert!(find_named_rect(&tree, "CodeExplorerAttachFile_assets/scripts/preview.png").is_none());
+
+    let mut app = App::new();
+    let file_action = "CodeExplorerAttachFile_assets/scripts/alpha.ts";
+    state.agent.orchestrator.run_state = me_agent::AgentRunState::Running;
+    assert!(super::press(&mut state, &mut app, file_action));
+    state.agent.orchestrator.run_state = me_agent::AgentRunState::Idle;
+    assert!(state.agent.ui.code.context.is_empty());
+    state.code.close = true;
+    assert!(super::press(&mut state, &mut app, file_action));
+    state.code.close = false;
+    assert!(state.agent.ui.code.context.is_empty());
+
+    fs::remove_file(source).unwrap();
+    for id in [
+        file_action,
+        "CodeExplorerAttachOpen_assets/scripts/alpha.ts",
+        "CodeExplorerAttachFile_assets/scripts/preview.png",
+        "CodeExplorerAttachFile_assets/scripts",
+        "CodeExplorerAttachFile_assets/scripts/../alpha.ts",
+    ] {
+        assert!(super::press(&mut state, &mut app, id));
+    }
+    assert!(state.agent.ui.code.context.is_empty());
+    assert!(state.code.docs.is_empty());
+    assert!(!state.dock.is_tab_active("copilot"));
+}
+
+#[test]
 fn explorer_uses_manifest_title_and_disambiguates_open_paths() {
     let (_stage, mut state) = project();
     me_project::atomic_ron(&state.project_root.join(me_project::PROJECT_FILE), &me_project::ProjectManifest {

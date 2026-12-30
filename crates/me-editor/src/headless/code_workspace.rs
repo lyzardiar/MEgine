@@ -27,6 +27,7 @@ const CODE: &str = "CodeBody";
 const EXPLORER: &str = "CodeExplorer";
 const TOGGLE: &str = "CodeExplorerToggle";
 const PROJECT: &str = "CodeExplorerProject";
+const OPEN_FILES: &str = "CodeExplorerOpenFiles";
 const ROWS: &str = "CodeExplorerRows";
 const THUMB: &str = "CodeExplorerRows::thumb";
 const HIERARCHY_NAME: &str = "HierRenameInput";
@@ -93,6 +94,7 @@ impl Replay<'_> {
         editor.layout(WIDE, 300.0);
 
         self.code(&mut editor, root)?;
+        self.code_chat_layout(&mut editor)?;
         self.names(&mut editor)?;
         Ok(())
     }
@@ -127,6 +129,17 @@ impl Replay<'_> {
         require(editor.state.code.pending(&Default::default()).as_ref().is_some_and(|(_, path)| path == ALPHA),
             "The alpha buffer did not register an unsaved edit")?;
         self.frame(editor, "02-unsaved-alpha", &[CODE, "CodeTab_0::dirty"])?;
+        editor.key(KeyCode::ArrowLeft, ModifiersState::SHIFT);
+        self.attach(editor, "CodeExplorerOpen_0", "Open", ALPHA, UNSAVED, "02a-unsaved-attached")?;
+        editor.click(OPEN_FILES)?;
+        require(!has_rect(&editor.tree(), "CodeExplorerOpen_0"), "Collapsing Open files left a document visible")?;
+        self.frame(editor, "02b-open-files-collapsed", &[OPEN_FILES, PROJECT, &beta_row])?;
+        self.attach(editor, &beta_row, "File", BETA, BETA_SOURCE, "02c-unopened-attached")?;
+        editor.click(OPEN_FILES)?;
+        require(has_rect(&editor.tree(), "CodeExplorerOpen_0") && !has_rect(&editor.tree(), "CodeExplorerOpen_1"),
+            "Adding a closed file to Chat opened an extra document")?;
+        editor.key(KeyCode::Digit3, ModifiersState::CONTROL);
+        require(editor.state.dock.is_tab_active("inspector"), "Ctrl+3 did not return to the Inspector after attaching files")?;
 
         editor.click(&beta_row)?;
         first_line(editor, "CodeTab_1", BETA_SOURCE.trim_end())?;
@@ -151,6 +164,23 @@ impl Replay<'_> {
             "Switching files or resizing wrote to a fixture file")
     }
 
+    fn attach(&mut self, editor: &mut Editor, row: &str, section: &str, file: &str, source: &str, phase: &str) -> Result {
+        let tree = editor.tree();
+        let rect = required_rect(&tree, row)?;
+        editor.controls.handle_cursor_moved(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5, Some(&tree), &mut editor.state, &mut editor.app);
+        let action = format!("CodeExplorerAttach{section}_{file}");
+        editor.click(&action)?;
+        let state = &editor.state;
+        let context = &state.agent.ui.code.context;
+        require(context.len() == 1 && context[0].matches_file(file, source), format!("Wrong Explorer attachment for {file}"))?;
+        require(state.focused_input == FocusedInput::AgentPrompt && state.dock.is_tab_active("copilot")
+            && state.agent.orchestrator.sessions.active().turns.is_empty() && !state.agent_busy(), "Add to AI Chat must only prepare the draft")?;
+        first_line(editor, "CodeTab_0", UNSAVED)?;
+        self.frame(editor, phase, &["CodeTab_0::dirty", "AgentCodeDetach_0", "AgentPromptInput"])?;
+        editor.click("AgentCodeDetach_0")?;
+        require(editor.state.agent.ui.code.context.is_empty(), "An Explorer attachment survived removal")
+    }
+
     fn narrow_explorer(&mut self, editor: &mut Editor, alpha_row: &str, beta_row: &str, code_width: f32) -> Result {
         let last_row = format!("CodeExplorerFile_{LAST_SCRIPT}");
         editor.key(KeyCode::KeyB, ModifiersState::CONTROL);
@@ -167,19 +197,63 @@ impl Replay<'_> {
         require(!has_rect(&bottom, PROJECT) && has_rect(&bottom, &last_row), "Scrolling did not reveal the last file")?;
         scroll_explorer(editor, -1000.0)?;
         scroll_edge(&editor.tree(), true)?;
-        self.frame(editor, "05b-narrow-scroll-bottom", &[EXPLORER, &last_row, THUMB])?;
+        self.frame(editor, "05b-narrow-scroll-bottom", &[EXPLORER, &last_row, THUMB, OPEN_FILES])?;
+        editor.click(OPEN_FILES)?;
+        require(has_rect(&editor.tree(), &last_row), "Folding Open files lost the current project row")?;
+        self.frame(editor, "05b-narrow-folded", &[OPEN_FILES, &last_row, THUMB])?;
         editor.click(&last_row)?;
         require(!has_rect(&editor.tree(), EXPLORER), "Opening the last file did not close the Explorer overlay")?;
         first_line(editor, "CodeTab_2", LAST_SOURCE.trim_end())?;
         self.frame(editor, "05c-narrow-file-open", &[TOGGLE, CODE, "CodeTab_2::active"])?;
 
         editor.click(TOGGLE)?;
+        editor.click(OPEN_FILES)?;
         scroll_explorer(editor, 1000.0)?;
         scroll_edge(&editor.tree(), false)?;
         editor.click(alpha_row)?;
         require(!has_rect(&editor.tree(), EXPLORER), "Selecting alpha did not close the Explorer overlay")?;
         first_line(editor, "CodeTab_0", UNSAVED)?;
         self.frame(editor, "05d-narrow-alpha-restored", &[TOGGLE, CODE, "CodeTab_0::dirty"])
+    }
+
+    fn code_chat_layout(&mut self, editor: &mut Editor) -> Result {
+        let prompt = "AgentPromptInput";
+        let draft = "解释这个脚本";
+        editor.click("LayoutMenuBtn")?;
+        editor.click("Layout_CodeChat")?;
+        first_line(editor, "CodeTab_0", UNSAVED)?;
+        let tree = editor.tree();
+        let explorer = required_rect(&tree, EXPLORER)?;
+        let code = required_rect(&tree, CODE)?;
+        let chat = required_rect(&tree, prompt)?;
+        require(explorer.x + explorer.width <= code.x + 1.0 && code.x + code.width <= chat.x + 1.0,
+            "Explorer, Code and Chat must occupy separate columns")?;
+        editor.click(prompt)?;
+        ime(editor, Ime::Commit(draft.into()));
+        self.frame(editor, "06a-code-chat", &[EXPLORER, CODE, "CodeTab_0::dirty", prompt])?;
+
+        self.size = NARROW;
+        editor.resize(NARROW);
+        require(!has_rect(&editor.tree(), EXPLORER), "Compact Code + Chat should use the Explorer overlay")?;
+        self.frame(editor, "06b-code-chat-compact", &[TOGGLE, CODE, prompt])?;
+        editor.click(TOGGLE)?;
+        let tree = editor.tree();
+        let overlay = required_rect(&tree, EXPLORER)?;
+        require(overlay.x + overlay.width <= required_rect(&tree, prompt)?.x, "Explorer covered the Chat prompt")?;
+        self.frame(editor, "06c-code-chat-overlay", &[EXPLORER, OPEN_FILES, prompt])?;
+        editor.click(TOGGLE)?;
+        editor.click(prompt)?;
+        require(editor.state.focused_input == FocusedInput::AgentPrompt, "Compact Chat could not receive input")?;
+
+        self.size = WIDE;
+        editor.resize(WIDE);
+        first_line(editor, "CodeTab_0", UNSAVED)?;
+        editor.click("LayoutMenuBtn")?;
+        editor.click("Layout_Default")?;
+        require(editor.state.dock.is_tab_active("scene_view") && editor.state.focused_input == FocusedInput::None
+            && editor.state.agent.draft == draft && editor.state.agent.orchestrator.sessions.active().turns.is_empty()
+            && editor.state.code.pending(&Default::default()).as_ref().is_some_and(|(_, path)| path == ALPHA),
+            "Changing layouts lost a draft, left a hidden input focused or sent Chat")
     }
 
     fn names(&mut self, editor: &mut Editor) -> Result {
@@ -229,6 +303,11 @@ impl Replay<'_> {
         editor.key(KeyCode::KeyA, ModifiersState::CONTROL);
         ime(editor, Ime::Commit("取消".into()));
         require(editor.state.insp_name_draft == "取消", "The Inspector cancel case has no edited draft")?;
+        ime(editor, Ime::Preedit("qu".into(), Some((2, 2))));
+        editor.key(KeyCode::Escape, ModifiersState::empty());
+        require(editor.state.ime_preedit.is_empty() && editor.state.focused_input == FocusedInput::InspectorName
+            && editor.state.insp_name_draft == "取消", "Cancelling IME also cancelled the draft")?;
+        self.frame(editor, "12a-inspector-preedit-cancelled", &[INSPECTOR_NAME, "InspEntityName::caret"])?;
         editor.key(KeyCode::Escape, ModifiersState::empty());
         require(editor.state.focused_input != FocusedInput::InspectorName, "Escape kept the Inspector name editor open")?;
         model_name(editor, entity, "山峰Node", after_inspector)?;

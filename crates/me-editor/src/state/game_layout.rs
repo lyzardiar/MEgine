@@ -180,10 +180,8 @@ impl EditorState {
             self.flush_game_pointer(app);
         }
         self.dock = saved.dock;
+        self.sync_code_layout_focus();
         self.layout = EditorLayout::Custom;
-        if self.play_restore.pre_play_maximized.is_some() {
-            self.play_restore.pre_play_maximized = Some(self.dock.maximized.clone());
-        }
         if let Some(preview) = saved.game {
             preview.install(self);
             self.sync_game_layout(app);

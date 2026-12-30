@@ -84,6 +84,10 @@ pub(crate) fn context_label(state: &EditorState) -> Option<String> {
 }
 
 impl Snapshot {
+    pub(crate) fn matches_file(&self, relative: &str, source: &str) -> bool {
+        self.relative == relative && self.range == (0..source.len()) && self.source == source
+    }
+
     fn capture(doc: &Document) -> Result<Self, String> { Self::capture_scope(doc, false) }
 
     fn capture_scope(doc: &Document, whole_file: bool) -> Result<Self, String> {

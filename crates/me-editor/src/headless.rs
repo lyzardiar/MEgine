@@ -150,6 +150,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
     if let Some(l) = arg_value(args, "--layout") {
         match l {
             "wide" => editor_state.apply_layout(state::EditorLayout::Wide),
+            "code" => editor_state.apply_layout(state::EditorLayout::CodeChat),
             "tall" => editor_state.apply_layout(state::EditorLayout::Tall),
             "2by3" => editor_state.apply_layout(state::EditorLayout::TwoByThree),
             _ => editor_state.apply_layout(state::EditorLayout::Default),

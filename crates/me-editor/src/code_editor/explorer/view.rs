@@ -4,7 +4,7 @@ use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucid
 
 use crate::{asset_db::file_actions::is_text, kit, panels, state::{DiskAssetEntry, EditorState}, theme_ext::pk};
 
-use super::{DIRECTORY, FILE, Layout, OPEN, PROJECT, REVEAL, TOGGLE};
+use super::{ATTACH_FILE, ATTACH_OPEN, DIRECTORY, FILE, Layout, OPEN, OPEN_FILES, PROJECT, REVEAL, TOGGLE, asset_path};
 
 const HEADER: f32 = 32.0;
 const ROW: f32 = 23.0;
@@ -45,14 +45,20 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f
     let explorer = &code.explorer;
     let mut catalog = explorer.catalog.borrow_mut();
     let reveal = catalog.sync(state, active.map(|doc| doc.path.as_path()), explorer.reveal.get());
-    let body_h = (h - HEADER - if overlay { 2.0 } else { 0.0 }).max(0.0);
+    let content_h = (h - HEADER - if overlay { 2.0 } else { 0.0 }).max(0.0);
+    let show_open_files = !code.docs.is_empty() && content_h >= 2.0 * ROW;
+    if show_open_files {
+        let heading = open_files(tree, state, !explorer.open_files_collapsed, layout.sidebar);
+        tree.add_child(pane, heading);
+    }
+    let body_h = content_h - if show_open_files { ROW } else { 0.0 };
     let visible = (body_h / ROW).floor() as usize;
     if visible == 0 {
         explorer.reveal.set(reveal);
         return (pane, None);
     }
     explorer.reveal.set(false);
-    let open_rows = if code.docs.is_empty() { 0 } else { code.docs.len() + 1 };
+    let open_rows = if show_open_files && !explorer.open_files_collapsed { code.docs.len() } else { 0 };
     let project = open_rows;
     let empty = !catalog.has_assets() && catalog.expanded(Path::new(""));
     let total = open_rows + 1 + catalog.rows.len() + usize::from(empty);
@@ -62,9 +68,12 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f
     if reveal && let Some(doc) = active {
         let row = doc.path.strip_prefix(&state.project_root).ok()
             .and_then(|path| catalog.rows.iter().position(|entry| !entry.folder && entry.path == path))
-            .map_or(code.active + 1, |index| project + index + 1);
-        if row < offset.floor() as usize { offset = row as f32; }
-        else if row >= offset.floor() as usize + visible { offset = (row + 1 - visible) as f32; }
+            .map(|index| project + index + 1)
+            .or_else(|| (open_rows > 0).then_some(code.active));
+        if let Some(row) = row {
+            if row < offset.floor() as usize { offset = row as f32; }
+            else if row >= offset.floor() as usize + visible { offset = (row + 1 - visible) as f32; }
+        }
     }
     explorer.offset.set(offset);
     let first = offset.floor() as usize;
@@ -72,22 +81,23 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f
         height: Some(body_h), flex_shrink: 0.0, gap: 0.0, corner_radius: 0.0, clip_children: true, ..Default::default()
     });
     let mut hint = None;
+    let can_attach = layout.sidebar >= 100.0 && !state.agent_busy() && !code.close && !code.reload;
     for i in first..(first + visible).min(total) {
-        let row_bottom = HEADER + (i + 1 - first) as f32 * ROW + if overlay { 1.0 } else { 0.0 };
+        let row_bottom = HEADER + (i + 1 - first + usize::from(show_open_files)) as f32 * ROW + if overlay { 1.0 } else { 0.0 };
         let item = if i < open_rows {
-            if i == 0 { section(tree, "CodeExplorerOpenFiles", "Open files") }
-            else {
-                let index = i - 1;
-                let doc = &code.docs[index];
-                let id = format!("{OPEN}{index}");
-                let duplicate = code.docs.iter().enumerate().any(|(other, open)| other != index && open.name == doc.name);
-                let label = if duplicate {
-                    let parent = doc.relative.rsplit_once('/').map_or(".", |(parent, _)| parent);
-                    std::borrow::Cow::Owned(format!("{} · {parent}", doc.name))
-                } else { std::borrow::Cow::Borrowed(doc.name.as_str()) };
-                if state.hovered == id { hint = path_hint(tree, layout, h, row_bottom, &doc.relative); }
-                file_row(tree, state, &id, &doc.relative, &label, 0, index == code.active, doc.dirty(), layout.sidebar, None)
-            }
+            let doc = &code.docs[i];
+            let id = format!("{OPEN}{i}");
+            let duplicate = code.docs.iter().enumerate().any(|(other, open)| other != i && open.name == doc.name);
+            let label = if duplicate {
+                let parent = doc.relative.rsplit_once('/').map_or(".", |(parent, _)| parent);
+                std::borrow::Cow::Owned(format!("{} · {parent}", doc.name))
+            } else { std::borrow::Cow::Borrowed(doc.name.as_str()) };
+            let selected = i == code.active;
+            let attach = if can_attach && asset_path(&state.project_root, &state.assets_root, &doc.path).is_some() {
+                attach_id(state, ATTACH_OPEN, &id, &doc.relative, selected)
+            } else { None };
+            if let Some(text) = file_hint(state, &id, &doc.relative, attach.as_deref()) { hint = path_hint(tree, layout, h, row_bottom, text); }
+            file_row(tree, state, &id, &doc.relative, &label, 0, selected, doc.dirty(), layout.sidebar, None, attach.as_deref())
         } else if i == project {
             let name = &catalog.name;
             if state.hovered == PROJECT { hint = path_hint(tree, layout, h, row_bottom, name); }
@@ -100,14 +110,16 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f
             let depth = entry.depth + 1;
             let prefix = if entry.folder { DIRECTORY } else { FILE };
             let id = format!("{prefix}{relative}");
-            if state.hovered == id { hint = path_hint(tree, layout, h, row_bottom, &relative); }
             if entry.folder {
+                if state.hovered == id { hint = path_hint(tree, layout, h, row_bottom, &relative); }
                 folder_row(tree, state, &id, &relative, label, depth, catalog.expanded(&entry.path), layout.sidebar)
             } else {
                 let asset = catalog.files.get(&entry.path).and_then(|index| state.asset_index.get(*index)).filter(|entry| !is_text(&entry.path));
                 let doc = code.docs.iter().position(|doc| doc.relative == relative);
                 let selected = asset.map_or(doc == Some(code.active), |entry| state.selected_asset.as_deref() == Some(entry.path.as_path()));
-                file_row(tree, state, &id, &relative, label, depth, selected, doc.is_some_and(|index| code.docs[index].dirty()), layout.sidebar, asset)
+                let attach = if can_attach && is_text(&entry.path) { attach_id(state, ATTACH_FILE, &id, &relative, selected) } else { None };
+                if let Some(text) = file_hint(state, &id, &relative, attach.as_deref()) { hint = path_hint(tree, layout, h, row_bottom, text); }
+                file_row(tree, state, &id, &relative, label, depth, selected, doc.is_some_and(|index| code.docs[index].dirty()), layout.sidebar, asset, attach.as_deref())
             }
         };
         tree.add_child(list, item);
@@ -142,6 +154,28 @@ fn section(tree: &mut UiTree, id: &str, title: &str) -> UiNodeId {
     row
 }
 
+fn open_files(tree: &mut UiTree, state: &EditorState, expanded: bool, width: f32) -> UiNodeId {
+    let row = button(tree, state, OPEN_FILES, 0, false, width);
+    tree.get_mut(row).unwrap().accessible_label = Some(if expanded { "Open files (expanded)" } else { "Open files (collapsed)" }.into());
+    let glyph = if expanded { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT };
+    let chevron = kit::icon(tree, "CodeExplorerOpenFiles::chevron", glyph, 12.0, pk::MUTED);
+    let title = kit::text_grow(tree, "CodeExplorerOpenFiles::label", "Open files", 11.0, pk::MUTED, FontKind::SansSemibold);
+    tree.add_child(row, chevron);
+    tree.add_child(row, title);
+    row
+}
+
+fn attach_id(state: &EditorState, prefix: &str, row: &str, path: &str, active: bool) -> Option<String> {
+    (active || state.hovered == row || state.hovered.strip_prefix(prefix) == Some(path)).then(|| format!("{prefix}{path}"))
+}
+
+const ATTACH_LABEL: &str = "Add to AI Chat";
+
+fn file_hint<'a>(state: &EditorState, row: &str, path: &'a str, attach: Option<&str>) -> Option<&'a str> {
+    if attach == Some(state.hovered.as_str()) { Some(ATTACH_LABEL) }
+    else { (state.hovered == row).then_some(path) }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn folder_row(tree: &mut UiTree, state: &EditorState, id: &str, path: &str, label: &str, depth: usize, expanded: bool, width: f32) -> UiNodeId {
     let row = button(tree, state, id, depth, false, width);
@@ -160,7 +194,7 @@ fn folder_row(tree: &mut UiTree, state: &EditorState, id: &str, path: &str, labe
 }
 
 #[allow(clippy::too_many_arguments)]
-fn file_row(tree: &mut UiTree, state: &EditorState, id: &str, path: &str, label: &str, depth: usize, active: bool, dirty: bool, width: f32, asset: Option<&DiskAssetEntry>) -> UiNodeId {
+fn file_row(tree: &mut UiTree, state: &EditorState, id: &str, path: &str, label: &str, depth: usize, active: bool, dirty: bool, width: f32, asset: Option<&DiskAssetEntry>, attach: Option<&str>) -> UiNodeId {
     let row = button(tree, state, id, depth, active, width);
     tree.get_mut(row).unwrap().accessible_label = Some(if asset.is_some() {
         format!("{path} (Project asset{})", if active { ", selected" } else { "" })
@@ -181,6 +215,11 @@ fn file_row(tree: &mut UiTree, state: &EditorState, id: &str, path: &str, label:
             width: Some(5.0), height: Some(5.0), flex_shrink: 0.0, corner_radius: 3.0, fill_color: pk::WARN, hit_test_transparent: true, ..Default::default()
         });
         tree.add_child(row, mark);
+    }
+    if let Some(id) = attach {
+        let action = kit::icon_btn(tree, state, id, ic::PLUS, 22.0, 13.0, false, pk::MUTED);
+        tree.get_mut(action).unwrap().accessible_label = Some(format!("{ATTACH_LABEL}: {path}"));
+        tree.add_child(row, action);
     }
     row
 }

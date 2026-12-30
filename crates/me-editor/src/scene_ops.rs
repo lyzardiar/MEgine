@@ -36,6 +36,7 @@ pub(crate) struct PlayRestoreState {
     pub(crate) pre_play_dirty: bool,
     pub(crate) pre_play_insp_scroll: f32,
     pub(crate) pre_play_viewport_tab: ViewportTab,
+    pub(crate) pre_play_code: bool,
     pub(crate) pre_play_game_camera: Option<Entity>,
     pub(crate) pre_play_maximized: Option<Option<DockTab>>,
 }
@@ -101,6 +102,10 @@ impl EditorState {
         self.apply_camera_to_world(app);
         self.select_by_name(app, "HeroSphere");
         self.log("INFO", "Created new default studio scene");
+    }
+
+    fn code_shares_game_pane(&self) -> bool {
+        self.dock.tab_location("code_editor").zip(self.dock.tab_location("game_view")).is_some_and(|(code, game)| code.0 == game.0)
     }
 
     pub fn enter_play_mode(&mut self, app: &mut App) -> f64 {
@@ -244,6 +249,7 @@ impl EditorState {
             crate::play_scene_switch::begin(self, &mut app.world, &project, &scripts);
         }
         self.play_restore.pre_play_viewport_tab = self.viewport_tab;
+        self.play_restore.pre_play_code = self.dock.is_tab_active("code_editor") && self.code_shares_game_pane();
         self.play_restore.pre_play_game_camera = crate::game_input::camera::selected(&app.world);
         self.play_restore.pre_play_maximized = (self.game_maximize_on_play || self.dock.maximized.as_ref().is_some_and(|tab| tab.id != "game_view"))
             .then(|| self.dock.maximized.clone());
@@ -255,6 +261,9 @@ impl EditorState {
             self.dock.maximized = Some(DockTab::new("game_view", "Game", true));
         } else if !self.dock.is_tab_active("game_view") {
             self.open_dock_panel("game_view", "Game", &["scene_view"]);
+        }
+        if self.focus_panel == crate::state::FocusPanel::CodeEditor && !self.dock.is_tab_active("code_editor") {
+            crate::controls_ctx::sync_focus_panel_from_tab(self, "game_view");
         }
         self.lod_views = Default::default();
         self.skin2d.brush.cancel();
@@ -455,7 +464,10 @@ impl EditorState {
         if let Some(previous) = self.play_restore.pre_play_maximized.take() {
             self.dock.maximized = previous.filter(|tab| self.dock.is_tab_present(&tab.id));
         }
+        let was_code = std::mem::take(&mut self.play_restore.pre_play_code);
+        let restore_code = (self.dock.is_tab_active("code_editor") || was_code && self.dock.is_tab_active("game_view")) && self.code_shares_game_pane();
         let (tab, title, sibling) = match self.viewport_tab {
+            _ if restore_code => ("code_editor", "Code", "game_view"),
             ViewportTab::Scene => ("scene_view", "Scene", "game_view"),
             ViewportTab::Game => ("game_view", "Game", "scene_view"),
         };

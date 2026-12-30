@@ -12,11 +12,15 @@ fn top_probe_window_layout_presets_checks_and_saved_layout_roundtrip() {
         ("Layout_TwoByThree", EditorLayout::TwoByThree),
         ("Layout_Tall", EditorLayout::Tall),
         ("Layout_Wide", EditorLayout::Wide),
+        ("Layout_CodeChat", EditorLayout::CodeChat),
         ("Layout_Default", EditorLayout::Default),
     ] {
         window_menu(&mut editor);
         assert!(checked(&editor.tree(), FLYOUT, previous));
         assert!(!checked(&editor.tree(), FLYOUT, id));
+        if layout == EditorLayout::CodeChat {
+            assert_eq!(row_label(&editor.tree(), FLYOUT, id), "Code + Chat");
+        }
         editor.row(FLYOUT, id);
         assert_eq!(editor.state.layout, layout);
         previous = id;

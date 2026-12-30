@@ -231,13 +231,16 @@ fn custom_layout_rejects_duplicate_viewports_and_preserves_layouts() {
 fn custom_layout_accepts_presets_and_a_maximized_or_floating_viewport() {
     let project = tempdir().unwrap();
     let mut state = editor(project.path());
-    for layout in [EditorLayout::Default, EditorLayout::TwoByThree, EditorLayout::Tall, EditorLayout::Wide] {
+    for layout in [EditorLayout::Default, EditorLayout::TwoByThree, EditorLayout::Tall, EditorLayout::Wide, EditorLayout::CodeChat] {
         state.apply_layout(layout);
         let expected = ron::to_string(&state.dock).unwrap();
         state.save_custom_layout();
         let saved = load(project.path()).unwrap();
         assert_eq!(ron::to_string(&saved.dock).unwrap(), expected);
     }
+    let reopened = editor(project.path());
+    assert_eq!(reopened.layout, EditorLayout::Custom);
+    assert_eq!(ron::to_string(&reopened.dock).unwrap(), ron::to_string(&DockWorkspace::code_chat_layout()).unwrap());
 
     state.apply_layout(EditorLayout::Default);
     assert!(state.dock.float_existing_tab("r010", 1, [120.0, 90.0], [520.0, 320.0]).is_some());

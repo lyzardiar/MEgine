@@ -101,6 +101,7 @@ pub enum EditorLayout {
     TwoByThree,
     Tall,
     Wide,
+    CodeChat,
     Custom,
 }
 
@@ -111,6 +112,7 @@ impl EditorLayout {
             Self::TwoByThree => "2 by 3",
             Self::Tall => "Tall",
             Self::Wide => "Wide",
+            Self::CodeChat => "Code + Chat",
             Self::Custom => "Custom",
         }
     }

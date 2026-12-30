@@ -130,6 +130,44 @@ fn top_probe_narrow_title_controls_have_unobscured_centers() {
 }
 
 #[test]
+fn top_probe_compact_toolbar_code_chat_layout_roundtrip() {
+    use crate::state::FocusedInput;
+    let mut editor = Workspace::new(480.0);
+    editor.menu("LayoutMenuBtn", OpenMenu::Layout);
+    assert_eq!(row_label(&editor.tree(), PRIMARY, "Layout_CodeChat"), "Code + Chat");
+    assert!(!checked(&editor.tree(), PRIMARY, "Layout_CodeChat"));
+    editor.row(PRIMARY, "Layout_CodeChat");
+    assert_eq!(editor.state.layout, EditorLayout::CodeChat);
+    assert_eq!(editor.state.focus_panel, FocusPanel::CodeEditor);
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+
+    let tree = editor.tree();
+    let [code, chat] = ["code_editor", "copilot"].map(|id| {
+        assert!(editor.state.dock.is_tab_active(id));
+        let (path, _) = editor.state.dock.tab_location(id).unwrap();
+        crate::workspace::find_rect(&tree, &format!("DockPane_{path}")).unwrap()
+    });
+    assert!(code.width > 0.0 && code.height > 0.0 && chat.width > 0.0 && chat.height > 0.0);
+    assert!(code.x + code.width <= chat.x + 1.0 && chat.x + chat.width <= editor.size[0] + 1.0);
+    for id in ["scene_view", "game_view"] {
+        assert!(editor.state.dock.is_tab_present(id));
+        assert!(!editor.state.dock.is_tab_active(id));
+    }
+
+    editor.click("AgentPromptInput");
+    assert_eq!(editor.state.focused_input, FocusedInput::AgentPrompt);
+    editor.menu("LayoutMenuBtn", OpenMenu::Layout);
+    assert!(checked(&editor.tree(), PRIMARY, "Layout_CodeChat"));
+    editor.row(PRIMARY, "Layout_Default");
+    assert_eq!(editor.state.layout, EditorLayout::Default);
+    assert_ne!(editor.state.focus_panel, FocusPanel::CodeEditor);
+    assert!(!matches!(editor.state.focused_input, FocusedInput::CodeEditor | FocusedInput::AgentPrompt));
+    assert!(editor.state.dock.is_tab_active("scene_view"));
+    let scene = crate::workspace::find_rect(&editor.tree(), "scene_view").unwrap();
+    assert!(scene.width > 0.0 && scene.height > 0.0);
+}
+
+#[test]
 fn top_probe_terminal_toolbar_layout_buttons_restore_each_preset_and_clear_floating() {
     use me_ui::DockWorkspace;
     let mut editor = Workspace::new(880.0);

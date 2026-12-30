@@ -783,6 +783,7 @@ impl EditorState {
             status_message: "Ready".into(),
         };
         if let Some(game) = game { game.install(&mut s); }
+        s.sync_code_layout_focus();
         let root_dir = s.assets_root.clone();
         s.expanded_dirs.insert(root_dir.clone());
         let scenes_sub = root_dir.join("scenes");
@@ -830,8 +831,32 @@ impl EditorState {
             EditorLayout::TwoByThree => DockWorkspace::unity_two_by_three_layout(),
             EditorLayout::Tall => DockWorkspace::unity_tall_layout(),
             EditorLayout::Wide => DockWorkspace::unity_wide_layout(),
+            EditorLayout::CodeChat => DockWorkspace::code_chat_layout(),
         };
+        self.sync_code_layout_focus();
         self.log("INFO", format!("Switched Unity layout -> {}", layout.label()));
+    }
+
+    fn sync_code_layout_focus(&mut self) {
+        self.play_restore.pre_play_code = false;
+        if self.play_restore.pre_play_maximized.is_some() {
+            self.play_restore.pre_play_maximized = Some(self.dock.maximized.clone());
+        }
+        let code = self.dock.is_tab_active("code_editor");
+        let chat = self.dock.is_tab_active("copilot");
+        if code && chat && !self.dock.is_tab_active("scene_view") && !self.dock.is_tab_active("game_view") {
+            self.ime_preedit.clear();
+            crate::controls_ctx::sync_focus_panel_from_tab(self, "code_editor");
+            return;
+        }
+        if !code && self.focused_input == FocusedInput::CodeEditor || !chat && self.focused_input == FocusedInput::AgentPrompt {
+            self.focused_input = FocusedInput::None;
+            self.ime_preedit.clear();
+        }
+        if !code && self.focus_panel == FocusPanel::CodeEditor {
+            let tab = ["scene_view", "game_view", "hierarchy", "project", "inspector", "console"].into_iter().find(|id| self.dock.is_tab_active(id));
+            crate::controls_ctx::sync_focus_panel_from_tab(self, tab.unwrap_or("scene_view"));
+        }
     }
 
     pub fn open_dock_panel(&mut self, id: &str, title: &str, siblings: &[&str]) {

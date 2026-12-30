@@ -1,4 +1,4 @@
-//! Standard Unity Editor workspace presets (`Default`, `2 by 3`, `Tall`, `Wide`) + `DockWorkspace` unit tests.
+//! Built-in workspace presets and docking tests.
 
 use crate::dock::{DockNode, DockTab, DockWorkspace, SplitAxis};
 
@@ -136,6 +136,28 @@ impl DockWorkspace {
                 first: Box::new(left_mid),
                 second: Box::new(right),
             },
+            floating: Vec::new(),
+            maximized: None,
+            next_floating_id: 2,
+        }
+    }
+
+    /// The Code panel already owns the project explorer. Keep Chat in a separate full-height pane.
+    pub fn code_chat_layout() -> Self {
+        let code = DockNode::Tabs {
+            tabs: vec![
+                DockTab::new("code_editor", "Code", true),
+                DockTab::new("scene_view", "Scene", false),
+                DockTab::new("game_view", "Game", true),
+            ],
+            active: 0,
+        };
+        let chat = DockNode::Tabs {
+            tabs: vec![DockTab::new("copilot", "AI Chat", true), DockTab::new("inspector", "Inspector", true)],
+            active: 0,
+        };
+        Self {
+            main: DockNode::Split { axis: SplitAxis::Horizontal, ratio: 0.74, first: Box::new(code), second: Box::new(chat) },
             floating: Vec::new(),
             maximized: None,
             next_floating_id: 2,

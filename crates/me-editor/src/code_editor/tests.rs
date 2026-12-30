@@ -407,6 +407,36 @@ fn focused_keyboard_and_ime_save_the_script_and_keep_scene_dirty() {
 }
 
 #[test]
+fn code_chat_play_restores_the_editor_and_respects_layout_changes() {
+    use crate::state::EditorLayout;
+
+    let mut editor = Editor::new();
+    editor.open("draft.ts", "// original");
+    editor.text("draft");
+    let state = &mut editor.state;
+    state.apply_layout(EditorLayout::CodeChat);
+    for maximize in [false, true] {
+        state.game_maximize_on_play = maximize;
+        state.enter_play_mode(&mut editor.app);
+        assert!(state.is_playing && state.dock.is_tab_active("game_view"));
+        assert_ne!(state.focused_input, FocusedInput::CodeEditor);
+        state.exit_play_mode(&mut editor.app);
+        assert!(state.dock.is_tab_active("code_editor") && state.dock.is_tab_active("copilot"));
+        assert_eq!(state.focused_input, FocusedInput::CodeEditor);
+        assert!(state.code.pending(&Default::default()).is_some());
+    }
+
+    state.enter_play_mode(&mut editor.app);
+    state.apply_layout(EditorLayout::Default);
+    state.exit_play_mode(&mut editor.app);
+    assert!(state.dock.is_tab_active("scene_view") && !state.dock.is_tab_active("code_editor"));
+    state.enter_play_mode(&mut editor.app);
+    state.apply_layout(EditorLayout::CodeChat);
+    state.exit_play_mode(&mut editor.app);
+    assert!(state.dock.is_tab_active("code_editor") && state.dock.is_tab_active("copilot"));
+}
+
+#[test]
 fn explorer_preserves_maximized_code_and_reveals_it_from_another_maximized_panel() {
     let mut editor = Editor::new();
     let first = editor.open("first.ts", "let one = 1;");

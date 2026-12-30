@@ -412,11 +412,11 @@ fn run_command(
             state.set_camera_preset(None, app);
         }
 
-        // Layouts
         "Layout_Default" => state.apply_layout(EditorLayout::Default),
         "Layout_TwoByThree" => state.apply_layout(EditorLayout::TwoByThree),
         "Layout_Tall" => state.apply_layout(EditorLayout::Tall),
         "Layout_Wide" => state.apply_layout(EditorLayout::Wide),
+        "Layout_CodeChat" => state.apply_layout(EditorLayout::CodeChat),
         "LayoutProfilesBtn" => crate::state::game_layout::profiles::open(state, app),
         "ExtensionsBtn" => crate::extensions::open(state, app),
         "SaveCustomLayoutBtn" => state.save_custom_layout(),

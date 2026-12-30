@@ -19,6 +19,9 @@ const REVEAL: &str = "CodeExplorerReveal";
 const DIRECTORY: &str = "CodeExplorerDir_";
 const FILE: &str = "CodeExplorerFile_";
 const OPEN: &str = "CodeExplorerOpen_";
+const OPEN_FILES: &str = "CodeExplorerOpenFiles";
+const ATTACH_FILE: &str = "CodeExplorerAttachFile_";
+const ATTACH_OPEN: &str = "CodeExplorerAttachOpen_";
 const COMPACT: f32 = 620.0;
 const RAIL: f32 = 30.0;
 const SIDEBAR: f32 = 208.0;
@@ -27,6 +30,7 @@ const SIDEBAR: f32 = 208.0;
 pub(super) struct State {
     compact: Cell<bool>,
     hidden: bool,
+    open_files_collapsed: bool,
     overlay: Cell<bool>,
     catalog: RefCell<Catalog>,
     offset: Cell<f32>,
@@ -84,6 +88,10 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f
 pub(super) fn press(state: &mut EditorState, app: &mut App, name: &str) -> bool {
     if !name.starts_with("CodeExplorer") { return false; }
     if state.code.close || state.code.reload { return true; }
+    if let Some(relative) = name.strip_prefix(ATTACH_FILE).or_else(|| name.strip_prefix(ATTACH_OPEN)) {
+        attach(state, Path::new(relative), name.starts_with(ATTACH_OPEN));
+        return true;
+    }
     let explorer = &mut state.code.explorer;
     let open = explorer.open();
     let catalog = explorer.catalog.get_mut();
@@ -92,6 +100,11 @@ pub(super) fn press(state: &mut EditorState, app: &mut App, name: &str) -> bool 
         OPEN_EMPTY if state.code.docs.is_empty() && !open => explorer.toggle(),
         PROJECT if catalog.is_current(state.asset_index_revision, &state.project_root, &state.assets_root) => catalog.toggle(Path::new("")),
         REVEAL => explorer.reveal.set(true),
+        OPEN_FILES if !state.code.docs.is_empty() => {
+            explorer.open_files_collapsed = !explorer.open_files_collapsed;
+            let offset = if explorer.open_files_collapsed { (explorer.offset.get() - state.code.docs.len() as f32).max(0.0) } else { 0.0 };
+            explorer.offset.set(offset);
+        }
         _ => {
             if let Some(index) = name.strip_prefix(OPEN).and_then(|index| index.parse::<usize>().ok()).filter(|&index| index < state.code.docs.len()) {
                 explorer.dismiss_overlay();
@@ -104,9 +117,7 @@ pub(super) fn press(state: &mut EditorState, app: &mut App, name: &str) -> bool 
                     let path = state.project_root.join(relative);
                     explorer.dismiss_overlay();
                     if is_text(&path) {
-                        if let Some(parent) = path.parent()
-                            && let Some(_pins) = pin_directories(&state.project_root, parent)
-                            && let Ok(_file) = me_project::open_plain_file(&path, false, false) {
+                        if let Some((_pins, _file)) = pin_file(&state.project_root, &path) {
                             super::open(state, &path);
                         } else { unavailable(state, relative); }
                     } else {
@@ -120,6 +131,26 @@ pub(super) fn press(state: &mut EditorState, app: &mut App, name: &str) -> bool 
     }
     super::focus(state);
     true
+}
+
+fn attach(state: &mut EditorState, relative: &Path, open: bool) {
+    if state.agent_busy() { return; }
+    let path = state.project_root.join(relative);
+    if asset_path(&state.project_root, &state.assets_root, &path) != Some(relative) || !is_text(&path) { return; }
+    let current = if open { state.code.docs.iter().any(|doc| doc.path == path) } else {
+        let catalog = state.code.explorer.catalog.borrow();
+        catalog.is_current(state.asset_index_revision, &state.project_root, &state.assets_root) && catalog.files.contains_key(relative)
+    };
+    if !current { return; }
+    if let Some((_pins, _file)) = pin_file(&state.project_root, &path) {
+        super::assistant::attach_file(state, &path);
+    } else { unavailable(state, relative); }
+}
+
+fn pin_file(root: &Path, path: &Path) -> Option<(Vec<File>, File)> {
+    let pins = pin_directories(root, path.parent()?)?;
+    let file = me_project::open_plain_file(path, false, false).ok()?;
+    Some((pins, file))
 }
 
 fn asset_path<'a>(project: &Path, mount: &Path, path: &'a Path) -> Option<&'a Path> {
