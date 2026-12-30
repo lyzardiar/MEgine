@@ -3,6 +3,8 @@ use me_base::AssetGuid;
 use std::path::Path;
 
 #[cfg(feature = "surface-shader")]
+pub mod graph;
+#[cfg(feature = "surface-shader")]
 mod index;
 #[cfg(feature = "surface-shader")]
 mod program;
