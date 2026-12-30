@@ -11,6 +11,7 @@ function fixture() {
     const controllers = new Map([[external, { enabled: false, movement: null }]]);
     const calls = [];
     let active = null;
+    let resolveField;
     const behaviour = new Behaviour();
     behaviour.gameObject = Behaviour.__mengine_object(owner, {
         context() {
@@ -18,7 +19,7 @@ function fixture() {
             return active;
         },
         components(entity) { return entity === owner ? [behaviour] : []; },
-    });
+    }, bind => { resolveField = bind; });
     function enter(token) {
         const context = {
             hasCharacterController3D(target) { return invoke("has", target, () => controllers.has(target)); },
@@ -32,8 +33,21 @@ function fixture() {
         }
         active = context;
     }
-    return { behaviour, owner, external, controllers, calls, enter, leave: () => { active = null; } };
+    return { behaviour, owner, external, controllers, calls, resolveField, enter, leave: () => { active = null; } };
 }
+
+test("serialized controller binding requires no active callback and never queries live physics", () => {
+    const { external, calls, resolveField, enter } = fixture();
+    const controller = resolveField(external, "CharacterController3D");
+    assert(controller instanceof CharacterController3D);
+    assert.equal(controller.gameObject.entity, external);
+    assert.throws(() => resolveField(external, "Transform"), /Unsupported component field type/);
+    assert.throws(() => controller.getMovement(), /No active callback/);
+    assert.deepEqual(calls, []);
+    enter(1);
+    assert.equal(controller.gameObject.getComponent(CharacterController3D), controller);
+    assert.deepEqual(calls, [[1, "has", external]]);
+});
 
 test("component lookup uses constructor identity and current attachment without a script slot", () => {
     const { behaviour, owner, external, controllers, calls, enter } = fixture();
