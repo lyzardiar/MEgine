@@ -104,6 +104,11 @@ impl MaterialTextureBank {
         Self::with_native_plan(gpu, plan, InitialEnvironment::DeferredStudio)
     }
 
+    #[cfg(feature = "surface-shader")]
+    pub(crate) fn for_surface_preview(gpu: &GpuDevice) -> Self {
+        Self::with_layout(gpu, TextureLayout { sizes: [1; 4], layers: [1; 4] }, false, InitialEnvironment::DeferredStudio)
+    }
+
     fn with_native_plan(gpu: &GpuDevice, plan: Option<MaterialTexturePlan>, environment: InitialEnvironment<'_>) -> Self {
         let device_max = gpu.device.limits().max_texture_array_layers;
         let software = gpu.caps.is_software;

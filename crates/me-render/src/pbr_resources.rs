@@ -459,6 +459,17 @@ impl SharedPipelines {
         output_format: wgpu::TextureFormat,
         env_sampler: wgpu::Sampler,
     ) -> Self {
+        let local_sh_size = if gpu.caps.is_software { LOCAL_SHADOW_SIZE_SW } else { LOCAL_SHADOW_SIZE_HW };
+        Self::with_local_shadow_size(gpu, output_format, env_sampler, local_sh_size)
+    }
+
+    #[cfg(feature = "surface-shader")]
+    pub(crate) fn for_surface_preview(gpu: &GpuDevice, output_format: wgpu::TextureFormat, env_sampler: wgpu::Sampler) -> Self {
+        // Forward shading still binds a depth array when the preview disables shadows.
+        Self::with_local_shadow_size(gpu, output_format, env_sampler, 1)
+    }
+
+    fn with_local_shadow_size(gpu: &GpuDevice, output_format: wgpu::TextureFormat, env_sampler: wgpu::Sampler, local_sh_size: u32) -> Self {
         let shadow_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-shadow"),
             source: wgpu::ShaderSource::Wgsl(shadow_wgsl().into()),
@@ -503,7 +514,6 @@ impl SharedPipelines {
         let local_shadow_vp_bufs = std::array::from_fn(|slot| {
             std::array::from_fn(|face| make_vp_buf(&format!("me-render-local-shadow-vp{slot}-{face}")))
         });
-        let local_sh_size = if gpu.caps.is_software { LOCAL_SHADOW_SIZE_SW } else { LOCAL_SHADOW_SIZE_HW };
         let local_shadow_tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("me-render-local-shadow-array"),
             size: wgpu::Extent3d {

@@ -23,6 +23,13 @@ use std::collections::HashMap;
 
 const MAX_IDLE_BLOOM_BYTES: u64 = 8 << 20;
 
+#[derive(Default)]
+pub(super) struct UrpOutput {
+    pub(super) linear_capture: bool,
+    #[cfg(feature = "surface-shader")]
+    pub(super) required_surface: Option<[u8; 32]>,
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -164,6 +171,8 @@ impl SceneRenderer {
     pub(crate) fn render_urp_with_hud(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, debug: Option<&mut dyn FrameDebug3d>, hud: Option<(CanvasPaint<'_>, &mut Frame2dStats)>)
         -> Result<Option<crate::GeometryFrameStats>, ()>
     {
+        #[cfg(feature = "surface-shader")]
+        if self.surface_preview.is_some() { return Err(()); }
         if plan.is_some_and(|plan| plan.target_size() != target.size || !Arc::ptr_eq(&plan.resources.generation, &self.frame_debug_resources)) {
             return Err(());
         }
@@ -171,13 +180,13 @@ impl SceneRenderer {
             return Ok(None);
         }
         let auto_plan = (plan.is_none() && !scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
-        Ok(self.encode_urp(scene, target, plan.or(auto_plan.as_ref()), debug, false, hud))
+        Ok(self.encode_urp(scene, target, plan.or(auto_plan.as_ref()), debug, UrpOutput::default(), hud))
     }
 
     #[cfg(all(feature = "env-ibl", feature = "ron-format", not(target_arch = "wasm32")))]
     pub(crate) fn render_urp_probe(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>) {
         let plan = (!scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
-        self.encode_urp(scene, target, plan.as_ref(), None, true, None);
+        self.encode_urp(scene, target, plan.as_ref(), None, UrpOutput { linear_capture: true, ..Default::default() }, None);
     }
 
     fn lod_mesh_identity(&self, id: u32) -> LodMeshIdentity {
@@ -207,14 +216,22 @@ impl SceneRenderer {
         LodMeshIdentity(hash)
     }
 
-    fn encode_urp(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, mut debug: Option<&mut dyn FrameDebug3d>, linear_capture: bool, hud: Option<(CanvasPaint<'_>, &mut Frame2dStats)>)
+    pub(super) fn encode_urp(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, mut debug: Option<&mut dyn FrameDebug3d>, output: UrpOutput, hud: Option<(CanvasPaint<'_>, &mut Frame2dStats)>)
         -> Option<crate::GeometryFrameStats>
     {
         let FrameTarget { color: target_view, depth: external_depth, size: [width, height], format: output_format } = target;
         me_base::profile_function!();
         use crate::render_cpu_profile::{self, Phase};
         let prepare = Phase::UrpPrepare.enter();
-        self.textures.ensure_environment(&self.gpu);
+        let linear_capture = output.linear_capture;
+        #[cfg(feature = "surface-shader")]
+        let needs_studio_environment = {
+            if self.surface_preview.is_some() != output.required_surface.is_some() { return None; }
+            output.required_surface.is_none()
+        };
+        #[cfg(not(feature = "surface-shader"))]
+        let needs_studio_environment = true;
+        if needs_studio_environment { self.textures.ensure_environment(&self.gpu); }
         let pipelines = Arc::clone(self.shared_pipelines());
         let urp = &scene.pipeline;
         let camera = plan.map_or(&scene.camera, |plan| &plan.camera);
@@ -519,6 +536,15 @@ impl SceneRenderer {
         let surface_pipelines = surface_view.map(|view| view.into_pipelines()).unwrap_or_default();
         #[cfg(not(feature = "surface-shader"))]
         let surface_pipelines = Vec::new();
+        #[cfg(feature = "surface-shader")]
+        if let Some(key) = output.required_surface
+            && !super::surface_preview::uses_requested_surface(scene, &packets, surface_pipelines.len(), key)
+        {
+            self.scratch_gpu_objs = gpu_objs;
+            packets.clear();
+            self.scratch_packets = packets;
+            return None;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let mut forward_prewarm = if prepare.is_active() && render_cpu_profile::wants_forward_prewarm()
             && !debug.as_ref().is_some_and(|capture| capture.captures_draw_events()) {

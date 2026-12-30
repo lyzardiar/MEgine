@@ -8,7 +8,7 @@ use std::{collections::HashMap, sync::{Arc, Mutex, MutexGuard, OnceLock}};
 
 type ShaderKey = [u8; 32];
 type Variant = (bool, ForwardMode, bool);
-type Attempt = Arc<OnceLock<Option<Arc<DebugPipeline>>>>;
+type Attempt = Arc<OnceLock<Result<Arc<DebugPipeline>, String>>>;
 
 struct Shader {
     program: Arc<Program>,
@@ -26,6 +26,13 @@ impl SurfacePipelines {
         let mut shaders = self.shaders.lock().unwrap();
         shaders.retain(|_, shader| Arc::strong_count(&shader.program) > 1);
         SurfaceView { assignments, shaders, slots: HashMap::new(), pipelines: Vec::new() }
+    }
+
+    pub(crate) fn take_failure(&self, key: ShaderKey) -> Option<String> {
+        let mut shaders = self.shaders.lock().unwrap();
+        let error = shaders.get(&key)?.variants.values().find_map(|attempt| attempt.get()?.as_ref().err()).cloned()?;
+        shaders.remove(&key);
+        Some(error)
     }
 }
 
@@ -48,7 +55,7 @@ impl SurfaceView<'_> {
                 compile(gpu, forward, key, shader.program.hook(), &mut shader.module, variant, Arc::clone(&attempt));
                 attempt
             });
-            let pipeline = attempt.get()?.as_ref()?;
+            let pipeline = attempt.get()?.as_ref().ok()?;
             let index = self.pipelines.len();
             self.pipelines.push(Arc::clone(pipeline));
             Some(index)
@@ -73,10 +80,10 @@ fn compile(gpu: &GpuDevice, forward: &ForwardPipelines, key: ShaderKey, hook: &s
     let publish = async move {
         let errors = [internal.await, oom.await, validation.await];
         let pipeline = if let Some(error) = errors.into_iter().flatten().next() {
-            tracing::warn!(shader = ?key, ?variant, %error, "Using built-in PBR after surface shader pipeline failure");
-            None
+            tracing::warn!(shader = ?key, ?variant, %error, "Surface shader pipeline creation failed");
+            Err(error.to_string())
         } else {
-            Some(Arc::new(pipeline))
+            Ok(Arc::new(pipeline))
         };
         let _ = result.set(pipeline);
     };
@@ -84,4 +91,32 @@ fn compile(gpu: &GpuDevice, forward: &ForwardPipelines, key: ShaderKey, hook: &s
     pollster::block_on(publish);
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_futures::spawn_local(publish);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_asset::surface_shader::graph::{Graph, Kind, compile_graph};
+
+    #[test]
+    fn surface_preview_consumes_a_failed_shader_and_can_retry_its_key() {
+        let mut graph = Graph::default();
+        let program = Arc::new(compile_graph(&graph).unwrap().program);
+        graph.nodes[0].kind = Kind::Color([1.0, 0.0, 0.0]);
+        let other = Arc::new(compile_graph(&graph).unwrap().program);
+        let key = program.key();
+        let other_key = other.key();
+        let attempt = Attempt::default();
+        assert!(attempt.set(Err("pipeline rejected".into())).is_ok());
+        let shader = |program, variants| Shader { program, module: None, variants };
+        let surfaces = SurfacePipelines { shaders: Mutex::new(HashMap::from([
+            (key, shader(program, HashMap::from([((false, ForwardMode::Opaque, false), attempt)]))),
+            (other_key, shader(other, HashMap::new())),
+        ])) };
+
+        assert_eq!(surfaces.take_failure(key).as_deref(), Some("pipeline rejected"));
+        let shaders = surfaces.shaders.lock().unwrap();
+        assert!(!shaders.contains_key(&key));
+        assert!(shaders.contains_key(&other_key));
+    }
 }

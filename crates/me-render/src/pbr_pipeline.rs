@@ -34,6 +34,8 @@ mod project_texture_tests;
 mod background_tests;
 mod csm;
 mod urp;
+#[cfg(feature = "surface-shader")]
+mod surface_preview;
 mod dynamic_occlusion;
 mod visibility;
 pub(crate) mod shadow_cache;
@@ -501,6 +503,8 @@ pub struct SceneRenderer {
     particle_pipelines_3d: [Option<Arc<crate::particle_3d_frame::ParticlePipelines3D>>; 2],
     pipelines: Option<Arc<SharedPipelines>>,
     pipeline_format: wgpu::TextureFormat,
+    #[cfg(feature = "surface-shader")]
+    surface_preview: Option<surface_preview::SurfacePreview>,
     textures: MaterialTextureBank,
     pub(crate) environment_revision: u64,
     material_sampler_off: OnceLock<wgpu::Sampler>,
@@ -588,18 +592,31 @@ impl SceneRenderer {
         } else {
             (256 * 1024 * 1024, 128 * 1024 * 1024)
         };
+        Self::with_builtin_meshes(gpu, output_format, create_textures, prebuild_pipelines, (vb_cap, ib_cap), Self::prepare_builtin_meshes())
+    }
+
+    fn prepare_builtin_meshes() -> impl Iterator<Item = (&'static str, CookedMesh, Vec<u32>)> {
+        builtin_meshes().into_iter().map(|(name, mesh)| {
+            let wire = extract_wireframe_indices(&mesh.indices);
+            (name, mesh, wire)
+        })
+    }
+
+    fn with_builtin_meshes(
+        gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat, create_textures: impl FnOnce(&GpuDevice) -> MaterialTextureBank,
+        prebuild_pipelines: bool, (vb_cap, ib_cap): (u64, u64), builtins: impl IntoIterator<Item = (&'static str, CookedMesh, Vec<u32>)>,
+    ) -> Self {
         let mut mega = MegaBuffer::new(&gpu, vb_cap, ib_cap);
         let mut meshes = Vec::new();
         let mut wire_meshes = Vec::new();
         let mut mesh_meta = Vec::new();
         let mut mesh_index_fingerprints = Vec::new();
         let mut pick_meshes = Vec::new();
-        for (name, builtin) in builtin_meshes() {
+        for (name, builtin, wire_idx) in builtins {
             let id = meshes.len() as u32;
             let alloc = mega
                 .allocate_mesh(&gpu, bytemuck::cast_slice(&builtin.vertices), std::mem::size_of::<CookedVertex>(), &builtin.indices)
                 .expect("builtin mesh fits");
-            let wire_idx = extract_wireframe_indices(&builtin.indices);
             let wire_alloc = mega
                 .allocate_mesh(&gpu, &[], std::mem::size_of::<CookedVertex>(), &wire_idx)
                 .expect("builtin wire fits");
@@ -636,6 +653,8 @@ impl SceneRenderer {
             particle_pipelines_3d: [None, None],
             pipelines: None,
             pipeline_format: output_format,
+            #[cfg(feature = "surface-shader")]
+            surface_preview: None,
             textures,
             reflection_probe: None,
             reflection_probe_scene: None,
@@ -682,9 +701,14 @@ impl SceneRenderer {
     }
 
     fn shared_pipelines(&mut self) -> &Arc<SharedPipelines> {
-        self.pipelines.get_or_insert_with(|| Arc::new(SharedPipelines::new(
-            &self.gpu, self.pipeline_format, self.textures.env_sampler.clone(),
-        )))
+        self.pipelines.get_or_insert_with(|| {
+            let env_sampler = self.textures.env_sampler.clone();
+            #[cfg(feature = "surface-shader")]
+            if self.surface_preview.is_some() {
+                return Arc::new(SharedPipelines::for_surface_preview(&self.gpu, self.pipeline_format, env_sampler));
+            }
+            Arc::new(SharedPipelines::new(&self.gpu, self.pipeline_format, env_sampler))
+        })
     }
 
     /// Cached project layers expire when the texture bank is reset or this renderer is dropped.
