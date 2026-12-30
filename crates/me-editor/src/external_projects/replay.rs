@@ -160,12 +160,10 @@ fn verify(fixture: &Path, native: &Path, out: &Path) -> Result<PathBuf, String> 
     rejected(&mut registry, "ADAPTER_DISABLED")?;
     let native_copy = out.join("native");
     copy_fixture(native, &native_copy)?;
-    let project = me_project::Project::open(&native_copy).map_err(err)?;
-    let scene = project.scene(None, me_project::Role::Editor, true).map_err(err)?;
-    require(scene.absolute.is_file(), "MEgine native startup did not resolve a scene")?;
     let args = [OsString::from("--project"), native_copy.as_os_str().to_owned(), OsString::from("--nographics")];
     let startup = crate::project_startup::Startup::parse(&args).map_err(err)?;
-    let state = crate::state::EditorState::for_project(project.root, project.assets);
+    require(startup.scene.as_deref().is_some_and(Path::is_file), "MEgine native startup did not resolve a scene")?;
+    let state = crate::project_startup::editor_state(startup.project);
     crate::project_startup::run_headless(state, startup.scene, startup.reporter, None).map_err(err)?;
     crate::external_project_ui::verify(&fixture, &native_copy)?;
     require(tree_hashes(&fixture)? == baseline_before, "Creator baseline file list or content changed")?;

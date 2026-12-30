@@ -19,7 +19,7 @@ pub(super) fn prepare(state: &mut EditorState, root: &Path, headless: bool) -> O
     let result = (|| -> me_project::Result<Replacement> {
         let startup = crate::project_startup::Startup::parse(&args)?;
         let project = startup.project.expect("--project resolved the project");
-        let mut next = EditorState::for_startup(Some((project.root, project.assets)), !headless);
+        let mut next = crate::project_startup::editor_state_with(Some(project), !headless);
         if !headless {
             next.native_docks.enabled = state.native_docks.enabled();
             next.ui_scale_factor = state.ui_scale_factor;
