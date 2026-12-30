@@ -213,8 +213,8 @@ pub(crate) fn material_properties(tree: &mut UiTree, state: &EditorState, sec: U
 
 pub(crate) fn mesh_counts(meta: &MeshMetadata, separator: &str) -> String {
     let triangles = if meta.triangle_count == 1 { "triangle" } else { "triangles" };
-    let submeshes = if meta.submesh_count == 1 { "submesh" } else { "submeshes" };
-    format!("{} vertices{separator}{} {triangles}{separator}{} {submeshes}", meta.vertex_count, meta.triangle_count, meta.submesh_count)
+    let sections = if meta.submesh_count == 1 { "mesh section" } else { "mesh sections" };
+    format!("{} vertices{separator}{} {triangles}{separator}{} {sections}", meta.vertex_count, meta.triangle_count, meta.submesh_count)
 }
 
 fn mesh_statistics(tree: &mut UiTree, parent: UiNodeId, meta: Option<&MeshMetadata>) {
@@ -230,7 +230,7 @@ fn mesh_statistics(tree: &mut UiTree, parent: UiNodeId, meta: Option<&MeshMetada
         mesh_counts(meta, ", "),
         format!("Pos · Norm · UV0 · Tan ({} B/vtx){streams}", meta.vertex_stride),
         format!("{space}Center ({:.2}, {:.2}, {:.2})   Size ({:.2}, {:.2}, {:.2})", c[0], c[1], c[2], s[0], s[1], s[2]),
-        format!("Mesh data {:.1} KiB · Slot #{}", meta.vram_bytes as f32 / 1024.0, meta.mesh_id),
+        format!("Mesh data {:.1} KiB · GPU Slot #{}", meta.vram_bytes as f32 / 1024.0, meta.mesh_id),
     ];
     let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
     let width = crate::insp_widgets::inspector_available_width(tree, parent) - left - right - 2.0;

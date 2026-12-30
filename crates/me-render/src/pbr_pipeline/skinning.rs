@@ -192,6 +192,7 @@ impl SceneRenderer {
             // The scene will bind the new source image during assembly, even for
             // texture-only edits that keep the same mesh ID.
             self.model_materials.unbind(id);
+            self.mesh_meta[id as usize].submesh_count = 1;
         }
         Ok(staged)
     }
@@ -236,7 +237,7 @@ impl SceneRenderer {
 #[cfg(test)]
 mod reimport_tests {
     use super::*;
-    use me_asset::gltf_skin::{CookedJoint, CookedJointPose};
+    use me_asset::gltf_skin::{CookedJoint, CookedJointPose, GltfMaterialSection};
     use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 
     fn model(extent: f32, valid_stream: bool) -> Arc<CookedGltfModel> {
@@ -256,7 +257,12 @@ mod reimport_tests {
             }],
             clips: Vec::new(),
         };
-        Arc::new(CookedGltfModel { mesh, skin: Some(Ok(skin)), material: Default::default(), materials: Vec::new(), sections: Vec::new(), warnings: Vec::new() })
+        Arc::new(CookedGltfModel {
+            mesh, skin: Some(Ok(skin)), material: Default::default(), materials: vec![Default::default(); 2],
+            sections: vec![GltfMaterialSection { first_index: 0, index_count: 3, material_slot: 0 },
+                           GltfMaterialSection { first_index: 3, index_count: 3, material_slot: 1 }],
+            warnings: Vec::new(),
+        })
     }
 
     #[test]
@@ -273,6 +279,11 @@ mod reimport_tests {
         let snapshot = |renderer: &SceneRenderer| (renderer.mega_buffer.cursors(),
             renderer.skin_vertex_bytes_used(), renderer.all_meshes().len());
         let original = snapshot(&renderer);
+        renderer.bind_model_sections(first, &source).unwrap();
+        assert_eq!(renderer.mesh_metadata(first).unwrap().submesh_count, 2);
+        assert_eq!(upload(&mut renderer, &source), first);
+        assert_eq!(renderer.mesh_metadata(first).unwrap().submesh_count, 1);
+        assert!(!renderer.model_materials.sections.contains_key(&first));
         for _ in 0..32 {
             assert_eq!(upload(&mut renderer, &model(0.5, true)), first);
         }
@@ -305,15 +316,20 @@ mod reimport_tests {
         PngEncoder::new(&mut png).write_image(&[200, 90, 40, 255], 1, 1, image::ExtendedColorType::Rgba8).unwrap();
         let image = ModelAlbedo::from_encoded(png).unwrap();
         renderer.bind_model_albedo(original[0], Some(&image)).unwrap();
+        renderer.bind_model_sections(original[0], &resident[0].1).unwrap();
+        assert_eq!(renderer.mesh_metadata(original[0]).unwrap().submesh_count, 2);
         let marked = crate::pbr_pipeline::MODEL_SOURCE_ALBEDO as f32;
         let layer = renderer.model_materials.resolve(original[0], marked);
         assert!(layer > 0.0);
         let reused = [(keys[0].clone(), model(0.5, true)), (keys[1].clone(), model(0.8, false))];
         assert!(renderer.reimport_model_geometry(&reused, "Arm", path).is_err());
         assert_eq!(renderer.model_materials.resolve(original[0], marked), layer);
+        assert_eq!(renderer.mesh_metadata(original[0]).unwrap().submesh_count, 2);
+        assert!(renderer.model_materials.sections.contains_key(&original[0]));
         let changed = [(keys[0].clone(), model(0.7, true)), (keys[1].clone(), model(0.8, false))];
         let error = renderer.reimport_model_geometry(&changed, "Arm", path).unwrap_err();
         assert!(error.contains("Could not upload GPU geometry"), "{error}");
+        assert_eq!(renderer.mesh_metadata(original[0]).unwrap().submesh_count, 2);
         assert_eq!(keys.each_ref().map(|key| renderer.skinned_mesh_id(key)), [Some(original[0]), Some(original[1])]);
         assert_eq!(renderer.all_meshes().len(), slots);
         assert_eq!(renderer.mega_buffer.cursors(), cursors);

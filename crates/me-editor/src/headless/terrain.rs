@@ -163,6 +163,10 @@ fn replay(output: &Path, root: &Path, report: &mut Value) -> Result {
     let meta = crate::mesh_inspector::resolve_mesh_meta(&editor.state, mesh).ok_or("Missing terrain mesh metadata")?;
     require(meta.vertex_count > 0 && !meta.is_builtin && find_named_rect(&tree, "MeshFilterCard").is_some()
         && find_named_rect(&tree, "MeshFilterCard::missing").is_none(), "Inspector did not show the imported mesh statistics")?;
+    let sections = header["meshes"][0]["primitives"].as_array().ok_or("Missing terrain primitives")?.len();
+    require(sections == 3 && meta.submesh_count as usize == sections
+        && tree.iter().any(|(_, node)| node.name == "MeshFilterCard::l0" && matches!(&node.kind, me_ui::WidgetKind::Label { text, .. } if text.contains("3 mesh sections"))),
+        "Inspector did not show the ground, bark and needle sections")?;
     let counts = format!("{}v · {}t", meta.vertex_count, meta.triangle_count);
     require(tree.iter().any(|(_, node)| node.name == "PreviewFooter::lbl" && node.accessible_label.as_ref().is_some_and(|text| text.contains(&counts))),
         "Preview footer does not describe the imported terrain")?;
@@ -170,7 +174,7 @@ fn replay(output: &Path, root: &Path, report: &mut Value) -> Result {
     game.save(output.join("04-game.png"))?;
     report["captures"].as_array_mut().unwrap().push(json!("04-game.png"));
     report["stats"] = json!({"cells": CELLS, "vertices": (CELLS + 1).pow(2), "triangles": 2 * CELLS.pow(2),
-        "trees": trees, "model_guid": asset.guid.to_string(), "ray_height_m": ray_height, "preview_pixels": pixels, "outline_segments": outlines.len()});
+        "trees": trees, "mesh_slot": mesh, "mesh_sections": meta.submesh_count, "model_guid": asset.guid.to_string(), "ray_height_m": ray_height, "preview_pixels": pixels, "outline_segments": outlines.len()});
     report["checks"] = json!({"native_inspector": true, "prepare_no_asset_write": true, "single_scene_transaction": true,
         "undo_redo": true, "saved_reopened": true, "collider_raycast": true, "render_binding": true, "mesh_inspector": true, "wire_coverage": true});
     Ok(())

@@ -59,6 +59,7 @@ impl Importer {
     }
 
     fn skin(&self) -> Option<&CookedSkin> { self.cooked.skin.as_ref()?.as_ref().ok() }
+    fn section_count(&self) -> u32 { self.cooked.sections.len().max(1) as u32 }
     fn duration(&self) -> f32 { self.skin().and_then(|skin| skin.clips.get(self.clip)).map_or(0.0, |clip| clip.duration) }
     fn time(&self) -> f32 { self.pose.as_ref().map_or(0.0, |(_, _, sampler)| sampler.current_time) }
 
@@ -163,7 +164,10 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
         }
     }
     if inspected.is_none() && let Some(meta) = model.mesh_id.and_then(|id| renderer.mesh_metadata(id)) {
-        *inspected = Some((path.to_owned(), meta.clone()));
+        // Project can preview new materials on a slot that still uses the scene's previous bindings.
+        let mut preview = meta.clone();
+        preview.submesh_count = model.section_count();
+        *inspected = Some((path.to_owned(), preview));
     }
 }
 
@@ -326,6 +330,7 @@ pub(crate) fn metadata(state: &EditorState, path: &Path) -> Option<MeshMetadata>
     let cache = state.skin_ui.importer.borrow();
     if let Some((_, _, Ok(model))) = cache.as_ref() {
         let mut meta = MeshMetadata::from_cooked(skinning_3d::UNRESOLVED_MESH, name, Some(model.source.relative.clone()), false, &model.cooked.mesh);
+        meta.submesh_count = model.section_count();
         if model.skin().is_some() { meta = meta.with_skin_stream(); }
         return Some(meta);
     }

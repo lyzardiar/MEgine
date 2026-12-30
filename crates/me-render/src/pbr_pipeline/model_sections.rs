@@ -89,6 +89,7 @@ impl SceneRenderer {
         if model.sections.is_empty() { return Ok(()); }
         if !self.model_materials.sections.contains_key(&mesh) {
             let resident = self.build_model_sections(mesh, model)?;
+            self.mesh_meta[mesh as usize].submesh_count = resident.sections.len() as u32;
             self.model_materials.sections.insert(mesh, resident);
         }
         self.model_materials.sections[&mesh].warning.as_deref().map_or(Ok(()), Err)
@@ -182,6 +183,63 @@ mod tests {
         draw.metallic_roughness_model[3] = super::super::MODEL_SOURCE_ALBEDO as f32;
         assert_eq!(textures.draw_sections(&draw, 1, None, &mut remaining).flatten().count(), 2);
         assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn model_section_counts_follow_resident_bindings_and_texture_resets() {
+        use me_gpu::{GpuDevice, wgpu};
+
+        let gpu = GpuDevice::new_headless(Default::default()).expect("GPU adapter");
+        let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let mut model = CookedGltfModel {
+            mesh: crate::primitives::create_quad_mesh(0.5), skin: None, material: Default::default(),
+            materials: vec![Default::default(); 2],
+            sections: vec![GltfMaterialSection { first_index: 0, index_count: 3, material_slot: 0 },
+                           GltfMaterialSection { first_index: 3, index_count: 3, material_slot: 1 }],
+            warnings: Vec::new(),
+        };
+        let builtin = 5;
+        assert!(renderer.mesh_metadata(builtin).unwrap().is_builtin);
+        renderer.bind_model_sections(builtin, &model).unwrap();
+        assert_eq!(renderer.mesh_metadata(builtin).unwrap().submesh_count, 2);
+
+        let builtin_model = model.clone();
+        model.mesh.indices.extend_from_within(..3);
+        model.sections[1].index_count = 6;
+        let warning = "Base map unavailable: missing.png";
+        model.materials[0].notes.push(warning.into());
+        let mesh = renderer.upload_named_mesh("Parts", None, &model.mesh).expect("mesh upload");
+        let count = |renderer: &SceneRenderer| renderer.mesh_metadata(mesh).unwrap().submesh_count;
+
+        let mut preview_source = model.clone();
+        preview_source.sections[1].index_count = 3;
+        preview_source.sections.push(GltfMaterialSection { first_index: 6, index_count: 3, material_slot: 0 });
+        let mut invalid = model.clone();
+        invalid.sections[1].first_index = 4;
+        assert_eq!(renderer.bind_model_sections(mesh, &invalid), Err("Invalid model material index ranges."));
+        let preview = renderer.preview_model_sections(mesh, &preview_source).unwrap();
+        assert_eq!(preview.resident.sections.len(), 3);
+        assert_eq!(count(&renderer), 1);
+        assert!(!renderer.model_materials.sections.contains_key(&mesh));
+
+        assert_eq!(renderer.bind_model_sections(mesh, &model), Err(warning));
+        assert_eq!(count(&renderer), 2);
+        assert_eq!(renderer.preview_model_sections(mesh, &invalid).err(), Some("Invalid model material index ranges."));
+        let preview = renderer.preview_model_sections(mesh, &preview_source).unwrap();
+        assert_eq!(preview.resident.sections.len(), 3);
+        assert_eq!(renderer.bind_model_sections(mesh, &preview_source), Err(warning));
+        assert_eq!(count(&renderer), 2);
+
+        renderer.configure_textures_for_scene([0; 4], (4, 8, 2, 1));
+        assert_eq!(count(&renderer), 1);
+        assert_eq!(renderer.mesh_metadata(builtin).unwrap().submesh_count, 1);
+        assert!(renderer.model_materials.sections.is_empty());
+        renderer.bind_model_sections(builtin, &builtin_model).unwrap();
+        assert_eq!(renderer.bind_model_sections(mesh, &model), Err(warning));
+        renderer.clear_custom_assets();
+        assert!(renderer.mesh_metadata(mesh).is_none());
+        assert_eq!(renderer.mesh_metadata(builtin).unwrap().submesh_count, 1);
+        assert!(renderer.model_materials.sections.is_empty());
     }
 
     #[test]

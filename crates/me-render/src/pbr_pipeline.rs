@@ -690,6 +690,14 @@ impl SceneRenderer {
     /// Cached project layers expire when the texture bank is reset or this renderer is dropped.
     pub fn material_layer_lifetime(&self) -> std::sync::Weak<()> { Arc::downgrade(&self.material_layers) }
 
+    #[cfg(feature = "assets")]
+    fn reset_model_materials(&mut self) {
+        for &mesh in self.model_materials.sections.keys() {
+            self.mesh_meta[mesh as usize].submesh_count = 1;
+        }
+        self.model_materials = Default::default();
+    }
+
     pub fn clear_custom_assets(&mut self) {
         self.invalidate_frame_debug_resources();
         self.bind_group_cache.lock().unwrap().clear();
@@ -699,13 +707,13 @@ impl SceneRenderer {
         }
         #[cfg(all(feature = "anim", feature = "assets"))]
         { self.skin_meshes = skinning::SkinMeshes::default(); }
+        #[cfg(feature = "assets")]
+        self.reset_model_materials();
         self.meshes.truncate(self.builtin_mesh_count);
         self.wire_meshes.truncate(self.builtin_mesh_count);
         self.mesh_meta.truncate(self.builtin_mesh_count);
         self.mesh_index_fingerprints.truncate(self.builtin_mesh_count);
         self.pick_meshes.truncate(self.builtin_mesh_count);
-        #[cfg(feature = "assets")]
-        { self.model_materials = Default::default(); }
         self.textures.reset_custom_layers();
         self.material_layers = Arc::new(());
     }
@@ -726,7 +734,7 @@ impl SceneRenderer {
         self.invalidate_frame_debug_resources();
         self.bind_group_cache.lock().unwrap().clear();
         #[cfg(feature = "assets")]
-        { self.model_materials = Default::default(); }
+        self.reset_model_materials();
         self.textures.configure_for_scene(&self.gpu, need_albedo, need_normal, need_orm, need_emissive, sizes);
         self.material_layers = Arc::new(());
     }

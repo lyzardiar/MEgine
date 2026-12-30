@@ -18,6 +18,35 @@ fn history(app: &App) -> (usize, usize) {
 }
 
 #[test]
+fn mesh_sections_in_project_preview_do_not_change_the_scene_slot() {
+    let project = stage();
+    let path = static_triangle(project.path(), "Sections");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    doc["materials"].as_array_mut().unwrap().push(json!({"name":"Second"}));
+    let first = doc["meshes"][0]["primitives"][0].clone();
+    let mut second = first.clone();
+    second["material"] = json!(1);
+    doc["meshes"][0]["primitives"] = json!([first, second, first]);
+    fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+
+    let mut state = EditorState::for_project(project.path().to_owned(), project.path().join("assets"));
+    state.focus_panel = FocusPanel::Project;
+    state.selected_asset = Some(path.clone());
+    state.show_material_preview = true;
+    let pending = metadata(&state, &path).unwrap();
+    assert_eq!((pending.mesh_id, pending.submesh_count), (skinning_3d::UNRESOLVED_MESH, 3));
+    let mut gpu = renderer();
+    sync_preview(&state, &mut gpu);
+    let preview = metadata(&state, &path).unwrap();
+    assert_eq!((preview.vertex_count, preview.triangle_count, preview.submesh_count), (9, 3, 3));
+    assert_eq!(gpu.mesh_metadata(preview.mesh_id).unwrap().submesh_count, 1);
+    let app = crate::build_editor_app(true);
+    let tree = inspector(&app, &state, 460.0, 720.0);
+    assert!(tree.iter().any(|(_, node)| node.name.starts_with("GlbMetaCard::counts::")
+        && matches!(&node.kind, WidgetKind::Label { text, .. } if text.contains("3 mesh sections"))));
+}
+
+#[test]
 fn audit_route_project_model_clicks_switch_geometry_and_refresh_external_buffer() {
     use me_ui::dock::{DockNode, DockTab, SplitAxis};
     let project = stage();
