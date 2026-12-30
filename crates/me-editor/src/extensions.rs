@@ -12,7 +12,10 @@ use winit::{keyboard::KeyCode, window::Window};
 pub(crate) use ui::{build, height};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Confirm { Enable, Remove }
+enum Confirm { Enable, Remove, Rollback }
+
+#[derive(Clone, Copy)]
+enum Picker { Install, Upgrade }
 
 pub(crate) struct Manager {
     project: PathBuf,
@@ -22,7 +25,7 @@ pub(crate) struct Manager {
     index: usize,
     confirm: Option<Confirm>,
     details: Option<ui::Details>,
-    picker: bool,
+    picker: Option<Picker>,
     message: String,
     error: bool,
 }
@@ -41,12 +44,13 @@ impl Manager {
     fn load(project: &Path, directory: Option<PathBuf>) -> Self {
         let result = directory.as_deref().ok_or_else(|| "No absolute user data folder is available.".to_owned()).and_then(|dir| Registry::load(dir, project));
         let (registry, message) = match result { Ok(registry) => (Some(registry), String::new()), Err(error) => (None, diagnostic(error)) };
-        Self { project: project.into(), directory, error: registry.is_none(), registry, grants: HashSet::new(), index: 0, confirm: None, details: None, picker: false, message }
+        Self { project: project.into(), directory, error: registry.is_none(), registry, grants: HashSet::new(), index: 0, confirm: None, details: None, picker: None, message }
     }
 
     fn ready(&self) -> bool { self.registry.is_some() }
     fn len(&self) -> usize { self.registry.as_ref().map_or(0, |r| r.items().len()) }
     fn current(&self) -> Option<&Package> { self.registry.as_ref()?.items().get(self.index) }
+    fn previous(&self) -> Option<&Package> { self.registry.as_ref()?.previous(self.index) }
     fn enabled(&self) -> bool { self.current().is_some_and(|p| self.grants.contains(&p.manifest.id)) }
 
     fn report(&mut self, result: Result<String, String>) {
@@ -60,7 +64,7 @@ impl Manager {
             self.registry = None;
             self.grants.clear();
             self.confirm = None;
-            self.picker = false;
+            self.picker = None;
             return Err(error);
         }
         Ok(())
@@ -71,6 +75,15 @@ impl Manager {
         self.check()?;
         self.index = self.registry.as_mut().unwrap().install(&path)?;
         Ok("Installed. Review permissions before enabling.".into())
+    }
+
+    fn upgrade(&mut self, directory: Option<PathBuf>) -> Result<String, String> {
+        let Some(path) = directory else { return Ok("Upgrade canceled.".into()); };
+        self.check()?;
+        let id = self.current().ok_or("No extension selected.")?.manifest.id.clone();
+        self.registry.as_mut().unwrap().upgrade(self.index, &path)?;
+        self.grants.remove(&id);
+        Ok("Upgraded. Review permissions before enabling.".into())
     }
 
     fn run(&mut self, state: &mut EditorState, app: &App) -> Result<String, String> {
@@ -102,6 +115,11 @@ impl Manager {
             self.grants.insert(id);
             return Ok("Enabled for this session. Run the command when ready.".into());
         }
+        if confirm == Confirm::Rollback {
+            self.registry.as_mut().unwrap().rollback(self.index)?;
+            self.grants.remove(&id);
+            return Ok("Restored the previous version. Review permissions before enabling.".into());
+        }
         self.grants.remove(&id);
         self.registry.as_mut().unwrap().remove(self.index)?;
         self.index = self.index.min(self.len().saturating_sub(1));
@@ -123,7 +141,9 @@ impl Manager {
         match action {
             "ExtensionPrev" if self.index > 0 => self.index -= 1,
             "ExtensionNext" if self.index + 1 < self.len() => self.index += 1,
-            "ExtensionInstall" if self.ready() => self.picker = true,
+            "ExtensionInstall" if self.ready() => self.picker = Some(Picker::Install),
+            "ExtensionUpgrade" if self.current().is_some() => self.picker = Some(Picker::Upgrade),
+            "ExtensionRollback" if self.previous().is_some() => self.confirm = Some(Confirm::Rollback),
             "ExtensionEnable" if self.current().is_some() && !self.enabled() => self.confirm = Some(Confirm::Enable),
             "ExtensionRemove" if self.current().is_some() => self.confirm = Some(Confirm::Remove),
             "ExtensionDisable" if self.enabled() => {
@@ -179,7 +199,7 @@ pub(crate) fn open(state: &mut EditorState, app: &mut App) {
     if let Some(manager) = &mut state.tools.extensions && manager.project == state.project_root {
         manager.confirm = None;
         manager.details = None;
-        manager.picker = false;
+        manager.picker = None;
         if !manager.ready() { **manager = Manager::load(&state.project_root, manager.directory.take()); }
         else if let Err(error) = manager.check() { manager.report(Err(error)); }
     } else {
@@ -198,16 +218,16 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &App) {
     if matches!(id, "CloseModalBtn" | "ExtensionClose" | "ModalBackdrop") {
         manager.confirm = None;
         manager.details = None;
-        manager.picker = false;
+        manager.picker = None;
         state.active_modal = ActiveModal::None;
     } else if let Some(details) = &mut manager.details {
         if id == "ExtensionBack" { manager.details = None; }
         else { details.navigate(id); }
-    } else if id == "ExtensionDetails" && manager.confirm.is_none() && !manager.picker {
+    } else if id == "ExtensionDetails" && manager.confirm.is_none() && manager.picker.is_none() {
         manager.details = ui::Details::new(&manager);
     } else if id == "ExtensionReload" && !manager.ready() {
         *manager = Manager::load(&state.project_root, manager.directory.take());
-    } else if !manager.picker && manager.ready() && id.starts_with("Extension") {
+    } else if manager.picker.is_none() && manager.ready() && id.starts_with("Extension") {
         manager.action(id, state, app);
     }
     state.tools.extensions = Some(manager);
@@ -236,7 +256,11 @@ pub(crate) fn use_directory(state: &mut EditorState, directory: PathBuf) {
 
 pub(crate) fn poll_with_picker(state: &mut EditorState, picker: impl FnOnce() -> Result<Option<PathBuf>, String>) {
     let Some(manager) = &mut state.tools.extensions else { return; };
-    if !std::mem::take(&mut manager.picker) || state.active_modal != ActiveModal::Extensions || manager.project != state.project_root { return; }
-    let result = picker().and_then(|directory| manager.install(directory));
+    let Some(action) = manager.picker.take() else { return; };
+    if state.active_modal != ActiveModal::Extensions || manager.project != state.project_root { return; }
+    let result = picker().and_then(|directory| match action {
+        Picker::Install => manager.install(directory),
+        Picker::Upgrade => manager.upgrade(directory),
+    });
     manager.report(result);
 }

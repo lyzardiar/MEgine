@@ -12,7 +12,8 @@ const LOCK: &str = "editor-extensions.ron.lock";
 const MAX_PACKAGES: usize = 32;
 const MANIFEST_LIMIT: usize = 8 * 1024;
 const SOURCE_LIMIT: usize = 64 * 1024;
-const INVENTORY_LIMIT: usize = MAX_PACKAGES * (SOURCE_LIMIT + MANIFEST_LIMIT) * 8;
+// Each installed package may have one previous version, including escaped RON text.
+const INVENTORY_LIMIT: usize = 2 * MAX_PACKAGES * (SOURCE_LIMIT + MANIFEST_LIMIT) * 8;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -79,13 +80,32 @@ fn valid_label(text: &str) -> bool {
     })
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Inventory {
     // Reinstalling identical bytes in another window must still invalidate session grants.
     revision: u64,
     #[serde(deserialize_with = "bounded_packages")]
     items: Vec<Package>,
+    #[serde(default, deserialize_with = "bounded_packages", skip_serializing_if = "Vec::is_empty")]
+    previous: Vec<Package>,
+}
+
+impl Inventory {
+    fn validate(&self) -> Result<(), String> {
+        for (index, package) in self.items.iter().enumerate() {
+            package.validate()?;
+            check_duplicate(&self.items[..index], package)?;
+        }
+        for (index, package) in self.previous.iter().enumerate() {
+            package.validate()?;
+            check_duplicate(&self.previous[..index], package)?;
+            let current = self.items.iter().find(|item| item.manifest.id == package.manifest.id)
+                .ok_or("The extension inventory contains an orphaned rollback.")?;
+            check_upgrade(package, current)?;
+        }
+        Ok(())
+    }
 }
 
 fn bounded_packages<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<Package>, D::Error> {
@@ -121,10 +141,7 @@ impl Registry {
         let Some(directory) = paths::Directory::open(directory, &registry.project, false)? else { return Ok(registry); };
         let Some(bytes) = read_inventory(&directory)? else { return Ok(registry); };
         let inventory: Inventory = ron::de::from_bytes(&bytes).map_err(|e| paths::error(&directory.path.join(INVENTORY), e))?;
-        for (index, package) in inventory.items.iter().enumerate() {
-            package.validate()?;
-            check_duplicate(&inventory.items[..index], package)?;
-        }
+        inventory.validate()?;
         registry.snapshot = Some(blake3::hash(&bytes));
         registry.inventory = inventory;
         Ok(registry)
@@ -139,22 +156,56 @@ impl Registry {
 
     pub(super) fn install(&mut self, source_dir: &Path) -> Result<usize, String> {
         if self.items().len() == MAX_PACKAGES { return Err(format!("The extension inventory is full ({MAX_PACKAGES} packages).")); }
-        let source_dir = paths::Directory::open(source_dir, &self.project, false)?
-            .ok_or_else(|| paths::error(source_dir, "extension directory does not exist"))?;
-        let package = Package::read(&source_dir)?;
+        let package = self.read_candidate(source_dir)?;
         check_duplicate(self.items(), &package)?;
-        let mut next = self.items().to_vec();
-        let index = next.len();
-        next.push(package);
+        let mut next = self.inventory.clone();
+        let index = next.items.len();
+        next.items.push(package);
         self.publish(next)?;
         Ok(index)
     }
 
     pub(super) fn remove(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.items().len() { return Err("The selected extension is unavailable.".into()); }
-        let mut next = self.items().to_vec();
-        next.remove(index);
+        let current = self.selected(index)?;
+        let mut next = self.inventory.clone();
+        next.previous.retain(|package| package.manifest.id != current.manifest.id);
+        next.items.remove(index);
         self.publish(next)
+    }
+
+    pub(super) fn previous(&self, index: usize) -> Option<&Package> {
+        let id = &self.items().get(index)?.manifest.id;
+        self.inventory.previous.iter().find(|package| &package.manifest.id == id)
+    }
+
+    pub(super) fn upgrade(&mut self, index: usize, source_dir: &Path) -> Result<(), String> {
+        let current = self.selected(index)?;
+        let candidate = self.read_candidate(source_dir)?;
+        check_upgrade(current, &candidate)?;
+
+        let mut next = self.inventory.clone();
+        next.previous.retain(|package| package.manifest.id != current.manifest.id);
+        next.previous.push(std::mem::replace(&mut next.items[index], candidate));
+        self.publish(next)
+    }
+
+    pub(super) fn rollback(&mut self, index: usize) -> Result<(), String> {
+        let current = self.selected(index)?;
+        let mut next = self.inventory.clone();
+        let previous = next.previous.iter().position(|package| package.manifest.id == current.manifest.id)
+            .ok_or("No previous version is available.")?;
+        next.items[index] = next.previous.remove(previous);
+        self.publish(next)
+    }
+
+    fn selected(&self, index: usize) -> Result<&Package, String> {
+        self.items().get(index).ok_or_else(|| "The selected extension is unavailable.".into())
+    }
+
+    fn read_candidate(&self, source_dir: &Path) -> Result<Package, String> {
+        let source = paths::Directory::open(source_dir, &self.project, false)?
+            .ok_or_else(|| paths::error(source_dir, "extension directory does not exist"))?;
+        Package::read(&source)
     }
 
     fn check_snapshot(&self, directory: Option<&paths::Directory>) -> Result<(), String> {
@@ -165,7 +216,7 @@ impl Registry {
         Ok(())
     }
 
-    fn publish(&mut self, next: Vec<Package>) -> Result<(), String> {
+    fn publish(&mut self, mut inventory: Inventory) -> Result<(), String> {
         self.check()?;
         let directory = paths::Directory::open(&self.directory, &self.project, true)?.ok_or("Could not create the extension inventory directory.")?;
         let path = directory.path.join(INVENTORY);
@@ -177,8 +228,7 @@ impl Registry {
             TryLockError::Error(e) => paths::error(&lock_path, e),
         })?;
         self.check_snapshot(Some(&directory))?;
-        let revision = self.inventory.revision.checked_add(1).ok_or("Extension inventory revision exhausted.")?;
-        let inventory = Inventory { revision, items: next };
+        inventory.revision = self.inventory.revision.checked_add(1).ok_or("Extension inventory revision exhausted.")?;
         let bytes = ron::ser::to_string(&inventory).map_err(|e| paths::error(&path, e))?;
         if bytes.len() > INVENTORY_LIMIT { return Err("The extension inventory exceeds its size limit.".into()); }
         atomic_bytes_checked(&path, &directory.path, bytes.as_bytes(), self.snapshot.is_some(), || {
@@ -193,7 +243,18 @@ impl Registry {
 
 fn check_duplicate(items: &[Package], package: &Package) -> Result<(), String> {
     if items.iter().any(|item| item.manifest.id.eq_ignore_ascii_case(&package.manifest.id)) {
-        return Err(format!("Extension {:?} is already installed. Uninstall it before installing another version.", package.manifest.id));
+        return Err(format!("Extension {:?} is already installed. Use Upgrade Folder to replace it.", package.manifest.id));
+    }
+    Ok(())
+}
+
+fn check_upgrade(current: &Package, candidate: &Package) -> Result<(), String> {
+    if current.manifest.id != candidate.manifest.id {
+        return Err(format!("Expected extension {:?}, found {:?}.", current.manifest.id, candidate.manifest.id));
+    }
+    let version = |manifest: &Manifest| semver::Version::parse(&manifest.version).map_err(|error| error.to_string());
+    if !version(&candidate.manifest)?.cmp_precedence(&version(&current.manifest)?).is_gt() {
+        return Err(format!("Choose a version newer than {}.", current.manifest.version));
     }
     Ok(())
 }
@@ -221,7 +282,7 @@ fn read_file(path: &Path, limit: usize) -> io::Result<(File, Vec<u8>)> {
 fn verify_file(path: &Path, limit: usize, file: &File, bytes: &[u8]) -> Result<(), String> {
     let (current, content) = read_file(path, limit).map_err(|e| paths::error(path, e))?;
     if !same_open_file(file, &current).map_err(|e| paths::error(path, e))? || content != bytes {
-        return Err(paths::error(path, "extension source changed during install"));
+        return Err(paths::error(path, "extension source changed while it was being read"));
     }
     Ok(())
 }

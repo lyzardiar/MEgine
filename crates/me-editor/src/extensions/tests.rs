@@ -179,3 +179,43 @@ fn picker_cancel_close_and_project_switch_do_not_replay_requests_or_grants() {
     assert!(editor.state.tools.extensions.is_none());
     assert_eq!(editor.state.active_modal, ActiveModal::None);
 }
+
+#[test]
+fn upgrade_and_rollback_revoke_only_the_selected_grant_after_success() {
+    let mut editor = Editor::new();
+    let unrun = "throw new Error('version management must not execute scripts');";
+    editor.install(editor.source("other", 1, &[], unrun));
+    editor.enable();
+    let old = editor.source("versioned", 1, &["selection.read"], unrun);
+    editor.install(old.clone());
+    editor.enable();
+    let checkpoint = editor.state.console_checkpoint();
+    let candidate = editor.source("versioned", 1, &["console.write"], unrun);
+    editor.action("ExtensionUpgrade");
+    poll_with_picker(&mut editor.state, || Ok(Some(candidate.clone())));
+    assert!(editor.manager().error && editor.manager().enabled());
+    assert!(editor.manager().previous().is_none());
+
+    let manifest = candidate.join("extension.json");
+    let next_manifest = fs::read_to_string(&manifest).unwrap().replace("1.0.0", "2.0.0");
+    fs::write(&manifest, next_manifest).unwrap();
+    editor.action("ExtensionUpgrade");
+    poll_with_picker(&mut editor.state, || Ok(Some(candidate)));
+    assert!(!editor.manager().error && !editor.manager().enabled());
+    assert_eq!(editor.manager().current().unwrap().manifest.permissions, ["console.write"]);
+    assert!(editor.manager().grants.contains("other"));
+    editor.enable();
+
+    editor.action("ExtensionRollback");
+    assert!(editor.manager().confirm == Some(Confirm::Rollback));
+    editor.action("ExtensionCancel");
+    assert!(editor.manager().enabled());
+    editor.action("ExtensionRollback");
+    editor.action("ExtensionConfirm");
+    assert!(!editor.manager().error && !editor.manager().enabled());
+    assert_eq!(editor.manager().current().unwrap().manifest.permissions, ["selection.read"]);
+    assert!(editor.manager().previous().is_none());
+    assert!(editor.manager().grants.contains("other"));
+    assert_eq!(editor.state.console_checkpoint(), checkpoint);
+    editor.enable();
+}

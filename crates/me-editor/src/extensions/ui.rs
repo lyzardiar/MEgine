@@ -5,7 +5,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) fn height(state: &EditorState) -> f32 {
     match state.tools.extensions.as_deref() {
-        Some(m) if m.details.is_some() || m.current().is_some() => 282.0,
+        Some(m) if m.details.is_some() || m.confirm.is_some() => 282.0,
+        Some(m) if m.current().is_some() => 314.0,
         Some(m) if !m.ready() => 170.0,
         _ => 194.0,
     }
@@ -123,6 +124,7 @@ pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width
         let (question, confirm) = match action {
             Confirm::Enable => ("Enable this extension?", "Enable for This Session"),
             Confirm::Remove => ("Remove this extension?", "Remove Extension"),
+            Confirm::Rollback => ("Restore the previous version?", "Roll Back"),
         };
         let manifest = &package.manifest;
         line(tree, "ExtensionsConfirmTitle", question, 36.0, 14.0, pk::HI, FontKind::SansSemibold);
@@ -134,6 +136,12 @@ pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width
                 permissions(tree, manifest, true);
             }
             Confirm::Remove => line(tree, "ExtensionsRemoveDetails", "Removes the editor's installed copy.", 24.0, 12.0, pk::MUTED, FontKind::Sans),
+            Confirm::Rollback => {
+                if let Some(previous) = manager.previous() {
+                    line(tree, "ExtensionsRollbackVersion", &format!("Restore version {}", previous.manifest.version), 20.0, 12.0, pk::TEXT, FontKind::Sans);
+                }
+                line(tree, "ExtensionsRollbackDetails", "Review permissions again after restoring.", 24.0, 12.0, pk::MUTED, FontKind::Sans);
+            }
         }
         let space = kit::spacer(tree, "ExtensionsConfirmSpace");
         tree.add_child(body, space);
@@ -177,6 +185,9 @@ pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width
         }
         button(tree, actions, "ExtensionRemove", "Remove", false);
         button(tree, actions, "ExtensionDetails", "Details", false);
+        let versions = row(tree, "ExtensionsVersionActions", 32.0);
+        button(tree, versions, "ExtensionUpgrade", "Upgrade Folder", false);
+        if manager.previous().is_some() { button(tree, versions, "ExtensionRollback", "Roll Back", false); }
     } else {
         line(tree, "ExtensionsEmptyTitle", "No extensions installed", 36.0, 14.0, pk::HI, FontKind::SansSemibold);
         line(tree, "ExtensionsEmptyFiles", "Choose a folder with extension.json and main.js.", 22.0, 12.0, pk::TEXT, FontKind::Sans);

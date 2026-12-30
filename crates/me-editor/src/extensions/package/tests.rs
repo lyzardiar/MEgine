@@ -34,7 +34,7 @@ impl Fixture {
     }
 
     fn write_items(&self, items: Vec<Package>) {
-        self.write_inventory(ron::ser::to_string(&Inventory { revision: 1, items }).unwrap());
+        self.write_inventory(ron::ser::to_string(&Inventory { revision: 1, items, ..Inventory::default() }).unwrap());
     }
 }
 
@@ -203,4 +203,114 @@ fn rejects_links_in_source_files_ancestors_and_inventory() {
     symlink(fixture.source.join("missing"), fixture.inventory()).unwrap();
     assert!(registry.check().is_err());
     assert!(Registry::load(&fixture.directory, &fixture.project).is_err());
+}
+
+#[test]
+fn upgrade_retains_only_the_last_installed_package_and_rollback_consumes_it() {
+    let f = Fixture::new();
+    let mut registry = f.load();
+    registry.install(&f.source).unwrap();
+    let initial = registry.items()[0].clone();
+    let manifest = f.source.join("extension.json");
+    let source = f.source.join("main.js");
+    fs::write(&manifest, MANIFEST.replace("1.0.0", "2.0.0").replace(",\"console.write\"", "")).unwrap();
+    fs::write(&source, "throw new Error('upgrade must not execute this');").unwrap();
+    registry.upgrade(0, &f.source).unwrap();
+    let second = registry.items()[0].clone();
+    assert_eq!(second.manifest.permissions, ["selection.read"]);
+    assert_eq!(f.load().previous(0), Some(&initial));
+    fs::write(&manifest, MANIFEST.replace("1.0.0", "3.0.0")).unwrap();
+    fs::write(&source, "throw new Error('rollback must not read this');").unwrap();
+    registry.upgrade(0, &f.source).unwrap();
+    let mut reloaded = f.load();
+    assert_eq!(reloaded.previous(0), Some(&second));
+    reloaded.rollback(0).unwrap();
+    assert_eq!(reloaded.items(), [second]);
+    assert_eq!(reloaded.previous(0), None);
+    assert!(reloaded.rollback(0).is_err());
+    assert_eq!(f.load().items(), reloaded.items());
+    assert!(fs::read_to_string(source).unwrap().contains("rollback must not read"));
+    fs::write(&manifest, MANIFEST.replace("1.0.0", "3.0.0")).unwrap();
+    reloaded.upgrade(0, &f.source).unwrap();
+    reloaded.remove(0).unwrap();
+    assert!(f.load().inventory.previous.is_empty());
+}
+
+#[test]
+fn rejected_candidates_and_failed_publication_preserve_install_and_rollback() {
+    let f = Fixture::new();
+    let mut registry = f.load();
+    registry.install(&f.source).unwrap();
+    let manifest = f.source.join("extension.json");
+    let source = f.source.join("main.js");
+    let next_manifest = MANIFEST.replace("1.0.0", "2.0.0");
+    fs::write(&manifest, &next_manifest).unwrap();
+    registry.upgrade(0, &f.source).unwrap();
+    let before = fs::read(f.inventory()).unwrap();
+    let current = registry.items()[0].clone();
+    let previous = registry.previous(0).unwrap().clone();
+    let stale = f.load();
+
+    for invalid in [next_manifest.replace("2.0.0", "2.0.0+build"), MANIFEST.to_owned(), next_manifest.replace("studio.selection-report", "other.id"), next_manifest.replace("console.write", "network.write")] {
+        fs::write(&manifest, invalid).unwrap();
+        assert!(registry.upgrade(0, &f.source).is_err());
+    }
+    fs::write(&manifest, MANIFEST.replace("1.0.0", "3.0.0")).unwrap();
+    fs::remove_file(&source).unwrap();
+    assert!(registry.upgrade(0, &f.source).is_err());
+    fs::write(&source, SOURCE).unwrap();
+    fs::hard_link(&source, f.source.join("link.js")).unwrap();
+    assert!(registry.upgrade(0, &f.source).is_err());
+    fs::remove_file(f.source.join("link.js")).unwrap();
+
+    let lock = open_plain_file(&f.directory.join(LOCK), true, true).unwrap();
+    lock.try_lock().unwrap();
+    assert!(registry.upgrade(0, &f.source).unwrap_err().contains("Another editor"));
+    assert!(registry.rollback(0).unwrap_err().contains("Another editor"));
+    drop(lock);
+    assert_eq!(fs::read(f.inventory()).unwrap(), before);
+    assert_eq!(registry.items(), [current]);
+    assert_eq!(registry.previous(0), Some(&previous));
+
+    registry.rollback(0).unwrap();
+    let restored = fs::read(f.inventory()).unwrap();
+    let mut stale = stale;
+    assert!(stale.rollback(0).is_err());
+    assert_eq!(fs::read(f.inventory()).unwrap(), restored);
+}
+
+#[test]
+fn inventory_rejects_orphaned_duplicate_and_nonolder_rollback_records() {
+    let f = Fixture::new();
+    let package = Package { manifest: serde_json::from_str(MANIFEST).unwrap(), source: SOURCE.into() };
+    let newer = Package { manifest: serde_json::from_str(&MANIFEST.replace("1.0.0", "2.0.0")).unwrap(), ..package.clone() };
+    for (items, previous) in [
+        (vec![], vec![package.clone()]),
+        (vec![newer], vec![package.clone(), package.clone()]),
+        (vec![package.clone()], vec![package]),
+    ] {
+        f.write_inventory(ron::ser::to_string(&Inventory { revision: 1, items, previous }).unwrap());
+        assert!(Registry::load(&f.directory, &f.project).is_err());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn upgrade_and_restore_refuse_links() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let mut registry = f.load();
+    registry.install(&f.source).unwrap();
+    fs::write(f.source.join("extension.json"), MANIFEST.replace("1.0.0", "2.0.0")).unwrap();
+    let linked = f.source.with_file_name("linked candidate");
+    symlink(&f.source, &linked).unwrap();
+    assert!(registry.upgrade(0, &linked).is_err());
+    registry.upgrade(0, &f.source).unwrap();
+
+    let external = f.source.join("inventory-copy");
+    fs::rename(f.inventory(), &external).unwrap();
+    let bytes = fs::read(&external).unwrap();
+    symlink(&external, f.inventory()).unwrap();
+    assert!(registry.rollback(0).is_err());
+    assert_eq!(fs::read(&external).unwrap(), bytes);
 }
