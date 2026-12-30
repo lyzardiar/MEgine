@@ -1069,25 +1069,26 @@ impl CommandEncoder {
         Self::drain_barriers(raw, base, snatch_guard);
     }
 
+    /// Returns true if neither transition list required a barrier.
     pub(crate) fn insert_barriers_from_scope(
         raw: &mut dyn hal::DynCommandEncoder,
         base: &mut Tracker,
         head: &UsageScope,
         snatch_guard: &SnatchGuard,
-    ) {
+    ) -> bool {
         profiling::scope!("insert_barriers");
 
         base.buffers.set_from_usage_scope(&head.buffers);
         base.textures.set_from_usage_scope(&head.textures);
 
-        Self::drain_barriers(raw, base, snatch_guard);
+        Self::drain_barriers(raw, base, snatch_guard)
     }
 
     pub(crate) fn drain_barriers(
         raw: &mut dyn hal::DynCommandEncoder,
         base: &mut Tracker,
         snatch_guard: &SnatchGuard,
-    ) {
+    ) -> bool {
         profiling::scope!("drain_barriers");
 
         let buffer_barriers = base
@@ -1105,6 +1106,7 @@ impl CommandEncoder {
             raw.transition_buffers(&buffer_barriers);
             raw.transition_textures(&texture_barriers);
         }
+        buffer_barriers.is_empty() && texture_barriers.is_empty()
     }
 
     pub(crate) fn insert_barriers_from_device_tracker(

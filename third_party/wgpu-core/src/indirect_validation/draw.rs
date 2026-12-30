@@ -975,6 +975,10 @@ pub(crate) struct DrawBatcher {
 }
 
 impl DrawBatcher {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.batches.is_empty()
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             batches: FastHashMap::default(),

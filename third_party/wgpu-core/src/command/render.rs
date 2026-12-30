@@ -2727,6 +2727,11 @@ pub(super) fn encode_render_pass(
     let encoder = &mut parent_state.raw_encoder;
     let tracker = &mut parent_state.tracker;
 
+    // Resets, discard fixes and indirect validation can emit commands even without barriers.
+    let no_extra_work = pending_discard_init_fixups.is_empty()
+        && pending_query_resets.is_empty()
+        && (device.indirect_validation.is_none() || indirect_draw_validation_batcher.is_empty());
+    let empty_barrier_pair;
     {
         let transit = encoder
             .open_pass(hal_label(
@@ -2747,7 +2752,7 @@ pub(super) fn encode_render_pass(
             .reset_queries(transit, parent_state.snatch_guard)
             .map_pass_err(pass_scope)?;
 
-        CommandEncoder::insert_barriers_from_scope(
+        empty_barrier_pair = CommandEncoder::insert_barriers_from_scope(
             transit,
             tracker,
             &scope,
@@ -2770,6 +2775,9 @@ pub(super) fn encode_render_pass(
     }
 
     encoder.close_and_swap().map_pass_err(pass_scope)?;
+    if device.backend() == wgt::Backend::Vulkan {
+        hal::finish_trace::record_render_pre_pass(empty_barrier_pair, no_extra_work);
+    }
 
     Ok(())
 }
