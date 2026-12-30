@@ -64,6 +64,10 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
     let key = input.code;
     if state.focus_panel == FocusPanel::CodeEditor && state.dock.is_tab_active("code_editor")
         && !state.code.close && !state.code.reload && state.ime_preedit.is_empty() {
+        // Keep panel navigation global. Save, selection and clipboard commands belong to Code.
+        if modifiers == ModifiersState::CONTROL && matches!(key, Some(Digit1 | Digit2 | Digit3 | Digit4 | Digit5 | Digit6 | Digit7 | Digit8 | Digit9)) {
+            return input.repeat;
+        }
         if ctrl && !shift && !modifiers.alt_key() && key == Some(KeyB) {
             if !input.repeat { state.code.explorer.toggle(); }
             return true;

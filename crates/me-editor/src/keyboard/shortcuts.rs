@@ -100,6 +100,8 @@ impl EditorInputController {
             KeyCode::Digit4 if ctrl => focus_panel(state, app, FocusPanel::Hierarchy, "hierarchy", "Hierarchy", &["scene_view"]),
             KeyCode::Digit5 if ctrl => focus_panel(state, app, FocusPanel::Project, "project", "Project", &["console"]),
             KeyCode::Digit8 if ctrl => { finish_text_focus(state, app); self.cancel_camera_fly(); self.space_held = false; state.open_frame_debugger(); }
+            key if ctrl && !shift && !alt && !super_key && matches!(state.focused_input, FocusedInput::CodeEditor | FocusedInput::AgentPrompt)
+                && secondary_panel(key, state, app) => {}
             _ => return false,
         }
         if state.focus_panel != FocusPanel::Scene { self.cancel_camera_fly(); }

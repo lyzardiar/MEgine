@@ -407,6 +407,47 @@ fn focused_keyboard_and_ime_save_the_script_and_keep_scene_dirty() {
 }
 
 #[test]
+fn code_panel_shortcuts_preserve_the_draft_and_respect_ime_and_confirmation() {
+    let mut editor = Editor::new();
+    let path = editor.open("input.ts", "original");
+    editor.text("draft ");
+    editor.key(KeyCode::KeyA, CTRL);
+    let selected = editor.document().buffer.selection();
+    editor.key(KeyCode::KeyI, CTRL);
+    editor.state.agent.draft = "explain this".into();
+    editor.click("CodeExplorerOpenFiles");
+    assert_eq!(editor.state.focused_input, FocusedInput::CodeEditor);
+    assert!(editor.state.dock.is_tab_active("copilot"));
+
+    editor.state.ime_preedit = "zhong".into();
+    editor.key(KeyCode::Digit3, CTRL);
+    assert_eq!(editor.state.ime_preedit, "zhong");
+    assert!(editor.state.dock.is_tab_active("copilot"));
+    editor.state.ime_preedit.clear();
+    editor.key(KeyCode::KeyW, CTRL);
+    assert!(editor.state.code.close);
+    editor.key(KeyCode::Digit3, CTRL);
+    assert!(editor.state.code.close && editor.state.dock.is_tab_active("copilot"));
+    editor.key(KeyCode::Escape, PLAIN);
+
+    editor.key(KeyCode::Digit3, CTRL);
+    assert!(editor.state.dock.is_tab_active("inspector"));
+    assert_eq!(editor.state.focus_panel, FocusPanel::Inspector);
+    assert_eq!(editor.state.focused_input, FocusedInput::None);
+    assert_eq!(editor.document().buffer.selection(), selected);
+    assert_eq!(editor.document().buffer.text, "draft original");
+    assert_eq!(editor.state.agent.draft, "explain this");
+    assert_eq!(editor.state.agent.ui.code.context.len(), 1);
+    assert!(editor.state.agent.orchestrator.sessions.active().turns.is_empty());
+    assert_eq!(fs::read_to_string(path).unwrap(), "original");
+
+    super::show(&mut editor.state);
+    editor.key(KeyCode::Digit7, CTRL);
+    assert_eq!(editor.state.focus_panel, FocusPanel::Profiler);
+    assert!(editor.state.dock.is_tab_active("profiler"));
+}
+
+#[test]
 fn code_chat_play_restores_the_editor_and_respects_layout_changes() {
     use crate::state::EditorLayout;
 
