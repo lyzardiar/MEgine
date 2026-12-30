@@ -216,6 +216,16 @@ fn quality_short_pane_scroll_reaches_shadow_actions_and_last_row() {
     let saved = me_project::ProjectEnvironmentSettings::load(&editor.state.project_root).unwrap().main_light_shadows.unwrap();
     assert_eq!(saved.resolution, 4096);
     assert!((saved.softness - 1.1).abs() < 1e-5);
+
+    // Exercise the top boundary from a nonzero offset after the click checks.
+    let tree = editor.tree();
+    let pane = rect(&tree, "SettingsPane");
+    editor.move_pointer(&tree, [pane.x + 0.5 * pane.width, pane.y + 0.5 * pane.height]);
+    editor.input.handle_wheel(MouseScrollDelta::LineDelta(0.0, -1.0), Some(&tree), &mut editor.state, &mut editor.app);
+    let offset = editor.state.preview_lighting.quality_scroll.get();
+    assert!(offset > 0.0);
+    let tree = editor.tree();
+    editor.input.handle_wheel(MouseScrollDelta::LineDelta(0.0, offset / 32.0 + 1.0), Some(&tree), &mut editor.state, &mut editor.app);
     assert_eq!(editor.state.preview_lighting.quality_scroll.get(), 0.0);
 }
 
