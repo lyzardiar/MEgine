@@ -15,7 +15,7 @@ fn pending(prefs: &mut Preferences) -> Sender<Result<String, String>> {
 
 #[test]
 fn legacy_profile_migrates_and_serializes_without_legacy_field() {
-    let mut saved: Saved = ron::from_str(r#"(slate:true,autosave:120,shortcuts:[Some('M'),None,None],copilot:Some((endpoint:"https://api.example/v1",model:"legacy")))"#).unwrap();
+    let mut saved: Saved = ron::from_str(r#"(slate:true,autosave:120,shortcuts:(Some('M'),None,None),copilot:Some((endpoint:"https://api.example/v1",model:"legacy")))"#).unwrap();
     migrate(&mut saved);
     assert_eq!(saved.copilot_active, Some(1));
     assert_eq!(saved.copilot_profiles[0].model, "legacy");
