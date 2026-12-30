@@ -23,6 +23,7 @@ impl Editor {
         let target = OffscreenCaptureTarget::new(&gpu, 1, 1);
         let compositor = EditorCompositor::new(gpu.clone(), target.format);
         let mut state = EditorState::for_project(project.to_owned(), me_project::asset_mount(project));
+        state.auto_convert_legacy_scenes_on_load = false;
         state.game_aspect = GameAspect::Free;
         state.show_activity_bar = false;
         let mut app = crate::build_editor_app(true);

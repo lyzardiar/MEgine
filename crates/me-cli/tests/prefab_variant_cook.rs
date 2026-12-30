@@ -44,10 +44,11 @@ fn linked(mut scene: SceneAsset, id: u64, source: PrefabSourceRef) -> SceneAsset
 fn write_settings(project: &Path, main_guid: me_base::AssetGuid, selected: &str, selected_guid: me_base::AssetGuid) {
     let main_guid = ron::to_string(&main_guid).unwrap();
     let selected_guid = ron::to_string(&selected_guid).unwrap();
+    let disabled_guid = ron::to_string(&AssetMeta::for_path(DISABLED, ImporterKind::Scene).guid).unwrap();
     fs::write(project.join(PROJECT_FILE), format!(r#"(
         name: "Variant Cook", engine_version: "2.0.0-alpha.0", startup_scene: "{MAIN}",
         scenes: Some([(guid: {main_guid}, path: "{MAIN}"), (guid: {selected_guid}, path: "{selected}"),
-                      (guid: {main_guid}, path: "{DISABLED}", enabled: false)]),
+                      (guid: {disabled_guid}, path: "{DISABLED}", enabled: false)]),
     )"#)).unwrap();
 }
 
@@ -115,6 +116,7 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
     sidecar(&project, CORRUPT, ImporterKind::Prefab);
     let disabled = linked(scene.clone(), 7, PrefabSourceRef { guid: Some(unused_meta.guid), path: UNUSED.into() });
     save_scene_ron(&project.join(DISABLED), &disabled).unwrap();
+    sidecar(&project, DISABLED, ImporterKind::Scene);
     // A scene can also reach the same variant through a position and a second sparse layer.
     let direct = PrefabSourceRef { guid: Some(variant_meta.guid), path: VARIANT.into() };
     let tagged = |relative: &str, base, tag: &str| {
@@ -201,11 +203,12 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
     package_fingerprints(&package, &package, &mut after_failure);
     assert_eq!(after_failure, published);
 
-    write_settings(&project, scene_meta.guid, "assets/levels/Missing.mscene.ron", selected_meta.guid);
+    let missing_path = "assets/levels/Missing.mscene.ron";
+    write_settings(&project, scene_meta.guid, missing_path, AssetMeta::for_path(missing_path, ImporterKind::Scene).guid);
     let missing = build(&package);
     assert_eq!(missing.status.code(), Some(3));
     let message = status(missing, false);
-    assert!(message.contains("AnimationAssetPreflightFailed") && message.contains("EnabledSceneMissing"), "{message}");
+    assert!(message.contains("SceneFileMissing") && message.replace('\\', "/").contains(missing_path), "{message}");
 
     // An explicit BIN remains frozen even when a sibling RON still references the bad chain.
     let frozen = binary.to_str().unwrap().replace('\\', "/");
@@ -258,6 +261,8 @@ fn nested_prefab_cook_keeps_published_output_on_missing_child_and_cycle() {
     let parent_link = PrefabSourceRef { guid: Some(parent_guid), path: PARENT.into() };
     save_scene_ron(&project.join(MAIN), &scene).unwrap();
     let main_meta = sidecar(&project, MAIN, ImporterKind::Scene);
+    save_scene_ron(&project.join(DISABLED), &scene).unwrap();
+    sidecar(&project, DISABLED, ImporterKind::Scene);
     let mut active = linked(scene, 10, parent_link.clone());
     image.stable_id = 11;
     image.parent_id = Some(10);
