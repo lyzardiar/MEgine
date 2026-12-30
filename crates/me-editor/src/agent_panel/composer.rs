@@ -154,7 +154,11 @@ impl Layout {
             let provider = kit::text_grow(tree, "AgentProviderName", name, 11.5, pk::MUTED, FontKind::Sans);
             tree.add_child(footer, provider);
             if state.agent_busy() && state.agent.ui.approval.is_none() { label(tree, footer, "AgentWorking", "Working…", pk::TEXT); }
-            else if self.width >= 270.0 && focused { label(tree, footer, "AgentInputHelp", "Shift+Enter for newline", pk::MUTED); }
+            else if self.width >= 235.0 && !state.agent_busy() && state.agent.ui.panel.menu != Some(menu::Menu::More) {
+                let open = kit::text_btn(tree, state, "AgentOpenVSCode", Some(ic::APP_WINDOW), "VS Code Chat", false, 21.0, false, false, pk::MUTED);
+                enable(tree, open, "Open VS Code Chat in a new window with saved file attachments", true);
+                tree.add_child(footer, open);
+            }
         }
     }
 }
@@ -241,7 +245,7 @@ fn toolbar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32)
         else { ui.code.model.as_ref().map_or_else(|| "Local tools".into(), |config| config.label()) };
     let short = model.split(" · ").next().unwrap_or("Models");
     if width >= 144.0 {
-        let label = if width < 178.0 && local(state) { "Local" } else { short };
+        let label = if local(state) { "Models" } else { short };
         let model_btn = kit::text_btn(tree, state, "AgentModelBtn", None, label, width >= 260.0, 22.0, false, false, if locked { pk::MUTED } else { pk::TEXT });
         enable(tree, model_btn, &model, !locked);
         fill_row(tree, model_btn);

@@ -115,13 +115,15 @@ fn dock(state: &EditorState, width: f32, height: f32) -> UiTree {
 
 #[test]
 fn docked_pickers_route_edit_and_hand_provider_actions_to_the_host() {
-    for (w, h) in [(144.0, 136.0), (168.0, 300.0), (246.0, 420.0), (512.0, 720.0)] {
+    for (w, h) in [(144.0, 136.0), (168.0, 300.0), (246.0, 420.0), (265.0, 300.0), (310.0, 420.0), (512.0, 720.0)] {
         let mut state = EditorState::default();
         let mut app = me_app::App::new();
         let tree = dock(&state, w, h);
         assert!(rect(&tree, "AgentPanelHeader").is_none());
         assert!(rect(&tree, "AgentWelcomeTitle").is_some());
         assert!(rect(&tree, "AgentPicker").is_none());
+        if w >= 265.0 { check_hit(&tree, "AgentOpenVSCode", w); }
+        else { assert!(rect(&tree, "AgentOpenVSCode").is_none()); }
         let send = rect(&tree, "AgentSendBtn").unwrap();
         assert_ne!(crate::controls_ctx::hover_name(&tree, send.x + 10.0, send.y + 10.0), "AgentSendBtn");
         click(&tree, &mut state, &mut app, "AgentModeBtn", w);
@@ -136,7 +138,9 @@ fn docked_pickers_route_edit_and_hand_provider_actions_to_the_host() {
             let opener = if id == "AgentOpenVSCode" { "AgentMoreBtn" } else { "AgentModelBtn" };
             let tree = dock(&state, w, h);
             click(&tree, &mut state, &mut app, opener, w);
-            check_hit(&dock(&state, w, h), id, w);
+            let picker = dock(&state, w, h);
+            check_hit(&picker, id, w);
+            assert_eq!(picker.iter().filter(|(_, n)| n.name == id).count(), 1);
             assert!(!action(&mut state, id));
             assert!(!dismiss(&mut state));
         }

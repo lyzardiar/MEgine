@@ -31,7 +31,7 @@ fn empty(tree: &mut UiTree, state: &EditorState, view: UiNodeId, width: f32, hei
     let mode = state.agent.orchestrator.sessions.active().mode;
     let title = if review { "Review changes" } else { match mode {
         AgentMode::Agent => "Build with Agent", AgentMode::Edit => "Edit code",
-        AgentMode::Plan => "Plan your changes", AgentMode::Ask => if !local { "Ask Copilot" } else if width < 160.0 { "Ask a question" } else { "Ask about your project" },
+        AgentMode::Plan => "Plan your changes", AgentMode::Ask => if assistant::copilot_enabled(state) { "Ask Copilot" } else if width < 160.0 { "Ask a question" } else { "Ask about your project" },
     }};
     let style = &mut tree.get_mut(view).unwrap().style;
     style.align_items = Some(Align::Center);
@@ -151,7 +151,7 @@ fn transcript(state: &EditorState, width: f32) -> Flow<'_> {
     for turn in &session.turns {
         let (who, glyph, color) = match turn.role {
             TurnRole::User => ("You", ic::CIRCLE_USER, pk::HI), TurnRole::Steer => ("You · queued", ic::CIRCLE_USER, pk::TEXT),
-            TurnRole::Assistant => ("Copilot", BOT, pk::HI), TurnRole::System => ("System", ic::TRIANGLE_ALERT, pk::WARN),
+            TurnRole::Assistant => ("Assistant", BOT, pk::HI), TurnRole::System => ("System", ic::TRIANGLE_ALERT, pk::WARN),
         };
         let key = format!("{}_{}", session.id, turn.id);
         let copy = (turn.role == TurnRole::Assistant).then(|| {
@@ -177,7 +177,8 @@ fn transcript(state: &EditorState, width: f32) -> Flow<'_> {
         flow.heading("Review scene edits", ic::SHIELD_CHECK, pk::WARN, None, false);
         for edit in &approval.edits { flow.text(edit, pk::TEXT, false); }
     } else if state.agent_busy() {
-        flow.heading(if ui.code.request.is_some() { "Copilot" } else { "Local tools" }, BOT, pk::HI, None, false);
+        let name = if assistant::copilot_enabled(state) { "GitHub Copilot" } else if ui.code.request.is_some() { "Assistant" } else { "Local tools" };
+        flow.heading(name, BOT, pk::HI, None, false);
         let partial = ui.code.request.as_ref().map(|r| r.partial()).unwrap_or_default();
         if !partial.is_empty() { flow.content(partial, None); }
         else { flow.text(if ui.status.is_empty() { "Waiting for response…" } else { &ui.status }, pk::MUTED, false); }

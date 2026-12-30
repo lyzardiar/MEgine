@@ -103,7 +103,7 @@ fn replay(output: &Path, size: [u32; 2], chat_width: f32, gpu: Arc<GpuDevice>, r
     let mut capture = Capture { output, size, report };
 
     require(empty_chat(&editor), "The fixture must start with empty local Chat")?;
-    capture.frame(&mut editor, "01-empty", &[PROMPT])?;
+    capture.frame(&mut editor, "01-empty", &[PROMPT, "AgentOpenVSCode"])?;
     let original = editor.state.agent.orchestrator.sessions.active_id.clone();
 
     editor.click(ATTACH)?;
