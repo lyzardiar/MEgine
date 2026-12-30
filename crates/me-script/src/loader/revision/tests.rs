@@ -133,6 +133,36 @@ fn source_revision_reports_original_import_syntax_faults_per_entry() {
 }
 
 #[test]
+fn source_revision_install_reuses_only_the_same_typescript_and_keeps_native_columns() {
+    let project = Project::new();
+    let root = "assets/Main.js";
+    let dependency = "assets/Step.ts";
+    project.write(root, "import { step } from './Step.ts'; export default { step };");
+    project.write(dependency, "const note: string = '界'; export const step: number = 123;");
+    let snapshot = project.capture(&[entry(root)], None, &ScriptDependencyGraph::default());
+    let loader = crate::CachedTsTranspileLoader::new(&project.0).unwrap();
+    let cache = project.0.join("Library/Cache/scripts");
+    loader.begin_install(&snapshot);
+    let initial_map = loader.source_map(dependency).unwrap();
+    let loaded = loader.load(None, dependency).unwrap();
+    assert!(Arc::ptr_eq(&loader.source_map(dependency).unwrap(), &initial_map));
+    let column = loaded.executable_js.find("123").unwrap() as u32 + 1;
+    assert_eq!(loader.map_frame(dependency, 1, column), loaded.map_quickjs_location(1, column));
+    assert!(loader.map_frame(dependency, 1, column).col > 0);
+    assert!(!cache.exists());
+
+    project.write(dependency, "export const step: number = 456;");
+    assert!(loader.load(None, dependency).unwrap().executable_js.contains("456"));
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 2);
+    assert!(!Arc::ptr_eq(&loader.source_map(dependency).unwrap(), &initial_map));
+    project.write(dependency, "const note: string = '界'; export const step: number = 123;");
+    loader.begin_install(&snapshot);
+    loader.end_install();
+    assert_eq!(loader.load(None, dependency).unwrap().content_blake3, loaded.content_blake3);
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 4);
+}
+
+#[test]
 fn source_revision_freezes_new_dependencies_and_records_real_quickjs_edges() {
     let project = Project::new();
     let a = "assets/A.js";

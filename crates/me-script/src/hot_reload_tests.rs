@@ -124,6 +124,7 @@ fn hr_fixed_boundary_transaction_and_event_dispatch() {
     app.tick_fixed_once();
     event(&mut app.world, a, 2, 0);
     assert_eq!(x(&app.world, a), 2.0);
+    assert!(!project.root().join("Library/Cache/scripts").exists(), "initial TypeScript graph compiled twice");
     assert!(trace(&mut app.world).iter().any(|line| line == "A:fixed:1:2:2:2:7"));
 
     project.write("step.ts", "export const step: number = 10;");

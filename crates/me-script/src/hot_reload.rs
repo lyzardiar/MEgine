@@ -225,7 +225,7 @@ impl Drop for PlayHotReload {
 }
 
 impl PlayHotReload {
-    pub(crate) fn new(project_root: PathBuf, global_entry: Option<String>, world: &mut World) -> Self {
+    pub(crate) fn new(project_root: PathBuf, global_entry: Option<String>, world: &mut World, loader: &crate::CachedTsTranspileLoader) -> Self {
         let global_entry = global_entry.filter(|path| !path.is_empty());
         let mut author = BTreeMap::new();
         for (key, slot) in world_slots(world) {
@@ -235,7 +235,7 @@ impl PlayHotReload {
         let initial = (!entries.is_empty()).then(|| ScriptSourceSnapshot::capture(&project_root, &entries, global_entry.as_deref(), &ScriptDependencyGraph::default()).map(Arc::new));
         let mut inbox = Inbox::default();
         let initial = initial.and_then(|result| match result {
-            Ok(snapshot) => Some(snapshot),
+            Ok(snapshot) => { loader.begin_install(&snapshot); Some(snapshot) }
             Err(error) => { inbox.latest = Some(QueuedObservation { revision: Err(error), entries, retry: false }); None }
         });
         Self { id: ScriptReloadSessionId(NEXT_SESSION.fetch_add(1, Ordering::Relaxed)), project_root, global_entry,

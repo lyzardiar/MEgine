@@ -10,12 +10,33 @@ const CACHE_DIGEST_FIELD: &str = ",\"x_mengine_blake3\":\"";
 /// Project script loader shared by Editor, Player and schema evaluation.
 pub struct CachedTsTranspileLoader {
     raw: RawJsSourceLoader,
-    maps: RwLock<HashMap<String, CachedMap>>,
+    maps: RwLock<HashMap<String, TypeScriptModule>>,
+}
+
+struct TypeScriptModule {
+    positions: CachedMap,
+    initial: Option<Arc<LoadedScriptModule>>,
 }
 
 impl CachedTsTranspileLoader {
     pub fn new(project_root: &Path) -> Result<Self, ScriptError> {
         Ok(Self { raw: RawJsSourceLoader::new(project_root)?, maps: RwLock::default() })
+    }
+
+    // The initial Editor revision has already compiled static imports. Keep their maps
+    // ready before QuickJS starts its budget and release the shared modules after installation.
+    pub(crate) fn begin_install(&self, snapshot: &super::revision::ScriptSourceSnapshot) {
+        let mut maps = self.maps.write().unwrap();
+        for source in snapshot.initial_typescript() {
+            if let Ok(Some(map)) = source.source_map() {
+                let positions = CachedMap::new(map, &source.executable_js);
+                maps.insert(source.module_specifier.clone(), TypeScriptModule { positions, initial: Some(source.clone()) });
+            }
+        }
+    }
+
+    pub(crate) fn end_install(&self) {
+        for module in self.maps.write().unwrap().values_mut() { module.initial = None; }
     }
 
     /// Ignore the disk cache and regenerate the current script by GUID or path.
@@ -26,19 +47,25 @@ impl CachedTsTranspileLoader {
 
     /// Decoded map for a module already loaded by this instance.
     pub fn source_map(&self, module_specifier: &str) -> Option<Arc<SourceMapV3>> {
-        self.maps.read().unwrap().get(module_specifier).map(|entry| entry.map.clone())
+        self.maps.read().unwrap().get(module_specifier).map(|entry| entry.positions.map.clone())
     }
 
     fn load_module(&self, guid: Option<AssetGuid>, rel_path: &str, rebuild: bool) -> Result<LoadedScriptModule, ScriptError> {
         let (path, module_specifier) = self.raw.resolve(guid, rel_path)?;
         let contents = read_source(&path, &module_specifier)?;
+        if !rebuild && super::is_ts(&path)
+            && let Some(prepared) = self.maps.read().unwrap().get(&module_specifier).and_then(|entry| entry.initial.as_deref())
+            && blake3::hash(contents.as_bytes()).as_bytes() == &prepared.content_blake3
+        {
+            return Ok(prepared.clone());
+        }
         let (loaded, map) = compile_source(&module_specifier, &contents, Some(&self.raw.root), rebuild)?;
         if !super::is_ts(&path) {
             self.raw.remember_creator_map(&module_specifier, &contents);
         }
         if let Some(map) = map {
-            let entry = CachedMap::new(map, &loaded.executable_js);
-            self.maps.write().unwrap().insert(module_specifier, entry);
+            let positions = CachedMap::new(map, &loaded.executable_js);
+            self.maps.write().unwrap().insert(module_specifier, TypeScriptModule { positions, initial: None });
         }
         Ok(loaded)
     }
@@ -99,7 +126,7 @@ impl StackFrameMapper for CachedTsTranspileLoader {
         if !super::is_ts(Path::new(module)) { return self.raw.map_frame(module, line, col); }
         let maps = self.maps.read().unwrap();
         let Some(entry) = maps.get(module) else { return super::map_location(module, line, col, None) };
-        super::map_location(module, line, entry.utf16_column(line, col), Some(&entry.map))
+        super::map_location(module, line, entry.positions.utf16_column(line, col), Some(&entry.positions.map))
     }
 }
 

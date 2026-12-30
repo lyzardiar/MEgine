@@ -89,7 +89,7 @@ pub struct ScriptSourceSnapshot {
     graph: ScriptDependencyGraph,
     active: ScriptDependencyGraph,
     faults: BTreeMap<ScriptReloadEntry, ScriptFault>,
-    modules: BTreeMap<String, LoadedScriptModule>,
+    modules: BTreeMap<String, Arc<LoadedScriptModule>>,
     creator_maps: BTreeMap<String, Arc<super::creator_map::CreatorMap>>,
     dynamic_faults: BTreeMap<String, ScriptFault>,
 }
@@ -120,6 +120,10 @@ impl ScriptSourceSnapshot {
     }
 
     pub fn dependency_graph(&self) -> &ScriptDependencyGraph { &self.graph }
+
+    pub(super) fn initial_typescript(&self) -> impl Iterator<Item = &Arc<LoadedScriptModule>> {
+        self.modules.values().filter(|module| module.source_map_v3.is_some() && !self.dynamic_faults.contains_key(&module.module_specifier))
+    }
 
     pub fn entry_fault(&self, entry: &ScriptReloadEntry) -> Option<&ScriptFault> { self.faults.get(entry) }
 
@@ -175,7 +179,7 @@ impl ScriptSourceSnapshot {
             }
         }
         let graph = graph.take();
-        let modules: BTreeMap<_, _> = sources.take().into_iter().map(|(path, source)| (path, Rc::unwrap_or_clone(source))).collect();
+        let modules: BTreeMap<_, _> = sources.take().into_iter().map(|(path, source)| (path, Arc::new(Rc::unwrap_or_clone(source)))).collect();
         let reader = Arc::into_inner(reader).expect("QuickJS probe released its source reader");
         let CaptureReads { mut inputs, touched, .. } = reader.reads.into_inner().unwrap();
         inputs.files.retain(|path, _| touched.contains(path));
@@ -215,7 +219,7 @@ impl ScriptSourceLoader for ScriptSourceSnapshot {
         let read = self.inputs.files.get(&path).ok_or_else(|| missing(&path, "script is outside the frozen revision"))?;
         let (module, contents) = read.bytes(&path)?;
         if let Some(fault) = self.dynamic_faults.get(module) { return Err(fault.clone().into()); }
-        if let Some(source) = self.modules.get(module) { return Ok(source.clone()); }
+        if let Some(source) = self.modules.get(module) { return Ok((**source).clone()); }
         let source = compile_source(module, contents, None, false)?.0;
         reject_dynamic_import(&source)?;
         Ok(source)

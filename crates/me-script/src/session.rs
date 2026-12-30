@@ -132,11 +132,19 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
 pub struct PreparedPlaySession {
     options: ScriptSessionOptions,
     loader: Arc<dyn ScriptSourceLoader>,
+    #[cfg(not(target_arch = "wasm32"))]
+    editor_loader: Option<Arc<crate::CachedTsTranspileLoader>>,
     mapper: Option<Rc<dyn StackFrameMapper>>,
     host: ScriptHost,
 }
 
 pub fn prepare_play_session(world: &mut World, options: ScriptSessionOptions, strict: bool) -> Result<PreparedPlaySession, ScriptSessionStartError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let (loader, editor_loader) = if options.mode == ScriptSessionMode::Editor && options.loader.is_none() {
+        let project = Arc::new(crate::CachedTsTranspileLoader::new(&options.project_root)?);
+        (project.clone() as Arc<dyn ScriptSourceLoader>, Some(project))
+    } else { (options.source_loader()?, None) };
+    #[cfg(target_arch = "wasm32")]
     let loader = options.source_loader()?;
     if strict || options.mode == ScriptSessionMode::Player { preflight_with(world, &options, loader.as_ref())?; }
     let mapper = options.stack_mapper.clone().or_else(|| Some(Rc::new(loader.clone())));
@@ -147,12 +155,18 @@ pub fn prepare_play_session(world: &mut World, options: ScriptSessionOptions, st
     if options.mode == ScriptSessionMode::Editor {
         if let Some(hook) = options.debug_hook.clone() { next.vm.enable_debugger(hook, mapper.clone())?; }
     }
-    Ok(PreparedPlaySession { options, loader, mapper, host: next })
+    Ok(PreparedPlaySession { options, loader, mapper, host: next,
+        #[cfg(not(target_arch = "wasm32"))]
+        editor_loader,
+    })
 }
 
 impl PreparedPlaySession {
 pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
-    let Self { options, loader, mapper, host: mut next } = self;
+    let Self { options, loader, mapper, host: mut next,
+        #[cfg(not(target_arch = "wasm32"))]
+        editor_loader,
+    } = self;
     crate::ScriptCanvasCoordinates::invalidate(world);
     if let Some(mut previous) = world.remove_non_send::<ScriptHost>() {
         shutdown(world, &mut previous);
@@ -179,8 +193,8 @@ pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
         options.adapter.prepare_runtime_prefabs(world, &options.project_root);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if options.mode == ScriptSessionMode::Editor && options.loader.is_none() {
-        next.hot_reload = Some(crate::hot_reload::PlayHotReload::new(options.project_root, options.script_entry.clone(), world));
+    if let Some(project) = &editor_loader {
+        next.hot_reload = Some(crate::hot_reload::PlayHotReload::new(options.project_root, options.script_entry.clone(), world, project));
     }
     let mut session = PlaySession::new(options.adapter, loader, world);
     next.mode = options.mode;
@@ -197,6 +211,8 @@ pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
         }
     }
     session.synchronize(world, &mut next.vm, &mut next.diagnostics);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(project) = editor_loader { project.end_install(); }
     next.session = Some(session);
     #[cfg(target_arch = "wasm32")]
     if let Some(fault) = next.initialization_fault().cloned() {
