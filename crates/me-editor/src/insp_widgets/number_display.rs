@@ -3,7 +3,7 @@ use crate::{kit, state::EditorState, theme_ext::pk};
 use me_ui::text_edit::{TextEdit, TextEditDisplay};
 use me_ui::{FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
-pub(super) fn line(tree: &mut UiTree, id: &str, viewport: &str, placeholder: &str, display: TextEditDisplay, height: f32, size: f32) -> UiNodeId {
+pub(crate) fn line(tree: &mut UiTree, id: &str, viewport: &str, placeholder: &str, display: TextEditDisplay, height: f32, size: f32) -> UiNodeId {
     let view = tree.spawn(format!("{id}::{viewport}"), WidgetKind::Panel, UiStyle {
         width: Some(0.0), flex_grow: 1.0, height: Some(height), clip_children: true, hit_test_transparent: true, ..Default::default()
     });
