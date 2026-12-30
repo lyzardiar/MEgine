@@ -879,6 +879,8 @@ fn dynamic_occlusion_lit_pixels_draw_count_and_visible_cast_shadow() {
         draw
     };
     let mut subject = cube(-5.0, Vec3::splat(0.9));
+    // Parallel front faces share the same lighting in this orthographic view.
+    subject.base_color = [0.02, 0.7, 0.02, 1.0];
     subject.dynamic_occlusion = false;
     let mut blocker = cube(-3.0, Vec3::new(2.0, 2.0, 0.3));
     blocker.render_flags[2] = 0.0;
@@ -914,7 +916,12 @@ fn dynamic_occlusion_lit_pixels_draw_count_and_visible_cast_shadow() {
     assert_eq!((stats.mesh_draws, stats.mesh_instances, stats.culled_meshes), (1, 3, 0));
     scene.draws.remove(0);
     let (_, removed) = render(&mut renderer, &scene);
-    assert!(exposed != removed, "partially visible subject must contribute pixels");
+    // Sample inside the exposed strip (world x = 1.0..1.55), away from both edges.
+    for y in 29..35 {
+        let i = (y * SIZE[0] as usize + 64) * 4;
+        assert!(exposed[i + 1] > exposed[i].saturating_add(8) && removed[i] > exposed[i].saturating_add(8),
+            "expected green subject over neutral wall at (64, {y}): {:?} vs {:?}", &exposed[i..i + 3], &removed[i..i + 3]);
+    }
 }
 
 #[test]
