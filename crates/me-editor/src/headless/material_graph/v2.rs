@@ -95,7 +95,11 @@ pub(super) fn replay(output: &Path, size: [u32; 2], gpu: Arc<GpuDevice>, report:
         "Draft v2 replay changed source bytes, metadata, timestamps or the asset listing")?;
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
     let saved = fs::read(&path)?;
-    require(saved != seed && asset_graph(&saved)? == expected, "Saving v2 did not preserve all four slots and six PBR links")?;
+    require(saved != seed, "Saving v2 did not update the shader")?;
+    // The writer emits links in destination-port order, even when the last wire targets an earlier port.
+    expected.links.sort_unstable_by_key(|link| (link.to, link.input));
+    let actual = asset_graph(&saved)?;
+    require(actual == expected, format!("Saved v2 graph mismatch: expected {expected:?}, got {actual:?}"))?;
     require(fs::read(&sidecar)? == meta, "Saving v2 changed the Shader metadata")?;
     editor.click("GraphClose")?;
     open(&mut editor)?;
