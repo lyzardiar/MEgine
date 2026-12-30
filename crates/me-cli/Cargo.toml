@@ -20,7 +20,7 @@ me-app             = { workspace = true }
 me-asset           = { workspace = true }
 me-gpu             = { workspace = true }
 me-render          = { workspace = true }
-me-scene           = { workspace = true }
+me-scene           = { workspace = true, features = ["probe-baking"] }
 me-scene-importer  = { workspace = true }
 me-agent           = { workspace = true }
 me-script          = { workspace = true }

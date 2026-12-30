@@ -5,6 +5,35 @@ use std::{fs::{File, OpenOptions}, io, path::Path};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirectoryFileId { volume: u64, index: [u8; 16] }
 
+/// A stable lock for a canonical scene or one of its generated files. Replacing
+/// the target must not change the lock identity shared by the Editor and CLI.
+pub struct SceneWriter {
+    _lock: File,
+    _pins: Vec<File>,
+}
+
+impl SceneWriter {
+    pub fn try_lock(root: &Path, canonical_target: &Path) -> io::Result<Self> {
+        #[cfg(windows)]
+        let canonical_target = std::path::PathBuf::from(canonical_target.to_string_lossy().to_lowercase());
+        let key = blake3::hash(canonical_target.as_os_str().as_encoded_bytes());
+        let mut folder = root.to_path_buf();
+        let mut pins = vec![pin_plain_directory(root)?];
+        for name in ["Library", "SceneLocks"] {
+            folder.push(name);
+            match std::fs::create_dir(&folder) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+            pins.push(pin_plain_directory(&folder)?);
+        }
+        let lock = open_plain_file(&folder.join(format!("{key}.lock")), true, true)?;
+        lock.try_lock().map_err(io::Error::from)?;
+        Ok(Self { _lock: lock, _pins: pins })
+    }
+}
+
 /// Open an ordinary file without following a symlink or Windows reparse point at the final component.
 pub fn open_plain_file(path: &Path, write: bool, create: bool) -> io::Result<File> {
     let mut options = OpenOptions::new();

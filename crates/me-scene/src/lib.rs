@@ -50,6 +50,8 @@ mod environment_settings;
 pub use environment_settings::{apply_main_light_shadows, normalized_background_intensity, project_scene_environment};
 pub mod format;
 pub mod play_snapshot;
+#[cfg(all(feature = "probe-baking", any(windows, unix)))]
+pub mod probe_bake;
 pub use play_snapshot::{BaseEntityRecord, PlayWorldSnapshot};
 pub mod mesh_textures;
 pub use mesh_textures::{MeshTextureRef, MeshTextureRefs};

@@ -39,7 +39,7 @@ pub use publish::{StagingDir, atomic_bytes_checked, rename_exclusive, unique_id}
 #[cfg(feature = "ron-format")]
 pub use publish::{atomic_ron, atomic_ron_checked, atomic_ron_in};
 #[cfg(any(windows, unix))]
-pub use publish::{DirectoryFileId, directory_file_id, open_plain_file, open_plain_single_link_file, pin_plain_directory, same_open_file};
+pub use publish::{DirectoryFileId, SceneWriter, directory_file_id, open_plain_file, open_plain_single_link_file, pin_plain_directory, same_open_file};
 #[cfg(any(windows, unix))]
 pub use paths::same_absolute_path;
 #[cfg(feature = "ron-format")]

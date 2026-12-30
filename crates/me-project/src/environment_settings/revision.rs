@@ -10,7 +10,7 @@ pub struct EnvironmentRevision {
     directory: Option<DirectoryFileId>,
     source: Option<Vec<u8>>,
     sidecar: Option<Vec<u8>>,
-    shadows: Option<MainLightShadows>,
+    settings: Option<ProjectEnvironmentSettings>,
     writable: bool,
 }
 
@@ -55,13 +55,15 @@ impl EnvironmentRevision {
         let directory = _settings.as_ref().map(|_| directory_file_id(dir)).transpose().map_err(|e| failed(dir, e))?;
         let source = plain_bytes(&path)?;
         let sidecar = plain_bytes(&path.with_extension("ron.meta"))?;
-        let shadows = source.as_deref().map(ProjectEnvironmentSettings::from_ron_bytes).transpose()?.and_then(|settings| settings.main_light_shadows);
+        let settings = source.as_deref().map(ProjectEnvironmentSettings::from_ron_bytes).transpose()?;
         let writable = plain_bytes(&root.join(PROJECT_FILE)).ok().flatten().is_some_and(|bytes| ProjectManifest::from_ron_bytes(&bytes).is_ok())
             && (source.is_none() || fs::metadata(&path).is_ok_and(|meta| !meta.permissions().readonly()));
-        Ok(Self { root, project, directory, source, sidecar, shadows, writable })
+        Ok(Self { root, project, directory, source, sidecar, settings, writable })
     }
 
-    pub fn shadows(&self) -> Option<MainLightShadows> { self.shadows }
+    pub fn settings(&self) -> Option<&ProjectEnvironmentSettings> { self.settings.as_ref() }
+
+    pub fn shadows(&self) -> Option<MainLightShadows> { self.settings()?.main_light_shadows }
 
     pub fn writable(&self) -> bool { self.writable }
 
@@ -75,12 +77,12 @@ impl EnvironmentRevision {
         if !value.is_valid() { return Err(ProjectError::at("InvalidEnvironmentSettings", &path, "Invalid main light shadows")); }
         let _project = pin_plain_directory(root).map_err(|e| failed(root, e))?;
         self.check(root)?;
-        if self.shadows == Some(value) { return Ok(self.clone()); }
+        if self.shadows() == Some(value) { return Ok(self.clone()); }
         // Shared editor sessions may save concurrently. Recheck under a separate writer lock.
         let _writer = writer_lock(&self.root)?;
         self.check(root)?;
         let source = self.source.as_deref().unwrap_or(b"()\n");
-        let next = edit_shadows(source, value, self.shadows).map_err(|e| ProjectError::at("CannotPreserveEnvironment", &path, e))?;
+        let next = edit_shadows(source, value, self.shadows()).map_err(|e| ProjectError::at("CannotPreserveEnvironment", &path, e))?;
         let mut expected = ProjectEnvironmentSettings::from_ron_bytes(source)?;
         expected.main_light_shadows = Some(value);
         if ProjectEnvironmentSettings::from_ron_bytes(&next)? != expected {
@@ -95,7 +97,7 @@ impl EnvironmentRevision {
         let _settings = pin_plain_directory(dir).map_err(|e| failed(dir, e))?;
         atomic_bytes_checked(&path, dir, &next, self.source.is_some(), || revision.check(root))?;
         revision.source = Some(next);
-        revision.shadows = Some(value);
+        revision.settings = Some(expected);
         Ok(revision)
     }
 }
