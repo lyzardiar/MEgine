@@ -118,7 +118,7 @@ jobs:
           "$bin/me-cli" editor-build "$work/inputs" "$project" --target "$target" --out "$out"
           if [[ "$target" == macos ]]; then
             plutil -lint "$out/Contents/Info.plist"
-            lipo -verify_arch arm64 "$player"
+            lipo "$player" -verify_arch arm64
           fi
           test -x "$player"
           test -s "$resources/build-manifest.ron"
