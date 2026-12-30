@@ -30,6 +30,7 @@ fn add_chat_args(command: &mut Command, mode: &str, files: &[PathBuf]) {
 
 pub(super) fn open(state: &mut EditorState) {
     let start = || -> Result<(), String> {
+        if !state.agent.ui.code.objects.is_empty() { return Err("VS Code Chat accepts saved files only. Remove attached GameObjects first.".into()); }
         let mode = chat_mode(state.agent.orchestrator.sessions.active().mode)?;
         let mut command = code_chat_command(&state.project_root).map_err(|error| error.to_string())?;
         let files = state.agent.ui.code.context.iter().map(|snapshot| attachment_path(state, snapshot)).collect::<Result<Vec<_>, _>>()?;

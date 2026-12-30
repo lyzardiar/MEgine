@@ -65,6 +65,10 @@ impl Document {
 
     pub(super) fn verify_saved(&self, project_root: &Path, assets_root: &Path, attached: FileStamp) -> Result<(), String> {
         if self.dirty() { return Err("Save this attachment and attach it again.".into()); }
+        self.verify_attachment(project_root, assets_root, attached)
+    }
+
+    pub(super) fn verify_attachment(&self, project_root: &Path, assets_root: &Path, attached: FileStamp) -> Result<(), String> {
         if attached != self.disk.stamp { return Err("The saved file changed since attachment. Attach it again.".into()); }
         let pins = self.checked_parents(project_root, assets_root)?;
         self.check_disk(&pins)

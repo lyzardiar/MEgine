@@ -435,7 +435,7 @@ impl EditorState {
     }
 
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
-        Self::for_project_inner(root, assets_root, false)
+        Self::for_project_inner(root, assets_root, false, Default::default())
     }
 
     pub(crate) fn for_startup(mount: Option<(PathBuf, PathBuf)>, windowed: bool) -> Self {
@@ -445,10 +445,15 @@ impl EditorState {
             let _ = std::fs::create_dir_all(&assets_root);
             (root, assets_root)
         });
-        Self::for_project_inner(root, assets_root, windowed)
+        Self::for_project_inner(root, assets_root, windowed, Default::default())
     }
 
-    fn for_project_inner(root: PathBuf, assets_root: PathBuf, windowed: bool) -> Self {
+    pub(crate) fn for_replay(root: &std::path::Path) -> Self {
+        let registry = crate::external_projects::Registry::with_settings(Some(root.join("Library/ReplaySettings/external-adapters.ron")));
+        Self::for_project_inner(root.to_owned(), root.join("assets"), false, crate::external_project_ui::State::with_registry(registry))
+    }
+
+    fn for_project_inner(root: PathBuf, assets_root: PathBuf, windowed: bool, external_projects: crate::external_project_ui::State) -> Self {
         let snap_increment = snap_step::load(&root);
         let console_auto_clear = crate::console_panel::auto_clear::Preferences::load(&root);
         let project_bookmarks = crate::project_panel::favorites::Bookmarks::load(&root);
@@ -458,7 +463,7 @@ impl EditorState {
             Err(_) => (DockWorkspace::default_editor_layout(), EditorLayout::Default, None),
         };
         let mut s = Self {
-            external_projects: Default::default(),
+            external_projects,
             file_drops: Default::default(),
             font_import: Default::default(), font_settings: Default::default(),
             font_watcher: Default::default(), font_ui: Default::default(), localization_authoring: Default::default(),

@@ -2,6 +2,7 @@ use super::*;
 use std::{fs, path::Path};
 
 mod copilot_offline;
+mod context;
 
 fn editor(source: &str) -> (me_project::StagingDir, EditorState, PathBuf) {
     let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/editor-code/assistant-tests");
@@ -9,7 +10,7 @@ fn editor(source: &str) -> (me_project::StagingDir, EditorState, PathBuf) {
     let stage = me_project::StagingDir::new(&parent.canonicalize().unwrap()).unwrap();
     let assets = stage.path().join("assets");
     fs::create_dir(&assets).unwrap();
-    let mut state = EditorState::for_project(stage.path().to_owned(), assets.clone());
+    let mut state = EditorState::for_replay(stage.path());
     let path = assets.join("script.js");
     fs::write(&path, source).unwrap();
     crate::code_editor::open(&mut state, &path);

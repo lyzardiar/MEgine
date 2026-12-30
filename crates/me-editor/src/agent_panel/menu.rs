@@ -1,16 +1,24 @@
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Menu { Mode, Model, Catalog(usize), Context, More }
+pub(super) enum Menu { Mode, Model(usize), Catalog(usize), Context, Picker(usize), More }
 
 const MODEL_PAGE: usize = 5;
+const PROFILE_PAGE: usize = 3;
+const PICKER_PAGE: usize = 5;
 
 pub(crate) fn dismiss(state: &mut EditorState) -> bool { state.agent.ui.panel.dismiss() }
+
+pub(crate) fn show_context_picker(state: &mut EditorState) {
+    if !state.agent_busy() && !state.agent.show_sessions_drawer {
+        state.agent.ui.panel.menu = Some(Menu::Picker(0));
+    }
+}
 
 pub(crate) fn action(state: &mut EditorState, name: &str) -> bool {
     let menu = match name {
         "AgentModeBtn" => Some(Menu::Mode),
-        "AgentModelBtn" | "AgentChooseModel" => Some(assistant::copilot_index(state).map_or(Menu::Model, |i| Menu::Catalog(i / MODEL_PAGE))),
+        "AgentModelBtn" | "AgentChooseModel" => Some(assistant::copilot_index(state).map_or(Menu::Model(state.copilot_profile_index().unwrap_or(0) / PROFILE_PAGE), |i| Menu::Catalog(i / MODEL_PAGE))),
         "AgentContextBtn" => Some(Menu::Context),
         "AgentMoreBtn" => Some(Menu::More),
         _ => None,
@@ -30,7 +38,7 @@ pub(crate) fn action(state: &mut EditorState, name: &str) -> bool {
     if let Some(Menu::Catalog(page)) = open && !locked {
         let last = assistant::copilot_models(state).len().saturating_sub(1) / MODEL_PAGE;
         let next = match name {
-            "AgentProviders" => Some(Menu::Model),
+            "AgentProviders" => Some(Menu::Model(state.copilot_profile_index().unwrap_or(0) / PROFILE_PAGE)),
             "AgentPreviousModels" => Some(Menu::Catalog(page.saturating_sub(1))),
             "AgentNextModels" => Some(Menu::Catalog((page + 1).min(last))),
             _ => None,
@@ -39,6 +47,24 @@ pub(crate) fn action(state: &mut EditorState, name: &str) -> bool {
             state.agent.ui.panel.menu = next;
             return true;
         }
+    }
+    let next = match (open, name) {
+        (Some(Menu::Picker(_)), "AgentContextBack") => Some(Menu::Context),
+        (Some(Menu::Picker(page)), "AgentPreviousContext") => Some(Menu::Picker(page.saturating_sub(1))),
+        (Some(Menu::Picker(page)), "AgentNextContext") => {
+            let last = state.agent.ui.code.picker.len().saturating_sub(1) / PICKER_PAGE;
+            Some(Menu::Picker((page + 1).min(last)))
+        }
+        (Some(Menu::Model(page)), "AgentPreviousProfiles") if !locked => Some(Menu::Model(page.saturating_sub(1))),
+        (Some(Menu::Model(page)), "AgentNextProfiles") if !locked => {
+            let last = state.copilot_profile_labels().len().saturating_sub(1) / PROFILE_PAGE;
+            Some(Menu::Model((page + 1).min(last)))
+        }
+        _ => None,
+    };
+    if !busy && next.is_some() {
+        state.agent.ui.panel.menu = next;
+        return true;
     }
     if let Some(mode) = AgentMode::ALL.into_iter().find(|&mode| mode_id(mode) == name) {
         if open == Some(Menu::Mode) && !locked {
@@ -51,8 +77,15 @@ pub(crate) fn action(state: &mut EditorState, name: &str) -> bool {
     match name {
         "AgentLatestBtn" => state.agent.ui.history_page = 0,
         "AgentAttachCurrent" | "AgentWelcomeAttach" if !busy => assistant::attach(state),
+        _ if name.starts_with("AgentObjectDetach_") => {
+            let objects = &mut state.agent.ui.code.objects;
+            if !busy && let Ok(index) = name["AgentObjectDetach_".len()..].parse::<usize>() && index < objects.len() {
+                objects.remove(index);
+                state.agent.ui.status.clear();
+            }
+        }
         "AgentCodePrevious" | "AgentCodeNext" => {
-            let last = state.agent.ui.code.context.len().saturating_sub(1);
+            let last = composer::attachment_count(state).saturating_sub(1);
             let page = &state.agent.ui.panel.context_page;
             let current = page.get().min(last);
             page.set(if name == "AgentCodeNext" { (current + 1).min(last) } else { current.saturating_sub(1) });
@@ -85,6 +118,7 @@ impl Menu {
         let local = !github && code.model.is_none();
         let mut items = Vec::new();
         let ids: Vec<String>;
+        let profiles: Vec<String>;
         match self {
             Self::Mode => {
                 let current = state.agent.orchestrator.sessions.active().mode;
@@ -98,9 +132,19 @@ impl Menu {
                     items.push((mode_id(mode), mode_icon(mode), title, current == mode));
                 }
             }
-            Self::Model => {
+            Self::Model(page) => {
+                profiles = state.copilot_profile_labels();
+                let selected = state.copilot_profile_index().filter(|&i| i < profiles.len());
+                let start = page.min(profiles.len().saturating_sub(1) / PROFILE_PAGE) * PROFILE_PAGE;
+                let end = (start + PROFILE_PAGE).min(profiles.len());
                 items.push(("AgentUseLocal", ic::TERMINAL, "Local tools", local));
-                items.push(("AgentUseModel", ic::GLOBE, "Configured model", !github && !local));
+                items.push(("AgentUseModel", ic::GLOBE, "Configured model", !github && !local && selected.is_none()));
+                ids = (start..end).map(|i| format!("AgentSelectProfile_{i}")).collect();
+                for (i, id) in (start..end).zip(&ids) {
+                    items.push((id.as_str(), ic::GLOBE, profiles[i].as_str(), !github && !local && selected == Some(i)));
+                }
+                if start > 0 { items.push(("AgentPreviousProfiles", UP, "Previous configs", false)); }
+                if end < profiles.len() { items.push(("AgentNextProfiles", DOWN, "More configs", false)); }
                 items.push(("AgentUseCopilot", BOT, "GitHub Copilot", github));
                 items.push(("AgentModelSettings", ic::SETTINGS, "Model settings", false));
             }
@@ -118,10 +162,26 @@ impl Menu {
                 items.push(("AgentProviders", LEFT, "Providers", false));
             }
             Self::Context => {
-                if state.code.has_document() { items.push(("AgentAttachCurrent", ic::FILE_CODE_2, "File or selection", false)); }
+                items.push(("AgentAttachSelection", ic::BOX, "Selected scene objects", false));
+                items.push(("AgentAttachAsset", ic::FILE_CODE_2, "Selected project asset", false));
+                if state.code.has_document() { items.push(("AgentAttachCurrent", ic::FILE_CODE_2, "Open file or selection", false)); }
+                items.push(("AgentPickObjects", ic::SEARCH, "Browse scene objects", false));
+                items.push(("AgentPickScripts", ic::SEARCH, "Browse project scripts", false));
                 if local && code.context.is_empty() && code.changes.is_empty() {
-                    items.push(("AgentAttachBtn", ic::BOX, "Local scene", false));
+                    items.push(("AgentAttachBtn", ic::BOX, "Local scene reference", false));
                 }
+            }
+            Self::Picker(page) => {
+                let start = page.min(code.picker.len().saturating_sub(1) / PICKER_PAGE) * PICKER_PAGE;
+                let end = (start + PICKER_PAGE).min(code.picker.len());
+                ids = (start..end).map(|i| format!("AgentPickEntry_{i}")).collect();
+                for (i, id) in (start..end).zip(&ids) {
+                    items.push((id.as_str(), ic::PLUS, code.picker[i].as_str(), false));
+                }
+                if code.picker.is_empty() { items.push(("AgentPickerEmpty", ic::INFO, "No matching items", false)); }
+                if start > 0 { items.push(("AgentPreviousContext", UP, "Previous items", false)); }
+                if end < code.picker.len() { items.push(("AgentNextContext", DOWN, "More items", false)); }
+                items.push(("AgentContextBack", LEFT, "Add context", false));
             }
             Self::More => {
                 items.push(("AgentOpenVSCode", ic::APP_WINDOW, "Open in VS Code Chat", false));
@@ -151,9 +211,10 @@ impl Menu {
                 _ => title,
             };
             let lead = (width >= 185.0 || selected && width >= 145.0).then_some(if selected { ic::CHECK } else { glyph });
-            let btn = kit::text_btn(tree, state, id, lead, caption, false, item_h, false, selected, pk::HI);
+            let enabled = id != "AgentPickerEmpty";
+            let btn = kit::text_btn(tree, state, id, lead, caption, false, item_h, false, selected, if enabled { pk::HI } else { pk::MUTED });
             tree.get_mut(btn).unwrap().style.width = Some((menu_width - 6.0).max(1.0));
-            enable(tree, btn, title, true);
+            enable(tree, btn, title, enabled);
             tree.add_child(popup, btn);
         }
     }

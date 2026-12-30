@@ -1,0 +1,117 @@
+use super::*;
+use me_app::App;
+
+fn object(app: &mut App, name: &str) -> me_ecs::Entity {
+    app.world.spawn((me_scene::SceneName(name.to_owned()), me_ecs::LocalTransform::IDENTITY)).id()
+}
+
+fn click(state: &mut EditorState, app: &mut App, name: &str) {
+    crate::control_actions::route_dynamic_click(name, false, state, app, None);
+}
+
+#[test]
+fn pickers_share_only_the_chosen_script_and_object_and_preserve_the_current_buffer() {
+    let (_stage, mut state, first) = editor("before-private\nvisible\nafter-private");
+    let mut app = App::new();
+    let actor = object(&mut app, "玩家");
+    object(&mut app, "private-object");
+    let script = state.assets_root.join("motor.ts");
+    fs::write(&script, "export const speed = 3").unwrap();
+    fs::write(state.assets_root.join("secret.js"), "private-source").unwrap();
+    state.refresh_assets();
+    select(&mut state, "visible");
+    click(&mut state, &mut app, "AgentAttachCurrent");
+    for (menu, text) in [("AgentPickScripts", "motor.ts"), ("AgentPickObjects", "玩家")] {
+        click(&mut state, &mut app, menu);
+        let index = state.agent.ui.code.picker.iter().position(|s| s.contains(text)).unwrap();
+        click(&mut state, &mut app, &format!("AgentPickEntry_{index}"));
+        assert!(state.agent.ui.status.is_empty(), "{}", state.agent.ui.status);
+    }
+    let code = &state.agent.ui.code;
+    assert_eq!(code.context.len(), 2);
+    assert_eq!(code.objects.len(), 1);
+    assert_eq!(code.objects[0].entity, actor);
+    assert_eq!(state.code.docs[state.code.active].path, first);
+    assert_eq!(validate_context(&state, &app), Ok(()));
+    let request = messages(&state, "Explain");
+    let content = &request.last().unwrap().1;
+    assert!(content.contains("玩家") && content.contains("speed = 3") && content.contains("visible"));
+    assert!(!content.contains("private") && !content.contains("secret.js"));
+    assert!(!content.contains(&state.project_root.to_string_lossy().to_string()));
+    click(&mut state, &mut app, "AgentObjectDetach_0");
+    assert!(state.agent.ui.code.objects.is_empty());
+    assert_eq!(state.agent.ui.code.context.len(), 2);
+    state.selected_asset = Some(first);
+    click(&mut state, &mut app, "AgentAttachAsset");
+    assert_eq!(state.agent.ui.code.context.len(), 2);
+    assert_eq!(state.agent.ui.code.context[0].source, "before-private\nvisible\nafter-private");
+}
+
+#[test]
+fn a_changed_scene_or_file_blocks_send_without_losing_the_draft() {
+    let (_stage, mut state, first) = editor("original");
+    let mut app = App::new();
+    let entity = object(&mut app, "Pawn");
+    state.selected = Some(entity);
+    state.agent.draft = "/review".into();
+    click(&mut state, &mut app, "AgentAttachSelection");
+    click(&mut state, &mut app, "AgentAttachSelection");
+    assert_eq!(state.agent.ui.code.objects.len(), 1);
+    state.active_scene_path = Some(state.assets_root.join("next.mscene.ron"));
+    state.send_agent_draft(&mut app, None);
+    assert!(state.agent.ui.status.contains("scene changed"));
+    state.active_scene_path = None;
+    app.world.despawn(entity);
+    state.send_agent_draft(&mut app, None);
+    assert!(state.agent.ui.status.contains("no longer exists"));
+    click(&mut state, &mut app, "AgentObjectDetach_0");
+    select(&mut state, "original");
+    state.code.current().unwrap().buffer.insert("草稿");
+    attach(&mut state);
+    validate_context(&state, &app).unwrap();
+    fs::write(&first, "disk conflict").unwrap();
+    state.send_agent_draft(&mut app, None);
+    assert!(state.agent.ui.status.contains("changed on disk"));
+    assert_eq!(state.agent.draft, "/review");
+    assert!(state.agent.orchestrator.sessions.active().turns.is_empty() && !state.agent_busy());
+}
+
+#[test]
+fn object_attachments_never_become_scene_commands_or_inline_completions() {
+    let (_stage, mut state, _) = editor("const n = 5;");
+    let mut app = App::new();
+    state.selected = Some(object(&mut app, "Player"));
+    click(&mut state, &mut app, "AgentAttachSelection");
+    assert!(!state.submit_agent_prompt("/spawn cube".into(), &mut app, None));
+    assert!(state.agent.ui.status.contains("require model chat"));
+    state.agent.ui.code.model = Some(Config::new("http://127.0.0.1:1/v1", "test").unwrap());
+    state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Agent;
+    for text in ["/complete", "/scene add cube"] {
+        assert!(!state.submit_agent_prompt(text.into(), &mut app, None));
+        assert!(!state.agent_busy());
+    }
+    turn(&mut state, TurnRole::User, "old chat");
+    click(&mut state, &mut app, "AgentUseLocal");
+    assert_eq!(messages(&state, "A").len(), 2);
+    assert_eq!(state.agent.ui.code.objects.len(), 1);
+    state.open_agent_session(None);
+    assert!(state.agent.ui.code.objects.is_empty());
+}
+
+#[test]
+fn stale_picker_cannot_attach_a_replacement_object_or_exceed_the_combined_limit() {
+    let (_stage, mut state, _) = editor(&"a".repeat(CONTEXT_LIMIT));
+    let mut app = App::new();
+    let entity = object(&mut app, "Before");
+    click(&mut state, &mut app, "AgentPickObjects");
+    app.world.get_mut::<me_scene::SceneName>(entity).unwrap().0 = "After".into();
+    click(&mut state, &mut app, "AgentPickEntry_0");
+    assert!(state.agent.ui.status.contains("list changed"));
+    assert!(state.agent.ui.code.objects.is_empty());
+    attach(&mut state);
+    state.selected = Some(entity);
+    click(&mut state, &mut app, "AgentAttachSelection");
+    assert!(state.agent.ui.status.contains("64 KiB"));
+    assert!(state.agent.ui.code.objects.is_empty());
+    assert_eq!(state.agent.ui.code.context.len(), 1);
+}

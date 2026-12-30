@@ -153,6 +153,84 @@ fn docked_pickers_route_edit_and_hand_provider_actions_to_the_host() {
 }
 
 #[test]
+fn configured_chat_without_an_open_file_keeps_context_and_model_controls_reachable() {
+    for width in [168.0, 300.0, 550.0] {
+        let mut state = EditorState::default();
+        state.agent.ui.code.model = Some(me_agent::code_chat::Config::new("https://example.test/v1", "test-model").unwrap());
+        assert!(!state.code.has_document());
+        let tree = dock(&state, width, 360.0);
+        check_hit(&tree, "AgentContextBtn", width);
+        check_hit(&tree, "AgentModelBtn", width);
+        let input = tree.iter().find(|(_, n)| n.name == "AgentPromptInput").unwrap().1;
+        assert_eq!(input.accessible_label.as_deref(), Some("Type a message"));
+        for host_action in ["AgentAttachSelection", "AgentAttachAsset", "AgentPickObjects", "AgentPickScripts"] {
+            assert!(action(&mut state, "AgentContextBtn"));
+            let picker = dock(&state, width, 360.0);
+            assert!(rect(&picker, "AgentAttachCurrent").is_none());
+            check_hit(&picker, host_action, width);
+            assert!(!action(&mut state, host_action));
+            assert!(!dismiss(&mut state));
+        }
+
+        state.agent.ui.code.picker = (0..12).map(|i| format!("Project script {i}")).collect();
+        show_context_picker(&mut state);
+        let picker = dock(&state, width, 360.0);
+        for id in ["AgentPickEntry_0", "AgentPickEntry_4", "AgentNextContext", "AgentContextBack"] {
+            check_hit(&picker, id, width);
+        }
+        assert!(rect(&picker, "AgentPickEntry_5").is_none());
+        assert!(action(&mut state, "AgentNextContext"));
+        let picker = dock(&state, width, 360.0);
+        for id in ["AgentPickEntry_5", "AgentPickEntry_9", "AgentPreviousContext", "AgentNextContext"] {
+            check_hit(&picker, id, width);
+        }
+        assert!(action(&mut state, "AgentNextContext"));
+        let picker = dock(&state, width, 360.0);
+        check_hit(&picker, "AgentPickEntry_11", width);
+        assert!(rect(&picker, "AgentNextContext").is_none());
+        assert!(action(&mut state, "AgentPreviousContext"));
+        check_hit(&dock(&state, width, 360.0), "AgentPickEntry_5", width);
+        assert!(!action(&mut state, "AgentPickEntry_5"));
+        assert!(!dismiss(&mut state));
+
+        assert!(action(&mut state, "AgentModelBtn"));
+        check_hit(&dock(&state, width, 360.0), "AgentUseModel", width);
+        assert!(!action(&mut state, "AgentSelectProfile_0"));
+    }
+}
+
+#[test]
+fn mixed_attachment_pagination_detaches_the_visible_object() {
+    let (_project, mut state) = editor();
+    let path = state.assets_root.join("script.js");
+    std::fs::write(&path, "const value = 1;").unwrap();
+    crate::code_editor::open(&mut state, &path);
+    assistant::attach(&mut state);
+    let mut app = me_app::App::new();
+    for name in ["Hero", "Camera"] {
+        let entity = app.world.spawn((me_scene::SceneName(name.into()), me_ecs::LocalTransform::IDENTITY)).id();
+        let object = assistant::ObjectSnapshot::capture(&state, &app, entity).unwrap();
+        state.agent.ui.code.objects.push(object);
+    }
+    let hero = state.agent.ui.code.objects[0].label.clone();
+    let tree = dock(&state, 168.0, 120.0);
+    check_hit(&tree, "AgentCodeDetach_0", 168.0);
+    check_hit(&tree, "AgentCodeNext", 168.0);
+    assert!(action(&mut state, "AgentCodeNext"));
+    let tree = dock(&state, 168.0, 120.0);
+    check_hit(&tree, "AgentObjectDetach_0", 168.0);
+    check_hit(&tree, "AgentCodeNext", 168.0);
+    assert!(action(&mut state, "AgentCodeNext"));
+    let tree = dock(&state, 168.0, 120.0);
+    check_hit(&tree, "AgentObjectDetach_1", 168.0);
+    assert!(action(&mut state, "AgentObjectDetach_1"));
+    assert_eq!(state.agent.ui.code.objects.len(), 1);
+    assert_eq!(state.agent.ui.code.objects[0].label, hero);
+    assert_eq!(state.agent.ui.code.context.len(), 1);
+    check_hit(&dock(&state, 168.0, 120.0), "AgentObjectDetach_0", 168.0);
+}
+
+#[test]
 fn scrolling_reaches_older_unicode_turns_and_stays_put_as_replies_arrive() {
     let mut state = EditorState::default();
     let session = state.agent.orchestrator.sessions.active_mut();

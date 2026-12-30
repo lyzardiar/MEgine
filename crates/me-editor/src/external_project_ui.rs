@@ -214,7 +214,7 @@ impl Default for State {
 }
 
 impl State {
-    fn with_registry(registry: Registry) -> Self {
+    pub(crate) fn with_registry(registry: Registry) -> Self {
         // Resolve once per editor session. In-memory replay has no user directory.
         let thumbnail_prefetch = registry.user_settings_dir()
             .and_then(|dir| std::fs::read_to_string(dir.join(PREFETCH_FILE)).ok())

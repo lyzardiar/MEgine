@@ -95,9 +95,18 @@ pub(super) struct Editor {
 
 impl Editor {
     pub(super) fn new(project: &Path, gpu: Arc<GpuDevice>) -> Self {
+        Self::with_state(EditorState::for_project(project.to_owned(), project.join("assets")), gpu)
+    }
+
+    pub(super) fn new_isolated(project: &Path, gpu: Arc<GpuDevice>) -> Self {
+        Self::with_state(EditorState::for_replay(project), gpu)
+    }
+
+    pub(super) fn resize(&mut self, size: [u32; 2]) { self.size = size; }
+
+    fn with_state(mut state: EditorState, gpu: Arc<GpuDevice>) -> Self {
         let target = OffscreenCaptureTarget::new(&gpu, 1, 1);
         let compositor = EditorCompositor::new(gpu.clone(), target.format);
-        let mut state = EditorState::for_project(project.to_owned(), project.join("assets"));
         state.game_aspect = GameAspect::Free;
         state.show_activity_bar = false;
         let mut app = crate::build_editor_app(true);
@@ -115,7 +124,7 @@ impl Editor {
             second: Box::new(DockNode::Split { axis: SplitAxis::Horizontal, ratio: (available - inspector) / available,
                 first: tabs("scene_view"), second: tabs("inspector") }) };
         self.state.dock.maximized = None;
-        self.size = [w, h];
+        self.resize([w, h]);
     }
 
     fn scene_path(&self, name: &str) -> PathBuf { self.state.project_root.join(PACK).join("scenes").join(format!("{name}.mscene.ron")) }

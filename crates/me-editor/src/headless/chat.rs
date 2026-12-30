@@ -23,6 +23,7 @@ const SCRIPT: &str = "assets/chat-replay.js";
 const SOURCE: &str = "export default {\n    onStart() {},\x20\x20\n};\n";
 const EXPLAIN: &str = "/explain\nDescribe the startup hook.";
 const FIX: &str = "/fix";
+const FRAMES_PER_WINDOW: usize = 24;
 const WINDOWS: [([u32; 2], f32); 2] = [([1280, 800], 420.0), ([880, 640], 310.0)];
 
 pub(super) fn run_if_requested(args: &[OsString]) -> Option<Result> {
@@ -64,6 +65,7 @@ fn verify(output: &Path) -> Result {
                 let _directory = me_project::pin_plain_directory(&directory)?;
                 replay(&directory, size, chat_width, gpu.clone(), &mut window)
             })();
+            window["frame_count"] = json!(frame_count(&window));
             window["passed"] = json!(result.is_ok());
             if let Err(error) = result {
                 window["error"] = json!(error.to_string());
@@ -73,6 +75,7 @@ fn verify(output: &Path) -> Result {
         }
         require(failures.is_empty(), failures.join("\n"))
     })();
+    report["frame_count"] = json!(report["windows"].as_array().unwrap().iter().map(frame_count).sum::<usize>());
     report["passed"] = json!(result.is_ok());
     if let Err(error) = &result { report["error"] = json!(error.to_string()); }
     fs::write(output.join("summary.json"), serde_json::to_vec_pretty(&report)?)?;
@@ -80,6 +83,8 @@ fn verify(output: &Path) -> Result {
     println!("AI Chat Editor replay passed ({})", output.display());
     Ok(())
 }
+
+fn frame_count(window: &Value) -> usize { window["frames"].as_array().unwrap().len() }
 
 fn replay(output: &Path, size: [u32; 2], chat_width: f32, gpu: Arc<GpuDevice>, report: &mut Value) -> Result {
     let project = StagingDir::new(output)?;
@@ -91,7 +96,7 @@ fn replay(output: &Path, size: [u32; 2], chat_width: f32, gpu: Arc<GpuDevice>, r
     me_project::atomic_ron(&root.join(PROJECT_FILE), &manifest, false)?;
     let script = root.join(SCRIPT);
     fs::write(&script, SOURCE)?;
-    let mut editor = Editor::new(root, gpu);
+    let mut editor = Editor::new_isolated(root, gpu);
     let scene = root.join(SCENE);
     me_scene::save_scene_ron(&scene, &editor.snapshot())?;
     editor.state.open_scene_document(&scene, &mut editor.app)?;
@@ -167,8 +172,104 @@ fn replay(output: &Path, size: [u32; 2], chat_width: f32, gpu: Arc<GpuDevice>, r
     require(editor.state.agent.ui.code.model.is_none() && !editor.state.agent_busy() && find_named_rect(&editor.tree(), LOCAL).is_none(),
         "Choosing local did not close the menu and leave Chat offline")?;
     capture.frame(&mut editor, "12-local-selected", &[MODEL])?;
+    replay_context(&mut editor, &mut capture, &script)?;
+    replay_model_settings(&mut editor, &mut capture)?;
+    require(frame_count(capture.report) == FRAMES_PER_WINDOW, format!("Expected {FRAMES_PER_WINDOW} replay frames per window"))?;
     require(fs::read_to_string(&script)? == SOURCE && editor.state.code.pending(&Default::default()).is_none(),
         "Chat replay changed the fixture source")
+}
+
+
+fn replay_context(editor: &mut Editor, capture: &mut Capture<'_>, script: &Path) -> Result {
+    editor.click("AgentNewChatBtn")?;
+    require(empty_chat(editor), "Context replay needs an empty local chat")?;
+    crate::code_editor::open(&mut editor.state, script);
+    editor.click("CodeClose")?;
+    require(!editor.state.code.has_document(), "CodeClose did not close the fixture script")?;
+    capture.frame(editor, "13-no-open-code", &["AgentContextBtn", MODEL])?;
+
+    let object_label = "Replay Context Object";
+    let entity = editor.app.world.spawn((me_ecs::LocalTransform::default(), me_scene::SceneName(object_label.into()))).id();
+    editor.click("AgentContextBtn")?;
+    require(find_named_rect(&editor.tree(), "AgentAttachCurrent").is_none(), "Context menu offered an unopened document")?;
+    capture.frame(editor, "14-context-menu", &["AgentPickObjects", "AgentPickScripts"])?;
+    editor.click("AgentPickObjects")?;
+    let object = picker_entry(editor, object_label)?;
+    capture.frame(editor, "15-object-picker", &[&object])?;
+    editor.click(&object)?;
+    let object_attached = |editor: &Editor| {
+        let objects = &editor.state.agent.ui.code.objects;
+        objects.len() == 1 && objects[0].entity == entity
+    };
+    let script_attached = |editor: &Editor| {
+        let context = &editor.state.agent.ui.code.context;
+        context.len() == 1 && context[0].relative == SCRIPT
+    };
+    require(object_attached(editor) && editor.state.agent.ui.code.context.is_empty(), "Object picker did not attach exactly the selected scene object")?;
+    capture.frame(editor, "16-object-attached", &["AgentObjectDetach_0"])?;
+
+    editor.click("AgentContextBtn")?;
+    editor.click("AgentPickScripts")?;
+    let entry = picker_entry(editor, "chat-replay.js")?;
+    capture.frame(editor, "17-script-picker", &[&entry])?;
+    editor.click(&entry)?;
+    require(object_attached(editor) && script_attached(editor) && !editor.state.code.has_document(),
+        "Script picker did not keep both attachments with Code closed")?;
+    capture.frame(editor, "18-mixed-context", &["AgentObjectDetach_0", DETACH])?;
+    editor.click("AgentObjectDetach_0")?;
+    require(editor.state.agent.ui.code.objects.is_empty() && script_attached(editor) &&
+        find_named_rect(&editor.tree(), "AgentObjectDetach_0").is_none(), "Removing the scene object did not preserve the script")?;
+    capture.frame(editor, "19-object-removed", &[DETACH])?;
+    editor.click(DETACH)?;
+    require(empty_chat(editor) && !editor.state.code.has_document() && find_named_rect(&editor.tree(), DETACH).is_none(),
+        "Removing the explicit script did not clear context with Code closed")?;
+    capture.frame(editor, "20-context-cleared", &["AgentContextBtn", MODEL])
+}
+
+fn picker_entry(editor: &mut Editor, label: &str) -> Result<String> {
+    let index = editor.state.agent.ui.code.picker.iter().position(|item| item.contains(label))
+        .ok_or_else(|| format!("Picker did not list {label}"))?;
+    let entry = format!("AgentPickEntry_{index}");
+    for _ in 0..=index {
+        if find_named_rect(&editor.tree(), &entry).is_some() { return Ok(entry); }
+        editor.click("AgentNextContext")?;
+    }
+    Err(format!("Picker did not reveal {label}").into())
+}
+
+fn replay_model_settings(editor: &mut Editor, capture: &mut Capture<'_>) -> Result {
+    editor.click(MODEL)?;
+    editor.click("AgentModelSettings")?;
+    capture.frame(editor, "21-model-settings", &["PrefEndpoint", "PrefModel", "PrefCopilotNew", "PrefCopilotTest"])?;
+
+    let profiles = [("replay-a", "http://127.0.0.1:9", "replay-a · 127.0.0.1:9"), ("replay-b", "http://127.0.0.1:10", "replay-b · 127.0.0.1:10")];
+    for (model, endpoint, _) in profiles {
+        editor.click("PrefCopilotNew")?;
+        editor.click("PrefEndpoint")?;
+        type_text(editor, endpoint);
+        editor.click("PrefModel")?;
+        type_text(editor, model);
+        editor.click("PrefCopilotSave")?;
+    }
+    require(editor.state.copilot_profile_labels() == profiles.map(|(_, _, label)| label.to_owned()).to_vec(),
+        "Settings did not save the two fixture profiles in order")?;
+    editor.click("ExternalCancel")?;
+
+    let profile_buttons = ["AgentSelectProfile_0", "AgentSelectProfile_1"];
+    editor.click(MODEL)?;
+    capture.frame(editor, "22-saved-models", &profile_buttons)?;
+    for (index, (button, (_, _, label))) in profile_buttons.into_iter().zip(profiles).enumerate() {
+        if index != 0 { editor.click(MODEL)?; }
+        editor.click(button)?;
+        let model = editor.state.agent.ui.code.model.as_ref();
+        require(model.is_some_and(|config| config.label() == label) && !editor.state.agent_busy(),
+            format!("Choosing {label} did not switch the idle chat to that profile"))?;
+    }
+    capture.frame(editor, "23-saved-model-selected", &[MODEL])?;
+    editor.click(MODEL)?;
+    editor.click(LOCAL)?;
+    require(empty_chat(editor) && !editor.state.agent_busy(), "Returning to Local did not leave an idle chat with no turns")?;
+    capture.frame(editor, "24-offline-local-restored", &[MODEL])
 }
 
 fn empty_chat(editor: &Editor) -> bool {

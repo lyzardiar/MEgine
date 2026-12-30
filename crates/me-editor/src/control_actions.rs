@@ -903,6 +903,7 @@ pub fn route_dynamic_click(
             crate::external_project_ui::command("PrefCopilot", state, app);
             return;
         }
+        name if name.starts_with("Agent") && crate::code_editor::assistant::context_action(state, app, name) => return,
         name if name.starts_with("Agent") && crate::code_editor::assistant::action(state, name) => return,
         "AgentNewChatBtn" | "AgentPanelNewChatBtn" => {
             state.open_agent_session(None);

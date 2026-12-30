@@ -31,17 +31,27 @@ fn local(state: &EditorState) -> bool {
     state.agent.ui.code.model.is_none() && !assistant::copilot_enabled(state)
 }
 
+pub(super) fn attachment_count(state: &EditorState) -> usize {
+    let code = &state.agent.ui.code;
+    code.context.len() + code.objects.len()
+}
+
 fn notice(state: &EditorState, height: f32, width: f32) -> Option<(String, char)> {
     let ui = &state.agent.ui;
     let code = &ui.code;
-    let attachment = !code.context.is_empty();
+    let attachment = attachment_count(state) > 0;
     if !ui.history_error.is_empty() { return Some((ui.history_error.clone(), ic::TRIANGLE_ALERT)); }
     if state.is_playing { return Some(("Stop Play to use chat.".into(), ic::TRIANGLE_ALERT)); }
     if state.agent_busy() { return None; }
     if !ui.status.is_empty() { return Some((ui.status.clone(), ic::INFO)); }
     if code.setup { return Some(("Choose a model in Copilot settings.".into(), ic::SETTINGS)); }
     if !local(state) {
-        let privacy = if attachment { "Sends attached code and recent messages." } else { "Sends recent messages to this model." };
+        let privacy = match (!code.context.is_empty(), !code.objects.is_empty()) {
+            (true, true) => "Sends attached code, objects and recent messages.",
+            (true, false) => "Sends attached code and recent messages.",
+            (false, true) => "Sends attached scene objects and recent messages.",
+            (false, false) => "Sends recent messages to this model.",
+        };
         return Some((privacy.into(), ic::SHIELD_CHECK));
     }
     if height >= 335.0 && state.agent.orchestrator.sessions.active().turns.is_empty() && code.changes.is_empty() {
@@ -63,10 +73,10 @@ impl Layout {
         let free = (height - bottom_bar - 4.0).max(0.0);
         let mut input = free.min(20.0);
         let busy = state.agent_busy();
-        let attached = code.context.len();
+        let attached = attachment_count(state);
         let local_reference = local(state) && !session.attachments.is_empty();
         let transcript = if busy { 54.0 } else if !session.turns.is_empty() { 36.0 } else { 0.0 };
-        let needed = if attached > 0 && !busy { ROW * 2.0 } else if attached > 0 || local_reference { ROW } else { 0.0 };
+        let needed = if !code.context.is_empty() && !busy { ROW * 2.0 } else if attached > 0 || local_reference { ROW } else { 0.0 };
         let mut space = free - input;
         // Always leave one reachable file and paginate the rest before shrinking the prompt.
         let files = if space >= 44.0 && !code.changes.is_empty() {
@@ -81,7 +91,7 @@ impl Layout {
             else if !busy && space >= ROW + transcript && let Some(label) = assistant::context_label(state) { Context::Offer(label) }
             else { Context::None };
         if !matches!(context, Context::None) { space -= ROW; }
-        let tools = !busy && attached > 0 && space >= ROW;
+        let tools = !busy && !code.context.is_empty() && space >= ROW;
         if tools { space -= ROW; }
         let reserved = space.min(transcript);
         space -= reserved;
@@ -182,10 +192,19 @@ fn reference(tree: &mut UiTree, state: &EditorState, parent: UiNodeId) {
 
 fn code_chips(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, rows: usize) {
     let ui = &state.agent.ui;
-    let total = ui.code.context.len();
+    let file_count = ui.code.context.len();
+    let total = attachment_count(state);
     let start = ui.panel.context_page.get().min(total - rows);
     ui.panel.context_page.set(start);
-    for (i, target) in ui.code.context.iter().enumerate().skip(start).take(rows) {
+    for i in start..start + rows {
+        let (scope, accessible, detach, glyph) = if let Some(target) = ui.code.context.get(i) {
+            let scope = target.label.strip_prefix("file · ").unwrap_or(&target.label);
+            (scope, format!("{} · {}", target.relative, target.label), format!("AgentCodeDetach_{i}"), ic::FILE_CODE_2)
+        } else {
+            let index = i - file_count;
+            let target = &ui.code.objects[index];
+            (target.label.as_str(), format!("Scene object · {}", target.label), format!("AgentObjectDetach_{index}"), ic::BOX)
+        };
         let line = row(tree, parent, &format!("AgentCodeRow_{i}"), ROW);
         if i == start && total > rows {
             icon(tree, state, line, "AgentCodePrevious", LEFT, "Previous attachment", start > 0);
@@ -193,14 +212,13 @@ fn code_chips(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, rows: us
             label(tree, line, "AgentCodePage", &range, pk::MUTED);
             icon(tree, state, line, "AgentCodeNext", ic::CHEVRON_RIGHT, "Next attachment", start + rows < total);
         } else {
-            let glyph = kit::icon(tree, format!("AgentCodeScope_{i}::icon"), ic::FILE_CODE_2, 13.0, pk::ACCENT);
+            let glyph = kit::icon(tree, format!("AgentCodeScope_{i}::icon"), glyph, 13.0, pk::ACCENT);
             tree.add_child(line, glyph);
         }
-        let scope = target.label.strip_prefix("file · ").unwrap_or(&target.label);
         let title = kit::text_grow(tree, format!("AgentCodeScope_{i}"), scope, 12.0, pk::HI, FontKind::Sans);
-        tree.get_mut(title).unwrap().accessible_label = Some(format!("{} · {}", target.relative, target.label));
+        tree.get_mut(title).unwrap().accessible_label = Some(accessible);
         tree.add_child(line, title);
-        icon(tree, state, line, &format!("AgentCodeDetach_{i}"), ic::X, &format!("Remove {}", target.label), !state.agent_busy());
+        icon(tree, state, line, &detach, ic::X, &format!("Remove {scope}"), !state.agent_busy());
     }
 }
 
@@ -221,18 +239,26 @@ fn tools(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32) {
 fn toolbar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32) {
     let ui = &state.agent.ui;
     let bar = row(tree, parent, "AgentComposerBar", BAR);
+    let busy = state.agent_busy();
+    let context = if width >= 260.0 && ui.approval.is_none() {
+        let btn = kit::text_btn(tree, state, "AgentContextBtn", Some(ic::PLUS), "Add context", false, 22.0, true, false, if busy { pk::DIM } else { pk::HI });
+        enable(tree, btn, "Add context", !busy);
+        tree.add_child(bar, btn);
+        btn
+    } else {
+        icon(tree, state, bar, "AgentContextBtn", ic::PLUS, "Add context", !busy)
+    };
+    let style = &mut tree.get_mut(context).unwrap().style;
+    style.border_width = 1.0;
+    style.border_color = if busy { pk::SIDE } else { pk::BTN_BORDER };
     if let Some(approval) = &ui.approval {
         let accept = button(tree, state, bar, &format!("AgentApprove_{}", approval.id), if width < 146.0 { "Apply" } else { "Apply edits" }, !state.is_playing);
         fill_row(tree, accept);
         button(tree, state, bar, "AgentStopBtn", "Cancel", true);
         return;
     }
-    let busy = state.agent_busy();
     let locked = busy || !ui.code.changes.is_empty();
     let mode = state.agent.orchestrator.sessions.active().mode;
-    if !busy && (state.code.has_document() || local(state) && ui.code.context.is_empty() && !locked) {
-        icon(tree, state, bar, "AgentContextBtn", ic::PLUS, "Add context", true);
-    }
     if width >= 192.0 {
         let btn = kit::text_btn(tree, state, "AgentModeBtn", (width >= 240.0).then_some(menu::mode_icon(mode)), mode.label(), true, 22.0, false, false,
             if locked { pk::MUTED } else { pk::TEXT });
@@ -258,7 +284,8 @@ fn toolbar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32)
     if busy { icon(tree, state, bar, "AgentStopBtn", ic::SQUARE, "Stop", true); }
     else {
         let ready = !state.is_playing && !state.agent.draft.trim().is_empty() && state.ime_preedit.is_empty();
-        let send = icon(tree, state, bar, "AgentSendBtn", UP, "Send", ready);
+        let title = if !local(state) && attachment_count(state) > 0 { "Send message and attachments" } else { "Send" };
+        let send = icon(tree, state, bar, "AgentSendBtn", UP, title, ready);
         if ready {
             let style = &mut tree.get_mut(send).unwrap().style;
             style.fill_color = if state.hovered == "AgentSendBtn" { pk::ACCENT_FILL } else { pk::SEL };

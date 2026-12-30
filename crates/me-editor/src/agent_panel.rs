@@ -17,7 +17,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTr
 use std::cell::Cell;
 
 pub(crate) use prompt::{prompt_hit, prompt_layout};
-pub(crate) use menu::{action, dismiss};
+pub(crate) use menu::{action, dismiss, show_context_picker};
 pub(crate) const SESSIONS_PER_PAGE: usize = 3;
 
 // Additional glyphs from the same embedded Lucide font as me_ui::icons.

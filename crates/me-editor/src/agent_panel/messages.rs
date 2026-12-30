@@ -26,10 +26,10 @@ fn empty(tree: &mut UiTree, state: &EditorState, view: UiNodeId, width: f32, hei
     if height < 42.0 { return; }
     let ui = &state.agent.ui;
     let local = ui.code.model.is_none() && !assistant::copilot_enabled(state);
-    let attached = !ui.code.context.is_empty();
+    let attached = composer::attachment_count(state) > 0;
     let review = !ui.code.changes.is_empty();
     let mode = state.agent.orchestrator.sessions.active().mode;
-    let title = if review { "Review changes" } else { match mode {
+    let title = if review { "Review changes" } else if local { "Run local commands" } else { match mode {
         AgentMode::Agent => "Build with Agent", AgentMode::Edit => "Edit code",
         AgentMode::Plan => "Plan your changes", AgentMode::Ask => if assistant::copilot_enabled(state) { "Ask Copilot" } else if width < 160.0 { "Ask a question" } else { "Ask about your project" },
     }};
@@ -53,8 +53,10 @@ fn empty(tree: &mut UiTree, state: &EditorState, view: UiNodeId, width: f32, hei
     tree.add_child(view, heading);
     if height >= 80.0 {
         let help = if review { "Open a file to review each change." }
-            else if attached { "Review attachments before sending." }
+            else if local && !ui.code.context.is_empty() { "Try /explain, /review or /fix." }
+            else if local && attached { "Choose a model to send objects." }
             else if local { "Try /perf or /schema." }
+            else if attached { "Review attachments before sending." }
             else { "AI responses may be inaccurate." };
         let note = kit::text(tree, "AgentWelcomeHint", help, 12.0, pk::MUTED, FontKind::Sans, Some(width));
         let style = &mut tree.get_mut(note).unwrap().style;

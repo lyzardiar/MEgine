@@ -181,9 +181,13 @@ impl EditorState {
             self.agent.ui.status = "Finish or stop the current request. Your draft is still here.".into();
             return false;
         }
+        if let Err(error) = crate::code_editor::assistant::validate_context(self, app) {
+            self.agent.ui.status = error;
+            return false;
+        }
         if prompt.split_whitespace().next() == Some("/scene") && let Some(config) = &self.agent.ui.code.model {
-            if self.agent.orchestrator.sessions.active().mode != AgentMode::Agent || !self.agent.ui.code.context.is_empty() {
-                self.agent.ui.status = "Use Agent mode and detach code for a scene request.".into();
+            if self.agent.orchestrator.sessions.active().mode != AgentMode::Agent || !self.agent.ui.code.context.is_empty() || !self.agent.ui.code.objects.is_empty() {
+                self.agent.ui.status = "Use Agent mode and remove attachments for a scene request.".into();
                 return false;
             }
             let request = match config.start_scene(prompt.trim_start()["/scene".len()..].trim()) {
