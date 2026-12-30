@@ -1,8 +1,12 @@
 use super::*;
 
+#[cfg(test)]
+mod native_hint_tests;
+
 pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
     let state = ui.state;
     let Some(dialog) = state.external_projects.dialog.as_ref() else { return; };
+    let native_hint = if matches!(dialog, Dialog::Folder(Folder::Native)) { ui.ui().native_folder_hint() } else { None };
     let width_modal = match dialog {
         Dialog::ProbeReport => 780.0_f32,
         Dialog::CreatorColor(_) => 520.0,
@@ -11,6 +15,7 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
     let height_modal = match dialog {
         Dialog::Pending if ui.ui().opening_creator() => 230.0,
         Dialog::Settings if ui.ui().preferences.tab == preferences::Tab::Copilot => 432.0,
+        Dialog::Folder(Folder::Native) if native_hint.is_some() => 244.0,
         Dialog::Settings => 328.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
         Dialog::Rejected => 270.0, Dialog::Choice { matches, .. } => 154.0 + matches.len().min(8) as f32 * ROW,
         Dialog::ProbeReport => 560.0,
@@ -33,7 +38,7 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
             ui.label(panel, "ExternalDisablePrompt", format!("Disable {title} and close its previews?"), [13.0, 47.0, width - 26.0, ROW], pk::TEXT, 13.0);
             footer(ui, panel, width, h, &[("ExternalDisableConfirm", "Disable & Close", 136.0), ("ExternalCancel", "Cancel", 80.0)]);
         }
-        Dialog::Folder(kind) => folder(ui, panel, width, h, *kind),
+        Dialog::Folder(kind) => folder(ui, panel, width, h, *kind, native_hint.as_deref()),
         Dialog::Pending if ui.ui().opening_creator() => linked_opening(ui, panel, width, h),
         Dialog::Pending => {
             heading(ui, panel, width, "Open External Project");
@@ -306,7 +311,7 @@ fn copilot_settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32) {
     }
 }
 
-fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folder) {
+fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folder, native_hint: Option<&str>) {
     let native_prompt;
     let (title, prompt, action) = match kind {
         Folder::External => ("Select External Project Folder", "Select the folder that contains package.json and assets/.", "Select Folder"),
@@ -317,16 +322,35 @@ fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folde
         Folder::Export => ("Export Compatibility Report", "Enter an absolute JSON path outside the external project.", "Export JSON"),
     };
     heading(ui, panel, width, title);
-    ui.label(panel, "ExternalFolderPrompt", prompt, [13.0, 43.0, width - 26.0, ROW], pk::TEXT, 13.0);
+    let compact = native_hint.is_some() && height < 203.0;
+    let (prompt_y, prompt_height, field_y) = if compact { (37.0, 20.0, 60.0) } else { (43.0, ROW, 76.0) };
+    ui.label(panel, "ExternalFolderPrompt", prompt, [13.0, prompt_y, width - 26.0, prompt_height], pk::TEXT, 13.0);
     let focused = ui.ui().focus == "ExternalPath";
     let value = ui.ui().path.clone();
     let ime_preedit = ui.ui().ime_preedit.clone();
     ui.ui().focus_order.borrow_mut().push("ExternalPath".into());
     ui.node(panel, "ExternalPath", WidgetKind::TextInput { value, placeholder: "Absolute path".into(), focused, ime_preedit },
-        [12.0, 76.0, width - 124.0, 30.0], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT,
+        [12.0, field_y, width - 124.0, 30.0], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT,
             border_width: 1.0, border_color: if focused { pk::SEL_BORDER } else { pk::LINE }, corner_radius: 3.0, padding: 8.0, ..Default::default() });
-    ui.button(panel, "ExternalBrowse", "Browse…", [width - 102.0, 77.0, 89.0, 28.0], false);
-    error(ui, panel, width, 111.0);
+    ui.button(panel, "ExternalBrowse", "Browse…", [width - 102.0, field_y + 1.0, 89.0, 28.0], false);
+    let error_y = field_y + 35.0;
+    if kind == Folder::Native {
+        if let Some(message) = ui.ui().error.clone() {
+            let reason = message.split_once(" · ").map_or(message.as_str(), |(reason, _)| reason);
+            ui.copy_as(panel, "ExternalDialogError", reason, &message, [6.0, error_y, width - 12.0, ROW], false);
+        }
+        if let Some(path) = native_hint {
+            let hint_y = error_y + 26.0;
+            let stacked = height >= 240.0;
+            let (hint_width, fill_x, fill_y) = if stacked { (width - 12.0, 13.0, hint_y + 28.0) } else { (width - 103.0, width - 90.0, hint_y) };
+            let title = if stacked || width >= 392.0 { "Nearby project" } else { "" };
+            ui.copy_path(panel, "ExternalNativeFolderHint", title, path, [6.0, hint_y, hint_width, ROW], false);
+            let fill = ui.button(panel, "ExternalUseNativeFolderHint", "Fill path", [fill_x, fill_y, 77.0, ROW], false);
+            if let Some(node) = ui.tree.get_mut(fill) { node.accessible_label = Some("Fill suggested project path".into()); }
+        }
+    } else {
+        error(ui, panel, width, error_y);
+    }
     footer(ui, panel, width, height, &[("ExternalSubmit", action, 116.0), ("ExternalCancel", "Cancel", 80.0)]);
 }
 

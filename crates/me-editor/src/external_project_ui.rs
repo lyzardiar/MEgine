@@ -167,6 +167,7 @@ pub(crate) struct State {
     select_path: bool,
     ime_preedit: String,
     error: Option<String>,
+    native_folder_hint: Option<String>,
     notice: Option<String>,
     blocked: Option<(PathBuf, Probe)>,
     pending: Option<PathBuf>,
@@ -226,7 +227,7 @@ impl State {
             preferences,
             thumbnail_prefetch,
             registry, dialog: None, underlying: None, path: String::new(), select_path: false, ime_preedit: String::new(), error: None,
-            notice: None, blocked: None, pending: None, retry_setting: None, effect: None, selected: None,
+            native_folder_hint: None, notice: None, blocked: None, pending: None, retry_setting: None, effect: None, selected: None,
             selected_scene: None, explicit_link_scene: None, startup_scene_path: None, project_scenes: false, asset_query: String::new(), asset_tree: AssetTree::default(),
             project_open: BTreeSet::from(["assets".into()]), hierarchy_closed: BTreeSet::new(),
             targeted_field: None, left_tab: LeftTab::Project, content: Content::Preview, references: false, pages: Pages::default(),
@@ -360,8 +361,27 @@ impl State {
 
     fn show(&mut self, dialog: Dialog, focus: &str) {
         self.dialog = Some(dialog);
-        self.error = None;
+        self.clear_folder_error();
         self.focus(focus);
+    }
+
+    fn clear_folder_error(&mut self) {
+        self.error = None;
+        self.native_folder_hint = None;
+    }
+
+    fn set_folder_path(&mut self, path: String) {
+        self.path = path;
+        self.clear_folder_error();
+        self.focus("ExternalPath");
+    }
+
+    pub(super) fn native_folder_hint(&self) -> Option<String> { self.native_folder_hint.clone() }
+
+    fn use_native_folder_hint(&mut self) {
+        if matches!(self.dialog, Some(Dialog::Folder(Folder::Native))) && let Some(path) = self.native_folder_hint.take() {
+            self.set_folder_path(path);
+        }
     }
 
     fn choose_folder(&mut self, kind: Folder) {
@@ -485,7 +505,7 @@ impl State {
             }
             _ => {}
         }
-        self.error = None;
+        self.clear_folder_error();
         self.focus("Menu_File");
     }
 
@@ -825,12 +845,12 @@ fn poll_effect(state: &mut EditorState, window: Option<&Window>) -> Option<nativ
         Effect::Browse(kind) => {
             if let Some(window) = window {
                 match native::browse(window, kind) {
-                    Ok(Some(path)) => {
-                        state.external_projects.path = path.to_string_lossy().into_owned();
-                        state.external_projects.focus("ExternalPath");
-                    }
+                    Ok(Some(path)) => state.external_projects.set_folder_path(path.to_string_lossy().into_owned()),
                     Ok(None) => {}
-                    Err(error) => state.external_projects.error = Some(error),
+                    Err(error) => {
+                        state.external_projects.clear_folder_error();
+                        state.external_projects.error = Some(error);
+                    }
                 }
             }
         }
@@ -863,7 +883,7 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner, event_loop: &w
         next.state.set_mask_checks(&mut next.app, true);
         if let Some(path) = next.scene && let Err(error) = next.state.load_launch_scene_with_preparation(&path, false, &mut next.app, Some(&mut compositor.scene_renderer), preparation) {
             if !crate::scene_recovery::allow_launch_failure(&mut next.state, &error) {
-                native::reject_open(&mut runner.editor_state, &next.state.project_root, error);
+                native::reject_open(&mut runner.editor_state.external_projects, &next.state.project_root, me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, error));
                 return;
             }
         }
@@ -947,6 +967,6 @@ fn native_preflight(path: &Path, state: &mut EditorState, app: &mut App) {
             focus_file(state);
         }
         Ok(project) => crate::scene_leave::request(crate::scene_leave::Action::Project(project.root), state, app, None),
-        Err(error) => state.external_projects.error = Some(format!("Could not open MEgine project · {error}. Use Open External Project for a Creator project.")),
+        Err(error) => native::reject_open(&mut state.external_projects, path, error),
     }
 }

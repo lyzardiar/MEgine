@@ -81,6 +81,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
             if let Some(Dialog::Folder(kind)) = ui.dialog { ui.effect = Some(Effect::Browse(kind)); }
         }
         "ExternalPath" => {}
+        "ExternalUseNativeFolderHint" => ui.use_native_folder_hint(),
         "ExternalCreatorLink" => ui.show_read_only_link(),
         "ExternalCreatorLinkConfirm" => ui.confirm_read_only_link(),
         "ExternalCreatorPrev" => ui.creator_scene_page(-1),
@@ -90,6 +91,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
         }
         "ExternalSubmit" => {
             let Some(Dialog::Folder(kind)) = ui.dialog else { return; };
+            ui.clear_folder_error();
             let entered = ui.path.trim();
             let path = PathBuf::from(entered.strip_prefix('"').and_then(|value| value.strip_suffix('"')).unwrap_or(entered));
             if !path.is_absolute() {
@@ -368,7 +370,7 @@ pub(crate) fn text(state: &mut EditorState, text: &str) -> bool {
         if ui.select_path { ui.path.clear(); ui.select_path = false; }
         ui.path.extend(text.chars().filter(|ch| !ch.is_control()));
         ui.ime_preedit.clear();
-        ui.error = None;
+        ui.clear_folder_error();
     } else if ui.search_focused() {
         if ui.select_path { ui.asset_query.clear(); ui.select_path = false; }
         ui.asset_query.extend(text.chars().filter(|ch| !ch.is_control()));
@@ -454,8 +456,12 @@ pub(crate) fn key(input: EditorKeyInput<'_>, modifiers: ModifiersState, state: &
             None
         }
         Some(KeyCode::Backspace | KeyCode::Delete) if ui.path_focused() => {
-            if ui.select_path { ui.path.clear(); ui.select_path = false; }
-            else if input.code == Some(KeyCode::Backspace) { ui.path.pop(); }
+            if std::mem::take(&mut ui.select_path) {
+                ui.path.clear();
+                ui.clear_folder_error();
+            } else if input.code == Some(KeyCode::Backspace) && ui.path.pop().is_some() {
+                ui.clear_folder_error();
+            }
             None
         }
         Some(KeyCode::Backspace | KeyCode::Delete) if ui.search_focused() => {

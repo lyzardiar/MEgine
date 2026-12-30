@@ -1,6 +1,7 @@
-use super::{Dialog, Folder, OPEN_NATIVE};
+use super::{Dialog, Folder, State};
 use crate::state::EditorState;
 use me_app::App;
+use me_project::{PROJECT_FILE, Project, ProjectError};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use winit::window::Window;
@@ -42,16 +43,43 @@ pub(super) fn prepare(state: &mut EditorState, root: &Path, headless: bool) -> O
     })();
     match result {
         Ok(next) => Some(next),
-        Err(error) => { reject_open(state, root, error); None }
+        Err(error) => { reject_open(&mut state.external_projects, root, error); None }
     }
 }
 
-pub(super) fn reject_open(state: &mut EditorState, root: &Path, error: impl std::fmt::Display) {
-    state.external_projects.show(Dialog::Folder(Folder::Native), OPEN_NATIVE);
-    state.external_projects.path = root.to_string_lossy().into_owned();
-    state.external_projects.focus("ExternalPath");
-    state.external_projects.error = Some(format!("Could not open MEgine project · {error}"));
+pub(super) fn reject_open(ui: &mut State, root: &Path, error: ProjectError) {
+    if !matches!(ui.dialog, Some(Dialog::Folder(Folder::Native))) {
+        ui.choose_folder(Folder::Native);
+        ui.path = me_project::cache_paths::display(root);
+    }
+    let reason = match error.code.as_str() {
+        "ProjectMissing" => "Project folder does not exist",
+        "ProjectUnreadable" => "Could not access the project folder",
+        "ManifestMissing" => "Project folder is missing meproject.ron",
+        "InvalidManifest" => "meproject.ron is unreadable or invalid",
+        "UnsupportedProjectSchema" => "meproject.ron uses an unsupported schema",
+        "SceneCorruptOrUnsupported" => "Could not load the startup scene",
+        _ => "Could not open MEgine project",
+    };
+    ui.native_folder_hint = if error.code == "ProjectMissing" { error.path.as_deref().and_then(nearby_project) } else { None };
+    ui.error = Some(format!("{reason} · {error}"));
+    ui.focus("ExternalPath");
 }
+
+fn nearby_project(missing: &Path) -> Option<String> {
+    let name = missing.file_name()?.to_str()?;
+    let base = name.trim_end_matches(|ch: char| ch.is_ascii_digit());
+    if base.is_empty() || base == name { return None; }
+    let sibling = missing.with_file_name(base);
+    let parent = missing.parent()?.canonicalize().ok()?;
+    let target = sibling.canonicalize().ok()?;
+    if target.parent()? != parent.as_path() || !std::fs::symlink_metadata(target.join(PROJECT_FILE)).ok()?.is_file() { return None; }
+    let project = Project::open(&target).ok()?;
+    (project.root == target).then(|| me_project::cache_paths::display(&sibling))
+}
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(windows)]
 pub(super) fn browse(window: &Window, kind: Folder) -> Result<Option<PathBuf>, String> {
