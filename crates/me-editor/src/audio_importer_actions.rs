@@ -50,6 +50,7 @@ impl AudioImportDraft {
 pub(crate) enum Deferred {
     Asset { path: PathBuf, directory: bool, double: bool },
     ProjectContext(crate::project_panel::hit::Context),
+    CodeAsset(PathBuf),
     Command(String),
     Select(crate::selection::Selection, FocusPanel),
     Scene(PathBuf),
@@ -296,6 +297,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut rend
             if !resolve_dirty(state, app, save) { return true; }
             match state.audio.deferred.take() {
                 Some(Deferred::ProjectContext(context)) => context.open(state, app),
+                Some(Deferred::CodeAsset(path)) => crate::code_editor::reveal_code_asset(state, app, path),
                 Some(Deferred::Asset { path, directory, double }) => crate::control_actions::click_asset(state, path, directory, double, app, renderer),
                 Some(Deferred::Command(command)) => {
                     if !crate::control_actions::handle_unity_command(&command, state, app, renderer.as_deref_mut()) {

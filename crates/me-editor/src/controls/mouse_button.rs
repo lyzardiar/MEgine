@@ -631,7 +631,7 @@ impl EditorInputController {
             return;
         }
         let dbl = state.register_click(&name);
-        if button == MouseButton::Left && crate::code_editor::press(state, tree, &name, self.cursor_px, dbl, self.modifiers.shift_key()) { return; }
+        if button == MouseButton::Left && crate::code_editor::press(state, app, tree, &name, self.cursor_px, dbl, self.modifiers.shift_key()) { return; }
         if name == crate::project_panel::split::ID {
             state.close_menus();
             state.focus_panel = FocusPanel::Project;

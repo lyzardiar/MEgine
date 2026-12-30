@@ -2,6 +2,7 @@
 use std::{cell::{Cell, RefCell}, fs::File, path::Path};
 
 use crate::{asset_db::file_actions::is_text, state::EditorState};
+use me_app::App;
 use me_ui::{UiNodeId, UiTree};
 
 mod catalog;
@@ -80,7 +81,7 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f
     view::build(tree, state, layout, h)
 }
 
-pub(super) fn press(state: &mut EditorState, name: &str) -> bool {
+pub(super) fn press(state: &mut EditorState, app: &mut App, name: &str) -> bool {
     if !name.starts_with("CodeExplorer") { return false; }
     if state.code.close || state.code.reload { return true; }
     let explorer = &mut state.code.explorer;
@@ -102,12 +103,15 @@ pub(super) fn press(state: &mut EditorState, name: &str) -> bool {
                 } else if let Some(relative) = name.strip_prefix(FILE).map(Path::new).filter(|path| catalog.files.contains_key(*path)) {
                     let path = state.project_root.join(relative);
                     explorer.dismiss_overlay();
-                    if let Some(parent) = path.parent()
-                        && let Some(_pins) = pin_directories(&state.project_root, parent)
-                        && let Ok(_file) = me_project::open_plain_file(&path, false, false) {
-                        if is_text(&path) { super::open(state, &path); }
-                        else { inspect(state, path); }
-                    } else { unavailable(state, relative); }
+                    if is_text(&path) {
+                        if let Some(parent) = path.parent()
+                            && let Some(_pins) = pin_directories(&state.project_root, parent)
+                            && let Ok(_file) = me_project::open_plain_file(&path, false, false) {
+                            super::open(state, &path);
+                        } else { unavailable(state, relative); }
+                    } else {
+                        reveal_code_asset(state, app, path);
+                    }
                     super::focus(state);
                     return true;
                 }
@@ -146,14 +150,29 @@ fn unavailable(state: &mut EditorState, relative: &Path) {
     state.refresh_assets();
 }
 
-fn inspect(state: &mut EditorState, path: std::path::PathBuf) {
-    use crate::project_panel::{rows::Cursor, selection};
-    if let Some(parent) = path.parent().filter(|parent| *parent != state.current_dir.as_path()) { state.open_folder(parent.to_owned()); }
-    state.project_search.clear();
-    state.project_type_filter = crate::state::AssetTypeFilter::All;
-    crate::control_actions::inspect_asset(state, path.clone());
-    let cursor = Cursor::Asset(path);
-    selection::single(state, cursor.clone());
-    state.project_keyboard_cursor = Some(cursor);
-    state.script_ui.project_reveal.set(true);
+pub(crate) fn reveal_code_asset(state: &mut EditorState, app: &mut App, path: std::path::PathBuf) {
+    use crate::{project_panel::{rows::Cursor, selection}, state::audio};
+    if let Some(parent) = path.parent()
+        && path.starts_with(&state.assets_root)
+        && state.project_asset_index_is_current()
+        && state.asset_children.get(parent).is_some_and(|children| {
+            children.iter().any(|&index| state.asset_index.get(index).is_some_and(|entry| !entry.is_dir && entry.path == path))
+        })
+        && let Some(_pins) = pin_directories(&state.project_root, parent)
+        && let Ok(_file) = me_project::open_plain_file(&path, false, false) {
+        if (state.selected_asset.as_ref() != Some(&path) || state.audio.draft.as_ref().is_some_and(|draft| draft.path != path))
+            && audio::importer::guard(state, audio::importer::Deferred::CodeAsset(path.clone())) { return; }
+        if state.selected_asset.as_ref() == Some(&path) && audio::is_audio(&path) { audio::importer::inspect(state, app, &path); }
+        crate::control_actions::click_asset(state, path.clone(), false, false, app, None);
+        if state.current_dir != parent || state.project_favorite.is_some() { state.open_folder(parent.to_owned()); }
+        state.project_search.clear();
+        state.project_type_filter = AssetTypeFilter::All;
+        let cursor = Cursor::Asset(path);
+        selection::single(state, cursor.clone());
+        state.project_keyboard_cursor = Some(cursor);
+        state.script_ui.project_reveal.set(true);
+    } else {
+        state.code.status = format!("Asset is no longer available: {}", state.rel_path(&path));
+        state.refresh_assets();
+    }
 }

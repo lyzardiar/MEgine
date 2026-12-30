@@ -1,5 +1,6 @@
 use super::{Field, Workspace, assistant, discard, explorer, focus, language, panel, request_close, save};
 use crate::{controls_ctx::find_named_rect, inspector_panel::script_console, keyboard::EditorKeyInput, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}};
+use me_app::App;
 use me_ui::UiTree;
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -199,7 +200,7 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
     true
 }
 
-pub(crate) fn press(state: &mut EditorState, tree: &UiTree, name: &str, xy: [f32; 2], double: bool, extend: bool) -> bool {
+pub(crate) fn press(state: &mut EditorState, app: &mut App, tree: &UiTree, name: &str, xy: [f32; 2], double: bool, extend: bool) -> bool {
     if name == "AgentPromptInput" && state.dock.is_tab_active("copilot") {
         state.focused_input = FocusedInput::AgentPrompt;
         if let Some(byte) = crate::agent_panel::prompt_hit(tree, state, xy) {
@@ -209,7 +210,7 @@ pub(crate) fn press(state: &mut EditorState, tree: &UiTree, name: &str, xy: [f32
         return true;
     }
     if !name.starts_with("Code") || !state.dock.is_tab_active("code_editor") { return false; }
-    if explorer::press(state, name) { return true; }
+    if explorer::press(state, app, name) { return true; }
     if state.code.review.is_some() && !name.starts_with("CodeTab") {
         let size = state.code.viewport.get();
         if let Some(key) = name.strip_prefix("CodeHunkApply_").or_else(|| name.strip_prefix("CodeHunkReject_")) {

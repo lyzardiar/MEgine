@@ -13,6 +13,7 @@ pub(crate) mod assistant;
 use crate::state::{EditorState, FocusPanel, FocusedInput};
 use file::Document;
 pub(crate) use file::ShaderSource;
+pub(crate) use explorer::reveal_code_asset;
 use std::{cell::Cell, path::Path};
 
 pub(crate) use input::{insert, key, motion, press, release, wheel};

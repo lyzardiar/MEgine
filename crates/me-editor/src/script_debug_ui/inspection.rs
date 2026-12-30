@@ -195,7 +195,7 @@ fn native_script_breakpoint_reads_locals_and_evaluates_watch() {
     let cursor = [point.x + point.width * 0.5, point.y + point.height * 0.5];
     let target = crate::controls_ctx::hover_name(&tree, cursor[0], cursor[1]);
     assert_eq!(target, "CodeBreakpoint_4");
-    assert!(crate::code_editor::press(&mut state, &tree, &target, cursor, false, false));
+    assert!(crate::code_editor::press(&mut state, &mut app, &tree, &target, cursor, false, false));
     assert!(state.code.debugger.local_breakpoint(relative, 4).is_some());
     state.select_by_name(&mut app, "HeroSphere");
     let entity = state.selected.unwrap();

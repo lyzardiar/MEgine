@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
 use crate::{controls_ctx::{find_named_rect, hover_name}, state::EditorState};
+use me_app::App;
 use me_ui::{UiTree, WidgetKind};
 
 fn project() -> (me_project::StagingDir, EditorState) {
@@ -24,10 +25,14 @@ fn ui(state: &EditorState, width: f32, height: f32) -> UiTree {
 }
 
 fn click(state: &mut EditorState, tree: &UiTree, id: &str) {
+    click_with_app(state, &mut App::new(), tree, id);
+}
+
+fn click_with_app(state: &mut EditorState, app: &mut App, tree: &UiTree, id: &str) {
     let rect = find_named_rect(tree, id).unwrap_or_else(|| panic!("Missing {id}"));
     let xy = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
     assert_eq!(hover_name(tree, xy[0], xy[1]), id);
-    assert!(super::super::press(state, tree, id, xy, false, false));
+    assert!(super::super::press(state, app, tree, id, xy, false, false));
 }
 
 #[test]
@@ -195,4 +200,74 @@ fn explorer_does_not_follow_an_asset_folder_replaced_by_a_link() {
     assert!(state.selected_asset.is_none());
     assert!(state.code.status.contains("Asset is no longer available"));
     assert!(find_named_rect(&ui(&state, 920.0, 360.0), file).is_none());
+}
+
+#[test]
+fn explorer_initializes_audio_and_preserves_project_selection_until_discard() {
+    use crate::{project_panel::rows::Cursor, state::{AssetFavorite, AssetTypeFilter, audio}};
+
+    let (_stage, mut state) = project();
+    let mut app = crate::build_editor_shell_app(true);
+    let folder = state.assets_root.join("scripts");
+    let wave = folder.join("tone.wav");
+    let vorbis = folder.join("music.ogg");
+    let texture = folder.join("preview.png");
+    audio::production_tests::wav(&wave, 480);
+    fs::write(&vorbis, include_bytes!("../../../../me-asset/tests/fixtures/bgm_horizon_stream.ogg")).unwrap();
+    fs::write(&texture, include_bytes!("../../../../../assets/tilemap-grid/Textures/Green.png")).unwrap();
+    fs::write(folder.join("script.ts"), "").unwrap();
+    state.refresh_assets();
+
+    let tree = ui(&state, 920.0, 360.0);
+    click_with_app(&mut state, &mut app, &tree, "CodeExplorerDir_assets/scripts");
+    let tree = ui(&state, 920.0, 360.0);
+    for (id, path) in [
+        ("CodeExplorerFile_assets/scripts/tone.wav", &wave),
+        ("CodeExplorerFile_assets/scripts/music.ogg", &vorbis),
+    ] {
+        click_with_app(&mut state, &mut app, &tree, id);
+        assert_eq!(state.selected_asset.as_deref(), Some(path.as_path()));
+        let draft = state.audio.draft.as_ref().expect("Code Explorer should load the audio importer");
+        assert_eq!(&draft.path, path);
+        assert!(draft.settings.is_some());
+    }
+
+    let draft = state.audio.draft.as_mut().unwrap();
+    let settings = draft.settings.as_mut().unwrap();
+    settings.force_to_mono = !settings.force_to_mono;
+    assert!(draft.dirty());
+    click_with_app(&mut state, &mut app, &tree, "CodeExplorerFile_assets/scripts/music.ogg");
+    assert!(state.audio.deferred.is_none());
+    assert!(state.audio.draft.as_ref().unwrap().dirty());
+    state.project_favorite = Some(AssetFavorite::AllScripts);
+    state.project_search = "script".into();
+    let previous_cursor = state.project_keyboard_cursor.clone();
+    assert!(!state.project_items().iter().any(|item| item.path == texture));
+
+    let tree = ui(&state, 920.0, 360.0);
+    click_with_app(&mut state, &mut app, &tree, "CodeExplorerFile_assets/scripts/preview.png");
+    assert!(state.audio.deferred.is_some());
+    assert_eq!(state.selected_asset.as_deref(), Some(vorbis.as_path()));
+    assert_eq!(state.project_keyboard_cursor, previous_cursor);
+    assert_eq!(state.current_dir, folder);
+    assert_eq!(state.project_favorite, Some(AssetFavorite::AllScripts));
+    assert_eq!(state.project_search, "script");
+
+    assert!(audio::importer::command("AudioImportDirtyStayBtn", &mut state, &mut app, None));
+    assert!(state.audio.draft.as_ref().unwrap().dirty());
+    assert_eq!(state.selected_asset.as_deref(), Some(vorbis.as_path()));
+    assert_eq!(state.project_favorite, Some(AssetFavorite::AllScripts));
+
+    click_with_app(&mut state, &mut app, &tree, "CodeExplorerFile_assets/scripts/preview.png");
+    assert!(audio::importer::command("AudioImportDirtyDiscardBtn", &mut state, &mut app, None));
+    assert!(state.audio.deferred.is_none());
+    assert!(state.audio.draft.is_none());
+    assert_eq!(state.selected_asset.as_deref(), Some(texture.as_path()));
+    assert!(matches!(&state.project_keyboard_cursor, Some(Cursor::Asset(path)) if path == &texture));
+    assert!(state.project_favorite.is_none());
+    assert_eq!(state.project_type_filter, AssetTypeFilter::All);
+    assert!(state.project_search.is_empty());
+    assert!(state.project_items().iter().any(|item| item.path == texture));
+    assert!(state.script_ui.project_reveal.get());
+    assert!(state.dock.is_tab_active("code_editor"));
 }
