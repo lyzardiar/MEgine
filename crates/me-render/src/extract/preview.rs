@@ -1,9 +1,36 @@
 use super::*;
 
+const EYE_HEIGHT: f32 = 0.16;
+const ORBIT_DISTANCE: f32 = 2.25;
+
 impl ExtractedScene {
     /// Standalone 3D PBR Material Preview Sphere scene for the Inspector `Preview` viewport.
     pub fn material_preview(mr: Option<MeshRenderer>, aspect: f32) -> Self {
         Self::interactive_preview(1, mr, 0.0, 0.18, 1.0, 0.5, Vec3::ZERO, DebugViewMode::Lit, aspect)
+    }
+
+    /// Fit the centered mesh to this viewport at the reset zoom. A cylinder enclosing
+    /// the local box gives the same scale at every yaw, including during an orbit.
+    pub fn fit_preview_bounds(&mut self, size: Vec3) {
+        let Some(draw) = self.draws.first_mut() else { return };
+        let half = size.abs() * 0.5;
+        let radius = half.x.hypot(half.z);
+        let local = me_base::Mat3::from_mat4(self.camera.view * draw.model).transpose();
+        let extent = |plane: Vec3| {
+            let n = local * plane;
+            n.y.abs() * half.y + n.x.hypot(n.z) * radius
+        };
+        // In view space a point fits when z + |x| * proj.x / margin <= distance (likewise y).
+        let x = self.camera.proj.x_axis.x / 0.9;
+        let y = self.camera.proj.y_axis.y / 0.9;
+        let required = extent(Vec3::new(x, 0.0, 1.0))
+            .max(extent(Vec3::new(0.0, y, 1.0))).max(extent(Vec3::new(0.0, -y, 1.0)));
+        let scaled_radius = half.length() * draw.model.x_axis.truncate().length();
+        if required > 0.0 && scaled_radius > 0.0 {
+            // Keep geometry behind the near plane even at the closest wheel setting.
+            let scale = (ORBIT_DISTANCE.hypot(EYE_HEIGHT) / required).min(0.82 / scaled_radius);
+            draw.model = Mat4::from_scale(Vec3::splat(scale)) * draw.model;
+        }
     }
 
     /// Interactive orbitable 3D Mesh / Material Preview scene auto-framed to `(center, radius)`.
@@ -26,13 +53,13 @@ impl ExtractedScene {
             roughness: 0.42,
             ..Default::default()
         });
-        let norm_scale = 0.58 / radius.max(0.05);
+        let norm_scale = 0.58 * aspect.clamp(0.25, 1.0) / radius.max(0.05);
         let model = Mat4::from_scale(Vec3::splat(norm_scale))
-            * Mat4::from_rotation_y(yaw)
             * Mat4::from_rotation_x(pitch)
+            * Mat4::from_rotation_y(yaw)
             * Mat4::from_translation(-center);
-        let dist = (2.25 * zoom).clamp(0.9, 8.0);
-        let eye = Vec3::new(0.0, 0.16, dist);
+        let dist = (ORBIT_DISTANCE * zoom).clamp(0.9, 8.0);
+        let eye = Vec3::new(0.0, EYE_HEIGHT, dist);
         let view = glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
         let proj = glam::camera::rh::proj::directx::perspective(
             34.0f32.to_radians(),
@@ -143,6 +170,50 @@ impl ExtractedScene {
                     if mat.double_sided { 1.0 } else { 0.0 },
                 ],
             }],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mesh_preview_orbit_keeps_the_top_visible_and_fits_every_corner() {
+        let center = Vec3::new(3.0, 4.0, -1.0);
+        for size in [Vec3::new(32.0, 7.91, 32.0), Vec3::new(1.0, 20.0, 1.0), Vec3::new(2.0, 0.0, 7.0)] {
+            for aspect in [0.25, 0.7, 1.0, 2.5] {
+                let mut first = None;
+                for yaw in [0.0, 0.42, 1.2, 2.5, std::f32::consts::PI, 4.6, 5.3] {
+                    let mut scene = ExtractedScene::interactive_preview(6, None, yaw, 0.4, 1.0, size.length() * 0.5, center, DebugViewMode::Lit, aspect);
+                    scene.fit_preview_bounds(size);
+                    let model = scene.draws[0].model;
+                    let scale = model.transform_vector3(Vec3::X).length();
+                    assert!((scale - *first.get_or_insert(scale)).abs() < 1e-5);
+                    assert!(model.transform_point3(center).length() < 1e-5);
+                    assert!(model.transform_vector3(Vec3::Y).normalize().dot(scene.camera.position.normalize()) > 0.4);
+                    let mvp = scene.camera.proj * scene.camera.view * model;
+                    for i in 0..8 {
+                        let sign = |bit| if i & bit == 0 { -1.0 } else { 1.0 };
+                        let corner = center + 0.5 * size * Vec3::new(sign(1), sign(2), sign(4));
+                        let point = mvp.project_point3(corner);
+                        assert!(point.x.abs().max(point.y.abs()) <= 0.901 && (0.0..=1.0).contains(&point.z), "{point:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mesh_preview_orbit_preserves_zoom_and_handles_empty_bounds() {
+        for zoom in [0.45, 1.0, 3.0] {
+            let mut scene = ExtractedScene::interactive_preview(2, None, 0.42, 0.4, zoom, 1.0, Vec3::ZERO, DebugViewMode::Lit, 2.5);
+            let unframed = scene.draws[0].model;
+            scene.fit_preview_bounds(Vec3::ZERO);
+            assert_eq!(scene.draws[0].model, unframed);
+            scene.fit_preview_bounds(Vec3::new(1.0, 0.0, 1.0));
+            assert_eq!(scene.camera.position.z, ORBIT_DISTANCE * zoom);
+            assert!(scene.draws[0].model.is_finite());
         }
     }
 }

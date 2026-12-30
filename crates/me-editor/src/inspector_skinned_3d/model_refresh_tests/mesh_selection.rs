@@ -128,7 +128,7 @@ fn audit_route_imported_mesh_material_orbit_and_skin_picker_undo() {
         assert!(inspector(&app, &state, 360.0, 720.0).iter().any(|(_, node)|
             node.name == "PreviewFooter::lbl" && matches!(&node.kind, WidgetKind::Label { text, .. } if text.contains(label))));
     }
-    assert_eq!([state.preview_yaw, state.preview_pitch, state.preview_zoom], [0.42, -0.22, 1.0]);
+    assert_eq!([state.preview_yaw, state.preview_pitch, state.preview_zoom], EditorState::PREVIEW_ORBIT);
     assert_eq!(history(&app), before);
     let binding = |app: &App| SerializedSkinnedMesh3D::from(app.world.get::<SkinnedMesh3D>(entity).unwrap());
     let old = binding(&app);

@@ -204,7 +204,7 @@ fn narrowpreview_modes_and_orbit_reset_dispatch_through_real_inspector_controls(
     state.preview_pitch = 0.5;
     state.preview_zoom = 2.0;
     click(&mut input, &mut state, &mut app, "PrevResetOrbitBtn");
-    assert_eq!([state.preview_yaw, state.preview_pitch, state.preview_zoom], [0.42, -0.22, 1.0]);
+    assert_eq!([state.preview_yaw, state.preview_pitch, state.preview_zoom], [0.42, 0.4, 1.0]);
     assert_eq!(state.preview_debug, DebugViewMode::ShadedWireframe);
     assert!(!state.scene_dirty);
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);

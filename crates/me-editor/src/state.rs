@@ -419,6 +419,8 @@ impl Default for EditorState {
 }
 
 impl EditorState {
+    pub(crate) const PREVIEW_ORBIT: [f32; 3] = [0.42, 0.4, 1.0];
+
     pub(crate) fn set_play_paused(&mut self, paused: bool) {
         self.is_paused = paused;
         self.sync_particle_play_pause();
@@ -629,9 +631,9 @@ impl EditorState {
             show_material_preview: true,
             preview_mode: PreviewMode::Mesh,
             preview_debug: DebugViewMode::Lit,
-            preview_yaw: 0.42,
-            preview_pitch: -0.22,
-            preview_zoom: 1.0,
+            preview_yaw: Self::PREVIEW_ORBIT[0],
+            preview_pitch: Self::PREVIEW_ORBIT[1],
+            preview_zoom: Self::PREVIEW_ORBIT[2],
             mesh_registry_snapshot: Vec::new(),
             inspected_glb_meta: RefCell::new(None),
             skin_ui: Default::default(),

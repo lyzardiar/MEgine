@@ -195,18 +195,20 @@ pub(crate) fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -
         else if glb_focus.is_some() { imported.as_deref() }
         else { state.inspected_entity().and_then(|e| crate::inspector_skinned_3d::instance_palette(app, state, e, &meta)) };
     let posed = meta.skin_bounds.as_ref().and_then(|bounds| bounds.transformed(me_base::Mat4::IDENTITY, palette?));
-    let (center, radius) = posed.map_or((Vec3::from_array(meta.sphere_center), meta.sphere_radius), |(center, size)| (center, size.length() * 0.5));
+    let (center, size) = posed.unwrap_or_else(|| (Vec3::from_array(meta.local_center()), Vec3::from_array(meta.local_size())));
+    let sphere = material || (meta.is_builtin && mesh_id == 1);
     let mut scene = ExtractedScene::interactive_preview(
         mesh_id,
         if glb_focus.is_some() { crate::inspector_skinned_3d::material_preview(state).or_else(|| crate::inspector_skinned_3d::preview_material(state, mesh_id)) } else { mr },
         state.preview_yaw,
         state.preview_pitch,
         state.preview_zoom,
-        radius,
+        if sphere { meta.sphere_radius } else { size.length() * 0.5 },
         center,
         state.preview_debug,
         aspect,
     );
+    if !sphere { scene.fit_preview_bounds(size); }
     if meta.vertex_count == 0 {
         scene.draws.clear();
     } else if glb_focus.is_some() && !material {

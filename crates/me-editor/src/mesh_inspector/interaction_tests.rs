@@ -189,7 +189,7 @@ fn inspector_preview_pointer_orbit_clamps_pitch_and_survives_a_mesh_selection_ch
     let draw = build_preview_scene(&ui.app, &ui.state, 1.0).draws[0];
     assert_eq!(draw.mesh_id, 0);
     let pitch = ui.state.preview_pitch;
-    let expected = Vec3::new(yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos());
+    let expected = Vec3::new(yaw.sin(), -pitch.sin() * yaw.cos(), pitch.cos() * yaw.cos());
     let direction = |draw: me_render::ExtractedMeshDraw| draw.model.transform_vector3(Vec3::Z).normalize();
     assert!(direction(draw).abs_diff_eq(expected, 1e-5));
     ui.button(&tree, ElementState::Released);

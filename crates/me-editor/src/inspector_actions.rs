@@ -235,9 +235,7 @@ pub fn handle_inspector_command(
             return true;
         }
         "PrevResetOrbitBtn" => {
-            state.preview_yaw = 0.42;
-            state.preview_pitch = -0.22;
-            state.preview_zoom = 1.0;
+            [state.preview_yaw, state.preview_pitch, state.preview_zoom] = EditorState::PREVIEW_ORBIT;
             return true;
         }
         "Fold_Transform" => { state.fold_transform = !state.fold_transform; return true; }
