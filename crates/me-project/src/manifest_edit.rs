@@ -1,4 +1,6 @@
-//! Lossless edits to the authored project manifest's build-scene fields.
+//! Lossless edits to the authored project manifest.
+
+mod binding;
 
 use crate::{PROJECT_FILE, Project, ProjectError, ProjectManifest, ProjectSceneEntry, Result, cache_paths::is_reparse_or_symlink, publish::atomic_bytes_checked};
 use crate::ron_fields;
