@@ -186,6 +186,7 @@ mod mesh_inspector;
 mod modal_windows;
 mod build_scenes;
 mod player_build;
+mod package_preview;
 mod panels;
 mod physics_2d;
 mod physics_material_2d;
@@ -654,8 +655,7 @@ impl NativeEditorRunner {
             }
             WindowEvent::RedrawRequested => {
                 if !play_wake { frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take(), Some(&mut self.slow_log)); }
-                modal_windows::poll(&mut self.editor_state, self.window.as_deref());
-                menus::creator_import::poll(&mut self.editor_state);
+                modal_windows::poll(&mut self.editor_state, self.window.as_ref());
                 external_project_ui::poll_window(self, event_loop);
                 if play_wake && !self.editor_state.game_live() { return; }
                 if external_project_ui::render_window(self) { self.editor_state.suspend_present_timing(&mut self.last_present); return; }

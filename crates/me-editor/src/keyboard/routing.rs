@@ -46,6 +46,8 @@ impl EditorInputController {
             if !input.pressed && let Some(code) = input.code { self.editor_shortcut_keys.remove(&code); }
             if state.active_modal == ActiveModal::LayoutProfiles {
                 crate::state::game_layout::profiles::key(input, self.modifiers, state, app);
+            } else if state.active_modal == ActiveModal::AssetPackages {
+                if input.pressed && let Some(code) = input.code { crate::package_preview::key(code, state); }
             } else if state.active_modal == ActiveModal::Extensions {
                 if input.pressed && let Some(code) = input.code { crate::extensions::key(code, state, app); }
             } else if state.active_modal == ActiveModal::GameResolution {

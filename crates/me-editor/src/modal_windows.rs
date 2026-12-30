@@ -17,19 +17,24 @@ mod project_settings_tests;
 
 const MODAL_HDR_H: f32 = 38.0;
 
-pub(crate) fn poll(state: &mut EditorState, window: Option<&winit::window::Window>) {
-    crate::player_build::poll(state, window);
-    crate::extensions::poll(state, window);
+pub(crate) fn poll(state: &mut EditorState, window: Option<&std::sync::Arc<winit::window::Window>>) {
+    let native = window.map(std::sync::Arc::as_ref);
+    crate::player_build::poll(state, native);
+    crate::extensions::poll(state, native);
+    crate::package_preview::poll(state, window.map(crate::NativeEditorRunner::background_redraw));
+    crate::menus::creator_import::poll(state);
 }
 
 /// Confirmation dialogs own pointer, keyboard and IME input until the user decides.
 pub(crate) fn blocks_workspace(state: &EditorState) -> bool {
-    matches!(state.active_modal, ActiveModal::AssetDelete | ActiveModal::AssetReferences | ActiveModal::SceneOpen | ActiveModal::SceneSaveAs | ActiveModal::SceneRecovery | ActiveModal::GameResolution | ActiveModal::LayoutProfiles | ActiveModal::Extensions) || crate::scene_leave::blocking(state)
+    matches!(state.active_modal, ActiveModal::AssetDelete | ActiveModal::AssetReferences | ActiveModal::AssetPackages | ActiveModal::SceneOpen | ActiveModal::SceneSaveAs | ActiveModal::SceneRecovery | ActiveModal::GameResolution | ActiveModal::LayoutProfiles | ActiveModal::Extensions) || crate::scene_leave::blocking(state)
 }
 
 pub(crate) fn confirm_command(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) {
     if state.active_modal == ActiveModal::AssetReferences {
         crate::asset_db::project_refs::command(id, state, app);
+    } else if state.active_modal == ActiveModal::AssetPackages {
+        crate::package_preview::command(id, state);
     } else if state.active_modal == ActiveModal::LayoutProfiles {
         crate::state::game_layout::profiles::command(id, state, app);
     } else if state.active_modal == ActiveModal::Extensions {
@@ -80,6 +85,7 @@ pub fn attach_active_modal(
         ActiveModal::AssetReferences => ("Asset References · Saved Files", ic::SEARCH, 700.0f32, 470.0f32),
         ActiveModal::SpriteDraftLeave => ("Unsaved Sprite Changes", ic::SETTINGS, 460.0f32, 260.0f32),
         ActiveModal::LayoutProfiles => ("Manage Layouts", ic::COLUMNS_2, 520.0, 276.0),
+        ActiveModal::AssetPackages => ("Asset Packages", ic::PACKAGE, 610.0, 430.0),
         ActiveModal::Extensions => ("Extensions", ic::PACKAGE, 460.0, crate::extensions::height(state)),
         ActiveModal::GameResolution => ("Custom Game Resolution", ic::SETTINGS, 372.0, 226.0),
         ActiveModal::SceneOpen => ("Open Scene", ic::FOLDER_OPEN, 540.0f32, 278.0f32),
@@ -89,10 +95,15 @@ pub fn attach_active_modal(
         ActiveModal::AudioMixerLeave => ("Unsaved Mixer Changes", ic::MUSIC, 460.0f32, 260.0f32),
         ActiveModal::None => return,
     };
-    let mw = mw.min((win_w - 40.0).max(320.0));
-    let mh = mh.min((win_h - 60.0).max(260.0));
-    let mx = ((win_w - mw) * 0.5).max(16.0);
-    let my = ((win_h - mh) * 0.5).max(44.0);
+    let (mw, mh, mx, my) = if state.active_modal == ActiveModal::AssetPackages {
+        let mw = mw.min((win_w - 16.0).max(0.0));
+        let mh = mh.min((win_h - 16.0).max(0.0));
+        (mw, mh, (win_w - mw) * 0.5, (win_h - mh) * 0.5)
+    } else {
+        let mw = mw.min((win_w - 40.0).max(320.0));
+        let mh = mh.min((win_h - 60.0).max(260.0));
+        (mw, mh, ((win_w - mw) * 0.5).max(16.0), ((win_h - mh) * 0.5).max(44.0))
+    };
 
     let dlg = tree.spawn(
         "ModalDialog",
@@ -139,6 +150,7 @@ pub fn attach_active_modal(
         ActiveModal::AssetReferences => crate::asset_db::project_refs::build(tree, dlg, state, mw, body_h),
         ActiveModal::SpriteDraftLeave => crate::sprite_draft_leave::build(tree, dlg, state, mw),
         ActiveModal::LayoutProfiles => crate::state::game_layout::profiles::build(tree, dlg, state, mw),
+        ActiveModal::AssetPackages => crate::package_preview::draw(tree, dlg, state, mw, body_h),
         ActiveModal::Extensions => crate::extensions::build(tree, dlg, state, mw, body_h),
         ActiveModal::GameResolution => crate::game_input::resolution::build(tree, dlg, state, app, mw),
         ActiveModal::SceneOpen => crate::scene_document::open_recent::build(tree, dlg, state, mw),

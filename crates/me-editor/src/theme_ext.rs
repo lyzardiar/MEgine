@@ -379,6 +379,7 @@ pub enum ActiveModal {
     UndoHistory,
     AssetDelete,
     AssetReferences,
+    AssetPackages,
     SpriteDraftLeave,
     SceneOpen,
     SceneSaveAs,

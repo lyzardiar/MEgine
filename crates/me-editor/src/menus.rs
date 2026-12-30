@@ -333,6 +333,7 @@ fn attach_local_popover(
                 item_ex("Win_MaximizeActivePanel", Some(ic::MAXIMIZE_2), "Maximize Active Panel", state.external_projects.preferences.shortcut_label(Shortcut::Maximize), true, state.dock.maximized.is_some()),
                 MenuEntry::Separator,
                 item("OpenProjectSettingsBtn", Some(ic::SETTINGS), "Project Settings...", ""),
+                item(crate::package_preview::OPEN, Some(ic::PACKAGE), "Asset Packages...", ""),
                 item("ExtensionsBtn", Some(ic::PACKAGE), "Extensions...", ""),
                 item("OpenBuildSettingsBtn", Some(ic::PACKAGE), "Build Settings...", "Ctrl+Shift+B"),
                 item("OpenUndoHistoryBtn", Some(ic::HISTORY), "Undo History...", ""),
