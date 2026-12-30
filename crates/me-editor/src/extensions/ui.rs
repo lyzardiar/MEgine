@@ -31,7 +31,7 @@ impl Details {
         let mut rest = text.as_str();
         while !rest.is_empty() {
             let ends: Vec<_> = rest.grapheme_indices(true).take(384).map(|(i, ch)| i + ch.len()).collect();
-            let fit = ends.partition_point(|&end| kit::wrapped_text_height(&rest[..end], 12.0, FontKind::Sans, 288.0) <= 136.0);
+            let fit = ends.partition_point(|&end| kit::wrapped_text_height(&rest[..end], 12.0, FontKind::Sans, 276.0) <= 136.0);
             let (page, tail) = rest.split_at(ends[fit.saturating_sub(1)]);
             pages.push(page.to_owned());
             rest = tail;
@@ -154,7 +154,9 @@ pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width
     }
 
     if let Some(package) = current {
-        let nav = row(tree, "ExtensionsNavigation", 36.0);
+        // Keep both 24 px button rows and the result visible with two permissions.
+        let (nav_h, action_h) = if body_h < 252.0 { (26.0, 26.0) } else { (36.0, 32.0) };
+        let nav = row(tree, "ExtensionsNavigation", nav_h);
         button(tree, nav, "ExtensionInstall", "Install Folder", false);
         if manager.len() > 1 {
             let count = format!("{} / {}", manager.index + 1, manager.len());
@@ -176,7 +178,7 @@ pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width
         line(tree, "ExtensionsCommand", &format!("Command  {}", manifest.command), 20.0, 12.0, pk::TEXT, FontKind::Sans);
         line(tree, "ExtensionsPermissionTitle", "Requested permissions", 18.0, 12.0, pk::HI, FontKind::SansSemibold);
         permissions(tree, manifest, false);
-        let actions = row(tree, "ExtensionsActions", 32.0);
+        let actions = row(tree, "ExtensionsActions", action_h);
         if enabled {
             button(tree, actions, "ExtensionRun", "Run", true);
             button(tree, actions, "ExtensionDisable", "Disable", false);
@@ -185,7 +187,7 @@ pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width
         }
         button(tree, actions, "ExtensionRemove", "Remove", false);
         button(tree, actions, "ExtensionDetails", "Details", false);
-        let versions = row(tree, "ExtensionsVersionActions", 32.0);
+        let versions = row(tree, "ExtensionsVersionActions", action_h);
         button(tree, versions, "ExtensionUpgrade", "Upgrade Folder", false);
         if manager.previous().is_some() { button(tree, versions, "ExtensionRollback", "Roll Back", false); }
     } else {

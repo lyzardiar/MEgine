@@ -138,6 +138,7 @@ fn top_probe_extension_details_pages_keep_unicode_output_and_session_grants() {
     editor.key(KeyCode::PageDown, NO_MODS);
     editor.click("ExtensionPrev");
     assert_eq!(named_label(&editor.tree(), "ExtensionsDetailsText"), first);
+    editor.size = [320.0, 288.0];
     let mut output = String::new();
     for _ in 0..24 {
         let tree = editor.tree();
@@ -153,4 +154,123 @@ fn top_probe_extension_details_pages_keep_unicode_output_and_session_grants() {
     editor.click("ExtensionBack");
     assert_eq!(named_label(&editor.tree(), "ExtensionsStatus"), "Enabled this session");
     editor.click("CloseModalBtn");
+}
+
+fn extension_card_item(editor: &Workspace, tree: &UiTree, id: &str) -> UiRect {
+    let card = crate::workspace::find_rect(tree, "ModalDialog").expect("Extensions dialog");
+    let item = crate::workspace::find_rect(tree, id).unwrap_or_else(|| panic!("{id} missing"));
+    assert!(item.width > 0.0 && item.height > 0.0 && item.x >= card.x.max(0.0) && item.y >= card.y.max(0.0)
+        && item.x + item.width <= (card.x + card.width).min(editor.size[0]) + 0.5
+        && item.y + item.height <= (card.y + card.height).min(editor.size[1]) + 0.5, "{id} {item:?} outside dialog {card:?} in {:?}", editor.size);
+    item
+}
+
+fn click_extension_card_action(editor: &mut Workspace, id: &str, label: &str) {
+    let tree = editor.tree();
+    let label_id = format!("{id}::lbl");
+    assert_eq!(named_label(&tree, &label_id), label);
+    extension_card_item(editor, &tree, &label_id);
+    let point = editor.point(&tree, extension_card_item(editor, &tree, id), id, Some("ModalDialog"));
+    editor.press(&tree, point, MouseButton::Left);
+}
+
+fn assert_extension_version(editor: &mut Workspace, version: &str, enabled: bool) {
+    let tree = editor.tree();
+    for id in ["ModalHeader::title", "ExtensionsName", "ExtensionsVersion", "ExtensionsStatus"] {
+        extension_card_item(editor, &tree, id);
+    }
+    assert_eq!(named_label(&tree, "ModalHeader::title"), "Extensions");
+    assert_eq!(named_label(&tree, "ExtensionsName"), "Version Probe");
+    assert_eq!(named_label(&tree, "ExtensionsVersion"), format!("Version  {version}"));
+    assert_eq!(named_label(&tree, "ExtensionsStatus"), if enabled { "Enabled this session" } else { "Disabled" });
+    let (shown, hidden) = if enabled { ("ExtensionRun", "ExtensionEnable") } else { ("ExtensionEnable", "ExtensionRun") };
+    editor.point(&tree, extension_card_item(editor, &tree, shown), shown, Some("ModalDialog"));
+    assert_absent(&tree, &[hidden]);
+}
+
+fn assert_extension_result(editor: &mut Workspace, prefix: &str) {
+    let tree = editor.tree();
+    extension_card_item(editor, &tree, "ExtensionsResult");
+    let text = extension_card_item(editor, &tree, "ExtensionsResult::text");
+    assert!(named_label(&tree, "ExtensionsResult::text").starts_with(prefix), "{}", named_label(&tree, "ExtensionsResult::text"));
+    let point = editor.point(&tree, text, "ExtensionsResult", Some("ModalDialog"));
+    editor.press(&tree, point, MouseButton::Left);
+    assert!(editor.state.active_modal == ActiveModal::Extensions);
+    assert!(named_label(&editor.tree(), "ExtensionsResult::text").starts_with(prefix));
+}
+
+#[test]
+fn top_probe_extensions_narrow_upgrade_and_rollback_require_new_grants() {
+    let mut editor = Workspace::new(360.0);
+    editor.size[1] = 320.0;
+    let settings = settings_for(&mut editor);
+    let package = |version: &str| {
+        let package = StagingDir::new(settings.path().parent().unwrap()).unwrap();
+        let manifest = serde_json::json!({"api":1, "id":"studio.version-probe", "name":"Version Probe", "version":version, "command":"Read", "permissions":["selection.read", "console.write"]});
+        fs::write(package.path().join("extension.json"), manifest.to_string()).unwrap();
+        fs::write(package.path().join("main.js"), format!("function run() {{ return '{version}'; }}")).unwrap();
+        package
+    };
+    let original = package("1.0.0");
+    let upgrade = package("2.0.0");
+    let grant = |editor: &mut Workspace| {
+        editor.click("ExtensionEnable");
+        let confirm = editor.tree();
+        assert_eq!(named_label(&confirm, "ExtensionsConfirmTitle::text"), "Enable this extension?");
+        for id in ["ExtensionsConfirmTitle::text", "ExtensionsPermission::selection.read::text", "ExtensionsPermission::console.write::text"] {
+            extension_card_item(editor, &confirm, id);
+        }
+        click_extension_card_action(editor, "ExtensionConfirm", "Enable for This Session");
+    };
+    let open_rollback = |editor: &mut Workspace| {
+        click_extension_card_action(editor, "ExtensionRollback", "Roll Back");
+        let confirm = editor.tree();
+        assert_eq!(named_label(&confirm, "ExtensionsConfirmTitle::text"), "Restore the previous version?");
+        assert_eq!(named_label(&confirm, "ExtensionsRollbackVersion::text"), "Restore version 1.0.0");
+        for id in ["ExtensionsConfirmTitle::text", "ExtensionsRollbackVersion::text", "ExtensionsRollbackDetails::text"] {
+            extension_card_item(editor, &confirm, id);
+        }
+        assert_absent(&confirm, &["ExtensionUpgrade", "ExtensionRollback", "ExtensionRun"]);
+    };
+
+    open_extensions(&mut editor);
+    editor.click("ExtensionInstall");
+    crate::extensions::poll_with_picker(&mut editor.state, || Ok(Some(original.path().to_owned())));
+    grant(&mut editor);
+    assert_extension_version(&mut editor, "1.0.0", true);
+
+    click_extension_card_action(&mut editor, "ExtensionUpgrade", "Upgrade Folder");
+    crate::extensions::poll_with_picker(&mut editor.state, || Ok(Some(original.path().to_owned())));
+    assert_extension_version(&mut editor, "1.0.0", true);
+    assert_absent(&editor.tree(), &["ExtensionRollback"]);
+    assert_extension_result(&mut editor, "Choose a version newer than 1.0.0");
+
+    click_extension_card_action(&mut editor, "ExtensionUpgrade", "Upgrade Folder");
+    crate::extensions::poll_with_picker(&mut editor.state, || Ok(Some(upgrade.path().to_owned())));
+    assert_extension_version(&mut editor, "2.0.0", false);
+    assert_extension_result(&mut editor, "Upgraded.");
+    editor.size = [320.0, 288.0];
+    assert_extension_result(&mut editor, "Upgraded.");
+
+    open_rollback(&mut editor);
+    click_extension_card_action(&mut editor, "ExtensionCancel", "Cancel");
+    assert_extension_version(&mut editor, "2.0.0", false);
+    assert_absent(&editor.tree(), &["ExtensionConfirm"]);
+
+    grant(&mut editor);
+    assert_extension_version(&mut editor, "2.0.0", true);
+    open_rollback(&mut editor);
+    click_extension_card_action(&mut editor, "ExtensionConfirm", "Roll Back");
+    assert_extension_version(&mut editor, "1.0.0", false);
+    assert_extension_result(&mut editor, "Restored the previous version.");
+    assert_absent(&editor.tree(), &["ExtensionRollback"]);
+
+    grant(&mut editor);
+    assert_extension_version(&mut editor, "1.0.0", true);
+    assert_absent(&editor.tree(), &["ExtensionRollback"]);
+    assert!(!editor.state.console_logs.iter().any(|entry| entry.message.starts_with("[studio.version-probe] ")));
+    editor.click("CloseModalBtn");
+    assert!(editor.state.active_modal == ActiveModal::None);
+    drop(editor);
+    drop(settings);
 }

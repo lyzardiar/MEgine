@@ -95,7 +95,7 @@ pub fn attach_active_modal(
         ActiveModal::AudioMixerLeave => ("Unsaved Mixer Changes", ic::MUSIC, 460.0f32, 260.0f32),
         ActiveModal::None => return,
     };
-    let (mw, mh, mx, my) = if state.active_modal == ActiveModal::AssetPackages {
+    let (mw, mh, mx, my) = if matches!(state.active_modal, ActiveModal::AssetPackages | ActiveModal::Extensions) {
         let mw = mw.min((win_w - 16.0).max(0.0));
         let mh = mh.min((win_h - 16.0).max(0.0));
         (mw, mh, (win_w - mw) * 0.5, (win_h - mh) * 0.5)
