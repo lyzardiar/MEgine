@@ -24,6 +24,8 @@ pub mod gltf_skin;
 pub mod thumbnail;
 pub mod material;
 pub mod surface_shader;
+#[cfg(all(feature = "gltf-import", feature = "image-png"))]
+pub mod terrain;
 pub mod mesh_texture;
 pub mod meta;
 mod model_index;
