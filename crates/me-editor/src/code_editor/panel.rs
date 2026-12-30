@@ -2,7 +2,7 @@ use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, ico
 use std::cell::Cell;
 
 use crate::{kit, state::{EditorState, FocusedInput}, theme_ext::{hex, pk}};
-use super::{Document, Field};
+use super::{Document, Field, explorer};
 
 mod overlays;
 mod review;
@@ -20,6 +20,25 @@ const SEARCH: f32 = 30.0;
 
 pub(super) fn build(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     let root = tree.spawn("CodeEditor", WidgetKind::Panel, UiStyle {
+        direction: FlexDir::Row, width: Some(w), height: Some(h), flex_shrink: 0.0, gap: 0.0, corner_radius: 0.0,
+        fill_color: EDITOR, clip_children: true, ..Default::default()
+    });
+    let layout = state.code.explorer.layout(w);
+    let rail = explorer::rail(tree, state, layout, h);
+    tree.add_child(root, rail);
+    let sidebar = (layout.docked() || layout.overlay() && !state.code.close && !state.code.reload).then(|| explorer::build(tree, state, layout, h));
+    if let Some((pane, _)) = sidebar.filter(|_| layout.docked()) { tree.add_child(root, pane); }
+    let editor = build_document(tree, state, layout.editor, h, sidebar.is_some());
+    tree.add_child(root, editor);
+    if let Some((pane, hint)) = sidebar {
+        if layout.overlay() { tree.add_child(root, pane); }
+        if let Some(hint) = hint { tree.add_child(root, hint); }
+    }
+    root
+}
+
+fn build_document(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, explorer_visible: bool) -> UiNodeId {
+    let root = tree.spawn("CodeDocument", WidgetKind::Panel, UiStyle {
         width: Some(w), height: Some(h), flex_shrink: 0.0, gap: 0.0, corner_radius: 0.0,
         fill_color: EDITOR, clip_children: true, ..Default::default()
     });
@@ -28,9 +47,16 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> U
         code.viewport.set((1, 1));
         let empty = strip(tree, "CodeEmpty", TOOLS, 10.0);
         let idle = code.status.is_empty();
-        let message = if idle { "Open a script or text asset from Project." } else { &code.status };
-        let title = kit::text_grow(tree, "CodeEmpty::label", message, 12.0, if idle { pk::MUTED } else { pk::WARN }, FontKind::Sans);
-        tree.add_child(empty, title);
+        if !explorer_visible {
+            let button = kit::text_btn(tree, state, explorer::OPEN_EMPTY, Some(ic::FILES), "Open Explorer", false, 23.0, true, false, pk::HI);
+            tree.get_mut(button).unwrap().accessible_label = Some("Open Explorer".into());
+            tree.add_child(empty, button);
+        }
+        if !idle || explorer_visible {
+            let message = if idle { "Choose a file in Explorer." } else { &code.status };
+            let title = kit::text_grow(tree, "CodeEmpty::label", message, 12.0, if idle { pk::MUTED } else { pk::WARN }, FontKind::Sans);
+            tree.add_child(empty, title);
+        }
         tree.add_child(root, empty);
         return root;
     };

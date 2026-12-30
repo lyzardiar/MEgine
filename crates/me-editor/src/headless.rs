@@ -26,6 +26,7 @@ mod animator_state;
 mod capture_cli;
 mod capture_output;
 mod chat;
+mod code_workspace;
 mod material_graph;
 mod probe_bake;
 mod rig_preview;
@@ -78,6 +79,7 @@ pub(crate) fn run_early_verifier(args: &[std::ffi::OsString]) -> bool {
         return true;
     }
     if let Some(result) = chat::run_if_requested(args).map(|result| result.map_err(|error| format!("ChatVerificationFailed: {error}")))
+        .or_else(|| code_workspace::run_if_requested(args).map(|result| result.map_err(|error| format!("CodeWorkspaceVerificationFailed: {error}"))))
         .or_else(|| probe_bake::run_if_requested(args).map(|result| result.map_err(|error| format!("ReflectionProbeVerificationFailed: {error}"))))
         .or_else(|| material_graph::run_if_requested(args).map(|result| result.map_err(|error| format!("MaterialGraphVerificationFailed: {error}"))))
         .or_else(|| terrain::run_if_requested(args).map(|result| result.map_err(|error| format!("TerrainVerificationFailed: {error}"))))
@@ -92,17 +94,6 @@ pub(crate) fn run_early_verifier(args: &[std::ffi::OsString]) -> bool {
 
 fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).map(|s| s.as_str())
-}
-
-fn capture_script_path(assets: &Path, relative: &Path) -> me_project::Result<std::path::PathBuf> {
-    use std::path::Component;
-    let invalid = || me_project::ProjectError::at("InvalidArgument", relative, "Expected a script file relative to the assets directory");
-    if !relative.components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir)) { return Err(invalid()); }
-    let path = assets.join(relative);
-    let root = assets.canonicalize().map_err(|error| me_project::ProjectError::at("ProjectUnreadable", assets, error))?;
-    let target = path.canonicalize().map_err(|error| me_project::ProjectError::at("InvalidArgument", relative, error))?;
-    if !target.starts_with(root) || !target.is_file() || !me_asset::is_script_asset(&path) { return Err(invalid()); }
-    Ok(path)
 }
 
 fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Result<()> {
@@ -552,12 +543,12 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
         }
     }
     if let Some(relative) = script {
-        let path = capture_script_path(&editor_state.assets_root, Path::new(relative))?;
+        let path = capture_cli::capture_script_path(&editor_state.assets_root, Path::new(relative))?;
         crate::code_editor::open(&mut editor_state, &path);
         if code_complete { crate::code_editor::show_completions(&mut editor_state); }
         if args.iter().any(|a| a == "--code-review") {
             let paths = args.windows(2).filter(|pair| pair[0] == "--open-script")
-                .map(|pair| capture_script_path(&editor_state.assets_root, Path::new(&pair[1]))).collect::<me_project::Result<Vec<_>>>()?;
+                .map(|pair| capture_cli::capture_script_path(&editor_state.assets_root, Path::new(&pair[1]))).collect::<me_project::Result<Vec<_>>>()?;
             crate::code_editor::assistant::capture_review(&mut editor_state, &paths)?;
         }
     }

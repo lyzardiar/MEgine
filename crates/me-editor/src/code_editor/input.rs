@@ -1,5 +1,5 @@
-use super::{Field, Workspace, assistant, discard, focus, language, panel, request_close, save};
-use crate::{controls_ctx::find_named_rect, inspector_panel::script_console, keyboard::EditorKeyInput, state::{EditorState, FocusedInput, OpenMenu}};
+use super::{Field, Workspace, assistant, discard, explorer, focus, language, panel, request_close, save};
+use crate::{controls_ctx::find_named_rect, inspector_panel::script_console, keyboard::EditorKeyInput, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}};
 use me_ui::UiTree;
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -58,6 +58,17 @@ pub(crate) fn insert(state: &mut EditorState, value: &str) {
 pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers: ModifiersState) -> bool {
     use KeyCode::*;
     if assistant::prompt_key(state, input.code, modifiers, input.repeat) { return true; }
+    let ctrl = modifiers.control_key() || modifiers.super_key();
+    let shift = modifiers.shift_key();
+    let key = input.code;
+    if state.focus_panel == FocusPanel::CodeEditor && state.dock.is_tab_active("code_editor")
+        && !state.code.close && !state.code.reload && state.ime_preedit.is_empty() {
+        if ctrl && !shift && !modifiers.alt_key() && key == Some(KeyB) {
+            if !input.repeat { state.code.explorer.toggle(); }
+            return true;
+        }
+        if key == Some(Escape) && state.code.explorer.dismiss_overlay() { return true; }
+    }
     if !focused(state) {
         if state.focused_input == FocusedInput::CodeEditor {
             state.focused_input = FocusedInput::None;
@@ -65,9 +76,6 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
         }
         return false;
     }
-    let ctrl = modifiers.control_key() || modifiers.super_key();
-    let shift = modifiers.shift_key();
-    let key = input.code;
     if state.code.review.is_some() {
         let size = state.code.viewport.get();
         let page = size.0.max(1) as isize;
@@ -201,6 +209,7 @@ pub(crate) fn press(state: &mut EditorState, tree: &UiTree, name: &str, xy: [f32
         return true;
     }
     if !name.starts_with("Code") || !state.dock.is_tab_active("code_editor") { return false; }
+    if explorer::press(state, name) { return true; }
     if state.code.review.is_some() && !name.starts_with("CodeTab") {
         let size = state.code.viewport.get();
         if let Some(key) = name.strip_prefix("CodeHunkApply_").or_else(|| name.strip_prefix("CodeHunkReject_")) {
@@ -317,7 +326,12 @@ pub(crate) fn motion(state: &mut EditorState, tree: Option<&UiTree>, xy: [f32; 2
 pub(crate) fn release(state: &mut EditorState) { state.code.drag = None; state.agent.ui.code.dragging_prompt = false; }
 
 pub(crate) fn wheel(state: &mut EditorState, tree: &UiTree, [x, y]: [f32; 2], dx: f32, dy: f32, shift: bool) -> bool {
-    if state.open_menu != OpenMenu::None || state.code.docs.is_empty() || !state.dock.is_tab_active("code_editor") { return false; }
+    if state.open_menu != OpenMenu::None || !state.dock.is_tab_active("code_editor") { return false; }
+    if find_named_rect(tree, "CodeExplorer").is_some_and(|rect| rect.contains(x, y)) {
+        if !shift && !state.code.close && !state.code.reload { state.code.explorer.wheel(dy); }
+        return true;
+    }
+    if state.code.docs.is_empty() { return false; }
     if state.code.review.is_some() {
         let Some(body) = find_named_rect(tree, "CodeReviewBody").filter(|r| r.contains(x, y)) else { return false };
         let size = state.code.viewport.get();

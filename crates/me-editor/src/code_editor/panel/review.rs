@@ -82,7 +82,11 @@ pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, change
     tree.add_child(tools, close);
     tree.add_child(root, tools);
 
-    let height = (h - TABS - TOOLS - STATUS).max(0.0);
+    let error = &state.code.status;
+    let status_h = if error.is_empty() { STATUS } else {
+        (kit::wrapped_text_height(error, 11.5, FontKind::Sans, (w - 16.0).max(1.0)).ceil() + 8.0).clamp(STATUS, 72.0)
+    };
+    let height = (h - TABS - TOOLS - status_h).max(0.0);
     let count = diff.rows.len();
     let visible = ((height / LINE).floor() as usize).max(1);
     let top = change.top.min(count.saturating_sub(visible));
@@ -125,13 +129,22 @@ pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, change
         text::draw_review(tree, source, i, y, change.left..change.left + cells, &shown, &doc.ext);
     }
     text::scrollbar(tree, body, state, w, height, top, visible, count);
-    let bar = strip(tree, "CodeReviewStatus", STATUS, 8.0);
-    let status = if w >= 420.0 { "Code review   ·   F7 next change   ·   Esc to return to code" } else { "Code review   ·   Read-only" };
-    let title = kit::text_grow(tree, "CodeReviewTitle", status, 11.5, pk::TEXT, FontKind::Sans);
-    tree.add_child(bar, title);
-    for (sign, n, color) in [("+", diff.added, pk::OK), ("-", diff.removed, RED)] {
-        let stat = kit::text(tree, format!("CodeReviewCount{sign}"), &format!("{sign}{n}"), 12.0, color, FontKind::Mono, None);
-        tree.add_child(bar, stat);
+    let bar = strip(tree, "CodeReviewStatus", status_h, 8.0);
+    if error.is_empty() {
+        let status = if w >= 420.0 { "Code review   ·   F7 next change   ·   Esc to return to code" } else { "Code review   ·   Read-only" };
+        let title = kit::text_grow(tree, "CodeReviewTitle", status, 11.5, pk::TEXT, FontKind::Sans);
+        tree.add_child(bar, title);
+        for (sign, n, color) in [("+", diff.added, pk::OK), ("-", diff.removed, RED)] {
+            let stat = kit::text(tree, format!("CodeReviewCount{sign}"), &format!("{sign}{n}"), 12.0, color, FontKind::Mono, None);
+            tree.add_child(bar, stat);
+        }
+    } else {
+        let label = kit::text_grow(tree, "CodeReviewError", error, 11.5, pk::WARN, FontKind::Sans);
+        let node = tree.get_mut(label).unwrap();
+        node.style.ellipsis = false;
+        node.style.height = Some(status_h - 4.0);
+        node.accessible_label = Some(error.clone());
+        tree.add_child(bar, label);
     }
     tree.add_child(root, bar);
 }

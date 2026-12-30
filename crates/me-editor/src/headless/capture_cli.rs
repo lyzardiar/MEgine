@@ -28,6 +28,17 @@ pub(crate) fn run_capture_or_verify_m3(args: &[OsString]) -> bool {
     false
 }
 
+pub(super) fn capture_script_path(assets: &Path, relative: &Path) -> Result<std::path::PathBuf> {
+    use std::path::Component;
+    let invalid = || ProjectError::at("InvalidArgument", relative, "Expected a script file relative to the assets directory");
+    if !relative.components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir)) { return Err(invalid()); }
+    let path = assets.join(relative);
+    let root = assets.canonicalize().map_err(|error| ProjectError::at("ProjectUnreadable", assets, error))?;
+    let target = path.canonicalize().map_err(|error| ProjectError::at("InvalidArgument", relative, error))?;
+    if !target.starts_with(root) || !target.is_file() || !me_asset::is_script_asset(&path) { return Err(invalid()); }
+    Ok(path)
+}
+
 pub(super) fn camera_override(args: &[String]) -> Option<(Vec3, Vec3)> {
     let parse3 = |s: &str| -> Option<Vec3> {
         let mut values = s.split(',').map(|x| x.trim().parse().ok());

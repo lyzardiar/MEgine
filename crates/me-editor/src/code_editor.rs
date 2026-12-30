@@ -1,6 +1,7 @@
 //! Project text documents share the native dock, keyboard and IME pipeline.
 mod buffer;
 mod diagnostics;
+mod explorer;
 mod file;
 mod input;
 mod language;
@@ -22,6 +23,7 @@ enum Field { #[default] Body, Find, Replace, Go }
 #[derive(Default)]
 pub(crate) struct Workspace {
     docs: Vec<Document>,
+    explorer: explorer::State,
     active: usize,
     pub(crate) review: Option<String>,
     field: Field,
