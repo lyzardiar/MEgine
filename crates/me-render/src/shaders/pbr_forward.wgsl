@@ -22,7 +22,9 @@ struct FrameGlobals {
     cam_forward: vec4<f32>,
     directional_shadow: vec4<f32>,
     reflection_probe: vec4<f32>,
-    environment_mip_counts: vec4<u32>,
+    environment_mip_counts: vec2<u32>,
+    surface_time: f32,
+    emissive_scale: f32,
 };
 struct GpuLocalLight {
     pos_range: vec4<f32>,
@@ -568,6 +570,21 @@ fn clamp_hdr_output(lit: vec3<f32>) -> vec3<f32> {
     return clamp(lit, vec3<f32>(-65504.0), vec3<f32>(65504.0));
 }
 
+// Unconnected graph channels inherit the material. Negative values are reserved for inheritance.
+struct SurfaceChannels {
+    color: vec3<f32>,
+    replace_base: bool,
+    metallic: f32,
+    roughness: f32,
+    normal: vec3<f32>,
+    emission: vec3<f32>,
+    occlusion: f32,
+};
+
+fn tint_channels(color: vec3<f32>) -> SurfaceChannels {
+    return SurfaceChannels(color, false, -1.0, -1.0, vec3<f32>(-1.0), vec3<f32>(-1.0), -1.0);
+}
+
 // Compute gradients before alpha clipping so every path uses the original fragment quad.
 struct ForwardSurface {
     duv_dx: vec2<f32>,
@@ -577,6 +594,7 @@ struct ForwardSurface {
     view: vec3<f32>,
     min_alpha: f32,
     albedo: vec4<f32>,
+    channels: SurfaceChannels,
 };
 
 fn prepare_surface(in: VsOut) -> ForwardSurface {
@@ -598,9 +616,12 @@ fn prepare_surface(in: VsOut) -> ForwardSurface {
     if (albedo_layer > 0) {
         tex_albedo = textureSampleGrad(albedo_array, mat_sampler, in.uv, albedo_layer, duv_dx, duv_dy);
     }
-    let custom = me_surface_tint(in.uv).rgb;
+    let graph = me_surface_graph(in.uv, obj);
+    let custom = graph.color;
     let tint = clamp(select(vec3<f32>(1.0), custom, custom == custom), vec3<f32>(0.0), vec3<f32>(1.0));
-    return ForwardSurface(duv_dx, duv_dy, receiver_plane, world_normal, v, min_alpha, obj.base_color * tex_albedo * vec4<f32>(tint, 1.0));
+    let material = obj.base_color * tex_albedo;
+    let rgb = select(material.rgb * tint, tint, graph.replace_base);
+    return ForwardSurface(duv_dx, duv_dy, receiver_plane, world_normal, v, min_alpha, vec4<f32>(rgb, material.a), graph);
 }
 
 fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverage: f32, opaque_msaa: bool) -> vec4<f32> {
@@ -622,12 +643,15 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
         return vec4<f32>(vec3<f32>(gray), 1.0);
     }
 
+    let graph = surface.channels;
     var orm = vec3<f32>(1.0);
-    if (orm_layer > 0) {
+    if (orm_layer > 0 && (graph.occlusion < 0.0 || graph.roughness < 0.0 || graph.metallic < 0.0)) {
         orm = textureSampleGrad(orm_array, mat_sampler, in.uv, orm_layer, surface.duv_dx, surface.duv_dy).rgb;
     }
     var emissive = vec3<f32>(0.0);
-    if (any(obj.emissive.rgb != vec3<f32>(0.0))) {
+    if (graph.emission.x >= 0.0) {
+        emissive = graph.emission * globals.emissive_scale;
+    } else if (any(obj.emissive.rgb != vec3<f32>(0.0))) {
         if (emissive_layer > 0) {
             emissive = obj.emissive.rgb * textureSampleGrad(emissive_array, mat_sampler, in.uv, emissive_layer, surface.duv_dx, surface.duv_dy).rgb;
         } else {
@@ -635,9 +659,9 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
         }
     }
 
-    let ao_map = orm.r;
-    let roughness = clamp(obj.mr_model.y * orm.g, 0.045, 1.0);
-    let metallic = clamp(obj.mr_model.x * orm.b, 0.0, 1.0);
+    let ao_map = select(orm.r, graph.occlusion, graph.occlusion >= 0.0);
+    let roughness = clamp(select(obj.mr_model.y * orm.g, graph.roughness, graph.roughness >= 0.0), 0.045, 1.0);
+    let metallic = clamp(select(obj.mr_model.x * orm.b, graph.metallic, graph.metallic >= 0.0), 0.0, 1.0);
 
     let albedo = surface.albedo.rgb;
     let model_id = u32(obj.mr_model.z + 0.5);
@@ -647,11 +671,15 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     // Foliage uses the authored canopy normal on both sides for lighting.
     let ng = select(shadow_normal, surface.world_normal, model_id == 4u);
     var n = ng;
-    if (normal_layer > 0) {
+    if (normal_layer > 0 || graph.normal.x >= 0.0) {
         let t_raw = in.world_tangent.xyz - ng * dot(in.world_tangent.xyz, ng);
         let t_len = length(t_raw);
         if (t_len > 1e-4) {
-            let raw_normal = textureSampleGrad(normal_array, mat_sampler, in.uv, normal_layer, surface.duv_dx, surface.duv_dy).xyz * 2.0 - vec3<f32>(1.0);
+            var encoded_normal = graph.normal;
+            if (encoded_normal.x < 0.0) {
+                encoded_normal = textureSampleGrad(normal_array, mat_sampler, in.uv, normal_layer, surface.duv_dx, surface.duv_dy).xyz;
+            }
+            let raw_normal = encoded_normal * 2.0 - vec3<f32>(1.0);
             let n_scale = obj.flags.y;
             let tex_normal = vec3<f32>(raw_normal.x * n_scale, raw_normal.y * n_scale, raw_normal.z);
             let t = t_raw / t_len;

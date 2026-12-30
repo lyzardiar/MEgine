@@ -45,6 +45,8 @@ pub use overlay_physics_3d::{ColliderOutline3D, ColliderOutlineShape3D};
 mod passes;
 pub mod pbr_pipeline;
 mod pbr_resources;
+#[cfg(feature = "surface-shader")]
+mod surface_graph;
 pub mod pipeline_asset;
 mod pixel_perfect;
 #[cfg(feature = "assets")]

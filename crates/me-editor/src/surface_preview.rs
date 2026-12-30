@@ -45,24 +45,30 @@ use me_asset::surface_shader::validate;
 
 fn bake(gpu: &GpuDevice, text: &str) -> Result<OffscreenCaptureTarget, String> {
     validate(text)?;
-    let device = &gpu.device;
     with_gpu_errors(gpu, || {
-        let output =
-            OffscreenCaptureTarget::try_new(gpu, EDGE, EDGE).map_err(|error| error.to_string())?;
+        let output = OffscreenCaptureTarget::try_new(gpu, EDGE, EDGE).map_err(|error| error.to_string())?;
+        UvPipeline::new(gpu, text, output.format, false).draw(gpu, &output, 0.0);
+        Ok(output)
+    })
+}
+
+struct UvPipeline {
+    pipeline: wgpu::RenderPipeline,
+    clock: Option<(wgpu::Buffer, wgpu::BindGroup)>,
+}
+
+impl UvPipeline {
+    fn new(gpu: &GpuDevice, text: &str, format: wgpu::TextureFormat, timed: bool) -> Self {
+        let device = &gpu.device;
         let shader = |source: &str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Surface preview"),
                 source: wgpu::ShaderSource::Wgsl(source.into()),
             })
         };
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Surface preview"),
-            bind_group_layouts: &[],
-            immediate_size: 0,
-        });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Surface preview"),
-            layout: Some(&layout),
+            layout: None,
             vertex: wgpu::VertexState {
                 module: &shader(VERTEX),
                 entry_point: Some("vs_preview"),
@@ -74,7 +80,7 @@ fn bake(gpu: &GpuDevice, text: &str) -> Result<OffscreenCaptureTarget, String> {
                 entry_point: Some("fs_custom"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: output.format,
+                    format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -85,7 +91,22 @@ fn bake(gpu: &GpuDevice, text: &str) -> Result<OffscreenCaptureTarget, String> {
             multiview_mask: None,
             cache: None,
         });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        let clock = timed.then(|| {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Graph preview time"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+            });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Graph preview time"), layout: &pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+            });
+            (buffer, group)
+        });
+        Self { pipeline, clock }
+    }
+
+    fn draw(&self, gpu: &GpuDevice, output: &OffscreenCaptureTarget, seconds: f32) {
+        if let Some((clock, _)) = &self.clock { gpu.queue.write_buffer(clock, 0, bytemuck::bytes_of(&seconds)); }
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Surface preview"),
         });
         {
@@ -105,12 +126,12 @@ fn bake(gpu: &GpuDevice, text: &str) -> Result<OffscreenCaptureTarget, String> {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&pipeline);
+            pass.set_pipeline(&self.pipeline);
+            if let Some((_, group)) = &self.clock { pass.set_bind_group(0, group, &[]); }
             pass.draw(0..3, 0..1);
         }
         gpu.queue.submit([encoder.finish()]);
-        Ok::<_, String>(output)
-    })
+    }
 }
 
 fn with_gpu_errors<T>(gpu: &GpuDevice, draw: impl FnOnce() -> Result<T, String>) -> Result<T, String> {

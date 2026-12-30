@@ -1,8 +1,8 @@
 //! Full-window editor for the typed graph embedded in a project surface shader.
 use crate::{code_editor::ShaderSource, state::{EditorState, FocusedInput, WindowAction}};
-use me_asset::surface_shader::graph::{Graph, Kind, Link, MAX_NODES, Node, Port, compile_graph, read_graph};
+use me_asset::surface_shader::graph::{Channel, Graph, Kind, Link, MAX_NODES, Node, Port, Slot, compile_graph, read_graph};
 use me_ui::{UiRect, UiTree, WidgetKind};
-use std::{cell::Cell, path::{Path, PathBuf}};
+use std::{cell::Cell, path::{Path, PathBuf}, time::Instant};
 
 pub(crate) mod input;
 mod preview;
@@ -14,10 +14,13 @@ pub(crate) use preview::preview_state;
 #[cfg(test)]
 mod tests;
 
-const ADD: [Kind; 12] = [
+const ADD: [Kind; 17] = [
     Kind::Uv, Kind::U, Kind::V, Kind::Float(0.5), Kind::Color([0.8, 0.3, 0.15]), Kind::Rgb,
     Kind::Add, Kind::Multiply, Kind::AddRgb, Kind::MultiplyRgb, Kind::Scale, Kind::Mix,
+    Kind::Sample(Slot::Albedo), Kind::Channel(Channel::R), Kind::Time, Kind::Sin, Kind::Vec2,
 ];
+const SLOTS: [Slot; 4] = [Slot::Albedo, Slot::Normal, Slot::Orm, Slot::Emissive];
+const CHANNELS: [Channel; 3] = [Channel::R, Channel::G, Channel::B];
 const HISTORY: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +56,8 @@ pub(super) struct Document {
     error: Option<String>,
     pending: bool,
     mode: PreviewMode,
+    seconds: f32,
+    playing_since: Option<Instant>,
     last: Option<LastGood>,
     preview_error: Option<String>,
 }
@@ -66,7 +71,7 @@ impl Document {
             path: path.to_owned(), project: state.project_root.clone(), mount: state.assets_root.clone(),
             source, saved: graph.clone(), graph, selection, pan: [0.0; 2], zoom: 1.0, canvas: Cell::new(None),
             undo: Vec::new(), redo: Vec::new(), drag: None, number: None, confirm: None, notice: String::new(),
-            error: None, pending: true, mode: PreviewMode::Uv, last: None, preview_error: None,
+            error: None, pending: true, mode: PreviewMode::Uv, seconds: 0.0, playing_since: None, last: None, preview_error: None,
         })
     }
 
@@ -75,18 +80,25 @@ impl Document {
     }
 
     fn dirty(&self) -> bool {
-        self.graph != self.saved || self.number.as_ref().is_some_and(|number| {
+        self.graph != self.saved || self.selected_kind() != Some(Kind::Time) && self.number.as_ref().is_some_and(|number| {
             let parsed = number.text.trim().parse::<f32>().ok();
             parsed.is_none() || parsed != self.value(number.axis)
         })
     }
 
-    fn busy(&self) -> bool { self.pending || self.last.as_ref().is_some_and(|last| last.mode != self.mode) }
+    fn selected_kind(&self) -> Option<Kind> {
+        self.graph.nodes.iter().find(|node| Some(node.id) == self.selection).map(|node| node.kind)
+    }
+
+    fn busy(&self) -> bool {
+        self.pending || self.last.as_ref().is_some_and(|last| last.mode != self.mode || last.seconds != self.seconds && self.preview_error.is_none())
+    }
 
     fn value(&self, axis: usize) -> Option<f32> {
-        match self.graph.nodes.iter().find(|node| Some(node.id) == self.selection)?.kind {
+        match self.selected_kind()? {
             Kind::Float(value) if axis == 0 => Some(value),
             Kind::Color(rgb) => rgb.get(axis).copied(),
+            Kind::Time if axis == 0 => Some(self.seconds),
             _ => None,
         }
     }
@@ -96,6 +108,13 @@ impl Document {
         let slot = match &mut node.kind {
             Kind::Float(value) if axis == 0 => value,
             Kind::Color(rgb) if axis < 3 => &mut rgb[axis],
+            Kind::Time if axis == 0 => {
+                self.playing_since = None;
+                self.seconds = value.max(0.0);
+                self.preview_error = None;
+                self.notice.clear();
+                return;
+            }
             _ => return,
         };
         if *slot != value {
@@ -204,7 +223,10 @@ pub(crate) fn ime_field(state: &EditorState) -> Option<(u32, usize)> {
 }
 
 pub(crate) fn blur(state: &mut EditorState) {
-    if let Some(doc) = state.surface_preview.graph.as_mut().filter(|doc| doc.drag.is_some()) { doc.cancel(); }
+    if let Some(doc) = state.surface_preview.graph.as_mut() {
+        doc.playing_since = None;
+        if doc.drag.is_some() { doc.cancel(); }
+    }
 }
 
 pub(crate) fn intercept_quit(state: &mut EditorState) -> bool {

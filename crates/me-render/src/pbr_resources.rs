@@ -52,7 +52,9 @@ pub(crate) struct FrameGlobals {
     pub(crate) cam_forward: [f32; 4],
     pub(crate) directional_shadow: [f32; 4], // strength, depth bias, normal bias (m), authored range (m)
     pub(crate) reflection_probe: [f32; 4], // center XYZ, radius in meters
-    pub(crate) environment_mip_counts: [u32; 4], // global HDR, local probe, padding
+    pub(crate) environment_mip_counts: [u32; 2], // global HDR, local probe
+    pub(crate) surface_time: f32,
+    pub(crate) emissive_scale: f32,
 }
 
 #[repr(C, align(16))]
@@ -102,10 +104,19 @@ fn shadow_wgsl() -> String {
 }
 
 fn pbr_forward_wgsl(backend: wgpu::Backend) -> String {
-    pbr_forward_with_surface(backend, "fn me_surface_tint(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }")
+    compose_forward(backend, "fn me_surface_graph(uv: vec2<f32>, obj: GpuDrawObject) -> SurfaceChannels { return tint_channels(vec3<f32>(1.0)); }")
 }
 
-fn pbr_forward_with_surface(backend: wgpu::Backend, surface: &str) -> String {
+#[cfg(feature = "surface-shader")]
+pub(crate) fn pbr_forward_with_surface(backend: wgpu::Backend, program: &me_asset::surface_shader::Program, preview: bool) -> String {
+    let hook = match program.graph() {
+        Some(graph) => crate::surface_graph::forward_hook(graph, preview),
+        None => format!("{}\nfn me_surface_graph(uv: vec2<f32>, obj: GpuDrawObject) -> SurfaceChannels {{ return tint_channels(me_surface_tint(uv).rgb); }}\n", program.hook()),
+    };
+    compose_forward(backend, &hook)
+}
+
+fn compose_forward(backend: wgpu::Backend, surface: &str) -> String {
     #[cfg(not(target_arch = "wasm32"))]
     let tail = match backend {
         wgpu::Backend::Vulkan | wgpu::Backend::Metal | wgpu::Backend::Dx12 => PBR_POINT_SHADOW_GATHER_WGSL,
@@ -153,7 +164,7 @@ mod tests {
         ).unwrap();
         for program in [program, compile_graph(&Graph::default()).unwrap().program] {
             for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
-                let source = super::pbr_forward_with_surface(backend, program.hook());
+                let source = super::pbr_forward_with_surface(backend, &program, false);
                 let module = wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{backend:?}: {}", error.emit_to_string(&source)));
                 Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
                     .unwrap_or_else(|error| panic!("{backend:?}: {}", error.emit_to_string(&source)));
@@ -466,7 +477,9 @@ impl SharedPipelines {
     #[cfg(feature = "surface-shader")]
     pub(crate) fn for_surface_preview(gpu: &GpuDevice, output_format: wgpu::TextureFormat, env_sampler: wgpu::Sampler) -> Self {
         // Forward shading still binds a depth array when the preview disables shadows.
-        Self::with_local_shadow_size(gpu, output_format, env_sampler, 1)
+        let mut shared = Self::with_local_shadow_size(gpu, output_format, env_sampler, 1);
+        shared.forward.preview = true;
+        shared
     }
 
     fn with_local_shadow_size(gpu: &GpuDevice, output_format: wgpu::TextureFormat, env_sampler: wgpu::Sampler, local_sh_size: u32) -> Self {

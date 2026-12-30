@@ -262,6 +262,66 @@ fn material_graph_stages_only_the_referenced_shader_in_the_native_package() {
 }
 
 #[test]
+fn native_package_keeps_the_v2_material_graph_and_rejects_edited_wgsl() {
+    use me_asset::surface_shader::{Program, graph::{Graph, GraphOutput, Kind, Link, Node, Slot, compile_graph, read_graph}};
+
+    fn package_files(path: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                package_files(&path, files);
+            } else {
+                files.insert(path.clone(), fs::read(path).unwrap());
+            }
+        }
+    }
+
+    let mut fixture = Fixture::new();
+    let nodes = [Kind::Time, Kind::Float(0.5), Kind::Vec2, Kind::Sample(Slot::Albedo), Kind::Pbr]
+        .into_iter().enumerate().map(|(index, kind)| Node { id: index as u32 + 1, at: [0.0; 2], kind }).collect();
+    let links = [(1, 3, 0), (2, 3, 1), (3, 4, 0), (4, 5, 0)]
+        .into_iter().map(|(from, to, input)| Link { from, to, input }).collect();
+    let graph = Graph { nodes, links };
+    let compiled = compile_graph(&graph).unwrap();
+    let shader = "assets/scenes/AnimatedMaterial.wgsl";
+    let unused = "assets/scenes/UnusedMaterial.wgsl";
+    for path in [shader, unused] {
+        fs::write(fixture.root.join(path), &compiled.source).unwrap();
+        AssetMeta::for_path(path, ImporterKind::Shader).write(&fixture.root.join(path)).unwrap();
+    }
+    let meta = AssetMeta::read(&fixture.root.join(shader), shader, ImporterKind::Shader).unwrap();
+    fixture.scene.entities[0].mesh_surface_shader = Some(me_scene::MeshSurfaceShaderRef {
+        guid: Some(meta.guid), path: "assets/Old.wgsl".into(),
+    });
+    me_scene::save_scene_ron(&fixture.root.join(SCENE), &fixture.scene).unwrap();
+    fixture.windows().unwrap();
+
+    let output = fixture.work.path().join("win");
+    let packaged = fs::read_to_string(output.join(shader)).unwrap();
+    assert!(packaged.starts_with("// me-surface-graph v2 "));
+    assert_eq!(packaged, compiled.source);
+    assert_eq!(read_graph(&packaged).unwrap(), Some(graph));
+    let program = Program::compile(&packaged).unwrap();
+    assert_eq!(program.key(), compiled.program.key());
+    let plan = program.graph().unwrap();
+    assert!(matches!(plan.output(), GraphOutput::Pbr { .. }));
+    assert!(plan.timed_uv_preview().is_some());
+    assert_eq!(fs::read(output.join(BASE)).unwrap(), fs::read(fixture.root.join(BASE)).unwrap());
+    assert_eq!(fs::read(output.join(format!("{shader}.meta"))).unwrap(), meta.encode_bin().unwrap());
+    assert!(!output.join(unused).exists());
+    assert!(!output.join(format!("{unused}.meta")).exists());
+
+    let mut before = BTreeMap::new();
+    package_files(&output, &mut before);
+    fs::write(fixture.root.join(shader), format!("{packaged}// edited generated body\n")).unwrap();
+    let error = fixture.windows().unwrap_err();
+    assert!(matches!(&error, BuildError::ScenePreflight(error) if error.code == "SurfaceShaderPreflightFailed" && error.to_string().contains("WGSL differs")), "{error:?}");
+    let mut after = BTreeMap::new();
+    package_files(&output, &mut after);
+    assert_eq!(after, before);
+}
+
+#[test]
 fn custom_surface_payload_is_selective_and_enables_the_web_feature() {
     const SHADER: &str = "assets/scenes/Used.wgsl";
     const UNUSED: &str = "assets/scenes/Unused.wgsl";

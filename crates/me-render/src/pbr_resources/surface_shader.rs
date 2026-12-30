@@ -52,7 +52,7 @@ impl SurfaceView<'_> {
             let shader = self.shaders.entry(key).or_insert_with(|| Shader { program: Arc::clone(program), module: None, variants: HashMap::new() });
             let attempt = shader.variants.entry(variant).or_insert_with(|| {
                 let attempt = Attempt::default();
-                compile(gpu, forward, key, shader.program.hook(), &mut shader.module, variant, Arc::clone(&attempt));
+                compile(gpu, forward, key, &shader.program, &mut shader.module, variant, Arc::clone(&attempt));
                 attempt
             });
             let pipeline = attempt.get()?.as_ref().ok()?;
@@ -65,14 +65,14 @@ impl SurfaceView<'_> {
     pub(crate) fn into_pipelines(self) -> Vec<Arc<DebugPipeline>> { self.pipelines }
 }
 
-fn compile(gpu: &GpuDevice, forward: &ForwardPipelines, key: ShaderKey, hook: &str, module: &mut Option<wgpu::ShaderModule>, variant: Variant, result: Attempt) {
+fn compile(gpu: &GpuDevice, forward: &ForwardPipelines, key: ShaderKey, program: &Program, module: &mut Option<wgpu::ShaderModule>, variant: Variant, result: Attempt) {
     let device = &gpu.device;
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
     let shader = module.get_or_insert_with(|| device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("me-render-custom-surface"),
-        source: wgpu::ShaderSource::Wgsl(pbr_forward_with_surface(gpu.caps.backend, hook).into()),
+        source: wgpu::ShaderSource::Wgsl(pbr_forward_with_surface(gpu.caps.backend, program, forward.preview).into()),
     }));
     let (msaa, mode, skinned) = variant;
     let pipeline = forward.create(gpu, shader, msaa, mode, skinned, "me-render-custom-surface");

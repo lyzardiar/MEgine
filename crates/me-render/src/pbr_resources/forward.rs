@@ -39,6 +39,8 @@ pub(crate) struct ForwardPipelines {
     variants: [[[OnceLock<DebugPipeline>; 2]; 6]; 2],
     #[cfg(feature = "surface-shader")]
     pub(crate) surfaces: surface_shader::SurfacePipelines,
+    #[cfg(feature = "surface-shader")]
+    pub(super) preview: bool,
 }
 
 impl ForwardPipelines {
@@ -57,7 +59,13 @@ impl ForwardPipelines {
             bind_group_layouts: &[Some(bgl)],
             immediate_size: 0,
         });
-        Self { shader, layout, variants: Default::default(), #[cfg(feature = "surface-shader")] surfaces: Default::default() }
+        Self {
+            shader, layout, variants: Default::default(),
+            #[cfg(feature = "surface-shader")]
+            surfaces: Default::default(),
+            #[cfg(feature = "surface-shader")]
+            preview: false,
+        }
     }
 
     pub(crate) fn get(&self, gpu: &GpuDevice, msaa: bool, mode: ForwardMode, skinned: bool) -> &DebugPipeline {

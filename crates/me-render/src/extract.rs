@@ -483,6 +483,9 @@ pub struct ExtractedScene {
     pub preview_model_sections: Option<crate::pbr_pipeline::PreviewModelSections>,
     #[cfg(feature = "surface-shader")]
     pub surface_shaders: Option<std::sync::Arc<SurfaceShaderAssignments>>,
+    /// Simulation time is snapshotted with the view, including during pause and fixed steps.
+    #[cfg(feature = "surface-shader")]
+    pub surface_time: f32,
     /// Per-frame member ownership and availability candidates, shared by viewport snapshots.
     pub lod_groups: ExtractedLodGroups,
     pub sprites: Vec<ExtractedSprite>,
@@ -518,6 +521,8 @@ impl Default for ExtractedScene {
             preview_model_sections: None,
             #[cfg(feature = "surface-shader")]
             surface_shaders: None,
+            #[cfg(feature = "surface-shader")]
+            surface_time: 0.0,
             #[cfg(feature = "assets")]
             sprite_masks: Vec::new(),
             sprite_mask_receivers: Default::default(),
@@ -596,6 +601,8 @@ pub fn display_transform<'a>(display: Option<&'a RuntimeDisplayTransforms>, enti
 #[doc(hidden)]
 pub struct SceneQueries<'w, 's> {
     hierarchy: SceneHierarchy<'w, 's>,
+    #[cfg(feature = "surface-shader")]
+    time: Option<Res<'w, me_app::Time>>,
     #[cfg(feature = "assets")]
     shapes: crate::sprite_shape_pass::ShapeQuery<'w, 's>,
     trails: crate::trail_2d::TrailQuery<'w, 's>,
@@ -683,6 +690,8 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
 }
 
 fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, #[cfg(all(feature = "anim", feature = "assets"))] rigs: Option<&SpriteRigAssets2D>) {
+    #[cfg(feature = "surface-shader")]
+    { out.surface_time = queries.time.as_ref().map_or(0.0, |clock| clock.elapsed_seconds as f32); }
     let SceneQueries { hierarchy, cameras, lights_3d, sprites, adaptive_preview, lighting, trails, lines, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
@@ -819,6 +828,9 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
     #[cfg(feature = "anim")]
     if let Some(scene) = authority { scene.skin_matrices.clone_from(&out.skin_matrices); }
 }
+
+#[cfg(all(test, feature = "surface-shader"))]
+mod surface_time_tests;
 
 #[cfg(test)]
 #[test]

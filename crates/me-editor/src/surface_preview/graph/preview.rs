@@ -1,15 +1,17 @@
 use super::{Document, EditorState, compile_graph};
-use crate::surface_preview::{Renderer, bake, with_gpu_errors};
+use crate::surface_preview::{EDGE, Renderer, UvPipeline, bake, with_gpu_errors};
 use me_asset::surface_shader::{Program, graph::CompiledGraph};
 use me_gpu::{GpuDevice, OffscreenCaptureTarget, ViewportBlitRenderer, wgpu};
 use me_render::{FrameTarget, SceneRenderer};
-use std::sync::Arc;
+use std::{sync::Arc, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(super) enum PreviewMode { #[default] Uv, Lit }
 
 pub(super) struct LastGood {
     pub(super) mode: PreviewMode,
+    pub(super) seconds: f32,
+    timed_uv: Option<String>,
     source: String,
     program: Arc<Program>,
     resident: bool,
@@ -24,8 +26,23 @@ pub(crate) fn preview_state(state: &EditorState) -> Option<(&'static str, [u8; 3
 impl Document {
     pub(super) fn published(&self) -> Option<&LastGood> { self.last.as_ref().filter(|last| last.resident) }
 
+    pub(super) fn animated(&self) -> bool {
+        self.error.is_none() && self.preview_error.is_none() && self.published().is_some_and(|shader| shader.timed_uv.is_some())
+    }
+
+    fn advance_preview(&mut self, now: Instant) {
+        let Some(previous) = self.playing_since else { return };
+        if !self.animated() || self.confirm.is_some() { self.playing_since = None; return; }
+        let elapsed = now.saturating_duration_since(previous);
+        if elapsed >= Duration::from_secs_f32(1.0 / 30.0) {
+            self.seconds += elapsed.as_secs_f32().min(0.25);
+            self.playing_since = Some(now);
+        }
+    }
+
     fn unpublish(&mut self) {
         if let Some(last) = &mut self.last { last.resident = false; }
+        self.playing_since = None;
     }
 
     pub(super) fn set_mode(&mut self, mode: PreviewMode) {
@@ -40,7 +57,10 @@ impl Document {
         if !requested && !rebuild { return; }
         let candidate = if std::mem::take(&mut self.pending) {
             match compile_graph(&self.graph) {
-                Ok(CompiledGraph { source, program }) => Some(LastGood { source, program: Arc::new(program), mode: self.mode, resident: false }),
+                Ok(CompiledGraph { source, program }) => {
+                    let timed_uv = program.graph().and_then(|graph| graph.timed_uv_preview());
+                    Some(LastGood { source, program: Arc::new(program), mode: self.mode, seconds: self.seconds, timed_uv, resident: false })
+                }
                 Err(error) => { self.fail(error); None }
             }
         } else { None };
@@ -48,7 +68,7 @@ impl Document {
         match draw(shader, self.mode) {
             Ok(()) => {
                 if let Some(next) = candidate { self.last = Some(next); }
-                if let Some(last) = &mut self.last { last.mode = self.mode; last.resident = true; }
+                if let Some(last) = &mut self.last { last.mode = self.mode; last.seconds = self.seconds; last.resident = true; }
                 if requested { self.preview_error = None; }
             }
             Err(error) => {
@@ -60,12 +80,15 @@ impl Document {
 }
 
 // Images are published only after the requested program has been submitted.
-// Keep at most the UV and lit results for a single shader key.
+// Each mode has a front and a back buffer. A failed draw cannot overwrite the published image.
 #[derive(Default)]
 pub(in crate::surface_preview) struct Preview {
     key: Option<[u8; 32]>,
+    seconds: [f32; 2],
+    uv: Option<([u8; 32], UvPipeline)>,
     shown: PreviewMode,
     images: [Option<OffscreenCaptureTarget>; 2],
+    spare: [Option<OffscreenCaptureTarget>; 2],
     renderer: Option<Box<SceneRenderer>>,
     pub(in crate::surface_preview) blitter: Option<ViewportBlitRenderer>,
 }
@@ -75,17 +98,23 @@ impl Preview {
         self.images[self.shown as usize].as_ref().map(|image| &image.view)
     }
 
-    fn draw(&mut self, gpu: &Arc<GpuDevice>, format: wgpu::TextureFormat, shader: &LastGood, mode: PreviewMode) -> Result<(), String> {
+    fn draw(&mut self, gpu: &Arc<GpuDevice>, format: wgpu::TextureFormat, shader: &LastGood, mode: PreviewMode, seconds: f32) -> Result<(), String> {
         let key = shader.program.key();
-        if self.key != Some(key) || self.images[mode as usize].is_none() {
+        let seconds = if shader.timed_uv.is_some() { seconds } else { 0.0 };
+        let i = mode as usize;
+        let replace = self.key != Some(key);
+        if replace || self.seconds[i] != seconds || self.images[i].is_none() {
             let image = match mode {
-                PreviewMode::Uv => bake(gpu, &shader.source)?,
-                PreviewMode::Lit => match self.sphere(gpu, &shader.program) {
+                PreviewMode::Uv => match &shader.timed_uv {
+                    Some(text) => self.timed_uv(gpu, key, text, seconds)?,
+                    None => bake(gpu, &shader.source)?,
+                },
+                PreviewMode::Lit => match self.sphere(gpu, &shader.program, seconds) {
                     Ok(image) => image,
                     Err(error) => { self.renderer = None; return Err(error); }
                 },
             };
-            if self.key != Some(key) {
+            if replace {
                 // The blitter caches strong references to its sources. Share only its pipeline across keys.
                 let blitter = with_gpu_errors(gpu, || Ok(match &self.blitter {
                     Some(shared) => shared.clone_shared(gpu),
@@ -93,23 +122,42 @@ impl Preview {
                 }))?;
                 self.blitter = Some(blitter);
                 self.images = [None, None];
+                if self.uv.as_ref().is_some_and(|entry| entry.0 != key) { self.uv = None; }
             }
-            self.images[mode as usize] = Some(image);
+            self.spare[i] = self.images[i].replace(image);
             self.key = Some(key);
+            self.seconds[i] = seconds;
         }
         self.shown = mode;
         Ok(())
     }
 
-    fn sphere(&mut self, gpu: &Arc<GpuDevice>, program: &Arc<Program>) -> Result<OffscreenCaptureTarget, String> {
+    fn timed_uv(&mut self, gpu: &GpuDevice, key: [u8; 32], text: &str, seconds: f32) -> Result<OffscreenCaptureTarget, String> {
+        if self.uv.as_ref().is_some_and(|entry| entry.0 != key) { self.uv = None; }
+        let image = self.target(gpu, PreviewMode::Uv, EDGE)?;
+        let result = with_gpu_errors(gpu, || {
+            let (_, pipeline) = self.uv.get_or_insert_with(|| (key, UvPipeline::new(gpu, text, image.format, true)));
+            pipeline.draw(gpu, &image, seconds);
+            Ok(image)
+        });
+        if result.is_err() { self.uv = None; }
+        result
+    }
+
+    fn target(&mut self, gpu: &GpuDevice, mode: PreviewMode, edge: u32) -> Result<OffscreenCaptureTarget, String> {
+        if let Some(image) = self.spare[mode as usize].take() { return Ok(image); }
+        with_gpu_errors(gpu, || OffscreenCaptureTarget::try_new(gpu, edge, edge).map_err(|error| error.to_string()))
+    }
+
+    fn sphere(&mut self, gpu: &Arc<GpuDevice>, program: &Arc<Program>, seconds: f32) -> Result<OffscreenCaptureTarget, String> {
         const EDGE: u32 = 196;
-        let image = with_gpu_errors(gpu, || OffscreenCaptureTarget::try_new(gpu, EDGE, EDGE).map_err(|error| error.to_string()))?;
+        let image = self.target(gpu, PreviewMode::Lit, EDGE)?;
         let renderer = match &mut self.renderer {
             Some(renderer) => renderer,
             None => self.renderer.insert(Box::new(SceneRenderer::for_surface_preview(Arc::clone(gpu), image.format)?)),
         };
         let frame = FrameTarget { color: &image.view, depth: None, size: [EDGE, EDGE], format: image.format };
-        if renderer.render_surface_preview(Arc::clone(program), frame)? != program.key() {
+        if renderer.render_surface_preview_at(Arc::clone(program), frame, seconds)? != program.key() {
             return Err("The preview renderer submitted a different shader.".into());
         }
         Ok(image)
@@ -133,8 +181,15 @@ impl Renderer {
         if doc.last.is_none() && self.graph.as_ref().is_some_and(|preview| preview.key.is_some()) { self.graph = None; }
         let rebuild = self.graph.is_none();
         let preview = self.graph.get_or_insert_with(Box::default);
+        let editable = super::editable(state);
         let doc = state.surface_preview.graph.as_mut().unwrap();
-        doc.refresh(rebuild, |shader, mode| preview.draw(gpu, format, shader, mode));
+        if !editable { doc.playing_since = None; }
+        doc.advance_preview(Instant::now());
+        let seconds = doc.seconds;
+        doc.refresh(rebuild, |shader, mode| preview.draw(gpu, format, shader, mode, seconds));
+        if !doc.animated() { doc.playing_since = None; }
+        // The editor installs a weak window redraw callback. No worker outlives this document.
+        if doc.playing_since.is_some() && let Some(redraw) = &state.code.diagnostics_redraw { redraw(); }
         true
     }
 }
@@ -143,8 +198,65 @@ impl Renderer {
 mod tests {
     use super::*;
     use crate::surface_preview::graph::{action, tests::fixture};
+    use me_asset::surface_shader::graph::{Kind, Link, Node};
 
     fn doc(state: &mut EditorState) -> &mut Document { state.surface_preview.graph.as_mut().unwrap() }
+
+    fn pulsing_graph(draft: &mut Document) {
+        draft.graph.nodes[1].kind = Kind::Pbr;
+        draft.graph.nodes.push(Node { id: 3, at: [40.0, 176.0], kind: Kind::Time });
+        draft.graph.nodes.push(Node { id: 4, at: [232.0, 176.0], kind: Kind::Scale });
+        for (from, to, input) in [(1, 4, 0), (3, 4, 1), (4, 2, 0), (4, 2, 4)] {
+            draft.graph.connect(Link { from, to, input }).unwrap();
+        }
+        draft.queue();
+    }
+
+    #[test]
+    fn surface_graph_clock_throttles_pauses_and_stops_after_failed_frames() {
+        let (_stage, mut state, _) = fixture();
+        let draft = doc(&mut state);
+        pulsing_graph(draft);
+        draft.refresh(false, |_, _| Ok(()));
+        assert!(draft.animated());
+        let start = Instant::now();
+        draft.playing_since = Some(start);
+        draft.advance_preview(start + Duration::from_millis(5));
+        assert!(!draft.busy());
+        draft.advance_preview(start + Duration::from_millis(125));
+        assert_eq!(draft.seconds, 0.125);
+        assert!(draft.busy() && !draft.pending);
+        draft.refresh(false, |_, _| Err("Lost target".into()));
+        draft.advance_preview(start + Duration::from_secs(1));
+        assert!(draft.playing_since.is_none() && !draft.busy());
+        assert_eq!(draft.published().unwrap().seconds, 0.0);
+        draft.refresh(false, |_, _| panic!("retry loop"));
+    }
+
+    #[test]
+    #[ignore = "requires a headless graphics adapter"]
+    fn surface_graph_uv_and_lit_scrubbing_reuse_one_program_and_restore_pixels() {
+        let (_stage, mut state, _) = fixture();
+        let draft = doc(&mut state);
+        pulsing_graph(draft);
+        let gpu = GpuDevice::new_headless(me_gpu::GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();
+        let mut preview = Preview::default();
+        for mode in [PreviewMode::Uv, PreviewMode::Lit] {
+            draft.set_mode(mode);
+            let mut frames = Vec::new();
+            for seconds in [0.0, 1.0, 0.0] {
+                draft.seconds = seconds;
+                draft.refresh(false, |shader, mode| preview.draw(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, shader, mode, seconds));
+                assert!(draft.preview_error.is_none(), "{:?}", draft.preview_error);
+                assert_eq!(preview.key, Some(draft.published().unwrap().program.key()));
+                let image = preview.images[mode as usize].as_ref().unwrap();
+                frames.push(image.readback_rgba8(&gpu).unwrap());
+            }
+            assert!(frames[0] != frames[1], "{mode:?} ignored time");
+            assert!(frames[0] == frames[2], "{mode:?} failed to restore the initial frame");
+            assert!(preview.spare[mode as usize].is_some());
+        }
+    }
 
     #[test]
     fn failed_draw_keeps_the_published_program_and_retries_only_on_request() {

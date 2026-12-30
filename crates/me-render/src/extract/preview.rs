@@ -139,6 +139,8 @@ impl ExtractedScene {
             preview_model_sections: None,
             #[cfg(feature = "surface-shader")]
             surface_shaders: None,
+            #[cfg(feature = "surface-shader")]
+            surface_time: 0.0,
             lod_groups: Default::default(),
             draws: vec![ExtractedMeshDraw {
                 entity: Entity::PLACEHOLDER,

@@ -19,6 +19,7 @@ fn inside_window(tree: &UiTree, [x, y]: [f32; 2]) -> bool {
 }
 
 fn node_id(name: &str, prefix: &str) -> Option<u32> { name.strip_prefix(prefix)?.parse::<u32>().ok().filter(|&id| id != 0) }
+fn node_choice(name: &str, prefix: &str) -> Option<usize> { name.strip_prefix(prefix)?.parse().ok() }
 fn value_axis(name: &str) -> Option<usize> { name.strip_prefix("GraphValue_")?.parse().ok() }
 
 fn socket(doc: &Document, name: &str) -> Option<(u32, u8)> {
@@ -29,7 +30,7 @@ fn socket(doc: &Document, name: &str) -> Option<(u32, u8)> {
 }
 
 fn is_color(doc: &Document) -> bool {
-    doc.graph.nodes.iter().any(|node| Some(node.id) == doc.selection && matches!(node.kind, Kind::Color(_)))
+    matches!(doc.selected_kind(), Some(Kind::Color(_)))
 }
 
 pub(super) fn commit_number(doc: &mut Document) -> bool {
@@ -41,6 +42,10 @@ pub(super) fn commit_number(doc: &mut Document) -> bool {
         doc.notice = "Enter a finite number.".into();
         return false;
     };
+    if doc.selected_kind() == Some(Kind::Time) && value < 0.0 {
+        doc.notice = "Preview time starts at zero.".into();
+        return false;
+    }
     if !value.is_finite() || color && !(0.0..=1.0).contains(&value) {
         doc.notice = if color { "Enter a color value from 0 to 1." } else { "Enter a finite number." }.into();
         return false;
@@ -74,12 +79,31 @@ fn add(doc: &mut Document, kind: Kind, canvas: UiRect) {
 
 fn delete(doc: &mut Document) {
     let Some(id) = doc.selection else { return };
-    if !doc.graph.nodes.iter().any(|node| node.id == id && node.kind != Kind::Tint) { return; }
+    if doc.selected_kind().and_then(Kind::output).is_none() { return; }
     let before = doc.graph.clone();
     doc.graph.nodes.retain(|node| node.id != id);
     doc.graph.links.retain(|link| link.from != id && link.to != id);
     doc.select(None);
     doc.changed(before);
+}
+
+fn toggle_output(doc: &mut Document) {
+    let Some(output) = doc.graph.nodes.iter().find(|node| node.kind.output().is_none()).copied() else { return };
+    doc.select(Some(output.id));
+    if output.kind == Kind::Pbr && doc.graph.links.iter().any(|link| link.to == output.id && link.input != 0) {
+        doc.notice = "Disconnect the extra PBR inputs before switching to Tint.".into();
+        return;
+    }
+    let kind = if output.kind == Kind::Pbr { Kind::Tint } else { Kind::Pbr };
+    change_kind(doc, kind);
+}
+
+fn change_kind(doc: &mut Document, kind: Kind) {
+    let before = doc.graph.clone();
+    if let Some(node) = doc.graph.nodes.iter_mut().find(|node| Some(node.id) == doc.selection) {
+        node.kind = kind;
+        doc.changed(before);
+    }
 }
 
 pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event: ElementState, state: &mut EditorState) {
@@ -101,9 +125,15 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         action(state, &name);
         return;
     }
-    if matches!(name.as_str(), "GraphPreviewUv" | "GraphPreviewLit") {
+    if matches!(name.as_str(), "GraphPreviewUv" | "GraphPreviewLit" | "GraphPreviewPlay") {
         if doc.drag.is_none() && button == MouseButton::Left {
-            doc.set_mode(if name == "GraphPreviewUv" { PreviewMode::Uv } else { PreviewMode::Lit });
+            if name == "GraphPreviewPlay" {
+                if edit && doc.animated() && doc.number.is_none() {
+                    doc.playing_since = doc.playing_since.is_none().then(Instant::now);
+                }
+            } else {
+                doc.set_mode(if name == "GraphPreviewUv" { PreviewMode::Uv } else { PreviewMode::Lit });
+            }
         }
         return;
     }
@@ -120,15 +150,27 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
             "GraphUndo" => { doc.undo(); return; }
             "GraphRedo" => { doc.redo(); return; }
             "GraphDelete" => { delete(doc); return; }
+            "GraphOutput" => { toggle_output(doc); return; }
             "GraphFit" => { if let Some(canvas) = canvas(tree) { view::fit(doc, canvas); } return; }
             _ => {}
         }
-        if let Some(index) = name.strip_prefix("GraphAdd_").and_then(|s| s.parse::<usize>().ok())
+        if let Some(index) = node_choice(&name, "GraphSlot_") && let Some(&slot) = SLOTS.get(index)
+            && matches!(doc.selected_kind(), Some(Kind::Sample(_))) {
+            change_kind(doc, Kind::Sample(slot));
+            return;
+        }
+        if let Some(index) = node_choice(&name, "GraphChannel_") && let Some(&channel) = CHANNELS.get(index)
+            && matches!(doc.selected_kind(), Some(Kind::Channel(_))) {
+            change_kind(doc, Kind::Channel(channel));
+            return;
+        }
+        if let Some(index) = node_choice(&name, "GraphAdd_")
             && let (Some(&kind), Some(canvas)) = (ADD.get(index), canvas(tree)) {
             add(doc, kind, canvas);
             return;
         }
         if let Some(axis) = value_axis(&name) && let Some(initial) = doc.value(axis) {
+            if doc.selected_kind() == Some(Kind::Time) { doc.playing_since = None; }
             doc.drag = Some(Drag::Value { axis, initial, start: point[0] });
             return;
         }

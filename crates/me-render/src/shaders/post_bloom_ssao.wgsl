@@ -23,7 +23,9 @@ struct FrameGlobals {
     cam_forward: vec4<f32>,
     directional_shadow: vec4<f32>,
     reflection_probe: vec4<f32>,
-    environment_mip_counts: vec4<u32>,
+    environment_mip_counts: vec2<u32>,
+    surface_time: f32,
+    emissive_scale: f32,
 };
 
 struct VsOut {

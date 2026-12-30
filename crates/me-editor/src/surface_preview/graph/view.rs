@@ -66,7 +66,7 @@ fn top(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeId, w
     }
     let tools = panel(tree, root, "GraphTools", [0.0, TITLE_H, width, TOOLS_H], pk::TAB_BAR, true);
     let can_edit = editable(state);
-    let can_delete = doc.graph.nodes.iter().any(|node| Some(node.id) == doc.selection && node.kind != Kind::Tint);
+    let can_delete = doc.selected_kind().and_then(Kind::output).is_some();
     let mut x = 10.0;
     let compact = width < 540.0;
     for (id, text, glyph, wide, enabled) in [
@@ -82,6 +82,10 @@ fn top(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeId, w
         button(tree, state, tools, id, [x, 6.0, w, 28.0], text, Some(glyph), enabled, id == "GraphSave" && doc.dirty());
         x += w + if matches!(id, "GraphClose" | "GraphReload") { 10.0 } else { 4.0 };
     }
+    let pbr = doc.graph.nodes.iter().any(|node| node.kind == Kind::Pbr);
+    let output_width = (width - x - 8.0).clamp(0.0, 84.0);
+    button(tree, state, tools, "GraphOutput", [x, 6.0, output_width, 28.0], if pbr { "Use Tint" } else { "Use PBR" }, None, can_edit, false);
+    x += output_width + 4.0;
     let (revision, color) = if !can_edit { ("Read-only", pk::WARN) } else if doc.dirty() { ("Unsaved changes", pk::WARN) } else { ("Saved", pk::MUTED) };
     label(tree, tools, "GraphRevision", [x + 6.0, 0.0, width - x - 16.0, TOOLS_H], revision, 11.5, color, FontKind::Sans);
 
@@ -89,9 +93,10 @@ fn top(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeId, w
     let mut x = 54.0;
     let mut y = 4.0;
     for (index, kind) in ADD.iter().enumerate() {
-        let w = kit::text_btn_width(kind.label(), false, false).min((width - 20.0).max(24.0));
+        let label = match kind { Kind::Sample(_) => "Sample", Kind::Channel(_) => "Channel", _ => kind.label() };
+        let w = kit::text_btn_width(label, false, false).min((width - 20.0).max(24.0));
         if x + w + 10.0 > width && x > 10.0 { x = 10.0; y += 25.0; }
-        buttons.push((index, kind.label(), [x, y, w, 22.0]));
+        buttons.push((index, label, [x, y, w, 22.0]));
         x += w + 4.0;
     }
     let add_h = y + 26.0;
@@ -233,7 +238,7 @@ fn node(tree: &mut UiTree, state: &EditorState, doc: &Document, canvas: UiNodeId
     for (index, &(name, ty)) in kind.inputs().iter().enumerate() {
         let y = (PORT_Y + PORT_STEP * index as f32) * z;
         let connected = doc.graph.links.iter().any(|link| link.to == item.id && usize::from(link.input) == index);
-        let warning = kind == Kind::Tint && !connected;
+        let warning = kind.output().is_none() && kind.required(index) && !connected;
         label(tree, node, "GraphInputLabel", [17.0 * z, y - 8.0 * z, (NODE_W - 82.0) * z, 16.0 * z], name, (10.5 * z).max(7.0), if warning { pk::WARN } else { pk::TEXT }, FontKind::Sans);
         port(tree, state, node, input_name(item.id, index), name, [PORT_X * z, y], ty, z, connected);
     }
@@ -275,10 +280,17 @@ fn sidebar(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeI
     let mode_width = 40.0;
     let mode_gap = 4.0;
     let mode_x = w - 14.0 - 2.0 * mode_width - mode_gap;
-    label(tree, side, "GraphPreviewLabel", [14.0, 5.0, mode_x - 22.0, 27.0], "Draft preview", 12.5, pk::HI, FontKind::SansSemibold);
+    let maps = doc.graph.nodes.iter().any(|node| matches!(node.kind, Kind::Sample(_)));
+    if doc.animated() {
+        let playing = doc.playing_since.is_some();
+        button(tree, state, side, "GraphPreviewPlay", [14.0, 5.0, mode_x - 19.0, 26.0], if playing { "Pause" } else { "Play" }, None, editable(state) && doc.number.is_none(), playing);
+    } else {
+        label(tree, side, "GraphPreviewLabel", [14.0, 5.0, mode_x - 22.0, 27.0], if maps { "Reference maps" } else { "Draft preview" }, 12.5, pk::HI, FontKind::SansSemibold);
+    }
     button(tree, state, side, "GraphPreviewUv", [mode_x, 5.0, mode_width, 26.0], "UV", None, true, matches!(doc.mode, PreviewMode::Uv));
     button(tree, state, side, "GraphPreviewLit", [mode_x + mode_width + mode_gap, 5.0, mode_width, 26.0], "Lit", None, true, matches!(doc.mode, PreviewMode::Lit));
-    let edge = (h - 188.0).min(inner - 2.0).clamp(0.0, 196.0);
+    let reserve = if matches!(doc.selected_kind(), Some(Kind::Sample(_))) { 216.0 } else { 196.0 };
+    let edge = (h - reserve).min(inner - 2.0).clamp(0.0, 196.0);
     let frame = child(tree, side, "GraphPreviewFrame", WidgetKind::Panel, [14.0, 34.0, inner, edge + 2.0],
         UiStyle { clip_children: true, fill_color: pk::INPUT, border_color: pk::LINE, border_width: 1.0, corner_radius: 3.0, ..Default::default() });
     if edge >= 1.0 {
@@ -290,6 +302,7 @@ fn sidebar(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeI
     let (preview_state, color) = if doc.busy() { ("Compiling draft", pk::ACCENT) }
         else if error.is_some() && doc.published().is_some() { ("Last valid preview", pk::WARN) }
         else if error.is_some() { ("Preview unavailable", pk::ERR) }
+        else if doc.animated() && maps { ("Reference maps", pk::OK) }
         else if doc.published().is_some() { ("Preview ready", pk::OK) } else { ("Waiting for preview", pk::MUTED) };
     let status = error.unwrap_or(&doc.notice);
     mark(tree, side, [15.0, y + 7.0, 6.0, 6.0], color, 3.0);
@@ -320,6 +333,29 @@ fn sidebar(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeI
             &["R", "G", "B"][..]
         }
         Kind::Float(_) => &["Value"][..],
+        Kind::Time => &["Sec"][..],
+        Kind::Sample(slot) => {
+            let cell = (inner - 4.0) * 0.5;
+            for (index, name) in ["Albedo", "Normal", "ORM", "Emissive"].into_iter().enumerate() {
+                let rect = [14.0 + (cell + 4.0) * (index % 2) as f32, y + 26.0 * (index / 2) as f32, cell, 23.0];
+                button(tree, state, side, &format!("GraphSlot_{index}"), rect, name, None, editable(state), SLOTS[index] == slot);
+            }
+            let help = if slot == Slot::Orm { "R · AO     G · Roughness     B · Metallic" } else { "Uses material UV unless connected." };
+            label(tree, side, "GraphSlotHelp", [14.0, y + 51.0, inner, 20.0], help, 10.5, pk::MUTED, FontKind::Sans);
+            return;
+        }
+        Kind::Channel(channel) => {
+            let cell = (inner - 8.0) / 3.0;
+            for (index, name) in ["R", "G", "B"].into_iter().enumerate() {
+                button(tree, state, side, &format!("GraphChannel_{index}"), [14.0 + (cell + 4.0) * index as f32, y, cell, 25.0], name, None, editable(state), CHANNELS[index] == channel);
+            }
+            return;
+        }
+        Kind::Pbr => {
+            let help = label(tree, side, "GraphSelectionHelp", [14.0, y, inner, 60.0], "Connect Base Color. Other inputs inherit the material. Normal uses encoded tangent-space RGB.", 11.0, pk::MUTED, FontKind::Sans);
+            tree.get_mut(help).unwrap().style.ellipsis = false;
+            return;
+        }
         _ => {
             label(tree, side, "GraphSelectionHelp", [14.0, y, inner, 22.0], "Adjust this node through its inputs.", 11.0, pk::MUTED, FontKind::Sans);
             return;
@@ -343,7 +379,8 @@ fn sidebar(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeI
         });
         label(tree, field, "GraphNumber", [value_x, 0.0, cell - value_x - 3.0, 27.0], value, 11.0, pk::HI, FontKind::Mono);
     }
-    label(tree, side, "GraphValueHelp", [14.0, y + 29.0, inner, 21.0], "Click to type · Drag to adjust", 10.5, pk::MUTED, FontKind::Sans);
+    let help = if selected.kind == Kind::Time { "Drag to scrub · Preview only" } else { "Click to type · Drag to adjust" };
+    label(tree, side, "GraphValueHelp", [14.0, y + 29.0, inner, 21.0], help, 10.5, pk::MUTED, FontKind::Sans);
 }
 
 fn confirm(tree: &mut UiTree, state: &EditorState, root: UiNodeId, width: f32, height: f32, action: Confirm) {

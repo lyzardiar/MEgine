@@ -19,6 +19,12 @@ fn default_round_trips_and_preserves_legacy_wgsl() {
     let compiled = compile_graph(&graph).unwrap();
     let (header, body) = compiled.source.split_once('\n').unwrap();
     assert!(header.starts_with("// me-surface-graph v1 "));
+    assert_eq!(body, concat!(
+        "@fragment fn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> {\n",
+        "    let n1 = vec3<f32>(2e-1f, 5.5e-1f, 9e-1f);\n",
+        "    return vec4<f32>(n1, 1.0);\n}\n",
+    ));
+    assert!(compiled.program.graph().is_none());
     assert_eq!(read_graph(&compiled.source).unwrap(), Some(graph.clone()));
     let imported = format!("\u{feff}{}", compiled.source.replace('\n', "\r\n"));
     assert_eq!(read_graph(&imported).unwrap(), Some(graph));
@@ -84,6 +90,8 @@ fn malformed_records_and_body_drift_are_rejected() {
     ] {
         let error = read_graph(&source).unwrap_err();
         assert!(error.contains(expected), "{error}");
+        assert!(Program::compile(&source).is_err());
+        assert!(crate::surface_shader::validate(&source).is_err());
     }
 }
 
@@ -156,9 +164,149 @@ fn full_source_byte_budget_counts_bom_and_comment() {
     let at_limit = format!("\u{feff}{header}{spaces}\r\n{body}");
     assert_eq!(at_limit.len(), MAX_BYTES);
     assert_eq!(read_graph(&at_limit).unwrap(), Some(Graph::default()));
+    assert!(Program::compile(&at_limit).is_ok());
     let over_limit = format!("\u{feff}{header}{spaces} \r\n{body}");
     assert_eq!(over_limit.len(), MAX_BYTES + 1);
     assert!(read_graph(&over_limit).unwrap_err().contains("16 KiB"));
+    assert!(Program::compile(&over_limit).is_err());
+    assert!(crate::surface_shader::validate(&over_limit).is_err());
+}
+
+fn animated_pbr() -> Graph {
+    Graph {
+        nodes: vec![node(1, Kind::Sample(Slot::Albedo)), node(2, Kind::Pbr), node(3, Kind::Sample(Slot::Orm)), node(4, Kind::Channel(Channel::G)),
+            node(5, Kind::Time), node(6, Kind::Sin), node(7, Kind::Vec2), node(8, Kind::Float(0.25))],
+        links: vec![link(7, 1, 0), link(1, 2, 0), link(4, 2, 2), link(3, 4, 0), link(5, 6, 0), link(6, 7, 0), link(8, 7, 1)],
+    }
+}
+
+#[test]
+fn v2_round_trip_keeps_bindings_and_distinguishes_the_same_handwritten_fragment() {
+    let graph = animated_pbr();
+    let compiled = compile_graph(&graph).unwrap();
+    assert!(compiled.source.starts_with("// me-surface-graph v2 "));
+    let windows = format!("\u{feff}{}", compiled.source.replace('\n', "\r\n"));
+    let tagged = compiled.source.replace(UV, "me_graph_v2_1234567890abcdef_uv");
+    for source in [&compiled.source, &windows, &tagged] {
+        crate::surface_shader::validate(source).unwrap();
+        let restored = read_graph(source).unwrap().unwrap();
+        assert_eq!(restored, graph);
+        assert_eq!(compile_graph(&restored).unwrap().source, compiled.source);
+        let program = Program::compile(source).unwrap();
+        assert_eq!(program.key(), compiled.program.key());
+        let plan = program.graph().unwrap();
+        assert!(plan.timed_uv_preview().unwrap().contains("me_preview_clock.x"));
+        assert!(matches!(plan.output(), GraphOutput::Pbr { roughness: Some("me_roughness"), metallic: None, .. }));
+    }
+    let body = compiled.source.split_once('\n').unwrap().1;
+    assert_eq!(read_graph(body).unwrap(), None);
+    let manual = Program::compile(body).unwrap();
+    assert!(manual.graph().is_none());
+    assert_eq!(manual.hook(), compiled.program.hook());
+    assert_ne!(manual.key(), compiled.program.key());
+}
+
+#[test]
+fn v2_malformed_metadata_and_body_drift_fail_at_every_entry_point() {
+    let source = compile_graph(&animated_pbr()).unwrap().source;
+    let (header, body) = source.split_once('\n').unwrap();
+    for bad in [
+        source.replace(" v2 ", " v1 "), source.replace(" v2 ", " v9 "), source.replace("Orm", "Albedo"),
+        source.replace("\"nodes\":", "\"extra\":0,\"nodes\":"), source.replace("\"id\":7", "\"id\":5"),
+        source.replace("me_roughness", "manual"), source.replace(UV, "me_graph_v2_invalid_uv"),
+        source.replace(UV, "me_graph_v2_1234567890abcdef_uv").replace("mg1_coords", "wrong"),
+        format!("\n{source}"), format!("{header}\n{source}"), format!("{header}\n{body}// edited\n"),
+    ] {
+        assert_ne!(bad, source);
+        assert!(read_graph(&bad).is_err(), "{bad}");
+        assert!(crate::surface_shader::validate(&bad).is_err(), "{bad}");
+        assert!(Program::compile(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn disconnected_v2_nodes_upgrade_only_the_header_until_they_are_connected() {
+    let mut graph = Graph::default();
+    let original = compile_graph(&graph).unwrap();
+    graph.nodes.extend([node(3, Kind::Time), node(4, Kind::Sample(Slot::Orm)), node(5, Kind::Sin)]);
+    let draft = compile_graph(&graph).unwrap();
+    assert!(draft.source.starts_with("// me-surface-graph v2 "));
+    assert_eq!(draft.source.split_once('\n').unwrap().1, original.source.split_once('\n').unwrap().1);
+    assert_eq!(draft.program.key(), original.program.key());
+    assert!(Program::compile(&draft.source).unwrap().graph().is_none());
+    assert_eq!(read_graph(&draft.source).unwrap(), Some(graph.clone()));
+    graph.connect(link(4, 2, 0)).unwrap();
+    let linked = compile_graph(&graph).unwrap();
+    assert_ne!(linked.program.key(), original.program.key());
+    assert!(linked.program.graph().unwrap().timed_uv_preview().is_none());
+    graph.nodes.truncate(2);
+    graph.links = Graph::default().links;
+    assert_eq!(compile_graph(&graph).unwrap().source, original.source);
+}
+
+#[test]
+fn v2_order_and_layout_are_inert_but_channel_and_slot_changes_invalidate_the_cache() {
+    let mut graph = animated_pbr();
+    let original = compile_graph(&graph).unwrap();
+    graph.nodes.reverse();
+    graph.links.reverse();
+    assert_eq!(compile_graph(&graph).unwrap().source, original.source);
+    graph.nodes[0].at = [20.0, 10.0];
+    graph.nodes.push(node(9, Kind::Sample(Slot::Emissive)));
+    let moved = compile_graph(&graph).unwrap();
+    assert_ne!(moved.source, original.source);
+    assert_eq!(moved.program.key(), original.program.key());
+    graph.connect(link(9, 2, 0)).unwrap();
+    let slot = compile_graph(&graph).unwrap();
+    assert_ne!(slot.program.key(), original.program.key());
+    assert!(slot.program.graph().unwrap().timed_uv_preview().is_none());
+    graph.connect(link(4, 2, 1)).unwrap();
+    let channel = compile_graph(&graph).unwrap();
+    assert_ne!(channel.program.key(), slot.program.key());
+    assert!(matches!(channel.program.graph().unwrap().output(), GraphOutput::Pbr { metallic: Some(_), roughness: Some(_), .. }));
+}
+
+#[test]
+fn v2_checks_optional_ports_and_rejects_invalid_drafts_atomically() {
+    let mut graph = animated_pbr();
+    let before = graph.clone();
+    for bad in [link(5, 2, 0), link(1, 2, 6), link(5, 1, 0), link(3, 2, 1), link(6, 6, 0), link(99, 7, 0)] {
+        assert!(graph.connect(bad).is_err());
+        assert_eq!(graph, before);
+    }
+    graph.nodes.push(node(9, Kind::Tint));
+    compile_error(&graph, "exactly one Tint or PBR");
+    graph.nodes.pop();
+    graph.links.retain(|edge| edge.to != 2);
+    compile_error(&graph, "Base Color");
+    graph.connect(link(3, 2, 0)).unwrap();
+    let compiled = compile_graph(&graph).unwrap();
+    assert!(!compiled.source.contains("mg5_seconds"));
+    assert!(compiled.source.contains("mg3_coords = me_uv"));
+}
+
+#[test]
+fn mounted_shader_with_binary_metadata_rebuilds_the_same_plan_and_rejects_edited_wgsl() {
+    use crate::{AssetMeta, ImporterKind, surface_shader::Index};
+    use me_platform::{MemoryMount, Vfs};
+    use std::sync::Arc;
+    let path = "assets/materials/scroll.wgsl";
+    let sidecar = format!("{path}.meta");
+    let meta = AssetMeta::for_path(path, ImporterKind::Shader);
+    let compiled = compile_graph(&animated_pbr()).unwrap();
+    let mount = Arc::new(MemoryMount::new());
+    mount.insert(path, compiled.source.as_bytes().to_vec()).unwrap();
+    mount.insert(&sidecar, meta.encode_bin().unwrap()).unwrap();
+    let mut vfs = Vfs::new();
+    vfs.mount(0, mount.clone());
+    let index = Index::from_vfs(&vfs, [path, &sidecar]).unwrap();
+    let loaded = index.resolve(Some(meta.guid), "assets/old.wgsl").unwrap();
+    assert_eq!(loaded.bytes, compiled.source.as_bytes());
+    assert_eq!(loaded.program.key(), compiled.program.key());
+    assert!(loaded.program.graph().unwrap().timed_uv_preview().is_some());
+    mount.insert(path, compiled.source.replace("me_roughness", "manual").into_bytes()).unwrap();
+    let error = index.resolve(None, path).err().expect("edited shader accepted");
+    assert!(error.contains(path) && error.contains("differs"), "{error}");
 }
 
 #[test]

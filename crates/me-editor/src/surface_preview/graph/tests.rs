@@ -18,6 +18,121 @@ fn number(state: &mut EditorState, text: &str) {
     doc(state).number = Some(Number { axis: 0, text: text.into(), replace: false });
 }
 
+fn click(state: &mut EditorState, name: &str) {
+    use winit::event::{ElementState, MouseButton};
+    let tree = workspace(state, 960.0, 600.0).unwrap();
+    let rect = crate::workspace::find_rect(&tree, name).unwrap_or_else(|| panic!("missing {name}"));
+    let point = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+    assert_eq!(crate::controls_ctx::hover_name(&tree, point[0], point[1]), name);
+    for event in [ElementState::Pressed, ElementState::Released] { input::pointer(&tree, point, MouseButton::Left, event, state); }
+}
+
+#[test]
+fn surface_graph_opens_v2_windows_files_and_rejects_body_drift_without_overwriting() {
+    let (_stage, mut state, path) = fixture();
+    action(&mut state, "GraphClose");
+    let mut graph = Graph::default();
+    graph.nodes[1].kind = Kind::Pbr;
+    graph.nodes.push(Node { id: 3, kind: Kind::Sample(Slot::Orm), at: [0.0, 256.0] });
+    graph.nodes.push(Node { id: 4, kind: Kind::Channel(Channel::G), at: [192.0, 256.0] });
+    graph.connect(Link { from: 3, to: 4, input: 0 }).unwrap();
+    graph.connect(Link { from: 4, to: 2, input: 2 }).unwrap();
+    let compiled = compile_graph(&graph).unwrap();
+    assert!(compiled.source.starts_with("// me-surface-graph v2 "));
+    let windows = format!("\u{feff}{}", compiled.source.replace('\n', "\r\n"));
+    fs::write(&path, &windows).unwrap();
+    open(&mut state, &path).unwrap();
+    let draft = doc(&mut state);
+    assert!(!draft.dirty());
+    assert_eq!(compile_graph(&draft.graph).unwrap().source, compiled.source);
+    draft.refresh(false, |_, _| Ok(()));
+    assert_eq!(preview_state(&state), Some(("uv", compiled.program.key())));
+    action(&mut state, "GraphClose");
+    let edited = windows.replace("me_roughness", "manual");
+    fs::write(&path, &edited).unwrap();
+    assert!(open(&mut state, &path).unwrap_err().contains("differs"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+}
+
+#[test]
+fn surface_graph_pbr_controls_keep_links_and_support_undo_save_reload() {
+    let (_stage, mut state, path) = fixture();
+    click(&mut state, "GraphOutput");
+    assert_eq!(doc(&mut state).selected_kind(), Some(Kind::Pbr));
+    assert_eq!(doc(&mut state).graph.links, Graph::default().links);
+    for input in 0..6 {
+        let tree = workspace(&state, 960.0, 600.0).unwrap();
+        assert!(crate::workspace::find_rect(&tree, &format!("GraphIn_2_{input}")).is_some());
+    }
+    click(&mut state, "GraphDelete");
+    assert_eq!(doc(&mut state).graph.nodes.len(), 2);
+    click(&mut state, "GraphAdd_12");
+    click(&mut state, "GraphSlot_2");
+    assert_eq!(doc(&mut state).selected_kind(), Some(Kind::Sample(Slot::Orm)));
+    click(&mut state, "GraphUndo");
+    assert_eq!(doc(&mut state).selected_kind(), Some(Kind::Sample(Slot::Albedo)));
+    click(&mut state, "GraphRedo");
+    click(&mut state, "GraphAdd_13");
+    click(&mut state, "GraphChannel_2");
+    assert_eq!(doc(&mut state).selected_kind(), Some(Kind::Channel(Channel::B)));
+    let draft = doc(&mut state);
+    let before = draft.graph.clone();
+    draft.graph.connect(Link { from: 3, to: 4, input: 0 }).unwrap();
+    draft.graph.connect(Link { from: 4, to: 2, input: 1 }).unwrap();
+    draft.changed(before);
+    let expected = draft.graph.clone();
+    click(&mut state, "GraphOutput");
+    assert_eq!(doc(&mut state).graph, expected);
+    assert!(doc(&mut state).notice.contains("Disconnect"));
+    click(&mut state, "GraphSave");
+    assert!(!doc(&mut state).dirty());
+    let saved = fs::read_to_string(&path).unwrap();
+    assert_eq!(saved, compile_graph(&expected).unwrap().source);
+    action(&mut state, "GraphReload");
+    assert_eq!(compile_graph(&doc(&mut state).graph).unwrap().source, saved);
+    assert_eq!(doc(&mut state).mode, PreviewMode::Uv);
+}
+
+#[test]
+fn surface_graph_preview_time_is_transient_and_preserves_the_program() {
+    let (_stage, mut state, path) = fixture();
+    click(&mut state, "GraphOutput");
+    click(&mut state, "GraphAdd_14");
+    let draft = doc(&mut state);
+    let before = draft.graph.clone();
+    draft.graph.connect(Link { from: 3, to: 2, input: 2 }).unwrap();
+    draft.changed(before);
+    action(&mut state, "GraphSave");
+    let saved = fs::read(&path).unwrap();
+    let draft = doc(&mut state);
+    draft.refresh(false, |_, _| Ok(()));
+    let initial = preview_state(&state).unwrap();
+    let history = doc(&mut state).undo.len();
+    click(&mut state, "GraphPreviewPlay");
+    assert!(doc(&mut state).playing_since.is_some());
+    click(&mut state, "GraphPreviewPlay");
+    assert!(doc(&mut state).playing_since.is_none());
+    click(&mut state, "GraphPreviewPlay");
+    blur(&mut state);
+    assert!(doc(&mut state).playing_since.is_none());
+    number(&mut state, "-1");
+    assert!(!input::commit_number(doc(&mut state)));
+    number(&mut state, "1.25");
+    assert!(!doc(&mut state).dirty());
+    let draft = doc(&mut state);
+    assert!(input::commit_number(draft));
+    assert_eq!(draft.seconds, 1.25);
+    assert!(!draft.pending && draft.busy());
+    assert!(!draft.dirty() && draft.undo.len() == history);
+    draft.set_mode(PreviewMode::Lit);
+    draft.refresh(false, |_, _| Ok(()));
+    assert!(!draft.busy());
+    assert_eq!(preview_state(&state), Some(("lit", initial.1)));
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    action(&mut state, "GraphReload");
+    assert_eq!(doc(&mut state).seconds, 0.0);
+}
+
 #[test]
 fn protect_hand_written_wgsl_and_reject_stale_commands() {
     let (_stage, mut state, path) = fixture();

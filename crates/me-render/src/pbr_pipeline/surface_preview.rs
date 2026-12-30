@@ -30,6 +30,11 @@ impl SceneRenderer {
     /// Draw one white PBR sphere with the supplied program and return its submitted key.
     /// Recreate the renderer before retrying after a GPU resource or submission error.
     pub fn render_surface_preview(&mut self, program: Arc<Program>, target: FrameTarget<'_>) -> Result<[u8; 32], String> {
+        self.render_surface_preview_at(program, target, 0.0)
+    }
+
+    /// Time is supplied by the editor, so scrubbing never invalidates the program or pipeline.
+    pub fn render_surface_preview_at(&mut self, program: Arc<Program>, target: FrameTarget<'_>, seconds: f32) -> Result<[u8; 32], String> {
         let key = program.key();
         let texture = target.color.texture();
         if target.size.contains(&0) || target.size != [texture.width(), texture.height()]
@@ -51,6 +56,7 @@ impl SceneRenderer {
             program
         };
         let mut scene = preview_scene(target.size);
+        scene.surface_time = seconds;
         let assignments = SurfaceShaderAssignments::from([(scene.draws[0].entity, program)]);
         scene.surface_shaders = Some(Arc::new(assignments));
         self.render_surface_scene(&scene, target, key)

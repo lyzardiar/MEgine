@@ -1,9 +1,15 @@
-//! Validate a portable surface fragment and lower it to a resource-free PBR hook.
+//! Validate a portable surface fragment and retain verified graph bindings for PBR.
+use super::graph::{self, Generated, GraphProgram};
 use naga::{Binding, Expression, Module, ScalarKind, ShaderStage, Statement, TypeInner, VectorSize};
 
 pub const MAX_BYTES: usize = 16 * 1024;
 
 pub fn validate(source: &str) -> Result<(), String> {
+    graph::decode(source)?;
+    validate_fragment(source)
+}
+
+pub(super) fn validate_fragment(source: &str) -> Result<(), String> {
     parse(source).map(drop)
 }
 
@@ -12,6 +18,7 @@ fn parse(source: &str) -> Result<Module, String> {
     if source.len() > MAX_BYTES {
         return Err("Shader source exceeds 16 KiB.".into());
     }
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let module = naga::front::wgsl::parse_str(source).map_err(|error| error.emit_to_string(source))?;
     let [entry] = module.entry_points.as_slice() else {
         return Err("Expected one fragment entry named fs_custom.".into());
@@ -55,10 +62,16 @@ fn validator() -> naga::valid::Validator {
 pub struct Program {
     hook: String,
     key: [u8; 32],
+    graph: Option<Box<GraphProgram>>,
 }
 
 impl Program {
     pub fn compile(source: &str) -> Result<Self, String> {
+        let generated = graph::decode(source)?.map(|(_, generated)| generated);
+        Self::from_parts(source, generated)
+    }
+
+    pub(super) fn from_parts(source: &str, generated: Option<Generated>) -> Result<Self, String> {
         let mut module = parse(source)?;
         let mut function = module.entry_points.remove(0).function;
         function.name = Some("me_surface_tint".into());
@@ -70,10 +83,15 @@ impl Program {
         module.functions.append(function, naga::Span::UNDEFINED);
         let info = validator().validate(&module).map_err(|error| error.to_string())?;
         let hook = naga::back::wgsl::write_string(&module, &info, naga::back::wgsl::WriterFlags::empty()).map_err(|error| error.to_string())?;
-        let key = *blake3::hash(hook.as_bytes()).as_bytes();
-        Ok(Self { hook, key })
+        // The same WGSL without a graph marker is a manual tint, with no material bindings.
+        let (key, graph) = match generated {
+            Some(Generated { body, plan: Some(plan) }) => (blake3::derive_key("MEgine surface graph v2", body.as_bytes()), Some(Box::new(plan))),
+            _ => (*blake3::hash(hook.as_bytes()).as_bytes(), None),
+        };
+        Ok(Self { hook, key, graph })
     }
 
+    pub fn graph(&self) -> Option<&GraphProgram> { self.graph.as_deref() }
     pub fn hook(&self) -> &str { &self.hook }
     pub fn key(&self) -> [u8; 32] { self.key }
 }

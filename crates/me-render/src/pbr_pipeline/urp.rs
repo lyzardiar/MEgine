@@ -380,7 +380,12 @@ impl SceneRenderer {
             ],
             reflection_probe: reflection_probe.map_or([0.0; 4], |resident| Vec3::from(resident.probe.position).extend(resident.probe.radius).to_array()),
             // GLES cannot query the level count in the shader. Both views span their full mip chains.
-            environment_mip_counts: [self.textures.env_hdr_texture.mip_level_count(), probe_view.texture().mip_level_count(), 0, 0],
+            environment_mip_counts: [self.textures.env_hdr_texture.mip_level_count(), probe_view.texture().mip_level_count()],
+            #[cfg(feature = "surface-shader")]
+            surface_time: if scene.surface_time.is_finite() { scene.surface_time.max(0.0) } else { 0.0 },
+            #[cfg(not(feature = "surface-shader"))]
+            surface_time: 0.0,
+            emissive_scale: env.emissive_scale,
         };
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
