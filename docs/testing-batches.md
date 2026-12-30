@@ -114,6 +114,7 @@
 | 27　`d6430e66..501b1ff9` 动画和 Copilot | 任务 `hub_32826711_b7_motion`、`hub_32826711_copilot_chat`。Windows 动画 95 项通过，Agent 10 项通过，另跑 1 项忽略用例通过。Editor 初测 90 通过、1 失败，退出 101。补齐测试窗口焦点和 IME 同步后定向通过。最终面板和宿主 50 项通过，单独执行唯一忽略的编辑器离线往返通过，构建退出 0。Node 桥接 11 项通过，架构检查通过，138 条警告。 | `gate/b27{,-r2,-r3,-r4}-summary.json`、`root/b27-{sdk-tests.log,receipt.json}` |
 | 27　原生聊天回放 | RX 6800 XT Vulkan 执行 `me-editor --verify-chat-replay <新目录>`。最终两种尺寸共 24 帧、28 个控件矩形通过，验证附件、多行草稿、历史、审阅、页脚和模型菜单。官方 SDK 用模拟服务验证，VS Code 仅验帮助和参数，未启动外部窗口或发送真实请求。 | `visual/b27-chat/run-03/summary.json`、`case/copilot-sdk-clean/isolated-sdk-verification.json`、`case/vscode-entry-audit/findings.json` |
 | 28　`b8e4000e..a1de0525` 开发缓存 | `hub_32826711_cargo_retention`。Windows `me-anim` 95/95，Python 缓存、阶段、门禁 40+14+14 项通过，架构检查退出 0（138 条警告）。固定源码 `23a62374` 对照两组各 91/91，依赖符号调整后 `debug/build` 由 461,656,897 降至 438,054,879 B（−5.11%）。空闲后门禁回收 205 组旧构建缓存和 748 份已完成阶段中间文件，按 NTFS 文件 ID 去重合计减少 3,720,803,448 B。复查阶段清单均已清空，另有 3 组缓存进入过期窗口，留待下次门禁。 | `gate/b28-summary.json`、`case/profile-comparison/evidence/profile-summary.json`、`root/b28-work/`、`root/b28-receipt.json` |
+| 29　`4e2a875b..6cb28338` 聊天与名称输入 | `hub_32826711_chat_context`、`hub_32826711_chat_models`、`hub_32826711_name_edit`。Windows 模型接口 10 项通过。编辑器初测 74 通过、1 失败、1 忽略，退出 101。修正旧快捷键 RON 样例、附件打开时机和窄栏模型名后，含单跑离线 SDK，编辑器去重 79 项通过。构建和 `--verify-chat-replay` 退出 0，两个窗口最终 48 帧通过。连接测试用本机模拟服务，剪贴板用测试替身。未发送真实模型请求。 | `gate/b29{,r,w}-summary.json`、`visual/b29-chat-width/summary.json`、`root/b29-receipt.json` |
 
 <a id="engine-roadmap"></a>
 
