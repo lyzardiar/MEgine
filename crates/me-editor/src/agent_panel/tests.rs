@@ -341,6 +341,47 @@ fn pending_scene_edits_offer_approval_or_stop_without_duplicate_send() {
 }
 
 #[test]
+fn chat_disambiguates_same_named_code_attachments() {
+    use crate::keyboard::EditorKeyInput;
+    use winit::keyboard::{KeyCode, ModifiersState};
+
+    let (_project, mut state) = editor();
+    let paths = ["a/t/index.ts", "b/t/index.ts"].map(|relative| state.assets_root.join(relative));
+    for path in &paths {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "first\nsecond\n").unwrap();
+        assistant::attach_file(&mut state, path);
+    }
+    let assert_scope = |tree: &UiTree, index, title: &str, accessible: &str| {
+        let name = format!("AgentCodeScope_{index}");
+        let (_, scope) = tree.iter().find(|(_, node)| node.name == name).expect(&name);
+        assert!(matches!(&scope.kind, WidgetKind::Label { text, .. } if text == title));
+        assert_eq!(scope.accessible_label.as_deref(), Some(accessible));
+        let name = format!("AgentCodeDetach_{index}");
+        let (_, detach) = tree.iter().find(|(_, node)| node.name == name).expect(&name);
+        assert_eq!(detach.accessible_label.as_deref(), Some(format!("Remove {title}").as_str()));
+    };
+    let wide = dock(&state, 360.0, 300.0);
+    assert_scope(&wide, 0, "a/t · index.ts", "assets/a/t/index.ts · file · index.ts");
+    assert_scope(&wide, 1, "b/t · index.ts", "assets/b/t/index.ts · file · index.ts");
+
+    crate::code_editor::open(&mut state, &paths[0]);
+    assert!(crate::code_editor::key(&mut state, EditorKeyInput { code: Some(KeyCode::KeyA), pressed: true, repeat: false, text: None }, ModifiersState::CONTROL));
+    assistant::attach(&mut state);
+    let mut app = me_app::App::new();
+    let narrow = dock(&state, 168.0, 120.0);
+    assert_scope(&narrow, 0, "a/t · L1–2 · index.ts", "assets/a/t/index.ts · L1–2 · index.ts");
+    assert!(rect(&narrow, "AgentCodeScope_0").unwrap().width >= kit::measure("a/t", 12.0, FontKind::Sans));
+    check_hit(&narrow, "AgentCodeDetach_0", 168.0);
+    click(&narrow, &mut state, &mut app, "AgentCodeNext", 168.0);
+    let narrow = dock(&state, 168.0, 120.0);
+    assert_scope(&narrow, 1, "b/t · index.ts", "assets/b/t/index.ts · file · index.ts");
+    click(&narrow, &mut state, &mut app, "AgentCodeDetach_1", 168.0);
+    let single = dock(&state, 168.0, 120.0);
+    assert_scope(&single, 0, "L1–2 · index.ts", "assets/a/t/index.ts · L1–2 · index.ts");
+}
+
+#[test]
 fn narrow_chat_attaches_only_on_request_and_paginates_code_and_review() {
     let (_project, mut state) = editor();
     let mut app = me_app::App::new();

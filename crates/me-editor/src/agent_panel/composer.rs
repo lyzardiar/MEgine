@@ -1,6 +1,7 @@
 //! Allocate fixed controls first. Only the transcript gives up space as the draft grows.
 use super::*;
 use super::prompt::Prompt;
+use std::borrow::Cow;
 
 const BAR: f32 = 24.0;
 const ROW: f32 = 24.0;
@@ -190,6 +191,22 @@ fn reference(tree: &mut UiTree, state: &EditorState, parent: UiNodeId) {
     icon(tree, state, line, &chip_action_id(&session.id, page, target), ic::X, "Remove local reference", !state.agent_busy());
 }
 
+fn file_scope(context: &[assistant::Snapshot], index: usize) -> Cow<'_, str> {
+    let target = &context[index];
+    let scope = target.label.strip_prefix("file · ").unwrap_or(&target.label);
+    let Some((parent, name)) = target.relative.rsplit_once('/') else { return Cow::Borrowed(scope); };
+    // Put the shortest distinguishing directory suffix first so narrow rows retain it.
+    let depth = context.iter().enumerate().filter_map(|(i, other)| {
+        if i == index { return None; }
+        let (other_parent, other_name) = other.relative.rsplit_once('/')?;
+        if other_name != name { return None; }
+        Some(parent.rsplit('/').zip(other_parent.rsplit('/')).take_while(|(a, b)| a == b).count() + 1)
+    }).max();
+    let Some(depth) = depth else { return Cow::Borrowed(scope); };
+    let suffix = parent.rmatch_indices('/').nth(depth - 1).map_or(parent, |(i, _)| &parent[i + 1..]);
+    Cow::Owned(format!("{suffix} · {scope}"))
+}
+
 fn code_chips(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, rows: usize) {
     let ui = &state.agent.ui;
     let file_count = ui.code.context.len();
@@ -198,12 +215,12 @@ fn code_chips(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, rows: us
     ui.panel.context_page.set(start);
     for i in start..start + rows {
         let (scope, accessible, detach, glyph) = if let Some(target) = ui.code.context.get(i) {
-            let scope = target.label.strip_prefix("file · ").unwrap_or(&target.label);
+            let scope = file_scope(&ui.code.context, i);
             (scope, format!("{} · {}", target.relative, target.label), format!("AgentCodeDetach_{i}"), ic::FILE_CODE_2)
         } else {
             let index = i - file_count;
             let target = &ui.code.objects[index];
-            (target.label.as_str(), format!("Scene object · {}", target.label), format!("AgentObjectDetach_{index}"), ic::BOX)
+            (Cow::Borrowed(target.label.as_str()), format!("Scene object · {}", target.label), format!("AgentObjectDetach_{index}"), ic::BOX)
         };
         let line = row(tree, parent, &format!("AgentCodeRow_{i}"), ROW);
         if i == start && total > rows {
@@ -215,7 +232,7 @@ fn code_chips(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, rows: us
             let glyph = kit::icon(tree, format!("AgentCodeScope_{i}::icon"), glyph, 13.0, pk::ACCENT);
             tree.add_child(line, glyph);
         }
-        let title = kit::text_grow(tree, format!("AgentCodeScope_{i}"), scope, 12.0, pk::HI, FontKind::Sans);
+        let title = kit::text_grow(tree, format!("AgentCodeScope_{i}"), scope.as_ref(), 12.0, pk::HI, FontKind::Sans);
         tree.get_mut(title).unwrap().accessible_label = Some(accessible);
         tree.add_child(line, title);
         icon(tree, state, line, &detach, ic::X, &format!("Remove {scope}"), !state.agent_busy());

@@ -143,6 +143,85 @@ fn project_file_stays_closed_until_an_edit_is_accepted() {
 }
 
 #[test]
+fn saved_whole_script_attachments_survive_closing_the_tab() {
+    for explorer in [false, true] {
+        let (_stage, mut state, path) = editor("const speed = 3;\n");
+        let mut app = App::new();
+        select(&mut state, "3");
+        state.code.current().unwrap().buffer.insert("5");
+        crate::code_editor::save(&mut state);
+        assert!(!state.code.current().unwrap().dirty());
+        select(&mut state, "speed");
+        if explorer {
+            assert!(crate::code_editor::explorer::press(&mut state, &mut app, "CodeExplorerAttachOpen_assets/script.js"));
+        } else {
+            state.selected_asset = Some(path.clone());
+            click(&mut state, &mut app, "AgentAttachAsset");
+        }
+        assert!(state.agent.ui.status.is_empty(), "{}", state.agent.ui.status);
+        assert_eq!(state.agent.ui.code.context.len(), 1);
+        assert_eq!(state.agent.ui.code.context[0].source, "const speed = 5;\n");
+
+        crate::code_editor::request_close(&mut state, false);
+        assert!(state.code.docs.is_empty());
+        submit(&mut state, "/explain").unwrap().unwrap();
+        assert!(state.code.docs.is_empty());
+        assert!(suggest::messages(&state, "/complete").unwrap_err().contains("Code changed"));
+
+        fs::write(&path, "const speed = 6;\n").unwrap();
+        assert!(submit(&mut state, "/explain").unwrap().unwrap_err().contains("changed on disk"));
+        assert!(state.code.docs.is_empty());
+    }
+}
+
+#[test]
+fn current_code_and_unsaved_script_attachments_require_the_original_tab() {
+    for (whole_file, selected) in [(false, false), (false, true), (true, false)] {
+        let (_stage, mut state, path) = editor("const speed = 3;\n");
+        if selected { select(&mut state, "speed"); }
+        if whole_file {
+            state.code.current().unwrap().buffer.insert("// draft\n");
+            state.selected_asset = Some(path);
+            click(&mut state, &mut App::new(), "AgentAttachAsset");
+        } else {
+            attach(&mut state);
+        }
+        assert!(state.agent.ui.status.is_empty(), "{}", state.agent.ui.status);
+        assert_eq!(state.agent.ui.code.context.len(), 1);
+        state.agent.ui.code.context[0].verify(&state).unwrap();
+
+        crate::code_editor::request_close(&mut state, false);
+        if whole_file { crate::code_editor::discard(&mut state); }
+        assert!(state.code.docs.is_empty());
+        assert!(submit(&mut state, "/explain").unwrap().unwrap_err().contains("Code changed"));
+    }
+}
+
+#[test]
+fn saved_project_text_can_reopen_and_accept_changes_after_closing() {
+    let (_stage, mut state, _) = editor("first");
+    let path = state.assets_root.join("notes.txt");
+    fs::write(&path, "notes  \n").unwrap();
+    crate::code_editor::open(&mut state, &path);
+    select(&mut state, "notes");
+    state.code.current().unwrap().buffer.insert("edited");
+    crate::code_editor::save(&mut state);
+    attach_file(&mut state, &path);
+    crate::code_editor::request_close(&mut state, false);
+    assert_eq!(state.code.docs.len(), 1);
+    state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit;
+    submit(&mut state, "/fix").unwrap().unwrap();
+    let id = state.agent.ui.code.changes[0].id.clone();
+    assert!(action(&mut state, &format!("AgentCodeApply_{id}")));
+    assert!(state.agent.ui.code.changes.is_empty());
+    let doc = state.code.current().unwrap();
+    assert_eq!(doc.path, path);
+    assert_eq!(doc.buffer.text, "edited\n");
+    assert!(doc.dirty());
+    assert_eq!(fs::read_to_string(path).unwrap(), "edited  \n");
+}
+
+#[test]
 fn changed_project_attachment_blocks_send_and_keeps_the_original_tab() {
     let (_stage, mut state, first) = editor("first");
     let path = state.assets_root.join("second.js");

@@ -46,9 +46,7 @@ fn whole_file(state: &mut EditorState, path: &Path) -> Result<(), String> {
         return add_file(state, Snapshot::capture_scope(doc, true)?);
     }
     let doc = Document::load(state, path)?;
-    let mut snapshot = Snapshot::capture_scope(&doc, true)?;
-    snapshot.detached = true;
-    add_file(state, snapshot)
+    add_file(state, Snapshot::capture_scope(&doc, true)?)
 }
 
 pub(crate) fn attach_file(state: &mut EditorState, path: &Path) {

@@ -102,7 +102,7 @@ impl Snapshot {
         };
         if range.len() > CONTEXT_LIMIT { return Err("Select up to 64 KiB of code.".into()); }
         Ok(Self {
-            path: doc.path.clone(), detached: false, relative: doc.relative.clone(), digest: blake3::hash(b.text.as_bytes()), revision: b.revision, saved_stamp: doc.saved_stamp(),
+            path: doc.path.clone(), detached: whole_file && !doc.dirty(), relative: doc.relative.clone(), digest: blake3::hash(b.text.as_bytes()), revision: b.revision, saved_stamp: doc.saved_stamp(),
             source: b.text[range.clone()].into(), range, ext: doc.ext.clone(), label: format!("{scope} · {}", doc.name),
         })
     }
@@ -124,7 +124,8 @@ impl Snapshot {
     }
 
     fn index(&self, state: &EditorState) -> Result<usize, String> {
-        state.code.docs.iter().position(|doc| doc.path == self.path && doc.buffer.revision == self.revision
+        // A saved file can reopen in a fresh buffer. Its disk stamp and full digest must still match.
+        state.code.docs.iter().position(|doc| doc.path == self.path && (doc.buffer.revision == self.revision || self.detached && doc.buffer.revision == 0)
             && (!self.detached || self.saved_stamp == doc.saved_stamp()) && blake3::hash(doc.buffer.text.as_bytes()) == self.digest).ok_or_else(|| "Code changed. Attach it again.".into())
     }
 }
