@@ -105,7 +105,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: 'cargo +stable test --locked --lib -p me-scene -p me-scene-importer --features me-scene/probe-baking -- probe_bake::tests:: navigation::dynamic_tests:: navmesh_obstacle_reads_original_mscene99_with_controller_and_rig prefab_navmesh_obstacle_preserves_sparse_variant_and_instance_overrides project_scripts:: character_controller_component_ rig_3d skinning_3d::tests::authored_rig skinning_3d::events:: animator_motion_survives_scene_roundtrip invalid_3d_markers_and_tree scripts_roundtrip_every_field_and_rebind_scene_references runtime_prefab_ typed_data_ environment_settings::'
       - if: runner.os == 'Linux'
-        run: 'cargo +stable test --locked -p me-render --lib -- mesh_preview_orbit_ skin_bounds_compare_joint_boxes_across_allocations custom_surface_hook_validates_for_both_forward_backends reflection_probe_pair_ hdr_single_texel_is_constant_at_all_levels pbr_forward_translates_to_gles render_cpu_profile::tests:: forward_prewarm::'
+        run: 'cargo +stable test --locked -p me-render --lib -- mesh_preview_orbit_ skin_bounds_compare_joint_boxes_across_allocations pbr_resources::tests:: reflection_probe_pair_ hdr_single_texel_is_constant_at_all_levels render_cpu_profile::tests:: forward_prewarm::'
       - if: runner.os == 'Linux'
         run: 'cargo +stable test --locked -p me-player --bin me-player -- canvas_replay_control desktop_player_switches_original_v99_package_scenes_transactionally headless_capture::replay_ gpu_profile_runner:: args::tests::gpu_profile_ startup_profile:: presentation::environment::tests::'
       - name: Open a project and start its packaged Player outside the project
