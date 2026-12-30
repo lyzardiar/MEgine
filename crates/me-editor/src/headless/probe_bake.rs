@@ -137,7 +137,7 @@ fn replay(output: &Path, project: &Path, relative: &Path, report: &mut Value) ->
     let sidecars = pair.each_ref().map(|path| AssetMeta::sidecar_path(path));
     report["initial_renderer_revision"] = json!(revision);
     report["bakes"] = json!([]);
-    let mut first = None;
+    let mut first: Option<([String; 2], [Vec<u8>; 2])> = None;
     for (index, position) in POSITIONS.into_iter().enumerate() {
         let size = if index == 0 { WIDE } else {
             editor.layout(NARROW, 220.0);

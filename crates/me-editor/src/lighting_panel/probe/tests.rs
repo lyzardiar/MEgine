@@ -118,7 +118,7 @@ fn cancel_is_single_use_and_worker_is_joined_on_shutdown() {
     let panel = &mut state.tools.reflection_probe;
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancel);
-    let (sent, received) = std::sync::mpsc::channel();
+    let (sent, received) = std::sync::mpsc::channel::<()>();
     let worker = thread::spawn(move || {
         let _ = received.recv();
         if flag.load(Ordering::Relaxed) { Err(me_scene::probe_bake::CANCELLED.into()) } else { Ok(()) }
