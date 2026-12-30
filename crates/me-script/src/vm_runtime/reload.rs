@@ -1,10 +1,9 @@
 //! Main-thread candidate VM boundary. Only Rust-owned values leave a running instance.
 
 use super::{Behavior, Instance, ResolvedField, SlotCallback, VmRuntime};
-use crate::{ScriptAssetSources, ScriptEntityRef, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldValue, ScriptSlot, ScriptSourceLoader, SourceLocation, StackFrameMapper,
-    debug_hook::{DebugRuntime, InstrumentedStackMapper}, diagnostics::js_fault, host_api::exception, lifecycle::resolve_data_fields,
+use crate::{ScriptAssetSources, ScriptComponentType, ScriptEntityRef, ScriptError, ScriptFault, ScriptFaultKind, ScriptSlot, ScriptSourceLoader, SourceLocation, StackFrameMapper,
+    callback::FieldTarget, debug_hook::{DebugRuntime, InstrumentedStackMapper}, diagnostics::js_fault, host_api::exception, lifecycle::{SlotKey, resolve_data_fields},
     loader::ModuleSources, session::to_fault, vm::QuickJsVm};
-use me_ecs::Entity;
 use rquickjs::{Array, Ctx, Function, IntoJs, Object, Value, object::Property};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::Arc};
 
@@ -77,17 +76,17 @@ impl QuickJsVm {
 
     /// hr-swap calls this inside `ReloadHostBatch::run_module` so caught host
     /// writes and asynchronous module work also poison the whole group.
-    pub(crate) fn prepare_reload_slot(&mut self, author: &ScriptSlot, previous: Option<(&Self, &Behavior, &Instance)>,
-        sources: Option<&ScriptAssetSources>, resolve_entity: impl FnMut(ScriptEntityRef) -> Option<Entity>) -> Result<PreparedReloadSlot, ScriptFault>
+    pub(crate) fn prepare_reload_slot(&mut self, key: SlotKey, author: &ScriptSlot, previous: Option<(&Self, &Behavior, &Instance)>,
+        sources: Option<&ScriptAssetSources>, resolve: impl FnMut(ScriptEntityRef, Option<ScriptComponentType>) -> FieldTarget) -> Result<PreparedReloadSlot, ScriptFault>
     {
         let loader = self.script.reload_source.as_ref().expect("prepare requires a reload candidate").clone();
         let gate = self.script.host.read_only_flag();
         let _restore = RestoreReadOnly(&gate, gate.replace(true));
-        self.prepare_slot(loader.as_ref(), author, previous, sources, resolve_entity).inspect_err(|_| self.script.reload_rejected.set(true))
+        self.prepare_slot(loader.as_ref(), key, author, previous, sources, resolve).inspect_err(|_| self.script.reload_rejected.set(true))
     }
 
-    fn prepare_slot(&mut self, loader: &dyn ScriptSourceLoader, author: &ScriptSlot, previous: Option<(&Self, &Behavior, &Instance)>,
-        sources: Option<&ScriptAssetSources>, mut resolve_entity: impl FnMut(ScriptEntityRef) -> Option<Entity>) -> Result<PreparedReloadSlot, ScriptFault>
+    fn prepare_slot(&mut self, loader: &dyn ScriptSourceLoader, key: SlotKey, author: &ScriptSlot, previous: Option<(&Self, &Behavior, &Instance)>,
+        sources: Option<&ScriptAssetSources>, resolve: impl FnMut(ScriptEntityRef, Option<ScriptComponentType>) -> FieldTarget) -> Result<PreparedReloadSlot, ScriptFault>
     {
         // Frozen source preflight preserves typed dependency diagnostics, including original TS locations.
         let fault = |error| to_fault(error, &author.script_path);
@@ -99,11 +98,9 @@ impl QuickJsVm {
         let declaration = self.reload_declaration(&behavior, author)?;
         let mut fields = behavior.schema.merge_for_reload(&author.fields)?;
         resolve_data_fields(&behavior.schema, &mut fields, sources)?;
-        let fields: Vec<_> = fields.into_iter().map(|field| {
-            let entity = match field.value { ScriptFieldValue::EntityRef(reference) => resolve_entity(reference), _ => None };
-            ResolvedField { field, entity }
-        }).collect();
+        let fields = ResolvedField::collect(&behavior.schema, fields, resolve);
         let instance = self.instantiate(&behavior).map_err(|fault| self.map_reload_fault(fault))?;
+        self.attach_component(&behavior, &instance, key.0, key.1).map_err(|fault| self.map_reload_fault(fault))?;
         self.inject_fields(&instance, &path, &fields).map_err(|fault| self.map_reload_fault(fault))?;
         let state = if let Some((vm, old_behavior, old_instance)) = previous {
             vm.capture_reload_state(old_behavior, old_instance, author, &declaration)?

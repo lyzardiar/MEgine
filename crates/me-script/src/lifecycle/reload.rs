@@ -1,6 +1,6 @@
 use super::{PlaySession, SlotKey, TrackedSlot, active_slots, world_slots};
-use crate::{QuickJsVm, ScriptEntityRef, ScriptFault, ScriptFaultKind, ScriptSlot, ScriptSourceLoader, StackFrameMapper,
-    callback::{Hook, SlotArgs, SlotCallback, live_entities},
+use crate::{QuickJsVm, ScriptFault, ScriptFaultKind, ScriptFieldValue, ScriptSlot, ScriptSourceLoader, StackFrameMapper,
+    callback::{FieldResolver, Hook, SlotArgs, SlotCallback},
     host_api::{ScriptTime, reload::{ReloadHostBatch, retire_read_only}},
     hot_reload::{ReloadPermit, ScriptReloadFailure, ScriptReloadPendingReason, ScriptReloadSlotReceipt, ScriptReloadStage, SwapResult, report_failure},
     session::{ScriptDiagnostics, is_unassigned, origin, slot_origin, to_fault},
@@ -90,7 +90,7 @@ impl PlaySession {
         };
         let adapter = self.adapter.clone();
         let mut batch = ReloadHostBatch::new(world, adapter.as_ref());
-        let entities = live_entities(world, adapter.as_ref());
+        let mut resolver = FieldResolver::default();
         let time = ScriptTime::read(world);
         let mut prepared = Vec::with_capacity(before.len());
         for slot in &before {
@@ -106,14 +106,8 @@ impl PlaySession {
                 let old_vm = self.domains.get(&running.status.generation).map_or(&*root, |domain| &domain.vm);
                 (old_vm, behavior, instance)
             });
-            let resolve = |reference: ScriptEntityRef| match reference {
-                ScriptEntityRef::Entity(stable) => entities.get(&stable).copied(),
-                _ => reference.target(world),
-            };
             let result = batch.run_module(&mut candidate, &slot.slot.script_path, |vm| {
-                let staged = vm.prepare_reload_slot(saved, previous, self.asset_sources.as_ref(), resolve)?;
-                vm.attach_component(&staged.behavior, &staged.instance, key.0, key.1)?;
-                Ok(staged)
+                vm.prepare_reload_slot(key, saved, previous, self.asset_sources.as_ref(), |reference, kind| resolver.resolve(world, adapter.as_ref(), reference, kind))
             });
             let prepared_slot = match result {
                 Ok(slot) => slot,
@@ -140,6 +134,17 @@ impl PlaySession {
 
         if before != group_slots(world, entries) || expected != self.reload_slots(entries) {
             return SwapResult::Pending(ScriptReloadPendingReason::SlotsChanged);
+        }
+        // Component attachment can change without editing the serialized slot or host snapshot.
+        let mut current_fields = FieldResolver::default();
+        for staged in &prepared {
+            for (definition, field) in staged.behavior.schema.fields.iter().zip(&staged.fields) {
+                if let (Some(kind), ScriptFieldValue::EntityRef(reference)) = (definition.component_type, &field.field.value)
+                    && current_fields.resolve(world, adapter.as_ref(), *reference, Some(kind)) != field.target
+                {
+                    return SwapResult::Pending(ScriptReloadPendingReason::WorldChanged);
+                }
+            }
         }
         let mapper = candidate.reload_stack_mapper();
         let replacements: Vec<_> = before.iter().zip(prepared).map(|(slot, staged)| {

@@ -22,6 +22,7 @@ export class Transform {
 }
 
 const characterControllerKey = Symbol();
+let controllerFor;
 export class CharacterController3D {
     #object;
     constructor(object, key) {
@@ -37,6 +38,7 @@ export class CharacterController3D {
 export class GameObject {
     #host;
     #characterController;
+    static { controllerFor = object => object.#characterController ??= new CharacterController3D(object, characterControllerKey); }
     constructor(entity, host) {
         this.#host = host;
         this.entity = Object.isFrozen(entity) ? entity : Object.freeze({ lo: entity.lo, hi: entity.hi });
@@ -65,7 +67,7 @@ export class GameObject {
     getComponent(type, slotId) {
         if (type === CharacterController3D) {
             if (slotId !== undefined || !this.ctx.hasCharacterController3D(this.entity)) return null;
-            return this.#characterController ??= new CharacterController3D(this, characterControllerKey);
+            return controllerFor(this);
         }
         return this.getComponents(type).find(value => slotId === undefined || value.slotId === slotId) ?? null;
     }
@@ -73,7 +75,15 @@ export class GameObject {
 }
 
 export class Component {
-    static __mengine_object(entity, host) { return new GameObject(entity, host); }
+    static __mengine_object(entity, host, register) {
+        const object = new GameObject(entity, host);
+        // Field targets are checked by the host before injection, outside any callback.
+        register((target, type) => {
+            if (type === "CharacterController3D") return controllerFor(object.resolve(target));
+            throw new TypeError("Unsupported component field type");
+        });
+        return object;
+    }
     get ctx() { return this.gameObject.ctx; }
     get entity() { return this.gameObject.entity; }
     get transform() { return this.gameObject.transform; }

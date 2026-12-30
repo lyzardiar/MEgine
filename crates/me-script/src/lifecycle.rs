@@ -1,12 +1,12 @@
 use crate::{
-    PlatformScriptVm, ScriptPhysicsEventCursor3D, ScriptAssetSources, ScriptComponents, ScriptEntityRef, ScriptFault, ScriptFaultKind, ScriptFieldEntry, ScriptFieldValue,
+    PlatformScriptVm, ScriptPhysicsEventCursor3D, ScriptAssetSources, ScriptComponents, ScriptFault, ScriptFaultKind, ScriptFieldEntry, ScriptFieldValue,
     ScriptHostAdapter, ScriptLogLevel, ScriptLogOrigin, ScriptSchema, ScriptSlot, ScriptSourceLoader,
     host_api::ScriptTime,
     asset_reads::{COMPLETIONS_PER_UPDATE, CompletionPlan},
     mailbox::{Delivery, Mailbox},
     session::{ScriptDiagnostics, fault_origin, finish_callback, is_unassigned, origin, slot_origin, to_fault},
     vm_runtime::{Behavior, Instance},
-    callback::{Hook, ResolvedField, SlotArgs, SlotCallback, live_entities},
+    callback::{FieldResolver, Hook, ResolvedField, SlotArgs, SlotCallback},
 };
 use me_base::AssetGuid;
 use crate::{ScriptAnimationEventDispatch, ScriptAnimationEventSlotOutcome, ScriptAnimationEventSlotResult};
@@ -165,7 +165,7 @@ impl PlaySession {
         }
         self.order.retain(|key| self.slots.contains_key(key));
 
-        let mut live = None;
+        let mut resolver = FieldResolver::default();
         let mut seen = HashSet::new();
         let mut order = Vec::new();
         for (key, slot) in slots {
@@ -200,16 +200,7 @@ impl PlaySession {
             let validation = behavior.schema.validate_data_overrides(&slot.fields)
                 .and_then(|()| resolve_data_fields(&behavior.schema, &mut fields, self.asset_sources.as_ref()));
             let valid_data = validation.is_ok();
-            let fields: Vec<_> = fields.into_iter().map(|field| {
-                let entity = match field.value {
-                    crate::ScriptFieldValue::EntityRef(reference) => match reference {
-                        ScriptEntityRef::Entity(stable) => live.get_or_insert_with(|| live_entities(world, self.adapter.as_ref())).get(&stable).copied(),
-                        _ => reference.target(world),
-                    },
-                    _ => None,
-                };
-                ResolvedField { field, entity }
-            }).collect();
+            let fields = ResolvedField::collect(&behavior.schema, fields, |reference, kind| resolver.resolve(world, self.adapter.as_ref(), reference, kind));
             let changed: Vec<_> = fields.iter().enumerate().filter(|(index, field)| running.fields.get(*index) != Some(*field))
                 .map(|(_, field)| field.clone()).collect();
             if !valid_data || !changed.is_empty() {
@@ -263,7 +254,7 @@ impl PlaySession {
                 match result {
                     Ok(behavior) => {
                         let result = (|| {
-                            if behavior.schema.fields.iter().any(|field| field.data_schema.is_some()) {
+                            if behavior.schema.fields.iter().any(|field| field.data_schema.is_some() || field.component_type.is_some()) {
                                 behavior.schema.validate_data_overrides(&slot.fields)?;
                                 let (mut fields, _) = behavior.schema.merged(&slot.fields);
                                 resolve_data_fields(&behavior.schema, &mut fields, self.asset_sources.as_ref())?;

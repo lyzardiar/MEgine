@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "hot_reload_tests/controller_fields.rs"]
+mod controller_fields;
+
 const A: &str = r#"
     import { step } from './step.ts';
     let moduleCount = 0;

@@ -1,5 +1,5 @@
 use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventKind3D, CanvasControlValue, ScriptFieldEntry, ScriptInputSample, ScriptSessionMode, host_api::ScriptTime};
-use crate::{ScriptAnimationEventContext, ScriptAnimationEventParam};
+use crate::{ScriptAnimationEventContext, ScriptAnimationEventParam, ScriptComponentType, ScriptEntityRef, ScriptFieldValue, ScriptHostAdapter, ScriptSchema};
 use me_ecs::{Entity, World};
 use std::collections::HashMap;
 
@@ -41,7 +41,49 @@ impl Hook {
 #[derive(Clone, PartialEq)]
 pub(crate) struct ResolvedField {
     pub field: ScriptFieldEntry,
-    pub entity: Option<Entity>,
+    pub target: FieldTarget,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum FieldTarget {
+    None,
+    Entity(Entity),
+    // Keep the entity generation even when the requested component is missing.
+    Component { entity: Entity, attached: Option<ScriptComponentType> },
+}
+
+impl ResolvedField {
+    pub fn collect(schema: &ScriptSchema, fields: Vec<ScriptFieldEntry>, mut resolve: impl FnMut(ScriptEntityRef, Option<ScriptComponentType>) -> FieldTarget) -> Vec<Self> {
+        debug_assert_eq!(schema.fields.len(), fields.len());
+        schema.fields.iter().zip(fields).map(|(definition, field)| {
+            let target = match field.value {
+                ScriptFieldValue::EntityRef(reference) => resolve(reference, definition.component_type),
+                _ => FieldTarget::None,
+            };
+            Self { field, target }
+        }).collect()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct FieldResolver {
+    live: Option<HashMap<u64, (Entity, bool)>>,
+}
+
+impl FieldResolver {
+    pub fn resolve(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, reference: ScriptEntityRef, component: Option<ScriptComponentType>) -> FieldTarget {
+        let target = match reference {
+            ScriptEntityRef::Entity(stable) => self.live.get_or_insert_with(|| live_entities(world, adapter)).get(&stable)
+                .and_then(|&(entity, unique)| (unique || component.is_none()).then_some(entity)),
+            _ => reference.target(world),
+        };
+        let Some(entity) = target else { return FieldTarget::None; };
+        let Some(kind) = component else { return FieldTarget::Entity(entity); };
+        let attached = match kind {
+            ScriptComponentType::CharacterController3D => adapter.has_character_controller_3d(world, entity),
+        };
+        FieldTarget::Component { entity, attached: attached.then_some(kind) }
+    }
 }
 
 pub(crate) struct SlotCallback<'a> {
@@ -120,7 +162,14 @@ impl<'a> SlotArgs<'a> {
     }
 }
 
-pub(crate) fn live_entities(world: &mut World, adapter: &dyn crate::ScriptHostAdapter) -> HashMap<u64, Entity> {
+fn live_entities(world: &mut World, adapter: &dyn ScriptHostAdapter) -> HashMap<u64, (Entity, bool)> {
     let mut query = world.query::<Entity>();
-    query.iter(world).filter_map(|entity| adapter.entity_stable_id(world, entity).map(|stable| (stable, entity))).collect()
+    let mut live = HashMap::new();
+    for entity in query.iter(world) {
+        if let Some(stable) = adapter.entity_stable_id(world, entity) {
+            // Preserve legacy entity lookup. A component field requires a unique target.
+            live.entry(stable).and_modify(|target| *target = (entity, false)).or_insert((entity, true));
+        }
+    }
+    live
 }

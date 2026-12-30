@@ -4,6 +4,7 @@ pub(crate) mod reload;
 pub(crate) use crate::callback::{Hook, ResolvedField, SlotArgs, SlotCallback};
 use crate::{
     CanvasControlValue, LoadedScriptModule, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldValue, ScriptSchema, ScriptSourceLoader,
+    callback::FieldTarget,
     debug_hook::DebugRuntime,
     diagnostics::js_fault,
     host_api::{HostBridge, array, context_object, entity_object, exception},
@@ -238,7 +239,14 @@ impl QuickJsVm {
                 let instance = instance.clone().restore(&ctx)?;
                 let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;
                 for field in fields {
-                    let value = js_field(&ctx, &freeze, &field.field.value, field.entity)?;
+                    let value = match field.target {
+                        FieldTarget::Component { entity, attached: Some(kind) } => {
+                            let factory = self.script.clone_behavior.as_ref().unwrap().clone().restore(&ctx)?;
+                            factory.get::<_, Function>("componentField")?.call((instance.clone(), entity_object(&ctx, entity)?, kind.as_str()))?
+                        }
+                        FieldTarget::Entity(entity) => freeze.call((entity_object(&ctx, entity)?,))?,
+                        _ => js_field(&ctx, &freeze, &field.field.value)?,
+                    };
                     instance.prop(field.field.name.as_str(), Property::from(value).writable().configurable().enumerable())?;
                 }
                 Ok(())
@@ -405,7 +413,7 @@ pub(crate) fn ensure_synchronous<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rqui
     Ok(())
 }
 
-fn js_field<'js>(ctx: &Ctx<'js>, freeze: &Function<'js>, field: &ScriptFieldValue, entity: Option<Entity>) -> rquickjs::Result<Value<'js>> {
+fn js_field<'js>(ctx: &Ctx<'js>, freeze: &Function<'js>, field: &ScriptFieldValue) -> rquickjs::Result<Value<'js>> {
     use ScriptFieldValue as Field;
     match field {
         Field::Bool(value) => value.into_js(ctx),
@@ -415,10 +423,7 @@ fn js_field<'js>(ctx: &Ctx<'js>, freeze: &Function<'js>, field: &ScriptFieldValu
         Field::Vec3(value) => Ok(array(ctx, *value)?.into_value()),
         Field::Color(value) => Ok(array(ctx, *value)?.into_value()),
         Field::Str(value) => value.as_str().into_js(ctx),
-        Field::EntityRef(_) => match entity {
-            Some(entity) => freeze.call((entity_object(ctx, entity)?,)),
-            None => Ok(Value::new_null(ctx.clone())),
-        },
+        Field::EntityRef(_) => Ok(Value::new_null(ctx.clone())),
         Field::AssetRef { guid, path } => {
             if guid.is_none() && path.is_empty() { return Ok(Value::new_null(ctx.clone())); }
             let asset = Object::new(ctx.clone())?;

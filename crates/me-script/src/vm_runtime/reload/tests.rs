@@ -1,9 +1,11 @@
 use super::*;
-use crate::{DebugBreakpoint, DebugRequest, DebugResponse, ScriptDebugChannelHook, ScriptDebugCommand, ScriptDebugEvent, ScriptFieldEntry, SourceMapV3,
+use crate::{DebugBreakpoint, DebugRequest, DebugResponse, ScriptDebugChannelHook, ScriptDebugCommand, ScriptDebugEvent, ScriptFieldEntry, ScriptFieldValue, SourceMapV3,
     host_api::ScriptTime, script_debug_channel, sourcemap::Segment, vm_runtime::{Hook, SlotArgs}};
+use me_ecs::Entity;
 use std::cell::RefCell;
 
 const PATH: &str = "scripts/main.ts";
+const KEY: SlotKey = (Entity::PLACEHOLDER, 3);
 
 struct Frozen(crate::LoadedScriptModule);
 
@@ -56,7 +58,7 @@ fn reload_candidate_migrates_own_scalars_before_awake_and_uses_snapshot_fields()
         ScriptFieldEntry { name: "removed".into(), value: ScriptFieldValue::Str("preserved".into()) }], ..author() };
     let snapshot = author.clone();
     let mut candidate = QuickJsVm::new_reload_candidate(frozen, &live).unwrap();
-    let slot = candidate.prepare_reload_slot(&author, Some((&live, &old_behavior, &old)), None, |_| None).unwrap();
+    let slot = candidate.prepare_reload_slot(KEY, &author, Some((&live, &old_behavior, &old)), None, |_, _| FieldTarget::None).unwrap();
     assert_eq!(slot.fields.len(), 2);
     assert!(candidate.call_reload_hook(&slot, callback(Hook::Awake)).unwrap());
     assert_eq!(author, snapshot);
@@ -82,7 +84,7 @@ fn reload_candidate_faults_leave_the_old_vm_alive() {
     ];
     for (index, (js, author, kind, witness)) in cases.into_iter().enumerate() {
         let mut candidate = QuickJsVm::reload_candidate_with_limit(source(js, None), &live, 16 * 1024 * 1024).unwrap();
-        let fault = candidate.prepare_reload_slot(author, None, None, |_| None).err().expect(witness);
+        let fault = candidate.prepare_reload_slot(KEY, author, None, None, |_, _| FieldTarget::None).err().expect(witness);
         if let Some(kind) = kind {
             assert_eq!(fault.kind, kind, "{fault}");
             assert!(fault.message.contains(witness), "{fault}");
@@ -93,7 +95,7 @@ fn reload_candidate_faults_leave_the_old_vm_alive() {
     }
 
     let mut candidate = QuickJsVm::new_reload_candidate(source("export default { async onAwake() {} };", None), &live).unwrap();
-    let slot = candidate.prepare_reload_slot(&author(), None, None, |_| None).unwrap();
+    let slot = candidate.prepare_reload_slot(KEY, &author(), None, None, |_, _| FieldTarget::None).unwrap();
     assert!(candidate.call_reload_hook(&slot, callback(Hook::Awake)).unwrap_err().message.contains("synchronously"));
     assert!(!candidate.can_publish_reload(&live));
 }
@@ -104,7 +106,7 @@ fn reload_candidate_rejects_accessors_author_conflicts_and_state_limits() {
     let (old_behavior, old) = live_slot(&mut live, source("export default {reloadState:{counter:'number'},get counter(){throw Error('getter ran')}};", None));
     let declaration = "export default {reloadState:{counter:'number'},counter:0};";
     let mut candidate = QuickJsVm::new_reload_candidate(source(declaration, None), &live).unwrap();
-    let fault = candidate.prepare_reload_slot(&author(), Some((&live, &old_behavior, &old)), None, |_| None).err().unwrap();
+    let fault = candidate.prepare_reload_slot(KEY, &author(), Some((&live, &old_behavior, &old)), None, |_, _| FieldTarget::None).err().unwrap();
     assert!(fault.message.contains("own data properties"), "{fault}");
     assert!(!fault.message.contains("getter ran"), "{fault}");
 
@@ -117,7 +119,7 @@ fn reload_candidate_rejects_accessors_author_conflicts_and_state_limits() {
         ("export default { reloadState:{text:'string'}, text:'界'.repeat(5462) };", "16 KiB"),
     ] {
         let mut candidate = QuickJsVm::new_reload_candidate(source(js, None), &live).unwrap();
-        let fault = candidate.prepare_reload_slot(&author(), None, None, |_| None).err().unwrap();
+        let fault = candidate.prepare_reload_slot(KEY, &author(), None, None, |_, _| FieldTarget::None).err().unwrap();
         assert!(fault.message.contains(expected), "{fault}");
         assert!(!fault.message.contains("getter ran") && !candidate.can_publish_reload(&live), "{fault}");
     }
@@ -151,7 +153,7 @@ fn reload_candidate_debugger_stays_quiet_until_new_source_map_is_published() {
 
     let bad_js = "debugger;\nexport default {onAwake(){\n  throw Error('candidate only');\n}};";
     let mut failed = QuickJsVm::new_reload_candidate(source(bad_js, Some(line_map(bad_js, 20))), &live).unwrap();
-    let failed_slot = failed.prepare_reload_slot(&author(), None, None, |_| None).unwrap();
+    let failed_slot = failed.prepare_reload_slot(KEY, &author(), None, None, |_, _| FieldTarget::None).unwrap();
     let fault = failed.call_reload_hook(&failed_slot, callback(Hook::Awake)).unwrap_err();
     assert_eq!(fault.location.unwrap().line, 22);
     assert!(client.events.try_recv().is_err());
@@ -161,7 +163,7 @@ fn reload_candidate_debugger_stays_quiet_until_new_source_map_is_published() {
 
     let next_js = "export default {onAwake(){\n  debugger;\n  let next = 1;\n}};";
     let mut next = QuickJsVm::new_reload_candidate(source(next_js, Some(line_map(next_js, 9))), &live).unwrap();
-    let next_slot = next.prepare_reload_slot(&author(), None, None, |_| None).unwrap();
+    let next_slot = next.prepare_reload_slot(KEY, &author(), None, None, |_, _| FieldTarget::None).unwrap();
     next.call_reload_hook(&next_slot, callback(Hook::Awake)).unwrap();
     assert!(client.events.try_recv().is_err());
     assert!(next.can_publish_reload(&live));

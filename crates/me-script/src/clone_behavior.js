@@ -11,6 +11,7 @@
     const apply = Reflect.apply;
     const ReferenceError = globalThis.ReferenceError;
     const registry = new Seen();
+    const fieldResolvers = new Seen();
     let current = null;
 
     function clone(value, seen, root) {
@@ -78,17 +79,26 @@
             if (matches) each(matches, value => { result[result.length] = value; });
             return result;
         }
-        const object = template.__mengine_object(freeze(entity), freeze({ context, components }));
+        let resolve;
+        const object = template.__mengine_object(freeze(entity), freeze({ context, components }), bind => { resolve = bind; });
         defineProperty(instance, "gameObject", { value: object });
         defineProperty(instance, "slotId", { value: slotId });
+        if (resolve) remember(fieldResolvers, instance, resolve);
         remember(slots, slotId, instance);
         remember(registry, id, slots);
+    }
+
+    function componentField(instance, entity, type) {
+        const resolve = known(fieldResolvers, instance);
+        if (!resolve) throw new ReferenceError("component field requires an attached SDK instance");
+        return resolve(freeze(entity), type);
     }
 
     function detach(instance, entity, slotId) {
         const id = key(entity);
         const slots = known(registry, id);
         if (!slots || known(slots, slotId) !== instance) return;
+        forget(fieldResolvers, instance);
         forget(slots, slotId);
         if (!slots.size) forget(registry, id);
     }
@@ -112,5 +122,5 @@
             finally { current = previous; }
         };
     }
-    return freeze(Object.assign(instantiate, { inspect, attach, detach, hasMethod, scope }));
+    return freeze(Object.assign(instantiate, { inspect, attach, detach, componentField, hasMethod, scope }));
 })()

@@ -1,7 +1,7 @@
 //! Browser implementations of the shared slot callback operations.
 
 use crate::{CanvasControlValue, LoadedScriptModule, ScriptFault, ScriptFaultKind, ScriptFieldValue, ScriptInputSample, ScriptSchema, ScriptSessionMode, WebJsVm};
-use crate::callback::{Hook, ResolvedField, SlotArgs, SlotCallback};
+use crate::callback::{FieldTarget, Hook, ResolvedField, SlotArgs, SlotCallback};
 use crate::runtime_api::PAD_BUTTONS;
 use crate::web_value::*;
 use js_sys::{Array, Function, Object, Promise, Reflect};
@@ -57,7 +57,14 @@ impl WebJsVm {
     pub(crate) fn inject_fields(&self, instance: &Instance, path: &str, fields: &[ResolvedField]) -> Result<(), ScriptFault> {
         let run = || {
             for field in fields {
-                let value = field_value(field)?;
+                let value = match field.target {
+                    FieldTarget::Component { entity: target, attached: Some(kind) } => {
+                        let resolve = get(&self.clone_behavior, "componentField")?.dyn_into::<Function>()?;
+                        resolve.call3(&JsValue::UNDEFINED, instance, &entity(target), &kind.as_str().into())?
+                    }
+                    FieldTarget::Entity(target) => frozen(entity(target)),
+                    _ => field_value(field)?,
+                };
                 // Own data properties match the native runtime even for behavior accessors.
                 let descriptor = object([("value", value), ("writable", true.into()), ("configurable", true.into()), ("enumerable", true.into())])?;
                 if !Reflect::define_property(instance.unchecked_ref::<Object>(), &field.field.name.as_str().into(), descriptor.unchecked_ref())? {
@@ -302,7 +309,7 @@ fn field_value(field: &ResolvedField) -> JsResult<JsValue> {
         ScriptFieldValue::Vec3(value) => array(*value),
         ScriptFieldValue::Color(value) => array(*value),
         ScriptFieldValue::Str(value) => value.as_str().into(),
-        ScriptFieldValue::EntityRef(_) => field.entity.map_or(JsValue::NULL, |target| frozen(entity(target))),
+        ScriptFieldValue::EntityRef(_) => JsValue::NULL,
         ScriptFieldValue::AssetRef { guid, path } if guid.is_none() && path.is_empty() => JsValue::NULL,
         ScriptFieldValue::AssetRef { guid, path } => frozen(object([
             ("guid", guid.map_or(JsValue::NULL, |guid| guid.to_string().into())),
