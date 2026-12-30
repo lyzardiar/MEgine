@@ -84,10 +84,11 @@ pub(super) fn press(state: &mut EditorState, name: &str) -> bool {
     if !name.starts_with("CodeExplorer") { return false; }
     if state.code.close || state.code.reload { return true; }
     let explorer = &mut state.code.explorer;
+    let open = explorer.open();
     let catalog = explorer.catalog.get_mut();
     match name {
         TOGGLE => explorer.toggle(),
-        OPEN_EMPTY if state.code.docs.is_empty() && !explorer.open() => explorer.toggle(),
+        OPEN_EMPTY if state.code.docs.is_empty() && !open => explorer.toggle(),
         PROJECT if catalog.is_current(state.asset_index_revision, &state.project_root, &state.assets_root) => catalog.toggle(Path::new("")),
         REVEAL => explorer.reveal.set(true),
         _ => {
