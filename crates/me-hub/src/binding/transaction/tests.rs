@@ -123,6 +123,38 @@ fn pending_recovery_uses_both_exact_revisions_and_keeps_the_previous_rollback() 
 }
 
 #[test]
+fn refresh_persists_only_proven_recovery_before_an_unrelated_project_edit() {
+    let f = Fixture::new();
+    let clean = fs::read(f.store.path()).unwrap();
+    f.store.load_recovering().unwrap();
+    assert_eq!(fs::read(f.store.path()).unwrap(), clean);
+    f.interrupt(f.switch(), true);
+    let staged = fs::read(f.store.path()).unwrap();
+    let switched = f.source();
+    assert_eq!(f.entry().version, NEW);
+    assert_eq!(fs::read(f.store.path()).unwrap(), staged);
+    fs::write(&f.file, switched.replace("旧名称", "ambiguous")).unwrap();
+    f.store.load_recovering().unwrap();
+    assert_eq!(fs::read(f.store.path()).unwrap(), staged);
+    fs::write(&f.file, &switched).unwrap();
+    assert_eq!(f.store.load_recovering().unwrap().entries[0].version, NEW);
+    assert_ne!(fs::read(f.store.path()).unwrap(), staged);
+    fs::write(&f.file, switched.replace("旧名称", "later")).unwrap();
+    f.publish(f.rollback().unwrap()).unwrap();
+    assert_eq!(f.entry().name, "later");
+}
+
+#[test]
+fn role_replaced_between_confirmation_and_probe_is_rejected_before_launch() {
+    let f = Fixture::new();
+    let plan = f.switch();
+    let file = f.old.join("editor");
+    fs::rename(&file, f.old.join("previous")).unwrap();
+    fs::write(&file, "editor").unwrap();
+    assert_eq!(plan.probe(&AtomicBool::new(false)).unwrap_err().code, "EngineBindingChanged");
+}
+
+#[test]
 fn active_locks_cancellation_and_stale_confirmation_reject_before_writing() {
     let f = Fixture::new();
     let plan = f.switch();

@@ -30,17 +30,18 @@ impl Installed {
     }
 
     pub fn executables(&self) -> Result<Vec<Executable>> {
-        let mut files = Vec::new();
-        for role in ROLES {
-            let Some(relative) = self.install.manifest.executable(role) else { continue; };
-            let path = contained_file(&self.install.root, relative, "EngineUnavailable")?;
-            let unavailable = |err| ProjectError::at("EngineUnavailable", &path, err);
-            let file = open_plain_file(&path, false, false).map_err(unavailable)?;
-            let meta = file.metadata().map_err(unavailable)?;
-            let modified = meta.modified().map_err(unavailable)?;
-            files.push(Executable { root: self.install.root.clone(), role, path, file, size: meta.len(), modified });
-        }
-        Ok(files)
+        ROLES.into_iter().filter(|role| self.install.manifest.executable(*role).is_some()).map(|role| self.executable(role)).collect()
+    }
+
+    fn executable(&self, role: Role) -> Result<Executable> {
+        let root = &self.install.root;
+        let relative = self.install.manifest.executable(role).ok_or_else(|| changed(root))?;
+        let path = contained_file(root, relative, "EngineUnavailable")?;
+        let unavailable = |err| ProjectError::at("EngineUnavailable", &path, err);
+        let file = open_plain_file(&path, false, false).map_err(unavailable)?;
+        let meta = file.metadata().map_err(unavailable)?;
+        let modified = meta.modified().map_err(unavailable)?;
+        Ok(Executable { root: root.clone(), role, path, file, size: meta.len(), modified })
     }
 }
 
@@ -78,6 +79,8 @@ impl super::Draft {
             let item = Installed::read(&stamp.target.root)?;
             if &item.stamp != stamp { return Err(changed(&stamp.target.root)); }
             for executable in self.executables.iter().filter(|exe| exe.root == stamp.target.root) {
+                // A preceding role probe can take seconds. Check this role again just before starting it.
+                if !executable.matches(&item.executable(executable.role)?) { return Err(changed(&executable.path)); }
                 item.install.probe_executable(executable.role, &executable.path, cancel)?;
             }
             if self.change.old == self.change.new { break; }

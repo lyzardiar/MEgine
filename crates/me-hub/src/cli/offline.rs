@@ -40,7 +40,7 @@ pub(super) fn import(store: &Store, args: &[OsString]) -> std::result::Result<Ex
 }
 
 pub(super) fn recover(store: &Store) -> ExitCode {
-    match offline_install::recover(store) {
+    match store.load_recovering().and_then(|_| offline_install::recover(store)) {
         Ok(recovery) => { emit(&recovery); ExitCode::SUCCESS }
         Err(error) => { emit(&Failure::from(error)); ExitCode::from(4) }
     }

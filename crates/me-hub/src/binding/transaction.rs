@@ -29,12 +29,11 @@ fn finish(entry: &mut Entry, pending: Pending, project: &Project) {
 }
 
 // Resolve a crash on either side of the project rename. Never infer success from the version alone.
-// Store::load is read-only; the next locked catalog update persists the recovered view.
-pub(crate) fn recover(entry: &mut Entry) {
-    let Some(journal) = &mut entry.binding else { return; };
-    let Some(pending) = &journal.pending else { return; };
-    if directory_file_id(&entry.root).ok() != Some(pending.change.project) { return; }
-    let Ok((project, source)) = project_revision(&entry.root) else { return; };
+pub(crate) fn recover(entry: &mut Entry) -> bool {
+    let Some(journal) = &mut entry.binding else { return false; };
+    let Some(pending) = &journal.pending else { return false; };
+    if directory_file_id(&entry.root).ok() != Some(pending.change.project) { return false; }
+    let Ok((project, source)) = project_revision(&entry.root) else { return false; };
     let revision = *blake3::hash(&source).as_bytes();
     if revision == pending.before {
         journal.pending = None;
@@ -42,7 +41,8 @@ pub(crate) fn recover(entry: &mut Entry) {
     } else if revision == pending.after {
         let pending = journal.pending.take().unwrap();
         finish(entry, pending, &project);
-    }
+    } else { return false; }
+    true
 }
 
 impl Draft {

@@ -118,10 +118,25 @@ impl Store {
     pub fn path(&self) -> PathBuf { self.dir.join("hub_projects.ron") }
 
     pub fn load(&self) -> Result<Catalog> {
+        self.read_catalog().map(|(catalog, _)| catalog)
+    }
+
+    // A later project edit can no longer prove which side of the rename survived.
+    // Persist only exact matches, re-reading under the same lock as the publisher.
+    pub(crate) fn load_recovering(&self) -> Result<Catalog> {
+        let (catalog, recovered) = self.read_catalog()?;
+        if !recovered { return Ok(catalog); }
+        let _lock = self.lock()?;
+        let (current, recovered) = self.read_catalog()?;
+        if recovered { self.commit_locked(&current)?; }
+        Ok(current)
+    }
+
+    fn read_catalog(&self) -> Result<(Catalog, bool)> {
         let path = self.path();
         let mut file = match open_plain_file(&path, false, false) {
             Ok(file) => file,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Catalog { state_dir: Some(self.dir.clone()), ..Catalog::default() }),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((Catalog { state_dir: Some(self.dir.clone()), ..Catalog::default() }, false)),
             Err(err) => return Err(ProjectError::at("StateUnreadable", &path, err)),
         };
         let mut text = String::new();
@@ -132,8 +147,9 @@ impl Store {
             return Err(ProjectError::at("StateCorrupt", &path, format!("unsupported schema {}", state.schema_version)));
         }
         state.state_dir = Some(self.dir.clone());
-        for entry in &mut state.entries { crate::binding::recover(entry); }
-        Ok(state)
+        let mut recovered = false;
+        for entry in &mut state.entries { recovered |= crate::binding::recover(entry); }
+        Ok((state, recovered))
     }
 
     pub(crate) fn lock(&self) -> Result<File> {

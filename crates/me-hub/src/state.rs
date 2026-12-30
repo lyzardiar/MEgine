@@ -65,7 +65,7 @@ pub use project_row::ProjectRow;
 
 impl Snapshot {
     fn load(store: &Store) -> Result<Self> {
-        let mut catalog = store.load()?;
+        let mut catalog = store.load_recovering()?;
         let (discovered, warnings) = catalog.discover();
         catalog.sorted();
         let recent = catalog.entries.iter().cloned().map(ProjectRow::read).collect();

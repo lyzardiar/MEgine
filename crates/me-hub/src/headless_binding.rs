@@ -24,7 +24,9 @@ pub fn verify_binding(store: Store, from: &Path, to: &Path, output: &Path) -> Re
     check(!manifest.matches(&b.manifest.engine_version, &b.manifest.build_id), "provide two different builds")?;
     atomic_ron(&file, &manifest, false)?;
     io(&root, fs::write(root.join(&manifest.startup_scene), "()"))?;
+    io(&root, fs::write(root.join("Main.mscene.ron.meta"), "(schema_version:2, guid:((17,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1)), importer:Scene)"))?;
     let (project, original) = Project::open_with_manifest_source(&root)?;
+    check(project.scene_list()?.issues.is_empty(), "binding fixture scene is invalid")?;
     store.update(|catalog| {
         catalog.engines = vec![a.root.clone(), b.root.clone()];
         catalog.register(&project);
