@@ -1,10 +1,32 @@
 use super::*;
+use std::io::Write;
 
 const SHARED: (&str, [u8; 4]) = ("assets/textures/shared_mark.png", [80, 205, 122, 255]);
 const OVERSIZED: &str = "assets/textures/upload_failure.png";
 const FAILURE: &str = "assets/scenes/UploadFailure.mscene.ron";
+const STEPS_ENV: &str = "MEGINE_VERIFY_SCENE_SWITCH_STEPS";
+const DEFAULT_STEPS: usize = 8;
+const MAX_STEPS: usize = 100;
 
 pub const SIZE: [u32; 2] = [320, 180];
+
+#[derive(Clone, Copy)]
+pub struct SwitchSteps(usize);
+
+impl SwitchSteps {
+    pub fn from_env() -> Result<Self> {
+        match std::env::var(STEPS_ENV) {
+            Ok(value) => Self::parse(&value),
+            Err(std::env::VarError::NotPresent) => Ok(Self(DEFAULT_STEPS)),
+            Err(_) => Self::parse(""),
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self> {
+        value.parse::<usize>().ok().filter(|steps| (2..=MAX_STEPS).contains(steps) && steps % 2 == 0)
+            .map(Self).ok_or_else(|| format!("{STEPS_ENV} must be an even integer from 2 to {MAX_STEPS}").into())
+    }
+}
 
 pub fn prepare_fixture(output: &Path, max_texture_side: u32, include_shared: bool) -> Result<Project> {
     let root = prepare(output)?;
@@ -45,10 +67,24 @@ fn add_image(world: &mut World, canvas: Entity, path: &str, x: f32) {
 pub struct Frame {
     pub image: image::RgbaImage,
     pub resident_slots: Vec<(u16, u64)>,
+    pub memory: Option<GpuMemory>,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct GpuMemory {
+    pub allocated_bytes: u64,
+    pub reserved_bytes: u64,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+struct SceneBaseline {
+    entities: usize,
+    resident_count: usize,
+    memory: Option<GpuMemory>,
 }
 
 pub fn run_gpu<H>(
-    app: &mut App, host: &mut H, output: &Path, failure: Option<me_base::AssetGuid>,
+    app: &mut App, host: &mut H, output: &Path, failure: Option<me_base::AssetGuid>, steps: SwitchSteps,
     advance: impl Fn(&mut H, &mut App) -> Result<bool>,
     mut capture: impl FnMut(&mut H, &mut App) -> Result<Frame>,
     click: impl Fn(&mut World, [f32; 2], &str) -> std::result::Result<(), String>,
@@ -80,8 +116,8 @@ pub fn run_gpu<H>(
         return Ok(());
     }
     let failure = failure.expect("GPU upload failure fixture");
-    let outpost = app.world.query::<(Entity, &SceneName)>().iter(&app.world)
-        .find_map(|(entity, name)| (name.0 == "Outpost").then_some(entity)).ok_or("missing Outpost")?;
+    let outpost = scene_entity(&mut app.world, "Outpost")?;
+    check(outpost_script_active(app, outpost), "initial Outpost script slot did not start")?;
     click(&mut app.world, [60.0, 140.0], "Increment")?;
     let before = capture(host, app)?;
     before.image.save(output.join("outpost-before-upload-failure.png"))?;
@@ -98,6 +134,7 @@ pub fn run_gpu<H>(
     let destroy_calls = count_outpost_destroy(app);
     check(destroy_calls == 0, "upload failure invoked Outpost onDestroy")?;
     check(app.world.get::<SceneName>(outpost).is_some_and(|name| name.0 == "Outpost"), "upload failure replaced live entity")?;
+    check(outpost_script_active(app, outpost), "upload failure released the live Outpost script slot")?;
     let after = capture(host, app)?;
     after.image.save(output.join("outpost-after-upload-failure.png"))?;
     check(after.image == before.image, "upload failure changed the live frame")?;
@@ -107,37 +144,74 @@ pub fn run_gpu<H>(
     check(counter == 2.0, "upload failure reset the script counter")?;
     check(app.world.query::<&UiText>().iter(&app.world).any(|text| text.text == "Clicks: 2"), "upload failure reset script-driven text")?;
 
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(steps.0);
+    let mut progress = fs::File::create(output.join("render-residency-steps.jsonl"))?;
     let mut previous = after.resident_slots;
     let mut shared = None;
-    let mut entity_counts = [None; 2];
-    for step in 0..8 {
-        let sanctum = step % 2 == 0;
+    let mut baselines: [Option<SceneBaseline>; 2] = [None; 2];
+    let mut previous_entity = outpost;
+    for step in 1..=steps.0 {
+        let sanctum = step % 2 != 0;
         let (point, name) = if sanctum { ([270.0, 140.0], "Sanctum") } else { ([160.0, 140.0], "Outpost") };
         click(&mut app.world, point, name)?;
         check(advance(host, app)?, "Single did not commit at the render boundary")?;
         check(app.world.resource::<SceneSwitchQueue>().current.name == name, "Single committed an unexpected scene")?;
-        check(count_outpost_destroy(app) == usize::from(sanctum), "successful Single invoked the wrong number of Outpost onDestroy callbacks")?;
+        let destroy_calls = count_outpost_destroy(app);
+        check(destroy_calls == usize::from(sanctum), "successful Single invoked the wrong number of Outpost onDestroy callbacks")?;
+        let entity = scene_entity(&mut app.world, name)?;
+        check(app.world.get_entity(previous_entity).is_err(), "Single kept the previous scene root")?;
+        check(app.world.non_send::<ScriptHost>().slot_status(previous_entity, 1).is_none(), "Single kept the previous scene script slot")?;
+        if !sanctum {
+            check(outpost_script_active(app, entity), "return did not start the new Outpost script slot")?;
+            check(app.world.query::<&UiText>().iter(&app.world).any(|text| text.text == "Clicks: 0"), "return did not reset the Canvas counter")?;
+        }
         let frame = capture(host, app)?;
         check_pixels(&frame, sanctum)?;
-        if step < 2 { frame.image.save(output.join(format!("{}.png", name.to_lowercase())))?; }
+        if step <= 2 { frame.image.save(output.join(format!("{}.png", name.to_lowercase())))?; }
         check(frame.resident_slots.len() == 2, "scene-exclusive textures accumulated across Single")?;
         let common = frame.resident_slots.iter().filter(|slot| previous.contains(slot)).copied().collect::<Vec<_>>();
         check(common.len() == 1, "Single must keep the shared handle and release the previous exclusive handle")?;
         let common = common[0];
         check(shared.get_or_insert(common) == &common, "shared handle changed during round trips")?;
+        let old_exclusive = previous.iter().copied().find(|&slot| slot != common).ok_or("previous exclusive slot is missing")?;
+        let exclusive = frame.resident_slots.iter().copied().find(|&slot| slot != common).ok_or("current exclusive slot is missing")?;
+        check(exclusive.1 > old_exclusive.1, "exclusive texture generation did not advance")?;
         let entities = app.world.query::<&SceneName>().iter(&app.world).count();
-        check(*entity_counts[usize::from(sanctum)].get_or_insert(entities) == entities, "scene entity count grew across round trips")?;
-        rows.push(serde_json::json!({ "scene": name, "resident_count": frame.resident_slots.len(), "slots": frame.resident_slots,
-            "badge_rgba": frame.image.get_pixel(160, 90).0, "shared_rgba": frame.image.get_pixel(210, 90).0, "entities": entities }));
+        let resident_count = frame.resident_slots.len();
+        let baseline = baselines[usize::from(sanctum)].get_or_insert(SceneBaseline { entities, resident_count, memory: frame.memory });
+        let row = serde_json::json!({ "step": step, "scene": name, "resident_count": resident_count, "slots": frame.resident_slots,
+            "previous_exclusive_slot": old_exclusive, "exclusive_slot": exclusive, "outpost_on_destroy_calls": destroy_calls,
+            "previous_script_slot_released": true, "badge_rgba": frame.image.get_pixel(160, 90).0,
+            "shared_rgba": frame.image.get_pixel(210, 90).0, "entities": entities, "gpu_memory": frame.memory });
+        serde_json::to_writer(&mut progress, &row)?;
+        progress.write_all(b"\n")?;
+        check(entities == baseline.entities && resident_count == baseline.resident_count, &format!("{name} step {step}: entity or resident slot count changed"))?;
+        match (frame.memory, baseline.memory) {
+            (Some(current), Some(first)) => check(current.allocated_bytes <= first.allocated_bytes,
+                &format!("{name} step {step}: GPU allocated bytes grew from {} to {}", first.allocated_bytes, current.allocated_bytes))?,
+            (None, None) => {},
+            _ => return Err(format!("{name} step {step}: GPU allocator reporting changed").into()),
+        }
+        rows.push(row);
         previous = frame.resident_slots;
+        previous_entity = entity;
     }
     fs::write(output.join("render-residency.json"), serde_json::to_vec_pretty(&serde_json::json!({
         "upload_error": error, "failure_active_scene": OUTPOST, "failure_on_destroy_calls": destroy_calls,
         "failure_identical_frame": true, "failure_identical_slots": before.resident_slots,
-        "clicks_after_failure": counter, "shared_slot": shared, "steps": rows,
+        "clicks_after_failure": counter, "shared_slot": shared, "requested_steps": steps.0,
+        "scene_baselines": { "Outpost": baselines[0], "Sanctum": baselines[1] }, "steps": rows,
     }))?)?;
     Ok(())
+}
+
+fn scene_entity(world: &mut World, name: &str) -> Result<Entity> {
+    world.query::<(Entity, &SceneName)>().iter(world).find_map(|(entity, entry)| (entry.0 == name).then_some(entity))
+        .ok_or_else(|| format!("missing {name}").into())
+}
+
+fn outpost_script_active(app: &App, entity: Entity) -> bool {
+    app.world.non_send::<ScriptHost>().slot_status(entity, 1).is_some_and(|slot| slot.awake_called && slot.start_called && slot.currently_enabled && slot.fault.is_none())
 }
 
 fn count_outpost_destroy(app: &mut App) -> usize {
@@ -155,4 +229,17 @@ fn check_pixels(frame: &Frame, sanctum: bool) -> Result {
 
 fn pixel_matches(actual: [u8; 4], expected: [u8; 4]) -> bool {
     actual.into_iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verifies_the_switch_step_boundaries() {
+        for valid in ["2", "8", "100"] { assert!(SwitchSteps::parse(valid).is_ok()); }
+        for invalid in ["", "0", "1", "9", "101", "102", "18446744073709551616", "many"] {
+            assert!(SwitchSteps::parse(invalid).is_err(), "{invalid}");
+        }
+    }
 }

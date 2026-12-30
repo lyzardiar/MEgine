@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 #[path = "editor_audio_assets.rs"]
 mod assets;
-pub(crate) use assets::{index_ready, index_source, install_index};
+pub(crate) use assets::{index_ready, index_source, install_index, residency_stats};
 
 struct EditorAudioHost;
 
@@ -30,7 +30,8 @@ pub(crate) fn install(app: &mut App, headless: bool) {
 pub(crate) fn enter_play(state: &mut crate::state::EditorState, app: &mut App) {
     super::lifecycle(app, Lifecycle::GameMute(state.game_mute_audio));
     assets::refresh(app, &state.project_root);
-    for error in prepare_scene_clips(&mut app.world, &state.project_root) { state.log("WARN", error); }
+    let refs = scene_clip_refs(&mut app.world);
+    for error in prepare_scene_clips(&mut app.world, &state.project_root, &refs, true) { state.log("WARN", error); }
     crate::audio_mixer_echo::finish_drag(&mut state.mixer, app, false, true);
     let cancel = state.mixer.compressor_input.dragging();
     state.mixer.finish_drag(cancel, app, false);
@@ -50,15 +51,21 @@ pub(crate) fn exit_play(state: &mut crate::state::EditorState, app: &mut App) {
 
 // The scene switch callback borrows the world directly. Reuse the current
 // project index on switches, without resetting the mixer or restarting Play.
-pub(crate) fn prepare_scene_clips(world: &mut me_ecs::World, root: &Path) -> Vec<String> {
-    if world.get_non_send::<Runtime>().is_none() { return Vec::new(); }
+pub(crate) fn scene_clip_refs(world: &mut me_ecs::World) -> Vec<AssetGuid> {
     let mut refs: Vec<_> = world.query::<&AudioSource>().iter(world).filter_map(|source| match &source.clip {
         AudioClipRef::Asset { guid, .. } => Some(*guid),
         _ => None,
     }).collect();
     refs.sort_unstable();
     refs.dedup();
-    refs.into_iter().filter_map(|guid| assets::register(world, root, guid).err()).collect()
+    refs
+}
+
+pub(crate) fn prepare_scene_clips(world: &mut me_ecs::World, root: &Path, refs: &[AssetGuid], mount: bool) -> Vec<String> {
+    if world.get_non_send::<Runtime>().is_none() { return Vec::new(); }
+    assets::retain_clips(world, refs);
+    if !mount { return Vec::new(); }
+    refs.iter().filter_map(|&guid| assets::register(world, root, guid).err()).collect()
 }
 
 pub(crate) fn report_listener_warning(state: &mut crate::state::EditorState, app: &mut App) {
@@ -77,6 +84,17 @@ pub(crate) fn advance_edit_preview(app: &mut App, seconds: f64) {
     if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>()
         && audio.session_mode() == AudioSessionMode::Edit && (audio.preview_slot().is_some() || audio.is_snapshot_transitioning()) {
         audio.advance_mock(seconds);
+    }
+    if app.world.get_non_send::<Runtime>().is_some_and(|runtime| runtime.preview.is_some())
+        && app.world.get_non_send::<AudioEngine>().is_some_and(|audio| audio.preview_slot().is_none()) {
+        release_preview(app);
+    }
+}
+
+fn release_preview(app: &mut App) {
+    app.world.non_send_mut::<Runtime>().preview = None;
+    if app.world.get_non_send::<AudioEngine>().is_some_and(|audio| audio.session_mode() == AudioSessionMode::Edit) {
+        assets::retain_clips(&mut app.world, &[]);
     }
 }
 
@@ -158,6 +176,8 @@ fn preview_group(source: &AudioSource) -> MixerGroupRef {
 }
 
 fn start_voice(app: &mut App, root: &Path, owner: &Owner, spatialize_preview: bool) -> Result<(), String> {
+    let session = app.world.get_non_send::<AudioEngine>().ok_or("Audio Engine unavailable")?.session_mode();
+    if !matches!(owner, Owner::Runtime(_)) && session != AudioSessionMode::Edit { return Err("Audio preview requires Edit mode".into()); }
     let (clip, source, gain, pan) = match owner {
         Owner::Asset(path) => {
             let guid = assets::audition(app, root, path)?;
@@ -178,11 +198,17 @@ fn start_voice(app: &mut App, root: &Path, owner: &Owner, spatialize_preview: bo
         return audio.play_entity_voice(*entity, &source, gain, pan).map(|_| ()).map_err(|error| error.to_string());
     }
     let params = VoiceParams::from_source(&source, gain, pan);
-    if matches!(owner, Owner::Source(_)) {
+    let result = if matches!(owner, Owner::Source(_)) {
         audio.play_group_preview(&clip, params, preview_group(&source))
     } else {
         audio.play_preview(&clip, params)
-    }.map_err(|error| error.to_string())?;
+    };
+    if let Err(error) = result {
+        release_preview(app);
+        return Err(error.to_string());
+    }
+    let active = match clip { AudioClipRef::Asset { guid, .. } => Some(guid), _ => None };
+    assets::retain_clips(&mut app.world, active.as_slice());
     app.world.get_non_send_mut::<Runtime>().unwrap().preview = Some((owner.clone(), params));
     Ok(())
 }
@@ -285,7 +311,11 @@ impl AudioHost for EditorAudioHost {
         match action {
             Transport::Pause => audio.pause_voice(id),
             Transport::Resume if !matches!(owner, Owner::Runtime(_)) || !audio.session_paused() => audio.resume_voice(id),
-            Transport::Stop => audio.stop_voice(id),
+            Transport::Stop => {
+                audio.stop_voice(id);
+                if preview.is_some() { release_preview(app); }
+                return Ok(());
+            }
             Transport::Seek(frame) => audio.seek_voice(id, frame).map_err(|error| error.to_string())?,
             Transport::Loop(looping) => if let Some(params) = &mut preview { params.looping = looping; },
             _ => {}
@@ -301,13 +331,19 @@ impl AudioHost for EditorAudioHost {
     }
 
     fn lifecycle(&self, app: &mut App, action: Lifecycle) {
-        if matches!(action, Lifecycle::StopPreview | Lifecycle::SceneChanging | Lifecycle::EnterPlay | Lifecycle::ExitPlay) {
+        if matches!(action, Lifecycle::SceneChanging | Lifecycle::EnterPlay | Lifecycle::ExitPlay) {
             app.world.get_non_send_mut::<Runtime>().unwrap().preview = None;
         }
-        if matches!(action, Lifecycle::SceneChanging | Lifecycle::ExitPlay) { me_audio::stop_all_scene_voices(&mut app.world); }
+        if matches!(action, Lifecycle::SceneChanging | Lifecycle::ExitPlay) {
+            me_audio::stop_all_scene_voices(&mut app.world);
+            assets::retain_clips(&mut app.world, &[]);
+        }
         let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() else { return; };
         match action {
-            Lifecycle::StopPreview => audio.stop_preview(),
+            Lifecycle::StopPreview => {
+                audio.stop_preview();
+                release_preview(app);
+            }
             Lifecycle::SceneChanging => audio.end_play_session(),
             Lifecycle::EnterPlay => audio.begin_play_session(),
             Lifecycle::ExitPlay => audio.end_play_session(),

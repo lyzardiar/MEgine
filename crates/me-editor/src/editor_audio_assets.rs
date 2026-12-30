@@ -4,10 +4,10 @@ use super::Runtime;
 use super::super::{AssetInfo, ClipInfo, ImportError, ImportSettings, LoadType};
 use me_app::App;
 use me_ecs::World;
-use me_asset::{AssetMeta, AudioAssetIndex, AudioImportSettings, AudioLoadType, AudioSourceFormat, CookCache, CookedAudioClip, ImporterKind};
+use me_asset::{AssetLease, AssetMeta, LoadedAsset, ReadyAssetServer, SharedAudioClip, AudioAssetIndex, AudioImportSettings, AudioLoadType, AudioSourceFormat, CookCache, CookedAudioClip, ImporterKind};
 use me_audio::{AudioEngine, AudioFileClip};
 use super::super::{inspection::Revision, picker::Catalog};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use me_base::AssetGuid;
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, rc::Rc, time::SystemTime};
 
@@ -19,7 +19,9 @@ pub(super) struct Index {
     empty_catalog: Rc<Catalog>,
     sources: Option<AudioAssetIndex>,
     audition: Option<(PathBuf, PathBuf, AssetGuid, PathBuf)>,
-    registered: HashMap<AssetGuid, (PathBuf, SystemTime)>,
+    mounted_root: PathBuf,
+    registered: HashMap<AssetGuid, (SystemTime, AssetLease)>,
+    server: ReadyAssetServer,
 }
 
 pub(crate) fn install_index(app: &mut App, root: &Path, entries: Vec<(PathBuf, AssetGuid)>, sources: Option<AudioAssetIndex>) -> bool {
@@ -379,8 +381,25 @@ pub(super) fn import(app: &mut App, root: &Path, path: &Path, value: Option<Impo
     Ok(summary(meta, &cook, peaks))
 }
 
+pub(crate) fn residency_stats(app: &App) -> Option<me_asset::AssetServerStats> {
+    app.world.get_non_send::<Runtime>().map(|runtime| runtime.assets.server.stats())
+}
+
+pub(super) fn retain_clips(world: &mut World, sorted_guids: &[AssetGuid]) {
+    let Some(mut runtime) = world.get_non_send_mut::<Runtime>() else { return; };
+    let assets = &mut runtime.assets;
+    let removed: Vec<_> = assets.registered.extract_if(|guid, _| sorted_guids.binary_search(guid).is_err()).map(|(guid, _)| guid).collect();
+    if removed.is_empty() { return; }
+    assets.server.collect_unused();
+    if let Some(mut audio) = world.get_non_send_mut::<AudioEngine>() {
+        for guid in removed { audio.unregister_file_clip(guid); }
+    }
+}
+
 fn forget(world: &mut World, guid: AssetGuid) {
-    if let Some(mut runtime) = world.get_non_send_mut::<Runtime>() { runtime.assets.registered.remove(&guid); }
+    if let Some(mut runtime) = world.get_non_send_mut::<Runtime>() && runtime.assets.registered.remove(&guid).is_some() {
+        runtime.assets.server.collect_unused();
+    }
     if let Some(mut audio) = world.get_non_send_mut::<AudioEngine>() { audio.unregister_file_clip(guid); }
 }
 
@@ -405,7 +424,7 @@ pub(super) fn register(world: &mut World, root: &Path, guid: AssetGuid) -> Resul
             me_asset::import_audio(&cache, &source.path, &source.relative).map_err(|error| error.to_string())?.1
         }
     };
-    register_cook(world, cook)
+    register_cook(world, root, cook)
 }
 
 pub(super) fn audition(app: &mut App, root: &Path, path: &Path) -> Result<AssetGuid, String> {
@@ -423,17 +442,29 @@ pub(super) fn audition(app: &mut App, root: &Path, path: &Path) -> Result<AssetG
     }
     let cook = me_asset::load_cooked_audio_header(backing).map_err(|err| format!("Audio preview cache unavailable. Reimport this clip: {err}"))?;
     if cook.header.guid != guid { return Err("Audio preview backing changed. Reimport this clip.".into()); }
-    register_cook(&mut app.world, cook)?;
+    register_cook(&mut app.world, root, cook)?;
     Ok(guid)
 }
 
-fn register_cook(world: &mut World, cook: CookedAudioClip) -> Result<(), String> {
+fn register_cook(world: &mut World, root: &Path, cook: CookedAudioClip) -> Result<(), String> {
     let guid = cook.header.guid;
-    let stamp = (cook.path.clone(), fs::metadata(&cook.path).and_then(|metadata| metadata.modified()).map_err(|error| error.to_string())?);
-    if world.get_non_send::<Runtime>().and_then(|runtime| runtime.assets.registered.get(&guid)) == Some(&stamp) { return Ok(()); }
+    let modified = fs::metadata(&cook.path).and_then(|metadata| metadata.modified()).map_err(|error| error.to_string())?;
+    let assets = &world.get_non_send::<Runtime>().ok_or("Audio Engine unavailable")?.assets;
+    if assets.mounted_root != root {
+        retain_clips(world, &[]);
+        world.non_send_mut::<Runtime>().assets.mounted_root = root.to_owned();
+    } else if let Some((stamp, lease)) = assets.registered.get(&guid) && *stamp == modified
+        && let Some(LoadedAsset::SharedAudio(current)) = assets.server.get(lease.handle()).and_then(|slot| slot.payload.as_ref())
+        && current.path == cook.path && *current.header == cook.header && current.payload_offset == cook.payload_offset {
+        return Ok(());
+    }
+    let clip = Arc::new(SharedAudioClip { header: Arc::new(cook.header), path: cook.path, payload_offset: cook.payload_offset });
     world.get_non_send_mut::<AudioEngine>().ok_or("Audio Engine unavailable")?
-        .register_file_clip(AudioFileClip::new(cook.header, cook.path, cook.payload_offset)).map_err(|error| error.to_string())?;
-    world.get_non_send_mut::<Runtime>().unwrap().assets.registered.insert(guid, stamp);
+        .register_file_clip(AudioFileClip::new(Arc::clone(&clip.header), clip.path.clone(), clip.payload_offset)).map_err(|error| error.to_string())?;
+    let assets = &mut world.non_send_mut::<Runtime>().assets;
+    let lease = assets.server.lease_audio_ready(root, clip);
+    assets.registered.insert(guid, (modified, lease));
+    drop(assets.server.take_events());
     Ok(())
 }
 

@@ -97,10 +97,12 @@ fn audio_editor_production_import_reject_apply_and_exclusive_preview() {
 
     action("AudioAssetPreviewPlayPauseBtn", &mut state, &mut app);
     assert_eq!((audio(&app).active_voice_count(), audio(&app).stats().open_stream_files), (1, 1));
+    assert_eq!(production::residency_stats(&app).unwrap().live_leases, 1);
     let owner = Owner::Asset(clip);
     importer::transport(&mut state, &mut app, owner.clone(), Transport::Seek(6_000));
     assert_eq!(host(&app).unwrap().voice(&app, &owner).frame, 6_000);
     actions::select(&mut state, &mut app, Some(entity), FocusPanel::Hierarchy);
+    assert_eq!(production::residency_stats(&app).unwrap(), Default::default());
     assert_eq!((audio(&app).active_voice_count(), audio(&app).stats().open_stream_files), (0, 0));
     app.world.get_mut::<AudioSource>(entity).unwrap().clip = AudioClipRef::BuiltIn("beep".into());
     action("AudioSrcPreviewPlayPauseBtn", &mut state, &mut app);
@@ -110,6 +112,23 @@ fn audio_editor_production_import_reject_apply_and_exclusive_preview() {
     assert_eq!(audio(&app).active_voice_count(), 0);
     assert!(!state.scene_dirty);
     assert_eq!(history(&app), 0);
+}
+
+#[test]
+fn audio_editor_production_replacing_or_finishing_a_preview_releases_its_lease() {
+    let (project, _, mut app, _) = setup();
+    let host = host(&app).unwrap();
+    for name in ["first.wav", "second.wav"] {
+        let path = project.0.join("assets").join(name);
+        wav(&path, 4_800);
+        host.import(&mut app, &project.0, &path, None).unwrap();
+        host.transport(&mut app, &project.0, &Owner::Asset(path), Transport::Play { spatialize_preview: false }).unwrap();
+        let stats = production::residency_stats(&app).unwrap();
+        assert_eq!((stats.slots, stats.live_leases), (1, 1));
+    }
+    production::advance_edit_preview(&mut app, 0.2);
+    assert!(audio(&app).preview_slot().is_none());
+    assert_eq!(production::residency_stats(&app).unwrap(), Default::default());
 }
 
 #[test]
@@ -309,7 +328,21 @@ fn audio_editor_production_switch_mounts_new_scene_clips_before_next_script_tick
         let actual = crate::play_scene_switch::advance_with(&mut app.world, |_, _| Ok(()));
         assert_eq!(actual, Some(expected), "{:?}", app.world.resource::<SceneSwitchQueue>().last_error);
         assert_eq!(audio(&app).source_clip_duration(&source), Some(0.5));
+        let stats = production::residency_stats(&app).unwrap();
+        assert_eq!((stats.slots, stats.resident_slots, stats.live_leases), (1, 1, 1));
+        assert!(stats.resident_payload_bytes > 0);
+        if expected == SceneChangeKind::AdditiveLoad {
+            assert!(app.world.resource_mut::<SceneSwitchQueue>().request(SceneSwitchTarget::UnloadAdditive));
+            assert_eq!(crate::play_scene_switch::advance_with(&mut app.world, |_, _| Err("rejected".into())), None);
+            assert_eq!(production::residency_stats(&app), Some(stats));
+            assert_eq!(audio(&app).source_clip_duration(&source), Some(0.5));
+            assert!(app.world.resource_mut::<SceneSwitchQueue>().request(SceneSwitchTarget::UnloadAdditive));
+            assert_eq!(crate::play_scene_switch::advance_with(&mut app.world, |_, _| Ok(())), Some(SceneChangeKind::AdditiveUnload));
+            assert_eq!(audio(&app).source_clip_duration(&source), None);
+            assert_eq!(production::residency_stats(&app).unwrap(), Default::default());
+        }
         state.exit_play_mode(&mut app);
+        assert_eq!(production::residency_stats(&app).unwrap(), Default::default());
     }
 }
 

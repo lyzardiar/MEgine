@@ -70,9 +70,10 @@ fn verify_single(output: &std::path::Path, render: bool) -> me_scene::scene_swit
     (|| {
         use me_scene::scene_switch::verify::{OUTPOST, check, check_legacy, prepare, run};
         if render {
+            let steps = me_scene::scene_switch::verify::render::SwitchSteps::from_env()?;
             let gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
-            verify_render(&output.join("render/base"), &gpu, false)?;
-            return verify_render(&output.join("render/shared"), &gpu, true);
+            verify_render(&output.join("render/base"), &gpu, false, steps)?;
+            return verify_render(&output.join("render/shared"), &gpu, true, steps);
         }
         let project = me_project::Project::open(&prepare(output)?)?;
         let scene = project.scene(None, me_project::Role::Editor, true)?;
@@ -146,8 +147,9 @@ fn verify_startup_variants(output: &std::path::Path) -> me_scene::scene_switch::
         && scene.relative.to_string_lossy().replace('\\', "/") == SANCTUM, "saved reorder did not synchronize Sanctum startup")
 }
 
-fn verify_render(output: &std::path::Path, gpu: &std::sync::Arc<me_gpu::GpuDevice>, include_shared: bool) -> me_scene::scene_switch::verify::Result {
-    use me_scene::scene_switch::verify::{check, render::{self, Frame}};
+fn verify_render(output: &std::path::Path, gpu: &std::sync::Arc<me_gpu::GpuDevice>, include_shared: bool,
+    steps: me_scene::scene_switch::verify::render::SwitchSteps) -> me_scene::scene_switch::verify::Result {
+    use me_scene::scene_switch::verify::{check, render::{self, Frame, GpuMemory}};
     let project = render::prepare_fixture(output, gpu.device.limits().max_texture_dimension_2d, include_shared)?;
     let scene = project.scene(None, me_project::Role::Editor, true)?;
     let catalog = project.scene_list()?.catalog;
@@ -163,14 +165,17 @@ fn verify_render(output: &std::path::Path, gpu: &std::sync::Arc<me_gpu::GpuDevic
     let slot = me_ui::UiRect { x: 0.0, y: 0.0, width: width as f32, height: height as f32 };
     let mut host = (compositor, state);
     app.tick_fixed_once();
-    let result = render::run_gpu(&mut app, &mut host, output, failure, |(compositor, state), app| {
+    let result = render::run_gpu(&mut app, &mut host, output, failure, steps, |(compositor, state), app| {
         let switched = compositor.canvas.advance_scene(app, state, &mut compositor.scene_renderer);
         app.tick_fixed_once();
         Ok(switched)
     }, |(compositor, state), app| {
         let image = compositor.capture_game(app, state, slot)?;
         check(image.dimensions() == (width, height), "Editor capture size does not match the Single fixture")?;
-        Ok(Frame { image, resident_slots: compositor.scene_renderer.resident_sprite_slots() })
+        let memory = gpu.device.generate_allocator_report().map(|report| GpuMemory {
+            allocated_bytes: report.total_allocated_bytes, reserved_bytes: report.total_reserved_bytes,
+        });
+        Ok(Frame { image, resident_slots: compositor.scene_renderer.resident_sprite_slots(), memory })
     }, me_ui_bridge::canvas_replay::verify_scene_list_click);
     host.1.exit_play_mode(&mut app);
     result?;
@@ -183,7 +188,13 @@ pub(crate) fn frame_boundary(world: &mut World) {
 }
 
 pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> Option<SceneChangeKind> {
-    scene_switch::apply_pending_with(world, |scratch, project, _, _| preflight(scratch, project), |world, _, _, replacement| {
+    use crate::state::audio::production::{prepare_scene_clips, scene_clip_refs};
+    let clips = std::cell::Cell::new(Vec::new());
+    scene_switch::apply_pending_with(world, |scratch, project, _, _| {
+        preflight(scratch, project)?;
+        clips.set(scene_clip_refs(scratch));
+        Ok(())
+    }, |world, kind, project, replacement| {
         if let Some(scene) = replacement {
             world.resource_mut::<CanvasRuntime>().reset_interaction();
             me_audio::stop_all_scene_voices(world);
@@ -192,13 +203,12 @@ pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World,
                 tracing::error!(%error, "could not reset Editor scene mixer");
             }
         }
-        world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
-    }, |world, project, kind| {
-        if kind != SceneChangeKind::AdditiveUnload {
-            for error in crate::state::audio::production::prepare_scene_clips(world, project) {
-                tracing::warn!(%error, "could not mount Editor scene audio");
-            }
+        // The previous scripts have finished. Publish the new audio before onAwake.
+        for error in prepare_scene_clips(world, project, &clips.take(), kind != SceneChangeKind::AdditiveUnload) {
+            tracing::warn!(%error, "could not mount Editor scene audio");
         }
+        world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
+    }, |world, _, kind| {
         if kind != SceneChangeKind::Single { return; }
         world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
         for mut timeline in world.query::<&mut me_anim::TimelinePlayer>().iter_mut(world) { timeline.playing = true; }
