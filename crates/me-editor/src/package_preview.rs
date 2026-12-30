@@ -6,7 +6,7 @@ mod tests;
 use crate::state::{ActiveModal, EditorState};
 use me_app::App;
 use me_asset::packages::{Action, PreviewAction, PreviewReport, preview};
-use std::{cell::Cell, collections::BTreeMap, fmt::Write, fs, io::ErrorKind, path::{Path, PathBuf}, sync::mpsc, thread};
+use std::{cell::Cell, collections::BTreeMap, fmt::Write, path::{Path, PathBuf}, sync::mpsc, thread};
 use winit::keyboard::KeyCode;
 
 pub(crate) use view::draw;
@@ -139,8 +139,7 @@ fn read(root: &Path, query: PreviewAction) -> Output {
         Ok(report) => report,
         Err(error) => return Output::error(error),
     };
-    let missing = |relative| matches!(fs::symlink_metadata(root.join(relative)), Err(error) if error.kind() == ErrorKind::NotFound);
-    if query == PreviewAction::Status && report.root_requirements.is_none() && missing("Packages") && missing("assets/Packages") {
+    if query == PreviewAction::Status && report.blockers.is_empty() && report.root_requirements.is_none() {
         return Output { summary: "No packages configured", text: "This project has no Packages/manifest.json.".into(), blocked: false };
     }
     render_report(report)
@@ -188,5 +187,6 @@ fn render_report(report: PreviewReport) -> Output {
     section(&mut text, "Installed versions", report.installed_versions.as_ref(), "None reported");
     if let Some(previous) = &report.previous_versions { section(&mut text, "Previous versions", Some(previous), "None"); }
     if !report.missing_cache.is_empty() { section(&mut text, "Missing cache", Some(&report.missing_cache), ""); }
+    text.truncate(text.trim_end_matches('\n').len());
     Output { summary, text, blocked }
 }

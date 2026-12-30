@@ -100,14 +100,20 @@ fn inspect(project: &Project, query: PreviewAction, report: &mut PreviewReport) 
     let library = project.root.join("Library");
     let cache = library.join("Packages");
     let target = project.assets.join("Packages");
-    let dirs = [&project.root, &project.assets, &config].into_iter().map(|dir| pin_plain_directory(dir).map_err(at(dir))).collect::<Outcome<Vec<_>>>();
+    let dirs = [&project.root, &project.assets].into_iter().map(|dir| pin_plain_directory(dir).map_err(at(dir))).collect::<Outcome<Vec<_>>>();
     let Some(_guards) = report.check("package_paths", dirs) else { return; };
+    let initial_pending = report.check("transaction_pending", transaction::check_pending(&target));
+    if query == PreviewAction::Status {
+        report.check("unexpected_backup", transaction::check_backup(&target));
+        // A new project may have neither directory. Recovery files still take precedence.
+        if matches!(transaction::exists(&config), Ok(false)) && matches!(transaction::exists(&target), Ok(false)) { return; }
+    }
+    let Some(_config) = report.check("package_paths", pin_plain_directory(&config).map_err(at(&config))) else { return; };
     let cache_dirs = [&library, &cache].into_iter().map(|dir| {
         transaction::exists(dir)?.then(|| pin_plain_directory(dir).map_err(at(dir))).transpose()
     }).collect::<Outcome<Vec<_>>>();
     let cache_dirs = report.check("cache_paths", cache_dirs);
 
-    let initial_pending = report.check("transaction_pending", transaction::check_pending(&target));
     let manifest_path = config.join("manifest.json");
     let manifest_bytes = report.check("manifest", limited(&manifest_path, MAX_JSON));
     let roots = manifest_bytes.as_deref().and_then(|bytes| report.check("manifest", manifest_roots(&manifest_path, bytes)));
@@ -127,7 +133,6 @@ fn inspect(project: &Project, query: PreviewAction, report: &mut PreviewReport) 
 
     match query {
         PreviewAction::Status => {
-            report.check("unexpected_backup", transaction::check_backup(&target));
             if let Some(lock) = old_lock {
                 if roots.as_ref().is_some_and(|roots| roots != &lock.dependencies) {
                     report.check::<()>("lock_requirements_changed", Err("manifest differs from packages-lock.json".into()));

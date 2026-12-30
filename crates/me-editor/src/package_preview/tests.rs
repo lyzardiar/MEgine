@@ -4,7 +4,7 @@ use super::*;
 use crate::{controls::EditorInputController, keyboard::EditorKeyInput, state::OpenMenu, workspace::find_rect};
 use me_project::StagingDir;
 use me_ui::{FontKind, UiStyle, UiTree, WidgetKind};
-use std::time::Duration;
+use std::{fs, time::Duration};
 use winit::event::{ElementState, MouseButton};
 
 fn project(manifest: Option<&str>) -> StagingDir {
@@ -135,6 +135,16 @@ fn switching_projects_discards_finished_results_and_handles_empty_project() {
     assert!(!output.blocked && !output.text.contains("Wrong project"));
     assert_no_package_writes(&first);
     assert_no_package_writes(&empty);
+}
+
+#[test]
+fn missing_configuration_cannot_hide_package_recovery() {
+    let project = project(None);
+    let journal = project.path().join("assets/.mengine-packages.pending");
+    fs::write(&journal, "pending").unwrap();
+    let output = read(project.path(), PreviewAction::Status);
+    assert!(output.blocked && output.text.contains("transaction recovery pending"), "{}", output.text);
+    assert_eq!(fs::read_to_string(journal).unwrap(), "pending");
 }
 
 #[test]

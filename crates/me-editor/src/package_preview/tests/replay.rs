@@ -12,7 +12,7 @@ const SURFACE: &str = "demo.surface";
 const REPORT: &str = "AssetPackagesReportText";
 const ACTIONS: &[&str] = &[
     "AssetPackagesStatus", "AssetPackagesPlanInstall", "AssetPackagesPlanOffline", "AssetPackagesPlanUpdate",
-    "AssetPackagesPlanRollback", "AssetPackagesRefresh", "AssetPackagesPrev", "AssetPackagesNext",
+    "AssetPackagesPlanRollback", "AssetPackagesRefresh", "AssetPackagesPrev", "AssetPackagesNext", "CloseModalBtn",
 ];
 
 #[test]
@@ -140,15 +140,19 @@ fn label<'a>(tree: &'a UiTree, id: &str) -> &'a str {
 fn shot(editor: &mut Editor, tree: &UiTree, size: [u32; 2], output: &Path, phase: &str, frames: &mut Vec<Value>) {
     let bounds = find_rect(tree, "ModalDialog").unwrap();
     assert!(bounds.x >= 0.0 && bounds.y >= 0.0 && bounds.x + bounds.width <= size[0] as f32 && bounds.y + bounds.height <= size[1] as f32);
-    for (_, node) in tree.iter().filter(|(_, node)| node.name.starts_with("AssetPackages") && matches!(&node.kind, WidgetKind::Button { .. })) {
+    for (_, node) in tree.iter().filter(|(_, node)| (node.name.starts_with("AssetPackages") || node.name == "CloseModalBtn") && matches!(&node.kind, WidgetKind::Button { .. })) {
         let id = node.name.as_str();
         if id == OPEN { continue; }
         assert!(ACTIONS.contains(&id), "unexpected package action {id}");
         let rect = node.computed_rect;
-        assert!(bounds.contains(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), "{id} is outside the dialog");
-        assert_eq!(crate::controls_ctx::hover_name(tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), id);
+        assert!(rect.width >= 20.0 && rect.height >= 20.0, "{id} is too small");
+        for (x, y) in [(2.0, 2.0), (rect.width - 2.0, 2.0), (rect.width * 0.5, rect.height * 0.5), (2.0, rect.height - 2.0), (rect.width - 2.0, rect.height - 2.0)] {
+            assert!(bounds.contains(rect.x + x, rect.y + y), "{id} is outside the dialog");
+            assert_eq!(crate::controls_ctx::hover_name(tree, rect.x + x, rect.y + y), id);
+        }
     }
     let text = label(tree, REPORT);
+    assert!(!text.starts_with('\n') && text.trim_end().lines().last().is_some_and(|line| line.starts_with("  ")), "{phase} splits a report section: {text:?}");
     let rect = find_rect(tree, REPORT).unwrap();
     assert!(crate::kit::wrapped_text_height(text, 12.0, FontKind::Sans, rect.width) <= rect.height);
     let image = format!("{phase}.png");

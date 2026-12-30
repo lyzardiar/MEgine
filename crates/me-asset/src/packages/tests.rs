@@ -10,10 +10,15 @@ const CACHE: &str = "Library/Packages";
 const INSTALLED: &str = "assets/Packages/demo.foo";
 const FILE: &str = "payload.txt";
 
-fn project() -> StagingDir {
+fn empty_project() -> StagingDir {
     let project = StagingDir::new(&std::env::temp_dir()).unwrap();
     write(&project.path().join("meproject.ron"), br#"(name: "Package test", engine_version: "2.0.0", startup_scene: "assets/scenes/Main.mscene")"#);
     fs::create_dir(project.path().join("assets")).unwrap();
+    project
+}
+
+fn project() -> StagingDir {
+    let project = empty_project();
     manifest(project.path(), json!({"demo.foo": "^1.0"}));
     project
 }
@@ -61,6 +66,25 @@ fn assert_pair(root: &Path, source: &Path, expected: &[u8]) {
 fn assert_uninstalled(root: &Path) {
     assert!(!root.join(INSTALLED).exists());
     assert!(!root.join(LOCK).exists());
+}
+
+#[test]
+fn preview_unconfigured_project_does_not_hide_recovery_files() {
+    let project = empty_project();
+    let root = project.path();
+    let status = preview(root, PreviewAction::Status).unwrap();
+    assert!(status.blockers.is_empty() && status.root_requirements.is_none(), "{status:?}");
+    assert!(!root.join("Packages").exists() && !root.join("Library").exists());
+    assert!(!preview(root, PreviewAction::Plan(Action::Install { offline: false })).unwrap().blockers.is_empty());
+
+    for (name, code) in [(".mengine-packages.pending", "transaction_pending"), (".mengine-packages-backup", "unexpected_backup")] {
+        let path = root.join("assets").join(name);
+        fs::write(&path, b"keep").unwrap();
+        let report = preview(root, PreviewAction::Status).unwrap();
+        assert!(report.blockers.iter().any(|blocker| blocker.code == code), "{report:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"keep");
+        fs::remove_file(path).unwrap();
+    }
 }
 
 #[test]

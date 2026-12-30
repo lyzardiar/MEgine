@@ -10,7 +10,12 @@ fn page(text: &str, width: f32, height: f32) -> &str {
     let mut ends: Vec<_> = sample.grapheme_indices(true).take(384).map(|(offset, ch)| offset + ch.len()).collect();
     if sample.len() < text.len() && ends.len() > 1 && ends.last() == Some(&sample.len()) { ends.pop(); }
     let fit = ends.partition_point(|&end| kit::wrapped_text_height(&sample[..end], 12.0, FontKind::Sans, width) <= height);
-    &sample[..ends[fit.saturating_sub(1)]]
+    let visible = &sample[..ends[fit.saturating_sub(1)]];
+    // Keep complete report sections together. Long sections still advance by grapheme.
+    if visible.len() < text.len() && let Some(end) = visible.rfind("\n\n") && end > 0 {
+        return &visible[..end + 2];
+    }
+    visible
 }
 
 fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, height: f32) -> UiNodeId {
