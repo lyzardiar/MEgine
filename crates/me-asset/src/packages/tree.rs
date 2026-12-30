@@ -1,4 +1,4 @@
-use super::{Locked, Outcome, Package, at, descriptor, limited};
+use super::{Locked, Outcome, Package, at, descriptor, limited, transaction};
 use crate::{AssetMeta, file::is_link, meta::{ASSET_META_SCHEMA_VERSION, compatible_importer, expected_importer, extract_legacy_guid}};
 use me_base::AssetGuid;
 use me_project::{StagingDir, open_plain_single_link_file};
@@ -147,28 +147,29 @@ pub(super) fn snapshot(package: &Package, root: &Path, target: Option<&Path>, gu
     Ok(hash.finalize().to_hex().to_string())
 }
 
-pub(super) fn prepare(registry: &Path, cache: &Path, dest: &Path, package: &Package, locked: Option<&Locked>, offline: bool, guids: &mut Identities) -> Outcome<String> {
+pub(super) fn prepare(registry: &Path, cache: &Path, dest: Option<&Path>, package: &Package, locked: Option<&Locked>, offline: bool, guids: &mut Identities) -> Outcome<(String, bool)> {
     let name = &package.name;
     if let Some(item) = locked {
         let cached = cache.join(&item.hash);
-        if cached.try_exists().map_err(at(&cached))? {
-            let hash = snapshot(package, &cached, Some(dest), guids)?;
+        if transaction::exists(&cached)? {
+            let hash = snapshot(package, &cached, dest, guids)?;
             if hash != item.hash { return Err(format!("cached package checksum mismatch: {name}")); }
-            return Ok(hash);
+            return Ok((hash, true));
         }
     }
     if offline { return Err(format!("offline package unavailable: {name} {}", package.version)); }
     if &descriptor(registry, name, &package.version)? != package { return Err(format!("package manifest changed: {name}")); }
     let source = registry.join(name).join(&package.version).join("assets");
-    let hash = snapshot(package, &source, Some(dest), guids)?;
+    let hash = snapshot(package, &source, dest, guids)?;
     if locked.is_some_and(|item| item.hash != hash) { return Err(format!("locked package checksum mismatch: {name}")); }
     let cached = cache.join(&hash);
-    if cached.try_exists().map_err(at(&cached))? {
+    let cached_exists = transaction::exists(&cached)?;
+    if cached_exists {
         if snapshot(package, &cached, None, &mut Identities::new())? != hash { return Err(format!("corrupt package cache: {name}")); }
-    } else {
+    } else if let Some(dest) = dest {
         let stage = StagingDir::new(cache).map_err(|err| err.to_string())?;
         if snapshot(package, dest, Some(stage.path()), &mut Identities::new())? != hash { return Err(format!("staged package changed: {name}")); }
         stage.publish(&cached).map_err(|err| err.to_string())?;
     }
-    Ok(hash)
+    Ok((hash, cached_exists))
 }

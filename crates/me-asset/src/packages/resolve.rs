@@ -29,6 +29,10 @@ fn parse_requirements<'a>(source: &'a str, dependencies: &'a Dependencies) -> Re
     }).collect()
 }
 
+pub(super) fn validate_roots(roots: &Dependencies) -> Result<(), String> {
+    parse_requirements("project", roots).map(|_| ())
+}
+
 impl<'a> Candidate<'a> {
     fn parse(package: &'a Package) -> Result<Self, String> {
         let version = Version::parse(&package.version).map_err(|error| format!("invalid version {:?} for package {:?}: {error}", package.version, package.name))?;

@@ -1,4 +1,4 @@
-use super::{Action, apply};
+use super::{Action, PreviewAction, apply, preview};
 use crate::{AssetMeta, ImporterKind};
 use me_project::{StagingDir, active_lock::{ActiveRole, SharedProjectLock}};
 use serde_json::{Value, json};
@@ -61,6 +61,119 @@ fn assert_pair(root: &Path, source: &Path, expected: &[u8]) {
 fn assert_uninstalled(root: &Path) {
     assert!(!root.join(INSTALLED).exists());
     assert!(!root.join(LOCK).exists());
+}
+
+#[test]
+fn preview_fresh_install_does_not_create_package_state() {
+    let project = project();
+    let root = project.path();
+    foo(root, "1.0.0", b"first");
+    let status = preview(root, PreviewAction::Status).unwrap();
+    assert!(status.blockers.is_empty(), "{:?}", status.blockers);
+    assert_eq!(status.root_requirements.unwrap()["demo.foo"], "^1.0");
+    assert!(status.locked_versions.is_none());
+    assert!(status.installed_versions.is_none());
+    assert!(status.planned_versions.is_none());
+
+    let report = preview(root, PreviewAction::Plan(Action::Install { offline: false })).unwrap();
+    assert!(report.blockers.is_empty(), "{:?}", report.blockers);
+    assert_eq!(report.planned_versions.unwrap()["demo.foo"], "1.0.0");
+    assert_eq!(report.missing_cache["demo.foo"], "1.0.0");
+    assert_eq!(report.differences[0].kind, "only_desired");
+    assert_eq!(report.changed, Some(true));
+    assert_uninstalled(root);
+    assert!(!root.join("assets/Packages").exists());
+    assert!(!root.join("Library").exists());
+
+    let offline = preview(root, PreviewAction::Plan(Action::Install { offline: true })).unwrap();
+    assert_eq!(offline.blockers[0].code, "selection");
+    assert!(!root.join("Library").exists());
+}
+
+#[test]
+fn preview_reports_update_rollback_and_missing_cache_without_writing() {
+    let project = project();
+    let root = project.path();
+    foo(root, "1.0.0", b"first");
+    install(root);
+    let next = foo(root, "1.1.0", b"next");
+    let target = root.join("assets/Packages");
+    let lock = fs::read(root.join(LOCK)).unwrap();
+    let marker = fs::read(target.join(super::MARKER)).unwrap();
+    let cache_count = fs::read_dir(root.join(CACHE)).unwrap().count();
+    let plan = preview(root, PreviewAction::Plan(Action::Update)).unwrap();
+    assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+    assert_eq!(plan.locked_versions.unwrap()["demo.foo"], "1.0.0");
+    assert_eq!(plan.installed_versions.unwrap()["demo.foo"], "1.0.0");
+    assert_eq!(plan.planned_versions.unwrap()["demo.foo"], "1.1.0");
+    assert_eq!(plan.differences[0].kind, "changed");
+    assert_eq!(fs::read(root.join(LOCK)).unwrap(), lock);
+    assert_eq!(fs::read(target.join(super::MARKER)).unwrap(), marker);
+    assert_eq!(fs::read_dir(root.join(CACHE)).unwrap().count(), cache_count);
+
+    apply(root, Action::Update).unwrap();
+    let lock = fs::read(root.join(LOCK)).unwrap();
+    let marker = fs::read(target.join(super::MARKER)).unwrap();
+    let rollback = preview(root, PreviewAction::Plan(Action::Rollback)).unwrap();
+    assert!(rollback.blockers.is_empty(), "{:?}", rollback.blockers);
+    assert_eq!(rollback.previous_versions.unwrap()["demo.foo"], "1.0.0");
+    assert_eq!(rollback.planned_versions.unwrap()["demo.foo"], "1.0.0");
+    assert!(rollback.missing_cache.is_empty());
+    assert_pair(root, &next, b"next");
+
+    fs::rename(root.join(CACHE), root.join("saved-cache")).unwrap();
+    let offline = preview(root, PreviewAction::Plan(Action::Install { offline: true })).unwrap();
+    assert_eq!(offline.missing_cache["demo.foo"], "1.1.0");
+    assert_eq!(offline.blockers[0].code, "offline_cache_missing");
+    let online = preview(root, PreviewAction::Plan(Action::Install { offline: false })).unwrap();
+    assert!(online.blockers.is_empty(), "{:?}", online.blockers);
+    assert_eq!(online.missing_cache["demo.foo"], "1.1.0");
+    assert_eq!(online.changed, Some(false));
+    assert!(!root.join(CACHE).exists());
+    assert_eq!(fs::read(root.join(LOCK)).unwrap(), lock);
+    assert_eq!(fs::read(target.join(super::MARKER)).unwrap(), marker);
+}
+
+#[test]
+fn preview_retains_versions_when_local_changes_or_pending_transactions_block_apply() {
+    let project = project();
+    let root = project.path();
+    foo(root, "1.0.0", b"first");
+    install(root);
+    let installed = root.join(INSTALLED).join(FILE);
+    write(&installed, b"local edit");
+    let pending = root.join("assets/.mengine-packages.pending");
+    write(&pending, b"pending fixture");
+
+    let status = preview(root, PreviewAction::Status).unwrap();
+    assert_eq!(status.installed_versions.unwrap()["demo.foo"], "1.0.0");
+    assert!(status.blockers.iter().any(|blocker| blocker.code == "installed"));
+    assert!(status.blockers.iter().any(|blocker| blocker.code == "transaction_pending"));
+    assert_eq!(fs::read(installed).unwrap(), b"local edit");
+    assert_eq!(fs::read(pending).unwrap(), b"pending fixture");
+}
+
+#[test]
+fn preview_blocks_same_version_drift_and_unsatisfied_requirements() {
+    let project = project();
+    let root = project.path();
+    let source = foo(root, "1.0.0", b"first");
+    install(root);
+    let lock = fs::read(root.join(LOCK)).unwrap();
+    write(&source, b"changed without a version bump");
+
+    let drift = preview(root, PreviewAction::Plan(Action::Update)).unwrap();
+    assert_eq!(drift.blockers[0].code, "version_drift");
+    assert_eq!(drift.planned_versions.unwrap()["demo.foo"], "1.0.0");
+    assert_eq!(fs::read(root.join(LOCK)).unwrap(), lock);
+    assert_eq!(fs::read(root.join(INSTALLED).join(FILE)).unwrap(), b"first");
+
+    manifest(root, json!({"demo.foo": "^2.0"}));
+    let conflict = preview(root, PreviewAction::Plan(Action::Update)).unwrap();
+    assert_eq!(conflict.blockers[0].code, "selection");
+    assert!(conflict.blockers[0].message.contains("version conflict"));
+    assert!(conflict.planned_versions.is_none());
+    assert_eq!(fs::read(root.join(LOCK)).unwrap(), lock);
 }
 
 #[test]

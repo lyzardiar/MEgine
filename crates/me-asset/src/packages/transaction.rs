@@ -3,7 +3,7 @@ use me_project::{DirectoryFileId, ProjectError, StagingDir, atomic_bytes_checked
 use serde::{Deserialize, Serialize};
 use std::{fs, io::ErrorKind, path::Path};
 
-fn exists(path: &Path) -> Outcome<bool> {
+pub(super) fn exists(path: &Path) -> Outcome<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
@@ -15,8 +15,7 @@ pub(super) fn optional(path: &Path) -> Outcome<Option<Vec<u8>>> {
     exists(path)?.then(|| limited(path, MAX_JSON)).transpose()
 }
 
-/// A missing whole package can be rebuilt. Never discard extra files, edits or partial trees.
-pub(super) fn installed(target: &Path) -> Outcome<Option<Installed>> {
+pub(super) fn read_installed(target: &Path) -> Outcome<Option<Installed>> {
     if !exists(target)? { return Ok(None); }
     tree::directory(target)?;
     let marker = target.join(MARKER);
@@ -24,6 +23,11 @@ pub(super) fn installed(target: &Path) -> Outcome<Option<Installed>> {
     let state: Installed = parse(&marker, &bytes)?;
     state.current.selected()?;
     if let Some(previous) = &state.previous { previous.selected()?; }
+    Ok(Some(state))
+}
+
+/// A missing whole package can be rebuilt. Never discard extra files, edits or partial trees.
+pub(super) fn verify_installed(target: &Path, state: &Installed) -> Outcome<()> {
     let mut guids = Default::default();
     for entry in fs::read_dir(target).map_err(at(target))? {
         let entry = entry.map_err(at(target))?;
@@ -34,7 +38,25 @@ pub(super) fn installed(target: &Path) -> Outcome<Option<Installed>> {
             return Err(format!("locally modified package: {name}"));
         }
     }
-    Ok(Some(state))
+    Ok(())
+}
+
+pub(super) fn installed(target: &Path) -> Outcome<Option<Installed>> {
+    let state = read_installed(target)?;
+    if let Some(state) = &state { verify_installed(target, state)?; }
+    Ok(state)
+}
+
+pub(super) fn check_pending(target: &Path) -> Outcome<()> {
+    let journal = target.with_file_name(JOURNAL);
+    if exists(&journal)? { return Err(format!("package transaction recovery pending: {}", journal.display())); }
+    Ok(())
+}
+
+pub(super) fn check_backup(target: &Path) -> Outcome<()> {
+    let backup = target.with_file_name(BACKUP);
+    if exists(&backup)? { return Err(format!("unexpected package backup: {}", backup.display())); }
+    Ok(())
 }
 
 const BACKUP: &str = ".mengine-packages-backup";
@@ -124,7 +146,7 @@ pub(super) fn recover(target: &Path, lock: &Path) -> Outcome<()> {
 
 pub(super) fn publish(stage: StagingDir, target: &Path, before: Option<&Installed>, lock: &Path, bytes: &[u8], recheck: impl Fn() -> Outcome<bool>) -> Outcome<()> {
     let backup = target.with_file_name(BACKUP);
-    if exists(&backup)? { return Err(format!("unexpected package backup: {}", backup.display())); }
+    check_backup(target)?;
     let replace = recheck()?;
     if installed(target)?.as_ref() != before { return Err("installed packages changed during installation".into()); }
     let transaction = Pending::record(&stage, target, lock, bytes)?;
