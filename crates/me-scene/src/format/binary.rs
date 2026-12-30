@@ -11,7 +11,7 @@ pub mod preview;
 mod mesh_textures_tests;
 pub use preview::{BinaryPreviewNode, read_binary_scene_preview};
 
-pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE99";
+pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCEN100";
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
     let output = encode_scene_bin(scene)?;
@@ -99,7 +99,7 @@ pub fn decode_scene_bin_with_diagnostics(
 #[cfg(test)]
 #[test]
 fn binary_decoder_rejects_legacy_versions() {
-    assert_eq!(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes(), SCENE_BIN_MAGIC);
+    assert_eq!(format!("MSCEN{SCENE_SCHEMA_VERSION}").as_bytes(), SCENE_BIN_MAGIC);
     for (bytes, expected) in [
         (b"MSCENE03".as_slice(), 3),
         (b"MSCENE25".as_slice(), 25),
@@ -108,13 +108,14 @@ fn binary_decoder_rejects_legacy_versions() {
         (b"MSCENE96".as_slice(), 96),
         (b"MSCENE97".as_slice(), 97),
         (b"MSCENE98".as_slice(), 98),
+        (b"MSCENE99".as_slice(), 99),
     ] {
         assert!(matches!(
             decode_scene_bin(bytes),
             Err(SceneFormatError::UnsupportedVersion(v)) if v == expected
         ));
     }
-    assert!(matches!(decode_scene_bin(b"MSCENE99"), Err(SceneFormatError::Binary(_))));
+    assert!(matches!(decode_scene_bin(SCENE_BIN_MAGIC), Err(SceneFormatError::Binary(_))));
     assert!(matches!(decode_scene_bin(b"MSCENEXX"), Err(SceneFormatError::Binary(_))));
     assert!(matches!(decode_scene_bin(b"NOTSCENE"), Err(SceneFormatError::Binary(_))));
 }

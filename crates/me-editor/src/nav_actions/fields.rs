@@ -2,7 +2,7 @@ use super::{edit_surface, surface};
 use crate::state::{EditorState, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::Entity;
-use me_scene::{NavAgent3D, NavBakeSettings3D, NavMeshSurface3D};
+use me_scene::{NavAgent3D, NavBakeSettings3D, NavMeshObstacle3D, NavMeshSurface3D};
 use winit::keyboard::KeyCode;
 
 const BAKE_FIELDS: [&str; 7] = ["NavField_AgentRadius", "NavField_AgentHeight", "NavField_MaxSlope", "NavField_StepHeight", "NavField_CellSize", "NavField_CellHeight", "NavField_MinRegionArea"];
@@ -11,7 +11,7 @@ const AGENT_FIELDS: [&str; 5] = ["NavAgent_Speed", "NavAgent_Accel", "NavAgent_A
 pub(super) fn owner<'a>(id: &'a str, state: &EditorState, app: &App) -> (&'a str, Option<Entity>) {
     if let Some((name, bits)) = id.rsplit_once('@') { return (name, bits.parse().ok().and_then(Entity::try_from_bits)); }
     let target = if id.starts_with("NavAdd") && state.open_menu == OpenMenu::AddComponent { state.inspected_entity() }
-        else if id.starts_with("NavAgent") || id.starts_with("NavAdd") { state.selected } else { surface(app, state) };
+        else if id.starts_with("NavAgent") || id.starts_with("NavObstacle") || id.starts_with("NavAdd") { state.selected } else { surface(app, state) };
     (id, target)
 }
 
@@ -45,6 +45,15 @@ fn agent_number<'a>(id: &str, agent: &'a mut NavAgent3D) -> Option<&'a mut f32> 
         "NavAgent_AngularSpeed" => Some(&mut agent.angular_speed_deg),
         "NavAgent_StoppingDist" => Some(&mut agent.stopping_distance),
         "NavAgent_BaseOffset" => Some(&mut agent.base_offset),
+        _ => None,
+    }
+}
+
+fn obstacle_number<'a>(id: &str, obstacle: &'a mut NavMeshObstacle3D) -> Option<&'a mut f32> {
+    let (group, axis) = axis(id)?;
+    match group {
+        "NavObstacleCenter" => Some(&mut obstacle.center[axis]),
+        "NavObstacleSize" => Some(&mut obstacle.size[axis]),
         _ => None,
     }
 }
@@ -83,6 +92,9 @@ pub(super) fn begin(state: &mut EditorState, app: &App, id: &str) -> bool {
             let value = if name.starts_with("NavAgent") {
                 let mut agent = *app.world.get::<NavAgent3D>(e)?;
                 agent_number(name, &mut agent).map(|v| *v)
+            } else if name.starts_with("NavObstacle") {
+                let mut obstacle = *app.world.get::<NavMeshObstacle3D>(e)?;
+                obstacle_number(name, &mut obstacle).copied()
             } else {
                 let mut settings = app.world.get::<NavMeshSurface3D>(e)?.settings;
                 bake_number(name, &mut settings).map(|v| *v)
@@ -92,13 +104,14 @@ pub(super) fn begin(state: &mut EditorState, app: &App, id: &str) -> bool {
         })
     };
     let Some(value) = value else { return false; };
-    if state.is_playing || name.starts_with("NavAgent_") && field_owner.is_some_and(|e| !super::surface_editable(state, app, e)) { return true; }
+    if state.is_playing || (name.starts_with("NavAgent_") || name.starts_with("NavObstacle")) && field_owner.is_some_and(|e| !super::surface_editable(state, app, e)) { return true; }
     state.nav.error = None;
     state.nav.error_field = None;
+    crate::name_edit::clear(state);
     state.nav.field_owner = field_owner;
     state.focused_input = FocusedInput::InspectorCanvas;
     state.numeric_field = Some(id.to_owned());
-    state.numeric_draft = if name.starts_with("NavAgent_") { value.to_string() } else { format!("{value:.4}") };
+    state.numeric_draft = if name.starts_with("NavAgent_") || name.starts_with("NavObstacle") { value.to_string() } else { format!("{value:.4}") };
     state.canvas_replace_draft = true;
     true
 }
@@ -107,6 +120,7 @@ pub(crate) fn finish_field(state: &mut EditorState, app: &mut App, apply: bool) 
     if state.focused_input != FocusedInput::InspectorCanvas || !state.numeric_field.as_deref().is_some_and(is_field) { return false; }
     let id = state.numeric_field.take().unwrap();
     state.nav.scrub = None;
+    crate::name_edit::clear(state);
     let name = id.split('@').next().unwrap_or(&id);
     let entity = state.nav.field_owner.take();
     let draft = std::mem::take(&mut state.numeric_draft);
@@ -136,6 +150,15 @@ pub(crate) fn finish_field(state: &mut EditorState, app: &mut App, apply: bool) 
                     crate::inspector_nav::edit_agent(state, app, entity, Some(agent), "Edit NavMesh Agent 3D");
                 }
             }
+        } else if name.starts_with("NavObstacle") {
+            if let Some(mut obstacle) = app.world.get::<NavMeshObstacle3D>(entity).copied() && let Some(field) = obstacle_number(name, &mut obstacle) {
+                *field = value;
+                if obstacle.is_valid() { crate::inspector_nav::edit_obstacle(state, app, entity, Some(obstacle), "Edit NavMesh Obstacle 3D"); }
+                else {
+                    state.nav.error = Some("Center must be finite and size must be finite and positive.".into());
+                    state.nav.error_field = Some(id);
+                }
+            }
         } else if let Some(mut surface) = app.world.get::<NavMeshSurface3D>(entity).cloned() && let Some(field) = bake_number(name, &mut surface.settings) {
             *field = value;
             if let Err((field, message)) = validate(surface.settings) {
@@ -150,7 +173,7 @@ pub(crate) fn finish_field(state: &mut EditorState, app: &mut App, apply: bool) 
 pub(crate) fn is_field(id: &str) -> bool {
     let base = id.split('@').next().unwrap_or(id);
     BAKE_FIELDS.contains(&base) || AGENT_FIELDS.contains(&base) || axis(base).is_some_and(|(group, _)| {
-        matches!(group, "NavField_BoundsMin" | "NavField_BoundsMax" | "NavPreviewStart" | "NavPreviewGoal" | "NavPreviewExtents")
+        matches!(group, "NavField_BoundsMin" | "NavField_BoundsMax" | "NavPreviewStart" | "NavPreviewGoal" | "NavPreviewExtents" | "NavObstacleCenter" | "NavObstacleSize")
     })
 }
 
@@ -186,7 +209,13 @@ pub(crate) fn scrub_motion(state: &mut EditorState, x: f32, fine: bool) -> bool 
     let Some((origin, initial)) = state.nav.scrub else { return false; };
     let field = state.numeric_field.as_deref().unwrap_or_default().split('@').next().unwrap_or_default();
     let step = if field == "NavAgent_AngularSpeed" { 1.0 } else { 0.02 };
-    let limit = match field { "NavAgent_Accel" => 0.01, "NavAgent_BaseOffset" => f32::MIN, _ => 0.0 };
+    let limit = match field {
+        "NavAgent_Accel" => 0.01,
+        "NavAgent_BaseOffset" => f32::MIN,
+        _ if field.starts_with("NavObstacleCenter") => f32::MIN,
+        _ if field.starts_with("NavObstacleSize") => initial.min(0.01).max(f32::MIN_POSITIVE),
+        _ => 0.0,
+    };
     let value = initial + (x - origin) * step * if fine { 0.1 } else { 1.0 };
     let value = if field == "NavAgent_BaseOffset" { value.clamp(-100.0, 100.0) } else { value.max(limit) };
     state.numeric_draft = value.to_string();

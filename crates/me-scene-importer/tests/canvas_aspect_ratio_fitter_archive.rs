@@ -157,14 +157,14 @@ fn ar08_new_ron_bin_and_prefab_preserve_authored_modes_ratios_and_rectangles() {
     let mut log = TransactionLog::default();
     let ron = scratch.join("fitted.mscene.ron");
     let bin = scratch.join("fitted.mscene.bin");
-    let current_magic = format!("MSCENE{SCENE_SCHEMA_VERSION:02}");
+    let current_magic = me_scene::format::SCENE_BIN_MAGIC;
     for mode in [Mode::None, Mode::WidthControlsHeight, Mode::HeightControlsWidth, Mode::FitInParent, Mode::EnvelopeParent] {
         let authored = fitter(mode, RATIO);
         apply(&mut log, &mut world, vec![edit(owner, Some(authored))]).unwrap();
         let scene = capture_scene_document(&mut world, "Aspect ratio archive");
         save_scene_ron(&ron, &scene).unwrap();
         save_scene_bin(&bin, &scene).unwrap();
-        assert!(fs::read(&bin).unwrap().starts_with(current_magic.as_bytes()));
+        assert!(fs::read(&bin).unwrap().starts_with(current_magic));
         for decoded in [load_scene_ron(&ron).unwrap(), load_scene_bin(&bin).unwrap()] {
             assert_eq!(record(&decoded.entities, ASPECT_CHILD).aspect_ratio_fitter, Some(authored));
             assert_eq!(record(&decoded.entities, ASPECT_CHILD).rect_transform, Some(author_rect()));

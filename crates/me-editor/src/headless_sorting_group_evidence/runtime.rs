@@ -293,6 +293,10 @@ pub(super) fn legacy(root: &Path, out: &Path) -> Result {
     for path in files {
         let bytes = fs::read(&path)?;
         let (version, document) = match path.extension().and_then(|ext| ext.to_str()) {
+            Some("bin") if bytes.starts_with(me_scene::format::SCENE_BIN_MAGIC) => {
+                binary_versions.insert(me_scene::SCENE_SCHEMA_VERSION);
+                (me_scene::SCENE_SCHEMA_VERSION, me_scene::load_scene_bin(&path))
+            }
             Some("bin") if bytes.starts_with(b"MSCENE") => {
                 let version = std::str::from_utf8(bytes.get(6..8).ok_or("truncated MSCENE header")?)?.parse::<u32>()?;
                 binary_versions.insert(version);

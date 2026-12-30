@@ -95,7 +95,7 @@ fn legacy_variant(run: &mut Replay<'_>, name: &str, ron_fixture: &[u8], bin_fixt
             run.steps.push(json!({"id": format!("{label}-archive-{suffix}"), "input": path, "fixture": format!("{FIXTURES}/{fixture}.mscene.{encoding}"),
                 "output": current, "old_binary_magic": "MSCENE33", "current_binary_magic": magic, "schema_version": SCENE_SCHEMA_VERSION,
                 "decoded": expected, "captured": authored, "resaved": archive, "reopened": restored}));
-            ensure(magic.starts_with("MSCENE") && magic != "MSCENE33" && authored == expected && archive == expected && restored == expected,
+            ensure(magic.as_bytes() == me_scene::format::SCENE_BIN_MAGIC && authored == expected && archive == expected && restored == expected,
                 || format!("{label}: legacy collider fields changed during {suffix} save/reopen"))?;
         }
     }

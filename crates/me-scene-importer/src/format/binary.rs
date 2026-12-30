@@ -1,4 +1,4 @@
-//! Versioned binary scene reader supporting current (`MSCENE99`) and legacy (`MSCENE03`–`MSCENE98`, v2) archives.
+//! Versioned binary scene reader supporting current (`MSCEN100`) and legacy (`MSCENE03`–`MSCENE99`, v2) archives.
 
 use super::{
     SceneAsset, SceneFormatError, SceneLoadDiagnostics, legacy,
@@ -9,6 +9,7 @@ pub use crate::preview::{self, read_binary_scene_preview};
 pub use me_scene::format::{encode_scene_bin, save_scene_bin};
 use std::path::Path;
 
+pub(crate) const SCENE_BIN_MAGIC_V99: &[u8; 8] = b"MSCENE99";
 pub(crate) const SCENE_BIN_MAGIC_V98: &[u8; 8] = b"MSCENE98";
 pub(crate) const SCENE_BIN_MAGIC_V97: &[u8; 8] = b"MSCENE97";
 pub(super) const SCENE_BIN_MAGIC_V96: &[u8; 8] = b"MSCENE96";
@@ -146,6 +147,7 @@ pub fn decode_scene_bin_with_diagnostics(
         aligned.as_slice()
     };
 
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V99) { return upgrade_scene(legacy::decode_bin_v99(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V98) { return upgrade_scene(legacy::decode_bin_v98(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V97) { return upgrade_scene(legacy::decode_bin_v97(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V96) { return upgrade_scene(legacy::decode_bin_v96(payload)?); }
@@ -259,7 +261,7 @@ pub fn decode_scene_bin_with_diagnostics(
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V5) { return upgrade_scene(legacy::decode_bin_v5(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V4) { return upgrade_scene(legacy::decode_bin_v4(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V3) { return upgrade_scene(legacy::decode_bin_v3(payload)?); }
-    if bytes.starts_with(b"MSCENE") {
+    if bytes.starts_with(b"MSCEN") {
         return Err(SceneFormatError::Binary("unknown MSCENE archive header".into()));
     }
     upgrade_scene(legacy::decode_bin_v2(bytes)?)

@@ -91,6 +91,7 @@ impl Plugin for NavigationPlugin3D {
     fn build(&self, app: &mut App) {
         app.world.register_component::<NavMeshSurface3D>();
         app.world.register_component::<NavMeshLink3D>();
+        app.world.register_component::<crate::NavMeshObstacle3D>();
         app.world.register_component::<NavAgent3D>();
     }
 }

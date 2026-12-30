@@ -934,7 +934,7 @@ impl EditorInputController {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());
             return;
         }
-        if crate::nav_actions::begin_scrub(state, app, &name, self.cursor_px[0]) || matches!(name.as_str(), "NavAddSurfaceBtn" | "NavAddAgentBtn" | "NavAddLinkBtn") && crate::nav_actions::command(&name, state, app, renderer.as_deref()) { return; } else if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
+        if crate::nav_actions::begin_scrub(state, app, &name, self.cursor_px[0]) || matches!(name.as_str(), "NavAddSurfaceBtn" | "NavAddAgentBtn" | "NavAddLinkBtn" | "NavAddObstacleBtn") && crate::nav_actions::command(&name, state, app, renderer.as_deref()) { return; } else if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
         if name == crate::project_panel::favorites::ADD_SELECTED {
             if crate::project_panel::favorites::pointer_context_current(tree, state) {
                 handle_unity_command(&name, state, app, renderer.as_deref_mut());

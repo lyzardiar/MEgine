@@ -34,7 +34,7 @@ pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("ui_navigation", "UiNavigation"), ("ui_canvas_group", "CanvasGroup"), ("ui_slider", "UiSlider"), ("ui_scrollbar", "UiScrollbar"),
     ("aspect_ratio_fitter", "AspectRatioFitter"),
     ("ui_toggle", "UiToggle"), ("ui_dropdown", "UiDropdown"), ("ui_input_field", "UiInputField"), ("ui_scroll_rect", "ScrollRect"), ("ui_rect_mask_2d", "RectMask2D"),
-    ("navmesh_surface_3d", "NavSurface3D"), ("navmesh_link_3d", "NavLink3D"), ("nav_agent_3d", "NavAgent3D"),
+    ("navmesh_surface_3d", "NavSurface3D"), ("navmesh_link_3d", "NavLink3D"), ("navmesh_obstacle_3d", "NavObstacle3D"), ("nav_agent_3d", "NavAgent3D"),
     ("rigid_body_3d", "RigidBody"), ("collider_3d", "Collider"), ("character_controller_3d", "CharacterController3D"),
     ("fixed_joint_3d", "FixedJoint3D"), ("hinge_joint_3d", "HingeJoint3D"),
 ];
@@ -77,6 +77,12 @@ const PHYSICS_FIELDS: &[(&str, &[&str])] = &[
     ("hinge_joint_3d.reference_angle_deg", &["Input_Hj3dRefAngle"]), ("hinge_joint_3d.use_limits", &["Chk_Hj3dUseLimits"]),
     ("hinge_joint_3d.limits", &["Input_Hj3dLimitMin", "Input_Hj3dLimitMax"]), ("hinge_joint_3d.use_motor", &["Chk_Hj3dUseMotor"]),
     ("hinge_joint_3d.motor", &["Input_Hj3dMotorSpeed", "Input_Hj3dMotorTorque"]),
+];
+
+const OBSTACLE_FIELDS: &[(&str, &[&str])] = &[
+    ("navmesh_obstacle_3d.enabled", &["NavObstacleEnabledToggle"]),
+    ("navmesh_obstacle_3d.center", &["NavObstacleCenter_X", "NavObstacleCenter_Y", "NavObstacleCenter_Z"]),
+    ("navmesh_obstacle_3d.size", &["NavObstacleSize_X", "NavObstacleSize_Y", "NavObstacleSize_Z"]),
 ];
 
 const AGENT_FIELDS: &[(&str, &str)] = &[
@@ -379,6 +385,7 @@ pub(super) fn panel_target(name: &str) -> bool {
 pub(super) fn field_controls(key: &str, entity: Entity) -> Vec<String> {
     if let Some(anchor) = crate::rig_3d::prefab_anchor(key) { return vec![anchor.into()]; }
     if canvas_assets::is_field(key) { return canvas_assets::controls(key); }
+    if let Some((_, controls)) = OBSTACLE_FIELDS.iter().find(|(field, _)| *field == key) { return controls.iter().map(|control| format!("{control}@{}", entity.to_bits())).collect(); }
     if let Some((_, control)) = AGENT_FIELDS.iter().find(|(field, _)| *field == key) { return vec![format!("{control}@{}", entity.to_bits())]; }
     if key == "collider_material_3d" { return vec!["Btn_Col3dMaterialPick".into()]; }
     if matches!(key, "collider_geometry_3d" | "collider_geometry_3d.shape") { return vec!["Fold_P3Geometry".into(), "ColShapePickBtn".into()]; }
@@ -439,7 +446,7 @@ pub(super) fn is_whole(key: &str) -> bool {
 
 fn marks_control_directly(key: &str) -> bool {
     crate::rig_3d::prefab_anchor(key).is_some() || key == "collider_geometry_3d.shape" || crate::inspector_components::physics_3d::advanced::prefab_controls(key).is_some()
-        || PHYSICS_FIELDS.iter().chain(sprite_bindings::FIELDS).any(|(field, _)| *field == key) || AGENT_FIELDS.iter().any(|(field, _)| *field == key)
+        || PHYSICS_FIELDS.iter().chain(sprite_bindings::FIELDS).any(|(field, _)| *field == key) || AGENT_FIELDS.iter().any(|(field, _)| *field == key) || OBSTACLE_FIELDS.iter().any(|(field, _)| *field == key)
 }
 
 pub(super) fn supports_list_apply(key: &str) -> bool {
@@ -455,7 +462,7 @@ fn row_toggle(key: &str) -> bool {
     key.ends_with(".@enabled") || matches!(key, "mesh.enabled" | "rigid_body_2d.enabled" | "collider_2d.enabled" | "buoyancy_effector_2d.enabled" | "sprite_shape_2d.enabled"
         | "ui_mask.enabled" | "ui_shadow.enabled" | "ui_outline.enabled" | "layout_group.enabled" | "layout_group.child_alignment" | "ui_rect_mask_2d.enabled" | "ui_scroll_rect.enabled"
         | "ui_scroll_rect.horizontal" | "ui_scroll_rect.vertical" | "ui_input_field.interactable" | "ui_input_field.read_only"
-        | "ui_slider.interactable" | "ui_toggle.interactable" | "ui_scrollbar.interactable" | "ui_toggle_group.enabled" | "ui_dropdown.interactable")
+        | "ui_slider.interactable" | "ui_toggle.interactable" | "ui_scrollbar.interactable" | "ui_toggle_group.enabled" | "ui_dropdown.interactable" | "navmesh_obstacle_3d.enabled")
 }
 
 fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
@@ -706,7 +713,7 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
             .into_iter().chain(slot.fields.iter().map(move |field| format!("scripts.{id}.{}", field.name)))
     }).collect::<Vec<_>>();
     let controls = tree.iter().map(|(id, node)| (node.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
-    let keys = FIELDS.iter().chain(PHYSICS_FIELDS).chain(authoring_2d::FIELDS).chain(sprite_bindings::FIELDS).map(|(key, _)| *key)
+    let keys = FIELDS.iter().chain(PHYSICS_FIELDS).chain(authoring_2d::FIELDS).chain(sprite_bindings::FIELDS).chain(OBSTACLE_FIELDS).map(|(key, _)| *key)
         .chain(AGENT_FIELDS.iter().map(|(key, _)| *key)).chain(script_keys.iter().map(String::as_str))
         .chain(me_scene::physics_3d_inspector::COMPONENTS.iter().flat_map(|component| component.fields.iter().map(|field| field.key)));
     let mut occupied = std::collections::HashSet::new();

@@ -76,13 +76,20 @@ pub fn prepare_scene_prefabs(project: &Path, scene: &mut SceneAsset) -> Result<(
     Ok(())
 }
 
+/// Decode a scene from an absolute path checked by the scene switch.
+pub type SceneLoader = fn(&Path) -> Result<SceneAsset, crate::format::SceneFormatError>;
+
 pub fn read_target(project: &Path, relative: &Path) -> me_project::Result<SceneAsset> {
+    read_target_with_loaders(project, relative, crate::load_scene_bin, crate::load_scene_ron)
+}
+
+fn read_target_with_loaders(project: &Path, relative: &Path, load_bin: SceneLoader, load_ron: SceneLoader) -> me_project::Result<SceneAsset> {
     let absolute = contained_file(project, relative, "SceneFileMissing")?;
     let corrupt = |error: &dyn std::fmt::Display| ProjectError::at("SceneCorruptOrUnsupported", relative, error);
     let scene = if relative.to_string_lossy().ends_with(".mscene.bin") {
-        crate::load_scene_bin(&absolute)
+        load_bin(&absolute)
     } else if relative.to_string_lossy().ends_with(".mscene.ron") {
-        crate::load_scene_ron(&absolute)
+        load_ron(&absolute)
     } else {
         return Err(corrupt(&"expected an .mscene.ron or .mscene.bin scene"));
     };
@@ -136,6 +143,7 @@ struct PendingChange {
 
 fn prepare_change(
     world: &mut World, request: SceneSwitchTarget,
+    load_target: impl FnOnce(&Path, &Path) -> me_project::Result<SceneAsset>,
     preflight: impl FnOnce(&mut World, &Path, &Path, SceneChangeKind) -> Result<(), String>,
 ) -> me_project::Result<Option<PendingChange>> {
     let runtime = world.get_non_send::<RuntimeScenes>().expect("scene switch requires an active runtime");
@@ -179,7 +187,7 @@ fn prepare_change(
         }
     }
     let corrupt = |error: &dyn std::fmt::Display| ProjectError::at("SceneCorruptOrUnsupported", relative, error);
-    let source = read_target(&project, relative)?;
+    let source = load_target(&project, relative)?;
     let materials = crate::physics_material_2d::RuntimeSource::prepare_switch(world, &project, Some(&source)).map_err(|error| corrupt(&error))?;
     let scene = instances::PreparedScene::new(world, source, is_additive).map_err(|error| corrupt(&error))?;
     let mut scratch = World::new();
@@ -214,9 +222,20 @@ pub fn apply_pending_with(
     teardown: impl FnOnce(&mut World, SceneChangeKind, &Path, Option<&SceneAsset>),
     ready: impl FnOnce(&mut World, &Path, SceneChangeKind),
 ) -> Option<SceneChangeKind> {
+    apply_pending_with_loaders(world, crate::load_scene_bin, crate::load_scene_ron, preflight, teardown, ready)
+}
+
+/// Let hosts supply scene decoders while keeping path checks, Prefab preparation and transaction handling here.
+pub fn apply_pending_with_loaders(
+    world: &mut World, load_bin: SceneLoader, load_ron: SceneLoader,
+    preflight: impl FnOnce(&mut World, &Path, &Path, SceneChangeKind) -> Result<(), String>,
+    teardown: impl FnOnce(&mut World, SceneChangeKind, &Path, Option<&SceneAsset>),
+    ready: impl FnOnce(&mut World, &Path, SceneChangeKind),
+) -> Option<SceneChangeKind> {
     let request = world.get_resource_mut::<SceneSwitchQueue>()?.take_request()?;
     world.get_non_send::<RuntimeScenes>()?;
-    let PendingChange { project, asset_revision, change, materials } = match prepare_change(world, request, preflight) {
+    let load_target = |project: &Path, relative: &Path| read_target_with_loaders(project, relative, load_bin, load_ron);
+    let PendingChange { project, asset_revision, change, materials } = match prepare_change(world, request, load_target, preflight) {
         Ok(prepared) => prepared?,
         Err(error) => {
             tracing::warn!(%error, "scene switch preflight failed");

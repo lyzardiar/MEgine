@@ -82,24 +82,29 @@ struct LinkInput {
     world_transform: Option<[u32; 12]>,
 }
 
+pub(super) fn live_hierarchy_pose(world: &World, entity: Entity) -> (Option<Affine3A>, bool) {
+    let mut affine = world.get::<LocalTransform>(entity).map_or(Affine3A::IDENTITY, LocalTransform::to_affine);
+    let mut hierarchy_active = true;
+    let mut cursor = Some(entity);
+    let mut remaining = world.entities().len();
+    let world_transform = loop {
+        let Some(node) = cursor else { break Some(affine) };
+        if world.get_entity(node).is_err() { break Some(affine); }
+        let Some(left) = remaining.checked_sub(1) else { hierarchy_active = false; break None };
+        remaining = left;
+        hierarchy_active &= world.get::<SceneActive>(node).is_none_or(|active| active.0);
+        if node != entity {
+            if let Some(local) = world.get::<LocalTransform>(node) { affine = local.to_affine() * affine; }
+        }
+        cursor = world.get::<ParentEntity>(node).map(|parent| parent.0);
+    };
+    (world_transform, hierarchy_active)
+}
+
 impl LinkInput {
     fn read(world: &World, entity: Entity, link: NavMeshLink3D) -> Option<Self> {
         world.get_entity(entity).ok()?;
-        let mut affine = world.get::<LocalTransform>(entity).map_or(Affine3A::IDENTITY, LocalTransform::to_affine);
-        let mut hierarchy_active = true;
-        let mut cursor = Some(entity);
-        let mut remaining = world.entities().len();
-        let world_transform = loop {
-            let Some(node) = cursor else { break Some(affine) };
-            if world.get_entity(node).is_err() { break Some(affine); }
-            let Some(left) = remaining.checked_sub(1) else { hierarchy_active = false; break None };
-            remaining = left;
-            hierarchy_active &= world.get::<SceneActive>(node).is_none_or(|active| active.0);
-            if node != entity {
-                if let Some(local) = world.get::<LocalTransform>(node) { affine = local.to_affine() * affine; }
-            }
-            cursor = world.get::<ParentEntity>(node).map(|parent| parent.0);
-        };
+        let (world_transform, hierarchy_active) = live_hierarchy_pose(world, entity);
         let transform_point = |local| {
             let point = Vec3::from_array(local);
             if !point.is_finite() { return None; }

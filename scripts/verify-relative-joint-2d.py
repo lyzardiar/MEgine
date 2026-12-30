@@ -223,8 +223,9 @@ def validate_report(report, project, role, sha_exe, commit):
         if ext == "bin":
             with (project/path).open("rb") as stream:
                 magic = stream.read(8).decode("ascii")
-            require(provenance["format"] == magic and magic == f"MSCENE{provenance['schema_version']:02}"
-                    and provenance["schema_version"] > 69, f"{case}: expected current Cook binary")
+            version = provenance["schema_version"]
+            expected_magic = f"MSCENE{version:02}" if version < 100 else f"MSCEN{version:03}"
+            require(provenance["format"] == magic and magic == expected_magic and version > 69, f"{case}: expected current Cook binary")
         else:
             require(provenance["format"] == "RON", f"{case}: expected author RON")
             if case.startswith("RJ-08"):

@@ -106,7 +106,7 @@ fn valid_bytes(file: &WebFileEntry, mut input: impl Read) -> io::Result<bool> {
     if file.path == WEB_WASM || file.path.ends_with(".mscene.bin") {
         let mut header = [0; 8];
         input.read_exact(&mut header)?;
-        let valid = if file.path == WEB_WASM { &header == b"\0asm\x01\0\0\0" } else { header.starts_with(b"MSCENE") };
+        let valid = if file.path == WEB_WASM { &header == b"\0asm\x01\0\0\0" } else { &header == me_scene::format::SCENE_BIN_MAGIC || header.starts_with(b"MSCENE") };
         if !valid || remaining <= 8 { return Ok(false); }
         hash.update(&header);
         remaining -= 8;

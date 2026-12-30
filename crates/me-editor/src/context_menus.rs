@@ -247,7 +247,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     } else {
         owner.is_some_and(|owner| blocked.is_empty() && !bound && match kind {
             CompKind::MeshFilter => app.world.get::<me_render::SkinnedMesh3D>(owner).is_none(),
-            CompKind::NavSurface3D | CompKind::NavAgent3D => crate::nav_actions::surface_editable(state, app, owner),
+            CompKind::NavSurface3D | CompKind::NavAgent3D | CompKind::NavObstacle3D => crate::nav_actions::surface_editable(state, app, owner),
             CompKind::NavLink3D => crate::nav_actions::link::editable(state, app, owner),
             _ => true,
         })
@@ -255,7 +255,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     let reason = if !blocked.is_empty() { blocked }
         else if bound { "Required by Skinned Mesh 3D" }
         else if !editable { "Component is read-only" }
-        else if matches!(kind, CompKind::NavSurface3D | CompKind::NavAgent3D) { state.inspected_entity().map_or("Select an object", |owner| crate::nav_actions::surface_remove_reason(state, app, owner)) }
+        else if matches!(kind, CompKind::NavSurface3D | CompKind::NavAgent3D | CompKind::NavObstacle3D) { state.inspected_entity().map_or("Select an object", |owner| crate::nav_actions::surface_remove_reason(state, app, owner)) }
         else if kind == CompKind::NavLink3D && state.inspected_entity().is_some_and(|owner| crate::inspector_panel::prefab::prefab_ops::child_locked(app, owner)) { "Prefab component is locked" }
         else if multiple || !components::handles(kind) { multi_components::remove_reason(state, app, kind) }
         else { owner.map_or("", |owner| components::remove_reason(state, app, owner, kind)) };

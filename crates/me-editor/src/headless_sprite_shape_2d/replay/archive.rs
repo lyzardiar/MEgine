@@ -122,7 +122,7 @@ pub(super) fn legacy(editor: &mut Editor) -> Result<Value> {
     let version = editor.state.project_root.join(PACK).join("scenes/LegacyMigrated.mscene.bin");
     save_scene_bin(&version, &migrated)?;
     let current = me_scene::SCENE_SCHEMA_VERSION;
-    let magic = format!("MSCENE{current}");
+    let magic = std::str::from_utf8(me_scene::format::SCENE_BIN_MAGIC).expect("ASCII scene archive magic");
     require(migrated.schema_version == current && migrated.entities.iter().all(|record| record.sprite_shape_2d.is_none())
         && fs::read(&version)?.starts_with(magic.as_bytes()) && load_scene_bin(&version)? == migrated, format!("MSCENE72 migration did not round-trip through {magic}"))?;
     Ok(json!({"legacy_ron_diff_bytes": 0, "binary_from": 72, "binary_to": current}))

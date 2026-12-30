@@ -171,7 +171,7 @@ pub(super) fn toggle(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn number(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, owner: Option<Entity>, id: &str, title: &str, value: f32, w: f32, editable: bool) {
-    let scrub = editable && id.starts_with("NavAgent_");
+    let scrub = editable && (id.starts_with("NavAgent_") || id.starts_with("NavObstacle"));
     let row = if w < 280.0 || scrub {
         let row = tree.spawn(format!("{id}::row"), WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 2.0, ..Default::default() });
         let label = if scrub {
@@ -193,8 +193,7 @@ pub(super) fn number(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, o
     if invalid { style.border_color = pk::ERR; } else if focused { style.border_color = pk::PINK; }
     tree.set_style(input, style);
     let value = if focused {
-        tree.spawn(format!("{id}::draft"), WidgetKind::TextInput { value: state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: state.ime_preedit.clone() },
-            UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(22.0), text_color: pk::HI, font_size: 12.0, ..Default::default() })
+        insp_widgets::number_display::line(tree, id, "draft", "", crate::name_edit::display(state), 22.0, 12.5)
     } else { kit::text_grow(tree, format!("{id}::value"), &format!("{value:.4}"), 12.0, if editable { pk::HI } else { pk::MUTED }, FontKind::Sans) };
     tree.add_child(input, value);
     gate(tree, input, editable);

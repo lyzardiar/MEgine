@@ -12,7 +12,7 @@ use me_base::Vec3;
 use me_ecs::{Entity, WorldTransform};
 use me_nav::{NavBakeError, NavBakeSettings3D};
 use me_render::SceneRenderer;
-use me_scene::{NavAgent3D, NavMeshRegistry3D, NavMeshSurface3D, SceneStatic};
+use me_scene::{NavAgent3D, NavMeshObstacle3D, NavMeshRegistry3D, NavMeshSurface3D, SceneStatic};
 use me_scene::transaction::{CanvasComponentEdit, CanvasSpawn, SceneOp, TransactionBatch};
 use std::{cell::{Cell, RefCell}, time::{Duration, Instant}};
 
@@ -122,6 +122,7 @@ pub(crate) fn component_menu(app: &App, state: &EditorState, target: Option<Enti
     submenu("comp-ai", None, "AI", vec![
         entry("NavAddSurfaceBtn", "NavMesh Surface 3D", target.is_some_and(|e| app.world.get::<NavMeshSurface3D>(e).is_some())),
         entry("NavAddAgentBtn", "NavMesh Agent 3D", target.is_some_and(|e| app.world.get::<NavAgent3D>(e).is_some())),
+        entry("NavAddObstacleBtn", "NavMesh Obstacle 3D", target.is_some_and(|e| app.world.get::<NavMeshObstacle3D>(e).is_some())),
         item_ex("NavAddLinkBtn", None, "NavMesh Link 3D", link_reason, link_reason.is_empty(), false),
     ])
 }
@@ -212,8 +213,8 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
     let (name, owner) = fields::owner(id, state, app);
     if link::command(id, name, owner, state, app) { return true; }
     match name {
-        "Fold_NavSurface3D" | "Fold_NavAgent3D" => {
-            let fold = if name == "Fold_NavSurface3D" { "Fold_NavSurface3D" } else { "Fold_NavAgent3D" };
+        "Fold_NavSurface3D" | "Fold_NavAgent3D" | "Fold_NavObstacle3D" => {
+            let fold = match name { "Fold_NavSurface3D" => "Fold_NavSurface3D", "Fold_NavAgent3D" => "Fold_NavAgent3D", _ => "Fold_NavObstacle3D" };
             if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         }
         "NavTab_Bake" | "NavTab_Object" | "NavTab_PathPreview" => {
@@ -255,7 +256,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
 }
 
 fn edit_command(name: &str, owner: Option<Entity>, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
-    if !matches!(name, "NavAddSurfaceBtn" | "NavCreateSurfaceBtn" | "NavAddAgentBtn" | "NavObjStaticToggle" | "NavBakeBtn" | "NavSceneQuickRebakeBtn"
+    if !matches!(name, "NavAddSurfaceBtn" | "NavCreateSurfaceBtn" | "NavAddAgentBtn" | "NavAddObstacleBtn" | "NavObstacleEnabledToggle" | "NavObjStaticToggle" | "NavBakeBtn" | "NavSceneQuickRebakeBtn"
         | "NavClearBtn" | "NavSurfaceEnabledToggle" | "NavAgentEnabledToggle" | "NavAgentAutoBrakingToggle" | "NavIncludeCollidersToggle" | "NavBoundsOverrideToggle" | "NavSwapBoundsBtn" | "NavApplySafeCellBtn") { return false; }
     if state.is_playing && !(name == "NavBakeBtn" && owner.is_some_and(|entity| can_repair_in_play(state, app, entity))) { return true; }
     state.nav.error = None;
@@ -287,6 +288,21 @@ fn edit_command(name: &str, owner: Option<Entity>, state: &mut EditorState, app:
                 if let Some(agent) = next { crate::inspector_nav::edit_agent(state, app, e, Some(agent), "Edit NavMesh Agent 3D"); }
             }
             if name == "NavAddAgentBtn" { state.close_menus(); }
+        }
+        "NavAddObstacleBtn" | "NavObstacleEnabledToggle" => {
+            if let Some(entity) = owner.filter(|&entity| app.world.get_entity(entity).is_ok()) {
+                let current = app.world.get::<NavMeshObstacle3D>(entity).copied();
+                let next = match (name, current) {
+                    ("NavAddObstacleBtn", None) => Some((NavMeshObstacle3D::default(), "Add NavMesh Obstacle 3D")),
+                    ("NavObstacleEnabledToggle", Some(mut obstacle)) => {
+                        obstacle.enabled = !obstacle.enabled;
+                        Some((obstacle, "Edit NavMesh Obstacle 3D"))
+                    }
+                    _ => None,
+                };
+                if let Some((obstacle, label)) = next { crate::inspector_nav::edit_obstacle(state, app, entity, Some(obstacle), label); }
+            }
+            if name == "NavAddObstacleBtn" { state.close_menus(); }
         }
         "NavObjStaticToggle" => {
             if let Some(e) = state.selected {

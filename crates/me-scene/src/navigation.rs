@@ -55,9 +55,11 @@ impl Plugin for NavigationPlugin3D {
     fn build(&self, app: &mut App) {
         app.world.register_component::<NavMeshSurface3D>();
         app.world.register_component::<NavMeshLink3D>();
+        app.world.register_component::<crate::NavMeshObstacle3D>();
         app.world.register_component::<NavAgent3D>();
         app.register_type::<NavAgent3D>();
         app.add_systems(Stage::FixedUpdate, registry::refresh_play_navmesh.before(me_script::ScriptFixedUpdate).before(NavAgentFixedUpdate));
+        app.add_systems(Stage::FixedUpdate, obstacles::refresh_authored_obstacles.after(me_script::ScriptFixedUpdate).before(NavAgentFixedUpdate).before(PhysicsFixedUpdate));
         app.add_systems(Stage::FixedUpdate, step_nav_agents_3d_system.in_set(NavAgentFixedUpdate)
             .after(me_script::ScriptFixedUpdate).before(PhysicsFixedUpdate).run_if(any_with_component::<NavAgent3D>));
     }

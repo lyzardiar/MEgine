@@ -132,6 +132,7 @@ impl MenuOwner {
                 CompKind::NavSurface3D => world.get::<me_scene::NavMeshSurface3D>(entity).is_some(),
                 CompKind::NavAgent3D => world.get::<me_scene::NavAgent3D>(entity).is_some(),
                 CompKind::NavLink3D => world.get::<me_scene::NavMeshLink3D>(entity).is_some(),
+                CompKind::NavObstacle3D => world.get::<me_scene::NavMeshObstacle3D>(entity).is_some(),
                 CompKind::GraphicEffect(Kind::Shadow) => {
                     world.get::<me_scene::UiShadow>(entity).is_some()
                 }

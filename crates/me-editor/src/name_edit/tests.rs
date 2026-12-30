@@ -379,3 +379,45 @@ fn scene_name_play_and_auxiliary_panels_blur_but_multiple_selection_does_not_ren
     assert!(!editor.state.is_playing);
     assert!(editor.app.world.iter_entities().any(|row| row.get::<SceneName>().is_some_and(|name| name.0 == "BeforePlay")));
 }
+
+#[test]
+fn nav_obstacle_number_owns_clipboard_undo_and_ime_until_commit() {
+    use KeyCode::*;
+    let mut editor = Editor::new();
+    let plain = ModifiersState::empty();
+    let ctrl = ModifiersState::CONTROL;
+    let id = format!("NavObstacleSize_Z@{}", editor.entity.to_bits());
+    editor.app.world.entity_mut(editor.entity).insert(me_scene::NavMeshObstacle3D::default());
+    let baseline = editor.history_len();
+    assert!(crate::nav_actions::command(&id, &mut editor.state, &mut editor.app, None));
+    editor.text("12.75");
+    editor.key(Home, plain);
+    editor.key(ArrowRight, ModifiersState::SHIFT);
+    TEST_CLIPBOARD_WRITE.set(Some(|text| text == "1"));
+    editor.key(KeyX, ctrl);
+    TEST_CLIPBOARD_WRITE.set(None);
+    assert_eq!(editor.state.numeric_draft, "2.75");
+    editor.key(KeyZ, ctrl);
+    assert_eq!(editor.state.numeric_draft, "12.75");
+    TEST_PASTE.set(Some("3"));
+    editor.key(KeyV, ctrl);
+    TEST_PASTE.set(None);
+    assert_eq!(editor.state.numeric_draft, "32.75");
+    editor.state.ime_preedit = "中".into();
+    editor.key(Enter, plain);
+    editor.key(Escape, plain);
+    assert_eq!(editor.state.numeric_field.as_deref(), Some(id.as_str()));
+    assert!(editor.state.ime_preedit.is_empty());
+    assert_eq!(editor.history_len(), baseline);
+
+    editor.key(Enter, plain);
+    assert_eq!(editor.app.world.get::<me_scene::NavMeshObstacle3D>(editor.entity).unwrap().size[2], 32.75);
+    assert_eq!(editor.history_len(), baseline + 1);
+    assert!(crate::nav_actions::command(&id, &mut editor.state, &mut editor.app, None));
+    editor.key(KeyZ, ctrl);
+    assert_eq!(editor.state.numeric_draft, "32.75");
+    editor.key(Escape, plain);
+    assert_eq!(editor.history_len(), baseline + 1);
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(editor.app.world.get::<me_scene::NavMeshObstacle3D>(editor.entity).unwrap().size[2], 1.0);
+}

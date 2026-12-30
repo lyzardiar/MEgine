@@ -53,7 +53,7 @@ pub(super) fn visit(
         Document::SceneBin => {
             // Version 2 has no magic. These early layouts pack many more
             // entities per byte than current in-memory records after upgrade.
-            if (!bytes.starts_with(b"MSCENE") || bytes.starts_with(b"MSCENE0")) && bytes.len() > 4 * 1024 * 1024 {
+            if bytes.len() > 4 * 1024 * 1024 && !bytes.starts_with(me_scene::format::SCENE_BIN_MAGIC) && (!bytes.starts_with(b"MSCENE") || bytes.starts_with(b"MSCENE0")) {
                 return Err("Legacy binary scene exceeds 4 MiB scan limit".into());
             }
             let scene = format::decode_scene_bin(bytes).map_err(|error| error.to_string())?;

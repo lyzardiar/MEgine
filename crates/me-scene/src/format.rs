@@ -114,7 +114,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 99;
+pub const SCENE_SCHEMA_VERSION: u32 = 100;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -447,6 +447,8 @@ pub struct EntityRecord {
     pub particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rig_3d: Option<crate::SerializedRig3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navmesh_obstacle_3d: Option<crate::NavMeshObstacle3D>,
 }
 
 #[derive(
@@ -696,6 +698,7 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         ui_event_trigger: world.get::<crate::UiEventTrigger>(e).cloned().map(|trigger| trigger.map_targets(control_binding)),
         navmesh_surface_3d: world.get::<crate::NavMeshSurface3D>(e).cloned(),
         navmesh_link_3d: world.get::<crate::NavMeshLink3D>(e).copied(),
+        navmesh_obstacle_3d: world.get::<crate::NavMeshObstacle3D>(e).copied(),
         one_way_platform_2d: world.get::<OneWayPlatform2D>(e).copied(),
         one_way_platform_2d_source: None,
         nav_agent_3d: world.get::<crate::NavAgent3D>(e).copied(),

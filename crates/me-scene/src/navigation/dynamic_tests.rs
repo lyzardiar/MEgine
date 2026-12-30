@@ -1,6 +1,8 @@
 use me_app::App;
-use me_base::Vec3;
-use me_ecs::{Entity, LocalTransform};
+use me_base::{Quat, Vec3};
+use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive};
+
+use crate::NavMeshObstacle3D;
 
 use super::{AgentState, NavAgent3D, NavAgentRuntime3D, NavMeshRegistry3D, NavObstacle3D, NavPathStatus3D, link_tests::{begin, mesh, scene},
     remove_nav_obstacle_3d, set_agent_destination_3d, set_nav_obstacle_3d};
@@ -78,4 +80,76 @@ fn fixed_step_agents_use_reciprocal_avoidance() {
     assert!(min_distance >= 0.98, "minimum separation {min_distance}");
     assert_eq!(runtime(&app, a).state, AgentState::Arrived);
     assert_eq!(runtime(&app, b).state, AgentState::Arrived);
+}
+
+#[test]
+fn authored_door_replans_the_existing_goal_at_play_start_and_on_fixed_steps() {
+    let mut app = scene(mesh([(0.0, 0.0)]));
+    let start = Vec3::new(0.5, 0.0, 0.0);
+    let goal = Vec3::new(3.5, 0.0, 0.0);
+    let agent = agent(&mut app, start);
+    let parent = app.world.spawn((SceneActive(true), LocalTransform::default())).id();
+    let obstacle = NavMeshObstacle3D { center: [2.0, 0.5, 0.0], size: [0.6, 1.0, 6.0], enabled: true };
+    let door = app.world.spawn((obstacle, ParentEntity(parent))).id();
+    begin(&mut app);
+    set_agent_destination_3d(&mut app.world, agent, goal, Default::default());
+    assert_eq!(runtime(&app, agent).last_path_status, Some(NavPathStatus3D::Unreachable));
+    app.world.entity_mut(door).insert(NavMeshObstacle3D { enabled: false, ..obstacle });
+    app.tick_fixed_once();
+    assert_eq!(runtime(&app, agent).last_path_status, Some(NavPathStatus3D::Complete));
+    app.world.entity_mut(door).insert(obstacle);
+    app.tick_fixed_once();
+    assert_eq!(runtime(&app, agent).last_path_status, Some(NavPathStatus3D::Unreachable));
+    app.world.get_mut::<LocalTransform>(parent).unwrap().translation[2] = 10.0;
+    app.tick_fixed_once();
+    assert_eq!(runtime(&app, agent).last_path_status, Some(NavPathStatus3D::Complete));
+    app.world.get_mut::<LocalTransform>(parent).unwrap().translation[2] = 0.0;
+    app.tick_fixed_once();
+    assert_eq!(runtime(&app, agent).last_path_status, Some(NavPathStatus3D::Unreachable));
+    assert!(app.world.despawn(door));
+    app.tick_fixed_once();
+    assert_eq!(runtime(&app, agent).last_path_status, Some(NavPathStatus3D::Complete));
+    assert_eq!(runtime(&app, agent).destination, Some(goal));
+}
+
+fn obstacle_snapshot(app: &App) -> (u64, Vec<NavObstacle3D>) {
+    let snapshot = &app.world.resource::<NavMeshRegistry3D>().obstacles.snapshot;
+    (snapshot.revision, snapshot.bounds.to_vec())
+}
+
+#[test]
+fn authored_overlay_batches_live_aabbs_and_keeps_manual_ids_independent() {
+    let mut app = scene(mesh([(0.0, 0.0)]));
+    let parent_transform = LocalTransform::from_trs(Vec3::new(4.0, 2.0, 8.0), Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), Vec3::new(-2.0, 1.0, 3.0));
+    let parent = app.world.spawn((parent_transform, SceneActive(true))).id();
+    let box_shape = NavMeshObstacle3D { center: [1.0, 0.0, 0.0], size: [2.0, 2.0, 4.0], ..Default::default() };
+    let obstacle = app.world.spawn((box_shape, ParentEntity(parent))).id();
+    let second = app.world.spawn((NavMeshObstacle3D::default(), ParentEntity(parent))).id();
+    let manual = NavObstacle3D { min: Vec3::splat(-100.0), max: Vec3::splat(-99.0) };
+    assert!(set_nav_obstacle_3d(&mut app.world, obstacle.to_bits(), manual));
+    begin(&mut app);
+    let (revision, bounds) = obstacle_snapshot(&app);
+    assert_eq!(bounds.len(), 3);
+    assert_eq!(bounds[0], manual);
+    assert!(bounds[1..].iter().any(|bounds| bounds.min.distance(Vec3::new(-2.0, 1.0, 8.0)) < 1e-4
+        && bounds.max.distance(Vec3::new(10.0, 3.0, 12.0)) < 1e-4));
+    app.tick_fixed_once();
+    assert_eq!(obstacle_snapshot(&app), (revision, bounds));
+    app.world.entity_mut(parent).insert(SceneActive(false));
+    app.tick_fixed_once();
+    assert_eq!(obstacle_snapshot(&app), (revision + 1, vec![manual]));
+    app.world.entity_mut(parent).insert(SceneActive(true));
+    app.world.get_mut::<LocalTransform>(parent).unwrap().scale[0] = 0.0;
+    app.tick_fixed_once();
+    assert_eq!(obstacle_snapshot(&app), (revision + 1, vec![manual]));
+    app.world.entity_mut(parent).insert(parent_transform);
+    app.world.entity_mut(second).insert(NavMeshObstacle3D { size: [f32::NAN, 1.0, 1.0], ..Default::default() });
+    app.tick_fixed_once();
+    assert_eq!(obstacle_snapshot(&app).0, revision + 2);
+    assert_eq!(obstacle_snapshot(&app).1.len(), 2);
+    assert!(remove_nav_obstacle_3d(&mut app.world, obstacle.to_bits()));
+    assert_eq!(obstacle_snapshot(&app).1.len(), 1);
+    assert!(set_nav_obstacle_3d(&mut app.world, obstacle.to_bits(), manual));
+    super::registry::end_navigation_play(&mut app.world);
+    assert_eq!(obstacle_snapshot(&app), (revision + 5, vec![manual]));
 }

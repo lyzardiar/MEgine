@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub const PREFAB_VARIANT_SCHEMA_VERSION: u32 = SCENE_SCHEMA_VERSION;
 const DIRECTIONAL_SHADOW_SCHEMA_VERSION: u32 = 96;
+#[cfg(feature = "ron-format")]
+const NAV_OBSTACLE_SCHEMA_VERSION: u32 = 100;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -109,6 +111,10 @@ impl PrefabVariantDocument {
         if self.schema_version < DIRECTIONAL_SHADOW_SCHEMA_VERSION
             && self.patches.iter().flat_map(|patch| &patch.fields).any(has_directional_shadow_override) {
             self.schema_version = DIRECTIONAL_SHADOW_SCHEMA_VERSION;
+        }
+        if self.schema_version < NAV_OBSTACLE_SCHEMA_VERSION
+            && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| field.key == "navmesh_obstacle_3d" || field.key.starts_with("navmesh_obstacle_3d.")) {
+            self.schema_version = NAV_OBSTACLE_SCHEMA_VERSION;
         }
         Ok(ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?)
     }

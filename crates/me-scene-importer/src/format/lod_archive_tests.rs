@@ -34,7 +34,7 @@ fn lod_archive_ron_binary_and_play_preserve_author_data() {
     let ron = ron::to_string(&authored).unwrap();
     assert!(ron.contains("lod_group"));
     let bytes = encode_scene_bin(&authored).unwrap();
-    assert_eq!(&bytes[..8], format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes());
+    assert_eq!(&bytes[..8], me_scene::format::SCENE_BIN_MAGIC);
     for scene in [decode_scene_ron(&ron).unwrap(), decode_scene_bin(&bytes).unwrap()] {
         assert_eq!(scene, authored);
         let mut world = World::new();

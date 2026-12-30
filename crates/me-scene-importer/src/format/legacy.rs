@@ -156,8 +156,8 @@ mod v72;
 pub(super) use v72::decode_bin_v72;
 mod input_field_v84;
 mod v94;
-pub(crate) use v94::{preview_v94, preview_v95, preview_v96, preview_v97, preview_v98};
-pub(super) use v94::{decode_bin_v94, decode_bin_v95, decode_bin_v96, decode_bin_v97, decode_bin_v98};
+pub(crate) use v94::{preview_v94, preview_v95, preview_v96, preview_v97, preview_v98, preview_v99};
+pub(super) use v94::{decode_bin_v94, decode_bin_v95, decode_bin_v96, decode_bin_v97, decode_bin_v98, decode_bin_v99};
 mod v93;
 pub(super) use v93::decode_bin_v93;
 pub(crate) use v93::preview_v93;
@@ -343,7 +343,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
             sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, buoyancy_effector_2d: None, sprite_shape_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
             timeline_player: None, animator_controller: None, collider_material_3d: None, static_mesh_3d: None, prefab_audio_tracked: false, mesh_textures: None,
-            collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None, rig_3d: None,
+            collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None, rig_3d: None, navmesh_obstacle_3d: None,
             collider_2d_material_path: String::new(), tilemap_collider_2d_material_path: String::new(),
             canvas_renderer: None,
             camera_stack_2d: None,

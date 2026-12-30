@@ -3,15 +3,20 @@ use crate::{control_actions::handle_unity_command, state::EditorState};
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, SceneRecordId, WorldTransform};
-use me_scene::{NavAgent3D, NavAgentRuntime3D, NavLinkDirection3D, NavLinkSpan3D, NavMeshLink3D, NavPathStatus3D, TransactionLog};
+use me_scene::{NavAgent3D, NavAgentRuntime3D, NavLinkDirection3D, NavLinkSpan3D, NavMeshLink3D, NavMeshObstacle3D, NavPathStatus3D, TransactionLog};
 use me_ui::{DockNode, DockTab, UiStyle, UiTree, WidgetKind};
 use winit::event::{ElementState, MouseButton};
 
 fn fixture() -> (App, EditorState, Entity) {
     let mut app = crate::build_editor_shell_app(true);
-    let owner = app.world.spawn((LocalTransform::IDENTITY, SceneRecordId(101))).id();
     let mut state = EditorState::default();
-    state.select_entity(Some(owner), &app);
+    let owner = fixture_owner(&mut app, &mut state);
+    (app, state, owner)
+}
+
+fn fixture_owner(app: &mut App, state: &mut EditorState) -> Entity {
+    let owner = app.world.spawn((LocalTransform::IDENTITY, SceneRecordId(101))).id();
+    state.select_entity(Some(owner), app);
     state.scene_is_2d = false;
     state.show_gizmos = true;
     state.dock.maximized = None;
@@ -21,7 +26,7 @@ fn fixture() -> (App, EditorState, Entity) {
     state.cam_pitch = -1.22;
     state.cam_distance = 13.0;
     state.scene_is_iso = true;
-    (app, state, owner)
+    owner
 }
 
 fn command(app: &mut App, state: &mut EditorState, owner: Entity, name: &str) {
@@ -168,4 +173,129 @@ fn play_route_rebases_remaining_links_and_draws_direction_from_agent_foot() {
     assert_eq!(path.result.link_spans, vec![span(11, forward, 1)]);
     state.nav.path = false;
     assert!(overlays(&app, &state).1.is_none());
+}
+
+#[test]
+fn obstacle_inspector_edits_are_validated_undoable_and_serialized() {
+    let (mut app, mut state, owner) = fixture();
+    command(&mut app, &mut state, owner, "NavAddObstacleBtn");
+    let default = NavMeshObstacle3D::default();
+    assert_eq!(app.world.get::<NavMeshObstacle3D>(owner), Some(&default));
+    let count = history(&app);
+    for value in ["0", "-1", "NaN", "inf"] {
+        command(&mut app, &mut state, owner, "NavObstacleSize_Z");
+        state.numeric_draft = value.into();
+        assert!(super::finish_field(&mut state, &mut app, true));
+        assert!(state.nav.error.is_some());
+        assert_eq!(history(&app), count);
+    }
+    command(&mut app, &mut state, owner, "NavObstacleSize_Z");
+    state.numeric_draft = "3.125".into();
+    assert!(super::finish_field(&mut state, &mut app, true));
+    let saved = NavMeshObstacle3D { size: [1.0, 1.0, 3.125], ..default };
+    assert_eq!(history(&app), count + 1);
+    assert!(state.undo(&mut app).is_some());
+    assert_eq!(app.world.get::<NavMeshObstacle3D>(owner), Some(&default));
+    assert!(state.redo(&mut app).is_some());
+    assert_eq!(app.world.get::<NavMeshObstacle3D>(owner), Some(&saved));
+    state.locked_entities.insert(owner.to_bits());
+    command(&mut app, &mut state, owner, "NavObstacleEnabledToggle");
+    assert_eq!(history(&app), count + 1);
+    let document = me_scene::capture_scene_document(&mut app.world, "Obstacle");
+    let reopened = ron::from_str(&ron::to_string(&document).unwrap()).unwrap();
+    let mut world = me_ecs::World::new();
+    let restored = me_scene::restore_scene_snapshot(&mut world, &reopened);
+    assert_eq!(world.get::<NavMeshObstacle3D>(restored[&101]), Some(&saved));
+}
+
+#[test]
+#[ignore = "requires a GPU for native Inspector screenshot readback"]
+fn native_obstacle_inspector_replay() {
+    use std::{fs, path::PathBuf};
+
+    let requested = std::env::var_os("MENGINE_NAV_OBSTACLE_REPLAY_DIR").expect("set MENGINE_NAV_OBSTACLE_REPLAY_DIR to a new directory");
+    let requested = std::path::absolute(PathBuf::from(requested)).unwrap();
+    let parent = requested.parent().unwrap().canonicalize().unwrap();
+    let _parent = me_project::pin_plain_directory(&parent).unwrap();
+    let output = parent.join(requested.file_name().unwrap());
+    fs::create_dir(&output).unwrap();
+    let _output = me_project::pin_plain_directory(&output).unwrap();
+    std::thread::Builder::new().name("nav-obstacle-replay".into()).stack_size(8 * 1024 * 1024)
+        .spawn(move || replay_obstacle_inspector(&output)).unwrap().join().unwrap();
+}
+
+fn replay_obstacle_inspector(output: &std::path::Path) {
+    use crate::{controls_ctx::{find_named_rect, hover_name}, headless_lighting_2d::Editor, keyboard::EditorKeyInput};
+    use me_gpu::{GpuDevice, GpuDeviceConfig};
+    use winit::keyboard::{KeyCode, ModifiersState};
+
+    const NARROW: [u32; 2] = [880, 900];
+    let project = me_project::StagingDir::new(output).unwrap();
+    std::fs::create_dir(project.path().join("assets")).unwrap();
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();
+    println!("NavMeshObstacle3D replay adapter: {}", crate::gpu_label(&gpu));
+    let mut editor = Editor::new_isolated(project.path(), gpu);
+    let owner = fixture_owner(&mut editor.app, &mut editor.state);
+    editor.layout([1100, 900], 360.0);
+    assert!(editor.app.world.get::<NavMeshObstacle3D>(owner).is_none());
+    let base_history = editor.history().0;
+    editor.click("OpenAddCompBtn").unwrap();
+    let menu = editor.tree();
+    let ai = find_named_rect(&menu, "MenuSub_comp-ai").unwrap();
+    let [x, y] = [ai.x + ai.width * 0.5, ai.y + ai.height * 0.5];
+    assert_eq!(hover_name(&menu, x, y), "MenuSub_comp-ai");
+    editor.controls.handle_cursor_moved(x, y, Some(&menu), &mut editor.state, &mut editor.app);
+    editor.click("NavAddObstacleBtn").unwrap();
+    let original = *editor.app.world.get::<NavMeshObstacle3D>(owner).unwrap();
+    let created = (base_history + 1, 0);
+    assert_eq!(editor.history(), created);
+
+    let id = |name| format!("{name}@{}", owner.to_bits());
+    editor.layout(NARROW, 200.0);
+    for control in ["NavObstacleEnabledToggle", "NavObstacleCenter_X", "NavObstacleCenter_Y", "NavObstacleCenter_Z", "NavObstacleSize_X", "NavObstacleSize_Y", "NavObstacleSize_Z"] {
+        let control = id(control);
+        let tree = editor.reveal_control(&control).unwrap();
+        let panel = find_named_rect(&tree, "InspectorBody").unwrap();
+        let rect = find_named_rect(&tree, &control).unwrap();
+        assert!((panel.width - 200.0).abs() < 1.1, "Inspector width {}", panel.width);
+        assert!(rect.width > 0.0 && rect.height > 0.0 && rect.x >= panel.x - 0.5 && rect.y >= panel.y - 0.5
+            && rect.x + rect.width <= panel.x + panel.width + 0.5 && rect.y + rect.height <= panel.y + panel.height + 0.5, "{control}: {rect:?} outside {panel:?}");
+        assert_eq!(hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), control);
+        println!("Inspector {:.1}px: {control} {rect:?}", panel.width);
+    }
+
+    let field = id("NavObstacleSize_Z");
+    let shot = |editor: &mut Editor, name: &str, expected: f32| {
+        let tree = editor.reveal_control(&field).unwrap();
+        let value_id = format!("{field}::value");
+        let (_, node) = tree.iter().find(|(_, node)| node.name == value_id).unwrap();
+        let WidgetKind::Label { text, .. } = &node.kind else { panic!("{value_id} is not a label"); };
+        assert_eq!(text.parse::<f32>().unwrap(), expected, "{value_id} displayed {text}");
+        let image = editor.render(&tree, NARROW).unwrap();
+        image.save(output.join(name)).unwrap();
+        println!("{name}: {value_id}={text}");
+    };
+    shot(&mut editor, "01-before.png", original.size[2]);
+    editor.click(&field).unwrap();
+    assert_eq!(editor.state.numeric_field.as_deref(), Some(field.as_str()));
+    editor.key(KeyCode::KeyA, ModifiersState::CONTROL);
+    let tree = editor.tree();
+    let draft = find_named_rect(&tree, &format!("{field}::draft")).unwrap();
+    let caret = find_named_rect(&tree, &format!("{field}::caret")).unwrap();
+    let selection = find_named_rect(&tree, &format!("{field}::selection")).unwrap();
+    assert!(selection.width > 0.0 && caret.x >= draft.x && caret.x + caret.width <= draft.x + draft.width);
+    assert_eq!(crate::game_input::editor_anchor(&tree, &editor.state), Some([caret.x, caret.y, caret.width, caret.height].map(|v| v * tree.scale_factor)));
+    editor.render(&tree, NARROW).unwrap().save(output.join("01-selection.png")).unwrap();
+    editor.route_key(EditorKeyInput { code: None, pressed: true, repeat: false, text: Some("3.125") });
+    assert_eq!(editor.history(), created);
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    let edited = NavMeshObstacle3D { size: [original.size[0], original.size[1], 3.125], ..original };
+    assert_eq!(editor.app.world.get::<NavMeshObstacle3D>(owner), Some(&edited));
+    assert_eq!(editor.history(), (created.0 + 1, 0));
+    shot(&mut editor, "02-edited.png", edited.size[2]);
+
+    editor.key(KeyCode::KeyZ, ModifiersState::CONTROL);
+    assert_eq!(editor.app.world.get::<NavMeshObstacle3D>(owner), Some(&original));
+    assert_eq!(editor.history(), (created.0, 1));
+    shot(&mut editor, "03-undo.png", original.size[2]);
 }

@@ -40,6 +40,7 @@ const SECTIONS: &[(CompKind, &str, &str)] = &[
         "Shadow2dBody",
     ),
     (CompKind::NavLink3D, "Fold_NavLink3D", "NavLinkBody"),
+    (CompKind::NavObstacle3D, "Fold_NavObstacle3D", "NavObstacleBody"),
     (
         CompKind::NavSurface3D,
         "Fold_NavSurface3D",

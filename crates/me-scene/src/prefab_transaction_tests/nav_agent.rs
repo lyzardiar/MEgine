@@ -278,3 +278,37 @@ fn prefab_nav_agent_nan_payload_survives_repair_revert_and_history() {
     log.redo(&mut world).unwrap();
     assert_eq!(read(&world), invalid.to_bits());
 }
+
+#[test]
+fn prefab_navmesh_obstacle_preserves_sparse_variant_and_instance_overrides() {
+    use crate::{NavMeshObstacle3D, prefab_variant::{PrefabVariantDocument, PrefabVariantOp}};
+    let original = NavMeshObstacle3D::default();
+    let mut root = record(10, "Obstacle", "");
+    root.navmesh_obstacle_3d = Some(original);
+    let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Door".into(), entities: vec![root] };
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Door.prefab.ron".into() };
+    let key = "navmesh_obstacle_3d.size".parse().unwrap();
+    let custom = NavMeshObstacle3D { size: [0.5, 2.0, 3.0], ..original };
+    let mut variant = PrefabVariantDocument { schema_version: 99, name: "Wide door".into(), base: source.clone(), patches: vec![] };
+    let value = PrefabFieldValue::new(&custom.size).unwrap();
+    variant.set_patch(10, &key, Some(PrefabVariantOp::set(&value).unwrap())).unwrap();
+    let saved = variant.to_ron_for_save().unwrap();
+    let loaded = PrefabVariantDocument::from_ron(&saved).unwrap();
+    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
+    let changed_center = [1.0, 2.0, 3.0];
+    prefab.entities[0].navmesh_obstacle_3d = Some(NavMeshObstacle3D { center: changed_center, ..original });
+    let materialized = loaded.materialize(&prefab).unwrap();
+    assert_eq!(materialized.template.entities[0].navmesh_obstacle_3d, Some(NavMeshObstacle3D { center: changed_center, ..custom }));
+    assert!(materialized.effective_keys.get(&10).unwrap().contains(&key));
+    let (mut world, a, b) = instantiate_pair(&prefab, source);
+    let edited = NavMeshObstacle3D { enabled: false, center: changed_center, ..custom };
+    let mut log = TransactionLog::default();
+    log.apply(&mut world, batch(vec![SceneOp::SetNavMeshObstacle3D { entity_bits: a[0].to_bits(), obstacle: Some(edited) }])).unwrap();
+    assert_eq!(world.get::<NavMeshObstacle3D>(a[0]), Some(&edited));
+    assert_eq!(keys(&world, a[0]), &BTreeSet::from(["navmesh_obstacle_3d.enabled".into(), "navmesh_obstacle_3d.size".into()]));
+    assert!(keys(&world, b[0]).is_empty());
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<NavMeshObstacle3D>(a[0]), world.get::<NavMeshObstacle3D>(b[0]));
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<NavMeshObstacle3D>(a[0]), Some(&edited));
+}

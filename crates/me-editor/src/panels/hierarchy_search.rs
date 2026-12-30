@@ -125,6 +125,7 @@ impl Filter {
             component!(AnimationPlayer2D, "animation", "animator");
             component!(NavMeshSurface3D, "navmeshsurface");
             component!(NavMeshLink3D, "navmeshlink");
+            component!(NavMeshObstacle3D, "navmeshobstacle");
             component!(NavAgent3D, "navmeshagent");
             component!(RectTransform, "rect", "ui");
             component!(UiCanvas, "canvas", "ui");

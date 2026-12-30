@@ -572,6 +572,7 @@ fn component_kind_key(kind: CompKind) -> Option<String> {
         CompKind::CharacterController3D => me_scene::physics_3d_inspector::CHARACTER_CONTROLLER_3D.key,
         CompKind::NavSurface3D => "navmesh_surface_3d",
         CompKind::NavLink3D => "navmesh_link_3d",
+        CompKind::NavObstacle3D => "navmesh_obstacle_3d",
         CompKind::ScriptSlot(slot) => return Some(format!("scripts.{slot}")),
         CompKind::GraphicEffect(kind) => kind.component(),
     }.into())

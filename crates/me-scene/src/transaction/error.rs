@@ -60,6 +60,8 @@ pub enum TxError {
     InvalidPhysics3DField(&'static str),
     #[error("invalid navigation agent field: {0}")]
     InvalidNavAgentField(&'static str),
+    #[error("navigation obstacle center must be finite and size must be finite and positive")]
+    InvalidNavObstacle3D,
     #[error("a joint cannot connect to its own entity")]
     InvalidJointSelfConnection,
     #[error("invalid 2D hinge limits or motor")]

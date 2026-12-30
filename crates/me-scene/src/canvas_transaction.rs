@@ -882,7 +882,7 @@ impl CommittedTransaction {
                 | SceneOp::SetColliderGeometry3D { entity_bits, .. } | SceneOp::SetCharacterController3D { entity_bits, .. }
                 | SceneOp::SetMeshMaterial { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. } | SceneOp::SetRig3D { entity_bits, .. } | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::PatchTileCells { entity_bits, .. }
                 | SceneOp::EditParticle2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetParticleModules3D { entity_bits, .. } | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
-                | SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. }
+                | SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavMeshObstacle3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. }
                 | SceneOp::SetLineRenderer2D { entity_bits, .. }
                 | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }
                 | SceneOp::RemoveCameraFollow2D { entity_bits } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } | SceneOp::RemoveCamera3D { entity_bits } | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetLight3D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
@@ -937,7 +937,7 @@ impl InverseOp {
             | Self::RestoreMesh(entity, _) | Self::RestoreMeshMaterial(entity, ..) | Self::RestoreSkinBinding(entity, _) | Self::RestoreRig3D(entity, _) | Self::RestoreAnimatorMotion3D(entity, ..) | Self::RestoreTimelinePlayer(entity, _)
             | Self::RestoreAnimatorController(entity, _) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
             | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _) | Self::RestoreParticle3D(entity, ..) | Self::RestoreParticleModules3D(entity, _) | Self::RestoreTrail(entity, _)
-            | Self::RestoreNavMeshSurface3D(entity, _) | Self::RestoreNavMeshLink3D(entity, _) | Self::RestoreNavAgent3D(entity, _)
+            | Self::RestoreNavMeshSurface3D(entity, _) | Self::RestoreNavMeshLink3D(entity, _) | Self::RestoreNavMeshObstacle3D(entity, _) | Self::RestoreNavAgent3D(entity, _)
             | Self::RestoreLineRenderer2D(entity, _)
             | Self::RestoreSpriteShape2D(entity, _)
             | Self::RestoreSortingGroup(entity, _) | Self::RemoveSortingGroupWithTransforms(entity, ..)

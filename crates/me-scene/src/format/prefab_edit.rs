@@ -134,6 +134,9 @@ pub fn apply_record_patch(
         put(&mut owner, after.audio_listener.map(me_audio::AudioListener::from));
     }
     component!(navmesh_surface_3d);
+    if before.navmesh_obstacle_3d.map(crate::prefab_diff::nav_obstacle::bits) != after.navmesh_obstacle_3d.map(crate::prefab_diff::nav_obstacle::bits) {
+        put(&mut owner, after.navmesh_obstacle_3d);
+    }
     if before.navmesh_link_3d.map(crate::prefab_diff::nav_link_bits) != after.navmesh_link_3d.map(crate::prefab_diff::nav_link_bits) {
         put(&mut owner, after.navmesh_link_3d);
     }

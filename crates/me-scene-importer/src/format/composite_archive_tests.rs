@@ -42,7 +42,7 @@ fn composite_archive_ron_bin_and_play_snapshot_keep_author_identity() {
     let mut scene = authored_scene();
     scene.entities[2].composite_member_2d.as_mut().unwrap().group = SerializedBodyBinding::Missing(10);
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&bytes[..8], format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes());
+    assert_eq!(&bytes[..8], me_scene::format::SCENE_BIN_MAGIC);
     for decoded in [decode_scene_bin(&bytes).unwrap(), decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap()] {
         assert_eq!(decoded, scene);
         let mut world = World::new();

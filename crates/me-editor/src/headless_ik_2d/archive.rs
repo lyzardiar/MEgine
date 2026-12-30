@@ -22,7 +22,7 @@ pub(super) fn run(output: &Path, project: &Path, manifest: &Path) -> VerifyResul
 fn probe(project: &Path, path: &Path) -> Result<(Value, bool), Box<dyn std::error::Error>> {
     let before = fs::read(path)?;
     let binary = path.to_string_lossy().ends_with(".mscene.bin");
-    let version = if binary {
+    let version = if binary && before.starts_with(me_scene::format::SCENE_BIN_MAGIC) { Some(me_scene::SCENE_SCHEMA_VERSION) } else if binary {
         before.strip_prefix(b"MSCENE").and_then(|bytes| std::str::from_utf8(bytes.get(..2)?).ok())
             .and_then(|v| v.parse::<u32>().ok()).or_else(|| (!before.starts_with(b"MSCENE")).then_some(2))
     } else {

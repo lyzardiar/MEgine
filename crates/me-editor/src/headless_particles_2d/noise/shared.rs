@@ -16,7 +16,7 @@ pub(crate) const LEGACY: &str = "witness/Legacy44.mscene.bin";
 pub(crate) const LEGACY45: &str = "witness/Legacy45.mscene.bin";
 pub(crate) const STEP: f32 = 0.125;
 
-pub(crate) fn current_magic() -> String { format!("MSCENE{:02}", me_scene::SCENE_SCHEMA_VERSION) }
+pub(crate) fn current_magic() -> String { std::str::from_utf8(me_scene::format::SCENE_BIN_MAGIC).expect("ASCII scene archive magic").into() }
 
 const SEED3: [[f32; 4]; 5] = [
     [0.0; 4], [0.229595, 0.182862, 1.836763, 1.462894], [0.627411, 0.532334, 3.182521, 2.795778],

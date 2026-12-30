@@ -34,6 +34,7 @@ impl TransactionLog {
         let mut staged_images = HashMap::<Entity, Option<&crate::UiImage>>::new();
         let mut staged_text = HashMap::<Entity, Option<&crate::UiText>>::new();
         let mut staged_lines = HashMap::<Entity, Option<std::borrow::Cow<'_, me_render::LineRenderer2D>>>::new();
+        let mut staged_obstacles = HashMap::<Entity, Option<crate::NavMeshObstacle3D>>::new();
         let mut staged_agents = HashMap::<Entity, Option<crate::NavAgent3D>>::new();
         let mut staged_ik = HashMap::<Entity, Option<crate::SerializedSpriteIk2D>>::new();
         let mut staged_rigs = HashMap::<Entity, Option<std::borrow::Cow<'_, crate::SerializedRig3D>>>::new();
@@ -303,6 +304,16 @@ impl TransactionLog {
                         let previous = staged_agents.entry(entity).or_insert_with(|| world.get::<crate::NavAgent3D>(entity).copied());
                         mutations += usize::from(nav_3d::agent_changed(*previous, *agent)?);
                         *previous = *agent;
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetNavMeshObstacle3D { entity_bits, obstacle } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || !crate::format::authored_scene_entity(world, entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let previous = staged_obstacles.entry(entity).or_insert_with(|| world.get::<crate::NavMeshObstacle3D>(entity).copied());
+                        mutations += usize::from(nav_3d::obstacle_changed(*previous, *obstacle)?);
+                        *previous = *obstacle;
                         Ok(())
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }

@@ -1,5 +1,5 @@
 use super::{InverseOp, TxError, entity_from_bits};
-use crate::{NavAgent3D, NavAgentRuntime3D, NavMeshLink3D, NavMeshSurface3D, record_keys::{assign_document_ids, scene_record_id}};
+use crate::{NavAgent3D, NavAgentRuntime3D, NavMeshLink3D, NavMeshObstacle3D, NavMeshSurface3D, record_keys::{assign_document_ids, scene_record_id}};
 use me_ecs::{Entity, World};
 
 pub(super) fn apply_surface(world: &mut World, bits: u64, surface: &Option<NavMeshSurface3D>) -> Result<InverseOp, TxError> {
@@ -21,6 +21,28 @@ pub(super) fn apply_link(world: &mut World, bits: u64, link: Option<NavMeshLink3
     }
     restore_link(world, entity, link);
     Ok(InverseOp::RestoreNavMeshLink3D(entity, previous))
+}
+
+pub(super) fn obstacle_changed(previous: Option<NavMeshObstacle3D>, next: Option<NavMeshObstacle3D>) -> Result<bool, TxError> {
+    let bits = crate::prefab_diff::nav_obstacle::bits;
+    if previous.map(bits) == next.map(bits) { return Ok(false); }
+    if next.is_some_and(|value| !value.is_valid()) { return Err(TxError::InvalidNavObstacle3D); }
+    Ok(true)
+}
+
+pub(super) fn apply_obstacle(world: &mut World, bits: u64, obstacle: Option<NavMeshObstacle3D>) -> Result<InverseOp, TxError> {
+    let entity = entity_from_bits(bits)?;
+    if !crate::format::authored_scene_entity(world, entity) { return Err(TxError::UnknownEntity(bits)); }
+    let previous = world.get::<NavMeshObstacle3D>(entity).copied();
+    if !obstacle_changed(previous, obstacle)? { return Ok(InverseOp::Noop); }
+    restore_obstacle(world, entity, obstacle);
+    Ok(InverseOp::RestoreNavMeshObstacle3D(entity, previous))
+}
+
+pub(super) fn restore_obstacle(world: &mut World, entity: Entity, obstacle: Option<NavMeshObstacle3D>) {
+    if let Ok(mut owner) = world.get_entity_mut(entity) {
+        if let Some(obstacle) = obstacle { owner.insert(obstacle); } else { owner.remove::<NavMeshObstacle3D>(); }
+    }
 }
 
 pub(super) fn assign_link_ids(world: &mut World, inverse_ops: &[InverseOp]) {

@@ -70,7 +70,7 @@ fn read(project: &Project, relative: &str, binary: bool) -> Result<(PathBuf, Sce
     let (scene, version, format) = if binary {
         let magic = bytes.get(..8).and_then(|bytes| std::str::from_utf8(bytes).ok())
             .ok_or_else(|| format!("{relative}: missing MSCENE header"))?;
-        let version = magic.strip_prefix("MSCENE").and_then(|version| version.parse::<u32>().ok())
+        let version = magic.strip_prefix("MSCENE").or_else(|| magic.strip_prefix("MSCEN")).and_then(|version| version.parse::<u32>().ok())
             .ok_or_else(|| format!("{relative}: unexpected magic {magic:?}"))?;
         (crate::format::decode_scene_bin(&bytes).map_err(message)?, version, magic.to_owned())
     } else {

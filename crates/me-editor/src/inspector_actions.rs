@@ -70,6 +70,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_NavSurface3D" | "Fold_NavSurface3D" => Some(CompKind::NavSurface3D),
         "CompMenu_NavAgent3D" | "Fold_NavAgent3D" => Some(CompKind::NavAgent3D),
         "CompMenu_NavLink3D" | "Fold_NavLink3D" => Some(CompKind::NavLink3D),
+        "CompMenu_NavObstacle3D" | "Fold_NavObstacle3D" => Some(CompKind::NavObstacle3D),
         _ => crate::inspector_standard_control_actions::Kind::ALL.into_iter().find(|k| name == k.header().0 || name == k.header().3).map(CompKind::Standard)
             .or_else(|| crate::inspector_canvas_control_actions::Control::ALL.into_iter().find(|k| name == k.fold_id() || name == k.menu_id()).map(CompKind::CanvasControl)),
     }
@@ -439,7 +440,7 @@ pub fn handle_inspector_command(
         "TlTransportLoop" => {
             fields::timeline(state, app, |tl| tl.looping = !tl.looping);
         }
-        "CompCtx_Reset" | "CompCtx_Remove" if matches!(state.context_comp, Some(CompKind::NavAgent3D | CompKind::NavLink3D)) => {
+        "CompCtx_Reset" | "CompCtx_Remove" if matches!(state.context_comp, Some(CompKind::NavAgent3D | CompKind::NavLink3D | CompKind::NavObstacle3D)) => {
             if components::current_owner(state, app) == Some(e) {
                 if name == "CompCtx_Reset" { reset_component(state, app, e); } else { remove_component(state, app, e); }
             }
@@ -508,6 +509,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         }
         CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, Some(Default::default()), "Reset NavMesh Agent 3D"); }
         CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, Some(Default::default()), "Reset NavMesh Link 3D"); }
+        CompKind::NavObstacle3D => { crate::inspector_nav::edit_obstacle(state, app, e, Some(Default::default()), "Reset NavMesh Obstacle 3D"); }
         _ => {}
     }
 }
@@ -525,6 +527,7 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         }
         CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, None, "Remove NavMesh Agent 3D"); }
         CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, None, "Remove NavMesh Link 3D"); }
+        CompKind::NavObstacle3D => { crate::inspector_nav::edit_obstacle(state, app, e, None, "Remove NavMesh Obstacle 3D"); }
         _ => {}
     }
 }

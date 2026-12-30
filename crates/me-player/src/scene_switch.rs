@@ -82,7 +82,7 @@ pub(crate) fn frame_boundary(world: &mut World) {
 pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> Option<SceneChangeKind> {
     let prepared_audio = std::cell::Cell::new(None);
     let audio_replacement = std::cell::Cell::new(None);
-    me_scene::scene_switch::apply_pending_with(world, |world, project, scene, kind| {
+    me_scene::scene_switch::apply_pending_with_loaders(world, me_scene_importer::load_scene_bin, me_scene_importer::load_scene_ron, |world, project, scene, kind| {
         crate::tilemap_capture::preflight(project, scene, world)?;
         crate::presentation::prepare_shared_sprite_parts(world, project)?;
         me_render::sprite_skin::SpriteRigAssets2D::prepare_player(world, project, me_scene::scene_record_id)

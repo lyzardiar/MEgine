@@ -38,7 +38,7 @@ fn camera_follow_ron_and_bin_keep_authored_values_and_binding_states() {
     let text = std::fs::read_to_string(&ron).unwrap();
     assert_eq!(text.matches("camera_follow_2d:").count(), 4);
     assert!(text.contains("target: Missing(50)"));
-    assert_eq!(&std::fs::read(&bin).unwrap()[..8], format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes());
+    assert_eq!(&std::fs::read(&bin).unwrap()[..8], me_scene::format::SCENE_BIN_MAGIC);
     let decoded = [load_scene_ron(&ron).unwrap(), load_scene_bin(&bin).unwrap()];
     std::fs::remove_file(ron).unwrap();
     std::fs::remove_file(bin).unwrap();
@@ -225,7 +225,7 @@ fn camera_follow_frozen_v24_keeps_camera_and_flipbook_before_particle_collision(
     assert_eq!(particle.flipbook.wrap, FlipbookWrap2D::Clamp);
 
     let encoded = encode_scene_bin(&migrated).unwrap();
-    assert!(encoded.starts_with(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes()));
+    assert!(encoded.starts_with(me_scene::format::SCENE_BIN_MAGIC));
     let output = artifact("migrated-v24.mscene.bin");
     std::fs::write(&output, encoded).unwrap();
     assert_eq!(load_scene_bin(&output).unwrap(), migrated);

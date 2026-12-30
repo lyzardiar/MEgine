@@ -1,7 +1,7 @@
 //! Legacy scene compatibility adapter for editor and toolchain crates.
 //!
 //! Reads and upgrades archived scene versions prior to `me_scene::SCENE_SCHEMA_VERSION`
-//! (`MSCENE03`–`MSCENE95`, unprefixed v2 binary, and v2–v95 RON) as well as legacy
+//! (`MSCENE03`–`MSCENE99`, unprefixed v2 binary, and v2–v99 RON) as well as legacy
 //! Orca JSON scenes. Runtime players and `me-scene` itself only accept the current format.
 
 pub use me_scene::{

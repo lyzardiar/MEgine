@@ -290,6 +290,7 @@ pub(crate) fn analyze_scene_features<'a>(
             if row.navmesh_surface_3d.is_some()
                 || row.nav_agent_3d.is_some()
                 || row.navmesh_link_3d.is_some()
+                || row.navmesh_obstacle_3d.is_some()
             {
                 features.insert("navigation".to_owned());
             }
@@ -668,6 +669,16 @@ mod tests {
         }
         assert!(!detected.contains("ui"));
         assert!(!detected.contains("script"));
+    }
+
+    #[test]
+    fn web_auto_retains_authored_navmesh_obstacles() {
+        let mut scene = empty_scene();
+        let mut row = empty_entity(1);
+        row.navmesh_obstacle_3d = Some(Default::default());
+        scene.entities.push(row);
+        let detected = analyze_project_features([&scene], [], [], 0);
+        assert!(detected.contains("navigation"), "{detected:?}");
     }
 
     #[test]

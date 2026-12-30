@@ -102,7 +102,7 @@ fn particle_build_archives_startup_and_packages_only_referenced_sprite_sources()
     let packaged = Project::open(&package).unwrap();
     let startup = packaged.scene(None, Role::Player, false).unwrap();
     assert_eq!(startup.relative, Path::new("assets/Scenes2D/Emit.mscene.bin"));
-    assert!(fs::read(&startup.absolute).unwrap().starts_with(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes()));
+    assert!(fs::read(&startup.absolute).unwrap().starts_with(me_scene::format::SCENE_BIN_MAGIC));
     assert!(fs::read_to_string(package.join("build-manifest.ron")).unwrap().contains("assets/Scenes2D/Emit.mscene.bin"));
     let loaded = load_scene_bin(&startup.absolute).unwrap();
     assert_eq!(loaded.entities, scene.entities);

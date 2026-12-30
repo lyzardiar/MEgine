@@ -53,7 +53,7 @@ impl PlayerGame {
         let path = project.scene(Some(&cooked), Role::Player, true)?.absolute;
         let data = std::fs::read(&path)?;
         let header = data.get(..8).and_then(|header| std::str::from_utf8(header).ok()).ok_or("missing Cook scene header")?;
-        if header != format!("MSCENE{}", me_scene::format::SCENE_SCHEMA_VERSION) {
+        if header.as_bytes() != me_scene::format::SCENE_BIN_MAGIC {
             return Err(format!("expected current native Cook archive, got {header}").into());
         }
         let mut app = crate::load_app(root, Some(&path), true)?;

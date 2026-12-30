@@ -1,4 +1,4 @@
-//! Frozen MSCENE94 through MSCENE98 scene layouts.
+//! Frozen MSCENE94 through MSCENE99 scene layouts.
 
 use super::animator::SerializedAnimatorControllerV98;
 use super::v57::{archived_scene, entity_array_reaches_root};
@@ -178,7 +178,7 @@ impl From<DirLightV96> for SerializedDirLight {
 }
 
 macro_rules! archive_v94_layout {
-    ($version:literal, $entity:ident, $scene:ident, $archive:ty, $decode:ident, $preview:ident $(, $particle_3d:ty, $skipped:ident: $skipped_ty:ty $(, $dir_light:ty)?)?
+    ($version:literal, $entity:ident, $scene:ident, $archive:ty, $decode:ident, $preview:ident, $animator:ty $(, $particle_3d:ty, $skipped:ident: $skipped_ty:ty $(, $dir_light:ty)?)?
         $(; [$($extra:ident: $extra_ty:ty),+] $row:ident, $visible:ident => $extra_mesh:expr)?) => {
         archive_scene!(@controls @material [physics_material::WithMaterial] $(@particle_3d [$particle_3d $(, $dir_light)?])?
             [SerializedUiInputField] [UiImage] [UiText]
@@ -190,7 +190,7 @@ macro_rules! archive_v94_layout {
             one_way_platform_2d: Option<OneWayPlatform2D>,
             $(#[rkyv(with = rkyv::with::Skip)] $skipped: $skipped_ty,)?
             timeline_player: Option<SerializedTimelinePlayer>,
-            animator_controller: Option<SerializedAnimatorControllerV98>,
+            animator_controller: Option<$animator>,
             collider_material_3d: Option<me_physics::ColliderMaterial3D>,
             static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
             prefab_audio_tracked: bool,
@@ -246,17 +246,23 @@ macro_rules! archive_v94_layout {
     };
 }
 
-archive_v94_layout!(94, EntityV94, SceneV94, ArchivedSceneV94, decode_bin_v94, preview_v94);
-archive_v94_layout!(95, EntityV95, SceneV95, ArchivedSceneV95, decode_bin_v95, preview_v95,
+archive_v94_layout!(94, EntityV94, SceneV94, ArchivedSceneV94, decode_bin_v94, preview_v94, SerializedAnimatorControllerV98);
+archive_v94_layout!(95, EntityV95, SceneV95, ArchivedSceneV95, decode_bin_v95, preview_v95, SerializedAnimatorControllerV98,
     ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>);
-archive_v94_layout!(96, EntityV96, SceneV96, ArchivedSceneV96, decode_bin_v96, preview_v96,
+archive_v94_layout!(96, EntityV96, SceneV96, ArchivedSceneV96, decode_bin_v96, preview_v96, SerializedAnimatorControllerV98,
     ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, DirLightV96);
-archive_v94_layout!(97, EntityV97, SceneV97, ArchivedSceneV97, decode_bin_v97, preview_v97,
+archive_v94_layout!(97, EntityV97, SceneV97, ArchivedSceneV97, decode_bin_v97, preview_v97, SerializedAnimatorControllerV98,
     ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, DirLightV96;
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>]
     row, visible_mesh => row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
-archive_v94_layout!(98, EntityV98, SceneV98, ArchivedSceneV98, decode_bin_v98, preview_v98,
+archive_v94_layout!(98, EntityV98, SceneV98, ArchivedSceneV98, decode_bin_v98, preview_v98, SerializedAnimatorControllerV98,
+    SerializedParticleSystem3D, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
+    [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
+        mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
+        rig_3d: Option<me_scene::SerializedRig3D>]
+    row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
+archive_v94_layout!(99, EntityV99, SceneV99, ArchivedSceneV99, decode_bin_v99, preview_v99, SerializedAnimatorController,
     SerializedParticleSystem3D, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
@@ -266,6 +272,10 @@ archive_v94_layout!(98, EntityV98, SceneV98, ArchivedSceneV98, decode_bin_v98, p
 #[cfg(test)]
 #[path = "v98_tests.rs"]
 mod v98_tests;
+
+#[cfg(test)]
+#[path = "v99_tests.rs"]
+mod v99_tests;
 
 #[test]
 fn mscene97_preview_applies_legacy_fallback_and_checks_inner_version() {

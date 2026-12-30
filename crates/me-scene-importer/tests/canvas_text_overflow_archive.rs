@@ -83,7 +83,7 @@ fn text_overflow_new_ron_and_binary_preserve_modes_and_canonicalize_legacy() {
     assert_eq!(captured, original);
     save_scene_ron(&ron, &captured).unwrap();
     save_scene_bin(&bin, &captured).unwrap();
-    assert_eq!(&fs::read(&bin).unwrap()[..8], format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes());
+    assert_eq!(&fs::read(&bin).unwrap()[..8], me_scene::format::SCENE_BIN_MAGIC);
     for reopened in [load_scene_ron(&ron).unwrap(), load_scene_bin(&bin).unwrap()] {
         assert_eq!(reopened, original);
         let ids = restore_scene_snapshot(&mut world, &reopened);

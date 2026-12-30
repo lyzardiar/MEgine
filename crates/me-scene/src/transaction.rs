@@ -127,6 +127,7 @@ pub enum SceneOp {
     SetParticleModules3D { entity_bits: u64, settings: Option<Box<me_vfx::SerializedParticleModules3D>> },
     SetNavMeshSurface3D { entity_bits: u64, surface: Option<crate::NavMeshSurface3D> },
     SetNavMeshLink3D { entity_bits: u64, link: Option<crate::NavMeshLink3D> },
+    SetNavMeshObstacle3D { entity_bits: u64, obstacle: Option<crate::NavMeshObstacle3D> },
     SetNavAgent3D { entity_bits: u64, agent: Option<crate::NavAgent3D> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
@@ -328,6 +329,7 @@ enum InverseOp {
     RestoreParticleModules3D(Entity, Option<Box<me_vfx::SerializedParticleModules3D>>),
     RestoreNavMeshSurface3D(Entity, Option<crate::NavMeshSurface3D>),
     RestoreNavMeshLink3D(Entity, Option<crate::NavMeshLink3D>),
+    RestoreNavMeshObstacle3D(Entity, Option<crate::NavMeshObstacle3D>),
     RestoreNavAgent3D(Entity, Option<crate::NavAgent3D>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreSpriteShape2D(Entity, Option<Box<me_render::SpriteShape2D>>),
@@ -652,6 +654,7 @@ fn apply_single_op(
         SceneOp::SetParticleModules3D { entity_bits, settings } => particle_3d::apply_modules(world, *entity_bits, settings.as_deref()),
         SceneOp::SetNavMeshSurface3D { entity_bits, surface } => nav_3d::apply_surface(world, *entity_bits, surface),
         SceneOp::SetNavMeshLink3D { entity_bits, link } => nav_3d::apply_link(world, *entity_bits, *link),
+        SceneOp::SetNavMeshObstacle3D { entity_bits, obstacle } => nav_3d::apply_obstacle(world, *entity_bits, *obstacle),
         SceneOp::SetNavAgent3D { entity_bits, agent } => nav_3d::apply_agent(world, *entity_bits, *agent),
         SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SpawnSpriteShape2D { local, sibling_index } => Ok(sprite_shape_transaction::spawn(world, *local, *sibling_index, spawned)),

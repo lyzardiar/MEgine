@@ -190,7 +190,7 @@ pub(crate) fn frame_boundary(world: &mut World) {
 pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> Option<SceneChangeKind> {
     use crate::state::audio::production::{prepare_scene_clips, scene_clip_refs};
     let clips = std::cell::Cell::new(Vec::new());
-    scene_switch::apply_pending_with(world, |scratch, project, _, _| {
+    scene_switch::apply_pending_with_loaders(world, me_scene_importer::load_scene_bin, me_scene_importer::load_scene_ron, |scratch, project, _, _| {
         preflight(scratch, project)?;
         clips.set(scene_clip_refs(scratch));
         Ok(())

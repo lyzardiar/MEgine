@@ -442,8 +442,8 @@ pub(super) fn save_reopen_play(replay: &mut Replay) -> VerifyResult {
     assert!(me_scene::load_scene_bin(&binary)? == second, "current binary round-trip changed the scene");
     let magic = fs::read(&binary)?;
     let version = me_scene::format::SCENE_SCHEMA_VERSION;
-    assert!(version >= 7 && magic.starts_with(format!("MSCENE{version:02}").as_bytes()), "expected current Tilemap writer schema {version}");
-    writeln!(replay.trace, "archive writer\tMSCENE{version:02}")?;
+    assert!(version >= 7 && magic.starts_with(me_scene::format::SCENE_BIN_MAGIC), "expected current Tilemap writer schema {version}");
+    writeln!(replay.trace, "archive writer\t{}", std::str::from_utf8(me_scene::format::SCENE_BIN_MAGIC).expect("ASCII scene archive magic"))?;
     verify_cache(replay)?;
     Ok(())
 }

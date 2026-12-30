@@ -13,6 +13,7 @@ pub(crate) mod sprite_bindings;
 mod graphic_effects;
 pub(crate) mod nav_agent;
 mod nav_link;
+pub(crate) mod nav_obstacle;
 pub(crate) use nav_link::bits as nav_link_bits;
 mod image_alpha;
 pub(crate) mod legacy;
@@ -380,6 +381,9 @@ pub(crate) fn normalize(record: &mut EntityRecord) {
 }
 
 pub(crate) fn validate_authored_field(record: &mut EntityRecord, key: &PrefabFieldId) -> Result<(), PrefabDiffError> {
+    if key.component_key() == Some("navmesh_obstacle_3d") && record.navmesh_obstacle_3d.is_some_and(|obstacle| !obstacle.is_valid()) {
+        return Err(PrefabDiffError::InvalidValue(key.as_str().into()));
+    }
     if matches!(key.as_str(), "ui_text" | "ui_text.inline_sprite_bindings") && let Some(text) = &record.ui_text {
         text.validate_inline_sprite_bindings().map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
     }

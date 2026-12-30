@@ -176,6 +176,7 @@ pub enum CompKind {
     NavSurface3D,
     NavAgent3D,
     NavLink3D,
+    NavObstacle3D,
 }
 
 impl CompKind {
@@ -220,6 +221,7 @@ impl CompKind {
             Self::NavSurface3D => "NavMesh Surface 3D",
             Self::NavAgent3D => "NavMesh Agent 3D",
             Self::NavLink3D => "NavMesh Link 3D",
+            Self::NavObstacle3D => "NavMesh Obstacle 3D",
         }
     }
 }

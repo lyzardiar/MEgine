@@ -66,7 +66,7 @@ impl SceneInput {
         struct RonHeader { schema_version: u32 }
         let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
         let startup_scene = relative.to_string_lossy().replace('\\', "/");
-        let archive_version = if let Some(magic) = bytes.get(..8).and_then(|bytes| std::str::from_utf8(bytes).ok()).and_then(|magic| magic.strip_prefix("MSCENE")) {
+        let archive_version = if let Some(magic) = bytes.get(..8).and_then(|bytes| std::str::from_utf8(bytes).ok()).and_then(|magic| magic.strip_prefix("MSCENE").or_else(|| magic.strip_prefix("MSCEN"))) {
             magic.parse::<u32>().map_err(|error| format!("invalid binary archive version: {error}"))?
         } else if host == "editor" {
             ron::de::from_bytes::<RonHeader>(&bytes).map_err(|error| format!("read scene schema: {error}"))?.schema_version

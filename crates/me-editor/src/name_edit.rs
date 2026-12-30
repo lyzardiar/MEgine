@@ -40,7 +40,7 @@ fn value(state: &EditorState) -> &str {
     match state.focused_input {
         FocusedInput::HierarchyRename => &state.rename_draft,
         FocusedInput::InspectorName => &state.insp_name_draft,
-        FocusedInput::InspectorNumber => &state.numeric_draft,
+        FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => &state.numeric_draft,
         FocusedInput::ProjectRename => &state.asset_rename_draft,
         _ => unreachable!("name editor is inactive"),
     }
@@ -50,7 +50,7 @@ fn parts(state: &mut EditorState) -> (&mut NameEdit, &mut String) {
     let value = match state.focused_input {
         FocusedInput::HierarchyRename => &mut state.rename_draft,
         FocusedInput::InspectorName => &mut state.insp_name_draft,
-        FocusedInput::InspectorNumber => &mut state.numeric_draft,
+        FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => &mut state.numeric_draft,
         FocusedInput::ProjectRename => &mut state.asset_rename_draft,
         _ => unreachable!("name editor is inactive"),
     };
@@ -64,6 +64,11 @@ pub(crate) fn begin(state: &mut EditorState, focus: FocusedInput) {
     let mut cursor = TextEdit::default();
     cursor.select_all(&original);
     state.name_edit = NameEdit { cursor, original: Some(original), ..Default::default() };
+}
+
+fn editing_number(state: &EditorState) -> bool {
+    state.focused_input == FocusedInput::InspectorNumber
+        || state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().is_some_and(crate::nav_actions::is_field)
 }
 
 fn number_cursor(state: &EditorState) -> TextEdit {
@@ -96,7 +101,7 @@ pub(crate) fn blur_number(state: &mut EditorState) {
 }
 
 fn sync_number_selection(state: &mut EditorState) {
-    if state.focused_input == FocusedInput::InspectorNumber {
+    if editing_number(state) {
         let selection = state.name_edit.cursor.selection();
         state.canvas_replace_draft = !selection.is_empty() && selection.start == 0 && selection.end == state.numeric_draft.chars().count();
     }
@@ -187,7 +192,7 @@ fn delete(cursor: &mut TextEdit, text: &mut String, backward: bool, options: Tex
 }
 
 pub(crate) fn insert(state: &mut EditorState, input: &str) -> bool {
-    if state.focused_input == FocusedInput::InspectorNumber { prepare_number(state); }
+    if editing_number(state) { prepare_number(state); }
     else if id(state.focused_input).is_none() { return false; }
     state.name_edit.preedit_cursor = None;
     let clean: String = input.chars().filter(|c| !c.is_control()).collect();
@@ -209,7 +214,7 @@ pub(crate) fn insert(state: &mut EditorState, input: &str) -> bool {
 
 pub(crate) fn number_key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<'_>, mods: ModifiersState) -> bool {
     use KeyCode::*;
-    if state.focused_input != FocusedInput::InspectorNumber || !input.pressed { return false; }
+    if !input.pressed || !editing_number(state) { return false; }
     let command = mods.super_key() || mods.control_key() && !mods.alt_key();
     let local = match input.code {
         Some(ArrowLeft | ArrowRight | Home | End | Backspace | Delete) => true,
@@ -274,7 +279,7 @@ fn paste() -> Option<String> {
 }
 
 pub(crate) fn preedit_cursor(state: &mut EditorState, cursor: Option<(usize, usize)>) {
-    if state.focused_input == FocusedInput::InspectorNumber { prepare_number(state); }
+    if editing_number(state) { prepare_number(state); }
     else if id(state.focused_input).is_none() { return; }
     state.name_edit.preedit_cursor = cursor;
 }
@@ -282,8 +287,8 @@ pub(crate) fn preedit_cursor(state: &mut EditorState, cursor: Option<(usize, usi
 pub(crate) fn display(state: &EditorState) -> me_ui::text_edit::TextEditDisplay {
     let text = value(state);
     let mut cursor = match state.focused_input {
-        FocusedInput::InspectorNumber if state.name_edit.number_field != state.numeric_field => number_cursor(state),
-        FocusedInput::InspectorNumber => state.name_edit.cursor.clone(),
+        FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas if state.name_edit.number_field != state.numeric_field => number_cursor(state),
+        FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => state.name_edit.cursor.clone(),
         _ if state.name_edit.original.is_some() => state.name_edit.cursor.clone(),
         _ => TextEdit::new(text.chars().count()),
     };
@@ -327,6 +332,9 @@ fn place(state: &mut EditorState, local_x: f32, extend: bool) {
 }
 
 fn active_field(state: &EditorState, hit: &str) -> bool {
+    if state.focused_input == FocusedInput::InspectorCanvas {
+        return editing_number(state) && state.numeric_field.as_deref() == Some(hit);
+    }
     if state.focused_input == FocusedInput::InspectorNumber {
         crate::insp_widgets::number_control(hit).is_some_and(|field| state.numeric_field.as_deref() == Some(field))
     } else { id(state.focused_input) == Some(hit) }
@@ -341,7 +349,7 @@ fn input_x(tree: &UiTree, id: &str, x: f32) -> Option<f32> {
 }
 
 pub(crate) fn pointer(state: &mut EditorState, app: &mut App, tree: &UiTree, point: [f32; 2], button: MouseButton, pressed: bool, shift: bool) -> bool {
-    let number = state.focused_input == FocusedInput::InspectorNumber;
+    let number = editing_number(state);
     if !number && id(state.focused_input).is_none() { return false; }
     if button != MouseButton::Left {
         if !number && pressed && matches!(button, MouseButton::Right | MouseButton::Middle) { crate::keyboard::finish_text_focus(state, app); }

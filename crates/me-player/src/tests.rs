@@ -8,6 +8,77 @@ mod async_data;
 mod render_texture_v57;
 
 #[test]
+fn desktop_player_switches_original_v99_package_scenes_transactionally() {
+    use me_asset::{AssetMeta, ImporterKind};
+    use me_project::{Project, ProjectManifest, ProjectSceneEntry, StagingDir};
+    use me_scene::scene_switch::{SceneChangeKind, begin, read_target, target_entities};
+    use me_script::{SceneSwitchQueue, SceneSwitchTarget, ScriptSessionOptions};
+    use std::fs;
+
+    const LEGACY: &[u8] = include_bytes!("../../me-scene-importer/src/format/legacy/fixtures/mscene99-before-nav-obstacle.bin");
+    const START: &str = "assets/scenes/Start.mscene.bin";
+    const NEXT: &str = "assets/scenes/Next.mscene.bin";
+    assert!(LEGACY.starts_with(b"MSCENE99"));
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = StagingDir::new(&artifacts).unwrap();
+    let root = stage.path();
+    fs::create_dir_all(root.join("assets/scenes")).unwrap();
+    let scenes = [START, NEXT].into_iter().map(|path| {
+        fs::write(root.join(path), LEGACY).unwrap();
+        let meta = AssetMeta::for_path(path, ImporterKind::Scene);
+        meta.write(&root.join(path)).unwrap();
+        ProjectSceneEntry { guid: meta.guid, path: path.into(), enabled: true }
+    }).collect();
+    let manifest = ProjectManifest {
+        schema_version: me_project::SCHEMA_VERSION, name: "Legacy Player".into(), engine_version: me_project::ENGINE_VERSION.into(),
+        engine_build: None, template: None, startup_scene: START.into(), script_entry: String::new(), scenes: Some(scenes),
+    };
+    me_project::atomic_ron(&root.join(me_project::PROJECT_FILE), &manifest, true).unwrap();
+    let project = Project::open(root).unwrap();
+    let mut app = load_app(&project.root, Some(Path::new(START)), true).unwrap();
+    let main = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world).find(|(_, name)| name.0 == "LegacyRig").unwrap().0;
+    let scripts = ScriptSessionOptions::player(&project.root, None).with_adapter(me_scene::SceneScriptHost);
+    begin(&mut app.world, project.scene_list().unwrap().catalog, START, scripts, 0);
+    begin_player_session(&mut app, &project.root, None).unwrap();
+    assert_eq!(read_target(&project.root, Path::new(NEXT)).unwrap_err().code, "SceneCorruptOrUnsupported");
+
+    let request = |world: &mut me_ecs::World, target| assert!(world.resource_mut::<SceneSwitchQueue>().request(target));
+    let assert_unchanged = |world: &me_ecs::World, code| {
+        let queue = world.resource::<SceneSwitchQueue>();
+        let error = queue.last_error.as_ref().unwrap();
+        assert_eq!(error.code, code, "{error}");
+        assert_eq!(queue.current.path, START);
+        assert!(queue.additive.is_none() && world.get_entity(main).is_ok());
+    };
+    fs::remove_file(root.join(NEXT)).unwrap();
+    request(&mut app.world, SceneSwitchTarget::Index(1));
+    assert_eq!(scene_switch::advance_with(&mut app.world, |_, _| panic!("missing scene reached preflight")), None);
+    assert_unchanged(&app.world, "SceneFileMissing");
+    fs::write(root.join(NEXT), &LEGACY[..LEGACY.len() / 2]).unwrap();
+    request(&mut app.world, SceneSwitchTarget::AdditiveIndex(1));
+    assert_eq!(scene_switch::advance_with(&mut app.world, |_, _| panic!("corrupt scene reached preflight")), None);
+    assert_unchanged(&app.world, "SceneCorruptOrUnsupported");
+    fs::write(root.join(NEXT), LEGACY).unwrap();
+    request(&mut app.world, SceneSwitchTarget::AdditiveIndex(1));
+    assert_eq!(scene_switch::advance_with(&mut app.world, |_, _| Err("injected host preflight failure".into())), None);
+    assert_unchanged(&app.world, "SceneCorruptOrUnsupported");
+    request(&mut app.world, SceneSwitchTarget::AdditiveIndex(1));
+    assert_eq!(scene_switch::advance_with(&mut app.world, |_, _| Ok(())), Some(SceneChangeKind::AdditiveLoad));
+    assert_eq!(target_entities(&mut app.world).len(), 2);
+    assert!(app.world.get_entity(main).is_ok());
+    assert!(app.world.resource::<SceneSwitchQueue>().additive.is_some());
+    request(&mut app.world, SceneSwitchTarget::Index(1));
+    assert_eq!(scene_switch::advance_with(&mut app.world, |_, _| Ok(())), Some(SceneChangeKind::Single));
+    assert_eq!(target_entities(&mut app.world).len(), 1);
+    assert!(app.world.get_entity(main).is_err());
+    let queue = app.world.resource::<SceneSwitchQueue>();
+    assert_eq!(queue.current.path, NEXT);
+    assert!(queue.additive.is_none() && queue.last_error.is_none());
+    end_player_session(&mut app);
+}
+
+#[test]
 fn pst_native_cooked_scene_replays_particle_state() {
     use me_script::{ScriptComponents, ScriptHost, ScriptSlot};
     use me_vfx::{ParticleBurst, ParticleSystem2D};

@@ -34,7 +34,7 @@ fn verify(project: PathBuf, output: PathBuf) -> evidence::Result {
     let root = project.canonicalize()?;
     let project = me_project::Project::open(&root)?;
     let relative = std::path::Path::new(COOKED);
-    evidence::require(std::fs::read(root.join(relative))?.starts_with(format!("MSCENE{}", me_scene::SCENE_SCHEMA_VERSION).as_bytes()),
+    evidence::require(std::fs::read(root.join(relative))?.starts_with(me_scene::format::SCENE_BIN_MAGIC),
         "PLV Player requires the current Cook archive")?;
     let report = evidence::replay(|| {
         let mut app = crate::load_app(&root, Some(relative), true)?;

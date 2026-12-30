@@ -258,7 +258,7 @@ fn reopen(probe: &mut Probe, replacement: u64, originals: &[Collider2D; 2]) -> R
     let bin = asset(probe, "author-saved.mscene.bin");
     let snapshot = capture_scene_document(&mut probe.editor.app.world, "CO-07 authoring");
     crate::scene_document::save_scene_document(&bin, "assets/author-saved.mscene.bin", &snapshot).map_err(message)?;
-    let magic = format!("MSCENE{SCENE_SCHEMA_VERSION:02}");
+    let magic = std::str::from_utf8(me_scene::format::SCENE_BIN_MAGIC).expect("ASCII scene archive magic");
     let bytes = fs::read(&bin).map_err(message)?;
     require(magic != "MSCENE41" && bytes.starts_with(magic.as_bytes()), || format!("expected current binary header {magic}"))?;
     for (kind, path) in [("ron", ron), ("bin", bin)] {

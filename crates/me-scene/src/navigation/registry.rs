@@ -285,6 +285,7 @@ pub(crate) fn begin_navigation_play(world: &mut World, project: &Path, editor: b
         world.insert_resource(NavMeshLookup3D::Project(project.into()));
     }
     super::agent::begin_nav_agents(world);
+    super::obstacles::refresh_authored_obstacles(world);
     refresh_play_navmesh(world);
 }
 
@@ -304,7 +305,7 @@ pub(crate) fn end_navigation_play(world: &mut World) {
             }
             world.insert_resource(backup);
         } else { world.remove_resource::<NavMeshRegistry3D>(); }
-    }
+    } else { super::obstacles::clear_authored_obstacles(world); }
 }
 
 pub(crate) fn refresh_scene_navmesh_for_save(path: &Path, scene: &mut std::borrow::Cow<'_, crate::SceneAsset>) {

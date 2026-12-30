@@ -442,7 +442,7 @@ fn reopen(editor: &mut Verification, project: &Path, checks: &mut Vec<Value>, st
     let bytes = fs::read(&path)?;
     checks.push(json!({ "step": step, "archive": archive, "blake3": blake3::hash(&bytes).to_string() }));
     if archive.ends_with(".bin") {
-        let magic = format!("MSCENE{:02}", me_scene::format::SCENE_SCHEMA_VERSION);
+        let magic = std::str::from_utf8(me_scene::format::SCENE_BIN_MAGIC).expect("ASCII scene archive magic");
         assert!(bytes.starts_with(magic.as_bytes()), "{archive} uses the current binary archive");
     }
     editor.state.open_scene_document(&path, &mut editor.app)?;

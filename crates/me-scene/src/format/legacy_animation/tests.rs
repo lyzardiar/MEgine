@@ -37,7 +37,7 @@ fn animator_motion_survives_scene_roundtrip_and_transaction_undo_redo() {
     log.apply(&mut world, batch).unwrap();
     let scene = capture_scene_document(&mut world, "Motion");
     let bin = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&bin[..8], b"MSCENE99");
+    assert!(bin.starts_with(crate::format::SCENE_BIN_MAGIC));
     for loaded in [decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), decode_scene_bin(&bin).unwrap()] {
         assert_eq!(loaded, scene);
         let mut fresh = World::new();

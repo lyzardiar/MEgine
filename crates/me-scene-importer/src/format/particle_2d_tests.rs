@@ -234,7 +234,7 @@ fn particle_collision_disabled_preconfiguration_roundtrips_and_reset_omits_ron()
     save_scene_ron(&ron, &document).unwrap();
     save_scene_bin(&bin, &document).unwrap();
     assert!(std::fs::read_to_string(&ron).unwrap().contains("collision:"));
-    assert!(std::fs::read(&bin).unwrap().starts_with(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes()));
+    assert!(std::fs::read(&bin).unwrap().starts_with(me_scene::format::SCENE_BIN_MAGIC));
     for reopened in [load_scene_ron(&ron).unwrap(), load_scene_bin(&bin).unwrap()] {
         assert_eq!(reopened.entities[0].particle_system_2d.as_ref(), Some(&configured));
     }

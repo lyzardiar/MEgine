@@ -300,7 +300,7 @@ def verify_runtime(run, ids, expected_build):
         archive = package / SCENE.with_suffix(".bin")
         with archive.open("rb") as stream:
             magic = stream.read(8)
-        check(magic.startswith(b"MSCENE"), "package is missing its binary scene archive")
+        check(magic.startswith((b"MSCENE", b"MSCEN100")), "package is missing its binary scene archive")
         for path in (WALL, GOLD, SWATCH):
             check(all(fingerprint(package / item) == author_hashes[item] for item in (path, sidecar(path))), f"package lost {path} or its sidecar")
         png, log = run.capture("packaged", package, player=packaged_player, scene=None)
