@@ -116,6 +116,12 @@ impl PlaySession {
         self.slots.get(&(entity, slot_id)).map(|slot| &slot.status)
     }
 
+    pub fn lifecycle_counts(&self) -> (usize, usize) {
+        self.slots.values().filter(|slot| slot.instance.is_some()).fold((0, 0), |(instances, running), slot| {
+            (instances + 1, running + usize::from(slot.status.start_called && slot.status.currently_enabled && slot.status.fault.is_none()))
+        })
+    }
+
     fn asset_vm<'a>(&'a self, vm: &'a PlatformScriptVm, _generation: u64) -> &'a PlatformScriptVm {
         #[cfg(not(target_arch = "wasm32"))]
         return self.domains.get(&_generation).map_or(vm, |domain| &domain.vm);

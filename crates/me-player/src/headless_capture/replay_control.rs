@@ -77,8 +77,10 @@ impl ReplayControl {
         Ok(Self { directory, timeout: Duration::from_millis(plan.timeout_ms), gates: plan.gates.into(), sample })
     }
 
-    pub(super) fn after_step(&mut self, app: &mut App, frame: usize, fixed_step: u64, capture: impl FnOnce(&mut App, &Path) -> Result<(), String>) -> Result<(), String> {
-        if let Some(sample) = &mut self.sample { sample.sample(&mut app.world, frame, fixed_step)?; }
+    pub(super) fn counter_frame(&self, frame: usize) -> bool { self.sample.as_ref().is_some_and(|sample| sample.counter_frame(frame)) }
+
+    pub(super) fn after_step(&mut self, app: &mut App, frame: usize, fixed_step: u64, counters: Option<serde_json::Value>, capture: impl FnOnce(&mut App, &Path) -> Result<(), String>) -> Result<(), String> {
+        if let Some(sample) = &mut self.sample { sample.sample(&mut app.world, frame, fixed_step, counters)?; }
         if !self.gates.front().is_some_and(|gate| gate.frame == frame) { return Ok(()); }
         let gate = self.gates.pop_front().expect("Canvas replay gate matches this frame");
         let basename = format!("gate-{}", gate.id);
@@ -89,6 +91,11 @@ impl ReplayControl {
         let release = self.directory.join(format!("{basename}.release.json"));
         wait_for_release(&release, &receipt, self.timeout)?;
         publish(&self.directory.join(format!("{basename}.released.json")), &receipt)
+    }
+
+    pub(super) fn queue_exit(self, world: &mut me_ecs::World) -> Result<(), String> {
+        if let Some(sample) = self.sample { sample.queue_exit(world)?; }
+        Ok(())
     }
 
     pub(super) fn finish(&mut self) -> Result<(), String> {

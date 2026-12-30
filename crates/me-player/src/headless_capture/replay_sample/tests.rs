@@ -94,14 +94,65 @@ fn replay_sample_filters_inclusive_frames_and_flushes_before_returning() {
     replay.validate_frames(2).unwrap();
     let mut world = World::new();
     world.spawn(SceneName("Node".into()));
-    replay.sample(&mut world, 0, 0).unwrap();
+    replay.sample(&mut world, 0, 0, None).unwrap();
     assert_eq!(fs::read_to_string(&output).unwrap().lines().count(), 1);
-    replay.sample(&mut world, 1, 4).unwrap();
-    replay.sample(&mut world, 2, 8).unwrap();
+    replay.sample(&mut world, 1, 4, None).unwrap();
+    replay.sample(&mut world, 2, 8, None).unwrap();
     replay.finish().unwrap();
     let recorded: Vec<Value> = fs::read_to_string(&output).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(recorded.len(), 2);
     assert_eq!(recorded[1]["frame"], 2);
     assert_eq!(recorded[1]["fixed_step"], 8);
-    assert!(ReplaySample::load(&input).unwrap().sample(&mut world, 0, 0).is_err());
+    assert!(ReplaySample::load(&input).unwrap().sample(&mut world, 0, 0, None).is_err());
+}
+
+#[test]
+fn counter_frames_are_bounded_sorted_and_aligned_with_samples() {
+    let base = json!({ "output": "counters.jsonl", "ranges": [{ "first": 2, "last": 8, "every": 2 }],
+        "targets": [{ "key": "target", "name": "Node" }] });
+    for invalid in [json!([2, 2]), json!([4, 2]), json!([3]), json!([10]), json!((0..257).collect::<Vec<_>>())] {
+        let mut input = base.clone();
+        input["counter_frames"] = invalid;
+        assert!(serde_json::from_value::<Plan>(input).unwrap().validate().is_err());
+    }
+    let mut input = base;
+    input["counter_frames"] = json!([2, 6, 8]);
+    assert!(serde_json::from_value::<Plan>(input).unwrap().validate().is_ok());
+}
+
+#[test]
+fn counters_are_opt_in_and_exit_samples_see_teardown() {
+    use super::super::replay_counters::{finish_exit, snapshot};
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = me_project::StagingDir::new(&artifacts).unwrap();
+    let input = stage.path().join("plan.json");
+    let output = stage.path().join("counters.jsonl");
+    fs::write(&input, serde_json::to_vec(&json!({
+        "output": "counters.jsonl", "ranges": [{ "first": 0, "last": 2 }], "counter_frames": [2],
+        "targets": [{ "key": "target", "name": "Node" }],
+    })).unwrap()).unwrap();
+    let mut replay = ReplaySample::load(&input).unwrap();
+    let mut world = World::new();
+    world.spawn(SceneName("Node".into()));
+    let unnamed = world.spawn_empty().id();
+    assert!(!replay.counter_frame(0));
+    assert!(replay.counter_frame(2));
+    replay.sample(&mut world, 0, 0, None).unwrap();
+    assert!(replay.sample(&mut world, 2, 2, None).is_err());
+    let counters = snapshot(&world, None);
+    replay.sample(&mut world, 2, 2, Some(counters)).unwrap();
+    replay.finish().unwrap();
+    replay.queue_exit(&mut world).unwrap();
+    world.despawn(unnamed);
+    finish_exit(&mut world).unwrap();
+    finish_exit(&mut world).unwrap();
+    let rows: Vec<Value> = fs::read_to_string(output).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(rows.len(), 3);
+    assert!(rows[0].get("counters").is_none());
+    assert_eq!(rows[1]["counters"]["world_entities"], 2);
+    assert_eq!(rows[2]["kind"], "exit");
+    assert_eq!(rows[2]["counters"]["world_entities"], 1);
+    assert!(rows[2]["counters"]["render"].is_null());
+    assert!(rows[2]["counters"]["scripts"].is_null());
 }

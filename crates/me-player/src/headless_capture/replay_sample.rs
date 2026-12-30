@@ -1,6 +1,7 @@
 //! Read-only ECS evidence for the fixed-step input replay.
 
 use me_anim::{AnimatorController, AnimatorParamValue, AnimatorStateMachine};
+use super::replay_counters::ExitSample;
 use me_ecs::{Entity, ParentEntity, SceneActive, SceneHierarchy, SceneRecordId, World, WorldTransform, bevy_ecs::{query::{Or, With}, system::SystemState}};
 use me_scene::{SceneName, UiText};
 use serde::Deserialize;
@@ -14,6 +15,8 @@ struct Plan {
     #[serde(default)]
     ranges: Vec<FrameRange>,
     targets: Vec<Target>,
+    #[serde(default)]
+    counter_frames: Vec<usize>,
 }
 
 #[derive(Deserialize)]
@@ -56,12 +59,20 @@ impl Target {
 }
 
 impl Plan {
+    fn samples(&self, frame: usize) -> bool {
+        self.ranges.is_empty() || self.ranges.iter().any(|range| frame >= range.first && frame <= range.last && (frame - range.first) % range.every == 0)
+    }
+
     fn validate(&self) -> Result<(), String> {
         if self.output.as_os_str().is_empty() || self.targets.is_empty() || self.targets.len() > 128 || self.ranges.len() > 256 {
             return Err("replay sampling requires an output, 1–128 targets and at most 256 ranges".into());
         }
         if self.ranges.iter().any(|range| range.first > range.last || range.every == 0) {
             return Err("replay sample ranges require first <= last and every >= 1".into());
+        }
+        if self.counter_frames.len() > 256 || self.counter_frames.windows(2).any(|pair| pair[0] >= pair[1])
+            || self.counter_frames.iter().any(|&frame| !self.samples(frame)) {
+            return Err("replay counter_frames must contain at most 256 ordered, unique sampled frames".into());
         }
         let mut keys = HashSet::new();
         for target in &self.targets {
@@ -107,15 +118,21 @@ impl ReplaySample {
         if let Some(range) = self.plan.ranges.iter().find(|range| range.last > max_frame) {
             return Err(format!("replay sample range {}–{} exceeds final frame {max_frame}", range.first, range.last));
         }
+        if self.plan.counter_frames.last().is_some_and(|&frame| frame > max_frame) {
+            return Err("replay counter_frames exceed the final frame".into());
+        }
         Ok(())
     }
 
-    pub(super) fn sample(&mut self, world: &mut World, frame: usize, fixed_step: u64) -> Result<(), String> {
-        if !self.plan.ranges.is_empty() && !self.plan.ranges.iter().any(|range| frame >= range.first && frame <= range.last && (frame - range.first) % range.every == 0) {
-            return Ok(());
-        }
+    pub(super) fn counter_frame(&self, frame: usize) -> bool { self.plan.counter_frames.binary_search(&frame).is_ok() }
+
+    pub(super) fn sample(&mut self, world: &mut World, frame: usize, fixed_step: u64, counters: Option<Value>) -> Result<(), String> {
+        if !self.plan.samples(frame) { return Ok(()); }
+        if self.counter_frame(frame) != counters.is_some() { return Err(format!("unexpected replay counter data at frame {frame}")); }
         let targets = collect_targets(world, &self.plan.targets).map_err(|err| format!("sample replay frame {frame}, fixed step {fixed_step}: {err}"))?;
-        let mut line = serde_json::to_vec(&json!({ "frame": frame, "fixed_step": fixed_step, "targets": targets }))
+        let mut row = json!({ "frame": frame, "fixed_step": fixed_step, "targets": targets });
+        if let Some(counters) = counters { row["counters"] = counters; }
+        let mut line = serde_json::to_vec(&row)
             .map_err(|err| format!("encode replay sample frame {frame}: {err}"))?;
         line.push(b'\n');
         if self.writer.is_none() {
@@ -128,6 +145,13 @@ impl ReplaySample {
         }
         self.writer.as_mut().unwrap().write_all(&line).map_err(|err| format!("write replay sample frame {frame} to {}: {err}", self.output.display()))?;
         self.finish()
+    }
+
+    pub(super) fn queue_exit(mut self, world: &mut World) -> Result<(), String> {
+        if self.plan.counter_frames.is_empty() { return Ok(()); }
+        let writer = self.writer.take().ok_or("missing replay counter samples")?;
+        world.insert_resource(ExitSample { output: self.output, writer });
+        Ok(())
     }
 
     pub(super) fn finish(&mut self) -> Result<(), String> {

@@ -786,7 +786,7 @@ fn run(process_started: Instant) -> me_project::Result<()> {
             capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options)
         };
         end_player_session(&mut app);
-        if let Err(err) = result {
+        if let Err(err) = result.and_then(|()| headless_capture::finish_replay_exit(&mut app.world)) {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
         }
         if reporter.requested() && let Some(path) = &options.capture && !path.is_file() {

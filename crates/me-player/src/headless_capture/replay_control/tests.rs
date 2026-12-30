@@ -62,7 +62,7 @@ fn gate_receipts_match_and_reused_directories_fail() {
             }
         });
         let mut app = App::new();
-        control.after_step(&mut app, 1, 1, release_capture).unwrap();
+        control.after_step(&mut app, 1, 1, None, release_capture).unwrap();
         control.finish().unwrap();
     });
     assert_eq!(fs::read(arrival).unwrap(), fs::read(released).unwrap());

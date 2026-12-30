@@ -194,6 +194,13 @@ impl ScriptHost {
         self.session.as_ref()?.status(entity, slot_id)
     }
 
+    /// Active slot session, live behavior instances, and started/enabled instances.
+    pub fn lifecycle_counts(&self) -> (bool, usize, usize) {
+        let Some(session) = &self.session else { return (false, 0, 0); };
+        let (instances, running) = session.lifecycle_counts();
+        (true, instances, running)
+    }
+
     /// Read after the first scheduled step to gate Ready on deferred onStart callbacks.
     pub fn initialization_fault(&self) -> Option<&ScriptFault> {
         self.session.as_ref()?.initialization_fault()

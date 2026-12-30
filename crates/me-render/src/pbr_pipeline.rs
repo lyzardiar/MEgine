@@ -711,6 +711,9 @@ impl SceneRenderer {
         })
     }
 
+    /// Number of uploaded mesh slots, including built-in geometry.
+    pub fn mesh_slot_count(&self) -> usize { self.meshes.len() }
+
     /// Cached project layers expire when the texture bank is reset or this renderer is dropped.
     pub fn material_layer_lifetime(&self) -> std::sync::Weak<()> { Arc::downgrade(&self.material_layers) }
 

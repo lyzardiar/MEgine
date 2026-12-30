@@ -7,6 +7,7 @@ mod animator_blend_tree_1d;
 pub(crate) use animator_blend_tree_1d::load_cooked_animator_scene;
 mod event_trigger;
 mod replay_control;
+mod replay_counters;
 mod replay_sample;
 
 use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, particles_3d_report, physics_joints_capture,
@@ -290,8 +291,15 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         Ok(())
     };
     sprite_swap(app, &canvas, &mut presentation, 0)?;
+    let sample_counters = |control: &replay_control::ReplayControl, frame, app: &mut App, presentation: &mut Presentation, size: [u32; 2]| {
+        if !control.counter_frame(frame) { return Ok::<_, String>(None); }
+        if size.contains(&0) { return Ok(Some(replay_counters::snapshot(&app.world, None))); }
+        presentation.prepare_frame(app, &gpu)?;
+        Ok(Some(replay_counters::snapshot(&app.world, Some(presentation.scene_renderer()))))
+    };
     if let Some(control) = &mut replay_control {
-        control.after_step(app, 0, fixed_steps, |_, _| Err("Canvas replay gates require a positive frame".into()))?;
+        let counters = sample_counters(control, 0, app, &mut presentation, canvas.target_size())?;
+        control.after_step(app, 0, fixed_steps, counters, |_, _| Err("Canvas replay gates require a positive frame".into()))?;
     }
     let mut aspect_frames = Vec::new();
     let mut replay_focus_lost = false;
@@ -345,7 +353,8 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if scripted { canvas.report_step(app, index + 1); } else { canvas.report_focus(app); }
         sprite_swap(app, &canvas, &mut presentation, index + 1)?;
         if let Some(control) = &mut replay_control {
-            control.after_step(app, index + 1, fixed_steps, |app, path| {
+            let counters = sample_counters(control, index + 1, app, &mut presentation, [width, height])?;
+            control.after_step(app, index + 1, fixed_steps, counters, |app, path| {
                 let (rgba, _) = presentation.capture(app, &gpu, width, height)?;
                 write_png(path, &rgba, width, height)
             })?;
@@ -429,5 +438,8 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         platformer_capture::write_json(report, &document)?;
         println!("AspectRatioFitter Player: {} frames; {}", aspect_frames.len(), report.display());
     }
+    if let Some(control) = replay_control { control.queue_exit(&mut app.world)?; }
     Ok(())
 }
+
+pub(crate) fn finish_replay_exit(world: &mut me_ecs::World) -> Result<(), String> { replay_counters::finish_exit(world) }
