@@ -210,6 +210,12 @@ fn reflection_probe_fields_and_fold_route_in_a_short_narrow_pane() {
     let bake = find_rect(&tree, &id("LightProbeBake::")).unwrap();
     assert!(bake.y >= view.y && bake.y + bake.height <= view.y + view.height);
     let radius = id("LightProbeRadius::");
+    let field = find_rect(&tree, &radius).unwrap();
+    let offset = view.y + (view.height - field.height) * 0.5 - field.y;
+    input.handle_wheel(MouseScrollDelta::LineDelta(0.0, offset / 66.0), Some(&tree), &mut state, &mut app);
+    let tree = panel(&app, &state);
+    let field = find_rect(&tree, &radius).unwrap();
+    assert!(field.y >= view.y && field.y + field.height <= view.y + view.height);
     click_lighting(&mut input, &tree, &mut app, &mut state, &radius);
     assert_eq!(state.focused_input, FocusedInput::InspectorNumber);
     crate::keyboard::handle_ime_commit(&mut state, "-2");
