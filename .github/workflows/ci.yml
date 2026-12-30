@@ -52,6 +52,8 @@ jobs:
       - if: runner.os == 'Windows'
         # QuickJS watchdogs use elapsed time, including time spent waiting for a CPU.
         run: cargo +stable test --locked --lib -p me-script --features lan,editor-extensions -- --test-threads=1
+      - if: runner.os == 'Windows'
+        run: 'cargo +stable test --locked --lib -p me-asset --features surface-shader -- sprite_index::enumeration_tests:: prefab_index::tests::'
 
   desktop:
     runs-on: ${{ matrix.os }}
@@ -74,7 +76,7 @@ jobs:
       - run: cargo +stable build --locked -p me-editor -p me-hub -p me-cli -p me-player
       - if: runner.os == 'Linux'
         run: cargo +stable check --locked -p me-scene --no-default-features --features devtools-probes,ron-format,physics-2d
-      - run: 'cargo +stable test --locked --lib -p me-asset --features surface-shader -- terrain:: surface_shader:: packages:: project_data::typed'
+      - run: 'cargo +stable test --locked --lib -p me-asset --features surface-shader -- sprite_index::enumeration_tests:: prefab_index::tests:: terrain:: surface_shader:: packages:: project_data::typed'
       - run: 'cargo +stable test --locked -p me-cli --bin me-cli -- material_graph_stages_ windows_scene_probe desktop_build:: web_build::modules:: web_build::web_scripts_ migrate_scenes:: packages:: project_checks:: windows_package::tests::windows_vc_runtime_ windows_packages_referenced_native_assets_and_player_and_retires_previous_files windows_rejects_unsafe_names_and_authored_paths cavern_lantern'
       - name: Verify project templates and Hub retries
         run: |

@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
+#[cfg(test)]
+mod enumeration_tests;
+
 #[path = "sprite_normal.rs"]
 mod normal;
 pub use normal::{ResolvedSpriteNormal, SpriteNormalIssue, SpriteNormalMissingReason, SpriteNormalScaleIssue, effective_sprite_normal_scale};
@@ -288,9 +291,15 @@ pub(crate) fn collect(dir: &Path, relative: &str, out: &mut Vec<(String, PathBuf
         if relative.is_empty() && !me_project::asset_entry_visible(&entry) { continue; }
         let path = entry.path();
         let relative = if relative.is_empty() { name.to_owned() } else { format!("{relative}/{name}") };
-        let metadata = std::fs::symlink_metadata(&path)?;
+        let metadata = entry.metadata()?;
         if crate::file::is_link(&metadata) { continue; }
         if metadata.is_dir() {
+            // Windows returns the directory enumeration snapshot. Recheck before descending.
+            #[cfg(windows)]
+            {
+                let current = std::fs::symlink_metadata(&path)?;
+                if !current.is_dir() || crate::file::is_link(&current) { continue; }
+            }
             collect(&path, &relative, out)?;
         } else if metadata.is_file() {
             out.push((relative, path));
