@@ -345,3 +345,100 @@ fn block_actions_do_not_override_play_mode_or_a_newer_buffer() {
     assert_eq!(current(&state).unwrap().id, id);
     assert!(state.agent.ui.status.contains("Code changed"));
 }
+
+#[test]
+fn copilot_file_suggestion_tracks_selection_without_attaching_or_sending() {
+    let (_stage, mut state, _) = editor("一行\n二行\n三行\n");
+    assert_eq!(context_label(&state).as_deref(), Some("script.js"));
+    select(&mut state, "一行\n二行\n");
+    assert_eq!(context_label(&state).as_deref(), Some("script.js:1–2"));
+    assert!(state.agent.ui.code.context.is_empty());
+    assert_eq!(messages(&state, "Hi")[1].1, "Hi");
+    attach(&mut state);
+    select(&mut state, "三行");
+    assert_eq!(context_label(&state).as_deref(), Some("script.js:3"));
+    assert_eq!(state.agent.ui.code.context[0].source, "一行\n二行\n");
+}
+
+#[test]
+fn copilot_catalog_is_explicit_and_never_falls_back_to_local_scene_actions() {
+    let mut state = EditorState::default();
+    state.agent.draft = "unsent".into();
+    state.agent.ui.code.copilot = Some(Default::default());
+    providers::discovered(&mut state, Err("Sign in".into()));
+    assert!(copilot_enabled(&state));
+    assert!(copilot_models(&state).is_empty());
+    assert!(submit(&mut state, "/scene spawn cube").unwrap().is_err());
+    assert!(submit(&mut state, "/spawn cube").unwrap().is_err());
+    assert!(!state.agent_busy());
+    assert!(state.agent.orchestrator.sessions.active().turns.is_empty());
+    let models = ["First", "Second"].into_iter().map(|name| me_agent::code_chat::copilot::Model { name: name.into(), id: name.to_lowercase() }).collect();
+    providers::discovered(&mut state, Ok(models));
+    assert_eq!(copilot_label(&state), "First");
+    assert!(action(&mut state, "AgentSelectModel_1"));
+    assert!(action(&mut state, "AgentSelectModel_2"));
+    assert!(action(&mut state, "AgentSelectModel_bad"));
+    assert_eq!(copilot_label(&state), "Second");
+    assert_eq!(copilot_models(&state)[1].id, "second");
+    turn(&mut state, TurnRole::User, "private remote discussion");
+    assert!(action(&mut state, "AgentUseLocal"));
+    assert!(!copilot_enabled(&state));
+    assert!(copilot_models(&state).is_empty());
+    assert_eq!(messages(&state, "next").len(), 2);
+    assert_eq!(state.agent.draft, "unsent");
+}
+
+#[test]
+fn copilot_history_never_starts_with_a_truncated_assistant_reply() {
+    let mut state = EditorState::default();
+    state.agent.ui.code.copilot = Some(Default::default());
+    turn(&mut state, TurnRole::User, &"a".repeat(32 * 1024));
+    turn(&mut state, TurnRole::Assistant, "orphan");
+    turn(&mut state, TurnRole::User, "recent");
+    turn(&mut state, TurnRole::Assistant, "reply");
+    let request = messages(&state, "next");
+    assert_eq!(request.iter().skip(1).map(|(_, text)| text.as_str()).collect::<Vec<_>>(), ["recent", "reply", "next"]);
+}
+
+#[test]
+fn copilot_paste_preserves_lines_and_replaces_reversed_unicode_selection() {
+    let mut state = EditorState::default();
+    insert_prompt(&mut state, "a\r\n中文\rb\tc\u{0}");
+    assert_eq!(state.agent.draft, "a\n中文\nb\tc");
+    place_prompt(&mut state, "a\n中文".len(), false, false);
+    place_prompt(&mut state, 2, true, false);
+    assert_eq!(prompt_selection(&state), (2, 8));
+    insert_prompt(&mut state, "替代");
+    assert_eq!(state.agent.draft, "a\n替代\nb\tc");
+    insert_prompt(&mut state, &"x".repeat(CONTEXT_LIMIT));
+    assert!(state.agent.ui.status.contains("64 KiB"));
+    assert_eq!(state.agent.draft, "a\n替代\nb\tc");
+}
+
+#[test]
+fn copilot_model_menu_pages_select_by_id_and_reopen_at_the_current_model() {
+    let mut state = EditorState::default();
+    state.agent.draft = "请保留草稿".into();
+    state.agent.ui.code.copilot = Some(Default::default());
+    let models = (0..13).map(|i| me_agent::code_chat::copilot::Model { id: format!("id-{i}"), name: format!("Model {i}") }).collect();
+    providers::discovered(&mut state, Ok(models));
+    let mut app = me_app::App::new();
+    for id in ["AgentModelBtn", "AgentNextModels", "AgentNextModels", "AgentSelectModel_12", "AgentModelBtn", "AgentPreviousModels", "AgentProviders", "AgentUseLocal"] {
+        let mut tree = me_ui::UiTree::new();
+        let panel = crate::agent_panel::build_docked_chat_panel(&mut tree, &state, 228.0, 420.0);
+        tree.set_root(panel);
+        tree.compute_layout(228.0, 420.0);
+        let rect = crate::controls_ctx::find_named_rect(&tree, id).expect(id);
+        let hit = crate::controls_ctx::hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+        assert_eq!(hit, id);
+        crate::control_actions::route_dynamic_click(id, false, &mut state, &mut app, None);
+        if id == "AgentSelectModel_12" {
+            assert_eq!(copilot_index(&state), Some(12));
+            assert_eq!(copilot_label(&state), "Model 12");
+        }
+        assert!(!state.agent_busy());
+        assert_eq!(state.agent.draft, "请保留草稿");
+    }
+    assert!(!copilot_enabled(&state));
+    assert!(state.agent.orchestrator.sessions.active().turns.is_empty());
+}

@@ -43,7 +43,7 @@ pub(super) fn navigable_source(state: &EditorState, path: &str) -> Option<(PathB
 }
 
 #[cfg(windows)]
-fn display_path(path: PathBuf) -> PathBuf {
+pub(crate) fn display_path(path: PathBuf) -> PathBuf {
     let Some(path_text) = path.to_str() else { return path };
     if let Some(unc) = path_text.strip_prefix(r"\\?\UNC\") { return PathBuf::from(format!(r"\\{unc}")); }
     if let Some(local) = path_text.strip_prefix(r"\\?\") { return PathBuf::from(local); }
@@ -51,7 +51,7 @@ fn display_path(path: PathBuf) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-fn display_path(path: PathBuf) -> PathBuf { path }
+pub(crate) fn display_path(path: PathBuf) -> PathBuf { path }
 
 pub(super) fn open_project(state: &mut EditorState) {
     let result = state.project_root.canonicalize().and_then(|path| spawn_code(&[display_path(path).as_os_str()]));
@@ -104,7 +104,7 @@ pub(super) fn copy(state: &mut EditorState, text: &str) {
     state.status_message = if script_console::copy_clipboard(text) { format!("Copied {text}") } else { "System clipboard unavailable".into() };
 }
 
-fn reap(mut child: Child) { std::thread::spawn(move || { let _ = child.wait(); }); }
+pub(crate) fn reap(mut child: Child) { std::thread::spawn(move || { let _ = child.wait(); }); }
 
 fn spawn_code(args: &[&std::ffi::OsStr]) -> io::Result<()> {
     let exe = code_executable().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "VS Code 'code' CLI unavailable"))?;
@@ -118,18 +118,91 @@ fn spawn_code(args: &[&std::ffi::OsStr]) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn code_executable() -> Option<PathBuf> {
-    // The VS Code Windows package puts code.cmd in PATH. Run its actual executable directly.
-    std::env::split_paths(&std::env::var_os("PATH")?).filter(|dir| dir.is_absolute()).find_map(|dir| {
-        let exe = if dir.join("code.cmd").is_file() { dir.join("../Code.exe") } else { dir.join("Code.exe") };
-        exe.is_file().then_some(exe)
+fn code_candidates(dirs: impl Iterator<Item = PathBuf>) -> impl Iterator<Item = PathBuf> {
+    dirs.filter(|dir| dir.is_absolute()).map(|dir| {
+        #[cfg(windows)]
+        {
+            if dir.join("code.cmd").is_file() { return dir.join("../Code.exe"); }
+            dir.join("Code.exe")
+        }
+        #[cfg(not(windows))]
+        dir.join("code")
     })
 }
 
-#[cfg(not(windows))]
 fn code_executable() -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?).filter(|dir| dir.is_absolute()).map(|dir| dir.join("code")).find(|path| path.is_file())
+    code_candidates(std::env::split_paths(&std::env::var_os("PATH")?)).find(|path| path.is_file())
+}
+
+fn outside(path: &Path, roots: &[PathBuf]) -> bool {
+    !path.ancestors().any(|parent| roots.iter().any(|root| me_project::same_absolute_path(parent, root)))
+}
+
+pub(crate) fn code_chat_command(project: &Path) -> io::Result<Command> {
+    let roots = [project.canonicalize()?, std::env::current_dir()?.canonicalize()?];
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<_> = std::env::split_paths(&path).filter(|dir| dir.is_absolute())
+        .filter_map(|dir| dir.canonicalize().ok()).filter(|dir| outside(dir, &roots)).collect();
+    let exe = code_candidates(dirs.iter().cloned()).filter_map(|path| path.canonicalize().ok())
+        .find(|path| path.is_file() && outside(path, &roots))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "VS Code Chat CLI unavailable. Install VS Code and add its bin directory to PATH."))?;
+    let install = exe.parent().ok_or_else(|| io::Error::other("Invalid VS Code installation path"))?;
+    let mut command = Command::new(display_path(exe.to_path_buf()));
+    command.current_dir(display_path(install.to_path_buf()));
+    let safe_path = std::env::join_paths(dirs.into_iter().map(display_path)).map_err(io::Error::other)?;
+    command.env("PATH", safe_path).env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
+        .env_remove("VSCODE_CWD").env_remove("VSCODE_IPC_HOOK_CLI").env_remove("VSCODE_DEV");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let cli = windows_cli_script(install)?;
+        if !cli.is_file() || !outside(&cli, &roots) || !cli.ancestors().any(|dir| me_project::same_absolute_path(dir, install)) {
+            return Err(io::Error::other("VS Code Chat CLI script is outside its installation."));
+        }
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+            .env("ELECTRON_RUN_AS_NODE", "1").arg(display_path(cli));
+    }
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    Ok(command)
+}
+
+#[cfg(windows)]
+fn wrapped_cli(wrapper: &str) -> Option<PathBuf> {
+    wrapper.lines().find_map(|line| {
+        let mut args = line.split_ascii_whitespace();
+        if args.next()? != r#""%~dp0..\Code.exe""# { return None; }
+        let script = args.next()?.strip_prefix(r#""%~dp0..\"#)?.strip_suffix('"')?;
+        if args.next()? != "%*" || args.next().is_some() { return None; }
+        const ENTRY: &str = r"resources\app\out\cli.js";
+        if script == ENTRY { return Some(PathBuf::from(script)); }
+        let (version, entry) = script.split_once('\\')?;
+        (entry == ENTRY && (7..=40).contains(&version.len()) && version.bytes().all(|digit| digit.is_ascii_hexdigit()))
+            .then(|| PathBuf::from(script))
+    })
+}
+
+#[cfg(windows)]
+fn windows_cli_script(install: &Path) -> io::Result<PathBuf> {
+    use std::io::Read;
+    let wrapped = me_project::open_plain_file(&install.join("bin/code.cmd"), false, false).ok().and_then(|file| {
+        let mut text = String::new();
+        file.take(8193).read_to_string(&mut text).ok()?;
+        if text.len() > 8192 { return None; }
+        wrapped_cli(&text)
+    });
+    let relative = wrapped.unwrap_or_else(|| PathBuf::from("resources/app/out/cli.js"));
+    install.join(relative).canonicalize().map_err(|_| io::Error::other("VS Code Chat CLI script is unavailable. Repair the VS Code installation."))
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn vscode_chat_reads_only_the_fixed_official_windows_cli_wrapper() {
+    let versioned = r#""%~dp0..\Code.exe" "%~dp0..\5333c1dd67\resources\app\out\cli.js" %*"#;
+    assert_eq!(wrapped_cli(versioned), Some(PathBuf::from(r"5333c1dd67\resources\app\out\cli.js")));
+    let legacy = r#""%~dp0..\Code.exe" "%~dp0..\resources\app\out\cli.js" %*"#;
+    assert_eq!(wrapped_cli(legacy), Some(PathBuf::from(r"resources\app\out\cli.js")));
+    assert!(wrapped_cli(&versioned.replace("5333c1dd67", "..")).is_none());
+    assert!(wrapped_cli(&format!("{versioned} & extra")).is_none());
 }
 
 #[cfg(windows)]

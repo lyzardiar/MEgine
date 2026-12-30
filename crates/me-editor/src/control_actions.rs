@@ -897,6 +897,12 @@ pub fn route_dynamic_click(
             crate::project_panel::split::save_view(state);
             return;
         }
+        name if name.starts_with("Agent") && crate::agent_panel::action(state, name) => return,
+        "AgentModelSettings" if !state.agent_busy() => {
+            crate::external_project_ui::command(crate::external_project_ui::PREFERENCES, state, app);
+            crate::external_project_ui::command("PrefCopilot", state, app);
+            return;
+        }
         name if name.starts_with("Agent") && crate::code_editor::assistant::action(state, name) => return,
         "AgentNewChatBtn" | "AgentPanelNewChatBtn" => {
             state.open_agent_session(None);
@@ -913,14 +919,6 @@ pub fn route_dynamic_click(
         "AgentStopSavingConfirm" => { state.confirm_stop_chat_saving(); return; }
         "AgentClearConfirm" => { state.clear_chat_history(); return; }
         "AgentClearCancel" => { state.agent.ui.pending_erase = None; return; }
-        "AgentModeBtn" => {
-            if !state.agent_busy() && state.agent.ui.code.changes.is_empty() {
-                let next = state.agent.orchestrator.sessions.active().mode.next();
-                state.agent.orchestrator.sessions.active_mut().mode = next;
-                state.persist_chat_history();
-            }
-            return;
-        }
         "AgentAttachBtn" => {
             if !state.agent_busy() { state.agent.orchestrator.sessions.active_mut().attach(ContextAttachment::ActiveScene); }
             return;

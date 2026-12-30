@@ -25,6 +25,7 @@ use std::time::Instant;
 mod animator_state;
 mod capture_cli;
 mod capture_output;
+mod chat;
 mod material_graph;
 mod probe_bake;
 mod rig_preview;
@@ -76,7 +77,8 @@ pub(crate) fn run_early_verifier(args: &[std::ffi::OsString]) -> bool {
         }
         return true;
     }
-    if let Some(result) = probe_bake::run_if_requested(args).map(|result| result.map_err(|error| format!("ReflectionProbeVerificationFailed: {error}")))
+    if let Some(result) = chat::run_if_requested(args).map(|result| result.map_err(|error| format!("ChatVerificationFailed: {error}")))
+        .or_else(|| probe_bake::run_if_requested(args).map(|result| result.map_err(|error| format!("ReflectionProbeVerificationFailed: {error}"))))
         .or_else(|| material_graph::run_if_requested(args).map(|result| result.map_err(|error| format!("MaterialGraphVerificationFailed: {error}"))))
         .or_else(|| terrain::run_if_requested(args).map(|result| result.map_err(|error| format!("TerrainVerificationFailed: {error}"))))
         .or_else(|| crate::headless_particles_2d_script_emit::run_if_requested(args).map(|result| result.map_err(|error| format!("ParticleScriptEmit2DVerificationFailed: {error}"))))

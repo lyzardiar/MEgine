@@ -37,7 +37,9 @@ pub(crate) struct AgentUi {
     pub(crate) approval: Option<Approval>,
     pub(crate) status: String,
     pub(crate) session_page: usize,
+    // Zero follows the latest reply. Otherwise store the top pixel plus one, even during streaming.
     pub(crate) history_page: usize,
+    pub(crate) panel: crate::agent_panel::PanelState,
     pub(crate) attachment_page: usize,
     history: Option<history::Binding>,
     pub(crate) history_error: String,
@@ -144,6 +146,7 @@ impl EditorState {
         self.agent.ui.drafts.clear();
         self.code.review = None;
         self.agent.ui.code = Default::default();
+        self.agent.ui.panel = Default::default();
         self.agent.ui.history_page = 0;
         self.agent.ui.session_page = 0;
         self.agent.ui.attachment_page = 0;
@@ -151,6 +154,7 @@ impl EditorState {
     }
 
     pub(crate) fn toggle_chat_drawer(&mut self) {
+        self.agent.ui.panel.dismiss();
         self.agent.show_sessions_drawer = !self.agent.show_sessions_drawer;
         self.agent.ui.pending_erase = None;
         if self.agent.show_sessions_drawer {
@@ -163,11 +167,12 @@ impl EditorState {
     pub(crate) fn agent_busy(&self) -> bool { self.agent.orchestrator.run_state == AgentRunState::Running || self.agent.ui.code.request.is_some() }
 
     pub(crate) fn send_agent_draft(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        if self.submit_agent_prompt(self.agent.draft.clone(), app, renderer) { self.agent.draft.clear(); self.agent.ui.code.select_draft = false; }
+        if self.submit_agent_prompt(self.agent.draft.clone(), app, renderer) { self.agent.draft.clear(); self.agent.ui.code.clear_prompt(); }
     }
 
     pub fn submit_agent_prompt(&mut self, prompt: String, app: &mut App, renderer: Option<&mut SceneRenderer>) -> bool {
         if prompt.trim().is_empty() { return false; }
+        self.agent.ui.panel.dismiss();
         if self.is_playing {
             self.agent.ui.status = "Stop Play to use local AI Chat.".into();
             return false;
@@ -281,6 +286,7 @@ impl EditorState {
             }
             let result = response.and_then(|completion| match completion {
                 Completion::Text(text) => Ok(Some(text)),
+                Completion::Models(_) => Err("Expected a scene response.".into()),
                 Completion::Scene(proposal) => self.agent.orchestrator.stage_scene_tool(proposal, request.checkpoint.map_or(0, |c| c.1)).map(|_| None),
             });
             match result {
@@ -305,10 +311,12 @@ impl EditorState {
 
     pub(crate) fn open_agent_session(&mut self, id: Option<&str>) {
         if self.agent_busy() { return; }
+        self.agent.ui.panel.dismiss();
         let old = self.agent.orchestrator.sessions.active_id.clone();
         if id == Some(old.as_str()) {
             self.agent.show_sessions_drawer = false;
             self.agent.ui.pending_erase = None;
+            self.focused_input = super::FocusedInput::AgentPrompt;
             return;
         }
         if id.is_none() && self.agent.orchestrator.sessions.sessions.len() >= me_agent::session::MAX_STORED_SESSIONS {
@@ -324,6 +332,8 @@ impl EditorState {
         self.agent.ui.code = Default::default();
         self.agent.ui.drafts.insert(old, std::mem::take(&mut self.agent.draft));
         self.agent.draft = self.agent.ui.drafts.remove(&self.agent.orchestrator.sessions.active_id).unwrap_or_default();
+        self.agent.ui.panel = Default::default();
+        self.focused_input = super::FocusedInput::AgentPrompt;
         self.agent.ui.history_page = 0;
         self.agent.ui.attachment_page = 0;
         self.agent.ui.status.clear();

@@ -4,7 +4,7 @@
 //! - Floating Dock Windows (`FloatingDockWindow` with draggable title bar, resize grip, and re-docking)
 //! - Live 5-way Dock Drop Preview overlay + dragged tab ghost.
 
-use crate::agent_panel::build_chat_panel;
+use crate::agent_panel::build_docked_chat_panel;
 use crate::animator_panel::build_animator_body;
 use crate::console_panel::build_console_body;
 use crate::inspector_panel::build_inspector;
@@ -488,7 +488,7 @@ pub fn build_panel_content(
         "lighting" => build_lighting_panel(tree, app, state, w, h),
         "ai_navigation" => crate::nav_panel::build(tree, app, state, w, h),
         "code_editor" => crate::code_editor::build(tree, state, w, h),
-        "copilot" => build_chat_panel(tree, state, w, h),
+        "copilot" => build_docked_chat_panel(tree, state, w, h),
         _ => build_inspector(tree, app, state, w, h),
     }
 }

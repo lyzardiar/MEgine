@@ -974,7 +974,6 @@ impl EditorInputController {
             return;
         }
         match name.as_str() {
-            "AgentPromptInput" => state.focused_input = FocusedInput::AgentPrompt,
             "HierarchySearchInput" => { state.focused_input = FocusedInput::HierarchySearch; state.focus_panel = FocusPanel::Hierarchy; }
             "AssetSearchInput" => { state.focused_input = FocusedInput::AssetSearch; state.focus_panel = FocusPanel::Assets; }
             "ProjectSearchInput" => { state.focused_input = FocusedInput::ProjectSearch; state.focus_panel = FocusPanel::Project; }

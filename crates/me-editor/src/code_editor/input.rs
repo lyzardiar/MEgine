@@ -57,7 +57,7 @@ pub(crate) fn insert(state: &mut EditorState, value: &str) {
 
 pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers: ModifiersState) -> bool {
     use KeyCode::*;
-    if assistant::prompt_key(state, input.code, (modifiers.control_key() || modifiers.super_key()) && !modifiers.alt_key()) { return true; }
+    if assistant::prompt_key(state, input.code, modifiers, input.repeat) { return true; }
     if !focused(state) {
         if state.focused_input == FocusedInput::CodeEditor {
             state.focused_input = FocusedInput::None;
@@ -192,6 +192,14 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
 }
 
 pub(crate) fn press(state: &mut EditorState, tree: &UiTree, name: &str, xy: [f32; 2], double: bool, extend: bool) -> bool {
+    if name == "AgentPromptInput" && state.dock.is_tab_active("copilot") {
+        state.focused_input = FocusedInput::AgentPrompt;
+        if let Some(byte) = crate::agent_panel::prompt_hit(tree, state, xy) {
+            assistant::place_prompt(state, byte, extend, double);
+            state.agent.ui.code.dragging_prompt = !double;
+        }
+        return true;
+    }
     if !name.starts_with("Code") || !state.dock.is_tab_active("code_editor") { return false; }
     if state.code.review.is_some() && !name.starts_with("CodeTab") {
         let size = state.code.viewport.get();
@@ -291,6 +299,14 @@ fn review_pointer(state: &mut EditorState, tree: &UiTree, y: f32) {
 }
 
 pub(crate) fn motion(state: &mut EditorState, tree: Option<&UiTree>, xy: [f32; 2]) -> bool {
+    if state.agent.ui.code.dragging_prompt {
+        if state.focused_input == FocusedInput::AgentPrompt && state.dock.is_tab_active("copilot")
+            && let Some(byte) = tree.and_then(|t| crate::agent_panel::prompt_hit(t, state, xy)) {
+            assistant::place_prompt(state, byte, true, false);
+            return true;
+        }
+        release(state);
+    }
     let Some(scroll) = state.code.drag else { return false };
     if !focused(state) || tree.is_none() { release(state); return false; }
     if state.code.review.is_some() { review_pointer(state, tree.unwrap(), xy[1]); }
@@ -298,7 +314,7 @@ pub(crate) fn motion(state: &mut EditorState, tree: Option<&UiTree>, xy: [f32; 2
     true
 }
 
-pub(crate) fn release(state: &mut EditorState) { state.code.drag = None; }
+pub(crate) fn release(state: &mut EditorState) { state.code.drag = None; state.agent.ui.code.dragging_prompt = false; }
 
 pub(crate) fn wheel(state: &mut EditorState, tree: &UiTree, [x, y]: [f32; 2], dx: f32, dy: f32, shift: bool) -> bool {
     if state.open_menu != OpenMenu::None || state.code.docs.is_empty() || !state.dock.is_tab_active("code_editor") { return false; }

@@ -147,6 +147,10 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && code == Some(KeyCode::Escape) && !repeat && state.ime_preedit.is_empty() && crate::agent_panel::dismiss(state) {
+            self.editor_shortcut_keys.insert(KeyCode::Escape);
+            return;
+        }
         if pressed && state.open_menu == OpenMenu::None && state.active_modal == ActiveModal::None && !state.game_capture_owned()
             && crate::code_editor::key(state, input, self.modifiers) {
             if let Some(code) = code { self.editor_shortcut_keys.insert(code); }
@@ -555,7 +559,7 @@ impl EditorInputController {
                 Some(KeyCode::Backspace) => {
                     match state.focused_input {
                         FocusedInput::CodeEditor => {}
-                        FocusedInput::AgentPrompt => { state.agent.draft.pop(); }
+                        FocusedInput::AgentPrompt => {}
                         FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); hierarchy_search::reset_scroll(state); }
                         FocusedInput::HierarchyRename => { state.rename_draft.pop(); }
                         FocusedInput::ProjectRename => { state.asset_rename_draft.pop(); }
@@ -573,7 +577,7 @@ impl EditorInputController {
                 Some(KeyCode::Enter | KeyCode::NumpadEnter) => {
                     match state.focused_input {
                         FocusedInput::AgentPrompt => {
-                            if !repeat && state.ime_preedit.is_empty() { state.send_agent_draft(app, renderer); }
+                            if !repeat && !shift && !ctrl && !alt && !modifiers.super_key && state.ime_preedit.is_empty() && state.dock.is_tab_active("copilot") { state.send_agent_draft(app, renderer); }
                         }
                         FocusedInput::HierarchyRename => state.commit_rename(app),
                         FocusedInput::ProjectRename => commit_project_rename(state, app),

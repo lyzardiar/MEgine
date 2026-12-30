@@ -255,6 +255,7 @@ fn copilot_settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32) {
                 border_color: if focused { pk::SEL_BORDER } else { pk::LINE }, corner_radius: 3.0, padding: 7.0, ..Default::default() });
         if let Some(node) = ui.tree.get_mut(input) { node.accessible_label = Some(label.into()); }
     }
+    ui.label(panel, "PrefProviderHelp", "Compatible API only. Choose GitHub Copilot in Chat.", [13.0, 224.0, width - 26.0, ROW], pk::TEXT, 12.0);
     ui.button(panel, "PrefCopilotSave", "Apply", [13.0, 190.0, 72.0, 28.0], false);
     ui.button(panel, "PrefClearKey", "Clear key", [91.0, 190.0, 85.0, 28.0], false);
     ui.button(panel, "PrefCopilotReset", "Use environment settings", [182.0, 190.0, 164.0, 28.0], false);

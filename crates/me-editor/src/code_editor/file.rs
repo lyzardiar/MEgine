@@ -61,6 +61,29 @@ impl Document {
         dirty
     }
 
+    pub(super) fn saved_stamp(&self) -> FileStamp { self.disk.stamp }
+
+    pub(super) fn verify_saved(&self, project_root: &Path, assets_root: &Path, attached: FileStamp) -> Result<(), String> {
+        if self.dirty() { return Err("Save this attachment and attach it again.".into()); }
+        if attached != self.disk.stamp { return Err("The saved file changed since attachment. Attach it again.".into()); }
+        let pins = self.checked_parents(project_root, assets_root)?;
+        self.check_disk(&pins)
+    }
+
+    fn checked_parents(&self, project_root: &Path, assets_root: &Path) -> Result<Parents<'_>, String> {
+        let pins = Parents::open(project_root, assets_root, &self.path)?;
+        if pins.ids().ne(self.directories.iter().copied()) { return Err(CONFLICT.into()); }
+        Ok(pins)
+    }
+
+    fn check_disk(&self, pins: &Parents<'_>) -> Result<(), String> {
+        pins.verify()?;
+        let current = Disk::read(&self.path).map_err(|_| CONFLICT)?;
+        pins.verify()?;
+        if current != self.disk { return Err(CONFLICT.into()); }
+        Ok(())
+    }
+
     pub(super) fn save(&mut self, project_root: &Path, assets_root: &Path) -> Result<(), String> {
         if !self.dirty() { return Ok(()); }
         self.save_checked(project_root, assets_root, || Ok(()))
@@ -74,15 +97,8 @@ impl Document {
         bytes.extend_from_slice(&self.disk.bytes[..self.bom_len]);
         bytes.extend_from_slice(self.buffer.text.as_bytes());
 
-        let pins = Parents::open(project_root, assets_root, &self.path)?;
-        if pins.ids().ne(self.directories.iter().copied()) { return Err(CONFLICT.into()); }
-        let check = || -> Result<(), String> {
-            pins.verify()?;
-            let current = Disk::read(&self.path).map_err(|_| CONFLICT)?;
-            pins.verify()?;
-            if current != self.disk { return Err(CONFLICT.into()); }
-            extra()
-        };
+        let pins = self.checked_parents(project_root, assets_root)?;
+        let check = || self.check_disk(&pins).and_then(|()| extra());
         check()?;
         if bytes == self.disk.bytes { return Ok(()); }
         let parent = self.path.parent().ok_or(INVALID)?;

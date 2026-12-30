@@ -3,28 +3,34 @@
 mod diff;
 mod local;
 mod prompt;
+mod providers;
+mod vscode;
 mod review;
 mod suggest;
 pub(crate) use review::Change;
 pub(super) use review::{current, current_mut, decide, decide_hunk};
-pub(crate) use prompt::insert_prompt;
+pub(crate) use prompt::{insert_prompt, place_prompt, prompt_selection};
+pub(crate) use providers::{copilot_enabled, copilot_index, copilot_label, copilot_models};
 pub(super) use prompt::prompt_key;
 #[cfg(test)]
 mod tests;
 
 use super::Document;
 use crate::{inspector_panel::script_console, state::{EditorState, FocusedInput}};
-use me_agent::{AgentMode, StepOutcome, TurnRole, code_chat::{Config, Request}};
+use me_agent::{AgentMode, StepOutcome, TurnRole, code_chat::{Completion, Config, Request}};
 use std::{ops::Range, path::PathBuf};
 
 const CONTEXT_LIMIT: usize = 64 * 1024;
 
 #[derive(Default)]
-enum Reply { #[default] Answer, Edit, Suggest(usize) }
+enum Reply { #[default] Answer, Edit, Suggest(usize), Models }
 
 #[derive(Default)]
 pub(crate) struct Chat {
     pub(crate) model: Option<Config>,
+    copilot: Option<providers::Catalog>,
+    prompt: Option<super::buffer::Buffer>,
+    pub(super) dragging_prompt: bool,
     pub(crate) request: Option<Request>,
     pub(crate) context: Vec<Snapshot>,
     pub(crate) changes: Vec<Change>,
@@ -36,16 +42,37 @@ pub(crate) struct Chat {
     pub(crate) select_draft: bool,
 }
 
+impl Chat {
+    pub(crate) fn clear_prompt(&mut self) {
+        self.select_draft = false;
+        self.dragging_prompt = false;
+        self.prompt = None;
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Snapshot {
     path: PathBuf,
     pub(crate) relative: String,
     revision: u64,
+    saved_stamp: crate::project_panel::preview_stamp::FileStamp,
     digest: blake3::Hash,
     range: Range<usize>,
     source: String,
     ext: String,
     pub(crate) label: String,
+}
+
+fn selection_lines(b: &super::buffer::Buffer) -> (usize, usize) {
+    let range = b.selection();
+    (b.row_at(range.start) + 1, b.row_at(range.end.saturating_sub(1)) + 1)
+}
+
+pub(crate) fn context_label(state: &EditorState) -> Option<String> {
+    let doc = state.code.docs.get(state.code.active)?;
+    if doc.buffer.selection().is_empty() { return Some(doc.name.clone()); }
+    let (start, end) = selection_lines(&doc.buffer);
+    Some(if start == end { format!("{}:{start}", doc.name) } else { format!("{}:{start}–{end}", doc.name) })
 }
 
 impl Snapshot {
@@ -56,13 +83,12 @@ impl Snapshot {
             range = 0..b.text.len();
             "file".into()
         } else {
-            let start = b.text[..range.start].matches('\n').count() + 1;
-            let end = start + b.selected().trim_end_matches('\n').matches('\n').count();
+            let (start, end) = selection_lines(b);
             format!("L{start}–{end}")
         };
         if range.len() > CONTEXT_LIMIT { return Err("Select up to 64 KiB of code.".into()); }
         Ok(Self {
-            path: doc.path.clone(), relative: doc.relative.clone(), digest: blake3::hash(b.text.as_bytes()), revision: b.revision,
+            path: doc.path.clone(), relative: doc.relative.clone(), digest: blake3::hash(b.text.as_bytes()), revision: b.revision, saved_stamp: doc.saved_stamp(),
             source: b.text[range.clone()].into(), range, ext: doc.ext.clone(), label: format!("{scope} · {}", doc.name),
         })
     }
@@ -136,6 +162,10 @@ fn messages(state: &EditorState, prompt: &str) -> Vec<(String, String)> {
         if turn.content.len() > remaining { break; }
         remaining -= turn.content.len();
         messages.push((role.into(), turn.content.clone()));
+    }
+    // A byte or turn limit can leave a reply without its user message.
+    if code.copilot.is_some() {
+        while messages.last().is_some_and(|(role, _)| role == "assistant") { messages.pop(); }
     }
     messages[1..].reverse();
     let mut content = prompt.to_owned();
@@ -215,7 +245,10 @@ fn finish(state: &mut EditorState, mut answer: String, edits: Vec<(usize, String
 pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(), String>> {
     let command = prompt.split_whitespace().next()?;
     let code = &state.agent.ui.code;
-    let local = code.model.is_none();
+    let local = code.model.is_none() && code.copilot.is_none();
+    if code.copilot.is_some() && command == "/scene" {
+        return Some(Err("Scene tools are disabled in GitHub Copilot. Choose a configured endpoint for /scene.".into()));
+    }
     if local && command == "/complete" { return Some(Err("Choose Use model for AI suggestions. Ctrl+Space works offline.".into())); }
     if local && !matches!(command, "/explain" | "/review" | "/fix") { return None; }
     let can_edit = editing(state.agent.orchestrator.sessions.active().mode);
@@ -229,7 +262,7 @@ pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(),
         }
     }
     if command == "/fix" && code.context.is_empty() { return Some(Err("Attach code to fix first.".into())); }
-    let response = if let Some(config) = &code.model {
+    let response = if !local {
         let (reply, payload) = if command == "/complete" {
             match suggest::messages(state, prompt) {
                 Ok((caret, payload)) => (Reply::Suggest(caret), payload),
@@ -238,7 +271,12 @@ pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(),
         } else {
             (if can_edit && !read_only(prompt) { Reply::Edit } else { Reply::Answer }, messages(state, prompt))
         };
-        let request = match config.start(payload) { Ok(request) => request, Err(error) => return Some(Err(error)) };
+        let request = match (&code.copilot, &code.model) {
+            (Some(catalog), _) => catalog.request(payload),
+            (_, Some(config)) => config.start(payload),
+            _ => unreachable!(),
+        };
+        let request = match request { Ok(request) => request, Err(error) => return Some(Err(error)) };
         state.agent.ui.code.reply = reply;
         state.agent.ui.code.request = Some(request);
         state.agent.ui.status = "Waiting for model…".into();
@@ -263,11 +301,18 @@ pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(),
 }
 
 pub(crate) fn poll(state: &mut EditorState) -> StepOutcome {
-    let Some(result) = state.agent.ui.code.request.as_mut().and_then(Request::poll) else { return StepOutcome::Idle };
+    let Some(result) = state.agent.ui.code.request.as_mut().and_then(Request::poll_completion) else { return StepOutcome::Idle };
     state.agent.ui.code.request = None;
+    let reply = std::mem::take(&mut state.agent.ui.code.reply);
+    if matches!(reply, Reply::Models) {
+        providers::discovered(state, result.and_then(|response| match response {
+            Completion::Models(models) => Ok(models),
+            _ => Err("Expected a Copilot model list.".into()),
+        }));
+        return StepOutcome::Completed;
+    }
     match result {
-        Ok(answer) => {
-            let reply = std::mem::take(&mut state.agent.ui.code.reply);
+        Ok(Completion::Text(answer)) => {
             let change = if matches!(reply, Reply::Edit) && editing(state.agent.orchestrator.sessions.active().mode) {
                 let sources: Vec<_> = state.agent.ui.code.context.iter().map(|s| s.source.as_str()).collect();
                 replacements(&answer, &sources).unwrap_or_default()
@@ -278,6 +323,7 @@ pub(crate) fn poll(state: &mut EditorState) -> StepOutcome {
                 state.agent.ui.status = result.err().unwrap_or_default();
             }
         }
+        Ok(_) => state.agent.ui.status = "Expected a chat reply.".into(),
         Err(error) => {
             state.agent.orchestrator.sessions.active_mut().push_turn(TurnRole::System, &error, Vec::new(), None);
             state.agent.ui.status = error;
@@ -289,31 +335,21 @@ pub(crate) fn poll(state: &mut EditorState) -> StepOutcome {
 
 pub(crate) fn action(state: &mut EditorState, name: &str) -> bool {
     if state.agent_busy() || state.agent.show_sessions_drawer { return false; }
-    if review::action(state, name) { return true; }
+    if review::action(state, name) || providers::action(state, name) { return true; }
     if let Some(i) = name.strip_prefix("AgentCodeDetach_").and_then(|s| s.parse::<usize>().ok()) {
         if i < state.agent.ui.code.context.len() { state.agent.ui.code.context.remove(i); state.agent.ui.status.clear(); }
         return true;
     }
     if state.code.items.first().is_some_and(|item| item.model) { state.code.items.clear(); }
     match name {
-        "AgentProvider" => {
-            if std::mem::take(&mut state.agent.ui.code.setup) { state.agent.ui.status.clear(); return true; }
-            state.agent.ui.code.history_start = state.agent.orchestrator.sessions.active().turns.len();
-            if state.agent.ui.code.model.take().is_some() { state.agent.ui.status = "Using local tools.".into(); }
-            else {
-                match state.copilot_config() {
-                    Ok(config) => { state.agent.ui.code.model = Some(config); state.agent.ui.status.clear(); }
-                    Err(error) => { state.agent.ui.status = error; state.agent.ui.code.setup = true; }
-                }
-            }
-        }
+        "AgentOpenVSCode" => vscode::open(state),
         "AgentCodeAttach" => attach(state),
         "AgentExplain" | "AgentReview" | "AgentFix" | "AgentSuggest" => {
             if state.agent.ui.code.context.is_empty() { attach(state); }
             if state.agent.ui.code.context.is_empty() { return true; }
             let cmd = match name { "AgentExplain" => "/explain", "AgentReview" => "/review", "AgentSuggest" => "/complete", _ => "/fix" };
             if matches!(name, "AgentFix" | "AgentSuggest") { state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit; }
-            state.agent.ui.code.select_draft = false;
+            state.agent.ui.code.clear_prompt();
             let draft = state.agent.draft.trim_start();
             let (head, rest) = draft.split_once(' ').unwrap_or((draft, ""));
             let rest = if matches!(head, "/explain" | "/review" | "/fix" | "/complete") { rest } else { draft };

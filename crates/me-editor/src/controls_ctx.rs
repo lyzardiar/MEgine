@@ -27,6 +27,9 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
     if (button != MouseButton::Left || region_at(tree, x, y, &["ConnectedBodyPopup"]).is_none()) && crate::physics_2d::dismiss_relative(state) { return None; }
     let target = tree.hit_test(x, y);
     let hit = target.and_then(|id| resolve_hit(tree, id));
+    if !hit.as_ref().is_some_and(|(name, _)| name.starts_with("Agent") && name != "AgentPromptInput") {
+        crate::agent_panel::dismiss(state);
+    }
     if let (Some(id), Some((name, _))) = (target, &hit)
         && name.starts_with("Console") && !crate::console_panel::current_pointer_target(tree, id, name, state)
     {

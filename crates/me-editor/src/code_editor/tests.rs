@@ -487,3 +487,47 @@ fn replace_undo_and_close_keep_unpublished_changes_until_discard_is_confirmed() 
     assert_eq!(editor.state.window_action.take(), Some(WindowAction::CloseConfirmed));
     assert_eq!(fs::read_to_string(path).unwrap(), "let value = 1;\nvalue;\n");
 }
+
+#[test]
+fn copilot_composer_ime_multiline_undo_and_send_use_the_native_keyboard_route() {
+    let mut editor = Editor::new();
+    editor.open("draft.js", "const n = 1;\n");
+    editor.key(KeyCode::KeyI, CTRL);
+    editor.text("/explain");
+    editor.route(Some(KeyCode::Enter), ModifiersState::SHIFT, Some("\r"));
+    editor.ime(Ime::Preedit("pin".into(), Some((0, 3))));
+    editor.key(KeyCode::Enter, PLAIN);
+    assert!(editor.state.agent.orchestrator.sessions.active().turns.is_empty());
+    assert_eq!(editor.state.agent.draft, "/explain\n");
+    editor.ime(Ime::Commit("中文".into()));
+    assert_eq!(editor.state.agent.draft, "/explain\n中文");
+    editor.key(KeyCode::Backspace, PLAIN);
+    assert_eq!(editor.state.agent.draft, "/explain\n中");
+    editor.key(KeyCode::KeyZ, CTRL);
+    assert_eq!(editor.state.agent.draft, "/explain\n中文");
+    editor.key(KeyCode::KeyY, CTRL);
+    assert_eq!(editor.state.agent.draft, "/explain\n中");
+    editor.controls.route_key(EditorKeyInput { code: Some(KeyCode::Enter), pressed: true, repeat: true, text: Some("\r") }, &mut editor.state, &mut editor.app, None);
+    assert!(editor.state.agent.orchestrator.sessions.active().turns.is_empty());
+    editor.key(KeyCode::Enter, PLAIN);
+    assert_eq!(editor.state.agent.orchestrator.sessions.active().turns[0].content, "/explain\n中");
+    assert!(editor.state.agent.draft.is_empty());
+    editor.key(KeyCode::KeyZ, CTRL);
+    assert!(editor.state.agent.draft.is_empty());
+    assert!(!editor.document().dirty());
+}
+
+#[test]
+fn copilot_menu_opens_provider_preferences_and_escape_retains_the_draft() {
+    let mut editor = Editor::new();
+    editor.open("draft.js", "const n = 1;\n");
+    editor.key(KeyCode::KeyI, CTRL);
+    editor.text("keep this");
+    editor.click("AgentModelBtn");
+    editor.key(KeyCode::Escape, PLAIN);
+    assert!(crate::workspace::find_rect(&editor.tree(), "AgentUseLocal").is_none());
+    editor.click("AgentModelBtn");
+    editor.click("AgentModelSettings");
+    assert!(crate::workspace::find_rect(&editor.tree(), "PrefCopilotSave").is_some());
+    assert_eq!(editor.state.agent.draft, "keep this");
+}
