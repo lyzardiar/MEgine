@@ -139,8 +139,9 @@ impl PlaySession {
         let mut current_fields = FieldResolver::default();
         for staged in &prepared {
             for (definition, field) in staged.behavior.schema.fields.iter().zip(&staged.fields) {
-                if let (Some(kind), ScriptFieldValue::EntityRef(reference)) = (definition.component_type, &field.field.value)
-                    && current_fields.resolve(world, adapter.as_ref(), *reference, Some(kind)) != field.target
+                if (definition.component_type.is_some() || matches!(field.field.value, ScriptFieldValue::EntityList(_)))
+                    && crate::callback::FieldTarget::collect(&field.field.value, definition.component_type,
+                        |reference, kind| current_fields.resolve(world, adapter.as_ref(), reference, kind)) != field.target
                 {
                     return SwapResult::Pending(ScriptReloadPendingReason::WorldChanged);
                 }

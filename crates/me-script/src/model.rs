@@ -5,6 +5,11 @@ use me_ecs::{Component, Entity, World};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
+mod lists;
+
+/// Bound the work needed to inspect, resolve and inject a single authored list.
+pub const MAX_SCRIPT_LIST_LEN: usize = 256;
+
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct ScriptComponents {
     pub slots: Vec<ScriptSlot>,
@@ -41,10 +46,7 @@ impl ScriptComponents {
     }
 
     pub fn entity_refs_mut(&mut self) -> impl Iterator<Item = &mut ScriptEntityRef> {
-        self.slots.iter_mut().flat_map(|slot| &mut slot.fields).filter_map(|field| match &mut field.value {
-            ScriptFieldValue::EntityRef(reference) => Some(reference),
-            _ => None,
-        })
+        self.slots.iter_mut().flat_map(|slot| &mut slot.fields).flat_map(|field| field.value.entity_refs_mut())
     }
 }
 
@@ -87,6 +89,24 @@ pub enum ScriptFieldValue {
     Str(String),
     EntityRef(ScriptEntityRef),
     AssetRef { guid: Option<AssetGuid>, path: String },
+    // Keep the existing archive discriminants. Lists are homogeneous and never recursive.
+    BoolList(Vec<bool>),
+    I32List(Vec<i32>),
+    F32List(Vec<f32>),
+    Vec2List(Vec<[f32; 2]>),
+    Vec3List(Vec<[f32; 3]>),
+    ColorList(Vec<[f32; 4]>),
+    StringList(Vec<String>),
+    EntityList(Vec<ScriptEntityRef>),
+    AssetList(Vec<ScriptAssetItem>),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub struct ScriptAssetItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<AssetGuid>,
+    #[serde(default)]
+    pub path: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Archive, RkyvSerialize, RkyvDeserialize)]

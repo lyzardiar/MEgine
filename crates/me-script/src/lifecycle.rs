@@ -254,8 +254,8 @@ impl PlaySession {
                 match result {
                     Ok(behavior) => {
                         let result = (|| {
-                            if behavior.schema.fields.iter().any(|field| field.data_schema.is_some() || field.component_type.is_some()) {
-                                behavior.schema.validate_data_overrides(&slot.fields)?;
+                            behavior.schema.validate_data_overrides(&slot.fields)?;
+                            if behavior.schema.fields.iter().any(|field| field.data_schema.is_some()) {
                                 let (mut fields, _) = behavior.schema.merged(&slot.fields);
                                 resolve_data_fields(&behavior.schema, &mut fields, self.asset_sources.as_ref())?;
                             }

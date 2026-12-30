@@ -485,6 +485,8 @@ export interface ScriptHostApi {
   setCollisionMask3D(target: EntityId | null, mask: number): void;
   /** Check attachment even when the controller is disabled or has no completed movement. */
   hasCharacterController3D(target?: EntityId | null): boolean;
+  /** Check whether the target currently has a native component attached. */
+  hasNativeComponent(target: EntityId | null, kind: ScriptNativeComponentType): boolean;
   /** Native. Stage world-space displacement for an enabled kinematic character. Requests add up before the next fixed step. */
   moveCharacter3D(target: EntityId | null, displacement: Readonly<ScriptVec3>): void;
   /** Native. Read the translation and grounding from the last fixed step. Omit the target for the callback owner. */
@@ -801,7 +803,7 @@ export interface ScriptContext extends ScriptHostApi {
   readonly slotId: number;
   readonly time: Readonly<{dt: number; fixedDt: number; elapsed: number; frame: number}>;
 }
-export interface ScriptFieldTypes {
+interface ScalarScriptFieldTypes {
   bool: boolean;
   i32: number;
   f32: number;
@@ -812,8 +814,12 @@ export interface ScriptFieldTypes {
   entity: EntityId | null;
   asset: ScriptAssetRef | null;
 }
-type ScriptFieldDefaults = Omit<ScriptFieldTypes, "entity" | "asset"> & {
+type ScriptListFieldTypes = {[K in keyof ScalarScriptFieldTypes as `${K}[]`]: readonly ScalarScriptFieldTypes[K][]};
+export interface ScriptFieldTypes extends ScalarScriptFieldTypes, ScriptListFieldTypes {}
+type ScriptFieldDefaults = Omit<ScriptFieldTypes, "entity" | "asset" | "entity[]" | "asset[]"> & {
   entity: number | null;
+  "entity[]": readonly (number | null)[];
+  "asset[]": readonly (Partial<ScriptAssetRef> | null)[];
 };
 type TypedAssetFieldDefault = {guid: string; path?: string} | {guid?: null; path?: ""} | null;
 type ValueFieldSchema =
@@ -821,7 +827,7 @@ type ValueFieldSchema =
   | {type: "asset"; default?: Partial<ScriptAssetRef> | null; dataSchema?: never; componentType?: never}
   | {type: "asset"; dataSchema: string; default?: TypedAssetFieldDefault; componentType?: never};
 export type ScriptFieldSchema = ValueFieldSchema
-  | {type: "entity"; componentType: "CharacterController3D"; default?: null; dataSchema?: never};
+  | {type: "entity"; componentType: ScriptNativeComponentType; default?: null; dataSchema?: never};
 interface BehaviourHooks {
   onAwake?(ctx: ScriptContext): void;
   onEnable?(ctx: ScriptContext): void;

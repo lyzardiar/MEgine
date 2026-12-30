@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "hot_reload_tests/controller_fields.rs"]
 mod controller_fields;
+#[path = "hot_reload_tests/list_fields.rs"]
+mod list_fields;
 
 const A: &str = r#"
     import { step } from './step.ts';

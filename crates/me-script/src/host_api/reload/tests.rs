@@ -10,12 +10,18 @@ const PATH: &str = "scripts/reload.js";
 #[derive(Component, Debug, PartialEq)]
 struct Fields { text: String, order: i32, color: [f32; 4] }
 
+#[derive(Component)]
+struct NativeButton;
+
 #[derive(Default, Resource, Debug, PartialEq)]
 struct Effects { runtime: usize, canvas: usize, animations: Vec<Entity> }
 
 struct Adapter;
 
 impl ScriptHostAdapter for Adapter {
+    fn has_native_component(&self, world: &World, entity: Entity, component: crate::ScriptComponentType) -> bool {
+        component == crate::ScriptComponentType::Button && world.get::<NativeButton>(entity).is_some()
+    }
     fn check_particle_emit_2d(&self, world: &World, entity: Entity, staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
         me_vfx::check_particle_script_emit_2d(world, entity, staged)
     }
@@ -206,6 +212,7 @@ fn physics_3d_reload_rejects_live_reads_and_movement_even_when_caught() {
         ("ME.shapeCast3D({kind:'sphere', radius:1}, [0,0,0], [0,0,0,1], [1,0,0], 1)", "live 3D physics reads are unavailable"),
         ("ME.overlapShape3D({kind:'sphere', radius:1}, [0,0,0], [0,0,0,1])", "live 3D physics reads are unavailable"),
         ("ME.hasCharacterController3D(target)", "live 3D physics reads are unavailable"),
+        ("ME.hasNativeComponent(target, 'CharacterController3D')", "live 3D physics reads are unavailable"),
         ("ME.getCharacterMovement3D(target)", "live 3D physics reads are unavailable"),
         ("ME.moveCharacter3D(target, [1,0,0])", "operation is not supported in a reload host batch"),
     ] {
@@ -215,6 +222,44 @@ fn physics_3d_reload_rejects_live_reads_and_movement_even_when_caught() {
         assert!(error.message.contains(reason), "{operation}: {error:?}");
         assert!(batch.prepare(&mut world, &Adapter, PATH).is_err());
     }
+}
+
+#[test]
+fn native_component_reads_follow_live_component_removal() {
+    let (mut world, entity, mut vm) = setup();
+    world.entity_mut(entity).insert(NativeButton);
+    for attached in [true, false] {
+        if !attached { world.entity_mut(entity).remove::<NativeButton>(); }
+        vm.script.host.begin(&mut world, &Adapter, Some(entity));
+        vm.script.host.with_raycast(&world, &Adapter, || eval(&vm, &format!("(() => {{
+            const button = ME.findEntityByName('subject');
+            if (ME.hasNativeComponent(button, 'Button') !== {attached}) throw Error('stale component presence');
+        }})()"))).unwrap();
+        assert_eq!(vm.script.host.finish().operation_count(), 0);
+    }
+}
+
+#[test]
+fn native_component_reads_use_the_reload_baseline_and_guard_publication() {
+    let (mut world, entity, mut vm) = setup();
+    world.entity_mut(entity).insert(NativeButton);
+    let mut batch = ReloadHostBatch::new(&mut world, &Adapter);
+    world.entity_mut(entity).remove::<NativeButton>();
+    stage(&mut batch, &mut vm, entity, 1, "
+        if (!ME.hasNativeComponent(target, 'Button') || ME.hasNativeComponent(target, 'Text') ||
+            ME.hasNativeComponent(target, 'button') || ME.hasNativeComponent(null, 'Button') ||
+            ME.hasNativeComponent({...target, __meWorld: 'foreign'}, 'Button')) throw Error('wrong component snapshot');
+        ME.setText(target, 'candidate');
+    ").unwrap();
+    let error = batch.prepare(&mut world, &Adapter, PATH).err().unwrap();
+    assert!(error.message.contains("reload host world baseline changed"));
+    assert_eq!(world.get::<Fields>(entity).unwrap().text, "baseline");
+
+    let mut batch = ReloadHostBatch::new(&mut world, &Adapter);
+    stage(&mut batch, &mut vm, entity, 1, "
+        if (ME.hasNativeComponent(target, 'Button')) throw Error('removed component returned');
+    ").unwrap();
+    assert!(batch.prepare(&mut world, &Adapter, PATH).is_ok());
 }
 
 #[test]

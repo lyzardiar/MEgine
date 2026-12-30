@@ -114,7 +114,7 @@ pub use loader::{LoadedScriptModule, ScriptSourceLoader};
 pub use loader::{CachedTsTranspileLoader, RawJsSourceLoader};
 #[cfg(not(target_arch = "wasm32"))]
 pub use loader::revision as source_revision;
-pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+pub use model::{MAX_SCRIPT_LIST_LEN, ScriptAssetItem, ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 #[cfg(feature = "navigation")]
 mod navigation_api;
 #[cfg(not(feature = "navigation"))]

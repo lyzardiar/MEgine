@@ -67,6 +67,9 @@ pub fn run_physics_3d_web_bridge() -> Result<(), JsValue> {
     assert_eq!(empty.operation_count(), 0);
     let invocation = invoke(&mut vm, &mut world, &adapter, r#"((ctx, ME, sensor) => {
         if (!ctx.hasCharacterController3D() || ME.hasCharacterController3D(sensor)) throw Error('wrong character component lookup');
+        if (!ctx.hasNativeComponent(ctx.entity, 'CharacterController3D') || ME.hasNativeComponent(sensor, 'CharacterController3D') ||
+            ctx.hasNativeComponent(ctx.entity, 'Text') || ME.hasNativeComponent(null, 'CharacterController3D') ||
+            ME.hasNativeComponent({...ctx.entity, __meWorld: 'foreign'}, 'CharacterController3D')) throw Error('wrong native component lookup');
         const origin = [1,2,3], rotation = [0,0,0,2], box = {kind:'box', halfExtents:[.5,1,2]};
         const cast = (shape, direction = [4,0,0], distance = 2, options = {layerMask:0x80000000, includeSensors:true, includeSolids:false, excludeSelf:true}) =>
             ctx.shapeCast3D(shape, origin, rotation, direction, distance, options);

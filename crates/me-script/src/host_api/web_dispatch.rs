@@ -142,6 +142,14 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         if op == "hasCharacterController3D" {
             return Ok(parse_entity(&target, entity)?.is_some_and(|entity| snapshot.entities.contains_key(&entity) && raycast_scope.has_character_controller(entity)).into());
         }
+        if op == "hasNativeComponent" {
+            let Some(component) = value.as_string().and_then(|kind| crate::ScriptComponentType::parse(&kind)) else { return Ok(false.into()); };
+            if !target.is_object() { return Ok(false.into()); }
+            let owner = get(&target, "__meWorld")?;
+            if !owner.is_undefined() && !owner.as_string().is_some_and(|tag| snapshot.matches_world(&tag)) { return Ok(false.into()); }
+            let entity = parse_entity(&target, None).ok().flatten();
+            return Ok(entity.is_some_and(|entity| snapshot.has_native_component(&raycast_scope, entity, component)).into());
+        }
         if op == "getCharacterMovement3D" {
             return parse_entity(&target, entity)?.filter(|entity| snapshot.entities.contains_key(entity))
                 .and_then(|entity| raycast_scope.character_movement(entity)).map_or(Ok(JsValue::NULL), |movement| movement.to_web());

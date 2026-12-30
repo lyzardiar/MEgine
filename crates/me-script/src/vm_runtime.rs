@@ -14,7 +14,7 @@ use crate::{
 };
 use crate::{ScriptSessionMode, runtime_api::optional_entity};
 use me_ecs::Entity;
-use rquickjs::{Ctx, Function, IntoJs, Module, Object, Persistent, Value, function::This, object::Property};
+use rquickjs::{Array, Ctx, Function, IntoJs, Module, Object, Persistent, Value, function::This, object::Property};
 use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc, sync::Arc};
 
 #[derive(Clone)]
@@ -245,6 +245,17 @@ impl QuickJsVm {
                             factory.get::<_, Function>("componentField")?.call((instance.clone(), entity_object(&ctx, entity)?, kind.as_str()))?
                         }
                         FieldTarget::Entity(entity) => freeze.call((entity_object(&ctx, entity)?,))?,
+                        FieldTarget::Entities(ref targets) => {
+                            let array = Array::new(ctx.clone())?;
+                            for (i, target) in targets.iter().enumerate() {
+                                let value = match target {
+                                    Some(entity) => freeze.call((entity_object(&ctx, *entity)?,))?,
+                                    None => Value::new_null(ctx.clone()),
+                                };
+                                array.set(i, value)?;
+                            }
+                            array.into_value()
+                        }
                         _ => js_field(&ctx, &freeze, &field.field.value)?,
                     };
                     instance.prop(field.field.name.as_str(), Property::from(value).writable().configurable().enumerable())?;
@@ -434,6 +445,13 @@ fn js_field<'js>(ctx: &Ctx<'js>, freeze: &Function<'js>, field: &ScriptFieldValu
             asset.prop("guid", Property::from(guid).enumerable())?;
             asset.prop("path", Property::from(path.as_str()).enumerable())?;
             freeze.call((asset,))
+        }
+        list => {
+            let array = Array::new(ctx.clone())?;
+            for i in 0..list.list_len().unwrap() {
+                array.set(i, js_field(ctx, freeze, &list.list_get(i).unwrap())?)?;
+            }
+            Ok(array.into_value())
         }
     }
 }

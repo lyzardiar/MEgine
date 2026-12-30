@@ -63,7 +63,8 @@ impl WebJsVm {
                         resolve.call3(&JsValue::UNDEFINED, instance, &entity(target), &kind.as_str().into())?
                     }
                     FieldTarget::Entity(target) => frozen(entity(target)),
-                    _ => field_value(field)?,
+                    FieldTarget::Entities(ref targets) => targets.iter().map(|target| target.map_or(JsValue::NULL, |target| frozen(entity(target)))).collect::<Array>().into(),
+                    _ => field_value(&field.field.value)?,
                 };
                 // Own data properties match the native runtime even for behavior accessors.
                 let descriptor = object([("value", value), ("writable", true.into()), ("configurable", true.into()), ("enumerable", true.into())])?;
@@ -300,8 +301,8 @@ fn frozen(value: JsValue) -> JsValue {
     value
 }
 
-fn field_value(field: &ResolvedField) -> JsResult<JsValue> {
-    Ok(match &field.field.value {
+fn field_value(field: &ScriptFieldValue) -> JsResult<JsValue> {
+    Ok(match field {
         ScriptFieldValue::Bool(value) => (*value).into(),
         ScriptFieldValue::I32(value) => (*value).into(),
         ScriptFieldValue::F32(value) => (*value).into(),
@@ -315,6 +316,13 @@ fn field_value(field: &ResolvedField) -> JsResult<JsValue> {
             ("guid", guid.map_or(JsValue::NULL, |guid| guid.to_string().into())),
             ("path", path.as_str().into()),
         ])?),
+        list => {
+            let array = Array::new();
+            for i in 0..list.list_len().unwrap() {
+                array.push(&field_value(&list.list_get(i).unwrap())?);
+            }
+            array.into()
+        }
     })
 }
 

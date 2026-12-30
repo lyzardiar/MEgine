@@ -121,6 +121,10 @@ fn behaviour_typescript_sdk_generation_includes_component_declarations() {
         "export declare const component:", "export declare const serializeField:", "export type BehaviourModule<", "export interface ScriptContext"] {
         assert_eq!(sdk.matches(declaration).count(), 1, "{declaration}");
     }
-    assert_eq!(sdk.matches(r#"componentType: "CharacterController3D""#).count(), 1);
+    assert_eq!(sdk.matches("componentType: ScriptNativeComponentType").count(), 1);
+    for component in crate::ScriptComponentType::ALL.map(|kind| kind.as_str()) {
+        assert_eq!(sdk.matches(&format!("export declare abstract class {component} extends NativeComponent")).count(), 1, "{component}");
+        assert_eq!(BEHAVIOUR_SDK_JS.matches(&format!("export class {component} extends NativeComponent")).count(), 1, "{component}");
+    }
     assert_eq!(BEHAVIOUR_SDK_JS.matches("export class PrefabPool").count(), 1);
 }

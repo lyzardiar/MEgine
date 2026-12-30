@@ -9,40 +9,8 @@ use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{path::Path, str::FromStr, sync::Arc};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ScriptFieldType { Bool, I32, F32, Vec2, Vec3, Color, String, Entity, Asset }
-
-impl ScriptFieldType {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Bool => "bool", Self::I32 => "i32", Self::F32 => "f32", Self::Vec2 => "vec2", Self::Vec3 => "vec3",
-            Self::Color => "color", Self::String => "string", Self::Entity => "entity", Self::Asset => "asset",
-        }
-    }
-
-    pub fn of(value: &ScriptFieldValue) -> Self {
-        match value {
-            ScriptFieldValue::Bool(_) => Self::Bool,
-            ScriptFieldValue::I32(_) => Self::I32,
-            ScriptFieldValue::F32(_) => Self::F32,
-            ScriptFieldValue::Vec2(_) => Self::Vec2,
-            ScriptFieldValue::Vec3(_) => Self::Vec3,
-            ScriptFieldValue::Color(_) => Self::Color,
-            ScriptFieldValue::Str(_) => Self::String,
-            ScriptFieldValue::EntityRef(_) => Self::Entity,
-            ScriptFieldValue::AssetRef { .. } => Self::Asset,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ScriptComponentType { CharacterController3D }
-
-impl ScriptComponentType {
-    pub fn as_str(self) -> &'static str {
-        match self { Self::CharacterController3D => "CharacterController3D" }
-    }
-}
+mod types;
+pub use types::{ScriptComponentType, ScriptFieldType};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptFieldSchema {
@@ -77,8 +45,12 @@ impl ScriptSchema {
     }
 
     pub(crate) fn validate_data_overrides(&self, saved: &[ScriptFieldEntry]) -> Result<(), ScriptFault> {
-        for field in self.fields.iter().filter(|field| field.data_schema.is_some() || field.component_type.is_some()) {
-            if saved.iter().filter(|entry| entry.name == field.name).nth(1).is_some() {
+        for field in self.fields.iter().filter(|field| field.data_schema.is_some() || field.component_type.is_some() || field.field_type.element_type().is_some()) {
+            let mut entries = saved.iter().filter(|entry| entry.name == field.name);
+            if let Some(entry) = entries.next() && entry.value.list_len().is_some_and(|n| n > crate::MAX_SCRIPT_LIST_LEN) {
+                return Err(self.invalid_saved_field(&field.name, "saved list exceeds the item limit"));
+            }
+            if entries.next().is_some() {
                 return Err(self.invalid_saved_field(&field.name, "duplicate saved field"));
             }
         }
@@ -229,8 +201,7 @@ pub(crate) fn validate_data_schema(field_type: ScriptFieldType, schema: Option<&
 }
 
 pub(crate) fn parse_component_type(name: &str, is_class: bool, field_type: ScriptFieldType, default: &ScriptFieldValue) -> Result<ScriptComponentType, &'static str> {
-    let component = ScriptComponentType::CharacterController3D;
-    if name != component.as_str() { return Err("unsupported componentType"); }
+    let component = ScriptComponentType::parse(name).ok_or("unsupported componentType")?;
     if !is_class { return Err("componentType requires a Behaviour class"); }
     if field_type != ScriptFieldType::Entity { return Err("componentType requires an entity field"); }
     if !matches!(default, ScriptFieldValue::EntityRef(ScriptEntityRef::Unassigned)) { return Err("componentType requires a null default"); }
@@ -249,6 +220,22 @@ fn parse_default<'js>(ctx: &Ctx<'js>, kind: &str, value: Value<'js>) -> rquickjs
     use ScriptFieldValue as Field;
     let absent = value.is_undefined();
     let invalid = || Exception::throw_type(ctx, &format!("invalid {kind} field default"));
+    if let Some(list) = ScriptFieldType::parse(kind) && let Some(element) = list.element_type() {
+        let mut result = list.empty_value();
+        if !absent {
+            let array = value.into_array().ok_or_else(invalid)?;
+            let len = array.len();
+            if len > crate::MAX_SCRIPT_LIST_LEN { return Err(Exception::throw_range(ctx, "script list exceeds the item limit")); }
+            for i in 0..len {
+                let item: Value = array.get(i)?;
+                if item.is_undefined() || item.as_number().is_some_and(|n| !element.valid_list_number(n))
+                    || (element == ScriptFieldType::Asset && (item.is_array() || item.is_function())) { return Err(invalid()); }
+                let (_, item) = parse_default(ctx, element.as_str(), item)?;
+                if !result.list_push(item) { return Err(invalid()); }
+            }
+        }
+        return Ok((list, result));
+    }
     let default = match kind {
         "bool" => Field::Bool(if absent { false } else { value.as_bool().ok_or_else(invalid)? }),
         "i32" => {
@@ -305,7 +292,31 @@ fn default_vector<'js, const N: usize>(ctx: &Ctx<'js>, value: Value<'js>, fallba
 
 fn sanitize(value: &ScriptFieldValue, fallback: &ScriptFieldValue) -> (ScriptFieldValue, bool) {
     use ScriptFieldValue as Field;
+    if value.list_len().is_some_and(|len| len > crate::MAX_SCRIPT_LIST_LEN) { return (fallback.clone(), true); }
     match (value, fallback) {
+        (Field::F32List(items), Field::F32List(defaults)) => {
+            let cleaned = items.iter().enumerate().map(|(i, &v)| finite_or(v, defaults.get(i).copied().unwrap_or_default())).collect();
+            (Field::F32List(cleaned), items.iter().any(|v| !v.is_finite()))
+        }
+        (Field::Vec2List(items), Field::Vec2List(defaults)) => sanitize_vectors(items, defaults, [0.0; 2], Field::Vec2List, false),
+        (Field::Vec3List(items), Field::Vec3List(defaults)) => sanitize_vectors(items, defaults, [0.0; 3], Field::Vec3List, false),
+        (Field::ColorList(items), Field::ColorList(defaults)) => sanitize_vectors(items, defaults, [1.0; 4], Field::ColorList, true),
+        (Field::StringList(items), _) => {
+            let repaired = items.iter().any(|s| s.len() > MAX_TEXT_BYTES);
+            let values = items.iter().map(|s| truncate_utf8(s.clone(), MAX_TEXT_BYTES)).collect();
+            (Field::StringList(values), repaired)
+        }
+        (Field::AssetList(items), Field::AssetList(defaults)) => {
+            let mut repaired = false;
+            let values = items.iter().enumerate().map(|(i, item)| {
+                if item.path.is_empty() { return item.clone(); }
+                match validate_project_path(&item.path) {
+                    Ok(path) => crate::ScriptAssetItem { guid: item.guid, path },
+                    Err(_) => { repaired = true; defaults.get(i).cloned().unwrap_or_default() }
+                }
+            }).collect();
+            (Field::AssetList(values), repaired)
+        }
         (Field::F32(value), Field::F32(fallback)) if !value.is_finite() => (Field::F32(*fallback), true),
         (Field::Vec2(value), Field::Vec2(fallback)) => {
             let result = sanitize_vector(*value, *fallback);
@@ -326,6 +337,18 @@ fn sanitize(value: &ScriptFieldValue, fallback: &ScriptFieldValue) -> (ScriptFie
         },
         _ => (value.clone(), false),
     }
+}
+
+fn sanitize_vectors<const N: usize>(items: &[[f32; N]], defaults: &[[f32; N]], empty: [f32; N],
+    wrap: fn(Vec<[f32; N]>) -> ScriptFieldValue, clamp: bool) -> (ScriptFieldValue, bool) {
+    let mut repaired = false;
+    let values = items.iter().enumerate().map(|(i, &item)| {
+        let clean = sanitize_vector(item, defaults.get(i).copied().unwrap_or(empty));
+        let clean = if clamp { clean.map(|v| v.clamp(0.0, 1.0)) } else { clean };
+        repaired |= clean != item;
+        clean
+    }).collect();
+    (wrap(values), repaired)
 }
 
 fn sanitize_vector<const N: usize>(value: [f32; N], fallback: [f32; N]) -> [f32; N] {

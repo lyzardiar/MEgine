@@ -22,6 +22,8 @@ mod drag_drop;
 mod physics_2d_queries;
 mod physics_3d;
 mod joints_3d;
+mod native_components;
+pub use native_components::has_script_component;
 mod runtime_commands;
 mod snapshot_access;
 mod virtual_list;
@@ -594,7 +596,9 @@ impl ScriptHostAdapter for SceneScriptHost {
 
     fn overlap_shape_3d(&self, world: &World, query: me_script::ScriptShapeQuery3D) -> Vec<me_script::ScriptOverlapHit3D> { physics_3d::overlap_shape(world, query) }
 
-    fn has_character_controller_3d(&self, world: &World, entity: Entity) -> bool { world.get::<me_physics::CharacterController3D>(entity).is_some() }
+    fn has_character_controller_3d(&self, world: &World, entity: Entity) -> bool { has_script_component(world, entity, me_script::ScriptComponentType::CharacterController3D) }
+
+    fn has_native_component(&self, world: &World, entity: Entity, component: me_script::ScriptComponentType) -> bool { has_script_component(world, entity, component) }
 
     fn get_character_movement_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptCharacterMovement3D> { physics_3d::character_movement(world, entity) }
 

@@ -44,10 +44,11 @@ pub(crate) struct ResolvedField {
     pub target: FieldTarget,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum FieldTarget {
     None,
     Entity(Entity),
+    Entities(Vec<Option<Entity>>),
     // Keep the entity generation even when the requested component is missing.
     Component { entity: Entity, attached: Option<ScriptComponentType> },
 }
@@ -56,12 +57,22 @@ impl ResolvedField {
     pub fn collect(schema: &ScriptSchema, fields: Vec<ScriptFieldEntry>, mut resolve: impl FnMut(ScriptEntityRef, Option<ScriptComponentType>) -> FieldTarget) -> Vec<Self> {
         debug_assert_eq!(schema.fields.len(), fields.len());
         schema.fields.iter().zip(fields).map(|(definition, field)| {
-            let target = match field.value {
-                ScriptFieldValue::EntityRef(reference) => resolve(reference, definition.component_type),
-                _ => FieldTarget::None,
-            };
+            let target = FieldTarget::collect(&field.value, definition.component_type, &mut resolve);
             Self { field, target }
         }).collect()
+    }
+}
+
+impl FieldTarget {
+    pub(crate) fn collect(value: &ScriptFieldValue, kind: Option<ScriptComponentType>, mut resolve: impl FnMut(ScriptEntityRef, Option<ScriptComponentType>) -> Self) -> Self {
+        match value {
+            ScriptFieldValue::EntityRef(reference) => resolve(*reference, kind),
+            ScriptFieldValue::EntityList(items) => Self::Entities(items.iter().map(|&reference| match resolve(reference, None) {
+                Self::Entity(entity) => Some(entity),
+                _ => None,
+            }).collect()),
+            _ => Self::None,
+        }
     }
 }
 
@@ -79,9 +90,7 @@ impl FieldResolver {
         };
         let Some(entity) = target else { return FieldTarget::None; };
         let Some(kind) = component else { return FieldTarget::Entity(entity); };
-        let attached = match kind {
-            ScriptComponentType::CharacterController3D => adapter.has_character_controller_3d(world, entity),
-        };
+        let attached = adapter.has_native_component(world, entity, kind);
         FieldTarget::Component { entity, attached: attached.then_some(kind) }
     }
 }

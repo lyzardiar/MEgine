@@ -3,7 +3,7 @@ use super::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, SortingGro
 use crate::{CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::CanvasDispatch, canvas_group::CanvasGroupLayoutChanged};
 use crate::runtime_api::{CanvasLinkLayoutChanged, ScriptCanvasInputClaim, ScriptGameInput, ScriptInputSample};
 use crate::scene_switch::SceneSessionValues;
-use crate::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptFixedJoint3D, ScriptHingeJoint3D, physics_3d::RaycastScope};
+use crate::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptComponentType, ScriptFixedJoint3D, ScriptHingeJoint3D, physics_3d::RaycastScope};
 use crate::canvas_sibling_order::{MoveSibling, SiblingPosition, canvas_sibling_order_revision};
 use me_app::Time;
 use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, sibling_sort_key, bevy_ecs::system::SystemState};
@@ -43,6 +43,8 @@ pub(crate) struct Snapshot {
     hierarchy: hierarchy::Hierarchy,
     pub(super) input: ScriptInputSample,
     pub(crate) entities: HashMap<Entity, EntitySnapshot>,
+    world_index: usize,
+    native_components: Option<HashMap<Entity, u16>>,
     sibling_revision: u64,
     pub(super) scene: Option<crate::ActiveRuntimeScene>,
     pub(super) additive_scene: Option<crate::ActiveRuntimeScene>,
@@ -168,6 +170,7 @@ impl Snapshot {
         self.hierarchy.clear();
         self.input = Default::default();
         self.entities.clear();
+        self.native_components = None;
         self.sibling_revision = 0;
         self.scene = None;
         self.additive_scene = None;
@@ -180,11 +183,34 @@ impl Snapshot {
         let mut snapshot = Self::default();
         let mut scratch = SnapshotScratch::default();
         snapshot.capture_into(world, adapter, &mut scratch);
+        // Reload callbacks run without a live world. Freeze presence for the
+        // baseline check as well, without scanning components on ordinary frames.
+        snapshot.native_components = Some(snapshot.entities.keys().filter_map(|&entity| {
+            let mask = ScriptComponentType::ALL.iter().enumerate().fold(0, |mask, (index, &component)| {
+                // Controller reads are live-only. Its field binding is checked separately before publication.
+                if component != ScriptComponentType::CharacterController3D && adapter.has_native_component(world, entity, component) { mask | (1 << index) } else { mask }
+            });
+            (mask != 0).then_some((entity, mask))
+        }).collect());
         snapshot
     }
 
+    pub(super) fn matches_world(&self, tag: &str) -> bool { tag.parse::<usize>() == Ok(self.world_index) }
+
+    pub(super) fn has_native_component(&self, scope: &RaycastScope, entity: Entity, component: ScriptComponentType) -> bool {
+        if let Some(components) = &self.native_components {
+            let Some(index) = ScriptComponentType::ALL.iter().position(|&kind| kind == component) else { return false; };
+            return components.get(&entity).is_some_and(|&mask| mask & (1 << index) != 0);
+        }
+        self.entities.contains_key(&entity) && scope.read(|world, adapter| {
+            world.get_entity(entity).is_ok() && adapter.has_native_component(world, entity, component)
+        }).unwrap_or(false)
+    }
+
     fn capture_into(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, scratch: &mut SnapshotScratch) {
+        use me_ecs::bevy_ecs::storage::SparseSetIndex;
         let world_id = world.id();
+        self.world_index = world_id.sparse_set_index();
         if let Some((cached_id, _)) = &scratch.query && *cached_id != world_id {
             scratch.query = None;
         }

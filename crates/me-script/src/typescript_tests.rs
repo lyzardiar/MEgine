@@ -42,6 +42,69 @@ fn behaviour_typescript_inspector_reads_static_defaults_without_construction() {
     assert_eq!(schema.fields.len(), 8);
 }
 
+#[test]
+fn behaviour_typescript_lowers_list_defaults_and_native_component_fields() {
+    let source = r#"
+        import { Behaviour, component, serializeField, Image, Text as Label } from "@mengine/sdk";
+        import type { EntityId as Entity, ScriptAssetRef, ScriptVec2 as Vec2, ScriptVec3, ScriptRgba } from "@mengine/sdk";
+        export type Ref = Entity | null;
+        type AssetRefs = (ScriptAssetRef | null)[];
+        type LabelRef = Label | null;
+        @component export default class Lists extends Behaviour {
+            @serializeField bools: readonly boolean[] = [true, false];
+            @serializeField("i32[]") ints: number[] = [-1, 0x7];
+            @serializeField floats: Array<number> = [0.5];
+            @serializeField offsets: Vec2[] = [[1, 2], [3, 4]];
+            @serializeField points: ReadonlyArray<ScriptVec3> = [[1, 2, 3]];
+            @serializeField colors: ScriptRgba[] = [[1, 0, 0, 1]];
+            @serializeField labels: string[] = ["start", "end"];
+            @serializeField entities: Ref[] = [null, null];
+            @serializeField assets: AssetRefs = [null, { path: "assets/icon.png" }, null];
+            @serializeField title: LabelRef = null;
+            @serializeField image: Image | null = null;
+            onStart() { this.getComponent<Label>(); this.gameObject.getComponent<Image>(); }
+        }
+    "#;
+    let (js, _) = crate::ts_strip::strip(source, "Lists.ts", "Lists.mjs").unwrap();
+    for fragment in [
+        r#""bools":{type:"bool[]",default:[true,false]}"#, r#""ints":{type:"i32[]",default:[-1,0x7]}"#,
+        r#""floats":{type:"f32[]",default:[0.5]}"#, r#""offsets":{type:"vec2[]",default:[[1,2],[3,4]]}"#,
+        r#""points":{type:"vec3[]",default:[[1,2,3]]}"#, r#""colors":{type:"color[]",default:[[1,0,0,1]]}"#,
+        r#""labels":{type:"string[]",default:["start","end"]}"#, r#""entities":{type:"entity[]",default:[null,null]}"#,
+        r#""assets":{type:"asset[]",default:[null,{path:"assets/icon.png"},null]}"#,
+        r#""title":{type:"entity",componentType:"Text",default:null}"#, r#""image":{type:"entity",componentType:"Image",default:null}"#,
+    ] { assert!(js.contains(fragment), "{fragment}: {js}"); }
+    // Erased type arguments leave padding to preserve source columns.
+    let compact = js.split_whitespace().collect::<String>();
+    assert!(compact.contains("this.getComponent(Label);this.gameObject.getComponent(Image);"), "{js}");
+}
+
+#[test]
+fn behaviour_typescript_rejects_unsupported_list_types_and_defaults() {
+    let check = |field: &str| {
+        let source = format!(r#"
+            import {{ Behaviour, component, serializeField, type Text, type ScriptAssetRef }} from "@mengine/sdk";
+            type Loop = Loop[];
+            @component export default class Lists extends Behaviour {{ {field} }}
+        "#);
+        crate::ts_strip::strip(&source, "Lists.ts", "Lists.mjs").map(|_| ()).map_err(|error| error.feature)
+    };
+    for field in [
+        "@serializeField value: number[][] = [];", "@serializeField value: (number | string)[] = [];",
+        "@serializeField value: (number | null)[] = [];", "@serializeField value: (Text | null)[] = [];",
+        "@serializeField value: Loop = [];", "@serializeField('asset[]') value: string[] = [];",
+    ] { assert_eq!(check(field), Err("unsupported serialized field type"), "{field}"); }
+    for field in [
+        "@serializeField value: number[] = [1, 'wrong'];", "@serializeField value: number[] = [,,];",
+        "@serializeField value: number[] = [1, ...other];", "@serializeField('i32[]') value = [0.5];",
+    ] { assert_eq!(check(field), Err("invalid serialized field default"), "{field}"); }
+    assert_eq!(check("@serializeField('asset[]', 'WeaponStats') value: ScriptAssetRef[] = [];"), Err("dataSchema requires an asset field"));
+    assert_eq!(check("@serializeField('asset', 'WeaponStats') value: ScriptAssetRef[];"), Err("dataSchema requires a scalar asset field"));
+    let field = |len| format!("@serializeField value: boolean[] = [{}];", vec!["true"; len].join(","));
+    assert_eq!(check(&field(crate::MAX_SCRIPT_LIST_LEN)), Ok(()));
+    assert_eq!(check(&field(crate::MAX_SCRIPT_LIST_LEN + 1)), Err("invalid serialized field default"));
+}
+
 fn fixture(project: &Project) {
     for (path, source, meta) in [
         (MOVER, include_str!("../../../assets/script-debugger-mvp/Scripts/DebugMover.ts"), include_str!("../../../assets/script-debugger-mvp/Scripts/DebugMover.ts.meta")),

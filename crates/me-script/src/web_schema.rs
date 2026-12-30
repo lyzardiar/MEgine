@@ -38,6 +38,24 @@ pub(crate) fn extract(template: &JsValue, source: LoadedScriptModule) -> JsResul
 fn parse_default(kind: &str, value: &JsValue) -> JsResult<ScriptFieldValue> {
     use ScriptFieldValue as Field;
     let absent = value.is_undefined();
+    if let Some(list) = ScriptFieldType::parse(kind) && let Some(element) = list.element_type() {
+        let mut result = list.empty_value();
+        if !absent {
+            if !Array::is_array(value) { return Err(type_error("expected a list field default")); }
+            let array = value.unchecked_ref::<Array>();
+            let len = array.length();
+            if len as usize > crate::MAX_SCRIPT_LIST_LEN { return Err(range_error("script list exceeds the item limit")); }
+            for i in 0..len {
+                let item = array.get(i);
+                if item.is_undefined() || item.as_f64().is_some_and(|n| !element.valid_list_number(n))
+                    || (element == ScriptFieldType::Asset && (Array::is_array(&item) || item.is_function())) {
+                    return Err(type_error("invalid list element"));
+                }
+                if !result.list_push(parse_default(element.as_str(), &item)?) { return Err(type_error("invalid list element")); }
+            }
+        }
+        return Ok(result);
+    }
     Ok(match kind {
         "bool" => Field::Bool(!absent && boolean(value)?),
         "i32" => Field::I32(if absent { 0 } else { value.as_f64().ok_or_else(|| type_error("invalid i32 default"))? as i32 }),

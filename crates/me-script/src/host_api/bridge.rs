@@ -59,9 +59,13 @@ impl HostBridge {
             let write = if nav { crate::navigation_api::is_write(op_str) }
                 else { virtual_list.map_or_else(|| op_str == "ignoreCollision2D" || actions::is_write(op_str) || is_write(op_str, b.0.is_some()), crate::virtual_list_api::quickjs::is_write) };
             if let Some(invocation) = current.borrow_mut().as_mut().filter(|invocation| token == 0 || invocation.token == token)
-                && let Some(access) = &invocation.reload && let Err(reason) = access.check(op_str, write) {
-                invocation.invalid.get_or_insert_with(|| format!("{op_str}: {reason}"));
-                return Err(Exception::throw_type(&ctx, reason));
+                && let Some(access) = &invocation.reload {
+                let guard = if op_str == "hasNativeComponent" && b.0.as_ref().and_then(Value::as_string)
+                    .and_then(|name| name.to_string().ok()).as_deref() == Some("CharacterController3D") { "hasCharacterController3D" } else { op_str };
+                if let Err(reason) = access.check(guard, write) {
+                    invocation.invalid.get_or_insert_with(|| format!("{op_str}: {reason}"));
+                    return Err(Exception::throw_type(&ctx, reason));
+                }
             }
             if read_only.get() && (write || matches!(op_str, "info" | "warn" | "error")) {
                 return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));

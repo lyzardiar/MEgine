@@ -47,6 +47,14 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         let accepted = super::physics2d::stage(current.borrow_mut().as_mut().unwrap(), allow, actor, platform, notify.as_ref().and_then(Value::as_number));
         return if allow { accepted.into_js(ctx) } else { Ok(Value::new_undefined(ctx.clone())) };
     }
+    if op == "hasNativeComponent" {
+        let Some(component) = b.as_ref().and_then(Value::as_string).and_then(|kind| kind.to_string().ok()).and_then(|kind| crate::ScriptComponentType::parse(&kind)) else { return false.into_js(ctx); };
+        let Some(target) = a.as_object() else { return false.into_js(ctx); };
+        let owner: Value = target.get("__meWorld")?;
+        if !owner.is_undefined() && !owner.as_string().and_then(|tag| tag.to_string().ok()).is_some_and(|tag| snapshot.matches_world(&tag)) { return false.into_js(ctx); }
+        let entity = canvas_target(ctx, a, None, false, false, "native component")?;
+        return entity.is_some_and(|entity| snapshot.has_native_component(scope, entity, component)).into_js(ctx);
+    }
     if op == "getBodyMassProperties2D" {
         let target = match parse_target(ctx, a, entity) {
             Ok(target) => target,
@@ -328,6 +336,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 }
 
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
+    if op == "hasNativeComponent" { return false; }
     if let Some(op) = op.strip_prefix("audio.") {
         return !op.starts_with("get") && !op.starts_with("is");
     }

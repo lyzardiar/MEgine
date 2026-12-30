@@ -1,4 +1,5 @@
-type ComponentInstance = Component | Transform | CharacterController3D;
+export type ScriptNativeComponentType = "CharacterController3D" | "Text" | "Image" | "Button" | "AudioSource" | "Animator" | "Camera" | "Rigidbody3D" | "Light" | "ParticleSystem3D" | "MeshRenderer" | "Canvas";
+type ComponentInstance = Component | Transform | NativeComponent<ScriptNativeComponentType>;
 export type ComponentConstructor<T extends ComponentInstance = ComponentInstance> = abstract new (...args: never[]) => T;
 
 export declare class Transform {
@@ -10,13 +11,35 @@ export declare class Transform {
   scale: ScriptVec3;
 }
 
-export declare abstract class CharacterController3D {
+declare abstract class NativeComponent<K extends ScriptNativeComponentType> {
+  private readonly componentKind: K;
   readonly gameObject: GameObject;
+}
+
+export declare abstract class CharacterController3D extends NativeComponent<"CharacterController3D"> {
   /** Stage a world-space displacement in the current callback. */
   move(displacement: Readonly<ScriptVec3>): void;
   /** Read the most recently completed fixed step, or null before a result is available. */
   getMovement(): ScriptCharacterMovement3D | null;
 }
+export declare abstract class Text extends NativeComponent<"Text"> {
+  set text(value: string);
+}
+export declare abstract class Image extends NativeComponent<"Image"> {
+  set fillAmount(value: number);
+  set color(value: ScriptRgba);
+}
+export declare abstract class Button extends NativeComponent<"Button"> {
+  set interactable(value: boolean);
+}
+export declare abstract class AudioSource extends NativeComponent<"AudioSource"> {}
+export declare abstract class Animator extends NativeComponent<"Animator"> {}
+export declare abstract class Camera extends NativeComponent<"Camera"> {}
+export declare abstract class Rigidbody3D extends NativeComponent<"Rigidbody3D"> {}
+export declare abstract class Light extends NativeComponent<"Light"> {}
+export declare abstract class ParticleSystem3D extends NativeComponent<"ParticleSystem3D"> {}
+export declare abstract class MeshRenderer extends NativeComponent<"MeshRenderer"> {}
+export declare abstract class Canvas extends NativeComponent<"Canvas"> {}
 
 export declare class GameObject {
   private constructor();
@@ -81,12 +104,12 @@ export declare class PrefabPool {
 type BehaviourClass<T extends Behaviour> = new () => T;
 type BehaviourClassDecorator = <T extends Behaviour>(value: BehaviourClass<T>, context: ClassDecoratorContext<BehaviourClass<T>>) => void;
 type BehaviourFieldDecorator<Field> = <This extends Behaviour, Value extends Field | undefined>(value: undefined, context: ClassFieldDecoratorContext<This, Value>) => void;
-type SerializableField = ScriptFieldTypes[keyof ScriptFieldTypes] | CharacterController3D;
+type SerializableField = ScriptFieldTypes[keyof ScriptFieldTypes] | NativeComponent<ScriptNativeComponentType>;
 
 /** Mark the default TypeScript export as an MEngine component. */
 export declare const component: BehaviourClassDecorator & (() => BehaviourClassDecorator);
 
-/** Expose an instance field to the Inspector. A default initializer must be a literal. A controller reference accepts only null as its default. An assigned typed asset needs a GUID. */
+/** Expose an instance field to the Inspector. Defaults must be literals. Lists hold up to 256 elements. A native component field accepts only null as its default. An assigned typed asset needs a GUID. */
 export declare const serializeField: BehaviourFieldDecorator<SerializableField>
   & (() => BehaviourFieldDecorator<SerializableField>)
   & (<K extends keyof ScriptFieldTypes>(kind: K) => BehaviourFieldDecorator<ScriptFieldTypes[K]>)

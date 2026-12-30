@@ -204,6 +204,10 @@ pub trait ScriptHostAdapter {
     fn shape_cast_3d(&self, _world: &World, _query: crate::ScriptShapeQuery3D, _direction: [f32; 3], _max_distance: f32) -> Option<crate::ScriptShapeCastHit3D> { None }
     fn overlap_shape_3d(&self, _world: &World, _query: crate::ScriptShapeQuery3D) -> Vec<crate::ScriptOverlapHit3D> { Vec::new() }
     fn has_character_controller_3d(&self, _world: &World, _entity: Entity) -> bool { false }
+    /// Tests attachment independently of the entity's or component's enabled state.
+    fn has_native_component(&self, world: &World, entity: Entity, component: crate::ScriptComponentType) -> bool {
+        component == crate::ScriptComponentType::CharacterController3D && world.get_entity(entity).is_ok() && self.has_character_controller_3d(world, entity)
+    }
     fn get_character_movement_3d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptCharacterMovement3D> { None }
     fn get_collision_mask_3d(&self, _world: &World, _entity: Entity) -> Option<u32> { None }
     /// Advance the frame-local cursor and return newly appended events in dispatch order.

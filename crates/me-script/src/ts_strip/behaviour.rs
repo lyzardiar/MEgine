@@ -1,5 +1,5 @@
 use super::{Edit, StripError, enum_number, error_at};
-use crate::ScriptComponentType;
+use crate::{MAX_SCRIPT_LIST_LEN, ScriptComponentType, ScriptFieldType};
 use crate::callback::Hook;
 use crate::schema::is_valid_script_field_name;
 use std::{collections::{HashMap, HashSet}, ops::Range};
@@ -98,6 +98,7 @@ impl<'a> Lower<'a> {
 
         let members = named(body);
         let mut bindings = None;
+        let aliases = type_aliases(root, self.source);
         let mut metadata = String::from(" static [\"__mengine_component\"] = true; static fields = {");
         for &member in &members {
             let name = self.member_name(member);
@@ -115,7 +116,7 @@ impl<'a> Lower<'a> {
                 .filter(|node| node.kind() == "decorator" && self.decorator(*node, "serializeField").is_some());
             let Some(decorator) = decorators.next() else { continue; };
             if let Some(duplicate) = decorators.next() { return Err(self.error(duplicate, "duplicate serializeField decorator")); }
-            let (name, field) = self.field(root, member, decorator, &mut bindings)?;
+            let (name, field) = self.field(root, member, decorator, &mut bindings, &aliases)?;
             if members.iter().any(|&other| other != member && !has(other, "static") && self.member_name(other) == Some(name)) {
                 return Err(self.error(decorator, "duplicate serialized field"));
             }
@@ -127,7 +128,7 @@ impl<'a> Lower<'a> {
         self.component_calls(root, &members, &mut bindings)
     }
 
-    fn field(&self, root: Node<'_>, member: Node<'_>, decorator: Node<'_>, bindings: &mut Option<LocalBindings<'a>>) -> Result<(&'a str, String), StripError> {
+    fn field(&self, root: Node<'_>, member: Node<'_>, decorator: Node<'_>, bindings: &mut Option<LocalBindings<'a>>, aliases: &TypeAliases<'a, '_>) -> Result<(&'a str, String), StripError> {
         let bad_name = || self.error(decorator, "invalid serialized field name");
         let name = member.child_by_field_name("name").filter(|node| node.kind() == "property_identifier").ok_or_else(bad_name)?;
         let name = self.text(name);
@@ -138,27 +139,24 @@ impl<'a> Lower<'a> {
         let args = self.decorator(decorator, "serializeField").unwrap();
         let annotation = member.child_by_field_name("type").and_then(|node| named(node).into_iter().next());
         let value = member.child_by_field_name("value");
-        if let Some(target) = annotation.and_then(|node| self.character_controller_annotation(node)) {
+        if let Some((target, component)) = annotation.and_then(|node| self.component_annotation(node, aliases)) {
             let bindings = bindings.get_or_insert_with(|| local_bindings(root, self.source));
             if local_class_binding(bindings, self.text(target), target.start_byte()).is_some() {
                 return Err(self.error(target, "unsupported serialized field type"));
             }
             if !args.is_empty() { return Err(self.error(decorator, "component field requires inferred serializeField type")); }
             if let Some(value) = value && value.kind() != "null" { return Err(self.error(value, "component field requires a null default")); }
-            let component = ScriptComponentType::CharacterController3D.as_str();
+            let component = component.as_str();
             return Ok((name, format!("{{type:\"entity\",componentType:\"{component}\",default:null}}")));
         }
+        let annotated_kind = annotation.and_then(|node| self.field_type(node, aliases));
         let mut data_schema = String::new();
         let kind = match args.as_slice() {
-            [] => if let Some(annotation) = annotation { self.field_type(annotation) }
+            [] => if annotation.is_some() { annotated_kind }
                 else { value.and_then(|value| self.infer_type(value)) },
-            [kind] => match quoted(self.text(*kind)) {
-                Some("bool") => Some("bool"), Some("i32") => Some("i32"), Some("f32") => Some("f32"),
-                Some("vec2") => Some("vec2"), Some("vec3") => Some("vec3"), Some("color") => Some("color"),
-                Some("string") => Some("string"), Some("entity") => Some("entity"), Some("asset") => Some("asset"),
-                _ => None,
-            },
+            [kind] => quoted(self.text(*kind)).and_then(ScriptFieldType::parse).map(ScriptFieldType::as_str),
             [kind, schema] if quoted(self.text(*kind)) == Some("asset") => {
+                if annotated_kind.is_some_and(|kind| kind.ends_with("[]")) { return Err(self.error(decorator, "dataSchema requires a scalar asset field")); }
                 let schema_name = quoted(self.text(*schema)).filter(|name| me_asset::project_data::typed::valid_name(name))
                     .ok_or_else(|| self.error(*schema, "invalid dataSchema name"))?;
                 data_schema = format!(",dataSchema:\"{schema_name}\"");
@@ -167,6 +165,13 @@ impl<'a> Lower<'a> {
             [_, _] => return Err(self.error(decorator, "dataSchema requires an asset field")),
             _ => return Err(self.error(decorator, "invalid dataSchema name")),
         }.ok_or_else(|| self.error(decorator, "unsupported serialized field type"))?;
+        if let Some(annotation) = annotation {
+            let kind_is_list = kind.ends_with("[]");
+            let annotation_is_list = resolve_type(annotation, aliases, self.source).and_then(|node| array_element(node, self.source)).is_some();
+            if kind_is_list != annotation_is_list || kind_is_list && annotated_kind != Some(kind) && !(kind == "i32[]" && annotated_kind == Some("f32[]")) {
+                return Err(self.error(annotation, "unsupported serialized field type"));
+            }
+        }
         let default = if let Some(value) = value {
             let default = self.default_value(kind, value).ok_or_else(|| self.error(value, if data_schema.is_empty() { "invalid serialized field default" } else { "invalid dataSchema default" }))?;
             format!(",default:{default}")
@@ -174,13 +179,12 @@ impl<'a> Lower<'a> {
         Ok((name, format!("{{type:\"{kind}\"{data_schema}{default}}}")))
     }
 
-    fn character_controller_annotation<'tree>(&self, node: Node<'tree>) -> Option<Node<'tree>> {
-        match node.kind() {
-            "type_identifier" if self.imports.get(self.text(node)).and_then(|import| import.sdk) == Some(ScriptComponentType::CharacterController3D.as_str()) => Some(node),
-            "parenthesized_type" => self.character_controller_annotation(named(node).into_iter().next()?),
-            "union_type" => self.character_controller_annotation(self.non_null_type(node)?),
-            _ => None,
-        }
+    fn component_annotation<'tree>(&self, node: Node<'tree>, aliases: &TypeAliases<'a, 'tree>) -> Option<(Node<'tree>, ScriptComponentType)> {
+        let node = resolve_type(node, aliases, self.source)?;
+        let target = if node.kind() == "union_type" { resolve_type(self.non_null_type(node)?, aliases, self.source)? } else { node };
+        if target.kind() != "type_identifier" { return None; }
+        let component = ScriptComponentType::parse(self.imports.get(self.text(target))?.sdk?)?;
+        Some((target, component))
     }
 
     fn non_null_type<'tree>(&self, node: Node<'tree>) -> Option<Node<'tree>> {
@@ -188,18 +192,33 @@ impl<'a> Lower<'a> {
         if self.text(first) == "null" { Some(second) } else if self.text(second) == "null" { Some(first) } else { None }
     }
 
-    fn field_type(&self, node: Node<'_>) -> Option<&'static str> {
+    fn field_type<'tree>(&self, node: Node<'tree>, aliases: &TypeAliases<'a, 'tree>) -> Option<&'static str> {
+        let node = resolve_type(node, aliases, self.source)?;
+        if let Some(element) = array_element(node, self.source) {
+            let element = self.scalar_type(element, aliases)?;
+            return ScriptFieldType::parse(element)?.list_type().map(ScriptFieldType::as_str);
+        }
+        self.scalar_type(node, aliases)
+    }
+
+    fn scalar_type<'tree>(&self, node: Node<'tree>, aliases: &TypeAliases<'a, 'tree>) -> Option<&'static str> {
+        let node = resolve_type(node, aliases, self.source)?;
+        let nullable = node.kind() == "union_type";
+        let node = if nullable { resolve_type(self.non_null_type(node)?, aliases, self.source)? } else { node };
+        let kind = self.scalar_kind(node, aliases)?;
+        (!nullable || matches!(kind, "entity" | "asset")).then_some(kind)
+    }
+
+    fn scalar_kind<'tree>(&self, node: Node<'tree>, aliases: &TypeAliases<'a, 'tree>) -> Option<&'static str> {
         match node.kind() {
             "predefined_type" => match self.text(node) { "number" => Some("f32"), "boolean" => Some("bool"), "string" => Some("string"), _ => None },
             "type_identifier" => match self.imports.get(self.text(node)).and_then(|import| import.sdk)? {
                 "ScriptVec2" => Some("vec2"), "ScriptVec3" => Some("vec3"), "ScriptRgba" => Some("color"),
                 "EntityId" | "Entity" | "ScriptEntityRef" => Some("entity"), "ScriptAssetRef" => Some("asset"), _ => None,
             },
-            "union_type" => self.field_type(self.non_null_type(node)?).filter(|kind| matches!(*kind, "entity" | "asset")),
-            "readonly_type" => self.field_type(named(node).into_iter().next()?),
             "tuple_type" => {
                 let items = named(node);
-                if items.iter().any(|&item| self.field_type(item) != Some("f32")) { return None; }
+                if items.iter().any(|&item| resolve_type(item, aliases, self.source).is_none_or(|item| item.kind() != "predefined_type" || self.text(item) != "number")) { return None; }
                 vector_type(items.len())
             }
             _ => None,
@@ -231,23 +250,20 @@ impl<'a> Lower<'a> {
     }
 
     fn default_value(&self, kind: &str, node: Node<'_>) -> Option<String> {
+        if let Some(element) = kind.strip_suffix("[]") {
+            let items = array_items(node)?;
+            if items.len() > MAX_SCRIPT_LIST_LEN { return None; }
+            return self.array_default(element, items);
+        }
         match kind {
             "bool" if matches!(node.kind(), "true" | "false") => Some(self.text(node).to_owned()),
             "string" => self.string(node),
             "i32" => self.number(node).filter(|(_, n)| (i32::MIN as f64..=i32::MAX as f64).contains(n) && n.fract() == 0.0).map(|(s, _)| s),
             "f32" => self.number(node).filter(|(_, n)| (*n as f32).is_finite()).map(|(s, _)| s),
-            "vec2" | "vec3" | "color" if node.kind() == "array" => {
-                let items = named(node);
-                let mut cursor = node.walk();
-                // Reject elisions, including a leading or extra trailing comma.
-                let mut item = true;
-                for child in node.children(&mut cursor).filter(|node| !matches!(node.kind(), "[" | "]" | "comment")) {
-                    if (child.kind() != ",") != item { return None; }
-                    item = !item;
-                }
+            "vec2" | "vec3" | "color" => {
+                let items = array_items(node)?;
                 if vector_type(items.len()) != Some(kind) { return None; }
-                let items = items.into_iter().map(|item| self.default_value("f32", item)).collect::<Option<Vec<_>>>()?;
-                Some(format!("[{}]", items.join(",")))
+                self.array_default("f32", items)
             }
             "entity" | "asset" if node.kind() == "null" => Some("null".into()),
             "entity" => self.number(node).filter(|(_, n)| (0.0..=9_007_199_254_740_991.0).contains(n) && n.fract() == 0.0).map(|(s, _)| s),
@@ -267,6 +283,11 @@ impl<'a> Lower<'a> {
             }
             _ => None,
         }
+    }
+
+    fn array_default(&self, kind: &str, items: Vec<Node<'_>>) -> Option<String> {
+        let items = items.into_iter().map(|item| self.default_value(kind, item)).collect::<Option<Vec<_>>>()?;
+        Some(format!("[{}]", items.join(",")))
     }
 
     fn string(&self, node: Node<'_>) -> Option<String> {
@@ -306,6 +327,54 @@ impl<'a> Lower<'a> {
         }
         Ok(())
     }
+}
+
+type TypeAliases<'source, 'tree> = HashMap<&'source str, Node<'tree>>;
+
+fn type_aliases<'source, 'tree>(root: Node<'tree>, source: &'source str) -> TypeAliases<'source, 'tree> {
+    named(root).into_iter().filter_map(|node| {
+        let node = if node.kind() == "export_statement" { node.child_by_field_name("declaration")? } else { node };
+        if node.kind() != "type_alias_declaration" || node.child_by_field_name("type_parameters").is_some() { return None; }
+        Some((text(source, node.child_by_field_name("name")?), node.child_by_field_name("value")?))
+    }).collect()
+}
+
+fn resolve_type<'tree>(mut node: Node<'tree>, aliases: &TypeAliases<'_, 'tree>, source: &str) -> Option<Node<'tree>> {
+    let mut seen = HashSet::new();
+    loop {
+        node = match node.kind() {
+            "parenthesized_type" | "readonly_type" => named(node).into_iter().next()?,
+            "type_identifier" => match aliases.get(text(source, node)) {
+                Some(&alias) if seen.insert(alias.id()) => alias,
+                Some(_) => return None,
+                None => return Some(node),
+            },
+            _ => return Some(node),
+        };
+    }
+}
+
+fn array_element<'tree>(node: Node<'tree>, source: &str) -> Option<Node<'tree>> {
+    match node.kind() {
+        "array_type" => named(node).into_iter().next(),
+        "generic_type" if matches!(text(source, node.child_by_field_name("name")?), "Array" | "ReadonlyArray") => {
+            let [element] = named(node.child_by_field_name("type_arguments")?)[..] else { return None; };
+            Some(element)
+        }
+        _ => None,
+    }
+}
+
+fn array_items(node: Node<'_>) -> Option<Vec<Node<'_>>> {
+    if node.kind() != "array" { return None; }
+    let mut cursor = node.walk();
+    // Reject elisions, including a leading or extra trailing comma.
+    let mut item = true;
+    for child in node.children(&mut cursor).filter(|node| !matches!(node.kind(), "[" | "]" | "comment")) {
+        if (child.kind() != ",") != item { return None; }
+        item = !item;
+    }
+    Some(named(node))
 }
 
 fn lookup_call<'tree>(source: &str, node: Node<'tree>, own_getter: bool, own_object: bool) -> Option<(Node<'tree>, Node<'tree>)> {

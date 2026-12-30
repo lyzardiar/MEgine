@@ -508,6 +508,7 @@
                 return freeze(hits);
             },
             hasCharacterController3D: read("hasCharacterController3D"),
+            hasNativeComponent: (target, kind) => call(token, "hasNativeComponent", target, kind),
             moveCharacter3D: write("moveCharacter3D"),
             getCharacterMovement3D(target = entity) {
                 const result = call(token, "getCharacterMovement3D", target);
