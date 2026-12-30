@@ -121,6 +121,8 @@ fn docked_pickers_route_edit_and_hand_provider_actions_to_the_host() {
         let tree = dock(&state, w, h);
         assert!(rect(&tree, "AgentPanelHeader").is_none());
         assert!(rect(&tree, "AgentWelcomeTitle").is_some());
+        let input = tree.iter().find(|(_, n)| n.name == "AgentPromptInput").unwrap().1;
+        assert_eq!(input.accessible_label.as_deref(), Some("Local command"));
         assert!(rect(&tree, "AgentPicker").is_none());
         if w >= 265.0 { check_hit(&tree, "AgentOpenVSCode", w); }
         else { assert!(rect(&tree, "AgentOpenVSCode").is_none()); }

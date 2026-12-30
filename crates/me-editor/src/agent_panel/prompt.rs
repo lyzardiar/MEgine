@@ -62,7 +62,9 @@ impl Prompt {
         let input = tree.spawn("AgentPromptInput", WidgetKind::Panel, UiStyle {
             height: Some(height), flex_shrink: 0.0, clip_children: true, ..Default::default()
         });
-        tree.get_mut(input).unwrap().accessible_label = Some("Chat with Copilot".into());
+        let hint = if assistant::copilot_enabled(state) { "Chat with Copilot" }
+            else if state.agent.ui.code.model.is_some() { "Type a message" } else { "Local command" };
+        tree.get_mut(input).unwrap().accessible_label = Some(hint.into());
         tree.add_child(parent, input);
         let mark = |tree: &mut UiTree, id: &str, rect: UiRect, color| {
             if rect.y + rect.height <= top || rect.y >= top + height { return; }
@@ -84,10 +86,10 @@ impl Prompt {
             absolute_pos: Some([0.0, -top]), width: Some(self.width), height: Some(self.content), font_size: SIZE,
             text_color: pk::HI, text_align: TextAlign::Left, hit_test_transparent: true, ..Default::default()
         });
-        tree.get_mut(draft).unwrap().accessible_label = Some("Chat with Copilot".into());
+        tree.get_mut(draft).unwrap().accessible_label = Some(hint.into());
         tree.add_child(input, draft);
         if empty {
-            let placeholder = kit::text(tree, "AgentPromptInput::hint", "Chat with Copilot", SIZE, pk::MUTED, FontKind::Sans, Some(self.width));
+            let placeholder = kit::text(tree, "AgentPromptInput::hint", hint, SIZE, pk::MUTED, FontKind::Sans, Some(self.width));
             let style = &mut tree.get_mut(placeholder).unwrap().style;
             style.absolute_pos = Some([2.0, 0.0]);
             style.hit_test_transparent = true;

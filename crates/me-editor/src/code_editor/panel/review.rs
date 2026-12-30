@@ -126,7 +126,7 @@ pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, change
     }
     text::scrollbar(tree, body, state, w, height, top, visible, count);
     let bar = strip(tree, "CodeReviewStatus", STATUS, 8.0);
-    let status = if w >= 420.0 { "Copilot review   ·   F7 next change   ·   Esc to return to code" } else { "Copilot review   ·   Read-only" };
+    let status = if w >= 420.0 { "Code review   ·   F7 next change   ·   Esc to return to code" } else { "Code review   ·   Read-only" };
     let title = kit::text_grow(tree, "CodeReviewTitle", status, 11.5, pk::TEXT, FontKind::Sans);
     tree.add_child(bar, title);
     for (sign, n, color) in [("+", diff.added, pk::OK), ("-", diff.removed, RED)] {
