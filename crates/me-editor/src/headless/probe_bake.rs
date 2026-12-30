@@ -8,8 +8,8 @@ use crate::{preview_lighting, workspace};
 use me_asset::AssetMeta;
 use me_ecs::LocalTransform;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
-use me_render::reflection_probe::{reflection_probe_paths, validate_reflection_probe};
-use me_render::{DebugViewMode, ExtractedScene};
+use me_render::reflection_probe::{BakedReflectionProbes, reflection_probe_paths, validate_reflection_probe};
+use me_render::{DebugViewMode, ExtractedScene, decode_radiance_hdr_rgba32f};
 use me_scene::{SceneOp, TransactionBatch, TransactionLog};
 use me_ui::{UiRect, UiTree, WidgetKind};
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ const PREVIEW: &str = "Library/EditorLayouts/render-preview.ron";
 const POSITIONS: [[f32; 3]; 2] = [[-2.4, 1.5, -4.5], [2.4, 1.5, -4.5]];
 const RADIUS: f32 = 5.5;
 const RESOLUTION: u32 = 64;
+const SLOT_THREE: ([f32; 3], f32, u32) = ([0.5, 2.0, -2.0], 4.25, 32);
 
 pub(super) fn run_if_requested(args: &[OsString]) -> Option<Result> {
     args.iter().find(|arg| *arg == FLAG)?;
@@ -72,10 +73,11 @@ fn verify(output: &Path, project: &Path, scene: &Path) -> Result {
     let output = parent.join(output.file_name().ok_or("Expected a new output directory")?);
     require(!output.starts_with(&source.root), "Place the replay output outside the source fixture")?;
     fs::create_dir(&output)?;
-    let project = output.join("project");
-    fs::create_dir(&project)?;
     let mut report = json!({"fixture": source.root, "scene": scene.relative, "passed": false});
     let result = (|| -> Result {
+        let stage = me_project::StagingDir::new(&output)?;
+        let project = stage.path().join("project");
+        fs::create_dir(&project)?;
         for path in [me_project::PROJECT_FILE, "assets", "ProjectSettings"] {
             if path != "ProjectSettings" || source.root.join(path).try_exists()? {
                 copy_fixture(&source.root.join(path), &project.join(path))?;
@@ -146,10 +148,7 @@ fn replay(output: &Path, project: &Path, relative: &Path, report: &mut Value) ->
         };
         let scroll_start = editor.state.tools.light_scroll.get();
         for (field, value) in ["LightProbeX", "LightProbeY", "LightProbeZ", "LightProbeRadius"].into_iter().zip([position[0], position[1], position[2], RADIUS]) {
-            click(&mut editor, field, true)?;
-            let value = value.to_string();
-            editor.route_key(EditorKeyInput { code: None, pressed: true, repeat: false, text: Some(&value) });
-            editor.key(KeyCode::Enter, ModifiersState::empty());
+            edit_probe_number(&mut editor, field, value)?;
         }
         click(&mut editor, "LightProbeRes32", true)?;
         require(editor.state.tools.reflection_probe.draft().1 == 32, "Probe resolution did not switch to 32")?;
@@ -196,7 +195,99 @@ fn replay(output: &Path, project: &Path, relative: &Path, report: &mut Value) ->
     }
     report["unchanged"] = json!({"scene": true, "undo": original_history.0.len(), "redo": original_history.1.len(), "preview": true, "shading": "Shaded Wireframe"});
     report["probe_paths"] = json!(reflection_probe_paths(relative));
-    verify_pixels(&frames, report)
+    verify_pixels(&frames, report)?;
+
+    bake_slot_three(&mut editor, output, &scene, report)?;
+    require(editor.state.active_scene_path.as_deref() == Some(scene.as_path()) && !editor.state.scene_dirty && editor.snapshot() == snapshot,
+        "Adding a probe slot changed the open scene")?;
+    require(history(&editor) == original_history, "Adding a probe slot changed transaction history")?;
+    require(preview_lighting::viewport_environment(&editor.state) == preview && editor.app.world.resource::<ExtractedScene>().debug_mode == shading,
+        "Adding a probe slot changed Editor preview settings")?;
+    for (path, original) in paths.iter().zip(&before) { require(fs::read(path)? == *original, format!("Adding a probe slot changed {}", path.display()))?; }
+    reopen_probe_slots(&mut editor, output, &scene, report)
+}
+
+fn edit_probe_number(editor: &mut Editor, field: &str, value: f32) -> Result {
+    click(editor, field, true)?;
+    let value = value.to_string();
+    editor.route_key(EditorKeyInput { code: None, pressed: true, repeat: false, text: Some(&value) });
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    Ok(())
+}
+
+fn expect_probe_draft(editor: &Editor, expected: ([f32; 3], f32, u32), context: &str) -> Result {
+    let (probe, resolution) = editor.state.tools.reflection_probe.draft();
+    require((probe.position, probe.radius, resolution) == expected, format!("{context}: expected {expected:?}, found ({probe:?}, {resolution})"))
+}
+
+fn bake_slot_three(editor: &mut Editor, output: &Path, scene: &Path, report: &mut Value) -> Result {
+    let [descriptor, radiance] = reflection_probe_paths(scene);
+    let [descriptor_meta, radiance_meta] = [AssetMeta::sidecar_path(&descriptor), AssetMeta::sidecar_path(&radiance)];
+    let meta = [fs::read(&descriptor_meta)?, fs::read(&radiance_meta)?];
+    let old_radiance = fs::read(&radiance)?;
+    let (width, height, slot_zero_pixels) = decode_radiance_hdr_rgba32f(&old_radiance)?;
+    let slot_zero = (POSITIONS[1], RADIUS, RESOLUTION);
+    expect_probe_draft(editor, slot_zero, "Slot 0 before selecting slot 3")?;
+    let revision = renderer_revision(editor)?;
+    let scroll_before = editor.state.tools.light_scroll.get();
+    click(editor, "LightProbeSlot3", true)?;
+    let slot_scroll = editor.state.tools.light_scroll.get();
+    let (tree, _, _) = reveal(editor, "LightProbeStatus", false)?;
+    check_status(&tree, "No saved probe.")?;
+    expect_probe_draft(editor, ([0.0; 3], 10.0, 64), "Empty slot 3")?;
+    let (position, radius, resolution) = SLOT_THREE;
+    for (field, value) in ["LightProbeX", "LightProbeY", "LightProbeZ", "LightProbeRadius"].into_iter().zip([position[0], position[1], position[2], radius]) {
+        edit_probe_number(editor, field, value)?;
+    }
+    click(editor, "LightProbeRes32", true)?;
+    expect_probe_draft(editor, SLOT_THREE, "Slot 3 controls before Bake")?;
+    click(editor, "LightProbeBake", true)?;
+    require(editor.state.tools.reflection_probe.phase() == Phase::Baking, console_feedback(editor))?;
+    wait_for_bake(editor)?;
+    save_panel(editor, output, "editor-slot-3-baked", NARROW, "Probe baked.")?;
+    let next_revision = renderer_revision(editor)?;
+    require(next_revision > revision, "Adding slot 3 did not refresh renderer resources")?;
+
+    let [config, packed] = [fs::read(&descriptor)?, fs::read(&radiance)?];
+    let probes = BakedReflectionProbes::decode(&config, &packed)?;
+    let saved: Vec<_> = probes.iter().map(|(slot, probe, size)| (slot, (probe.position, probe.radius, size))).collect();
+    require(saved.as_slice() == [(0, slot_zero), (3, SLOT_THREE)], format!("Unexpected published slots: {saved:?}"))?;
+    let (packed_width, packed_height, packed_pixels) = decode_radiance_hdr_rgba32f(&packed)?;
+    require((width, height) == (RESOLUTION * 4, RESOLUTION * 2) && (packed_width, packed_height) == (width, height + resolution * 2), "Unexpected probe atlas dimensions")?;
+    require(packed_pixels.get(..slot_zero_pixels.len()) == Some(slot_zero_pixels.as_slice()), "Baking slot 3 changed the radiance of slot 0")?;
+    require([fs::read(descriptor_meta)?, fs::read(radiance_meta)?] == meta, "Baking slot 3 changed the probe asset sidecars")?;
+
+    click(editor, "LightProbeSlot0", true)?;
+    expect_probe_draft(editor, slot_zero, "Slot 0 after switching back")?;
+    let (tree, _, _) = reveal(editor, "LightProbeStatus", false)?;
+    check_status(&tree, "Saved probe available.")?;
+    report["multislot"] = json!({"viewport": NARROW, "slot_scroll": [scroll_before, slot_scroll], "slots": saved, "slot_0_texels_unchanged": width * height,
+        "slot_0_sidecars_unchanged": true, "renderer_revisions": [revision, next_revision], "descriptor_blake3": blake3::hash(&config).to_hex().to_string(),
+        "radiance_blake3": blake3::hash(&packed).to_hex().to_string(), "switched_back": true});
+    Ok(())
+}
+
+fn reopen_probe_slots(editor: &mut Editor, output: &Path, scene: &Path, report: &mut Value) -> Result {
+    let pair = reflection_probe_paths(scene);
+    let [descriptor, radiance] = [fs::read(&pair[0])?, fs::read(&pair[1])?];
+    click(editor, "LightProbeSlot3", true)?;
+    edit_probe_number(editor, "LightProbeRadius", SLOT_THREE.1 + 1.0)?;
+    expect_probe_draft(editor, (SLOT_THREE.0, SLOT_THREE.1 + 1.0, SLOT_THREE.2), "Unsaved slot 3 draft before reopening")?;
+
+    editor.state.load_launch_scene(scene, false, &mut editor.app, Some(&mut editor.compositor.scene_renderer))?;
+    editor.state.open_dock_panel("lighting", "Lighting", &["inspector"]);
+    expect_probe_draft(editor, (POSITIONS[1], RADIUS, RESOLUTION), "Reopened default slot 0")?;
+    click(editor, "LightProbeSlot3", true)?;
+    expect_probe_draft(editor, SLOT_THREE, "Reopened saved slot 3")?;
+    let (tree, _, _) = reveal(editor, "LightProbeStatus", false)?;
+    check_status(&tree, "Saved probe available.")?;
+    let (tree, _, _) = reveal(editor, "LightProbeSlot3", true)?;
+    editor.render(&tree, NARROW)?.save(output.join("editor-slot-3-reopened.png"))?;
+    click(editor, "LightProbeSlot0", true)?;
+    expect_probe_draft(editor, (POSITIONS[1], RADIUS, RESOLUTION), "Reopened saved slot 0")?;
+    require(fs::read(&pair[0])? == descriptor && fs::read(&pair[1])? == radiance && !editor.state.scene_dirty, "Reopening or switching slots changed the saved probe pair or scene")?;
+    report["multislot"]["reopened"] = json!(true);
+    Ok(())
 }
 
 fn seed_history(editor: &mut Editor) -> Result {

@@ -1,7 +1,7 @@
 use super::{*, publish::Bake};
 use me_asset::{AssetMeta, ImporterKind};
 use me_project::{PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, PROJECT_FILE, SceneWriter, StagingDir};
-use me_render::reflection_probe::{reflection_probe_paths, validate_reflection_probe};
+use me_render::reflection_probe::{encode_reflection_probe, reflection_probe_paths, validate_reflection_probe};
 use std::{cell::Cell, fs, path::PathBuf};
 
 const SCENE: &str = "assets/scenes/Main.mscene.ron";
@@ -44,6 +44,33 @@ fn first_bake_creates_distinct_sidecars_and_rebake_keeps_original_bytes() {
     let baked = [fs::read(descriptor).unwrap(), fs::read(hdr).unwrap()];
     assert_eq!(baked, pair(2.0));
     assert_eq!(validate_reflection_probe(&baked[0], &baked[1]).unwrap().1, 32);
+}
+
+#[test]
+fn publish_another_slot_keeps_metadata_and_rolls_back_the_whole_pair_on_cancel() {
+    let temp = project();
+    let root = temp.path();
+    let [config_meta, hdr_meta, _, hdr] = paths(root);
+    let read_all = || paths(root).map(|p| fs::read(p).unwrap());
+    assert!(bake_slot(root, Path::new(SCENE), None, MAX_REFLECTION_PROBES, PROBE, 32, &AtomicBool::new(false)).unwrap_err().contains("slot"));
+    assert!(paths(root).iter().all(|p| !p.exists()));
+    open(root).publish(pair(1.0), || false).unwrap();
+    let original = read_all();
+    let other = ReflectionProbe { position: [8.0, -2.0, 0.0], ..PROBE };
+    let job = open(root);
+    let next = job.probes.encode_slot(2, other, 64, &vec![[3.0; 3]; 256 * 128]).unwrap();
+    assert_eq!(job.publish(next.clone(), || fs::read(&hdr).unwrap() != original[3]).unwrap_err(), CANCELLED);
+    assert_eq!(read_all(), original);
+    job.publish(next, || false).unwrap();
+    drop(job);
+    assert_eq!(fs::read(config_meta).unwrap(), original[0]);
+    assert_eq!(fs::read(hdr_meta).unwrap(), original[1]);
+    let job = open(root);
+    assert_eq!(job.probes.iter().map(|(slot, p, n)| (slot, p.position, n)).collect::<Vec<_>>(), [(0, PROBE.position, 32), (2, other.position, 64)]);
+    let next = job.probes.encode_slot(0, PROBE, 32, &vec![[4.0; 3]; 128 * 64]).unwrap();
+    fs::write(&hdr, b"changed externally").unwrap();
+    assert!(job.publish(next, || false).unwrap_err().contains("changed during reflection probe bake"));
+    assert_eq!(fs::read(hdr).unwrap(), b"changed externally");
 }
 
 #[test]

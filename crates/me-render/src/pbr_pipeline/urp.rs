@@ -237,6 +237,7 @@ impl SceneRenderer {
         let camera = plan.map_or(&scene.camera, |plan| &plan.camera);
         let reflection_probe = self.reflection_probe.as_ref().filter(|_| !linear_capture);
         let probe_view = reflection_probe.map_or(&self.textures.env_hdr_view, |resident| &resident.view);
+        let [first_probe, extra_reflection_probes @ ..] = reflection_probe.map_or([[0.0; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES], |resident| resident.bounds);
         let solid_clear = camera.clear_flags == CameraClearFlags::SolidColor || !scene.env.background_enabled;
         let overdraw = scene.debug_mode == crate::DebugViewMode::Overdraw;
         let depth_view = scene.debug_mode == crate::DebugViewMode::Depth;
@@ -344,7 +345,8 @@ impl SceneRenderer {
                 gpu_lights.len() as u32,
                 scene.debug_mode as u32,
                 urp.tonemap_mode as u32,
-                u32::from(output_format.is_srgb()) | (u32::from(msaa_4x) << 1) | (u32::from(!env.tone_mapping) << 2) | (u32::from(linear_capture) << 3),
+                u32::from(output_format.is_srgb()) | (u32::from(msaa_4x) << 1) | (u32::from(!env.tone_mapping) << 2) | (u32::from(linear_capture) << 3)
+                    | (reflection_probe.map_or(0, |resident| resident.count) << 4),
             ],
             urp_params: [
                 urp.texture_mip_bias.clamp(-1.5, 1.0),
@@ -378,7 +380,8 @@ impl SceneRenderer {
                 dir_light.shadow_normal_bias.unwrap_or(-1.0),
                 dir_light.shadow_distance.unwrap_or(0.0),
             ],
-            reflection_probe: reflection_probe.map_or([0.0; 4], |resident| Vec3::from(resident.probe.position).extend(resident.probe.radius).to_array()),
+            reflection_probe: first_probe,
+            extra_reflection_probes,
             // GLES cannot query the level count in the shader. Both views span their full mip chains.
             environment_mip_counts: [self.textures.env_hdr_texture.mip_level_count(), probe_view.texture().mip_level_count()],
             #[cfg(feature = "surface-shader")]

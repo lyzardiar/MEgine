@@ -2,6 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+/// Stable authoring slots. Only occupied slots get a band in the resident texture.
+pub const MAX_REFLECTION_PROBES: usize = 4;
+
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReflectionProbe {
@@ -25,14 +28,15 @@ pub fn reflection_probe_paths(scene: &Path) -> [PathBuf; 2] {
 }
 
 pub(crate) struct ResidentReflectionProbe {
-    pub(crate) probe: ReflectionProbe,
+    pub(crate) bounds: [[f32; 4]; MAX_REFLECTION_PROBES],
+    pub(crate) count: u32,
     pub(crate) view: me_gpu::wgpu::TextureView,
 }
 
 #[cfg(all(feature = "env-ibl", feature = "ron-format", not(target_arch = "wasm32")))]
 mod native;
 #[cfg(all(feature = "env-ibl", feature = "ron-format", not(target_arch = "wasm32")))]
-pub use native::{encode_reflection_probe, save_reflection_probe, validate_reflection_probe};
+pub use native::{BakedReflectionProbes, encode_reflection_probe, save_reflection_probe, validate_reflection_probe};
 
 impl crate::SceneRenderer {
     pub fn sync_scene_reflection_probe(&mut self, scene: Option<&Path>) -> Result<(), String> {

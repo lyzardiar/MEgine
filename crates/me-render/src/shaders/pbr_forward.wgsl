@@ -12,7 +12,7 @@ struct FrameGlobals {
     fog_color: vec4<f32>, // rgb=linear fog color, w=fog_density (0=disabled)
     env_post: vec4<f32>,  // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
     amb_ibl: vec4<f32>,   // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
-    params: vec4<u32>,    // x=local_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
+    params: vec4<u32>,    // x=local_light_count, y=debug_mode, z=tonemap_mode, w=output flags (bits 0..3), probe count (bits 4..6)
     urp_params: vec4<f32>,// x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
     urp_extra: vec4<f32>, // x=shadow_softness, y=aa_enabled, z=solid_clear, w=additive_particles
     local_shadow_vp: array<array<mat4x4<f32>, 6>, 8>,
@@ -25,6 +25,7 @@ struct FrameGlobals {
     environment_mip_counts: vec2<u32>,
     surface_time: f32,
     emissive_scale: f32,
+    extra_reflection_probes: array<vec4<f32>, 3>,
 };
 struct GpuLocalLight {
     pos_range: vec4<f32>,
@@ -223,6 +224,49 @@ fn environment_mips(roughness: f32, mip_count: u32) -> vec2<f32> {
     let spec_max = min(6.0, max_mip);
     let spec_mip = clamp(roughness * (1.7 - 0.7 * roughness) * spec_max, 0.0, spec_max);
     return vec2<f32>(spec_mip, min(7.0, max_mip));
+}
+
+struct ProbeBlend {
+    first: u32,
+    second: u32,
+    a: f32,
+    b: f32,
+};
+
+fn probe_weight(pos: vec3<f32>, sphere: vec4<f32>) -> f32 {
+    return 1.0 - smoothstep(0.0, 1.0, distance(pos, sphere.xyz) / sphere.w);
+}
+
+// Bands follow ascending authored slot order. Strict comparison keeps ties stable.
+fn probe_blend(pos: vec3<f32>, count: u32) -> ProbeBlend {
+    var best = ProbeBlend(0u, 0u, probe_weight(pos, globals.reflection_probe), 0.0);
+    for (var band = 1u; band < count; band++) {
+        let weight = probe_weight(pos, globals.extra_reflection_probes[band - 1u]);
+        if weight > best.a {
+            best = ProbeBlend(band, best.first, weight, best.a);
+        } else if weight > best.b {
+            best.second = band;
+            best.b = weight;
+        }
+    }
+    return best;
+}
+
+fn sample_probe(uv: vec2<f32>, mip: f32, band: u32, count: u32) -> vec3<f32> {
+    if count == 1u { return textureSampleLevel(reflection_probe_tex, env_sampler, uv, mip).rgb; }
+    // Each prefiltered band is 256 rows at level 0. Keep Repeat U, clamp V to
+    // texel centers in that band. Only the poles need separate trilinear taps.
+    let inset = exp2(ceil(mip)) * (0.5 / 256.0);
+    let v = clamp(uv.y, inset, 1.0 - inset);
+    let coord = vec2<f32>(uv.x, (f32(band) + v) / f32(count));
+    if v == uv.y || fract(mip) == 0.0 {
+        return textureSampleLevel(reflection_probe_tex, env_sampler, coord, mip).rgb;
+    }
+    let fine_v = clamp(uv.y, inset * 0.5, 1.0 - inset * 0.5);
+    let fine_coord = vec2<f32>(uv.x, (f32(band) + fine_v) / f32(count));
+    let fine = textureSampleLevel(reflection_probe_tex, env_sampler, fine_coord, floor(mip)).rgb;
+    let coarse = textureSampleLevel(reflection_probe_tex, env_sampler, coord, ceil(mip)).rgb;
+    return mix(fine, coarse, fract(mip));
 }
 
 // Lazarov / Karis analytical GGX split-sum DFG approximation (fast & physically calibrated)
@@ -782,13 +826,21 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let r_dir = reflect(-v, n);
     var env_irradiance = sample_env_hdr(n, irr_mip);
     var env_spec = sample_env_specular(r_dir, env_mips.x);
-    let probe_radius = globals.reflection_probe.w;
-    if probe_radius > 0.0 {
-        let weight = 1.0 - smoothstep(0.0, 1.0, distance(in.world_pos, globals.reflection_probe.xyz) / probe_radius);
-        if weight > 0.0 {
+    let probe_count = (globals.params.w >> 4u) & 7u;
+    if probe_count > 0u {
+        let blend = probe_blend(in.world_pos, probe_count);
+        if blend.a > 0.0 {
             let probe_mips = environment_mips(roughness, globals.environment_mip_counts.y);
-            let probe_diffuse = textureSampleLevel(reflection_probe_tex, env_sampler, dir_to_equirect_uv(n), probe_mips.y).rgb;
-            let probe_spec = textureSampleLevel(reflection_probe_tex, env_sampler, dir_to_equirect_uv(r_dir), probe_mips.x).rgb;
+            let diffuse_uv = dir_to_equirect_uv(n);
+            let spec_uv = dir_to_equirect_uv(r_dir);
+            var probe_diffuse = sample_probe(diffuse_uv, probe_mips.y, blend.first, probe_count);
+            var probe_spec = sample_probe(spec_uv, probe_mips.x, blend.first, probe_count);
+            if blend.b > 0.0 {
+                let t = blend.b / (blend.a + blend.b);
+                probe_diffuse = mix(probe_diffuse, sample_probe(diffuse_uv, probe_mips.y, blend.second, probe_count), t);
+                probe_spec = mix(probe_spec, sample_probe(spec_uv, probe_mips.x, blend.second, probe_count), t);
+            }
+            let weight = min(blend.a + blend.b, 1.0);
             env_irradiance = mix(env_irradiance, probe_diffuse, weight);
             env_spec = mix(env_spec, probe_spec, weight);
         }

@@ -1,6 +1,6 @@
 use me_asset::{AssetMeta, ImporterKind};
 use me_project::{DirectoryFileId, EnvironmentRevision, PROJECT_FILE, Project, ProjectError, Role, SceneWriter, atomic_bytes_checked, directory_file_id, pin_plain_directory};
-use me_render::reflection_probe::{reflection_probe_paths, validate_reflection_probe};
+use me_render::reflection_probe::{BakedReflectionProbes, reflection_probe_paths};
 use std::{fs::{self, File}, io::{ErrorKind, Read}, path::{Path, PathBuf}};
 
 fn at(path: &Path, error: impl std::fmt::Display) -> String { format!("{}: {error}", path.display()) }
@@ -62,6 +62,7 @@ fn lock(root: &Path, target: &Path) -> Result<SceneWriter, String> {
 pub(super) struct Bake {
     pub(super) root: PathBuf,
     pub(super) environment: EnvironmentRevision,
+    pub(super) probes: BakedReflectionProbes,
     scene: Revision,
     manifest: Revision,
     scene_meta: Revision,
@@ -108,14 +109,14 @@ impl Bake {
             Revision::read(AssetMeta::sidecar_path(&descriptor))?, Revision::read(AssetMeta::sidecar_path(&radiance))?,
             Revision::read(radiance)?, Revision::read(descriptor)?,
         ];
-        match (outputs[3].bytes.as_deref(), outputs[2].bytes.as_deref()) {
-            (None, None) if outputs[0].bytes.is_none() && outputs[1].bytes.is_none() => {}
+        let probes = match (outputs[3].bytes.as_deref(), outputs[2].bytes.as_deref()) {
+            (None, None) if outputs[0].bytes.is_none() && outputs[1].bytes.is_none() => BakedReflectionProbes::default(),
             (None, None) => return Err(at(&outputs[3].path, "orphan reflection probe .meta without its asset")),
-            (Some(config), Some(hdr)) => { validate_reflection_probe(config, hdr).map_err(|e| at(&outputs[3].path, e))?; }
+            (Some(config), Some(hdr)) => BakedReflectionProbes::decode(config, hdr).map_err(|e| at(&outputs[3].path, e))?,
             (None, Some(_)) => return Err(at(&outputs[3].path, "missing reflection probe descriptor")),
             (Some(_), None) => return Err(at(&outputs[2].path, "missing reflection probe radiance")),
-        }
-        Ok(Self { root, scene, manifest, scene_meta, hdr, environment, outputs, directories, _writer: writer })
+        };
+        Ok(Self { root, scene, manifest, scene_meta, hdr, environment, outputs, probes, directories, _writer: writer })
     }
 
     pub(super) fn snapshot(&self) -> Result<crate::SceneAsset, String> {

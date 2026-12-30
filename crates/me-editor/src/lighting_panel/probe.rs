@@ -2,13 +2,14 @@
 
 use crate::{insp_widgets, kit, scene_document::check_probe_bake_source, state::{EditorState, FocusedInput}, theme_ext::pk, tool_state::LightingTab};
 use me_app::App;
-use me_render::reflection_probe::{ReflectionProbe, reflection_probe_paths, validate_reflection_probe};
+use me_render::reflection_probe::{BakedReflectionProbes, MAX_REFLECTION_PROBES, ReflectionProbe, reflection_probe_paths};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree};
 use std::{io::{self, Read}, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}}, thread::{self, JoinHandle}};
 
 pub(crate) const SECTION: &str = "LightSec_Probe";
 const BAKE: &str = "LightProbeBake";
 const CANCEL: &str = "LightProbeCancel";
+const SLOTS: [(&str, &str); MAX_REFLECTION_PROBES] = [("LightProbeSlot0", "0"), ("LightProbeSlot1", "1"), ("LightProbeSlot2", "2"), ("LightProbeSlot3", "3")];
 const RESOLUTIONS: [(&str, &str, u32); 3] = [("LightProbeRes32", "32", 32), ("LightProbeRes64", "64", 64), ("LightProbeRes128", "128", 128)];
 const FIELDS: [(&str, &str); 4] = [("LightProbeX", "Position X"), ("LightProbeY", "Position Y"), ("LightProbeZ", "Position Z"), ("LightProbeRadius", "Radius")];
 
@@ -37,39 +38,45 @@ impl Document {
 
 struct Job {
     document: Document,
+    slot: usize,
     settings: (ReflectionProbe, u32),
     cancel: Arc<AtomicBool>,
     worker: JoinHandle<Result<(), String>>,
 }
 
+#[derive(Clone, Copy)]
+struct Draft {
+    probe: ReflectionProbe,
+    resolution: u32,
+    saved: bool,
+}
+
+impl Default for Draft {
+    fn default() -> Self { Self { probe: ReflectionProbe { position: [0.0; 3], radius: 10.0 }, resolution: 64, saved: false } }
+}
+
+#[derive(Default)]
 pub(crate) struct State {
     document: Option<Document>,
     pending_refresh: Option<Document>,
-    probe: ReflectionProbe,
-    resolution: u32,
+    slot: usize,
+    drafts: [Draft; MAX_REFLECTION_PROBES],
     phase: Phase,
-    saved_pair: bool,
     damaged_pair: bool,
     epoch: u64,
     job: Option<Job>,
     redraw: bool,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        let (probe, resolution) = default_draft();
-        Self { document: None, pending_refresh: None, probe, resolution, phase: Phase::Idle, saved_pair: false, damaged_pair: false, epoch: 0, job: None, redraw: false }
-    }
-}
-
-fn default_draft() -> (ReflectionProbe, u32) { (ReflectionProbe { position: [0.0; 3], radius: 10.0 }, 64) }
-
 impl State {
     pub(crate) fn phase(&self) -> Phase {
         self.job.as_ref().map_or(self.phase, |job| if job.cancel.load(Ordering::Relaxed) { Phase::Cancelling } else { Phase::Baking })
     }
 
-    pub(crate) fn draft(&self) -> (ReflectionProbe, u32) { (self.probe, self.resolution) }
+    pub(crate) fn draft(&self) -> (ReflectionProbe, u32) {
+        let draft = self.drafts[self.slot];
+        (draft.probe, draft.resolution)
+    }
     pub(crate) fn running(&self) -> bool { self.job.is_some() }
     pub(crate) fn take_redraw(&mut self) -> bool { std::mem::take(&mut self.redraw) }
 
@@ -81,9 +88,9 @@ impl State {
     fn set_document(&mut self, document: Option<Document>) {
         self.document = document;
         self.pending_refresh = None;
-        (self.probe, self.resolution) = default_draft();
+        self.slot = 0;
+        self.drafts = Default::default();
         self.phase = Phase::Idle;
-        self.saved_pair = false;
         self.damaged_pair = false;
         self.advance();
     }
@@ -114,11 +121,11 @@ fn read_sidecar(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(bytes))
 }
 
-fn read_pair(scene: &Path) -> Result<Option<(ReflectionProbe, u32)>, String> {
+fn read_pair(scene: &Path) -> Result<BakedReflectionProbes, String> {
     let [descriptor, radiance] = reflection_probe_paths(scene);
-    match (read_sidecar(&descriptor, 16 * 1024)?, read_sidecar(&radiance, 2 * 1024 * 1024)?) {
-        (None, None) => Ok(None),
-        (Some(descriptor), Some(radiance)) => validate_reflection_probe(&descriptor, &radiance).map(Some),
+    match (read_sidecar(&descriptor, 16 * 1024)?, read_sidecar(&radiance, MAX_REFLECTION_PROBES as u64 * 1024 * 1024)?) {
+        (None, None) => Ok(BakedReflectionProbes::default()),
+        (Some(descriptor), Some(radiance)) => BakedReflectionProbes::decode(&descriptor, &radiance),
         _ => Err("Reflection probe descriptor and radiance must both exist.".into()),
     }
 }
@@ -144,12 +151,12 @@ pub(crate) fn open_document(state: &mut EditorState) {
     let probe = &mut state.tools.reflection_probe;
     probe.document = Some(Document { root: state.project_root.clone(), path: path.clone() });
     match read_pair(&path) {
-        Ok(Some((settings, resolution))) => {
-            probe.probe = settings;
-            probe.resolution = resolution;
-            probe.saved_pair = true;
+        Ok(set) => {
+            probe.slot = set.iter().next().map_or(0, |(slot, ..)| slot);
+            for (slot, settings, resolution) in set.iter() {
+                probe.drafts[slot] = Draft { probe: settings, resolution, saved: true };
+            }
         }
-        Ok(None) => {}
         Err(error) => {
             probe.damaged_pair = true;
             state.log("WARN", format!("Reflection probe for {}: {error}", path.display()));
@@ -162,13 +169,14 @@ fn project_scene_path(state: &EditorState) -> Option<&Path> {
 }
 
 fn field_index(field: &str) -> Option<usize> { FIELDS.iter().position(|(name, _)| *name == field) }
+fn slot_index(action: &str) -> Option<usize> { SLOTS.iter().position(|(name, _)| *name == action) }
 
 pub(crate) fn is_field(field: &str) -> bool { field_index(field).is_some() }
 
 fn action_id(id: &str) -> Option<(&str, u64)> {
     let (action, epoch) = id.split_once("::")?;
     let epoch = epoch.parse().ok()?;
-    (matches!(action, BAKE | CANCEL) || is_field(action) || RESOLUTIONS.iter().any(|(name, _, _)| *name == action)).then_some((action, epoch))
+    (matches!(action, BAKE | CANCEL) || is_field(action) || slot_index(action).is_some() || RESOLUTIONS.iter().any(|(name, _, _)| *name == action)).then_some((action, epoch))
 }
 
 pub(crate) fn is_action(id: &str) -> bool { action_id(id).is_some() }
@@ -192,7 +200,7 @@ pub(crate) fn commit_field(state: &mut EditorState, field: &str) -> bool {
     let Some(index) = field_index(field) else { return false; };
     if blocked(state).is_none() && let Some(value) = value(field, &state.numeric_draft) {
         let probe = &mut state.tools.reflection_probe;
-        let next = &mut probe.probe;
+        let next = &mut probe.drafts[probe.slot].probe;
         if index < 3 { next.position[index] = value; } else { next.radius = value; }
         probe.phase = Phase::Idle;
     }
@@ -230,7 +238,8 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
         if let Some(job) = &probe.job && !job.cancel.swap(true, Ordering::Relaxed) { probe.advance(); }
         return true;
     }
-    if blocked(state).is_some() || action == BAKE && invalid_draft(state) { return true; }
+    let slot = slot_index(action);
+    if blocked(state).is_some() || (action == BAKE || slot.is_some()) && invalid_draft(state) { return true; }
     if let Some(index) = field {
         if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(action) { return true; }
         crate::keyboard::finish_text_focus(state, app);
@@ -241,9 +250,15 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
         state.focused_input = FocusedInput::InspectorNumber;
     } else {
         crate::keyboard::finish_text_focus(state, app);
-        if let Some(resolution) = resolution {
-            let probe = &mut state.tools.reflection_probe;
-            probe.resolution = resolution;
+        let probe = &mut state.tools.reflection_probe;
+        if let Some(slot) = slot {
+            if slot != probe.slot {
+                probe.slot = slot;
+                probe.phase = Phase::Idle;
+                probe.advance();
+            }
+        } else if let Some(resolution) = resolution {
+            probe.drafts[probe.slot].resolution = resolution;
             probe.phase = Phase::Idle;
         } else if let Err(error) = start(state) {
             state.tools.reflection_probe.phase = Phase::Failed;
@@ -262,15 +277,16 @@ fn start(state: &mut EditorState) -> Result<(), String> {
     check_probe_bake_source(&root, &relative, revision, identity)?;
     let panel = &mut state.tools.reflection_probe;
     let document = panel.document.clone().ok_or("Open a saved scene to bake.")?;
+    let slot = panel.slot;
     let (probe, resolution) = panel.draft();
     let probe = probe.validate()?;
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancel);
     let worker = thread::Builder::new().name("reflection-probe-bake".into()).stack_size(8 * 1024 * 1024).spawn(move || {
         check_probe_bake_source(&root, &relative, revision, identity)?;
-        me_scene::probe_bake::bake(&root, &relative, Some(revision), probe, resolution, &flag)
+        me_scene::probe_bake::bake_slot(&root, &relative, Some(revision), slot, probe, resolution, &flag)
     }).map_err(|error| format!("Could not start the bake worker: {error}"))?;
-    panel.job = Some(Job { document, settings: (probe, resolution), cancel, worker });
+    panel.job = Some(Job { document, slot, settings: (probe, resolution), cancel, worker });
     panel.advance();
     Ok(())
 }
@@ -284,7 +300,7 @@ impl EditorState {
         if path_changed { open_document(self); }
         let panel = &mut self.tools.reflection_probe;
         if !panel.job.as_ref().is_some_and(|job| job.worker.is_finished()) { return false; }
-        let Job { document, settings, worker, .. } = panel.job.take().unwrap();
+        let Job { document, slot, settings, worker, .. } = panel.job.take().unwrap();
         let active = document.matches(self);
         let result = worker.join().unwrap_or_else(|_| Err("Bake worker stopped unexpectedly.".into()));
         let panel = &mut self.tools.reflection_probe;
@@ -294,20 +310,19 @@ impl EditorState {
                 let path = self.rel_path(&document.path);
                 if active {
                     let panel = &mut self.tools.reflection_probe;
-                    panel.phase = Phase::Succeeded;
-                    (panel.probe, panel.resolution) = settings;
-                    panel.saved_pair = true;
+                    if panel.slot == slot { panel.phase = Phase::Succeeded; }
+                    panel.drafts[slot] = Draft { probe: settings.0, resolution: settings.1, saved: true };
                     panel.damaged_pair = false;
                     panel.pending_refresh = Some(document);
                 }
-                self.log("INFO", format!("Baked reflection probe for {path}"));
+                self.log("INFO", format!("Baked reflection probe slot {slot} for {path}"));
             }
             Err(error) if error == me_scene::probe_bake::CANCELLED => {
-                if active { panel.phase = Phase::Cancelled; }
+                if active && panel.slot == slot { panel.phase = Phase::Cancelled; }
                 self.log("INFO", format!("Cancelled reflection probe bake for {}", document.path.display()));
             }
             Err(error) => {
-                if active { panel.phase = Phase::Failed; }
+                if active && panel.slot == slot { panel.phase = Phase::Failed; }
                 self.log("ERR", format!("Reflection probe bake failed for {}: {error}", document.path.display()));
             }
         }
@@ -338,6 +353,13 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState) {
     let invalid = invalid_draft(state);
     let body = insp_widgets::section_body(tree, "LightProbeBody");
     tree.add_child(parent, body);
+    let (_, row) = insp_widgets::property_rows(tree, body, "LightProbeSlots", "Slot", 112.0, 4.0);
+    for (slot, (id, label)) in SLOTS.into_iter().enumerate() {
+        let button = button(tree, state, &panel.id(id), label, editable && !invalid, slot == panel.slot);
+        let style = tree.get(button).unwrap().style;
+        tree.set_style(button, UiStyle { width: Some(0.0), flex_grow: 1.0, ..style });
+        tree.add_child(row, button);
+    }
     for (index, (field, label)) in FIELDS.into_iter().enumerate() {
         let (_, row) = insp_widgets::property_rows(tree, body, &format!("{field}Row"), label, 78.0, 4.0);
         let id = panel.id(field);
@@ -366,7 +388,7 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState) {
         Phase::Cancelled => "Bake cancelled.",
         Phase::Failed => "Bake failed. See Console.",
         Phase::Idle if panel.damaged_pair => "Invalid files. See Console.",
-        Phase::Idle if panel.saved_pair => "Saved probe available.",
+        Phase::Idle if panel.drafts[panel.slot].saved => "Saved probe available.",
         Phase::Idle => "No saved probe.",
     };
     let row = kit::row(tree, "LightProbeActionRow", 26.0, 0.0, [0.0; 2]);

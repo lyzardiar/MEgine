@@ -2,7 +2,7 @@
 
 use me_app::{App, CorePlugin};
 use me_project::ProjectEnvironmentSettings;
-use me_render::{ExtractedScene, RenderPlugin, SceneRenderer, reflection_probe::{ReflectionProbe, encode_reflection_probe}};
+use me_render::{ExtractedScene, RenderPlugin, SceneRenderer, reflection_probe::{MAX_REFLECTION_PROBES, ReflectionProbe}};
 use std::{path::Path, sync::atomic::{AtomicBool, Ordering}};
 
 mod publish;
@@ -22,7 +22,12 @@ fn apply_settings(scene: &mut ExtractedScene, settings: &ProjectEnvironmentSetti
 }
 
 pub fn bake(root: &Path, relative: &Path, expected: Option<blake3::Hash>, probe: ReflectionProbe, resolution: u32, cancel: &AtomicBool) -> Result<(), String> {
+    bake_slot(root, relative, expected, 0, probe, resolution, cancel)
+}
+
+pub fn bake_slot(root: &Path, relative: &Path, expected: Option<blake3::Hash>, slot: usize, probe: ReflectionProbe, resolution: u32, cancel: &AtomicBool) -> Result<(), String> {
     check_cancel(cancel)?;
+    if slot >= MAX_REFLECTION_PROBES { return Err("invalid reflection probe slot".into()); }
     let probe = probe.validate()?;
     if !matches!(resolution, 32 | 64 | 128) { return Err("reflection probe resolution must be 32, 64 or 128".into()); }
     let job = publish::Bake::open(root, relative, expected)?;
@@ -44,5 +49,5 @@ pub fn bake(root: &Path, relative: &Path, expected: Option<blake3::Hash>, probe:
     check_cancel(cancel)?;
     let pixels = renderer.capture_reflection_probe(&scene, probe, resolution)?;
     check_cancel(cancel)?;
-    job.publish(encode_reflection_probe(probe, resolution, &pixels)?, || cancel.load(Ordering::Relaxed))
+    job.publish(job.probes.encode_slot(slot, probe, resolution, &pixels)?, || cancel.load(Ordering::Relaxed))
 }

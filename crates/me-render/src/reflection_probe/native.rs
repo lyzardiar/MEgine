@@ -3,8 +3,11 @@ use glam::Vec3;
 use image::{Rgb, codecs::hdr::HdrEncoder};
 use me_gpu::{OffscreenCaptureTarget, wgpu};
 use sha2::{Digest, Sha256};
-use super::{ReflectionProbe, ResidentReflectionProbe, reflection_probe_paths};
+use super::{MAX_REFLECTION_PROBES, ReflectionProbe, ResidentReflectionProbe, reflection_probe_paths};
 use crate::{DebugViewMode, ExtractedCamera, ExtractedScene, FrameTarget, SceneRenderer};
+
+mod pack;
+pub use pack::BakedReflectionProbes;
 
 const WIDTH: u32 = 512;
 const HEIGHT: u32 = WIDTH / 2;
@@ -23,30 +26,20 @@ struct LightingFile {
 
 /// Encode a pair in the same order as reflection_probe_paths, without publishing either file.
 pub fn encode_reflection_probe(probe: ReflectionProbe, resolution: u32, pixels: &[[f32; 3]]) -> Result<[Vec<u8>; 2], String> {
-    let probe = probe.validate()?;
-    validate_resolution(resolution)?;
-    let width = resolution as usize * 4;
-    let height = resolution as usize * 2;
-    if pixels.len() != width * height { return Err("invalid reflection probe radiance dimensions".into()); }
-    let mut radiance = Vec::new();
-    let pixels: Vec<_> = pixels.iter().copied().map(Rgb).collect();
-    HdrEncoder::new(&mut radiance).encode(&pixels, width, height).map_err(|error| error.to_string())?;
-    let file = LightingFile { probe, radiance_sha256: digest(&radiance) };
-    let descriptor = ron::ser::to_string_pretty(&file, Default::default()).map_err(|error| error.to_string())?;
-    Ok([descriptor.into_bytes(), radiance])
+    BakedReflectionProbes::default().encode_slot(0, probe, resolution, pixels)
 }
 
 /// Publish the HDR before its descriptor. Readers reject a partial or mismatched bake.
 pub fn save_reflection_probe(scene: &Path, probe: ReflectionProbe, resolution: u32, pixels: &[[f32; 3]]) -> Result<(), String> {
-    let [descriptor, radiance] = encode_reflection_probe(probe, resolution, pixels)?;
     let [config, hdr] = reflection_probe_paths(scene);
     let previous_config = read_output(&config)?;
     let previous_radiance = read_output(&hdr)?;
-    match (&previous_config, &previous_radiance) {
-        (None, None) => {}
-        (Some(config), Some(hdr)) if validate_reflection_probe(config, hdr).is_ok() => {}
+    let previous = match (&previous_config, &previous_radiance) {
+        (None, None) => BakedReflectionProbes::default(),
+        (Some(descriptor), Some(radiance)) => BakedReflectionProbes::decode(descriptor, radiance).map_err(|error| format!("{}: {error}", config.display()))?,
         _ => return Err(format!("reflection probe output is occupied by files without a matching bake: {}", config.display())),
-    }
+    };
+    let [descriptor, radiance] = previous.encode_slot(0, probe, resolution, pixels)?;
     write_atomic(&hdr, &radiance)?;
     if let Err(error) = write_atomic(&config, &descriptor) {
         let rollback = match previous_radiance {
@@ -83,19 +76,10 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result.map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// CPU preflight for packaging and authoring. Returns the original cube face resolution.
+/// Validate every slot for packaging. Legacy callers receive the lowest occupied slot.
 pub fn validate_reflection_probe(descriptor: &[u8], radiance: &[u8]) -> Result<(ReflectionProbe, u32), String> {
-    decode(descriptor, radiance).map(|(probe, width, _)| (probe, width / 4))
-}
-
-fn decode(descriptor: &[u8], radiance: &[u8]) -> Result<(ReflectionProbe, u32, Vec<f32>), String> {
-    let file: LightingFile = ron::de::from_bytes(descriptor).map_err(|error| format!("invalid reflection probe descriptor: {error}"))?;
-    let probe = file.probe.validate()?;
-    if digest(radiance) != file.radiance_sha256 { return Err("reflection probe radiance does not match the descriptor".into()); }
-    let (width, height, rgba) = crate::textures::env_ibl::decode_hdr_bounded(radiance, [WIDTH, HEIGHT])
-        .map_err(|error| format!("invalid reflection probe radiance: {error}"))?;
-    if !matches!(width, 128 | 256 | 512) || height != width / 2 { return Err(format!("invalid reflection probe radiance dimensions {width}×{height}")); }
-    Ok((probe, width, rgba))
+    let set = BakedReflectionProbes::decode(descriptor, radiance)?;
+    set.iter().next().map(|(_, probe, size)| (probe, size)).ok_or_else(|| "empty reflection probe set".into())
 }
 
 pub(super) fn load(renderer: &SceneRenderer, scene: &Path) -> Result<Option<ResidentReflectionProbe>, String> {
@@ -106,16 +90,16 @@ pub(super) fn load(renderer: &SceneRenderer, scene: &Path) -> Result<Option<Resi
         Err(error) => return Err(format!("{}: {error}", config.display())),
     };
     let radiance = fs::read(&hdr).map_err(|error| format!("{}: {error}", hdr.display()))?;
-    let (probe, width, rgba) = decode(&descriptor, &radiance).map_err(|error| format!("{}: {error}", config.display()))?;
-    let blob = crate::textures::env_ibl::prepare_hdr_pyramid(width, width / 2, &rgba, WIDTH, MIPS, None).ok_or("invalid reflection probe radiance")?;
+    let set = BakedReflectionProbes::decode(&descriptor, &radiance).map_err(|error| format!("{}: {error}", config.display()))?;
+    let atlas = set.prepare()?;
     let texture = renderer.gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("baked reflection probe"),
-        size: wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
-        mip_level_count: MIPS, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        label: Some("baked reflection probes"),
+        size: wgpu::Extent3d { width: WIDTH, height: HEIGHT * atlas.count, depth_or_array_layers: 1 },
+        mip_level_count: atlas.mips, sample_count: 1, dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba16Float, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[],
     });
-    crate::textures::upload_hdr_pyramid(&renderer.gpu, &texture, &blob);
-    Ok(Some(ResidentReflectionProbe { probe, view: texture.create_view(&Default::default()) }))
+    crate::textures::upload_hdr_pyramid(&renderer.gpu, &texture, &atlas.blob);
+    Ok(Some(ResidentReflectionProbe { bounds: atlas.bounds, count: atlas.count, view: texture.create_view(&Default::default()) }))
 }
 
 impl SceneRenderer {

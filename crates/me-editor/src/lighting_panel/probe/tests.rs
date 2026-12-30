@@ -19,7 +19,70 @@ fn finished_job(state: &mut EditorState, result: Result<(), String>, settings: (
         assert!(std::time::Instant::now() < deadline);
         thread::yield_now();
     }
-    panel.job = Some(Job { document: panel.document.clone().unwrap(), settings, cancel: Arc::new(AtomicBool::new(false)), worker });
+    panel.job = Some(Job { document: panel.document.clone().unwrap(), slot: panel.slot, settings, cancel: Arc::new(AtomicBool::new(false)), worker });
+}
+
+#[test]
+fn slot_changes_commit_only_the_old_draft_and_invalidate_stale_actions() {
+    let (_project, mut state, mut app) = crate::lighting_panel::tests::render_preview_project();
+    tracked_scene(&mut state, "Slots.mscene.ron", b"slots");
+    let click = |state: &mut EditorState, app: &mut App, action: &str| {
+        let id = state.tools.reflection_probe.id(action);
+        assert!(command(state, app, &id));
+    };
+    let old_resolution = state.tools.reflection_probe.id("LightProbeRes128");
+    click(&mut state, &mut app, "LightProbeX");
+    state.numeric_draft = "-3.5".into();
+    click(&mut state, &mut app, "LightProbeSlot2");
+    assert_eq!(state.tools.reflection_probe.slot, 2);
+    assert_eq!(state.tools.reflection_probe.draft().0.position, [0.0; 3]);
+    assert!(command(&mut state, &mut app, &old_resolution));
+    assert_eq!(state.tools.reflection_probe.draft().1, 64);
+    click(&mut state, &mut app, "LightProbeRes32");
+    click(&mut state, &mut app, "LightProbeRadius");
+    state.numeric_draft = "0".into();
+    click(&mut state, &mut app, "LightProbeSlot0");
+    assert_eq!(state.tools.reflection_probe.slot, 2);
+    state.numeric_draft = "7.25".into();
+    click(&mut state, &mut app, "LightProbeSlot0");
+    assert_eq!(state.tools.reflection_probe.draft().0.position[0], -3.5);
+    assert_eq!(state.tools.reflection_probe.draft().1, 64);
+    click(&mut state, &mut app, "LightProbeSlot2");
+    assert_eq!(state.tools.reflection_probe.draft().0.radius, 7.25);
+    assert_eq!(state.tools.reflection_probe.draft().1, 32);
+    assert!(!is_action(&state.tools.reflection_probe.id("LightProbeSlot4")));
+    assert!(!state.scene_dirty);
+}
+
+#[test]
+fn sparse_slots_reopen_once_and_a_completed_job_keeps_its_original_slot() {
+    let (_project, mut state, mut app) = crate::lighting_panel::tests::render_preview_project();
+    let path = tracked_scene(&mut state, "Slots.mscene.ron", b"slots");
+    let [config, hdr] = reflection_probe_paths(&path);
+    let authored = ReflectionProbe { position: [4.0, 5.0, 6.0], radius: 3.0 };
+    let [descriptor, pixels] = BakedReflectionProbes::default().encode_slot(3, authored, 32, &vec![[1.0; 3]; 128 * 64]).unwrap();
+    std::fs::write(&config, descriptor).unwrap();
+    std::fs::write(&hdr, pixels).unwrap();
+    open_document(&mut state);
+    assert_eq!(state.tools.reflection_probe.slot, 3);
+    assert_eq!(state.tools.reflection_probe.draft().0.position, authored.position);
+    let id = state.tools.reflection_probe.id("LightProbeSlot1");
+    assert!(command(&mut state, &mut app, &id));
+    let updated = ReflectionProbe { radius: 8.0, ..authored };
+    finished_job(&mut state, Ok(()), (updated, 128));
+    let id = state.tools.reflection_probe.id("LightProbeSlot2");
+    assert!(command(&mut state, &mut app, &id));
+    assert_eq!(state.tools.reflection_probe.slot, 1);
+    open_document(&mut state);
+    assert!(state.poll_reflection_probe_bake());
+    let panel = &state.tools.reflection_probe;
+    assert_eq!(panel.slot, 3);
+    assert_eq!(panel.draft().0.radius, authored.radius);
+    assert_eq!(panel.drafts[1].probe.radius, updated.radius);
+    assert_eq!(panel.drafts[1].resolution, 128);
+    assert!(panel.drafts[1].saved && panel.drafts[3].saved && !panel.drafts[0].saved);
+    assert!(state.take_reflection_probe_refresh());
+    assert!(!state.take_reflection_probe_refresh());
 }
 
 #[test]
@@ -123,7 +186,7 @@ fn cancel_is_single_use_and_worker_is_joined_on_shutdown() {
         let _ = received.recv();
         if flag.load(Ordering::Relaxed) { Err(me_scene::probe_bake::CANCELLED.into()) } else { Ok(()) }
     });
-    panel.job = Some(Job { document: panel.document.clone().unwrap(), settings: default_draft(), cancel, worker });
+    panel.job = Some(Job { document: panel.document.clone().unwrap(), slot: panel.slot, settings: panel.draft(), cancel, worker });
     let bake = panel.id(BAKE);
     let button = panel.id(CANCEL);
     assert!(command(&mut state, &mut app, &bake));

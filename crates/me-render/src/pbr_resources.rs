@@ -55,6 +55,8 @@ pub(crate) struct FrameGlobals {
     pub(crate) environment_mip_counts: [u32; 2], // global HDR, local probe
     pub(crate) surface_time: f32,
     pub(crate) emissive_scale: f32,
+    // Append after the prefix shared with the post-processing shaders.
+    pub(crate) extra_reflection_probes: [[f32; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES - 1],
 }
 
 #[repr(C, align(16))]
