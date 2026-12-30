@@ -93,7 +93,7 @@ fn hr_character_controller_lookup_uses_only_live_callbacks() {
     observe(&mut app, false);
     app.tick_fixed_once();
     stage(&mut app, ScriptReloadStage::Start, actor);
-    assert_eq!(trace(&mut app.world), ["motor:old"]);
+    assert_eq!(trace(&mut app.world), ["hasCharacterController3D: reload callbacks require snapshot reads; live 3D physics reads are unavailable", "motor:old"]);
 
     project.write("Motor.ts", &source.replace("motor:old", "motor:new"));
     observe(&mut app, false);
