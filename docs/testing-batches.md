@@ -90,6 +90,9 @@
 | 20　TPS `e7b6002` | 3D 模板生成的 SDK 与工程声明逐字节一致。`npm --prefix demos/godot-tps-demo test` 通过类型检查、地图检查、11 个动作状态和 34 项对局测试，包含控制器全部缺失、异常归还、再开局与网络同步。`me-cli validate` 通过 1 场景、729 份侧车和 20 个脚本。 | `sdk/b20-cpu-20261230-093855-519-51340/receipt.json` |
 | 20　Windows 离屏 | RX 6800 XT，`test-native.mjs` 的单机回放和断言在源码 RON 与包外默认 BIN 均通过。F275–441 共 167 行实体记录、10 组 960×540 PNG 逐字节相同。角色移动 3.3582 米，跳高 1.2343 米，F393 落地，F408 瞄准。弹丸飞行 32.9611 米，F289 回收。包中仍附带 RON。 | `visual/b20-tps-native/run-01/{summary,comparison}.json`、`root/b20-recheck.json` |
 | 20　完整限时局 | 同一 Windows 包，1 名本地玩家和 4 个机器人。首局玩家不主动操作，F250 开始，F3849 结算，累计 3,600 固定步。击杀与死亡总数均为 25。F3891 点击再来一局，计时恢复 1 分钟，生命 100，击杀和死亡清零。F3915–3955 按 W 前进 3.3582 米。进程退出 0。 | `visual/b20-round/attempt-01/{summary,exit}.json`、`control.gates/gate-results.png` |
+| 21　`aef68bb4..513d19bf` 工程创作 | 任务 `hub_32826711_b21_authoring`。CLI Debug 构建退出 0。迁移 12、工程模板 3、Scene SDK 6 通过，Windows 未执行 Unix 符号链接专项。桌面 CI 的 16 段 Bash 语法及定向测试过滤词检查通过。 | `gate/b21-summary.json`、`root/b21-receipt.json`、`root/b21-static-ci.json` |
+| 21　HDR 和 SDK | 用 Sun Temple 的 HDR 与旧 JSON 副本验证迁移、幂等和恢复。源 HDR 和恢复后的 JSON 与原件 SHA-256 一致，GUID 保留，线性纹理。首轮夹具把空项目锁计入差异，单独核对后 52 条命令退出码均符合预期（28 条 0、3 条 2、21 条 3）。10 种无效输入在预演和写入时均未改动资产。空工程、3D 模板和 B20 刷新所得 SDK 一致，自定义声明、JSONC 和脚本入口保留。TypeScript 5.9.3 对 `assets`、`scripts` 的两个样例执行 `--noEmit` 通过。 | `sdk/b21-cli-cpu.py`、`sdk/b21-cpu-avz1pjvr/receipt.json` |
+| 21　编辑器脚本 | 19 个 Editor 定向用例和 1 个显式启用的严格编译用例通过。真实菜单创建成对 JS／TS 资产，复查 GUID、字段和补全类型，Play 触发 Awake 和 Start。用 `ME_TSC_JS` 指向 TypeScript 的 `lib/tsc.js`，单跑 `project_typed_script_strict_sdk_checks_use_real_menu_output --ignored`。错误样本只报一次 TS2322，改正后通过。本批共 41 通过、0 失败、0 忽略，其中常规 40 项均匹配 CI 过滤词。 | `gate/b21-{editor,tsc}.log`、`root/b21-local-ci.json` |
 
 <a id="engine-roadmap"></a>
 
