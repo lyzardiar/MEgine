@@ -134,33 +134,29 @@ impl DynamicQuadPool {
         let bank = &mut self.banks[(epoch as usize) % FRAME_BANKS];
         bank.sync_epoch(epoch);
         let slot = bank.uniform_cursor;
-        if slot >= MAX_UNIFORM_SLOTS {
+        let allocate = || {
+            // Keep uniform slots aligned so replacing an adjacent texture cannot change its allocator padding.
+            let alignment = u64::from(gpu.device.limits().min_uniform_buffer_offset_alignment);
+            let size = std::mem::size_of::<OrderedUniform>() as u64;
             let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("me-gpu-quad-uniform"),
-                size: std::mem::size_of::<OrderedUniform>() as u64,
+                size: size.next_multiple_of(alignment),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            gpu.queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
+            let binding = wgpu::BufferBinding { buffer: &buffer, offset: 0, size: wgpu::BufferSize::new(size) };
             let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("me-gpu-quad-bg"), layout,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(binding) }],
             });
+            (buffer, group)
+        };
+        if slot >= MAX_UNIFORM_SLOTS {
+            let (buffer, group) = allocate();
+            gpu.queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
             return (buffer, group);
         }
-        if slot == bank.uniforms.len() {
-            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("me-gpu-quad-uniform"),
-                size: std::mem::size_of::<OrderedUniform>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("me-gpu-quad-bg"), layout,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
-            });
-            bank.uniforms.push((buffer, group));
-        }
+        if slot == bank.uniforms.len() { bank.uniforms.push(allocate()); }
         bank.uniform_cursor = slot + 1;
         let (buffer, group) = &bank.uniforms[slot];
         gpu.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
