@@ -68,6 +68,16 @@ fn top_probe_flat_help_and_toolbar_layout_support_key_navigation_and_activation(
     assert_eq!(editor.state.open_menu, OpenMenu::None);
 }
 
+fn hover_control(editor: &mut Workspace, id: &str) {
+    let tree = editor.tree();
+    let rect = crate::workspace::find_rect(&tree, id).unwrap_or_else(|| panic!("{id} missing after hovering {}", editor.state.hovered));
+    let [x, y] = editor.point(&tree, rect, id, None);
+    let hovered = crate::controls_ctx::hover_name(&tree, x, y);
+    editor.input.handle_cursor_moved_with_hover(x, y, Some(&tree), Some(&hovered), &mut editor.state, &mut editor.app);
+    editor.state.flush_game_pointer(&mut editor.app);
+    editor.state.hovered = hovered;
+}
+
 #[test]
 fn top_probe_narrow_title_controls_have_unobscured_centers() {
     let mut editor = Workspace::new(640.0);
@@ -102,13 +112,7 @@ fn top_probe_narrow_title_controls_have_unobscured_centers() {
     }
 
     editor.size[0] = 360.0;
-    let tree = editor.tree();
-    let window = crate::workspace::find_rect(&tree, "Menu_Window").unwrap();
-    let [x, y] = editor.point(&tree, window, "Menu_Window", None);
-    let hovered = crate::controls_ctx::hover_name(&tree, x, y);
-    editor.input.handle_cursor_moved_with_hover(x, y, Some(&tree), Some(&hovered), &mut editor.state, &mut editor.app);
-    editor.state.flush_game_pointer(&mut editor.app);
-    editor.state.hovered = hovered;
+    hover_control(&mut editor, "Menu_Window");
     assert_eq!(named_label(&editor.tree(), "CompactMenuHint"), "Window");
     editor.menu("Menu_Window", OpenMenu::Window);
     assert!(crate::workspace::find_rect(&editor.tree(), "CompactMenuHint").is_none());
@@ -228,12 +232,8 @@ fn top_probe_compact_toolbar_code_chat_shares_title_space_and_closes_on_hover() 
             let label = tree.iter().find(|(_, n)| n.name == id).unwrap().1;
             assert!(label.computed_rect.width + 0.5 >= crate::kit::measure(text(label), 11.5, label.style.font));
         }
-        for id in [&tab, &close] {
-            let tree = editor.tree();
-            let rect = crate::workspace::find_rect(&tree, id).unwrap();
-            let [x, y] = editor.point(&tree, rect, id, None);
-            editor.input.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
-        }
+        hover_control(&mut editor, &tab);
+        hover_control(&mut editor, &close);
         editor.click(&close);
         assert!(!editor.state.dock.is_tab_present("inspector"));
         assert!(editor.state.dock.is_tab_active("copilot"));
