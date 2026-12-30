@@ -191,6 +191,28 @@ mod tests {
     }
 
     #[test]
+    fn directional_pcf_uses_one_static_sample_per_disk_ring() {
+        use wgpu::naga::{Expression, Literal};
+
+        let module = wgsl::parse_str(&pbr_forward_wgsl(wgpu::Backend::Vulkan)).unwrap();
+        let cascade = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some("sample_shadow_cascade")).unwrap().1;
+        let mut taps = 0;
+        // Each equal-area ring must have one constant offset. Keep the taps outside a dynamically indexed loop.
+        for statement in cascade.body.iter() {
+            let Statement::Call { function, arguments, .. } = statement else { continue };
+            if module.functions[*function].name.as_deref() != Some("sample_directional_pcf_tap") { continue; }
+            let Expression::Compose { components, .. } = &cascade.expressions[arguments[2]] else { panic!("expected a constant PCF offset") };
+            let radius_squared = components.iter().map(|&h| match cascade.expressions[h] {
+                Expression::Literal(Literal::F32(v)) => v * v,
+                _ => panic!("expected a literal PCF coordinate"),
+            }).sum::<f32>();
+            assert_eq!((radius_squared * 16.0) as usize, taps);
+            taps += 1;
+        }
+        assert_eq!(taps, 16);
+    }
+
+    #[test]
     fn pbr_fragment_discard_is_unreachable_from_opaque_msaa() {
         for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
             let source = pbr_forward_wgsl(backend);

@@ -354,6 +354,11 @@ fn cascade_vp(idx: u32) -> mat4x4<f32> {
     return globals.csm_vp[2];
 }
 
+fn sample_directional_pcf_tap(uv_center: vec2<f32>, rot: mat2x2<f32>, offset: vec2<f32>, uv_min: vec2<f32>, uv_max: vec2<f32>, compare_depth: f32) -> f32 {
+    let tap_uv = clamp(uv_center + rot * offset, uv_min, uv_max);
+    return textureSampleCompareLevel(shadow_tex, shadow_sampler, tap_uv, compare_depth);
+}
+
 fn sample_shadow_cascade(
     cascade_idx: u32,
     vp: mat4x4<f32>,
@@ -409,21 +414,24 @@ fn sample_shadow_cascade(
     let ca = cos(angle) * texel;
     let sa = sin(angle) * texel;
     let rot = mat2x2<f32>(vec2<f32>(ca, sa), vec2<f32>(-sa, ca));
-    let vogel = array<vec2<f32>, 16>(
-        vec2<f32>( 0.1768,  0.0000), vec2<f32>(-0.2258,  0.2068),
-        vec2<f32>( 0.0346, -0.3938), vec2<f32>( 0.2845,  0.3712),
-        vec2<f32>(-0.5222, -0.0924), vec2<f32>( 0.4947, -0.3147),
-        vec2<f32>(-0.1655,  0.6155), vec2<f32>(-0.3156, -0.6076),
-        vec2<f32>( 0.7037,  0.2225), vec2<f32>(-0.7524,  0.1945),
-        vec2<f32>( 0.3771, -0.7191), vec2<f32>( 0.1731,  0.8295),
-        vec2<f32>(-0.6787, -0.5696), vec2<f32>( 0.8926, -0.2016),
-        vec2<f32>(-0.6203,  0.7204), vec2<f32>(-0.0890, -0.9800),
-    );
+    let compare_depth = ndc.z - depth_bias;
     var sum = 0.0;
-    for (var i = 0; i < 16; i++) {
-        let tap_uv = clamp(uv_center + rot * vogel[i], uv_min, uv_max);
-        sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, tap_uv, ndc.z - depth_bias);
-    }
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>( 0.1768,  0.0000), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>(-0.2258,  0.2068), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>( 0.0346, -0.3938), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>( 0.2845,  0.3712), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>(-0.5222, -0.0924), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>( 0.4947, -0.3147), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>(-0.1655,  0.6155), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>(-0.3156, -0.6076), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>( 0.7037,  0.2225), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>(-0.7524,  0.1945), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>( 0.3771, -0.7191), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>( 0.1731,  0.8295), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>(-0.6787, -0.5696), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>( 0.8926, -0.2016), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>(-0.6203,  0.7204), uv_min, uv_max, compare_depth);
+    sum += sample_directional_pcf_tap(uv_center, rot, vec2<f32>(-0.0890, -0.9800), uv_min, uv_max, compare_depth);
     let val = sum * 0.0625;
     if (!is_atlas || cascade_idx == 3u) {
         let edge = min(min(uv_local.x, 1.0 - uv_local.x), min(uv_local.y, 1.0 - uv_local.y));
@@ -745,8 +753,12 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
 
     let is_foliage = !opaque_msaa && obj.tex_extra.z > 0.001 && obj.tex_extra.w > 0.5 && metallic < 0.15;
     let l_dir = normalize(-globals.dir_light_dir.xyz);
+    // Back-facing GGX and Standard contribute zero. Keep grazing and invalid inputs on the shadow path.
+    let sun_ndl = dot(n, l_dir);
+    let skip_sun_shadow = !is_foliage && model_id != 1u && sun_ndl >= -1.00001 && sun_ndl < -1e-5
+        && abs(globals.directional_shadow.x) <= 1.0;
     var shadow = 1.0;
-    if (obj.flags.x > 0.5 && globals.dir_light_dir.w > 0.5) {
+    if (obj.flags.x > 0.5 && globals.dir_light_dir.w > 0.5 && !skip_sun_shadow) {
         let visibility = sample_shadow(in.world_pos, shadow_normal, l_dir, in.clip_pos.xy, is_foliage);
         shadow = mix(1.0, visibility, globals.directional_shadow.x);
         if (is_foliage) {
