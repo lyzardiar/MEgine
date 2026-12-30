@@ -483,6 +483,8 @@ export interface ScriptHostApi {
   /** Stage an unsigned integer 0..0xffffffff. Published on callback success, and used by physics at the next sync. */
   setSpotLight(target: EntityId | null, light: { innerAngleDeg: number; outerAngleDeg: number; color: [number, number, number] }): void;
   setCollisionMask3D(target: EntityId | null, mask: number): void;
+  /** Check attachment even when the controller is disabled or has no completed movement. */
+  hasCharacterController3D(target?: EntityId | null): boolean;
   /** Native. Stage world-space displacement for an enabled kinematic character. Requests add up before the next fixed step. */
   moveCharacter3D(target: EntityId | null, displacement: Readonly<ScriptVec3>): void;
   /** Native. Read the translation and grounding from the last fixed step. Omit the target for the callback owner. */

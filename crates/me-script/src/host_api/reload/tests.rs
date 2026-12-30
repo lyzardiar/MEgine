@@ -205,6 +205,7 @@ fn physics_3d_reload_rejects_live_reads_and_movement_even_when_caught() {
     for (operation, reason) in [
         ("ME.shapeCast3D({kind:'sphere', radius:1}, [0,0,0], [0,0,0,1], [1,0,0], 1)", "live 3D physics reads are unavailable"),
         ("ME.overlapShape3D({kind:'sphere', radius:1}, [0,0,0], [0,0,0,1])", "live 3D physics reads are unavailable"),
+        ("ME.hasCharacterController3D(target)", "live 3D physics reads are unavailable"),
         ("ME.getCharacterMovement3D(target)", "live 3D physics reads are unavailable"),
         ("ME.moveCharacter3D(target, [1,0,0])", "operation is not supported in a reload host batch"),
     ] {

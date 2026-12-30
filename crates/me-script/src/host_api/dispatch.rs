@@ -304,6 +304,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         "getSpriteColor" => pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.color).or_else(|| state.and_then(|entry| entry.sprite_color))
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |color| array(ctx, color).map(Array::into_value)),
         "getCollisionMask3D" => or_null(ctx, state.and_then(|entry| entry.collision_mask_3d).map(f64::from)),
+        "hasCharacterController3D" => target.is_some_and(|entity| state.is_some() && scope.has_character_controller(entity)).into_js(ctx),
         "getCharacterMovement3D" => target.filter(|_| state.is_some()).and_then(|entity| scope.character_movement(entity))
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |movement| movement.to_js(ctx)),
         "getSliderValue" => or_null(ctx, state.and_then(|entry| entry.slider_value)),

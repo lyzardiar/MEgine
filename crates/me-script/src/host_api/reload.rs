@@ -83,7 +83,7 @@ impl ReloadAccess {
 
     pub(super) fn check(&self, op: &str, write: bool) -> Result<(), &'static str> {
         if op == "raycast3D" { return Err("reload callbacks require snapshot reads; live raycasts are unavailable"); }
-        if matches!(op, "shapeCast3D" | "overlapShape3D" | "getCharacterMovement3D") {
+        if matches!(op, "shapeCast3D" | "overlapShape3D" | "hasCharacterController3D" | "getCharacterMovement3D") {
             return Err("reload callbacks require snapshot reads; live 3D physics reads are unavailable");
         }
         if op == "boxCast2D" { return Err("reload callbacks require snapshot reads; live box casts are unavailable"); }

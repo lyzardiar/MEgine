@@ -507,6 +507,7 @@
                 }
                 return freeze(hits);
             },
+            hasCharacterController3D: read("hasCharacterController3D"),
             moveCharacter3D: write("moveCharacter3D"),
             getCharacterMovement3D(target = entity) {
                 const result = call(token, "getCharacterMovement3D", target);

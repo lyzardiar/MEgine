@@ -594,6 +594,8 @@ impl ScriptHostAdapter for SceneScriptHost {
 
     fn overlap_shape_3d(&self, world: &World, query: me_script::ScriptShapeQuery3D) -> Vec<me_script::ScriptOverlapHit3D> { physics_3d::overlap_shape(world, query) }
 
+    fn has_character_controller_3d(&self, world: &World, entity: Entity) -> bool { world.get::<me_physics::CharacterController3D>(entity).is_some() }
+
     fn get_character_movement_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptCharacterMovement3D> { physics_3d::character_movement(world, entity) }
 
     fn get_collision_mask_3d(&self, world: &World, entity: Entity) -> Option<u32> { physics_3d::mask(world, entity) }

@@ -191,6 +191,10 @@ impl RaycastScope {
         }).unwrap_or_default()
     }
 
+    pub(crate) fn has_character_controller(&self, entity: Entity) -> bool {
+        self.read(|world, adapter| world.get_entity(entity).is_ok() && adapter.has_character_controller_3d(world, entity)).unwrap_or(false)
+    }
+
     pub(crate) fn character_movement(&self, entity: Entity) -> Option<ScriptCharacterMovement3D> {
         self.query(|world, adapter| adapter.get_character_movement_3d(world, entity).map(|movement| (entity, movement)))
     }

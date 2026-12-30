@@ -139,6 +139,9 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         if matches!(op.as_str(), "shapeCast3D" | "overlapShape3D") {
             return raycast_scope.dispatch_shape_web(&target, entity, op == "shapeCast3D");
         }
+        if op == "hasCharacterController3D" {
+            return Ok(parse_entity(&target, entity)?.is_some_and(|entity| snapshot.entities.contains_key(&entity) && raycast_scope.has_character_controller(entity)).into());
+        }
         if op == "getCharacterMovement3D" {
             return parse_entity(&target, entity)?.filter(|entity| snapshot.entities.contains_key(entity))
                 .and_then(|entity| raycast_scope.character_movement(entity)).map_or(Ok(JsValue::NULL), |movement| movement.to_web());
