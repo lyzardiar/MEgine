@@ -3,7 +3,7 @@ mod link;
 pub(super) use link::verify as verify_links;
 
 use super::{Editor, MESH, Result, SCENE, SIDE, feedback, reports, require, views::WindowCapture};
-use crate::{controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput, nav_panel::Tab, workspace::find_rect};
+use crate::{controls::EditorInputController, controls_ctx::hover_name, dock_host::DOCK_SPLIT_PX, keyboard::EditorKeyInput, nav_panel::Tab, workspace::find_rect};
 use me_scene::{NavMeshAssetStatus3D as Asset, NavPathStatus3D as Status};
 use me_ui::{DockNode, DockTab, SplitAxis, UiNodeId, UiRect, UiTree, WidgetKind};
 use std::fs;
@@ -12,7 +12,9 @@ use winit::{event::MouseScrollDelta, keyboard::KeyCode};
 pub(super) const WINDOW_SIZE: [u32; 2] = [880, 640];
 const WIDTH: f32 = WINDOW_SIZE[0] as f32;
 const HEIGHT: f32 = WINDOW_SIZE[1] as f32;
+const HIERARCHY: f32 = 300.0;
 const COLUMN: f32 = 200.0;
+const SCENE_WIDTH: f32 = WIDTH - HIERARCHY - 2.0 * DOCK_SPLIT_PX - COLUMN;
 
 pub(super) fn verify(editor: &mut Editor, mut capture: Option<WindowCapture<'_>>) -> Result {
     expect_paths(editor, &["n3-b2", "n4-a"])?;
@@ -164,16 +166,13 @@ fn frame_station(editor: &mut Editor, target: [f32; 3], distance: f32) {
 
 fn dock(editor: &mut Editor, inspector: bool) {
     let tab = |id, title| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, title, true)], active: 0 });
-    let split = crate::dock_host::DOCK_SPLIT_PX;
-    let hierarchy = 300.0;
-    let span = WIDTH - hierarchy - 2.0 * split;
     editor.state.show_activity_bar = false;
     editor.state.dock.maximized = None;
     editor.state.dock.main = DockNode::Split {
-        axis: SplitAxis::Horizontal, ratio: (hierarchy + 0.25) / (WIDTH - split),
+        axis: SplitAxis::Horizontal, ratio: (HIERARCHY + 0.25) / (WIDTH - DOCK_SPLIT_PX),
         first: tab("hierarchy", "Hierarchy"),
         second: Box::new(DockNode::Split {
-            axis: SplitAxis::Horizontal, ratio: (span - COLUMN + 0.25) / span,
+            axis: SplitAxis::Horizontal, ratio: (SCENE_WIDTH + 0.25) / (SCENE_WIDTH + COLUMN),
             first: tab("scene_view", "Scene"),
             second: if inspector { tab("inspector", "Inspector") } else { tab("ai_navigation", "Navigation") },
         }),
@@ -265,8 +264,8 @@ fn scroll_panel(editor: &mut Editor, controls: &mut EditorInputController, tree:
 
 fn scene_rect(tree: &UiTree) -> Result<UiRect> {
     let viewport = rect(tree, "scene_view")?;
-    require(viewport.width == 372.0 && viewport.height > 0.0 && viewport.x >= 0.0 && viewport.y >= 0.0
-        && right(viewport) <= WIDTH && bottom(viewport) <= HEIGHT, format!("expected a 372 px Scene in the 880×640 window, got {viewport:?}"))?;
+    require(viewport.width == SCENE_WIDTH && viewport.height > 0.0 && viewport.x == HIERARCHY + DOCK_SPLIT_PX && viewport.y >= 0.0
+        && right(viewport) <= WIDTH && bottom(viewport) <= HEIGHT, format!("expected a {SCENE_WIDTH} px Scene in the 880×640 window, got {viewport:?}"))?;
     Ok(viewport)
 }
 
