@@ -1,5 +1,5 @@
 use super::{CpuSample, Run, Traffic, micros};
-use me_gpu::{GpuDevice, wgpu};
+use me_gpu::{GpuDevice, wgpu::{self, wgc::finish_trace::RenderPrePassTotals}};
 use me_render::{frame_debugger::TimestampUnavailable, gpu_profiler::{FrameGpuState, GpuPassTiming, GpuProfilerCounters, LiveGpuProfiler, LiveGpuTimingMode}, render_cpu_profile::{FinishSubmission, FinishTrace, Timings}};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -178,12 +178,29 @@ fn finish_submission(submission: &FinishSubmission) -> Value {
         detail["unclassified"] = times(begin.unclassified);
         summary["vk_begin"] = detail;
     }
+    add_render_pre_pass(&mut summary, submission.render_pre_pass());
     summary
+}
+
+fn add_render_pre_pass(summary: &mut Value, totals: &RenderPrePassTotals) {
+    if totals.calls != 0 {
+        summary["render_pre_pass"] = json!({ "calls": totals.calls, "empty_barrier_pairs": totals.empty_barrier_pairs, "empty": totals.empty });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finish_submission_report_omits_render_pre_pass_without_samples() {
+        let original = json!({ "calls": 1, "wall_ns": 12 });
+        let mut summary = original.clone();
+        add_render_pre_pass(&mut summary, &RenderPrePassTotals { calls: 0, empty_barrier_pairs: 0, empty: 0 });
+        assert_eq!(summary, original);
+        add_render_pre_pass(&mut summary, &RenderPrePassTotals { calls: 3, empty_barrier_pairs: 2, empty: 1 });
+        assert_eq!(summary, json!({ "calls": 1, "wall_ns": 12, "render_pre_pass": { "calls": 3, "empty_barrier_pairs": 2, "empty": 1 } }));
+    }
 
     #[test]
     fn hud_submit_frame_report_keeps_baseline_keys_and_adds_combined_detail_on_request() {

@@ -108,6 +108,7 @@ pub struct FinishSubmission {
 impl FinishSubmission {
     pub fn stages(&self) -> impl Iterator<Item = (&'static str, finish_trace::Totals)> + '_ { self.stages.stages() }
     pub fn vk_begin(&self) -> Option<&finish_trace::VkBeginTotals> { self.stages.vk_begin.as_ref() }
+    pub fn render_pre_pass(&self) -> &finish_trace::RenderPrePassTotals { &self.stages.render_pre_pass }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -404,6 +405,9 @@ mod tests {
         let (_, urp) = finish_trace::capture(FinishTraceMode::Full, classify_finish_pass, || {
             let _shadow = finish_trace::Scope::render_pass(Some("shadow_local_pass[0]"));
             let _forward = finish_trace::Scope::render_pass(Some("forward_pbr_pass"));
+            finish_trace::record_render_pre_pass(true, true);
+            finish_trace::record_render_pre_pass(true, false);
+            finish_trace::record_render_pre_pass(false, true);
         });
         let (_, render_2d) = finish_trace::capture(FinishTraceMode::Full, classify_finish_pass, || {
             finish_trace::measure(Stage::CoreReplay, || {});
@@ -414,11 +418,26 @@ mod tests {
         trace.record(Submission::Urp, 23, 30, urp);
         let urp = trace.urp.unwrap();
         assert_eq!((urp.start_ns, urp.end_ns, urp.totals.calls, urp.totals.wall_ns), (10, 30, 2, 17));
+        let counts = urp.render_pre_pass();
+        assert_eq!((counts.calls, counts.empty_barrier_pairs, counts.empty), (6, 4, 2));
         assert_eq!(urp.stages().map(|(name, total)| (name, total.calls)).collect::<Vec<_>>(),
             [("render_pass_shadow", 2), ("render_pass_forward", 2)]);
         let render_2d = trace.render_2d.unwrap();
         assert_eq!((render_2d.totals.calls, render_2d.totals.wall_ns), (1, 1));
+        assert_eq!(render_2d.render_pre_pass().calls, 0);
         assert_eq!(render_2d.stages().map(|(name, total)| (name, total.calls)).collect::<Vec<_>>(), [("core_replay", 1)]);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn finish_trace_only_counts_render_pre_passes_in_full_mode() {
+        finish_trace::record_render_pre_pass(true, true);
+        let (_, idle) = finish_trace::capture(FinishTraceMode::Full, classify_finish_pass, || {});
+        assert_eq!(idle.render_pre_pass.calls, 0);
+        for mode in [FinishTraceMode::Begin, FinishTraceMode::Outer] {
+            let (_, capture) = finish_trace::capture(mode, classify_finish_pass, || finish_trace::record_render_pre_pass(true, true));
+            assert_eq!(capture.render_pre_pass.calls, 0);
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -432,12 +451,15 @@ mod tests {
 
         let (_, passes) = finish_trace::capture(FinishTraceMode::Full, classify_finish_pass, || {
             let _forward = finish_trace::Scope::render_pass(Some("forward_pbr_pass"));
+            finish_trace::record_render_pre_pass(true, true);
         });
         let mut trace = FinishTrace::default();
         trace.record(Submission::Combined, 10, 20, passes);
         assert!(trace.urp.is_none() && trace.render_2d.is_none());
         let combined = trace.combined.unwrap();
         assert_eq!((combined.start_ns, combined.end_ns, combined.totals.calls), (10, 20, 1));
+        let counts = combined.render_pre_pass();
+        assert_eq!((counts.calls, counts.empty_barrier_pairs, counts.empty), (1, 1, 1));
         assert_eq!(combined.stages().map(|(name, total)| (name, total.calls)).collect::<Vec<_>>(), [("render_pass_forward", 1)]);
     }
 
