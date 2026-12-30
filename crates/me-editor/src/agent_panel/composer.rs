@@ -240,7 +240,8 @@ fn toolbar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32)
     let ui = &state.agent.ui;
     let bar = row(tree, parent, "AgentComposerBar", BAR);
     let busy = state.agent_busy();
-    let context = if width >= 260.0 && ui.approval.is_none() {
+    // Keep the model name legible next to More when the dock gets narrow.
+    let context = if width >= 356.0 && ui.approval.is_none() {
         let btn = kit::text_btn(tree, state, "AgentContextBtn", Some(ic::PLUS), "Add context", false, 22.0, true, false, if busy { pk::DIM } else { pk::HI });
         enable(tree, btn, "Add context", !busy);
         tree.add_child(bar, btn);
@@ -270,7 +271,7 @@ fn toolbar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32)
     let model = if assistant::copilot_enabled(state) { assistant::copilot_label(state).to_owned() }
         else { ui.code.model.as_ref().map_or_else(|| "Local tools".into(), |config| config.label()) };
     let short = model.split(" · ").next().unwrap_or("Models");
-    if width >= 144.0 {
+    if width >= 164.0 {
         let label = if local(state) { "Models" } else { short };
         let model_btn = kit::text_btn(tree, state, "AgentModelBtn", None, label, width >= 260.0, 22.0, false, false, if locked { pk::MUTED } else { pk::TEXT });
         enable(tree, model_btn, &model, !locked);

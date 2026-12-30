@@ -154,13 +154,17 @@ fn docked_pickers_route_edit_and_hand_provider_actions_to_the_host() {
 
 #[test]
 fn configured_chat_without_an_open_file_keeps_context_and_model_controls_reachable() {
-    for width in [168.0, 300.0, 550.0] {
+    for width in [168.0, 300.0, 310.0, 386.0, 550.0] {
         let mut state = EditorState::default();
         state.agent.ui.code.model = Some(me_agent::code_chat::Config::new("https://example.test/v1", "test-model").unwrap());
         assert!(!state.code.has_document());
         let tree = dock(&state, width, 360.0);
         check_hit(&tree, "AgentContextBtn", width);
         check_hit(&tree, "AgentModelBtn", width);
+        if width >= 300.0 {
+            let label = rect(&tree, "AgentModelBtn::lbl").unwrap();
+            assert!(label.width >= kit::measure("test-model", 12.0, FontKind::Sans), "model clipped at {width}: {label:?}");
+        }
         let input = tree.iter().find(|(_, n)| n.name == "AgentPromptInput").unwrap().1;
         assert_eq!(input.accessible_label.as_deref(), Some("Type a message"));
         for host_action in ["AgentAttachSelection", "AgentAttachAsset", "AgentPickObjects", "AgentPickScripts"] {
