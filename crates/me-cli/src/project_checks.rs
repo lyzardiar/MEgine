@@ -14,12 +14,13 @@ use me_project::{Project, relative_path};
 use me_scene::{PrefabSourceRegistry, SceneAsset};
 use std::{collections::BTreeSet, ffi::OsString, path::{Path, PathBuf}};
 
-pub(crate) const USAGE: [&str; 5] = [
+pub(crate) const USAGE: [&str; 6] = [
     "me-cli validate <project>",
     "me-cli doctor [--target web-wasm|android-apk] [--abi <csv>] [--project <dir>]",
     "me-cli test <project> [--frames <count>]",
     "me-cli migrate-meta <project> [--apply]    Preview missing model, texture and audio sidecars",
     "me-cli migrate-scenes <project> [--include-meta | --restore <backup-id>] [--dry-run]",
+    "me-cli script-sdk <project>    Create or update generated TypeScript declarations",
 ];
 
 pub(crate) fn run(args: &[OsString]) -> Result<(), i32> {
@@ -30,6 +31,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), i32> {
         Some("test") => (USAGE[2], test_command),
         Some("migrate-meta") => (USAGE[3], migrate_meta::command),
         Some("migrate-scenes") => (USAGE[4], crate::migrate_scenes::command),
+        Some("script-sdk") => (USAGE[5], script_sdk),
         _ => return Err(2),
     };
     if tail.len() == 1 && (tail[0] == "--help" || tail[0] == "-h") {
@@ -51,6 +53,20 @@ fn open_project(args: &[OsString]) -> Result<Project, CommandError> {
     let path = args.first().filter(|arg| !arg.is_empty() && !arg.to_string_lossy().starts_with('-'))
         .ok_or_else(|| invalid("missing <project>"))?;
     Project::open(Path::new(path)).map_err(|error| (3, error.to_string()))
+}
+
+fn script_sdk(args: &[OsString]) -> Result<(), CommandError> {
+    use me_project::active_lock::{ActiveRole, ExclusiveProjectLock};
+    use me_scene::project_scripts::{SdkStatus, ensure};
+    if args.len() != 1 { return Err(invalid("script-sdk requires a single project path")); }
+    let project = open_project(args)?;
+    let _lock = ExclusiveProjectLock::acquire(&project.root, ActiveRole::Cli, "ScriptSdk", None).map_err(|err| (3, err.to_string()))?;
+    let report = ensure(&project.root, true).map_err(|err| (3, err.to_string()))?;
+    if matches!(report.sdk, SdkStatus::Custom | SdkStatus::Stale) {
+        return Err((3, "Kept unverified scripts/sdk/mengine.d.ts. Back up custom declarations and move the file before regenerating.".into()));
+    }
+    println!("scripts/sdk/mengine.d.ts {:?}. tsconfig.json {}.", report.sdk, if report.config_created { "created" } else { "preserved" });
+    Ok(())
 }
 
 fn validate_command(args: &[OsString]) -> Result<(), CommandError> {

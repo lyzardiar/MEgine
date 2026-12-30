@@ -157,7 +157,7 @@ fn main() {
         print_usage();
         return;
     }
-    if matches!(os_args.first().and_then(|arg| arg.to_str()), Some("validate" | "doctor" | "test" | "migrate-meta" | "migrate-scenes")) {
+    if matches!(os_args.first().and_then(|arg| arg.to_str()), Some("validate" | "doctor" | "test" | "migrate-meta" | "migrate-scenes" | "script-sdk")) {
         if let Err(exit) = project_checks::run(&os_args) {
             std::process::exit(exit);
         }

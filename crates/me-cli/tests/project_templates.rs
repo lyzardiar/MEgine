@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 const STARTUP: &str = "assets/scenes/Main.mscene.ron";
 const COMMON_FILES: [&str; 3] = [PROJECT_FILE, STARTUP, "assets/scenes/Main.mscene.ron.meta"];
-const SCRIPT_FILES: [&str; 2] = ["scripts/main.js", "scripts/sdk/mengine.d.ts"];
+const SCRIPT_FILES: [&str; 3] = ["scripts/main.js", "scripts/sdk/mengine.d.ts", "tsconfig.json"];
 const PIXEL_TEXTURES: [&str; 4] = ["px_sky_hills.png", "px_hero_knight.png", "px_coin_gem.png", "px_hud_frame.png"];
 const CANVAS_TEXTURES: [&str; 4] = ["bg_checker.png", "prop_crate.png", "hero_sentinel.png", "fg_shield_badge.png"];
 
@@ -282,6 +282,36 @@ fn cavern_lantern_native_package_preserves_notice_and_loads_only_the_enabled_sce
     let startup = package.player_scene(Some(Path::new(entry.load_path()))).unwrap();
     assert_eq!(startup.relative, Path::new(&entry.path).with_extension("bin"));
     assert_eq!(load_scene_bin(&startup.absolute).unwrap().name, "Cavern Lantern");
+}
+
+#[test]
+fn script_sdk_initializes_empty_projects_without_changing_their_entry_or_custom_files() {
+    use me_project::active_lock::{ActiveRole, SharedProjectLock};
+    let base = test_dir();
+    let empty = create(&base.path().join("Empty SDK"), &["--template", "empty"]);
+    let standard = create(&base.path().join("Starter SDK"), &["--template", "3d"]);
+    let manifest = fs::read(empty.root.join(PROJECT_FILE)).unwrap();
+    let sdk = empty.root.join("scripts/sdk/mengine.d.ts");
+    let config = empty.root.join("tsconfig.json");
+    let refresh = || cli().arg("script-sdk").arg(&empty.root).output().unwrap();
+
+    let editor = SharedProjectLock::acquire(&empty.root, ActiveRole::Editor, "Run").unwrap();
+    assert_exit(refresh(), 3);
+    assert!(!sdk.exists() && !config.exists());
+    drop(editor);
+    assert_exit(refresh(), 0);
+    assert_exit(refresh(), 0);
+    for file in ["scripts/sdk/mengine.d.ts", "tsconfig.json"] {
+        assert_eq!(fs::read(empty.root.join(file)).unwrap(), fs::read(standard.root.join(file)).unwrap());
+    }
+    assert_eq!(fs::read(empty.root.join(PROJECT_FILE)).unwrap(), manifest);
+    assert!(!empty.root.join("scripts/main.js").exists());
+    fs::write(&config, "// custom\n{}").unwrap();
+    fs::write(&sdk, "export interface UserSettings {}").unwrap();
+    let failed = assert_exit(refresh(), 3);
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("scripts/sdk/mengine.d.ts"));
+    assert_eq!(fs::read_to_string(sdk).unwrap(), "export interface UserSettings {}");
+    assert_eq!(fs::read_to_string(config).unwrap(), "// custom\n{}");
 }
 
 #[test]

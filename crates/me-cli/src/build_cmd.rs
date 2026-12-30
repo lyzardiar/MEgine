@@ -12,7 +12,6 @@ use me_ecs::{LocalTransform, WorldTransform};
 use me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer};
 use me_scene::{SceneName, capture_scene_snapshot};
-use me_script::generate_sdk_dts;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -112,10 +111,9 @@ pub(crate) fn basic_scene(app: &mut App, name: String) -> me_scene::SceneAsset {
     capture_scene_snapshot(&mut app.world, name)
 }
 
-pub(crate) fn write_starter_scripts(dir: &Path, app: &App) -> Result<(), String> {
-    let dts = generate_sdk_dts(&app.world.resource::<me_app::AppTypeRegistry>().0);
-    std::fs::write(dir.join("scripts").join("sdk").join("mengine.d.ts"), dts)
-        .map_err(|e| e.to_string())?;
+pub(crate) fn write_starter_scripts(dir: &Path) -> std::io::Result<()> {
+    std::fs::write(dir.join("scripts/sdk/mengine.d.ts"), me_scene::project_scripts::declarations())?;
+    std::fs::write(dir.join("tsconfig.json"), me_scene::project_scripts::TSCONFIG)?;
 
     let starter_js = r#"/// <reference path="./sdk/mengine.d.ts" />
 globalThis.onBatchUpdate = function(dt, count, inBuf, cmdBuf) {
@@ -147,8 +145,7 @@ globalThis.onBatchUpdate = function(dt, count, inBuf, cmdBuf) {
   return o * 4;
 };
 "#;
-    std::fs::write(dir.join("scripts").join("main.js"), starter_js).map_err(|e| e.to_string())?;
-    Ok(())
+    std::fs::write(dir.join("scripts/main.js"), starter_js)
 }
 
 #[derive(Debug)]

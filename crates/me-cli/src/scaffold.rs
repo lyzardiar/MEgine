@@ -89,14 +89,14 @@ fn generate(dir: &Path, name: &str, template: ProjectTemplate) -> ScaffoldResult
     let guid = write_resalted_meta(&scene_path, STARTUP, &seed, meta, ImporterKind::Scene)?;
     manifest.scenes = Some(vec![me_project::ProjectSceneEntry { guid, path: STARTUP.into(), enabled: true }]);
     atomic_ron(&dir.join(PROJECT_FILE), &manifest, false)?;
-    if !script_entry.is_empty() { write_starter_scripts(dir, &app)?; }
+    if !script_entry.is_empty() { write_starter_scripts(dir)?; }
 
     let project = Project::open(dir)?;
     let actual = project.scene(None, Role::Editor, true)?;
     let readback = load_scene_ron(&actual.absolute)?;
     if readback != scene || project.manifest.name != name || project.manifest.template != Some(template)
         || project.manifest.startup_scene != STARTUP || project.manifest.script_entry != script_entry || project.script_warning().is_some()
-        || (!script_entry.is_empty() && !dir.join("scripts/sdk/mengine.d.ts").is_file())
+        || (!script_entry.is_empty() && (!dir.join("scripts/sdk/mengine.d.ts").is_file() || !dir.join("tsconfig.json").is_file()))
     {
         return Err("scaffold readback failed".into());
     }

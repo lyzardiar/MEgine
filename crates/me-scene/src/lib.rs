@@ -5,6 +5,8 @@
 //! the engine's single `TransactionLog` shared by `me-agent` and `me-editor` (`Ctrl+Z`).
 
 pub mod animation_2d;
+#[cfg(all(feature = "script", feature = "ron-format", not(target_arch = "wasm32"), any(windows, unix)))]
+pub mod project_scripts;
 #[cfg(all(feature = "devtools-probes", feature = "native-audio"))]
 pub mod spatial_audio_replay;
 #[cfg(feature = "navigation")]
