@@ -128,6 +128,10 @@ opt-level = "s"
 
 [profile.dev]
 debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
 
 # Keep debug builds snappy when decoding large ORCA GLB/JPEG/PNG/HDR assets.
 [profile.dev.package.me-asset]
@@ -163,7 +167,7 @@ opt-level = 1
 [profile.dev.package.me-scene]
 opt-level = 1
 # Keep the JS interpreter and its value conversions fast in native Play.
-# Keep debug checks, source line tables and script watchdog limits.
+# Keep debug checks and script watchdog limits.
 [profile.dev.package.rquickjs-sys]
 opt-level = 2
 [profile.dev.package.rquickjs-core]
