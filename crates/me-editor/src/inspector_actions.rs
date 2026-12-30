@@ -564,10 +564,7 @@ pub(crate) fn begin_transform_edit(state: &mut EditorState, app: &App, field: &s
     }
     let Some(value) = transform_number(app, entity, field) else { return; };
     state.transform_number_owner = Some(entity);
-    state.numeric_field = Some(field.into());
-    state.numeric_draft = crate::insp_widgets::fmt_num(value);
-    state.canvas_replace_draft = false;
-    state.focused_input = FocusedInput::InspectorNumber;
+    crate::name_edit::begin_number(state, field, crate::insp_widgets::fmt_num(value), false);
 }
 
 pub(crate) fn begin_number_edit(state: &mut EditorState, app: &App, field: &str) {
@@ -582,10 +579,7 @@ pub(crate) fn begin_number_edit(state: &mut EditorState, app: &App, field: &str)
         else if let Some(number) = physics::Number::parse(field) { number.draft(state, app) }
         else { fields::draft(state, app, field) };
     let Some(draft) = draft else { return; };
-    state.numeric_field = Some(field.into());
-    state.numeric_draft = draft;
-    state.canvas_replace_draft = true;
-    state.focused_input = FocusedInput::InspectorNumber;
+    crate::name_edit::begin_number(state, field, draft, true);
 }
 
 pub(crate) fn finite_number(input: &str) -> Option<f32> {
@@ -648,6 +642,7 @@ pub(crate) fn scaled_axes(scale: [f32; 3], axis: usize, value: f32, linked: bool
 
 pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
     if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_number_field(field) && !valid_number(field, state)) { return; }
+    crate::name_edit::clear(state);
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;

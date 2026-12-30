@@ -126,7 +126,8 @@ fn inspector_shared_controls_transform() {
         assert_eq!(p.state.numeric_draft, "-");
         let tree = p.tree();
         assert_eq!(node(&tree, "Scrub_Pos_X").style.border_color, pk::ERR);
-        assert!(matches!(node(&tree, "Scrub_Pos_X::inp").kind, WidgetKind::TextInput { focused: true, .. }));
+        assert!(matches!(node(&tree, "Scrub_Pos_X::input").kind, WidgetKind::TextInput { .. }));
+        assert!(crate::workspace::find_rect(&tree, "Scrub_Pos_X::caret").is_some());
         label_fits(&tree, "Pos_Error");
         assert_eq!(p.history(), history);
         assert_eq!(p.app.world.get::<LocalTransform>(p.entity).unwrap().translation, before.translation);

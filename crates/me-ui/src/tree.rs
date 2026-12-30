@@ -164,6 +164,7 @@ pub struct UiTree {
     sync_stack: Vec<(UiNodeId, f32, f32)>,
     pending_style_checks: Vec<(UiNodeId, LayoutStyle)>,
     slider_marks: Vec<(UiNodeId, UiNodeId, UiNodeId, f32)>,
+    inline_edit_marks: Vec<(UiNodeId, f32)>,
     #[cfg(test)]
     solver_style_updates: usize,
     root: Option<UiNodeId>,
@@ -204,6 +205,7 @@ impl UiTree {
             sync_stack: Vec::new(),
             pending_style_checks: Vec::new(),
             slider_marks: Vec::new(),
+            inline_edit_marks: Vec::new(),
             #[cfg(test)]
             solver_style_updates: 0,
             root: None,
@@ -482,6 +484,25 @@ impl UiTree {
                 r.y = rect.y + ((rect.height - r.height) * 0.5).round();
             }
         }
+        for &(view, caret_x) in &self.inline_edit_marks {
+            let Some(node) = self.nodes.get(view) else { continue };
+            let rect = node.computed_rect;
+            let count = node.children.len();
+            let inset = 6.0_f32.min((rect.width - 1.0).max(0.0) * 0.5);
+            let offset = inset - (caret_x + 2.0 * inset + 1.0 - rect.width).max(0.0);
+            for index in 0..count {
+                let id = self.nodes.get(view).unwrap().children[index];
+                let Some(mark) = self.nodes.get_mut(id) else { continue };
+                if let Some([x, _]) = mark.style.absolute_pos { mark.computed_rect.x = rect.x + x + offset; }
+            }
+        }
+    }
+
+    /// Scroll a clipped row of absolute text and decoration leaves to reveal its caret.
+    /// Their authored X coordinates share the same unscrolled text origin.
+    pub fn follow_inline_edit_caret(&mut self, view: UiNodeId, caret_x: f32) {
+        debug_assert!(caret_x.is_finite() && self.get(view).is_some_and(|node| node.style.clip_children));
+        self.inline_edit_marks.push((view, caret_x));
     }
 
     /// Attach two absolutely positioned leaves to a horizontal rail. Resolve their rectangles

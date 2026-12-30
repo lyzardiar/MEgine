@@ -11,7 +11,7 @@ use crate::scene_document::save_scene_document;
 use crate::state::{FocusedInput, GameAspect};
 use me_render::{AntiAliasingMode, RenderPipelineAsset};
 use me_scene::{CanvasScaleMode, RectMask2D, SceneAsset, UiImage, UiLayoutElement, load_scene_ron};
-use me_ui::{UiRect, WidgetKind, rect_layout::{contains_pixel, intersect_rect}};
+use me_ui::{UiRect, rect_layout::{contains_pixel, intersect_rect}};
 use serde_json::{Value, json};
 use std::{fs, panic::{AssertUnwindSafe, catch_unwind}, path::Path};
 use winit::{event::ElementState, keyboard::{KeyCode, ModifiersState}};
@@ -197,7 +197,7 @@ fn field_focus(editor: &Verification) -> Option<&str> {
 
 fn focus(editor: &mut Verification, checks: &mut Vec<Value>, step: &str, expected: &str) {
     let tree = editor.tree();
-    let drafts = SOFTNESS.map(|id| tree.iter().any(|(_, n)| n.name == format!("{id}::Draft") && matches!(n.kind, WidgetKind::TextInput { focused: true, .. })));
+    let drafts = SOFTNESS.map(|id| tree.iter().any(|(_, n)| n.name == format!("{id}::caret")));
     let outlines = SOFTNESS.map(|id| node(&tree, id).style.border_color == crate::theme_ext::pk::PINK);
     checks.push(json!({ "step": step, "focus": field_focus(editor), "expected_focus": expected, "focused_drafts_xy": drafts, "focused_outlines_xy": outlines, "scroll": editor.state.insp_scroll }));
     assert_eq!(field_focus(editor), Some(expected), "{step}");

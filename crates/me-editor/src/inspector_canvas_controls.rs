@@ -12,6 +12,14 @@ use me_scene::{CanvasBindingError as Error, CanvasBindingSlot as Slot, InputCont
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+fn numeric_field(id: &str) -> bool {
+    PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id)
+        || crate::inspector_standard_control_actions::copy_on_input(id)
+        || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldCharLimit" | "Input_FieldBlinkInterval" | "Input_FieldCaretWidth"
+            | "CanvasEdit_DragPayloadQty" | "CanvasEdit_DragThresholdPx" | "CanvasEdit_DragPreviewAlpha" | "CanvasEdit_DragOffsetX" | "CanvasEdit_DragOffsetY"
+            | "CanvasEdit_DraggingAlpha" | "CanvasEdit_DragIdleAlpha")
+}
+
 const GREEN: [f32; 4] = [63.0 / 255.0, 185.0 / 255.0, 80.0 / 255.0, 1.0];
 const RED: [f32; 4] = [224.0 / 255.0, 108.0 / 255.0, 117.0 / 255.0, 1.0];
 pub(crate) const AMBER: [f32; 4] = [210.0 / 255.0, 153.0 / 255.0, 34.0 / 255.0, 1.0];
@@ -136,7 +144,10 @@ impl Form<'_> {
             let lbl = kit::text(self.tree, format!("{id}::Axis"), axis, 10.0, pk::MUTED, FontKind::Mono, Some(9.0));
             self.tree.add_child(button, lbl);
         }
-        let child = if active {
+        let number = display.is_none() && numeric_field(id);
+        let child = if active && number {
+            crate::insp_widgets::number_display::canvas_line(self.tree, self.state, id, "Draft", height, 11.0)
+        } else if active {
             let value = if display.is_some() && !mixed {
                 "•".repeat(self.state.numeric_draft.chars().count())
             } else { self.state.numeric_draft.clone() };

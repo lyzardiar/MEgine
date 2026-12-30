@@ -29,6 +29,7 @@ mod capture_cli;
 mod capture_output;
 mod chat;
 mod code_workspace;
+mod inspector_number;
 mod material_graph;
 mod probe_bake;
 mod rig_preview;
@@ -82,6 +83,7 @@ pub(crate) fn run_early_verifier(args: &[std::ffi::OsString]) -> bool {
     }
     if let Some(result) = chat::run_if_requested(args).map(|result| result.map_err(|error| format!("ChatVerificationFailed: {error}")))
         .or_else(|| code_workspace::run_if_requested(args).map(|result| result.map_err(|error| format!("CodeWorkspaceVerificationFailed: {error}"))))
+        .or_else(|| inspector_number::run_if_requested(args).map(|result| result.map_err(|error| format!("InspectorNumberVerificationFailed: {error}"))))
         .or_else(|| probe_bake::run_if_requested(args).map(|result| result.map_err(|error| format!("ReflectionProbeVerificationFailed: {error}"))))
         .or_else(|| material_graph::run_if_requested(args).map(|result| result.map_err(|error| format!("MaterialGraphVerificationFailed: {error}"))))
         .or_else(|| terrain::run_if_requested(args).map(|result| result.map_err(|error| format!("TerrainVerificationFailed: {error}"))))

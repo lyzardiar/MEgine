@@ -117,7 +117,7 @@ fn synthetic_line(start: usize, end: usize, top: f32) -> TextEditLine {
 #[test]
 fn canvas_text_links_geometry_trims_wrap_spaces_preserves_internal_spaces_and_is_half_open() {
     let parsed = parse_rich_text("<link=a>A B \tC D</link><link=b>尾</link>外");
-    let geometry = TextEditLayout { lines: vec![synthetic_line(0, 5, 10.0), synthetic_line(5, 10, 30.0)] };
+    let geometry = TextEditLayout::new(vec![synthetic_line(0, 5, 10.0), synthetic_line(5, 10, 30.0)], parsed.text());
     let segments = link_hit_segments(&parsed, &geometry, 2.0);
     assert_eq!(segments.iter().map(|s| (s.span_index, s.line_index, s.rect.width)).collect::<Vec<_>>(), [(0, 0, 30.0), (0, 1, 30.0), (1, 1, 10.0)]);
     assert_eq!(segments[0].underline_y, 28.0);

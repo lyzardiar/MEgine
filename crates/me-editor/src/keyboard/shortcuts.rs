@@ -169,6 +169,7 @@ impl EditorInputController {
             return true;
         }
         if state.focused_input != FocusedInput::None {
+            if state.focused_input == FocusedInput::InspectorNumber { crate::name_edit::clear(state); }
             crate::inspector_components::physics_3d::cancel_field(state);
             crate::physics_2d::cancel_draft(state);
             state.focused_input = FocusedInput::None;

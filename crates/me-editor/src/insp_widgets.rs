@@ -7,6 +7,8 @@ use crate::theme_ext::pk;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
+pub(crate) mod number_display;
+
 pub const LABEL_W: f32 = 96.0;
 pub const FIELD_H: f32 = 24.0;
 
@@ -443,15 +445,13 @@ pub(crate) fn integer_box(tree: &mut UiTree, state: &EditorState, row: UiNodeId,
 
 pub(crate) fn number_text(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, text: String, invalid: bool, axis: Option<(&str, [f32; 4])>) -> bool {
     let field_id = number_control(id);
-    let editing = state.focused_input == crate::state::FocusedInput::InspectorNumber && state.numeric_field.as_deref() == field_id;
+    let editing = state.focused_input == crate::state::FocusedInput::InspectorNumber && field_id.is_some_and(|field| state.numeric_field.as_deref() == Some(field));
     let invalid = if editing { !crate::inspector_actions::valid_number(field_id.unwrap_or_default(), state) } else { invalid };
     let grow = axis.is_some() || id.starts_with("Scrub_CtrlInt_") || id.starts_with("Scrub_Multi_");
     let hovered = state.hovered == id;
     let focused = state.focused_input == crate::state::FocusedInput::None && state.canvas_controls.focus.as_deref() == Some(id);
     let content = if editing {
-        tree.spawn(format!("{id}::inp"), WidgetKind::TextInput { value: state.numeric_draft.clone(), placeholder: "0".into(), focused: true, ime_preedit: state.ime_preedit.clone() },
-            UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(if axis.is_some() { 18.0 } else { 20.0 }), text_color: pk::WHITE, font_size: 12.0,
-                fill_color: if state.canvas_replace_draft { crate::theme_ext::hex(0x315880) } else { [0.0; 4] }, ..Default::default() })
+        number_display::line(tree, id, "inp", "0", crate::name_edit::display(state), if axis.is_some() { 18.0 } else { 20.0 }, 12.5)
     } else {
         let label = kit::text_grow(tree, format!("{id}::v"), &text, 12.0, pk::HI, FontKind::Sans);
         if axis.is_none() { tree.set_style(label, UiStyle { text_align: TextAlign::Right, ..tree.get(label).unwrap().style }); }

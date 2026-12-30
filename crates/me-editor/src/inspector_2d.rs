@@ -711,9 +711,17 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
             || text_style::spacing_field(field) && text_style::spacing(&state.numeric_draft).is_none()
             || field == "OrderInLayer" && shared_order_invalid(state);
         tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
-        tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
-            value: state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: state.ime_preedit.clone(),
-        }, UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(height), text_color: pk::HI, text_align: TextAlign::Left, font_size: 12.0, ..Default::default() })
+        let number = selection::is_field(field) && !matches!(field, "UiText" | "ActionTarget" | "ActionTemplate" | "ActionCounter" | "ActionSprite" | "ActionScript")
+            || PIXEL_CAMERA_FIELDS.contains(&field) || text_style::spacing_field(field) || field.starts_with("Layout") || rect_scale::axis(field).is_some()
+            || field.starts_with("ImageRay") || field.starts_with("TextRay")
+            || matches!(field, "CamOrthoSize" | "UiAutoSizeMin" | "UiAutoSizeMax" | crate::canvas_layout_actions::aspect::RATIO);
+        if number {
+            crate::insp_widgets::number_display::canvas_line(tree, state, &id, "draft", height, 12.0)
+        } else {
+            tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
+                value: state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: state.ime_preedit.clone(),
+            }, UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(height), text_color: pk::HI, text_align: TextAlign::Left, font_size: 12.0, ..Default::default() })
+        }
     } else {
         kit::text_grow(tree, format!("{id}::value"), value, 12.0, pk::HI, FontKind::Sans)
     };

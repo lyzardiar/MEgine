@@ -667,7 +667,7 @@ fn edit_line(run: &cosmic_text::LayoutRun<'_>, (offset, bytes): &(usize, Vec<usi
         let left = cluster.iter().map(|g| g.x).fold(glyph.x, f32::min);
         let right = cluster.iter().map(|g| g.x + g.w).fold(glyph.x + glyph.w, f32::max);
         let (leading, trailing) = if glyph.level.is_rtl() { (right, left) } else { (left, right) };
-        // A ligature or combining cluster can still contain several editable scalar boundaries.
+        // Keep scalar geometry inside a shaped cluster for IME and rich text.
         let advance = (trailing - leading) / end.saturating_sub(start).max(1) as f32;
         for index in start..end {
             let a = leading + (index - start) as f32 * advance;

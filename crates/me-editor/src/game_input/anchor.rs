@@ -15,6 +15,10 @@ fn first_rect(tree: &UiTree, names: &[&str]) -> Option<[f32; 4]> {
 }
 
 fn number_rect(tree: &UiTree, id: &str) -> Option<[f32; 4]> {
+    // Scrub, slider and versioned probe controls display the same logical field under different IDs.
+    if let Some((_, caret)) = tree.iter().find(|(_, node)| node.name.strip_suffix("::caret").and_then(crate::insp_widgets::number_control) == Some(id)) {
+        return rect_of(tree, &caret.name);
+    }
     let inp = format!("{id}::inp");
     let draft_low = format!("{id}::draft");
     let draft_cap = format!("{id}::Draft");
@@ -27,7 +31,7 @@ fn canvas_field_rect(tree: &UiTree, id: &str) -> Option<[f32; 4]> {
     let edit_draft = format!("CanvasEdit_{id}::draft");
     let edit = format!("CanvasEdit_{id}");
     let inp = format!("{id}::inp");
-    first_rect(tree, &[&draft_cap, &draft_low, &edit_draft, &edit, &inp, id])
+    first_rect(tree, &[&format!("{id}::caret"), &format!("{edit}::caret"), &draft_cap, &draft_low, &edit_draft, &edit, &inp, id])
 }
 
 pub(crate) fn editor_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 4]> {

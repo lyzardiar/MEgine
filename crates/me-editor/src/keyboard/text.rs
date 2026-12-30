@@ -40,15 +40,10 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::CodeEditor => crate::code_editor::insert(state, s),
         FocusedInput::AgentPrompt => crate::code_editor::assistant::insert_prompt(state, s),
         FocusedInput::HierarchySearch => { state.hierarchy_search.push_str(s); hierarchy_search::reset_scroll(state); }
-        FocusedInput::HierarchyRename | FocusedInput::ProjectRename | FocusedInput::InspectorName => {}
+        FocusedInput::HierarchyRename | FocusedInput::ProjectRename | FocusedInput::InspectorName | FocusedInput::InspectorNumber => {}
         FocusedInput::InspectorCanvas => {
             if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
             state.numeric_draft.push_str(s);
-        }
-        FocusedInput::InspectorNumber => {
-            if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
-            // Preserve invalid operands so pasting "*=2x3" cannot silently multiply by 23.
-            state.numeric_draft.extend(s.chars().filter(|ch| !ch.is_control()));
         }
         FocusedInput::AssetSearch => state.asset_search.push_str(s),
         FocusedInput::ProjectSearch => { state.project_search.push_str(s); state.reset_project_scroll(); }
@@ -94,6 +89,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
         }
         return;
     }
+    crate::name_edit::blur_number(state);
     if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref().is_some_and(crate::lighting_panel::probe::is_field) {
         commit_inspector_number(state, app);
         crate::lighting_panel::probe::clear_field(state);

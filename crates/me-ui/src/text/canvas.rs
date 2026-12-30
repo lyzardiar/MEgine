@@ -69,7 +69,7 @@ impl CachedLayout {
             }
             Some(edit)
         }).collect();
-        TextEditLayout { lines }
+        TextEditLayout::new(lines, run.text)
     }
 }
 

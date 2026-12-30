@@ -2,6 +2,9 @@
 
 use crate::UiRect;
 use std::ops::Range;
+#[cfg(any(test, feature = "font", all(feature = "browser-font", target_arch = "wasm32")))]
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::GraphemeCursor;
 
 pub const MAX_TEXT_CHARS: usize = 4096;
 pub const CARET_WIDTH: f32 = 2.0;
@@ -76,7 +79,7 @@ impl TextEditOptions {
 }
 
 /// The host owns the committed value and focus snapshot. All positions below are
-/// Unicode scalar offsets, independent of UTF-8 byte lengths.
+/// Unicode scalar offsets, with committed caret and selection positions on grapheme boundaries.
 #[derive(Clone, Default)]
 pub struct TextEdit {
     caret: usize,
@@ -103,24 +106,34 @@ impl TextEdit {
 
     pub fn selection(&self) -> Range<usize> { self.anchor.min(self.caret)..self.anchor.max(self.caret) }
 
+    fn selection_in(&self, text: &str) -> Range<usize> {
+        let selection = self.selection();
+        let start = snap_caret(text, selection.start);
+        let end = if selection.is_empty() { start } else { snap_caret(text, selection.end) };
+        start..end
+    }
+
     pub fn move_to(&mut self, text: &str, caret: usize, extend: bool) {
         if self.is_composing() { return; }
-        let count = text.chars().count();
-        self.caret = caret.min(count);
-        self.anchor = if extend { self.anchor.min(count) } else { self.caret };
+        self.caret = snap_caret(text, caret);
+        self.anchor = if extend { snap_caret(text, self.anchor) } else { self.caret };
     }
 
     pub fn move_caret(&mut self, text: &str, direction: TextMove, extend: bool) {
-        let count = text.chars().count();
-        let caret = self.caret.min(count);
-        let selection = self.selection();
+        if self.is_composing() { return; }
+        let caret = snap_caret(text, self.caret);
+        let selection = self.selection_in(text);
         let next = match direction {
             TextMove::Left if !extend && !selection.is_empty() => selection.start,
             TextMove::Right if !extend && !selection.is_empty() => selection.end,
-            TextMove::Left => caret.saturating_sub(1),
-            TextMove::Right => caret + 1,
+            TextMove::Left => step_caret(text, caret, true),
+            TextMove::Right => step_caret(text, caret, false),
             TextMove::Home => caret - text[..byte_at(text, caret)].chars().rev().take_while(|&c| c != '\n').count(),
-            TextMove::End => caret + text[byte_at(text, caret)..].chars().take_while(|&c| c != '\n').count(),
+            TextMove::End => {
+                let rest = &text[byte_at(text, caret)..];
+                let line = rest.split_once('\n').map_or(rest, |(line, _)| line.strip_suffix('\r').unwrap_or(line));
+                caret + line.chars().count()
+            }
         };
         self.move_to(text, next, extend);
     }
@@ -128,7 +141,7 @@ impl TextEdit {
     pub fn select_all(&mut self, text: &str) {
         if self.is_composing() { return; }
         self.anchor = 0;
-        self.move_to(text, usize::MAX, true);
+        self.caret = text.chars().count();
     }
 
     /// Update the transient Winit UTF-8 range. Its active end positions the caret.
@@ -151,7 +164,7 @@ impl TextEdit {
     /// Use for normal input and paste. Returns true only when the committed value changes.
     pub fn insert(&mut self, text: &mut String, input: &str, options: TextEditOptions) -> bool {
         if options.read_only || self.is_composing() || input.is_empty() { return false; }
-        self.replace(text, self.selection(), input, options)
+        self.replace(text, self.selection_in(text), input, options)
     }
 
     pub fn commit_preedit(&mut self, text: &mut String, input: &str, options: TextEditOptions) -> bool {
@@ -162,24 +175,25 @@ impl TextEdit {
     /// Backspace deletes backward, Delete forward. A selection takes precedence.
     pub fn delete(&mut self, text: &mut String, backward: bool, options: TextEditOptions) -> bool {
         if options.read_only || self.is_composing() { return false; }
-        let mut range = self.selection();
+        let mut range = self.selection_in(text);
         if range.is_empty() {
-            let caret = self.caret.min(text.chars().count());
-            range = if backward { caret.saturating_sub(1)..caret } else { caret..caret + 1 };
+            let caret = range.start;
+            let next = step_caret(text, caret, backward);
+            range = if backward { next..caret } else { caret..next };
         }
         self.replace(text, range, "", options)
     }
 
     pub fn copy_selection<'a>(&self, text: &'a str, options: TextEditOptions) -> Option<&'a str> {
         if self.is_composing() || options.content_type == InputContentType::Password { return None; }
-        let selected = &text[byte_range(text, self.selection())];
+        let selected = &text[byte_range(text, self.selection_in(text))];
         (!selected.is_empty()).then_some(selected)
     }
 
     pub fn cut_selection(&mut self, text: &mut String, options: TextEditOptions) -> Option<String> {
         if options.read_only { return None; }
         let copied = self.copy_selection(text, options)?.to_owned();
-        self.replace(text, self.selection(), "", options);
+        self.replace(text, self.selection_in(text), "", options);
         Some(copied)
     }
 
@@ -190,26 +204,25 @@ impl TextEdit {
         let prefix_chars = before.chars().count();
         let quota = options.effective_limit().saturating_sub(prefix_chars + after.chars().count());
         let insert = options.filter(input, before, after, quota);
-        self.caret = prefix_chars + insert.chars().count();
+        let caret = prefix_chars + insert.chars().count();
+        let changed = text[bytes.clone()] != insert;
+        if changed { text.replace_range(bytes, &insert); }
+        self.caret = snap_caret(text, caret);
         self.anchor = self.caret;
-        if text[bytes.clone()] == insert { return false; }
-        text.replace_range(bytes, &insert);
-        true
+        changed
     }
 
     /// During composition the preedit visually replaces the selection. Committed password
     /// characters remain masked on both sides, and the preedit itself remains readable.
     pub fn display(&self, text: &str, content: InputContentType, bullet_supported: bool) -> TextEditDisplay {
         let count = text.chars().count();
-        let mut selection = self.selection();
-        selection.start = selection.start.min(count);
-        selection.end = selection.end.min(count);
+        let mut selection = self.selection_in(text);
+        let mut caret = if self.caret < self.anchor { selection.start } else { selection.end };
         let mut text = if content == InputContentType::Password {
             std::iter::repeat_n(if bullet_supported { '•' } else { '*' }, count).collect()
         } else {
             text.to_owned()
         };
-        let mut caret = self.caret.min(count);
         let mut preedit = caret..caret;
         if self.is_composing() {
             let range = byte_range(&text, selection.clone());
@@ -228,6 +241,29 @@ fn byte_range(text: &str, chars: Range<usize>) -> Range<usize> {
     byte_at(text, chars.start)..byte_at(text, chars.end)
 }
 
+// A public scalar position may refer to the middle of a grapheme or beyond the text.
+fn snap_caret(text: &str, index: usize) -> usize {
+    if index == 0 { return 0; }
+    let byte = byte_at(text, index);
+    if byte == text.len() { return text.chars().count(); }
+    let mut cursor = GraphemeCursor::new(byte, text.len(), true);
+    if cursor.is_boundary(text, 0).unwrap() { return index; }
+    let end = cursor.next_boundary(text, 0).unwrap().unwrap_or(text.len());
+    index + text[byte..end].chars().count()
+}
+
+fn step_caret(text: &str, index: usize, backward: bool) -> usize {
+    let byte = byte_at(text, index);
+    let mut cursor = GraphemeCursor::new(byte, text.len(), true);
+    if backward {
+        let previous = cursor.prev_boundary(text, 0).unwrap().unwrap_or(0);
+        index - text[previous..byte].chars().count()
+    } else {
+        let next = cursor.next_boundary(text, 0).unwrap().unwrap_or(text.len());
+        index + text[byte..next].chars().count()
+    }
+}
+
 /// A scalar's leading and trailing edges in one shaped visual line.
 #[derive(Clone, Copy, Debug)]
 pub struct CharSpan {
@@ -239,6 +275,7 @@ pub struct CharSpan {
 #[derive(Default, Debug)]
 pub struct TextEditLayout {
     pub(crate) lines: Vec<TextEditLine>,
+    grapheme_interiors: Vec<Range<usize>>,
 }
 
 #[derive(Clone, Debug)]
@@ -252,12 +289,31 @@ pub struct TextEditLine {
     pub spans: Vec<CharSpan>,
 }
 
-fn nearest_caret(line: &TextEditLine, x: f32) -> usize {
-    let edges = line.spans.iter().flat_map(|span| [(span.index, span.leading), (span.index + 1, span.trailing)]);
-    edges.min_by(|(_, a), (_, b)| (x - *a).abs().total_cmp(&(x - *b).abs())).map_or(line.start, |(index, _)| index)
-}
-
 impl TextEditLayout {
+    #[cfg(any(test, feature = "font", all(feature = "browser-font", target_arch = "wasm32")))]
+    pub(crate) fn new(lines: Vec<TextEditLine>, text: &str) -> Self {
+        if text.is_ascii() && !text.contains("\r\n") { return Self { lines, grapheme_interiors: Vec::new() }; }
+        let mut offset = 0;
+        let grapheme_interiors = text.graphemes(true).filter_map(|grapheme| {
+            let start = offset;
+            offset += grapheme.chars().count();
+            (offset > start + 1).then_some(start + 1..offset)
+        }).collect();
+        Self { lines, grapheme_interiors }
+    }
+
+    fn pointer_boundary(&self, index: usize) -> usize {
+        let next = self.grapheme_interiors.partition_point(|range| range.end <= index);
+        self.grapheme_interiors.get(next).filter(|range| range.contains(&index)).map_or(index, |range| range.end)
+    }
+
+    fn nearest_caret(&self, line: &TextEditLine, x: f32) -> usize {
+        let edges = line.spans.iter().flat_map(|span| [(span.index, span.leading), (span.index + 1, span.trailing)]);
+        edges.filter(|(index, _)| self.pointer_boundary(*index) == *index)
+            .min_by(|(_, a), (_, b)| (x - *a).abs().total_cmp(&(x - *b).abs()))
+            .map_or_else(|| self.pointer_boundary(line.start), |(index, _)| index)
+    }
+
     pub fn lines(&self) -> &[TextEditLine] { &self.lines }
 
     /// Rectangles and points use the same top-down coordinates as the glyph draw call.
@@ -274,13 +330,13 @@ impl TextEditLayout {
             let distance = |line: &TextEditLine| (point[1] - (line.top + line.height * 0.5)).abs();
             distance(a).total_cmp(&distance(b))
         })?;
-        Some(nearest_caret(line, point[0]))
+        Some(self.nearest_caret(line, point[0]))
     }
 
     pub fn caret_on_adjacent_line(&self, index: usize, down: bool) -> Option<usize> {
         let current = self.lines.iter().rposition(|line| (line.start..=line.end).contains(&index))?;
         let adjacent = if down { current + 1 } else { current.checked_sub(1)? };
-        Some(nearest_caret(self.lines.get(adjacent)?, self.caret_rect(index)?.x))
+        Some(self.nearest_caret(self.lines.get(adjacent)?, self.caret_rect(index)?.x))
     }
 
     pub fn selection_rects(&self, range: Range<usize>) -> Vec<UiRect> { self.range_rects(range, false) }
@@ -382,6 +438,62 @@ mod tests {
         let long = TextEditOptions::default().normalize(&"🎨".repeat(MAX_TEXT_CHARS + 1));
         assert_eq!(long.chars().count(), MAX_TEXT_CHARS);
         assert_eq!(long.len(), 16_384);
+    }
+
+    #[test]
+    fn editing_selects_and_deletes_complete_graphemes_at_scalar_offsets() {
+        let options = TextEditOptions::default();
+        let source = "e\u{301}👍🏽👩‍💻🇨🇳中";
+        let mut edit = TextEdit::default();
+        for (start, end, cluster) in [(0, 2, "e\u{301}"), (2, 4, "👍🏽"), (4, 7, "👩‍💻"), (7, 9, "🇨🇳"), (9, 10, "中")] {
+            edit.move_to(source, start, false);
+            edit.move_caret(source, TextMove::Right, true);
+            assert_eq!(edit.selection(), start..end);
+            assert_eq!(edit.copy_selection(source, options), Some(cluster));
+            edit.move_caret(source, TextMove::Right, false);
+            assert_eq!(edit.caret(), end);
+            edit.move_caret(source, TextMove::Left, true);
+            assert_eq!(edit.selection(), start..end);
+            let expected = source.replacen(cluster, "", 1);
+            let mut selected = source.to_owned();
+            assert_eq!(edit.cut_selection(&mut selected, options).as_deref(), Some(cluster));
+            assert_eq!(selected, expected);
+            for (caret, backward) in [(start, false), (end, true)] {
+                let mut text = source.to_owned();
+                edit.move_to(&text, caret, false);
+                assert!(edit.delete(&mut text, backward, options));
+                assert_eq!(text, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn insertion_composition_and_line_end_preserve_scalar_offsets() {
+        let options = TextEditOptions::default();
+        let mut text = "\u{301}中".to_owned();
+        let mut edit = TextEdit::default();
+        assert!(edit.insert(&mut text, "e", options));
+        assert_eq!(text, "e\u{301}中");
+        assert_eq!(edit.caret(), 2);
+        edit.move_to(&text, 1, false);
+        assert_eq!(edit.caret(), 2);
+        edit.move_caret(&text, TextMove::Left, true);
+        edit.set_preedit("o\u{308}", Some((0, 1)), options);
+        assert_eq!(edit.display(&text, options.content_type, true), TextEditDisplay {
+            text: "o\u{308}中".to_owned(), caret: 1, selection: 1..1, preedit: 0..2,
+        });
+        assert!(edit.commit_preedit(&mut text, "o\u{308}", options));
+        assert_eq!(text, "o\u{308}中");
+        assert_eq!(edit.caret(), 2);
+
+        let lines = "e\u{301}\r\n中";
+        edit.move_to(lines, 0, false);
+        edit.move_caret(lines, TextMove::End, false);
+        assert_eq!(edit.caret(), 2);
+        edit.move_caret(lines, TextMove::Right, false);
+        assert_eq!(edit.caret(), 4);
+        edit.move_caret(lines, TextMove::Home, false);
+        assert_eq!(edit.caret(), 4);
     }
 
     #[test]
@@ -490,6 +602,27 @@ mod tests {
     }
 
     #[test]
+    fn multiline_pointer_and_vertical_navigation_use_grapheme_edges() {
+        let line = |start, end, top| {
+            let spans = (start..end).enumerate().map(|(i, index)| CharSpan { index, leading: i as f32 * 10.0, trailing: (i + 1) as f32 * 10.0 }).collect();
+            TextEditLine { x: 0.0, top, height: 20.0, baseline: top + 16.0, start, end, spans }
+        };
+        let layout = TextEditLayout::new(vec![line(0, 4, 0.0), line(5, 9, 20.0), line(10, 11, 40.0)], "abcd\ne\u{301}🇨🇳\n中");
+        assert_eq!(layout.hit_test([9.0, 30.0]), Some(5));
+        assert_eq!(layout.hit_test([11.0, 30.0]), Some(7));
+        assert_eq!(layout.hit_test([31.0, 30.0]), Some(9));
+        assert_eq!(layout.hit_test([9.0, 50.0]), Some(11));
+        assert_eq!(layout.caret_on_adjacent_line(2, true), Some(7));
+        assert_eq!(layout.caret_on_adjacent_line(7, false), Some(2));
+        assert_eq!(layout.caret_rect(6).unwrap().x, 10.0);
+        assert_eq!(layout.preedit_underlines(5..6)[0].width, 10.0);
+
+        let shaped = measure(&mut TextEngine::new(), "e\u{301}\n中", 64.0, true);
+        let interior = shaped.caret_rect(1).unwrap();
+        assert!(matches!(shaped.hit_test([interior.x, interior.y + 4.0]), Some(0 | 2)));
+    }
+
+    #[test]
     fn multiline_hit_testing_tracks_wrap_and_empty_final_line() {
         let mut engine = TextEngine::new();
         let empty = measure(&mut engine, "", 64.0, false);
@@ -515,11 +648,11 @@ fn multiline_input_scroll_respects_negative_offsets_and_oversized_caret() {
     let line = |index, top, height| TextEditLine {
         x: 0.0, top, height, baseline: top + height, start: index, end: index, spans: Vec::new(),
     };
-    let layout = TextEditLayout { lines: vec![line(0, 76.0, 12.0), line(1, 100.0, 12.0), line(2, 124.0, 12.0)] };
+    let layout = TextEditLayout::new(vec![line(0, 76.0, 12.0), line(1, 100.0, 12.0), line(2, 124.0, 12.0)], "ab");
     let viewport = UiRect { x: 0.0, y: 100.0, width: 80.0, height: 24.0 };
     assert_eq!(layout.vertical_scroll(0, 0.0, viewport), -24.0);
     assert_eq!(layout.vertical_scroll(1, 0.0, viewport), 0.0);
     assert_eq!(layout.vertical_scroll(2, 0.0, viewport), 12.0);
-    let oversized = TextEditLayout { lines: vec![line(0, 110.0, 40.0)] };
+    let oversized = TextEditLayout::new(vec![line(0, 110.0, 40.0)], "");
     assert_eq!(oversized.vertical_scroll(0, 25.0, viewport), 10.0);
 }

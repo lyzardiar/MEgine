@@ -91,6 +91,14 @@ impl crate::controls::EditorInputController {
         matches!(self.active_drag, Some(ActiveDrag::CanvasField(FieldDrag::GroupAlpha | FieldDrag::DragDropAlpha | FieldDrag::UiMaskCutoff | FieldDrag::SpriteMaskCutoff, _)))
             || self.image_fill_drag(state) || self.canvas_scalar_drag()
     }
+    pub(crate) fn cancel_canvas_history_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        if matches!(self.active_drag, Some(ActiveDrag::CanvasField(FieldDrag::GroupAlpha, _))) || state.canvas_controls.alpha_drag.get().is_some() {
+            // Keep the pointer captured until release. With no session, motion and release are inert.
+            AlphaDragSession::cancel(state, app);
+            return true;
+        }
+        self.cancel_canvas_field_drag(state, app)
+    }
     pub(crate) fn canvas_scalar_drag(&self) -> bool {
         matches!(&self.active_drag, Some(ActiveDrag::CanvasField(drag, _)) if drag.tracked())
     }
@@ -100,12 +108,13 @@ impl crate::controls::EditorInputController {
 }
 
 pub(crate) fn cancel_range_previews(state: &EditorState, app: &mut App) -> bool {
+    let group_alpha = state.canvas_controls.alpha_drag.get().is_some();
     AlphaDragSession::cancel(state, app);
     let drag_alpha = state.canvas_controls.drag_drop_alpha.take().is_some();
     let cutoff = UiMaskCutoffDragSession::cancel(state, app);
     let sprite_cutoff = CutoffDrag::cancel(state);
     let scalar = cancel_scalar_preview(state, app);
-    fills::cancel_drag(state, app) || cutoff || sprite_cutoff || scalar || drag_alpha
+    fills::cancel_drag(state, app) || cutoff || sprite_cutoff || scalar || drag_alpha || group_alpha
 }
 
 pub(crate) fn cancel_scalar_preview(state: &EditorState, app: &mut App) -> bool {

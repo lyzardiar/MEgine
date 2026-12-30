@@ -13,6 +13,8 @@ mod animator;
 mod timeline;
 #[path = "inspector_directional_shadow_tests.rs"]
 mod directional_shadow;
+#[path = "inspector_number_tests.rs"]
+mod number;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
 
 impl Probe {

@@ -8,8 +8,8 @@ description = "MEngine v2 Layer-3 dogfooded Slate/Godot-style UI kernel (taffy +
 
 [features]
 default = ["font"]
-font = ["dep:cosmic-text", "dep:ttf-parser", "dep:unicode-script", "dep:unicode-segmentation"]
-browser-font = ["dep:unicode-segmentation", "dep:unicode-bidi", "dep:unicode-linebreak", "dep:wasm-bindgen", "dep:web-sys", "dep:js-sys"]
+font = ["dep:cosmic-text", "dep:ttf-parser", "dep:unicode-script"]
+browser-font = ["dep:unicode-bidi", "dep:unicode-linebreak", "dep:wasm-bindgen", "dep:web-sys", "dep:js-sys"]
 
 [dependencies]
 me-base.workspace = true
@@ -18,7 +18,7 @@ me-gpu.workspace = true
 taffy.workspace = true
 ttf-parser = { version = "0.25.1", optional = true }
 unicode-script = { version = "0.5.9", optional = true }
-unicode-segmentation = { version = "1.13.3", optional = true }
+unicode-segmentation = "1.13.3"
 accesskit.workspace = true
 serde.workspace = true
 rkyv.workspace = true
