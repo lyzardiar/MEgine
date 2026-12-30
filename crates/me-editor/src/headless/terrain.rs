@@ -192,13 +192,13 @@ fn layout(editor: &mut Editor) {
 fn reveal(editor: &mut Editor, id: &str) -> Result<UiTree> {
     let tree = editor.tree();
     let rect = |tree: &UiTree, name: &str| find_named_rect(tree, name).ok_or_else(|| format!("Missing terrain replay control {name}"));
-    let body = rect(&tree, "InspectorBody")?;
+    let body = rect(&tree, "SpriteImporter")?;
     let target = rect(&tree, id)?;
     let shift = (target.y - body.y - 2.0).min(0.0) + (target.y + target.height + 2.0 - body.y - body.height).max(0.0);
     if shift.abs() <= 0.5 { return Ok(tree); }
-    let [x, y] = center(body);
+    let [x, y] = [body.x + 3.0, body.y + body.height * 0.5];
     editor.controls.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
-    editor.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, -shift / 66.0), Some(&tree), &mut editor.state, &mut editor.app);
+    editor.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, -shift / crate::sprite_authoring_ui::ROW), Some(&tree), &mut editor.state, &mut editor.app);
     Ok(editor.tree())
 }
 
