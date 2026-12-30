@@ -4,6 +4,10 @@ use me_project::{PROJECT_FILE, StagingDir};
 use me_scene::{DropdownOption, PrefabAsset, PrefabSourceRef, SCENE_SCHEMA_VERSION, SceneAsset, SerializedPrefabLink, SerializedUiDropdown, UiImage, UiText, load_scene_bin, save_scene_bin, save_scene_ron};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, process::{Command, Output}};
 
+#[path = "support/prefab.rs"]
+mod prefab;
+use prefab::check_runtime_prefab;
+
 const MAIN: &str = "assets/scenes/Main.mscene.ron";
 const ENABLED: &str = "assets/levels/Variant.mscene.ron";
 const DISABLED: &str = "assets/scenes/Disabled.mscene.ron";
@@ -50,13 +54,6 @@ fn write_settings(project: &Path, main_guid: me_base::AssetGuid, selected: &str,
         scenes: Some([(guid: {main_guid}, path: "{MAIN}"), (guid: {selected_guid}, path: "{selected}"),
                       (guid: {disabled_guid}, path: "{DISABLED}", enabled: false)]),
     )"#)).unwrap();
-}
-
-fn check_runtime_prefab(project: &Path, package: &Path, relative: &str) {
-    let original = project.join(relative);
-    let published = package.join(relative);
-    assert_eq!(fs::read(&published).unwrap(), fs::read(&original).unwrap(), "{relative}");
-    assert_eq!(fs::read(AssetMeta::sidecar_path(&published)).unwrap(), fs::read(AssetMeta::sidecar_path(&original)).unwrap(), "{relative}.meta");
 }
 
 fn package_fingerprints(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, blake3::Hash>) {
@@ -163,7 +160,11 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
     let build = |destination: &Path| run(&project, "build", &["--target", "windows", "--out", destination.to_str().unwrap()]);
     status(run(&project, "cook", &[]), true);
     let success = status(build(&package), true);
-    for path in [UNUSED, CORRUPT, DISABLED] { assert!(!success.contains(path), "{success}"); }
+    // Runtime Prefab sources are staged even when no enabled scene references them.
+    assert!(!success.contains(DISABLED), "{success}");
+    for line in success.lines().filter(|line| line.contains(UNUSED) || line.contains(CORRUPT)) {
+        assert!(line.contains("Prefab variant unavailable"), "{line}");
+    }
     let binary = Path::new(ENABLED).with_extension("bin");
     let cooked = load_scene_bin(&package.join(&binary)).unwrap();
     let row = cooked.entities.iter().find(|row| row.stable_id == 11).unwrap();
@@ -298,7 +299,7 @@ fn nested_prefab_cook_keeps_published_output_on_missing_child_and_cycle() {
     child.entities.push(edge);
     fs::write(project.join(CHILD), ron::to_string(&child).unwrap()).unwrap();
     for output in [status(run(&project, "cook", &[]), false), status(build(), false)] {
-        for location in [ENABLED, PARENT, CHILD, "position 2", "Cycle"] { assert!(output.replace('\\', "/").contains(location), "{output}"); }
+        for location in [ENABLED, PARENT, CHILD, "position 3", "Cycle"] { assert!(output.replace('\\', "/").contains(location), "{output}"); }
     }
     after.clear();
     package_fingerprints(&package, &package, &mut after);

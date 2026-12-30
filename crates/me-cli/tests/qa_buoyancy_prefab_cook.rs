@@ -4,6 +4,10 @@ use me_project::{PROJECT_FILE, StagingDir};
 use me_scene::{DropdownOption, PrefabAsset, PrefabSourceRef, SCENE_SCHEMA_VERSION, SceneAsset, SerializedPrefabLink, SerializedUiDropdown, UiImage, UiText, load_scene_bin, save_scene_ron};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, process::{Command, Output}};
 
+#[path = "support/prefab.rs"]
+mod prefab;
+use prefab::check_runtime_prefab;
+
 const MAIN: &str = "assets/scenes/Main.mscene.ron";
 const ENABLED: &str = "assets/levels/Variant.mscene.ron";
 const DISABLED: &str = "assets/scenes/Disabled.mscene.ron";
@@ -124,8 +128,7 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
 
     let build = |destination: &Path| run(&project, "build", &["--target", "windows", "--out", destination.to_str().unwrap()]);
     status(run(&project, "cook", &[]), true);
-    let success = status(build(&package), true);
-    let _ = success;
+    status(build(&package), true);
     let binary = Path::new(ENABLED).with_extension("bin");
     let cooked = load_scene_bin(&package.join(&binary)).unwrap();
     let row = cooked.entities.iter().find(|row| row.stable_id == 11).unwrap();
@@ -138,9 +141,8 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
         assert_eq!(fs::read(package.join(asset)).unwrap(), fs::read(project.join(asset)).unwrap());
         assert!(AssetMeta::sidecar_path(&package.join(asset)).is_file());
     }
-    for asset in [BASE, VARIANT, UNUSED, CORRUPT, ORDINARY, DISABLED] {
-        assert!(!package.join(asset).exists() && !AssetMeta::sidecar_path(&package.join(asset)).exists());
-    }
+    for asset in [BASE, VARIANT, UNUSED, CORRUPT, ORDINARY] { check_runtime_prefab(&project, &package, asset); }
+    assert!(!package.join(DISABLED).exists() && !AssetMeta::sidecar_path(&package.join(DISABLED)).exists());
     assert!(!package.join(Path::new(DISABLED).with_extension("bin")).exists());
     let manifest = package.join("build-manifest.ron");
     let published_manifest = fs::read_to_string(&manifest).unwrap();
@@ -206,9 +208,7 @@ fn nested_prefab_cook_keeps_published_output_on_missing_child_and_cycle() {
     let child_record = cooked.entities.iter().find(|record| record.stable_id == 11).unwrap();
     assert_eq!(child_record.buoyancy_effector_2d.unwrap().density, 3.5);
     assert_eq!(child_record.ui_image.as_ref().unwrap().color, blue);
-    for source in [PARENT, CHILD] {
-        assert!(!package.join(source).exists() && !AssetMeta::sidecar_path(&package.join(source)).exists());
-    }
+    for source in [PARENT, CHILD] { check_runtime_prefab(&project, &package, source); }
     assert_eq!(fs::read_to_string(project.join(PARENT)).unwrap(), parent_bytes);
     assert_eq!(fs::read_to_string(project.join(CHILD)).unwrap(), child_bytes);
     let mut published = BTreeMap::new();
@@ -229,7 +229,7 @@ fn nested_prefab_cook_keeps_published_output_on_missing_child_and_cycle() {
     child.entities.push(edge);
     fs::write(project.join(CHILD), ron::to_string(&child).unwrap()).unwrap();
     for output in [status(run(&project, "cook", &[]), false), status(build(), false)] {
-        for location in [ENABLED, PARENT, CHILD, "position 2", "Cycle"] { assert!(output.replace('\\', "/").contains(location), "{output}"); }
+        for location in [ENABLED, PARENT, CHILD, "position 3", "Cycle"] { assert!(output.replace('\\', "/").contains(location), "{output}"); }
     }
     after.clear();
     package_fingerprints(&package, &package, &mut after);
