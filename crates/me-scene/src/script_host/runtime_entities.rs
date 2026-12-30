@@ -13,7 +13,14 @@ struct RuntimePrefabs {
 }
 
 pub(super) fn begin(world: &mut World, project: &Path) {
-    world.insert_resource(RuntimePrefabs { project: project.into(), registry: Mutex::new(None), materials: OnceLock::new() });
+    let needs_index = world.query::<&me_script::ScriptComponents>().iter(world)
+        .flat_map(|scripts| &scripts.slots)
+        .filter(|slot| slot.enabled && (slot.script_guid.is_some() || !slot.script_path.is_empty()))
+        .flat_map(|slot| &slot.fields)
+        .any(|field| matches!(&field.value, ScriptFieldValue::AssetRef { path, .. } if path.ends_with(".prefab.ron")));
+    // Move directory I/O out of timed hooks. Only a real spawn request can cache a failure.
+    let registry = needs_index.then(|| scan_prefabs(project)).filter(Result::is_ok);
+    world.insert_resource(RuntimePrefabs { project: project.into(), registry: Mutex::new(registry), materials: OnceLock::new() });
 }
 
 pub(super) fn end(world: &mut World) { world.remove_resource::<RuntimePrefabs>(); }
@@ -34,6 +41,10 @@ pub(super) fn prepare_spawn(world: &World, path: &str, parent: Option<Entity>, o
     let source = PrefabSourceRef { guid: None, path };
     let assets = world.get_resource::<RuntimePrefabs>().ok_or("Unavailable")?;
     let mut cache = assets.registry.lock().map_err(|_| "PrefabRegistryUnavailable")?;
+    if let Some(Ok(index)) = cache.as_ref() && index.first_request_needs_rescan(&source.path) {
+        // The first requested asset may have been created or repaired since installation.
+        *cache = None;
+    }
     let registry = cache.get_or_insert_with(|| scan_prefabs(&assets.project)).as_mut().map_err(|reason| reason.clone())?;
     let start = tracing::enabled!(tracing::Level::DEBUG).then(std::time::Instant::now);
     let entry = registry.register(&source);

@@ -35,6 +35,20 @@ impl ScriptSourceLoader for Scripts {
                     }
                 }
             };
+        "# } else if path.ends_with("Cache.js") { r#"
+            export default {
+                fields: { prefab: { type: "asset" } },
+                onCanvasClick(ctx) {
+                    const result = ctx.instantiatePrefab(this.prefab.path);
+                    if (result.ok) {
+                        if (!result.requestId || ctx.getPrefabSpawnResult(result.requestId) !== null) throw Error("expected pending spawn");
+                        ctx.log.info("prefab accepted");
+                    } else {
+                        if (result.ok !== false || result.requestId !== undefined) throw Error("invalid prefab failure");
+                        ctx.log.info(result.reason);
+                    }
+                }
+            };
         "# } else if path.ends_with("Spawner.js") { r#"
             let request, spawned;
             function check(test, problem) { if (!test) throw new Error(problem); }
@@ -84,11 +98,106 @@ fn behavior(path: &str) -> ScriptComponents {
     ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: path.into(), ..Default::default() }], 2)
 }
 
-#[test]
-fn runtime_prefab_pool_reuses_one_root_and_destroys_its_children() {
+fn prefab_project() -> me_project::StagingDir {
     let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/runtime-prefab-tests");
     std::fs::create_dir_all(&artifacts).unwrap();
-    let project = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap()
+}
+
+fn write_drone(project: &Path) {
+    let mut source = World::new();
+    let root = source.spawn((SceneName("Drone".into()), LocalTransform::IDENTITY)).id();
+    save_prefab_subtree(&mut source, root, project, PREFAB).unwrap();
+}
+
+fn cache_session(options: ScriptSessionOptions, enabled: bool, value: ScriptFieldValue) -> (App, Entity) {
+    let mut options = options.with_adapter(SceneScriptHost);
+    options.loader = Some(Arc::new(Scripts));
+    let mut app = App::new();
+    app.add_plugin(ScriptPlugin);
+    let mut script = behavior("assets/Cache.js");
+    script.slots[0].enabled = enabled;
+    script.slots[0].fields.push(me_script::ScriptFieldEntry { name: "prefab".into(), value });
+    let owner = app.world.spawn((SceneName("Probe".into()), LocalTransform::IDENTITY, script)).id();
+    begin_play_session(&mut app.world, options).unwrap();
+    (app, owner)
+}
+
+fn assert_first_spawn(world: &mut World, owner: Entity, failure: Option<&str>) {
+    call_canvas_entity_click(world, owner, 1);
+    assert_eq!(world.query::<&crate::PrefabInstanceNode>().iter(world).count(), 0);
+    sync_play_session(world);
+    let logs = world.get_non_send_mut::<ScriptHost>().unwrap().drain_logs();
+    assert!(logs.iter().all(|log| log.fault_kind.is_none()), "{logs:?}");
+    assert!(logs.iter().any(|log| log.message == failure.unwrap_or("prefab accepted")), "{logs:?}");
+    assert_eq!(world.query::<&crate::PrefabInstanceNode>().iter(world).count(), usize::from(failure.is_none()));
+}
+
+#[test]
+fn runtime_prefab_warms_only_enabled_typed_fields_and_keeps_templates_lazy() {
+    let project = prefab_project();
+    write_drone(project.path());
+    let asset = |path: &str| ScriptFieldValue::AssetRef { guid: None, path: path.into() };
+    for options in [ScriptSessionOptions::editor(project.path(), None), ScriptSessionOptions::player(project.path(), None)] {
+        for (enabled, value, warm) in [
+            (true, asset(PREFAB), true),
+            (false, asset(PREFAB), false),
+            (true, ScriptFieldValue::Str(PREFAB.into()), false),
+            (true, asset("assets/Icon.png"), false),
+        ] {
+            let (mut app, owner) = cache_session(options.clone(), enabled, value);
+            {
+                let cache = app.world.resource::<RuntimePrefabs>().registry.lock().unwrap();
+                assert_eq!(cache.is_some(), warm);
+                if let Some(index) = cache.as_ref() {
+                    assert!(index.as_ref().unwrap().get(&PrefabSourceRef { guid: None, path: PREFAB.into() }).is_none());
+                }
+            }
+            if warm { assert_first_spawn(&mut app.world, owner, None); }
+            end_play_session(&mut app.world);
+            assert!(!app.world.contains_resource::<RuntimePrefabs>());
+        }
+    }
+}
+
+#[test]
+fn runtime_prefab_first_request_sees_new_assets_and_retries_failed_warmup() {
+    for (broken, repair) in [(false, true), (true, true), (true, false)] {
+        let project = prefab_project();
+        let assets = project.path().join("assets");
+        if broken { std::fs::write(&assets, b"not a directory").unwrap(); }
+        let options = ScriptSessionOptions::editor(project.path(), None);
+        let (mut app, owner) = cache_session(options, true, ScriptFieldValue::AssetRef { guid: None, path: PREFAB.into() });
+        assert_eq!(app.world.resource::<RuntimePrefabs>().registry.lock().unwrap().is_none(), broken);
+        if repair {
+            if broken { std::fs::remove_file(assets).unwrap(); }
+            write_drone(project.path());
+        }
+        let reason = (!repair).then(|| PrefabSourceRegistry::scan(project.path()).err().unwrap().to_string());
+        assert_first_spawn(&mut app.world, owner, reason.as_deref());
+        assert_eq!(app.world.resource::<RuntimePrefabs>().registry.lock().unwrap().as_ref().unwrap().is_ok(), repair);
+        end_play_session(&mut app.world);
+        assert!(!app.world.contains_resource::<RuntimePrefabs>());
+    }
+}
+
+#[test]
+fn runtime_prefab_first_request_sees_a_repaired_sidecar() {
+    let project = prefab_project();
+    write_drone(project.path());
+    let sidecar = me_asset::AssetMeta::sidecar_path(&project.path().join(PREFAB));
+    let original = std::fs::read(&sidecar).unwrap();
+    std::fs::write(&sidecar, b"invalid metadata").unwrap();
+    let options = ScriptSessionOptions::player(project.path(), None);
+    let (mut app, owner) = cache_session(options, true, ScriptFieldValue::AssetRef { guid: None, path: PREFAB.into() });
+    std::fs::write(sidecar, original).unwrap();
+    assert_first_spawn(&mut app.world, owner, None);
+    end_play_session(&mut app.world);
+}
+
+#[test]
+fn runtime_prefab_pool_reuses_one_root_and_destroys_its_children() {
+    let project = prefab_project();
     let mut source = World::new();
     let root = source.spawn((SceneName("Drone".into()), LocalTransform::IDENTITY)).id();
     source.spawn((SceneName("Child".into()), LocalTransform::IDENTITY, ParentEntity(root)));
@@ -114,9 +223,7 @@ fn runtime_prefab_pool_reuses_one_root_and_destroys_its_children() {
 
 #[test]
 fn runtime_prefab_script_commands_cover_lifecycle_and_rollback() {
-    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/runtime-prefab-tests");
-    std::fs::create_dir_all(&artifacts).unwrap();
-    let project = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    let project = prefab_project();
     let mut source = World::new();
     let root = source.spawn((SceneName("Drone".into()), LocalTransform::IDENTITY, behavior("assets/Drone.js"))).id();
     source.spawn((SceneName("Child".into()), LocalTransform::IDENTITY, ParentEntity(root), behavior("assets/Drone.js")));

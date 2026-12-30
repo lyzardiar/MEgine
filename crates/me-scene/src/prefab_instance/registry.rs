@@ -52,6 +52,11 @@ impl PrefabSourceRegistry {
 
     pub(crate) fn project_root(&self) -> Option<&Path> { self.index.project_root() }
 
+    #[cfg(all(feature = "ron-format", not(target_arch = "wasm32")))]
+    pub(crate) fn first_request_needs_rescan(&self, hint: &str) -> bool {
+        self.entries.is_empty() && self.index.resolve(None, hint).is_err()
+    }
+
     /// Replace the index and reload the known source references after an asset rescan.
     pub fn reload(&mut self, project: &Path) -> Result<(), PrefabIndexError> {
         self.reload_preserving(project, |_, _| false)
