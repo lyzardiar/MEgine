@@ -10,6 +10,8 @@ use std::path::Path;
 
 #[path = "inspector_script/creator_source.rs"]
 pub(crate) mod creator_source;
+#[path = "inspector_script/lists.rs"]
+mod lists;
 
 const FAULT: [f32; 4] = hex(0x2E1A1E);
 const DRIFT: [f32; 4] = hex(0x282014);
@@ -18,6 +20,7 @@ const LABEL_W: f32 = 96.0;
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
     let Some(scripts) = app.world.get::<ScriptComponents>(entity) else { return };
+    state.script_ui.list_views.borrow_mut().retain(|(owner, id, _), _| *owner == entity && scripts.slots.iter().any(|slot| slot.slot_id == *id));
     if scripts.slots.is_empty() { return; }
     let body = column(tree, "ScriptComponents", 0.0, 0.0);
     tree.add_child(parent, body);
@@ -257,14 +260,34 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
         wrapped(tree, card, "ScriptTypeMismatch::value", &format!("Saved: {} ({}) → Runtime uses default: {}", ScriptFieldType::of(old).as_str(), describe(old), describe(&field.default)), pk::TEXT, width - 32.0);
         card
     } else { parent };
-    let narrow = width < 260.0;
-    let axes: &[f32] = match value { Value::Vec2(values) => values, Value::Vec3(values) => values, _ => &[] };
     let kind = field.data_schema.as_deref().or_else(|| field.component_type.map(|component| component.as_str())).unwrap_or(field.field_type.as_str());
-    let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), name, kind, narrow, changed, if narrow && !axes.is_empty() { 22.0 * axes.len() as f32 + (axes.len() - 1) as f32 * 2.0 } else { 24.0 });
-    let target = FieldTarget { entity, slot: id, name: name.clone(), axis: None };
-    let input = target.id();
+    let target = FieldTarget { entity, slot: id, name: name.clone(), axis: None, element: None };
     let authored = actions::scene_owner(app, entity) && !(state.is_playing && field.data_schema.is_some());
     let editable = authored && (!state.is_playing || !mismatch);
+    if let Some(len) = value.list_len() {
+        lists::build(tree, app, state, parent, width, slot, field, &target, value, len, changed, editable);
+    } else {
+        let narrow = width < 260.0;
+        let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), name, kind, narrow, changed, value_height(value, narrow));
+        build_value(tree, app, state, row, width, narrow, field, target, value, editable);
+        button(tree, state, row, &format!("ScriptFieldReset_{id}_{name}"), "", Some(ic::ROTATE_CCW), Some(22.0), authored && changed);
+    }
+    if mismatch { button(tree, state, parent, &format!("ScriptFieldAdopt_{id}_{name}"), "Adopt Default", None, None, authored && !state.is_playing); }
+}
+
+fn value_axes(value: &Value) -> &[f32] {
+    match value { Value::Vec2(values) => values, Value::Vec3(values) => values, _ => &[] }
+}
+
+fn value_height(value: &Value, narrow: bool) -> f32 {
+    let axes = value_axes(value).len();
+    if narrow && axes > 0 { 22.0 * axes as f32 + (axes - 1) as f32 * 2.0 } else { 24.0 }
+}
+
+fn build_value(tree: &mut UiTree, app: &App, state: &EditorState, row: UiNodeId, width: f32, narrow: bool, field: &ScriptFieldSchema, target: FieldTarget, value: &Value, editable: bool) {
+    let input = target.id();
+    let suffix = target.suffix();
+    let axes = value_axes(value);
     if !axes.is_empty() {
         let group = tree.spawn(format!("{input}::axes"), WidgetKind::Panel, UiStyle { direction: if narrow { FlexDir::Column } else { FlexDir::Row }, width: Some(0.0), flex_grow: 1.0, gap: 2.0, ..Default::default() });
         tree.add_child(row, group);
@@ -275,15 +298,15 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
     } else {
         let locate = |tree: &mut UiTree, enabled| {
             let compact = width < 320.0;
-            button(tree, state, row, &format!("ScriptFieldPing_{id}_{name}"), if compact { "" } else { "Locate" }, Some(ic::SEARCH), compact.then_some(22.0), enabled);
+            button(tree, state, row, &format!("ScriptFieldPing_{suffix}"), if compact { "" } else { "Locate" }, Some(ic::SEARCH), compact.then_some(22.0), enabled);
         };
         match value {
             Value::Vec2(_) | Value::Vec3(_) => unreachable!(),
-            Value::Bool(value) => toggle(tree, state, row, &input, *value, 16.0, authored),
+            Value::Bool(value) => toggle(tree, state, row, &input, *value, 16.0, editable || target.element.is_none() && actions::scene_owner(app, target.entity)),
             Value::I32(value) => {
                 input_box(tree, state, row, DraftTarget::Field(target), &value.to_string(), None, false, editable);
-                button(tree, state, row, &format!("ScriptDec_{id}_{name}"), "", Some(ic::MINUS), Some(22.0), editable);
-                button(tree, state, row, &format!("ScriptInc_{id}_{name}"), "", Some(ic::PLUS), Some(22.0), editable);
+                button(tree, state, row, &format!("ScriptDec_{suffix}"), "", Some(ic::MINUS), Some(22.0), editable);
+                button(tree, state, row, &format!("ScriptInc_{suffix}"), "", Some(ic::PLUS), Some(22.0), editable);
             }
             Value::F32(value) => input_box(tree, state, row, DraftTarget::Field(target), &fmt_num(*value), None, false, editable),
             Value::Str(value) => input_box(tree, state, row, DraftTarget::Field(target), value, None, true, editable),
@@ -302,17 +325,18 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
                 let entity = actions::entity_ref(app, *reference);
                 let stable = match reference { ScriptEntityRef::Unassigned => None, ScriptEntityRef::Entity(id) | ScriptEntityRef::Missing(id) | ScriptEntityRef::Bound { stable_id: id, .. } => Some(*id) };
                 let missing_component = entity.is_some_and(|entity| field.component_type.is_some_and(|component| !actions::has_component(app, entity, component)));
+                let kind = field.component_type.map_or("Entity", |component| component.as_str());
                 let text = match (entity, stable) {
                     (Some(_), Some(id)) if missing_component => format!("Missing Component ({kind}, stable #{id})"),
                     (Some(entity), Some(id)) if field.component_type.is_some() => format!("{} (#{id}) · {kind}", actions::entity_name(app, entity)),
                     (Some(entity), _) => format!("{} (#{})", actions::entity_name(app, entity), me_scene::record_id(&app.world, entity)),
                     (_, Some(id)) => format!("Missing Entity (stable #{id})"),
-                    _ => format!("None ({})", field.component_type.map_or("Entity", |component| component.as_str())),
+                    _ => format!("None ({kind})"),
                 };
                 if editable && !state.locked_entities.contains(&target.entity.to_bits()) {
                     tree.get_mut(row).unwrap().name = assets::entity_drop_marker(target.entity);
                 }
-                picker(tree, state, row, &format!("ScriptField_Entity_{id}_{name}"), &text, missing_component || stable.is_some() && entity.is_none(), editable, Some(ic::CROSSHAIR));
+                picker(tree, state, row, &format!("ScriptField_Entity_{suffix}"), &text, missing_component || stable.is_some() && entity.is_none(), editable, Some(ic::CROSSHAIR));
                 locate(tree, entity.is_some());
             }
             Value::AssetRef { guid, path } => {
@@ -324,13 +348,12 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
                 if editable && !state.locked_entities.contains(&target.entity.to_bits()) {
                     tree.get_mut(row).unwrap().name = assets::asset_drop_marker(target.entity);
                 }
-                picker(tree, state, row, &format!("ScriptField_Asset_{id}_{name}"), &text, broken, editable, None);
+                picker(tree, state, row, &format!("ScriptField_Asset_{suffix}"), &text, broken, editable, None);
                 locate(tree, resolved.is_some());
             }
+            _ => unreachable!("script list items are scalar"),
         }
     }
-    button(tree, state, row, &format!("ScriptFieldReset_{id}_{name}"), "", Some(ic::ROTATE_CCW), Some(22.0), authored && changed);
-    if mismatch { button(tree, state, parent, &format!("ScriptFieldAdopt_{id}_{name}"), "Adopt Default", None, None, authored && !state.is_playing); }
 }
 
 fn property(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, kind: &str, narrow: bool, changed: bool, input_h: f32) -> UiNodeId {
@@ -541,6 +564,7 @@ pub(crate) fn asset_summary(tree: &mut UiTree, state: &EditorState, parent: UiNo
 }
 
 pub(crate) fn describe(value: &Value) -> String {
+    if let Some(len) = value.list_len() { return format!("{len} items"); }
     match value {
         Value::Str(string) => format!("{string:?}"),
         Value::Bool(value) => value.to_string(),
@@ -551,5 +575,6 @@ pub(crate) fn describe(value: &Value) -> String {
         Value::Color(value) => format!("{value:?}"),
         Value::EntityRef(value) => format!("{value:?}"),
         Value::AssetRef { path, .. } => path.clone(),
+        _ => unreachable!("script list size is reported above"),
     }
 }

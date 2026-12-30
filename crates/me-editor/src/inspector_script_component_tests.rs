@@ -44,7 +44,7 @@ fn setup() -> (Fixture, App, EditorState, Entity, Entity, Entity) {
 
 fn disabled_controller() -> CharacterController3D { CharacterController3D { enabled: false, ..Default::default() } }
 fn slot(slot_id: u32, path: &str) -> ScriptSlot { ScriptSlot { slot_id, script_path: path.into(), ..Default::default() } }
-fn field(owner: Entity, slot: u32, name: &str) -> FieldTarget { FieldTarget { entity: owner, slot, name: name.into(), axis: None } }
+fn field(owner: Entity, slot: u32, name: &str) -> FieldTarget { FieldTarget { entity: owner, slot, name: name.into(), axis: None, element: None } }
 fn saved(app: &App, owner: Entity, slot: u32, name: &str) -> Option<Value> { actions::saved(actions::slot(app, owner, slot).unwrap(), name).cloned() }
 fn undo_len(app: &App) -> usize { app.world.resource::<TransactionLog>().undo_len() }
 fn layout(app: &mut App, state: &EditorState) -> UiTree { layout_published_workspace(app, state, 1600.0, 1080.0) }

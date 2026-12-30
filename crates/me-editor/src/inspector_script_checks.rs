@@ -15,6 +15,8 @@ mod script_terminal_picker;
 mod typed_data;
 #[path = "inspector_script_component_tests.rs"]
 mod typed_component;
+#[path = "inspector_script_list_tests.rs"]
+mod lists;
 
 struct Fixture(PathBuf);
 
@@ -351,7 +353,7 @@ fn script_inspector_transactions_and_schema_failure_protection() {
     actions::finish_scrub(&mut state, &mut app);
     let edited = value(&app);
     assert_eq!(count(&app), base + 1);
-    let target = super::script_ui::FieldTarget { entity, slot: 1, name: "speed".into(), axis: None };
+    let target = super::script_ui::FieldTarget { entity, slot: 1, name: "speed".into(), axis: None, element: None };
     actions::begin_draft(&mut state, target, edited.as_ref().unwrap());
     actions::input_text(&mut state, "NaN");
     actions::commit_draft(&mut state, &mut app);
@@ -413,7 +415,7 @@ fn script_inspector_routes_picker_and_drag_drops() {
     assert_eq!(actions::slot(&app, entity, 2).unwrap().script_path, "assets/Behaviour.mjs");
     assert!(drop(&mut state, &mut app, "ScriptField_Asset_1_asset".into()));
     assert!(matches!(actions::saved(actions::slot(&app, entity, 1).unwrap(), "asset"), Some(ScriptFieldValue::AssetRef { guid: Some(_), .. })));
-    let target = super::script_ui::FieldTarget { entity, slot: 1, name: "target".into(), axis: None };
+    let target = super::script_ui::FieldTarget { entity, slot: 1, name: "target".into(), axis: None, element: None };
     assets::assign_entity(&mut state, &mut app, &target, Some(other));
     assert!(matches!(actions::saved(actions::slot(&app, entity, 1).unwrap(), "target"), Some(ScriptFieldValue::EntityRef(reference)) if reference.target(&app.world) == Some(other)));
 }
@@ -528,7 +530,7 @@ fn hierarchy_pointer_assigns_script_entity_reference_to_the_displayed_inspector(
     };
     let transactions = |app: &App| app.world.resource::<TransactionLog>().undo_len();
     let initial = transactions(&app);
-    let field_target = super::script_ui::FieldTarget { entity: owner, slot: 1, name: "target".into(), axis: None };
+    let field_target = super::script_ui::FieldTarget { entity: owner, slot: 1, name: "target".into(), axis: None, element: None };
     for candidate in [transient, no_transform] { assets::assign_entity(&mut state, &mut app, &field_target, Some(candidate)); }
     assert_eq!(target(&app, owner), None);
     assert_eq!(transactions(&app), initial);

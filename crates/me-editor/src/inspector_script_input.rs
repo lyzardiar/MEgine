@@ -95,8 +95,8 @@ fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
             }
         }
     } else if picker == Picker::Entity {
-        let Some((declared, _)) = popup.field.as_ref().and_then(|target| actions::field(state, app, target)) else { return out };
-        if declared.field_type != me_script::ScriptFieldType::Entity { return out; }
+        let Some((declared, value)) = popup.field.as_ref().and_then(|target| actions::field(state, app, target)) else { return out };
+        if !matches!(value, me_script::ScriptFieldValue::EntityRef(_)) { return out; }
         let mut entities: Vec<_> = app.world.query::<(Entity, &me_scene::SceneName)>().iter(&app.world)
             .filter(|&(entity, _)| actions::scene_owner(app, entity) && declared.component_type.is_none_or(|component| actions::has_component(app, entity, component)))
             .map(|(entity, name)| (entity, name.0.clone(), me_scene::record_id(&app.world, entity))).collect();

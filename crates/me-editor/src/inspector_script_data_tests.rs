@@ -42,7 +42,7 @@ fn setup() -> (Fixture, App, EditorState, Entity, AssetGuid) {
     (project, app, state, owner, guid)
 }
 
-fn target(entity: Entity) -> FieldTarget { FieldTarget { entity, slot: 1, name: "stats".into(), axis: None } }
+fn target(entity: Entity) -> FieldTarget { FieldTarget { entity, slot: 1, name: "stats".into(), axis: None, element: None } }
 fn saved(app: &App, owner: Entity) -> Option<Value> { actions::saved(actions::slot(app, owner, 1).unwrap(), "stats").cloned() }
 fn binding(guid: AssetGuid, path: &str) -> Value { Value::AssetRef { guid: Some(guid), path: path.into() } }
 

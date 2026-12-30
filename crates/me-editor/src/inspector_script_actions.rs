@@ -1,6 +1,6 @@
 //! Authored script slot edits and reversible Inspector previews.
 
-use super::{script_assets as assets, script_ui::{Draft, DraftTarget, FieldTarget, Picker, Popup, Preview}};
+use super::{script_assets as assets, script_ui::{Draft, DraftTarget, FieldTarget, ListElement, ListView, Picker, Popup, Preview}};
 use crate::state::{ColorTarget, EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_base::AssetGuid;
@@ -12,11 +12,22 @@ use std::time::Instant;
 impl FieldTarget {
     pub(crate) fn parse(entity: Entity, id: &str, prefix: &str) -> Option<Self> {
         let (slot, name) = id.strip_prefix(prefix)?.split_once('_')?;
-        Some(Self { entity, slot: slot.parse().ok()?, name: name.to_owned(), axis: None })
+        let (slot, element) = if let Some((slot, suffix)) = slot.split_once('~') {
+            let (revision, index) = suffix.split_once('~')?;
+            (slot, Some(ListElement { revision: revision.parse().ok()?, index: index.parse().ok()? }))
+        } else { (slot, None) };
+        Some(Self { entity, slot: slot.parse().ok()?, name: name.to_owned(), axis: None, element })
+    }
+
+    pub(super) fn suffix(&self) -> String {
+        match self.element {
+            Some(element) => format!("{}~{}~{}_{}", self.slot, element.revision, element.index, self.name),
+            None => format!("{}_{}", self.slot, self.name),
+        }
     }
 
     pub(crate) fn id(&self) -> String {
-        let mut id = format!("ScriptField_{}_{}", self.slot, self.name);
+        let mut id = format!("ScriptField_{}", self.suffix());
         if let Some(axis) = self.axis { id.push_str(["_X", "_Y", "_Z"][axis]); }
         id
     }
@@ -61,11 +72,48 @@ pub(crate) fn schema(state: &EditorState, slot: &ScriptSlot) -> Option<ScriptSch
     state.script_ui.schema(&state.project_root, slot.script_guid, &slot.script_path, None).result.ok()
 }
 
-pub(super) fn field(state: &EditorState, app: &App, target: &FieldTarget) -> Option<(ScriptFieldSchema, Value)> {
+fn declared_value<'a>(state: &EditorState, app: &'a App, target: &FieldTarget) -> Option<(&'a ScriptSlot, ScriptFieldSchema, Value)> {
     let slot = slot(app, target.entity, target.slot)?;
     let declared = schema(state, slot)?.fields.into_iter().find(|field| field.name == target.name)?;
     let value = saved(slot, &target.name).filter(|value| ScriptFieldType::of(value) == declared.field_type).unwrap_or(&declared.default).clone();
+    Some((slot, declared, value))
+}
+
+pub(super) fn list_revision(state: &EditorState, entity: Entity, slot: &ScriptSlot, name: &str, value: &Value) -> u64 {
+    let mut views = state.script_ui.list_views.borrow_mut();
+    let key = (entity, slot.slot_id, name.to_owned());
+    if let Some(view) = views.get(&key).filter(|view| list_view_matches(view, slot, value)) { return view.revision; }
+    let revision = state.script_ui.list_revision.get().checked_add(1).expect("Inspector list revisions exhausted");
+    state.script_ui.list_revision.set(revision);
+    views.insert(key, ListView { revision, script_guid: slot.script_guid, script_path: slot.script_path.clone(), value: value.clone() });
+    revision
+}
+
+fn list_view_matches(view: &ListView, slot: &ScriptSlot, value: &Value) -> bool {
+    view.script_guid == slot.script_guid && view.script_path == slot.script_path && &view.value == value
+}
+
+fn list_target_matches(state: &EditorState, target: &FieldTarget, element: ListElement, slot: &ScriptSlot, value: &Value) -> bool {
+    let views = state.script_ui.list_views.borrow();
+    views.get(&(target.entity, target.slot, target.name.clone()))
+        .is_some_and(|view| view.revision == element.revision && list_view_matches(view, slot, value))
+}
+
+pub(super) fn field(state: &EditorState, app: &App, target: &FieldTarget) -> Option<(ScriptFieldSchema, Value)> {
+    let (slot, declared, mut value) = declared_value(state, app, target)?;
+    if let Some(element) = target.element {
+        if !list_target_matches(state, target, element, slot, &value) { return None; }
+        value = value.list_get(element.index)?;
+    }
     Some((declared, value))
+}
+
+pub(super) fn list_editable(state: &EditorState, app: &App, entity: Entity) -> bool {
+    scene_owner(app, entity) && !state.locked_entities.contains(&entity.to_bits())
+}
+
+fn has_play_type_drift(state: &EditorState, target: &FieldTarget, slot: &ScriptSlot, declared: &ScriptFieldSchema) -> bool {
+    state.is_playing && saved(slot, &target.name).is_some_and(|value| ScriptFieldType::of(value) != declared.field_type)
 }
 
 fn commit(state: &mut EditorState, app: &mut App, entity: Entity, before: ScriptComponents, after: ScriptComponents, label: &str) {
@@ -119,18 +167,51 @@ fn write_value(slot: &mut ScriptSlot, name: &str, value: Option<Value>) {
     } else { slot.fields.retain(|field| field.name != name); }
 }
 
-pub(crate) fn set_field(state: &mut EditorState, app: &mut App, target: &FieldTarget, mut value: Option<Value>, label: &str) {
-    let Some((declared, _)) = field(state, app, target) else { return };
+pub(crate) fn set_field(state: &mut EditorState, app: &mut App, target: &FieldTarget, value: Option<Value>, label: &str) {
+    let Some((slot, declared, mut current)) = declared_value(state, app, target) else { return };
+    if has_play_type_drift(state, target, slot, &declared) { return; }
+    let value = if let Some(element) = target.element {
+        if !list_editable(state, app, target.entity) || !list_target_matches(state, target, element, slot, &current) { return; }
+        let Some(item) = value else { return };
+        if !current.list_set(element.index, item) { return; }
+        Some(current)
+    } else { value };
+    write_field(state, app, target, &declared, value, label);
+}
+
+fn write_field(state: &mut EditorState, app: &mut App, target: &FieldTarget, declared: &ScriptFieldSchema, mut value: Option<Value>, label: &str) {
     if let Some(schema) = &declared.data_schema {
         if state.is_playing || state.locked_entities.contains(&target.entity.to_bits()) { return; }
         if let Some(value) = &mut value && !super::script_data::accept(state, schema, value) { return; }
     }
-    if state.is_playing && slot(app, target.entity, target.slot).and_then(|slot| saved(slot, &target.name)).is_some_and(|value| ScriptFieldType::of(value) != declared.field_type) { return; }
     if value.as_ref().is_some_and(|value| ScriptFieldType::of(value) != declared.field_type) { return; }
     if value.is_some() && slot(app, target.entity, target.slot).and_then(|slot| saved(slot, &target.name)) == value.as_ref() { return; }
     if let (Some(component), Some(value)) = (declared.component_type, &value) && !require_component_reference(state, app, component, value) { return; }
     let value = value.filter(|value| *value != declared.default);
     edit_slot(state, app, target.entity, target.slot, label, |slots, index| write_value(&mut slots[index], &target.name, value));
+}
+
+#[derive(Clone, Copy)]
+enum ListEdit { Add, Remove, Up, Down }
+
+fn edit_list(state: &mut EditorState, app: &mut App, target: &FieldTarget, edit: ListEdit) {
+    let Some(element) = target.element else { return };
+    let Some((slot, declared, mut list)) = declared_value(state, app, target) else { return };
+    if !list_editable(state, app, target.entity) || has_play_type_drift(state, target, slot, &declared)
+        || !list_target_matches(state, target, element, slot, &list) { return; }
+    let Some(len) = list.list_len() else { return };
+    let index = element.index;
+    let (changed, label) = match edit {
+        ListEdit::Add if index == len && len < me_script::MAX_SCRIPT_LIST_LEN => {
+            let Some(element_type) = declared.field_type.element_type() else { return; };
+            (list.list_push(element_type.empty_value()), "add_script_list_item")
+        }
+        ListEdit::Remove => (list.list_remove(index), "remove_script_list_item"),
+        ListEdit::Up if index < len && index > 0 => (list.list_swap(index, index - 1), "move_script_list_item"),
+        ListEdit::Down if index < len && index + 1 < len => (list.list_swap(index, index + 1), "move_script_list_item"),
+        _ => return,
+    };
+    if changed { write_field(state, app, target, &declared, Some(list), label); }
 }
 
 fn parse_text(current: Value, axis: Option<usize>, input: &str) -> Option<(Value, bool)> {
@@ -233,16 +314,23 @@ fn target_for_control(state: &EditorState, app: &App, entity: Entity, id: &str) 
 pub(crate) fn begin_scrub(state: &mut EditorState, app: &App, id: &str, x: f32) -> bool {
     let Some(entity) = state.inspected_entity().filter(|&entity| scene_owner(app, entity)) else { return false };
     let Some((target, initial)) = target_for_control(state, app, entity, id) else { return false };
-    if state.is_playing && slot(app, entity, target.slot).and_then(|slot| saved(slot, &target.name)).is_some_and(|value| ScriptFieldType::of(value) != ScriptFieldType::of(&initial)) { return false; }
+    let Some((slot, declared, _)) = declared_value(state, app, &target) else { return false; };
+    if has_play_type_drift(state, &target, slot, &declared) || target.element.is_some() && !list_editable(state, app, entity) { return false; }
     if !matches!(initial, Value::I32(_) | Value::F32(_) | Value::Vec2(_) | Value::Vec3(_)) { return false; }
     focus(state, id);
-    state.script_ui.preview = Some(Preview { target, before: slots(app, entity), initial, start_x: Some(x) });
+    state.script_ui.preview = Some(Preview { target, before: slots(app, entity), initial, start_x: Some(x), pending: None });
     true
 }
 
 fn preview_value(state: &mut EditorState, app: &mut App, value: Value) {
     let Some(preview) = &state.script_ui.preview else { return };
     if !scene_owner(app, preview.target.entity) { return; }
+    if preview.target.element.is_some() {
+        if field(state, app, &preview.target).is_some() && list_editable(state, app, preview.target.entity) {
+            state.script_ui.preview.as_mut().unwrap().pending = Some(value);
+        }
+        return;
+    }
     let mut after = preview.before.clone();
     let Some(slot) = after.slots.iter_mut().find(|slot| slot.slot_id == preview.target.slot) else { return };
     if value != preview.initial { write_value(slot, &preview.target.name, Some(value)); }
@@ -278,6 +366,16 @@ pub(crate) fn finish_preview(state: &mut EditorState, app: &mut App, cancel: boo
     let entity = preview.target.entity;
     if app.world.get_entity(entity).is_err() { return true; }
     let cancel = cancel || !scene_owner(app, entity);
+    if preview.target.element.is_some() {
+        if !cancel && list_editable(state, app, entity) && field(state, app, &preview.target).is_some() {
+            if let Some(value) = preview.pending.filter(|value| *value != preview.initial) {
+                set_field(state, app, &preview.target, Some(value), "set_script_field");
+            } else if preview.start_x.is_some() {
+                begin_draft(state, preview.target, &preview.initial);
+            }
+        }
+        return true;
+    }
     let after = slots(app, entity);
     if after != preview.before {
         if !state.is_playing || cancel { app.world.entity_mut(entity).insert(preview.before.clone()); }
@@ -297,8 +395,11 @@ pub(crate) fn finish_scrub(state: &mut EditorState, app: &mut App) -> bool {
 }
 
 pub(crate) fn color(state: &EditorState, app: &App) -> [f32; 4] {
-    let Some(target) = state.script_ui.preview.as_ref().map(|preview| &preview.target) else { return [1.0; 4] };
-    match field(state, app, target) { Some((_, Value::Color(color))) => color, _ => [1.0; 4] }
+    let Some(preview) = state.script_ui.preview.as_ref() else { return [1.0; 4] };
+    match field(state, app, &preview.target) {
+        Some((_, Value::Color(color))) => if let Some(Value::Color(pending)) = &preview.pending { *pending } else { color },
+        _ => [1.0; 4],
+    }
 }
 
 pub(crate) fn apply_color(state: &mut EditorState, app: &mut App, color: [f32; 4]) {
@@ -308,14 +409,14 @@ pub(crate) fn apply_color(state: &mut EditorState, app: &mut App, color: [f32; 4
 pub(crate) fn begin_color(state: &mut EditorState, app: &App, target: FieldTarget, color: [f32; 4]) {
     state.color_target = Some(ColorTarget::ScriptField { slot_id: target.slot, field_name: target.name.clone() });
     state.open_menu = OpenMenu::ColorPicker;
-    state.script_ui.preview = Some(Preview { before: slots(app, target.entity), target, initial: Value::Color(color), start_x: None });
+    state.script_ui.preview = Some(Preview { before: slots(app, target.entity), target, initial: Value::Color(color), start_x: None, pending: None });
 }
 
 pub(crate) fn open_picker(state: &mut EditorState, app: &App, picker: Picker, anchor: &str, entity: Entity, slot: u32, field: Option<FieldTarget>) {
     if !require_scene_owner(state, app, entity) { return; }
     let data = if picker == Picker::Asset {
-        let Some((declared, _)) = field.as_ref().and_then(|target| self::field(state, app, target)) else { return };
-        if declared.field_type != ScriptFieldType::Asset || (state.is_playing && declared.data_schema.is_some()) { return; }
+        let Some((declared, value)) = field.as_ref().and_then(|target| self::field(state, app, target)) else { return };
+        if !matches!(value, Value::AssetRef { .. }) || (state.is_playing && declared.data_schema.is_some()) { return; }
         declared.data_schema.map(|schema| super::script_data::choices(state, schema))
     } else { None };
     state.close_menus();
@@ -354,9 +455,7 @@ fn reference_entity(app: &App, reference: ScriptEntityRef) -> Option<Entity> {
 pub(crate) fn entity_ref(app: &App, reference: ScriptEntityRef) -> Option<Entity> { reference_entity(app, reference) }
 
 pub(super) fn has_component(app: &App, entity: Entity, component: ScriptComponentType) -> bool {
-    match component {
-        ScriptComponentType::CharacterController3D => app.world.get::<me_physics::CharacterController3D>(entity).is_some(),
-    }
+    me_scene::has_script_component(&app.world, entity, component)
 }
 
 pub(super) fn require_component_reference(state: &mut EditorState, app: &App, component: ScriptComponentType, value: &Value) -> bool {
@@ -429,17 +528,24 @@ pub(crate) fn entity_name(app: &App, entity: Entity) -> String {
 }
 
 pub(crate) fn trigger_field(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) -> bool {
+    for (prefix, edit) in [("ScriptListAdd_", ListEdit::Add), ("ScriptListRemove_", ListEdit::Remove), ("ScriptListUp_", ListEdit::Up), ("ScriptListDown_", ListEdit::Down)] {
+        if let Some(target) = FieldTarget::parse(entity, id, prefix) {
+            edit_list(state, app, &target, edit);
+            return true;
+        }
+    }
     for (prefix, picker) in [("ScriptField_Asset_", Picker::Asset), ("ScriptField_Entity_", Picker::Entity)] {
         if let Some(target) = FieldTarget::parse(entity, id, prefix) {
             if field(state, app, &target).is_some() { open_picker(state, app, picker, id, entity, target.slot, Some(target)); }
             return true;
         }
     }
-    for (prefix, action) in [("ScriptFieldReset_", "reset"), ("ScriptFieldAdopt_", "adopt"), ("ScriptFieldPing_", "locate"), ("ScriptInc_", "+"), ("ScriptDec_", "-")] {
+    for (prefix, action) in [("ScriptFieldReset_", "reset"), ("ScriptListReset_", "list_reset"), ("ScriptFieldAdopt_", "adopt"), ("ScriptFieldPing_", "locate"), ("ScriptInc_", "+"), ("ScriptDec_", "-")] {
         let Some(target) = FieldTarget::parse(entity, id, prefix) else { continue };
         let Some((declared, value)) = field(state, app, &target) else { return true };
         match (action, value) {
             ("reset", _) => set_field(state, app, &target, None, "reset_script_field"),
+            ("list_reset", _) if target.element.is_none() && declared.field_type.element_type().is_some() && list_editable(state, app, entity) => set_field(state, app, &target, None, "reset_script_field"),
             ("adopt", _) if !state.is_playing => set_field(state, app, &target, None, "adopt_script_field"),
             ("locate", Value::EntityRef(reference)) => if let Some(entity) = reference_entity(app, reference) { super::script_console::reveal_entity(state, app, entity, None); },
             ("locate", Value::AssetRef { guid, path }) => if let Some(path) = super::script_data::resolve(state, declared.data_schema.as_deref(), guid, &path) { assets::locate(state, &state.rel_path(&path)); },
@@ -450,6 +556,7 @@ pub(crate) fn trigger_field(state: &mut EditorState, app: &mut App, entity: Enti
     }
     let Some((target, value)) = target_for_control(state, app, entity, id) else { return false };
     if !require_scene_owner(state, app, entity) { return true; }
+    if target.element.is_some() && !list_editable(state, app, entity) { return true; }
     match value {
         Value::Bool(value) => set_field(state, app, &target, Some(Value::Bool(!value)), "set_script_field"),
         Value::Color(value) => begin_color(state, app, target, value),

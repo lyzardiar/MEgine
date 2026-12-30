@@ -15,6 +15,20 @@ pub(crate) struct FieldTarget {
     pub slot: u32,
     pub name: String,
     pub axis: Option<usize>,
+    pub element: Option<ListElement>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ListElement {
+    pub revision: u64,
+    pub index: usize,
+}
+
+pub(super) struct ListView {
+    pub revision: u64,
+    pub script_guid: Option<AssetGuid>,
+    pub script_path: String,
+    pub value: ScriptFieldValue,
 }
 
 pub(crate) struct Draft {
@@ -34,6 +48,7 @@ pub(crate) struct Preview {
     pub before: ScriptComponents,
     pub initial: ScriptFieldValue,
     pub start_x: Option<f32>,
+    pub pending: Option<ScriptFieldValue>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +85,8 @@ pub(crate) struct ScriptUiState {
     pub context: Option<SlotKey>,
     pub keyboard: Option<String>,
     pub focus_order: RefCell<Vec<String>>,
+    pub(super) list_views: RefCell<HashMap<(Entity, u32, String), ListView>>,
+    pub(super) list_revision: Cell<u64>,
     pub copied: Option<me_script::ScriptSlot>,
     pub flash: Option<(String, Instant)>,
     pub reveal: Cell<Option<SlotKey>>,
