@@ -550,6 +550,8 @@ export interface ScriptHostApi {
   resetAnimatorTrigger(target: EntityId | null, name: string): void;
   /** Set the 2D Animator override weight for the next animation step. Finite values are clamped to [0, 1]. */
   setAnimatorOverrideWeight(target: EntityId | null, weight: number): void;
+  /** Set the live 3D Animator layer weight from the next fixed step. The index is zero-based in the authored Layers list. Finite weights are clamped to [0, 1]. Missing or unbound layers are ignored. */
+  setAnimatorLayerWeight3D(target: EntityId | null, layerIndex: number, weight: number): void;
   setAnimationPaused(target: EntityId | null, paused: boolean): void;
   /** Restart the target's current animation driver when this callback commits. */
   replayAnimation(target?: EntityId | null): void;

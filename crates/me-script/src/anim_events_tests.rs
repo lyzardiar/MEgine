@@ -9,6 +9,9 @@ struct Replays(Vec<Entity>);
 #[derive(Resource, Default)]
 struct OverrideWrites(Vec<(Entity, f64)>);
 
+#[derive(Resource, Default)]
+struct LayerWrites(Vec<(Entity, u32, f64)>);
+
 struct AnimationAdapter;
 
 impl ScriptHostAdapter for AnimationAdapter {
@@ -18,6 +21,7 @@ impl ScriptHostAdapter for AnimationAdapter {
         match command {
             ScriptRuntimeCommand::ReplayAnimation => world.get_resource_or_init::<Replays>().0.push(entity),
             ScriptRuntimeCommand::AnimatorOverrideWeight(weight) => world.get_resource_or_init::<OverrideWrites>().0.push((entity, weight)),
+            ScriptRuntimeCommand::AnimatorLayerWeight3D { layer_index, weight } => world.get_resource_or_init::<LayerWrites>().0.push((entity, layer_index, weight)),
             _ => {}
         }
     }
@@ -60,6 +64,44 @@ fn animator_override_weight_is_staged_with_animation_event_effects() {
     assert_eq!(writes[0], (player, f64::MAX));
     assert_eq!(writes[1].0, receiver);
     assert!(writes[1].1.is_nan());
+}
+
+#[test]
+fn animator_layer_weight_3d_is_staged_and_invalid_writes_roll_back() {
+    let project = Project::new();
+    project.write("assets/layers.js", r#"
+        export default {
+            marker(_, event, ctx) {
+                ctx.setAnimatorLayerWeight3D(event.playerEntityId, 1, 0);
+                ctx.setAnimatorLayerWeight3D(event.playerEntityId, 1, 0.5);
+                ctx.setAnimatorLayerWeight3D(ctx.entity, 0, 1);
+                ctx.setAnimatorLayerWeight3D(null, 0, 0.25);
+            },
+            rollback(_, event, ctx) {
+                ctx.setAnimatorLayerWeight3D(event.playerEntityId, 1, 1);
+                throw Error("rollback layer weight");
+            },
+            invalidIndex(_, event, ctx) {
+                ctx.setAnimatorLayerWeight3D(event.playerEntityId, 1, 1);
+                ctx.setAnimatorLayerWeight3D(event.playerEntityId, 1.5, 0.5);
+            },
+            invalidWeight(_, event, ctx) {
+                ctx.setAnimatorLayerWeight3D(event.playerEntityId, 1, 1);
+                ctx.setAnimatorLayerWeight3D(event.playerEntityId, 1, Infinity);
+            },
+        };
+    "#);
+    let mut app = app();
+    let player = app.world.spawn(LocalTransform::IDENTITY).id();
+    let receivers: [_; 4] = std::array::from_fn(|_| actor(&mut app.world, vec![slot(1, "assets/layers.js")]));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(AnimationAdapter)).unwrap();
+    let committed = dispatch(&mut app.world, receivers[0], player, "marker");
+    assert_eq!(committed.slots[0].outcome, SlotOutcome::Committed { ops: 3 });
+    for (receiver, hook) in receivers[1..].iter().zip(["rollback", "invalidIndex", "invalidWeight"]) {
+        let result = dispatch(&mut app.world, *receiver, player, hook);
+        assert!(matches!(result.slots[0].outcome, SlotOutcome::RolledBack { ops: 1, .. }), "{result:?}");
+    }
+    assert_eq!(app.world.resource::<LayerWrites>().0, [(player, 1, 0.0), (player, 1, 0.5), (receivers[0], 0, 1.0)]);
 }
 
 #[test]

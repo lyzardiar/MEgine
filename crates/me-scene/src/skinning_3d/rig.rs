@@ -178,6 +178,20 @@ pub(super) struct RigSnapshot {
     layer_indices: Vec<usize>,
 }
 
+pub(crate) fn set_runtime_layer_weight(world: &mut World, entity: Entity, layer_index: u32, weight: f64) {
+    if !weight.is_finite() { return; }
+    let Ok(row) = world.get_entity(entity) else { return; };
+    let Some(snapshot) = row.get::<RigSnapshot>() else { return; };
+    let Some(binding) = row.get::<SkinnedMesh3D>() else { return; };
+    let Some(assembly) = row.get::<Assembly>() else { return; };
+    if row.get::<SerializedRig3D>() != Some(&snapshot.authored) || !same_binding(&assembly.binding, binding) { return; }
+    let Ok(compiled_index) = snapshot.layer_indices.binary_search(&(layer_index as usize)) else { return; };
+    if let Some(mut rig) = world.get_mut::<AuthoredRigPlayback3D>(entity)
+        && let Some(layer) = rig.layers.layers.get_mut(compiled_index) {
+        layer.weight = weight.clamp(0.0, 1.0) as f32;
+    }
+}
+
 // Reserve unchanged layers before inheriting a clock from an edited slot. In particular,
 // removing layer 0 must not copy its time to a different layer using the same clip.
 fn previous_layers(before: &SerializedRig3D, next: &SerializedRig3D) -> Vec<Option<usize>> {

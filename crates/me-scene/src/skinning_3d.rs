@@ -20,7 +20,7 @@ mod rig;
 mod sync;
 
 pub use rig::{RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewCache3D, RigPreviewError3D, preview_rig_3d, rig_choices_3d, validate_rig_bindings_3d};
-pub(crate) use rig::validate_rig_bindings_for_skin_3d;
+pub(crate) use rig::{set_runtime_layer_weight, validate_rig_bindings_for_skin_3d};
 
 pub const UNRESOLVED_MESH: u32 = u32::MAX;
 const CACHE_BYTES: u64 = 4 * 1024 * 1024 * 1024;

@@ -543,6 +543,7 @@
             fireAnimatorTrigger: (target, name) => call(token, "setAnimatorTrigger", target, { name, value: true }),
             resetAnimatorTrigger: (target, name) => call(token, "setAnimatorTrigger", target, { name, value: false }),
             setAnimatorOverrideWeight: write("setAnimatorOverrideWeight"),
+            setAnimatorLayerWeight3D: (target, layerIndex, weight) => call(token, "setAnimatorLayerWeight3D", target, { layerIndex, weight }),
             setAnimationPaused: write("setAnimationPaused"),
             replayAnimation: (target = entity) => call(token, "replayAnimation", target, true),
             replayAnimationTracked: (target = entity) => call(token, "replayAnimationTracked", target, true),

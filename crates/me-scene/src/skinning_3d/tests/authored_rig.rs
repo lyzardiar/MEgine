@@ -82,6 +82,93 @@ fn authored_rig_keeps_distinct_clocks_when_layers_share_an_animation() {
 }
 
 #[test]
+fn authored_rig_runtime_layer_weights_are_isolated_and_reset_with_bindings() {
+    use me_script::{ScriptHostAdapter, ScriptRuntimeCommand};
+
+    let fixture = Fixture::new();
+    let source = fixture.model("WeightedLayers", 1.0);
+    let mut app = App::new();
+    app.add_plugin(me_anim::AnimPlugin);
+    app.world.resource_mut::<me_app::Time>().fixed_dt = 0.125;
+    let mut cooked = load_gltf_import(&mut app.world, &fixture.0, &source, 0).unwrap();
+    let skin = Arc::make_mut(&mut cooked).skin.as_mut().unwrap().as_mut().unwrap();
+    let mut layer_clip = skin.clips[0].clone();
+    layer_clip.source_animation_index = 1;
+    layer_clip.name = "LayerMove".into();
+    layer_clip.tracks[0].translation.as_mut().unwrap().values[1][0] = 4.0;
+    let root = skin.joints[0].clone();
+    skin.joints.push(me_asset::gltf_skin::CookedJoint { name: "OutsideMask".into(), parent: None, ..root.clone() });
+    skin.joints.push(me_asset::gltf_skin::CookedJoint { name: "UnkeyedChild".into(), parent: Some(0), ..root });
+    let track = |joint_index, end| {
+        let mut track = skin.clips[0].tracks[0].clone();
+        track.joint_index = joint_index;
+        track.translation.as_mut().unwrap().values[1] = end;
+        track
+    };
+    let outside_base = track(1, [2.0, 0.0, 0.0]);
+    let unkeyed_base = track(2, [0.0, 3.0, 0.0]);
+    layer_clip.tracks.push(track(1, [9.0, 0.0, 0.0]));
+    skin.clips[0].tracks.extend([outside_base, unkeyed_base]);
+    skin.clips.push(layer_clip);
+    stage_gltf_import(&mut app.world, &fixture.0, &source, 0, cooked);
+    let mask = RigAvatarMask3D { roots: vec![joint_ref(&["Root"])], inverted: false };
+    let layer = RigLayer3D { clip_key: "animation#1".into(), mask, weight: 0.25, ..Default::default() };
+    let fast = RigLayer3D { speed: 2.0, weight: 0.0, ..layer.clone() };
+    let invalid = RigLayer3D { clip_key: "animation#99".into(), ..Default::default() };
+    let config = SerializedRig3D { layers: vec![invalid, layer, fast], ..Default::default() };
+    let binding = SkinnedMesh3D { looping: false, ..binding(&source, 0.0) };
+    let entity = app.world.spawn((LocalTransform::IDENTITY, binding.clone(), config.clone())).id();
+    let peer = app.world.spawn((LocalTransform::IDENTITY, binding, config.clone())).id();
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    let snapshot = crate::PlayWorldSnapshot::capture(&mut app.world, "LayerPlay");
+    let authored_id = crate::record_keys::record_id(&app.world, entity);
+    let set = |world: &mut World, layer_index, weight| {
+        crate::SceneScriptHost.apply_runtime_command(world, entity, ScriptRuntimeCommand::AnimatorLayerWeight3D { layer_index, weight });
+    };
+    let weights = |world: &World, entity| runtime(world, entity).layers.layers.iter().map(|layer| layer.weight).collect::<Vec<_>>();
+    set(&mut app.world, 0, 1.0);
+    set(&mut app.world, u32::MAX, 1.0);
+    set(&mut app.world, 2, f64::NAN);
+    assert_eq!(weights(&app.world, entity), [0.25, 0.0]);
+    for (step, weight) in [0.0, 0.5, 1.0].into_iter().enumerate() {
+        let before = pose(&app.world, entity);
+        set(&mut app.world, 1, weight);
+        assert_eq!(pose(&app.world, entity), before);
+        app.tick_fixed_once();
+        let time = (step + 1) as f32 * 0.125;
+        assert_eq!(pose(&app.world, entity), time * (1.0 + 3.0 * weight as f32));
+        assert_eq!(pose(&app.world, peer), time * 1.75);
+        let palette = &app.world.get::<SkinMatrices>(entity).unwrap().palette;
+        assert_eq!(palette[1].cols[3][0], 2.0 * time);
+        assert_eq!(palette[2].cols[3][1], 3.0 * time);
+        let layers = &runtime(&app.world, entity).layers.layers;
+        assert_eq!([layers[0].time(), layers[1].time()], [time, time * 2.0]);
+    }
+    assert_eq!(app.world.get::<SerializedRig3D>(entity), Some(&config));
+    assert_eq!(weights(&app.world, peer), [0.25, 0.0]);
+
+    app.world.get_mut::<SerializedRig3D>(entity).unwrap().layers.swap(0, 2);
+    set(&mut app.world, 2, 1.0);
+    assert_eq!(weights(&app.world, entity), [1.0, 0.0]);
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    assert_eq!(weights(&app.world, entity), [0.0, 0.25]);
+    set(&mut app.world, 0, f64::MAX);
+    set(&mut app.world, 1, -1.0);
+    assert_eq!(weights(&app.world, entity), [1.0, 0.0]);
+
+    app.world.get_mut::<SkinnedMesh3D>(entity).unwrap().initial_time = 0.5;
+    set(&mut app.world, 1, 1.0);
+    assert_eq!(weights(&app.world, entity), [1.0, 0.0]);
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    assert_eq!(weights(&app.world, entity), [0.0, 0.25]);
+    set(&mut app.world, 1, 1.0);
+    let restored = snapshot.restore(&mut app.world)[&authored_id];
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    assert_eq!(weights(&app.world, restored), [0.25, 0.0]);
+    assert_eq!(app.world.get::<SerializedRig3D>(restored), Some(&config));
+}
+
+#[test]
 fn authored_rig_cache_follows_model_reimport_fixed_step_and_owner_edits() {
     let fixture = Fixture::new();
     let source = fixture.model("Cached", 1.0);

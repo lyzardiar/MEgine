@@ -117,6 +117,7 @@ pub enum ScriptRuntimeCommand {
     AnimatorBool(String, bool),
     AnimatorTrigger(String, bool),
     AnimatorOverrideWeight(f64),
+    AnimatorLayerWeight3D { layer_index: u32, weight: f64 },
     AnimationPaused(bool),
     ReplayAnimation,
     ReplayAnimationTracked(u64),
@@ -306,6 +307,15 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
             }
         }
         "setAnimatorOverrideWeight" => AnimatorOverrideWeight(value.as_number().ok_or_else(|| Exception::throw_type(ctx, "expected a number"))?),
+        "setAnimatorLayerWeight3D" => {
+            let settings = Object::from_js(ctx, value)?;
+            let layer_index = settings.get::<_, Value>("layerIndex")?.as_number()
+                .filter(|index| (0.0..=f64::from(u32::MAX)).contains(index) && index.fract() == 0.0)
+                .ok_or_else(|| Exception::throw_range(ctx, "expected a zero-based layer index"))? as u32;
+            let weight = settings.get::<_, Value>("weight")?.as_number().ok_or_else(|| Exception::throw_type(ctx, "expected a number"))?;
+            if !weight.is_finite() { return Err(Exception::throw_range(ctx, "weight must be finite")); }
+            AnimatorLayerWeight3D { layer_index, weight }
+        }
         "setAnimationPaused" => AnimationPaused(boolean(&value)?),
         "replayAnimation" => ReplayAnimation,
         "setLightIntensity2D" => LightIntensity2D(number(&value, 0.0, 64.0)?),

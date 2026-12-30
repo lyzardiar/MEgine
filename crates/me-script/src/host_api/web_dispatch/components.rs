@@ -163,6 +163,7 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
             }
         }
         "setAnimatorOverrideWeight" => AnimatorOverrideWeight(value.as_f64().ok_or_else(|| type_error("expected a number"))?),
+        "setAnimatorLayerWeight3D" => AnimatorLayerWeight3D { layer_index: u32_value(&get(value, "layerIndex")?)?, weight: number(&get(value, "weight")?)? },
         "setAnimationPaused" => AnimationPaused(boolean(value)?),
         "replayAnimation" => ReplayAnimation,
         "setLightIntensity2D" => LightIntensity2D(interval(0.0, 64.0)?),
