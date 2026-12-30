@@ -147,6 +147,12 @@ fn replay(output: &Path, root: &Path, report: &mut Value) -> Result {
     let reopened = editor.select(&name)?;
     require(binding(&editor, reopened, asset.guid)? == geometry, "Reopen changed the ground collider or model binding")?;
     let ray_height = ray_height(&mut editor, reopened, &geometry)?;
+    let outlines = crate::physics_3d::scene_outlines(&editor.app, &editor.state);
+    let mut coverage = [false; 4];
+    for line in outlines.iter().filter(|line| line.selected).take(512) {
+        coverage[usize::from(line.center.x > 0.0) + 2 * usize::from(line.center.z > 0.0)] = true;
+    }
+    require(coverage == [true; 4], "Selected terrain wireframe does not span all four quadrants")?;
     require(fs::read(&source)? == original_source && fs::read(&source_meta)? == original_source_meta
         && fs::read(&model)? == glb && fs::read(&sidecar)? == meta, "Replay changed an input asset or generated file after placement")?;
 
@@ -164,9 +170,9 @@ fn replay(output: &Path, root: &Path, report: &mut Value) -> Result {
     game.save(output.join("04-game.png"))?;
     report["captures"].as_array_mut().unwrap().push(json!("04-game.png"));
     report["stats"] = json!({"cells": CELLS, "vertices": (CELLS + 1).pow(2), "triangles": 2 * CELLS.pow(2),
-        "trees": trees, "model_guid": asset.guid.to_string(), "ray_height_m": ray_height, "preview_pixels": pixels});
+        "trees": trees, "model_guid": asset.guid.to_string(), "ray_height_m": ray_height, "preview_pixels": pixels, "outline_segments": outlines.len()});
     report["checks"] = json!({"native_inspector": true, "prepare_no_asset_write": true, "single_scene_transaction": true,
-        "undo_redo": true, "saved_reopened": true, "collider_raycast": true, "render_binding": true, "mesh_inspector": true});
+        "undo_redo": true, "saved_reopened": true, "collider_raycast": true, "render_binding": true, "mesh_inspector": true, "wire_coverage": true});
     Ok(())
 }
 
@@ -256,14 +262,17 @@ fn binding(editor: &Editor, entity: Entity, guid: AssetGuid) -> Result<ColliderG
 
 fn ray_height(editor: &mut Editor, entity: Entity, geometry: &ColliderGeometry3D) -> Result<f32> {
     let ColliderGeometry3D::TriMesh { vertices, indices } = geometry else { return Err("Expected terrain TriMesh".into()); };
-    let triangle = indices[CELLS * CELLS + CELLS];
-    let [a, b, c] = triangle.map(|index| Vec3::from_array(vertices[index as usize]));
-    let point = (a + b + c) / 3.0;
     sync_bodies_and_colliders_3d(&mut editor.app.world);
     let physics = editor.app.world.get_resource::<PhysicsWorld3D>().ok_or("PhysicsWorld3D is unavailable")?;
-    let hit = physics.raycast(point + Vec3::Y * 20.0, -Vec3::Y, 40.0).ok_or("Downward ray missed the reopened terrain")?;
-    require(hit.entity == Some(entity) && hit.point.distance(point) < 0.001, "Downward ray did not match the reopened terrain surface")?;
-    Ok(hit.point.y)
+    let sample = |face: usize| -> Result<f32> {
+        let [a, b, c] = indices[face].map(|index| Vec3::from_array(vertices[index as usize]));
+        let point = (a + b + c) / 3.0;
+        let hit = physics.raycast(point + Vec3::Y * 20.0, -Vec3::Y, 40.0).ok_or("Downward ray missed the reopened terrain")?;
+        require(hit.entity == Some(entity) && hit.point.distance(point) < 0.001, "Downward ray did not match the reopened terrain surface")?;
+        Ok(hit.point.y)
+    };
+    for corner in [0, 2 * CELLS - 1, indices.len() - 2 * CELLS, indices.len() - 1] { sample(corner)?; }
+    sample(CELLS * CELLS + CELLS)
 }
 
 fn require(condition: bool, message: impl Into<String>) -> Result {

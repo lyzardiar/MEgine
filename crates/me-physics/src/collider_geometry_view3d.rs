@@ -122,7 +122,14 @@ mod runtime {
             match shape.as_typed_shape() {
                 TypedShape::TriMesh(mesh) => {
                     let mut seen = HashSet::new();
-                    for &[a, b, c] in mesh.indices() {
+                    let faces = mesh.indices();
+                    let spread = faces.len() > 1 && faces.len() > (self.limit - self.lines.len()) / 3;
+                    let slots = if spread { faces.len().next_power_of_two() } else { faces.len() };
+                    // A prefix of row-major faces hides the far side of a terrain. Odd multiplication
+                    // permutes the power-of-two range; reversed low bits spread even a short GPU prefix.
+                    for i in 0..slots {
+                        let index = if spread { i.wrapping_mul(0x9e37_79b9).reverse_bits() >> (slots - 1).leading_zeros() } else { i };
+                        let Some(&[a, b, c]) = faces.get(index) else { continue; };
                         for (a, b) in [(a, b), (b, c), (c, a)] {
                             if seen.insert((a.min(b), a.max(b))) { self.add(pose, mesh.vertices()[a as usize], mesh.vertices()[b as usize]); }
                             if self.full() { return; }
@@ -229,6 +236,40 @@ mod tests {
         let changed = effective_collider_geometry_3d_result(world, entity).unwrap();
         assert_eq!(changed.ray_toi(origin, Vec3::NEG_Z, 3.0), None);
         assert_eq!(changed.ray_toi(origin - Vec3::X * 8.0, Vec3::NEG_Z, 3.0), Some(2.0));
+    }
+
+    #[test]
+    fn budgeted_terrain_wires_cover_the_grid_without_duplicate_edges() {
+        for cells in [31u32, 32, 64, 128] {
+            let mut world = World::new();
+            let stride = cells + 1;
+            let vertices = (0..stride * stride).map(|i| [(i % stride) as f32, 0.0, (i / stride) as f32]).collect();
+            let indices = (0..cells * cells).flat_map(|i| {
+                let a = i + i / cells;
+                [[a, a + stride, a + 1], [a + 1, a + stride, a + stride + 1]]
+            }).collect();
+            let entity = world.spawn((Collider3D::default(), ColliderGeometry3D::TriMesh { vertices, indices }, LocalTransform::IDENTITY)).id();
+            let geometry = effective_collider_geometry_3d_result(&world, entity).unwrap();
+            let lines = geometry.wire_segments(2048);
+            assert_eq!(lines.len(), 2048);
+            assert_eq!(geometry.wire_segments(512), lines[..512]);
+            let mut seen = std::collections::HashSet::new();
+            let mut coverage = [false; 16];
+            for (i, line) in lines.iter().enumerate() {
+                let mut endpoints = line.map(|p| p.z as u32 * stride + p.x as u32);
+                endpoints.sort_unstable();
+                assert!(seen.insert(endpoints));
+                if i < 512 {
+                    let p = (line[0] + line[1]) * (2.0 / cells as f32);
+                    coverage[p.z.min(3.0) as usize * 4 + p.x.min(3.0) as usize] = true;
+                }
+            }
+            assert_eq!(coverage, [true; 16], "{cells} cells");
+            if cells == 31 {
+                let edges = (cells * (3 * cells + 2)) as usize;
+                assert_eq!(geometry.wire_segments(edges + 1).len(), edges);
+            }
+        }
     }
 
     #[test]
