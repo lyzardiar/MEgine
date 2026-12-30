@@ -134,6 +134,7 @@ fn counters_are_opt_in_and_exit_samples_see_teardown() {
     })).unwrap()).unwrap();
     let mut replay = ReplaySample::load(&input).unwrap();
     let mut world = World::new();
+    let baseline = world.entity_count();
     world.spawn(SceneName("Node".into()));
     let unnamed = world.spawn_empty().id();
     assert!(!replay.counter_frame(0));
@@ -144,15 +145,16 @@ fn counters_are_opt_in_and_exit_samples_see_teardown() {
     replay.sample(&mut world, 2, 2, Some(counters)).unwrap();
     replay.finish().unwrap();
     replay.queue_exit(&mut world).unwrap();
+    assert_eq!(world.entity_count(), baseline + 2);
     world.despawn(unnamed);
     finish_exit(&mut world).unwrap();
     finish_exit(&mut world).unwrap();
     let rows: Vec<Value> = fs::read_to_string(output).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(rows.len(), 3);
     assert!(rows[0].get("counters").is_none());
-    assert_eq!(rows[1]["counters"]["world_entities"], 2);
+    assert_eq!(rows[1]["counters"]["world_entities"], baseline + 2);
     assert_eq!(rows[2]["kind"], "exit");
-    assert_eq!(rows[2]["counters"]["world_entities"], 1);
+    assert_eq!(rows[2]["counters"]["world_entities"], baseline + 1);
     assert!(rows[2]["counters"]["render"].is_null());
     assert!(rows[2]["counters"]["scripts"].is_null());
 }

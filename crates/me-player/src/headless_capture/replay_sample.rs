@@ -150,7 +150,7 @@ impl ReplaySample {
     pub(super) fn queue_exit(mut self, world: &mut World) -> Result<(), String> {
         if self.plan.counter_frames.is_empty() { return Ok(()); }
         let writer = self.writer.take().ok_or("missing replay counter samples")?;
-        world.insert_resource(ExitSample { output: self.output, writer });
+        world.insert_non_send(ExitSample { output: self.output, writer });
         Ok(())
     }
 

@@ -1,5 +1,5 @@
 use crate::audio_session;
-use me_ecs::{Resource, World, bevy_ecs};
+use me_ecs::World;
 use me_render::SceneRenderer;
 use serde_json::{Value, json};
 use std::{fs::File, io::{BufWriter, Write}, path::PathBuf};
@@ -20,7 +20,7 @@ pub(super) fn snapshot(world: &World, renderer: Option<&SceneRenderer>) -> Value
             "render_texture_active": texture_active, "render_texture_reserved": texture_reserved })
     });
     json!({
-        "schema": 1, "world_entities": world.entities().len(), "scripts": scripts,
+        "schema": 1, "world_entities": world.entity_count(), "scripts": scripts,
         "audio_mounted": audio_mounted, "audio_playback": audio,
         "shared_audio": audio_mounted.then(|| {
             let stats = shared.unwrap_or_default();
@@ -30,14 +30,14 @@ pub(super) fn snapshot(world: &World, renderer: Option<&SceneRenderer>) -> Value
     })
 }
 
-#[derive(Resource)]
+// A Bevy Resource would spawn an entity and bias the exit count.
 pub(super) struct ExitSample {
     pub(super) output: PathBuf,
     pub(super) writer: BufWriter<File>,
 }
 
 pub(super) fn finish_exit(world: &mut World) -> Result<(), String> {
-    let Some(mut sample) = world.remove_resource::<ExitSample>() else { return Ok(()); };
+    let Some(mut sample) = world.remove_non_send::<ExitSample>() else { return Ok(()); };
     let value = json!({ "kind": "exit", "counters": snapshot(world, None) });
     serde_json::to_writer(&mut sample.writer, &value).map_err(|err| format!("encode replay exit sample: {err}"))?;
     sample.writer.write_all(b"\n").and_then(|()| sample.writer.flush())
