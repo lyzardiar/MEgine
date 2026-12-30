@@ -31,6 +31,27 @@ pub struct RegisteredPrefabSource {
     pub nested_issue: Option<NestedPrefabIssue>,
 }
 
+impl RegisteredPrefabSource {
+    /// Unique transitive sources, in canonical project path order, excluding this asset.
+    pub fn dependencies(&self) -> impl Iterator<Item = &me_asset::PrefabAssetLocation> {
+        self.revisions().into_iter().flat_map(|entries| entries.values().map(|(location, _)| location))
+    }
+
+    /// Validate the files and sidecars used to compute the effective template.
+    pub fn check_dependencies(&self, index: &PrefabAssetIndex) -> std::io::Result<()> {
+        if let Some(revisions) = self.revisions() { nested::check_dependencies(index, revisions)?; }
+        Ok(())
+    }
+
+    pub fn dependency_depth(&self) -> usize {
+        self.variant.as_ref().map(|variant| variant.depth).or_else(|| self.nested.as_ref().map(|nested| nested.depth)).unwrap_or(0)
+    }
+
+    pub(crate) fn revisions(&self) -> Option<&nested::Dependencies> {
+        self.variant.as_ref().map(|variant| variant.dependencies.as_ref()).or_else(|| self.nested.as_ref().map(|nested| &nested.dependencies))
+    }
+}
+
 #[derive(Clone, Resource, Default)]
 pub struct PrefabSourceRegistry {
     index: PrefabAssetIndex,
@@ -89,8 +110,15 @@ impl PrefabSourceRegistry {
 
     pub fn register(&mut self, source: &PrefabSourceRef) -> &RegisteredPrefabSource {
         if !self.entries.contains_key(source) {
-            let entry = self.read(source);
+            let entry = self.read(source, None);
             let key = identity_key(source);
+            if let Some(variant) = &entry.variant {
+                if let Some(nested) = &entry.nested { self.nested_documents.insert(key.clone(), nested.authored.clone()); }
+                else { self.nested_documents.remove(&key); }
+                self.known_variants.insert(key.clone(), (PrefabSourceRef::from(&variant.source), variant.document.base.clone()));
+            } else if let Some(issue) = &entry.variant_issue {
+                self.known_variants.insert(key.clone(), (issue.variant.clone(), issue.base.clone()));
+            }
             if let Some(issue) = &entry.nested_issue {
                 let key = (identity_key(&issue.parent), issue.position, identity_key(&issue.child), std::mem::discriminant(&issue.failure));
                 if self.diagnosed_nested.insert(key) {
@@ -98,15 +126,12 @@ impl PrefabSourceRegistry {
                     self.warnings.push(issue.to_string());
                 }
             } else if let Some(issue) = &entry.variant_issue {
-                self.known_variants.insert(key, (issue.variant.clone(), issue.base.clone()));
                 if self.diagnosed_variants.insert((identity_key(&issue.variant), issue.failure.clone())) {
                     tracing::warn!(%issue, "Prefab variant unavailable");
                     self.warnings.push(issue.to_string());
                 }
             } else if let Some(variant) = &entry.variant {
-                let source = PrefabSourceRef::from(&variant.source);
-                let identity = identity_key(&source);
-                self.known_variants.insert(key, (source, variant.document.base.clone()));
+                let identity = identity_key(&PrefabSourceRef::from(&variant.source));
                 for id in variant.orphan_keys.keys().copied() {
                     if self.diagnosed_orphans.insert((identity.clone(), id)) {
                         let warning = format!("Prefab variant {}: orphan member patch {id}", variant.source.relative);
@@ -158,7 +183,7 @@ impl PrefabSourceRegistry {
     }
 
     #[cfg(feature = "ron-format")]
-    fn read(&mut self, requested: &PrefabSourceRef) -> RegisteredPrefabSource {
+    pub(crate) fn read(&mut self, requested: &PrefabSourceRef, replacement: nested::Replacement<'_>) -> RegisteredPrefabSource {
         let key = identity_key(requested);
         let known = self.known_variants.get(&key).cloned();
         let known_nested = self.nested_documents.get(&key);
@@ -211,7 +236,7 @@ impl PrefabSourceRegistry {
                 return unavailable_source(state);
             }
         };
-        if let Some(base) = header.base { return read_variant(&self.index, requested, matched.source, header.schema_version, &base); }
+        if let Some(base) = header.base { return read_variant(&self.index, requested, matched.source, header.schema_version, &base, replacement); }
         if header.schema_version > SCENE_SCHEMA_VERSION {
             return unavailable_source(version_state(header.schema_version));
         }
@@ -236,7 +261,7 @@ impl PrefabSourceRegistry {
                 let failure = nested::NestedPrefabFailure::Mapping("nested parent requires a GUID".into());
                 return unavailable_nested(NestedPrefabIssue { parent, position, child, failure });
             }
-            return match nested::materialize(&self.index, &parent, template, None) {
+            return match nested::materialize(&self.index, &parent, template, replacement) {
                 Ok((nested, template)) => RegisteredPrefabSource { state, template: Some(template), variant: None, variant_issue: None, nested: Some(nested), nested_issue: None },
                 Err(issue) => unavailable_nested(issue),
             };
@@ -246,7 +271,7 @@ impl PrefabSourceRegistry {
     }
 
     #[cfg(not(feature = "ron-format"))]
-    fn read(&mut self, _requested: &PrefabSourceRef) -> RegisteredPrefabSource {
+    fn read(&mut self, _requested: &PrefabSourceRef, _replacement: nested::Replacement<'_>) -> RegisteredPrefabSource {
         unavailable(invalid_state("RON format disabled in this build"))
     }
 }

@@ -133,9 +133,9 @@ impl PrefabVariantDocument {
         Ok(())
     }
 
-    /// Apply presence before fields and keep authored keys even when the base has the same value.
+    /// Apply one layer to the effective immediate parent in its stable member space.
+    /// Presence precedes fields. Explicit equal-value patches remain authored.
     pub fn materialize(&self, base: &PrefabAsset) -> Result<MaterializedPrefabVariant, PrefabVariantError> {
-        if crate::prefab_instance::nested::has_links(base) { return Err(invalid("A Prefab with nested instances cannot be a Variant base")); }
         let mut document = self.clone();
         document.sort_and_validate()?;
         let mut template = upgrade_prefab(base.clone()).map_err(|error| invalid(error.to_string()))?;
@@ -150,9 +150,10 @@ impl PrefabVariantDocument {
             let id = patch.source_entity_id;
             let position = positions.get(&id).copied();
             let mut record = template.entities[position.unwrap_or(0)].clone();
+            let placement_root = id == root || record.prefab_link.as_ref().is_some_and(|link| link.instance_root_id == id);
             for field in &patch.fields {
                 let key = parse_key(field)?;
-                if key.is_root_placement(id == root) || (id == root && field.key == "rect_transform" && matches!(field.op, PrefabVariantOp::Remove)) {
+                if key.is_root_placement(placement_root) || (placement_root && field.key == "rect_transform" && matches!(field.op, PrefabVariantOp::Remove)) {
                     return Err(field_error(id, &field.key, "protected root placement"));
                 }
                 let value = match &field.op {
@@ -171,7 +172,7 @@ impl PrefabVariantDocument {
                 prefab_diff::validate_physics(&template.entities[position], &record).map_err(|error| field_error(id, "physics", error))?;
                 prefab_diff::validate_authored_changes(&template.entities[position], &record).map_err(|error| field_error(id, "component", error))?;
                 prefab_diff::normalize(&mut record);
-                if id == root && let Some(rect) = &mut record.rect_transform {
+                if placement_root && let Some(rect) = &mut record.rect_transform {
                     rect.anchored_position = template.entities[position].rect_transform.map_or([0.0; 2], |rect| rect.anchored_position);
                 }
                 template.entities[position] = record;

@@ -2,6 +2,8 @@
 
 mod references;
 mod registry;
+#[cfg(all(test, feature = "ron-format"))]
+mod variant_tests;
 #[cfg(feature = "ron-format")]
 use registry::Header;
 pub mod nested;

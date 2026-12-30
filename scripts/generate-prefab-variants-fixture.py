@@ -118,7 +118,7 @@ def truth():
     recovered = state("RYYCRM", "Base Variant Variant Instance Base Instance", local=["A3", "C2"], variant_color="Y")
     invalid = {
         "self-cycle": "PrefabVariantCycle", "two-cycle": "PrefabVariantCycle",
-        "variant-parent": "PrefabVariantParentNotBase", "illegal-path": "InvalidAsset", "wrong-version": "UnsupportedVersion",
+        "illegal-path": "InvalidAsset", "wrong-version": "UnsupportedVersion",
     }
     cases = {
         "PV-01": [step("baseline", op("open"), dict(baseline, check_identities=True))],
@@ -158,6 +158,9 @@ def truth():
             *[step(mode, op("inject_and_cook", fixture=mode),
                    dict(diagnostic=diagnostic, preserves_materialization=True, cook_nonzero=True, published_files_unchanged=True,
                         author_files_unchanged_by_cook=True)) for mode, diagnostic in invalid.items()],
+            step("variant-parent", op("inject_and_cook", fixture="variant-parent"),
+                 dict(baseline, check_identities=True, affected_slots=["A1", "A2", "A3"], base_chain=["V2", "B"],
+                      cook_nonzero=False, author_files_unchanged_by_cook=True)),
             step("old-prefab", op("regress", cases=["PF-AP-01", "PF-AP-02", "PF-AP-03", "PF-AP-04", "PF-AP-05", "PF-AP-06"]),
                  dict(passes=True, author_files_unchanged=True)),
         ],

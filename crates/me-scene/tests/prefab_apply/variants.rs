@@ -216,6 +216,64 @@ fn pv04_base_apply_propagates_only_uncovered_variant_keys() {
 }
 
 #[test]
+fn multilevel_apply_refreshes_through_an_uninstantiated_parent_and_reverts_to_it() {
+    let mut v = Variants::new();
+    let create = |name: &str, base: PrefabSourceRef| {
+        let document = PrefabVariantDocument { schema_version: PREFAB_VARIANT_SCHEMA_VERSION, name: name.into(), base, patches: Vec::new() };
+        me_asset::create_prefab_asset(&v.fixture.project, &format!("assets/Prefabs/{name}.prefab.ron"), document.to_ron().unwrap().as_bytes()).unwrap()
+    };
+    let middle = create("Middle", v.source.clone());
+    let leaf = create("Leaf", PrefabSourceRef::from(&middle));
+    let source = PrefabSourceRef::from(&leaf);
+    let mut registry = PrefabSourceRegistry::scan(&v.fixture.project).unwrap();
+    registry.register(&v.source);
+    registry.register(&v.sibling_source);
+    let template = registry.register(&source).template.clone().unwrap();
+    v.fixture.world.insert_resource(registry);
+    let inheriting = instantiate_linked_prefab(&mut v.fixture.world, &template, source.clone(), Vec3::X * 18.0).unwrap()[1];
+    let local = instantiate_linked_prefab(&mut v.fixture.world, &template, source.clone(), Vec3::X * 22.0).unwrap()[1];
+    let member = v.fixture.world.get::<PrefabInstanceNode>(inheriting).unwrap().source_entity_id;
+    let untouched = [middle.read_revision().unwrap(), leaf.read_revision().unwrap()];
+    let unrelated = fs::read(&v.sibling_path).unwrap();
+    v.fixture.field(v.left[1], "sprite.color", BLUE);
+    v.fixture.field(local, "sprite.color", BLUE);
+    let before = v.scene();
+    let preview = v.preview(field("sprite.color"));
+    assert_eq!(preview.affected_instances().len(), 4);
+    assert_eq!(preview.guarded_sources().count(), 4);
+    assert!(preview.guarded_sources().any(|item| item == PrefabSourceRef::from(&middle)));
+    let mut changed = untouched[0].0.clone();
+    changed.push(b'\n');
+    fs::write(&middle.path, changed).unwrap();
+    assert!(matches!(v.commit(&preview), Err(PrefabApplyError::Changed)));
+    assert_eq!(v.scene(), before);
+    assert_eq!(v.history(), (0, 0));
+    fs::write(&middle.path, &untouched[0].0).unwrap();
+    assert_eq!(v.commit(&preview).unwrap(), 1);
+    assert_eq!(v.color(inheriting), BLUE);
+    assert_eq!(v.fixture.keys(local), ["sprite.color"]);
+    assert_eq!([middle.read_revision().unwrap(), leaf.read_revision().unwrap()], untouched);
+    let applied = v.scene();
+    v.replay(false).unwrap();
+    assert_eq!(v.scene(), before);
+    v.replay(true).unwrap();
+    assert_eq!(v.scene(), applied);
+
+    let ancestor = fs::read(&v.variant_path).unwrap();
+    v.fixture.field(inheriting, "sprite.color", GREEN);
+    let preview = preview_prefab_apply(&mut v.fixture.world, &v.fixture.project, inheriting, field("sprite.color")).unwrap();
+    assert_eq!(preview.base_source(), &PrefabSourceRef::from(&middle));
+    assert_eq!(v.commit(&preview).unwrap(), 1);
+    let revert = preview_prefab_variant_revert(&mut v.fixture.world, &v.fixture.project, &source, Some(member), field("sprite.color")).unwrap();
+    assert_eq!(v.commit(&revert).unwrap(), 1);
+    assert_eq!(v.color(inheriting), BLUE);
+    assert_eq!(v.fixture.keys(local), ["sprite.color"]);
+    assert_eq!(middle.read_revision().unwrap(), untouched[0]);
+    assert_eq!(fs::read(&v.variant_path).unwrap(), ancestor);
+    assert_eq!(fs::read(&v.sibling_path).unwrap(), unrelated);
+}
+
+#[test]
 fn pv04_conflicts_keep_scene_source_and_history_position() {
     let mut v = Variants::new();
     let sprite = v.left[1];

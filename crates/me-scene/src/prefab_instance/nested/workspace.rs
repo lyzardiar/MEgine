@@ -74,19 +74,22 @@ impl NestedPrefabWorkspace {
     }
 
     fn resolve_in(&self, index: &PrefabAssetIndex) -> Result<(RegisteredNestedPrefab, PrefabAsset), String> {
-        let resolved = self.validate(index, self.draft.asset.clone(), None)?;
+        let resolved = self.validate(index, self.draft.asset.clone())?;
         let mut revisions = self.draft.revisions.lock().expect("workspace revisions");
         *revisions = checked_revisions(&resolved.0, &revisions)?;
         Ok(resolved)
     }
 
-    fn validate(&self, index: &PrefabAssetIndex, draft: PrefabAsset, replacement: Option<(&PrefabAssetLocation, &PrefabAsset, &Revision)>) -> Result<(RegisteredNestedPrefab, PrefabAsset), String> {
+    fn validate(&self, index: &PrefabAssetIndex, draft: PrefabAsset) -> Result<(RegisteredNestedPrefab, PrefabAsset), String> {
         let draft = upgrade_prefab(draft).map_err(|error| error.to_string())?;
-        materialize(index, &PrefabSourceRef::from(&self.location), draft, replacement).map_err(|error| error.to_string())
+        materialize(index, &PrefabSourceRef::from(&self.location), draft, None).map_err(|error| error.to_string())
     }
 
-    fn confirm_edit(&mut self, index: &PrefabAssetIndex, next: PrefabAsset, replacement: Option<(&PrefabAssetLocation, &PrefabAsset, &Revision)>) -> Result<(), String> {
-        let (info, next) = self.validate(index, next, replacement)?;
+    fn confirm_edit(&mut self, index: &PrefabAssetIndex, next: PrefabAsset, inserted: Option<&Dependencies>) -> Result<(), String> {
+        let (info, next) = self.validate(index, next)?;
+        if let Some(inserted) = inserted && inserted.iter().any(|(path, revision)| info.dependencies.get(path) != Some(revision)) {
+            return Err("Inserted Prefab or its dependencies changed during edit".into());
+        }
         let revisions = checked_revisions(&info, self.draft.revisions.get_mut().expect("workspace revisions"))?;
         self.commit(next, Some(revisions));
         Ok(())
@@ -257,13 +260,17 @@ impl NestedPrefabWorkspace {
         Ok(())
     }
 
-    /// Insert an ordinary child with fresh parent member IDs and empty local override keys.
+    /// Insert the effective child with fresh parent member IDs and empty local override keys.
     pub fn insert_position(&mut self, child: &PrefabSourceRef, host: u64, sibling_index: u32, translation: [f32; 3]) -> Result<u64, String> {
         let index = self.index()?;
         self.resolve_in(&index)?;
         let location = index.resolve_strict(child.guid, &child.path).map_err(|error| error.to_string())?;
         if location.guid.is_none() { return Err("Nested source requires a GUID".into()); }
-        let (child, revision) = ordinary_child(location).map_err(debug)?;
+        let (resolved, dependencies) = graph::resolve_base(&index, &PrefabSourceRef::from(&self.location), &PrefabSourceRef::from(location), None).map_err(|error| match error {
+            graph::GraphError::Base(reason) => debug(reason),
+            graph::GraphError::Nested(issue) => issue.to_string(),
+        })?;
+        let child = resolved.template;
         let mut next = self.draft.asset.clone();
         let mut reserved = self.reserved_ids.clone();
         let mut candidate = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos() as u64;
@@ -284,7 +291,7 @@ impl NestedPrefabWorkspace {
             next.entities.push(record);
         }
         place_position(&mut next, root, None, host, sibling_index)?;
-        self.confirm_edit(&index, next, Some((location, &child, &revision)))?;
+        self.confirm_edit(&index, next, Some(&dependencies))?;
         self.reserved_ids = reserved;
         Ok(root)
     }
@@ -297,17 +304,10 @@ impl NestedPrefabWorkspace {
             if let Some(link) = &mut record.prefab_link { link.source = info.positions[&link.instance_root_id].child.clone(); }
         }
         let bytes = ron::ser::to_string_pretty(&next, ron::ser::PrettyConfig::default()).map_err(|error| error.to_string())?.into_bytes();
-        let target = (self.location.clone(), self.revision.clone());
         let recheck = || {
             let index = PrefabAssetIndex::scan(&self.project).map_err(io::Error::other)?;
-            let revisions = info.dependencies.values().chain(std::iter::once(&target));
-            for (location, revision) in revisions {
-                let current = index.resolve_strict(location.guid, &location.relative).map_err(io::Error::other)?;
-                if current != location || current.read_revision()? != *revision {
-                    return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} changed during Prefab edit", location.relative)));
-                }
-            }
-            Ok(())
+            check_dependencies(&index, &info.dependencies)?;
+            check_revision(&index, &self.location, &self.revision)
         };
         if self.revision.0 != bytes {
             self.location.replace_for_apply_checked(&self.revision, &bytes, recheck).map_err(|error| error.to_string())?;
@@ -346,14 +346,17 @@ fn reachable_revisions(index: &PrefabAssetIndex, parent: &PrefabSourceRef, draft
     let mut revisions = Revisions::new();
     pending.extend(draft.entities.iter().filter_map(|record| record.prefab_link.as_ref()).map(|link| (1, link.source.clone())));
     while let Some((depth, source)) = pending.pop_front() {
-        let Some(guid) = source.guid else { continue; };
-        if source.path.is_empty() { continue; }
-        let Ok(location) = index.resolve_strict(Some(guid), &source.path) else { continue; };
+        let Ok(location) = index.resolve_strict(source.guid, &source.path) else { continue; };
+        let Some(guid) = location.guid else { continue; };
         if !seen.insert(guid) { continue; }
-        let Ok((child, revision)) = ordinary_child(location) else { continue; };
+        let Ok(revision) = read(location) else { continue; };
+        let Ok(document) = decode(&revision) else { continue; };
         revisions.insert(guid, Arc::new((location.clone(), revision)));
         if depth < MAX_NESTED_DEPTH {
-            pending.extend(child.entities.into_iter().filter_map(|record| record.prefab_link).map(|link| (depth + 1, link.source)));
+            match document {
+                Document::Prefab(child) => pending.extend(child.entities.into_iter().filter_map(|record| record.prefab_link).map(|link| (depth + 1, link.source))),
+                Document::Variant(variant) => pending.push_back((depth + 1, variant.base)),
+            }
         }
     }
     revisions

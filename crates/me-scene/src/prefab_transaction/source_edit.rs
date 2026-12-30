@@ -209,7 +209,7 @@ fn refresh_registered_sources(project: &Path, registry: &mut PrefabSourceRegistr
         let current = registry.register(source);
         let revisions_match = match (&current.variant, &expected.variant) {
             (None, None) => true,
-            (Some(current), Some(expected)) => current.source_revision == expected.source_revision && current.base_revision == expected.base_revision,
+            (Some(current), Some(expected)) => current.source_revision == expected.source_revision && current.dependencies == expected.dependencies,
             _ => false,
         };
         let nested_match = match (&current.nested, &expected.nested) {

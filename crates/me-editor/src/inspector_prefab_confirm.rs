@@ -121,8 +121,9 @@ fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> 
         for (entity, key) in &impact.removed_sibling_overrides {
             line(&format!("Removed on member #{entity} · {}", title(key)), pk::WARN);
         }
-        if preview.involves_nested_sources() {
-            line(&format!("Only the target is written · {} sources checked", preview.guarded_sources().count()), pk::MUTED);
+        let checked = preview.guarded_sources().count();
+        if preview.involves_nested_sources() || checked > 2 {
+            line(&format!("Only the target is written · {checked} sources checked"), pk::MUTED);
         }
         if preview.is_variant() || preview.involves_nested_sources() {
             line(&format!("{} linked instances in this scene", preview.affected_instances().len()), pk::HI);

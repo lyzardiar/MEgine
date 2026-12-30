@@ -62,7 +62,7 @@ fn registered_source<'a>(app: &'a App, node: &PrefabInstanceNode) -> Option<&'a 
 }
 
 fn has_nested_source(app: &App, node: &PrefabInstanceNode) -> bool {
-    registered_source(app, node).is_some_and(|source| source.nested.is_some() || source.nested_issue.is_some())
+    registered_source(app, node).is_some_and(|source| source.variant.is_none() && source.variant_issue.is_none() && (source.nested.is_some() || source.nested_issue.is_some()))
 }
 
 pub(crate) fn editable_instance_source(state: &EditorState, app: &App, entity: Entity) -> Option<(PathBuf, me_base::AssetGuid)> {
@@ -97,7 +97,12 @@ pub(crate) fn origin_label(app: &App, entity: Entity, key: &str) -> &'static str
 
 fn template_origin_label(app: &App, node: &PrefabInstanceNode, field: &PrefabFieldId) -> &'static str {
     if !resolved(node) { return "Stored"; }
-    if let Some(link) = registered_source(app, node).and_then(|source| source.nested.as_ref())
+    let source = registered_source(app, node);
+    if let Some(variant) = source.and_then(|source| source.variant.as_ref()) {
+        let effective = variant.effective_keys.get(&node.source_entity_id);
+        return if effective.is_some_and(|keys| keys.contains(field) || field.component_key().and_then(|key| key.parse().ok()).is_some_and(|key| keys.contains(&key))) { "Variant" } else { "Base" };
+    }
+    if let Some(link) = source.and_then(|source| source.nested.as_ref())
         .and_then(|nested| nested.authored.entities.iter().find(|record| record.stable_id == node.source_entity_id))
         .and_then(|record| record.prefab_link.as_ref()) {
         if node.source_entity_id == link.instance_root_id && field.is_root_placement(true)
@@ -105,14 +110,13 @@ fn template_origin_label(app: &App, node: &PrefabInstanceNode, field: &PrefabFie
             || field.component_key().is_some_and(|key| link.overridden_fields.contains(key)) { return "P"; }
         return "C";
     }
-    let effective = registered_source(app, node).and_then(|source| source.variant.as_ref())
-        .and_then(|variant| variant.effective_keys.get(&node.source_entity_id));
-    if effective.is_some_and(|keys| keys.contains(field) || field.component_key().and_then(|key| key.parse().ok()).is_some_and(|key| keys.contains(&key))) { "Variant" } else { "Base" }
+    "Base"
 }
 
 fn revert_target(app: &App, entity: Entity, node: &PrefabInstanceNode) -> String {
+    if prefab_ops::variant_base(app, node).is_some() { return "Variant".into(); }
     if let Some(position) = scene_position(&app.world, entity) { return format!("P / {}", position.name); }
-    if prefab_ops::variant_base(app, node).is_some() { "Variant".into() } else { "Prefab".into() }
+    "Prefab".into()
 }
 
 pub(super) fn base_path(app: &App, state: &EditorState, node: &PrefabInstanceNode) -> Option<PathBuf> {
@@ -286,7 +290,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     }
     space(tree, row, "PrefabBannerActions::gap1", if resolved(node) { 4.0 } else { 6.0 });
     if resolved(node) {
-        let revert_text = if position.is_some() { "Revert P" } else if compact { "Revert" } else { "Revert All" };
+        let revert_text = if position.is_some() && !is_variant { "Revert P" } else if compact { "Revert" } else { "Revert All" };
         button(tree, state, row, "PrefabRevertAllBtn", revert_text, None, [widths[1], 20.0], can_revert, false);
         space(tree, row, "PrefabBannerActions::gap2", 2.0);
         button(tree, state, row, "PrefabRevertMenuBtn", "", Some(ic::CHEVRON_DOWN), [widths[2], 20.0], can_revert, state.open_menu == OpenMenu::PrefabRevertAll);
@@ -342,18 +346,20 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     }
     if let Some(position) = position {
         wrapped_notice(tree, banner, "PrefabNestedPosition", &format!("{} · Position #{}", position.name, position.position_id), pk::HI, width, pad);
+        let target = if is_variant { "Base → Variant → Scene" } else { "P → Scene" };
+        let parent = if is_variant { "Variant" } else { "P" };
         if position.ancestry.len() < 2 {
-            if position.ancestry.len() == 1 { wrapped_notice(tree, banner, "PrefabNestedOrigin", "C → P → Scene", pk::PREFAB_BLUE, width, pad); }
-            wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {}", position.parent.path), pk::MUTED, width, pad);
+            if position.ancestry.len() == 1 { wrapped_notice(tree, banner, "PrefabNestedOrigin", &nested_origin(1, target), pk::PREFAB_BLUE, width, pad); }
+            wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("{parent}: {}", position.parent.path), pk::MUTED, width, pad);
             wrapped_notice(tree, banner, "PrefabNestedChildPath", &format!("C: {}", position.child.path), pk::MUTED, width, pad);
         } else {
-            let origin = nested_origin(position.ancestry.len(), "P → Scene");
+            let origin = nested_origin(position.ancestry.len(), target);
             wrapped_notice(tree, banner, "PrefabNestedOrigin", &origin, pk::PREFAB_BLUE, width, pad);
         }
         wide_button(tree, state, banner, "PrefabSelectNestedChildBtn", "Select C", width, pad, prefab_ops::nested_child_path(state, &position).is_some());
-        wide_button(tree, state, banner, "PrefabRevertNestedPositionBtn", "Revert Position Overrides to P", width, pad, prefab_ops::can_revert_position(state, app, node, &position));
+        wide_button(tree, state, banner, "PrefabRevertNestedPositionBtn", &format!("Revert Position Overrides to {parent}"), width, pad, prefab_ops::can_revert_position(state, app, node, &position));
         if position.ancestry.len() > 1 {
-            wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {}", position.parent.path), pk::MUTED, width, pad);
+            wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("{parent}: {}", position.parent.path), pk::MUTED, width, pad);
             for (index, hop) in position.ancestry.iter().enumerate() {
                 wrapped_notice(tree, banner, &format!("PrefabNestedHop{index}"), &nested_hop(index, hop), pk::MUTED, width, pad);
             }

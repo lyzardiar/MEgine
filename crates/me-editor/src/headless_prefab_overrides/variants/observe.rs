@@ -67,6 +67,7 @@ impl Snapshot {
         let mut assets = json!({});
         let mut variant_keys = json!({});
         let mut variant_color = Value::Null;
+        let mut v1_inherits_v2 = false;
         for (id, asset) in &truth.assets {
             let path = root.join(&asset.path);
             let sidecar = AssetMeta::sidecar_path(&path);
@@ -77,6 +78,7 @@ impl Snapshot {
             if id != "B" && path.try_exists()? {
                 // Inspect authored keys even when the resolver rejects the document version or its parent.
                 let variant: PrefabVariantDocument = ron::de::from_bytes(&fs::read(&path)?)?;
+                if id == "V1" { v1_inherits_v2 = variant.base == truth.asset("V2")?.source()?; }
                 let mut keys = Vec::new();
                 for patch in variant.patches {
                     require(patch.source_entity_id == truth.graphic.member, format!("{id} patches an unexpected member"))?;
@@ -136,7 +138,8 @@ impl Snapshot {
                         let tag_origin = origin_label(&editor.app, entity, "tag");
                         let resolved = matches!(link.source_state, PrefabSourceState::Resolved { .. });
                         let expected_tag_origin = if resolved { truth.graphic.tag_origin[&slot.source].as_str() } else { "Stored" };
-                        require(row.tag == truth.graphic.tags[&slot.source] && tag_origin == expected_tag_origin,
+                        let tag_source = if resolved && slot.source == "V1" && v1_inherits_v2 { "V2" } else { &slot.source };
+                        require(row.tag == truth.graphic.tags[tag_source] && tag_origin == expected_tag_origin,
                             format!("{} tag/origin changed: {:?} {tag_origin}", slot.slot, row.tag))?;
                         json!({"color": color, "color_origin": color_origin, "tag": row.tag, "tag_origin": tag_origin})
                     } else { Value::Null };

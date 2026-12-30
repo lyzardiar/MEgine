@@ -9,6 +9,9 @@ const ENABLED: &str = "assets/levels/Variant.mscene.ron";
 const DISABLED: &str = "assets/scenes/Disabled.mscene.ron";
 const BASE: &str = "assets/prefabs/Base.prefab.ron";
 const VARIANT: &str = "assets/prefabs/Variant.prefab.ron";
+const INNER: &str = "assets/prefabs/Inner.prefab.ron";
+const HOST: &str = "assets/prefabs/Host.prefab.ron";
+const OUTER: &str = "assets/prefabs/Outer.prefab.ron";
 const UNUSED: &str = "assets/prefabs/Unused.prefab.ron";
 const CORRUPT: &str = "assets/scenes/Corrupt.prefab.ron";
 const ORDINARY: &str = "assets/prefabs/Ordinary.prefab.ron";
@@ -46,6 +49,13 @@ fn write_settings(project: &Path, main_guid: me_base::AssetGuid, selected: &str,
         scenes: Some([(guid: {main_guid}, path: "{MAIN}"), (guid: {selected_guid}, path: "{selected}"),
                       (guid: {main_guid}, path: "{DISABLED}", enabled: false)]),
     )"#)).unwrap();
+}
+
+fn check_runtime_prefab(project: &Path, package: &Path, relative: &str) {
+    let original = project.join(relative);
+    let published = package.join(relative);
+    assert_eq!(fs::read(&published).unwrap(), fs::read(&original).unwrap(), "{relative}");
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&published)).unwrap(), fs::read(AssetMeta::sidecar_path(&original)).unwrap(), "{relative}.meta");
 }
 
 fn package_fingerprints(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, blake3::Hash>) {
@@ -105,10 +115,36 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
     sidecar(&project, CORRUPT, ImporterKind::Prefab);
     let disabled = linked(scene.clone(), 7, PrefabSourceRef { guid: Some(unused_meta.guid), path: UNUSED.into() });
     save_scene_ron(&project.join(DISABLED), &disabled).unwrap();
-    let selected = linked(scene.clone(), 11, PrefabSourceRef { guid: Some(variant_meta.guid), path: VARIANT.into() });
+    // A scene can also reach the same variant through a position and a second sparse layer.
+    let direct = PrefabSourceRef { guid: Some(variant_meta.guid), path: VARIANT.into() };
+    let tagged = |relative: &str, base, tag: &str| {
+        use me_scene::{prefab_diff::PrefabFieldValue, prefab_variant::{PrefabVariantDocument, PrefabVariantOp}};
+        let mut doc = PrefabVariantDocument { schema_version: SCENE_SCHEMA_VERSION, name: tag.into(), base, patches: Vec::new() };
+        doc.set_patch(1, &"tag".parse().unwrap(), Some(PrefabVariantOp::set(&PrefabFieldValue::new(&tag).unwrap()).unwrap())).unwrap();
+        let location = me_asset::create_prefab_asset(&project, relative, doc.to_ron().unwrap().as_bytes()).unwrap();
+        PrefabSourceRef::from(&location)
+    };
+    let inner = tagged(INNER, direct.clone(), "Inner");
+    let mut nested = scene.entities[0].clone();
+    nested.stable_id = 2;
+    nested.parent_id = Some(1);
+    nested.prefab_link = Some(SerializedPrefabLink { source: inner, instance_root_id: 2, source_entity_id: 1, overridden_fields: Default::default() });
+    let host = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Host".into(), entities: vec![scene.entities[0].clone(), nested.clone()] };
+    let host = me_asset::create_prefab_asset(&project, HOST, ron::to_string(&host).unwrap().as_bytes()).unwrap();
+    let outer = tagged(OUTER, PrefabSourceRef::from(&host), "Outer");
+    let mut selected = linked(scene.clone(), 11, direct);
+    let mut placement = linked(scene.clone(), 20, outer.clone());
+    placement.entities[0].sibling_index = 1;
+    selected.entities.extend(placement.entities);
+    nested.stable_id = 21;
+    nested.parent_id = Some(20);
+    nested.prefab_link = Some(SerializedPrefabLink { source: outer.clone(), instance_root_id: 20, source_entity_id: 2, overridden_fields: Default::default() });
+    selected.entities.push(nested);
     save_scene_ron(&project.join(ENABLED), &selected).unwrap();
     let selected_meta = sidecar(&project, ENABLED, ImporterKind::Scene);
     let mut main = linked(scene, 21, PrefabSourceRef { guid: Some(ordinary_meta.guid), path: ORDINARY.into() });
+    // Ordinary linked sources are also reconciled on Cook. Keep these local component decisions explicit.
+    main.entities[0].prefab_link.as_mut().unwrap().overridden_fields = ["ui_dropdown".into(), "ui_image".into(), "ui_text".into()].into();
     main.entities[0].ui_dropdown = Some(SerializedUiDropdown {
         options: vec![DropdownOption { text: "Fallback".into(), sprite_path: "assets/OptionalMissing.png".into(), ..Default::default() }],
         ..Default::default()
@@ -117,7 +153,7 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
     let scene_meta = sidecar(&project, MAIN, ImporterKind::Scene);
     write_settings(&project, scene_meta.guid, ENABLED, selected_meta.guid);
 
-    let watched = [PROJECT_FILE, BASE, VARIANT, UNUSED, CORRUPT, ORDINARY, MAIN, ENABLED, DISABLED, SPRITE, FONT].into_iter().flat_map(|relative| {
+    let watched = [PROJECT_FILE, BASE, VARIANT, INNER, HOST, OUTER, UNUSED, CORRUPT, ORDINARY, MAIN, ENABLED, DISABLED, SPRITE, FONT].into_iter().flat_map(|relative| {
         let path = project.join(relative);
         [path.clone(), AssetMeta::sidecar_path(&path)]
     }).filter(|path| path.is_file()).map(|path| (path.clone(), fs::read(path).unwrap())).collect::<Vec<_>>();
@@ -131,14 +167,23 @@ fn prefab_variant_cook_materializes_selected_ron_and_keeps_published_output_on_b
     let row = cooked.entities.iter().find(|row| row.stable_id == 11).unwrap();
     assert_eq!(row.ui_image.as_ref().unwrap().sprite_guid, Some(sprite.guid));
     assert_eq!(row.ui_text.as_ref().unwrap().font.as_ref().unwrap().guid, Some(font.guid));
+    assert_eq!(cooked.entities.iter().find(|row| row.stable_id == 20).unwrap().tag, "Outer");
+    let projected = cooked.entities.iter().find(|row| row.stable_id == 21).unwrap();
+    assert_eq!(projected.tag, "Inner");
+    assert_eq!(projected.ui_image.as_ref().unwrap().sprite_guid, Some(sprite.guid));
+    assert_eq!(projected.ui_text.as_ref().unwrap().font.as_ref().unwrap().guid, Some(font.guid));
     assert_eq!(load_scene_bin(&package.join(Path::new(MAIN).with_extension("bin"))).unwrap().entities, main.entities);
     for asset in [SPRITE, FONT] {
         assert_eq!(fs::read(package.join(asset)).unwrap(), fs::read(project.join(asset)).unwrap());
         assert!(AssetMeta::sidecar_path(&package.join(asset)).is_file());
     }
-    for asset in [BASE, VARIANT, UNUSED, CORRUPT, ORDINARY, DISABLED] {
-        assert!(!package.join(asset).exists() && !AssetMeta::sidecar_path(&package.join(asset)).exists());
-    }
+    // The native package retains dynamic Prefab sources independently of the frozen scene BIN.
+    for asset in [BASE, VARIANT, INNER, HOST, OUTER, ORDINARY, UNUSED, CORRUPT] { check_runtime_prefab(&project, &package, asset); }
+    let mut registry = me_scene::PrefabSourceRegistry::scan(&package).unwrap();
+    let runtime = registry.register(&outer);
+    assert_eq!(runtime.dependencies().count(), 4);
+    assert_eq!(runtime.template.as_ref().unwrap().entities[1].tag, projected.tag);
+    assert!(!package.join(DISABLED).exists() && !AssetMeta::sidecar_path(&package.join(DISABLED)).exists());
     assert!(!package.join(Path::new(DISABLED).with_extension("bin")).exists());
     let manifest = package.join("build-manifest.ron");
     let published_manifest = fs::read_to_string(&manifest).unwrap();
@@ -227,9 +272,7 @@ fn nested_prefab_cook_keeps_published_output_on_missing_child_and_cycle() {
     status(build(), true);
     let cooked = load_scene_bin(&package.join(Path::new(ENABLED).with_extension("bin"))).unwrap();
     assert_eq!(cooked.entities.iter().find(|record| record.stable_id == 11).unwrap().ui_image.as_ref().unwrap().color, blue);
-    for source in [PARENT, CHILD] {
-        assert!(!package.join(source).exists() && !AssetMeta::sidecar_path(&package.join(source)).exists());
-    }
+    for source in [PARENT, CHILD] { check_runtime_prefab(&project, &package, source); }
     assert_eq!(fs::read_to_string(project.join(PARENT)).unwrap(), parent_bytes);
     assert_eq!(fs::read_to_string(project.join(CHILD)).unwrap(), child_bytes);
     let mut published = BTreeMap::new();

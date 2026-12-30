@@ -21,7 +21,30 @@ pub(super) fn check(replay: &mut Replay<'_>, mode: &str) -> Result {
     replay.rescan()?;
     let registry = replay.editor.app.world.resource::<PrefabSourceRegistry>();
     let source = replay.truth.assets["P"].source();
-    let issue = registry.get(&source).and_then(|entry| entry.nested_issue.as_ref()).ok_or("rescan did not report a nested source failure")?.clone();
+    let entry = registry.get(&source).ok_or("missing parent Prefab")?;
+    if mode == "variant-source" {
+        let path = format!("{PACK}/Prefabs/V.prefab.ron");
+        let variant = PrefabSourceRef { guid: Some(AssetGuid::from_hash(path.as_bytes())), path };
+        let child = replay.truth.assets["C"].source();
+        let nested = entry.nested.as_ref().ok_or("missing nested variant positions")?;
+        let dependencies = entry.dependencies().map(PrefabSourceRef::from).collect::<Vec<_>>();
+        require(nested.positions.len() == 2 && nested.positions.values().all(|position| position.child == variant)
+            && dependencies.len() == 2 && dependencies.contains(&variant) && dependencies.contains(&child), "nested variant dependencies or positions changed")?;
+        require(scene_position(&replay.editor.app.world, selected).is_some_and(|position| position.issue.is_none() && position.child == variant)
+            && replay.editor.scene().entities == scene.entities, "empty variant changed nested materialization or lost its identity")?;
+        require(replay.fingerprints()? == injected && asset_pairs(&extra)? == extra_digest, "variant rescan changed author files")?;
+        replay.note("variant-source", json!({"positions": 2, "dependencies": dependencies, "additional_asset": extra_digest}));
+        fs::write(&parent, p_bytes)?;
+        for path in extra {
+            fs::remove_file(AssetMeta::sidecar_path(&path))?;
+            fs::remove_file(path)?;
+        }
+        replay.rescan()?;
+        require(replay.editor.entity(selected_id)? == selected && scene_position(&replay.editor.app.world, selected).is_some_and(|position| position.child == child && position.issue.is_none())
+            && replay.editor.scene().entities == scene.entities && replay.fingerprints()? == before, "restoring the original nested source changed the scene or authors")?;
+        return Ok(());
+    }
+    let issue = entry.nested_issue.as_ref().ok_or("rescan did not report a nested source failure")?.clone();
     let after_scan = replay.fingerprints()?;
     let text = replay.text(&["InspPrefabBanner", "PrefabSource", "PrefabNested", "PrefabOverridesBtn"]);
     replay.note("fault", json!({"mode": mode, "diagnostic": issue.to_string(), "position": issue.position, "parent": issue.parent, "child": issue.child,
@@ -29,7 +52,7 @@ pub(super) fn check(replay: &mut Replay<'_>, mode: &str) -> Result {
     let reason = match (&issue.failure, mode) {
         (Failure::Cycle(chain), "self-cycle") => chain.iter().map(|source| source.guid).collect::<Vec<_>>() == [source.guid, source.guid],
         (Failure::Cycle(chain), "two-cycle") => chain.iter().map(|source| source.guid).collect::<Vec<_>>() == [source.guid, Some(replay.truth.assets["C"].guid), source.guid],
-        (Failure::Depth, "depth") | (Failure::UnsupportedType, "variant-source") | (Failure::Missing, "missing")
+        (Failure::Depth, "depth") | (Failure::Missing, "missing")
         | (Failure::GuidConflict(_), "foreign-guid") | (Failure::InvalidPath(_), "illegal-path") | (Failure::Topology(_), "topology") => true,
         _ => false,
     };
@@ -40,10 +63,6 @@ pub(super) fn check(replay: &mut Replay<'_>, mode: &str) -> Result {
         "two-cycle" => (c, replay.truth.child_reference.target, source.clone()),
         "depth" => (depth_source(MAX_NESTED_DEPTH - 2), depth_member(MAX_NESTED_DEPTH - 1), depth_source(MAX_NESTED_DEPTH - 1)),
         "illegal-path" => (source.clone(), outer_position, PrefabSourceRef { guid: None, path: "../../outside.prefab.ron".into() }),
-        "variant-source" => {
-            let path = format!("{PACK}/Prefabs/V.prefab.ron");
-            (source.clone(), outer_position, PrefabSourceRef { guid: Some(AssetGuid::from_hash(path.as_bytes())), path })
-        }
         _ => (source.clone(), outer_position, c),
     };
     require(reason && issue.parent == expected_parent && issue.position == expected_position && issue.child == expected_child,

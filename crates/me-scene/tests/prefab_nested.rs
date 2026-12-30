@@ -547,7 +547,11 @@ fn nested_prefab_diagnostic_order_and_explicit_repair() {
         schema_version: SCENE_SCHEMA_VERSION, name: "Child variant".into(), base: other.clone(), patches: Vec::new(),
     };
     fs::write(&child_path, variant.to_ron().unwrap()).unwrap();
-    assert_eq!(inspect(), NestedPrefabFailure::UnsupportedType);
+    let mut registry = PrefabSourceRegistry::scan(project).unwrap();
+    let entry = registry.register(&parent);
+    assert_eq!(entry.nested.as_ref().unwrap().positions[&2].child, child);
+    assert_eq!(entry.dependencies().count(), 2);
+    assert_eq!(entry.dependency_depth(), 2);
     let mut cyclic_variant = me_scene::prefab_variant::PrefabVariantDocument { base: parent.clone(), ..variant };
     fs::write(&child_path, cyclic_variant.to_ron().unwrap()).unwrap();
     assert!(matches!(inspect(), NestedPrefabFailure::Cycle(chain) if chain.len() == 3));
@@ -574,5 +578,10 @@ fn nested_prefab_diagnostic_order_and_explicit_repair() {
     workspace.save().unwrap();
     assert_eq!(workspace.resolve().unwrap().0.positions.len(), 1);
     let mut registry = PrefabSourceRegistry::scan(project).unwrap();
-    assert_eq!(registry.register(&other).nested_issue.as_ref().unwrap().failure, NestedPrefabFailure::UnsupportedType);
+    let entry = registry.register(&other);
+    assert_eq!(entry.variant.as_ref().unwrap().base_chain.as_ref(), &[parent]);
+    let nested = entry.nested.as_ref().unwrap();
+    assert_eq!(nested.parent, other);
+    assert_eq!(nested.positions[&fresh_position].child, child);
+    assert_eq!(entry.dependencies().count(), 2);
 }

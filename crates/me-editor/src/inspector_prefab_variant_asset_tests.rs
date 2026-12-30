@@ -66,7 +66,7 @@ fn patched_variant(state: &mut EditorState) -> (std::path::PathBuf, PrefabFieldI
 }
 
 #[test]
-fn prefab_variant_asset_create_select_instantiate_and_reject_variant_parent() {
+fn prefab_variant_asset_create_select_and_instantiate_multiple_layers() {
     let (_stage, mut state) = fixture();
     let mut app = crate::build_editor_app(true);
     let base = state.selected_asset.clone().unwrap();
@@ -82,14 +82,37 @@ fn prefab_variant_asset_create_select_instantiate_and_reject_variant_parent() {
     assert!(doc.patches.is_empty());
     let guid = AssetMeta::read(&variant, &state.rel_path(&variant), me_asset::ImporterKind::Prefab).unwrap().guid;
     assert_ne!(guid, base_guid);
-    assert!(!creation(&state).0);
-    assert!(create(&mut state).is_err());
+    let parent_before = fs::read(&variant).unwrap();
+    let parent_meta = fs::read(AssetMeta::sidecar_path(&variant)).unwrap();
+    assert_eq!(creation(&state), (true, String::new()));
+    create(&mut state).unwrap();
+    let child = state.selected_asset.clone().unwrap();
+    let child_doc = PrefabVariantDocument::from_ron(&fs::read_to_string(&child).unwrap()).unwrap();
+    assert_eq!(child_doc.base, PrefabSourceRef { guid: Some(guid), path: state.rel_path(&variant) });
+    assert!(child_doc.patches.is_empty());
+    let child_guid = AssetMeta::read(&child, &state.rel_path(&child), me_asset::ImporterKind::Prefab).unwrap().guid;
+    assert_ne!(child_guid, guid);
+    assert_ne!(child_guid, base_guid);
+    let tree = layout(&app, &state);
+    assert!(find_rect(&tree, "PrefabVariantAsset::Ancestor1::0").is_some());
+    assert_eq!(fs::read(&variant).unwrap(), parent_before);
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&variant)).unwrap(), parent_meta);
     assert_eq!(fs::read(&base).unwrap(), PAYLOAD.as_bytes());
     assert_eq!(fs::read(AssetMeta::sidecar_path(&base)).unwrap(), base_meta);
     state.open_prefab_asset(&variant, &mut app, Vec3::ZERO).unwrap();
     let node = app.world.get::<PrefabInstanceNode>(state.selected.unwrap()).unwrap();
     assert_eq!(node.source.guid, Some(guid));
     assert_eq!(node.source_entity_id, 1);
+    state.open_prefab_asset(&child, &mut app, Vec3::ZERO).unwrap();
+    let node = app.world.get::<PrefabInstanceNode>(state.selected.unwrap()).unwrap();
+    assert_eq!(node.source.guid, Some(child_guid));
+    assert_eq!(node.source_entity_id, 1);
+    let instance = node.instance_root;
+    control_actions::inspect_asset(&mut state, base);
+    assert!(control_actions::handle_unity_command("AssetFindRefsBtn", &mut state, &mut app, None));
+    let hits = crate::asset_db::scene_refs::entities(&app, &state).unwrap();
+    let inherited: Vec<_> = hits.into_iter().filter(|&entity| app.world.get::<PrefabInstanceNode>(entity).is_some_and(|link| link.instance_root == instance)).collect();
+    assert_eq!(inherited, [instance]);
 }
 
 #[test]

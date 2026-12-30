@@ -7,7 +7,7 @@ use std::{fs, path::Path, process::Command, sync::Arc};
 use winit::keyboard::KeyCode;
 
 pub(super) fn diagnostic_in(value: &Value) -> Option<&'static str> {
-    const CODES: &[&str] = &["PrefabVariantCycle", "PrefabVariantParentNotBase", "UnsupportedVersion", "GuidConflict", "MissingAsset", "InvalidAsset"];
+    const CODES: &[&str] = &["PrefabVariantCycle", "UnsupportedVersion", "GuidConflict", "MissingAsset", "InvalidAsset"];
     let text = value.as_str()?;
     if text.contains("Prefab AssetGuid mismatch") { return Some("GuidConflict"); }
     CODES.iter().copied().find(|code| text.contains(code))
@@ -60,7 +60,7 @@ pub(super) fn history_conflict(truth: &Truth, editor: &mut Editor, op: &Value, e
 
 pub(super) fn verify(replay: &mut Replay<'_>, root: &Path, output: &Path, cli: &Path, gpu: Arc<GpuDevice>) -> Result {
     let truth = replay.truth;
-    for mode in ["self-cycle", "two-cycle", "variant-parent", "illegal-path", "wrong-version"] {
+    for mode in ["self-cycle", "two-cycle", "illegal-path", "wrong-version", "variant-parent"] {
         let case = output.join(mode);
         let project = case.join("project");
         stage(truth, root, &project)?;
@@ -70,6 +70,18 @@ pub(super) fn verify(replay: &mut Replay<'_>, root: &Path, output: &Path, cli: &
             let fixture = string(op, "fixture")?;
             inject(truth, &project, fixture)?;
             super::rescan(editor);
+            if fixture == "variant-parent" {
+                let entry = editor.app.world.resource::<me_scene::PrefabSourceRegistry>().get(&truth.asset("V1")?.source()?).ok_or("missing V1")?;
+                let chain = &entry.variant.as_ref().ok_or("V1 did not resolve")?.base_chain;
+                let expected = [truth.asset("V2")?.source()?, truth.asset("B")?.source()?];
+                require(chain.as_ref() == expected && entry.dependencies().count() == 2, "V1 did not inherit V2 and B")?;
+                extra["base_chain"] = json!(chain.iter().map(|source| truth.assets.iter().find(|(_, asset)| asset.path == source.path).map(|(id, _)| id)).collect::<Vec<_>>());
+                let before = Snapshot::read(truth, editor)?;
+                extra["cook"] = cli_run(cli, &project, "cook", &[])?;
+                extra["cook_nonzero"] = json!(extra["cook"]["exit_code"] != 0);
+                extra["author_files_unchanged_by_cook"] = json!(Snapshot::read(truth, editor)?.unchanged(&before).is_ok());
+                return Ok(());
+            }
             let published = case.join("published");
             let cache = project.join("Library/Cache");
             for dir in [&published, &cache] {
@@ -97,7 +109,7 @@ pub(super) fn verify(replay: &mut Replay<'_>, root: &Path, output: &Path, cli: &
                 let expected = string(&truth.step("PV-07", mode)?.expect, "diagnostic")?;
                 let expected_base = match fixture {
                     "self-cycle" => truth.asset("V1")?.path.as_str(),
-                    "two-cycle" | "variant-parent" => truth.asset("V2")?.path.as_str(),
+                    "two-cycle" => truth.asset("V2")?.path.as_str(),
                     "illegal-path" => "../../outside.prefab.ron",
                     _ => truth.asset("B")?.path.as_str(),
                 };
@@ -137,7 +149,7 @@ fn inject(truth: &Truth, project: &Path, mode: &str) -> Result {
         "wrong-version" => document.schema_version = 999,
         _ => return Err(format!("unknown invalid-chain fixture {mode}").into()),
     }
-    // Serialize the injected document without authoring validation, to exercise the reader's rejection path.
+    // Write fixture documents directly, including intentionally invalid versions.
     fs::write(path, ron::ser::to_string_pretty(&document, ron::ser::PrettyConfig::default())?)?;
     Ok(())
 }

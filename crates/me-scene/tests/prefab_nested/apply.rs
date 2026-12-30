@@ -84,6 +84,59 @@ fn deep_leaf_apply_refreshes_each_projection_and_replays_only_the_leaf_write() {
 }
 
 #[test]
+fn variants_around_positions_guard_all_sources_and_revert_to_the_effective_parent() {
+    use me_scene::{prefab_variant::PrefabVariantDocument, transaction::preview_prefab_variant_revert};
+    let scratch = Scratch::new();
+    let project = &scratch.0;
+    let [a, b, c] = hierarchy(project);
+    let variant = |name: &str, base: &PrefabSourceRef| {
+        let doc = PrefabVariantDocument { schema_version: SCENE_SCHEMA_VERSION, name: name.into(), base: base.clone(), patches: Vec::new() };
+        PrefabSourceRef::from(&create_prefab_asset(project, &format!("assets/{name}.prefab.ron"), doc.to_ron().unwrap().as_bytes()).unwrap())
+    };
+    let inner = variant("Inner", &c);
+    let middle = project.join(&b.path);
+    let mut parent: PrefabAsset = ron::de::from_bytes(&fs::read(&middle).unwrap()).unwrap();
+    for link in parent.entities.iter_mut().filter_map(|row| row.prefab_link.as_mut()) { link.source = inner.clone(); }
+    fs::write(middle, ron::to_string(&parent).unwrap()).unwrap();
+    let outer = variant("Outer", &a);
+    let paths = [&outer, &a, &b, &inner, &c].map(|source| project.join(&source.path));
+    let original = paths.each_ref().map(|path| revision(path));
+    let mut world = world(project);
+    let projected: [Entity; 4] = images(&mut world, &outer, Vec3::ZERO).try_into().unwrap();
+    let edited = images(&mut world, &c, Vec3::X)[0];
+    assert_eq!(read_colors(&world, projected), [GREEN, RED, GREEN, RED]);
+    set_color(&mut world, projected[1], BLUE);
+    set_color(&mut world, edited, BLUE);
+    let before = capture_scene_document(&mut world, "Mixed");
+    let field = || PrefabApplyScope::Field(COLOR.parse().unwrap());
+    let preview = preview_prefab_apply(&mut world, project, edited, field()).unwrap();
+    assert_eq!(preview.guarded_sources().count(), 5);
+    assert_eq!(preview.affected_sources(), &[c.clone(), outer.clone()]);
+    assert_eq!(commit_prefab_apply(&mut world, project, &preview).unwrap(), 1);
+    assert_eq!(read_colors(&world, projected), [GREEN, BLUE, GREEN, BLUE]);
+    assert!(world.get::<PrefabInstanceNode>(projected[1]).unwrap().overridden_fields.contains(COLOR));
+    let published = paths.each_ref().map(|path| revision(path));
+    assert_eq!(published[..4], original[..4]);
+    assert_ne!(published[4][0], original[4][0]);
+    world.resource_scope(|world, mut log: Mut<TransactionLog>| log.undo(world)).unwrap();
+    assert_eq!(capture_scene_document(&mut world, "Mixed"), before);
+    assert_eq!(paths.each_ref().map(|path| revision(path)), original);
+    world.resource_scope(|world, mut log: Mut<TransactionLog>| log.redo(world)).unwrap();
+    assert_eq!(paths.each_ref().map(|path| revision(path)), published);
+
+    let member = world.get::<PrefabInstanceNode>(projected[3]).unwrap().source_entity_id;
+    set_color(&mut world, projected[3], YELLOW);
+    let preview = preview_prefab_apply(&mut world, project, projected[3], field()).unwrap();
+    assert_eq!(preview.base_source(), &a);
+    assert_eq!(commit_prefab_apply(&mut world, project, &preview).unwrap(), 1);
+    assert_eq!(read_colors(&world, projected), [GREEN, BLUE, GREEN, YELLOW]);
+    let revert = preview_prefab_variant_revert(&mut world, project, &outer, Some(member), field()).unwrap();
+    assert_eq!(commit_prefab_apply(&mut world, project, &revert).unwrap(), 1);
+    assert_eq!(read_colors(&world, projected), [GREEN, BLUE, GREEN, BLUE]);
+    assert_eq!(paths.each_ref().map(|path| revision(path))[1..], published[1..]);
+}
+
+#[test]
 fn deep_nested_apply_refuses_stale_source_and_sidecar_revisions() {
     let scratch = Scratch::new();
     let project = &scratch.0;

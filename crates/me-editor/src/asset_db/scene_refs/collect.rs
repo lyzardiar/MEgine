@@ -25,6 +25,13 @@ pub(super) fn visit(state: &EditorState, app: &App, entity: Entity, mut emit: im
             if let Some(position) = source.nested.as_ref().and_then(|nested| nested.positions.get(&link.source_entity_id)) {
                 emit("Nested Prefab", position.child.guid, &position.child.path, 0);
             }
+            if entity == link.instance_root && source.dependency_depth() > 1 {
+                let positions: HashSet<_> = source.nested.iter().flat_map(|nested| nested.positions.values().map(|position| position.child.path.as_str())).collect();
+                for dependency in source.dependencies() {
+                    if source.variant.as_ref().is_some_and(|variant| variant.base == *dependency) || positions.contains(dependency.relative.as_str()) { continue; }
+                    emit("Prefab dependency", dependency.guid, &dependency.relative, 0);
+                }
+            }
         }
     }
     if let Some(script) = world.get::<ScriptComponents>(entity) {

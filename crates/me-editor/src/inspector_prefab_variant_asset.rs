@@ -1,4 +1,4 @@
-//! Asset Inspector for a single-layer Prefab Variant and its authored patch scopes.
+//! Inspect a Prefab Variant, its resolved base chain and its own patch scopes.
 
 use super::{apply, button, confirm, fields, focus, prefab_ops};
 use crate::{asset_db::is_prefab_asset, kit, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
@@ -61,6 +61,9 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, width: 
     if let Some(variant) = variant {
         let source = me_scene::PrefabSourceRef::from(&variant.source);
         panel.action(LOCATE, "Locate Base", true);
+        for (index, base) in variant.base_chain.iter().enumerate().skip(1) {
+            panel.lines(&format!("Ancestor{index}"), &format!("Base {} · {}", index + 1, base.path), pk::MUTED);
+        }
         if let Some(message) = apply::source_success(state, &source) { panel.lines("Saved", message, pk::HI); }
         if let Some(reason) = apply::source_pending_reason(state, &source) {
             panel.lines("Pending", "Variant saved. Scene refresh failed.", pk::WARN);

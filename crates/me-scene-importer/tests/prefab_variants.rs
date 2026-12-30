@@ -131,9 +131,10 @@ fn prefab_variant_resolution_distinguishes_chains_and_reports_identities() {
     let b = project.create_variant(PEER, &a_ref, "");
     let b_ref = PrefabSourceRef::from(&b);
     let mut registry = project.scan();
-    let issue = registry.register(&b_ref).variant_issue.as_ref().unwrap();
-    assert_eq!(issue.failure, Failure::PrefabVariantParentNotBase);
-    assert_eq!((&issue.variant, &issue.base), (&b_ref, &a_ref));
+    let entry = registry.register(&b_ref);
+    assert!(entry.template.is_some() && entry.variant_issue.is_none());
+    assert_eq!(entry.variant.as_ref().unwrap().base_chain.as_ref(), &[a_ref.clone(), base.clone()]);
+    assert_eq!(entry.dependencies().count(), 2);
     let corrupt = variant_text(&base, "");
     fs::write(&a.path, corrupt.strip_suffix("])").unwrap()).unwrap();
     let mut corrupt_registry = project.scan();

@@ -106,7 +106,7 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, width: f32, height: 
     let active = session(state);
     let inspection = active.is_none().then(|| state.inspect_prefab_asset(path));
     let entry = inspection.as_ref().and_then(|inspection| inspection.entry.as_ref());
-    if active.is_none() && !entry.is_some_and(|entry| entry.nested_issue.is_some() || entry.template.is_some() && entry.variant.is_none()) { return None; }
+    if active.is_none() && !entry.is_some_and(|entry| entry.variant.is_none() && entry.variant_issue.is_none() && (entry.nested_issue.is_some() || entry.template.is_some())) { return None; }
     state.prefab_ui.tab_order.borrow_mut().clear();
     let outer = tree.spawn("InspectorOuter", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(width), height: Some(height), fill_color: pk::SIDE, flex_shrink: 0.0, corner_radius: 0.0, ..Default::default()

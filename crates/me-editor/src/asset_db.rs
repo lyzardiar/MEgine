@@ -128,8 +128,7 @@ impl EditorState {
         if !path.is_file() { return Err("Prefab source unavailable"); }
         let inspected = self.inspect_prefab_asset(path);
         let entry = inspected.entry.as_ref().ok_or("Prefab source unavailable")?;
-        if entry.variant.is_some() { return Err("A Prefab Variant cannot be a parent"); }
-        if entry.nested.is_some() { return Err("A Prefab with nested instances cannot be a Variant base"); }
+        if entry.dependency_depth() >= me_scene::prefab_instance::nested::MAX_NESTED_DEPTH { return Err("Prefab dependency depth limit reached"); }
         if entry.template.is_none() { return Err("Prefab source unavailable"); }
         let expected = entry.state.resolved_source().filter(|source| source.guid.is_some()).ok_or("Base needs a Prefab asset GUID")?;
         if !AssetMeta::read(path, &expected.path, ImporterKind::Prefab).is_ok_and(|meta| Some(meta.guid) == expected.guid) {
@@ -157,8 +156,7 @@ impl EditorState {
         let revision = base.read_revision().map_err(|error| error.to_string())?;
         let mut registry = PrefabSourceRegistry::scan(&self.project_root).map_err(|error| error.to_string())?;
         let entry = registry.register(&identity);
-        if entry.variant.is_some() { return Err("A Prefab Variant cannot be a parent".into()); }
-        if entry.nested.is_some() { return Err("A Prefab with nested instances cannot be a Variant base".into()); }
+        if entry.dependency_depth() >= me_scene::prefab_instance::nested::MAX_NESTED_DEPTH { return Err("Prefab dependency depth limit reached".into()); }
         if entry.template.is_none() || entry.state.resolved_source() != Some(identity.clone()) {
             return Err(entry.variant_issue.as_ref().map_or_else(|| format!("{} · {:?}", identity.path, entry.state), ToString::to_string));
         }
@@ -171,6 +169,7 @@ impl EditorState {
         }).expect("Prefab variant name");
         let document = PrefabVariantDocument { schema_version: PREFAB_VARIANT_SCHEMA_VERSION, name, base: identity, patches: Vec::new() };
         let text = document.to_ron().map_err(|error| error.to_string())?;
+        entry.check_dependencies(&index).map_err(|error| error.to_string())?;
         if base.read_revision().map_err(|error| error.to_string())? != revision { return Err("Base Prefab or sidecar changed. Re-scan the Project.".into()); }
         let created = me_asset::create_prefab_asset(&self.project_root, &self.rel_path(&destination), text.as_bytes()).map_err(|error| error.to_string())?;
         self.refresh_assets();

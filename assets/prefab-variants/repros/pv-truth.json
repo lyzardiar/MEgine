@@ -1006,20 +1006,6 @@
         }
       },
       {
-        "id": "variant-parent",
-        "operation": {
-          "action": "inject_and_cook",
-          "fixture": "variant-parent"
-        },
-        "expect": {
-          "diagnostic": "PrefabVariantParentNotBase",
-          "preserves_materialization": true,
-          "cook_nonzero": true,
-          "published_files_unchanged": true,
-          "author_files_unchanged_by_cook": true
-        }
-      },
-      {
         "id": "illegal-path",
         "operation": {
           "action": "inject_and_cook",
@@ -1044,6 +1030,56 @@
           "preserves_materialization": true,
           "cook_nonzero": true,
           "published_files_unchanged": true,
+          "author_files_unchanged_by_cook": true
+        }
+      },
+      {
+        "id": "variant-parent",
+        "operation": {
+          "action": "inject_and_cook",
+          "fixture": "variant-parent"
+        },
+        "expect": {
+          "colors": [
+            "R",
+            "G",
+            "Y",
+            "G",
+            "R",
+            "M"
+          ],
+          "color_origin": [
+            "Base",
+            "Variant",
+            "Instance",
+            "Variant",
+            "Base",
+            "Instance"
+          ],
+          "local_color_overrides": [
+            "A2",
+            "C2"
+          ],
+          "variant_keys": {
+            "V1": [
+              "ui_image.color"
+            ],
+            "V2": [
+              "tag"
+            ]
+          },
+          "variant_color": "G",
+          "check_identities": true,
+          "affected_slots": [
+            "A1",
+            "A2",
+            "A3"
+          ],
+          "base_chain": [
+            "V2",
+            "B"
+          ],
+          "cook_nonzero": false,
           "author_files_unchanged_by_cook": true
         }
       },

@@ -14,9 +14,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 mod graph;
-pub(crate) use graph::materialize;
+pub(crate) use graph::{Replacement, materialize};
+#[cfg(feature = "ron-format")]
+pub(crate) use graph::{GraphError, resolve_base};
+use graph::Document;
 
-/// Count position edges, excluding the top-level source.
+/// Count both position and variant base edges, excluding the top-level source.
 pub const MAX_NESTED_DEPTH: usize = 32;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -62,6 +65,7 @@ pub struct NestedPrefabHop {
 #[derive(Debug)]
 struct Origin {
     hop: NestedPrefabHop,
+    bases: Arc<[PrefabSourceRef]>,
     next: Option<Arc<Origin>>,
 }
 
@@ -72,10 +76,25 @@ pub struct RegisteredNestedPrefab {
     pub positions: BTreeMap<u64, NestedPrefabPosition>,
     origins: HashMap<u64, Arc<Origin>>,
     pub(crate) inherited: HashMap<u64, EntityRecord>,
-    pub(crate) dependencies: BTreeMap<String, (PrefabAssetLocation, Revision)>,
+    pub(crate) dependencies: Dependencies,
+    pub(crate) depth: usize,
 }
 
 pub(crate) type Revision = (Vec<u8>, Vec<u8>);
+pub(crate) type Dependencies = BTreeMap<String, (PrefabAssetLocation, Revision)>;
+
+pub(super) fn check_dependencies(index: &PrefabAssetIndex, dependencies: &Dependencies) -> std::io::Result<()> {
+    dependencies.values().try_for_each(|(location, revision)| check_revision(index, location, revision))
+}
+
+fn check_revision(index: &PrefabAssetIndex, location: &PrefabAssetLocation, revision: &Revision) -> std::io::Result<()> {
+    use std::io;
+    let current = index.resolve_strict(location.guid, &location.relative).map_err(io::Error::other)?;
+    if current != location || current.read_revision()? != *revision {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} changed during Prefab edit", location.relative)));
+    }
+    Ok(())
+}
 
 impl RegisteredNestedPrefab {
     /// Outermost position first. Owned members have no nested origin.
@@ -87,6 +106,23 @@ impl RegisteredNestedPrefab {
             origin = item.next.as_ref();
         }
         result
+    }
+
+    /// Variant bases share a member space. Only a position changes the member ID.
+    pub(crate) fn member_in_source(&self, parent_member: u64, target: &PrefabSourceRef) -> Option<u64> {
+        let mut origin = self.origins.get(&parent_member);
+        while let Some(item) = origin {
+            if &item.hop.child == target || item.bases.contains(target) { return Some(item.hop.child_member); }
+            origin = item.next.as_ref();
+        }
+        None
+    }
+
+    pub(crate) fn for_variant(&mut self, source: &PrefabSourceRef, template: &PrefabAsset) {
+        self.parent.clone_from(source);
+        for member in &template.entities {
+            if let Some(position) = self.positions.get_mut(&member.stable_id) { position.name.clone_from(&member.name); }
+        }
     }
 
     pub fn position_of(&self, parent_member: u64) -> Option<&NestedPrefabPosition> {
@@ -169,25 +205,20 @@ pub(super) fn index_failure(error: PrefabIndexError) -> NestedPrefabFailure {
     }
 }
 
-fn ordinary_child(location: &PrefabAssetLocation) -> Result<(PrefabAsset, Revision), NestedPrefabFailure> {
-    read_child(location, |_| NestedPrefabFailure::UnsupportedType)
-}
-
 #[cfg(feature = "ron-format")]
-fn read_child(location: &PrefabAssetLocation, variant: impl FnOnce(PrefabSourceRef) -> NestedPrefabFailure) -> Result<(PrefabAsset, Revision), NestedPrefabFailure> {
+fn decode(revision: &Revision) -> Result<Document, NestedPrefabFailure> {
     use NestedPrefabFailure::*;
-    let revision = read(location)?;
-    let text = text(&revision)?;
+    let text = text(revision)?;
     let header = header(text)?;
     if header.schema_version > SCENE_SCHEMA_VERSION { return Err(UnsupportedVersion(header.schema_version)); }
-    if let Some(base) = header.base { return Err(base.into_rust().map_or(UnsupportedType, variant)); }
-    let source = asset(text)?;
-    let source = upgrade_prefab(source).map_err(|error| Corrupt(error.to_string()))?;
-    Ok((source, revision))
+    if header.base.is_some() {
+        return crate::prefab_variant::PrefabVariantDocument::from_ron(text).map(Document::Variant).map_err(|error| Corrupt(error.to_string()));
+    }
+    upgrade_prefab(asset(text)?).map(Document::Prefab).map_err(|error| Corrupt(error.to_string()))
 }
 
 #[cfg(not(feature = "ron-format"))]
-fn read_child(_location: &PrefabAssetLocation, _variant: impl FnOnce(PrefabSourceRef) -> NestedPrefabFailure) -> Result<(PrefabAsset, Revision), NestedPrefabFailure> {
+fn decode(_revision: &Revision) -> Result<Document, NestedPrefabFailure> {
     Err(NestedPrefabFailure::Corrupt("RON format disabled in this build".into()))
 }
 
@@ -196,7 +227,6 @@ fn text(revision: &Revision) -> Result<&str, NestedPrefabFailure> {
     std::str::from_utf8(&revision.0).map(|text| text.trim_start_matches('\u{feff}')).map_err(|error| NestedPrefabFailure::Corrupt(error.to_string()))
 }
 
-#[cfg(feature = "ron-format")]
 fn read(location: &PrefabAssetLocation) -> Result<Revision, NestedPrefabFailure> {
     location.read_revision().map_err(|error| if error.kind() == std::io::ErrorKind::NotFound {
         NestedPrefabFailure::Missing
@@ -217,75 +247,13 @@ fn same_identity(a: &PrefabSourceRef, b: &PrefabSourceRef) -> bool {
     if let (Some(a), Some(b)) = (a.guid, b.guid) { a == b } else { a.path == b.path }
 }
 
-#[cfg(feature = "ron-format")]
-fn cycle_from(index: &PrefabAssetIndex, requested: &PrefabSourceRef, stack: &mut Vec<PrefabSourceRef>, done: &mut HashSet<PrefabSourceRef>) -> Option<Vec<PrefabSourceRef>> {
-    let location = index.resolve_strict(requested.guid, &requested.path).ok()?;
-    let source = PrefabSourceRef::from(location);
-    if stack.iter().any(|item| same_identity(item, &source)) {
-        let mut chain = stack.clone();
-        chain.push(source);
-        return Some(chain);
-    }
-    if stack.len() > MAX_NESTED_DEPTH || !done.insert(source.clone()) { return None; }
-    let revision = read(location).ok()?;
-    let text = text(&revision).ok()?;
-    let header = header(text).ok()?;
-    let edges: Vec<PrefabSourceRef> = if let Some(base) = header.base {
-        vec![base.into_rust().ok()?]
-    } else {
-        let asset = asset(text).ok()?;
-        let mut seen = HashSet::new();
-        asset.entities.into_iter().filter_map(|record| record.prefab_link.map(|link| link.source))
-            .filter(|source| seen.insert(source.clone())).collect()
-    };
-    stack.push(source);
-    let result = edges.iter().find_map(|edge| cycle_from(index, edge, stack, done));
-    stack.pop();
-    result
-}
-
-#[cfg(not(feature = "ron-format"))]
-fn cycle_from(_index: &PrefabAssetIndex, _requested: &PrefabSourceRef, _stack: &mut Vec<PrefabSourceRef>, _done: &mut HashSet<PrefabSourceRef>) -> Option<Vec<PrefabSourceRef>> {
-    None
-}
-
-/// Follow a variant ancestry to the first ordinary document and diagnose any
-/// readable cycle that uses one of its position edges.
-#[cfg(feature = "ron-format")]
-pub(super) fn variant_nested_cycle(index: &PrefabAssetIndex, variant: &PrefabAssetLocation, base: &PrefabSourceRef) -> Option<NestedPrefabIssue> {
-    let mut stack = vec![PrefabSourceRef::from(variant)];
-    let mut next = base.clone();
-    loop {
-        let location = index.resolve_strict(next.guid, &next.path).ok()?;
-        let parent = PrefabSourceRef::from(location);
-        if stack.iter().any(|source| same_identity(source, &parent)) { return None; }
-        stack.push(parent.clone());
-        let revision = read(location).ok()?;
-        let text = text(&revision).ok()?;
-        if let Some(base) = header(text).ok()?.base {
-            next = base.into_rust().ok()?;
-            continue;
-        }
-        let document = asset(text).ok()?;
-        let mut done = HashSet::new();
-        for (position, members) in groups(&document.entities) {
-            for child in members.iter().map(|member| &link(member).source) {
-                if let Some(chain) = cycle_from(index, child, &mut stack, &mut done) {
-                    return Some(NestedPrefabIssue { parent, position, child: child.clone(), failure: NestedPrefabFailure::Cycle(chain) });
-                }
-            }
-        }
-        return None;
-    }
-}
-
 /// Each layer inherits from its effective children, retaining only its own links and keys.
 fn project(index: &PrefabAssetIndex, parent: &PrefabSourceRef, authored: PrefabAsset, children: &HashMap<String, graph::Resolved>)
     -> Result<(RegisteredNestedPrefab, PrefabAsset), NestedPrefabIssue>
 {
     use NestedPrefabFailure::*;
     let positions = groups(&authored.entities);
-    let mut info = RegisteredNestedPrefab { parent: parent.clone(), authored: authored.clone(), positions: BTreeMap::new(), origins: HashMap::new(), inherited: HashMap::new(), dependencies: BTreeMap::new() };
+    let mut info = RegisteredNestedPrefab { parent: parent.clone(), authored: authored.clone(), positions: BTreeMap::new(), origins: HashMap::new(), inherited: HashMap::new(), dependencies: BTreeMap::new(), depth: 0 };
     let mut effective = authored.clone();
     let ids: HashMap<_, _> = authored.entities.iter().enumerate().map(|(i, record)| (record.stable_id, i)).collect();
     for record in &authored.entities {
@@ -323,7 +291,7 @@ fn project(index: &PrefabAssetIndex, parent: &PrefabSourceRef, authored: PrefabA
             let id = map[&upstream.stable_id];
             let member = &authored.entities[ids[&id]];
             let hop = NestedPrefabHop { position_id: position, child: location.into(), child_member: raw.stable_id };
-            info.origins.insert(id, Arc::new(Origin { hop, next: resolved.origins.get(&raw.stable_id).cloned() }));
+            info.origins.insert(id, Arc::new(Origin { hop, bases: resolved.bases.clone(), next: resolved.nested.as_ref().and_then(|info| info.origins.get(&raw.stable_id)).cloned() }));
             upstream.prefab_link = None;
             remap_prefab_record_references(&mut upstream, &map);
             upstream.stable_id = id;
