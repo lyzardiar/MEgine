@@ -40,8 +40,12 @@ pub fn measure_vk_begin<T>(_: u64, _: usize, _: usize, work: impl FnOnce() -> T)
     work()
 }
 
+#[cfg(not(all(feature = "finish-trace", not(target_arch = "wasm32"))))]
+#[inline]
+pub fn record_render_pre_pass(_: bool, _: bool) {}
+
 #[cfg(all(feature = "finish-trace", not(target_arch = "wasm32")))]
-pub use native::{capture, measure_vk_begin, BeginTimes, Capture, Mode, Scope, Totals, VkBeginTotals};
+pub use native::{capture, measure_vk_begin, record_render_pre_pass, BeginTimes, Capture, Mode, RenderPrePassTotals, Scope, Totals, VkBeginTotals};
 
 #[cfg(not(all(feature = "finish-trace", not(target_arch = "wasm32"))))]
 #[derive(Debug)]
@@ -160,11 +164,19 @@ mod native {
         }
     }
 
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct RenderPrePassTotals {
+        pub calls: u64,
+        pub empty_barrier_pairs: u64,
+        pub empty: u64,
+    }
+
     #[derive(Clone, Debug, Default)]
     pub struct Capture {
         pub thread_id: Option<u32>,
         pub thread_cycles: Option<u64>,
         pub vk_begin: Option<VkBeginTotals>,
+        pub render_pre_pass: RenderPrePassTotals,
         stages: [Totals; STAGES.len()],
     }
 
@@ -187,6 +199,9 @@ mod native {
                     self.vk_begin = Some(sample);
                 }
             }
+            self.render_pre_pass.calls += other.render_pre_pass.calls;
+            self.render_pre_pass.empty_barrier_pairs += other.render_pre_pass.empty_barrier_pairs;
+            self.render_pre_pass.empty += other.render_pre_pass.empty;
         }
     }
 
@@ -297,6 +312,19 @@ mod native {
         work()
     }
 
+    /// Records a render pre-pass in the active full capture without sampling time.
+    #[inline]
+    pub fn record_render_pre_pass(empty_barrier_pair: bool, no_extra_work: bool) {
+        ACTIVE.with_borrow_mut(|slot| {
+            if let Some(active) = slot.as_mut().filter(|active| active.mode == Mode::Full) {
+                let totals = &mut active.capture.render_pre_pass;
+                totals.calls += 1;
+                totals.empty_barrier_pairs += u64::from(empty_barrier_pair);
+                totals.empty += u64::from(empty_barrier_pair && no_extra_work);
+            }
+        });
+    }
+
     impl Drop for Scope {
         fn drop(&mut self) {
             if let Some((stage, cycles, start)) = self.0 {
@@ -395,6 +423,56 @@ mod native {
             assert!(full.vk_begin.is_none());
             assert_eq!(full.stages().map(|(name, totals)| (name, totals.calls)).collect::<alloc::vec::Vec<_>>(), [("vk_command_buffer_begin", 1)]);
             assert!(Scope::enter(Stage::CoreReplay).0.is_none());
+        }
+
+        #[test]
+        fn render_pre_pass_counts_empty_barriers_and_empty_work_separately() {
+            let (_, full) = capture(Mode::Full, |_| Stage::RenderPassOther, || {
+                record_render_pre_pass(false, false);
+                record_render_pre_pass(false, true);
+                record_render_pre_pass(true, false);
+                record_render_pre_pass(true, false);
+                record_render_pre_pass(true, true);
+            });
+            assert_eq!(full.render_pre_pass, RenderPrePassTotals { calls: 5, empty_barrier_pairs: 3, empty: 1 });
+            assert!(full.stages().next().is_none() && full.vk_begin.is_none());
+        }
+
+        #[test]
+        fn render_pre_pass_counts_are_isolated_by_mode_and_nested_capture() {
+            record_render_pre_pass(true, true);
+            fn classify(_: Option<&str>) -> Stage { Stage::RenderPassOther }
+            let (_, full) = capture(Mode::Full, classify, || {
+                record_render_pre_pass(false, true);
+                for mode in [Mode::Begin, Mode::Outer] {
+                    let (_, inner) = capture(mode, classify, || record_render_pre_pass(true, true));
+                    assert_eq!(inner.render_pre_pass, RenderPrePassTotals::default());
+                }
+                let (_, inner) = capture(Mode::Full, classify, || record_render_pre_pass(true, false));
+                assert_eq!(inner.render_pre_pass, RenderPrePassTotals { calls: 1, empty_barrier_pairs: 1, empty: 0 });
+                let unwind = std::panic::catch_unwind(|| {
+                    capture(Mode::Full, classify, || {
+                        record_render_pre_pass(true, true);
+                        panic!("stop");
+                    });
+                });
+                assert!(unwind.is_err());
+                record_render_pre_pass(true, true);
+            });
+            assert_eq!(full.render_pre_pass, RenderPrePassTotals { calls: 2, empty_barrier_pairs: 1, empty: 1 });
+        }
+
+        #[test]
+        fn render_pre_pass_details_merge_adds_each_counter() {
+            let (_, mut first) = capture(Mode::Full, |_| Stage::RenderPassOther, || record_render_pre_pass(true, true));
+            let (_, second) = capture(Mode::Full, |_| Stage::RenderPassOther, || {
+                record_render_pre_pass(false, true);
+                record_render_pre_pass(true, false);
+            });
+            first.add_details(&Capture::default());
+            first.add_details(&second);
+            assert_eq!(first.render_pre_pass, RenderPrePassTotals { calls: 3, empty_barrier_pairs: 2, empty: 1 });
+            assert_eq!(second.render_pre_pass, RenderPrePassTotals { calls: 2, empty_barrier_pairs: 1, empty: 0 });
         }
 
         #[test]
