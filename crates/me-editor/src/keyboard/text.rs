@@ -80,6 +80,11 @@ pub(super) fn commit_project_rename(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref().is_some_and(crate::lighting_panel::probe::is_field) {
+        commit_inspector_number(state, app);
+        crate::lighting_panel::probe::clear_field(state);
+        return;
+    }
     if crate::inspector_2d::text_edit::finish(state, app) { return; }
     crate::nav_actions::link::input::finish_draft(state, app, false, false);
     if crate::inspector_2d::adaptive::finish_text(state, app, false) { return; }

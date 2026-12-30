@@ -481,10 +481,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.compositor = Some(compositor);
     }
     fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.suspend_window_timing(); self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
-    fn exiting(&mut self, _: &ActiveEventLoop) {
-        self.slow_log.flush(true);
-        if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); }
-    }
+    fn exiting(&mut self, _: &ActiveEventLoop) { self.shutdown_editor(); }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.slow_log.flush(false);
         let play_advanced = std::mem::take(&mut self.play_advanced_this_batch);

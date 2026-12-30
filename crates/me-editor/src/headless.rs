@@ -19,13 +19,13 @@ use me_ui::{DockDropZone, UiRect};
 use me_ui_bridge::{UiAutomationSnapshot, UiAutomationToolProvider};
 use parking_lot::RwLock;
 use serde_json::json;
-use std::{ffi::OsString, path::Path};
-use std::sync::Arc;
+use std::{ffi::OsString, path::Path, sync::Arc};
 use std::time::Instant;
 
 mod animator_state;
 mod capture_cli;
 mod capture_output;
+mod probe_bake;
 mod rig_preview;
 pub(crate) use capture_cli::{run_capture_or_verify_m3, run_targeted_capture};
 use capture_output::{project_capture_output, save_capture_png};
@@ -74,8 +74,9 @@ pub(crate) fn run_early_verifier(args: &[std::ffi::OsString]) -> bool {
         }
         return true;
     }
-    if let Some(result) = crate::headless_particles_2d_script_emit::run_if_requested(args) {
-        if let Err(error) = result { eprintln!("ParticleScriptEmit2DVerificationFailed: {error}"); std::process::exit(1); }
+    if let Some(result) = probe_bake::run_if_requested(args).map(|result| result.map_err(|error| format!("ReflectionProbeVerificationFailed: {error}")))
+        .or_else(|| crate::headless_particles_2d_script_emit::run_if_requested(args).map(|result| result.map_err(|error| format!("ParticleScriptEmit2DVerificationFailed: {error}")))) {
+        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return true;
     }
     if let Some(result) = crate::play_scene_switch::verify_additive::run_if_requested(args) {

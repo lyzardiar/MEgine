@@ -15,6 +15,8 @@ use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+pub(crate) mod probe;
+
 pub fn find_sun_entity(app: &App) -> Option<Entity> {
     let sun = me_render::AuthoritativeScene::get(&app.world).dir_light?.source?;
     (app.world.get::<DirectionalLight>(sun).is_some() && EditorState::is_entity_active(app, sun)).then_some(sun)
@@ -209,6 +211,7 @@ fn build_env_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorSta
         slider_row(tree, fog, "Slider_FogDensity", "Fog Density", state.tools.fog_density, 0.0, 0.15);
         tree.add_child(body, fog);
     }
+    probe::build(tree, body, state);
 }
 
 fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorState) {

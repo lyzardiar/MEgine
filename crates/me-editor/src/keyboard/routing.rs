@@ -538,6 +538,7 @@ impl EditorInputController {
                     if state.ime_preedit.is_empty() { hierarchy_search::navigate(state, app, key); }
                     return;
                 }
+                Some(KeyCode::Escape) if crate::lighting_panel::probe::clear_field(state) => { return; }
                 Some(KeyCode::Escape) if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_transform_axis(field) || crate::inspector_actions::material::uv_field(field) || field == "OrderInLayer") => {
                     self.dismiss_editor_escape(state, app);
                     return;

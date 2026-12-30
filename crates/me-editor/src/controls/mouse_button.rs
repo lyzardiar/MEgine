@@ -529,6 +529,7 @@ impl EditorInputController {
         }
         if crate::physics_2d::material::picker::click(&name, state, app) { return; }
         if crate::inspector_camera_follow_2d::picker::click(&name, state, app) || crate::render_texture_actions::click(&name, state, app) { return; }
+        if button == MouseButton::Left && crate::lighting_panel::probe::command(state, app, &name) { return; }
         crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
         // Committing an inline rename rebuilds the asset index during this same press.
         if !crate::project_panel::hit::current(tree, self.cursor_px, &name, state) { return; }

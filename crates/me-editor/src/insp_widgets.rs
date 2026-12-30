@@ -506,10 +506,11 @@ pub(crate) fn is_transform_axis(field: &str) -> bool {
 }
 
 pub(crate) fn is_number_field(field: &str) -> bool {
-    is_transform_axis(field) || crate::inspector_components::animator::number(field).is_some() || crate::inspector_actions::physics::Number::parse(field).is_some() || (field.starts_with("Uv") || field.ends_with("_Val")) && crate::inspector_actions::fields::supports(field)
+    crate::lighting_panel::probe::is_field(field) || is_transform_axis(field) || crate::inspector_components::animator::number(field).is_some() || crate::inspector_actions::physics::Number::parse(field).is_some() || (field.starts_with("Uv") || field.ends_with("_Val")) && crate::inspector_actions::fields::supports(field)
 }
 
 pub(crate) fn number_control(id: &str) -> Option<&str> {
+    if let Some(field) = crate::lighting_panel::probe::field_control(id) { return Some(field); }
     let field = id.strip_prefix("Scrub_").or_else(|| id.starts_with("Slider_").then_some(id))?;
     is_number_field(field).then_some(field)
 }

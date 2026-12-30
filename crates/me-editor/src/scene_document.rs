@@ -61,7 +61,27 @@ pub(crate) struct DocumentOrigin {
     pub(crate) identity: SceneMetaIdentity,
 }
 
+pub(crate) fn check_probe_bake_source(root: &Path, relative: &Path, revision: blake3::Hash, identity: SceneMetaIdentity) -> Result<(), String> {
+    let path = root.join(relative);
+    let relative = relative.to_string_lossy().replace('\\', "/");
+    check_scene_revision(&path, revision).and_then(|()| check_scene_meta_revision(&path, &relative, identity)).map_err(|error| error.to_string())
+}
+
 impl EditorState {
+    pub(crate) fn probe_bake_source(&self) -> Result<(&Path, blake3::Hash, SceneMetaIdentity), &'static str> {
+        if self.is_playing { return Err("Exit Play Mode to bake."); }
+        if self.scene_document.pending_scene_leave.is_some() || self.external_projects.routed() { return Err("Finish the current editor action."); }
+        if self.scene_document.scene_save_conflict.is_some() { return Err("Resolve the scene conflict."); }
+        if self.scene_dirty { return Err("Save the scene to bake."); }
+        let path = self.active_scene_path.as_ref().filter(|path| is_scene_document(path)).ok_or("Open a saved scene to bake.")?;
+        let relative = path.strip_prefix(&self.project_root).map_err(|_| "Open a scene in this project.")?;
+        if !relative.components().all(|part| matches!(part, std::path::Component::Normal(_))) { return Err("Open a scene in this project."); }
+        let (_, revision) = self.scene_document.scene_disk_revision.as_ref().filter(|(tracked, _)| tracked == path).ok_or("Reload the scene to bake.")?;
+        let (_, identity) = self.scene_document.scene_meta_identity.as_ref().filter(|(tracked, _)| tracked == path).ok_or("Reload the scene to bake.")?;
+        if *identity == SceneMetaIdentity::Invalid { return Err("Repair the scene sidecar."); }
+        Ok((relative, *revision, *identity))
+    }
+
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
         self.select_entities(crate::selection::Selection::single(entity), app);
     }
@@ -345,6 +365,7 @@ impl EditorState {
             let name = scene.name.trim().replace(['/', '\\', ':'], "_");
             self.active_scene_name = format!("{}.mscene.ron", if name.is_empty() { "RecoveredScene" } else { &name });
         }
+        crate::lighting_panel::probe::open_document(self);
         if let Some(record) = scene.entities.iter().find(|record| record.camera.as_ref().is_some_and(|camera| camera.projection == me_render::CameraProjection::Orthographic)) {
             self.frame_2d_scene();
             self.select_by_name(app, &record.name);
@@ -395,6 +416,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::lighting_panel::probe::clear_document(self);
         crate::rig_3d::reset(self);
         crate::scene_recovery::clear(self);
         self.scene_document.prefab_document = None;
@@ -654,7 +676,10 @@ impl EditorState {
                     self.apply_project_environment_for_scene(&path, None);
                     self.log("WARN", save_as::LEGACY_NOTICE.join(" "));
                 }
+                let path_changed = self.active_scene_path.as_ref() != Some(&path);
                 self.active_scene_path = Some(path);
+                if path_changed { crate::lighting_panel::probe::open_document(self); }
+                else { self.tools.reflection_probe.advance(); }
                 self.clear_scene_save_conflict();
                 self.scene_dirty = false;
                 self.scene_document.scene_savepoint = savepoint;
@@ -730,30 +755,12 @@ impl std::fmt::Display for SceneDiskConflict {
 
 impl std::error::Error for SceneDiskConflict {}
 
-// Lock a stable file because replacing the scene changes its file identity. Keep the
-// lock file after closing it so concurrent openers always acquire the same lock.
 fn with_scene_writer<T>(root: &Path, path: &Path, write: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-    let canonical = path.canonicalize()?;
-    #[cfg(windows)]
-    let canonical = PathBuf::from(canonical.to_string_lossy().to_lowercase());
-    let key = blake3::hash(canonical.as_os_str().as_encoded_bytes());
-    let mut folder = root.to_path_buf();
-    let mut pins = vec![me_project::pin_plain_directory(root)?];
-    for name in ["Library", "SceneLocks"] {
-        folder.push(name);
-        match std::fs::create_dir(&folder) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-        pins.push(me_project::pin_plain_directory(&folder)?);
-    }
-    let lock = me_project::open_plain_file(&folder.join(format!("{key}.lock")), true, true)?;
-    match lock.try_lock() {
-        Ok(()) => write(),
-        Err(std::fs::TryLockError::WouldBlock) => Err(io::Error::other(SceneDiskConflict("Another editor is saving this scene. Retry when it finishes."))),
-        Err(std::fs::TryLockError::Error(error)) => Err(error),
-    }
+    let _writer = me_project::SceneWriter::try_lock(root, &path.canonicalize()?).map_err(|error| match error.kind() {
+        io::ErrorKind::WouldBlock => io::Error::other(SceneDiskConflict("Another editor is saving this scene. Retry when it finishes.")),
+        _ => error,
+    })?;
+    write()
 }
 
 fn check_scene_revision(path: &Path, expected: blake3::Hash) -> io::Result<()> {

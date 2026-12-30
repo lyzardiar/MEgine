@@ -73,6 +73,7 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
 }
 
 pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::lighting_panel::probe::command(state, app, name) { return true; }
     if crate::state::tag_layers::command(state, name) { return true; }
     if handle_undo_history_command(name, state, app) { return true; }
     if crate::build_scenes::command(state, app, name) { return true; }
@@ -207,9 +208,9 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
                 state.tools.light_folded.insert(name.to_owned());
             }
         }
-        "LightTab_Env" => { state.tools.light_tab = LightingTab::Environment; state.tools.light_scroll.set(0.0); }
-        "LightTab_Real" => { state.tools.light_tab = LightingTab::RealtimeLights; state.tools.light_scroll.set(0.0); }
-        "LightTab_Post" => { state.tools.light_tab = LightingTab::PostProcessing; state.tools.light_scroll.set(0.0); }
+        "LightTab_Env" => { state.tools.light_tab = LightingTab::Environment; state.tools.light_scroll.set(0.0); state.tools.reflection_probe.advance(); }
+        "LightTab_Real" => { state.tools.light_tab = LightingTab::RealtimeLights; state.tools.light_scroll.set(0.0); state.tools.reflection_probe.advance(); }
+        "LightTab_Post" => { state.tools.light_tab = LightingTab::PostProcessing; state.tools.light_scroll.set(0.0); state.tools.reflection_probe.advance(); }
         "OpenColor_Sun" => {
             if let Some(sun) = find_sun_entity(app) {
                 state.color_target = Some(ColorTarget::SunColor(sun));

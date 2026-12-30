@@ -15,10 +15,14 @@ pub(crate) enum EnvironmentHdr {
 
 impl EditorState {
     pub(crate) fn sync_reflection_probe(&mut self, app: &App, renderer: &mut SceneRenderer) {
+        self.poll_reflection_probe_bake();
+        let refresh = self.take_reflection_probe_refresh();
         let runtime = self.is_playing.then(|| app.world.get_resource::<me_script::SceneSwitchQueue>()).flatten()
             .filter(|queue| !queue.current.path.is_empty()).map(|queue| self.project_root.join(&queue.current.path));
         let scene = runtime.as_deref().or(self.active_scene_path.as_deref()).filter(|path| crate::scene_document::is_scene_document(path));
-        if let Err(error) = renderer.sync_scene_reflection_probe(scene) { self.log("WARN", error); }
+        if refresh {
+            if let Err(error) = renderer.set_scene_reflection_probe(scene) { self.reflection_probe_refresh_failed(error); }
+        } else if let Err(error) = renderer.sync_scene_reflection_probe(scene) { self.log("WARN", error); }
     }
 
     pub(crate) fn set_environment_hdr(&mut self, environment: EnvironmentHdr, renderer: Option<&mut SceneRenderer>) {

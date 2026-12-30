@@ -172,12 +172,56 @@ fn click_lighting(
     input.handle_mouse_button(MouseButton::Left, ElementState::Released, tree, state, app, None);
 }
 
-fn render_preview_project() -> (me_project::StagingDir, EditorState, App) {
+pub(super) fn render_preview_project() -> (me_project::StagingDir, EditorState, App) {
     let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
     std::fs::create_dir_all(&scratch).unwrap();
     let project = me_project::StagingDir::new(&scratch.canonicalize().unwrap()).unwrap();
     let (state, app) = open_render_preview(project.path());
     (project, state, app)
+}
+
+#[test]
+fn reflection_probe_fields_and_fold_route_in_a_short_narrow_pane() {
+    use crate::{controls::EditorInputController, state::{FocusedInput, SceneMetaIdentity}, workspace::find_rect};
+    use winit::event::MouseScrollDelta;
+
+    let (_project, mut state, mut app) = render_preview_project();
+    let path = state.project_root.join("Probe.mscene.ron");
+    state.active_scene_path = Some(path.clone());
+    state.scene_document.scene_disk_revision = Some((path.clone(), blake3::hash(b"scene")));
+    state.scene_document.scene_meta_identity = Some((path, SceneMetaIdentity::Missing));
+    super::probe::open_document(&mut state);
+    state.tools.light_folded.extend(["LightSec_Env".into(), "LightSec_Fog".into()]);
+    let mut input = EditorInputController::default();
+    let panel = |app: &App, state: &EditorState| laid_out_lighting(app, state, 170.0, 140.0);
+    let tree = panel(&app, &state);
+    click_lighting(&mut input, &tree, &mut app, &mut state, "LightSec_Probe");
+    let tree = panel(&app, &state);
+    assert!(find_rect(&tree, "LightProbeBody").is_none());
+    click_lighting(&mut input, &tree, &mut app, &mut state, "LightSec_Probe");
+    let tree = panel(&app, &state);
+    let view = find_rect(&tree, "LightingScroll").unwrap();
+    input.handle_cursor_moved(view.x + 12.0, view.y + 10.0, Some(&tree), &mut state, &mut app);
+    input.handle_wheel(MouseScrollDelta::LineDelta(0.0, -30.0), Some(&tree), &mut state, &mut app);
+    assert!(state.tools.light_scroll.get() > 0.0);
+    let tree = panel(&app, &state);
+    let id = |prefix: &str| tree.iter().find(|(_, node)| node.name.starts_with(prefix) && super::probe::is_action(&node.name))
+        .map(|(_, node)| node.name.clone()).unwrap();
+    let bake = find_rect(&tree, &id("LightProbeBake::")).unwrap();
+    assert!(bake.y >= view.y && bake.y + bake.height <= view.y + view.height);
+    let radius = id("LightProbeRadius::");
+    click_lighting(&mut input, &tree, &mut app, &mut state, &radius);
+    assert_eq!(state.focused_input, FocusedInput::InspectorNumber);
+    crate::keyboard::handle_ime_commit(&mut state, "-2");
+    crate::inspector_actions::commit_inspector_number(&mut state, &mut app);
+    assert_eq!(state.tools.reflection_probe.draft().0.radius, 10.0);
+    assert_eq!(state.focused_input, FocusedInput::InspectorNumber);
+    assert!(super::probe::clear_field(&mut state));
+    click_lighting(&mut input, &tree, &mut app, &mut state, &radius);
+    crate::keyboard::handle_ime_commit(&mut state, "2.5");
+    crate::inspector_actions::commit_inspector_number(&mut state, &mut app);
+    assert_eq!(state.tools.reflection_probe.draft().0.radius, 2.5);
+    assert!(!state.scene_dirty);
 }
 
 fn open_render_preview(path: &std::path::Path) -> (EditorState, App) {
