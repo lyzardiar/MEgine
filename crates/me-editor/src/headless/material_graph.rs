@@ -1,6 +1,7 @@
 //! Offscreen Material Graph replay through the native Editor input and compositor.
 
 mod modes;
+mod v2;
 
 use crate::controls_ctx::{find_named_rect, hover_name};
 use crate::headless_lighting_2d::Editor;
@@ -56,7 +57,13 @@ fn verify(output: &Path) -> Result {
             let result = (|| -> Result {
                 fs::create_dir(&directory)?;
                 let _directory = me_project::pin_plain_directory(&directory)?;
-                replay(&directory, size, gpu.clone(), &mut window)
+                replay(&directory, size, gpu.clone(), &mut window)?;
+                let mut v2_report = json!({"passed": false, "mode_previews": [], "mode_comparisons": []});
+                let result = v2::replay(&directory.join("v2"), size, gpu.clone(), &mut v2_report);
+                v2_report["passed"] = json!(result.is_ok());
+                if let Err(error) = &result { v2_report["error"] = json!(error.to_string()); }
+                window["v2"] = v2_report;
+                result
             })();
             window["passed"] = json!(result.is_ok());
             if let Err(error) = result {
@@ -78,22 +85,8 @@ fn verify(output: &Path) -> Result {
 fn replay(output: &Path, size: [u32; 2], gpu: Arc<GpuDevice>, report: &mut Value) -> Result {
     let project = StagingDir::new(output)?;
     let root = project.path();
-    let assets = root.join("assets");
-    fs::create_dir(&assets)?;
-    let manifest = ProjectManifest { schema_version: 1, name: "Material Graph Replay".into(), engine_version: env!("CARGO_PKG_VERSION").into(),
-        engine_build: None, template: None, startup_scene: SCENE.into(), script_entry: String::new(), scenes: None };
-    me_project::atomic_ron(&root.join(PROJECT_FILE), &manifest, false)?;
-    let mut editor = Editor::new(root, gpu);
-    let scene = root.join(SCENE);
-    me_scene::save_scene_ron(&scene, &editor.snapshot())?;
-    editor.state.open_scene_document(&scene, &mut editor.app)?;
-    editor.layout(size, 300.0);
-    editor.state.refresh_assets();
-
-    require(crate::control_actions::handle_unity_command("AssetCreate_MaterialGraph", &mut editor.state, &mut editor.app,
-        Some(&mut editor.compositor.scene_renderer)), "Project Create Material Graph did not route")?;
-    let path = editor.state.selected_asset.clone().filter(|path| path.parent() == Some(assets.as_path()) && path.extension().is_some_and(|ext| ext == "wgsl"))
-        .ok_or("Material Graph creation did not select the new WGSL asset")?;
+    let mut editor = create_editor(root, size, gpu)?;
+    let path = create_graph_asset(&mut editor, &root.join("assets"))?;
     let sidecar = AssetMeta::sidecar_path(&path);
     let meta = fs::read(&sidecar)?;
     let relative = editor.state.rel_path(&path);
@@ -196,6 +189,28 @@ fn replay(output: &Path, size: [u32; 2], gpu: Arc<GpuDevice>, report: &mut Value
     preview.report["checks"] = json!({"create": true, "wire": true, "edit": true, "undo_redo": true, "invalid_last_good": true,
         "reopened": true, "external_save_refused": true, "source_unchanged_while_drafting": true, "metadata_unchanged": true, "lit_and_uv_replay": true});
     Ok(())
+}
+
+fn create_editor(root: &Path, size: [u32; 2], gpu: Arc<GpuDevice>) -> Result<Editor> {
+    let assets = root.join("assets");
+    fs::create_dir(&assets)?;
+    let manifest = ProjectManifest { schema_version: 1, name: "Material Graph Replay".into(), engine_version: env!("CARGO_PKG_VERSION").into(),
+        engine_build: None, template: None, startup_scene: SCENE.into(), script_entry: String::new(), scenes: None };
+    me_project::atomic_ron(&root.join(PROJECT_FILE), &manifest, false)?;
+    let mut editor = Editor::new(root, gpu);
+    let scene = root.join(SCENE);
+    me_scene::save_scene_ron(&scene, &editor.snapshot())?;
+    editor.state.open_scene_document(&scene, &mut editor.app)?;
+    editor.layout(size, 300.0);
+    editor.state.refresh_assets();
+    Ok(editor)
+}
+
+fn create_graph_asset(editor: &mut Editor, assets: &Path) -> Result<PathBuf> {
+    require(crate::control_actions::handle_unity_command("AssetCreate_MaterialGraph", &mut editor.state, &mut editor.app,
+        Some(&mut editor.compositor.scene_renderer)), "Project Create Material Graph did not route")?;
+    editor.state.selected_asset.clone().filter(|path| path.parent() == Some(assets) && path.extension().is_some_and(|ext| ext == "wgsl"))
+        .ok_or_else(|| "Material Graph creation did not select the new WGSL asset".into())
 }
 
 fn asset_graph(bytes: &[u8]) -> Result<Graph> {

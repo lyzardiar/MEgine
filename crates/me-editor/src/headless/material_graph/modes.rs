@@ -13,6 +13,7 @@ pub(super) type Key = [u8; 32];
 
 #[derive(Clone, Copy)]
 pub(super) enum Program {
+    Any,
     Same(Key),
     Changed(Key),
 }
@@ -37,6 +38,12 @@ pub(super) fn click(editor: &mut Editor, mode: &str) -> Result {
 }
 
 pub(super) fn frame(capture: &mut Capture<'_>, editor: &mut Editor, phase: &str, mode: &str, program: Program, invalid: bool) -> Result<Frame> {
+    let (state, diagnostic) = if invalid { ("Last valid preview", Some("Connect RGB on Tint node 2.")) } else { ("Preview ready", None) };
+    capture_frame(capture, editor, phase, mode, program, (state, diagnostic), |tree, size| layout(tree, size, invalid))
+}
+
+pub(super) fn capture_frame(capture: &mut Capture<'_>, editor: &mut Editor, phase: &str, mode: &str, program: Program,
+    (expected_state, expected_diagnostic): (&str, Option<&str>), measure: impl FnOnce(&UiTree, [u32; 2]) -> Result<Value>) -> Result<Frame> {
     let start = Instant::now();
     loop {
         let tree = editor.tree();
@@ -46,11 +53,11 @@ pub(super) fn frame(capture: &mut Capture<'_>, editor: &mut Editor, phase: &str,
         let diagnostic = label(&tree, "GraphStatus");
         let drawn = crate::surface_preview::graph::preview_state(&editor.state);
         let selected_key = drawn.and_then(|(drawn, key)| (drawn == mode && match program {
+            Program::Any => true,
             Program::Same(expected) => key == expected,
             Program::Changed(previous) => key != previous,
         }).then_some(key));
-        let expected_state = if invalid { "Last valid preview" } else { "Preview ready" };
-        let ready = state == Some(expected_state) && (!invalid || diagnostic == Some("Connect RGB on Tint node 2."));
+        let ready = state == Some(expected_state) && expected_diagnostic.is_none_or(|message| diagnostic == Some(message));
         if selected_key.is_some() && ready || start.elapsed() >= Duration::from_secs(4) {
             let png = format!("{phase}.png");
             image.save(capture.output.join(&png))?;
@@ -72,7 +79,7 @@ pub(super) fn frame(capture: &mut Capture<'_>, editor: &mut Editor, phase: &str,
             }));
             require(ready, format!("{phase}: expected {expected_state:?}, got {state:?} ({diagnostic:?})"))?;
             let key = selected_key.ok_or_else(|| format!("{phase}: {mode} did not render the expected Program, got {drawn:?}"))?;
-            let measured = layout(&tree, capture.size, invalid)?;
+            let measured = measure(&tree, capture.size)?;
             capture.report["mode_previews"].as_array_mut().unwrap().last_mut().unwrap()["controls"] = measured;
             return Ok(Frame { key, samples, crop });
         }
@@ -101,18 +108,24 @@ pub(super) fn flat_uv(frame: &Frame, center: [u8; 3]) -> Result {
 
 pub(super) fn same_frame(report: &mut Value, name: &str, previous: &Frame, current: &Frame) -> Result {
     let sample_max = sample_difference(&previous.samples, &current.samples);
-    let crop_delta = (previous.crop.dimensions() == current.crop.dimensions()).then(|| {
-        let mut max = 0;
-        let mut changed = 0;
-        for (a, b) in previous.crop.pixels().zip(current.crop.pixels()) {
-            let delta = sample_difference(&[[a[0], a[1], a[2]]], &[[b[0], b[1], b[2]]]);
-            max = max.max(delta);
-            if delta != 0 { changed += 1; }
-        }
-        json!({"max_rgb_delta": max, "different_pixels": changed, "pixel_count": previous.crop.width() * previous.crop.height()})
+    let crop_delta = crop_difference(previous, current).map(|(max, changed, count)| {
+        json!({"max_rgb_delta": max, "different_pixels": changed, "pixel_count": count})
     });
     report["mode_comparisons"].as_array_mut().unwrap().push(json!({"phase": name, "sample_max_rgb_delta": sample_max, "crop_diff": crop_delta}));
     require(previous.key == current.key && sample_max <= 2, format!("{name}: the last successful Program or preview pixels changed"))
+}
+
+pub(super) fn crop_difference(a: &Frame, b: &Frame) -> Option<(u8, u32, u32)> {
+    (a.crop.dimensions() == b.crop.dimensions()).then(|| {
+        let mut max = 0;
+        let mut changed = 0;
+        for (a, b) in a.crop.pixels().zip(b.crop.pixels()) {
+            let delta = a.0[..3].iter().zip(&b.0[..3]).map(|(&a, &b)| a.abs_diff(b)).max().unwrap_or(0);
+            max = max.max(delta);
+            if delta != 0 { changed += 1; }
+        }
+        (max, changed, a.crop.width() * a.crop.height())
+    })
 }
 
 fn sample_difference(a: &[[u8; 3]], b: &[[u8; 3]]) -> u8 {
@@ -127,16 +140,16 @@ fn shades(samples: &[[u8; 3]; POINTS.len()]) -> (u8, u8) {
     (high - low, contrast)
 }
 
-fn label<'a>(tree: &'a UiTree, name: &str) -> Option<&'a str> {
+pub(super) fn label<'a>(tree: &'a UiTree, name: &str) -> Option<&'a str> {
     tree.iter().find_map(|(_, node)| match &node.kind {
         WidgetKind::Label { text, .. } if node.name == name => Some(text.as_str()),
         _ => None,
     })
 }
 
-fn bounds(rect: UiRect) -> [f32; 4] { [rect.x, rect.y, rect.width, rect.height] }
+pub(super) fn bounds(rect: UiRect) -> [f32; 4] { [rect.x, rect.y, rect.width, rect.height] }
 
-fn contains(outer: UiRect, inner: UiRect) -> bool {
+pub(super) fn contains(outer: UiRect, inner: UiRect) -> bool {
     let tolerance = 0.5;
     inner.width > 0.0 && inner.height > 0.0 && inner.x >= outer.x - tolerance && inner.y >= outer.y - tolerance
         && inner.x + inner.width <= outer.x + outer.width + tolerance && inner.y + inner.height <= outer.y + outer.height + tolerance
