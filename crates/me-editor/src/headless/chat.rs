@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::{ffi::OsString, fs, path::{Path, PathBuf}, sync::Arc, thread};
 use winit::keyboard::{KeyCode, ModifiersState};
 
+mod approval_focus;
 mod drop_context;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -26,7 +27,7 @@ const SCRIPT: &str = "assets/chat-replay.js";
 const SOURCE: &str = "export default {\n    onStart() {},\x20\x20\n};\n";
 const EXPLAIN: &str = "/explain\nDescribe the startup hook.";
 const FIX: &str = "/fix";
-const FRAMES_PER_WINDOW: usize = 27;
+const FRAMES_PER_WINDOW: usize = 30;
 const WINDOWS: [([u32; 2], f32); 2] = [([1280, 800], 420.0), ([880, 640], 310.0)];
 
 pub(super) fn run_if_requested(args: &[OsString]) -> Option<Result> {
@@ -187,6 +188,7 @@ fn replay(output: &Path, size: [u32; 2], chat_width: f32, gpu: Arc<GpuDevice>, r
     capture.frame(&mut editor, "12-local-selected", &[MODEL])?;
     replay_context(&mut editor, &mut capture, &script)?;
     replay_model_settings(&mut editor, &mut capture)?;
+    approval_focus::replay(&mut editor, &mut capture)?;
     require(frame_count(capture.report) == FRAMES_PER_WINDOW, format!("Expected {FRAMES_PER_WINDOW} replay frames per window"))?;
     require(fs::read_to_string(&script)? == SOURCE && editor.state.code.pending(&Default::default()).is_none(),
         "Chat replay changed the fixture source")
