@@ -6,7 +6,10 @@
   "scripts": {
     "release:windows": "python -B scripts/release_windows.py",
     "test:release": "python -B scripts/test_release_windows.py",
-    "cache:build": "python scripts/prune-cargo-debug-hashes.py",
+    "cache:build": "python -B scripts/prune-cargo-debug-hashes.py",
+    "cache:stages": "python -B scripts/prune-stage-artifacts.py --pending",
+    "validate:gate": "python -B scripts/run-validation-gate.py --",
+    "validate": "python -B scripts/run-validation-gate.py -- python -B scripts/check-arch.py",
     "check:arch": "python scripts/check-arch.py",
     "check:asset-meta": "python scripts/check-frost-asset-meta.py",
     "setup:git-hooks": "node scripts/install-git-hooks.mjs"

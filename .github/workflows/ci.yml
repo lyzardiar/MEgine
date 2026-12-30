@@ -31,7 +31,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -B scripts/check-arch.py
+      - run: python -B scripts/run-validation-gate.py -- python -B scripts/check-arch.py
+      - run: python -B scripts/test_validation_gate.py
       - run: python -B scripts/test_release_windows.py
       - run: node --test crates/me-script/tests/*.mjs tools/copilot/bridge.test.mjs
 
@@ -47,6 +48,16 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --no-self-update
+      - if: runner.os == 'Windows'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        run: python -B scripts/test_prune_cargo_debug_hashes.py
+      - if: runner.os == 'Windows'
+        run: python -B scripts/test_prune_stage_artifacts.py
+      - if: runner.os == 'Windows'
+        run: python -B scripts/test_validation_gate.py
       - run: cargo +stable test --locked --lib -p me-base -p me-ecs -p me-app -p me-nav -p me-anim -p me-physics -p me-distribution
       - run: 'cargo +stable test --locked --lib -p me-platform --no-default-features -- dialog:: gamepad::'
       - if: runner.os == 'Windows'
