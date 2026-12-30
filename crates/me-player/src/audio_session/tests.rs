@@ -82,7 +82,7 @@ fn single_scene_switch_preserves_shared_audio_leases_and_updates_playback() {
     ];
     let first = &entries[0].bundle_path;
     fs::write(root.join("meproject.ron"), format!(r#"(name: "Audio lease", engine_version: "2.0.0-alpha.0", startup_scene: {first:?}, script_entry: {ENTRY:?})"#)).unwrap();
-    fs::write(root.join("build-manifest.ron"), format!("(startup_scene: {first:?}, scenes: {})", ron::to_string(&entries).unwrap())).unwrap();
+    fs::write(root.join("build-manifest.ron"), format!("(startup_scene: {first:?}, scenes: {})", ron::to_string(entries.as_slice()).unwrap())).unwrap();
 
     let project = Project::open(root).unwrap();
     let catalog = RuntimeSceneCatalog::from_build(&project).unwrap().unwrap();
