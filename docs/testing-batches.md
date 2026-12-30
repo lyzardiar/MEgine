@@ -86,6 +86,10 @@
 | 19　`a6a4ae4b..a91073de` 反射探针 | 任务 `hub_32826711_b19_probe`。Editor 首轮两处类型推断失败，修复后 16/17，短面板在滚到底后点击屏外半径。补滚动和可见性断言，精确复测 1/1。Project 8、Render 2、Scene 6、CLI 4、Editor 17，共 37 通过，0 失败、0 忽略。`df8adca8` 三程序 Debug 构建退出 0。8 个坏输入均在 GPU 初始化前退出 1，原始文件不变。 | `gate/b19-summary.json`、`case/b19-negative/run-r1/results.json`、`root/b19-receipt.json` |
 | 19　离屏烘焙 | RX 6800 XT／Vulkan，`me-editor --verify-reflection-probe <输出目录> --project <夹具> --scene assets/scenes/Main.mscene.ron` 退出 0。场景未保存时禁用烘焙。两次同路径发布，资源版本 1→2→3，窄窗滚动 385 px，场景、预览、2 条撤销和 1 条重做记录不变。重烘后平滑／粗糙球采样区 RGB 差值至少 4 的像素为 5,226／8,800，天空采样区差异 0。 | `visual/b19-probe-plan/editor-run-01/summary.json`、`root/b19-recheck.json` |
 | 19　Windows 包外 | `visual/b19-probe-plan/probe_verify.py --execute` 9 条命令退出 0。两组 1280×800 RON／BIN 全图 RGBA 相同，重烘改变 13,718／22,560 个金属球采样像素，天空差异 0。错配 HDR 退出 3，未发布。首次 `validate` 仅报 Sun Temple 天空旧 JSON `.meta`。4 个临时副本保留原 GUID 转为 RON 后均退出 0。两包的探针 `.meta` 与源工程逐字节一致。 | `visual/b19-probe-plan/run-01/{measurements,negative}.json`、`visual/b19-probe-plan/validate-current-meta/` |
+| 20　`e4e1676d..c26b810e` 角色控制器 | 任务 `hub_32826711_b20_controller`。Windows 仅将脚本库测试串行执行，保留生产超时保护。Script 首轮 196 通过、1 失败、1 忽略。新增测试漏计热重载拒绝日志，`1f9b1548` 核对错误内容与旧脚本续跑顺序，精确复测通过。Scene 2、Physics 2 通过，合计 201 通过，1 项需本地 Creator 地图输入。CLI 和 LAN Player Debug 构建退出 0。 | `gate/b20-summary.json`、`root/b20-receipt.json` |
+| 20　TPS `e7b6002` | 3D 模板生成的 SDK 与工程声明逐字节一致。`npm --prefix demos/godot-tps-demo test` 通过类型检查、地图检查、11 个动作状态和 34 项对局测试，包含控制器全部缺失、异常归还、再开局与网络同步。`me-cli validate` 通过 1 场景、729 份侧车和 20 个脚本。 | `sdk/b20-cpu-20261230-093855-519-51340/receipt.json` |
+| 20　Windows 离屏 | RX 6800 XT，`test-native.mjs` 的单机回放和断言在源码 RON 与包外默认 BIN 均通过。F275–441 共 167 行实体记录、10 组 960×540 PNG 逐字节相同。角色移动 3.3582 米，跳高 1.2343 米，F393 落地，F408 瞄准。弹丸飞行 32.9611 米，F289 回收。包中仍附带 RON。 | `visual/b20-tps-native/run-01/{summary,comparison}.json`、`root/b20-recheck.json` |
+| 20　完整限时局 | 同一 Windows 包，1 名本地玩家和 4 个机器人。首局玩家不主动操作，F250 开始，F3849 结算，累计 3,600 固定步。击杀与死亡总数均为 25。F3891 点击再来一局，计时恢复 1 分钟，生命 100，击杀和死亡清零。F3915–3955 按 W 前进 3.3582 米。进程退出 0。 | `visual/b20-round/attempt-01/{summary,exit}.json`、`control.gates/gate-results.png` |
 
 <a id="engine-roadmap"></a>
 
