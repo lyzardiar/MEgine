@@ -123,7 +123,7 @@ pub(super) fn apply(state: &mut EditorState, report: &Report) -> Result<(), Stri
     for (index, changes) in batches { state.code.docs[index].buffer.replace_ranges(changes.into_iter()); }
     state.code.items.clear();
     state.code.reveal();
-    state.code.status = format!("Renamed {} occurrences in {count} unsaved tabs · Save each tab to publish", report.total);
+    state.code.status = format!("Renamed {} occurrence{} in {count} unsaved tab{} · Save each tab to publish", report.total, super::plural_suffix(report.total), super::plural_suffix(count));
     Ok(())
 }
 

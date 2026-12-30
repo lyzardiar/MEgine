@@ -123,7 +123,7 @@ impl Replay<'_> {
         self.frame(editor, "05-renamed-drafts", &[CODE, "CodeTab_0::dirty", "CodeTab_1::dirty"])?;
 
         editor.key(KeyCode::KeyM, ModifiersState::CONTROL | ModifiersState::SHIFT);
-        self.language_query(editor, "diagnostics", "JS/TS · 1 errors · 1/1")?;
+        self.language_query(editor, "diagnostics", "JS/TS · 1 error · 1/1")?;
         check_jump(&editor.tree(), CONSUMER, "1:7")?;
         check_label(&editor.tree(), DETAILS, "TS2322 · Type 'number' is not assignable to type 'string'.")?;
         self.frame(editor, "06-narrow-diagnostics", &[CODE, SUMMARY, DETAILS, JUMP, CLOSE])?;

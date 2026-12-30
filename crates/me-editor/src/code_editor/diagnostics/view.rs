@@ -19,9 +19,9 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
             let count = report.diagnostics.len();
             let position = if count == 0 { String::new() } else { format!(" · {}/{}", check.selected + 1, count) };
             let (summary, tint) = if let Some(reason) = &report.limited { (format!("{reason}{position}"), pk::WARN) }
-                else if check.action == Action::Diagnostics { (format!("JS/TS · {} errors{position}", report.total), if report.total == 0 { pk::OK } else { pk::ERR }) }
+                else if check.action == Action::Diagnostics { (format!("JS/TS · {} error{}{position}", report.total, super::plural_suffix(report.total)), if report.total == 0 { pk::OK } else { pk::ERR }) }
                 else if count == 0 { (format!("{title} · No project results"), pk::WARN) }
-                else if check.action == Action::Rename { (format!("Rename{position} · {} files", report.versions.len()), pk::WARN) }
+                else if check.action == Action::Rename { (format!("Rename{position} · {} file{}", report.versions.len(), super::plural_suffix(report.versions.len())), pk::WARN) }
                 else if check.action == Action::Definition && check.can_jump() { (format!("Definition{position} · F12 to open"), pk::INFO) }
                 else if check.action == Action::Definition { (format!("Definition{position} · Read only"), pk::MUTED) }
                 else if report.total > count { (format!("{title}{position} · {} total", report.total), pk::INFO) }

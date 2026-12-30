@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, sync::{Arc, mpsc}, thread};
 
 pub(super) use view::{HEIGHT, build};
 
+fn plural_suffix(count: usize) -> &'static str { if count == 1 { "" } else { "s" } }
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Action { #[default] Diagnostics, Definition, References, Rename }
