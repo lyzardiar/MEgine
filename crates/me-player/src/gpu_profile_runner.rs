@@ -50,7 +50,7 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
         ];
         return run_benchmark(&mut modes, path);
     }
-    let gpu = startup.device(options.no_gpu_timestamps)?;
+    let gpu = startup.device(options.no_gpu_timestamps).map_err(|error| format!("initialize GPU profiler device: {error}"))?;
     let mut run = Run::new(app, gpu, project, legacy, script, size, true, &mut startup)?;
     run.hud_submit_mode = hud_submit_mode;
     let depth = options.gpu_profile_max_in_flight;

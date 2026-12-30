@@ -783,7 +783,7 @@ fn run(process_started: Instant) -> me_project::Result<()> {
         } else if let Some((case, report)) = &options.physics_3d_joints_replay {
             physics_3d_joints_replay::run(&mut app, &project, legacy.as_deref(), script_entry, &options, *case, report)
         } else {
-            capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options)
+            capture(&mut app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options, profile)
         };
         end_player_session(&mut app);
         if let Err(err) = result.and_then(|()| headless_capture::finish_replay_exit(&mut app.world)) {

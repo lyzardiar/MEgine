@@ -31,7 +31,7 @@ fn nav_state_report_replays_cooked_scene_offscreen() {
         "--nav-state-report", report.to_str().unwrap(), "--nav-query-plan", plan.to_str().unwrap()].map(std::ffi::OsString::from);
     let options = crate::args::Options::parse(args).unwrap().unwrap();
     let mut app = crate::load_app(project, Some(&cooked), true).unwrap();
-    crate::headless_capture::capture(&mut app, project, Some(&cooked), None, None, &options).unwrap();
+    crate::headless_capture::capture(&mut app, project, Some(&cooked), None, None, &options, crate::StartupProfile::default()).unwrap();
     crate::end_player_session(&mut app);
     assert_eq!(image::image_dimensions(&png).unwrap(), (128, 96));
     let report: Evidence = ron::from_str(&fs::read_to_string(report).unwrap()).unwrap();

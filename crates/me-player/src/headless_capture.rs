@@ -14,12 +14,13 @@ use crate::{animated_tiles_report, animation_capture, begin_player_session, came
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
 use crate::animator_step_events::AnimatorStepEvents;
 use crate::args::Options;
+use crate::StartupProfile;
 use crate::canvas::PlayerCanvas;
 use crate::canvas_events::{CanvasEvent, EventScript, KeyPhase, ScriptFrame, load_event_script};
 use crate::presentation::{HEADLESS_FORMAT, Presentation};
 use me_app::App;
 use me_ecs::{Entity, World};
-use me_gpu::{GpuDevice, GpuDeviceConfig};
+use me_gpu::GpuDevice;
 use me_platform::KeyCode;
 use me_scene::{SceneName, UiText, scene_record_id};
 use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
@@ -33,7 +34,12 @@ pub(crate) fn begin_offscreen_session(app: &mut App, project: &Path, legacy: Opt
 }
 
 pub(crate) fn begin_offscreen_session_with(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>,
-    (writable, before_initial_events): (Option<&Path>, impl FnOnce(&mut App) -> Result<(), String>)) -> Result<(PlayerCanvas, Presentation), String> {
+    hooks: (Option<&Path>, impl FnOnce(&mut App) -> Result<(), String>)) -> Result<(PlayerCanvas, Presentation), String> {
+    prepare_offscreen_session(app, project, legacy, script_entry, options, gpu, hooks, &mut StartupProfile::default())
+}
+
+fn prepare_offscreen_session(app: &mut App, project: &Path, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, gpu: &Arc<GpuDevice>,
+    (writable, before_initial_events): (Option<&Path>, impl FnOnce(&mut App) -> Result<(), String>), startup: &mut StartupProfile) -> Result<(PlayerCanvas, Presentation), String> {
     let canvas = PlayerCanvas::new(app, options.width, options.height, 1.0, gpu.device.limits().max_texture_dimension_2d)?;
     let text = Presentation::prepare_canvas_fonts(app, gpu, project);
     if let Some(writable) = writable { crate::begin_player_session_with_roots(app, project, script_entry, None, writable)?; }
@@ -41,7 +47,7 @@ pub(crate) fn begin_offscreen_session_with(app: &mut App, project: &Path, legacy
     if options.capture.is_some() || options.particle_2d_collision_report.is_some() {
         me_scene::particle_collision_evidence::enable(&mut app.world);
     }
-    let presentation = Presentation::with_startup(app, Arc::clone(gpu), HEADLESS_FORMAT, project, legacy, Some(text), None)?;
+    let presentation = Presentation::prepare(app, Arc::clone(gpu), HEADLESS_FORMAT, project, legacy, Some(text), None, startup)?;
     before_initial_events(app)?;
     me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
     begin_play_camera_follow_2d(&mut app.world);
@@ -64,7 +70,7 @@ fn despawn_drag_fixture_source(world: &mut World) -> bool {
     target.is_some_and(|entity| world.despawn(entity))
 }
 
-pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options) -> Result<(), String> {
+pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script_entry: Option<String>, options: &Options, mut startup: StartupProfile) -> Result<(), String> {
     if let Some(report) = &options.canvas_event_trigger_report {
         use me_ui_bridge::canvas_event_trigger_replay::{Replay, Trace};
         let script = options.event_script.as_deref().ok_or("EventTrigger requires an input script")?;
@@ -132,17 +138,16 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         }
         Some(replay_control::ReplayControl::load(path, frames.len())?)
     } else { None };
-    let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
-    let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
+    let gpu = startup.device(options.no_gpu_timestamps).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let probe_animator = animator_events.is_some();
-    let setup = |app: &mut App, script_entry| -> Result<_, String> {
+    let mut setup = |app: &mut App, script_entry| -> Result<_, String> {
         if options.dark_room {
             let mut pipeline = app.world.resource_mut::<me_render::RenderPipelineAsset>();
             pipeline.fallback_directional_light = false;
             pipeline.render_scale = 1.0;
             pipeline.additional_light_shadows = true;
         }
-        let (canvas, mut presentation) = begin_offscreen_session(app, project, legacy, script_entry, options, &gpu)?;
+        let (canvas, mut presentation) = prepare_offscreen_session(app, project, legacy, script_entry, options, &gpu, (None, |_| Ok(())), &mut startup)?;
         if options.dark_room {
             app.world.resource_mut::<me_render::ExtractedScene>().env = me_render::SceneEnvironment {
                 ambient_intensity: 0.0, ibl_intensity: 0.0, bloom_enabled: false, ssao_enabled: false, ..Default::default()

@@ -95,6 +95,7 @@ pub struct Options {
     pub width: u32,
     pub height: u32,
     pub capture: Option<PathBuf>,
+    pub plain_capture: bool,
     pub animator_blend_tree_1d_trace: Option<PathBuf>,
     pub cooked_animator_override_layer: bool,
     pub animator_step_events: Option<PathBuf>,
@@ -174,6 +175,7 @@ impl Options {
             width: 1280,
             height: 720,
             capture: None,
+            plain_capture: audio_report.is_none(),
             animator_blend_tree_1d_trace: None,
             cooked_animator_override_layer: false,
             animator_step_events: None,
@@ -240,6 +242,8 @@ impl Options {
         let mut localization_report = None;
         while let Some(flag) = args.next() {
             let flag = flag.to_str().ok_or_else(|| format!("invalid option {flag:?}"))?;
+            // New report and replay flags must opt in before they can start GPU work early.
+            options.plain_capture &= matches!(flag, "--project" | "--input-overrides" | "--scene" | "--hub-result" | "--width" | "--height" | "--frames" | "--headless-capture");
             let mut value = || {
                 args.next_if(|arg| !arg.to_string_lossy().starts_with("--"))
                     .ok_or_else(|| format!("{flag} requires a value"))
@@ -741,6 +745,7 @@ impl Options {
                 return Err("--animator-step-events numbers --frames only and conflicts with Canvas replay".into());
             }
         }
+        options.plain_capture &= options.capture.is_some();
         options.explicit_viewport = explicit_viewport;
         Ok(Some(options))
     }

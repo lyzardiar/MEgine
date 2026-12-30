@@ -1,4 +1,4 @@
-//! Startup timeline for standalone, fixed-frame GPU reports. All lanes share the process clock.
+//! Startup workers for ordinary headless captures and the shared timeline for fixed-frame GPU reports.
 use crate::{args::Options, presentation::ProjectEnvironment};
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use serde::Serialize;
@@ -73,7 +73,7 @@ fn prepare_device(origin: Instant, lane: &'static str, disable_timestamp_query: 
         let now = Instant::now();
         stages.push(Stage::new(name, lane, origin, last, now));
         last = now;
-    }).map_err(|error| format!("initialize GPU profiler device: {error}"))?;
+    }).map_err(|error| error.to_string())?;
     Ok(PreparedDevice { gpu, stages })
 }
 
@@ -113,10 +113,13 @@ impl Timeline {
 
 impl StartupProfile {
     pub(crate) fn start(options: &Options, origin: Instant) -> Result<Self, String> {
-        if options.gpu_profile_report.is_none() || options.benchmark_overhead { return Ok(Self::default()); }
-        let requested = std::env::var_os(STARTUP_MODE);
-        let mode = Mode::parse(requested.as_deref())?;
-        Ok(Self(Some(Timeline { origin, last: origin, mode, requested: requested.is_some(), device: None, environment: None,
+        let (mode, requested) = if options.plain_capture {
+            (Mode::Both, false)
+        } else if options.gpu_profile_report.is_some() && !options.benchmark_overhead {
+            let value = std::env::var_os(STARTUP_MODE);
+            (Mode::parse(value.as_deref())?, value.is_some())
+        } else { return Ok(Self::default()); };
+        Ok(Self(Some(Timeline { origin, last: origin, mode, requested, device: None, environment: None,
             fallbacks: Vec::new(), stages: Vec::with_capacity(32), device_stages: Vec::new() })))
     }
 
@@ -158,7 +161,9 @@ impl StartupProfile {
     }
 
     pub(crate) fn device(&mut self, disable_timestamp_query: bool) -> Result<Arc<GpuDevice>, String> {
-        let trace = self.0.as_mut().expect("continuous GPU report");
+        let Some(trace) = &mut self.0 else {
+            return GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query, ..Default::default() }).map_err(|error| error.to_string());
+        };
         let prepared = if let Some(job) = trace.device.take() {
             let (stage, result) = job.join().map_err(|_| "GPU initialization worker panicked")?;
             trace.mark_at("device_wait", Instant::now());
@@ -283,7 +288,31 @@ mod tests {
     }
 
     #[test]
-    fn only_continuous_gpu_reports_collect_startup() {
+    fn plain_capture_prepares_both_workers_and_keeps_specialized_modes_serial() {
+        let parse = |args: &[&str]| Options::parse(args.iter().copied().map(std::ffi::OsString::from)).unwrap().unwrap();
+        let start = |args: &[&str]| StartupProfile::start(&parse(args), Instant::now()).unwrap();
+        for args in [
+            &["--headless-capture"][..],
+            &["--project", "fixture", "--scene", "scene.ron", "--width", "320", "--height", "180", "--frames", "0",
+              "--headless-capture", "view.png", "--input-overrides", "input.ron", "--hub-result", "result.json"],
+        ] {
+            let profile = start(args);
+            assert!(!profile.requested());
+            assert_eq!(profile.0.unwrap().mode, Mode::Both);
+        }
+        for args in [
+            &["--nographics", "--out", "proof"][..],
+            &["--headless-capture", "view.png", "--dark-room"],
+            &["--canvas-event-script", "replay.ron", "--headless-capture", "view.png"],
+            &["--headless-capture", "view.png", "--frames", "1", "--nav-state-report", "path.ron"],
+            &["--width", "2560", "--height", "1440", "--warmup-frames", "1", "--bench-frames", "2", "--headless-capture", "final.png"],
+        ] {
+            assert!(start(args).0.is_none(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn windowed_and_overhead_runs_skip_startup_workers() {
         let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
         let origin = Instant::now();
         assert!(StartupProfile::start(&options, origin).unwrap().0.is_none());
