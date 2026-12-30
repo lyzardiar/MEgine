@@ -98,7 +98,7 @@ fn directory_links_are_skipped_in_both_layouts_and_rejected_as_native_root() {
 
     let native = stage.path().join("native");
     put(&native, "assets/folder/nested/ordinary.png");
-    let _native_link = DirectoryLink::new(native.join("assets/folder/redirect"), &outside);
+    let _native_link = DirectoryLink::new(native.join("assets").join("folder").join("redirect"), &outside);
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(outside.join("bait.png"), native.join("assets/file-link.png")).unwrap();
