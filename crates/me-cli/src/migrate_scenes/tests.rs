@@ -1,6 +1,5 @@
 use super::*;
 use crate::project_checks::tests::fixture;
-use me_asset::ImporterKind;
 use me_project::{PROJECT_FILE, active_lock::SharedProjectLock};
 use std::fs;
 
@@ -9,6 +8,9 @@ const OLD_BIN: &[u8] = include_bytes!("../../../../assets/canvas-aspect-ratio-fi
 const RON: &str = "assets/scenes/Old.mscene.ron";
 const BIN: &str = "assets/scenes/Old.mscene.bin";
 const META: &str = "assets/scenes/Old.mscene.ron.meta";
+const HDR_PAYLOAD: &[u8] = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x80\x80\x80\x81";
+const HDR_GUID_V4: &str = "7fd3ea27-f633-42cf-8fcd-55849442c2de";
+const HDR_GUID_V5: &str = "8c27fedf-90f0-5643-97a3-22c8d14252df";
 
 fn legacy(root: &Path) -> Vec<u8> {
     fs::write(root.join(RON), OLD_RON).unwrap();
@@ -24,6 +26,116 @@ fn legacy(root: &Path) -> Vec<u8> {
 
 fn all() -> Options { Options { include_meta: true, ..Options::default() } }
 fn restore(id: &str) -> Options { Options { restore: Some(id.to_owned()), ..Options::default() } }
+
+fn legacy_hdr_json(guid: &str) -> String { format!(r#"{{"schemaVersion":1,"guid":"{guid}","importer":"texture"}}"#) }
+
+fn write_texture_fixture(root: &Path, relative: &str, meta: &[u8]) -> PathBuf {
+    let source = root.join(relative);
+    let sidecar = AssetMeta::sidecar_path(&source);
+    fs::write(source, HDR_PAYLOAD).unwrap();
+    fs::write(&sidecar, meta).unwrap();
+    sidecar
+}
+
+#[test]
+fn legacy_hdr_json_dry_run_upgrade_and_restore_preserve_identity_and_source_bytes() {
+    let (_scratch, project) = fixture();
+    let root = &project.root;
+    let inputs = [("assets/A.hdr", HDR_GUID_V4, legacy_hdr_json(HDR_GUID_V4)),
+        ("assets/B.HDR", HDR_GUID_V5, format!("\u{feff} \r\n{}\r\n", legacy_hdr_json(HDR_GUID_V5)))];
+    let sidecars = inputs.each_ref().map(|(path, _, json)| write_texture_fixture(root, path, json.as_bytes()));
+    let assert_original = || {
+        for ((path, _, json), sidecar) in inputs.iter().zip(&sidecars) {
+            assert_eq!(fs::read(sidecar).unwrap(), json.as_bytes());
+            assert_eq!(fs::read(root.join(path)).unwrap(), HDR_PAYLOAD);
+        }
+    };
+
+    assert!(run(root, &Options { dry_run: true, ..Options::default() }).unwrap().is_none());
+    assert!(run(root, &Options { dry_run: true, ..all() }).unwrap().is_none());
+    assert_original();
+    assert!(!root.join(backup::BASE).exists());
+
+    let id = run(root, &all()).unwrap().unwrap();
+    let upgraded = sidecars.each_ref().map(|sidecar| fs::read(sidecar).unwrap());
+    for ((path, guid, _), bytes) in inputs.iter().zip(&upgraded) {
+        let meta = AssetMeta::parse_bytes(bytes).unwrap();
+        assert_eq!(meta.schema_version, ASSET_META_SCHEMA_VERSION);
+        assert_eq!(meta.guid, guid.parse::<me_base::AssetGuid>().unwrap());
+        assert_eq!(meta.importer, ImporterKind::TextureColor);
+        assert_eq!((meta.texture.srgb, meta.texture.normal_map, meta.texture.generate_mips, meta.texture.max_size), (false, false, true, 4096));
+        assert_eq!(fs::read(root.join(path)).unwrap(), HDR_PAYLOAD);
+    }
+    let paths = files::inventory(&project, true).unwrap();
+    assert!(upgrade(root, &paths).unwrap().0.is_empty());
+    run(root, &Options { dry_run: true, ..restore(&id) }).unwrap();
+    for (sidecar, bytes) in sidecars.iter().zip(&upgraded) {
+        assert_eq!(&fs::read(sidecar).unwrap(), bytes);
+    }
+    run(root, &restore(&id)).unwrap();
+    assert_original();
+}
+
+#[test]
+fn legacy_hdr_json_rejects_unsupported_envelopes_before_any_write() {
+    let (_scratch, project) = fixture();
+    let root = &project.root;
+    let good = legacy_hdr_json(HDR_GUID_V4);
+    let valid = write_texture_fixture(root, "assets/A.hdr", good.as_bytes());
+    let json = legacy_hdr_json(HDR_GUID_V5);
+    for (asset, invalid) in [
+        ("assets/Z.hdr", json.replace(":1", ":2")),
+        ("assets/Z.hdr", json.replace(":1", ":1.0")),
+        ("assets/Z.hdr", json.replace("texture", "Texture")),
+        ("assets/Z.hdr", json.replace(HDR_GUID_V5, "00000000-0000-0000-0000-000000000000")),
+        ("assets/Z.hdr", json.replace(HDR_GUID_V5, "invalid-guid")),
+        ("assets/Z.hdr", json.replace("\"guid\"", "\"asset_guid\"")),
+        ("assets/Z.hdr", json.replace(",\"importer\":\"texture\"", "")),
+        ("assets/Z.hdr", json.replace(":1", ":1,\"schemaVersion\":1")),
+        ("assets/Z.hdr", json.replace("\"importer\"", "\"guid\":\"same\",\"importer\"")),
+        ("assets/Z.hdr", json.replace("\"texture\"", "\"texture\",\"importer\":\"texture\"")),
+        ("assets/Z.hdr", json.replace('}', ",\"settings\":{\"srgb\":false}}")),
+        ("assets/Z.hdr", json.replace('}', ",\"vendor\":42}")),
+        ("assets/Z.hdr", format!(r#"[1,"{HDR_GUID_V5}","texture"]"#)),
+        ("assets/Z.hdr", format!("{json} {{}}")),
+        ("assets/Z.png", json.clone()),
+    ] {
+        let source = root.join(asset);
+        let sidecar = write_texture_fixture(root, asset, invalid.as_bytes());
+        let mut args = vec![root.as_os_str().to_owned(), "--include-meta".into()];
+        assert_eq!(command(&args).unwrap_err().0, 3, "{asset}: {invalid}");
+        args.push("--dry-run".into());
+        assert_eq!(command(&args).unwrap_err().0, 3, "{asset}: {invalid}");
+        assert_eq!(fs::read(&valid).unwrap(), good.as_bytes());
+        assert_eq!(fs::read(&sidecar).unwrap(), invalid.as_bytes());
+        assert_eq!(fs::read(&source).unwrap(), HDR_PAYLOAD);
+        assert!(!root.join(backup::BASE).exists());
+        fs::remove_file(sidecar).unwrap();
+        fs::remove_file(source).unwrap();
+    }
+    assert_eq!(fs::read(root.join("assets/A.hdr")).unwrap(), HDR_PAYLOAD);
+}
+
+#[test]
+fn legacy_hdr_json_detects_duplicate_guids_across_json_and_native_sidecars() {
+    let (_scratch, project) = fixture();
+    let root = &project.root;
+    let json = legacy_hdr_json(HDR_GUID_V5);
+    let left = write_texture_fixture(root, "assets/A.hdr", json.as_bytes());
+    let right = write_texture_fixture(root, "assets/B.hdr", json.as_bytes());
+    let mut native = AssetMeta::for_path("assets/B.hdr", ImporterKind::TextureColor);
+    native.guid = HDR_GUID_V5.parse().unwrap();
+    let ron = ron::to_string(&native).unwrap();
+    for (a, b) in [(&json, &json), (&json, &ron), (&ron, &json)] {
+        fs::write(&left, a).unwrap();
+        fs::write(&right, b).unwrap();
+        let error = run(root, &all()).unwrap_err();
+        assert!(error.contains("also used by") && error.contains("A.hdr.meta") && error.contains("B.hdr.meta"), "{error}");
+        assert_eq!(fs::read(&left).unwrap(), a.as_bytes());
+        assert_eq!(fs::read(&right).unwrap(), b.as_bytes());
+        assert!(!root.join(backup::BASE).exists());
+    }
+}
 
 #[test]
 fn rejects_typos_and_conflicting_modes_before_opening_a_project() {

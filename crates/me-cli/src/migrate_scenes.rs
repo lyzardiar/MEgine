@@ -5,10 +5,11 @@ mod files;
 mod tests;
 
 use crate::project_checks::assets::{compatible_importer, expected_importer};
-use me_asset::{AssetMeta, meta::ASSET_META_SCHEMA_VERSION};
+use me_asset::{AssetMeta, ImporterKind, meta::{ASSET_META_SCHEMA_VERSION, TextureImportSettings}};
 use me_project::{Project, active_lock::{ActiveRole, ExclusiveProjectLock}, cache_paths::valid_tx_id};
 use me_scene::format::{SCENE_SCHEMA_VERSION, encode_scene_bin, prepare_scene_ron_canonical};
 use me_scene_importer::{load_scene_bin_bytes_with_diagnostics, load_scene_ron_bytes_with_diagnostics};
+use serde::Deserialize;
 use std::{collections::{BTreeMap, BTreeSet}, ffi::OsString, path::{Path, PathBuf}};
 
 type Result<T> = std::result::Result<T, String>;
@@ -129,22 +130,39 @@ fn upgrade_scene(path: &Path, bytes: &[u8]) -> Result<Option<(u32, u32, Vec<u8>)
 }
 
 fn upgrade_meta(path: &Path, bytes: &[u8], identities: &mut BTreeMap<me_base::AssetGuid, PathBuf>) -> Result<Option<(u32, u32, Vec<u8>)>> {
-    let mut meta = AssetMeta::parse_bytes(bytes).map_err(|error| format!("cannot upgrade metadata without explicit settings: {error}"))?;
+    let source = path.with_extension("");
+    let expected_importer = expected_importer(&source);
+    let (mut meta, legacy_hdr) = match AssetMeta::parse_bytes(bytes) {
+        Ok(meta) => (meta, false),
+        Err(error) => {
+            let meta = parse_legacy_hdr_meta(&source, expected_importer, bytes)?
+                .ok_or_else(|| format!("cannot upgrade metadata without explicit settings: {error}"))?;
+            (meta, true)
+        }
+    };
     if meta.guid.is_zero() { return Err("empty GUID".into()); }
     if let Some(other) = identities.insert(meta.guid, path.to_owned()) {
         return Err(format!("GUID {} also used by {}", meta.guid, other.display()));
     }
-    if let Some(expected) = expected_importer(&path.with_extension("")) && !compatible_importer(expected, meta.importer) {
+    if let Some(expected) = expected_importer && !compatible_importer(expected, meta.importer) {
         return Err(format!("expected {expected:?} metadata, found {:?}", meta.importer));
     }
     if meta.schema_version == ASSET_META_SCHEMA_VERSION { return Ok(None); }
     if meta.schema_version != 1 || ASSET_META_SCHEMA_VERSION != 2 || bytes.starts_with(me_base::MEBIN_MAGIC) {
         return Err(format!("no lossless converter for metadata v{}", meta.schema_version));
     }
-    // v1 -> v2 only adds defaulted fields. Patch the scalar, retaining BOM, comments and vendor fields.
-    let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
     meta.schema_version = ASSET_META_SCHEMA_VERSION;
     let expected = ron::to_string(&meta).map_err(|error| error.to_string())?;
+    if legacy_hdr {
+        let encoded = expected.into_bytes();
+        let check = AssetMeta::parse_bytes(&encoded).map_err(|error| error.to_string())?;
+        if (check.schema_version, check.guid, check.importer, check.texture) != (meta.schema_version, meta.guid, meta.importer, meta.texture) {
+            return Err("legacy HDR metadata round-trip validation failed".into());
+        }
+        return Ok(Some((1, ASSET_META_SCHEMA_VERSION, encoded)));
+    }
+    // v1 -> v2 only adds defaulted fields. Patch the scalar, retaining BOM, comments and vendor fields.
+    let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
     for (offset, field) in source.match_indices("schema_version") {
         let Some(value) = source[offset + field.len()..].trim_start().strip_prefix(':').map(str::trim_start) else { continue; };
         if !value.starts_with('1') { continue; }
@@ -155,4 +173,31 @@ fn upgrade_meta(path: &Path, bytes: &[u8], identities: &mut BTreeMap<me_base::As
         }
     }
     Err("expected a losslessly editable v1 schema_version scalar".into())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct LegacyHdrMeta {
+    schema_version: u32,
+    guid: String,
+    importer: String,
+}
+
+fn parse_legacy_hdr_meta(source: &Path, expected: Option<ImporterKind>, bytes: &[u8]) -> Result<Option<AssetMeta>> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if expected != Some(ImporterKind::TextureColor) || !source.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("hdr"))
+        || bytes.iter().copied().find(|byte| !byte.is_ascii_whitespace()) != Some(b'{')
+    {
+        return Ok(None);
+    }
+    let legacy: LegacyHdrMeta = serde_json::from_slice(bytes).map_err(|error| format!("invalid legacy HDR metadata: {error}"))?;
+    if legacy.schema_version != 1 || legacy.importer != "texture" {
+        return Err("legacy HDR metadata requires schemaVersion 1 and importer \"texture\"".into());
+    }
+    let guid = legacy.guid.parse::<me_base::AssetGuid>().map_err(|error| error.to_string())?;
+    Ok(Some(AssetMeta {
+        schema_version: legacy.schema_version, guid, importer: ImporterKind::TextureColor,
+        texture: TextureImportSettings { srgb: false, ..Default::default() },
+        sprite: Default::default(), audio: Default::default(), font: Default::default(), prefab_canvas: None,
+    }))
 }
