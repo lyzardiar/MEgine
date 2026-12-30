@@ -48,13 +48,23 @@ pub(crate) fn create(state: &mut EditorState, attach: bool) -> Option<PathBuf> {
 enum Language {
     JavaScript,
     TypeScript,
+    LegacyTypeScript,
     StandaloneTypeScript,
 }
 
-pub(crate) fn create_ts(state: &mut EditorState, app: &App) -> Option<PathBuf> {
+pub(crate) fn create_ts(state: &mut EditorState) -> Option<PathBuf> {
+    use me_scene::project_scripts::{SdkStatus, ensure};
     if state.is_playing { return None; }
-    let language = match ensure_sdk(&state.project_root, app) {
-        Ok(()) => Language::TypeScript,
+    let language = match ensure(&state.project_root, false) {
+        Ok(report) if report.sdk == SdkStatus::Stale => {
+            state.log("WARN", "Using the existing SDK. Choose Assets > Refresh TypeScript SDK to create decorated scripts.");
+            Language::LegacyTypeScript
+        }
+        Ok(report) if report.sdk == SdkStatus::Custom => {
+            state.log("WARN", "Kept custom SDK. The new script expects a BehaviourModule type.");
+            Language::LegacyTypeScript
+        }
+        Ok(_) => Language::TypeScript,
         Err(error) => {
             state.log("WARN", format!("Script SDK unavailable ({error}). Creating a standalone TypeScript script."));
             Language::StandaloneTypeScript
@@ -63,37 +73,32 @@ pub(crate) fn create_ts(state: &mut EditorState, app: &App) -> Option<PathBuf> {
     create_with_extension(state, false, language)
 }
 
-// Empty projects have no SDK until their first typed behaviour. Keep an
-// existing declaration file intact, including a developer's own additions.
-fn ensure_sdk(root: &Path, app: &App) -> std::io::Result<()> {
-    use std::{fs, io};
-    let mut folder = root.canonicalize()?;
-    let mut guards = vec![me_project::pin_plain_directory(&folder)?];
-    for component in ["scripts", "sdk"] {
-        folder.push(component);
-        match fs::create_dir(&folder) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e),
+pub(crate) fn refresh_sdk(state: &mut EditorState) {
+    use me_scene::project_scripts::{SdkStatus, ensure};
+    if state.is_playing { return; }
+    match ensure(&state.project_root, true) {
+        Ok(report) if matches!(report.sdk, SdkStatus::Custom | SdkStatus::Stale) => {
+            state.log("WARN", "Kept scripts/sdk/mengine.d.ts. Back up and move custom declarations before regenerating.");
         }
-        guards.push(me_project::pin_plain_directory(&folder)?);
-    }
-    let path = folder.join("mengine.d.ts");
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.is_file() && !me_project::cache_paths::is_reparse_or_symlink(&meta) => return Ok(()),
-        Ok(_) => return Err(io::Error::other("Expected a regular SDK declaration file")),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
-    }
-    let id = me_project::directory_file_id(&folder)?;
-    let declarations = me_script::generate_sdk_dts(&app.world.resource::<me_app::AppTypeRegistry>().0);
-    me_project::atomic_bytes_checked(&path, &folder, declarations.as_bytes(), false, || {
-        if me_project::directory_file_id(&folder).ok() != Some(id) {
-            return Err(me_project::ProjectError::at("WriteFailed", &path, "SDK directory changed"));
+        Ok(report) => {
+            let config = if report.config_created { "Created tsconfig.json." } else { "Kept tsconfig.json. Check that paths maps @mengine/sdk to ./scripts/sdk/mengine.d.ts." };
+            state.log("INFO", format!("TypeScript SDK: {:?}. {config}", report.sdk));
         }
-        Ok(())
-    }).map_err(io::Error::other)
+        Err(error) => state.log("ERR", format!("TypeScript SDK refresh failed: {error}")),
+    }
 }
+
+const TYPED_BEHAVIOUR: &str = r#"import { Behaviour, component, serializeField, type ScriptContext } from "@mengine/sdk";
+
+@component
+export default class NewBehaviour extends Behaviour {
+  @serializeField("f32") speed = 1.0;
+
+  onAwake() {}
+  onStart() {}
+  onUpdate(_ctx: ScriptContext, _dt: number) {}
+}
+"#;
 
 fn create_with_extension(state: &mut EditorState, attach: bool, language: Language) -> Option<PathBuf> {
     match create_file(state, attach, language) {
@@ -117,15 +122,17 @@ fn create_file(state: &EditorState, attach: bool, language: Language) -> std::io
     let base = if base.is_dir() { base } else { state.assets_root.clone() };
     let canonical = base.canonicalize()?;
     if !canonical.starts_with(&assets) { return Err(Error::new(ErrorKind::InvalidInput, "Script directory is outside assets")); }
+    let ext = if matches!(language, Language::JavaScript) { "js" } else { "ts" };
+    let path = crate::asset_db::creation::available(&base, "NewBehaviour", ext)?;
     let depth = base.strip_prefix(&state.project_root).map_or(1, |relative| relative.components().count());
     let sdk = format!("{}scripts/sdk/mengine.d.ts", "../".repeat(depth));
-    let (ext, header, ctx, dt, annotation) = match language {
-        Language::JavaScript => ("js", format!("/// <reference path=\"{sdk}\" />\n"), "ctx", "dt", ""),
-        Language::TypeScript => ("ts", format!("import type {{ BehaviourModule }} from \"{sdk}\";\n\n"), "ctx", "dt", " satisfies BehaviourModule"),
-        Language::StandaloneTypeScript => ("ts", String::new(), "ctx: unknown", "dt: number", ""),
+    let object = |ctx: &str, dt: &str| format!("export default {{\n  fields: {{ speed: {{ type: \"f32\", default: 1.0 }} }},\n  onAwake({ctx}) {{}},\n  onStart({ctx}) {{}},\n  onUpdate({ctx}, {dt}) {{}},\n}}");
+    let content = match language {
+        Language::TypeScript => TYPED_BEHAVIOUR.to_owned(),
+        Language::JavaScript => format!("/// <reference path=\"{sdk}\" />\n{};\n", object("ctx", "dt")),
+        Language::LegacyTypeScript => format!("import type {{ BehaviourModule }} from \"{sdk}\";\n\n{} satisfies BehaviourModule;\n", object("ctx", "dt")),
+        Language::StandaloneTypeScript => format!("{};\n", object("ctx: unknown", "dt: number")),
     };
-    let path = crate::asset_db::creation::available(&base, "NewBehaviour", ext)?;
-    let content = format!("{header}export default {{\n  fields: {{ speed: {{ type: \"f32\", default: 1.0 }} }},\n  onAwake({ctx}) {{}},\n  onStart({ctx}) {{}},\n  onUpdate({ctx}, {dt}) {{}},\n}}{annotation};\n");
     crate::asset_db::creation::create(state, &path, content.as_bytes(), ImporterKind::Script)?;
     Ok(path)
 }

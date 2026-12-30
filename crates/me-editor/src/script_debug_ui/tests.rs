@@ -302,7 +302,6 @@ fn viewport_console_and_inspector_geometry_and_bindings() {
 
 #[test]
 fn typed_script_creation_respects_existing_sdk_and_unavailable_project_directory() {
-    let app = crate::build_editor_shell_app(true);
     for blocked in [true, false] {
         let fixture = Fixture::new();
         let mut state = fixture.state();
@@ -314,12 +313,13 @@ fn typed_script_creation_respects_existing_sdk_and_unavailable_project_directory
         };
         fs::write(&kept, "// user's declarations\n").unwrap();
         state.is_playing = true;
-        assert!(script_assets::create_ts(&mut state, &app).is_none());
+        assert!(script_assets::create_ts(&mut state).is_none());
         state.is_playing = false;
-        let path = script_assets::create_ts(&mut state, &app).unwrap();
+        let path = script_assets::create_ts(&mut state).unwrap();
         let source = fs::read_to_string(path).unwrap();
         assert_eq!(source.contains("satisfies BehaviourModule"), !blocked);
         assert_eq!(source.contains("onUpdate(ctx: unknown, dt: number)"), blocked);
+        assert!(!fixture.0.join("tsconfig.json").exists());
         assert_eq!(fs::read_to_string(&kept).unwrap(), "// user's declarations\n");
         let schema = me_script::query_script_schema(&fixture.0, None, "assets/NewBehaviour.ts").unwrap();
         assert_eq!(schema.fields[0].default, me_script::ScriptFieldValue::F32(1.0));
@@ -330,11 +330,11 @@ fn typed_script_creation_respects_existing_sdk_and_unavailable_project_directory
 fn source_boundary_and_paired_typescript_asset() {
     let fixture = Fixture::new();
     let mut state = fixture.state();
-    let app = crate::build_editor_shell_app(true);
-    let path = script_assets::create_ts(&mut state, &app).unwrap();
+    let path = script_assets::create_ts(&mut state).unwrap();
     let source = fs::read_to_string(&path).unwrap();
-    assert!(source.contains("import type { BehaviourModule } from \"../scripts/sdk/mengine.d.ts\";"));
-    assert!(source.contains("satisfies BehaviourModule"));
+    assert!(source.contains("from \"@mengine/sdk\";"));
+    assert!(source.contains("@component\nexport default class NewBehaviour extends Behaviour"));
+    assert!(source.contains("@serializeField(\"f32\") speed = 1.0;"));
     let schema = me_script::query_script_schema(&fixture.0, None, "assets/NewBehaviour.ts").unwrap();
     assert_eq!(schema.fields[0].name, "speed");
     assert_eq!(schema.fields[0].default, me_script::ScriptFieldValue::F32(1.0));

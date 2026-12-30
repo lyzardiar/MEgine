@@ -243,6 +243,7 @@ fn attach_local_popover(
                 MenuEntry::Separator,
                 state.reimport_menu_entry(state.selected_asset.is_some() && state.project_sprite_slice == 0),
                 item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh", "Ctrl+R"),
+                item_ex("AssetRefreshScriptSdkBtn", Some(ic::FILE_CODE_2), "Refresh TypeScript SDK", "", !state.is_playing, false),
                 MenuEntry::Separator,
                 item_ex("AssetFindRefsBtn", Some(ic::SEARCH), "Find References In Scene", "", state.selected_asset.as_deref().is_some_and(std::path::Path::is_file), false),
                 item_ex("AssetFindProjectRefsBtn", Some(ic::SEARCH), "Find References In Project", "",

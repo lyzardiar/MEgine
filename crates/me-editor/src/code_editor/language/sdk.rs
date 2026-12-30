@@ -31,7 +31,7 @@ pub(super) struct Sdk {
 impl Sdk {
     pub fn current() -> &'static Self {
         static SDK: OnceLock<Sdk> = OnceLock::new();
-        SDK.get_or_init(|| Self::parse(&me_script::generate_sdk_dts(&me_base::TypeRegistry::default())))
+        SDK.get_or_init(|| Self::parse(me_scene::project_scripts::declarations()))
     }
 
     pub fn members<'a>(&'a self, section: &'a str) -> impl Iterator<Item = &'a Member> {
@@ -183,6 +183,17 @@ fn parameter_range(suffix: &str) -> Option<(usize, usize)> {
         }
     }
     None
+}
+
+#[cfg(test)]
+#[test]
+fn completion_indexes_the_same_reflected_types_as_new_projects() {
+    let sdk = Sdk::current();
+    for name in ["LocalTransform", "Light2D", "SpriteRenderer", "NavAgent3D", "RigidBody3D"] {
+        assert!(sdk.types.iter().any(|ty| ty == name), "{name}");
+    }
+    assert!(sdk.members("Behaviour").any(|member| member.label == "getComponent"));
+    assert!(sdk.members("CharacterController3D").any(|member| member.label == "move"));
 }
 
 #[cfg(test)]

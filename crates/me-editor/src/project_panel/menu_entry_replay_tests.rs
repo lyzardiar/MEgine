@@ -158,10 +158,22 @@ fn create_script(ext: &str, command: &str) {
     let (original, first) = ui.pair(&name, ImporterKind::Script);
     assert_eq!(ui.state.rename_asset_path.as_ref(), Some(&path));
     let contents = fs::read_to_string(&original).unwrap();
-    assert_eq!(contents.contains("satisfies BehaviourModule"), ext == "ts");
-    assert_eq!(contents.contains("import type { BehaviourModule }"), ext == "ts");
+    let root = &ui.state.project_root;
+    if ext == "ts" {
+        assert!(contents.contains("from \"@mengine/sdk\";"));
+        assert!(contents.contains("@component\nexport default class NewBehaviour extends Behaviour"));
+        assert!(contents.contains("@serializeField(\"f32\") speed = 1.0;"));
+        assert_eq!(fs::read_to_string(root.join("scripts/sdk/mengine.d.ts")).unwrap(), me_scene::project_scripts::declarations());
+        assert_eq!(fs::read_to_string(root.join("tsconfig.json")).unwrap(), me_scene::project_scripts::TSCONFIG);
+        let schema = me_script::query_script_schema(root, Some(first.guid), "assets/Work/NewBehaviour.ts").unwrap();
+        assert_eq!(schema.fields.len(), 1);
+        assert_eq!(schema.fields[0].name, "speed");
+        assert_eq!(schema.fields[0].default, me_script::ScriptFieldValue::F32(1.0));
+    } else {
+        assert!(contents.contains("../../scripts/sdk/mengine.d.ts") && contents.contains("export default {"));
+        assert!(!root.join("tsconfig.json").exists());
+    }
     for text in [
-        "../../scripts/sdk/mengine.d.ts",
         "speed",
         "onAwake(",
         "onStart(",
@@ -214,8 +226,8 @@ fn project_typed_script_strict_sdk_checks_use_real_menu_output() {
     let check = path.with_file_name("check.ts");
     let invoke = || std::process::Command::new("node")
         .arg(std::env::var_os("ME_TSC_JS").expect("path to typescript/lib/tsc.js"))
-        .args(["--strict", "--noEmit", "--pretty", "false", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "Bundler"])
-        .arg(&path).arg(&check).current_dir(root).output().unwrap();
+        .args(["--project", "tsconfig.json", "--pretty", "false"])
+        .current_dir(root).output().unwrap();
     fs::write(&check, "import { speed } from './helper';\nexport const value: number = speed;\n").unwrap();
     fs::write(&helper, "export const speed = 'not a number';\n").unwrap();
     let error = invoke();
@@ -229,6 +241,49 @@ fn project_typed_script_strict_sdk_checks_use_real_menu_output() {
 #[test]
 fn project_create_typescript_selects_and_renames_a_new_pair() {
     create_script("ts", "AssetCreate_TsScript");
+}
+
+#[test]
+fn project_refresh_script_sdk_from_assets_preserves_custom_files_and_respects_play() {
+    let mut ui = Project::new();
+    let sdk = ui.state.project_root.join("scripts/sdk/mengine.d.ts");
+    let config = ui.state.project_root.join("tsconfig.json");
+    ui.state.is_playing = true;
+    crate::inspector_panel::script_assets::refresh_sdk(&mut ui.state);
+    assert!(!sdk.exists() && !config.exists());
+    ui.state.is_playing = false;
+    ui.click("Menu_Assets");
+    ui.click("AssetRefreshScriptSdkBtn");
+    assert_eq!(fs::read_to_string(&sdk).unwrap(), me_scene::project_scripts::declarations());
+    assert_eq!(fs::read_to_string(&config).unwrap(), me_scene::project_scripts::TSCONFIG);
+    fs::write(&sdk, "// custom declarations\n").unwrap();
+    fs::write(&config, "// custom paths\n{}").unwrap();
+    ui.click("Menu_Assets");
+    ui.click("AssetRefreshScriptSdkBtn");
+    assert!(ui.state.console_logs.iter().any(|line| line.level == "WARN" && line.message.contains("Kept scripts/sdk/mengine.d.ts")));
+    assert_eq!(fs::read_to_string(sdk).unwrap(), "// custom declarations\n");
+    assert_eq!(fs::read_to_string(config).unwrap(), "// custom paths\n{}");
+    assert!(!ui.state.scene_dirty);
+}
+
+#[test]
+fn project_create_typescript_decorated_menu_output_starts_in_play_mode() {
+    use me_script::{ScriptComponents, ScriptHost, ScriptSlot};
+    let mut ui = Project::new();
+    let path = ui.create("AssetCreate_TsScript", "NewBehaviour.ts", ImporterKind::Script);
+    let (_, meta) = ui.pair("NewBehaviour.ts", ImporterKind::Script);
+    ui.escape();
+    let slot = ScriptSlot { slot_id: 1, script_path: ui.state.rel_path(&path), script_guid: Some(meta.guid), ..Default::default() };
+    ui.app = crate::build_editor_app(true);
+    let owner = ui.app.world.spawn((me_ecs::LocalTransform::IDENTITY, me_ecs::WorldTransform::IDENTITY, me_scene::SceneName("New Behaviour".into()), ScriptComponents::from_slots(vec![slot], 2))).id();
+    ui.state.enter_play_mode(&mut ui.app);
+    assert!(ui.state.is_playing);
+    let dt = ui.app.world.resource::<me_app::Time>().fixed_dt;
+    ui.app.tick(dt);
+    let status = ui.app.world.get_non_send::<ScriptHost>().unwrap().slot_status(owner, 1).unwrap();
+    assert!(status.awake_called && status.currently_enabled && status.start_called && status.fault.is_none(), "{status:?}");
+    ui.state.exit_play_mode(&mut ui.app);
+    assert!(!ui.state.is_playing && !ui.state.scene_dirty);
 }
 
 #[test]

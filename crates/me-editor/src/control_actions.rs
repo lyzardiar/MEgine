@@ -483,7 +483,8 @@ fn run_command(
         "AssetCreate_Shader" => state.create_asset_file("shader"),
         "AssetCreate_Script" => state.create_asset_file("script"),
         crate::asset_db::creation::data_asset::COMMAND => state.create_asset_file("data_asset"),
-        "AssetCreate_TsScript" => { crate::inspector_panel::script_assets::create_ts(state, app); }
+        "AssetCreate_TsScript" => { crate::inspector_panel::script_assets::create_ts(state); }
+        "AssetRefreshScriptSdkBtn" => crate::inspector_panel::script_assets::refresh_sdk(state),
         "AssetCreate_Prefab" => state.create_asset_file("prefab"),
         id if let Some(generation) = id.strip_prefix(crate::asset_db::CREATE_PREFAB_VARIANT) => {
             if let Err(error) = state.create_prefab_variant(generation.parse().ok()) { state.log("ERR", format!("Create Prefab Variant failed: {error}")); }
