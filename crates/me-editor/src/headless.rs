@@ -28,6 +28,7 @@ mod capture_output;
 mod material_graph;
 mod probe_bake;
 mod rig_preview;
+mod terrain;
 pub(crate) use capture_cli::{run_capture_or_verify_m3, run_targeted_capture};
 use capture_output::{project_capture_output, save_capture_png};
 
@@ -77,6 +78,7 @@ pub(crate) fn run_early_verifier(args: &[std::ffi::OsString]) -> bool {
     }
     if let Some(result) = probe_bake::run_if_requested(args).map(|result| result.map_err(|error| format!("ReflectionProbeVerificationFailed: {error}")))
         .or_else(|| material_graph::run_if_requested(args).map(|result| result.map_err(|error| format!("MaterialGraphVerificationFailed: {error}"))))
+        .or_else(|| terrain::run_if_requested(args).map(|result| result.map_err(|error| format!("TerrainVerificationFailed: {error}"))))
         .or_else(|| crate::headless_particles_2d_script_emit::run_if_requested(args).map(|result| result.map_err(|error| format!("ParticleScriptEmit2DVerificationFailed: {error}"))))
         .or_else(|| crate::play_scene_switch::verify_additive::run_if_requested(args).map(|result| result.map_err(|error| format!("AdditiveSceneVerificationFailed: {error}"))))
         .or_else(|| crate::play_scene_switch::run_if_requested(args).map(|result| result.map_err(|error| format!("ProjectSceneListVerificationFailed: {error}")))) {
