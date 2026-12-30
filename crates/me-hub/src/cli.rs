@@ -19,6 +19,8 @@ me-hub [--state-dir DIR] engine import PACKAGE [--phase-control DIR [--pause-at 
 me-hub [--state-dir DIR] engine recover
 me-hub [--state-dir DIR] project list | scan DIR | add DIR-OR-MANIFEST | relocate OLD NEW
 me-hub [--state-dir DIR] project new DIR --template 2d|pixel-2d|3d|empty|cavern-lantern --name NAME --engine DIR
+me-hub [--state-dir DIR] project switch-engine DIR --engine DIR
+me-hub [--state-dir DIR] project rollback-engine DIR
 me-hub [--state-dir DIR] project open DIR --target editor|player [--engine DIR] [--scene RELATIVE] [--headless]
 me-hub [--state-dir DIR] project cache-inspect DIR
 me-hub [--state-dir DIR] project cache-clean DIR [--clear-readonly]
@@ -81,6 +83,15 @@ pub fn execute(store: &Store, args: &[OsString]) -> Result<ExitCode, Failure> {
             emit(&listing(store)?);
         }
         ("project", "list", 2) => emit(&listing(store)?),
+        ("project", "switch-engine", 5) | ("project", "rollback-engine", 3) => {
+            let engine = if name(1) == "switch-engine" {
+                let options = Options::parse(&args[3..], &["--engine"], &[])?;
+                Some(PathBuf::from(options.required("--engine")?))
+            } else { None };
+            if args[2].is_empty() || engine.as_ref().is_some_and(|p| p.as_os_str().is_empty()) { return Err(error("missing path").into()); }
+            let draft = crate::binding::prepare(store, &path(2)?, engine.as_deref())?;
+            emit(&crate::binding::commit(store, draft, &std::sync::atomic::AtomicBool::new(false))?);
+        }
         ("project", "add", 3) => {
             let project = import_project(&path(2)?)?;
             let (entry, duplicate) = store.update(|catalog| Ok(catalog.register(&project)))?;
@@ -176,7 +187,7 @@ pub fn emit(value: &impl Serialize) {
 #[test]
 fn hpin_cli_preserves_the_listing_entry_shape() {
     let entry = Entry { root: "project".into(), name: "中文".into(), version: "1.2.3".into(), template: None,
-        registered_at: 4, last_opened_at: Some(7), engine: None, pinned: true };
+        registered_at: 4, last_opened_at: Some(7), engine: None, pinned: true, binding: None };
     let listing = Listing { recent: vec![Row { entry: ListedEntry(entry.clone()), status: "Available".into() }],
         discovered: vec![ListedEntry(entry)], warnings: vec![] };
     assert_eq!(ron::to_string(&listing).unwrap(), concat!(

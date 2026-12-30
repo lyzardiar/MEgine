@@ -16,13 +16,15 @@ pub struct Entry {
     pub engine: Option<PathBuf>,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) binding: Option<Box<crate::binding::Journal>>,
 }
 
 impl Entry {
     pub fn from_project(project: &Project) -> Self {
         Self {
             root: project.root.clone(), name: project.manifest.name.clone(), version: project.manifest.engine_version.clone(),
-            template: project.manifest.template, registered_at: now(), last_opened_at: None, engine: None, pinned: false,
+            template: project.manifest.template, registered_at: now(), last_opened_at: None, engine: None, pinned: false, binding: None,
         }
     }
 
@@ -130,6 +132,7 @@ impl Store {
             return Err(ProjectError::at("StateCorrupt", &path, format!("unsupported schema {}", state.schema_version)));
         }
         state.state_dir = Some(self.dir.clone());
+        for entry in &mut state.entries { crate::binding::recover(entry); }
         Ok(state)
     }
 

@@ -21,7 +21,12 @@ impl Install {
         let root = dir.canonicalize().map_err(unavailable)?;
         let path = root.join(ENGINE_FILE);
         let source = fs::read_to_string(&path).map_err(|err| ProjectError::at("EngineUnavailable", &path, err))?;
-        let manifest: EngineManifest = ron::from_str(&source).map_err(|err| ProjectError::at("EngineIdentityMismatch", &path, err))?;
+        Self::parse(root, &source)
+    }
+
+    pub(crate) fn parse(root: PathBuf, source: &str) -> Result<Self> {
+        let path = root.join(ENGINE_FILE);
+        let manifest: EngineManifest = ron::from_str(source).map_err(|err| ProjectError::at("EngineIdentityMismatch", &path, err))?;
         if manifest.schema_version != SCHEMA_VERSION || semver::Version::parse(&manifest.engine_version).is_err() || manifest.build_id.trim().is_empty() {
             return Err(ProjectError::at("EngineIdentityMismatch", &path, "invalid engine schema, version or build ID"));
         }
@@ -66,13 +71,16 @@ impl Install {
 }
 
 pub fn roots(store: &Store) -> Result<Vec<PathBuf>> {
-    let mut roots = store.load()?.engines;
+    Ok(with_bundled(store.load()?.engines))
+}
+
+pub(crate) fn with_bundled(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
     if let Some(root) = bundled_root()
         && root.join(ENGINE_FILE).is_file() && !roots.iter().any(|known| same_directory(known, &root))
     {
         roots.push(root);
     }
-    Ok(roots)
+    roots
 }
 
 pub(crate) fn bundled_root() -> Option<PathBuf> { std::env::current_exe().ok()?.parent().map(Path::to_owned) }

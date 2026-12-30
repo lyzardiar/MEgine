@@ -71,7 +71,7 @@ fn online_installs_ui_requires_review_and_confirmation() {
     store.update(|catalog| {
         catalog.engines.push(existing.clone());
         catalog.entries.push(Entry { root: root.0.join("project"), name: "Pinned project".into(), version: "2.0.4".into(), template: None,
-            registered_at: 0, last_opened_at: None, engine: Some(existing.clone()), pinned: true });
+            registered_at: 0, last_opened_at: None, engine: Some(existing.clone()), pinned: true, binding: None });
         Ok(())
     }).unwrap();
     let mut state = State::new(store.clone(), true);
