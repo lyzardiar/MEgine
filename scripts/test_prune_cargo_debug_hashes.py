@@ -31,8 +31,10 @@ class HashTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory(prefix="cargo-hash-", dir=root)
         self.addCleanup(folder.cleanup)
         self.target = Path(folder.name) / "target"
+        self.enterContext(patch.object(prune, "ACTIVE_LOCK", Path(folder.name) / "tmp" / "validation-active.lock"))
         self.build = self.target / "debug" / "build"
         self.build.mkdir(parents=True)
+        self.incremental = self.build.parent / "incremental"
         self.lock = self.build.parent / ".cargo-lock"
         self.lock.touch()
 
@@ -70,6 +72,31 @@ class HashTests(unittest.TestCase):
         self.age(root, hours)
         return root
 
+    def cache(self, number, hours, crate="test_crate", *, main=False, check=False):
+        root = self.incremental / (f"{crate}-{number:013x}" + ("-main" if main else ""))
+        prefix = "s-hd7w4w1s9p-12ab3xy"
+        session = root / (prefix + ("-final" if main else "-" + "1" * 25))
+        session.mkdir(parents=True)
+        (root / f"{prefix}.lock").touch()
+        version = b"1.90.0 (test-build)"
+        for name in ("dep-graph.bin", "query-cache.bin", "work-products.bin"):
+            if check and name == "work-products.bin":
+                continue
+            (session / name).write_bytes(b"RSIC\0\0" + bytes([len(version)]) + version + bytes(16))
+        if not check:
+            (session / ("1" * 25 + ".o")).write_bytes(struct.pack("<HH", 0x8664, 1) + bytes(56))
+        self.age(root, hours)
+        return root, session
+
+    def junction(self, path, saved):
+        path.rename(saved)
+        command = ("$OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
+                   "$ErrorActionPreference='Stop';New-Item -ItemType Junction -Path $env:HASH_LINK"
+                   " -Target $env:HASH_OUTSIDE | Out-Null")
+        subprocess.run(["powershell.exe", "-NoProfile", "-Command", command], check=True,
+                       env=dict(os.environ, HASH_LINK=str(path), HASH_OUTSIDE=str(saved)))
+        self.addCleanup(path.rmdir)
+
     @staticmethod
     def age(root, hours):
         timestamp = time.time() - hours * 3600
@@ -94,24 +121,116 @@ class HashTests(unittest.TestCase):
         text = output.getvalue()
         return code, {Path(item["path"]): item["action"] for item in map(json.loads, text.splitlines())} if jsonl else text
 
-    def test_dry_run_and_apply_keep_two_per_crate_and_recent(self):
-        later, recent, earlier = [self.artifact(i, age) for i, age in [(1, 30), (2, 12), (3, 60)]]
+    def test_running_validation_blocks_manual_apply_but_not_preview(self):
+        old = self.artifact(1, 30)
+        self.artifact(2, 10)
+        with prune.exclusive_gate(prune.ACTIVE_LOCK):
+            self.assertEqual(self.run_tool()[1][old], "would-remove")
+            self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (1, {self.target / "debug": "blocked"}))
+            self.assertEqual(self.run_tool("--apply", "--confirm-idle", "--skip-active"), (0, {self.target / "debug": "skipped-active"}))
+            self.assertTrue(old.is_dir())
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle")[1][old], "removed")
+
+    def test_dry_run_and_apply_keep_one_per_crate_and_recent(self):
+        later, recent, earlier = [self.artifact(i, age) for i, age in [(1, 30), (2, 5), (3, 60)]]
         newest = self.artifact(4, 1)
         other = self.artifact(1, 100, "other")
+        stale = self.artifact(2, 101, "other")
         code, report = self.run_tool()
         self.assertEqual(code, 0)
-        self.assertEqual(report, {later: "would-remove", earlier: "would-remove", recent: "keep", newest: "keep", other: "keep"})
+        self.assertEqual(report, {later: "would-remove", earlier: "would-remove", recent: "keep", newest: "keep", other: "keep", stale: "would-remove"})
         self.assertTrue(earlier.exists())
         code, report = self.run_tool("--apply", "--confirm-idle")
         self.assertEqual(code, 0)
         self.assertEqual(report[earlier], "removed")
         self.assertFalse(earlier.exists())
         self.assertFalse(later.exists())
+        self.assertFalse(stale.exists())
         self.assertTrue(other.exists())
 
     def test_recent_oldest_retained_by_age_floor(self):
         newest, middle, oldest = [self.artifact(i, i) for i in [1, 2, 3]]
         self.assertEqual(self.run_tool()[1], {newest: "keep", middle: "keep", oldest: "keep"})
+
+    def test_six_hour_boundary_includes_nested_writes_in_both_caches(self):
+        now = 1_800_000_000
+        with patch.object(time, "time", return_value=now):
+            keep, remove = [], []
+            for number, age in enumerate((1, 6, 6 + 1 / 3600, 40), 1):
+                build = self.artifact(number, age)
+                root, session = self.cache(number, age)
+                if number == 4:
+                    for path in (build / "fingerprint" / "invoked.timestamp", session / "query-cache.bin"):
+                        os.utime(path, (now, now - 60))
+                (remove if number == 3 else keep).extend((build, root))
+            expected = {path: "keep" for path in keep}
+            self.assertEqual(self.run_tool(), (0, expected | {path: "would-remove" for path in remove}))
+            self.assertTrue(all(path.exists() for path in remove))
+            self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (0, expected | {path: "removed" for path in remove}))
+            self.assertTrue(all(path.exists() for path in keep))
+            self.assertFalse(any(path.exists() for path in remove))
+
+    def test_incremental_only_keeps_latest_per_crate_and_validates_work_products(self):
+        self.build.rmdir()
+        old, session = self.cache(1, 80)
+        for extension in ("bc", "pre-lto.bc"):
+            (session / ("a" * 25 + "." + extension)).write_bytes(b"BC\xc0\xde" + bytes(12))
+        bigobj = bytes.fromhex("0000ffff02006486") + bytes(4) + bytes.fromhex("c7a1bad1eebaa94baf20faf66aa4dcb8")
+        (session / ("b" * 25 + ".o")).write_bytes(bigobj + bytes(16) + struct.pack("<I", 1) + bytes(48))
+        self.age(old, 80)
+        checked, _ = self.cache(2, 24, check=True)
+        newest, _ = self.cache(3, 20, main=True)
+        other, _ = self.cache(1, 99, "other_crate")
+        expected = {old: "removed", checked: "removed", newest: "keep", other: "keep"}
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle", "--skip-active"), (0, expected))
+        self.assertEqual(set(self.incremental.iterdir()), {newest, other})
+
+    def test_library_tests_check_metadata_and_application_builds(self):
+        test = self.artifact(1, 20, "me-scene", "test-lib", "me_scene")
+        check = self.artifact(2, 30, "me-scene", "test-lib", "me_scene")
+        for extension in ("exe", "pdb"):
+            (check / "out" / f"me_scene-{check.name}.{extension}").unlink()
+        (check / "out" / f"libme_scene-{check.name}.rmeta").touch()
+        self.age(check, 30)
+        self.artifact(3, 10, "me-scene")
+        stale = [test, check]
+        for crate in ("me-cli", "me-hub"):
+            stale.append(self.artifact(1, 20, crate, "bin"))
+            self.artifact(2, 10, crate, "test-bin")
+        code, report = self.run_tool("--apply", "--confirm-idle")
+        self.assertEqual(code, 0)
+        self.assertTrue(all(report[path] == "removed" and not path.exists() for path in stale))
+
+    def test_unknown_incomplete_or_corrupt_incremental_caches_are_untouched(self):
+        keep, _ = self.cache(100, 12)
+        for number, case in enumerate(("extra", "unknown", "index", "version", "object", "working", "lock", "unpaired", "missing"), 1):
+            root, session = self.cache(number, 48)
+            if case == "extra":
+                (root / "manual").mkdir()
+            elif case == "unknown":
+                (session / "notes.txt").write_bytes(b"keep")
+            elif case == "index":
+                (session / "query-cache.bin").write_bytes(b"RSIC\0\0\x40truncated")
+            elif case == "version":
+                (session / "dep-graph.bin").write_bytes(b"RSIC\0\0\x051.0.0payload")
+            elif case == "object":
+                next(session.glob("*.o")).write_bytes(b"\x64\x86\xff\xff" + bytes(56))
+            elif case == "working":
+                session.rename(root / (session.name.rsplit("-", 1)[0] + "-working"))
+            elif case == "lock":
+                next(root.glob("*.lock")).write_bytes(b"not empty")
+            elif case == "unpaired":
+                next(root.glob("*.lock")).unlink()
+            else:
+                (session / "work-products.bin").unlink()
+            self.age(root, 48)
+        malformed, _ = self.cache(44, 72)
+        malformed.rename(self.incremental / "test_crate-not_rust")
+        before = {path: path.read_bytes() for path in self.incremental.rglob("*") if path.is_file()}
+        expected = {path: "report-only" for path in self.incremental.iterdir()}
+        expected[keep] = "keep"
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (0, expected))
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
 
     def test_unexpected_content_and_arbitrary_run_are_preserved(self):
         personal, unknown = self.artifact(1, 100), self.artifact(2, 150)
@@ -135,19 +254,71 @@ class HashTests(unittest.TestCase):
         self.artifact(4, 2)
         junction = linked / "out"
         saved = self.target / "copied-out"
-        junction.rename(saved)
-        command = ("$OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
-                   "$ErrorActionPreference='Stop';New-Item -ItemType Junction -Path $env:HASH_LINK"
-                   " -Target $env:HASH_OUTSIDE | Out-Null")
-        subprocess.run(["powershell.exe", "-NoProfile", "-Command", command], check=True,
-                       env=dict(os.environ, HASH_LINK=str(junction), HASH_OUTSIDE=str(saved)))
-        self.addCleanup(junction.rmdir)
+        self.junction(junction, saved)
         code, report = self.run_tool("--apply", "--confirm-idle")
         self.assertEqual(code, 0)
         self.assertEqual(report[hard], "report-only")
         self.assertEqual(report[linked], "report-only")
         self.assertTrue(original.samefile(external))
         self.assertTrue(junction.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+    def test_incremental_junctions_are_never_enumerated_and_targets_are_unchanged(self):
+        linked, _ = self.cache(1, 100)
+        nested, session = self.cache(2, 120)
+        old, _ = self.cache(3, 48)
+        self.cache(4, 24)
+        links = (linked, session)
+        targets = (self.target / "saved-crate", self.target / "saved-session")
+        for path, target in zip(links, targets):
+            self.junction(path, target)
+        before = {path: path.read_bytes() for target in targets for path in target.rglob("*") if path.is_file()}
+        iterdir = Path.iterdir
+
+        def guarded(path):
+            self.assertFalse(any(path == link or link in path.parents for link in (*links, *targets)), str(path))
+            return iterdir(path)
+
+        with patch.object(Path, "iterdir", guarded):
+            code, report = self.run_tool("--apply", "--confirm-idle")
+        self.assertEqual(code, 0)
+        self.assertEqual(report[old], "removed")
+        self.assertEqual(report[linked], "report-only")
+        self.assertEqual(report[nested], "report-only")
+        self.assertTrue(all(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT for path in links))
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_incremental_root_junction_is_not_enumerated(self):
+        old, _ = self.cache(1, 100)
+        self.cache(2, 24)
+        target = self.target / "saved-incremental"
+        self.junction(self.incremental, target)
+        self.build.rmdir()
+        with patch.object(Path, "iterdir", side_effect=AssertionError("unexpected enumeration")):
+            self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (0, {self.incremental: "report-only"}))
+        self.assertTrue((target / old.name / "s-hd7w4w1s9p-12ab3xy.lock").exists())
+
+    def test_incremental_hard_links_streams_and_read_only_files_protect_whole_cache(self):
+        hard, hard_session = self.cache(1, 100)
+        stream, stream_session = self.cache(2, 120)
+        readonly, ro_session = self.cache(3, 140)
+        self.cache(4, 24)
+        linked = next(hard_session.glob("*.o"))
+        external = self.target / "backup.o"
+        os.link(linked, external)
+        notes = Path(f"{stream_session}:Notes")
+        notes.write_bytes(b"keep")
+        ro_file = ro_session / "query-cache.bin"
+        before = {path: path.read_bytes() for path in ro_session.iterdir()}
+        ro_file.chmod(stat.S_IREAD)
+        self.addCleanup(ro_file.chmod, stat.S_IWRITE)
+        code, report = self.run_tool("--apply", "--confirm-idle", "--skip-active")
+        self.assertEqual(code, 1)
+        self.assertEqual(report[hard], "report-only")
+        self.assertEqual(report[stream], "report-only")
+        self.assertEqual(report[readonly], "blocked")
+        self.assertTrue(linked.samefile(external))
+        self.assertEqual(notes.read_bytes(), b"keep")
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
 
     def test_executable_layouts_and_readable_size_summary(self):
         editor = self.artifact(1, 48, "me-editor", "bin")
@@ -235,6 +406,32 @@ class HashTests(unittest.TestCase):
         self.assertEqual(report[old], "blocked")
         self.assertEqual({path: path.read_bytes() for path in before}, before)
 
+    def test_incremental_session_locked_or_replaced_after_scan_is_not_removed(self):
+        old, session = self.cache(1, 100)
+        self.cache(2, 12)
+        lock = next(old.glob("*.lock"))
+        index = session / "query-cache.bin"
+        before = {path: path.read_bytes() for path in (*session.iterdir(), lock)}
+        real_remove = prune.remove
+
+        def lock_then_remove(snapshot):
+            with lock.open("r+b") as active:
+                msvcrt.locking(active.fileno(), msvcrt.LK_NBLCK, 1)
+                return real_remove(snapshot)
+
+        def replace_then_remove(snapshot):
+            replacement = self.target / "new-index"
+            replacement.write_bytes(before[index])
+            os.replace(replacement, index)
+            return real_remove(snapshot)
+
+        for operation in (lock_then_remove, replace_then_remove):
+            with self.subTest(operation=operation.__name__), patch.object(prune, "remove", side_effect=operation):
+                code, report = self.run_tool("--apply", "--confirm-idle")
+                self.assertEqual(code, 1)
+                self.assertEqual(report[old], "blocked")
+                self.assertEqual({path: path.read_bytes() for path in before}, before)
+
     def test_scan_handles_refuse_file_and_directory_rename(self):
         old = self.old_and_new_hashes()
         path = next((old / "out").glob("*.rmeta"))
@@ -304,12 +501,30 @@ class HashTests(unittest.TestCase):
         self.assertEqual(report[huge], "report-only")
         self.assertEqual(report[deep], "report-only")
 
-    def test_modern_profile_locks_block_apply(self):
+    def test_no_build_yet_is_a_safe_noop(self):
+        self.target = self.target.parent / "fresh" / "target"
+        self.target.parent.mkdir()
+        for directory in (self.target, self.target / "debug"):
+            self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (0, {directory: "report-only"}))
+            self.assertFalse(directory.exists())
+            directory.mkdir()
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 1)
+
+    def test_check_profile_accepts_build_and_legacy_locks_without_artifact_lock(self):
+        old = self.old_and_new_hashes()
+        (self.build.parent / ".cargo-build-lock").touch()
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 0)
+        self.assertFalse(old.exists())
+
+    def test_modern_profile_requires_compatibility_lock(self):
         old = self.old_and_new_hashes()
         self.lock.unlink()
         locks = (self.build.parent / ".cargo-build-lock", self.build.parent / ".cargo-artifact-lock")
         for path in locks:
             path.touch()
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 1)
+        self.assertTrue(old.exists())
+        self.lock.touch()
         for path in locks:
             with self.subTest(lock=path.name), path.open("r+b") as active:
                 msvcrt.locking(active.fileno(), msvcrt.LK_NBLCK, 1)
@@ -317,6 +532,39 @@ class HashTests(unittest.TestCase):
                 self.assertTrue(old.exists())
         self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 0)
         self.assertFalse(old.exists())
+
+    def test_skip_active_only_suppresses_process_and_lock_conflicts(self):
+        old, _ = self.cache(1, 100)
+        self.cache(2, 12)
+        apply = ("--apply", "--confirm-idle")
+        gate = (*apply, "--skip-active")
+        skipped = (0, {self.build.parent: "skipped-active"})
+        self.assertEqual(self.run_tool(*gate, busy=True), skipped)
+        for path in (self.lock, next(old.glob("*.lock"))):
+            with self.subTest(lock=path.name), path.open("r+b") as active:
+                msvcrt.locking(active.fileno(), msvcrt.LK_NBLCK, 1)
+                self.assertEqual(self.run_tool(*apply)[0], 1)
+                self.assertEqual(self.run_tool(*gate), skipped)
+                self.assertTrue(old.exists())
+            with prune.plain(path, False, cargo_lock=True):
+                pass
+        with patch.object(prune, "assert_idle", side_effect=subprocess.TimeoutExpired("process query", 15)):
+            self.assertEqual(self.run_tool(*gate)[0], 1)
+        self.lock.unlink()
+        self.assertEqual(self.run_tool(*gate)[0], 1)
+        self.assertTrue(old.exists())
+
+    def test_late_activity_never_masks_prior_removal_errors(self):
+        old = self.old_and_new_hashes()
+        cached, _ = self.cache(1, 100)
+        self.cache(2, 12)
+        checks = [None, None, prune.ActiveCache("busy")]
+        with patch.object(prune, "assert_idle", side_effect=checks), patch.object(prune, "remove", side_effect=prune.RemovalError("error", 0)):
+            code, report = self.run_tool("--apply", "--confirm-idle", "--skip-active")
+        self.assertEqual(code, 1)
+        self.assertEqual(report[old], "blocked")
+        self.assertEqual(report[self.build.parent], "skipped-active")
+        self.assertTrue(cached.exists())
 
     def test_mixed_lock_conflict_releases_any_locks_already_acquired(self):
         old = self.old_and_new_hashes()
@@ -348,7 +596,6 @@ class HashTests(unittest.TestCase):
         self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 1)
         artifact_lock.unlink()
         build_lock.touch()
-        self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 1)
         os.link(build_lock, artifact_lock)
         self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 1)
         self.assertTrue(old.exists())
