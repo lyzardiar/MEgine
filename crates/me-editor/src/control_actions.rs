@@ -481,6 +481,7 @@ fn run_command(
         "AssetCreate_Scene2D" => state.create_2d_scene_asset(),
         "AssetCreate_Material" => state.create_asset_file("material"),
         "AssetCreate_Shader" => state.create_asset_file("shader"),
+        "AssetCreate_MaterialGraph" => state.create_asset_file("material_graph"),
         "AssetCreate_Script" => state.create_asset_file("script"),
         crate::asset_db::creation::data_asset::COMMAND => state.create_asset_file("data_asset"),
         "AssetCreate_TsScript" => { crate::inspector_panel::script_assets::create_ts(state); }

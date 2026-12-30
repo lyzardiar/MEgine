@@ -14,6 +14,58 @@ fn editor(stage: &me_project::StagingDir) -> EditorState {
 }
 
 #[test]
+fn material_graph_saves_preserve_bom_crlf_and_metadata_and_refresh_the_text_tab() {
+    let stage = stage();
+    let mut state = editor(&stage);
+    let path = state.assets_root.join("Tint.wgsl");
+    let sidecar = me_asset::AssetMeta::sidecar_path(&path);
+    fs::write(&sidecar, b"same guid").unwrap();
+    fs::write(&path, "\u{feff}old\r\n").unwrap();
+    let tab = Document::load(&state, &path).unwrap();
+    state.code.docs.push(tab);
+    let mut source = ShaderSource::load(&state, &path).unwrap();
+    for text in ["one", "two", "two"] {
+        source.save(&mut state, &format!("{text}\n")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), format!("\u{feff}{text}\r\n"));
+        assert_eq!(fs::read(&sidecar).unwrap(), b"same guid");
+        assert_eq!(state.code.docs[0].buffer.text, format!("{text}\r\n"));
+        assert!(!state.code.docs[0].dirty());
+    }
+    assert!(source.save(&mut state, &"x".repeat(me_asset::surface_shader::MAX_BYTES)).is_err());
+    assert_eq!(source.text(), "two\r\n");
+}
+
+#[test]
+fn material_graph_protects_dirty_tabs_and_source_and_sidecar_revisions() {
+    let stage = stage();
+    let mut state = editor(&stage);
+    let path = state.assets_root.join("Tint.wgsl");
+    let sidecar = me_asset::AssetMeta::sidecar_path(&path);
+    fs::write(&path, "original").unwrap();
+    let mut source = ShaderSource::load(&state, &path).unwrap();
+    let mut tab = Document::load(&state, &path).unwrap();
+    tab.buffer.insert("// draft");
+    state.code.docs.push(tab);
+    assert!(ShaderSource::load(&state, &path).is_err());
+    assert!(source.save(&mut state, "local").is_err());
+    assert!(state.code.docs[0].dirty());
+    state.code.docs.clear();
+    fs::write(&sidecar, "added").unwrap();
+    assert!(source.save(&mut state, "local").is_err());
+    let mut source = ShaderSource::load(&state, &path).unwrap();
+    fs::write(&sidecar, "newer").unwrap();
+    assert!(source.save(&mut state, "local").is_err());
+    assert_eq!(source.text(), "original");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+    let mut source = ShaderSource::load(&state, &path).unwrap();
+    fs::write(&path, "external").unwrap();
+    assert!(source.save(&mut state, "local").is_err());
+    assert!(source.save(&mut state, "original").is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+    assert_eq!(fs::read_to_string(&sidecar).unwrap(), "newer");
+}
+
+#[test]
 fn opens_saves_and_reloads_unicode_text_with_bom_and_crlf() {
     let stage = stage();
     let state = editor(&stage);

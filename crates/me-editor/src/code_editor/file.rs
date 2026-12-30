@@ -63,6 +63,10 @@ impl Document {
 
     pub(super) fn save(&mut self, project_root: &Path, assets_root: &Path) -> Result<(), String> {
         if !self.dirty() { return Ok(()); }
+        self.save_checked(project_root, assets_root, || Ok(()))
+    }
+
+    fn save_checked(&mut self, project_root: &Path, assets_root: &Path, extra: impl Fn() -> Result<(), String>) -> Result<(), String> {
         let len = self.bom_len + self.buffer.text.len();
         if len > MAX_BYTES { return Err(TOO_LARGE.into()); }
         validate_text(&self.buffer.text)?;
@@ -77,9 +81,10 @@ impl Document {
             let current = Disk::read(&self.path).map_err(|_| CONFLICT)?;
             pins.verify()?;
             if current != self.disk { return Err(CONFLICT.into()); }
-            Ok(())
+            extra()
         };
         check()?;
+        if bytes == self.disk.bytes { return Ok(()); }
         let parent = self.path.parent().ok_or(INVALID)?;
         me_project::atomic_bytes_checked(&self.path, parent, &bytes, true, || {
             check().map_err(|error| ProjectError::at("RevisionConflict", &self.path, error))
@@ -90,6 +95,66 @@ impl Document {
         if saved.bytes != bytes { return Err(CONFLICT.into()); }
         self.disk = saved;
         self.dirty.set((self.buffer.revision, false));
+        Ok(())
+    }
+}
+
+/// Graph editing shares the text editor's revision and directory checks.
+pub(crate) struct ShaderSource {
+    file: Document,
+    sidecar: Option<Disk>,
+}
+
+impl ShaderSource {
+    pub(crate) fn load(state: &EditorState, path: &Path) -> Result<Self, String> {
+        if !crate::surface_preview::supports(path) { return Err(INVALID.into()); }
+        let file = Document::load(state, path)?;
+        if file.disk.bytes.len() > me_asset::surface_shader::MAX_BYTES { return Err("Shader source exceeds 16 KiB.".into()); }
+        Self::tabs(state, path)?;
+        let sidecar = Self::meta(path)?;
+        Ok(Self { file, sidecar })
+    }
+
+    pub(crate) fn text(&self) -> &str { &self.file.buffer.text }
+
+    fn tabs(state: &EditorState, path: &Path) -> Result<Vec<usize>, String> {
+        let mut tabs = Vec::new();
+        let source = open_plain_file(path, false, false).map_err(|_| CONFLICT)?;
+        for (index, doc) in state.code.docs.iter().enumerate() {
+            if doc.path == path || open_plain_file(&doc.path, false, false)
+                .is_ok_and(|file| me_project::same_open_file(&file, &source).unwrap_or(false)) {
+                if doc.dirty() { return Err("Save or reload the WGSL tab in the Code Editor first.".into()); }
+                tabs.push(index);
+            }
+        }
+        Ok(tabs)
+    }
+
+    fn meta(path: &Path) -> Result<Option<Disk>, String> {
+        let path = me_asset::AssetMeta::sidecar_path(path);
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => Disk::read(&path).map(Some),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    pub(crate) fn save(&mut self, state: &mut EditorState, source: &str) -> Result<(), String> {
+        let path = self.file.path.clone();
+        let tabs = Self::tabs(state, &path)?;
+        let text = if self.text().contains("\r\n") { source.replace('\n', "\r\n") } else { source.to_owned() };
+        if self.file.bom_len + text.len() > me_asset::surface_shader::MAX_BYTES { return Err("Shader source exceeds 16 KiB.".into()); }
+        let previous = std::mem::replace(&mut self.file.buffer, Buffer::new(text));
+        if let Err(error) = self.file.save_checked(&state.project_root, &state.assets_root, || {
+            if Self::meta(&path)? != self.sidecar { return Err("Shader metadata changed on disk. Reload the graph.".into()); }
+            Ok(())
+        }) {
+            self.file.buffer = previous;
+            return Err(error);
+        }
+        for index in tabs {
+            if let Ok(tab) = Document::load(state, &state.code.docs[index].path) { state.code.docs[index] = tab; }
+        }
         Ok(())
     }
 }

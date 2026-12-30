@@ -334,6 +334,21 @@ fn project_create_render_texture_reloads_the_authored_descriptor() {
 }
 
 #[test]
+fn material_graph_create_selects_a_shader_pair_and_respects_play_mode() {
+    use me_asset::surface_shader::graph::{Graph, read_graph};
+    let mut ui = Project::new();
+    ui.state.is_playing = true;
+    ui.state.create_asset_file("material_graph");
+    assert!(!ui.state.current_dir.join("MaterialGraph.wgsl").exists());
+    ui.state.is_playing = false;
+    ui.assets_create();
+    ui.click("MenuNestedSub_assets-create-rendering");
+    ui.click("AssetCreate_MaterialGraph");
+    let (path, _) = ui.pair("MaterialGraph.wgsl", ImporterKind::Shader);
+    assert_eq!(read_graph(&fs::read_to_string(path).unwrap()).unwrap(), Some(Graph::default()));
+}
+
+#[test]
 fn project_create_material_publishes_the_default_surface_values() {
     #[derive(serde::Deserialize)]
     struct Surface {

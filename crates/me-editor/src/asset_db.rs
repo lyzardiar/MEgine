@@ -389,9 +389,22 @@ impl EditorState {
     pub fn create_asset_file(&mut self, kind: &str) {
         if kind == "script" { crate::inspector_panel::script_assets::create(self, false); return; }
         if kind == "data_asset" { creation::data_asset::create_and_select(self); return; }
+        let shader;
         let base = if self.current_dir.is_dir() { &self.current_dir } else { &self.assets_root };
         let (stem, ext, content) = match kind {
             "folder" => ("NewFolder", "", ""),
+            "material_graph" => {
+                use me_asset::surface_shader::graph::{Graph, compile_graph};
+                if self.is_playing || self.is_paused || self.code.debugger.paused.is_some() {
+                    self.log("WARN", "Stop Play mode before creating a Material Graph.");
+                    return;
+                }
+                shader = match compile_graph(&Graph::default()) {
+                    Ok(compiled) => compiled.source,
+                    Err(error) => { self.log("ERR", error); return; }
+                };
+                ("MaterialGraph", "wgsl", shader.as_str())
+            }
             "scene" => ("NewScene", "mscene.ron", ""),
             "material" => ("NewMaterial", "mat.ron", "(\n    base_color: (0.85, 0.85, 0.88, 1.0),\n    metallic: 0.1,\n    roughness: 0.45,\n    shading_model: 0,\n)\n"),
             "shader" => ("CustomSurface", "wgsl", "// MEngine UV Fragment Preview. Compile explicitly in Inspector.\n@fragment\nfn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> {\n    return vec4<f32>(uv.x, uv.y, 0.6, 1.0);\n}\n"),
@@ -405,7 +418,7 @@ impl EditorState {
                 self.project_sprite_slice = 0;
                 self.refresh_assets();
                 self.log("INFO", format!("Created {kind} '{}'", self.asset_rel(&path)));
-                if kind == "material" {
+                if matches!(kind, "material" | "material_graph") {
                     self.focus_panel = FocusPanel::Project;
                     crate::control_actions::inspect_asset(self, path);
                 } else {
