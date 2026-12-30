@@ -756,6 +756,7 @@ impl NativeEditorRunner {
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
                     particle_preview::sync(&mut self.editor_state, &mut self.app, now);
                     inspector_particle_2d::report_invalid(&mut self.editor_state, &self.app);
+                    code_editor::finish_rename(&mut self.editor_state);
                     let _ = self.editor_state.step_agent_if_running(&mut self.app, Some(&mut comp.scene_renderer));
                     mesh_inspector::sync_mesh_inspector(&mut self.editor_state, &mut comp.scene_renderer);
 

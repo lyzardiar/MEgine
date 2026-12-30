@@ -39,7 +39,7 @@ fn keywords(ext: &str) -> impl Iterator<Item = &'static str> {
     common.split_whitespace().chain(extra.split_whitespace())
 }
 
-fn script(ext: &str) -> bool { matches!(ext, "js" | "mjs" | "ts") }
+pub(super) fn script(ext: &str) -> bool { matches!(ext, "js" | "mjs" | "ts") }
 
 pub(crate) fn highlight(line: &str, ext: &str) -> Vec<(Range<usize>, Token)> {
     if keywords(ext).next().is_none() { return Vec::new(); }
@@ -326,6 +326,11 @@ fn local_members<'a>(path: &[&str], tokens: &'a [Lexeme<'a>], symbols: &'a Symbo
         _ => None,
     };
     fields.into_iter().flatten().chain(object.into_iter().flatten())
+}
+
+pub(super) fn identifier(text: &str, caret: usize, ext: &str) -> Option<String> {
+    let tokens = lex::scan(text, ext);
+    Some(tokens[word_at(&tokens, caret)?].text.to_owned())
 }
 
 pub(crate) fn definition(text: &str, caret: usize) -> Option<usize> {

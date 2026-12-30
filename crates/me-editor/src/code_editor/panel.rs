@@ -66,10 +66,10 @@ fn build_document(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, explor
         return root;
     }
     add_tools(tree, root, state, doc, w);
-    let search_h = if code.search { add_search(tree, root, state, w) } else { 0.0 };
+    let search_h = if code.field == Field::Rename { add_rename(tree, root, state, w) } else if code.search { add_search(tree, root, state, w) } else { 0.0 };
     let diagnostics = code.diagnostics.borrow().visible();
     let diagnostics_h = if diagnostics { super::diagnostics::HEIGHT } else { 0.0 };
-    if diagnostics { super::diagnostics::build(tree, root, state); }
+    if diagnostics { super::diagnostics::build(tree, root, state, w); }
     let body_h = (h - TABS - TOOLS - STATUS - search_h - diagnostics_h).max(0.0);
     let anchor = text::add(tree, root, state, doc, w, body_h);
     add_status(tree, root, state, doc, w);
@@ -137,10 +137,10 @@ fn add_tabs(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32) {
 }
 
 fn add_tools(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &Document, w: f32) {
-    let typescript = doc.ext == "ts";
-    let compact = w < if typescript { 640.0 } else { 510.0 };
+    let script = super::language::script(&doc.ext);
+    let compact = w < if script { 920.0 } else { 510.0 };
     let tools = strip(tree, "CodeToolbar", TOOLS, if compact { 5.0 } else { 8.0 });
-    if w >= 285.0 {
+    if w >= if script { 365.0 } else { 285.0 } {
         let path = kit::text_grow(tree, "CodePath", &doc.relative, 11.0, pk::MUTED, FontKind::Sans);
         tree.get_mut(path).unwrap().accessible_label = Some(doc.relative.clone());
         tree.add_child(tools, path);
@@ -153,9 +153,14 @@ fn add_tools(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &Docum
         ("CodeCopilot", ic::SPARKLES, "Copilot", "Open Copilot", false),
         ("CodeClose", ic::X, "Close", "Close file", false),
     ];
-    let check = ("CodeTypeScriptCheck", ic::FILE_CODE_2, "Check TypeScript", "Check TypeScript", false);
-    let actions = typescript.then_some(check).into_iter().chain(actions);
-    let box_w = ((w - 30.0) / if typescript { 7.0 } else { 6.0 }).clamp(1.0, 24.0);
+    let project = [
+        ("CodeDefinition", ic::CORNER_DOWN_RIGHT, "Definition", "Find definition (F12)", false),
+        ("CodeReferences", ic::LIST, "References", "Find references (Shift+F12)", false),
+        ("CodeRename", ic::PENCIL, "Rename", "Preview project rename (F2)", state.code.field == Field::Rename),
+        ("CodeTypeScriptCheck", ic::FILE_CODE_2, "Check", "Check project JS/TS (Ctrl+Shift+M)", false),
+    ];
+    let actions = script.then_some(project).into_iter().flatten().chain(actions);
+    let box_w = if script { (w - 46.0) / 10.0 } else { (w - 30.0) / 6.0 }.clamp(1.0, 24.0);
     for (id, glyph, label, description, active) in actions {
         let tint = if id == "CodeCopilot" || active || id == "CodeSave" && doc.dirty() { pk::ACCENT } else { pk::HI };
         let id = if id == "CodeSave" && state.code.close && !state.code.reload { "CodeToolbar::save" } else { id };
@@ -169,6 +174,18 @@ fn add_tools(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &Docum
         tree.add_child(tools, btn);
     }
     tree.add_child(root, tools);
+}
+
+fn add_rename(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32) -> f32 {
+    let row = strip(tree, "CodeRenameBar", SEARCH, 6.0);
+    let preview = kit::text_btn(tree, state, "CodeRenamePreview", None, "Preview", false, 22.0, true, false, pk::INFO);
+    let width = w - 42.0 - kit::text_btn_width("Preview", false, false);
+    search_input(tree, row, state, "CodeRenameInput", Field::Rename, &state.code.rename, "New symbol name", width);
+    tree.add_child(row, preview);
+    let cancel = icon_button(tree, state, "CodeRenameCancel", ic::X, "Cancel rename", 22.0, false, pk::MUTED);
+    tree.add_child(row, cancel);
+    tree.add_child(root, row);
+    SEARCH
 }
 
 fn add_search(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32) -> f32 {

@@ -1,6 +1,7 @@
 //! Project text documents share the native dock, keyboard and IME pipeline.
 mod buffer;
 mod diagnostics;
+pub(crate) use diagnostics::finish_rename;
 mod explorer;
 mod file;
 mod input;
@@ -19,7 +20,7 @@ use std::{cell::Cell, path::Path};
 pub(crate) use input::{insert, key, motion, press, release, wheel};
 
 #[derive(Default, Copy, Clone, PartialEq, Eq)]
-enum Field { #[default] Body, Find, Replace, Go }
+enum Field { #[default] Body, Find, Replace, Go, Rename }
 
 #[derive(Default)]
 pub(crate) struct Workspace {
@@ -31,6 +32,7 @@ pub(crate) struct Workspace {
     find: String,
     replace: String,
     go: String,
+    rename: String,
     search: bool,
     replace_input: bool,
     close: bool,
@@ -120,7 +122,7 @@ impl Workspace {
 
     pub(crate) fn anchor(&self) -> &'static str {
         match self.field {
-            Field::Body => "CodeCaret", Field::Find => "CodeFindInput", Field::Replace => "CodeReplaceInput", Field::Go => "CodeGoInput",
+            Field::Body => "CodeCaret", Field::Find => "CodeFindInput", Field::Replace => "CodeReplaceInput", Field::Go => "CodeGoInput", Field::Rename => "CodeRenameInput",
         }
     }
 
@@ -130,7 +132,7 @@ impl Workspace {
 
     pub(crate) fn save(&mut self, index: usize, project: &Path, assets: &Path) -> Result<(), String> {
         let doc = self.docs.get_mut(index).ok_or("Document closed")?;
-        let changed = doc.ext == "ts" && doc.dirty();
+        let changed = diagnostics::input(doc) && doc.dirty();
         doc.save(project, assets)?;
         if changed { self.diagnostics.get_mut().invalidate(); }
         Ok(())
@@ -244,12 +246,13 @@ fn discard(state: &mut EditorState) {
     if state.code.reload {
         match Document::load(state, &doc.path) {
             Ok(fresh) => {
-                if fresh.ext == "ts" { state.code.diagnostics.get_mut().invalidate(); }
+                if diagnostics::input(&fresh) { state.code.diagnostics.get_mut().invalidate(); }
                 state.code.docs[index] = fresh;
             }
             Err(error) => { state.code.status = error; return; }
         }
     } else if state.code.close {
+        if diagnostics::input(doc) { state.code.diagnostics.get_mut().invalidate(); }
         state.code.docs.remove(index);
     }
     state.code.activate(index);

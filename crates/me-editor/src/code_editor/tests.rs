@@ -498,6 +498,49 @@ fn tab_clicks_and_shortcuts_route_completion_and_definition_to_active_document()
 }
 
 #[test]
+fn project_language_tools_route_to_script_tabs_and_cancel_without_editing() {
+    let mut editor = Editor::new();
+    let tools = ["CodeDefinition", "CodeReferences", "CodeRename", "CodeTypeScriptCheck"];
+    for name in ["source.ts", "view.js", "lib.mjs", "notes.txt"] {
+        editor.open(name, "let speed = 1;\nspeed;");
+        let tree = editor.tree();
+        for id in tools { assert_eq!(crate::workspace::find_rect(&tree, id).is_some(), name != "notes.txt", "{name} · {id}"); }
+        editor.key(KeyCode::ArrowDown, PLAIN);
+        editor.key(KeyCode::F2, PLAIN);
+        if name == "notes.txt" {
+            assert!(matches!(editor.state.code.field, Field::Body));
+            continue;
+        }
+        assert_eq!(editor.state.code.anchor(), "CodeRenameInput");
+        assert_eq!(editor.state.code.rename, "speed");
+        editor.text("速度");
+        assert_eq!(editor.state.code.rename, "速度");
+        editor.key(KeyCode::Escape, PLAIN);
+        assert!(matches!(editor.state.code.field, Field::Body));
+        assert!(!editor.state.code.diagnostics.borrow().visible());
+        assert!(!editor.document().dirty());
+    }
+    editor.key(KeyCode::Tab, CTRL);
+    editor.click("CodeRename");
+    assert_eq!(editor.state.focused_input, FocusedInput::CodeEditor);
+    editor.click("CodeRenameInput");
+    assert_eq!(editor.state.focused_input, FocusedInput::CodeEditor);
+    editor.text("velocity");
+    assert_eq!(editor.state.code.rename, "velocity");
+    editor.key(KeyCode::Enter, PLAIN);
+    assert!(editor.state.code.diagnostics.borrow().visible());
+    assert!(crate::workspace::find_rect(&editor.tree(), "CodeRenameApply").is_none());
+    editor.key(KeyCode::Escape, PLAIN);
+    for (key, modifiers) in [(KeyCode::F12, ModifiersState::SHIFT), (KeyCode::KeyM, CTRL | ModifiersState::SHIFT)] {
+        editor.key(key, modifiers);
+        assert!(editor.state.code.diagnostics.borrow().visible());
+        editor.key(KeyCode::Escape, PLAIN);
+        assert!(!editor.state.code.diagnostics.borrow().visible());
+    }
+    assert!(editor.state.code.docs.iter().all(|doc| !doc.dirty()));
+}
+
+#[test]
 fn closing_the_last_document_keeps_project_debugger_state() {
     let mut editor = Editor::new();
     editor.open("close.js", "let value = 1;\n");

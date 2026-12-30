@@ -1,222 +1,242 @@
-use super::Document;
-use crate::{kit, state::EditorState, theme_ext::pk};
-use me_script::{RawJsSourceLoader, ScriptError};
-use me_ui::{FontKind, UiNodeId, UiTree, icons::lucide as ic};
-use std::{io::Read, path::{Path, PathBuf}, process::{Command, Stdio}, sync::mpsc, thread, time::{Duration, Instant}};
+//! One asynchronous JS/TS query per workspace. All edits stay in normal, undoable tabs.
+mod edits;
+mod view;
+mod worker;
+#[cfg(test)]
+mod tests;
 
-pub(super) const HEIGHT: f32 = 44.0;
+use super::{Document, Field, language};
+use crate::{project_panel::preview_stamp::FileStamp, state::EditorState};
+use std::{collections::BTreeMap, sync::{Arc, mpsc}, thread};
 
-#[derive(serde::Deserialize)]
+pub(super) use view::{HEIGHT, build};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Action { #[default] Diagnostics, Definition, References, Rename }
+
+#[derive(Default, PartialEq, serde::Deserialize)]
+#[cfg_attr(test, derive(Clone))]
 struct Diagnostic {
     code: Option<u32>,
     message: String,
     path: Option<String>,
     line: Option<u32>,
     column: Option<u32>,
+    offset: Option<usize>,
+    old: Option<String>,
+    replacement: Option<String>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default, PartialEq, serde::Deserialize)]
+#[cfg_attr(test, derive(Clone))]
 struct Report {
     total: usize,
     diagnostics: Vec<Diagnostic>,
-    #[serde(skip)]
     limited: Option<String>,
+    #[serde(default)]
+    versions: BTreeMap<String, String>,
 }
 
 #[derive(Default)]
 pub(super) struct Check {
+    action: Action,
+    origin: (String, usize),
+    tabs: BTreeMap<String, (u64, FileStamp)>,
+    // Closing the panel or replacing the workspace releases the worker's only owner.
+    lifetime: Arc<()>,
     request: Option<mpsc::Receiver<Result<Report, String>>>,
     result: Option<Result<Report, String>>,
+    rename: Option<Arc<worker::Request>>,
+    approval: Option<Report>,
     shown: bool,
     changed: bool,
     selected: usize,
 }
 
+pub(super) fn input(doc: &Document) -> bool { language::script(&doc.ext) || doc.ext == "json" }
+
 impl Check {
     pub(super) fn visible(&self) -> bool { self.shown }
 
-    pub(super) fn invalidate(&mut self) { self.changed = true; }
+    pub(super) fn invalidate(&mut self) {
+        if self.shown && !self.changed { *self = Self { shown: true, changed: true, ..Self::default() }; }
+    }
 
-    fn poll(&mut self) {
+    fn poll(&mut self, docs: &[Document]) {
+        if !self.shown || self.changed { return; }
+        if docs.iter().filter(|doc| input(doc)).any(|doc| match self.tabs.get(&doc.relative) {
+            Some(&(revision, saved)) => doc.buffer.revision != revision || doc.saved_stamp() != saved,
+            None => doc.dirty(),
+        }) {
+            self.invalidate();
+            return;
+        }
         self.result = Some(match self.request.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(result)) => result,
-            Some(Err(mpsc::TryRecvError::Disconnected)) => Err("TypeScript check did not complete".into()),
+            Some(Err(mpsc::TryRecvError::Disconnected)) => Err("TypeScript query did not complete".into()),
             _ => return,
         });
         self.request = None;
     }
 
-    fn stale(&self, docs: &[Document]) -> bool {
-        self.changed || docs.iter().any(|doc| doc.ext == "ts" && doc.dirty())
+    fn report(&self) -> Option<&Report> { self.result.as_ref()?.as_ref().ok() }
+
+    fn can_jump(&self) -> bool {
+        self.report().is_some_and(|report| report.diagnostics.get(self.selected).and_then(|item| item.path.as_ref()).is_some_and(|path| report.versions.contains_key(path)))
+    }
+
+    fn can_apply(&self) -> bool {
+        self.shown && self.action == Action::Rename && self.approval.is_none() && self.report().is_some_and(|report| report.limited.is_none() && report.total > 0 && report.total == report.diagnostics.len())
+    }
+}
+
+fn start(state: &mut EditorState, action: Action) {
+    let assets = state.rel_path(&state.assets_root);
+    let code = &mut state.code;
+    let Some(doc) = code.docs.get(code.active).filter(|doc| language::script(&doc.ext)) else { return; };
+    let check = code.diagnostics.get_mut();
+    check.poll(&code.docs);
+    if check.request.is_some() {
+        code.status = "Wait for the current TypeScript query".into();
+        return;
+    }
+    let mut overlays = Vec::new();
+    let mut tabs = BTreeMap::new();
+    let mut remaining = 16 * 1024 * 1024usize;
+    for tab in code.docs.iter().filter(|tab| input(tab)) {
+        if tabs.insert(tab.relative.clone(), (tab.buffer.revision, tab.saved_stamp())).is_some() {
+            code.status = "Close duplicate script tabs before querying TypeScript".into();
+            return;
+        }
+        if tab.path == doc.path || tab.dirty() {
+            let Some(room) = remaining.checked_sub(tab.buffer.text.len()) else { code.status = "Save some drafts before querying more than 16 MiB".into(); return; };
+            remaining = room;
+            overlays.push(worker::Draft { path: tab.relative.clone(), text: tab.buffer.text.clone() });
+        }
+    }
+    let request = worker::Request {
+        action, entry: doc.relative.clone(), assets,
+        caret: doc.buffer.text[..doc.buffer.caret].encode_utf16().count(), rename: code.rename.clone(), overlays, dirty: doc.dirty(),
+    };
+    code.items.clear();
+    code.status.clear();
+    code.field = Field::Body;
+    let request = Arc::new(request);
+    *check = Check { action, origin: (doc.relative.clone(), doc.buffer.caret), tabs, shown: true, ..Check::default() };
+    if action == Action::Rename { check.rename = Some(request.clone()); }
+    launch(state, request);
+}
+
+fn launch(state: &mut EditorState, request: Arc<worker::Request>) {
+    let root = state.project_root.clone();
+    let redraw = state.code.diagnostics_redraw.clone();
+    let check = state.code.diagnostics.get_mut();
+    let (tx, rx) = mpsc::channel();
+    let lifetime = Arc::downgrade(&check.lifetime);
+    match thread::Builder::new().name("me-editor-typescript".into()).spawn(move || {
+        if tx.send(worker::run(&root, request, lifetime)).is_ok() && let Some(redraw) = redraw { redraw(); }
+    }) {
+        Ok(_) => check.request = Some(rx),
+        Err(error) => check.result = Some(Err(format!("Could not start TypeScript · {error}"))),
+    }
+}
+
+fn definition(state: &mut EditorState) {
+    let code = &mut state.code;
+    let Some(doc) = code.docs.get(code.active) else { return; };
+    let check = code.diagnostics.get_mut();
+    check.poll(&code.docs);
+    if check.shown && check.action == Action::Definition && check.origin.0 == doc.relative && check.origin.1 == doc.buffer.caret && check.can_jump() {
+        result_action(state, false);
+        return;
+    }
+    if language::script(&doc.ext) && state.project_root.canonicalize().is_ok_and(|root| worker::runtime(&root).is_ok()) {
+        start(state, Action::Definition);
+        return;
+    }
+    // Preserve instant single-file navigation in projects without Node/TypeScript.
+    *check = Check::default();
+    let doc = &mut code.docs[code.active];
+    if let Some(offset) = language::definition(&doc.buffer.text, doc.buffer.caret) {
+        doc.buffer.set(offset, false);
+        code.status.clear();
+        code.reveal();
+    } else {
+        code.status = if language::script(&doc.ext) { "No local definition · Install Node.js and project TypeScript for project lookup" } else { "No definition in this file" }.into();
+    }
+}
+
+fn result_action(state: &mut EditorState, apply: bool) {
+    let mut check = state.code.diagnostics.take();
+    check.poll(&state.code.docs);
+    if apply && check.can_apply() && let Some(request) = check.rename.take() {
+        // A previously unrelated file may now import the symbol. Query the whole project again.
+        check.approval = check.result.take().and_then(Result::ok);
+        state.code.diagnostics.replace(check);
+        launch(state, request);
+        return;
+    }
+    if !apply && check.shown && check.can_jump() && let Some(report) = check.report() {
+        match edits::jump(state, report, &report.diagnostics[check.selected]) {
+            Err(error) => check.result = Some(Err(error)),
+            Ok(()) if check.action == Action::Definition => check = Check::default(),
+            _ => {}
+        }
+    }
+    state.code.diagnostics.replace(check);
+}
+
+pub(crate) fn finish_rename(state: &mut EditorState) {
+    let check = state.code.diagnostics.get_mut();
+    if check.approval.is_none() { return; }
+    check.poll(&state.code.docs);
+    if check.request.is_some() { return; }
+    let Some(approved) = check.approval.take() else { return; };
+    let Some(Ok(current)) = &check.result else { return; };
+    if *current != approved {
+        check.invalidate();
+        return;
+    }
+    let result = edits::apply(state, &approved);
+    let check = state.code.diagnostics.get_mut();
+    match result {
+        Ok(()) => *check = Check::default(),
+        Err(error) => check.result = Some(Err(error)),
     }
 }
 
 pub(super) fn command(state: &mut EditorState, name: &str) -> bool {
     let code = &mut state.code;
-    let check = code.diagnostics.get_mut();
     match name {
-        "CodeTypeScriptCheck" => {
-            let Some(doc) = code.docs.get(code.active).filter(|doc| doc.ext == "ts") else { return true; };
-            check.poll();
-            if check.request.is_some() { check.shown = true; return true; }
-            if code.docs.iter().any(|doc| doc.ext == "ts" && doc.dirty()) { code.status = "Save TypeScript edits before checking".into(); return true; }
-            code.status.clear();
-            let source = doc.path.clone();
-            let root = state.project_root.clone();
-            let relative = doc.relative.clone();
-            let redraw = code.diagnostics_redraw.clone();
-            let (tx, rx) = mpsc::channel();
-            *check = Check { shown: true, ..Check::default() };
-            match thread::Builder::new().name("me-editor-ts-check".into()).spawn(move || {
-                if tx.send(run(&root, &source, &relative)).is_ok() && let Some(redraw) = redraw { redraw(); }
-            }) {
-                Ok(_) => check.request = Some(rx),
-                Err(error) => check.result = Some(Err(format!("Could not start TypeScript check · {error}"))),
-            }
+        "CodeTypeScriptCheck" => start(state, Action::Diagnostics),
+        "CodeDefinition" => definition(state),
+        "CodeReferences" => start(state, Action::References),
+        "CodeRename" => {
+            let Some(doc) = code.docs.get(code.active).filter(|doc| language::script(&doc.ext)) else { return false; };
+            code.rename = language::identifier(&doc.buffer.text, doc.buffer.caret, &doc.ext).unwrap_or_default();
+            code.items.clear();
+            *code.diagnostics.get_mut() = Check::default();
+            code.field = Field::Rename;
+            code.search = false;
+            code.replace_input = true;
+            code.status = "Enter a new name to preview all changes".into();
         }
-        "CodeTsClose" => check.shown = false,
-        "CodeTsPrev" | "CodeTsNext" | "CodeTsJump" => {
-            check.poll();
-            if check.stale(&code.docs) { return true; }
-            let Some(Ok(report)) = &check.result else { return true; };
-            match name {
-                "CodeTsPrev" => check.selected = check.selected.saturating_sub(1),
-                "CodeTsNext" => check.selected = (check.selected + 1).min(report.diagnostics.len().saturating_sub(1)),
-                _ => if let Some(diagnostic) = report.diagnostics.get(check.selected) && let (Some(path), Some(line)) = (&diagnostic.path, diagnostic.line) {
-                    let path = state.project_root.join(path);
-                    let column = diagnostic.column.unwrap_or(1);
-                    super::jump(state, &path, line, column);
-                },
+        "CodeRenameInput" if code.field == Field::Rename => code.replace_input = true,
+        "CodeRenameCancel" if code.field == Field::Rename => { code.field = Field::Body; code.status.clear(); }
+        "CodeRenamePreview" if code.field == Field::Rename => start(state, Action::Rename),
+        "CodeRenameApply" => result_action(state, true),
+        "CodeTsJump" => result_action(state, false),
+        "CodeTsClose" => *code.diagnostics.get_mut() = Check::default(),
+        "CodeTsPrev" | "CodeTsNext" => {
+            let check = code.diagnostics.get_mut();
+            check.poll(&code.docs);
+            if let Some(report) = check.report() {
+                check.selected = if name == "CodeTsPrev" { check.selected.saturating_sub(1) } else { (check.selected + 1).min(report.diagnostics.len().saturating_sub(1)) };
             }
         }
         _ => return false,
     }
+    super::focus(state);
     true
-}
-
-pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState) {
-    let mut check = state.code.diagnostics.borrow_mut();
-    check.poll();
-    let row = kit::row(tree, "CodeTsSummary", 22.0, 4.0, [6.0; 2]);
-    let (summary, tint, current, count) = if check.stale(&state.code.docs) { ("TypeScript inputs changed · run the check again".into(), pk::WARN, None, 0) }
-        else if check.request.is_some() { ("Checking saved TypeScript…".into(), pk::MUTED, None, 0) }
-        else if let Some(Ok(report)) = &check.result {
-            let errors = report.total;
-            let current = report.diagnostics.get(check.selected);
-            let count = report.diagnostics.len();
-            let position = if count == 0 { String::new() } else { format!(" · {}/{}", check.selected + 1, count) };
-            let (summary, tint) = if let Some(reason) = &report.limited { (format!("{reason}{position}"), pk::WARN) }
-                else { (format!("TypeScript · {errors} errors{position}"), if errors == 0 { pk::OK } else { pk::ERR }) };
-            (summary, tint, current, count)
-        } else if let Some(Err(error)) = &check.result { (error.clone(), pk::ERR, None, 0) }
-        else { ("Checking saved TypeScript…".into(), pk::MUTED, None, 0) };
-    let label = kit::text_grow(tree, "CodeTsSummary::label", &summary, 11.0, tint, FontKind::SansSemibold);
-    tree.add_child(row, label);
-    for (id, glyph, hint, enabled) in [
-        ("CodeTsPrev", ic::CHEVRON_UP, "Previous diagnostic", count > 0 && check.selected > 0),
-        ("CodeTsNext", ic::CHEVRON_DOWN, "Next diagnostic", check.selected + 1 < count),
-        ("CodeTsClose", ic::X, "Close TypeScript diagnostics", true),
-    ] {
-        let button = kit::icon_btn(tree, state, id, glyph, 20.0, 12.0, false, if enabled { pk::HI } else { pk::MUTED });
-        tree.get_mut(button).unwrap().accessible_label = Some(hint.into());
-        tree.add_child(row, button);
-    }
-    tree.add_child(parent, row);
-    let details = kit::row(tree, "CodeTsDetails", 22.0, 4.0, [6.0; 2]);
-    if let Some(diagnostic) = current {
-        if let (Some(path), Some(line)) = (&diagnostic.path, diagnostic.line)
-            && crate::asset_db::file_actions::text_path(state, &state.project_root.join(path)).is_some() {
-            let file = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
-            let button = kit::text_btn(tree, state, "CodeTsJump", None, &format!("{file}:{line}"), false, 20.0, false, false, pk::INFO);
-            tree.get_mut(button).unwrap().accessible_label = Some(format!("Jump to {path}:{line}"));
-            tree.add_child(details, button);
-        }
-        let text = diagnostic.code.map_or_else(|| diagnostic.message.clone(), |code| format!("TS{code} · {}", diagnostic.message));
-        let label = kit::text_grow(tree, "CodeTsDetails::message", &text, 11.0, pk::ERR, FontKind::Sans);
-        tree.add_child(details, label);
-    }
-    tree.add_child(parent, details);
-}
-
-fn run(root: &Path, source: &Path, relative: &str) -> Result<Report, String> {
-    let root = root.canonicalize().map_err(|error| format!("TypeScript project unavailable · {error}"))?;
-    let source = source.canonicalize().map_err(|error| format!("TypeScript source unavailable · {error}"))?;
-    if !source.starts_with(&root) { return Err("TypeScript source is outside the project".into()); }
-    let compiler = root.join("node_modules/typescript/lib/typescript.js").canonicalize().ok().filter(|path| path.starts_with(&root) && path.is_file());
-    match (compiler, node_path(&root)) {
-        (Some(compiler), Some(node)) => type_check(&node, &compiler, &root, &source),
-        (None, _) => Ok(syntax_check(&root, relative, "Project TypeScript compiler unavailable")),
-        (_, None) => Ok(syntax_check(&root, relative, "Node.js unavailable")),
-    }
-}
-
-fn node_path(root: &Path) -> Option<PathBuf> {
-    let name = if cfg!(windows) { "node.exe" } else { "node" };
-    std::env::split_paths(&std::env::var_os("PATH")?).filter(|path| path.is_absolute())
-        .find_map(|path| path.join(name).canonicalize().ok().filter(|path| !path.starts_with(root) && path.is_file()))
-}
-
-fn type_check(node: &Path, compiler: &Path, root: &Path, source: &Path) -> Result<Report, String> {
-    let mut command = Command::new(node);
-    command.current_dir(root).arg("-e").arg(include_str!("diagnostics.cjs")).arg("--").arg(compiler).arg(root).arg(source)
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    for key in ["NODE_OPTIONS", "NODE_PATH", "NODE_V8_COVERAGE", "NODE_COMPILE_CACHE", "NODE_REDIRECT_WARNINGS"] { command.env_remove(key); }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-    let mut child = command.spawn().map_err(|error| format!("Could not start the TypeScript compiler · {error}"))?;
-    let stdout = child.stdout.take().expect("piped TypeScript output");
-    let reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        stdout.take(2 * 1024 * 1024).read_to_end(&mut bytes).map(|_| bytes)
-    });
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(status)) => return Err(format!("TypeScript compiler process failed · {status}")),
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("TypeScript check did not finish within 60 seconds".into());
-            }
-        }
-    }
-    let bytes = reader.join().map_err(|_| "Could not read TypeScript output")?.map_err(|error| error.to_string())?;
-    serde_json::from_slice(&bytes).map_err(|error| format!("Invalid TypeScript diagnostics · {error}"))
-}
-
-fn syntax_check(root: &Path, path: &str, reason: &str) -> Report {
-    if !me_asset::is_script_asset(Path::new(path)) {
-        return Report { total: 0, diagnostics: Vec::new(), limited: Some(format!("Type checking unavailable · {reason}")) };
-    }
-    let result = RawJsSourceLoader::new(root).and_then(|loader| loader.check_typescript_syntax(path));
-    let diagnostics: Vec<_> = result.err().map(|error| {
-        let location = if let ScriptError::Fault(fault) = &error { fault.location.as_ref() } else { None };
-        Diagnostic { code: None, message: error.to_string(), path: Some(location.map_or(path, |loc| &loc.script_path).into()), line: location.map(|loc| loc.line), column: location.map(|loc| loc.col) }
-    }).into_iter().collect();
-    Report { total: diagnostics.len(), diagnostics, limited: Some(format!("Syntax only · {reason}")) }
-}
-
-#[cfg(test)]
-#[test]
-fn typescript_check_without_compiler_reports_original_syntax_location() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/engine-roadmap/typescript-test");
-    std::fs::create_dir_all(&root).unwrap();
-    let stage = me_project::StagingDir::new(&root).unwrap();
-    let path = "assets/malformed.ts";
-    let file = stage.path().join(path);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, "export const x: = 1;").unwrap();
-    let report = run(stage.path(), &file, path).unwrap();
-    assert_eq!(report.limited.as_deref(), Some("Syntax only · Project TypeScript compiler unavailable"));
-    assert_eq!(report.total, 1);
-    let diagnostic = &report.diagnostics[0];
-    assert_eq!((diagnostic.path.as_deref(), diagnostic.line, diagnostic.column), (Some(path), Some(1), Some(17)));
-    std::fs::write(&file, "export const x: number = 1;").unwrap();
-    assert_eq!(run(stage.path(), &file, path).unwrap().total, 0);
-    assert!(!stage.path().join("Library").exists());
 }

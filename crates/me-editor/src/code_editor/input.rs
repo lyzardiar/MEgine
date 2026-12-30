@@ -1,4 +1,4 @@
-use super::{Field, Workspace, assistant, discard, explorer, focus, language, panel, request_close, save};
+use super::{Field, Workspace, assistant, diagnostics, discard, explorer, focus, language, panel, request_close, save};
 use crate::{controls_ctx::find_named_rect, inspector_panel::script_console, keyboard::EditorKeyInput, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}};
 use me_app::App;
 use me_ui::UiTree;
@@ -10,7 +10,7 @@ fn focused(state: &EditorState) -> bool {
 
 impl Workspace {
     fn field_text(&mut self) -> &mut String {
-        match self.field { Field::Find => &mut self.find, Field::Replace => &mut self.replace, Field::Go => &mut self.go, Field::Body => unreachable!() }
+        match self.field { Field::Find => &mut self.find, Field::Replace => &mut self.replace, Field::Go => &mut self.go, Field::Rename => &mut self.rename, Field::Body => unreachable!() }
     }
 
     fn search_field(&mut self, field: Field) {
@@ -134,6 +134,7 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
     if code.field != Field::Body {
         match key {
             Some(Escape) => code.search_field(Field::Body),
+            Some(Tab) if code.field == Field::Rename => code.replace_input = true,
             Some(Tab) => code.search_field(match (code.field, shift) {
                 (Field::Find, false) | (Field::Go, true) => Field::Replace,
                 (Field::Replace, false) | (Field::Find, true) => Field::Go,
@@ -144,6 +145,7 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
                 if std::mem::take(&mut code.replace_input) { code.field_text().clear(); } else { code.field_text().pop(); }
             }
             Some(Enter | NumpadEnter) => match code.field {
+                Field::Rename => { if !input.repeat { diagnostics::command(state, "CodeRenamePreview"); } }
                 Field::Go => code.go(), Field::Replace => code.replace(ctrl), _ => code.find(shift),
             },
             _ => if let Some(text) = text { code.paste(text, true); },
@@ -167,6 +169,22 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
         }
     }
     if matches!(key, Some(ShiftLeft | ShiftRight | ControlLeft | ControlRight | AltLeft | AltRight | SuperLeft | SuperRight)) { return true; }
+    if !modifiers.alt_key() {
+        let script = language::script(&code.docs[code.active].ext);
+        let action = match key {
+            Some(F12) if !ctrl && shift && script => Some("CodeReferences"),
+            Some(F12) if !ctrl && !shift => Some("CodeDefinition"),
+            Some(F2) if !ctrl && !shift && script => Some("CodeRename"),
+            Some(KeyM) if ctrl && shift && script => Some("CodeTypeScriptCheck"),
+            Some(Escape) if !code.search && code.diagnostics.get_mut().visible() => Some("CodeTsClose"),
+            _ => None,
+        };
+        if let Some(action) = action {
+            code.items.clear();
+            if !input.repeat { diagnostics::command(state, action); }
+            return true;
+        }
+    }
     code.status.clear();
     code.items.clear();
     let page = code.viewport.get().0.max(1) as isize;
@@ -194,10 +212,6 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
         Some(Escape) if code.search => code.search_field(Field::Body),
         Some(Escape) => buf.set(buf.caret, false),
         Some(F3) => code.find(shift),
-        Some(F12) => {
-            if let Some(offset) = language::definition(&buf.text, buf.caret) { buf.set(offset, false); }
-            else { code.status = "No definition in this file".into(); }
-        }
         _ => if let Some(value) = text { code.paste(value, true); return true; },
     }
     code.reveal();
@@ -233,7 +247,7 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, tree: &UiTree, name:
         focus(state);
         return true;
     }
-    if !state.code.close && !state.code.reload && (super::breakpoint_click(state, name) || super::diagnostics::command(state, name)) { return true; }
+    if !state.code.close && !state.code.reload && (super::breakpoint_click(state, name) || diagnostics::command(state, name)) { return true; }
     let code = &mut state.code;
     if code.docs.is_empty() { return false; }
     if code.close || code.reload {

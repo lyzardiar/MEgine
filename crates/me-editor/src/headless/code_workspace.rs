@@ -10,8 +10,11 @@ use serde_json::{Value, json};
 use std::{ffi::OsString, fs, path::{Path, PathBuf}, thread};
 use winit::{event::{ElementState, Ime, MouseButton, MouseScrollDelta}, keyboard::{KeyCode, ModifiersState}};
 
+mod language;
+
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const FLAG: &str = "--verify-code-workspace";
+const LANGUAGE_FLAG: &str = "--verify-code-workspace-language";
 const WIDE: [u32; 2] = [1440, 900];
 const NARROW: [u32; 2] = [800, 640];
 const PROJECT_NAME: &str = "Code Workspace Replay";
@@ -34,28 +37,33 @@ const HIERARCHY_NAME: &str = "HierRenameInput";
 const INSPECTOR_NAME: &str = "InspEntityName";
 
 pub(super) fn run_if_requested(args: &[OsString]) -> Option<Result> {
-    if !args.iter().any(|arg| arg == FLAG) { return None; }
+    if !args.iter().any(|arg| arg == FLAG || arg == LANGUAGE_FLAG) { return None; }
     Some((|| {
-        let [flag, output] = args else { return Err("Expected --verify-code-workspace <new output directory>".into()); };
-        require(flag == FLAG && !output.is_empty() && !output.as_encoded_bytes().starts_with(b"--"),
-            "Expected --verify-code-workspace <new output directory>")?;
+        let (output, compiler) = match args {
+            [flag, output] if flag == FLAG && is_path_arg(output) => (output, None),
+            [flag, output, compiler] if flag == LANGUAGE_FLAG && is_path_arg(output) && is_path_arg(compiler) => (output, Some(PathBuf::from(compiler))),
+            _ => return Err("Expected --verify-code-workspace <new output directory> or --verify-code-workspace-language <new output directory> <trusted TypeScript lib directory>".into()),
+        };
         let output = PathBuf::from(output);
         thread::Builder::new().name("code-workspace-replay".into()).stack_size(8 * 1024 * 1024)
-            .spawn(move || verify(&output).map_err(|error| error.to_string()))?
+            .spawn(move || verify(&output, compiler.as_deref()).map_err(|error| error.to_string()))?
             .join().map_err(|_| "Code workspace replay thread panicked")??;
         Ok(())
     })())
 }
 
-fn verify(output: &Path) -> Result {
+fn is_path_arg(arg: &OsString) -> bool { !arg.is_empty() && !arg.as_encoded_bytes().starts_with(b"--") }
+
+fn verify(output: &Path, compiler: Option<&Path>) -> Result {
     let requested = std::path::absolute(output)?;
     let parent = requested.parent().ok_or("Expected a new replay directory")?.canonicalize()?;
     let output = parent.join(requested.file_name().ok_or("Expected a new replay directory")?);
     let _parent = me_project::pin_plain_directory(&parent)?;
     fs::create_dir(&output)?;
     let _output = me_project::pin_plain_directory(&output)?;
-    let mut replay = Replay { output: &output, size: WIDE, report: json!({"test": FLAG, "passed": false, "frames": []}) };
-    let result = replay.run();
+    let flag = if compiler.is_some() { LANGUAGE_FLAG } else { FLAG };
+    let mut replay = Replay { output: &output, size: WIDE, report: json!({"test": flag, "passed": false, "frames": []}) };
+    let result = replay.run(compiler);
     replay.report["passed"] = json!(result.is_ok());
     if let Err(error) = &result { replay.report["error"] = json!(error.to_string()); }
     fs::write(output.join("summary.json"), serde_json::to_vec_pretty(&replay.report)?)?;
@@ -71,7 +79,7 @@ struct Replay<'a> {
 }
 
 impl Replay<'_> {
-    fn run(&mut self) -> Result {
+    fn run(&mut self, compiler: Option<&Path>) -> Result {
         let project = StagingDir::new(self.output)?;
         let root = project.path();
         fs::create_dir_all(root.join("assets/scripts"))?;
@@ -79,9 +87,12 @@ impl Replay<'_> {
             schema_version: 1, name: PROJECT_NAME.into(), engine_version: env!("CARGO_PKG_VERSION").into(),
             engine_build: None, template: None, startup_scene: SCENE.into(), script_entry: String::new(), scenes: None,
         }, false)?;
-        fs::write(root.join(ALPHA), ALPHA_SOURCE)?;
-        fs::write(root.join(BETA), BETA_SOURCE)?;
-        for i in 0..48 { fs::write(root.join(format!("assets/scripts/wheel-{i:02}.js")), format!("// wheel {i:02}\n"))?; }
+        if let Some(compiler) = compiler { language::prepare(root, compiler)?; }
+        else {
+            fs::write(root.join(ALPHA), ALPHA_SOURCE)?;
+            fs::write(root.join(BETA), BETA_SOURCE)?;
+            for i in 0..48 { fs::write(root.join(format!("assets/scripts/wheel-{i:02}.js")), format!("// wheel {i:02}\n"))?; }
+        }
 
         let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() })?;
         self.report["adapter"] = json!(crate::gpu_label(&gpu));
@@ -93,6 +104,7 @@ impl Replay<'_> {
         editor.state.game_window_focus(&mut editor.app, true);
         editor.layout(WIDE, 300.0);
 
+        if compiler.is_some() { return self.language(&mut editor, root); }
         self.code(&mut editor, root)?;
         self.code_chat_layout(&mut editor)?;
         self.names(&mut editor)?;

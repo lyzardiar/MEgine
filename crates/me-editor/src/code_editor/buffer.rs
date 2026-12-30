@@ -394,6 +394,12 @@ impl Buffer {
         count
     }
 
+    // The project rename preflight has checked every range against this revision.
+    pub(super) fn replace_ranges<'a>(&mut self, edits: impl Iterator<Item = (usize, usize, &'a str)>) {
+        let (changes, after, _) = self.prepare_batch(edits);
+        self.record(changes, after);
+    }
+
     pub(super) fn row_at(&self, offset: usize) -> usize {
         self.lines.partition_point(|&start| start <= offset) - 1
     }
