@@ -50,7 +50,8 @@ jobs:
       - run: cargo +stable test --locked --lib -p me-base -p me-ecs -p me-app -p me-nav -p me-anim -p me-physics -p me-distribution
       - run: 'cargo +stable test --locked --lib -p me-platform --no-default-features -- dialog:: gamepad::'
       - if: runner.os == 'Windows'
-        run: cargo +stable test --locked --lib -p me-script --features lan,editor-extensions
+        # QuickJS watchdogs use elapsed time, including time spent waiting for a CPU.
+        run: cargo +stable test --locked --lib -p me-script --features lan,editor-extensions -- --test-threads=1
 
   desktop:
     runs-on: ${{ matrix.os }}
