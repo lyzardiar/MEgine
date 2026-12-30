@@ -834,7 +834,7 @@ impl EditorState {
             EditorLayout::CodeChat => DockWorkspace::code_chat_layout(),
         };
         self.sync_code_layout_focus();
-        self.log("INFO", format!("Switched Unity layout -> {}", layout.label()));
+        self.log("INFO", format!("Switched layout to {}", layout.label()));
     }
 
     fn sync_code_layout_focus(&mut self) {

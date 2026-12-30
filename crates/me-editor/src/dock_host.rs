@@ -300,6 +300,7 @@ fn build_tabs_group(
     let tabs_width = (rect.width - 4.0 - toolbar_width - tabs.len() as f32).max(1.0);
     let compact_width = tabs_width / (tabs.len().max(1) as f32);
     let shrink = headers.iter().map(|(_, width, _)| width).sum::<f32>() > tabs_width;
+    let compact_chat = shrink && tabs.len() == 2 && tabs.iter().any(|t| t.id == "copilot") && tabs.iter().any(|t| t.id == "inspector");
 
     for (i, (tab, (title, width, can_close))) in tabs.iter().zip(headers).enumerate() {
         let is_act = i == active;
@@ -307,7 +308,9 @@ fn build_tabs_group(
         let close_id = format!("DockClose_{path}_{i}");
         let (glyph, ic_col) = panel_icon(&tab.id);
         let tw = if shrink { compact_width } else { width };
-        let tight = tw < 62.0 || (active_id == "inspector" && shrink);
+        let tight = compact_chat || tw < 62.0 || (active_id == "inspector" && shrink);
+        let font = if is_act { FontKind::SansSemibold } else { FontKind::Sans };
+        let icon_only = if compact_chat { tw < kit::measure(title, 11.5, font) + 8.0 } else { active_id == "inspector" && tw < 62.0 };
         let hov = state.hovered == tab_node_id || state.hovered == close_id;
 
         let b = tree.spawn(
@@ -318,7 +321,8 @@ fn build_tabs_group(
                 width: Some(tw),
                 height: Some(DOCK_TAB_H),
                 gap: if tight { 2.0 } else { 5.0 },
-                pad: Some(if tight { [4.0, 0.0, 4.0, 0.0] } else { [8.0, 0.0, 4.0, 0.0] }),
+                pad: Some(if compact_chat && icon_only { [0.0; 4] } else if tight { [4.0, 0.0, 4.0, 0.0] } else { [8.0, 0.0, 4.0, 0.0] }),
+                justify: (compact_chat && icon_only).then_some(Align::Center),
                 clip_children: true,
                 corner_radius: 0.0,
                 fill_color: if is_act { bg } else if hov { pk::CANVAS } else { pk::CLEAR },
@@ -327,21 +331,19 @@ fn build_tabs_group(
                 ..Default::default()
             },
         );
-        let ic_n = kit::icon(tree, format!("{tab_node_id}::ic"), glyph, 12.0, if is_act { ic_col } else { pk::MUTED });
-        let lbl = kit::text_grow(
-            tree,
-            format!("{tab_node_id}::lbl"),
-            title,
-            11.5,
-            if is_act { pk::HI } else { pk::MUTED },
-            if is_act { FontKind::SansSemibold } else { FontKind::Sans },
-        );
-        let icon_only = active_id == "inspector" && tw < 62.0;
-        if tw >= 46.0 || icon_only { tree.add_child(b, ic_n); }
-        if icon_only { tree.get_mut(b).unwrap().accessible_label = Some(title.into()); }
-        else { tree.add_child(b, lbl); }
+        if icon_only || (!compact_chat && tw >= 46.0) {
+            let icon = kit::icon(tree, format!("{tab_node_id}::ic"), glyph, 12.0, if is_act { ic_col } else { pk::MUTED });
+            tree.add_child(b, icon);
+        }
+        if icon_only {
+            tree.get_mut(b).unwrap().accessible_label = Some(title.into());
+        } else {
+            let label = kit::text_grow(tree, format!("{tab_node_id}::lbl"), title, 11.5, if is_act { pk::HI } else { pk::MUTED }, font);
+            tree.add_child(b, label);
+        }
 
-        if can_close {
+        // In a narrow Chat dock the resting title can use the space reserved for close.
+        if can_close && (!compact_chat || (hov && tw >= 40.0)) {
             let show_x = hov;
             let x_btn = tree.spawn(
                 close_id.clone(),

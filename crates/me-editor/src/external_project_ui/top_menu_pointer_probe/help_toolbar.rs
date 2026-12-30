@@ -168,6 +168,43 @@ fn top_probe_compact_toolbar_code_chat_layout_roundtrip() {
 }
 
 #[test]
+fn top_probe_compact_toolbar_code_chat_readable_tabs_and_close_targets() {
+    for width in [480.0, 640.0, 800.0, 880.0, 1024.0, 1440.0] {
+        let mut editor = Workspace::new(width);
+        editor.state.apply_layout(EditorLayout::CodeChat);
+        for (target, name) in [("inspector", "Inspector"), ("copilot", "AI Chat")] {
+            let (path, index) = editor.state.dock.tab_location(target).unwrap();
+            let tab = format!("DockTab_{path}_{index}");
+            let close = format!("DockClose_{path}_{index}");
+            editor.state.hovered.clear();
+            let tree = editor.tree();
+            let button = tree.iter().find(|(_, n)| n.name == tab).unwrap().1;
+            let rect = button.computed_rect;
+            let title = format!("{tab}::lbl");
+            if let Some((_, label)) = tree.iter().find(|(_, n)| n.name == title) {
+                assert_eq!(text(label), name);
+                assert!(label.computed_rect.width + 0.5 >= crate::kit::measure(name, 11.5, label.style.font), "{width} {name}");
+            } else {
+                assert!(width < 800.0, "{width} {name}");
+                assert_eq!(button.accessible_label.as_deref(), Some(name));
+                let icon = crate::workspace::find_rect(&tree, &format!("{tab}::ic")).unwrap();
+                assert!(icon.x >= rect.x && icon.x + icon.width <= rect.x + rect.width);
+            }
+            editor.state.hovered = tab.clone();
+            let hovered = editor.tree();
+            assert_eq!(crate::controls_ctx::hover_name(&hovered, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), tab);
+            if rect.width >= 40.0 {
+                let x = crate::workspace::find_rect(&hovered, &close).unwrap();
+                editor.point(&hovered, x, &close, None);
+                assert!(x.x + x.width <= rect.x + rect.width + 0.5);
+            }
+            editor.click(&tab);
+            assert!(editor.state.dock.is_tab_active(target));
+        }
+    }
+}
+
+#[test]
 fn top_probe_terminal_toolbar_layout_buttons_restore_each_preset_and_clear_floating() {
     use me_ui::DockWorkspace;
     let mut editor = Workspace::new(880.0);
