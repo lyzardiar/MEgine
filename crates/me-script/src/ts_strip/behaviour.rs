@@ -1,4 +1,5 @@
 use super::{Edit, StripError, enum_number, error_at};
+use crate::ScriptComponentType;
 use crate::callback::Hook;
 use crate::schema::is_valid_script_field_name;
 use std::{collections::{HashMap, HashSet}, ops::Range};
@@ -96,6 +97,7 @@ impl<'a> Lower<'a> {
         self.erase(decorator);
 
         let members = named(body);
+        let mut bindings = None;
         let mut metadata = String::from(" static [\"__mengine_component\"] = true; static fields = {");
         for &member in &members {
             let name = self.member_name(member);
@@ -113,7 +115,7 @@ impl<'a> Lower<'a> {
                 .filter(|node| node.kind() == "decorator" && self.decorator(*node, "serializeField").is_some());
             let Some(decorator) = decorators.next() else { continue; };
             if let Some(duplicate) = decorators.next() { return Err(self.error(duplicate, "duplicate serializeField decorator")); }
-            let (name, field) = self.field(member, decorator)?;
+            let (name, field) = self.field(root, member, decorator, &mut bindings)?;
             if members.iter().any(|&other| other != member && !has(other, "static") && self.member_name(other) == Some(name)) {
                 return Err(self.error(decorator, "duplicate serialized field"));
             }
@@ -122,10 +124,10 @@ impl<'a> Lower<'a> {
         }
         metadata.push_str("}; ");
         self.insert(body.start_byte() + 1, metadata);
-        self.component_calls(root, &members)
+        self.component_calls(root, &members, &mut bindings)
     }
 
-    fn field(&self, member: Node<'_>, decorator: Node<'_>) -> Result<(&'a str, String), StripError> {
+    fn field(&self, root: Node<'_>, member: Node<'_>, decorator: Node<'_>, bindings: &mut Option<LocalBindings<'a>>) -> Result<(&'a str, String), StripError> {
         let bad_name = || self.error(decorator, "invalid serialized field name");
         let name = member.child_by_field_name("name").filter(|node| node.kind() == "property_identifier").ok_or_else(bad_name)?;
         let name = self.text(name);
@@ -136,6 +138,16 @@ impl<'a> Lower<'a> {
         let args = self.decorator(decorator, "serializeField").unwrap();
         let annotation = member.child_by_field_name("type").and_then(|node| named(node).into_iter().next());
         let value = member.child_by_field_name("value");
+        if let Some(target) = annotation.and_then(|node| self.character_controller_annotation(node)) {
+            let bindings = bindings.get_or_insert_with(|| local_bindings(root, self.source));
+            if local_class_binding(bindings, self.text(target), target.start_byte()).is_some() {
+                return Err(self.error(target, "unsupported serialized field type"));
+            }
+            if !args.is_empty() { return Err(self.error(decorator, "component field requires inferred serializeField type")); }
+            if let Some(value) = value && value.kind() != "null" { return Err(self.error(value, "component field requires a null default")); }
+            let component = ScriptComponentType::CharacterController3D.as_str();
+            return Ok((name, format!("{{type:\"entity\",componentType:\"{component}\",default:null}}")));
+        }
         let mut data_schema = String::new();
         let kind = match args.as_slice() {
             [] => if let Some(annotation) = annotation { self.field_type(annotation) }
@@ -162,6 +174,20 @@ impl<'a> Lower<'a> {
         Ok((name, format!("{{type:\"{kind}\"{data_schema}{default}}}")))
     }
 
+    fn character_controller_annotation<'tree>(&self, node: Node<'tree>) -> Option<Node<'tree>> {
+        match node.kind() {
+            "type_identifier" if self.imports.get(self.text(node)).and_then(|import| import.sdk) == Some(ScriptComponentType::CharacterController3D.as_str()) => Some(node),
+            "parenthesized_type" => self.character_controller_annotation(named(node).into_iter().next()?),
+            "union_type" => self.character_controller_annotation(self.non_null_type(node)?),
+            _ => None,
+        }
+    }
+
+    fn non_null_type<'tree>(&self, node: Node<'tree>) -> Option<Node<'tree>> {
+        let [first, second] = named(node)[..] else { return None; };
+        if self.text(first) == "null" { Some(second) } else if self.text(second) == "null" { Some(first) } else { None }
+    }
+
     fn field_type(&self, node: Node<'_>) -> Option<&'static str> {
         match node.kind() {
             "predefined_type" => match self.text(node) { "number" => Some("f32"), "boolean" => Some("bool"), "string" => Some("string"), _ => None },
@@ -169,13 +195,7 @@ impl<'a> Lower<'a> {
                 "ScriptVec2" => Some("vec2"), "ScriptVec3" => Some("vec3"), "ScriptRgba" => Some("color"),
                 "EntityId" | "Entity" | "ScriptEntityRef" => Some("entity"), "ScriptAssetRef" => Some("asset"), _ => None,
             },
-            "union_type" => {
-                let terms = named(node);
-                if terms.len() != 2 { return None; }
-                let [first, second] = terms[..] else { return None; };
-                let actual = if self.text(first) == "null" { second } else if self.text(second) == "null" { first } else { return None; };
-                self.field_type(actual).filter(|kind| matches!(*kind, "entity" | "asset"))
-            }
+            "union_type" => self.field_type(self.non_null_type(node)?).filter(|kind| matches!(*kind, "entity" | "asset")),
             "readonly_type" => self.field_type(named(node).into_iter().next()?),
             "tuple_type" => {
                 let items = named(node);
@@ -261,7 +281,7 @@ impl<'a> Lower<'a> {
         Some(quoted(name).unwrap_or(name))
     }
 
-    fn component_calls(&mut self, root: Node<'_>, members: &[Node<'_>]) -> Result<(), StripError> {
+    fn component_calls(&mut self, root: Node<'_>, members: &[Node<'_>], bindings: &mut Option<LocalBindings<'a>>) -> Result<(), StripError> {
         if !self.source.contains("getComponent") { return Ok(()); }
         let shadows = |name| members.iter().any(|&member| !has(member, "static") && self.member_name(member) == Some(name));
         let own_getter = shadows("getComponent");
@@ -271,7 +291,6 @@ impl<'a> Lower<'a> {
             "public_field_definition" => member.child_by_field_name("value"),
             _ => None,
         }).collect();
-        let mut bindings = None;
         while let Some(node) = stack.pop() {
             if new_this(node) { continue; }
             stack.extend(named(node).into_iter().rev());
@@ -279,9 +298,7 @@ impl<'a> Lower<'a> {
             let [target] = named(types)[..] else { return Err(self.error(types, "getComponent requires one runtime class type")); };
             let name = self.text(target);
             let bindings = bindings.get_or_insert_with(|| local_bindings(root, self.source));
-            let bound = bindings.get(name).and_then(|entries| entries.iter()
-                .filter(|(range, _)| range.contains(&target.start_byte()))
-                .min_by_key(|(range, class)| (range.len(), *class))).map(|(_, class)| *class);
+            let bound = local_class_binding(bindings, name, target.start_byte());
             if target.kind() != "type_identifier" || !bound.unwrap_or_else(|| self.imports.get(name).is_some_and(|import| import.value)) {
                 return Err(self.error(target, "getComponent type has no runtime class binding"));
             }
@@ -305,6 +322,11 @@ fn lookup_call<'tree>(source: &str, node: Node<'tree>, own_getter: bool, own_obj
 }
 
 type LocalBindings<'a> = HashMap<&'a str, Vec<(Range<usize>, bool)>>;
+
+fn local_class_binding(bindings: &LocalBindings<'_>, name: &str, offset: usize) -> Option<bool> {
+    bindings.get(name).and_then(|entries| entries.iter().filter(|(range, _)| range.contains(&offset))
+        .min_by_key(|(range, class)| (range.len(), *class))).map(|(_, class)| *class)
+}
 
 fn local_bindings<'a>(root: Node<'_>, source: &'a str) -> LocalBindings<'a> {
     let mut out = HashMap::new();

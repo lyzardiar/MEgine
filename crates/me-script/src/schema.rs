@@ -1,6 +1,6 @@
-use crate::{ScriptFault, ScriptFieldEntry, ScriptFieldValue, host_api::{MAX_TEXT_BYTES, truncate_utf8}, loader::validate_project_path};
+use crate::{ScriptEntityRef, ScriptFault, ScriptFieldEntry, ScriptFieldValue, host_api::{MAX_TEXT_BYTES, truncate_utf8}, loader::validate_project_path};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{CachedTsTranspileLoader, LoadedScriptModule, ScriptEntityRef, ScriptError, ScriptSourceLoader, vm::QuickJsVm};
+use crate::{CachedTsTranspileLoader, LoadedScriptModule, ScriptError, ScriptSourceLoader, vm::QuickJsVm};
 #[cfg(not(target_arch = "wasm32"))]
 use me_base::AssetGuid;
 #[cfg(not(target_arch = "wasm32"))]
@@ -35,6 +35,15 @@ impl ScriptFieldType {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScriptComponentType { CharacterController3D }
+
+impl ScriptComponentType {
+    pub fn as_str(self) -> &'static str {
+        match self { Self::CharacterController3D => "CharacterController3D" }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptFieldSchema {
     pub name: String,
@@ -42,6 +51,8 @@ pub struct ScriptFieldSchema {
     pub default: ScriptFieldValue,
     /// Required project data schema for a typed asset field.
     pub data_schema: Option<String>,
+    /// Native component resolved from the saved entity reference.
+    pub component_type: Option<ScriptComponentType>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,7 +77,7 @@ impl ScriptSchema {
     }
 
     pub(crate) fn validate_data_overrides(&self, saved: &[ScriptFieldEntry]) -> Result<(), ScriptFault> {
-        for field in self.fields.iter().filter(|field| field.data_schema.is_some()) {
+        for field in self.fields.iter().filter(|field| field.data_schema.is_some() || field.component_type.is_some()) {
             if saved.iter().filter(|entry| entry.name == field.name).nth(1).is_some() {
                 return Err(self.invalid_saved_field(&field.name, "duplicate saved field"));
             }
@@ -195,7 +206,13 @@ pub(crate) fn extract<'js>(ctx: &Ctx<'js>, behavior: &Object<'js>, source: &Load
             };
             validate_data_schema(field_type, data_schema.as_deref(), &default).map_err(|message| Exception::throw_type(ctx, message))?;
             *phase = crate::ScriptFaultKind::ModuleEval;
-            fields.push(ScriptFieldSchema { name, field_type, default, data_schema });
+            let component: Value = definition.get("componentType")?;
+            let component_type = if component.is_undefined() { None } else {
+                let component = component.as_string().ok_or_else(|| Exception::throw_type(ctx, "componentType must be a string"))?.to_string()?;
+                Some(parse_component_type(&component, behavior.is_function(), field_type, &default)
+                    .map_err(|message| Exception::throw_type(ctx, message))?)
+            };
+            fields.push(ScriptFieldSchema { name, field_type, default, data_schema, component_type });
         }
     }
     Ok(ScriptSchema { module_specifier: source.module_specifier.clone(), content_blake3: source.content_blake3, fields })
@@ -209,6 +226,15 @@ pub(crate) fn validate_data_schema(field_type: ScriptFieldType, schema: Option<&
         if guid.map_or(!path.is_empty(), |guid| guid.is_zero()) { return Err("typed data asset default requires a nonzero GUID"); }
     }
     Ok(())
+}
+
+pub(crate) fn parse_component_type(name: &str, is_class: bool, field_type: ScriptFieldType, default: &ScriptFieldValue) -> Result<ScriptComponentType, &'static str> {
+    let component = ScriptComponentType::CharacterController3D;
+    if name != component.as_str() { return Err("unsupported componentType"); }
+    if !is_class { return Err("componentType requires a Behaviour class"); }
+    if field_type != ScriptFieldType::Entity { return Err("componentType requires an entity field"); }
+    if !matches!(default, ScriptFieldValue::EntityRef(ScriptEntityRef::Unassigned)) { return Err("componentType requires a null default"); }
+    Ok(component)
 }
 
 /// Whether a name can identify an exported script field.

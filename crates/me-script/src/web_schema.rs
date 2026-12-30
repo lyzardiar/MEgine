@@ -1,6 +1,6 @@
 use crate::{LoadedScriptModule, ScriptEntityRef, ScriptFieldSchema, ScriptFieldType, ScriptFieldValue, ScriptSchema};
 use crate::host_api::{MAX_TEXT_BYTES, truncate_utf8};
-use crate::schema::{is_valid_script_field_name as valid_field_name, validate_data_schema};
+use crate::schema::{is_valid_script_field_name as valid_field_name, parse_component_type, validate_data_schema};
 use crate::web_value::*;
 use js_sys::{Array, Object};
 use wasm_bindgen::{JsCast, JsValue};
@@ -24,7 +24,12 @@ pub(crate) fn extract(template: &JsValue, source: LoadedScriptModule) -> JsResul
                 Some(data_schema.as_string().ok_or_else(|| type_error("dataSchema must be a string"))?)
             };
             validate_data_schema(field_type, data_schema.as_deref(), &default).map_err(type_error)?;
-            fields.push(ScriptFieldSchema { name, field_type, default, data_schema });
+            let component = get(&definition, "componentType")?;
+            let component_type = if component.is_undefined() { None } else {
+                let component = component.as_string().ok_or_else(|| type_error("componentType must be a string"))?;
+                Some(parse_component_type(&component, template.is_function(), field_type, &default).map_err(type_error)?)
+            };
+            fields.push(ScriptFieldSchema { name, field_type, default, data_schema, component_type });
         }
     }
     Ok(ScriptSchema { module_specifier: source.module_specifier, content_blake3: source.content_blake3, fields })

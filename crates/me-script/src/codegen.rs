@@ -121,5 +121,6 @@ fn behaviour_typescript_sdk_generation_includes_component_declarations() {
         "export declare const component:", "export declare const serializeField:", "export type BehaviourModule<", "export interface ScriptContext"] {
         assert_eq!(sdk.matches(declaration).count(), 1, "{declaration}");
     }
+    assert_eq!(sdk.matches(r#"componentType: "CharacterController3D""#).count(), 1);
     assert_eq!(BEHAVIOUR_SDK_JS.matches("export class PrefabPool").count(), 1);
 }

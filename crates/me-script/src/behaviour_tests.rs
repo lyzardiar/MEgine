@@ -104,6 +104,64 @@ fn typed_data_declaration_rejects_invalid_js_and_ts_contracts() {
 }
 
 #[test]
+fn character_controller_field_schema_preserves_entity_storage_and_rejects_duplicate_overrides() {
+    let project = Project::new();
+    project.write("assets/Motor.ts", r#"
+        import { Behaviour, component, serializeField, type CharacterController3D as Motor, type EntityId } from "@mengine/sdk";
+        @component export default class Main extends Behaviour {
+            @serializeField motor: Motor | null = null;
+            @serializeField target: EntityId | null = null;
+        }
+    "#);
+    let schema = query_script_schema(project.root(), None, "assets/Motor.ts").unwrap();
+    assert_eq!(schema.fields.len(), 2);
+    let motor = &schema.fields[0];
+    assert_eq!(motor.name, "motor");
+    assert_eq!(motor.field_type, ScriptFieldType::Entity);
+    assert_eq!(motor.component_type, Some(ScriptComponentType::CharacterController3D));
+    assert_eq!(motor.default, ScriptFieldValue::EntityRef(ScriptEntityRef::Unassigned));
+    assert_eq!(schema.fields[1].component_type, None);
+    assert_eq!(schema.fields[1].default, motor.default);
+
+    let saved = ScriptFieldEntry { name: "motor".into(), value: ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(11)) };
+    schema.validate_data_overrides(std::slice::from_ref(&saved)).unwrap();
+    let (merged, warnings) = schema.merged(std::slice::from_ref(&saved));
+    assert_eq!(merged[0], saved);
+    assert!(warnings.is_empty());
+    let fault = schema.validate_data_overrides(&[saved.clone(), saved]).unwrap_err();
+    assert!(fault.message.contains("motor: duplicate saved field"), "{fault:?}");
+}
+
+#[test]
+fn character_controller_field_schema_rejects_malformed_or_legacy_object_metadata() {
+    let project = Project::new();
+    let mut cache = ScriptSchemaCache::new(project.root()).unwrap();
+    let path = "assets/Motor.js";
+    for (definition, expected) in [
+        (r#"type:"entity",componentType:null"#, "componentType must be a string"),
+        (r#"type:"entity",componentType:"Transform""#, "unsupported componentType"),
+        (r#"type:"bool",componentType:"CharacterController3D""#, "componentType requires an entity field"),
+        (r#"type:"asset",dataSchema:"WeaponStats",componentType:"CharacterController3D""#, "componentType requires an entity field"),
+        (r#"type:"entity",componentType:"CharacterController3D",default:17"#, "componentType requires a null default"),
+    ] {
+        project.write(path, &format!(r#"
+            import {{ Behaviour }} from "@mengine/sdk";
+            export default class Motor extends Behaviour {{
+                static __mengine_component = true;
+                static fields = {{ motor: {{ {definition} }} }};
+            }}
+        "#));
+        let fault = to_fault(cache.query(None, path).unwrap_err(), path);
+        assert_eq!(fault.kind, ScriptFaultKind::ModuleEval);
+        assert!(fault.message.contains(expected), "{definition}: {fault:?}");
+    }
+    project.write(path, r#"export default { fields: { motor: { type:"entity",componentType:"CharacterController3D" } } };"#);
+    let fault = to_fault(cache.query(None, path).unwrap_err(), path);
+    assert_eq!(fault.kind, ScriptFaultKind::ModuleEval);
+    assert!(fault.message.contains("componentType requires a Behaviour class"), "{fault:?}");
+}
+
+#[test]
 fn behaviour_typescript_looks_up_later_slots_and_detaches_stale_handles() {
     let project = Project::new();
     project.write("Counter.js", r#"

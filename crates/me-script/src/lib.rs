@@ -127,7 +127,7 @@ pub use runtime_api::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 pub use runtime_api::{ScriptVoice, ScriptVoiceAction, ScriptVoiceState};
 mod joints_3d_host;
 pub use joints_3d_host::{ScriptFixedJoint3D, ScriptHingeJoint3D, ScriptJoint3DCommand, ScriptJoint3DState};
-pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};
+pub use schema::{ScriptComponentType, ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};
 #[cfg(not(target_arch = "wasm32"))]
 pub use schema::{ScriptSchemaCache, query_script_schema};
 mod drag_drop;

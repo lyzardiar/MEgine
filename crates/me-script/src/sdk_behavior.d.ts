@@ -816,10 +816,12 @@ type ScriptFieldDefaults = Omit<ScriptFieldTypes, "entity" | "asset"> & {
   entity: number | null;
 };
 type TypedAssetFieldDefault = {guid: string; path?: string} | {guid?: null; path?: ""} | null;
-export type ScriptFieldSchema =
-  | {[K in keyof ScriptFieldDefaults]: {type: K; default?: ScriptFieldDefaults[K]; dataSchema?: never}}[keyof ScriptFieldDefaults]
-  | {type: "asset"; default?: Partial<ScriptAssetRef> | null; dataSchema?: never}
-  | {type: "asset"; dataSchema: string; default?: TypedAssetFieldDefault};
+type ValueFieldSchema =
+  | {[K in keyof ScriptFieldDefaults]: {type: K; default?: ScriptFieldDefaults[K]; dataSchema?: never; componentType?: never}}[keyof ScriptFieldDefaults]
+  | {type: "asset"; default?: Partial<ScriptAssetRef> | null; dataSchema?: never; componentType?: never}
+  | {type: "asset"; dataSchema: string; default?: TypedAssetFieldDefault; componentType?: never};
+export type ScriptFieldSchema = ValueFieldSchema
+  | {type: "entity"; componentType: "CharacterController3D"; default?: null; dataSchema?: never};
 interface BehaviourHooks {
   onAwake?(ctx: ScriptContext): void;
   onEnable?(ctx: ScriptContext): void;
@@ -858,7 +860,7 @@ interface BehaviourHooks {
   onDestroy?(ctx: ScriptContext): void;
 }
 
-export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record<string, ScriptFieldSchema>> = BehaviourHooks & {
+export type BehaviourModule<F extends Record<string, ValueFieldSchema> = Record<string, ValueFieldSchema>> = BehaviourHooks & {
   fields?: F;
   /** Own runtime data properties eligible for migration during Editor Play reload. */
   reloadState?: Record<string, "boolean" | "number" | "string">;

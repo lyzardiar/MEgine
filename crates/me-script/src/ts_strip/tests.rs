@@ -71,6 +71,40 @@ fn behaviour_typescript_get_component_resolves_value_classes() {
 }
 
 #[test]
+fn character_controller_field_typescript_lowers_sdk_import_aliases() {
+    let source = r#"import { Behaviour, component, serializeField, type CharacterController3D as Motor, type EntityId } from "@mengine/sdk";
+        import type { CharacterController3D as Driver } from "@mengine/sdk";
+        @component export default class Main extends Behaviour {
+            @serializeField motor: Motor | null = null;
+            @serializeField() driver: null | Driver;
+            @serializeField target: EntityId | null = null;
+        }"#;
+    let (js, _) = strip(source, "Main.ts", "Main.mjs").unwrap();
+    for name in ["motor", "driver"] {
+        assert!(js.contains(&format!(r#""{name}":{{type:"entity",componentType:"CharacterController3D",default:null}}"#)), "{js}");
+    }
+    assert!(js.contains(r#""target":{type:"entity",default:null}"#), "{js}");
+}
+
+#[test]
+fn character_controller_field_typescript_rejects_invalid_annotations_and_defaults() {
+    let prefix = "import { Behaviour, component, serializeField } from '@mengine/sdk';\n";
+    let sdk = "import type { CharacterController3D } from '@mengine/sdk';";
+    for (binding, class, field, feature) in [
+        ("class CharacterController3D {}", "Main", "@serializeField motor: CharacterController3D | null = null;", "unsupported serialized field type"),
+        ("import type { CharacterController3D } from './Other.ts';", "Main", "@serializeField motor: CharacterController3D | null = null;", "unsupported serialized field type"),
+        (sdk, "Main<CharacterController3D>", "@serializeField motor: CharacterController3D | null = null;", "unsupported serialized field type"),
+        (sdk, "Main", "@serializeField motor: CharacterController3D | null = 12;", "component field requires a null default"),
+        (sdk, "Main", "@serializeField motor: CharacterController3D | null = this.getComponent(Motor);", "component field requires a null default"),
+        (sdk, "Main", "@serializeField('entity') motor: CharacterController3D | null = null;", "component field requires inferred serializeField type"),
+    ] {
+        let source = format!("{prefix}{binding}\n@component export default class {class} extends Behaviour {{\n    {field}\n}}");
+        let error = strip(&source, "Main.ts", "Main.mjs").unwrap_err();
+        assert_eq!((error.feature, error.line), (feature, 4), "{source}: {error:?}");
+    }
+}
+
+#[test]
 fn behaviour_typescript_rejects_unsafe_fields_and_type_only_components() {
     let prefix = "import { Behaviour, component, serializeField } from '@mengine/sdk';\n";
     for (body, feature) in [
