@@ -162,8 +162,9 @@ fn verify(fixture: &Path, native: &Path, out: &Path) -> Result<PathBuf, String> 
     copy_fixture(native, &native_copy)?;
     let args = [OsString::from("--project"), native_copy.as_os_str().to_owned(), OsString::from("--nographics")];
     let startup = crate::project_startup::Startup::parse(&args).map_err(err)?;
-    require(startup.scene.as_deref().is_some_and(Path::is_file), "MEgine native startup did not resolve a scene")?;
+    let path = startup.scene.as_deref().filter(|path| path.is_file()).ok_or("MEgine native startup did not resolve a scene")?;
     let state = crate::project_startup::editor_state(startup.project);
+    let native_scene = path.strip_prefix(&state.project_root).map_err(err)?.to_owned();
     crate::project_startup::run_headless(state, startup.scene, startup.reporter, None).map_err(err)?;
     crate::external_project_ui::verify(&fixture, &native_copy)?;
     require(tree_hashes(&fixture)? == baseline_before, "Creator baseline file list or content changed")?;
@@ -171,7 +172,7 @@ fn verify(fixture: &Path, native: &Path, out: &Path) -> Result<PathBuf, String> 
         "schemaVersion":1, "sourceWrites":0, "fixtureFiles":baseline_before.len(),
         "sourceFingerprint":BASELINE, "missingSourceFingerprint":MISSING_SOURCE, "previewBackend":"MEgine CPU RGBA8 sRGB offscreen",
         "baselineRgbaSha256":baseline_rgba, "missingRgbaSha256":missing_rgba,
-        "versionCases":7, "uiReplay":"passed", "nativeProject":NATIVE, "nativeStartupScene":scene.relative,
+        "versionCases":7, "uiReplay":"passed", "nativeProject":NATIVE, "nativeStartupScene":native_scene,
     }))?;
     Ok(out)
 }
