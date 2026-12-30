@@ -23,7 +23,8 @@ impl Change {
 
     fn build(state: &EditorState, target: &Snapshot, replacement: String) -> Option<Self> {
         // Complete partial lines locally. Context outside the selection stays off the wire.
-        let buffer = &state.code.docs[target.index(state).ok()?].buffer;
+        let closed = target.closed_file(state).ok()?;
+        let buffer = match &closed { Some(doc) => &doc.buffer, None => &state.code.docs[target.index(state).ok()?].buffer };
         let start = buffer.row_at(target.range.start).saturating_sub(3);
         let end = buffer.row_at(target.range.end) + 4;
         let from = buffer.line_start(start);
@@ -129,6 +130,11 @@ fn resolve(state: &mut EditorState, id: &str, hunk: Option<usize>, accept: bool)
     let partial = hunk.filter(|_| change.diff.hunks.len() > 1);
     if accept || partial.is_some() {
         let mut target = change.target.clone();
+        match target.closed_file(state) {
+            Ok(Some(doc)) => state.code.docs.push(doc),
+            Ok(None) => {}
+            Err(error) => { state.agent.ui.status = error; return; }
+        }
         let index = match target.index(state) {
             Ok(index) => index,
             Err(error) => { state.agent.ui.status = error; return; }

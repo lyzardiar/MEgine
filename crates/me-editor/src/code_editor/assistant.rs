@@ -9,7 +9,7 @@ mod providers;
 mod vscode;
 mod review;
 mod suggest;
-pub(crate) use context::{attach, attach_file, context_action, validate_context};
+pub(crate) use context::{attach, attach_file, context_action};
 pub(crate) use objects::ObjectSnapshot;
 pub(crate) use review::Change;
 pub(super) use review::{current, current_mut, decide, decide_hunk};
@@ -60,6 +60,7 @@ impl Chat {
 #[derive(Clone)]
 pub(crate) struct Snapshot {
     path: PathBuf,
+    detached: bool,
     pub(crate) relative: String,
     revision: u64,
     saved_stamp: crate::project_panel::preview_stamp::FileStamp,
@@ -97,14 +98,30 @@ impl Snapshot {
         };
         if range.len() > CONTEXT_LIMIT { return Err("Select up to 64 KiB of code.".into()); }
         Ok(Self {
-            path: doc.path.clone(), relative: doc.relative.clone(), digest: blake3::hash(b.text.as_bytes()), revision: b.revision, saved_stamp: doc.saved_stamp(),
+            path: doc.path.clone(), detached: false, relative: doc.relative.clone(), digest: blake3::hash(b.text.as_bytes()), revision: b.revision, saved_stamp: doc.saved_stamp(),
             source: b.text[range.clone()].into(), range, ext: doc.ext.clone(), label: format!("{scope} · {}", doc.name),
         })
     }
 
+    // Project attachments do not open Code. Resolve the original file again before use.
+    fn closed_file(&self, state: &EditorState) -> Result<Option<Document>, String> {
+        if !self.detached || state.code.docs.iter().any(|doc| doc.path == self.path) { return Ok(None); }
+        let doc = Document::load(state, &self.path)?;
+        if doc.saved_stamp() != self.saved_stamp || doc.buffer.text != self.source {
+            return Err("File changed on disk. Attach it again.".into());
+        }
+        Ok(Some(doc))
+    }
+
+    fn verify(&self, state: &EditorState) -> Result<(), String> {
+        if self.closed_file(state)?.is_some() { return Ok(()); }
+        let doc = &state.code.docs[self.index(state)?];
+        doc.verify_attachment(&state.project_root, &state.assets_root, self.saved_stamp)
+    }
+
     fn index(&self, state: &EditorState) -> Result<usize, String> {
         state.code.docs.iter().position(|doc| doc.path == self.path && doc.buffer.revision == self.revision
-            && blake3::hash(doc.buffer.text.as_bytes()) == self.digest).ok_or_else(|| "Code changed. Attach it again.".into())
+            && (!self.detached || self.saved_stamp == doc.saved_stamp()) && blake3::hash(doc.buffer.text.as_bytes()) == self.digest).ok_or_else(|| "Code changed. Attach it again.".into())
     }
 }
 
@@ -212,7 +229,7 @@ fn finish(state: &mut EditorState, mut answer: String, edits: Vec<(usize, String
     for (index, text) in edits {
         let target = &code.context[index];
         if let Some(change) = Change::new(state, target, text) { changes.push(change); }
-        else if target.index(state).is_err() { stale = true; }
+        else if target.verify(state).is_err() { stale = true; }
     }
     if answer.is_empty() { answer = if changes.is_empty() { "No changes to review." } else { "Changes ready for review." }.into(); }
     if !changes.is_empty() {
@@ -239,13 +256,16 @@ pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(),
         return Some(Err("GameObjects require model chat. Select a model and send a normal message, or remove the objects.".into()));
     }
     if local && command == "/complete" { return Some(Err("Choose Use model for AI suggestions. Ctrl+Space works offline.".into())); }
-    if local && !matches!(command, "/explain" | "/review" | "/fix") { return None; }
+    if local && !matches!(command, "/explain" | "/review" | "/fix") {
+        if code.context.is_empty() { return None; }
+        return Some(Err("Choose a model for chat, or use /explain, /review or /fix with the attached code.".into()));
+    }
     let can_edit = editing(state.agent.orchestrator.sessions.active().mode);
     if matches!(command, "/fix" | "/complete") && !can_edit { return Some(Err("Choose Edit or Agent for code changes.".into())); }
     if command == "/complete" && code.context.len() != 1 { return Some(Err("Attach one file for a suggestion.".into())); }
     if code.context.iter().map(|s| s.source.len()).sum::<usize>() > CONTEXT_LIMIT { return Some(Err("Attach up to 64 KiB in total.".into())); }
     for target in &code.context {
-        if let Err(error) = target.index(state) { return Some(Err(error)); }
+        if let Err(error) = target.verify(state) { return Some(Err(error)); }
         if can_edit && !read_only(prompt) && code.changes.iter().any(|c| c.target.path == target.path) {
             return Some(Err("Review the pending change to this file first.".into()));
         }

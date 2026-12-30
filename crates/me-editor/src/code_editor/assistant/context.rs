@@ -46,9 +46,9 @@ fn whole_file(state: &mut EditorState, path: &Path) -> Result<(), String> {
         return add_file(state, Snapshot::capture_scope(doc, true)?);
     }
     let doc = Document::load(state, path)?;
-    add_file(state, Snapshot::capture_scope(&doc, true)?)?;
-    state.code.docs.push(doc);
-    Ok(())
+    let mut snapshot = Snapshot::capture_scope(&doc, true)?;
+    snapshot.detached = true;
+    add_file(state, snapshot)
 }
 
 pub(crate) fn attach_file(state: &mut EditorState, path: &Path) {
@@ -130,14 +130,4 @@ pub(crate) fn context_action(state: &mut EditorState, app: &App, name: &str) -> 
     };
     state.agent.ui.status = result.err().unwrap_or_default();
     true
-}
-
-pub(crate) fn validate_context(state: &EditorState, app: &App) -> Result<(), String> {
-    let code = &state.agent.ui.code;
-    for object in &code.objects { object.validate(state, app)?; }
-    for snapshot in &code.context {
-        let doc = &state.code.docs[snapshot.index(state)?];
-        doc.verify_attachment(&state.project_root, &state.assets_root, snapshot.saved_stamp)?;
-    }
-    Ok(())
 }

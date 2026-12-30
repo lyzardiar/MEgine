@@ -14,11 +14,12 @@ fn chat_mode(mode: AgentMode) -> Result<&'static str, &'static str> {
 }
 
 fn attachment_path(state: &EditorState, snapshot: &Snapshot) -> Result<PathBuf, String> {
+    if !snapshot.path.is_absolute() { return Err("Attach an absolute path from the current project.".into()); }
+    if let Some(doc) = snapshot.closed_file(state)? { return Ok(display_path(doc.path)); }
     let doc = &state.code.docs[snapshot.index(state)?];
     if snapshot.range != (0..doc.buffer.text.len()) {
         return Err("VS Code Chat needs complete files. Clear the selection and attach the saved file again.".into());
     }
-    if !doc.path.is_absolute() { return Err("Attach an absolute path from the current project.".into()); }
     doc.verify_saved(&state.project_root, &state.assets_root, snapshot.saved_stamp)?;
     Ok(display_path(doc.path.clone()))
 }

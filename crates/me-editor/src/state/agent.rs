@@ -181,7 +181,7 @@ impl EditorState {
             self.agent.ui.status = "Finish or stop the current request. Your draft is still here.".into();
             return false;
         }
-        if let Err(error) = crate::code_editor::assistant::validate_context(self, app) {
+        if let Err(error) = self.agent.ui.code.objects.iter().try_for_each(|object| object.validate(self, app)) {
             self.agent.ui.status = error;
             return false;
         }

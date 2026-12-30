@@ -179,7 +179,6 @@ fn replay(output: &Path, size: [u32; 2], chat_width: f32, gpu: Arc<GpuDevice>, r
         "Chat replay changed the fixture source")
 }
 
-
 fn replay_context(editor: &mut Editor, capture: &mut Capture<'_>, script: &Path) -> Result {
     editor.click("AgentNewChatBtn")?;
     require(empty_chat(editor), "Context replay needs an empty local chat")?;
@@ -275,7 +274,7 @@ fn replay_model_settings(editor: &mut Editor, capture: &mut Capture<'_>) -> Resu
 fn empty_chat(editor: &Editor) -> bool {
     let agent = &editor.state.agent;
     agent.orchestrator.sessions.active().turns.is_empty() && agent.draft.is_empty() &&
-        agent.ui.code.context.is_empty() && agent.ui.code.changes.is_empty() && agent.ui.code.model.is_none()
+        agent.ui.code.context.is_empty() && agent.ui.code.objects.is_empty() && agent.ui.code.changes.is_empty() && agent.ui.code.model.is_none()
 }
 
 fn type_text(editor: &mut Editor, text: &str) {

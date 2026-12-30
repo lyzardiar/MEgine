@@ -32,7 +32,9 @@ fn pickers_share_only_the_chosen_script_and_object_and_preserve_the_current_buff
     assert_eq!(code.objects.len(), 1);
     assert_eq!(code.objects[0].entity, actor);
     assert_eq!(state.code.docs[state.code.active].path, first);
-    assert_eq!(validate_context(&state, &app), Ok(()));
+    assert_eq!(state.code.docs.len(), 1);
+    for target in &code.context { target.verify(&state).unwrap(); }
+    code.objects[0].validate(&state, &app).unwrap();
     let request = messages(&state, "Explain");
     let content = &request.last().unwrap().1;
     assert!(content.contains("玩家") && content.contains("speed = 3") && content.contains("visible"));
@@ -68,7 +70,7 @@ fn a_changed_scene_or_file_blocks_send_without_losing_the_draft() {
     select(&mut state, "original");
     state.code.current().unwrap().buffer.insert("草稿");
     attach(&mut state);
-    validate_context(&state, &app).unwrap();
+    state.agent.ui.code.context[0].verify(&state).unwrap();
     fs::write(&first, "disk conflict").unwrap();
     state.send_agent_draft(&mut app, None);
     assert!(state.agent.ui.status.contains("changed on disk"));
@@ -114,4 +116,44 @@ fn stale_picker_cannot_attach_a_replacement_object_or_exceed_the_combined_limit(
     assert!(state.agent.ui.status.contains("64 KiB"));
     assert!(state.agent.ui.code.objects.is_empty());
     assert_eq!(state.agent.ui.code.context.len(), 1);
+}
+
+#[test]
+fn project_file_stays_closed_until_an_edit_is_accepted() {
+    let (_stage, mut state, first) = editor("first");
+    let path = state.assets_root.join("second.js");
+    let source = "const n = 2;  \n";
+    fs::write(&path, source).unwrap();
+    attach_file(&mut state, &path);
+    assert_eq!(state.code.docs.len(), 1);
+    assert_eq!(state.code.docs[state.code.active].path, first);
+    assert!(submit(&mut state, "explain this").unwrap().unwrap_err().contains("Choose a model"));
+    submit(&mut state, "/review").unwrap().unwrap();
+    state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit;
+    submit(&mut state, "/fix").unwrap().unwrap();
+    let id = state.agent.ui.code.changes[0].id.clone();
+    assert_eq!(state.code.docs.len(), 1);
+    assert!(action(&mut state, &format!("AgentCodeApply_{id}")));
+    assert_eq!(state.code.docs.len(), 2);
+    let doc = &state.code.docs[state.code.active];
+    assert_eq!(doc.path, path);
+    assert!(doc.dirty());
+    assert_eq!(doc.buffer.text, "const n = 2;\n");
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
+fn changed_project_attachment_blocks_send_and_keeps_the_original_tab() {
+    let (_stage, mut state, first) = editor("first");
+    let path = state.assets_root.join("second.js");
+    fs::write(&path, "original").unwrap();
+    attach_file(&mut state, &path);
+    fs::write(&path, "modified").unwrap();
+    state.agent.draft = "/review".into();
+    state.send_agent_draft(&mut App::new(), None);
+    assert!(state.agent.ui.status.contains("changed on disk"));
+    assert_eq!(state.agent.draft, "/review");
+    assert_eq!(state.code.docs.len(), 1);
+    assert_eq!(state.code.docs[state.code.active].path, first);
+    assert!(state.agent.orchestrator.sessions.active().turns.is_empty());
 }
