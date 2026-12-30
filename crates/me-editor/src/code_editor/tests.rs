@@ -495,7 +495,10 @@ fn copilot_composer_ime_multiline_undo_and_send_use_the_native_keyboard_route() 
     editor.key(KeyCode::KeyI, CTRL);
     editor.text("/explain");
     editor.route(Some(KeyCode::Enter), ModifiersState::SHIFT, Some("\r"));
+    editor.state.game_window_focus(&mut editor.app, true);
+    editor.state.sync_replay_ime(&mut editor.app);
     editor.ime(Ime::Preedit("pin".into(), Some((0, 3))));
+    assert_eq!(editor.state.ime_preedit, "pin");
     editor.key(KeyCode::Enter, PLAIN);
     assert!(editor.state.agent.orchestrator.sessions.active().turns.is_empty());
     assert_eq!(editor.state.agent.draft, "/explain\n");

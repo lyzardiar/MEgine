@@ -1,6 +1,8 @@
 use super::*;
 use std::{fs, path::Path};
 
+mod copilot_offline;
+
 fn editor(source: &str) -> (me_project::StagingDir, EditorState, PathBuf) {
     let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/editor-code/assistant-tests");
     fs::create_dir_all(&parent).unwrap();
