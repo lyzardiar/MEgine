@@ -55,7 +55,6 @@ impl Replay<'_> {
     pub(super) fn language(&mut self, editor: &mut Editor, root: &Path) -> Result {
         editor.click("Menu_Window")?;
         editor.click("Win_Code")?;
-        editor.click("CodeExplorerDir_assets")?;
         editor.click("CodeExplorerDir_assets/scripts")?;
         editor.click(&format!("CodeExplorerFile_{PROVIDER}"))?;
         editor.click(CODE)?;
