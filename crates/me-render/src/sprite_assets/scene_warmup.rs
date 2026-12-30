@@ -1,4 +1,4 @@
-use super::{SpriteAssets, file_stamp};
+use super::{SpriteAssets, SpriteMemoryStats, file_stamp};
 use crate::{SceneRenderer, frame_2d::Frame2d};
 use me_gpu::wgpu;
 use std::{collections::HashSet, future::Future, path::Path, task::{Context, Poll, Waker}};
@@ -85,6 +85,22 @@ impl SceneRenderer {
             .map(|slot| (slot, self.frame_2d.sprite_slot_generations.get(&slot).copied().unwrap_or_default())).collect())
     }
 
+    /// Counts each resident Sprite slot once, including shared atlas pages.
+    pub fn sprite_memory_stats(&self) -> SpriteMemoryStats {
+        let mut stats = SpriteMemoryStats::default();
+        let Some(table) = &self.frame_2d.textures else { return stats; };
+        for slot in table.resident_slots().filter(|slot| self.frame_2d.sprite_slot_generations.contains_key(slot)) {
+            stats.resident_slots += 1;
+            let texture = table.texture_view(slot).texture();
+            if let Some(bytes) = texture_payload_bytes(texture.size(), texture.dimension(), texture.format(), texture.mip_level_count(), texture.sample_count()) {
+                stats.known_payload_bytes += bytes;
+            } else {
+                stats.unknown_payload_slots += 1;
+            }
+        }
+        stats
+    }
+
     pub(super) fn mark_scene_sprite_used(&mut self, slot: u16) {
         if let Some(warmup) = &mut self.frame_2d.scene_sprite_warmup { warmup.used.insert(slot); }
     }
@@ -107,5 +123,35 @@ impl SpriteAssets {
         self.resident.sources.retain(|_, source| used.contains(&source.image.gpu.texture));
         self.resident.page_slots.retain(|_, slot| used.contains(slot));
         self.resident.pages.retain(|_, page| page.image.as_ref().is_ok_and(|image| used.contains(&image.gpu.texture)));
+    }
+}
+
+fn texture_payload_bytes(size: wgpu::Extent3d, dimension: wgpu::TextureDimension, format: wgpu::TextureFormat, mips: u32, samples: u32) -> Option<u64> {
+    let (block_w, block_h) = format.block_dimensions();
+    let block_bytes = u64::from(format.block_copy_size(None)?);
+    let edge = |n: u32, mip: u32| u64::from(n.checked_shr(mip).unwrap_or(0).max(1));
+    Some((0..mips).map(|mip| {
+        let width = edge(size.width, mip).div_ceil(u64::from(block_w));
+        let height = edge(size.height, mip).div_ceil(u64::from(block_h));
+        let depth = if dimension == wgpu::TextureDimension::D3 { edge(size.depth_or_array_layers, mip) } else { u64::from(size.depth_or_array_layers) };
+        width * height * depth * block_bytes * u64::from(samples)
+    }).sum())
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::*;
+
+    #[test]
+    fn sprite_payload_counts_compressed_blocks_at_small_mips() {
+        let size = wgpu::Extent3d { width: 8, height: 8, depth_or_array_layers: 1 };
+        assert_eq!(texture_payload_bytes(size, wgpu::TextureDimension::D2, wgpu::TextureFormat::Bc1RgbaUnorm, 4, 1), Some(56));
+    }
+
+    #[test]
+    fn sprite_payload_counts_all_array_layers_and_reports_unknown_formats() {
+        let size = wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 2 };
+        assert_eq!(texture_payload_bytes(size, wgpu::TextureDimension::D2, wgpu::TextureFormat::Rgba8Unorm, 3, 1), Some(168));
+        assert_eq!(texture_payload_bytes(size, wgpu::TextureDimension::D2, wgpu::TextureFormat::Depth24Plus, 1, 1), None);
     }
 }

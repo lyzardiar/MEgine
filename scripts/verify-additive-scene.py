@@ -2,6 +2,8 @@
 """Independently reconcile additive probe evidence from frozen executables."""
 import argparse
 import json
+import os
+import re
 import shutil
 import sys
 from pathlib import Path, PureWindowsPath
@@ -35,6 +37,11 @@ ERROR_PATHS = {
 ERROR_ASSETS = {"missing-dependency": "assets/textures/missing.png", "corrupt-asset": "assets/textures/corrupt.png"}
 ERROR_CAUSES = {"missing-dependency": "missing Sprite source or sidecar", "corrupt-asset": "image decode error"}
 FAILURES = (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, RuntimeError)
+RENDER_STEPS_ENV = "MEGINE_VERIFY_SCENE_SWITCH_STEPS"
+RENDER_STEPS_DEFAULT = 8
+RENDER_STEPS_MAX = 100
+RENDER_SCENES = ("Sanctum", "Outpost")
+RENDER_REPORTS = ("render/base/render-residency.json", "render/shared/render-residency.json", "render/shared/render-residency-steps.jsonl")
 
 def require(condition, message):
     if not condition: raise ValueError(message)
@@ -67,26 +74,122 @@ def slots(state):
     require(len(values) == len(state["residency"]), "duplicate texture slot")
     return values
 
-def reconcile_render(directory):
-    base = json.loads((directory / "render/base/render-residency.json").read_text(encoding="utf-8"))
-    shared = json.loads((directory / "render/shared/render-residency.json").read_text(encoding="utf-8"))
-    require(len(base) == 2 and [r["scene"] for r in base] == ["Sanctum", "Outpost"], "base round trip missing")
-    require(all(r["resident_count"] == 1 and len(r["slots"]) == 1 and r["entities"] > 0 for r in base) and base[0]["slots"] != base[1]["slots"], "base exclusive texture drift")
-    require(all(pixel_matches(row["badge_rgba"], badge(row["scene"])) for row in base), "base badge pixels drift")
-    require(shared["upload_error"]["code"] == "SceneCorruptOrUnsupported" and "scene texture upload" in shared["upload_error"]["message"] and shared["failure_active_scene"] == "assets/scenes/Outpost.mscene.ron" and shared["failure_on_destroy_calls"] == 0 and shared["failure_identical_frame"] is True and shared["clicks_after_failure"] == 2, "GPU failure state drift")
-    slot = shared["shared_slot"]
-    previous = shared["failure_identical_slots"]
-    require(len(previous) == 2 and slot in previous, "initial shared texture missing")
+def configured_render_steps():
+    value = os.environ.get(RENDER_STEPS_ENV, str(RENDER_STEPS_DEFAULT))
+    message = f"{RENDER_STEPS_ENV} must be an even integer from 2 to {RENDER_STEPS_MAX}"
+    require(re.fullmatch(r"\+?[0-9]+", value), message)
+    digits = value.lstrip("+0")
+    require(0 < len(digits) <= len(str(RENDER_STEPS_MAX)), message)
+    steps = int(digits)
+    require(2 <= steps <= RENDER_STEPS_MAX and steps % 2 == 0, message)
+    return steps
+
+
+def render_json(text):
+    def unique_object(pairs):
+        result = dict(pairs)
+        require(len(result) == len(pairs), "duplicate JSON object key in render evidence")
+        return result
+
+    def reject_constant(value):
+        raise ValueError(f"invalid JSON constant in render evidence: {value}")
+
+    return json.loads(text, object_pairs_hook=unique_object, parse_constant=reject_constant)
+
+
+def render_slot(value):
+    require(type(value) is list and len(value) == 2, "invalid texture slot")
+    index, generation = value
+    require(type(index) is int and 0 < index < 2**16 and type(generation) is int and 0 < generation < 2**64, "invalid texture slot or generation")
+    return index, generation
+
+
+def render_slots(values, count):
+    require(type(values) is list and len(values) == count, "wrong number of resident texture slots")
+    slots = {render_slot(value) for value in values}
+    require(len({index for index, _ in slots}) == count, "duplicate resident slot index")
+    return slots
+
+
+def render_memory(value):
+    if value is None:
+        return None
+    require(type(value) is dict and set(value) == {"allocated_bytes", "reserved_bytes"}, "invalid GPU memory record")
+    allocated, reserved = value["allocated_bytes"], value["reserved_bytes"]
+    require(type(allocated) is int and type(reserved) is int and 0 <= allocated <= reserved < 2**64, "invalid GPU memory byte counters")
+    return allocated
+
+
+def reconcile_render(directory, expected_steps=RENDER_STEPS_DEFAULT):
+    require(type(expected_steps) is int and 2 <= expected_steps <= RENDER_STEPS_MAX and expected_steps % 2 == 0, "invalid expected render step count")
+    base_path, shared_path, progress_path = (directory / path for path in RENDER_REPORTS)
+    base = render_json(base_path.read_text(encoding="utf-8"))
+    shared = render_json(shared_path.read_text(encoding="utf-8"))
+    require(type(base) is list and [r["scene"] for r in base] == list(RENDER_SCENES), "base round trip missing")
+    base_slots, base_entities = [], {}
+    for row in base:
+        name, entities = row["scene"], row["entities"]
+        require(type(row["resident_count"]) is int and row["resident_count"] == 1 and type(entities) is int and entities > 0, "base scene counts drift")
+        require(pixel_matches(row["badge_rgba"], badge(name)), "base badge pixels drift")
+        base_slots.append(render_slots(row["slots"], 1))
+        base_entities[name] = entities
+    require(base_slots[0] != base_slots[1], "base exclusive texture drift")
+
+    error, counter = shared["upload_error"], shared["clicks_after_failure"]
+    require(error["code"] == "SceneCorruptOrUnsupported" and "scene texture upload" in error["message"]
+            and "exceeds device bounds" in error["message"] and shared["failure_active_scene"] == OUTPOST
+            and type(shared["failure_on_destroy_calls"]) is int and shared["failure_on_destroy_calls"] == 0
+            and shared["failure_identical_frame"] is True and type(counter) in (int, float) and counter == 2, "GPU failure state drift")
+    slot = render_slot(shared["shared_slot"])
+    previous = render_slots(shared["failure_identical_slots"], 2)
+    require(slot in previous, "initial shared texture missing")
     steps = shared["steps"]
-    require(len(steps) == 8, "shared round trips missing")
-    counts = {}
-    for i, row in enumerate(steps):
-        name = ("Sanctum", "Outpost")[i % 2]
-        require(row["scene"] == name and row["resident_count"] == 2 and len(row["slots"]) == 2 and slot in row["slots"], "shared residency drift")
-        require([x for x in previous if x in row["slots"]] == [slot] and len({tuple(x) for x in row["slots"]}) == 2, "exclusive texture not released")
-        require(row["entities"] > 0 and counts.setdefault(name, row["entities"]) == row["entities"], "entity count grew")
-        require(pixel_matches(row["badge_rgba"], badge(name)) and pixel_matches(row["shared_rgba"], [80, 205, 122, 255]), "render pixels drift")
-        previous = row["slots"]
+    require(type(shared["requested_steps"]) is int and shared["requested_steps"] == expected_steps
+            and type(steps) is list and len(steps) == expected_steps, "wrong requested or recorded render step count")
+    baselines = shared["scene_baselines"]
+    require(type(baselines) is dict and set(baselines) == set(RENDER_SCENES), "missing scene baselines")
+    allocated_by_scene = {}
+    for name, baseline in baselines.items():
+        require(type(baseline["entities"]) is int and baseline["entities"] == base_entities[name] + 1
+                and type(baseline["resident_count"]) is int and baseline["resident_count"] == 2, f"{name}: invalid scene baseline counts")
+        allocated_by_scene[name] = render_memory(baseline["memory"])
+    require(len({value is not None for value in allocated_by_scene.values()}) == 1, "GPU allocator availability differs between scene baselines")
+
+    with progress_path.open(encoding="utf-8") as progress:
+        for i, row in enumerate(steps, 1):
+            line = progress.readline()
+            require(line.endswith("\n"), f"render JSONL missing or incomplete step {i}")
+            require(json.dumps(render_json(line), sort_keys=True) == json.dumps(row, sort_keys=True), f"render JSONL differs at step {i}")
+            name = RENDER_SCENES[(i - 1) % 2]
+            require(type(row["step"]) is int and row["step"] == i and row["scene"] == name, f"render step {i}: wrong number or scene order")
+            baseline = baselines[name]
+            require(type(row["resident_count"]) is int and row["resident_count"] == baseline["resident_count"]
+                    and type(row["entities"]) is int and row["entities"] == baseline["entities"], f"render step {i}: scene counts drift")
+            current = render_slots(row["slots"], baseline["resident_count"])
+            require(previous & current == {slot}, f"render step {i}: shared or exclusive residency drift")
+            retired = render_slot(row["previous_exclusive_slot"])
+            exclusive = render_slot(row["exclusive_slot"])
+            require(previous - {slot} == {retired} and current - {slot} == {exclusive} and exclusive[1] > retired[1], f"render step {i}: exclusive generation drift")
+            require(row["previous_script_slot_released"] is True and type(row["outpost_on_destroy_calls"]) is int
+                    and row["outpost_on_destroy_calls"] == int(name == "Sanctum"), f"render step {i}: script release drift")
+            require(pixel_matches(row["badge_rgba"], badge(name)) and pixel_matches(row["shared_rgba"], [80, 205, 122, 255]), f"render step {i}: pixels drift")
+            memory = row["gpu_memory"]
+            allocated = render_memory(memory)
+            first = allocated_by_scene[name]
+            require((allocated is None) == (first is None), f"render step {i}: GPU allocator availability changed")
+            if i <= len(RENDER_SCENES):
+                require(memory == baseline["memory"], f"render step {i}: first sample differs from scene baseline")
+            elif first is not None:
+                require(allocated <= first, f"render step {i}: GPU allocated bytes grew")
+            previous = current
+        require(not progress.readline(), "render JSONL contains extra steps")
+    return baselines
+
+
+def reconcile_render_hosts(editor, player):
+    for name in RENDER_SCENES:
+        for field in ("entities", "resident_count"):
+            require(editor[name][field] == player[name][field], f"{name}: Editor and Player {field} differ")
 
 
 def badge(scene):
@@ -94,7 +197,7 @@ def badge(scene):
 
 
 def pixel_matches(actual, expected):
-    return len(actual) == len(expected) and all(abs(a - b) <= 3 for a, b in zip(actual, expected))
+    return type(actual) is list and len(actual) == len(expected) and all(type(a) is int and 0 <= a <= 255 and abs(a - b) <= 3 for a, b in zip(actual, expected))
 
 def cooked_path(path):
     return str(Path(path).with_suffix(".bin").as_posix())
@@ -223,7 +326,9 @@ def probe(command, log, reports, validate):
         execute(command, log, row)
         for path in reports:
             require(path.is_file(), f"missing report: {path}")
-        validate()
+        details = validate()
+        if details is not None:
+            row["details"] = details
         row["reportSha256"] = {str(path): file_sha256(path) for path in reports}
         row["passed"] = True
     except FAILURES as exc:
@@ -272,7 +377,7 @@ def run_package(package, output):
     return int(not summary["passed"])
 
 
-def run(candidate, output):
+def run(candidate, output, render_steps=RENDER_STEPS_DEFAULT):
     candidate, output = candidate.resolve(), output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     results = []
@@ -299,8 +404,16 @@ def run(candidate, output):
         if role == "editor":
             reports += [single / "editor-stop.json", single / "sandbox/meproject.ron", single / "legacy-catalog/sandbox/meproject.ron", single / "reordered/sandbox/meproject.ron"]
         result["single"] = probe(command, single / "single", reports, lambda: reconcile_single(single, role))
-        reports = [single / folder / "render-residency.json" for folder in ("render/base", "render/shared")]
-        result["render"] = probe(command + ["--verify-single-render-residency"], single / "render", reports, lambda: reconcile_render(single))
+        reports = [single / path for path in RENDER_REPORTS]
+        result["render"] = probe(command + ["--verify-single-render-residency"], single / "render", reports, lambda: reconcile_render(single, render_steps))
+
+    render_pair = {"requestedSteps": render_steps, "passed": False}
+    try:
+        require(all(host.get("render", {}).get("passed") for host in results), "both render probes must pass")
+        reconcile_render_hosts(*(host["render"]["details"] for host in results))
+        render_pair["passed"] = True
+    except FAILURES as exc:
+        render_pair["reason"] = str(exc)
 
     editor_single = results[0].get("single", {}).get("passed", False)
     for result in results:
@@ -312,9 +425,9 @@ def run(candidate, output):
             require(file_sha256(Path(result["binary"])) == result["sha256"], "candidate binary changed during verification")
         except FAILURES as exc:
             result["reason"] = str(exc)
-    passed = all("reason" not in host and all(host[key]["passed"] for key in ("additive", "single", "render"))
-                 and all(row["passed"] for row in host["startup"]) for host in results)
-    summary = {"hosts": results, "passed": passed}
+    passed = render_pair["passed"] and all("reason" not in host and all(host[key]["passed"] for key in ("additive", "single", "render"))
+                                          and all(row["passed"] for row in host["startup"]) for host in results)
+    summary = {"hosts": results, "renderPair": render_pair, "passed": passed}
     path = output / "summary.json"
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Scene verification {'passed' if passed else 'failed'}: {path}")
@@ -326,6 +439,7 @@ def main():
     parser.add_argument("--output", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--reconcile", nargs=2, type=Path, metavar=("EDITOR_JSON", "PLAYER_JSON"))
+    mode.add_argument("--reconcile-render", nargs=2, type=Path, metavar=("EDITOR_OUTPUT", "PLAYER_OUTPUT"), help="check two Single render reports and their JSONL without launching the hosts")
     mode.add_argument("--package", type=Path, help="run Player A1-A5 on a fault-injected copy of a healthy cooked fixture")
     args = parser.parse_args()
     if args.reconcile:
@@ -348,8 +462,35 @@ def main():
         except FAILURES as exc:
             print(str(exc), file=sys.stderr)
             return 1
+    try:
+        render_steps = configured_render_steps()
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.reconcile_render:
+        if args.candidate is not None or args.output is not None:
+            parser.error("--reconcile-render cannot be combined with candidate launch options")
+        editor, player = args.reconcile_render
+        if editor.resolve() == player.resolve():
+            parser.error("--reconcile-render requires separate Editor and Player output directories")
+        reports = {}
+        for role, directory in zip(("editor", "player"), args.reconcile_render):
+            try:
+                reports[role] = reconcile_render(directory, render_steps)
+            except FAILURES as exc:
+                print(f"{role}: {exc}", file=sys.stderr)
+        if len(reports) != 2:
+            return 1
+        try:
+            reconcile_render_hosts(reports["editor"], reports["player"])
+        except FAILURES as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        for role, baseline in reports.items():
+            memory = "available" if baseline["Outpost"]["memory"] is not None else "unavailable"
+            print(f"{role}: {render_steps} switches, {render_steps // 2} round trips, GPU allocator data {memory}")
+        return 0
     if args.candidate is None or args.output is None:
         parser.error("candidate and --output are required to launch probes")
-    return run(args.candidate, args.output)
+    return run(args.candidate, args.output, render_steps)
 
 if __name__ == "__main__": sys.exit(main())

@@ -598,3 +598,90 @@ fn profiler_cpu_self_columns_and_timeline_view_render_all_stages() {
         assert!(r.width > 0.0 && r.x + r.width <= 960.1, "{id} {r:?}");
     }
 }
+
+#[test]
+fn memory_profiler_narrow_dock_switches_pages_and_scrolls() {
+    let mut app = crate::build_editor_app(true);
+    let mut state = fixture();
+    state.open_dock_panel("profiler", "Profiler", &["project"]);
+    let build = |app: &me_app::App, state: &EditorState| docked_profiler(app, state, [24.0, 16.0, 260.0, 132.0], 132.0, 1.0);
+    let click = |tree: &UiTree, id: &str, state: &mut EditorState, app: &mut me_app::App| {
+        let r = rect_for(tree, id);
+        assert!(r.x >= 24.0 && r.x + r.width <= 284.0, "{id}: {r:?}");
+        let p = [r.x + r.width / 2.0, r.y + r.height / 2.0];
+        assert_eq!(hover_name(tree, p[0], p[1]), id);
+        assert!(press(tree, p, id, state, app));
+    };
+    let timeline = build(&app, &state);
+    click(&timeline, "ProfCompactTimeline", &mut state, &mut app);
+    let details = build(&app, &state);
+    click(&details, "ProfMod_Mem", &mut state, &mut app);
+    assert_eq!(state.presented_profiler_page(true, |_| false), "memory");
+    let memory = build(&app, &state);
+    let body = rect_for(&memory, "ProfMemoryBody");
+    assert!(state.tools.gpu_profiler.memory_limit.get() > 0);
+    assert!(scroll(&mut state, &memory, [body.x + 12.0, body.y + 29.0], [0.0, -100.0]));
+    let end = build(&app, &state);
+    let asset = rect_for(&end, "ProfMemory::AssetServer::value");
+    assert!(asset.y + asset.height <= body.y + body.height);
+    assert!(key(KeyCode::ArrowUp, &mut state, &mut app, false));
+    assert_eq!(state.tools.gpu_profiler.memory_scroll + 1, state.tools.gpu_profiler.memory_limit.get());
+    click(&end, "ProfDetailTab_Gpu", &mut state, &mut app);
+    assert_eq!(state.presented_profiler_page(true, |_| false), "gpu");
+    let gpu = build(&app, &state);
+    assert!(rect_for(&gpu, "ProfGpuDetails").x + rect_for(&gpu, "ProfGpuDetails").width <= 284.0);
+    assert!(key(KeyCode::KeyM, &mut state, &mut app, false));
+    assert!(command("ProfMod_Audio", &mut state));
+    assert!(!state.tools.gpu_profiler.memory_tab);
+    assert_eq!(state.presented_profiler_page(true, |_| false), "audio");
+    assert!(key(KeyCode::KeyC, &mut state, &mut app, false));
+    assert_eq!(state.presented_profiler_page(true, |_| false), "cpu");
+}
+
+#[test]
+fn memory_profiler_shows_independent_live_metrics_while_history_is_frozen() {
+    use crate::profiler_panel::memory::Sample;
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = fixture();
+    assert!(command("ProfCpuBar_8", &mut state));
+    let build = |app: &me_app::App, state: &EditorState| docked_profiler(app, state, [0.0, 0.0, 880.0, 520.0], 520.0, 1.0);
+    let cpu = build(&app, &state);
+    let memory_card = rect_for(&cpu, "ProfMod_Mem");
+    assert!(press(&cpu, [memory_card.x + 15.0, memory_card.y + 10.0], "ProfMod_Mem", &mut state, &mut app));
+    let read = |tree: &UiTree, key: &str| {
+        let name = format!("ProfMemory::{key}::value");
+        tree.iter().find_map(|(_, node)| match &node.kind {
+            WidgetKind::Label { text, .. } if node.name == name => Some(text.clone()),
+            _ => None,
+        }).unwrap()
+    };
+    assert_eq!(read(&build(&app, &state), "SpriteBytes"), "No sample");
+    state.tools.gpu_profiler.memory_sample = Some(Sample {
+        sprite: me_render::sprite_assets::SpriteMemoryStats { known_payload_bytes: 2048, resident_slots: 3, unknown_payload_slots: 1 },
+        render_textures: (1024, 1, 2),
+        audio: Some(me_audio::AudioStats { cached_bytes: 1024, stream_pool_reserved_bytes: 4096, ..Default::default() }),
+        ..Default::default()
+    });
+    let memory = build(&app, &state);
+    assert_eq!(read(&memory, "Mesh"), "0 B");
+    assert_eq!(read(&memory, "SpriteBytes"), "2.00 KiB");
+    assert_eq!(read(&memory, "SpriteSlots"), "3");
+    assert_eq!(read(&memory, "SpriteUnknown"), "1");
+    assert_eq!(read(&memory, "RtBytes"), "1.00 KiB");
+    assert_eq!(read(&memory, "RtActive"), "1");
+    assert_eq!(read(&memory, "RtReserved"), "2");
+    assert_eq!(read(&memory, "AudioPcm"), "1.00 KiB");
+    assert_eq!(read(&memory, "AudioRing"), "0 B");
+    assert_eq!(read(&memory, "AudioReserved"), "4.00 KiB");
+    assert_eq!(read(&memory, "AssetServer"), "No sample");
+    state.tools.gpu_profiler.memory_sample.as_mut().unwrap().assets = Some(me_asset::AssetServerStats {
+        slots: 2, resident_slots: 2, live_leases: 3, resident_payload_bytes: 1536, ..Default::default()
+    });
+    let memory = build(&app, &state);
+    assert_eq!(read(&memory, "AssetSlots"), "2");
+    assert_eq!(read(&memory, "AssetLeases"), "3");
+    assert_eq!(read(&memory, "AssetServer"), "1.50 KiB");
+    assert_eq!(state.tools.prof_selected_frame_no, Some(8));
+    assert!(!state.frame_timing.profiler_recording);
+}

@@ -22,6 +22,14 @@ use me_gpu::BindlessTextureTable;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+
+/// Sprite texture payload described by the resident GPU texture handles.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SpriteMemoryStats {
+    pub resident_slots: usize,
+    pub known_payload_bytes: u64,
+    pub unknown_payload_slots: usize,
+}
 use std::time::SystemTime;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

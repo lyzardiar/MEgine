@@ -777,6 +777,7 @@ impl NativeEditorRunner {
                     }
                     if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Update, Instant::now()); }
                     if let Some(timing) = &mut frame_timing { timing.ui_started = Some(Instant::now()); }
+                    profiler_panel::memory::sample_visible(&mut self.editor_state, &self.app, &comp.scene_renderer);
                     let mut tree = self.editor_state.layout_live_viewport_tree(&mut self.app, [cfg.width, cfg.height]);
                     let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);
                     if self.controls.refresh_scene_drags(&mut self.editor_state, &mut self.app, &tree) || ik_cancelled {

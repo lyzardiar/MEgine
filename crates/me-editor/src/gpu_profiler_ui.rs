@@ -90,6 +90,10 @@ pub(crate) struct View {
     pub late: u64,
     pub overhead_us: u64,
     pub gpu_tab: bool,
+    pub(crate) memory_tab: bool,
+    pub(crate) memory_sample: Option<crate::profiler_panel::memory::Sample>,
+    pub(crate) memory_scroll: usize,
+    pub(crate) memory_limit: Cell<usize>,
     pub compact_timeline: bool,
     sort: Sort,
     descending: bool,
@@ -115,6 +119,7 @@ impl Default for View {
     fn default() -> Self {
         Self { mode: Mode::Unknown, adapter: String::new(), requested: Target::Game, actual: Target::Game,
             fallback: false, epoch: 0, device_generation: None, live_sync: Default::default(), frames: BTreeMap::new(), latest_ready: None, late: 0, overhead_us: 0, gpu_tab: false, compact_timeline: true, sort: Sort::Share, descending: true,
+            memory_tab: false, memory_sample: None, memory_scroll: 0, memory_limit: Cell::new(0),
             intervals: false, group_mips: true, show_culled: false, expanded: HashSet::new(), table_scroll: 0, row_count: Cell::new(0),
             visible_rows: Cell::new(0), cpu_scroll: 0, module_scroll: 0, module_limit: Cell::new(0), row_ids: RefCell::new(Vec::new()), popup: None, focus: String::new(), focus_order: RefCell::new(Vec::new()),
             timeline_pointer: None, hover_plots: Cell::new([None; 2]) }
@@ -477,26 +482,34 @@ pub(crate) fn finalize_timeline_hover(tree: &mut UiTree, state: &EditorState) {
 
 pub(crate) fn tabs(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, cpu: Option<&ProfilerFrameSample>, width: f32, inline: bool) {
     let view = &state.tools.gpu_profiler;
-    let (cpu_tab_w, gpu_tab_w, inline_tab_w) = (95.0, 86.0, 100.0);
+    let (cpu_tab_w, gpu_tab_w, details_w) = if width < 320.0 { (70.0, 62.0, 48.0) } else { (95.0, 86.0, 54.0) };
+    let inline_tab_w = 100.0;
     let gap = 4.0;
     let pad = 4.0;
     let row = kit::row(tree, "ProfDetailBar", 20.0, gap, [pad, pad]);
     tree.set_style(row, UiStyle { fill_color: pk::SUB_BAR, ..tree.get(row).unwrap().style });
     tree.add_child(parent, row);
-    button(tree, row, state, "ProfDetailTab_Cpu", "CPU Usage", cpu_tab_w, 20.0, !view.gpu_tab);
-    button(tree, row, state, "ProfDetailTab_Gpu", "GPU Passes", gpu_tab_w, 20.0, view.gpu_tab);
-    if inline {
+    button(tree, row, state, "ProfDetailTab_Cpu", "CPU Usage", cpu_tab_w, 20.0, !view.gpu_tab && !view.memory_tab);
+    button(tree, row, state, "ProfDetailTab_Gpu", "GPU Passes", gpu_tab_w, 20.0, view.gpu_tab && !view.memory_tab);
+    let memory_tab_w = 58.0;
+    if inline { button(tree, row, state, "ProfMod_Mem", "Memory", memory_tab_w, 20.0, view.memory_tab); }
+    if view.memory_tab { return; }
+    let gpu_shortcut = inline && width >= 420.0;
+    if gpu_shortcut {
         button(tree, row, state, "ProfMod_Gpu", &format!("GPU {}", card_value(state)), inline_tab_w, 20.0, view.gpu_tab);
     }
+    let used = cpu_tab_w + gpu_tab_w + 2.0 * (gap + pad)
+        + if inline { memory_tab_w + gap } else { 0.0 }
+        + if gpu_shortcut { inline_tab_w + gap } else { 0.0 };
     let (id, summary) = if view.gpu_tab {
-        button(tree, row, state, "ProfGpuDetails", "Details", 54.0, 20.0, view.popup == Some(Popup::Details));
+        if width >= used + details_w { button(tree, row, state, "ProfGpuDetails", "Details", details_w, 20.0, view.popup == Some(Popup::Details)); }
         if width < 420.0 { return; }
         ("ProfDetailBar::frame", view.selected_row(state.tools.prof_selected_frame_no).map_or_else(|| "N/A".into(), |(no, row)| {
             let prefix = if state.tools.prof_selected_frame_no.is_none() && matches!(row.data, Frame::Ready(_)) { "Latest Ready" } else { "Frame" };
             format!("{prefix} · {} #{no}", target_name(row.target))
         }))
     } else {
-        let available = width - cpu_tab_w - gpu_tab_w - 2.0 * (gap + pad) - if inline { inline_tab_w + gap } else { 0.0 };
+        let available = width - used;
         if available < 96.0 { return; }
         let mut summary = cpu.map_or_else(|| "No frame".into(), |sample| {
             let prefix = if available < 144.0 { "" } else if state.tools.prof_selected_frame_no.is_some() { "Selected " }

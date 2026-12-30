@@ -1,5 +1,6 @@
 //! Measured CPU redraw stages and shared CPU/GPU Profiler dock (Unity 1:1 style).
 
+pub(crate) mod memory;
 mod timeline_view;
 
 use crate::gpu_profiler_ui as gpu_ui;
@@ -85,12 +86,18 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         direction: FlexDir::Column, width: Some(right_w), height: Some(content_h), gap: 0.0,
         clip_children: true, flex_shrink: 0.0, ..Default::default()
     });
-    let chart_h = if single_pane { if state.tools.gpu_profiler.compact_timeline { content_h } else { 0.0 } }
+    let view = &state.tools.gpu_profiler;
+    let memory_details = view.memory_tab && (!single_pane || !view.compact_timeline);
+    let chart_h = if memory_details { 0.0 } else if single_pane { if state.tools.gpu_profiler.compact_timeline { content_h } else { 0.0 } }
         else if compact { COMPACT_CHART_H } else { (content_h * 0.40).clamp(84.0, 195.0) };
     let mut focus_plots = [None; 2];
     if state.audio.profiler_open {
         crate::state::audio::ui::profiler(tree, app, state, right, right_w);
         gpu_ui::rows(&state.tools.gpu_profiler, std::iter::empty(), 0);
+    } else if memory_details {
+        gpu_ui::tabs(tree, right, state, sample, right_w, left_w == 0.0);
+        memory::build(tree, right, view, right_w, (content_h - 20.0).max(0.0));
+        gpu_ui::rows(view, std::iter::empty(), 0);
     } else {
         if chart_h > 0.0 { focus_plots = gpu_ui::timeline(tree, right, state, right_w, chart_h, budget_ms); }
         if !single_pane { let midline = kit::hline(tree, "ProfilerRight::midline"); tree.add_child(right, midline); }
@@ -204,8 +211,11 @@ fn build_modules_sidebar(
         gpu_ui::Mode::Unsupported => "Unsupported",
         gpu_ui::Mode::Unknown => "No GPU data",
     };
-    let gpu_on = state.tools.gpu_profiler.gpu_tab && !state.audio.profiler_open;
-    let cpu_on = !state.tools.gpu_profiler.gpu_tab && !state.audio.profiler_open;
+    let view = &state.tools.gpu_profiler;
+    let memory_on = view.memory_tab && !state.audio.profiler_open;
+    let gpu_on = view.gpu_tab && !view.memory_tab && !state.audio.profiler_open;
+    let cpu_on = !view.gpu_tab && !view.memory_tab && !state.audio.profiler_open;
+    let mesh_bytes = if memory_on { view.memory_sample.map(|sample| sample.mesh_bytes) } else { counters.map(|counters| counters.mesh_bytes) };
     let render_sub = counters.map_or_else(|| "No scene data".into(), |c| format!("{} entities", c.entities));
     let audio_sub = if state.game_mute_audio { "Editor muted" } else { "Master bus" };
     let modules = [
@@ -215,8 +225,8 @@ fn build_modules_sidebar(
             gpu_ui::card_value(state), gpu_mode_txt.to_owned()),
         ("ProfMod_Render", false, false, hex(0xD49B42), "Rendering",
             metric(counters.map(|c| format!("{} draws", c.draw_items))), render_sub),
-        ("ProfMod_Mem", false, false, hex(0xD16B86), "Memory",
-            metric(counters.map(|c| format!("{:.1} MiB", c.mesh_bytes as f64 / 1_048_576.0))), "Mesh VRAM".into()),
+        ("ProfMod_Mem", memory_on, true, hex(0xD16B86), "Memory",
+            metric(mesh_bytes.map(memory::bytes)), if memory_on { "Live tracked mesh" } else { "Frame mesh VRAM" }.into()),
         ("ProfMod_Phys", false, false, hex(0x63C29B), "Physics 3D",
             metric(counters.and_then(|c| c.rigid_bodies_3d).map(|n| format!("{n} bodies"))), "Active bodies".into()),
         ("ProfMod_Audio", state.audio.profiler_open, true, pk::IC_AUDIO, "Audio",
@@ -240,6 +250,7 @@ fn build_modules_sidebar(
             border_color: if enabled { pk::SEL_BORDER } else { pk::LINE },
             fill_color: fill, clip_children: true, flex_shrink: 0.0, ..Default::default()
         });
+        if id == "ProfMod_Mem" { tree.get_mut(card).unwrap().accessible_label = Some(name.into()); }
         let accent = tree.spawn(format!("{id}::bar"), WidgetKind::Panel, UiStyle {
             absolute_pos: Some([0.0, 0.0]), width: Some(3.0), height: Some(row_h),
             fill_color: bar_col, hit_test_transparent: true, ..Default::default()

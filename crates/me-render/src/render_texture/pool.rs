@@ -55,9 +55,16 @@ fn allocation_bytes([w, h]: [u32; 2], depth: bool) -> u64 { 4 * u64::from(w) * u
 impl SceneRenderer {
     /// Returns (resident texture bytes, reserved bindless slots) for the Render Texture pool.
     pub fn render_texture_pool_usage(&self) -> (u64, usize) {
+        let (bytes, _, reserved_slots) = self.render_texture_pool_memory();
+        (bytes, reserved_slots)
+    }
+
+    /// Returns (estimated backing bytes, active targets, reserved bindless slots).
+    pub fn render_texture_pool_memory(&self) -> (u64, usize, usize) {
         let entries = &self.render_textures.entries;
-        let bytes = entries.values().filter(|entry| entry.targets.is_some()).map(Entry::bytes).sum();
-        (bytes, entries.len())
+        let (bytes, active) = entries.values().filter(|entry| entry.targets.is_some())
+            .fold((0, 0), |(bytes, active), entry| (bytes + entry.bytes(), active + 1));
+        (bytes, active, entries.len())
     }
 
     pub fn retain_render_textures(&mut self, active: &HashSet<AssetGuid>) {

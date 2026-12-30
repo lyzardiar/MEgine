@@ -125,6 +125,7 @@ impl EditorState {
     pub(crate) fn presented_profiler_page(&self, primary: bool, floating: impl Fn(u64) -> bool) -> &'static str {
         if !crate::dock_host::panel_visible_on(self, "profiler", primary, floating) { "none" }
         else if self.audio.profiler_open { "audio" }
+        else if self.tools.gpu_profiler.memory_tab { "memory" }
         else if self.tools.gpu_profiler.gpu_tab { "gpu" }
         else { "cpu" }
     }

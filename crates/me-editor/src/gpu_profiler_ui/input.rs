@@ -47,6 +47,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState) -> bool {
         freeze(state, frame);
         state.audio.profiler_open = false;
         state.tools.gpu_profiler.gpu_tab = name.starts_with("ProfGpuBar_");
+        state.tools.gpu_profiler.memory_tab = false;
         return true;
     }
     if let Some(index) = name.strip_prefix("ProfBar_").and_then(|s| s.parse::<usize>().ok()) {
@@ -60,9 +61,10 @@ pub(crate) fn command(name: &str, state: &mut EditorState) -> bool {
         "ProfPrevFrameBtn" => step(state, -1),
         "ProfNextFrameBtn" => step(state, 1),
         "ProfClearBtn" => clear_history(state),
-        "ProfMod_Gpu" | "ProfDetailTab_Gpu" => { state.audio.profiler_open = false; view.gpu_tab = true; }
-        "ProfMod_Cpu" | "ProfDetailTab_Cpu" => { state.audio.profiler_open = false; view.gpu_tab = false; view.popup = None; }
-        "ProfMod_Audio" => { state.audio.profiler_open = !state.audio.profiler_open; view.popup = None; }
+        "ProfMod_Gpu" | "ProfDetailTab_Gpu" => { state.audio.profiler_open = false; view.memory_tab = false; view.gpu_tab = true; }
+        "ProfMod_Cpu" | "ProfDetailTab_Cpu" => { state.audio.profiler_open = false; view.memory_tab = false; view.gpu_tab = false; view.popup = None; }
+        "ProfMod_Mem" => { state.audio.profiler_open = false; view.memory_tab = true; view.compact_timeline = false; view.popup = None; }
+        "ProfMod_Audio" => { state.audio.profiler_open = !state.audio.profiler_open; view.memory_tab = false; view.popup = None; }
         "ProfTargetViewportBtn" | "ProfGpuDetails" => {
             let popup = if name == "ProfTargetViewportBtn" { Popup::Target } else { Popup::Details };
             if view.popup == Some(popup) { close_popup(view); } else { view.popup = Some(popup); view.focus = String::new(); }
@@ -176,7 +178,7 @@ pub(crate) fn focused_node(tree: &UiTree, state: &EditorState) -> Option<UiNodeI
     tree.iter().find_map(|(id, node)| (&node.name == name && matches!(node.kind, WidgetKind::Button { .. })).then_some(id))
 }
 
-fn tab_name(view: &View) -> &'static str { if view.gpu_tab { "ProfDetailTab_Gpu" } else { "ProfDetailTab_Cpu" } }
+fn tab_name(view: &View) -> &'static str { if view.memory_tab { "ProfMod_Mem" } else if view.gpu_tab { "ProfDetailTab_Gpu" } else { "ProfDetailTab_Cpu" } }
 
 fn focus_row(view: &mut View, delta: isize) {
     let rows = view.row_ids.borrow();
@@ -228,19 +230,28 @@ pub(crate) fn key(code: KeyCode, state: &mut EditorState, app: &mut App, shift: 
             let step_size = if shift { 10 } else { 1 };
             step(state, if code == KeyCode::ArrowLeft { -step_size } else { step_size });
         }
+        KeyCode::ArrowUp | KeyCode::ArrowDown if view.memory_tab => {
+            view.memory_scroll = view.memory_scroll.min(view.memory_limit.get()).saturating_add_signed(if code == KeyCode::ArrowUp { -1 } else { 1 }).min(view.memory_limit.get());
+        }
         KeyCode::ArrowUp | KeyCode::ArrowDown => focus_row(view, if code == KeyCode::ArrowUp { -1 } else { 1 }),
         KeyCode::Home | KeyCode::Escape if state.tools.prof_selected_frame_no.is_some() => {
             follow(state);
             state.tools.gpu_profiler.focus = "ProfCurrentBtn".into();
         }
-        KeyCode::KeyC | KeyCode::KeyG => { state.audio.profiler_open = false; view.gpu_tab = code == KeyCode::KeyG; view.compact_timeline = false; view.focus = tab_name(view).into(); }
+        KeyCode::KeyC | KeyCode::KeyG | KeyCode::KeyM => {
+            let tab = match code { KeyCode::KeyC => "ProfDetailTab_Cpu", KeyCode::KeyG => "ProfDetailTab_Gpu", _ => "ProfMod_Mem" };
+            command(tab, state);
+            let view = &mut state.tools.gpu_profiler;
+            view.compact_timeline = false;
+            view.focus = tab_name(view).into();
+        }
         _ => return false,
     }
     true
 }
 
 pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, [x, y]: [f32; 2], [horizontal, vertical]: [f32; 2]) -> bool {
-    match region_at(tree, x, y, &["ProfilerBody", "ProfGpuTableBody", "ProfilerCallTree", "ProfCpuChartPlot", "ProfGpuChartPlot", "ProfilerModules"]).as_deref() {
+    match region_at(tree, x, y, &["ProfilerBody", "ProfGpuTableBody", "ProfilerCallTree", "ProfCpuChartPlot", "ProfGpuChartPlot", "ProfilerModules", "ProfMemoryBody"]).as_deref() {
         Some("ProfCpuChartPlot" | "ProfGpuChartPlot") => {
             state.tools.gpu_profiler.set_timeline_pointer([x, y]);
             if horizontal != 0.0 { step(state, -(horizontal.round() as isize)); }
@@ -250,6 +261,11 @@ pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, [x, y]: [f32; 2], [
             let limit = view.row_count.get().saturating_sub(view.visible_rows.get());
             let offset = if view.gpu_tab { &mut view.table_scroll } else { &mut view.cpu_scroll };
             *offset = offset.saturating_add_signed(-vertical.round() as isize).min(limit);
+        }
+        Some("ProfMemoryBody") => {
+            let view = &mut state.tools.gpu_profiler;
+            let limit = view.memory_limit.get();
+            view.memory_scroll = view.memory_scroll.min(limit).saturating_add_signed(-vertical.round() as isize).min(limit);
         }
         Some("ProfilerModules") => {
             let view = &mut state.tools.gpu_profiler;
