@@ -230,6 +230,7 @@ impl EditorState {
         if edits.is_empty() {
             self.run_agent(app, renderer, 12);
         } else {
+            crate::agent_panel::approval_keys::clear(self);
             self.agent.ui.approval_sequence += 1;
             let scene = Pending::new(self, self.active_scene_path.clone());
             self.agent.ui.approval = Some(Approval { id: self.agent.ui.approval_sequence, edits, checkpoint: checkpoint(app), scene });
@@ -246,6 +247,7 @@ impl EditorState {
             return;
         }
         self.agent.ui.approval = None;
+        crate::agent_panel::approval_keys::clear(self);
         self.run_agent(app, renderer, 12);
         self.persist_chat_history();
     }
@@ -260,6 +262,7 @@ impl EditorState {
         let reason = if self.agent.ui.code.request.take().is_some() { "Model request stopped." }
             else { self.agent.orchestrator.cancel_run(); reason };
         self.agent.ui.approval = None;
+        crate::agent_panel::approval_keys::clear(self);
         self.agent.ui.status = reason.into();
         self.agent.orchestrator.sessions.active_mut().push_turn(me_agent::TurnRole::System, reason, Vec::new(), None);
         self.persist_chat_history();
@@ -291,7 +294,10 @@ impl EditorState {
         let stale = code.request.as_ref().is_some_and(|job| !job.current(self)) || code.check.as_ref().is_some_and(|job| !job.current(self))
             || code.apply.as_ref().is_some_and(|job| !job.current(self)) || self.agent.ui.approval.as_ref().is_some_and(|approval| !approval.scene.current(self));
         if !stale { return false; }
-        if self.agent.ui.approval.take().is_some() { self.agent.orchestrator.cancel_run(); }
+        if self.agent.ui.approval.take().is_some() {
+            crate::agent_panel::approval_keys::clear(self);
+            self.agent.orchestrator.cancel_run();
+        }
         self.agent.ui.code.request = None;
         self.agent.ui.code.check = None;
         self.agent.ui.code.apply = None;
@@ -301,6 +307,7 @@ impl EditorState {
     }
 
     pub fn step_agent_if_running(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) -> StepOutcome {
+        crate::agent_panel::approval_keys::clear_unavailable(self);
         self.tick_copilot_probe();
         if self.agent.ui.code.report.as_ref().is_some_and(|report| !report.current(self)) { self.agent.ui.code.report = None; }
         if self.discard_stale_agent_work() { return StepOutcome::Cancelled; }

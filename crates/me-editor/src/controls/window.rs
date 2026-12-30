@@ -162,6 +162,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::agent_panel::approval_keys::clear(state);
         crate::surface_preview::graph::blur(state);
         self.cancel_dock_tab(state);
         if crate::name_edit::id(state.focused_input).is_some() { crate::keyboard::finish_text_focus(state, app); }

@@ -11,6 +11,7 @@ impl EditorInputController {
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         // A minimized window drops its last tree. There is no surface to scroll.
         if tree.is_none() || self.dock_tab_captured() { return; }
+        crate::agent_panel::approval_keys::clear(state);
         if crate::surface_preview::graph::active(state) {
             crate::surface_preview::graph::input::wheel(delta, tree, self.cursor_px, state);
             return;

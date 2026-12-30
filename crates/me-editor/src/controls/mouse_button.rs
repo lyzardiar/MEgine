@@ -27,6 +27,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if btn_state.is_pressed() { crate::agent_panel::approval_keys::clear(state); }
         if button == MouseButton::Left && !btn_state.is_pressed() { crate::code_editor::release(state); }
         if self.workspace_pointer(button, btn_state, tree, state) { return; }
         let prefab_slider = state.prefab_drag.is_some() && matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. })

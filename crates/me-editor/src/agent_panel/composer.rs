@@ -272,7 +272,12 @@ fn toolbar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32)
     if let Some(approval) = &ui.approval {
         let accept = button(tree, state, bar, &format!("AgentApprove_{}", approval.id), if width < 146.0 { "Apply" } else { "Apply edits" }, !state.is_playing);
         fill_row(tree, accept);
-        button(tree, state, bar, "AgentStopBtn", "Cancel", true);
+        let cancel = button(tree, state, bar, "AgentStopBtn", "Cancel", true);
+        if let Some(button) = approval_keys::focused(state) {
+            let style = &mut tree.get_mut(match button { approval_keys::Button::Cancel => cancel, approval_keys::Button::Apply => accept }).unwrap().style;
+            style.border_width = 2.0;
+            style.border_color = pk::ACCENT;
+        }
         return;
     }
     let locked = busy || !ui.code.changes.is_empty();

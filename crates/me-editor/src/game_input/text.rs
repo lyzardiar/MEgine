@@ -184,6 +184,7 @@ impl EditorState {
             Some(TextOwner::DataAsset(owner)) => crate::inspector_panel::data_asset::route_ime(self, owner, event),
             Some(TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_)) => match event {
                 Ime::Preedit(text, cursor) => {
+                    if !text.is_empty() { crate::agent_panel::approval_keys::clear(self); }
                     if self.open_menu == crate::state::OpenMenu::AddComponent { self.component_search.preedit_cursor = cursor; }
                     else {
                         crate::name_edit::preedit_cursor(self, cursor);

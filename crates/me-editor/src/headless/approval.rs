@@ -1,5 +1,10 @@
 use super::{EditorState, LocalTransform, Path, SceneName, build_editor_app, chat};
+use crate::controls::EditorInputController;
+use crate::keyboard::EditorKeyInput;
+use crate::state::{ActiveModal, FocusedInput, OpenMenu};
 use me_agent::AgentRunState;
+use winit::event::{ElementState, MouseButton};
+use winit::keyboard::{KeyCode, ModifiersState};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A fresh world and temporary editor state. No renderer, active project mount or saved chats.
@@ -19,12 +24,19 @@ pub(crate) fn replay_chat_approval(project: Option<&Path>, stop: &AtomicBool) ->
     if stop.load(Ordering::Relaxed) { return Err("Replay cancelled.".into()); }
     let mut app = build_editor_app(true);
     app.tick_edit_only();
-    verify_local_edit(&mut state, &mut app, stop).map_err(|error| error.to_string())?;
-    Ok("CPU approval replay PASS · Ask/Plan read-only · cancel · approve once · 2 transactions · undo/redo · restored".into())
+    state.open_dock_panel("copilot", "AI Chat", &["inspector", "lighting"]);
+    state.focused_input = FocusedInput::AgentPrompt;
+    let mut input = EditorInputController::default();
+    verify_edit(&mut state, &mut app, stop, Some(&mut input)).map_err(|error| error.to_string())?;
+    Ok("CPU approval replay PASS · Ask/Plan read-only · keyboard focus/cancel · approve once · 2 transactions · undo/redo · restored".into())
 }
 
 /// The CPU verifier and M3 exercise the same Chat approval and transaction path.
 pub(super) fn verify_local_edit(state: &mut EditorState, app: &mut me_app::App, stop: &AtomicBool) -> Result<(), Box<dyn std::error::Error>> {
+    verify_edit(state, app, stop, None)
+}
+
+fn verify_edit(state: &mut EditorState, app: &mut me_app::App, stop: &AtomicBool, mut keyboard: Option<&mut EditorInputController>) -> Result<(), Box<dyn std::error::Error>> {
     use chat::require;
     use me_agent::AgentMode;
     use me_scene::TransactionLog;
@@ -54,8 +66,20 @@ pub(super) fn verify_local_edit(state: &mut EditorState, app: &mut me_app::App, 
     state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit;
     require(state.submit_agent_prompt(prompt.into(), app, None), "Could not stage a cancellable edit.")?;
     let cancelled = state.agent.ui.approval.as_ref().ok_or("Expected a cancellable approval.")?.id;
-    state.cancel_agent("Cancelled by replay.");
+    if let Some(input) = keyboard.as_deref_mut() {
+        tap(input, state, app, KeyCode::Tab, false);
+        verify_focus(state, "AgentStopBtn", cancelled)?;
+        tap(input, state, app, KeyCode::Space, false);
+    } else { state.cancel_agent("Cancelled by replay."); }
     require(!state.agent_busy() && state.agent.ui.approval.is_none(), "Cancel left an edit pending.")?;
+    if let Some(input) = keyboard.as_deref_mut() {
+        let session = state.agent.orchestrator.sessions.active_id.clone();
+        state.open_agent_session(None);
+        state.open_agent_session(Some(&session));
+        require(state.submit_agent_prompt(prompt.into(), app, None), "Could not stage an Escape test.")?;
+        tap(input, state, app, KeyCode::Escape, false);
+        require(state.agent.ui.approval.is_none(), "Escape did not cancel approval.")?;
+    }
     require(state.submit_agent_prompt(prompt.into(), app, None), "Could not stage a new edit.")?;
     let approval = state.agent.ui.approval.as_ref().ok_or("Expected a scene approval.")?;
     require(approval.edits.len() == 2, "Expected a spawn and ground snap.")?;
@@ -64,7 +88,9 @@ pub(super) fn verify_local_edit(state: &mut EditorState, app: &mut me_app::App, 
     require(state.agent.ui.approval.as_ref().is_some_and(|a| a.id == id), "An obsolete approval was accepted.")?;
     require(depth(app) == before && cube_y(app)?.is_none(), "The scene changed before approval.")?;
     running()?;
-    state.approve_agent(id, app, None);
+    if let Some(input) = keyboard {
+        verify_keyboard_activation(input, state, app, id)?;
+    } else { state.approve_agent(id, app, None); }
     require(state.agent.ui.approval.is_none() && state.agent.orchestrator.run_state == AgentRunState::Completed, "Approval did not complete.")?;
     require(depth(app) == before + 2, "Expected exactly two transactions.")?;
     let snapped = cube_y(app)?.ok_or("Missing approved cube.")?;
@@ -80,5 +106,94 @@ pub(super) fn verify_local_edit(state: &mut EditorState, app: &mut me_app::App, 
     require(state.redo(app).as_deref() == Some("agent_ground_snap") && cube_y(app)? == Some(snapped), "Redo snap failed.")?;
     require(state.undo(app).is_some() && state.undo(app).is_some() && depth(app) == before && cube_y(app)?.is_none(), "Scene restoration failed.")?;
     state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Ask;
+    Ok(())
+}
+
+fn tap(input: &mut EditorInputController, state: &mut EditorState, app: &mut me_app::App, code: KeyCode, shift: bool) {
+    input.modifiers = if shift { ModifiersState::SHIFT } else { ModifiersState::empty() };
+    input.route_key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }, state, app, None);
+    input.route_key(EditorKeyInput { code: Some(code), pressed: false, repeat: false, text: None }, state, app, None);
+    input.modifiers = ModifiersState::empty();
+}
+
+fn approval_tree(state: &EditorState) -> me_ui::UiTree {
+    let mut tree = me_ui::UiTree::new();
+    let root = crate::agent_panel::build_docked_chat_panel(&mut tree, state, 360.0, 360.0);
+    tree.set_root(root);
+    tree.compute_layout(360.0, 360.0);
+    tree
+}
+
+fn verify_focus(state: &EditorState, focused: &str, id: u64) -> Result<(), Box<dyn std::error::Error>> {
+    let tree = approval_tree(state);
+    let apply = format!("AgentApprove_{id}");
+    for name in [apply.as_str(), "AgentStopBtn"] {
+        let (_, node) = tree.iter().find(|(_, node)| node.name == name).ok_or("Approval button is missing.")?;
+        let ring = node.style.border_width >= 2.0 && node.style.border_color == crate::theme_ext::pk::ACCENT;
+        chat::require(ring == (focused == name), format!("Unexpected focus outline on {name}."))?;
+    }
+    Ok(())
+}
+
+fn verify_keyboard_activation(input: &mut EditorInputController, state: &mut EditorState, app: &mut me_app::App, id: u64) -> Result<(), Box<dyn std::error::Error>> {
+    let apply = format!("AgentApprove_{id}");
+    let pending = |state: &EditorState| chat::require(state.agent.ui.approval.as_ref().is_some_and(|approval| approval.id == id), "A key activated approval without explicit focus.");
+    verify_focus(state, "", id)?;
+    tap(input, state, app, KeyCode::Enter, false);
+    pending(state)?;
+
+    tap(input, state, app, KeyCode::Tab, true);
+    verify_focus(state, &apply, id)?;
+    input.handle_window_focus_lost(state, app);
+    state.game_window_focus(app, true);
+    state.focused_input = FocusedInput::AgentPrompt;
+    verify_focus(state, "", id)?;
+    tap(input, state, app, KeyCode::Enter, false);
+    pending(state)?;
+
+    tap(input, state, app, KeyCode::Tab, false);
+    verify_focus(state, "AgentStopBtn", id)?;
+    tap(input, state, app, KeyCode::Tab, false);
+    verify_focus(state, &apply, id)?;
+    let tree = approval_tree(state);
+    let prompt = crate::controls_ctx::find_named_rect(&tree, "AgentPromptInput").ok_or("Chat input is missing.")?;
+    input.cursor_px = [prompt.x + 4.0, prompt.y + prompt.height * 0.5];
+    for edge in [ElementState::Pressed, ElementState::Released] {
+        input.handle_mouse_button(MouseButton::Left, edge, &tree, state, app, None);
+    }
+    verify_focus(state, "", id)?;
+    tap(input, state, app, KeyCode::Space, false);
+    pending(state)?;
+
+    for blocker in 0..4 {
+        tap(input, state, app, KeyCode::Tab, true);
+        verify_focus(state, &apply, id)?;
+        match blocker {
+            0 => state.open_menu = OpenMenu::File,
+            1 => state.active_modal = ActiveModal::ProjectSettings,
+            2 => state.is_playing = true,
+            _ => state.agent.show_sessions_drawer = true,
+        }
+        tap(input, state, app, KeyCode::Enter, false);
+        state.open_menu = OpenMenu::None;
+        state.active_modal = ActiveModal::None;
+        state.is_playing = false;
+        state.agent.show_sessions_drawer = false;
+        state.focused_input = FocusedInput::AgentPrompt;
+        pending(state)?;
+        verify_focus(state, "", id)?;
+    }
+
+    tap(input, state, app, KeyCode::Tab, true);
+    state.ime_preedit = "拼音".into();
+    tap(input, state, app, KeyCode::Enter, false);
+    state.ime_preedit.clear();
+    pending(state)?;
+    verify_focus(state, "", id)?;
+    tap(input, state, app, KeyCode::Tab, true);
+    verify_focus(state, &apply, id)?;
+    input.route_key(EditorKeyInput { code: Some(KeyCode::Enter), pressed: true, repeat: true, text: None }, state, app, None);
+    pending(state)?;
+    tap(input, state, app, KeyCode::Enter, false);
     Ok(())
 }

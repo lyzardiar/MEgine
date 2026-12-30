@@ -43,7 +43,10 @@ pub(crate) fn insert_prompt(state: &mut EditorState, text: &str) {
     }
     let mut pasted = text.replace("\r\n", "\n").replace('\r', "\n");
     pasted.retain(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'));
-    if !pasted.is_empty() { edit(state, |b| b.insert(&pasted)); }
+    if !pasted.is_empty() {
+        crate::agent_panel::approval_keys::clear(state);
+        edit(state, |b| b.insert(&pasted));
+    }
 }
 
 pub(in crate::code_editor) fn prompt_key(state: &mut EditorState, key: Option<KeyCode>, modifiers: ModifiersState, repeat: bool) -> bool {

@@ -11,6 +11,7 @@ use winit::keyboard::KeyCode;
 
 impl EditorInputController {
     pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>) {
+        crate::agent_panel::approval_keys::clear_unavailable(state);
         if input.pressed && input.code == Some(KeyCode::Escape) && self.cancel_dock_tab(state) {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
             return;
@@ -161,6 +162,11 @@ impl EditorInputController {
         let alt = self.modifiers.alt_key();
         if pressed && code == Some(KeyCode::Escape) && !repeat && state.ime_preedit.is_empty() && crate::agent_panel::dismiss(state) {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
+            return;
+        }
+        if self.active_drag.is_none() && crate::agent_panel::approval_keys::route(state, app, renderer.as_deref_mut(), input, self.modifiers) {
+            state.input_actions.consume_owned_key(&input);
+            if let Some(code) = code { self.editor_shortcut_keys.insert(code); }
             return;
         }
         if pressed && state.open_menu == OpenMenu::None && state.active_modal == ActiveModal::None && !state.game_capture_owned()

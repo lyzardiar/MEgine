@@ -1,4 +1,5 @@
 //! Native code chat. The dock supplies its own title bar, the standalone panel does not.
+pub(crate) mod approval_keys;
 mod composer;
 mod history;
 mod markdown;
@@ -30,6 +31,7 @@ const LEFT: char = '\u{e072}';
 #[derive(Default)]
 pub(crate) struct PanelState {
     menu: Option<menu::Menu>,
+    approval_focus: Option<(u64, approval_keys::Button)>,
     scroll_limit: Cell<usize>,
     prompt_width: Cell<f32>,
     prompt_scroll: Cell<f32>,

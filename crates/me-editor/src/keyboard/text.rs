@@ -79,6 +79,7 @@ fn commit_project_rename(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    crate::agent_panel::approval_keys::clear(state);
     if crate::name_edit::id(state.focused_input).is_some() {
         if crate::name_edit::unchanged(state) {
             crate::name_edit::cancel(state);
