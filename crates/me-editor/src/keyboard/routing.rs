@@ -1,4 +1,4 @@
-use super::{EditorKeyInput, push_text, shortcuts::focus_panel};
+use super::{EditorKeyInput, push_text, shortcuts::secondary_panel};
 use crate::control_actions::set_view_mode;
 use crate::controls::{ActiveDrag, EditorInputController};
 use crate::inspector_actions::commit_inspector_number;
@@ -133,8 +133,11 @@ impl EditorInputController {
             return;
         }
         if state.open_menu == OpenMenu::None && state.active_modal == ActiveModal::None && !state.game_capture_owned()
-            && crate::name_edit::key(state, app, input, self.modifiers) {
+            && crate::name_edit::id(state.focused_input).is_some() {
             state.input_actions.consume_owned_key(&input);
+            let shortcut = input.pressed && !input.repeat && state.ime_preedit.is_empty() && state.focused_input != FocusedInput::ProjectRename
+                && input.code.is_some_and(|code| self.scene_name_shortcut(code, state, app));
+            if !shortcut { crate::name_edit::key(state, app, input, self.modifiers); }
             if let Some(code) = input.code {
                 if !input.pressed { self.editor_shortcut_keys.remove(&code); }
                 else if crate::name_edit::id(state.focused_input).is_none() { self.editor_shortcut_keys.insert(code); }
@@ -701,9 +704,7 @@ impl EditorInputController {
                 state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]);
                 state.focus_panel = FocusPanel::Inspector;
             }
-            KeyCode::Digit6 if pressed && ctrl => focus_panel(state, app, FocusPanel::Timeline, "timeline", "Timeline", &["console", "project"]),
-            KeyCode::Digit7 if pressed && ctrl => focus_panel(state, app, FocusPanel::Profiler, "profiler", "Profiler", &["console", "project"]),
-            KeyCode::Digit9 if pressed && ctrl => focus_panel(state, app, FocusPanel::Animator, "animator", "Animator", &["scene_view", "timeline"]),
+            key if pressed && ctrl && secondary_panel(key, state, app) => {}
             KeyCode::F2 if pressed => {
                 if in_project {
                     state.begin_rename_selected_asset();

@@ -140,6 +140,64 @@ fn top_probe_preferences_editor_settings_round_trip() {
 }
 
 #[test]
+fn top_probe_preferences_rebound_save_and_play_commit_hierarchy_name() {
+    let user = profile();
+    let mut editor = Workspace::new(760.0);
+    restart(&mut editor, user.path());
+    open(&mut editor);
+    editor.click("PrefShortcuts");
+    for (field, key, label) in [("PrefSaveShortcut", KeyCode::KeyJ, "Ctrl+Shift+J"), ("PrefPlayShortcut", KeyCode::KeyK, "Ctrl+Shift+K")] {
+        editor.click(field);
+        editor.key(key, CTRL | SHIFT);
+        assert_eq!(named_label(&editor.tree(), field), label);
+    }
+    editor.click("ExternalCancel");
+    assert!(!editor.state.external_projects.routed());
+
+    let entity = editor.spawn();
+    let original = editor.app.world.get::<SceneName>(entity).unwrap().0.clone();
+    editor.menu("Menu_File", OpenMenu::File);
+    editor.row(PRIMARY, "SaveSceneBtn");
+    let path = editor.state.active_scene_path.clone().unwrap();
+    assert!(path.starts_with(&editor.state.assets_root));
+    let initial = fs::read(&path).unwrap();
+
+    editor.state.focus_panel = FocusPanel::Hierarchy;
+    editor.key(KeyCode::F2, NO_MODS);
+    assert_eq!(editor.state.focused_input, crate::state::FocusedInput::HierarchyRename);
+    crate::keyboard::handle_ime_commit(&mut editor.state, "Rebound Save Name");
+    editor.key(KeyCode::KeyS, CTRL);
+    assert_eq!(editor.state.focused_input, crate::state::FocusedInput::HierarchyRename);
+    assert_eq!(editor.state.rename_draft, "Rebound Save Name");
+    assert_eq!(editor.app.world.get::<SceneName>(entity).unwrap().0, original);
+    assert_eq!(fs::read(&path).unwrap(), initial);
+
+    editor.key(KeyCode::KeyJ, CTRL | SHIFT);
+    assert_eq!(editor.state.focused_input, crate::state::FocusedInput::None);
+    assert_eq!(editor.app.world.get::<SceneName>(entity).unwrap().0, "Rebound Save Name");
+    let saved = me_scene::load_scene_ron(&path).unwrap();
+    assert!(saved.entities.iter().any(|record| record.name == "Rebound Save Name"));
+    assert!(!editor.state.scene_dirty);
+
+    editor.key(KeyCode::F2, NO_MODS);
+    assert_eq!(editor.state.focused_input, crate::state::FocusedInput::HierarchyRename);
+    crate::keyboard::handle_ime_commit(&mut editor.state, "Rebound Play Name");
+    editor.key(KeyCode::KeyP, CTRL);
+    assert!(!editor.state.is_playing);
+    assert_eq!(editor.state.focused_input, crate::state::FocusedInput::HierarchyRename);
+    assert_eq!(editor.state.rename_draft, "Rebound Play Name");
+    assert_eq!(editor.app.world.get::<SceneName>(entity).unwrap().0, "Rebound Save Name");
+
+    editor.key(KeyCode::KeyK, CTRL | SHIFT);
+    assert!(editor.state.is_playing);
+    assert_eq!(editor.state.focused_input, crate::state::FocusedInput::None);
+    assert!(editor.app.world.query::<&SceneName>().iter(&editor.app.world).any(|name| name.0 == "Rebound Play Name"));
+    editor.key(KeyCode::KeyK, CTRL | SHIFT);
+    assert!(!editor.state.is_playing);
+    assert!(editor.app.world.query::<&SceneName>().iter(&editor.app.world).any(|name| name.0 == "Rebound Play Name"));
+}
+
+#[test]
 fn top_probe_preferences_copilot_does_not_persist_api_key() {
     let user = profile();
     let mut editor = Workspace::new(760.0);

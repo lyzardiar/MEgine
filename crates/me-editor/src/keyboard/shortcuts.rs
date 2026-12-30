@@ -9,6 +9,18 @@ use me_app::App;
 use winit::keyboard::KeyCode;
 
 impl EditorInputController {
+    pub(super) fn scene_name_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
+        use winit::keyboard::{KeyCode::*, ModifiersState as Mods};
+        let allowed = if self.modifiers == Mods::CONTROL {
+            if secondary_panel(code, state, app) { return true; }
+            matches!(code, KeyS | KeyP | Digit1 | Digit2 | Digit3 | Digit4 | Digit5 | Digit8)
+        } else {
+            self.modifiers == (Mods::CONTROL | Mods::SHIFT) && (code == KeyC
+                || matches!(state.external_projects.preferences.shortcut(code, self.modifiers), Some(Shortcut::Save | Shortcut::Play)))
+        };
+        allowed && self.handle_global_shortcut(code, state, app)
+    }
+
     pub(crate) fn handle_global_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
         let prefs = &state.external_projects.preferences;
         let custom = prefs.shortcut(code, self.modifiers);
@@ -210,6 +222,16 @@ fn focused_close_target(state: &EditorState) -> Option<(String, usize)> {
     find(&state.dock.main, "r", id).or_else(|| state.dock.floating.iter().find_map(|window|
         find(&window.root, &format!("f{}_r", window.window_id), id)))
         .filter(|(path, index)| state.dock.can_close_tab(path, *index))
+}
+
+pub(super) fn secondary_panel(code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
+    match code {
+        KeyCode::Digit6 => focus_panel(state, app, FocusPanel::Timeline, "timeline", "Timeline", &["console", "project"]),
+        KeyCode::Digit7 => focus_panel(state, app, FocusPanel::Profiler, "profiler", "Profiler", &["console", "project"]),
+        KeyCode::Digit9 => focus_panel(state, app, FocusPanel::Animator, "animator", "Animator", &["scene_view", "timeline"]),
+        _ => return false,
+    }
+    true
 }
 
 pub(super) fn focus_panel(state: &mut EditorState, app: &mut App, panel: FocusPanel, id: &str, title: &str, siblings: &[&str]) {
