@@ -232,3 +232,41 @@ fn sg06_invalid_graphs_fail_compilation() {
     add(&mut graph, "B", &[Read(a), Write(b)]);
     assert!(matches!(graph.compile(), Err(GraphError::Cycle(_))));
 }
+
+#[test]
+fn sg07_compile_shared_producer_with_high_fanout_and_repeated_reads() {
+    let mut graph = RenderGraph::new();
+    let a = graph.create_transient(desc());
+    let b = graph.create_transient(desc());
+    let output = graph.import_external(desc());
+    graph.mark_output(output);
+    let branch_outputs: Vec<_> = (0..64).map(|_| graph.create_transient(desc())).collect();
+    let mut resolve_reads: Vec<_> = branch_outputs.iter().copied().map(Read).collect();
+    resolve_reads.push(Write(output));
+    let resolve = add(&mut graph, "resolve", &resolve_reads);
+    let branches: Vec<_> = branch_outputs.iter().map(|&branch| add(&mut graph, "branch", &[Read(a), Read(b), Read(a), Write(branch)])).collect();
+    let producer = add(&mut graph, "producer", &[Write(a), Write(b)]);
+    add(&mut graph, "dead reader", &[Read(a)]);
+
+    let compiled = graph.compile().unwrap();
+    assert_eq!(compiled.culled_pass_count, 1);
+    assert_eq!(graph.live_nodes(&compiled).map(|node| node.node_id).collect::<Vec<_>>(),
+        std::iter::once(producer).chain(branches).chain(std::iter::once(resolve)).collect::<Vec<_>>());
+}
+
+#[test]
+fn sg08_compile_without_producer_edges() {
+    let mut graph = RenderGraph::new();
+    let input = graph.import_external(desc());
+    let output = graph.import_external(desc());
+    graph.mark_output(output);
+    let empty = graph.compile().unwrap();
+    assert!(empty.pass_order.is_empty());
+    assert_eq!(empty.culled_pass_count, 0);
+
+    add(&mut graph, "resolve", &[Read(input), Read(output), Write(output)]);
+    let single = graph.compile().unwrap();
+    assert_eq!(single.pass_order, [0]);
+    assert_eq!(single.physical_slot_count, 0);
+    assert_eq!(single.culled_pass_count, 0);
+}

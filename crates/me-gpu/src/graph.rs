@@ -421,15 +421,18 @@ impl<D> RenderGraph<D> {
             indegree.insert(p, 0);
             adj.insert(p, Vec::new());
         }
+        // A producer can supply several inputs to one reader. Mark that reader once per producer.
+        let mut last_readers = None;
         for &p in &live_passes {
-            let mut deps = HashSet::with_capacity(self.passes[p].reads.len());
             for &r in &self.passes[p].reads {
                 if let Some(ws) = writers.get(&r) {
                     for prod in other_writers(ws, p) {
-                        if live_passes.contains(&prod) && deps.insert(prod) {
-                            adj.get_mut(&prod).unwrap().push(p);
-                            *indegree.get_mut(&p).unwrap() += 1;
-                        }
+                        if !live_passes.contains(&prod) { continue; }
+                        let reader = &mut last_readers.get_or_insert_with(|| vec![usize::MAX; node_count])[prod];
+                        if *reader == p { continue; }
+                        *reader = p;
+                        adj.get_mut(&prod).unwrap().push(p);
+                        *indegree.get_mut(&p).unwrap() += 1;
                     }
                 }
             }
