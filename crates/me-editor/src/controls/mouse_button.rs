@@ -94,6 +94,7 @@ impl EditorInputController {
             }
             return;
         }
+        if button == MouseButton::Left && !btn_state.is_pressed() && self.release_chat_context(tree, state, app) { return; }
         if button != MouseButton::Right && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
             return;
         }

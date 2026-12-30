@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use std::{ffi::OsString, fs, path::{Path, PathBuf}, sync::Arc, thread};
 use winit::keyboard::{KeyCode, ModifiersState};
 
+mod drop_context;
+
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const FLAG: &str = "--verify-chat-replay";
 const CHAT: &str = "AgentChatPanel";
@@ -23,7 +25,7 @@ const SCRIPT: &str = "assets/chat-replay.js";
 const SOURCE: &str = "export default {\n    onStart() {},\x20\x20\n};\n";
 const EXPLAIN: &str = "/explain\nDescribe the startup hook.";
 const FIX: &str = "/fix";
-const FRAMES_PER_WINDOW: usize = 24;
+const FRAMES_PER_WINDOW: usize = 27;
 const WINDOWS: [([u32; 2], f32); 2] = [([1280, 800], 420.0), ([880, 640], 310.0)];
 
 pub(super) fn run_if_requested(args: &[OsString]) -> Option<Result> {
@@ -222,7 +224,8 @@ fn replay_context(editor: &mut Editor, capture: &mut Capture<'_>, script: &Path)
     editor.click(DETACH)?;
     require(empty_chat(editor) && !editor.state.code.has_document() && find_named_rect(&editor.tree(), DETACH).is_none(),
         "Removing the explicit script did not clear context with Code closed")?;
-    capture.frame(editor, "20-context-cleared", &["AgentContextBtn", MODEL])
+    capture.frame(editor, "20-context-cleared", &["AgentContextBtn", MODEL])?;
+    drop_context::replay(editor, capture, entity, script)
 }
 
 fn picker_entry(editor: &mut Editor, label: &str) -> Result<String> {

@@ -12,6 +12,17 @@ pub(super) fn completed_drag(state: &mut EditorState, moved: bool, start: [f32; 
     completed
 }
 
+pub(super) fn attach_chat_script(state: &mut EditorState, path: &Path, folder: bool, source: Option<&crate::asset_db::relocation::MoveSource>) {
+    state.agent.ui.status = if folder || !me_asset::is_script_asset(path) || !path.starts_with(&state.assets_root) {
+        "Drag a script from this Project into Chat.".into()
+    } else if !source.is_some_and(|source| source.current(state, path)) {
+        "The Project script changed or is unavailable. Drag it again.".into()
+    } else {
+        crate::code_editor::assistant::attach_file(state, path);
+        return;
+    };
+}
+
 pub(super) fn drop_prefab(tree: &UiTree, state: &mut EditorState, app: &mut App, cursor: [f32; 2], hit: &str, path: &Path, renderer: Option<&me_render::SceneRenderer>) -> bool {
     if hit != "scene_view" || state.is_playing || !path.to_string_lossy().ends_with(".prefab.ron") { return false; }
     let Some(rect) = find_named_rect(tree, "scene_view") else { return false; };

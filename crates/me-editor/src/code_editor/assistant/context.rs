@@ -57,6 +57,12 @@ pub(crate) fn attach_file(state: &mut EditorState, path: &Path) {
     state.agent.ui.status = whole_file(state, path).err().unwrap_or_default();
 }
 
+pub(crate) fn attach_objects(state: &mut EditorState, app: &App, entities: &[Entity]) {
+    if state.agent_busy() || state.is_playing { return; }
+    focus(state);
+    state.agent.ui.status = add_objects(state, app, entities, None).err().unwrap_or_default();
+}
+
 fn add_objects(state: &mut EditorState, app: &App, entities: &[Entity], expected: Option<&str>) -> Result<(), String> {
     if entities.is_empty() { return Err("Select a GameObject in Hierarchy or choose one from the list.".into()); }
     if entities.len() > MAX_OBJECTS { return Err("Select up to 8 GameObjects.".into()); }

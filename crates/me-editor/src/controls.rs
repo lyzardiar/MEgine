@@ -8,6 +8,7 @@
 pub(crate) mod tile_brush;
 mod drag;
 mod mouse_button;
+mod chat_drop;
 mod animator_graph;
 mod sprite_asset;
 pub(crate) mod material_drop;

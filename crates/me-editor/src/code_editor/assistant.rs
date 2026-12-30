@@ -9,7 +9,7 @@ mod providers;
 mod vscode;
 mod review;
 mod suggest;
-pub(crate) use context::{attach, attach_file, context_action};
+pub(crate) use context::{attach, attach_file, attach_objects, context_action};
 pub(crate) use objects::ObjectSnapshot;
 pub(crate) use review::Change;
 pub(super) use review::{current, current_mut, decide, decide_hunk};
