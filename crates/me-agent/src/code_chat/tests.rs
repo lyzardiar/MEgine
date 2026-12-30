@@ -116,8 +116,80 @@ fn returns_redirect_and_status_without_following_or_echoing_server_body() {
 
     let (config, error) = mock("401 Unauthorized", "", b"private upstream text".to_vec());
     let mut request = config.start_request(messages(), None).unwrap();
-    assert_eq!(await_reply(&mut request).unwrap_err(), "The model API returned HTTP 401.");
+    assert_eq!(await_reply(&mut request).unwrap_err(), "The model API returned HTTP 401. No API key was provided.");
     error.join().unwrap();
+}
+
+#[test]
+fn connection_probe_uses_config_without_sending_chat_context_or_returning_reply_text() {
+    let (config, server) = mock("200 OK", "Content-Type: application/json\r\n", br#"{"choices":[{"message":{"content":"private upstream reply"}}]}"#.to_vec());
+    let config = config.with_api_key("local-probe-fixture").unwrap();
+    let mut request = config.test_connection().unwrap();
+    assert_eq!(await_reply(&mut request).unwrap(), "Connection successful.");
+    assert!(request.partial().is_empty());
+    assert!(request.poll().is_none());
+    let (headers, payload) = server.join().unwrap();
+    assert!(headers.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"));
+    assert!(headers.to_ascii_lowercase().contains("authorization: bearer local-probe-fixture\r\n"));
+    assert_eq!(payload, json!({"model":"test-model", "messages":[{"role":"user", "content":"Reply with OK."}], "stream":false}));
+}
+
+#[test]
+fn connection_probe_classifies_http_failures_without_exposing_configuration_or_response_body() {
+    for (status, key, expected) in [
+        ("401 Unauthorized", "", "The model API returned HTTP 401. No API key was provided."),
+        ("401 Unauthorized", "local-probe-fixture", "The model API returned HTTP 401. The supplied API key was rejected."),
+        ("403 Forbidden", "local-probe-fixture", "The model API returned HTTP 403. Access to the API endpoint or model was denied."),
+        ("404 Not Found", "", "The model API returned HTTP 404. Check the API base URL and model ID."),
+        ("429 Too Many Requests", "", "The model API returned HTTP 429. The rate limit was reached. Try again later."),
+        ("502 Bad Gateway", "", "The model API returned HTTP 502. The model service failed. Try again later."),
+    ] {
+        let details = b"private upstream detail: local-probe-fixture at 127.0.0.1/v1/chat/completions for test-model";
+        let (config, server) = mock(status, "", details.to_vec());
+        let config = config.with_api_key(key).unwrap();
+        assert_eq!(await_reply(&mut config.test_connection().unwrap()).unwrap_err(), expected);
+        let (headers, _) = server.join().unwrap();
+        assert_eq!(headers.to_ascii_lowercase().contains("authorization:"), !key.is_empty());
+    }
+}
+
+#[test]
+fn connection_probe_rejects_non_chat_success() {
+    let (config, server) = mock("200 OK", "Content-Type: text/html\r\n", b"<html>private upstream detail</html>".to_vec());
+    assert_eq!(await_reply(&mut config.test_connection().unwrap()).unwrap_err(), "The model API returned an invalid JSON reply.");
+    server.join().unwrap();
+    let (config, server) = mock("200 OK", "", br#"{"error":"private upstream detail"}"#.to_vec());
+    assert_eq!(await_reply(&mut config.test_connection().unwrap()).unwrap_err(), "The model API returned no chat message.");
+    server.join().unwrap();
+}
+
+#[test]
+fn connection_probe_reports_a_closed_loopback_connection_without_endpoint_details() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = Config::new(&format!("http://{}/v1", listener.local_addr().unwrap()), "test-model").unwrap();
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream.shutdown(std::net::Shutdown::Both).unwrap();
+    });
+    assert_eq!(await_reply(&mut config.test_connection().unwrap()).unwrap_err(),
+        "Could not connect to the model API. Check the API base URL and network connection.");
+    server.join().unwrap();
+}
+
+#[test]
+fn connection_probe_uses_request_timeout_and_cancellation() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let config = Config::new(&format!("http://{}/v1", listener.local_addr().unwrap()), "test-model").unwrap();
+    let mut request = config.test_connection().unwrap();
+    request.deadline = Instant::now();
+    assert_eq!(request.poll(), Some(Err(TIMEOUT_ERROR.into())));
+    assert!(request.cancelled.load(Ordering::Relaxed));
+    assert!(request.poll().is_none());
+
+    let request = config.test_connection().unwrap();
+    let cancelled = request.cancelled.clone();
+    drop(request);
+    assert!(cancelled.load(Ordering::Relaxed));
 }
 
 #[test]

@@ -1,9 +1,10 @@
 use super::{Dialog, State};
 use crate::state::EditorState;
-use me_agent::code_chat::Config;
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
 use winit::keyboard::{KeyCode, ModifiersState};
+
+mod profiles;
 
 const FILE: &str = "editor-preferences.ron";
 const LETTERS: &[KeyCode] = &[
@@ -37,28 +38,33 @@ impl Shortcut {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Copilot { endpoint: String, model: String }
-
-#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-struct Saved { slate: bool, autosave: u64, shortcuts: [Option<char>; 3], copilot: Option<Copilot> }
+struct Saved {
+    slate: bool,
+    autosave: u64,
+    shortcuts: [Option<char>; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    copilot: Option<profiles::LegacyProfile>,
+    copilot_profiles: Vec<profiles::Profile>,
+    copilot_active: Option<u64>,
+}
 
 impl Default for Saved {
     fn default() -> Self {
-        Self { slate: false, autosave: crate::scene_recovery::DEFAULT_INTERVAL.as_secs(), shortcuts: [None; 3], copilot: None }
+        Self { slate: false, autosave: crate::scene_recovery::DEFAULT_INTERVAL.as_secs(), shortcuts: [None; 3], copilot: None,
+            copilot_profiles: Vec::new(), copilot_active: None }
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Preferences {
     saved: Saved,
-    api_key: String,
+    copilot_session: profiles::Session,
     pub(super) tab: Tab,
     pub(super) capture: Option<Shortcut>,
     pub(super) endpoint: String,
     pub(super) model: String,
     pub(super) key_draft: String,
-    pub(super) clear_key: bool,
 }
 
 impl Preferences {
@@ -66,6 +72,7 @@ impl Preferences {
         let saved = dir.and_then(|dir| std::fs::read_to_string(dir.join(FILE)).ok())
             .and_then(|text| ron::from_str::<Saved>(&text).ok()).unwrap_or_default();
         let mut saved = saved;
+        profiles::migrate(&mut saved);
         for i in 0..saved.shortcuts.len() {
             if let Some(key) = saved.shortcuts[i]
                 && (!key.is_ascii_uppercase() || RESERVED.contains(key) || saved.shortcuts[..i].contains(&Some(key))) { saved.shortcuts[i] = None; }
@@ -76,30 +83,14 @@ impl Preferences {
     pub(super) fn begin(&mut self) {
         self.tab = Tab::Projects;
         self.capture = None;
-        self.reset_copilot_draft();
-    }
-
-    fn reset_copilot_draft(&mut self) {
-        self.endpoint = self.saved.copilot.as_ref().map_or_else(String::new, |c| c.endpoint.clone());
-        self.model = self.saved.copilot.as_ref().map_or_else(String::new, |c| c.model.clone());
-        self.key_draft.clear();
-        self.clear_key = false;
+        self.open_copilot_draft(self.saved.copilot_active.or_else(|| self.saved.copilot_profiles.first().map(|profile| profile.id)));
     }
 
     pub(super) fn end(&mut self) {
         self.capture = None;
-        self.key_draft.clear();
-        self.clear_key = false;
+        self.open_copilot_draft(None);
     }
 
-    pub(super) fn field(&mut self, id: &str) -> Option<(&mut String, usize)> {
-        match id {
-            "PrefEndpoint" => Some((&mut self.endpoint, 2048)), "PrefModel" => Some((&mut self.model, 256)),
-            "PrefApiKey" => Some((&mut self.key_draft, 4096)), _ => None,
-        }
-    }
-
-    pub(super) fn has_api_key(&self) -> bool { !self.api_key.is_empty() && !self.clear_key && self.saved.copilot.as_ref().is_some_and(|c| c.endpoint == self.endpoint.trim().trim_end_matches('/')) }
     pub(crate) fn slate(&self) -> bool { self.saved.slate }
     pub(super) fn autosave_label(&self) -> String { match self.saved.autosave { 0 => "Off".into(), value => format!("{value} s") } }
     pub(crate) fn interval(&self) -> Option<Duration> { (self.saved.autosave != 0).then(|| Duration::from_secs(self.saved.autosave)) }
@@ -112,16 +103,9 @@ impl Preferences {
         let letter = letter(code, modifiers)?;
         Shortcut::ALL.iter().find_map(|&(shortcut, _, _)| (self.saved.shortcuts[shortcut as usize] == Some(letter)).then_some(shortcut))
     }
-
-    fn config(&self) -> Result<Config, String> {
-        let Some(copilot) = &self.saved.copilot else { return Config::from_env(); };
-        Config::new(&copilot.endpoint, &copilot.model)?.with_api_key(&self.api_key)
-    }
 }
 
 impl EditorState {
-    pub(crate) fn copilot_config(&self) -> Result<Config, String> { self.external_projects.preferences.config() }
-
     pub(crate) fn log_help_shortcuts(&mut self) {
         let prefs = &self.external_projects.preferences;
         let play = prefs.shortcut_label(Shortcut::Play);
@@ -171,12 +155,15 @@ pub(super) fn capture(ui: &mut State, code: Option<KeyCode>, modifiers: Modifier
 
 pub(super) fn command(name: &str, state: &mut EditorState) -> bool {
     if !matches!(state.external_projects.dialog, Some(Dialog::Settings)) || !name.starts_with("Pref") { return false; }
-    let copilot_busy = state.agent_busy();
     let ui = &mut state.external_projects;
     ui.focus(name);
     ui.error = None;
     ui.preferences.capture = None;
-    if let Some(&(tab, _, _)) = Tab::ALL.iter().find(|&&(_, id, _)| id == name) { ui.preferences.tab = tab; return true; }
+    if let Some(&(tab, _, _)) = Tab::ALL.iter().find(|&&(_, id, _)| id == name) {
+        if tab != Tab::Copilot { ui.preferences.cancel_copilot_probe(); }
+        ui.preferences.tab = tab;
+        return true;
+    }
     if let Some(&(shortcut, _, _)) = Shortcut::ALL.iter().find(|&&(_, id, _)| id == name) { ui.preferences.capture = Some(shortcut); return true; }
     let mut saved = ui.preferences.saved.clone();
     match name {
@@ -185,31 +172,7 @@ pub(super) fn command(name: &str, state: &mut EditorState) -> bool {
             let index = INTERVALS.iter().position(|&value| value == saved.autosave).map_or(0, |i| (i + 1) % INTERVALS.len());
             saved.autosave = INTERVALS[index];
         }
-        "PrefEndpoint" | "PrefModel" | "PrefApiKey" => return true,
-        "PrefClearKey" => { ui.preferences.key_draft.clear(); ui.preferences.clear_key = true; return true; }
-        "PrefCopilotSave" | "PrefCopilotReset" if copilot_busy => { ui.error = Some("Wait for the current Copilot request to finish.".into()); return true; }
-        "PrefCopilotSave" => {
-            let endpoint = ui.preferences.endpoint.trim().trim_end_matches('/').to_owned();
-            let model = ui.preferences.model.trim().to_owned();
-            let key = if !ui.preferences.key_draft.trim().is_empty() {
-                ui.preferences.key_draft.trim().to_owned()
-            } else if ui.preferences.has_api_key() { ui.preferences.api_key.clone() } else { String::new() };
-            if let Err(error) = Config::new(&endpoint, &model).and_then(|c| c.with_api_key(&key)) {
-                ui.error = Some(error);
-                return true;
-            }
-            saved.copilot = Some(Copilot { endpoint, model });
-            ui.error = persist(ui, saved).err();
-            if ui.error.is_none() { ui.preferences.api_key = key; ui.preferences.reset_copilot_draft(); state.agent.ui.code.model = None; }
-            return true;
-        }
-        "PrefCopilotReset" => {
-            saved.copilot = None;
-            ui.error = persist(ui, saved).err();
-            if ui.error.is_none() { ui.preferences.api_key.clear(); ui.preferences.reset_copilot_draft(); state.agent.ui.code.model = None; }
-            return true;
-        }
-        _ => return false,
+        _ => return profiles::command(name, state),
     }
     ui.error = persist(ui, saved).err();
     if name == "PrefAutosave" && ui.error.is_none() {

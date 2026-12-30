@@ -267,6 +267,7 @@ impl EditorState {
     }
 
     pub fn step_agent_if_running(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) -> StepOutcome {
+        self.tick_copilot_probe();
         if !self.agent_busy() || self.agent.ui.approval.is_some() { return StepOutcome::Idle; }
         if self.is_playing {
             self.cancel_agent("Stopped while Play is active.");

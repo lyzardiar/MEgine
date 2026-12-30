@@ -163,3 +163,110 @@ fn top_probe_preferences_copilot_does_not_persist_api_key() {
     assert!(!editor.state.external_projects.preferences.has_api_key());
     assert_eq!(editor.state.copilot_config().unwrap().label(), "test-model · new.example");
 }
+
+fn copilot_field(editor: &mut Workspace, id: &str, value: &str) {
+    editor.click(id);
+    editor.key(KeyCode::KeyA, ModifiersState::CONTROL);
+    assert!(super::super::text(&mut editor.state, value));
+}
+
+#[test]
+fn top_probe_preferences_copilot_profiles_round_trip_and_keep_credentials_separate() {
+    let user = profile();
+    let mut editor = Workspace::new(760.0);
+    restart(&mut editor, user.path());
+    open(&mut editor);
+    editor.size[0] = 360.0;
+    editor.click("PrefCopilot");
+    let tree = editor.tree();
+    let panel = crate::workspace::find_rect(&tree, "ExternalDialog").unwrap();
+    for id in ["PrefCopilotNew", "PrefCopilotTest"] {
+        let rect = crate::workspace::find_rect(&tree, id).unwrap();
+        assert!(rect.x >= panel.x && rect.x + rect.width <= panel.x + panel.width);
+        assert!(rect.y >= panel.y && rect.y + rect.height <= panel.y + panel.height);
+    }
+    editor.click("PrefCopilotNew");
+    copilot_field(&mut editor, "PrefEndpoint", "https://api.example/v1");
+    copilot_field(&mut editor, "PrefModel", "first");
+    copilot_field(&mut editor, "PrefApiKey", "session-fixture-first");
+    editor.click("PrefCopilotSave");
+    assert!(editor.state.external_projects.preferences.has_api_key());
+
+    editor.click("PrefCopilotNew");
+    copilot_field(&mut editor, "PrefEndpoint", "https://api.example/v1");
+    copilot_field(&mut editor, "PrefModel", "second");
+    assert!(!editor.state.external_projects.preferences.has_api_key());
+    copilot_field(&mut editor, "PrefApiKey", "session-fixture-second");
+    editor.click("PrefCopilotSave");
+    assert_eq!(editor.state.copilot_profile_labels(), ["first · api.example", "second · api.example"]);
+    assert_eq!(editor.state.copilot_profile_index(), Some(1));
+
+    editor.click("PrefCopilotPrevious");
+    assert!(editor.state.external_projects.preferences.has_api_key());
+    editor.click("PrefCopilotUse");
+    assert_eq!(editor.state.copilot_profile_index(), Some(0));
+    copilot_field(&mut editor, "PrefApiKey", "session-fixture-unsaved");
+    copilot_field(&mut editor, "PrefEndpoint", "https://api.example/v2");
+    assert!(!editor.state.external_projects.preferences.has_api_key());
+    editor.click("PrefCopilotSave");
+    assert!(!editor.state.external_projects.preferences.has_api_key());
+    editor.click("PrefCopilotNext");
+    assert!(editor.state.external_projects.preferences.has_api_key());
+    assert_eq!(editor.state.select_copilot_profile(1).unwrap().label(), "second · api.example");
+    assert_eq!(editor.state.copilot_profile_index(), Some(1));
+    let saved = fs::read_to_string(user.path().join("editor-preferences.ron")).unwrap();
+    assert!(!saved.contains("session-fixture"));
+    assert!(saved.contains("https://api.example/v1") && saved.contains("https://api.example/v2"));
+
+    editor.key(KeyCode::Escape, ModifiersState::empty());
+    assert!(!editor.state.external_projects.routed());
+    editor.size[0] = 760.0;
+    restart(&mut editor, user.path());
+    assert_eq!(editor.state.copilot_profile_index(), Some(1));
+    open(&mut editor);
+    editor.click("PrefCopilot");
+    assert!(!editor.state.external_projects.preferences.has_api_key());
+    editor.click("PrefCopilotDelete");
+    assert_eq!(editor.state.copilot_profile_labels().len(), 2);
+    editor.click("PrefCopilotKeep");
+    assert_eq!(editor.state.copilot_profile_labels().len(), 2);
+    editor.click("PrefCopilotDelete");
+    editor.click("PrefCopilotConfirmDelete");
+    assert_eq!(editor.state.copilot_profile_labels(), ["first · api.example"]);
+    assert_eq!(editor.state.copilot_profile_index(), None);
+    editor.click("PrefCopilotUse");
+    editor.click("PrefCopilotReset");
+    assert_eq!(editor.state.copilot_profile_labels(), ["first · api.example"]);
+    assert_eq!(editor.state.copilot_profile_index(), None);
+    editor.click("PrefCopilotNext");
+    editor.click("PrefCopilotUse");
+    editor.click("PrefCopilotDelete");
+    editor.click("PrefCopilotConfirmDelete");
+    assert!(editor.state.copilot_profile_labels().is_empty());
+    assert_eq!(editor.state.copilot_profile_index(), None);
+}
+
+#[test]
+fn top_probe_preferences_copilot_saves_inactive_profile_while_chat_runs() {
+    let user = profile();
+    let mut editor = Workspace::new(760.0);
+    restart(&mut editor, user.path());
+    open(&mut editor);
+    editor.click("PrefCopilot");
+    copilot_field(&mut editor, "PrefEndpoint", "https://api.example/v1");
+    copilot_field(&mut editor, "PrefModel", "first");
+    editor.click("PrefCopilotSave");
+
+    editor.state.agent.orchestrator.run_state = me_agent::AgentRunState::Running;
+    editor.click("PrefCopilotNew");
+    copilot_field(&mut editor, "PrefEndpoint", "https://api.example/v2");
+    copilot_field(&mut editor, "PrefModel", "second");
+    assert_eq!(named_label(&editor.tree(), "PrefCopilotSave"), "Save");
+    assert!(crate::workspace::find_rect(&editor.tree(), "PrefCopilotTest").is_some());
+    editor.click("PrefCopilotSave");
+    assert_eq!(editor.state.copilot_profile_index(), Some(0));
+    assert_eq!(editor.state.copilot_profile_labels().len(), 2);
+    assert!(editor.state.select_copilot_profile(1).is_err());
+    assert!(crate::workspace::find_rect(&editor.tree(), "PrefCopilotUse").is_none());
+    assert!(crate::workspace::find_rect(&editor.tree(), "PrefCopilotReset").is_none());
+}

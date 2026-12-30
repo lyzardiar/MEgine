@@ -45,30 +45,65 @@ pub(super) fn discovered(state: &mut EditorState, result: Result<Vec<Model>, Str
     };
 }
 
-pub(super) fn action(state: &mut EditorState, name: &str) -> bool {
+fn reset_provider(state: &mut EditorState) {
     let code = &mut state.agent.ui.code;
-    if let Some(index) = name.strip_prefix("AgentSelectModel_") {
-        if !code.changes.is_empty() { return true; }
-        if let Some(catalog) = &mut code.copilot && let Ok(i) = index.parse::<usize>() && i < catalog.models.len() {
-            catalog.selected = i;
-            state.agent.ui.status.clear();
-        }
-        return true;
-    }
-    if !matches!(name, "AgentProvider" | "AgentUseLocal" | "AgentUseModel" | "AgentUseCopilot") { return false; }
-    if !code.changes.is_empty() { return true; }
-    if name == "AgentProvider" && code.setup {
-        code.setup = false;
-        state.agent.ui.status.clear();
-        return true;
-    }
-    let local = name == "AgentUseLocal" || name == "AgentProvider" && (code.model.is_some() || code.copilot.is_some());
     code.history_start = state.agent.orchestrator.sessions.active().turns.len();
     code.copilot = None;
     code.model = None;
     code.setup = false;
     code.reply = Reply::Answer;
     state.agent.ui.status.clear();
+}
+
+fn use_profile(state: &mut EditorState, result: Result<super::Config, String>) {
+    reset_provider(state);
+    match result {
+        Ok(config) => state.agent.ui.code.model = Some(config),
+        Err(error) => {
+            state.agent.ui.status = error;
+            state.agent.ui.code.setup = true;
+        }
+    }
+}
+
+pub(crate) fn configured_profile_changed(state: &mut EditorState, enabled: bool) {
+    if enabled {
+        let config = state.copilot_config();
+        use_profile(state, config);
+    } else if state.agent.ui.code.model.is_some() || state.agent.ui.code.setup {
+        reset_provider(state);
+        state.agent.ui.status = "Profile cleared. Using local tools.".into();
+    }
+}
+
+pub(super) fn action(state: &mut EditorState, name: &str) -> bool {
+    let profile = name.strip_prefix("AgentSelectProfile_");
+    let model = name.strip_prefix("AgentSelectModel_");
+    if profile.is_none() && model.is_none() && !matches!(name, "AgentProvider" | "AgentUseLocal" | "AgentUseModel" | "AgentUseCopilot") { return false; }
+    if state.copilot_profiles_locked() { return true; }
+    if let Some(index) = profile {
+        if let Ok(i) = index.parse::<usize>() {
+            let config = state.select_copilot_profile(i);
+            use_profile(state, config);
+        }
+        return true;
+    }
+    let code = &mut state.agent.ui.code;
+    if let Some(index) = model {
+        if let Some(catalog) = &mut code.copilot && let Ok(i) = index.parse::<usize>() && i < catalog.models.len() && catalog.selected != i {
+            catalog.selected = i;
+            code.history_start = state.agent.orchestrator.sessions.active().turns.len();
+            state.agent.ui.status.clear();
+        }
+        return true;
+    }
+    let local = name == "AgentUseLocal" || name == "AgentProvider" && (code.setup || code.model.is_some() || code.copilot.is_some());
+    if !local && name != "AgentUseCopilot" {
+        configured_profile_changed(state, true);
+        return true;
+    }
+    reset_provider(state);
+    let code = &mut state.agent.ui.code;
     if name == "AgentUseCopilot" {
         code.copilot = Some(Catalog::default());
         match copilot::models() {
@@ -79,16 +114,8 @@ pub(super) fn action(state: &mut EditorState, name: &str) -> bool {
             }
             Err(error) => state.agent.ui.status = error,
         }
-    } else if local {
-        state.agent.ui.status = "Using local tools.".into();
     } else {
-        match state.copilot_config() {
-            Ok(config) => state.agent.ui.code.model = Some(config),
-            Err(error) => {
-                state.agent.ui.status = error;
-                state.agent.ui.code.setup = true;
-            }
-        }
+        state.agent.ui.status = "Using local tools.".into();
     }
     true
 }

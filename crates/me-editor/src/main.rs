@@ -374,7 +374,7 @@ impl NativeEditorRunner {
             || timeline_panel::preview::current(s).is_some_and(|p| p.running)
             || (!s.is_playing && s.scene_is_2d && s.dock.is_tab_active("scene_view") && !s.tools.frame_dbg.frozen(0)
                 && tile_anim_scene_preview::view_clock(s, &self.app, state::ViewportTab::Scene).is_some())
-            || s.agent_busy() || s.asset_refresh.running() || s.player_build.running()
+            || s.agent_busy() || s.copilot_probe_running() || s.asset_refresh.running() || s.player_build.running()
             || s.code.debugger.reload_pending() || s.code.debugger.paused.is_some()
             || s.tools.frame_dbg.status == tool_state::frame_debugger_actions::Status::Armed
     }

@@ -22,6 +22,8 @@ const TIMEOUT_ERROR: &str = "The model request timed out.";
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
 
+enum RequestKind { Chat, Scene, Probe }
+
 pub struct Config {
     endpoint: Uri,
     model: String,
@@ -81,17 +83,22 @@ impl Config {
     }
 
     fn start_request(&self, messages: Vec<(String, String)>, auth: Option<HeaderValue>) -> Result<Request, String> {
-        self.send(messages, auth, false)
+        self.send(messages, auth, RequestKind::Chat)
+    }
+
+    /// Check that the configured endpoint and model can produce a chat completion.
+    pub fn test_connection(&self) -> Result<Request, String> {
+        self.send(vec![("user".into(), "Reply with OK.".into())], self.auth.clone(), RequestKind::Probe)
     }
 
     /// Only this opt-in path advertises tools. No chat history, scene data or attached code is sent.
     pub fn start_scene(&self, prompt: &str) -> Result<Request, String> {
         if prompt.trim().is_empty() { return Err("Describe a scene action after /scene.".into()); }
         let system = "Choose one local engine tool for this request, or explain what is missing. Scene changes require approval. Never claim a tool ran.";
-        self.send(vec![("system".into(), system.into()), ("user".into(), prompt.into())], self.auth.clone(), true)
+        self.send(vec![("system".into(), system.into()), ("user".into(), prompt.into())], self.auth.clone(), RequestKind::Scene)
     }
 
-    fn send(&self, messages: Vec<(String, String)>, auth: Option<HeaderValue>, scene_tools: bool) -> Result<Request, String> {
+    fn send(&self, messages: Vec<(String, String)>, auth: Option<HeaderValue>, kind: RequestKind) -> Result<Request, String> {
         const TOO_LARGE: &str = "The conversation exceeds the model request size limit.";
         if messages.is_empty() { return Err("Add a message before starting a model request.".into()); }
         let mut remaining = MAX_REQUEST_BYTES;
@@ -102,7 +109,7 @@ impl Config {
             payload_messages.push(json!({ "role": role, "content": content }));
         }
         let mut payload = json!({ "messages": payload_messages, "model": self.model, "stream": false });
-        if scene_tools {
+        if matches!(kind, RequestKind::Scene) {
             payload["tools"] = scene::tools();
             payload["parallel_tool_calls"] = json!(false);
         }
@@ -114,7 +121,7 @@ impl Config {
         let (send, receive) = mpsc::channel();
         std::thread::Builder::new().name("me-copilot-http".into()).spawn(move || {
             if worker_cancelled.load(Ordering::Relaxed) { return; }
-            let result = request_completion(endpoint, payload, auth, &worker_cancelled, scene_tools);
+            let result = request_completion(endpoint, payload, auth, &worker_cancelled, kind);
             if !worker_cancelled.load(Ordering::Relaxed) { let _ = send.send(result); }
         }).map_err(|_| "Could not start the model request.")?;
         Ok(Request { receive: Some(receive), cancelled, deadline: Instant::now() + TIMEOUT, deltas: None, partial: String::new() })
@@ -161,17 +168,31 @@ impl Drop for Request {
     fn drop(&mut self) { self.cancelled.store(true, Ordering::Relaxed); }
 }
 
-fn request_completion(endpoint: Uri, payload: Vec<u8>, auth: Option<HeaderValue>, cancelled: &AtomicBool, scene_tools: bool) -> Result<Completion, String> {
+fn status_error(status: u16, authenticated: bool) -> String {
+    let detail = match status {
+        401 if authenticated => "The supplied API key was rejected.",
+        401 => "No API key was provided.",
+        403 => "Access to the API endpoint or model was denied.",
+        404 => "Check the API base URL and model ID.",
+        429 => "The rate limit was reached. Try again later.",
+        500..=599 => "The model service failed. Try again later.",
+        _ => return format!("The model API returned HTTP {status}."),
+    };
+    format!("The model API returned HTTP {status}. {detail}")
+}
+
+fn request_completion(endpoint: Uri, payload: Vec<u8>, auth: Option<HeaderValue>, cancelled: &AtomicBool, kind: RequestKind) -> Result<Completion, String> {
     let config = ureq::Agent::config_builder().proxy(None).max_redirects(0).https_only(endpoint.scheme_str() == Some("https"))
         .timeout_connect(Some(Duration::from_secs(8))).timeout_global(Some(TIMEOUT)).http_status_as_error(false).build();
     let agent = ureq::Agent::new_with_config(config);
     let mut request = agent.post(endpoint).header(header::CONTENT_TYPE, "application/json").header(header::ACCEPT, "application/json");
+    let authenticated = auth.is_some();
     if let Some(auth) = auth { request = request.header(header::AUTHORIZATION, auth); }
     let mut response = request.send(payload.as_slice()).map_err(|error| match error {
         ureq::Error::Timeout(_) => TIMEOUT_ERROR,
-        _ => "Could not connect to the model API or send the request.",
+        _ => "Could not connect to the model API. Check the API base URL and network connection.",
     })?;
-    if !response.status().is_success() { return Err(format!("The model API returned HTTP {}.", response.status().as_u16())); }
+    if !response.status().is_success() { return Err(status_error(response.status().as_u16(), authenticated)); }
 
     let mut reader = response.body_mut().as_reader().take((MAX_REPLY_BYTES + 1) as u64);
     let mut body = Vec::new();
@@ -186,11 +207,11 @@ fn request_completion(endpoint: Uri, payload: Vec<u8>, auth: Option<HeaderValue>
     let reply: Value = serde_json::from_slice(&body).map_err(|_| "The model API returned an invalid JSON reply.")?;
     let message = &reply["choices"][0]["message"];
     if !message["tool_calls"].is_null() && !message["tool_calls"].as_array().is_some_and(Vec::is_empty) {
-        if !scene_tools { return Err("Tool calls are disabled for code chat.".into()); }
+        if !matches!(kind, RequestKind::Scene) { return Err("Tool calls are disabled for code chat.".into()); }
         return scene::parse(&message["tool_calls"]).map(Completion::Scene);
     }
-    message["content"].as_str().filter(|text| !text.trim().is_empty()).map(|s| Completion::Text(s.to_owned()))
-        .ok_or_else(|| "The model API returned no chat message.".into())
+    let text = message["content"].as_str().filter(|text| !text.trim().is_empty()).ok_or("The model API returned no chat message.")?;
+    Ok(Completion::Text(if matches!(kind, RequestKind::Probe) { "Connection successful.".into() } else { text.to_owned() }))
 }
 
 #[cfg(test)]

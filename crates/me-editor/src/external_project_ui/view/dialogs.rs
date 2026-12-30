@@ -10,6 +10,7 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
     }.min((width - 32.0).max(0.0));
     let height_modal = match dialog {
         Dialog::Pending if ui.ui().opening_creator() => 230.0,
+        Dialog::Settings if ui.ui().preferences.tab == preferences::Tab::Copilot => 432.0,
         Dialog::Settings => 328.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
         Dialog::Rejected => 270.0, Dialog::Choice { matches, .. } => 154.0 + matches.len().min(8) as f32 * ROW,
         Dialog::ProbeReport => 560.0,
@@ -185,7 +186,7 @@ fn error(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, y: f32) {
 fn settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32) {
     use preferences::{Shortcut, Tab};
     heading(ui, panel, width, "Preferences");
-    ui.label(panel, "ExternalUserScope", "User settings \u{00b7} All projects", [width - 197.0, 6.0, 184.0, ROW], pk::TEXT, 12.0);
+    if width >= 300.0 { ui.label(panel, "ExternalUserScope", "User settings \u{00b7} All projects", [width - 197.0, 6.0, 184.0, ROW], pk::TEXT, 12.0); }
     let tab = ui.ui().preferences.tab;
     let button_w = ((width - 44.0) * 0.25).min(124.0);
     for (index, (target, id, label)) in Tab::ALL.into_iter().enumerate() {
@@ -211,8 +212,14 @@ fn settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32) {
         Tab::Copilot => copilot_settings(ui, panel, width),
     }
     error(ui, panel, width, height - 75.0);
-    if tab == Tab::Projects && ui.ui().retry_setting.is_some() { footer(ui, panel, width, height, &[("ExternalSettingsRetry", "Retry", 80.0), ("ExternalCancel", "Close", 80.0)]); }
-    else { footer(ui, panel, width, height, &[("ExternalCancel", "Close", 80.0)]); }
+    let close = ("ExternalCancel", "Close", 80.0);
+    match tab {
+        Tab::Projects if ui.ui().retry_setting.is_some() => footer(ui, panel, width, height, &[("ExternalSettingsRetry", "Retry", 80.0), close]),
+        Tab::Copilot if ui.ui().preferences.profile_position().3 && !ui.state.copilot_profiles_locked() => {
+            footer(ui, panel, width, height, &[("PrefCopilotReset", "Use environment", 112.0), close]);
+        }
+        _ => footer(ui, panel, width, height, &[close]),
+    }
 }
 
 fn project_settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32) {
@@ -236,29 +243,67 @@ fn setting_button(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, y: f32, id: &str
 
 fn copilot_settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32) {
     let prefs = &ui.ui().preferences;
+    let (index, count, active, has_default) = prefs.profile_position();
+    let confirm_delete = prefs.confirming_profile_delete();
+    let locked = ui.state.copilot_profiles_locked();
+    let (probe_status, testing) = prefs.copilot_probe_status();
     let endpoint = prefs.endpoint.clone();
     let model = prefs.model.clone();
     let masked = "•".repeat(prefs.key_draft.chars().count().min(28));
-    let key_status = if prefs.has_api_key() { "Session key set" } else { "Optional · session only" };
+    let has_key = prefs.has_api_key();
+    let key_status = if has_key { "Session key set" } else { "Enter a session key (optional)" };
+    let profile_status = match index {
+        Some(index) => format!("Profile {} of {count}{}", index + 1, if active { " · Default" } else if !has_default { " · Environment default" } else { "" }),
+        None if !has_default && count == 0 => "Default: Environment settings".into(),
+        None if !has_default => "New profile · Environment default".into(),
+        None => "New profile".into(),
+    };
+    ui.label(panel, "PrefCopilotProfileState", profile_status, [13.0, 74.0, width - 26.0, ROW], pk::HI, 13.0);
+    if index.is_some_and(|index| index > 0) || (index.is_none() && count > 1) {
+        ui.button(panel, "PrefCopilotPrevious", "Previous", [13.0, 101.0, 69.0, 28.0], false);
+    }
+    if index.map_or(count > 0, |index| index + 1 < count) {
+        ui.button(panel, "PrefCopilotNext", "Next", [88.0, 101.0, 56.0, 28.0], false);
+    }
+    ui.button(panel, "PrefCopilotNew", "New profile", [width - 101.0, 101.0, 88.0, 28.0], false);
+    let field_x = if width < 360.0 { 93.0 } else { 118.0 };
     for (i, (id, label, value, placeholder)) in [
         ("PrefEndpoint", "API endpoint", endpoint, "https://provider.example/v1"),
         ("PrefModel", "Model", model, "Model ID"),
         ("PrefApiKey", "API key", masked, key_status),
     ].into_iter().enumerate() {
-        let y = 80.0 + i as f32 * 36.0;
-        ui.label(panel, &format!("{id}Label"), label, [13.0, y + 2.0, 100.0, ROW], pk::TEXT, 13.0);
+        let y = 137.0 + i as f32 * 34.0;
+        ui.label(panel, &format!("{id}Label"), label, [13.0, y + 2.0, field_x - 17.0, ROW], pk::TEXT, 13.0);
         let focused = ui.ui().focus == id;
         let ime_preedit = if focused && id != "PrefApiKey" { ui.ui().ime_preedit.clone() } else { String::new() };
         ui.ui().focus_order.borrow_mut().push(id.into());
         let input = ui.node(panel, id, WidgetKind::TextInput { value, placeholder: placeholder.into(), focused, ime_preedit },
-            [118.0, y, width - 131.0, 28.0], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT, border_width: 1.0,
+            [field_x, y, width - field_x - 13.0, 28.0], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT, border_width: 1.0,
                 border_color: if focused { pk::SEL_BORDER } else { pk::LINE }, corner_radius: 3.0, padding: 7.0, ..Default::default() });
         if let Some(node) = ui.tree.get_mut(input) { node.accessible_label = Some(label.into()); }
     }
-    ui.label(panel, "PrefProviderHelp", "Compatible API only. Choose GitHub Copilot in Chat.", [13.0, 224.0, width - 26.0, ROW], pk::TEXT, 12.0);
-    ui.button(panel, "PrefCopilotSave", "Apply", [13.0, 190.0, 72.0, 28.0], false);
-    ui.button(panel, "PrefClearKey", "Clear key", [91.0, 190.0, 85.0, 28.0], false);
-    ui.button(panel, "PrefCopilotReset", "Use environment settings", [182.0, 190.0, 164.0, 28.0], false);
+    if confirm_delete {
+        ui.label(panel, "PrefCopilotDeletePrompt", "Delete this profile?", [13.0, 243.0, width - 149.0, ROW], pk::WARN, 12.0);
+        ui.button(panel, "PrefCopilotKeep", "Keep", [width - 130.0, 241.0, 52.0, 28.0], false);
+        ui.button(panel, "PrefCopilotConfirmDelete", "Delete", [width - 72.0, 241.0, 59.0, 28.0], false);
+    } else {
+        if locked && active {
+            ui.label(panel, "PrefCopilotLocked", "Finish the request or review pending changes.", [13.0, 243.0, width - 26.0, ROW], pk::TEXT, 12.0);
+        } else {
+            ui.button(panel, "PrefCopilotSave", if locked { "Save" } else { "Apply & Use" }, [13.0, 241.0, 85.0, 28.0], true);
+        }
+        if index.is_some() && !active && !locked { ui.button(panel, "PrefCopilotUse", "Use saved", [104.0, 241.0, 70.0, 28.0], false); }
+        if index.is_some() && (!locked || (!active && count > 1)) { ui.button(panel, "PrefCopilotDelete", "Delete…", [width - 70.0, 241.0, 57.0, 28.0], false); }
+    }
+    if has_key && !confirm_delete { ui.button(panel, "PrefClearKey", "Clear key", [width - 77.0, 276.0, 64.0, 28.0], false); }
+    if testing { ui.button(panel, "PrefCopilotCancelTest", "Cancel test", [13.0, 276.0, 114.0, 28.0], false); }
+    else { ui.button(panel, "PrefCopilotTest", "Send test request", [13.0, 276.0, 114.0, 28.0], false); }
+    ui.label(panel, "PrefCopilotTestHelp", "Sends a short chat request to this endpoint.", [13.0, 305.0, width - 26.0, ROW], pk::TEXT, 12.0);
+    if !probe_status.is_empty() {
+        ui.label(panel, "PrefCopilotTestStatus", probe_status, [13.0, 329.0, width - 26.0, ROW], pk::HI, 12.0);
+    } else {
+        ui.label(panel, "PrefCopilotKeyHelp", "Compatible API · Session-only keys", [13.0, 329.0, width - 26.0, ROW], pk::TEXT, 12.0);
+    }
 }
 
 fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folder) {

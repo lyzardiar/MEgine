@@ -10,7 +10,7 @@ mod suggest;
 pub(crate) use review::Change;
 pub(super) use review::{current, current_mut, decide, decide_hunk};
 pub(crate) use prompt::{insert_prompt, place_prompt, prompt_selection};
-pub(crate) use providers::{copilot_enabled, copilot_index, copilot_label, copilot_models};
+pub(crate) use providers::{configured_profile_changed, copilot_enabled, copilot_index, copilot_label, copilot_models};
 pub(super) use prompt::prompt_key;
 #[cfg(test)]
 mod tests;
@@ -249,6 +249,7 @@ pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(),
     if code.copilot.is_some() && command == "/scene" {
         return Some(Err("Scene tools are disabled in GitHub Copilot. Choose a configured endpoint for /scene.".into()));
     }
+    if code.setup { return Some(Err("Choose a configured model or Local tools before sending.".into())); }
     if local && command == "/complete" { return Some(Err("Choose Use model for AI suggestions. Ctrl+Space works offline.".into())); }
     if local && !matches!(command, "/explain" | "/review" | "/fix") { return None; }
     let can_edit = editing(state.agent.orchestrator.sessions.active().mode);
