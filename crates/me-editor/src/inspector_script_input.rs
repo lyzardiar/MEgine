@@ -13,13 +13,19 @@ use winit::keyboard::KeyCode;
 #[path = "script_context_guard.rs"]
 mod script_context_guard;
 
-enum Choice { Empty, Create, None, Asset(PathBuf), Data(me_base::AssetGuid, String), Entity(Entity), TypeScript(usize) }
+enum Choice { Empty, Create, None, Asset(PathBuf), Data(me_base::AssetGuid, String), Entity(Entity), Component(Entity), TypeScript(usize) }
 
 struct Row {
     id: String,
     text: String,
     detail: String,
     choice: Choice,
+}
+
+impl Row {
+    fn component_entity(&self) -> Option<Entity> {
+        if let Choice::Component(entity) = self.choice { Some(entity) } else { None }
+    }
 }
 
 const POPUP_ROWS: usize = 9;
@@ -49,7 +55,7 @@ pub(crate) fn open_typescript(state: &mut EditorState, output: &str, anchor: &st
     state.open_menu = OpenMenu::ScriptAssetPick;
     state.script_ui.popup = Some(script_ui::Popup {
         picker: Picker::TypeScript, data: None, modules: Some(modules), anchor: anchor.into(), entity, slot,
-        field: None, query: String::new(), scroll: 0, selected: 0,
+        field: None, query: String::new(), scroll: 0, selected: 0, keyboard_entity: Default::default(),
     });
     state.focused_input = FocusedInput::ScriptMenuSearch;
 }
@@ -89,13 +95,18 @@ fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
             }
         }
     } else if picker == Picker::Entity {
+        let Some((declared, _)) = popup.field.as_ref().and_then(|target| actions::field(state, app, target)) else { return out };
+        if declared.field_type != me_script::ScriptFieldType::Entity { return out; }
         let mut entities: Vec<_> = app.world.query::<(Entity, &me_scene::SceneName)>().iter(&app.world)
-            .filter(|&(entity, _)| actions::scene_owner(app, entity))
+            .filter(|&(entity, _)| actions::scene_owner(app, entity) && declared.component_type.is_none_or(|component| actions::has_component(app, entity, component)))
             .map(|(entity, name)| (entity, name.0.clone(), me_scene::record_id(&app.world, entity))).collect();
         entities.sort_by(|(a, an, ai), (b, bn, bi)| an.cmp(bn).then(ai.cmp(bi)).then(a.to_bits().cmp(&b.to_bits())));
         for (entity, name, stable_id) in entities {
             let detail = format!("#{stable_id}");
-            if matches(&name, &detail) { out.push(Row { id: format!("ScriptPick_Entity_{}", entity.to_bits()), text: name, detail, choice: Choice::Entity(entity) }); }
+            if matches(&name, &detail) {
+                let choice = if declared.component_type.is_some() { Choice::Component(entity) } else { Choice::Entity(entity) };
+                out.push(Row { id: format!("ScriptPick_Entity_{}", entity.to_bits()), text: name, detail, choice });
+            }
         }
     } else {
         let mut entries: Vec<_> = state.asset_index.iter().enumerate().filter(|(_, entry)| {
@@ -153,6 +164,10 @@ fn apply_choice(state: &mut EditorState, app: &mut App, choice: Choice, copy_loc
         (Picker::Script, Choice::Asset(path)) => assets::attach(state, app, popup.entity, Some(popup.slot), &path),
         (Picker::Script, Choice::None) => actions::swap_script(state, app, popup.entity, popup.slot, None, String::new()),
         (Picker::Entity, Choice::Entity(entity)) => if let Some(target) = popup.field { assets::assign_entity(state, app, &target, Some(entity)); },
+        (Picker::Entity, Choice::Component(entity)) => if let Some(target) = popup.field
+            && actions::field(state, app, &target).is_some_and(|(field, _)| field.component_type.is_some()) {
+            assets::assign_entity(state, app, &target, Some(entity));
+        },
         (Picker::Entity, Choice::None) => if let Some(target) = popup.field { assets::assign_entity(state, app, &target, None); },
         (Picker::Asset, Choice::Data(guid, path)) => if let Some(target) = popup.field {
             actions::set_field(state, app, &target, Some(me_script::ScriptFieldValue::AssetRef { guid: Some(guid), path }), "set_script_field");
@@ -225,10 +240,14 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
     let search = kit::search_box(tree, "ScriptMenuSearchInput", &popup.query, hint, true, &state.ime_preedit);
     tree.add_child(header, search);
     tree.add_child(panel, header);
+    if popup.keyboard_entity.get().is_none() && (offset..offset + shown).contains(&popup.selected) {
+        popup.keyboard_entity.set(rows.get(popup.selected).and_then(Row::component_entity));
+    }
     for (index, row) in rows.iter().enumerate().skip(offset).take(POPUP_ROWS) {
         let control = kit::row(tree, &row.id, 24.0, 4.0, [6.0; 2]);
         let style = tree.get(control).unwrap().style;
-        tree.set_style(control, UiStyle { fill_color: if state.hovered == row.id || popup.selected == index { pk::HOVER } else { pk::CLEAR }, border_color: pk::INPUT_BORDER, border_width: if matches!(row.choice, Choice::Create) { 1.0 } else { 0.0 }, ..style });
+        let selected = popup.keyboard_entity.get().map_or(popup.selected == index, |entity| row.component_entity() == Some(entity));
+        tree.set_style(control, UiStyle { fill_color: if state.hovered == row.id || selected { pk::HOVER } else { pk::CLEAR }, border_color: pk::INPUT_BORDER, border_width: if matches!(row.choice, Choice::Create) { 1.0 } else { 0.0 }, ..style });
         let title = kit::text_grow(tree, format!("{}::label", row.id), &row.text, 12.0, pk::HI, me_ui::FontKind::Sans);
         let detail = kit::text(tree, format!("{}::path", row.id), &row.detail, 10.0, pk::MUTED, me_ui::FontKind::Sans, Some((w * 0.4).min(if typescript { 214.0 } else { 120.0 })));
         tree.add_child(control, title);
@@ -278,6 +297,7 @@ pub(crate) fn update_search(state: &mut EditorState, text: &str) {
         popup.query.push_str(text);
         popup.selected = 0;
         popup.scroll = 0;
+        popup.keyboard_entity.set(None);
     }
 }
 
@@ -413,18 +433,23 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, ctrl: b
                 if line.len() <= 4096 { update_search(state, line.trim()); }
                 else { state.status_message = "Paste a single script location or a shorter log line.".into(); }
             }
-            KeyCode::Backspace => if let Some(popup) = state.script_ui.popup.as_mut() { popup.query.pop(); popup.selected = 0; popup.scroll = 0; },
+            KeyCode::Backspace => if let Some(popup) = state.script_ui.popup.as_mut() { popup.query.pop(); popup.selected = 0; popup.scroll = 0; popup.keyboard_entity.set(None); },
             KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Tab => {
-                let count = choices(state, app).len();
+                let rows = choices(state, app);
                 if let Some(popup) = state.script_ui.popup.as_mut() {
                     let backwards = code == KeyCode::ArrowUp || code == KeyCode::Tab && shift;
-                    popup.selected = popup.selected.saturating_add_signed(if backwards { -1 } else { 1 }).min(count.saturating_sub(1));
+                    let selected = popup.keyboard_entity.get().and_then(|entity| rows.iter().position(|row| row.component_entity() == Some(entity))).unwrap_or(popup.selected);
+                    popup.selected = selected.saturating_add_signed(if backwards { -1 } else { 1 }).min(rows.len().saturating_sub(1));
                     popup.scroll = popup.scroll.max(popup.selected.saturating_sub(POPUP_ROWS - 1)).min(popup.selected);
+                    popup.keyboard_entity.set(rows.get(popup.selected).and_then(Row::component_entity));
                 }
             }
             KeyCode::Enter => {
-                let index = state.script_ui.popup.as_ref().map_or(0, |popup| popup.selected);
-                if let Some(row) = choices(state, app).into_iter().nth(index) { apply_choice(state, app, row.choice, ctrl); }
+                if let Some(popup) = state.script_ui.popup.as_ref() {
+                    let index = popup.selected;
+                    if let Some(entity) = popup.keyboard_entity.get() { apply_choice(state, app, Choice::Component(entity), ctrl); }
+                    else if let Some(row) = choices(state, app).into_iter().nth(index) { apply_choice(state, app, row.choice, ctrl); }
+                }
             }
             _ => return false,
         }

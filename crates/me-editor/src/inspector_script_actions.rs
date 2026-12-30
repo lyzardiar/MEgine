@@ -6,7 +6,7 @@ use me_app::App;
 use me_base::AssetGuid;
 use me_ecs::{Entity, LocalTransform};
 use me_scene::{SceneOp, TransactionBatch};
-use me_script::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldSchema, ScriptFieldType, ScriptFieldValue as Value, ScriptSchema, ScriptSlot};
+use me_script::{ScriptComponentType, ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldSchema, ScriptFieldType, ScriptFieldValue as Value, ScriptSchema, ScriptSlot};
 use std::time::Instant;
 
 impl FieldTarget {
@@ -128,6 +128,7 @@ pub(crate) fn set_field(state: &mut EditorState, app: &mut App, target: &FieldTa
     if state.is_playing && slot(app, target.entity, target.slot).and_then(|slot| saved(slot, &target.name)).is_some_and(|value| ScriptFieldType::of(value) != declared.field_type) { return; }
     if value.as_ref().is_some_and(|value| ScriptFieldType::of(value) != declared.field_type) { return; }
     if value.is_some() && slot(app, target.entity, target.slot).and_then(|slot| saved(slot, &target.name)) == value.as_ref() { return; }
+    if let (Some(component), Some(value)) = (declared.component_type, &value) && !require_component_reference(state, app, component, value) { return; }
     let value = value.filter(|value| *value != declared.default);
     edit_slot(state, app, target.entity, target.slot, label, |slots, index| write_value(&mut slots[index], &target.name, value));
 }
@@ -319,7 +320,7 @@ pub(crate) fn open_picker(state: &mut EditorState, app: &App, picker: Picker, an
     } else { None };
     state.close_menus();
     state.open_menu = if picker == Picker::Entity { OpenMenu::ScriptEntityPick } else { OpenMenu::ScriptAssetPick };
-    state.script_ui.popup = Some(Popup { picker, data, modules: None, anchor: anchor.into(), entity, slot, field, query: String::new(), scroll: 0, selected: 0 });
+    state.script_ui.popup = Some(Popup { picker, data, modules: None, anchor: anchor.into(), entity, slot, field, query: String::new(), scroll: 0, selected: 0, keyboard_entity: Default::default() });
     state.focused_input = FocusedInput::ScriptMenuSearch;
 }
 
@@ -352,6 +353,26 @@ fn reference_entity(app: &App, reference: ScriptEntityRef) -> Option<Entity> {
 
 pub(crate) fn entity_ref(app: &App, reference: ScriptEntityRef) -> Option<Entity> { reference_entity(app, reference) }
 
+pub(super) fn has_component(app: &App, entity: Entity, component: ScriptComponentType) -> bool {
+    match component {
+        ScriptComponentType::CharacterController3D => app.world.get::<me_physics::CharacterController3D>(entity).is_some(),
+    }
+}
+
+pub(super) fn require_component_reference(state: &mut EditorState, app: &App, component: ScriptComponentType, value: &Value) -> bool {
+    let kind = component.as_str();
+    state.status_message = match value {
+        Value::EntityRef(ScriptEntityRef::Unassigned) => return true,
+        Value::EntityRef(reference) => match reference_entity(app, *reference) {
+            Some(entity) if has_component(app, entity, component) => return true,
+            Some(entity) => format!("Missing Component ({kind}) on {}", entity_name(app, entity)),
+            None => format!("Missing Entity for {kind} reference"),
+        },
+        _ => format!("Expected a {kind} reference"),
+    };
+    false
+}
+
 pub(crate) fn slot_action(state: &mut EditorState, app: &mut App, entity: Entity, id: u32, action: &str) {
     let Some(slot) = slot(app, entity, id).cloned() else { return };
     match action {
@@ -361,12 +382,12 @@ pub(crate) fn slot_action(state: &mut EditorState, app: &mut App, entity: Entity
         "Copy" => state.script_ui.copied = Some(slot),
         "PasteNew" => if let Some(mut copied) = state.script_ui.copied.clone() {
             let mut fields = std::mem::take(&mut copied.fields);
-            if !super::script_data::prepare_paste(state, &copied, &mut fields) { return; }
+            if !super::script_data::prepare_paste(state, app, &copied, &mut fields) { return; }
             copied.fields = fields;
             add_slot(state, app, entity, copied);
         }
         "PasteValues" if !state.is_playing => if let Some(mut copied) = state.script_ui.copied.clone() {
-            if !super::script_data::prepare_paste(state, &slot, &mut copied.fields) { return; }
+            if !super::script_data::prepare_paste(state, app, &slot, &mut copied.fields) { return; }
             edit_slot(state, app, entity, id, "paste_script_values", |slots, i| {
                 for field in copied.fields { write_value(&mut slots[i], &field.name, Some(field.value)); }
             });

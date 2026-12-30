@@ -1,6 +1,7 @@
 //! Script field binding. A picker freezes GUIDs when opened. Commits recheck the current project.
 use super::{script_actions, script_assets};
 use crate::state::EditorState;
+use me_app::App;
 use me_asset::project_data::typed;
 use me_base::AssetGuid;
 use me_script::{ScriptFieldEntry, ScriptFieldValue as Value, ScriptSlot};
@@ -81,13 +82,15 @@ pub(super) fn accept(state: &mut EditorState, schema: &str, value: &mut Value) -
     true
 }
 
-// Validate the whole paste before adding any undo operation. A copied GUID can have moved.
-pub(super) fn prepare_paste(state: &mut EditorState, target: &ScriptSlot, fields: &mut [ScriptFieldEntry]) -> bool {
+// Validate the whole paste before adding any undo operation.
+pub(super) fn prepare_paste(state: &mut EditorState, app: &App, target: &ScriptSlot, fields: &mut [ScriptFieldEntry]) -> bool {
     if state.is_playing { return false; }
     let Some(schema) = script_actions::schema(state, target) else { return true };
     let mut refreshed = false;
     for field in fields {
-        let Some(expected) = schema.fields.iter().find(|decl| decl.name == field.name).and_then(|decl| decl.data_schema.as_deref()) else { continue };
+        let Some(declared) = schema.fields.iter().find(|decl| decl.name == field.name) else { continue };
+        if let Some(component) = declared.component_type && !script_actions::require_component_reference(state, app, component, &field.value) { return false; }
+        let Some(expected) = declared.data_schema.as_deref() else { continue };
         if !refreshed {
             state.script_ui.data_catalog.refresh(state);
             refreshed = true;

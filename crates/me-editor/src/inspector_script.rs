@@ -259,7 +259,8 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
     } else { parent };
     let narrow = width < 260.0;
     let axes: &[f32] = match value { Value::Vec2(values) => values, Value::Vec3(values) => values, _ => &[] };
-    let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), name, field.data_schema.as_deref().unwrap_or(field.field_type.as_str()), narrow, changed, if narrow && !axes.is_empty() { 22.0 * axes.len() as f32 + (axes.len() - 1) as f32 * 2.0 } else { 24.0 });
+    let kind = field.data_schema.as_deref().or_else(|| field.component_type.map(|component| component.as_str())).unwrap_or(field.field_type.as_str());
+    let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), name, kind, narrow, changed, if narrow && !axes.is_empty() { 22.0 * axes.len() as f32 + (axes.len() - 1) as f32 * 2.0 } else { 24.0 });
     let target = FieldTarget { entity, slot: id, name: name.clone(), axis: None };
     let input = target.id();
     let authored = actions::scene_owner(app, entity) && !(state.is_playing && field.data_schema.is_some());
@@ -300,15 +301,18 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
             Value::EntityRef(reference) => {
                 let entity = actions::entity_ref(app, *reference);
                 let stable = match reference { ScriptEntityRef::Unassigned => None, ScriptEntityRef::Entity(id) | ScriptEntityRef::Missing(id) | ScriptEntityRef::Bound { stable_id: id, .. } => Some(*id) };
+                let missing_component = entity.is_some_and(|entity| field.component_type.is_some_and(|component| !actions::has_component(app, entity, component)));
                 let text = match (entity, stable) {
+                    (Some(_), Some(id)) if missing_component => format!("Missing Component ({kind}, stable #{id})"),
+                    (Some(entity), Some(id)) if field.component_type.is_some() => format!("{} (#{id}) · {kind}", actions::entity_name(app, entity)),
                     (Some(entity), _) => format!("{} (#{})", actions::entity_name(app, entity), me_scene::record_id(&app.world, entity)),
                     (_, Some(id)) => format!("Missing Entity (stable #{id})"),
-                    _ => "None (Entity)".into(),
+                    _ => format!("None ({})", field.component_type.map_or("Entity", |component| component.as_str())),
                 };
                 if editable && !state.locked_entities.contains(&target.entity.to_bits()) {
                     tree.get_mut(row).unwrap().name = assets::entity_drop_marker(target.entity);
                 }
-                picker(tree, state, row, &format!("ScriptField_Entity_{id}_{name}"), &text, stable.is_some() && entity.is_none(), editable, Some(ic::CROSSHAIR));
+                picker(tree, state, row, &format!("ScriptField_Entity_{id}_{name}"), &text, missing_component || stable.is_some() && entity.is_none(), editable, Some(ic::CROSSHAIR));
                 locate(tree, entity.is_some());
             }
             Value::AssetRef { guid, path } => {

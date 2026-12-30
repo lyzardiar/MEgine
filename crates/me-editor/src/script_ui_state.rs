@@ -50,6 +50,7 @@ pub(crate) struct Popup {
     pub query: String,
     pub scroll: usize,
     pub selected: usize,
+    pub(super) keyboard_entity: Cell<Option<Entity>>,
 }
 
 #[derive(Default)]
