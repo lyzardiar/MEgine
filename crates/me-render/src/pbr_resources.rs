@@ -147,14 +147,17 @@ mod tests {
     #[cfg(feature = "surface-shader")]
     #[test]
     fn custom_surface_hook_validates_for_both_forward_backends() {
+        use me_asset::surface_shader::graph::{Graph, compile_graph};
         let program = me_asset::surface_shader::Program::compile(
             "const RED = 0.7; @fragment fn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(RED, uv.x, 0.0, 0.0); }",
         ).unwrap();
-        for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
-            let source = super::pbr_forward_with_surface(backend, program.hook());
-            let module = wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{backend:?}: {}", error.emit_to_string(&source)));
-            Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
-                .unwrap_or_else(|error| panic!("{backend:?}: {}", error.emit_to_string(&source)));
+        for program in [program, compile_graph(&Graph::default()).unwrap().program] {
+            for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
+                let source = super::pbr_forward_with_surface(backend, program.hook());
+                let module = wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{backend:?}: {}", error.emit_to_string(&source)));
+                Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
+                    .unwrap_or_else(|error| panic!("{backend:?}: {}", error.emit_to_string(&source)));
+            }
         }
     }
 

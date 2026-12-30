@@ -19,6 +19,7 @@ use std::{
 
 pub(crate) const VIEW_ID: u32 = 319;
 const GRID_ID: u32 = 320;
+pub(crate) mod graph;
 mod grid;
 pub(crate) use grid::attach_grid_tile;
 
@@ -147,6 +148,7 @@ fn read(state: &EditorState, path: &Path) -> Result<(String, File), String> {
 pub(crate) struct Authoring {
     session: Option<Session>,
     grid: Option<grid::Compiled>,
+    graph: Option<graph::Document>,
 }
 
 struct Session {
@@ -211,7 +213,16 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut me_app::App) 
     let Some(path) = state.selected_asset.clone().filter(|path| supports(path)) else {
         return true;
     };
-    if state.inspector_locked || state.code.debugger.paused.is_some() {
+    if graph::active(state) || state.inspector_locked || state.code.debugger.paused.is_some() {
+        return true;
+    }
+    if id == control("Graph", &path) {
+        if let Err(error) = graph::open(state, &path) {
+            state.log("WARN", &error);
+            let mut session = Session::new(path, state.project_root.clone(), state.assets_root.clone());
+            session.error = Some(error);
+            state.surface_preview.session = Some(session);
+        }
         return true;
     }
     if id == control("Edit", &path) {
@@ -255,6 +266,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut me_app::App) 
 #[derive(Default)]
 pub(crate) struct Renderer {
     loaded: Option<PathBuf>,
+    graph_key: Option<[u8; 32]>,
     current: Option<OffscreenCaptureTarget>,
     blitter: Option<ViewportBlitRenderer>,
     covers: Vec<UiRect>,
@@ -292,6 +304,7 @@ impl Renderer {
         state: &mut EditorState,
         format: wgpu::TextureFormat,
     ) {
+        if self.prepare_graph(gpu, state, format) { return; }
         if state
             .surface_preview
             .grid
@@ -493,6 +506,7 @@ pub(crate) fn build(
     );
     tree.add_child(content, info);
     for (action, label) in [
+        ("Graph", "Open Graph"),
         ("Edit", "Edit WGSL"),
         ("Compile", "Compile Preview"),
         (

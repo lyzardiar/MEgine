@@ -524,7 +524,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
 
 impl NativeEditorRunner {
     fn request_close(&mut self, event_loop: &ActiveEventLoop) {
-        if self.editor_state.external_projects.block_link_exit() {
+        if surface_preview::graph::intercept_quit(&mut self.editor_state) || self.editor_state.external_projects.block_link_exit() {
             if let Some(window) = &self.window { window.request_redraw(); }
             return;
         }

@@ -16,6 +16,7 @@ impl crate::NativeEditorRunner {
         crate::script_hot_reload::focus_changed(&mut self.editor_state);
         self.editor_touch = None;
         self.editor_state.external_projects.release_pointer();
+        crate::surface_preview::graph::blur(&mut self.editor_state);
         self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
         if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
             crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);
@@ -25,6 +26,15 @@ impl crate::NativeEditorRunner {
 }
 
 impl EditorInputController {
+    pub(super) fn workspace_pointer(&mut self, button: MouseButton, edge: ElementState, tree: &UiTree, state: &mut EditorState) -> bool {
+        // Match suppressed presses and canceled drags with their releases, even across workspace switches.
+        if self.ignored_button_releases.remove(&button) && !edge.is_pressed() { return true; }
+        if !crate::surface_preview::graph::active(state) { return false; }
+        crate::surface_preview::graph::input::pointer(tree, self.cursor_px, button, edge, state);
+        if edge.is_pressed() && !crate::surface_preview::graph::active(state) { self.ignored_button_releases.insert(button); }
+        true
+    }
+
     pub(super) fn authoring_motion(&mut self, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) -> bool {
         let x = self.cursor_px[0];
         if crate::rig_3d::motion(state, app, tree, self.cursor_px) || crate::physics_material_2d::asset::motion(state, app, x) { return true; }

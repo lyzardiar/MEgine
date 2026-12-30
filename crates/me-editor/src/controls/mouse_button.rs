@@ -28,9 +28,7 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
         if button == MouseButton::Left && !btn_state.is_pressed() { crate::code_editor::release(state); }
-        // Pair suppressed presses and cancelled drags with their releases.
-        let ignored = self.ignored_button_releases.remove(&button);
-        if ignored && !btn_state.is_pressed() { return; }
+        if self.workspace_pointer(button, btn_state, tree, state) { return; }
         let prefab_slider = state.prefab_drag.is_some() && matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. })
             if !id.starts_with("Slider_Color") && !material::owns_slider(state, id) && !material::dragging(state));
         let animation_drag = crate::legacy_animation::is_dragging(state) || matches!(self.active_drag, Some(ActiveDrag::TimelineKey { .. }))

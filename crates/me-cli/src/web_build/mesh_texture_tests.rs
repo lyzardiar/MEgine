@@ -236,6 +236,32 @@ fn mesh_texture_packages_resolve_moved_and_inherited_maps_without_source() {
 }
 
 #[test]
+fn material_graph_stages_only_the_referenced_shader_in_the_native_package() {
+    use me_asset::surface_shader::graph::{Graph, compile_graph, read_graph};
+    let mut fixture = Fixture::new();
+    let source = compile_graph(&Graph::default()).unwrap().source;
+    let shader = "assets/scenes/MaterialGraph.wgsl";
+    let unused = "assets/scenes/Spare.wgsl";
+    for path in [shader, unused] {
+        fs::write(fixture.root.join(path), &source).unwrap();
+        AssetMeta::for_path(path, ImporterKind::Shader).write(&fixture.root.join(path)).unwrap();
+    }
+    let meta = AssetMeta::read(&fixture.root.join(shader), shader, ImporterKind::Shader).unwrap();
+    fixture.scene.entities[0].mesh_surface_shader = Some(me_scene::MeshSurfaceShaderRef {
+        guid: Some(meta.guid), path: "assets/Old.wgsl".into(),
+    });
+    me_scene::save_scene_ron(&fixture.root.join(SCENE), &fixture.scene).unwrap();
+    fixture.windows().unwrap();
+    let output = fixture.work.path().join("win");
+    let packaged = fs::read_to_string(output.join(shader)).unwrap();
+    assert_eq!(packaged, source);
+    assert_eq!(read_graph(&packaged).unwrap(), Some(Graph::default()));
+    assert_eq!(fs::read(output.join(format!("{shader}.meta"))).unwrap(), meta.encode_bin().unwrap());
+    assert!(!output.join(unused).exists());
+    assert!(!output.join(format!("{unused}.meta")).exists());
+}
+
+#[test]
 fn custom_surface_payload_is_selective_and_enables_the_web_feature() {
     const SHADER: &str = "assets/scenes/Used.wgsl";
     const UNUSED: &str = "assets/scenes/Unused.wgsl";

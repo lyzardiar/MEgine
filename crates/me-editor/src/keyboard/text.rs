@@ -4,6 +4,7 @@ use crate::state::{ActiveModal, EditorState, FocusedInput};
 use me_app::App;
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::surface_preview::graph::active(state) { crate::surface_preview::graph::input::text(state, s); return; }
     if crate::state::snap_step::text(state, s) { return; }
     if crate::player_build::windows::text(state, s) { return; }
     if state.active_modal == ActiveModal::LayoutProfiles { crate::state::game_layout::profiles::insert(state, s); return; }

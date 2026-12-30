@@ -26,6 +26,11 @@ impl EditorInputController {
             }
             if input.repeat && self.fly_keys.contains(&code) { return; }
         }
+        if crate::surface_preview::graph::active(state) {
+            state.input_actions.consume_owned_key(&input);
+            crate::surface_preview::graph::input::key(input, self.modifiers, state);
+            return;
+        }
         if crate::state::snap_step::key(state, input, self.modifiers) { return; }
         if crate::player_build::windows::key(state, input, self.modifiers) { return; }
         if crate::modal_windows::blocks_workspace(state) {

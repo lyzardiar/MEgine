@@ -22,6 +22,7 @@ enum TextOwner {
     Editor(FocusedInput),
     FontPanel(&'static str),
     ExternalPath,
+    MaterialGraph(u32, usize),
     ColorPicker(usize),
     Game(Entity),
 }
@@ -86,6 +87,9 @@ impl super::GameInput {
 impl EditorState {
     fn text_owner(&self, app: &App, request: CanvasImeRequest) -> Option<TextOwner> {
         if crate::scene_leave::blocking(self) || self.game_input.text.window_focused != Some(true) { return None; }
+        if crate::surface_preview::graph::active(self) {
+            return crate::surface_preview::graph::ime_field(self).map(|(id, axis)| TextOwner::MaterialGraph(id, axis));
+        }
         if self.active_modal == crate::state::ActiveModal::GameResolution { return None; } // ASCII pixel dimensions
         if self.active_modal == crate::state::ActiveModal::LayoutProfiles { return Some(TextOwner::LayoutProfile); }
         if self.active_modal == crate::state::ActiveModal::SceneOpen { return Some(TextOwner::SceneOpen); }
@@ -197,6 +201,12 @@ impl EditorState {
                     self.ime_preedit = text;
                 }
                 Ime::Commit(text) => crate::keyboard::handle_ime_commit(self, &text),
+                Ime::Disabled => self.ime_preedit.clear(),
+                Ime::Enabled => unreachable!(),
+            },
+            Some(TextOwner::MaterialGraph(..)) => match event {
+                Ime::Preedit(text, _) => self.ime_preedit = text,
+                Ime::Commit(text) => { self.ime_preedit.clear(); crate::surface_preview::graph::input::text(self, &text); }
                 Ime::Disabled => self.ime_preedit.clear(),
                 Ime::Enabled => unreachable!(),
             },

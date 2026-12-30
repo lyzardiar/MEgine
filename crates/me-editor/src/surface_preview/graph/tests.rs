@@ -1,0 +1,128 @@
+use super::*;
+use std::fs;
+
+fn fixture() -> (me_project::StagingDir, EditorState, PathBuf) {
+    let stage = super::super::tests::stage();
+    let assets = stage.path().join("assets");
+    let path = assets.join("Graph.wgsl");
+    fs::write(&path, compile_graph(&Graph::default()).unwrap().source).unwrap();
+    let mut state = EditorState::for_project(stage.path().into(), assets);
+    state.selected_asset = Some(path.clone());
+    open(&mut state, &path).unwrap();
+    (stage, state, path)
+}
+
+fn doc(state: &mut EditorState) -> &mut Document { state.surface_preview.graph.as_mut().unwrap() }
+
+fn number(state: &mut EditorState, text: &str) {
+    doc(state).number = Some(Number { axis: 0, text: text.into(), replace: false });
+}
+
+#[test]
+fn protect_hand_written_wgsl_and_reject_stale_commands() {
+    let (_stage, mut state, path) = fixture();
+    action(&mut state, "GraphClose");
+    assert!(!active(&state));
+    let original = fs::read_to_string(&path).unwrap();
+    let handwritten = original.split_once('\n').unwrap().1;
+    fs::write(&path, handwritten).unwrap();
+    assert!(open(&mut state, &path).unwrap_err().contains("Edit WGSL"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), handwritten);
+    fs::write(&path, format!("{original}// manual edits\n")).unwrap();
+    assert!(open(&mut state, &path).unwrap_err().contains("differs"));
+    fs::write(&path, &original).unwrap();
+    state.is_playing = true;
+    assert!(open(&mut state, &path).is_err());
+    state.is_playing = false;
+    state.inspector_locked = true;
+    assert!(open(&mut state, &path).is_err());
+    state.inspector_locked = false;
+    let other = state.assets_root.join("Other.wgsl");
+    state.selected_asset = Some(other);
+    assert!(open(&mut state, &path).is_err());
+    assert!(!active(&state));
+}
+
+#[test]
+fn save_or_discard_before_reload_close_or_quit_including_uncommitted_numbers() {
+    let (_stage, mut state, path) = fixture();
+    number(&mut state, "0.67");
+    assert!(intercept_quit(&mut state));
+    assert_eq!(doc(&mut state).confirm, Some(Confirm::Quit));
+    blur(&mut state);
+    action(&mut state, "GraphCancel");
+    assert!(doc(&mut state).dirty());
+    action(&mut state, "GraphReload");
+    assert_eq!(doc(&mut state).confirm, Some(Confirm::Reload));
+    action(&mut state, "GraphDiscard");
+    assert_eq!(doc(&mut state).graph, Graph::default());
+    number(&mut state, "0.67");
+    action(&mut state, "GraphClose");
+    action(&mut state, "GraphSaveChanges");
+    assert!(!active(&state));
+    open(&mut state, &path).unwrap();
+    assert_eq!(doc(&mut state).value(0), Some(0.67));
+    number(&mut state, "NaN");
+    action(&mut state, "GraphQuit");
+    action(&mut state, "GraphSaveChanges");
+    assert!(doc(&mut state).dirty());
+    assert!(state.window_action.is_none());
+    action(&mut state, "GraphQuit");
+    action(&mut state, "GraphDiscard");
+    assert!(!active(&state));
+    assert_eq!(state.window_action, Some(WindowAction::Close));
+    assert!(!intercept_quit(&mut state));
+}
+
+#[test]
+fn stale_owner_conflict_and_invalid_reload_preserve_the_draft() {
+    let (_stage, mut state, path) = fixture();
+    let original = fs::read_to_string(&path).unwrap();
+    number(&mut state, "0.7");
+    assert!(input::commit_number(doc(&mut state)));
+    state.selected_asset = None;
+    assert!(!editable(&state));
+    action(&mut state, "GraphSave");
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    state.selected_asset = Some(path.clone());
+    let root = state.project_root.clone();
+    state.project_root.push("other");
+    assert!(!editable(&state));
+    state.project_root = root;
+    fs::write(&path, "external change").unwrap();
+    action(&mut state, "GraphClose");
+    action(&mut state, "GraphSaveChanges");
+    assert!(doc(&mut state).error.is_some());
+    action(&mut state, "GraphReload");
+    action(&mut state, "GraphDiscard");
+    assert!(doc(&mut state).dirty());
+    assert_eq!(doc(&mut state).value(0), Some(0.7));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external change");
+}
+
+#[test]
+fn draft_history_is_bounded_and_canceled_scrubs_restore_the_previous_value() {
+    let (_stage, mut state, path) = fixture();
+    let original = fs::read(&path).unwrap();
+    let doc = doc(&mut state);
+    doc.drag = Some(Drag::Value { axis: 1, initial: 0.55, start: 10.0 });
+    doc.set_value(1, 0.8);
+    doc.cancel();
+    assert!(!doc.dirty());
+    assert!(doc.undo.is_empty());
+    for index in 0..HISTORY + 3 {
+        let before = doc.graph.clone();
+        doc.graph.nodes[1].at[0] += 1.0;
+        doc.changed(before);
+        assert_eq!(doc.undo.len(), (index + 1).min(HISTORY));
+    }
+    doc.undo();
+    assert_eq!(doc.redo.len(), 1);
+    let before = doc.graph.clone();
+    doc.graph.links.clear();
+    doc.changed(before);
+    assert!(doc.redo.is_empty());
+    action(&mut state, "GraphSave");
+    assert!(state.surface_preview.graph.as_ref().unwrap().error.as_deref().unwrap().contains("Tint"));
+    assert_eq!(fs::read(path).unwrap(), original);
+}

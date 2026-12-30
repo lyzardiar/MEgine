@@ -186,6 +186,11 @@ impl EditorInputController {
     pub(crate) fn handle_cursor_moved_with_hover(&mut self, x: f32, y: f32, tree: Option<&UiTree>, hovered: Option<&str>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        if crate::surface_preview::graph::active(state) {
+            state.hovered = hovered.map(str::to_owned).unwrap_or_else(|| tree.map(|tree| hover_name(tree, x, y)).unwrap_or_default());
+            crate::surface_preview::graph::input::motion(tree, self.cursor_px, state);
+            return;
+        }
         state.tools.gpu_profiler.set_timeline_pointer(self.cursor_px);
         let first_thumb_move = match &mut self.active_drag {
             Some(ActiveDrag::Slider { thumb, .. }) => {
