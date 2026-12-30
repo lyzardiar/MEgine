@@ -5,6 +5,8 @@ use me_project::{PROJECT_FILE, ProjectSceneEntry, StagingDir};
 use std::{collections::{BTreeMap, BTreeSet}, fs::{self, File}, io::{self, Read, Write}, path::{Path, PathBuf}};
 
 mod web;
+#[cfg(test)]
+mod tests;
 
 pub(super) struct Snapshot {
     stage: StagingDir,
@@ -50,10 +52,17 @@ impl Snapshot {
         for scene in rows {
             let path = me_project::relative_path(Path::new(&scene.path)).map_err(|e| e.to_string())?;
             let [config, hdr] = me_render::reflection_probe::reflection_probe_paths(&path);
-            if snapshot.copy_optional(root, &config)? {
-                snapshot.copy(root, &hdr)?;
-                snapshot.copy_optional(root, &AssetMeta::sidecar_path(&config))?;
-                snapshot.copy_optional(root, &AssetMeta::sidecar_path(&hdr))?;
+            match (open_probe_input(root, &config)?, open_probe_input(root, &hdr)?) {
+                (None, None) => {}
+                (None, Some(_)) => return Err(format!("Missing reflection probe descriptor: {}", config.display())),
+                (Some(_), None) => return Err(format!("Missing reflection probe radiance: {}", hdr.display())),
+                (Some(config_file), Some(hdr_file)) => {
+                    for (relative, file) in [(config, config_file), (hdr, hdr_file)] {
+                        snapshot.copy_file(&relative, file)?;
+                        let meta = AssetMeta::sidecar_path(&relative);
+                        if let Some(file) = open_probe_input(root, &meta)? { snapshot.copy_file(&meta, file)?; }
+                    }
+                }
             }
         }
         let settings = Path::new(me_project::environment_settings::PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
@@ -81,7 +90,10 @@ impl Snapshot {
     }
 
     fn copy(&mut self, root: &Path, path: &Path) -> Result<blake3::Hash, String> {
-        let source = open_source(root, path)?;
+        self.copy_file(path, open_source(root, path)?)
+    }
+
+    fn copy_file(&mut self, path: &Path, source: File) -> Result<blake3::Hash, String> {
         let target = self.path().join(path);
         let write = || -> io::Result<blake3::Hash> {
             fs::create_dir_all(target.parent().expect("captured file has parent"))?;
@@ -203,4 +215,18 @@ fn collect_tree(root: &Path, directory: &Path, asset_tree: bool, paths: &mut BTr
 fn open_source(root: &Path, path: &Path) -> Result<File, String> {
     let source = me_project::contained_file(root, path, "BuildInputMissing").map_err(|e| e.to_string())?;
     File::open(&source).map_err(|e| format!("{}: {e}", source.display()))
+}
+
+fn open_probe_input(root: &Path, path: &Path) -> Result<Option<File>, String> {
+    let source = root.join(path);
+    let error = |e| format!("{}: {e}", source.display());
+    match fs::symlink_metadata(&source) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(error(e)),
+        Ok(_) => {}
+    }
+    let mut parents: Vec<_> = path.ancestors().skip(1).collect();
+    parents.reverse();
+    let _pins = parents.into_iter().map(|dir| me_project::pin_plain_directory(&root.join(dir))).collect::<io::Result<Vec<_>>>().map_err(error)?;
+    me_project::open_plain_file(&source, false, false).map(Some).map_err(error)
 }

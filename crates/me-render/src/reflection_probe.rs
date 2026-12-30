@@ -32,7 +32,7 @@ pub(crate) struct ResidentReflectionProbe {
 #[cfg(all(feature = "env-ibl", feature = "ron-format", not(target_arch = "wasm32")))]
 mod native;
 #[cfg(all(feature = "env-ibl", feature = "ron-format", not(target_arch = "wasm32")))]
-pub use native::save_reflection_probe;
+pub use native::{encode_reflection_probe, save_reflection_probe, validate_reflection_probe};
 
 impl crate::SceneRenderer {
     pub fn sync_scene_reflection_probe(&mut self, scene: Option<&Path>) -> Result<(), String> {

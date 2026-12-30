@@ -132,14 +132,6 @@ impl PackageScenes {
         if source.is_dir() { copy_scene_extras(&source, &output.join(&self.scene_dir))?; }
         for (path, scene) in self.iter() {
             crate::build_cmd::copy_asset_with_meta(&self.inputs.join(path), &output.join(path))?;
-            let [config, hdr] = me_render::reflection_probe::reflection_probe_paths(path);
-            let probe = self.inputs.join(&config);
-            if !matches!(fs::symlink_metadata(&probe), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
-                for sidecar in [config, hdr] {
-                    contained_file(&self.inputs, &sidecar, "SceneReflectionProbeMissing").map_err(|error| error.to_string())?;
-                    crate::build_cmd::copy_asset_with_meta(&self.inputs.join(&sidecar), &output.join(sidecar))?;
-                }
-            }
             if is_scene(path, ".mscene.ron") && self.rewritten.contains(path) {
                 me_scene::save_scene_ron(&output.join(path), scene).map_err(|error| format!("{}: {error}", path.display()))?;
             }
@@ -194,10 +186,9 @@ fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
         let kind = entry.file_type().map_err(|error| format!("{}: {error}", path.display()))?;
         if kind.is_dir() {
             copy_scene_extras(&path, &target)?;
-        } else if kind.is_file() && !crate::physics_material_pack::loose_source(&path) && !crate::mesh_texture_pkg::is_map(&path) && !crate::surface_shader_pack::is_file(&path) && !staged_by_sprite_payload(&path) && !is_loose_font(&path) && !is_navmesh_payload(&path) && !crate::render_texture_pkg::loose_render_texture(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
+        } else if kind.is_file() && !crate::physics_material_pack::loose_source(&path) && !crate::mesh_texture_pkg::is_map(&path) && !crate::surface_shader_pack::is_file(&path) && !staged_by_sprite_payload(&path) && !is_loose_font(&path) && !is_navmesh_payload(&path) && !crate::render_texture_pkg::loose_render_texture(&path) && !is_reflection_probe_payload(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
             ".ruletile.ron", ".ruletile.ron.meta", ".ruletilevariant.ron", ".ruletilevariant.ron.meta",
-            ".spriteskeleton.ron", ".spriteskeleton.ron.meta", ".spriteparts.ron", ".spriteparts.ron.meta",
-            ".mscene.lighting.ron", ".mscene.lighting.ron.meta", ".mscene.lighting.hdr", ".mscene.lighting.hdr.meta"]
+            ".spriteskeleton.ron", ".spriteskeleton.ron.meta", ".spriteparts.ron", ".spriteparts.ron.meta"]
             .iter().any(|suffix| is_scene(&path, suffix))
         {
             fs::copy(&path, &target).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -237,6 +228,11 @@ fn scene_paths(project: &Path, dir: &Path, paths: &mut BTreeSet<PathBuf>) -> Res
 
 pub(crate) fn is_scene(path: &Path, suffix: &str) -> bool {
     path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(suffix))
+}
+
+pub(crate) fn is_reflection_probe_payload(path: &Path) -> bool {
+    [".mscene.lighting.ron", ".mscene.lighting.ron.meta", ".mscene.lighting.hdr", ".mscene.lighting.hdr.meta"]
+        .into_iter().any(|suffix| is_scene(path, suffix))
 }
 
 pub(crate) fn prefab_files(dir: &Path) -> Result<BTreeSet<PathBuf>, String> {

@@ -1,6 +1,7 @@
 use crate::font_pack::regular_source;
 use me_asset::{AssetMeta, ModelAssetIndex};
 use me_project::{PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings, ProjectError, open_plain_file};
+use me_render::reflection_probe::{reflection_probe_paths, validate_reflection_probe};
 use me_scene::SceneAsset;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -125,6 +126,32 @@ impl NativeAssets {
 
     pub(super) fn add_prefabs<'a>(&mut self, project: &Path, paths: impl IntoIterator<Item = &'a PathBuf>) -> Result<(), String> {
         for path in paths { self.add(project, path)?; }
+        Ok(())
+    }
+
+    pub(super) fn add_scene_probes<'a>(&mut self, inputs: &Path, paths: impl IntoIterator<Item = &'a Path>) -> Result<(), ProjectError> {
+        for scene in paths {
+            let context = |error| ProjectError::at("SceneReflectionProbePreflightFailed", scene, error);
+            let relative = me_project::relative_path(scene).map_err(|error| context(error.to_string()))?;
+            let [descriptor, radiance] = reflection_probe_paths(&relative);
+            let descriptor_source = regular_source(inputs, &descriptor).map_err(context)?;
+            let radiance_source = regular_source(inputs, &radiance).map_err(context)?;
+            let (descriptor_source, radiance_source) = match (descriptor_source, radiance_source) {
+                (Some(descriptor), Some(radiance)) => (descriptor, radiance),
+                (None, None) => continue,
+                (None, Some(_)) => return Err(context(format!("Missing reflection probe descriptor: {}", inputs.join(&descriptor).display()))),
+                (Some(_), None) => return Err(context(format!("Missing reflection probe radiance: {}", inputs.join(&radiance).display()))),
+            };
+            let descriptor = checked_asset_path(&slash(&descriptor)).map_err(context)?;
+            let radiance = checked_asset_path(&slash(&radiance)).map_err(context)?;
+            let descriptor_bytes = read(&descriptor_source).map_err(context)?;
+            let radiance_bytes = read(&radiance_source).map_err(context)?;
+            validate_reflection_probe(&descriptor_bytes, &radiance_bytes).map_err(context)?;
+            for (path, source, bytes) in [(descriptor, descriptor_source, descriptor_bytes), (radiance, radiance_source, radiance_bytes)] {
+                self.insert(&path, source, blake3::hash(&bytes).to_hex().to_string()).map_err(context)?;
+                self.add_sidecar(inputs, &path).map_err(context)?;
+            }
+        }
         Ok(())
     }
 

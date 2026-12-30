@@ -7,6 +7,10 @@ use super::{ENV_HDR_MIPS, ENV_HDR_WIDTH, env_hdr_byte_len};
 /// Decode Radiance `.hdr` bytes (supporting both `#?RADIANCE` and Blender/Godot `#?RGBE` headers)
 /// into linear `RGBA32F` pixels `(width, height, rgba32f)`.
 pub fn decode_radiance_hdr_rgba32f(bytes: &[u8]) -> Result<(u32, u32, Vec<f32>), String> {
+    decode_hdr_bounded(bytes, [u32::MAX; 2])
+}
+
+pub(crate) fn decode_hdr_bounded(bytes: &[u8], max: [u32; 2]) -> Result<(u32, u32, Vec<f32>), String> {
     let normalized: Cow<'_, [u8]> = if bytes.starts_with(b"#?RGBE\n") || bytes.starts_with(b"#?RGBE\r\n") {
         let mut out = Vec::with_capacity(bytes.len() + 4);
         out.extend_from_slice(b"#?RADIANCE");
@@ -15,7 +19,12 @@ pub fn decode_radiance_hdr_rgba32f(bytes: &[u8]) -> Result<(u32, u32, Vec<f32>),
     } else {
         Cow::Borrowed(bytes)
     };
-    let img = image::load_from_memory_with_format(&normalized, image::ImageFormat::Hdr).map_err(|e| e.to_string())?;
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(normalized), image::ImageFormat::Hdr);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(max[0]);
+    limits.max_image_height = Some(max[1]);
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| e.to_string())?;
     let (width, height) = (img.width(), img.height());
     if width == 0 || height == 0 {
         return Err(format!("invalid HDR dimensions: {width}x{height}"));

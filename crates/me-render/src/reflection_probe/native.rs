@@ -21,8 +21,8 @@ struct LightingFile {
     radiance_sha256: String,
 }
 
-/// Publish the HDR before its descriptor. Readers reject a partial or mismatched bake.
-pub fn save_reflection_probe(scene: &Path, probe: ReflectionProbe, resolution: u32, pixels: &[[f32; 3]]) -> Result<(), String> {
+/// Encode a pair in the same order as reflection_probe_paths, without publishing either file.
+pub fn encode_reflection_probe(probe: ReflectionProbe, resolution: u32, pixels: &[[f32; 3]]) -> Result<[Vec<u8>; 2], String> {
     let probe = probe.validate()?;
     validate_resolution(resolution)?;
     let width = resolution as usize * 4;
@@ -33,16 +33,22 @@ pub fn save_reflection_probe(scene: &Path, probe: ReflectionProbe, resolution: u
     HdrEncoder::new(&mut radiance).encode(&pixels, width, height).map_err(|error| error.to_string())?;
     let file = LightingFile { probe, radiance_sha256: digest(&radiance) };
     let descriptor = ron::ser::to_string_pretty(&file, Default::default()).map_err(|error| error.to_string())?;
+    Ok([descriptor.into_bytes(), radiance])
+}
+
+/// Publish the HDR before its descriptor. Readers reject a partial or mismatched bake.
+pub fn save_reflection_probe(scene: &Path, probe: ReflectionProbe, resolution: u32, pixels: &[[f32; 3]]) -> Result<(), String> {
+    let [descriptor, radiance] = encode_reflection_probe(probe, resolution, pixels)?;
     let [config, hdr] = reflection_probe_paths(scene);
     let previous_config = read_output(&config)?;
     let previous_radiance = read_output(&hdr)?;
     match (&previous_config, &previous_radiance) {
         (None, None) => {}
-        (Some(config), Some(hdr)) if ron::de::from_bytes::<LightingFile>(config).is_ok_and(|file| file.radiance_sha256 == digest(hdr)) => {}
+        (Some(config), Some(hdr)) if validate_reflection_probe(config, hdr).is_ok() => {}
         _ => return Err(format!("reflection probe output is occupied by files without a matching bake: {}", config.display())),
     }
     write_atomic(&hdr, &radiance)?;
-    if let Err(error) = write_atomic(&config, descriptor.as_bytes()) {
+    if let Err(error) = write_atomic(&config, &descriptor) {
         let rollback = match previous_radiance {
             Some(bytes) => write_atomic(&hdr, &bytes),
             None => fs::remove_file(&hdr).map_err(|failure| format!("{}: {failure}", hdr.display())),
@@ -77,20 +83,31 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result.map_err(|error| format!("{}: {error}", path.display()))
 }
 
+/// CPU preflight for packaging and authoring. Returns the original cube face resolution.
+pub fn validate_reflection_probe(descriptor: &[u8], radiance: &[u8]) -> Result<(ReflectionProbe, u32), String> {
+    decode(descriptor, radiance).map(|(probe, width, _)| (probe, width / 4))
+}
+
+fn decode(descriptor: &[u8], radiance: &[u8]) -> Result<(ReflectionProbe, u32, Vec<f32>), String> {
+    let file: LightingFile = ron::de::from_bytes(descriptor).map_err(|error| format!("invalid reflection probe descriptor: {error}"))?;
+    let probe = file.probe.validate()?;
+    if digest(radiance) != file.radiance_sha256 { return Err("reflection probe radiance does not match the descriptor".into()); }
+    let (width, height, rgba) = crate::textures::env_ibl::decode_hdr_bounded(radiance, [WIDTH, HEIGHT])
+        .map_err(|error| format!("invalid reflection probe radiance: {error}"))?;
+    if !matches!(width, 128 | 256 | 512) || height != width / 2 { return Err(format!("invalid reflection probe radiance dimensions {width}×{height}")); }
+    Ok((probe, width, rgba))
+}
+
 pub(super) fn load(renderer: &SceneRenderer, scene: &Path) -> Result<Option<ResidentReflectionProbe>, String> {
     let [config, hdr] = reflection_probe_paths(scene);
-    let descriptor = match fs::read_to_string(&config) {
+    let descriptor = match fs::read(&config) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("{}: {error}", config.display())),
     };
-    let descriptor: LightingFile = ron::from_str(&descriptor).map_err(|error| format!("{}: {error}", config.display()))?;
-    let probe = descriptor.probe.validate()?;
     let radiance = fs::read(&hdr).map_err(|error| format!("{}: {error}", hdr.display()))?;
-    if digest(&radiance) != descriptor.radiance_sha256 { return Err(format!("{}: reflection probe radiance does not match the descriptor", hdr.display())); }
-    let (width, height, rgba) = crate::textures::env_ibl::decode_radiance_hdr_rgba32f(&radiance).map_err(|error| format!("{}: {error}", hdr.display()))?;
-    if !matches!(width, 128 | 256 | 512) || height != width / 2 { return Err(format!("{}: invalid reflection probe radiance dimensions {width}×{height}", hdr.display())); }
-    let blob = crate::textures::env_ibl::prepare_hdr_pyramid(width, height, &rgba, WIDTH, MIPS, None).ok_or("invalid reflection probe radiance")?;
+    let (probe, width, rgba) = decode(&descriptor, &radiance).map_err(|error| format!("{}: {error}", config.display()))?;
+    let blob = crate::textures::env_ibl::prepare_hdr_pyramid(width, width / 2, &rgba, WIDTH, MIPS, None).ok_or("invalid reflection probe radiance")?;
     let texture = renderer.gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("baked reflection probe"),
         size: wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
@@ -102,6 +119,11 @@ pub(super) fn load(renderer: &SceneRenderer, scene: &Path) -> Result<Option<Resi
 }
 
 impl SceneRenderer {
+    pub fn new_probe_baker() -> Result<Self, String> {
+        let gpu = me_gpu::GpuDevice::new_headless(Default::default()).map_err(|error| error.to_string())?;
+        Ok(Self::with_project_startup(gpu, wgpu::TextureFormat::Rgba16Float, None))
+    }
+
     pub fn capture_reflection_probe(&mut self, source: &ExtractedScene, probe: ReflectionProbe, resolution: u32) -> Result<Vec<[f32; 3]>, String> {
         let probe = probe.validate()?;
         validate_resolution(resolution)?;
@@ -194,6 +216,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reflection_probe_pair_preserves_resolution_and_rejects_mismatches() {
+        let probe = ReflectionProbe { position: [-1.5, 2.0, 3.0], radius: 5.5 };
+        for resolution in [32, 64, 128] {
+            let [descriptor, mut hdr] = encode_reflection_probe(probe, resolution, &vec![[2.0, 0.4, 1.0]; (8 * resolution * resolution) as usize]).unwrap();
+            let (decoded, size) = validate_reflection_probe(&descriptor, &hdr).unwrap();
+            assert_eq!((decoded.position, decoded.radius, size), (probe.position, probe.radius, resolution));
+            let invalid = LightingFile { probe: ReflectionProbe { radius: 0.0, ..probe }, radiance_sha256: digest(&hdr) };
+            assert!(validate_reflection_probe(ron::to_string(&invalid).unwrap().as_bytes(), &hdr).unwrap_err().contains("positive radius"));
+            hdr.pop();
+            assert!(validate_reflection_probe(&descriptor, &hdr).unwrap_err().contains("does not match"));
+        }
+        assert!(encode_reflection_probe(probe, 64, &[]).is_err());
+    }
+
+    #[test]
+    fn reflection_probe_pair_rejects_invalid_hdr_even_when_digest_matches() {
+        let check = |hdr: &[u8]| {
+            let file = LightingFile { probe: ReflectionProbe { position: [0.0; 3], radius: 1.0 }, radiance_sha256: digest(hdr) };
+            let err = validate_reflection_probe(ron::to_string(&file).unwrap().as_bytes(), hdr).unwrap_err();
+            assert!(err.contains("invalid reflection probe radiance"), "{err}");
+        };
+        check(b"not HDR");
+        for (w, h) in [(128, 32), (64, 32), (1024, 512)] {
+            let mut hdr = Vec::new();
+            HdrEncoder::new(&mut hdr).encode(&vec![Rgb([0.0; 3]); w * h], w, h).unwrap();
+            check(&hdr);
+        }
+    }
+
+    #[test]
     fn reflection_probe_faces_match_camera_axes_and_blend_edges() {
         let resolution = 32;
         let faces: Vec<_> = FACES.iter().enumerate().map(|(index, _)| vec![[2.0 + index as f32, 0.0, 0.0]; (resolution * resolution) as usize]).collect();
@@ -206,8 +258,7 @@ mod tests {
 
     #[test]
     fn reflection_probe_capture_preserves_linear_hdr() {
-        let gpu = me_gpu::GpuDevice::new_headless(Default::default()).unwrap();
-        let mut renderer = SceneRenderer::with_project_startup(gpu, wgpu::TextureFormat::Rgba16Float, None);
+        let mut renderer = SceneRenderer::new_probe_baker().unwrap();
         let blob = crate::prepare_environment_hdr_f16(1, 1, &[4.0, 2.0, 1.0, 1.0]).unwrap();
         renderer.upload_environment_hdr_f16(&blob);
         let mut scene = ExtractedScene::default();

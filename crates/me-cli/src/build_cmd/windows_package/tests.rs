@@ -66,6 +66,15 @@ fn save_scene(project: &Path, scene: &SceneAsset) {
     AssetMeta::for_path(SCENE, ImporterKind::Scene).write(&project.join(SCENE)).unwrap();
 }
 
+fn write_probe(root: &Path, scene: &Path) -> [PathBuf; 2] {
+    use me_render::reflection_probe::{ReflectionProbe, encode_reflection_probe};
+    let probe = ReflectionProbe { position: [1.0, 2.0, 3.0], radius: 4.0 };
+    let bytes = encode_reflection_probe(probe, 32, &vec![[1.0, 2.0, 4.0]; 128 * 64]).unwrap();
+    let paths = reflection_probe_paths(scene);
+    for (path, bytes) in paths.iter().zip(bytes) { write(root, &slash(path), &bytes); }
+    paths
+}
+
 fn player_pe(section: &[u8; 8], abi: &[u8; 8]) -> [u8; 1024] {
     let mut bytes = [0; 1024];
     let pe = 128;
@@ -275,6 +284,103 @@ fn windows_packages_referenced_native_assets_and_player_and_retires_previous_fil
     for removed in [SKIN, BUFFER, TEXTURE, HDR, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, "Arena LAN.exe", "vcruntime140.dll"] {
         assert!(!package.join(removed).exists(), "stale {removed}");
         assert!(!package.join(format!("{removed}.meta")).exists(), "stale {removed}.meta");
+    }
+}
+
+#[test]
+fn windows_scene_probe_payload_adopts_matching_legacy_output_and_retires_tracked_files() {
+    let (work, project, _) = fixture();
+    let package = work.path().join("package");
+    let build = || build_project(&project, &package, AudioMixerPack::preflight(&project).unwrap()).map_err(String::from);
+    let (_, manifest) = build().unwrap();
+    let previous = fs::read(&manifest).unwrap();
+    let scene = Path::new(SCENE);
+    let [descriptor, hdr] = write_probe(&project, scene);
+    let descriptor_meta = AssetMeta::sidecar_path(&descriptor);
+    let hdr_meta = AssetMeta::sidecar_path(&hdr);
+    for (path, importer) in [(&descriptor, ImporterKind::Raw), (&hdr, ImporterKind::TextureColor)] {
+        AssetMeta::for_path(&slash(path), importer).write(&project.join(path)).unwrap();
+    }
+    let [unselected_descriptor, unselected_hdr] = write_probe(&project, Path::new("assets/scenes/Unselected.mscene.ron"));
+    let descriptor_bytes = fs::read(project.join(&descriptor)).unwrap();
+    write(&package, &slash(&descriptor), &descriptor_bytes);
+    write(&package, &slash(&descriptor_meta), b"unrelated metadata");
+    let error = build().unwrap_err();
+    assert!(error.contains("Refusing to replace unrelated Windows data file") && error.contains("lighting.ron.meta"), "{error}");
+    assert_eq!(fs::read(package.join(&descriptor_meta)).unwrap(), b"unrelated metadata");
+    assert_eq!(fs::read(&manifest).unwrap(), previous);
+    assert!(!package.join(&hdr).exists());
+
+    fs::copy(project.join(&descriptor_meta), package.join(&descriptor_meta)).unwrap();
+    build().unwrap();
+    let manifest: Manifest = ron::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
+    assert_eq!(reflection_probe_paths(&scene.with_extension("bin")), [descriptor.clone(), hdr.clone()]);
+    assert!(package.join(scene.with_extension("bin")).is_file());
+    assert!(!package.join(unselected_descriptor).exists());
+    assert!(!package.join(unselected_hdr).exists());
+    for path in [&descriptor, &hdr, &descriptor_meta, &hdr_meta] {
+        let bytes = fs::read(project.join(path)).unwrap();
+        assert_eq!(fs::read(package.join(path)).unwrap(), bytes);
+        assert_eq!(manifest.native_asset_payload[&slash(path)], blake3::hash(&bytes).to_hex().to_string());
+    }
+
+    write(&package, &slash(&hdr), b"modified package radiance");
+    let error = build().unwrap_err();
+    assert!(error.contains("WindowsPackageFileChanged") && error.contains("lighting.hdr"), "{error}");
+    fs::copy(project.join(&hdr), package.join(&hdr)).unwrap();
+    for path in [&descriptor, &hdr, &descriptor_meta, &hdr_meta] { fs::remove_file(project.join(path)).unwrap(); }
+    build().unwrap();
+    for path in [descriptor, hdr, descriptor_meta, hdr_meta] { assert!(!package.join(path).exists()); }
+}
+
+#[test]
+fn windows_scene_probe_preflight_uses_frozen_bytes_and_rechecks_sources() {
+    let work = test_directory();
+    let project = work.path().join("project");
+    let frozen = work.path().join("frozen");
+    let stage = work.path().join("stage");
+    let scene = Path::new(SCENE);
+    let [descriptor, hdr] = write_probe(&frozen, scene);
+    for path in [&descriptor, &hdr] { write(&project, &slash(path), b"different live bytes"); }
+    let mut assets = NativeAssets::default();
+    assets.add_scene_probes(&frozen, [scene]).unwrap();
+    let recorded = assets.stage(&project, &frozen, &stage).unwrap();
+    assert_eq!(recorded.len(), 2);
+    for path in [&descriptor, &hdr] {
+        let bytes = fs::read(frozen.join(path)).unwrap();
+        assert_eq!(fs::read(stage.join(path)).unwrap(), bytes);
+        assert_eq!(recorded[&slash(path)], blake3::hash(&bytes).to_hex().to_string());
+    }
+    write(&frozen, &slash(&hdr), b"changed after preflight");
+    let error = assets.stage(&project, &frozen, &work.path().join("restage")).unwrap_err();
+    assert!(error.contains("Native asset changed after preflight") && error.contains("lighting.hdr"), "{error}");
+}
+
+#[test]
+fn windows_scene_probe_preflight_rejects_incomplete_pairs_mismatched_radiance_and_invalid_metadata() {
+    let work = test_directory();
+    let scene = Path::new(SCENE);
+    let root = work.path();
+    let preflight = || NativeAssets::default().add_scene_probes(root, [scene]).map_err(|error| error.to_string());
+    preflight().unwrap();
+    let [descriptor, hdr] = write_probe(root, scene);
+    fs::remove_file(root.join(&descriptor)).unwrap();
+    assert!(preflight().unwrap_err().contains("Missing reflection probe descriptor"));
+    write_probe(root, scene);
+    fs::remove_file(root.join(&hdr)).unwrap();
+    assert!(preflight().unwrap_err().contains("Missing reflection probe radiance"));
+    write_probe(root, scene);
+    write(root, &slash(&hdr), b"mismatched radiance");
+    assert!(preflight().unwrap_err().contains("reflection probe radiance does not match the descriptor"));
+    write_probe(root, scene);
+    let meta = root.join(AssetMeta::sidecar_path(&hdr));
+    fs::create_dir(&meta).unwrap();
+    assert!(preflight().unwrap_err().contains("InvalidPath"));
+    #[cfg(unix)]
+    {
+        fs::remove_dir(&meta).unwrap();
+        std::os::unix::fs::symlink(root.join(&descriptor), &meta).unwrap();
+        assert!(preflight().unwrap_err().contains("InvalidPath"));
     }
 }
 

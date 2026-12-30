@@ -5,7 +5,7 @@ use crate::build_cmd::windows_package::{valid_native_payload_path, valid_program
 use crate::font_pack::{is_loose_font, regular_source, reparse};
 use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, StagingDir, relative_path};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, io::ErrorKind, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::{Path, PathBuf}};
 
 pub(crate) fn stage_package(output: &Path, publish: impl FnOnce(&Path) -> Result<(CookSummary, PathBuf), String>) -> Result<(CookSummary, PathBuf), String> {
     assemble(output, publish, false)
@@ -89,9 +89,9 @@ fn assemble<E: From<String>>(output: &Path, publish: impl FnOnce(&Path) -> Resul
         Ok(meta) if meta.is_dir() && !reparse(&meta) && replace_web => replace_web_output(output, parent, relative, stage)?,
         Ok(meta) if meta.is_dir() && !reparse(&meta) => {
             crate::physics_material_pack::reject_loose_sources(output)?;
-            let obsolete = obsolete_payload(output, stage.path(), relative, true)?;
-            merge_files(stage.path(), output, &manifest)?;
-            for (path, expected) in obsolete {
+            let changes = package_changes(output, stage.path(), relative, true)?;
+            merge_files(stage.path(), output, &manifest, &changes.new_probe_files)?;
+            for (path, expected) in changes.obsolete {
                 let relative = path.strip_prefix(output).map_err(|e| e.to_string())?;
                 let Some(path) = regular_source(output, relative)? else { continue };
                 if hash_payload_file(&path)? != expected {
@@ -126,7 +126,7 @@ fn replace_web_output(output: &Path, parent: &Path, manifest: &Path, stage: Stag
             }
             files.insert(relative);
         }
-        obsolete_payload(output, stage.path(), manifest, false)?;
+        package_changes(output, stage.path(), manifest, false)?;
         preserve_web_files(output, output, stage.path(), &files)?;
         crate::physics_material_pack::reject_loose_sources(stage.path())?;
     }
@@ -244,14 +244,14 @@ fn check_mesh_outputs(output: &Path, stage: &Path, old: &PreviousPayload, new: &
 }
 
 fn check_windows_outputs(output: &Path, stage: &Path, old: &PreviousPayload, new: &PreviousPayload,
-    obsolete: &mut BTreeMap<PathBuf, String>) -> Result<(), String> {
+    changes: &mut PackageChanges) -> Result<(), String> {
     for (files, validate) in [(&old.native_asset_payload, valid_native_payload_path as fn(&str) -> bool), (&old.player_payload, valid_program_name)] {
         for (relative, expected) in files {
             if !validate(relative) { return Err(format!("Invalid previous Windows package payload path {relative:?}")); }
             let path = Path::new(relative);
             let Some(file) = regular_source(output, path)? else { continue; };
             if hash_payload_file(&file)? != *expected { return Err(format!("WindowsPackageFileChanged: {}", file.display())); }
-            if regular_source(stage, path)?.is_none() { obsolete.insert(file, expected.clone()); }
+            if regular_source(stage, path)?.is_none() { changes.obsolete.insert(file, expected.clone()); }
         }
     }
     for name in new.player_payload.keys() {
@@ -262,18 +262,29 @@ fn check_windows_outputs(output: &Path, stage: &Path, old: &PreviousPayload, new
             return Err(format!("Refusing to replace unrelated Windows program file {}", file.display()));
         }
     }
-    for relative in new.native_asset_payload.keys() {
+    for (relative, expected) in &new.native_asset_payload {
+        if old.native_asset_payload.contains_key(relative) { continue; }
         // Check new destinations before the merge can write any files.
-        if let Some(path) = regular_source(output, Path::new(relative))?
-            && (relative == crate::scaffold::SAMPLE_NOTICE || me_asset::project_data::is_payload_path(relative)) && !old.native_asset_payload.contains_key(relative)
+        let relative_path = Path::new(relative);
+        let probe = crate::package_scenes::is_reflection_probe_payload(relative_path);
+        if let Some(path) = regular_source(output, relative_path)?
+            && (relative == crate::scaffold::SAMPLE_NOTICE || me_asset::project_data::is_payload_path(relative)
+                || probe && hash_payload_file(&path)? != *expected)
         {
             return Err(format!("Refusing to replace unrelated Windows data file {}", path.display()));
         }
+        if probe { changes.new_probe_files.insert(output.join(relative_path)); }
     }
     Ok(())
 }
 
-fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool) -> Result<BTreeMap<PathBuf, String>, String> {
+#[derive(Default)]
+struct PackageChanges {
+    obsolete: BTreeMap<PathBuf, String>,
+    new_probe_files: BTreeSet<PathBuf>,
+}
+
+fn package_changes(output: &Path, stage: &Path, manifest: &Path, desktop: bool) -> Result<PackageChanges, String> {
     let error = |detail: String| format!("{}: cannot read previous package payload: {detail}", output.join(manifest).display());
     let old: PreviousPayload = if let Some(previous) = regular_source(output, manifest)? {
         let text = fs::read_to_string(&previous).map_err(|err| error(err.to_string()))?;
@@ -283,12 +294,12 @@ fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool)
             ron::from_str(&text).map_err(|err| error(err.to_string()))?
         }
     } else { PreviousPayload::default() };
-    let mut obsolete = BTreeMap::new();
+    let mut changes = PackageChanges::default();
     if desktop {
         let text = fs::read_to_string(stage.join(manifest)).map_err(|e| e.to_string())?;
         let new: PreviousPayload = ron::from_str(&text).map_err(|e| e.to_string())?;
-        check_mesh_outputs(output, stage, &old, &new, &mut obsolete)?;
-        check_windows_outputs(output, stage, &old, &new, &mut obsolete)?;
+        check_mesh_outputs(output, stage, &old, &new, &mut changes.obsolete)?;
+        check_windows_outputs(output, stage, &old, &new, &mut changes)?;
     }
     for (hash, relative, error_code) in [
         (old.audio_mixer_hash.filter(|_| desktop), me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH, "AudioMixerPackageFileChanged"),
@@ -300,7 +311,7 @@ fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool)
             if hash_payload_file(&path)? != hash {
                 return Err(format!("{error_code}: {}", path.display()));
             }
-            obsolete.insert(path, hash);
+            changes.obsolete.insert(path, hash);
         }
     }
     let fonts = old.font_payload.into_iter().map(|entry| (entry, PayloadKind::Font));
@@ -327,9 +338,9 @@ fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool)
         if stage.join(&relative).is_file() { continue; }
         let Some(path) = regular_source(output, &relative)? else { continue; };
         if hash_payload_file(&path)? != hash { return Err(format!("{code}: {}", path.display())); }
-        obsolete.insert(path, hash);
+        changes.obsolete.insert(path, hash);
     }
-    Ok(obsolete)
+    Ok(changes)
 }
 
 pub(crate) fn hash_payload_file(path: &Path) -> Result<String, String> {
@@ -340,7 +351,7 @@ pub(crate) fn hash_payload_file(path: &Path) -> Result<String, String> {
     Ok(hash.finalize().to_hex().to_string())
 }
 
-fn merge_files(source: &Path, output: &Path, manifest: &Path) -> Result<(), String> {
+fn merge_files(source: &Path, output: &Path, manifest: &Path, new_probe_files: &BTreeSet<PathBuf>) -> Result<(), String> {
     let local_error = |error| format!("{}: {error}", output.display());
     for entry in fs::read_dir(source).map_err(local_error)? {
         let entry = entry.map_err(local_error)?;
@@ -353,10 +364,21 @@ fn merge_files(source: &Path, output: &Path, manifest: &Path) -> Result<(), Stri
         }
         if kind.is_dir() {
             fs::create_dir_all(&target).map_err(local_error)?;
-            merge_files(&from, &target, manifest)?;
+            merge_files(&from, &target, manifest, new_probe_files)?;
+        } else if new_probe_files.contains(&target) {
+            merge_new_probe_file(&from, &target)?;
         } else {
             fs::rename(&from, &target).map_err(local_error)?;
         }
     }
     Ok(())
+}
+
+fn merge_new_probe_file(source: &Path, target: &Path) -> Result<(), String> {
+    let Err(error) = me_project::rename_exclusive(source, target) else { return Ok(()); };
+    match fs::symlink_metadata(target) {
+        Ok(meta) if meta.is_file() && !reparse(&meta) && hash_payload_file(source)? == hash_payload_file(target)? => Ok(()),
+        Ok(_) => Err(format!("Refusing to replace unrelated Windows data file {}", target.display())),
+        Err(_) => Err(format!("{}: {error}", target.display())),
+    }
 }

@@ -188,6 +188,7 @@ pub(crate) fn build_native_project(project_dir: &Path, out_dir: &Path, mixer: Au
     } else { me_project::creator_scripts::enabled(project_dir) }.map_err(BuildError::ScenePreflight)?;
     let scenes = PackageScenes::read(project_dir, true)?;
     let mut native_assets = NativeAssets::collect(project_dir, &scenes.inputs, scenes.runtime_records()).map_err(BuildError::ScenePreflight)?;
+    native_assets.add_scene_probes(&scenes.inputs, scenes.iter().map(|(path, _)| path)).map_err(BuildError::ScenePreflight)?;
     if scenes.template == Some(me_project::ProjectTemplate::CavernLantern) {
         native_assets.add_sample_notice(project_dir)?;
     }
