@@ -61,7 +61,8 @@ impl NativeEditorRunner {
 
     pub(crate) fn run_scheduled_wake(&mut self, event_loop: &ActiveEventLoop, play_advanced: bool) {
         self.editor_state.poll_reflection_probe_bake();
-        if self.editor_state.tools.reflection_probe.take_redraw() && let Some(window) = &self.window { window.request_redraw(); }
+        let terrain_ready = crate::sprite_importer::terrain::poll(&mut self.editor_state);
+        if (self.editor_state.tools.reflection_probe.take_redraw() || terrain_ready) && let Some(window) = &self.window { window.request_redraw(); }
         if let Some(window) = &self.window && crate::scene_recovery::tick(&mut self.editor_state, &mut self.app, Instant::now(), self.controls.active_drag.is_some()) { window.request_redraw(); }
         if self.wake_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             self.wake_deadline = None;
@@ -114,8 +115,8 @@ impl NativeEditorRunner {
             }
         }
         if retry_redraw && let Some(window) = &self.window { window.request_redraw(); }
-        let probe_deadline = self.editor_state.tools.reflection_probe.running().then(|| now + Duration::from_millis(100));
-        let deadline = self.wake_deadline.into_iter().chain(retry_deadline).chain(probe_deadline).min();
+        let background = self.editor_state.tools.reflection_probe.running() || crate::sprite_importer::terrain::running(&self.editor_state);
+        let deadline = self.wake_deadline.into_iter().chain(retry_deadline).chain(background.then(|| now + Duration::from_millis(100))).min();
         event_loop.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }

@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 pub(crate) mod live;
 pub(crate) mod native;
+pub(crate) mod terrain;
 mod validation;
 use validation::{ImportSnapshot, InputError, disk_stamps, same_settings, scalar};
 
@@ -225,6 +226,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     if draft.importer == ImporterKind::Sprite {
         action(tree, state, body, "SpriteEditorOpenBtn", "Sprite Editor…");
     }
+    terrain::build(tree, state, body, path);
     if draft.importer == ImporterKind::Sprite { normal_map::preview_controls(tree, state, body, w); }
     let preview_w = crate::sprite_authoring_ui::inner_width(tree, body).min((w - 24.0).max(120.0));
     use crate::inspector_components::static_preview;
@@ -282,6 +284,7 @@ pub(crate) fn preview_image_rect(state: &EditorState, path: &Path, source: [u32;
 }
 
 pub(crate) fn picker_entries(id: &str) -> Option<Vec<MenuEntry>> {
+    if id.starts_with("Terrain") { return terrain::entries(id); }
     let values: &[&str] = match id { "SpriteTexTypePickBtn" => TYPES, "SpriteFilterPickBtn" => FILTERS, "SpritePivotPickBtn" => PIVOTS, "SpriteModePickBtn" => &["Single", "Multiple"], _ => return None };
     Some(values.iter().enumerate().map(|(i, value)| item(format!("SpriteImportPick_{id}_{i}"), None, *value, "")).collect())
 }
@@ -291,6 +294,7 @@ pub(crate) use crate::sprite_slice_editor::build as build_editor;
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if crate::sprite_slice_editor::handle_command(name, state, app) { return true; }
     let Some(path) = state.selected_asset.clone().filter(|path| crate::canvas_ops::image_asset(path)) else { return false };
+    if terrain::command(name, state, app, &path) { return true; }
     if state.native_sprite_preview.enabled && state.native_sprite_preview.ready(state, &path).is_none()
         && (name.starts_with("CanvasEdit_Import") || name.starts_with("SpriteImportPick_") || picker_entries(name).is_some()
             || matches!(name, "SpriteSrgbToggle" | "SpriteImportApplyBtn" | "SpriteImportRevertBtn")) {

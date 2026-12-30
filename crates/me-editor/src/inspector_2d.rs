@@ -607,7 +607,7 @@ pub(crate) fn button_event(tree: &mut UiTree, state: &EditorState, parent: UiNod
 pub(crate) fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str) -> UiNodeId {
     let row = if matches!(id, "CanvasScaleModePickBtn" | "CanvasScreenMatchPickBtn" | "UiBtnActionPickBtn") || crate::inspector_image_fill_actions::is_picker(id) {
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
-    } else if id.starts_with("SpriteAtlas") || id.starts_with("SpriteSlice") || matches!(id, "SpriteTexTypePickBtn" | "SpriteModePickBtn" | "SpriteFilterPickBtn" | "SpritePivotPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn") {
+    } else if id.starts_with("Terrain") || id.starts_with("SpriteAtlas") || id.starts_with("SpriteSlice") || matches!(id, "SpriteTexTypePickBtn" | "SpriteModePickBtn" | "SpriteFilterPickBtn" | "SpritePivotPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn") {
         crate::sprite_authoring_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else if id == "SortingLayerPickBtn" {
         let min = kit::measure(value, 12.0, FontKind::Sans) + 34.0;
