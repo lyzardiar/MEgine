@@ -38,9 +38,10 @@ impl ScriptSourceLoader for Scripts {
             };
         "# } else if path.ends_with("Cache.js") { r#"
             export default {
-                fields: { prefab: { type: "asset" } },
+                fields: { prefab: { type: "asset" }, prefabs: { type: "asset[]" } },
                 onCanvasClick(ctx) {
-                    const result = ctx.instantiatePrefab(this.prefab.path);
+                    if (!this.prefab && (this.prefabs.length !== 2 || this.prefabs[0] !== null)) throw Error("invalid prefab array");
+                    const result = ctx.instantiatePrefab((this.prefab ?? this.prefabs[1]).path);
                     if (result.ok) {
                         if (!result.requestId || ctx.getPrefabSpawnResult(result.requestId) !== null) throw Error("expected pending spawn");
                         ctx.log.info("prefab accepted");
@@ -118,7 +119,8 @@ fn cache_session(options: ScriptSessionOptions, enabled: bool, value: ScriptFiel
     app.add_plugin(ScriptPlugin);
     let mut script = behavior("assets/Cache.js");
     script.slots[0].enabled = enabled;
-    script.slots[0].fields.push(me_script::ScriptFieldEntry { name: "prefab".into(), value });
+    let name = if matches!(&value, ScriptFieldValue::AssetList(_)) { "prefabs" } else { "prefab" };
+    script.slots[0].fields.push(me_script::ScriptFieldEntry { name: name.into(), value });
     let owner = app.world.spawn((SceneName("Probe".into()), LocalTransform::IDENTITY, script)).id();
     begin_play_session(&mut app.world, options).unwrap();
     (app, owner)
