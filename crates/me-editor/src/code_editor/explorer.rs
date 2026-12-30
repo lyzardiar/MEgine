@@ -166,7 +166,7 @@ pub(crate) fn reveal_code_asset(state: &mut EditorState, app: &mut App, path: st
         crate::control_actions::click_asset(state, path.clone(), false, false, app, None);
         if state.current_dir != parent || state.project_favorite.is_some() { state.open_folder(parent.to_owned()); }
         state.project_search.clear();
-        state.project_type_filter = AssetTypeFilter::All;
+        state.project_type_filter = crate::state::AssetTypeFilter::All;
         let cursor = Cursor::Asset(path);
         selection::single(state, cursor.clone());
         state.project_keyboard_cursor = Some(cursor);
