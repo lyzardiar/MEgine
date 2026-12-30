@@ -2,7 +2,7 @@ use crate::{PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, animation_
 use crate::physics_material_2d::{RuntimePrefabAliases, RUNTIME_PREFAB_ALIASES};
 use me_base::{Vec3, normalize_material_guid};
 use me_ecs::{Entity, LocalTransform, ParentEntity, Resource, SceneRecordId, SiblingIndex, With, World};
-use me_script::{PreparedScriptPrefab, ScriptFieldValue};
+use me_script::PreparedScriptPrefab;
 use std::{path::{Path, PathBuf}, sync::{Mutex, OnceLock}};
 
 #[derive(Resource)]
@@ -17,7 +17,8 @@ pub(super) fn begin(world: &mut World, project: &Path) {
         .flat_map(|scripts| &scripts.slots)
         .filter(|slot| slot.enabled && (slot.script_guid.is_some() || !slot.script_path.is_empty()))
         .flat_map(|slot| &slot.fields)
-        .any(|field| matches!(&field.value, ScriptFieldValue::AssetRef { path, .. } if path.ends_with(".prefab.ron")));
+        .flat_map(|field| field.value.asset_refs())
+        .any(|(_, path)| path.ends_with(".prefab.ron"));
     // Move directory I/O out of timed hooks. Only a real spawn request can cache a failure.
     let registry = needs_index.then(|| scan_prefabs(project)).filter(Result::is_ok);
     world.insert_resource(RuntimePrefabs { project: project.into(), registry: Mutex::new(registry), materials: OnceLock::new() });
@@ -71,7 +72,7 @@ pub(super) fn prepare_spawn(world: &World, path: &str, parent: Option<Entity>, o
                 if let Some(collider) = &mut record.collider_2d { rebind(&mut collider.material, &record.collider_2d_material_path); }
                 if let Some(tilemap) = &mut record.tilemap_collider_2d { rebind(&mut tilemap.material, &record.tilemap_collider_2d_material_path); }
                 for field in record.scripts.iter_mut().flat_map(|slot| &mut slot.fields) {
-                    if let ScriptFieldValue::AssetRef { guid, path } = &mut field.value { rebind(guid, path); }
+                    for (guid, path) in field.value.asset_refs_mut() { rebind(guid, path); }
                 }
             }
         }
@@ -79,7 +80,7 @@ pub(super) fn prepare_spawn(world: &World, path: &str, parent: Option<Entity>, o
     } else {
         prefab.entities.iter().any(|record| !record.collider_2d_material_path.is_empty() || !record.tilemap_collider_2d_material_path.is_empty()
             || record.collider_2d.as_ref().is_some_and(|collider| collider.material.is_some()) || record.tilemap_collider_2d.as_ref().is_some_and(|tilemap| tilemap.material.is_some())
-            || record.scripts.iter().flat_map(|slot| &slot.fields).any(|field| matches!(&field.value, ScriptFieldValue::AssetRef { path, .. } if me_asset::physics_material_2d::is_material_path(Path::new(path)))))
+            || record.scripts.iter().flat_map(|slot| &slot.fields).flat_map(|field| field.value.asset_refs()).any(|(_, path)| me_asset::physics_material_2d::is_material_path(Path::new(path))))
     };
     let offset = Vec3::from_array(offset);
     if !(Vec3::from_array(prefab.entities[0].translation) + offset).is_finite() { return Err("InvalidPrefabOffset".into()); }

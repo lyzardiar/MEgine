@@ -1,6 +1,6 @@
 use super::{PrefabDiffError as Error, PrefabFieldValue as Value, fields};
 use crate::{EntityRecord, SerializedAnimationBinding2D};
-use me_script::model::{ScriptComponents, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+use me_script::model::{ScriptComponents, ScriptFieldEntry, ScriptSlot};
 use std::collections::{BTreeSet, HashSet};
 
 pub(super) const ANIMATION_BINDING: &str = "animation_player_2d.bindings.";
@@ -74,11 +74,14 @@ pub(super) fn read_script(record: &EntityRecord, id: u32, field: ScriptField<'_>
             Value::project(&asset, &(guid, path)).map(Some)
         }
         ScriptField::Export(name) => slot.fields.iter().find(|entry| entry.name == name).map(|entry| {
-            if let ScriptFieldValue::AssetRef { guid, path } = &entry.value {
-                let (guid, path, _) = fields::asset_identity((*guid, path, 0));
-                return Value::project(&entry.value, &ScriptFieldValue::AssetRef { guid, path: path.into() });
+            if entry.value.asset_refs().next().is_none() { return Value::new(&entry.value); }
+            let mut normalized = entry.value.clone();
+            for (guid, path) in normalized.asset_refs_mut() {
+                let (identity, hint, _) = fields::asset_identity((*guid, path, 0));
+                *guid = identity;
+                if path.as_str() != hint { *path = hint.into(); }
             }
-            Value::new(&entry.value)
+            Value::project(&entry.value, &normalized)
         }).transpose(),
     }
 }

@@ -5,7 +5,6 @@ use me_asset::{AudioAssetIndex, ModelAssetIndex, SpriteAssetIndex, TileAssetInde
 use me_audio::AudioClipRef;
 use me_project::Project;
 use me_scene::SceneAsset;
-use me_script::ScriptFieldValue;
 use std::path::{Path, PathBuf};
 
 pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf, SceneAsset)], issues: &mut Vec<String>) {
@@ -60,15 +59,23 @@ pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf
             }
             for slot in &entity.scripts {
                 for field in &slot.fields {
-                    let ScriptFieldValue::AssetRef { guid, path } = &field.value else { continue; };
-                    let result = if let Some(guid) = guid.filter(|guid| !guid.is_zero()) {
-                        files.guids.contains_key(&guid).then_some(()).ok_or_else(|| format!("missing asset GUID {guid} ({path:?})"))
-                    } else if !path.is_empty() {
-                        project_file(root, Path::new(path)).map(drop)
-                    } else {
-                        Ok(())
-                    };
-                    if let Err(error) = result { issues.push(format!("{} script slot {} field {}: {error}", path, slot.slot_id, field.name)); }
+                    for (index, (guid, hint)) in field.value.asset_refs().enumerate() {
+                        let result = if let Some(guid) = guid.filter(|guid| !guid.is_zero()) {
+                            files.guids.contains_key(&guid).then_some(()).ok_or_else(|| format!("missing asset GUID {guid} ({hint:?})"))
+                        } else if !hint.is_empty() {
+                            project_file(root, Path::new(hint)).map(drop)
+                        } else {
+                            Ok(())
+                        };
+                        if let Err(error) = result {
+                            let location = if field.value.list_len().is_some() {
+                                format!("{} script slot {} field {}[{index}]", path.display(), slot.slot_id, field.name)
+                            } else {
+                                format!("{hint} script slot {} field {}", slot.slot_id, field.name)
+                            };
+                            issues.push(format!("{location}: {error}"));
+                        }
+                    }
                 }
             }
         }

@@ -30,6 +30,7 @@ fn saved_record_models_materials_audio_prefabs_and_scripts_keep_authored_identit
         scripts: [(slot_id: 3, enabled: false, script_path: "unit.js", fields: [
             (name: "text", value: Str("assets/ignored.prefab")), (name: "target", value: EntityRef(Entity(7))),
             (name: "loot", value: AssetRef(guid: None, path: "loot.prefab.ron")),
+            (name: "lootList", value: AssetList([(guid: None, path: ""), (guid: None, path: "loot.prefab.ron")])),
         ])],
         static_mesh_3d: Some((model_path: "crate.glb")),
         skinned_mesh_3d: Some((model_path: "hero.glb", clip_name: "assets/ignored.clip")),
@@ -50,7 +51,7 @@ fn saved_record_models_materials_audio_prefabs_and_scripts_keep_authored_identit
     actual.sort();
     let mut expected = vec![
         edge("Prefab source", None, "unit.prefab.ron", 0), edge("Script #3", None, "unit.js", 0),
-        edge("Script #3.loot", None, "loot.prefab.ron", 0), edge("Static mesh", None, "crate.glb", 0),
+        edge("Script #3.loot", None, "loot.prefab.ron", 0), edge("Script #3.lootList[1]", None, "loot.prefab.ron", 0), edge("Static mesh", None, "crate.glb", 0),
         edge("Skinned mesh", None, "hero.glb", 0), edge("3D particle mesh", Some(guid), "old-particle.glb", 0), edge("Albedo", Some(guid), "old-albedo.png", 0),
         edge("Normal map", None, "normal.png", 0), edge("Collider 2D material", Some(guid), "old-ice.pmat2d.ron", 0),
         edge("Tilemap Collider 2D material", None, "dirt.pmat2d.ron", 0),

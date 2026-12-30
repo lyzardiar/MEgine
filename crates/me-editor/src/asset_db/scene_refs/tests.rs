@@ -193,13 +193,18 @@ fn exact_guid_or_path_only_never_names_or_script_text() {
         fields: vec![
             ScriptFieldEntry { name: "icon".into(), value: ScriptFieldValue::AssetRef { guid: Some(guid), path: String::new() } },
             ScriptFieldEntry { name: "text".into(), value: ScriptFieldValue::Str("assets/left/hero.png".into()) },
+            ScriptFieldEntry { name: "icons".into(), value: ScriptFieldValue::AssetList(vec![
+                me_script::ScriptAssetItem { guid: Some(guid), path: "assets/old.png".into() },
+                me_script::ScriptAssetItem { guid: None, path: String::new() },
+                me_script::ScriptAssetItem { guid: Some(guid), path: String::new() },
+            ]) },
         ],
         ..Default::default()
     };
     app.world.entity_mut(a).insert(ScriptComponents::from_slots(vec![slot], 8));
     let hits = search(&state, &app, &left);
     assert_eq!(hits.len(), 2);
-    assert_eq!(hits.iter().find(|h| h.entity == a).unwrap().fields, ["Image", "Script #7.icon"]);
+    assert_eq!(hits.iter().find(|h| h.entity == a).unwrap().fields, ["Image", "Script #7.icon", "Script #7.icons[0]", "Script #7.icons[2]"]);
     assert!(hits.iter().any(|h| h.entity == b));
     let hits = search(&state, &app, &right);
     assert_eq!(hits.len(), 2);

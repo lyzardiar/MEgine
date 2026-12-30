@@ -4,7 +4,6 @@ use me_asset::physics_material_2d::{MaterialIndex, cook::{TABLE_PATH, encode_tab
 use me_base::{AssetGuid, PhysicsMaterial2DData, normalize_material_guid};
 use me_project::ProjectError;
 use me_scene::SceneAsset;
-use me_script::ScriptFieldValue;
 use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
 
 #[derive(Default)]
@@ -50,8 +49,10 @@ impl PhysicsMaterialPack {
             }
             for slot in &mut record.scripts {
                 for field in &mut slot.fields {
-                    if let ScriptFieldValue::AssetRef { guid, path } = &mut field.value {
-                        bind(&format!("script[{}].{}", slot.slot_id, field.name), guid, path, true)?;
+                    let list = field.value.list_len().is_some();
+                    for (index, (guid, path)) in field.value.asset_refs_mut().enumerate() {
+                        let label = if list { format!("script[{}].{}[{index}]", slot.slot_id, field.name) } else { format!("script[{}].{}", slot.slot_id, field.name) };
+                        bind(&label, guid, path, true)?;
                     }
                 }
             }

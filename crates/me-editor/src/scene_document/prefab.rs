@@ -334,7 +334,7 @@ pub(crate) fn close(
 mod tests {
     use super::*;
     use me_scene::{CanvasComponentEdit, SceneOp, TransactionBatch, UiText};
-    use me_script::{ScriptComponents, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+    use me_script::{ScriptAssetItem, ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
     use std::fs;
 
     fn editor() -> (
@@ -347,25 +347,24 @@ mod tests {
         fs::create_dir_all(&artifacts).unwrap();
         let stage = me_project::StagingDir::new(&artifacts).unwrap();
         let root = stage.path().canonicalize().unwrap();
+        let mut source = me_ecs::World::new();
+        let panel = source.spawn((SceneName("Panel".into()), me_scene::RectTransform::default())).id();
         let mut scripts = ScriptComponents::default();
         scripts
             .add_slot(ScriptSlot {
                 script_path: "assets/Scripts/Label.ts".into(),
                 execution_priority: -3,
-                fields: vec![ScriptFieldEntry {
-                    name: "speed".into(),
-                    value: ScriptFieldValue::F32(1.5),
-                }],
+                fields: vec![
+                    ScriptFieldEntry { name: "speed".into(), value: ScriptFieldValue::F32(1.5) },
+                    ScriptFieldEntry { name: "targets".into(), value: ScriptFieldValue::EntityList(vec![ScriptEntityRef::bind(panel), ScriptEntityRef::Unassigned]) },
+                    ScriptFieldEntry { name: "icons".into(), value: ScriptFieldValue::AssetList(vec![
+                        ScriptAssetItem { guid: None, path: "assets/Icon.png".into() },
+                        ScriptAssetItem { guid: None, path: String::new() },
+                    ]) },
+                ],
                 ..Default::default()
             })
             .unwrap();
-        let mut source = me_ecs::World::new();
-        let panel = source
-            .spawn((
-                SceneName("Panel".into()),
-                me_scene::RectTransform::default(),
-            ))
-            .id();
         source.spawn((
             SceneName("Caption".into()),
             ParentEntity(panel),

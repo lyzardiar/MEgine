@@ -3,14 +3,14 @@ use me_asset::physics_material_2d::is_material_path;
 use me_base::{AssetGuid, normalize_material_guid};
 use me_ecs::{Entity, Or, With, World};
 use me_physics::{Collider2D, TilemapCollider2D};
-use me_script::{ScriptComponents, ScriptFieldValue};
+use me_script::ScriptComponents;
 use std::path::Path;
 
 #[derive(Clone, Copy)]
 enum Slot {
     Collider,
     Tilemap,
-    Script(usize, usize),
+    Script(usize, usize, usize),
 }
 
 pub(super) struct Binding {
@@ -30,9 +30,12 @@ impl Binding {
     pub fn update(&self, world: &mut World, guid: AssetGuid, hint: &str) {
         if self.guid == Some(guid) && self.hint == hint { return; }
         match self.slot {
-            Slot::Script(slot, field) => {
-                if let Some(mut scripts) = world.get_mut::<ScriptComponents>(self.entity) {
-                    scripts.slots[slot].fields[field].value = ScriptFieldValue::AssetRef { guid: Some(guid), path: hint.into() };
+            Slot::Script(slot, field, index) => {
+                if let Some(mut scripts) = world.get_mut::<ScriptComponents>(self.entity)
+                    && let Some((current_guid, current_path)) = scripts.slots[slot].fields[field].value.asset_refs_mut().nth(index)
+                {
+                    *current_guid = Some(guid);
+                    *current_path = hint.into();
                 }
             }
             Slot::Collider | Slot::Tilemap => {
@@ -72,10 +75,10 @@ fn visit(world: &mut World, mut take: impl FnMut(Entity, Slot, Option<AssetGuid>
     for (entity, scripts) in world.query::<(Entity, &ScriptComponents)>().iter(world) {
         for (si, slot) in scripts.slots.iter().enumerate() {
             for (fi, field) in slot.fields.iter().enumerate() {
-                if let ScriptFieldValue::AssetRef { guid, path } = &field.value {
-                    let guid = normalize_material_guid(*guid);
+                for (index, (guid, path)) in field.value.asset_refs().enumerate() {
+                    let guid = normalize_material_guid(guid);
                     if (is_material_path(Path::new(path)) || guid.is_some())
-                        && take(entity, Slot::Script(si, fi), guid, path) { return true; }
+                        && take(entity, Slot::Script(si, fi, index), guid, path) { return true; }
                 }
             }
         }

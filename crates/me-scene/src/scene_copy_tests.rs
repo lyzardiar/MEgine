@@ -60,6 +60,37 @@ fn clipboard_copies_selected_roots_once_and_remaps_cross_root_and_external_joint
 }
 
 #[test]
+fn clipboard_preserves_script_entity_array_order_in_same_scene_and_across_scenes() {
+    use me_ecs::SceneRecordId;
+    use me_script::{ScriptComponents, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+
+    let mut world = World::new();
+    let root = node(&mut world, "root", 0, None);
+    let child = node(&mut world, "child", 0, Some(root));
+    let outside = node(&mut world, "outside", 1, None);
+    world.entity_mut(outside).insert(SceneRecordId(202));
+    world.entity_mut(root).insert(ScriptComponents::from_slots(vec![ScriptSlot {
+        slot_id: 1,
+        fields: vec![ScriptFieldEntry { name: "targets".into(), value: ScriptFieldValue::EntityList(vec![
+            ScriptEntityRef::bind(child), ScriptEntityRef::bind_stable(outside, 202), ScriptEntityRef::Unassigned, ScriptEntityRef::Missing(202),
+        ]) }],
+        ..Default::default()
+    }], 2));
+    let mut subtree = capture_scene_subtree(&mut world, root).unwrap();
+    let check = |world: &World, copied: &[Entity], outside| {
+        let fields = &world.get::<ScriptComponents>(copied[0]).unwrap().slots[0].fields;
+        assert_eq!(fields[0].value.entity_refs(), &[
+            ScriptEntityRef::bind_stable(copied[1], record_id(world, copied[1])), outside, ScriptEntityRef::Unassigned, ScriptEntityRef::Missing(202),
+        ]);
+    };
+    let (_, copied) = TransactionLog::default().apply(&mut world, paste(&subtree, None)).unwrap();
+    check(&world, &copied, ScriptEntityRef::bind_stable(outside, 202));
+    subtree.detach_scene();
+    let (_, copied) = TransactionLog::default().apply(&mut world, paste(&subtree, None)).unwrap();
+    check(&world, &copied, ScriptEntityRef::Missing(202));
+}
+
+#[test]
 fn clipboard_invalid_parent_or_partial_selection_never_spawns_half_a_copy() {
     let mut world = World::new();
     let parent = node(&mut world, "parent", 0, None);

@@ -3,7 +3,7 @@ use crate::PhysicsMaterial2DPaths;
 use me_asset::{AssetMeta, ImporterKind, physics_material_2d::{PhysicsMaterial2DAsset, cook::{TABLE_PATH, encode_table}, encode}};
 use me_physics::{Collider2D, TilemapCollider2D};
 use me_platform::{MemoryMount, Vfs};
-use me_script::{ScriptAssetSources, ScriptComponents, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+use me_script::{ScriptAssetItem, ScriptAssetSources, ScriptComponents, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 use std::{fs, path::PathBuf, sync::Arc};
 
 const ICE: &str = "assets/Ice.pmat2d.ron";
@@ -108,6 +108,10 @@ fn physics_material_2d_refresh_checks_script_references_and_keeps_untyped_assets
         ("old_hint", Some(GUID), "assets/old.asset"), ("image", Some(OTHER), "assets/Untouched.png")] {
         slot.fields.push(ScriptFieldEntry { name: name.into(), value: ScriptFieldValue::AssetRef { guid, path: path.into() } });
     }
+    let item = |guid, path: &str| ScriptAssetItem { guid, path: path.into() };
+    slot.fields.push(ScriptFieldEntry { name: "materials".into(), value: ScriptFieldValue::AssetList(vec![
+        item(None, ICE), item(None, ""), item(Some(OTHER), "assets/Untouched.png"), item(Some(GUID), "assets/old.asset"),
+    ]) });
     let entity = world.spawn(ScriptComponents::from_slots(vec![slot], 2)).id();
     assert!(refresh_world(&mut world, &project.0).is_empty());
     let fields = &world.get::<ScriptComponents>(entity).unwrap().slots[0].fields;
@@ -117,6 +121,9 @@ fn physics_material_2d_refresh_checks_script_references_and_keeps_untyped_assets
     assert_eq!(fields[2].value, material);
     assert_eq!(fields[3].value, material);
     assert_eq!(fields[4].value, ScriptFieldValue::AssetRef { guid: Some(OTHER), path: "assets/Untouched.png".into() });
+    assert_eq!(fields[5].value, ScriptFieldValue::AssetList(vec![
+        item(Some(GUID), ICE), item(None, ""), item(Some(OTHER), "assets/Untouched.png"), item(Some(GUID), ICE),
+    ]));
     assert_eq!(world.resource::<PhysicsMaterial2DRegistry>().get(GUID).unwrap().friction, 0.9);
 }
 

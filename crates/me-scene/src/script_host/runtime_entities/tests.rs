@@ -1,4 +1,5 @@
 use super::*;
+use me_script::{ScriptAssetItem, ScriptFieldValue};
 use crate::{SceneName, save_prefab_subtree, script_host::SceneScriptHost};
 use me_app::App;
 use me_base::AssetGuid;
@@ -138,9 +139,12 @@ fn runtime_prefab_warms_only_enabled_typed_fields_and_keeps_templates_lazy() {
     let project = prefab_project();
     write_drone(project.path());
     let asset = |path: &str| ScriptFieldValue::AssetRef { guid: None, path: path.into() };
+    let list = || ScriptFieldValue::AssetList(vec![ScriptAssetItem { guid: None, path: String::new() }, ScriptAssetItem { guid: None, path: PREFAB.into() }]);
     for options in [ScriptSessionOptions::editor(project.path(), None), ScriptSessionOptions::player(project.path(), None)] {
         for (enabled, value, warm) in [
             (true, asset(PREFAB), true),
+            (true, list(), true),
+            (false, list(), false),
             (false, asset(PREFAB), false),
             (true, ScriptFieldValue::Str(PREFAB.into()), false),
             (true, asset("assets/Icon.png"), false),

@@ -3,7 +3,7 @@
 use super::{EntityRecord, SceneAsset};
 use me_asset::ScriptAssetIndex;
 use me_ecs::Entity;
-use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptFieldValue, ScriptSlot};
+use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptSlot};
 use std::collections::HashSet;
 
 impl EntityRecord {
@@ -65,10 +65,45 @@ fn sparse_next_id(slots: &[ScriptSlot], next_slot_id: u32) -> Option<u32> {
 }
 
 fn references_mut(slots: &mut [ScriptSlot]) -> impl Iterator<Item = &mut ScriptEntityRef> {
-    slots.iter_mut().flat_map(|slot| &mut slot.fields).filter_map(|field| match &mut field.value {
-        ScriptFieldValue::EntityRef(reference) => Some(reference),
-        _ => None,
-    })
+    slots.iter_mut().flat_map(|slot| &mut slot.fields).flat_map(|field| field.value.entity_refs_mut())
+}
+
+#[cfg(test)]
+#[test]
+fn pre_b33_script_field_archives_decode_as_scalar_values() {
+    use me_base::AssetGuid;
+    use me_script::ScriptFieldValue;
+    use rkyv::{Archived, Archive, Serialize, from_bytes, rancor::Error, to_bytes};
+    use std::mem::{align_of, size_of};
+
+    // Keep the original discriminant order and payloads of .mscene.bin script fields.
+    #[derive(Archive, Serialize)]
+    enum LegacyField {
+        Bool(bool),
+        I32(i32),
+        F32(f32),
+        Vec2([f32; 2]),
+        Vec3([f32; 3]),
+        Color([f32; 4]),
+        Str(String),
+        EntityRef(ScriptEntityRef),
+        AssetRef { guid: Option<AssetGuid>, path: String },
+    }
+
+    assert_eq!(size_of::<Archived<LegacyField>>(), size_of::<Archived<ScriptFieldValue>>());
+    assert_eq!(align_of::<Archived<LegacyField>>(), align_of::<Archived<ScriptFieldValue>>());
+    let guid = Some(AssetGuid([7; 16]));
+    let path = "assets/reference.with-a-long-path.wav";
+    let reference = ScriptEntityRef::Missing(404);
+    let legacy = vec![LegacyField::Bool(true), LegacyField::I32(-2), LegacyField::F32(0.25), LegacyField::Vec2([1.0, 2.0]),
+        LegacyField::Vec3([1.0, 2.0, 3.0]), LegacyField::Color([0.1, 0.2, 0.3, 1.0]), LegacyField::Str(path.into()),
+        LegacyField::EntityRef(reference), LegacyField::AssetRef { guid, path: path.into() }];
+    let bytes = to_bytes::<Error>(&legacy).unwrap();
+    assert_eq!(from_bytes::<Vec<ScriptFieldValue>, Error>(&bytes).unwrap(), vec![
+        ScriptFieldValue::Bool(true), ScriptFieldValue::I32(-2), ScriptFieldValue::F32(0.25), ScriptFieldValue::Vec2([1.0, 2.0]),
+        ScriptFieldValue::Vec3([1.0, 2.0, 3.0]), ScriptFieldValue::Color([0.1, 0.2, 0.3, 1.0]), ScriptFieldValue::Str(path.into()),
+        ScriptFieldValue::EntityRef(reference), ScriptFieldValue::AssetRef { guid, path: path.into() },
+    ]);
 }
 
 #[cfg(all(test, feature = "ron-format"))]
@@ -78,18 +113,23 @@ fn script_snapshot_and_scene_formats_preserve_reference_identity() {
     use crate::SceneName;
     use me_base::AssetGuid;
     use me_ecs::{LocalTransform, SceneRecordId, World};
-    use me_script::ScriptFieldEntry;
+    use me_script::{ScriptAssetItem, ScriptFieldEntry, ScriptFieldValue};
 
     let mut world = World::new();
     let target = world.spawn((LocalTransform::IDENTITY, SceneName("Reference".into()), SceneRecordId(202))).id();
     world.spawn((LocalTransform::IDENTITY, SceneName("Reference".into()), SceneRecordId(303)));
     let asset = ScriptFieldValue::AssetRef { guid: Some(AssetGuid([7; 16])), path: "assets/Reference.wav".into() };
     let missing = ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(404));
+    let assets = ScriptFieldValue::AssetList(vec![ScriptAssetItem { guid: Some(AssetGuid([7; 16])), path: "assets/Reference.wav".into() }, ScriptAssetItem { guid: None, path: String::new() }]);
     let owner = world.spawn((LocalTransform::IDENTITY, SceneRecordId(101), ScriptComponents::from_slots(vec![
         ScriptSlot { slot_id: 1, fields: vec![
             ScriptFieldEntry { name: "target".into(), value: ScriptFieldValue::EntityRef(ScriptEntityRef::bind_stable(target, 202)) },
             ScriptFieldEntry { name: "asset".into(), value: asset.clone() },
             ScriptFieldEntry { name: "missing".into(), value: missing.clone() },
+            ScriptFieldEntry { name: "targets".into(), value: ScriptFieldValue::EntityList(vec![
+                ScriptEntityRef::bind_stable(target, 202), ScriptEntityRef::Unassigned, ScriptEntityRef::Missing(404),
+            ]) },
+            ScriptFieldEntry { name: "assets".into(), value: assets.clone() },
         ], ..Default::default() },
     ], 2))).id();
 
@@ -112,5 +152,7 @@ fn script_snapshot_and_scene_formats_preserve_reference_identity() {
         assert_eq!(fields[0].value, ScriptFieldValue::EntityRef(ScriptEntityRef::bind_stable(target, 202)));
         assert_eq!(fields[1].value, asset);
         assert_eq!(fields[2].value, missing);
+        assert_eq!(fields[3].value.entity_refs(), &[ScriptEntityRef::bind_stable(target, 202), ScriptEntityRef::Unassigned, ScriptEntityRef::Missing(404)]);
+        assert_eq!(fields[4].value, assets);
     }
 }

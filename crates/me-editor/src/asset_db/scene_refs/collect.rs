@@ -4,7 +4,7 @@ use super::{AssetGuid, EditorState, Entity};
 use me_app::App;
 use me_ecs::{LocalTransform, tilemap::Tilemap};
 use me_scene::{AnimationDriver2D, PrefabInstanceNode, PrefabSourceRegistry};
-use me_script::{ScriptComponents, ScriptFieldValue};
+use me_script::ScriptComponents;
 use std::collections::HashSet;
 
 pub(super) fn visible_owner(app: &App, entity: Entity) -> bool {
@@ -31,8 +31,9 @@ pub(super) fn visit(state: &EditorState, app: &App, entity: Entity, mut emit: im
         for slot in &script.slots {
             emit(&format!("Script #{}", slot.slot_id), slot.script_guid, &slot.script_path, 0);
             for field in &slot.fields {
-                if let ScriptFieldValue::AssetRef { guid, path } = &field.value {
-                    emit(&format!("Script #{}.{}", slot.slot_id, field.name), *guid, path, 0);
+                for (index, (guid, path)) in field.value.asset_refs().enumerate() {
+                    let label = if field.value.list_len().is_some() { format!("Script #{}.{}[{index}]", slot.slot_id, field.name) } else { format!("Script #{}.{}", slot.slot_id, field.name) };
+                    emit(&label, guid, path, 0);
                 }
             }
         }

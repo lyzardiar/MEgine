@@ -3,7 +3,7 @@
 use crate::{AnimationTarget2D, CanvasEntityBinding, EntityRecord};
 use me_physics::SerializedBodyBinding;
 use me_render::SceneEntityBinding;
-use me_script::model::{ScriptEntityRef, ScriptFieldValue};
+use me_script::model::ScriptEntityRef;
 use std::collections::{HashMap, HashSet};
 
 /// A missing reference stays missing even when the same number exists in the remap.
@@ -154,17 +154,21 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
     }
     for slot in &mut record.scripts {
         for field in &mut slot.fields {
-            let ScriptFieldValue::EntityRef(reference) = &mut field.value else { continue; };
-            let (id, missing) = match *reference {
-                ScriptEntityRef::Entity(id) | ScriptEntityRef::Bound { stable_id: id, .. } => (id, false),
-                ScriptEntityRef::Missing(id) => (id, true),
-                ScriptEntityRef::Unassigned => continue,
-            };
-            *reference = match map(&format!("scripts.{}.{}", slot.slot_id, field.name), id, missing) {
-                Some((id, true)) => ScriptEntityRef::Missing(id),
-                Some((id, false)) => ScriptEntityRef::Entity(id),
-                None => ScriptEntityRef::Unassigned,
-            };
+            let references = field.value.entity_refs_mut();
+            if references.is_empty() { continue; }
+            let key = format!("scripts.{}.{}", slot.slot_id, field.name);
+            for reference in references {
+                let (id, missing) = match *reference {
+                    ScriptEntityRef::Entity(id) | ScriptEntityRef::Bound { stable_id: id, .. } => (id, false),
+                    ScriptEntityRef::Missing(id) => (id, true),
+                    ScriptEntityRef::Unassigned => continue,
+                };
+                *reference = match map(&key, id, missing) {
+                    Some((id, true)) => ScriptEntityRef::Missing(id),
+                    Some((id, false)) => ScriptEntityRef::Entity(id),
+                    None => ScriptEntityRef::Unassigned,
+                };
+            }
         }
     }
     if let Some(particle) = &mut record.particle_system_2d { crate::particle_references::map_slots(particle, &mut map); }

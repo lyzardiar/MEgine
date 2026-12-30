@@ -322,9 +322,13 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
         key if key.starts_with("animation_player_2d.bindings.") => match value.decode()? {
             AnimationTarget2D::Entity(id) => Some((id, false)), AnimationTarget2D::Missing(id) => Some((id, true)),
         },
-        key if key.starts_with("scripts.") && !key.contains(".@") => match value.decode()? {
-            ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(id) | ScriptEntityRef::Bound { stable_id: id, .. }) => Some((id, false)),
-            ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(id)) => Some((id, true)), _ => None,
+        key if key.starts_with("scripts.") && !key.contains(".@") => {
+            let value: ScriptFieldValue = value.decode()?;
+            value.entity_refs().iter().find_map(|reference| match *reference {
+                ScriptEntityRef::Entity(id) | ScriptEntityRef::Bound { stable_id: id, .. } if !ids.contains(&id) => Some((id, false)),
+                ScriptEntityRef::Missing(id) => Some((id, true)),
+                _ => None,
+            })
         },
         _ => None,
     };

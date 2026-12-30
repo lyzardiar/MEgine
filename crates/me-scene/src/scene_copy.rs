@@ -7,7 +7,7 @@ use me_base::Vec3;
 use me_render::SceneEntityBinding;
 use me_ecs::{LocalTransform, ParentEntity};
 use me_physics::SerializedBodyBinding;
-use me_script::model::{ScriptEntityRef, ScriptFieldValue};
+use me_script::model::ScriptEntityRef;
 use std::collections::{HashMap, HashSet};
 
 #[path = "cut_animation.rs"]
@@ -155,8 +155,8 @@ fn capture(world: &mut World, order: &[Entity]) -> Option<SceneSubtree> {
                 }
             }
         }
-        for field in record.scripts.iter().flat_map(|slot| &slot.fields) {
-            if let ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(id)) = field.value
+        for reference in record.scripts.iter().flat_map(|slot| &slot.fields).flat_map(|field| field.value.entity_refs()) {
+            if let ScriptEntityRef::Entity(id) = *reference
                 && !ids.contains(&id) && let Some(target) = Entity::try_from_bits(id)
             {
                 external_targets.insert(id, target);

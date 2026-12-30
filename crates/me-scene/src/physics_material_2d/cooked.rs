@@ -4,7 +4,6 @@ use me_asset::physics_material_2d::{cook::{TABLE_PATH, decode_table}, is_materia
 use me_base::{AssetGuid, normalize_material_guid};
 use me_ecs::World;
 use me_platform::Vfs;
-use me_script::ScriptFieldValue;
 use std::{collections::BTreeSet, path::Path};
 
 fn table_path() -> String { format!("Library/Cache/{TABLE_PATH}") }
@@ -24,10 +23,8 @@ fn checked(bytes: Option<&[u8]>, scene: Option<&SceneAsset>) -> Result<Materials
             };
             if let Some(collider) = &entity.collider_2d { check(collider.material, &entity.collider_2d_material_path)?; }
             if let Some(tilemap) = &entity.tilemap_collider_2d { check(tilemap.material, &entity.tilemap_collider_2d_material_path)?; }
-            for field in entity.scripts.iter().flat_map(|slot| &slot.fields) {
-                if let ScriptFieldValue::AssetRef { guid, path } = &field.value && is_material_path(Path::new(path)) {
-                    check(*guid, path)?;
-                }
+            for (guid, path) in entity.scripts.iter().flat_map(|slot| &slot.fields).flat_map(|field| field.value.asset_refs()) {
+                if is_material_path(Path::new(path)) { check(guid, path)?; }
             }
         }
     }

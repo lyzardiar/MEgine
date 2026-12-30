@@ -3,7 +3,7 @@ use bevy_ecs::prelude::*;
 use crate::{TransientSceneEntity, UiVirtualList};
 use me_ecs::LocalTransform;
 pub(crate) use me_ecs::SceneRecordId;
-use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptFieldValue};
+use me_script::model::{ScriptComponents, ScriptEntityRef};
 use std::collections::{HashMap, HashSet};
 
 pub fn record_id(world: &World, entity: Entity) -> u64 {
@@ -98,10 +98,11 @@ pub fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
         }).filter_map(|binding| missing_id(binding, world)));
     }
     if any_with_component::<ScriptComponents>(world) {
-        occupied.extend(world.query_filtered::<&ScriptComponents, Without<TransientSceneEntity>>().iter(world).flat_map(|scripts| scripts.slots.iter().flat_map(|slot| &slot.fields))
-            .filter_map(|field| match field.value {
-                ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(id)) => Some(id),
-                ScriptFieldValue::EntityRef(ScriptEntityRef::Bound { entity_bits, stable_id })
+        occupied.extend(world.query_filtered::<&ScriptComponents, Without<TransientSceneEntity>>().iter(world)
+            .flat_map(|scripts| scripts.slots.iter().flat_map(|slot| &slot.fields).flat_map(|field| field.value.entity_refs()))
+            .filter_map(|reference| match *reference {
+                ScriptEntityRef::Missing(id) => Some(id),
+                ScriptEntityRef::Bound { entity_bits, stable_id }
                     if Entity::try_from_bits(entity_bits).is_none_or(|entity| world.get::<LocalTransform>(entity).is_none()) => Some(stable_id),
                 _ => None,
             }));

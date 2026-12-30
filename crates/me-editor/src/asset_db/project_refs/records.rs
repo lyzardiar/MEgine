@@ -27,8 +27,9 @@ pub(super) fn visit(records: &[EntityRecord], emit: &mut impl FnMut(&str, Option
         for slot in &record.scripts {
             field(&format!("Script #{}", slot.slot_id), slot.script_guid, &slot.script_path, 0);
             for entry in &slot.fields {
-                if let me_script::ScriptFieldValue::AssetRef { guid, path } = &entry.value {
-                    field(&format!("Script #{}.{:.64}", slot.slot_id, entry.name), *guid, path, 0);
+                for (index, (guid, path)) in entry.value.asset_refs().enumerate() {
+                    let label = if entry.value.list_len().is_some() { format!("Script #{}.{:.64}[{index}]", slot.slot_id, entry.name) } else { format!("Script #{}.{:.64}", slot.slot_id, entry.name) };
+                    field(&label, guid, path, 0);
                 }
             }
         }

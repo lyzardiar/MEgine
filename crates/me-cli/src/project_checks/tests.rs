@@ -114,6 +114,34 @@ fn validate_resolves_only_the_exact_builtin_sdk_specifier() {
 }
 
 #[test]
+fn validation_names_the_script_asset_list_item_for_each_invalid_reference() {
+    use me_script::{ScriptAssetItem, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+
+    let (_folder, project) = fixture();
+    let root = &project.root;
+    fs::write(root.join(ENTRY), "export {};").unwrap();
+    let missing = me_base::AssetGuid::from_hash(b"missing list asset");
+    let mut scene = load_scene(&project, Path::new(SCENE), &mut None).unwrap();
+    scene.entities[0].scripts.push(ScriptSlot {
+        slot_id: 1,
+        fields: vec![ScriptFieldEntry { name: "icons".into(), value: ScriptFieldValue::AssetList(vec![
+            ScriptAssetItem { guid: None, path: String::new() },
+            ScriptAssetItem { guid: None, path: "assets/missing.png".into() },
+            ScriptAssetItem { guid: Some(missing), path: SCENE.into() },
+        ]) }],
+        ..Default::default()
+    });
+    me_scene::save_scene_ron(&root.join(SCENE), &scene).unwrap();
+
+    let mut issues = Vec::new();
+    validate(&project, &mut issues);
+    let references = issues.iter().filter(|issue| issue.contains("script slot 1 field icons[")).collect::<Vec<_>>();
+    assert_eq!(references.len(), 2, "{issues:?}");
+    assert!(references[0].contains("icons[1]") && references[0].contains("missing.png"));
+    assert!(references[1].contains("icons[2]") && references[1].contains(&format!("missing asset GUID {missing}")));
+}
+
+#[test]
 fn missing_particle_mesh_guid_is_reported_by_validate_and_exports() {
     let (_folder, project) = fixture();
     let root = &project.root;
