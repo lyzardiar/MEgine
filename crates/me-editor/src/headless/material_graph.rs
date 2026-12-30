@@ -103,31 +103,31 @@ fn replay(output: &Path, size: [u32; 2], gpu: Arc<GpuDevice>, report: &mut Value
 
     open(&mut editor)?;
     let mut preview = Capture { output, size, report };
-    let blue = preview.image(&mut editor, "01-default", |rgb| dominant(rgb, 2))?;
+    let blue = preview.image(&mut editor, "01-default", Some(1), |rgb| dominant(rgb, 2))?;
     editor.click("GraphAdd_4")?;
     editor.click("GraphFit")?;
     let output_id = added_color(&mut editor)?;
     wire(&mut editor, &format!("GraphOut_{output_id}"), TINT)?;
-    let red = preview.image(&mut editor, "02-connected", |rgb| dominant(rgb, 0) && rgb[0].abs_diff(blue[0]) >= 20)?;
+    let red = preview.image(&mut editor, "02-connected", Some(output_id), |rgb| dominant(rgb, 0) && rgb[0].abs_diff(blue[0]) >= 20)?;
 
     editor.click(&format!("GraphNode_{output_id}"))?;
     number(&mut editor, "GraphValue_0", "0.05")?;
-    let edited = preview.image(&mut editor, "03-edited", |rgb| dominant(rgb, 1) && red[0].saturating_sub(rgb[0]) >= 20)?;
+    let edited = preview.image(&mut editor, "03-edited", Some(output_id), |rgb| dominant(rgb, 1) && red[0].saturating_sub(rgb[0]) >= 20)?;
     editor.click("GraphUndo")?;
-    preview.image(&mut editor, "04-undo", |rgb| near(rgb, red))?;
+    preview.image(&mut editor, "04-undo", Some(output_id), |rgb| near(rgb, red))?;
     editor.click("GraphRedo")?;
-    preview.image(&mut editor, "05-redo", |rgb| near(rgb, edited))?;
+    preview.image(&mut editor, "05-redo", Some(output_id), |rgb| near(rgb, edited))?;
     require(fs::read(&path)? == original && fs::read(&sidecar)? == meta, "Draft edits changed the WGSL or its sidecar")?;
 
     let valid = graph_status(&mut editor)?;
     for edge in [ElementState::Pressed, ElementState::Released] { pointer(&mut editor, TINT, MouseButton::Right, edge)?; }
-    preview.image(&mut editor, "06-disconnected", |rgb| near(rgb, edited))?;
+    preview.image(&mut editor, "06-disconnected", None, |rgb| near(rgb, edited))?;
     let disconnected = graph_status(&mut editor)?;
     require(disconnected != valid && disconnected.contains("Connect") && disconnected.contains("Tint"),
         format!("Disconnecting Tint did not report the missing connection: {disconnected}"))?;
     preview.report["disconnected_status"] = json!(disconnected);
     editor.click("GraphUndo")?;
-    preview.image(&mut editor, "07-restored", |rgb| near(rgb, edited))?;
+    preview.image(&mut editor, "07-restored", Some(output_id), |rgb| near(rgb, edited))?;
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
     let saved = fs::read(&path)?;
     let graph = asset_graph(&saved)?;
@@ -138,11 +138,11 @@ fn replay(output: &Path, size: [u32; 2], gpu: Arc<GpuDevice>, report: &mut Value
 
     editor.click("GraphClose")?;
     open(&mut editor)?;
-    preview.image(&mut editor, "08-reopened", |rgb| near(rgb, edited))?;
+    preview.image(&mut editor, "08-reopened", None, |rgb| near(rgb, edited))?;
     editor.click("GraphFit")?;
     editor.click(&format!("GraphNode_{output_id}"))?;
     number(&mut editor, "GraphValue_0", "0.95")?;
-    let conflicting = preview.image(&mut editor, "09-conflicting-draft", |rgb| dominant(rgb, 0))?;
+    let conflicting = preview.image(&mut editor, "09-conflicting-draft", Some(output_id), |rgb| dominant(rgb, 0))?;
     let valid = graph_status(&mut editor)?;
     me_project::atomic_bytes_checked(&path, root, &original, true, || Ok(()))?;
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
@@ -150,7 +150,7 @@ fn replay(output: &Path, size: [u32; 2], gpu: Arc<GpuDevice>, report: &mut Value
     let conflict = graph_status(&mut editor)?;
     require(conflict != valid, "Saving over an external revision did not update Graph Status")?;
     preview.report["conflict_status"] = json!(conflict);
-    preview.image(&mut editor, "10-conflict-retained", |rgb| near(rgb, conflicting))?;
+    preview.image(&mut editor, "10-conflict-retained", Some(output_id), |rgb| near(rgb, conflicting))?;
     editor.click("GraphClose")?;
     editor.click("GraphCancel")?;
     require(find_named_rect(&editor.tree(), PREVIEW).is_some(), "Conflict handling discarded the dirty graph")?;
@@ -220,7 +220,7 @@ struct Capture<'a> {
 }
 
 impl Capture<'_> {
-    fn image(&mut self, editor: &mut Editor, phase: &str, expected: impl Fn([u8; 3]) -> bool) -> Result<[u8; 3]> {
+    fn image(&mut self, editor: &mut Editor, phase: &str, direct_color: Option<u32>, expected: impl Fn([u8; 3]) -> bool) -> Result<[u8; 3]> {
         // Preparing the image updates the status for the next layout.
         let tree = editor.tree();
         editor.render(&tree, self.size)?;
@@ -234,9 +234,17 @@ impl Capture<'_> {
             if matched || start.elapsed() >= Duration::from_secs(4) {
                 let png = format!("{phase}.png");
                 image.save(self.output.join(&png))?;
+                let mut swatches = Vec::new();
+                if let Some(id) = direct_color {
+                    for name in [format!("GraphSwatch_{id}"), "GraphSelectionSwatch".to_owned()] {
+                        let rect = find_named_rect(&tree, &name).ok_or_else(|| format!("{phase}: missing {name}"))?;
+                        swatches.push(rgb(&image, rect)?);
+                    }
+                }
                 self.report["previews"].as_array_mut().unwrap().push(json!({"phase": phase, "file": png, "rgb": sample,
-                    "matched": matched, "rect": [rect.x, rect.y, rect.width, rect.height]}));
+                    "matched": matched, "swatches": swatches, "rect": [rect.x, rect.y, rect.width, rect.height]}));
                 require(matched, format!("{phase}: unexpected preview RGB {sample:?}"))?;
+                require(swatches.iter().all(|&color| near(color, sample)), format!("{phase}: swatches {swatches:?} differ from preview {sample:?}"))?;
                 return Ok(sample);
             }
             thread::sleep(Duration::from_millis(30));

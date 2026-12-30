@@ -192,7 +192,11 @@ fn grid(tree: &mut UiTree, canvas: UiNodeId, doc: &Document, w: f32, h: f32) {
     }
 }
 
-fn rgba(rgb: [f32; 3]) -> [f32; 4] { [rgb[0].clamp(0.0, 1.0), rgb[1].clamp(0.0, 1.0), rgb[2].clamp(0.0, 1.0), 1.0] }
+fn swatch(tree: &mut UiTree, parent: UiNodeId, name: impl Into<String>, rect: [f32; 4], linear: [f32; 3], radius: f32) {
+    // Invert the SDF UI shader's 2.2 transfer so the chip matches the linear WGSL output.
+    let [r, g, b] = linear.map(|v| v.clamp(0.0, 1.0).powf(1.0 / 2.2));
+    child(tree, parent, name, WidgetKind::Panel, rect, UiStyle { fill_color: [r, g, b, 1.0], corner_radius: radius, hit_test_transparent: true, ..Default::default() });
+}
 
 fn port(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: String, name: &str, at: [f32; 2], kind: Port, zoom: f32, connected: bool) {
     let (ty, color) = port_style(kind);
@@ -219,7 +223,7 @@ fn node(tree: &mut UiTree, state: &EditorState, doc: &Document, canvas: UiNodeId
     label(tree, node, "GraphNodeTitle", [9.0 * z, 1.0, w - 18.0 * z, NODE_HEADER * z - 1.0], kind.label(), (12.0 * z).max(7.0), pk::HI, FontKind::SansSemibold);
     match kind {
         Kind::Color(rgb) => {
-            mark(tree, node, [18.0 * z, (PORT_Y - 6.0) * z, 30.0 * z, 12.0 * z], rgba(rgb), 3.0 * z);
+            swatch(tree, node, format!("GraphSwatch_{}", item.id), [18.0 * z, (PORT_Y - 6.0) * z, 30.0 * z, 12.0 * z], rgb, 3.0 * z);
         }
         Kind::Float(value) => {
             label(tree, node, "GraphConstant", [18.0 * z, (PORT_Y - 8.0) * z, 74.0 * z, 16.0 * z], format!("{value:.3}"), (10.5 * z).max(7.0), pk::HI, FontKind::Mono);
@@ -306,7 +310,7 @@ fn sidebar(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeI
     };
     let axes = match selected.kind {
         Kind::Color(rgb) => {
-            mark(tree, side, [w - 39.0, y - 20.0, 25.0, 14.0], rgba(rgb), 3.0);
+            swatch(tree, side, "GraphSelectionSwatch", [w - 39.0, y - 20.0, 25.0, 14.0], rgb, 3.0);
             &["R", "G", "B"][..]
         }
         Kind::Float(_) => &["Value"][..],
