@@ -189,25 +189,35 @@ fn replay_context(editor: &mut Editor, capture: &mut Capture<'_>, script: &Path)
     require(!editor.state.code.has_document(), "CodeClose did not close the fixture script")?;
     capture.frame(editor, "13-no-open-code", &["AgentContextBtn", MODEL])?;
 
-    let object_label = "Replay Context Object";
-    let entity = editor.app.world.spawn((me_ecs::LocalTransform::default(), me_scene::SceneName(object_label.into()))).id();
+    let object_name = "同名中文场景物件".repeat(10);
+    let mut spawn_object = || editor.app.world.spawn((me_ecs::LocalTransform::default(), me_scene::SceneName(object_name.clone()))).id();
+    let other = spawn_object();
+    let entity = spawn_object();
+    let other_label = format!("#{} {object_name}", other.index());
+    let object_label = format!("#{} {object_name}", entity.index());
     editor.click("AgentContextBtn")?;
     require(find_named_rect(&editor.tree(), "AgentAttachCurrent").is_none(), "Context menu offered an unopened document")?;
     capture.frame(editor, "14-context-menu", &["AgentPickObjects", "AgentPickScripts"])?;
     editor.click("AgentPickObjects")?;
-    let object = picker_entry(editor, object_label)?;
-    capture.frame(editor, "15-object-picker", &[&object])?;
+    let other_entry = picker_entry(editor, &other_label)?;
+    let object = picker_entry(editor, &object_label)?;
+    let tree = editor.tree();
+    require(other_entry != object, "Same-name scene objects shared a picker entry")?;
+    require_clipped_object_caption(&tree, &format!("{other_entry}::lbl"), &other_label)?;
+    require_clipped_object_caption(&tree, &format!("{object}::lbl"), &object_label)?;
+    capture.frame(editor, "15-object-picker", &[&other_entry, &object])?;
     editor.click(&object)?;
     let object_attached = |editor: &Editor| {
         let objects = &editor.state.agent.ui.code.objects;
-        objects.len() == 1 && objects[0].entity == entity
+        objects.len() == 1 && objects[0].entity == entity && objects[0].label == object_label
     };
     let script_attached = |editor: &Editor| {
         let context = &editor.state.agent.ui.code.context;
         context.len() == 1 && context[0].relative == SCRIPT
     };
     require(object_attached(editor) && editor.state.agent.ui.code.context.is_empty(), "Object picker did not attach exactly the selected scene object")?;
-    capture.frame(editor, "16-object-attached", &["AgentObjectDetach_0"])?;
+    require_clipped_object_caption(&editor.tree(), "AgentCodeScope_0", &object_label)?;
+    capture.frame(editor, "16-object-attached", &["AgentCodeScope_0", "AgentObjectDetach_0"])?;
 
     editor.click("AgentContextBtn")?;
     editor.click("AgentPickScripts")?;
@@ -222,10 +232,22 @@ fn replay_context(editor: &mut Editor, capture: &mut Capture<'_>, script: &Path)
         find_named_rect(&editor.tree(), "AgentObjectDetach_0").is_none(), "Removing the scene object did not preserve the script")?;
     capture.frame(editor, "19-object-removed", &[DETACH])?;
     editor.click(DETACH)?;
-    require(empty_chat(editor) && !editor.state.code.has_document() && find_named_rect(&editor.tree(), DETACH).is_none(),
-        "Removing the explicit script did not clear context with Code closed")?;
+    require(empty_chat(editor) && !editor.state.agent_busy() && !editor.state.code.has_document() &&
+        find_named_rect(&editor.tree(), DETACH).is_none(), "Explicit context did not clear without sending a Chat turn")?;
     capture.frame(editor, "20-context-cleared", &["AgentContextBtn", MODEL])?;
     drop_context::replay(editor, capture, entity, script)
+}
+
+fn require_clipped_object_caption(tree: &me_ui::UiTree, id: &str, label: &str) -> Result {
+    let (_, node) = tree.iter().find(|(_, node)| node.name == id).ok_or_else(|| format!("Missing object caption {id}"))?;
+    let me_ui::WidgetKind::Label { text, font_size } = &node.kind else { return Err(format!("{id} is not a text label").into()); };
+    let (prefix, name) = label.split_once(' ').ok_or("Object label is missing the index prefix")?;
+    let initial = name.chars().next().ok_or("Object label is missing the name")?;
+    let measure = |text: &str| crate::kit::measure(text, *font_size, node.style.font);
+    let width = node.computed_rect.width;
+    require(text.as_str() == label && node.style.ellipsis && node.style.text_align == me_ui::TextAlign::Left &&
+        measure(&format!("{prefix} {initial}…")) < width && width < measure(text),
+        format!("{id} did not fit the index and leading name while truncating the full label"))
 }
 
 fn picker_entry(editor: &mut Editor, label: &str) -> Result<String> {

@@ -263,7 +263,8 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, tree: &UiTree, name:
             "CodeCopilot" => { assistant::attach(state); return true; }
             "CodeExternal" => {
                 let path = code.docs[code.active].path.clone();
-                crate::asset_db::file_actions::edit(state, &path, crate::script_debug_ui::edit_text_file);
+                let project = state.project_root.clone();
+                crate::asset_db::file_actions::edit(state, &path, |file| crate::script_debug_ui::edit_project_text_file(&project, file));
             }
             "CodeFind" if code.search => code.search_field(Field::Body),
             "CodeFind" | "CodeFindInput" => code.search_field(Field::Find),

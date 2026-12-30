@@ -1,6 +1,6 @@
 use crate::{inspector_panel::{script_assets, script_console}, state::EditorState};
 use me_script::SourceLocation;
-use std::{io, path::{Component, Path, PathBuf}, process::{Child, Command, Stdio}};
+use std::{ffi::OsStr, io::{self, Read}, path::{Component, Path, PathBuf}, process::{Child, Command, Stdio}};
 
 pub(crate) fn source_file(state: &EditorState, path: &str) -> Option<(PathBuf, String)> {
     if path.chars().any(char::is_control) { return None; }
@@ -71,6 +71,31 @@ pub(crate) fn edit_text_file(path: &Path) -> bool {
     spawn_code(&["--reuse-window".as_ref(), path.as_os_str()]).is_ok() || open_associated(&path)
 }
 
+pub(crate) fn edit_project_text_file(project: &Path, path: &Path) -> bool {
+    edit_project_text_file_with(project, path, |root, args| {
+        reap(code_command(root)?.args(args).spawn()?);
+        Ok(())
+    }, open_associated)
+}
+
+fn edit_project_text_file_with(project: &Path, path: &Path, code: impl FnOnce(&Path, &[&OsStr]) -> io::Result<()>, fallback: impl FnOnce(&Path) -> bool) -> bool {
+    let (Ok(root), Ok(file)) = (project.canonicalize(), path.canonicalize()) else { return false };
+    if !root.is_dir() || !file.starts_with(&root) || !file.is_file() { return false; }
+    let file = display_path(file);
+    let result = if has_native_manifest(&root) {
+        code(&root, &["--new-window".as_ref(), display_path(root.clone()).as_os_str(), file.as_os_str()])
+    } else {
+        code(&root, &["--reuse-window".as_ref(), file.as_os_str()])
+    };
+    result.is_ok() || fallback(&file)
+}
+
+fn has_native_manifest(root: &Path) -> bool {
+    let Ok(mut manifest) = me_project::open_plain_file(&root.join(me_project::PROJECT_FILE), false, false) else { return false };
+    let mut source = Vec::new();
+    manifest.read_to_end(&mut source).is_ok() && me_project::ProjectManifest::from_ron_bytes(&source).is_ok()
+}
+
 pub(crate) fn open_source_with(
     state: &mut EditorState, location: &SourceLocation, code: impl FnOnce(&[&std::ffi::OsStr]) -> io::Result<()>,
     fallback: impl FnOnce(&Path) -> bool, copy: impl FnOnce(&str) -> bool,
@@ -109,6 +134,7 @@ pub(crate) fn reap(mut child: Child) { std::thread::spawn(move || { let _ = chil
 fn spawn_code(args: &[&std::ffi::OsStr]) -> io::Result<()> {
     let exe = code_executable().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "VS Code 'code' CLI unavailable"))?;
     let mut command = Command::new(exe);
+    remove_copilot_env(&mut command);
     #[cfg(windows)]
     if let Some(cli) = Path::new(command.get_program()).parent().map(|parent| parent.join("resources/app/out/cli.js")).filter(|path| path.is_file()) {
         command.env("ELECTRON_RUN_AS_NODE", "1").arg(cli);
@@ -138,16 +164,17 @@ fn outside(path: &Path, roots: &[PathBuf]) -> bool {
     !path.ancestors().any(|parent| roots.iter().any(|root| me_project::same_absolute_path(parent, root)))
 }
 
-pub(crate) fn code_chat_command(project: &Path) -> io::Result<Command> {
+pub(crate) fn code_command(project: &Path) -> io::Result<Command> {
     let roots = [project.canonicalize()?, std::env::current_dir()?.canonicalize()?];
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs: Vec<_> = std::env::split_paths(&path).filter(|dir| dir.is_absolute())
         .filter_map(|dir| dir.canonicalize().ok()).filter(|dir| outside(dir, &roots)).collect();
     let exe = code_candidates(dirs.iter().cloned()).filter_map(|path| path.canonicalize().ok())
         .find(|path| path.is_file() && outside(path, &roots))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "VS Code Chat CLI unavailable. Install VS Code and add its bin directory to PATH."))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "VS Code CLI unavailable. Install VS Code and add its bin directory to PATH."))?;
     let install = exe.parent().ok_or_else(|| io::Error::other("Invalid VS Code installation path"))?;
     let mut command = Command::new(display_path(exe.to_path_buf()));
+    remove_copilot_env(&mut command);
     command.current_dir(display_path(install.to_path_buf()));
     let safe_path = std::env::join_paths(dirs.into_iter().map(display_path)).map_err(io::Error::other)?;
     command.env("PATH", safe_path).env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
@@ -157,13 +184,17 @@ pub(crate) fn code_chat_command(project: &Path) -> io::Result<Command> {
         use std::os::windows::process::CommandExt;
         let cli = windows_cli_script(install)?;
         if !cli.is_file() || !outside(&cli, &roots) || !cli.ancestors().any(|dir| me_project::same_absolute_path(dir, install)) {
-            return Err(io::Error::other("VS Code Chat CLI script is outside its installation."));
+            return Err(io::Error::other("VS Code CLI script is outside its installation."));
         }
         command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
             .env("ELECTRON_RUN_AS_NODE", "1").arg(display_path(cli));
     }
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     Ok(command)
+}
+
+fn remove_copilot_env(command: &mut Command) {
+    command.env_remove("ME_COPILOT_API_KEY").env_remove("ME_COPILOT_MODEL").env_remove("ME_COPILOT_BASE_URL");
 }
 
 #[cfg(windows)]
@@ -183,7 +214,6 @@ fn wrapped_cli(wrapper: &str) -> Option<PathBuf> {
 
 #[cfg(windows)]
 fn windows_cli_script(install: &Path) -> io::Result<PathBuf> {
-    use std::io::Read;
     let wrapped = me_project::open_plain_file(&install.join("bin/code.cmd"), false, false).ok().and_then(|file| {
         let mut text = String::new();
         file.take(8193).read_to_string(&mut text).ok()?;
@@ -191,7 +221,7 @@ fn windows_cli_script(install: &Path) -> io::Result<PathBuf> {
         wrapped_cli(&text)
     });
     let relative = wrapped.unwrap_or_else(|| PathBuf::from("resources/app/out/cli.js"));
-    install.join(relative).canonicalize().map_err(|_| io::Error::other("VS Code Chat CLI script is unavailable. Repair the VS Code installation."))
+    install.join(relative).canonicalize().map_err(|_| io::Error::other("VS Code CLI script is unavailable. Repair the VS Code installation."))
 }
 
 #[cfg(all(windows, test))]
@@ -208,15 +238,23 @@ fn vscode_chat_reads_only_the_fixed_official_windows_cli_wrapper() {
 #[cfg(windows)]
 fn open_associated(path: &Path) -> bool {
     // A Windows .js Open verb can execute the source through WSH. Use its Edit verb.
-    script_assets::open_windows_editor(path) || Command::new("notepad.exe").arg(path).spawn().map(reap).is_ok()
+    let mut command = Command::new("notepad.exe");
+    remove_copilot_env(&mut command);
+    script_assets::open_windows_editor(path) || command.arg(path).spawn().map(reap).is_ok()
 }
 
 #[cfg(not(windows))]
 fn open_associated(path: &Path) -> bool {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    Command::new(opener).arg(path).spawn().map(reap).is_ok()
+    let mut command = Command::new(opener);
+    remove_copilot_env(&mut command);
+    command.arg(path).spawn().map(reap).is_ok()
 }
 
 #[cfg(test)]
 #[path = "creator_navigation_tests.rs"]
 mod creator_tests;
+
+#[cfg(test)]
+#[path = "navigation/vscode_tests.rs"]
+mod vscode_tests;

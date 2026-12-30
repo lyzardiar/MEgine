@@ -16,7 +16,7 @@ pub(crate) use console::{build_stack_rows, detail_actions, jump_command, jump_co
 pub(crate) use dap::BridgeTiming;
 pub(crate) use native::{keep_alive, with_pause_callback};
 pub(crate) use native::{NativePauseFrame, route_window_event};
-pub(crate) use navigation::{code_chat_command, display_path, edit_text_file, open_source, open_source_with, reap, source_file};
+pub(crate) use navigation::{code_command as code_chat_command, display_path, edit_project_text_file, edit_text_file, open_source, open_source_with, reap, source_file};
 pub(crate) use view::{attach_popover, build_paused_banner, build_status_pill, inspector_lock, paused_height, play_badge, status_hover};
 
 use crate::{external_project_ui::Shortcut, state::{EditorState, FocusPanel, FocusedInput}, theme_ext::OpenMenu};

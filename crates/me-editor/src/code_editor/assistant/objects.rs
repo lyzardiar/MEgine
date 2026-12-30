@@ -107,9 +107,9 @@ impl ObjectSnapshot {
 
 pub(crate) fn choices(app: &App) -> Vec<(Entity, String)> {
     let mut entries: Vec<_> = app.world.iter_entities().filter(|row| eligible(app, row))
-        .map(|row| (row.id(), object_label(row.id(), &object_name(&row)))).collect();
-    entries.sort_unstable_by(|left, right| left.1.cmp(&right.1));
-    entries
+        .map(|row| (row.id(), object_name(&row))).collect();
+    entries.sort_unstable_by(|left, right| left.1.cmp(&right.1).then_with(|| left.0.to_bits().cmp(&right.0.to_bits())));
+    entries.into_iter().map(|(entity, name)| (entity, object_label(entity, &name))).collect()
 }
 
 fn eligible(app: &App, row: &EntityRef<'_>) -> bool {
@@ -121,7 +121,7 @@ fn object_name(row: &EntityRef<'_>) -> String {
 }
 
 fn object_label(entity: Entity, name: &str) -> String {
-    format!("{name} [{:016x}]", entity.to_bits())
+    format!("#{} {name}", entity.index())
 }
 
 fn bounded_name(text: &str, fallback: &str) -> String {

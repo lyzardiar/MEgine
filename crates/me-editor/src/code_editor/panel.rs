@@ -147,7 +147,7 @@ fn add_tools(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &Docum
     }
     let actions = [
         ("CodeSave", ic::SAVE, "Save", "Save (Ctrl+S)", false),
-        ("CodeExternal", ic::MAXIMIZE_2, "Open External", "Open in external editor", false),
+        ("CodeExternal", ic::MAXIMIZE_2, "Open External", "Open the saved file. VS Code opens its MEgine project when available.", false),
         ("CodeReload", ic::REFRESH_CW, "Reload", "Reload from disk", false),
         ("CodeFind", ic::SEARCH, "Find", "Find and replace (Ctrl+F)", state.code.search),
         ("CodeCopilot", ic::SPARKLES, "Copilot", "Open Copilot", false),

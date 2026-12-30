@@ -92,3 +92,97 @@ fn connection_test_discards_cancelled_and_edited_draft_replies() {
     assert!(!prefs.tick_probe());
     assert!(prefs.key_draft.is_empty());
 }
+
+fn assert_profile_exchange(server: &std::net::TcpListener, state: &mut EditorState, app: &mut me_app::App, model: &str, expected: &[(&str, &str)]) {
+    use std::{io::{BufRead, BufReader, Read, Write}, time::{Duration, Instant}};
+
+    let prompt = expected.last().unwrap().1;
+    assert!(state.submit_agent_prompt(prompt.into(), app, None), "{}", state.agent.ui.status);
+    assert!(state.agent_busy(), "{}", state.agent.ui.status);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut stream = loop {
+        match server.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(Instant::now() < deadline, "No request for {model}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("Could not accept the loopback request: {error}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut reader = BufReader::new(&mut stream);
+    let mut request_line = String::new();
+    reader.read_line(&mut request_line).unwrap();
+    assert_eq!(request_line.trim_end(), format!("POST /v1/{model}/chat/completions HTTP/1.1"));
+    let mut length = None;
+    let mut authorization = Vec::new();
+    for line in reader.by_ref().lines() {
+        let line = line.unwrap();
+        if line.is_empty() { break; }
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") { length = Some(value.trim().parse().unwrap()); }
+            if name.eq_ignore_ascii_case("authorization") { authorization.push(value.trim().to_owned()); }
+        }
+    }
+    assert_eq!(authorization, [format!("Bearer fixture-{model}")]);
+    let mut body = vec![0; length.expect("Missing request body length")];
+    reader.read_exact(&mut body).unwrap();
+    let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(request["model"], model);
+    let messages = request["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["role"], "system");
+    let expected: Vec<_> = expected.iter().map(|(role, content)| serde_json::json!({"role":role,"content":content})).collect();
+    assert_eq!(&messages[1..], expected.as_slice());
+
+    let reply = format!("Reply to {prompt}");
+    let body = serde_json::json!({"choices":[{"message":{"content":reply}}]}).to_string();
+    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    drop(stream);
+    while state.agent_busy() {
+        assert!(Instant::now() < deadline, "No reply for {model}");
+        state.step_agent_if_running(app, None);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let last = state.agent.orchestrator.sessions.active().turns.last().unwrap();
+    assert_eq!(last.role, me_agent::TurnRole::Assistant);
+    assert_eq!(last.content, reply);
+}
+
+#[test]
+fn configured_profile_switch_isolates_outbound_history_and_credentials() {
+    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-tests/model-profiles");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let stage = me_project::StagingDir::new(&scratch.canonicalize().unwrap()).unwrap();
+    let assets = stage.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    let mut state = EditorState::for_project(stage.path().to_path_buf(), assets);
+    let mut app = me_app::App::new();
+    state.agent.orchestrator.sessions.active_mut().push_turn(me_agent::TurnRole::User, "Existing local turn", Vec::new(), None);
+
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let addr = server.local_addr().unwrap();
+    state.external_projects.preferences.tab = Tab::Copilot;
+    for model in ["profile-a", "profile-b"] {
+        assert!(command("PrefCopilotNew", &mut state));
+        draft(&mut state.external_projects.preferences, &format!("http://{addr}/v1/{model}"), model, &format!("fixture-{model}"));
+        assert!(command("PrefCopilotSave", &mut state));
+    }
+    assert_eq!(state.copilot_profile_labels().len(), 2);
+
+    let switch = |index, state: &mut EditorState, app: &mut me_app::App| {
+        crate::control_actions::route_dynamic_click(&format!("AgentSelectProfile_{index}"), false, state, app, None);
+        assert_eq!(state.copilot_profile_index(), Some(index));
+    };
+    switch(0, &mut state, &mut app);
+    assert_profile_exchange(&server, &mut state, &mut app, "profile-a", &[("user", "A first")]);
+    assert_profile_exchange(&server, &mut state, &mut app, "profile-a", &[("user", "A first"), ("assistant", "Reply to A first"), ("user", "A follow-up")]);
+
+    switch(1, &mut state, &mut app);
+    assert_profile_exchange(&server, &mut state, &mut app, "profile-b", &[("user", "B first")]);
+    switch(0, &mut state, &mut app);
+    assert_profile_exchange(&server, &mut state, &mut app, "profile-a", &[("user", "A after switching back")]);
+}

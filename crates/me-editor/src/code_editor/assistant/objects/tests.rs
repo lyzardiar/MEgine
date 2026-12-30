@@ -44,9 +44,10 @@ fn choices_distinguish_duplicate_names_and_exclude_non_scene_entities() {
     let mut app = App::new();
     let state = EditorState::default();
     let same = |name: &str| (SceneName(name.to_owned()), LocalTransform::IDENTITY);
-    let later = app.world.spawn(same("Zulu")).id();
-    let first = app.world.spawn(same("Alpha")).id();
-    let second = app.world.spawn(same("Alpha")).id();
+    let later = app.world.spawn(same("重命名对象")).id();
+    let long_name = "同名中文场景对象".repeat(20);
+    let first = app.world.spawn(same(&long_name)).id();
+    let second = app.world.spawn(same(&long_name)).id();
     let transient = app.world.spawn((SceneName("Runtime".into()), LocalTransform::IDENTITY, TransientSceneEntity)).id();
     let without_transform = app.world.spawn(SceneName("Outside".into())).id();
 
@@ -54,8 +55,17 @@ fn choices_distinguish_duplicate_names_and_exclude_non_scene_entities() {
     let mut duplicates = [first, second];
     duplicates.sort_unstable_by_key(|entity| entity.to_bits());
     assert_eq!(entries.iter().map(|entry| entry.0).collect::<Vec<_>>(), [duplicates[0], duplicates[1], later]);
-    assert_ne!(entries[0].1, entries[1].1);
-    assert_eq!(ObjectSnapshot::capture(&state, &app, duplicates[0]).unwrap().label, entries[0].1);
+    let clipped = |label: &str| label.chars().take(12).collect::<String>();
+    assert_ne!(clipped(&entries[0].1), clipped(&entries[1].1));
+    let name = bounded_name(&long_name, "Unnamed object");
+    for (entity, label) in &entries[..2] {
+        assert_eq!(*label, format!("#{} {name}", entity.index()));
+        let snapshot = ObjectSnapshot::capture(&state, &app, *entity).unwrap();
+        assert_eq!(&snapshot.label, label);
+        let source: Value = serde_json::from_str(&snapshot.source).unwrap();
+        assert_eq!(source["name"], name.as_str());
+        assert_eq!(source["entity_id"], format!("{:016x}", entity.to_bits()));
+    }
     assert!(ObjectSnapshot::capture(&state, &app, transient).is_err());
     assert!(ObjectSnapshot::capture(&state, &app, without_transform).is_err());
 }
