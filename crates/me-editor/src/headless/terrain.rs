@@ -147,7 +147,7 @@ fn replay(output: &Path, root: &Path, report: &mut Value) -> Result {
     let reopened = editor.select(&name)?;
     require(binding(&editor, reopened, asset.guid)? == geometry, "Reopen changed the ground collider or model binding")?;
     let ray_height = ray_height(&mut editor, reopened, &geometry)?;
-    let outlines = crate::physics_3d::scene_outlines(&editor.app, &editor.state);
+    let outlines = crate::inspector_components::physics_3d::scene_outlines(&editor.app, &editor.state);
     let mut coverage = [false; 4];
     for line in outlines.iter().filter(|line| line.selected).take(512) {
         coverage[usize::from(line.center.x > 0.0) + 2 * usize::from(line.center.z > 0.0)] = true;
