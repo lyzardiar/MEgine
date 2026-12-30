@@ -77,7 +77,7 @@ fn pause_disable_seek_and_preview_do_not_replay_skipped_markers() {
     let mut preview = app.world.get::<AnimatorStateMachine>(owner).unwrap().clone();
     let mut graph = app.world.get::<AnimatorController>(owner).unwrap().clone();
     preview.bind_controller(&mut graph, 0.0);
-    preview.update_skin_playback(1.0, Some(&mut graph), None);
+    preview.update_skin_playback(1.0, Some(&mut graph), None, app.world.get::<Skeleton>(owner).unwrap());
     assert!(app.world.resource::<SkinAnimationEvents3D>().0.is_empty());
     app.world.get_mut::<AnimatorStateMachine>(owner).unwrap().seek(0.0);
     assert_eq!(step(&mut app), ["a", "b"]);
@@ -110,6 +110,22 @@ fn transition_keeps_source_tail_then_target_head_without_advancing_or_reentering
         let next = step(&mut app);
         if speed > 0.0 { assert_eq!(next, ["foot"]); } else { assert!(next.is_empty()); }
     }
+}
+
+#[test]
+fn reverse_exact_zero_emits_the_seam_once_and_suppresses_source_reentry_on_transition() {
+    let (mut app, owner) = fixture(-1.0, true, events());
+    app.world.get_mut::<AnimatorStateMachine>(owner).unwrap().seek(0.25);
+    assert_eq!(step(&mut app), ["start", "end"]);
+    assert_eq!(app.world.get::<AnimatorStateMachine>(owner).unwrap().current_time, 0.0);
+    assert_eq!(step(&mut app), ["late"]);
+
+    let (mut app, owner) = fixture(-1.0, true, events());
+    app.world.get_mut::<AnimatorStateMachine>(owner).unwrap().seek(0.25);
+    transition(&mut app, owner);
+    assert_eq!(step(&mut app), ["start", "reverseEnter"]);
+    assert_eq!(app.world.get::<AnimatorStateMachine>(owner).unwrap().current_time, 1.0);
+    assert!(step(&mut app).is_empty());
 }
 
 #[test]

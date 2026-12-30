@@ -61,7 +61,7 @@ fn linear_blend_resamples_partial_tracks_and_falls_back_when_a_child_is_missing(
     assert_vec(player.sampled_poses[1].translation, Vec3::Y * 2.25);
 
     graph.set_float("Speed", 1.0);
-    assert!(player.update_skin_playback(0.0, Some(&mut graph), None).0);
+    assert!(player.update_skin_playback(0.0, Some(&mut graph), None, &skeleton).0);
     player.sample_skin(&skeleton, &mut skin);
     assert_eq!(player.effective_clip_name(), "Long");
     assert_eq!(graph.current_state, "Idle");
@@ -70,10 +70,10 @@ fn linear_blend_resamples_partial_tracks_and_falls_back_when_a_child_is_missing(
     assert_vec(player.sampled_poses[0].translation, rest.translation);
     assert_vec(player.sampled_poses[0].scale, Vec3::splat(3.0));
     assert_vec(player.sampled_poses[1].translation, Vec3::Y * 3.0);
-    assert!(!player.update_skin_playback(0.0, Some(&mut graph), None).0);
+    assert!(!player.update_skin_playback(0.0, Some(&mut graph), None, &skeleton).0);
 
     let short = player.clips.remove("Short").unwrap();
-    assert!(player.update_skin_playback(0.0, Some(&mut graph), None).0);
+    assert!(player.update_skin_playback(0.0, Some(&mut graph), None, &skeleton).0);
     player.sample_skin(&skeleton, &mut skin);
     assert_eq!(player.effective_clip_name(), "Fallback");
     assert_eq!(player.effective_duration(), 0.25);
@@ -83,7 +83,7 @@ fn linear_blend_resamples_partial_tracks_and_falls_back_when_a_child_is_missing(
     assert_vec(player.sampled_poses[1].translation, Vec3::Y * 2.0);
 
     player.add_clip(short);
-    assert!(player.update_skin_playback(0.0, Some(&mut graph), None).0);
+    assert!(player.update_skin_playback(0.0, Some(&mut graph), None, &skeleton).0);
     assert_eq!(player.effective_clip_name(), "Long");
     assert_eq!(graph.state_time, 0.25);
     assert_eq!(graph.normalized_time, 0.125);
@@ -125,13 +125,14 @@ fn blended_root_motion_crosses_loops_in_both_directions() {
     player.add_clip(translation_clip("Long", 4.0, Vec3::ZERO, Vec3::Y * 6.0));
     player.bind_controller(&mut graph, 1.75);
     let root = Some((0, JointPose::default()));
+    let skeleton = skeleton(JointPose::default());
 
-    let (_, forward) = player.update_skin_playback(2.5, Some(&mut graph), root);
+    let (_, forward) = player.update_skin_playback(2.5, Some(&mut graph), root, &skeleton);
     assert_vec(forward.translation, Vec3::new(1.875, 1.875, 0.0));
     assert_eq!(graph.state_time, 0.25);
     assert_eq!(graph.normalized_time, 0.125);
     player.speed = -1.0;
-    let (_, reverse) = player.update_skin_playback(2.5, Some(&mut graph), root);
+    let (_, reverse) = player.update_skin_playback(2.5, Some(&mut graph), root, &skeleton);
     assert_vec(reverse.translation, -forward.translation);
     assert_eq!(graph.state_time, 1.75);
     assert_eq!(graph.normalized_time, 0.875);
@@ -162,7 +163,7 @@ fn transition_freezes_source_weights_and_starts_target_after_trigger_step() {
     let root = Some((0, JointPose::default()));
     player.bind_controller(&mut graph, 0.0);
 
-    let (_, trigger) = player.update_skin_playback(0.5, Some(&mut graph), root);
+    let (_, trigger) = player.update_skin_playback(0.5, Some(&mut graph), root, &skeleton);
     player.sample_skin(&skeleton, &mut skin);
     assert_eq!(graph.current_state, "Walk");
     assert_eq!(graph.state_time, 0.0);
@@ -173,7 +174,7 @@ fn transition_freezes_source_weights_and_starts_target_after_trigger_step() {
     assert_vec(player.sampled_poses[0].translation, Vec3::X * 1.5);
 
     graph.set_float("Speed", 1.0);
-    let (_, mid) = player.update_skin_playback(0.5, Some(&mut graph), root);
+    let (_, mid) = player.update_skin_playback(0.5, Some(&mut graph), root, &skeleton);
     player.sample_skin(&skeleton, &mut skin);
     assert_eq!(graph.state_time, 0.5);
     assert_eq!(graph.active_transition, Some((0, 0.5)));
@@ -181,7 +182,7 @@ fn transition_freezes_source_weights_and_starts_target_after_trigger_step() {
     assert_vec(mid.translation, Vec3::new(1.125, 1.0, 0.0));
     assert_vec(player.sampled_poses[0].translation, Vec3::new(1.5, 2.0, 0.0));
 
-    let (_, end) = player.update_skin_playback(0.5, Some(&mut graph), root);
+    let (_, end) = player.update_skin_playback(0.5, Some(&mut graph), root, &skeleton);
     player.sample_skin(&skeleton, &mut skin);
     assert_eq!(graph.state_time, 1.0);
     assert_eq!(graph.active_transition, None);

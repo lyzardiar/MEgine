@@ -199,6 +199,82 @@ fn fixed_controller_uses_motion_clocks_and_leaves_entity_transform_alone() {
     assert_ne!(demo_transform.rotation, root.rotation);
 }
 
+fn constant_pose_player() -> AnimatorStateMachine {
+    let mut player = AnimatorStateMachine::new("A");
+    for (name, x) in [("A", 0.0), ("B", 4.0), ("C", 8.0), ("D", 12.0)] {
+        let translation = JointChannel { mode: CurveInterpMode::Linear, keys: vec![(0.0, Vec3::X * x)] };
+        player.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping: false, tracks: vec![JointTrack::from_trs_channels(0, Some(translation), None, None)] });
+    }
+    player
+}
+
+#[test]
+fn interrupted_fixed_fade_keeps_the_advanced_base_pose_in_playback_and_preview() {
+    let mut app = App::new();
+    app.add_plugin(AnimPlugin);
+    app.world.resource_mut::<Time>().fixed_dt = 0.125;
+    let skeleton = skeleton();
+    let mut player = constant_pose_player();
+    let mut graph = AnimatorController::idle();
+    graph.states[0].motion = "A".into();
+    for name in ["B", "C"] {
+        let mut state = AnimatorStateNode::empty(name.into(), [0.0; 2]);
+        state.motion = name.into();
+        graph.states.push(state);
+    }
+    for (from, to, exit_time) in [("Idle", "B", 0.125), ("B", "C", 0.25)] {
+        graph.transitions.push(AnimatorTransition {
+            from_state: from.into(), to_state: to.into(), duration: 0.5, blend_2d: Default::default(),
+            has_exit_time: true, exit_time, condition: None,
+        });
+    }
+    player.bind_controller(&mut graph, 0.0);
+    let mut preview = player.clone();
+    let mut preview_graph = graph.clone();
+    let entity = app.world.spawn((SkinPlayback3D, skeleton.clone(), player, SkinMatrices::default(), graph)).id();
+
+    for (state, time, x) in [("B", 0.0, 0.0), ("B", 0.125, 1.0), ("C", 0.0, 2.0), ("C", 0.125, 3.5)] {
+        app.tick_fixed_once();
+        let player = app.world.get::<AnimatorStateMachine>(entity).unwrap();
+        assert_eq!(player.current_state, state);
+        assert_eq!(player.current_time, time);
+        assert_eq!(player.sampled_poses[0].translation, Vec3::X * x);
+    }
+    for _ in 0..3 { app.tick_fixed_once(); }
+    let player = app.world.get::<AnimatorStateMachine>(entity).unwrap();
+    assert_eq!(player.sampled_poses[0].translation, Vec3::X * 8.0);
+    assert!(!player.is_blending());
+
+    let mut preview_skin = SkinMatrices::default();
+    let mut rig = AuthoredRigPlayback3D::default();
+    assert!(preview.sample_authored_rig_preview(&skeleton, &mut preview_skin, &mut rig, 0.375, Some(&mut preview_graph), 0.125, None).is_some());
+    assert_eq!(preview.current_state, "C");
+    assert_eq!(preview.current_time, 0.0);
+    assert_eq!(preview.sampled_poses[0].translation, Vec3::X * 2.0);
+}
+
+#[test]
+fn interrupted_direct_fade_keeps_the_base_pose_across_repeated_switches() {
+    let mut player = constant_pose_player();
+    let rest = [JointPose { scale: Vec3::splat(2.0), ..Default::default() }];
+    player.transition_to("B", 0.5);
+    player.advance(0.25, rest.len(), &rest);
+    assert_eq!(player.sampled_poses[0].translation, Vec3::X * 2.0);
+    player.transition_to("C", 0.5);
+    player.advance(0.0, rest.len(), &rest);
+    assert_eq!(player.sampled_poses[0].translation, Vec3::X * 2.0);
+    player.advance(0.125, rest.len(), &rest);
+    assert_eq!(player.sampled_poses[0].translation, Vec3::X * 3.5);
+    player.transition_to("A", 0.5);
+    player.transition_to("D", 0.5);
+    player.advance(0.0, rest.len(), &rest);
+    assert_eq!(player.sampled_poses[0].translation, Vec3::X * 3.5);
+    assert_eq!(player.sampled_poses[0].scale, rest[0].scale);
+    player.advance(0.5, rest.len(), &rest);
+    assert_eq!(player.sampled_poses[0].translation, Vec3::X * 12.0);
+    assert!(!player.is_blending());
+}
+
 #[test]
 fn fixed_controller_exits_after_multiple_loops_in_both_directions_and_resets_on_seek() {
     for speed in [1.0, -1.0] {

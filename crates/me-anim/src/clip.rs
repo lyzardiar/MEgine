@@ -161,10 +161,43 @@ impl AnimationClip {
 }
 
 #[derive(Clone, Debug)]
+struct FadeMotion {
+    state: String,
+    blend: Option<Box<skin_blend::SkinBlend>>,
+    clock: skin_playback::ClipClock,
+}
+
+impl FadeMotion {
+    fn sample(&self, clips: &HashMap<String, AnimationClip>, poses: &mut Vec<JointPose>, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, sample: fn(&AnimationClip, f32, &mut [JointPose]), layer_scratch: &mut Vec<JointPose>) {
+        poses.clear();
+        poses.extend(rest.clone().take(joint_count));
+        poses.resize(joint_count, JointPose::default());
+        if let Some(blend) = &self.blend {
+            blend.sample(clips, self.clock.seconds(), rest, poses, layer_scratch);
+        } else if let Some(clip) = clips.get(&self.state) {
+            sample(clip, self.clock.seconds() as f32, poses);
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum FadePose {
+    Frozen(Vec<JointPose>),
+    Deferred(Box<DeferredFadePose>),
+}
+
+#[derive(Clone, Debug)]
+struct DeferredFadePose {
+    from: FadeMotion,
+    to: FadeMotion,
+    frozen_from: Option<Vec<JointPose>>,
+    weight: f32,
+}
+
+#[derive(Clone, Debug)]
 struct ActiveCrossFade {
-    from_state: String,
-    from_blend: Option<Box<skin_blend::SkinBlend>>,
-    from_clock: skin_playback::ClipClock,
+    from: FadeMotion,
+    pose: Option<FadePose>,
     from_speed: f32,
     elapsed: f64,
     duration: f32,
@@ -203,10 +236,10 @@ impl AnimatorStateMachine {
             return;
         }
         if fade_duration > 1e-4 && self.clips.contains_key(&self.current_state) {
+            let pose = self.defer_interrupted_pose();
+            let from = FadeMotion { state: self.current_state.clone(), blend: self.skin.blend.take(), clock: skin_playback::ClipClock::at(f64::from(self.current_time)) };
             self.fade = Some(ActiveCrossFade {
-                from_state: self.current_state.clone(),
-                from_blend: self.skin.blend.take(),
-                from_clock: skin_playback::ClipClock::at(f64::from(self.current_time)),
+                from, pose,
                 from_speed: 1.0,
                 elapsed: 0.0,
                 duration: fade_duration,
@@ -219,6 +252,22 @@ impl AnimatorStateMachine {
         self.current_time = 0.0;
     }
 
+    // The direct transition API receives the skeleton's rest pose on the next sample.
+    fn defer_interrupted_pose(&mut self) -> Option<FadePose> {
+        self.clear_completed_fade();
+        let fade = self.fade.take()?;
+        let weight = (fade.elapsed / f64::from(fade.duration)).clamp(0.0, 1.0) as f32;
+        if weight == 0.0 && fade.pose.is_some() { return fade.pose; }
+        let frozen_from = match fade.pose {
+            Some(FadePose::Frozen(poses)) => Some(poses),
+            // Both clock advance paths resolve a deferred pose before another interruption.
+            Some(deferred @ FadePose::Deferred(_)) => return Some(deferred),
+            None => None,
+        };
+        let to = FadeMotion { state: self.current_state.clone(), blend: self.skin.blend.clone(), clock: skin_playback::ClipClock::at(f64::from(self.current_time)) };
+        Some(FadePose::Deferred(Box::new(DeferredFadePose { from: fade.from, to, frozen_from, weight })))
+    }
+
     pub fn is_blending(&self) -> bool {
         self.fade.is_some()
     }
@@ -227,7 +276,7 @@ impl AnimatorStateMachine {
         let step = dt * self.speed;
         self.current_time += step;
         if let Some(fade) = &mut self.fade {
-            fade.from_clock = skin_playback::ClipClock::at(f64::from(fade.from_clock.seconds() as f32 + step));
+            fade.from.clock = skin_playback::ClipClock::at(f64::from(fade.from.clock.seconds() as f32 + step));
             fade.elapsed += f64::from(dt);
         }
         self.sample_poses(joint_count, rest_poses.iter().copied(), AnimationClip::sample_into);
@@ -244,25 +293,45 @@ impl AnimatorStateMachine {
         }
 
         self.clear_completed_fade();
+        self.resolve_deferred_fade(joint_count, rest.clone(), sample);
         let Some(fade) = &self.fade else { return; };
         let weight = (fade.elapsed / f64::from(fade.duration)).clamp(0.0, 1.0) as f32;
-        self.blend_scratch.clear();
-        self.blend_scratch.extend(rest.clone().take(joint_count));
-        self.blend_scratch.resize(joint_count, JointPose::default());
-        if let Some(blend) = &fade.from_blend {
-            blend.sample(&self.clips, fade.from_clock.seconds(), rest, &mut self.blend_scratch, &mut self.layer_scratch);
-        } else if let Some(from_clip) = self.clips.get(&fade.from_state) {
-            sample(from_clip, fade.from_clock.seconds() as f32, &mut self.blend_scratch);
+        if let Some(FadePose::Frozen(poses)) = &fade.pose {
+            blend_frozen_poses(&mut self.sampled_poses, poses, rest, weight);
+            return;
         }
+        fade.from.sample(&self.clips, &mut self.blend_scratch, joint_count, rest, sample, &mut self.layer_scratch);
         for (pose, from) in self.sampled_poses.iter_mut().zip(&self.blend_scratch) {
             *pose = from.lerp(*pose, weight);
         }
+    }
+
+    fn resolve_deferred_fade(&mut self, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, sample: fn(&AnimationClip, f32, &mut [JointPose])) {
+        let Some(fade) = &mut self.fade else { return; };
+        let Some(FadePose::Deferred(pending)) = &fade.pose else { return; };
+        let mut poses = Vec::new();
+        pending.to.sample(&self.clips, &mut poses, joint_count, rest.clone(), sample, &mut self.layer_scratch);
+        let from = if let Some(frozen) = &pending.frozen_from {
+            frozen
+        } else {
+            pending.from.sample(&self.clips, &mut self.blend_scratch, joint_count, rest.clone(), sample, &mut self.layer_scratch);
+            &self.blend_scratch
+        };
+        blend_frozen_poses(&mut poses, from, rest, pending.weight);
+        fade.pose = Some(FadePose::Frozen(poses));
     }
 
     fn clear_completed_fade(&mut self) {
         if self.fade.as_ref().is_some_and(|fade| (fade.elapsed / f64::from(fade.duration)) as f32 >= 1.0) {
             self.fade = None;
         }
+    }
+}
+
+fn blend_frozen_poses(poses: &mut [JointPose], frozen: &[JointPose], rest: impl Iterator<Item = JointPose>, weight: f32) {
+    let from = frozen.iter().copied().chain(rest.skip(frozen.len())).chain(std::iter::repeat(JointPose::default()));
+    for (pose, from) in poses.iter_mut().zip(from) {
+        *pose = from.lerp(*pose, weight);
     }
 }
 

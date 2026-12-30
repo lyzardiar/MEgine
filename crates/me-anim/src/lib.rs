@@ -43,7 +43,7 @@ pub fn update_animators_system(
         }
         if animator.set_has_skin_modifiers(layers.is_some() || root.is_some() || ik.is_some()) {
             let dt = f64::from(dt).max(0.0);
-            let (_, delta) = animator.update_skin_playback(dt, None, root.as_deref().and_then(|root| root.source(skeleton)));
+            let (_, delta) = animator.update_skin_playback(dt, None, root.as_deref().and_then(|root| root.source(skeleton)), skeleton);
             animator.sample_skin_with_modifiers(skeleton, &mut skin, layers.as_deref_mut(), root.as_deref(), ik, dt);
             clip::publish_root_motion(root, transform, delta);
             continue;
