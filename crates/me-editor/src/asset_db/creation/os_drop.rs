@@ -149,7 +149,7 @@ fn publish(state: &mut EditorState, app: &mut App, mut prepared: files::Prepared
     if !added.is_empty() {
         state.refresh_assets();
         if added.iter().any(|path| crate::state::audio::is_audio(path)) { crate::state::audio::input::index_project(state, app); }
-        if state.selected_asset == prepared.batch.selection && state.current_dir == prepared.batch.current_dir
+        if !crate::surface_preview::graph::active(state) && state.selected_asset == prepared.batch.selection && state.current_dir == prepared.batch.current_dir
             && state.focus_panel == prepared.batch.focus && state.project_search == prepared.batch.search
             && state.focused_input == FocusedInput::None {
             state.open_folder(prepared.batch.destination);

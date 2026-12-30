@@ -25,6 +25,30 @@ fn png(path: &Path) {
 }
 
 #[test]
+fn material_graph_keeps_its_selection_when_a_pending_import_finishes() {
+    let (_tmp, mut state, external) = project();
+    state.create_asset_file("material_graph");
+    let graph = state.selected_asset.clone().unwrap();
+    let image = external.join("Pending.png");
+    png(&image);
+    let mut staged = prepared(&state, vec![image]);
+    staged.batch.selection = state.selected_asset.clone();
+    let mut app = crate::build_editor_app(true);
+    let mut tree = me_ui::UiTree::new();
+    crate::surface_preview::build(&mut tree, &state, &graph, 372.0, 400.0);
+    let open = tree.iter().find(|(_, node)| node.name.starts_with("SurfacePreviewGraph_")).unwrap().1;
+    assert!(crate::surface_preview::command(&open.name, &mut state, &mut app));
+    assert!(crate::surface_preview::graph::active(&state));
+    assert_eq!(state.focus_panel, staged.batch.focus);
+    assert_eq!(state.current_dir, staged.batch.current_dir);
+    assert_eq!(state.project_search, staged.batch.search);
+    publish(&mut state, &mut app, staged);
+    let imported = state.assets_root.join("Pending.png");
+    assert!(imported.is_file() && AssetMeta::sidecar_path(&imported).is_file());
+    assert_eq!(state.selected_asset, Some(graph));
+}
+
+#[test]
 fn batch_publishes_pairs_once_preserves_sources_and_reports_collisions() {
     let (_tmp, mut state, external) = project();
     let a = external.join("图标.png");

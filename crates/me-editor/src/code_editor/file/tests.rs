@@ -24,13 +24,16 @@ fn material_graph_saves_preserve_bom_crlf_and_metadata_and_refresh_the_text_tab(
     let tab = Document::load(&state, &path).unwrap();
     state.code.docs.push(tab);
     let mut source = ShaderSource::load(&state, &path).unwrap();
-    for text in ["one", "two", "two"] {
+    for text in ["one", "two"] {
         source.save(&mut state, &format!("{text}\n")).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), format!("\u{feff}{text}\r\n"));
         assert_eq!(fs::read(&sidecar).unwrap(), b"same guid");
         assert_eq!(state.code.docs[0].buffer.text, format!("{text}\r\n"));
         assert!(!state.code.docs[0].dirty());
     }
+    state.code.docs[0].buffer.caret = 2;
+    source.save(&mut state, "two\n").unwrap();
+    assert_eq!(state.code.docs[0].buffer.caret, 2);
     assert!(source.save(&mut state, &"x".repeat(me_asset::surface_shader::MAX_BYTES)).is_err());
     assert_eq!(source.text(), "two\r\n");
 }

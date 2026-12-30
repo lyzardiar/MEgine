@@ -16,7 +16,6 @@ impl crate::NativeEditorRunner {
         crate::script_hot_reload::focus_changed(&mut self.editor_state);
         self.editor_touch = None;
         self.editor_state.external_projects.release_pointer();
-        crate::surface_preview::graph::blur(&mut self.editor_state);
         self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
         if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
             crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);
@@ -163,6 +162,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::surface_preview::graph::blur(state);
         self.cancel_dock_tab(state);
         crate::inspector_2d::text_edit::finish(state, app);
         crate::inspector_panel::data_asset::cancel(state);
@@ -287,6 +287,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::surface_preview::graph::blur(state);
         state.asset_preview.release();
         state.tools.frame_dbg.pixel_history.hovered = None;
         crate::nav_actions::link::input::finish_drag(state, app, false);

@@ -1,7 +1,7 @@
 use super::*;
 use std::fs;
 
-fn fixture() -> (me_project::StagingDir, EditorState, PathBuf) {
+pub(super) fn fixture() -> (me_project::StagingDir, EditorState, PathBuf) {
     let stage = super::super::tests::stage();
     let assets = stage.path().join("assets");
     let path = assets.join("Graph.wgsl");
@@ -27,6 +27,15 @@ fn protect_hand_written_wgsl_and_reject_stale_commands() {
     let handwritten = original.split_once('\n').unwrap().1;
     fs::write(&path, handwritten).unwrap();
     assert!(open(&mut state, &path).unwrap_err().contains("Edit WGSL"));
+    let session = super::super::preview_session(&mut state, path.clone());
+    session.live = true;
+    session.successful = true;
+    session.attempted = Some(Ok(handwritten.to_owned()));
+    let command = super::super::control("Graph", &path);
+    assert!(super::super::command(&command, &mut state, &mut me_app::App::new()));
+    let session = state.surface_preview.session.as_ref().unwrap();
+    assert!(session.live && session.successful && session.error.as_ref().unwrap().contains("Edit WGSL"));
+    assert_eq!(session.attempted.as_ref().unwrap().as_deref().unwrap(), handwritten);
     assert_eq!(fs::read_to_string(&path).unwrap(), handwritten);
     fs::write(&path, format!("{original}// manual edits\n")).unwrap();
     assert!(open(&mut state, &path).unwrap_err().contains("differs"));
@@ -47,6 +56,8 @@ fn protect_hand_written_wgsl_and_reject_stale_commands() {
 fn save_or_discard_before_reload_close_or_quit_including_uncommitted_numbers() {
     let (_stage, mut state, path) = fixture();
     number(&mut state, "0.67");
+    blur(&mut state);
+    assert_eq!(doc(&mut state).number.as_ref().unwrap().text, "0.67");
     assert!(intercept_quit(&mut state));
     assert_eq!(doc(&mut state).confirm, Some(Confirm::Quit));
     blur(&mut state);
@@ -72,6 +83,18 @@ fn save_or_discard_before_reload_close_or_quit_including_uncommitted_numbers() {
     assert!(!active(&state));
     assert_eq!(state.window_action, Some(WindowAction::Close));
     assert!(!intercept_quit(&mut state));
+}
+
+#[test]
+fn leaving_the_window_rolls_back_an_unfinished_drag_without_history() {
+    let (_stage, mut state, _) = fixture();
+    let original = doc(&mut state).graph.nodes[0].clone();
+    doc(&mut state).drag = Some(Drag::Move { id: original.id, origin: original.at, start: [0.0; 2] });
+    doc(&mut state).graph.nodes[0].at[1] += 64.0;
+    blur(&mut state);
+    let doc = doc(&mut state);
+    assert_eq!(doc.graph.nodes[0], original);
+    assert!(doc.drag.is_none() && !doc.dirty() && doc.undo.is_empty());
 }
 
 #[test]

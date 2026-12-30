@@ -110,6 +110,11 @@ fn node_at(doc: &Document, node: &Node) -> [f32; 2] {
     [doc.pan[0] + node.at[0] * doc.zoom, doc.pan[1] + node.at[1] * doc.zoom]
 }
 
+fn node_span(doc: &Document, node: &Node) -> [f32; 2] {
+    let top = node_at(doc, node)[1];
+    [top, top + node_height(node.kind) * doc.zoom]
+}
+
 fn port_at(doc: &Document, node: &Node, input: Option<u8>) -> [f32; 2] {
     let at = node_at(doc, node);
     let x = if input.is_some() { PORT_X } else { NODE_W - PORT_X };
@@ -122,15 +127,45 @@ fn port_style(port: Port) -> (&'static str, [f32; 4]) {
 
 fn input_name(id: u32, index: usize) -> String { format!("GraphIn_{id}_{index}") }
 
-fn wire(tree: &mut UiTree, canvas: UiNodeId, a: [f32; 2], b: [f32; 2], color: [f32; 4], zoom: f32) {
+fn wire_points(a: [f32; 2], b: [f32; 2], zoom: f32, spans: Option<[[f32; 2]; 2]>) -> [[f32; 2]; 6] {
     let gap = 20.0 * zoom;
-    let points = if b[0] - a[0] >= gap {
+    if b[0] - a[0] >= gap {
         let middle = (a[0] + b[0]) * 0.5;
-        [a, [middle, a[1]], [middle, b[1]], b, b, b]
+        return [a, [middle, a[1]], [middle, b[1]], b, b, b];
+    }
+    let y = if let Some([[from_top, from_bottom], [to_top, to_bottom]]) = spans {
+        let upper_bottom = from_bottom.min(to_bottom);
+        let lower_top = from_top.max(to_top);
+        if upper_bottom < lower_top { (upper_bottom + lower_top) * 0.5 } else { from_top.min(to_top) - 12.0 * zoom }
     } else {
-        let y = a[1].min(b[1]) - (PORT_Y + 12.0) * zoom;
-        [a, [a[0] + gap, a[1]], [a[0] + gap, y], [b[0] - gap, y], [b[0] - gap, b[1]], b]
+        a[1].min(b[1]) - (PORT_Y + 12.0) * zoom
     };
+    [a, [a[0] + gap, a[1]], [a[0] + gap, y], [b[0] - gap, y], [b[0] - gap, b[1]], b]
+}
+
+#[test]
+fn reverse_wire_uses_the_space_between_node_bounds() {
+    let above = [91.0, 159.0];
+    let below = [232.0, 346.0];
+    for (a, b, spans) in [
+        ([499.0, 283.0], [371.0, 141.0], [below, above]),
+        ([499.0, 141.0], [371.0, 328.0], [above, below]),
+    ] {
+        let points = wire_points(a, b, 1.27, Some(spans));
+        assert_eq!((points[0], points[5]), (a, b));
+        assert_eq!([points[2][1], points[3][1]], [195.5; 2]);
+    }
+}
+
+#[test]
+fn forward_and_drag_wires_keep_their_routes() {
+    let a = [30.0, 80.0];
+    let b = [120.0, 70.0];
+    assert_eq!(wire_points(a, b, 1.0, Some([[40.0, 94.0], [30.0, 84.0]])), [a, [75.0, 80.0], [75.0, 70.0], b, b, b]);
+    assert_eq!(wire_points(b, a, 1.0, None), [b, [140.0, 70.0], [140.0, 18.0], [10.0, 18.0], [10.0, 80.0], a]);
+}
+
+fn wire(tree: &mut UiTree, canvas: UiNodeId, points: [[f32; 2]; 6], color: [f32; 4], zoom: f32) {
     let width = (1.7 * zoom).clamp(1.3, 2.6);
     for (size, fill) in [(width + 1.8, pk::TITLE), (width, color)] {
         for pair in points.windows(2) {
@@ -213,12 +248,14 @@ fn draw_graph(tree: &mut UiTree, state: &EditorState, doc: &Document, canvas: Ui
     for link in &doc.graph.links {
         let (Some(from), Some(to)) = (find(link.from), find(link.to)) else { continue };
         let Some(ty) = from.kind.output() else { continue };
-        wire(tree, canvas, port_at(doc, from, None), port_at(doc, to, Some(link.input)), port_style(ty).1, doc.zoom);
+        let points = wire_points(port_at(doc, from, None), port_at(doc, to, Some(link.input)), doc.zoom, Some([node_span(doc, from), node_span(doc, to)]));
+        wire(tree, canvas, points, port_style(ty).1, doc.zoom);
     }
     if let Some(Drag::Wire { from, cursor }) = doc.drag {
         if let Some(source) = find(from) {
             if let Some(ty) = source.kind.output() {
-                wire(tree, canvas, port_at(doc, source, None), [cursor[0] - rect.x, cursor[1] - rect.y], port_style(ty).1, doc.zoom);
+                let points = wire_points(port_at(doc, source, None), [cursor[0] - rect.x, cursor[1] - rect.y], doc.zoom, None);
+                wire(tree, canvas, points, port_style(ty).1, doc.zoom);
             }
         }
     }

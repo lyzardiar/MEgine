@@ -153,6 +153,7 @@ impl ShaderSource {
             return Err(error);
         }
         for index in tabs {
+            if state.code.docs[index].disk == self.file.disk { continue; }
             if let Ok(tab) = Document::load(state, &state.code.docs[index].path) { state.code.docs[index] = tab; }
         }
         Ok(())

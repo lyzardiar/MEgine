@@ -206,6 +206,14 @@ fn control(action: &str, path: &Path) -> String {
     format!("{PREFIX}{action}_{:016x}", hasher.finish())
 }
 
+fn preview_session(state: &mut EditorState, path: PathBuf) -> &mut Session {
+    let active = &mut state.surface_preview.session;
+    if active.as_ref().is_none_or(|session| session.path != path || session.project != state.project_root || session.mount != state.assets_root) {
+        *active = Some(Session::new(path, state.project_root.clone(), state.assets_root.clone()));
+    }
+    active.as_mut().unwrap()
+}
+
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut me_app::App) -> bool {
     if !id.starts_with(PREFIX) || id.starts_with("SurfacePreviewViewport") {
         return false;
@@ -219,9 +227,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut me_app::App) 
     if id == control("Graph", &path) {
         if let Err(error) = graph::open(state, &path) {
             state.log("WARN", &error);
-            let mut session = Session::new(path, state.project_root.clone(), state.assets_root.clone());
-            session.error = Some(error);
-            state.surface_preview.session = Some(session);
+            preview_session(state, path).error = Some(error);
         }
         return true;
     }
@@ -243,19 +249,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut me_app::App) 
         return true;
     }
     state.focus_panel = FocusPanel::Project;
-    let active = &mut state.surface_preview.session;
-    if active.as_ref().is_none_or(|session| {
-        session.path != path
-            || session.project != state.project_root
-            || session.mount != state.assets_root
-    }) {
-        *active = Some(Session::new(
-            path,
-            state.project_root.clone(),
-            state.assets_root.clone(),
-        ));
-    }
-    let session = active.as_mut().unwrap();
+    let session = preview_session(state, path);
     if live {
         session.live = !session.live;
     }

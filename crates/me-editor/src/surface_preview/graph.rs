@@ -196,7 +196,7 @@ pub(crate) fn ime_field(state: &EditorState) -> Option<(u32, usize)> {
 }
 
 pub(crate) fn blur(state: &mut EditorState) {
-    if let Some(doc) = state.surface_preview.graph.as_mut().filter(|doc| doc.confirm.is_none()) { doc.cancel(); }
+    if let Some(doc) = state.surface_preview.graph.as_mut().filter(|doc| doc.drag.is_some()) { doc.cancel(); }
 }
 
 pub(crate) fn intercept_quit(state: &mut EditorState) -> bool {
