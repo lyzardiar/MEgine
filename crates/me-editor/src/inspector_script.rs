@@ -396,7 +396,8 @@ fn input_box(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, target: D
         let label = kit::text(tree, format!("{id}::axis"), ["X", "Y", "Z"][axis], 10.5, [pk::ERR, pk::OK, pk::INFO][axis], FontKind::Mono, Some(12.0));
         tree.add_child(input, label);
         let style = tree.get(input).unwrap().style;
-        tree.set_style(input, UiStyle { pad: Some([19.0, 0.0, 4.0, 0.0]), ..style });
+        let width = if tree.get(parent).unwrap().style.direction == FlexDir::Column { None } else { style.width };
+        tree.set_style(input, UiStyle { width, pad: Some([19.0, 0.0, 4.0, 0.0]), ..style });
         let s = tree.get(label).unwrap().style;
         tree.set_style(label, UiStyle { absolute_pos: Some([4.0, 3.0]), ..s });
     }

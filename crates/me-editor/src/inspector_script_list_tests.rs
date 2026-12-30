@@ -91,7 +91,7 @@ fn list_controls_commit_ordered_edits_and_reject_stale_rows() {
 #[test]
 fn list_layout_keeps_item_inputs_and_actions_visible() {
     let (_fixture, app, state, owner) = setup();
-    for width in [200.0, 420.0] {
+    for width in [200.0, 259.0, 260.0, 339.0, 340.0, 420.0] {
         let tree = layout(&app, &state, owner, width);
         let controls = [
             control(&tree, owner, "ScriptListAdd_", "points", 1),
@@ -103,7 +103,8 @@ fn list_layout_keeps_item_inputs_and_actions_visible() {
         let mut bounds = Vec::new();
         for id in &controls {
             let row = rect(&tree, id);
-            assert!(row.width >= 20.0 && row.x >= 0.0 && row.x + row.width <= width, "{id}: {row:?}");
+            let min_width = if id.starts_with("ScriptField_") { if width < 260.0 { width * 0.7 } else { 48.0 } } else { 20.0 };
+            assert!(row.width >= min_width && row.x >= 0.0 && row.x + row.width <= width, "{id}: {row:?}");
             center(&tree, id);
             for prior in &bounds {
                 let prior: &me_ui::UiRect = prior;
@@ -113,6 +114,23 @@ fn list_layout_keeps_item_inputs_and_actions_visible() {
             bounds.push(row);
         }
     }
+}
+
+#[test]
+fn narrow_vector_list_edits_one_axis_and_undo_restores_default() {
+    let (_fixture, mut app, mut state, owner) = setup();
+    let tree = layout(&app, &state, owner, 200.0);
+    let id = control(&tree, owner, "ScriptField_", "points_Y", 0);
+    let row = rect(&tree, &id);
+    let point = [row.x + 45.0, row.y + row.height * 0.5];
+    assert_eq!(hover_name(&tree, point[0], point[1]), id);
+    assert!(script_input::press(&mut state, &mut app, &id, point, false));
+    assert!(actions::finish_scrub(&mut state, &mut app));
+    actions::input_text(&mut state, "7");
+    actions::commit_draft(&mut state, &mut app);
+    assert_eq!(saved(&app, owner, "points"), Some(Value::Vec3List(vec![[1.0, 7.0, 3.0]])));
+    assert!(state.undo(&mut app).is_some());
+    assert_eq!(saved(&app, owner, "points"), None);
 }
 
 #[test]
