@@ -46,10 +46,7 @@ use me_asset::surface_shader::validate;
 fn bake(gpu: &GpuDevice, text: &str) -> Result<OffscreenCaptureTarget, String> {
     validate(text)?;
     let device = &gpu.device;
-    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-    let result = (|| {
+    with_gpu_errors(gpu, || {
         let output =
             OffscreenCaptureTarget::try_new(gpu, EDGE, EDGE).map_err(|error| error.to_string())?;
         let shader = |source: &str| {
@@ -113,7 +110,15 @@ fn bake(gpu: &GpuDevice, text: &str) -> Result<OffscreenCaptureTarget, String> {
         }
         gpu.queue.submit([encoder.finish()]);
         Ok::<_, String>(output)
-    })();
+    })
+}
+
+fn with_gpu_errors<T>(gpu: &GpuDevice, draw: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let device = &gpu.device;
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let result = draw();
     let mut error = None;
     for scope in [internal.pop(), oom.pop(), validation.pop()] {
         if let Some(found) = pollster::block_on(scope) {
@@ -260,7 +265,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut me_app::App) 
 #[derive(Default)]
 pub(crate) struct Renderer {
     loaded: Option<PathBuf>,
-    graph_key: Option<[u8; 32]>,
+    graph: Option<Box<graph::Preview>>,
     current: Option<OffscreenCaptureTarget>,
     blitter: Option<ViewportBlitRenderer>,
     covers: Vec<UiRect>,
@@ -294,7 +299,7 @@ impl Renderer {
 
     pub(crate) fn prepare(
         &mut self,
-        gpu: &GpuDevice,
+        gpu: &std::sync::Arc<GpuDevice>,
         state: &mut EditorState,
         format: wgpu::TextureFormat,
     ) {
@@ -391,8 +396,8 @@ impl Renderer {
         for (id, view, blitter, covers) in [
             (
                 VIEW_ID,
-                self.current.as_ref().map(|image| &image.view),
-                self.blitter.as_ref(),
+                self.graph.as_ref().and_then(|graph| graph.view()).or_else(|| self.current.as_ref().map(|image| &image.view)),
+                self.graph.as_ref().map_or(self.blitter.as_ref(), |graph| graph.blitter.as_ref()),
                 &self.covers,
             ),
             (

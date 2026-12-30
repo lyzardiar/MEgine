@@ -5,7 +5,12 @@ use me_ui::{UiRect, UiTree, WidgetKind};
 use std::{cell::Cell, path::{Path, PathBuf}};
 
 pub(crate) mod input;
+mod preview;
 mod view;
+
+use preview::{LastGood, PreviewMode};
+pub(super) use preview::Preview;
+pub(crate) use preview::preview_state;
 #[cfg(test)]
 mod tests;
 
@@ -47,7 +52,9 @@ pub(super) struct Document {
     notice: String,
     error: Option<String>,
     pending: bool,
-    preview_valid: bool,
+    mode: PreviewMode,
+    last: Option<LastGood>,
+    preview_error: Option<String>,
 }
 
 impl Document {
@@ -59,7 +66,7 @@ impl Document {
             path: path.to_owned(), project: state.project_root.clone(), mount: state.assets_root.clone(),
             source, saved: graph.clone(), graph, selection, pan: [0.0; 2], zoom: 1.0, canvas: Cell::new(None),
             undo: Vec::new(), redo: Vec::new(), drag: None, number: None, confirm: None, notice: String::new(),
-            error: None, pending: true, preview_valid: false,
+            error: None, pending: true, mode: PreviewMode::Uv, last: None, preview_error: None,
         })
     }
 
@@ -74,7 +81,7 @@ impl Document {
         })
     }
 
-    fn busy(&self) -> bool { self.pending }
+    fn busy(&self) -> bool { self.pending || self.last.as_ref().is_some_and(|last| last.mode != self.mode) }
 
     fn value(&self, axis: usize) -> Option<f32> {
         match self.graph.nodes.iter().find(|node| Some(node.id) == self.selection)?.kind {
@@ -106,6 +113,7 @@ impl Document {
 
     fn queue(&mut self) {
         self.pending = true;
+        self.preview_error = None;
         self.notice.clear();
         self.error = None;
     }
@@ -253,35 +261,4 @@ fn action(state: &mut EditorState, name: &str) {
         _ => {}
     }
     state.surface_preview.graph = Some(doc);
-}
-
-impl super::Renderer {
-    pub(super) fn prepare_graph(&mut self, gpu: &super::GpuDevice, state: &mut EditorState, format: super::wgpu::TextureFormat) -> bool {
-        let Some(doc) = state.surface_preview.graph.as_ref() else {
-            if self.graph_key.take().is_some() { self.current = None; }
-            return false;
-        };
-        self.loaded = None;
-        if !doc.current(state) || self.panel_path.as_ref() != Some(&doc.path) {
-            self.current = None;
-            self.graph_key = None;
-            return true;
-        }
-        let doc = state.surface_preview.graph.as_mut().unwrap();
-        if !doc.preview_valid { self.current = None; self.graph_key = None; }
-        if !std::mem::take(&mut doc.pending) && (!doc.preview_valid || self.current.is_some()) { return true; }
-        let result = compile_graph(&doc.graph).and_then(|compiled| {
-            let key = compiled.program.key();
-            if self.graph_key != Some(key) || self.current.is_none() {
-                let image = super::bake(gpu, &compiled.source)?;
-                self.blitter.get_or_insert_with(|| super::ViewportBlitRenderer::new(gpu, format));
-                self.current = Some(image);
-                self.graph_key = Some(key);
-            }
-            Ok(())
-        });
-        if let Err(error) = result { doc.fail(error); }
-        doc.preview_valid = self.current.is_some();
-        true
-    }
 }

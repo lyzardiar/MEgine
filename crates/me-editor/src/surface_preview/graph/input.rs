@@ -101,6 +101,12 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         action(state, &name);
         return;
     }
+    if matches!(name.as_str(), "GraphPreviewUv" | "GraphPreviewLit") {
+        if doc.drag.is_none() && button == MouseButton::Left {
+            doc.set_mode(if name == "GraphPreviewUv" { PreviewMode::Uv } else { PreviewMode::Lit });
+        }
+        return;
+    }
     if !edit || !inside { doc.cancel(); return; }
     if doc.drag.is_some() || !matches!(button, MouseButton::Left | MouseButton::Middle | MouseButton::Right) { return; }
     if button == MouseButton::Left && let Some(axis) = value_axis(&name) && doc.number.as_ref().is_some_and(|number| number.axis == axis) {

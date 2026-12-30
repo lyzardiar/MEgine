@@ -272,7 +272,12 @@ fn sidebar(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeI
     let [_, _, w, h] = rect;
     let side = panel(tree, root, "GraphSidebar", rect, pk::SIDE, true);
     let inner = w - 28.0;
-    label(tree, side, "GraphPreviewLabel", [14.0, 5.0, inner, 27.0], "Draft preview", 12.5, pk::HI, FontKind::SansSemibold);
+    let mode_width = 40.0;
+    let mode_gap = 4.0;
+    let mode_x = w - 14.0 - 2.0 * mode_width - mode_gap;
+    label(tree, side, "GraphPreviewLabel", [14.0, 5.0, mode_x - 22.0, 27.0], "Draft preview", 12.5, pk::HI, FontKind::SansSemibold);
+    button(tree, state, side, "GraphPreviewUv", [mode_x, 5.0, mode_width, 26.0], "UV", None, true, matches!(doc.mode, PreviewMode::Uv));
+    button(tree, state, side, "GraphPreviewLit", [mode_x + mode_width + mode_gap, 5.0, mode_width, 26.0], "Lit", None, true, matches!(doc.mode, PreviewMode::Lit));
     let edge = (h - 188.0).min(inner - 2.0).clamp(0.0, 196.0);
     let frame = child(tree, side, "GraphPreviewFrame", WidgetKind::Panel, [14.0, 34.0, inner, edge + 2.0],
         UiStyle { clip_children: true, fill_color: pk::INPUT, border_color: pk::LINE, border_width: 1.0, corner_radius: 3.0, ..Default::default() });
@@ -281,17 +286,18 @@ fn sidebar(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeI
             [(inner - edge) * 0.5, 1.0, edge, edge], UiStyle { hit_test_transparent: true, ..Default::default() });
     }
     let mut y = 42.0 + edge;
+    let error = doc.preview_error.as_deref().or(doc.error.as_deref());
     let (preview_state, color) = if doc.busy() { ("Compiling draft", pk::ACCENT) }
-        else if doc.error.is_some() && doc.preview_valid { ("Last valid preview", pk::WARN) }
-        else if doc.error.is_some() { ("Preview unavailable", pk::ERR) }
-        else if doc.preview_valid { ("Preview ready", pk::OK) } else { ("Waiting for preview", pk::MUTED) };
-    let status = doc.error.as_deref().unwrap_or(&doc.notice);
+        else if error.is_some() && doc.published().is_some() { ("Last valid preview", pk::WARN) }
+        else if error.is_some() { ("Preview unavailable", pk::ERR) }
+        else if doc.published().is_some() { ("Preview ready", pk::OK) } else { ("Waiting for preview", pk::MUTED) };
+    let status = error.unwrap_or(&doc.notice);
     mark(tree, side, [15.0, y + 7.0, 6.0, 6.0], color, 3.0);
     label(tree, side, if status.is_empty() { "GraphStatus" } else { "GraphPreviewState" }, [28.0, y, inner - 14.0, 20.0], preview_state, 11.0, pk::HI, FontKind::SansSemibold);
     y += 20.0;
     if !status.is_empty() {
         let height = kit::wrapped_text_height(status, 11.0, FontKind::Sans, inner.max(1.0)).clamp(17.0, 45.0);
-        let id = label(tree, side, "GraphStatus", [14.0, y, inner, height], status, 11.0, if doc.error.is_some() { pk::ERR } else { pk::MUTED }, FontKind::Sans);
+        let id = label(tree, side, "GraphStatus", [14.0, y, inner, height], status, 11.0, if error.is_some() { pk::ERR } else { pk::MUTED }, FontKind::Sans);
         let style = &mut tree.get_mut(id).unwrap().style;
         style.ellipsis = false;
         style.clip_children = true;

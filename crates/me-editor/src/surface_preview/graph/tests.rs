@@ -149,3 +149,77 @@ fn draft_history_is_bounded_and_canceled_scrubs_restore_the_previous_value() {
     assert!(state.surface_preview.graph.as_ref().unwrap().error.as_deref().unwrap().contains("Tint"));
     assert_eq!(fs::read(path).unwrap(), original);
 }
+
+#[test]
+fn preview_mode_buttons_keep_the_disconnected_draft_and_inspector_intact() {
+    use crate::{controls_ctx::hover_name, theme_ext::pk, workspace::find_rect};
+    use winit::event::{ElementState, MouseButton};
+
+    let (_stage, mut state, path) = fixture();
+    let original = fs::read(&path).unwrap();
+    let draft = doc(&mut state);
+    draft.refresh(false, |_, _| Ok(()));
+    let before = draft.graph.clone();
+    draft.graph.links.clear();
+    draft.changed(before);
+    let before = draft.graph.clone();
+    draft.set_value(0, 0.25);
+    draft.changed(before);
+    let before = draft.graph.clone();
+    draft.set_value(0, 0.4);
+    draft.changed(before);
+    draft.undo();
+    draft.refresh(false, |_, _| Ok(()));
+    assert!(draft.error.as_deref().unwrap().contains("Tint"));
+    let graph = draft.graph.clone();
+    let selection = draft.selection;
+    let undo = draft.undo.clone();
+    let redo = draft.redo.clone();
+    number(&mut state, "0.5");
+
+    let width = 820.0;
+    let height = 520.0;
+    let tree = workspace(&state, width, height).unwrap();
+    let preview = find_rect(&tree, "GraphPreview").unwrap();
+    let side = find_rect(&tree, "GraphSidebar").unwrap();
+    let title = find_rect(&tree, "GraphPreviewLabel").unwrap();
+    let uv = find_rect(&tree, "GraphPreviewUv").unwrap();
+    let lit = find_rect(&tree, "GraphPreviewLit").unwrap();
+    assert!(title.x + title.width <= uv.x && uv.x + uv.width < lit.x);
+    assert!(lit.x + lit.width <= side.x + side.width);
+    assert!(uv.y + uv.height <= preview.y && lit.y + lit.height <= preview.y);
+    let fill = |tree: &UiTree, name: &str| tree.iter().find(|(_, node)| node.name == name).unwrap().1.style.fill_color;
+    assert_eq!(fill(&tree, "GraphPreviewUv"), pk::SEL);
+
+    for (id, target, other) in [("GraphPreviewLit", lit, "GraphPreviewUv"), ("GraphPreviewUv", uv, "GraphPreviewLit")] {
+        let tree = workspace(&state, width, height).unwrap();
+        let point = [target.x + target.width * 0.5, target.y + target.height * 0.5];
+        assert_eq!(hover_name(&tree, point[0], point[1]), id);
+        let mode = doc(&mut state).mode;
+        for button in [MouseButton::Right, MouseButton::Middle] {
+            input::pointer(&tree, point, button, ElementState::Pressed, &mut state);
+            input::pointer(&tree, point, button, ElementState::Released, &mut state);
+            let draft = doc(&mut state);
+            assert_eq!(draft.mode, mode);
+            assert_eq!(draft.number.as_ref().unwrap().text, "0.5");
+            assert_eq!(draft.undo, undo);
+        }
+        input::pointer(&tree, point, MouseButton::Left, ElementState::Pressed, &mut state);
+        let tree = workspace(&state, width, height).unwrap();
+        assert_eq!(fill(&tree, id), pk::SEL);
+        assert_ne!(fill(&tree, other), pk::SEL);
+        for name in ["GraphPreview", "GraphPreviewState", "GraphStatus", "GraphValue_0", "GraphValue_1", "GraphValue_2", "GraphValueHelp"] {
+            let rect = find_rect(&tree, name).unwrap();
+            assert!(rect.height > 0.0 && rect.y + rect.height <= side.y + side.height, "{name}");
+        }
+    }
+
+    let draft = doc(&mut state);
+    assert!(matches!(draft.mode, PreviewMode::Uv));
+    assert_eq!(draft.graph, graph);
+    assert_eq!(draft.selection, selection);
+    assert_eq!(draft.undo, undo);
+    assert_eq!(draft.redo, redo);
+    assert_eq!(draft.number.as_ref().unwrap().text, "0.5");
+    assert_eq!(fs::read(path).unwrap(), original);
+}
