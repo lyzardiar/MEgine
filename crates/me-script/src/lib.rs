@@ -201,6 +201,9 @@ impl ScriptHost {
 
     pub fn drain_logs(&mut self) -> Vec<ScriptLog> { self.diagnostics.drain() }
 
+    /// Consume all pending logs, keeping faults and the first one displaced by console overflow.
+    pub fn drain_faults(&mut self) -> impl Iterator<Item = ScriptLog> + '_ { self.diagnostics.drain_faults() }
+
     /// The play owner can now finish Stop and restore its authoring snapshot.
     pub fn debugger_stopped(&self) -> bool {
         self.session.as_ref().map_or_else(|| self.vm.debugger_stopped(), |session| session.debugger_stopped(&self.vm))

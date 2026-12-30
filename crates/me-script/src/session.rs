@@ -157,6 +157,7 @@ pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
     if let Some(mut previous) = world.remove_non_send::<ScriptHost>() {
         shutdown(world, &mut previous);
         next.diagnostics.queue = std::mem::take(&mut previous.diagnostics.queue);
+        next.diagnostics.evicted_fault = previous.diagnostics.evicted_fault.take();
     }
     next.enabled = true;
     #[cfg(not(target_arch = "wasm32"))]
@@ -485,6 +486,7 @@ fn fault_log(origin: ScriptLogOrigin, fault: &ScriptFault) -> ScriptLog {
 #[derive(Default)]
 pub(crate) struct ScriptDiagnostics {
     queue: VecDeque<ScriptLog>,
+    evicted_fault: Option<Box<ScriptLog>>,
     pub pause_requested: bool,
     frame: u64,
     log_counts: HashMap<(Option<u64>, Option<u32>), usize>,
@@ -492,7 +494,15 @@ pub(crate) struct ScriptDiagnostics {
 }
 
 impl ScriptDiagnostics {
-    pub fn drain(&mut self) -> Vec<ScriptLog> { self.queue.drain(..).collect() }
+    pub fn drain(&mut self) -> Vec<ScriptLog> {
+        self.evicted_fault = None;
+        self.queue.drain(..).collect()
+    }
+
+    pub fn drain_faults(&mut self) -> impl Iterator<Item = ScriptLog> + '_ {
+        self.evicted_fault.take().map(|log| *log).into_iter()
+            .chain(self.queue.drain(..).filter(|log| log.fault_kind.is_some()))
+    }
 
     pub fn with_mapper<T>(&mut self, mapper: Option<Rc<dyn StackFrameMapper>>, run: impl FnOnce(&mut Self) -> T) -> T {
         let Some(mapper) = mapper else { return run(self); };
@@ -516,7 +526,12 @@ impl ScriptDiagnostics {
             ScriptLogLevel::Warn => tracing::warn!(%message),
             ScriptLogLevel::Error => tracing::error!(%message),
         }
-        if self.queue.len() == MAX_BUFFERED_LOGS { self.queue.pop_front(); }
+        if self.queue.len() == MAX_BUFFERED_LOGS {
+            let oldest = self.queue.pop_front().unwrap();
+            if oldest.fault_kind.is_some() && self.evicted_fault.is_none() {
+                self.evicted_fault = Some(Box::new(oldest));
+            }
+        }
         self.queue.push_back(log);
     }
 
@@ -589,4 +604,24 @@ pub(crate) fn finish_callback(
 
 pub(crate) fn slot_origin(world: &World, adapter: &dyn ScriptHostAdapter, key: SlotKey, path: &str) -> ScriptLogOrigin {
     origin(world, adapter, path, Some(key.0), Some(key.1), "load")
+}
+
+#[test]
+fn profile_fault_survives_console_overflow_until_a_single_drain() {
+    let mut logs = ScriptDiagnostics::default();
+    let ordinary = ScriptLog { level: ScriptLogLevel::Error, origin: ScriptLogOrigin::default(), message: String::new(), fault_kind: None };
+    for check_faults in [true, false] {
+        logs.push(ScriptLog { fault_kind: Some(ScriptFaultKind::ExecutionTimeout), ..ordinary.clone() });
+        logs.queue.resize(MAX_BUFFERED_LOGS, ordinary.clone());
+        logs.push(ordinary.clone());
+        if check_faults {
+            let faults: Vec<_> = logs.drain_faults().collect();
+            assert_eq!(faults.len(), 1);
+            assert_eq!(faults[0].fault_kind, Some(ScriptFaultKind::ExecutionTimeout));
+        } else {
+            assert_eq!(logs.drain(), vec![ordinary.clone(); MAX_BUFFERED_LOGS]);
+        }
+        assert!(logs.drain_faults().next().is_none());
+        assert!(logs.drain().is_empty());
+    }
 }

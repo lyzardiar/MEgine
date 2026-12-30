@@ -10,6 +10,7 @@ use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, OrderedQuadStats};
 use me_render::{FrameTarget, gpu_profiler::{FrameGpuState, GpuDropReason, LiveGpuProfiler, LiveGpuTimingMode, TargetViewport}};
 use me_render::render_cpu_profile::{self, FinishTraceMode, Phase};
+use me_script::ScriptHost;
 use serde_json::json;
 use std::{collections::VecDeque, ffi::OsStr, path::Path, sync::Arc, time::{Duration, Instant}};
 
@@ -153,6 +154,26 @@ fn device(disable_timestamp_query: bool) -> Result<Arc<GpuDevice>, String> {
         .map_err(|error| format!("initialize GPU profiler device: {error}"))
 }
 
+fn check_script_faults(app: &mut App, capture_frame: u64) -> Result<(), String> {
+    use std::fmt::Write;
+
+    let Some(mut host) = app.world.get_non_send_mut::<ScriptHost>() else { return Ok(()); };
+    // The script host emits normal logs and faults to tracing before queuing them.
+    let mut error = None;
+    for log in host.drain_faults() {
+        let Some(kind) = log.fault_kind else { continue; };
+        let error = error.get_or_insert_with(|| {
+            if capture_frame == 0 { "GPU profile script fault during session startup".to_owned() }
+            else { format!("GPU profile script fault before rendering frame {capture_frame}") }
+        });
+        let origin = log.origin;
+        let _ = write!(error, "\n  {kind:?} script={:?} hook={:?} script_frame={} slot={:?} entity={:?} stable_id={:?} line={:?} col={:?}: {}",
+            origin.script_path, origin.hook, origin.frame, origin.slot_id, origin.entity_name, origin.entity_stable_id, origin.line, origin.col, log.message);
+        if !origin.stack_trace.is_empty() { let _ = write!(error, "\n{}", origin.stack_trace); }
+    }
+    error.map_or(Ok(()), Err)
+}
+
 struct Run {
     app: App,
     canvas: PlayerCanvas,
@@ -171,7 +192,8 @@ impl Run {
     fn new(mut app: App, gpu: Arc<GpuDevice>, project: &Path, legacy: Option<&Path>, script: Option<String>, size: [u32; 2], live: bool, startup: &mut StartupProfile) -> Result<Self, String> {
         let canvas = PlayerCanvas::new(&mut app, size[0], size[1], 1.0, gpu.device.limits().max_texture_dimension_2d)?;
         startup.mark("canvas");
-        begin_player_session(&mut app, project, script).inspect_err(|_| me_script::end_play_session(&mut app.world))?;
+        begin_player_session(&mut app, project, script).and_then(|()| check_script_faults(&mut app, 0))
+            .inspect_err(|_| me_script::end_play_session(&mut app.world))?;
         startup.mark("player_session");
         let [width, height] = canvas.target_size();
         let target = OffscreenCaptureTarget::new(&gpu, width, height);
@@ -191,6 +213,7 @@ impl Run {
         let start = Instant::now();
         if !self.canvas.tick_fixed(&mut self.app) { return Err("GPU profile requires an active viewport".into()); }
         self.frame_no += 1;
+        check_script_faults(&mut self.app, self.frame_no)?;
         let submit = Instant::now();
         let target = FrameTarget { color: &self.target.view, depth: None, size: self.canvas.target_size(), format: self.target.format };
         let render = || {
@@ -335,6 +358,52 @@ fn micros(duration: Duration) -> f64 { duration.as_secs_f64() * 1_000_000.0 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn script_app(source: &str) -> (me_project::StagingDir, App) {
+        use me_asset::{AssetMeta, ImporterKind};
+        use me_script::{ScriptComponents, ScriptSessionOptions, ScriptSlot};
+
+        let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let script = "assets/ProfileFault.js";
+        let path = project.path().join(script);
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, source).unwrap();
+        let meta = AssetMeta::for_path(script, ImporterKind::Script);
+        meta.write(&path).unwrap();
+        let mut app = App::new();
+        app.add_plugin(me_app::CorePlugin).add_plugin(me_script::ScriptPlugin);
+        app.world.spawn((me_ecs::LocalTransform::IDENTITY, ScriptComponents::from_slots(vec![ScriptSlot {
+            slot_id: 7, script_path: script.into(), script_guid: Some(meta.guid), ..Default::default()
+        }], 8)));
+        me_script::begin_play_session(&mut app.world, ScriptSessionOptions::player(project.path(), None)).unwrap();
+        (project, app)
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn profile_rejects_awake_fault_before_first_frame() {
+        let (_project, mut app) = script_app(r#"export default { onAwake() { throw Error("startup boom"); } };"#);
+        let error = check_script_faults(&mut app, 0).unwrap_err();
+        for expected in ["session startup", "RuntimeException", "hook=\"onAwake\"", "script_frame=0", "assets/ProfileFault.js", "slot=Some(7)", "startup boom"] {
+            assert!(error.contains(expected), "missing {expected}: {error}");
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn profile_ignores_error_logs_but_rejects_tick_fault() {
+        let (_project, mut app) = script_app(r#"export default {
+            onAwake(ctx) { ctx.log.error("ordinary diagnostic"); },
+            onUpdate() { throw Error("update boom"); },
+        };"#);
+        check_script_faults(&mut app, 0).unwrap();
+        app.tick_fixed_once();
+        let error = check_script_faults(&mut app, 1).unwrap_err();
+        for expected in ["before rendering frame 1", "RuntimeException", "hook=\"onUpdate\"", "script_frame=1", "assets/ProfileFault.js", "slot=Some(7)", "update boom"] {
+            assert!(error.contains(expected), "missing {expected}: {error}");
+        }
+    }
 
     #[test]
     fn hud_submit_accepts_only_explicit_split_or_combined() {

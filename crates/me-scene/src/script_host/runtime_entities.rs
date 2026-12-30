@@ -18,15 +18,25 @@ pub(super) fn begin(world: &mut World, project: &Path) {
 
 pub(super) fn end(world: &mut World) { world.remove_resource::<RuntimePrefabs>(); }
 
+fn scan_prefabs(project: &Path) -> Result<PrefabSourceRegistry, String> {
+    let start = tracing::enabled!(tracing::Level::DEBUG).then(std::time::Instant::now);
+    let result = PrefabSourceRegistry::scan(project).map_err(|error| error.to_string());
+    if let Some(start) = start {
+        tracing::debug!(scan_us = start.elapsed().as_micros() as u64, ok = result.is_ok(), "Runtime Prefab index");
+    }
+    result
+}
+
 pub(super) fn prepare_spawn(world: &World, path: &str, parent: Option<Entity>, offset: [f32; 3], caller: Option<Entity>) -> Result<PreparedScriptPrefab, String> {
     let path = me_project::relative_path(Path::new(path)).map_err(|_| "InvalidPrefabPath")?;
     let path = path.to_string_lossy().replace('\\', "/");
     if !path.ends_with(".prefab.ron") || path.split('/').any(|part| part.starts_with('.')) { return Err("InvalidPrefabPath".into()); }
     let source = PrefabSourceRef { guid: None, path };
     let assets = world.get_resource::<RuntimePrefabs>().ok_or("Unavailable")?;
-    let mut registry = assets.registry.lock().map_err(|_| "PrefabRegistryUnavailable")?;
-    let registry = registry.get_or_insert_with(|| PrefabSourceRegistry::scan(&assets.project).map_err(|error| error.to_string()));
-    let entry = registry.as_mut().map_err(|reason| reason.clone())?.register(&source);
+    let mut cache = assets.registry.lock().map_err(|_| "PrefabRegistryUnavailable")?;
+    let registry = cache.get_or_insert_with(|| scan_prefabs(&assets.project)).as_mut().map_err(|reason| reason.clone())?;
+    let start = tracing::enabled!(tracing::Level::DEBUG).then(std::time::Instant::now);
+    let entry = registry.register(&source);
     if let Some(issue) = &entry.variant_issue { return Err(issue.to_string()); }
     if let Some(issue) = &entry.nested_issue { return Err(issue.to_string()); }
     let mut prefab = entry.template.as_ref().ok_or_else(|| match &entry.state {
@@ -36,6 +46,8 @@ pub(super) fn prepare_spawn(world: &World, path: &str, parent: Option<Entity>, o
         PrefabSourceState::Resolved { .. } => "InvalidPrefab".into(),
     })?.clone();
     let state = entry.state.clone();
+    drop(cache);
+    let registered = start.map(|_| std::time::Instant::now());
     let source = state.resolved_source().unwrap_or(source);
     let packaged = assets.project.join("build-manifest.ron").is_file();
     let refresh_materials = if packaged {
@@ -66,6 +78,10 @@ pub(super) fn prepare_spawn(world: &World, path: &str, parent: Option<Entity>, o
         scratch.spawn(player.resolve(|_| None));
     }
     let animations = AnimationAssets2D::load(&mut scratch, &assets.project)?;
+    if let (Some(start), Some(registered)) = (start, registered) {
+        tracing::debug!(path = %source.path, register_us = registered.duration_since(start).as_micros() as u64,
+            preflight_us = registered.elapsed().as_micros() as u64, "Prepared runtime Prefab");
+    }
     let project = assets.project.clone();
     Ok(Box::new(move |world| {
         if parent.is_some_and(|parent| !authored_scene_entity(world, parent)) { return Err("ParentMissing".into()); }
