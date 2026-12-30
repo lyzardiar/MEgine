@@ -78,13 +78,26 @@ impl StagingDir {
             }
         }
     }
+
+    #[cfg(windows)]
+    fn discard(&self, mut wait: impl FnMut(std::time::Duration)) {
+        // A just-exited Player can briefly block deletion. Recheck the directory after every wait.
+        let mut delays = [10, 20, 40, 80, 160].into_iter();
+        while directory_file_id(&self.path).ok() == Some(self.owner) {
+            let Err(err) = fs::remove_dir_all(&self.path) else { return; };
+            if !transient_handle_error(&err) && err.kind() != io::ErrorKind::DirectoryNotEmpty { return; }
+            let Some(ms) = delays.next() else { return; };
+            wait(std::time::Duration::from_millis(ms));
+        }
+    }
 }
 
 impl Drop for StagingDir {
     fn drop(&mut self) {
         if !self.published {
             #[cfg(windows)]
-            if directory_file_id(&self.path).ok() != Some(self.owner) { return; }
+            self.discard(std::thread::sleep);
+            #[cfg(not(windows))]
             let _ = fs::remove_dir_all(&self.path);
         }
     }
@@ -208,6 +221,59 @@ mod tests {
         let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/project-publish");
         fs::create_dir_all(&parent).unwrap();
         StagingDir::new(&parent).unwrap()
+    }
+
+    fn locked_stage(parent: &Path) -> (StagingDir, File) {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        let stage = StagingDir::new(parent).unwrap();
+        let path = stage.path().join("player.exe");
+        fs::write(&path, b"temporary").unwrap();
+        let lock = File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(path).unwrap();
+        (stage, lock)
+    }
+
+    #[test]
+    fn discard_retries_after_a_windows_handle_is_released() {
+        let temp = workspace();
+        let (stage, lock) = locked_stage(temp.path());
+        let mut held = Some(lock);
+        stage.discard(|_| drop(held.take()));
+        assert!(!stage.path().try_exists().unwrap(), "temporary files survived the released handle");
+        assert!(held.is_none());
+    }
+
+    #[test]
+    fn discard_rechecks_ownership_after_waiting() {
+        let temp = workspace();
+        let (stage, lock) = locked_stage(temp.path());
+        let mut held = Some(lock);
+        let sentinel = stage.path().join("sentinel");
+        stage.discard(|_| {
+            drop(held.take().unwrap());
+            fs::rename(stage.path(), temp.path().join("displaced")).unwrap();
+            fs::create_dir(stage.path()).unwrap();
+            fs::write(&sentinel, b"other project").unwrap();
+        });
+        drop(stage);
+        assert_eq!(fs::read(sentinel).unwrap(), b"other project");
+    }
+
+    #[test]
+    fn discard_bounds_waits_for_a_persistent_lock() {
+        let temp = workspace();
+        let (stage, lock) = locked_stage(temp.path());
+        let mut waits = Vec::new();
+        stage.discard(|delay| {
+            waits.push(delay.as_millis());
+            assert!(waits.len() <= 5);
+        });
+        assert_eq!(waits, [10, 20, 40, 80, 160]);
+        assert!(stage.path().join("player.exe").is_file());
+        let path = stage.path().to_owned();
+        drop(lock);
+        drop(stage);
+        assert!(!path.try_exists().unwrap());
     }
 
     #[test]
