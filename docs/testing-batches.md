@@ -76,6 +76,9 @@
 | 16　`023cb8a0..56a5e4da` 主方向光阴影 | 任务 `hub_32826711_b16_shadows`。首次 Player 2/3，空反射探针切换误增版本，退出 101。修复后复用 Scene 和 CLI，补测原失败、HDR 卸载与失败替换、RON 扩展、并发写、预览历史和缩放滚动。按用例去重 78 通过、0 失败、0 忽略。三程序 Debug 构建和 16 段桌面脚本语法检查退出 0。 | `gate/b16-*.log`、`root/b16-{receipt,ci}.json` |
 | 16　离屏画面 | RX 6800 XT／Vulkan，62 次 Player 和 4 次 Editor 均退出 0。1600×1000 固定机位，关闭软阴影、柔度 0.2／2.0 的边缘宽度为 4.45／4.55／21.56 px，宽阴影复拍差异 0。2048 图集、16 次绘制的夹具逐步捕获 52 次，按 0→1→2→3 写入，每步至多一个象限变化。1600×900、1000×700 和 600×335（滚动 220 px）阴影组完整可见。 | `visual/b16-shadow-r2/{measurements,image-verification}.json`、`visual/b16-plan/editor-settings-captures/20261230T000416273Z/` |
 | 16　Windows 包外 | `case/b16-qa/verify-b16.py --allow-run` 退出 0。10 条成功，非法分辨率 1536 和柔度 2.1 均按预期退出 3，未发布。宽、窄两组源 RON 和包外 BIN 各 160 万 RGBA 像素完全一致，宽窄对照 57,583 像素不同。环境原文和 `.meta` 逐字节保留。 | `case/b16-qa/r-pngw79pl/summary.json` |
+| 17　`35eb1356..ae490a61` 工程引擎绑定 | 任务 `hub_32826711_b17_binding`。工程清单编辑 8 项，Hub 47 项通过。另用两份离线包显式运行默认忽略的 Windows 共享锁用例，覆盖身份错误、发布前取消、正常发布和重复导入。去重共 56 通过、0 失败、0 未执行。崩溃两侧恢复、清单变化、旧版仅指定版本和确认后替换程序都已覆盖。 | `gate/b17-project.log`、`gate/b17-r1-{hub,publication}.log`、`case/b17-publication/gate-nwdubihq/summary.json` |
+| 17　Windows CLI | 隔离构建 A 无 Player，B 含三种角色。导入 B 后工程清单不变。显式 A→B，修改工程名，再退回 A，名称保留。6 次启动均有 Ready 和 ack。正反向共 45 条命令，35 条退出 0，缺少 Player、未登记目标、只读工程、身份变化及重复回退等 10 条按预期退出 3 或 4。普通 `engine recover` 两次均未改写工程。使用角色测试程序，未验证真实游戏跨版本升级。 | `case/b17-r1/verification.json`、`case/b17-r1/run-{0ffvt34z,3vw69wnx}/` |
+| 17　原生 Hub | `me-hub --state-dir <独立目录> --verify-hub-binding-ui <A> <B> <输出目录>` 退出 0。1120×720、640×480 及 960×720（150%）共 10 图通过，验证默认取消、键盘确认、切换、回退和入口移除。临时场景补齐 `.meta` 后复测无警告。工作流 16 段 Bash 语法检查通过，命中 12 个绑定用例。 | `visual/b17-binding-r1/{run-result,image-verification}.json`、`root/b17-ci.json` |
 
 <a id="engine-roadmap"></a>
 
