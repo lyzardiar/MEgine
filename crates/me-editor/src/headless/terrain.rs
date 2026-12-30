@@ -151,15 +151,22 @@ fn replay(output: &Path, root: &Path, report: &mut Value) -> Result {
         && fs::read(&model)? == glb && fs::read(&sidecar)? == meta, "Replay changed an input asset or generated file after placement")?;
 
     let game = editor.compositor.capture_game(&mut editor.app, &mut editor.state, UiRect { x: 0.0, y: 0.0, width: 960.0, height: 540.0 })?;
-    require(editor.app.world.get::<MeshRenderer>(reopened).is_some_and(|mesh| mesh.enabled && mesh.mesh_id != UNRESOLVED_MESH),
-        "The reopened render binding did not resolve during the Game capture")?;
-    capture(&mut editor, output, report, "03-reopened.png")?;
+    let mesh = editor.app.world.get::<MeshRenderer>(reopened).filter(|mesh| mesh.enabled && mesh.mesh_id != UNRESOLVED_MESH)
+        .ok_or("The reopened render binding did not resolve during the Game capture")?.mesh_id;
+    let (tree, frame) = capture(&mut editor, output, report, "03-reopened.png")?;
+    let meta = crate::mesh_inspector::resolve_mesh_meta(&editor.state, mesh).ok_or("Missing terrain mesh metadata")?;
+    require(meta.vertex_count > 0 && !meta.is_builtin && find_named_rect(&tree, "MeshFilterCard").is_some()
+        && find_named_rect(&tree, "MeshFilterCard::missing").is_none(), "Inspector did not show the imported mesh statistics")?;
+    let counts = format!("{}v · {}t", meta.vertex_count, meta.triangle_count);
+    require(tree.iter().any(|(_, node)| node.name == "PreviewFooter::lbl" && node.accessible_label.as_ref().is_some_and(|text| text.contains(&counts))),
+        "Preview footer does not describe the imported terrain")?;
+    let pixels = preview_pixels(&tree, &frame)?;
     game.save(output.join("04-game.png"))?;
     report["captures"].as_array_mut().unwrap().push(json!("04-game.png"));
     report["stats"] = json!({"cells": CELLS, "vertices": (CELLS + 1).pow(2), "triangles": 2 * CELLS.pow(2),
-        "trees": trees, "model_guid": asset.guid.to_string(), "ray_height_m": ray_height});
+        "trees": trees, "model_guid": asset.guid.to_string(), "ray_height_m": ray_height, "preview_pixels": pixels});
     report["checks"] = json!({"native_inspector": true, "prepare_no_asset_write": true, "single_scene_transaction": true,
-        "undo_redo": true, "saved_reopened": true, "collider_raycast": true, "render_binding": true});
+        "undo_redo": true, "saved_reopened": true, "collider_raycast": true, "render_binding": true, "mesh_inspector": true});
     Ok(())
 }
 
@@ -213,11 +220,23 @@ fn click_inspector(editor: &mut Editor, id: &str) -> Result {
 
 fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
-fn capture(editor: &mut Editor, output: &Path, report: &mut Value, file: &str) -> Result {
+fn capture(editor: &mut Editor, output: &Path, report: &mut Value, file: &str) -> Result<(UiTree, image::RgbaImage)> {
+    crate::mesh_inspector::sync_mesh_inspector(&mut editor.state, &mut editor.compositor.scene_renderer);
     let tree = editor.tree();
-    editor.render(&tree, SIZE)?.save(output.join(file))?;
+    let frame = editor.render(&tree, SIZE)?;
+    frame.save(output.join(file))?;
     report["captures"].as_array_mut().unwrap().push(json!(file));
-    Ok(())
+    Ok((tree, frame))
+}
+
+fn preview_pixels(tree: &UiTree, frame: &image::RgbaImage) -> Result<usize> {
+    let rect = find_named_rect(tree, "MaterialPreviewViewport").ok_or("Missing Inspector mesh preview")?;
+    let [x, y, w, h] = [rect.x, rect.y, rect.width, rect.height].map(|v| v.round() as u32);
+    require(w > 4 && h > 4 && x + w <= frame.width() && y + h <= frame.height(), "Invalid mesh preview bounds")?;
+    let clear = frame.get_pixel(x + 2, y + 2);
+    let pixels = (y + 2..y + h - 2).map(|row| (x + 2..x + w - 2).filter(|&col| frame.get_pixel(col, row) != clear).count()).sum();
+    require(pixels > 500, "Empty terrain mesh preview")?;
+    Ok(pixels)
 }
 
 fn binding(editor: &Editor, entity: Entity, guid: AssetGuid) -> Result<ColliderGeometry3D> {
