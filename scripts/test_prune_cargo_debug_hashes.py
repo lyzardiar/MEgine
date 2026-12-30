@@ -50,7 +50,7 @@ class HashTests(unittest.TestCase):
         dependency = out / f"{stem}.d"
         dependency.write_text(f"{dependency}: lib.rs\n", encoding="utf-8")
         if kind == "lib":
-            (out / f"lib{stem}.rmeta").write_bytes(b"rust")
+            (out / f"lib{stem}.rmeta").write_bytes(b"rust\0\0\0\x0b" + struct.pack("<QQ", 64, 80) + bytes(72))
         else:
             exe = bytearray(512)
             exe[:2] = b"MZ"
@@ -176,7 +176,8 @@ class HashTests(unittest.TestCase):
         for extension in ("bc", "pre-lto.bc"):
             (session / ("a" * 25 + "." + extension)).write_bytes(b"BC\xc0\xde" + bytes(12))
         bigobj = bytes.fromhex("0000ffff02006486") + bytes(4) + bytes.fromhex("c7a1bad1eebaa94baf20faf66aa4dcb8")
-        (session / ("b" * 25 + ".o")).write_bytes(bigobj + bytes(16) + struct.pack("<I", 1) + bytes(48))
+        (session / ("a" * 25 + ".o")).write_bytes(bigobj + bytes(16) + struct.pack("<I", 1) + bytes(48))
+        (session / "thin-lto-past-keys.bin").write_bytes(b"a" * 25 + b" " + b"B" * 40 + b"\n")
         self.age(old, 80)
         checked, _ = self.cache(2, 24, check=True)
         newest, _ = self.cache(3, 20, main=True)
@@ -200,6 +201,193 @@ class HashTests(unittest.TestCase):
         code, report = self.run_tool("--apply", "--confirm-idle")
         self.assertEqual(code, 0)
         self.assertTrue(all(report[path] == "removed" and not path.exists() for path in stale))
+
+    @staticmethod
+    def link_outputs(root, *, export_image=None, import_image=None):
+        out = root / "out"
+        stem = next(out.glob("*.exe")).stem.encode("ascii")
+        executable = stem + b".exe"
+        symbol = b"tree_sitter_test"
+
+        def coff(sections):
+            start = 20 + 40 * len(sections)
+            headers, contents = b"", b""
+            for name, data in sections:
+                headers += struct.pack("<8s6I2HI", name, 0, 0, len(data), start + len(contents), 0, 0, 0, 0, 0x40000040)
+                contents += data
+            return struct.pack("<HHIIIHH", 0x8664, len(sections), 0xffffffff, start + len(contents), 1, 0, 0) + headers + contents + bytes(18) + struct.pack("<I", 4)
+
+        exports = struct.pack("<IIHHIIIIIII", 0, 0xffffffff, 0, 0, 0, 1, 1, 1, 0, 0, 0)
+        exports += bytes(10) + (export_image or executable) + b"\0" + symbol + b"\0"
+        exp = out / (stem.decode("ascii") + ".exp")
+        exp.write_bytes(coff([(b".edata", exports), (b".debug$S", b"\x04\0\0\0")]))
+
+        def ar_member(name, data):
+            header = b"%-16s%-12d%-6d%-6d%-8d%-10d" % (name, 0, 0, 0, 0, len(data))
+            return header + b"`\n" + data + (b"\n" if len(data) % 2 else b"")
+
+        image = import_image or executable
+        imported = symbol + b"\0" + image + b"\0"
+        objects = [
+            coff([(b".idata$2", bytes(20)), (b".idata$6", image + b"\0")]),
+            coff([(b".idata$3", bytes(20))]),
+            coff([(b".idata$4", bytes(8)), (b".idata$5", bytes(8))]),
+            struct.pack("<HHHHIIHH", 0, 0xffff, 0, 0x8664, 0, len(imported), 0, 4) + imported,
+        ]
+        symbols = [b"__IMPORT_DESCRIPTOR_" + stem, b"__NULL_IMPORT_DESCRIPTOR", b"\x7f" + stem + b"_NULL_THUNK_DATA", symbol]
+        ordered = sorted(symbols)
+        long_names = ar_member(b"//", executable + b"\0")
+        symbol_names = b"\0".join(symbols) + b"\0"
+        sorted_names = b"\0".join(ordered) + b"\0"
+        first = ar_member(b"/", bytes(20) + symbol_names)
+        second = ar_member(b"/", bytes(32) + sorted_names)
+        archive = b"!<arch>\n"
+        offset = len(archive + first + second + long_names)
+        offsets, members = [], b""
+        for obj in objects:
+            offsets.append(offset + len(members))
+            members += ar_member(b"/0", obj)
+        first = ar_member(b"/", struct.pack(">5I", 4, *offsets) + symbol_names)
+        second = ar_member(b"/", struct.pack("<6I4H", 4, *offsets, 4, *(symbols.index(name) + 1 for name in ordered)) + sorted_names)
+        lib = exp.with_suffix(".lib")
+        lib.write_bytes(archive + first + second + long_names + members)
+        return exp, lib
+
+    def test_second_msvc_index_is_a_permutation_with_the_same_symbol_bindings(self):
+        symbols = {b"alpha": 320, b"beta": 512}
+
+        def valid(first, second, alpha, beta):
+            data = struct.pack("<4I2H", 2, first, second, 2, alpha, beta) + b"alpha\0beta\0"
+            return prune.valid_import_index(data, {320, 512}, symbols)
+
+        self.assertTrue(valid(512, 320, 2, 1))
+        self.assertFalse(valid(512, 320, 1, 2))
+        self.assertFalse(valid(512, 512, 2, 1))
+        self.assertFalse(valid(512, 321, 2, 1))
+        self.assertFalse(valid(512, 320, 2, 0))
+
+    def test_msvc_export_pair_is_removed_for_verified_builds(self):
+        stale, keep = [], []
+        for crate, kind in (("me-android-player", "test-lib"), ("me-cli", "bin")):
+            path = self.artifact(1, 48, crate, kind)
+            self.link_outputs(path)
+            self.age(path, 48)
+            stale.append(path)
+            keep.append(self.artifact(2, 10, crate, kind))
+        expected = {path: "keep" for path in keep}
+        self.assertEqual(self.run_tool(), (0, expected | {path: "would-remove" for path in stale}))
+        self.assertTrue(all(path.exists() for path in stale))
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (0, expected | {path: "removed" for path in stale}))
+        self.assertTrue(all(not path.exists() for path in stale))
+
+    def test_msvc_export_pair_preserves_unverified_builds(self):
+        keep = self.artifact(100, 10, "me-cli", "bin")
+        cases = ("exp-only", "lib-only", "wrong-stem", "bad-exp", "bad-lib", "truncated-exp", "truncated-lib",
+                 "foreign-exp", "foreign-lib", "bad-index", "extra", "missing-exe", "missing-pdb", "hardlink")
+        preserved = {}
+        for number, case in enumerate(cases, 1):
+            with self.subTest(case=case):
+                root = self.artifact(number, 48, "me-cli", "bin")
+                exp, lib = self.link_outputs(root, export_image=b"foreign.exe" if case == "foreign-exp" else None,
+                                             import_image=b"foreign.exe" if case == "foreign-lib" else None)
+                if case in ("exp-only", "lib-only"):
+                    (lib if case == "exp-only" else exp).unlink()
+                elif case == "wrong-stem":
+                    lib.rename(lib.with_name("foreign.lib"))
+                elif case == "bad-exp":
+                    exp.write_bytes(b"\x64\x86\x02\0" + bytes(100) + b"me_cli.exe\0")
+                elif case == "bad-lib":
+                    lib.write_bytes(b"!<arch>\n__IMPORT_DESCRIPTOR_me_cli\0")
+                elif case == "truncated-exp":
+                    exp.write_bytes(exp.read_bytes()[:-1])
+                elif case == "truncated-lib":
+                    lib.write_bytes(lib.read_bytes()[:-1])
+                elif case == "bad-index":
+                    data = bytearray(lib.read_bytes())
+                    struct.pack_into(">I", data, 72, 8)
+                    lib.write_bytes(data)
+                elif case == "extra":
+                    lib.with_name("notes.txt").write_bytes(b"keep")
+                elif case == "missing-exe":
+                    exp.with_suffix(".exe").unlink()
+                elif case == "missing-pdb":
+                    exp.with_suffix(".pdb").unlink()
+                elif case == "hardlink":
+                    os.link(lib, self.target / "external.lib")
+                self.age(root, 48)
+                preserved[root] = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (0, {keep: "keep"} | {path: "report-only" for path in preserved}))
+        for root, files in preserved.items():
+            self.assertEqual({path: path.read_bytes() for path in root.rglob("*") if path.is_file()}, files)
+
+    @staticmethod
+    def incremental_metadata(version=b"rustc 1.90.0 (test-build)"):
+        header = b"rust\0\0\0\x0b" + struct.pack("<QQ", 80, 96) + bytes(range(1, 17))
+        return header + bytes([len(version)]) + version + bytes(128 - len(header) - 1 - len(version))
+
+    @staticmethod
+    def thin_lto_record(unit=b"a", key=b"A"):
+        return unit * 25 + b" " + key * 40 + b"\n"
+
+    def test_incremental_metadata_and_thin_lto_keys_are_eligible(self):
+        newest, _ = self.cache(4, 2)
+        oldest = []
+        for number, names in enumerate((
+            ("metadata.rmeta",),
+            ("thin-lto-past-keys.bin",),
+            ("metadata.rmeta", "thin-lto-past-keys.bin"),
+        ), 1):
+            root, session = self.cache(number, 48)
+            valid_files = {
+                "metadata.rmeta": self.incremental_metadata(),
+                "thin-lto-past-keys.bin": self.thin_lto_record() + self.thin_lto_record(b"z", b"9"),
+            }
+            for name in names:
+                (session / name).write_bytes(valid_files[name])
+            if "thin-lto-past-keys.bin" in names:
+                for module in ("a" * 25, "z" * 25):
+                    (session / f"{module}.pre-lto.bc").write_bytes(b"BC\xc0\xde" + bytes(12))
+                    (session / f"{module}.o").write_bytes(struct.pack("<HH", 0x8664, 1) + bytes(56))
+            self.age(root, 48)
+            oldest.append(root)
+        self.assertEqual(self.run_tool(), (0, {**dict.fromkeys(oldest, "would-remove"), newest: "keep"}))
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (0, {**dict.fromkeys(oldest, "removed"), newest: "keep"}))
+        self.assertEqual(set(self.incremental.iterdir()), {newest})
+
+    def test_invalid_incremental_metadata_or_thin_lto_keys_preserve_entire_group(self):
+        keep, _ = self.cache(100, 2)
+        metadata = self.incremental_metadata()
+        record = self.thin_lto_record()
+        bad_metadata = (
+            b"", metadata[:40], metadata[:7] + b"\x0c" + metadata[8:],
+            metadata[:8] + struct.pack("<QQ", 8, 96) + metadata[24:],
+            metadata[:8] + struct.pack("<QQ", 96, 80) + metadata[24:],
+            metadata[:8] + struct.pack("<QQ", 80, len(metadata)) + metadata[24:],
+            metadata[:40] + b"\x00" + metadata[41:],
+            self.incremental_metadata(b"rustc 1.91.0 (test-build)"),
+        )
+        bad_keys = (
+            b"", record[:-1], record[:-1] + b"\r\n", record + record,
+            record + self.thin_lto_record(b"z", b"b"), self.thin_lto_record(b"_"),
+            record + self.thin_lto_record(b"z", b"g"), record[:-1] + b"\0",
+        )
+        cases = [
+            *(("metadata.rmeta", data) for data in bad_metadata),
+            *(("thin-lto-past-keys.bin", data) for data in bad_keys),
+            ("missing-index", metadata),
+        ]
+        for number, (name, data) in enumerate(cases, 1):
+            root, session = self.cache(number, 48)
+            if name == "missing-index":
+                (session / "query-cache.bin").unlink()
+                name = "metadata.rmeta"
+            (session / name).write_bytes(data)
+            self.age(root, 48)
+        before = {path: path.read_bytes() for path in self.incremental.rglob("*") if path.is_file()}
+        expected = {path: "report-only" for path in self.incremental.iterdir()}
+        expected[keep] = "keep"
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (0, expected))
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
 
     def test_unknown_incomplete_or_corrupt_incremental_caches_are_untouched(self):
         keep, _ = self.cache(100, 12)
@@ -231,6 +419,48 @@ class HashTests(unittest.TestCase):
         expected[keep] = "keep"
         self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (0, expected))
         self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_thin_lto_keys_require_complete_unique_records_with_matching_outputs(self):
+        keep, _ = self.cache(100, 12)
+        for number, case in enumerate(("truncated", "bad-key", "missing-object", "duplicate-tail", "missing-index"), 1):
+            root, session = self.cache(number, 48)
+            rows = []
+            for index in range(9):
+                module = f"{index + 1:025x}"
+                (session / f"{module}.pre-lto.bc").write_bytes(b"BC\xc0\xde" + bytes(12))
+                (session / f"{module}.o").write_bytes(struct.pack("<HH", 0x8664, 1) + bytes(56))
+                rows.append(module.encode("ascii") + b" " + b"A" * 40 + b"\n")
+            if case == "truncated":
+                rows[-1] = rows[-1][:-1]
+            elif case == "bad-key":
+                rows[-1] = rows[-1].replace(b"A", b"G")
+            elif case == "missing-object":
+                (session / f"{module}.o").unlink()
+            elif case == "duplicate-tail":
+                rows[-1] = rows[0]
+            else:
+                (session / "work-products.bin").unlink()
+            (session / "thin-lto-past-keys.bin").write_bytes(b"".join(rows))
+            self.age(root, 48)
+        before = {path: path.read_bytes() for path in self.incremental.rglob("*") if path.is_file()}
+        expected = {path: "report-only" for path in self.incremental.iterdir()} | {keep: "keep"}
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (0, expected))
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_rmeta_requires_version_11_and_bounded_offsets(self):
+        keep = self.artifact(100, 12)
+        invalid = {}
+        for number, data in enumerate((b"rust", b"", b"rust\0\0\0\x0a" + struct.pack("<QQ", 64, 80) + bytes(72),
+                                       b"rust\0\0\0\x0b" + struct.pack("<QQ", 80, 64) + bytes(72),
+                                       b"rust\0\0\0\x0b" + struct.pack("<QQ", 64, 96) + bytes(72)), 1):
+            path = self.artifact(number, 48)
+            metadata = next((path / "out").glob("*.rmeta"))
+            metadata.write_bytes(data)
+            self.age(path, 48)
+            invalid[metadata] = data
+        expected = {path.parent.parent: "report-only" for path in invalid} | {keep: "keep"}
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle"), (0, expected))
+        self.assertEqual({path: path.read_bytes() for path in invalid}, invalid)
 
     def test_unexpected_content_and_arbitrary_run_are_preserved(self):
         personal, unknown = self.artifact(1, 100), self.artifact(2, 150)

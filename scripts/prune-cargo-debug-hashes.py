@@ -26,9 +26,14 @@ INCREMENTAL = re.compile(r"([A-Za-z0-9_]+)-[0-9a-z]{13}(?:-main)?")
 SESSION = re.compile(r"(s-[0-9a-z]{10}-[0-9a-z]{7})-(?:[0-9a-z]{25}|final)")
 WORK_PRODUCT = re.compile(r"[0-9a-z]{25}\.(?:o|asm\.o|bc|pre-lto\.bc)")
 INDEXES = {"dep-graph.bin", "query-cache.bin", "work-products.bin"}
+THIN_LTO_KEYS = "thin-lto-past-keys.bin"
+THIN_LTO_RECORD = re.compile(rb"([0-9a-z]{25}) [0-9A-F]{40}\n")
+THIN_LTO_RECORD_SIZE = 67
 KEEP_SECONDS = 6 * 3600
 JSON_LIMIT = 1024 * 1024
+LINK_OUTPUT_LIMIT = 1024 * 1024
 PDB_MAGIC = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0"
+RMETA_V11 = b"rust\0\0\0\x0b"
 STAMP = b"This file has an mtime of when this was started."
 NUMERIC_KEYS = ("rustc", "target", "profile", "path", "config", "compile_kind")
 
@@ -124,6 +129,155 @@ def valid_binary(name, data, size):
     return machine == 0x8664 and 0 < sections <= 96 and optional_size >= 240 and flags & 2 and magic == 0x20B
 
 
+def valid_metadata(data, size, version=None):
+    if len(data) < 24 or not data.startswith(RMETA_V11):
+        return False
+    header_offset, root_offset = struct.unpack_from("<QQ", data, 8)
+    if not 24 <= header_offset < root_offset < size:
+        return False
+    if version is None:
+        return True
+    if len(data) < 42 or not 0 < data[40] < 128:
+        return False
+    end = 41 + data[40]
+    return end <= len(data) and end < header_offset and data[41:end] == b"rustc " + version.removeprefix(b"rustc ")
+
+
+def coff_sections(data):
+    if len(data) < 20:
+        return ()
+    machine, count, _, symbols, symbol_count, optional, _ = struct.unpack_from("<HHIIIHH", data)
+    start, strings = 20 + 40 * count, symbols + 18 * symbol_count
+    if machine != 0x8664 or optional or not 0 < count <= 96 or not start <= symbols < strings <= len(data) - 4:
+        return ()
+    if strings + struct.unpack_from("<I", data, strings)[0] != len(data):
+        return ()
+    sections = []
+    for offset in range(20, start, 40):
+        name, _, _, size, raw, reloc, lines, reloc_count, line_count, _ = struct.unpack_from("<8s6I2HI", data, offset)
+        if size and not start <= raw <= symbols - size:
+            return ()
+        if (reloc_count and not start <= reloc <= symbols - 10 * reloc_count) or lines or line_count:
+            return ()
+        sections.append((name.rstrip(b"\0"), data[raw:raw + size]))
+    return sections
+
+
+def valid_export_object(data, executable):
+    sections = coff_sections(data)
+    if [name for name, _ in sections] != [b".edata", b".debug$S"]:
+        return False
+    exports = sections[0][1]
+    if len(exports) < 40 or not sections[1][1].startswith(b"\x04\0\0\0"):
+        return False
+    addresses, names = struct.unpack_from("<II", exports, 20)
+    # MSVC lays out the relocated address, name and ordinal arrays before the strings.
+    start = 40 + 4 * addresses + 6 * names
+    if not 0 < names <= addresses or len(exports) < start + len(executable) + 1:
+        return False
+    image, _, symbols = exports[start:].partition(b"\0")
+    fields = symbols.rstrip(b"\0").split(b"\0")
+    return image == executable and symbols.endswith(b"\0") and len(fields) == names and all(fields)
+
+
+def valid_import_library(data, stem, executable):
+    if not data.startswith(b"!<arch>\n"):
+        return False
+    offset, indexes, members, long_names = 8, [], {}, set()
+    while offset < len(data):
+        header = data[offset:offset + 60]
+        size = header[48:58].strip()
+        if len(header) != 60 or header[58:] != b"`\n" or not size.isdigit():
+            return False
+        name, size = header[:16].rstrip(b" "), int(size)
+        end = offset + 60 + size
+        if not size or end > len(data) or (size % 2 and data[end:end + 1] != b"\n"):
+            return False
+        member = data[offset + 60:end]
+        if name == b"/":
+            if members or long_names or len(indexes) == 2:
+                return False
+            indexes.append(member)
+        elif name == b"//":
+            if not indexes or members or long_names or not member.endswith(b"\0"):
+                return False
+            start = 0
+            for field in member.rstrip(b"\0").split(b"\0"):
+                if not field:
+                    return False
+                long_names.add(start)
+                start += len(field) + 1
+        else:
+            if not indexes or not (re.fullmatch(rb"[^/ ]+/", name) or (name.startswith(b"/") and name[1:].isdigit() and int(name[1:]) in long_names)):
+                return False
+            members[offset] = member
+        offset = end + size % 2
+    if not indexes or len(indexes[0]) < 4:
+        return False
+    table = indexes[0]
+    count, = struct.unpack_from(">I", table)
+    end = 4 + 4 * count
+    if not count or end >= len(table):
+        return False
+    positions = struct.unpack_from(f">{count}I", table, 4)
+    names = table[end:]
+    symbols = names.rstrip(b"\0").split(b"\0")
+    if not names.endswith(b"\0") or len(symbols) != count or len(set(symbols)) != count or not all(symbols) or set(positions) != members.keys():
+        return False
+    # These are the three AMD64 COFF support objects of a single-image import library.
+    descriptor = b"__IMPORT_DESCRIPTOR_" + stem
+    support = {
+        descriptor: {b".idata$2", b".idata$6"},
+        b"__NULL_IMPORT_DESCRIPTOR": {b".idata$3"},
+        b"\x7f" + stem + b"_NULL_THUNK_DATA": {b".idata$4", b".idata$5"},
+    }
+    by_symbol = dict(zip(symbols, positions))
+    if len(indexes) == 2 and not valid_import_index(indexes[1], members.keys(), by_symbol):
+        return False
+    if not support.keys() <= by_symbol.keys():
+        return False
+    support_positions = {by_symbol[symbol] for symbol in support}
+    if len(support_positions) != len(support) or len(members) <= len(support):
+        return False
+    for symbol, sections in support.items():
+        object_sections = dict(coff_sections(members[by_symbol[symbol]]))
+        if not sections <= object_sections.keys():
+            return False
+        if symbol == descriptor:
+            image, terminator, padding = object_sections[b".idata$6"].partition(b"\0")
+            if image != executable or not terminator or any(padding):
+                return False
+    for position in members.keys() - support_positions:
+        member = members[position]
+        if len(member) < 20 or not member.startswith(b"\0\0\xff\xff\0\0\x64\x86"):
+            return False
+        size, _, flags = struct.unpack_from("<IHH", member, 12)
+        fields = member[20:].split(b"\0")
+        if size != len(member) - 20 or flags & 3 == 3 or flags >> 2 > 4:
+            return False
+        if len(fields) != (4 if flags >> 2 == 4 else 3) or fields[-1] or not all(fields[:-1]) or fields[1] != executable:
+            return False
+    return True
+
+
+def valid_import_index(index, members, by_symbol):
+    end = 4 + 4 * len(members)
+    if len(index) < end + 4 or struct.unpack_from("<I", index)[0] != len(members):
+        return False
+    # MSVC can order the second member table independently of physical archive offsets.
+    table = struct.unpack_from(f"<{len(members)}I", index, 4)
+    if set(table) != members:
+        return False
+    count, = struct.unpack_from("<I", index, end)
+    start = end + 4 + 2 * count
+    if count != len(by_symbol) or start >= len(index) or not index.endswith(b"\0"):
+        return False
+    offsets = struct.unpack_from(f"<{count}H", index, end + 4)
+    symbols = index[start:].rstrip(b"\0").split(b"\0")
+    return symbols == sorted(by_symbol) and all(0 < position <= len(members) and table[position - 1] == by_symbol[symbol]
+                                                for symbol, position in zip(symbols, offsets))
+
+
 def generated_files(candidate):
     if {p.name for p in candidate.iterdir()} != {"fingerprint", "out"}:
         raise ValueError("unknown entries or arbitrary build-script outputs")
@@ -146,6 +300,7 @@ def generated_files(candidate):
         stem = f"{normalized}-{candidate.name}"
         archive = f"lib{stem}.rlib"
         metadata = f"lib{stem}.rmeta"
+        link_outputs = set()
         if any(name.endswith((".exe", ".pdb")) for name in artifacts):
             crate = candidate.parent.name
             if kind == "test-lib":
@@ -157,8 +312,10 @@ def generated_files(candidate):
                 stem = normalized
             dep = f"{stem}.d"
             pair = {dep, f"{stem}.exe", f"{stem}.pdb"}
-            if not pair <= artifacts <= pair | {metadata}:
+            extras = {f"{stem}.exp", f"{stem}.lib"}
+            if not pair <= artifacts <= pair | {metadata} | extras or (artifacts & extras and not extras <= artifacts):
                 raise ValueError("unexpected executable or symbol layout")
+            link_outputs = artifacts & extras
         else:
             dep = f"{stem}.d"
             if dep not in artifacts or not artifacts <= {dep, archive, metadata}:
@@ -172,10 +329,13 @@ def generated_files(candidate):
                 snapshot[path] = (False, identity)
                 last_write = max(last_write, mtime)
                 is_json = path.name == f"{unit}.json"
+                is_link_output = path.name in link_outputs
                 if is_json and identity[2] > JSON_LIMIT:
                     raise ValueError("fingerprint JSON exceeds 1 MiB")
+                if is_link_output and identity[2] > LINK_OUTPUT_LIMIT:
+                    raise ValueError("linker output exceeds 1 MiB")
                 with path.open("rb") as file:
-                    prefix = file.read(JSON_LIMIT + 1 if is_json else 1024)
+                    prefix = file.read(JSON_LIMIT + 1 if is_json else LINK_OUTPUT_LIMIT + 1 if is_link_output else 1024)
                 if path.name == unit:
                     valid = bool(re.fullmatch(b"[0-9a-f]{16}", prefix))
                 elif is_json:
@@ -201,8 +361,12 @@ def generated_files(candidate):
                     valid = kind == "lib" and prefix.startswith(b"!<arch>\n")
                 elif path.suffix in {".exe", ".pdb"}:
                     valid = valid_binary(path.name, prefix, identity[2])
+                elif is_link_output:
+                    encoded = stem.encode("ascii")
+                    executable = encoded + b".exe"
+                    valid = len(prefix) == identity[2] and (valid_export_object(prefix, executable) if path.suffix == ".exp" else valid_import_library(prefix, encoded, executable))
                 else:
-                    valid = prefix.startswith(b"rust") or (kind != "lib" and not prefix)
+                    valid = valid_metadata(prefix, identity[2]) or (kind != "lib" and identity[2] == 0)
                 if not valid:
                     raise ValueError(f"unrecognized compiler file: {path.name}")
         return snapshot, last_write
@@ -220,6 +384,21 @@ def valid_work_product(name, data, size):
         return 0 < sections <= (size - 56) // 40
     machine, sections = struct.unpack_from("<HH", data)
     return machine == 0x8664 and 0 < sections <= (size - 20) // 40 and data[16:18] == b"\0\0"
+
+
+def valid_thin_lto_keys(file, size, products):
+    modules = {name.removesuffix(".pre-lto.bc") for name in products if name.endswith(".pre-lto.bc")}
+    if not modules or size != len(modules) * THIN_LTO_RECORD_SIZE:
+        return False
+    for _ in range(len(modules)):
+        record = THIN_LTO_RECORD.fullmatch(file.read(THIN_LTO_RECORD_SIZE))
+        if not record:
+            return False
+        module = record[1].decode("ascii")
+        if module not in modules or f"{module}.o" not in products:
+            return False
+        modules.remove(module)
+    return not file.read(1)
 
 
 def incremental_version(data):
@@ -255,21 +434,27 @@ def incremental_files(candidate, apply):
             files = {entry.name for entry in session.iterdir()}
             if files != INDEXES - {"work-products.bin"} and not INDEXES <= files:
                 raise ValueError("incomplete incremental indexes")
-            if any(not WORK_PRODUCT.fullmatch(filename) for filename in files - INDEXES):
+            products = files - INDEXES - {THIN_LTO_KEYS, "metadata.rmeta"}
+            if any(not WORK_PRODUCT.fullmatch(filename) for filename in products):
                 raise ValueError("unknown incremental output")
             version = None
             for filename in sorted(files):
                 path = session / filename
                 with plain(path, False, check_streams=True) as (_, identity, mtime):
                     with path.open("rb") as file:
-                        data = file.read(512)
-                    if filename in INDEXES:
-                        header = incremental_version(data)
-                        if version not in (None, header):
-                            raise ValueError(f"mismatched rustc version: {filename}")
-                        version = header
-                    elif not valid_work_product(filename, data, identity[2]):
-                        raise ValueError(f"unknown incremental output: {filename}")
+                        if filename in INDEXES:
+                            header = incremental_version(file.read(512))
+                            if version not in (None, header):
+                                raise ValueError(f"mismatched rustc version: {filename}")
+                            version = header
+                        elif filename == "metadata.rmeta":
+                            if version is None or not valid_metadata(file.read(512), identity[2], version):
+                                raise ValueError(f"invalid incremental metadata: {filename}")
+                        elif filename == THIN_LTO_KEYS:
+                            if not valid_thin_lto_keys(file, identity[2], products):
+                                raise ValueError(f"invalid ThinLTO keys: {filename}")
+                        elif not valid_work_product(filename, file.read(512), identity[2]):
+                            raise ValueError(f"unknown incremental output: {filename}")
                     snapshot[path] = (False, identity)
                     last_write = max(last_write, mtime)
     return snapshot, last_write
