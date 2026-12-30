@@ -10,6 +10,16 @@ pub fn activate_in_layout(state: &mut State, layout: &Layout, id: &str) -> Optio
 fn activate_bound(state: &mut State, layout: &Layout, id: &str, row_primary: Option<bool>) -> Option<Effect> {
     if !layout.actionable(id) { return None; }
     let binding = layout.project_binding(id);
+    if let Some(ProjectBinding::BindingConfirmation(generation, token)) = &binding {
+        if state.binding_confirmation_stamp() == Some((*generation, *token)) {
+            match id {
+                "HubBindingCancel" => state.cancel_binding(),
+                "HubBindingConfirm" => state.confirm_binding(),
+                _ => {}
+            }
+        }
+        return None;
+    }
     if binding.is_some() && (state.page != Page::Projects || state.modal.is_some()) { return None; }
     if id.starts_with("Proj") && binding.is_none() { return None; }
     match binding {
@@ -50,6 +60,8 @@ fn activate_bound(state: &mut State, layout: &Layout, id: &str, row_primary: Opt
             activate(state, &id)
         }
         Some(ProjectBinding::Details(root)) if state.selected_row().map(|row| &row.entry.root) != root.as_ref() => None,
+        Some(ProjectBinding::SwitchMenu(observed)) => { state.toggle_binding_menu(&observed); None }
+        Some(ProjectBinding::ChangeEngine(intent)) => { state.prepare_binding(&intent); None }
         _ => activate(state, id),
     }
 }
@@ -65,6 +77,11 @@ fn activate_focus(state: &mut State, layout: &Layout, row_primary: Option<bool>)
 }
 
 pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
+    if state.binding_confirmation().is_some() {
+        if matches!(id, "HubModalCancel" | "HubBindingCancel") { state.cancel_binding(); }
+        return None;
+    }
+    if id.starts_with("HubCache") && state.selected.as_deref().is_some_and(|root| state.binding_locked(root)) { return None; }
     if let Some(Modal::New(draft)) = &state.modal {
         if draft.busy || !(id == "HubModalCancel" || id.starts_with("NewProj") || draft.template_page().cards().iter().any(|card| card.id == id)) { return None; }
     }
@@ -90,7 +107,7 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
     match id {
         "HubMinimize" => return Some(Effect::Minimize),
         "HubMaximize" => return Some(Effect::Maximize),
-        "HubClose" => return Some(Effect::Close),
+        "HubClose" => return (!state.binding_committing()).then_some(Effect::Close),
         "HubDragTitle" => return Some(Effect::Drag),
         "Nav_Projects" => page(state, Page::Projects),
         "Nav_Installs" => page(state, Page::Installs),
@@ -113,7 +130,12 @@ pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
         "HubKeepWaiting" => state.wait_more(),
         "HubCancelLaunch" => state.cancel(),
         "HubDetailsToggle" => state.detail = !state.detail,
-        "HubProjEnginePickBtn" => state.engine_menu = !state.engine_menu,
+        "HubProjEnginePickBtn" => {
+            if state.selected.as_deref().is_none_or(|root| !state.binding_locked(root)) {
+                state.close_binding_menu();
+                state.engine_menu = !state.engine_menu;
+            }
+        }
         "HubClearSearch" => state.set_query(String::new()),
         "HubModalCancel" => {
             if matches!(&state.modal, Some(Modal::New(_))) { state.set_focus("HubNewProjectBtn"); }
@@ -198,7 +220,7 @@ fn indexed_action(state: &mut State, id: &str, row_menu: Option<PathBuf>) -> Opt
     let (recent, row) = state.visible_rows().nth(index)?;
     let path = row.entry.root.clone();
     let maintenance = state.cache.is_running(&path);
-    let manageable = row.project.is_ok() && !maintenance;
+    let manageable = row.project.is_ok() && !maintenance && !state.binding_locked(&path);
     let playable = manageable && !state.active.contains(&path);
     if matches!(name, "ProjMenuPlayer" | "ProjMenuCache" | "ProjMenuReveal" | "ProjMenuRemove") && row_menu.as_ref() != Some(&path) { return None; }
     let detail = state.detail;
@@ -255,6 +277,7 @@ fn page(state: &mut State, page: Page) {
     state.add_menu = false;
     state.row_menu = None;
     state.engine_menu = false;
+    state.close_binding_menu();
     state.page = page;
 }
 
@@ -269,6 +292,7 @@ fn dismiss_menu(state: &mut State) -> bool {
     } else if state.offline_escape() || state.online_escape() || state.cache_escape() {}
     else if state.add_menu { state.add_menu = false; state.set_focus("HubAddBtn"); }
     else if state.engine_menu { state.engine_menu = false; state.set_focus("HubProjEnginePickBtn"); }
+    else if state.close_binding_menu() { state.set_focus("HubSwitchEngineBtn"); }
     else { return false; }
     true
 }
@@ -276,6 +300,12 @@ fn dismiss_menu(state: &mut State) -> bool {
 pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, text: Option<&str>) -> Option<Effect> {
     let allowed = |id: &str| layout.actionable(id);
     if state.ime.composing || matches!(&state.modal, Some(Modal::New(draft)) if draft.busy) { return None; }
+    let confirmation = state.binding_confirmation_stamp().map(|(generation, token)| ProjectBinding::BindingConfirmation(generation, token));
+    if confirmation.is_some() && *key == Key::Named(NamedKey::Escape) {
+        state.cancel_binding();
+        return None;
+    }
+    if confirmation != layout.project_binding("HubBindingCancel") { return None; }
     if let Key::Character(character) = key && mods.control_key() {
         match character.to_lowercase().as_str() {
             "a" if state.accepts_text() => state.replace_text = true,

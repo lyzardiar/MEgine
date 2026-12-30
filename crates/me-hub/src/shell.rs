@@ -1,7 +1,7 @@
 #[path = "detail_scroll.rs"]
 mod detail_scroll;
 
-use crate::{diagnostics_view::StateCorruptBanner, installs_view, path_fmt, new_project_modal, projects_view, state::{Page, State}};
+use crate::{diagnostics_view::StateCorruptBanner, installs_view, path_fmt, new_project_modal, projects_view, state::{BindingIntent, ObservedBinding, Page, State}};
 use me_ui::{Align, FlexDir, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind, icons::lucide};
 
 use std::{collections::{HashMap, HashSet}, path::PathBuf};
@@ -51,6 +51,7 @@ pub struct Layout {
     pinned_only: bool,
     selected_project: Option<PathBuf>,
     visible_actions: HashSet<String>,
+    binding_actions: HashMap<String, ProjectBinding>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -59,6 +60,9 @@ pub(crate) enum ProjectBinding {
     Pin(PathBuf, bool),
     Filter(bool),
     Details(Option<PathBuf>),
+    SwitchMenu(ObservedBinding),
+    ChangeEngine(BindingIntent),
+    BindingConfirmation(u64, [u8; 32]),
 }
 
 impl Layout {
@@ -67,6 +71,7 @@ impl Layout {
     pub(crate) fn project_root(&self, index: usize) -> Option<&PathBuf> { self.project_rows.get(&index) }
 
     pub(crate) fn project_binding(&self, id: &str) -> Option<ProjectBinding> {
+        if let Some(binding) = self.binding_actions.get(id) { return Some(binding.clone()); }
         match id {
             "HubPinnedOnly" => Some(ProjectBinding::Filter(!self.pinned_only)),
             "HubShowAllProjects" => Some(ProjectBinding::Filter(false)),
@@ -122,6 +127,7 @@ pub struct Ui<'a> {
     project_offset: usize,
     project_rows: HashMap<usize, PathBuf>,
     pin_action: Option<(PathBuf, bool)>,
+    binding_actions: HashMap<String, ProjectBinding>,
     modal: bool,
     scale: f32,
     hover: Option<&'a str>,
@@ -131,7 +137,7 @@ pub fn build(state: &State, size: [u32; 2], dpi: f32, hover: Option<&str>) -> La
     let width = size[0] as f32 / dpi;
     let height = size[1] as f32 / dpi;
     let mut ui = Ui { state, tree: UiTree::new(), actions: vec![], detail_content: None, invalid_input_focus: None, project_offset: state.offset,
-        project_rows: HashMap::new(), pin_action: None, modal: false, scale: dpi, hover };
+        project_rows: HashMap::new(), pin_action: None, binding_actions: HashMap::new(), modal: false, scale: dpi, hover };
     // Ui::node and hit testing already use physical pixels. Paint them at the tree's default 1:1 scale.
     let root = ui.node(None, "Hub", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), gap: 0.0, fill_color: SHELL, ..Default::default() });
     ui.tree.set_root(root);
@@ -164,6 +170,7 @@ pub fn build(state: &State, size: [u32; 2], dpi: f32, hover: Option<&str>) -> La
     ui.deprioritize_focus(&["HubMinimize", "HubMaximize", "HubClose"]);
     if state.modal.is_some() {
         ui.actions.clear();
+        ui.binding_actions.clear();
         ui.detail_content = None;
         ui.modal = true;
         new_project_modal::build(&mut ui, root, width, height);
@@ -180,7 +187,7 @@ pub fn build(state: &State, size: [u32; 2], dpi: f32, hover: Option<&str>) -> La
     let focus = ui.actions.into_iter().filter(|(name, _)| visible_actions.contains(name) || detail_scroll.as_ref().is_some_and(|scroll| scroll.reveal(name, 0).is_some()))
         .map(|(name, _)| name).collect();
     Layout { tree: ui.tree, focus, detail_scroll, project_offset: ui.project_offset, focused: state.focus.clone(), new_project_grid: matches!(&state.modal, Some(crate::state::Modal::New(_))).then_some(width >= crate::templates::GRID_WIDTH),
-        project_rows: ui.project_rows, pin_action: ui.pin_action, pinned_only: state.snapshot.catalog.pinned_only, selected_project: state.selected.clone(), visible_actions }
+        project_rows: ui.project_rows, pin_action: ui.pin_action, pinned_only: state.snapshot.catalog.pinned_only, selected_project: state.selected.clone(), visible_actions, binding_actions: ui.binding_actions }
 }
 
 fn fully_visible(tree: &UiTree, id: UiNodeId) -> bool {
@@ -316,6 +323,8 @@ impl Ui<'_> {
     pub fn bind_project_row(&mut self, index: usize, root: PathBuf) { self.project_rows.insert(index, root); }
 
     pub fn bind_pin_action(&mut self, root: PathBuf, pinned: bool) { self.pin_action = Some((root, pinned)); }
+
+    pub(crate) fn bind_engine_action(&mut self, id: &str, binding: ProjectBinding) { self.binding_actions.insert(id.into(), binding); }
 
     pub fn accessible_label(&mut self, id: UiNodeId, label: &str) {
         self.tree.get_mut(id).expect("UI node").accessible_label = Some(label.into());

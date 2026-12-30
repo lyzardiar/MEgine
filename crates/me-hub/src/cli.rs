@@ -11,6 +11,7 @@ pub const USAGE: &str = "\
 me-hub [--state-dir DIR] [--verify-hub-ui [--output-dir] DIR]
 me-hub [--state-dir DIR] ui-selfcheck --out-dir DIR
 me-hub [--state-dir DIR] --verify-hub-pinning-ui DIR
+me-hub --state-dir DIR --verify-hub-binding-ui FROM-INSTALL TO-INSTALL OUTPUT-DIR
 me-hub [--state-dir DIR] --verify-hub-cache-ui DIR
 me-hub [--state-dir DIR] --verify-hub-offline-ui PACKAGE OUTPUT-DIR
 me-hub [--state-dir DIR] engine add DIR | engine describe

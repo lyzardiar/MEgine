@@ -42,13 +42,15 @@ pub fn build(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
     let is_new = matches!(modal, Modal::New(_));
     let (pane_width, padding, gap) = if is_new { ((width - 32.0).clamp(320.0, 680.0), metrics.padding, metrics.gap) }
         else { ((width - 48.0).min(560.0), 12.0, 4.0) };
-    let pane = ui.panel(overlay, if is_new { "NewProjectModal" } else { "HubPathModal" }, UiStyle {
+    let id = match modal { Modal::New(_) => "NewProjectModal", Modal::Path { .. } => "HubPathModal", Modal::Binding { .. } => "HubBindingModal" };
+    let pane = ui.panel(overlay, id, UiStyle {
         width: Some(pane_width), padding, gap, border_width: 1.0, border_color: EDGE, corner_radius: 5.0, shadow_blur: 4.0, fill_color: DETAIL, ..Default::default()
     });
     let content_width = pane_width - 2.0 * padding;
     match modal {
         Modal::New(draft) => new_project(ui, pane, draft, &metrics, content_width),
         Modal::Path { kind, value, duplicate } => path_prompt(ui, pane, *kind, value, *duplicate, content_width),
+        Modal::Binding { draft, .. } => crate::binding_view::confirmation(ui, pane, draft, content_width),
     }
 }
 

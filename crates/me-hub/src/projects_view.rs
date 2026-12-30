@@ -193,7 +193,7 @@ fn row_menu(ui: &mut Ui<'_>, list: UiNodeId, item: &ProjectRow, index: usize, ro
     let actions = [
         ("ProjMenuPin", if item.entry.pinned { "Unpin Project" } else { "Pin Project" }, ui.state.state_error.is_none()),
         ("ProjMenuPlayer", "Run in Player", item.project.is_ok() && !pending),
-        ("ProjMenuCache", "Manage Cache", item.project.is_ok() && !maintenance),
+        ("ProjMenuCache", "Manage Cache", item.project.is_ok() && !maintenance && !ui.state.binding_locked(&item.entry.root)),
         ("ProjMenuReveal", "Reveal in Explorer", item.entry.root.exists()),
         ("ProjMenuRemove", "Remove Record…", recent && !pending),
     ];
@@ -231,6 +231,7 @@ pub fn action_status(state: &State, row: &ProjectRow) -> (String, Color) {
 }
 
 fn project_status(state: &State, row: &ProjectRow, live: bool) -> (String, Color) {
+    if state.binding_locked(&row.entry.root) { return ("Updating Engine…".into(), AMBER); }
     if state.cache.is_running(&row.entry.root) { return ("Maintaining…".into(), AMBER); }
     if state.active.contains(&row.entry.root) { return ("Opening…".into(), AMBER); }
     let project = match &row.project {
@@ -266,11 +267,12 @@ fn details(ui: &mut Ui<'_>, pane: UiNodeId, width: f32) {
     ui.label(pane, "HubSelectedName", &row.entry.name, TEXT, 17.0, 26.0);
     let actions = ui.row(pane, "HubLaunchActions", Some(30.0), CLEAR);
     let maintenance = ui.state.cache.is_running(&row.entry.root);
+    let binding = ui.state.binding_locked(&row.entry.root);
     let pending = maintenance || ui.state.active.contains(&row.entry.root);
     if row.project.as_ref().is_err_and(|err| matches!(err.code.as_str(), "ProjectMissing" | "ProjectUnreadable")) {
         ui.button(actions, "HubRelocateBtn", "Relocate…", (Some(98.0), 28.0), CARD, !pending);
     } else {
-        ui.button(actions, "HubOpenEditorBtn", if maintenance { "Maintaining…" } else if pending { "Opening…" } else { "Open in Editor" }, (Some(107.0), 28.0), PINK, project.is_some() && !pending);
+        ui.button(actions, "HubOpenEditorBtn", if maintenance { "Maintaining…" } else if binding { "Updating Engine…" } else if pending { "Opening…" } else { "Open in Editor" }, (Some(107.0), 28.0), PINK, project.is_some() && !pending);
         ui.button(actions, "HubRunPlayerBtn", "Run in Player", (Some(103.0), 28.0), CARD, project.is_some() && !pending);
     }
     let content = ui.detail_content(pane, width);
@@ -288,41 +290,42 @@ fn details(ui: &mut Ui<'_>, pane: UiNodeId, width: f32) {
         ui.label(content, &format!("HubDetails::{index}"), &text, color, 11.0, 21.0);
     }
     if let Some(project) = project {
-        engine_and_scene(ui, content, row, project);
+        engine_and_scene(ui, content, row, project, width - 5.0, binding);
         if let Some(warning) = &row.script_warning {
             ui.label(content, "HubScriptMissing", &clean_error_text(&warning.to_string()), AMBER, 11.0, 21.0);
         }
     }
-    crate::cache_view::build(ui, content, row, width - 5.0);
+    if !binding { crate::cache_view::build(ui, content, row, width - 5.0); }
     let tools = ui.row(content, "HubDetailActions", Some(28.0), CLEAR);
     ui.button(tools, "HubRevealBtn", "Reveal", (Some(65.0), 26.0), CARD, row.entry.root.exists());
     ui.button(tools, "HubRemoveRecordBtn", "Remove Record", (Some(110.0), 26.0), CARD, ui.state.snapshot.catalog.lookup(&row.entry.root).is_some() && !pending);
 }
 
-fn engine_and_scene(ui: &mut Ui<'_>, pane: UiNodeId, row: &ProjectRow, project: &Project) {
+fn engine_and_scene(ui: &mut Ui<'_>, pane: UiNodeId, row: &ProjectRow, project: &Project, width: f32, binding: bool) {
     ui.label(pane, "HubDetails::engine", "Engine Installation", MUTED, 11.0, 18.0);
     let engines = ui.state.project_engine_choices(project);
     let selected = engines.iter().find(|install| row.entry.engine.as_ref().is_some_and(|root| same_directory(&install.root, root)))
         .copied().or_else(|| (engines.len() == 1).then(|| engines[0]));
     if let Some(engine) = selected {
-        ui.button(pane, "HubProjEnginePickBtn", &format!("{} [{}] ▾", engine.manifest.engine_version, engine.manifest.build_id), (None, 27.0), CARD, true);
+        ui.button(pane, "HubProjEnginePickBtn", &format!("{} [{}] ▾", engine.manifest.engine_version, engine.manifest.build_id), (None, 27.0), CARD, !binding);
     } else if !engines.is_empty() {
-        ui.button(pane, "HubProjEnginePickBtn", "Select Build Candidate ▾", (None, 27.0), PINK, true);
+        ui.button(pane, "HubProjEnginePickBtn", "Select Build Candidate ▾", (None, 27.0), PINK, !binding);
     } else {
         let installed = ui.state.snapshot.engines(Role::Editor).into_iter()
             .map(|install| format!("{} [{}]", install.manifest.engine_version, install.manifest.build_id)).collect::<Vec<_>>();
         if !installed.is_empty() { ui.label(pane, "HubDetails::installed_versions", &format!("Installed: {}", installed.join(", ")), MUTED, 11.0, 21.0); }
-        ui.button(pane, "HubLocateMatching", "+ Locate Matching Engine…", (None, 27.0), CARD, true);
+        ui.button(pane, "HubLocateMatching", "+ Locate Matching Engine…", (None, 27.0), CARD, !binding);
     }
-    if ui.state.engine_menu {
+    if ui.state.engine_menu && !binding {
         for (index, engine) in engines.iter().enumerate() {
             ui.button(pane, &format!("HubProjectEngine_{index}"), &format!("{} [{}]", engine.manifest.engine_version, engine.manifest.build_id), (None, 24.0), CARD, true);
         }
     }
+    crate::binding_view::details(ui, pane, row, project, width);
     ui.label(pane, "HubDetails::scene", "Startup Scene", MUTED, 11.0, 18.0);
     let scene = row.scene(ui.state, false);
     let label = scene.as_ref().map_or_else(|_| ui.state.override_path().map_or_else(|| project.manifest.startup_scene.clone(), display_path), |scene| display_path(&scene.relative));
-    ui.button(pane, "HubSceneOverridePickBtn", &format!("{label} ▾"), (None, 27.0), CARD, true);
+    ui.button(pane, "HubSceneOverridePickBtn", &format!("{label} ▾"), (None, 27.0), CARD, !binding);
     if ui.state.override_path().is_some() { ui.label(pane, "HubDetails::scene_override", "One-shot override for next launch", CYAN, 11.0, 19.0); }
     if scene.is_ok_and(|scene| scene.flat_fallback) { ui.label(pane, "HubDetails::scene_fallback", &format!("Resolved flat fallback: {label}"), CYAN, 11.0, 19.0); }
 }

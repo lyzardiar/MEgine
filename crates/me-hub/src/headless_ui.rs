@@ -17,6 +17,9 @@ pub use offline::verify_offline;
 #[path = "headless_pinning.rs"]
 mod pinning;
 pub use pinning::verify_pinning;
+#[path = "headless_binding.rs"]
+mod binding;
+pub use binding::verify_binding;
 
 const CORRUPT_SCENE: &str = "SceneCorruptOrUnsupported";
 

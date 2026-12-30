@@ -5,6 +5,7 @@ use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::mpsc, th
 
 mod new_project;
 mod retry;
+mod binding;
 #[cfg(test)]
 mod pinning_tests;
 mod cache;
@@ -13,6 +14,7 @@ mod offline_tx;
 pub(crate) mod online;
 
 pub use new_project::Draft;
+pub(crate) use binding::{BindingIntent, ObservedBinding};
 
 #[cfg(test)]
 #[path = "state/retry_tests.rs"]
@@ -40,6 +42,7 @@ impl Prompt {
 pub enum Modal {
     New(Draft),
     Path { kind: Prompt, value: String, duplicate: bool },
+    Binding { draft: Box<crate::binding::Draft>, id: u64 },
 }
 
 pub struct Verified {
@@ -107,6 +110,7 @@ pub struct State {
     pub modal: Option<Modal>,
     pub add_menu: bool,
     pub engine_menu: bool,
+    binding: binding::BindingState,
     pub row_menu: Option<PathBuf>,
     pub state_error: Option<ProjectError>,
     pub projects_loading: bool,
@@ -144,6 +148,7 @@ enum Update {
     Cache(Box<cache::Event>),
     Offline(Box<offline::Message>),
     Online(Box<online::Message>),
+    Binding(Box<Result<crate::binding::Outcome>>),
 }
 
 impl State {
@@ -154,7 +159,7 @@ impl State {
         let mut state = Self { store, snapshot: Snapshot::default(), page: Page::Projects, query: String::new(), selected: None,
             focus: String::new(), ime: ImeState::default(), replace_text: false, modal: None, add_menu: false, engine_menu: false,
             row_menu: None, state_error, projects_loading, notice: String::new(), modal_error: None, offset: 0, detail: true, detail_offset: 0, headless,
-            active: HashSet::new(), cache: cache::Cache::default(), offline: offline::Offline::default(), online: online::Online::default(), engine_registration_running: false,
+            active: HashSet::new(), cache: cache::Cache::default(), offline: offline::Offline::default(), online: online::Online::default(), engine_registration_running: false, binding: binding::BindingState::default(),
             timeouts: HashSet::new(), diagnostics: HashMap::new(), requests: HashMap::new(),
             attempts: HashMap::new(), scene_overrides: HashMap::new(), scene_prompt_root: None, retry_engines: HashMap::new(),
             queued_retries: HashSet::new(), verifying_engines: false, verified_generation: 0, generation: 0, tx, rx };
@@ -165,7 +170,7 @@ impl State {
 
     pub fn refresh(&mut self) {
         self.verifying_engines = true;
-        self.scan_cache();
+        if self.selected.as_deref().is_none_or(|root| !self.binding_locked(root)) { self.scan_cache(); }
         self.refresh_snapshot();
     }
 
@@ -214,6 +219,7 @@ impl State {
                 Update::Cache(event) => self.accept_cache(*event),
                 Update::Offline(message) => self.accept_offline(*message),
                 Update::Online(message) => self.accept_online(*message),
+                Update::Binding(result) => self.accept_binding(*result),
             }
         }
 
@@ -267,6 +273,7 @@ impl State {
             }
             Err(error) => self.state_error = Some(error),
         }
+        self.finish_binding_refresh();
         for root in std::mem::take(&mut self.queued_retries) {
             if self.visible_rows().any(|(_, row)| row.entry.root == root) { self.retry_project(&root); }
         }
@@ -277,6 +284,7 @@ impl State {
         if changed {
             self.row_menu = None;
             self.engine_menu = false;
+            self.close_binding_menu();
             self.detail_offset = 0;
         }
         self.selected = Some(path);
@@ -344,6 +352,7 @@ impl State {
         self.selected = None;
         self.row_menu = None;
         self.engine_menu = false;
+        self.close_binding_menu();
         self.detail = false;
         self.detail_offset = 0;
         self.offset = 0;
@@ -423,6 +432,8 @@ impl State {
     }
 
     pub fn open_prompt(&mut self, kind: Prompt) {
+        if self.binding_confirmation().is_some() || matches!(kind, Prompt::Remove | Prompt::Relocate | Prompt::Scene)
+            && self.selected.as_deref().is_some_and(|root| self.binding_locked(root)) { return; }
         if kind == Prompt::Remove && self.selected.as_deref().is_some_and(|root| self.cache.is_running(root)) { return; }
         if kind == Prompt::OfflinePackage && !self.may_choose_offline() { return; }
         if kind == Prompt::Engine && self.engine_change_busy() { return; }
@@ -433,12 +444,13 @@ impl State {
         self.set_focus(if kind == Prompt::Remove { "ConfirmPath" } else { "HubPathInput" });
     }
 
-    pub fn engine_change_busy(&self) -> bool { self.engine_registration_running || self.offline.working() || self.online.busy() }
+    pub fn engine_change_busy(&self) -> bool { self.engine_registration_running || self.offline.working() || self.online.busy() || self.binding_busy() }
 
     pub fn may_choose_offline(&self) -> bool { self.state_error.is_none() && self.offline.may_choose() && !self.engine_change_busy() }
 
     pub fn submit_prompt(&mut self, merge: bool) {
         let Some(Modal::Path { kind, value, .. }) = &self.modal else { return; };
+        if matches!(kind, Prompt::Remove | Prompt::Relocate | Prompt::Scene) && self.selected.as_deref().is_some_and(|root| self.binding_locked(root)) { return; }
         let path = PathBuf::from(value.trim());
         let result = match *kind {
             Prompt::ImportFolder | Prompt::ImportManifest => self.import_path(&path),
@@ -513,6 +525,7 @@ impl State {
 
     pub fn choose_project_engine(&mut self, index: usize) {
         let Some(row) = self.selected_row() else { return; };
+        if self.binding_locked(&row.entry.root) { return; }
         let Ok(project) = &row.project else { return; };
         let engines = self.project_engine_choices(project);
         let Some(engine) = engines.get(index) else { return; };

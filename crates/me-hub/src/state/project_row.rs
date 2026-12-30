@@ -6,14 +6,19 @@ pub struct ProjectRow {
     pub entry: Entry,
     pub project: Result<Project>,
     pub script_warning: Option<ProjectError>,
+    pub(super) manifest_revision: Option<[u8; 32]>,
     startup: Result<SceneLocation>,
 }
 
 impl ProjectRow {
     pub(super) fn read(mut entry: Entry) -> Self {
-        let project = Project::open(&entry.root);
+        let mut manifest_revision = None;
+        let project = Project::open_with_manifest_source(&entry.root).map(|(project, source)| {
+            manifest_revision = Some(*blake3::hash(&source).as_bytes());
+            project
+        });
         if let Ok(project) = &project { entry.refresh(project); }
-        Self::new(entry, project)
+        Self { manifest_revision, ..Self::new(entry, project) }
     }
 
     pub(crate) fn new(entry: Entry, project: Result<Project>) -> Self {
@@ -22,7 +27,7 @@ impl ProjectRow {
         let startup = project.as_ref().map_err(Clone::clone)
             .and_then(|p| p.scene(None, Role::Editor, false));
         let script_warning = project.as_ref().ok().and_then(Project::script_warning);
-        Self { entry, project, startup, script_warning }
+        Self { entry, project, startup, script_warning, manifest_revision: None }
     }
 
     pub(crate) fn scene(&self, state: &State, live: bool) -> Result<Cow<'_, SceneLocation>> {

@@ -3,7 +3,7 @@ use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use me_project::{ProjectError, Result};
 use std::{path::{Path, PathBuf}, process::Command, sync::Arc, time::{Duration, Instant}};
 use winit::{application::ApplicationHandler, dpi::{LogicalSize, PhysicalPosition, PhysicalSize}, event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop}, keyboard::ModifiersState, window::{CursorIcon, ResizeDirection, Window, WindowId}};
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop}, keyboard::{Key, ModifiersState, NamedKey}, window::{CursorIcon, ResizeDirection, Window, WindowId}};
 
 pub fn run(store: Store) -> Result<()> {
     let error = |err: winit::error::EventLoopError| ProjectError::new("GraphicsInitFailed", err.to_string());
@@ -86,7 +86,7 @@ impl HubWindow {
                     match &mut self.state.modal {
                         Some(Modal::New(draft)) => draft.pick_parent(path),
                         Some(Modal::Path { value, .. }) => *value = path.display().to_string(),
-                        None => {}
+                        Some(Modal::Binding { .. }) | None => {}
                     }
                     self.state.modal_error = None;
                 }
@@ -105,7 +105,7 @@ impl HubWindow {
     }
 
     fn close(&mut self, event_loop: &ActiveEventLoop) {
-        if matches!(&self.state.modal, Some(Modal::New(draft)) if draft.busy) { return; }
+        if self.state.binding_committing() || matches!(&self.state.modal, Some(Modal::New(draft)) if draft.busy) { return; }
         if self.state.online.busy() {
             self.close_after_online = true;
             self.state.cancel_online();
@@ -227,12 +227,15 @@ impl ApplicationHandler for HubWindow {
             }
             WindowEvent::ModifiersChanged(mods) => self.mods = mods.state(),
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
-                let new_project = self.surface.as_ref().filter(|_| matches!(&self.state.modal, Some(Modal::New(_)))
-                    || self.layout.as_ref().is_some_and(|layout| layout.new_project_grid.is_some())).map(|surface| {
+                if event.repeat && (self.state.binding_confirmation().is_some() || self.state.focus.starts_with("HubSwitchEngine") || self.state.focus == "HubRollbackEngineBtn")
+                    && (matches!(&event.logical_key, Key::Named(NamedKey::Enter | NamedKey::Space)) || matches!(&event.logical_key, Key::Character(value) if value == " "))
+                { return; }
+                let modal_layout = self.surface.as_ref().filter(|_| matches!(&self.state.modal, Some(Modal::New(_) | Modal::Binding { .. }))
+                    || self.layout.as_ref().is_some_and(|layout| layout.new_project_grid.is_some() || layout.project_binding("HubBindingCancel").is_some())).map(|surface| {
                     let size = surface.window.inner_size();
                     shell::build(&self.state, [size.width, size.height], surface.window.scale_factor() as f32, self.hover.as_deref())
                 });
-                if let Some(layout) = new_project.as_ref().or(self.layout.as_ref()) {
+                if let Some(layout) = modal_layout.as_ref().or(self.layout.as_ref()) {
                     let effect = input::key(&mut self.state, layout, &event.logical_key, self.mods, event.text.as_deref());
                     self.effect(event_loop, effect);
                 }
@@ -258,7 +261,7 @@ impl ApplicationHandler for HubWindow {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.state.poll() { self.redraw(); }
-        if self.close_after_online && !self.state.online.busy() { event_loop.exit(); return; }
+        if self.close_after_online && !self.state.online.busy() && !self.state.binding_committing() { event_loop.exit(); return; }
         event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(50)));
     }
 }

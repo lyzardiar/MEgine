@@ -1,4 +1,5 @@
 mod binding;
+mod binding_view;
 mod cache_backend;
 mod cache_view;
 mod catalog;
@@ -53,6 +54,13 @@ fn run() -> Result<ExitCode, launch_runner::Failure> {
     let store = Store::new(state);
     if args == ["--help"] || args == ["-h"] {
         println!("{}", cli::USAGE);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if args.first().is_some_and(|arg| arg == "--verify-hub-binding-ui") {
+        let invalid = || cli::error("usage: me-hub --state-dir DIR --verify-hub-binding-ui FROM-INSTALL TO-INSTALL OUTPUT-DIR");
+        let [_, from, to, output] = args.as_slice() else { return Err(invalid().into()); };
+        if !explicit_state || args[1..].iter().any(|arg| arg.is_empty() || arg.to_string_lossy().starts_with("--")) { return Err(invalid().into()); }
+        headless_ui::verify_binding(store, from.as_ref(), to.as_ref(), output.as_ref())?;
         return Ok(ExitCode::SUCCESS);
     }
     if args.first().is_some_and(|arg| arg == "--verify-hub-pinning-ui") {
