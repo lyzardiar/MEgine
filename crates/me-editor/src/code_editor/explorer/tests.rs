@@ -78,6 +78,23 @@ fn explorer_opens_project_files_and_keeps_each_draft_and_view() {
 }
 
 #[test]
+fn wide_explorer_leaves_room_for_the_nested_script_name_and_chat_button() {
+    let (_stage, mut state) = project();
+    let path = state.assets_root.join("scripts/player/CharacterMotor.ts");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "class CharacterMotor {}").unwrap();
+    state.refresh_assets();
+    super::super::open(&mut state, &path);
+    let tree = ui(&state, 1418.0, 720.0);
+    let label = find_named_rect(&tree, "CodeExplorerFile_assets/scripts/player/CharacterMotor.ts::label").unwrap();
+    let button = find_named_rect(&tree, "CodeExplorerAttachFile_assets/scripts/player/CharacterMotor.ts").unwrap();
+    assert!(label.width >= crate::kit::measure("CharacterMotor.ts", 12.0, me_ui::FontKind::Sans));
+    assert!(label.x + label.width <= button.x);
+    assert_eq!(state.code.explorer.layout(920.0).sidebar, super::SIDEBAR);
+    assert_eq!(state.code.explorer.layout(2400.0).sidebar, 252.0);
+}
+
+#[test]
 fn compact_explorer_preserves_document_width_and_scrolls_to_offscreen_files() {
     let (_stage, mut state) = project();
     let scripts = "CodeExplorerDir_assets/scripts";

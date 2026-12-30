@@ -165,11 +165,19 @@ impl Replay<'_> {
     }
 
     fn attach(&mut self, editor: &mut Editor, row: &str, section: &str, file: &str, source: &str, phase: &str) -> Result {
-        let tree = editor.tree();
-        let rect = required_rect(&tree, row)?;
-        editor.controls.handle_cursor_moved(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5, Some(&tree), &mut editor.state, &mut editor.app);
         let action = format!("CodeExplorerAttach{section}_{file}");
+        for id in [row, &action] {
+            let tree = editor.tree();
+            let rect = required_rect(&tree, id)?;
+            let (x, y) = (rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+            let hit = hover_name(&tree, x, y);
+            require(hit == id, format!("Hovering {id} hit {hit}"))?;
+            editor.controls.handle_cursor_moved_with_hover(x, y, Some(&tree), Some(&hit), &mut editor.state, &mut editor.app);
+            editor.state.flush_game_pointer(&mut editor.app);
+            editor.state.hovered = hit;
+        }
         editor.click(&action)?;
+        editor.state.hovered.clear();
         let state = &editor.state;
         let context = &state.agent.ui.code.context;
         require(context.len() == 1 && context[0].matches_file(file, source), format!("Wrong Explorer attachment for {file}"))?;

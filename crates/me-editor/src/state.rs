@@ -838,13 +838,16 @@ impl EditorState {
     }
 
     fn sync_code_layout_focus(&mut self) {
+        // Loading a layout during Play supersedes the old viewport and maximization on Stop.
         self.play_restore.pre_play_code = false;
-        if self.play_restore.pre_play_maximized.is_some() {
-            self.play_restore.pre_play_maximized = Some(self.dock.maximized.clone());
-        }
+        self.play_restore.pre_play_viewport_tab = None;
+        self.play_restore.pre_play_maximized = None;
         let code = self.dock.is_tab_active("code_editor");
         let chat = self.dock.is_tab_active("copilot");
-        if code && chat && !self.dock.is_tab_active("scene_view") && !self.dock.is_tab_active("game_view") {
+        let scene = self.dock.is_tab_active("scene_view");
+        let game = self.dock.is_tab_active("game_view");
+        if scene != game { self.viewport_tab = if game { ViewportTab::Game } else { ViewportTab::Scene }; }
+        if code && !scene && !game {
             self.ime_preedit.clear();
             crate::controls_ctx::sync_focus_panel_from_tab(self, "code_editor");
             return;

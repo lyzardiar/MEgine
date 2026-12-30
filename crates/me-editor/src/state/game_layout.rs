@@ -133,7 +133,7 @@ fn validate(value: &CustomLayout) -> io::Result<()> {
 impl EditorState {
     fn capture_layout(&self) -> io::Result<CustomLayout> {
         let mut dock = self.dock.clone();
-        if let Some(prior) = &self.play_restore.pre_play_maximized { dock.maximized = prior.clone(); }
+        self.play_restore.restore_dock(&mut dock);
         if !has_finite_geometry(&dock) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid docking geometry"));
         }

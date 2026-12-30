@@ -58,7 +58,7 @@ impl State {
         if self.compact.replace(compact) != compact { self.overlay.set(false); }
         let open = self.open();
         let rail = RAIL.min(w);
-        let sidebar = SIDEBAR.min((w - rail).max(0.0));
+        let sidebar = (w * 0.175).clamp(SIDEBAR, 252.0).min((w - rail).max(0.0));
         Layout { rail, sidebar, compact, open, editor: (w - rail - if open && !compact { sidebar } else { 0.0 }).max(0.0) }
     }
 
