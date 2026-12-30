@@ -1,6 +1,7 @@
 //! Local scene tools and optional code chat share the same native conversation.
 
 use super::EditorState;
+use crate::code_editor::assistant::{self, Pending};
 use me_agent::{AgentHost, AgentKernel, AgentMode, AgentOrchestrator, AgentRunState, AgentSandboxConfig, StepOutcome, TurnRole};
 use me_app::App;
 use me_render::SceneRenderer;
@@ -60,7 +61,7 @@ pub(crate) struct Approval {
     pub(crate) id: u64,
     pub(crate) edits: Vec<String>,
     checkpoint: Option<(Option<u64>, usize, usize)>,
-    path: Option<std::path::PathBuf>,
+    scene: Pending<Option<std::path::PathBuf>>,
 }
 
 fn checkpoint(app: &App) -> Option<(Option<u64>, usize, usize)> {
@@ -164,7 +165,10 @@ impl EditorState {
         }
     }
 
-    pub(crate) fn agent_busy(&self) -> bool { self.agent.orchestrator.run_state == AgentRunState::Running || self.agent.ui.code.request.is_some() }
+    pub(crate) fn agent_busy(&self) -> bool {
+        let code = &self.agent.ui.code;
+        self.agent.orchestrator.run_state == AgentRunState::Running || code.request.is_some() || code.check.is_some() || code.apply.is_some()
+    }
 
     pub(crate) fn send_agent_draft(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         if self.submit_agent_prompt(self.agent.draft.clone(), app, renderer) { self.agent.draft.clear(); self.agent.ui.code.clear_prompt(); }
@@ -181,11 +185,16 @@ impl EditorState {
             self.agent.ui.status = "Finish or stop the current request. Your draft is still here.".into();
             return false;
         }
+        if let Some(result) = assistant::checks::submit(self, &prompt) {
+            if let Err(error) = result { self.agent.ui.status = error; return false; }
+            return true;
+        }
         if let Err(error) = self.agent.ui.code.objects.iter().try_for_each(|object| object.validate(self, app)) {
             self.agent.ui.status = error;
             return false;
         }
-        if prompt.split_whitespace().next() == Some("/scene") && let Some(config) = &self.agent.ui.code.model {
+        self.agent.ui.code.report = None;
+        if prompt.split_whitespace().next() == Some("/scene") && !assistant::copilot_enabled(self) && let Some(config) = &self.agent.ui.code.model {
             if self.agent.orchestrator.sessions.active().mode != AgentMode::Agent || !self.agent.ui.code.context.is_empty() || !self.agent.ui.code.objects.is_empty() {
                 self.agent.ui.status = "Use Agent mode and remove attachments for a scene request.".into();
                 return false;
@@ -198,13 +207,13 @@ impl EditorState {
             let before = checkpoint(app);
             let turn = session.push_turn(TurnRole::User, prompt, Vec::new(), before.map(|(_, depth, _)| depth));
             self.agent.ui.scene_request = Some(SceneRequest { session: session.id.clone(), turn, checkpoint: before, path: self.active_scene_path.clone() });
-            self.agent.ui.code.request = Some(request);
+            self.agent.ui.code.request = Some(Pending::new(self, request));
             self.agent.ui.status = "Planning a local scene action…".into();
             self.agent.ui.history_page = 0;
             self.persist_chat_history();
             return true;
         }
-        if let Some(result) = crate::code_editor::assistant::submit(self, &prompt) {
+        if let Some(result) = assistant::submit(self, &prompt) {
             if let Err(error) = result { self.agent.ui.status = error; return false; }
             self.persist_chat_history();
             return true;
@@ -222,15 +231,17 @@ impl EditorState {
             self.run_agent(app, renderer, 12);
         } else {
             self.agent.ui.approval_sequence += 1;
-            self.agent.ui.approval = Some(Approval { id: self.agent.ui.approval_sequence, edits, checkpoint: checkpoint(app), path: self.active_scene_path.clone() });
+            let scene = Pending::new(self, self.active_scene_path.clone());
+            self.agent.ui.approval = Some(Approval { id: self.agent.ui.approval_sequence, edits, checkpoint: checkpoint(app), scene });
             self.agent.ui.status = "Review the scene edits before applying them.".into();
         }
         self.persist_chat_history();
     }
 
     pub(crate) fn approve_agent(&mut self, id: u64, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        if self.discard_stale_agent_work() { return; }
         let Some(approval) = self.agent.ui.approval.as_ref().filter(|approval| approval.id == id) else { return; };
-        if self.is_playing || !self.agent_busy() || approval.checkpoint != checkpoint(app) || approval.path != self.active_scene_path {
+        if self.is_playing || !self.agent_busy() || approval.checkpoint != checkpoint(app) || approval.scene.task != self.active_scene_path {
             self.cancel_agent("Scene or play state changed. Send the request again to review a new plan.");
             return;
         }
@@ -240,7 +251,11 @@ impl EditorState {
     }
 
     pub(crate) fn cancel_agent(&mut self, reason: &str) {
-        if !self.agent_busy() { return; }
+        if !self.agent_busy() || self.discard_stale_agent_work() { return; }
+        if self.agent.ui.code.check.take().is_some() || self.agent.ui.code.apply.take().is_some() {
+            self.agent.ui.status = "Local operation stopped.".into();
+            return;
+        }
         self.agent.ui.scene_request = None;
         let reason = if self.agent.ui.code.request.take().is_some() { "Model request stopped." }
             else { self.agent.orchestrator.cancel_run(); reason };
@@ -270,16 +285,39 @@ impl EditorState {
         }.into();
     }
 
+    // Never append a cancellation turn or persist a result into a different project or session.
+    fn discard_stale_agent_work(&mut self) -> bool {
+        let code = &self.agent.ui.code;
+        let stale = code.request.as_ref().is_some_and(|job| !job.current(self)) || code.check.as_ref().is_some_and(|job| !job.current(self))
+            || code.apply.as_ref().is_some_and(|job| !job.current(self)) || self.agent.ui.approval.as_ref().is_some_and(|approval| !approval.scene.current(self));
+        if !stale { return false; }
+        if self.agent.ui.approval.take().is_some() { self.agent.orchestrator.cancel_run(); }
+        self.agent.ui.code.request = None;
+        self.agent.ui.code.check = None;
+        self.agent.ui.code.apply = None;
+        self.agent.ui.scene_request = None;
+        self.agent.ui.status.clear();
+        true
+    }
+
     pub fn step_agent_if_running(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) -> StepOutcome {
         self.tick_copilot_probe();
+        if self.agent.ui.code.report.as_ref().is_some_and(|report| !report.current(self)) { self.agent.ui.code.report = None; }
+        if self.discard_stale_agent_work() { return StepOutcome::Cancelled; }
         if !self.agent_busy() || self.agent.ui.approval.is_some() { return StepOutcome::Idle; }
         if self.is_playing {
             self.cancel_agent("Stopped while Play is active.");
             return StepOutcome::Cancelled;
         }
+        if self.agent.ui.code.check.is_some() { return assistant::checks::poll(self); }
+        if let Some(pending) = self.agent.ui.code.apply.take() {
+            let (id, hunk) = pending.task;
+            assistant::apply_with_objects(self, app, &id, hunk);
+            return StepOutcome::Completed;
+        }
         if self.agent.ui.scene_request.is_some() {
             use me_agent::code_chat::Completion;
-            let Some(response) = self.agent.ui.code.request.as_mut().and_then(|req| req.poll_completion()) else { return StepOutcome::Idle; };
+            let Some(response) = self.agent.ui.code.request.as_mut().and_then(|req| req.task.poll_completion()) else { return StepOutcome::Idle; };
             self.agent.ui.code.request = None;
             let request = self.agent.ui.scene_request.take().unwrap();
             let session = self.agent.orchestrator.sessions.active();
@@ -305,7 +343,7 @@ impl EditorState {
             }
             return if self.agent_busy() { StepOutcome::Idle } else { StepOutcome::Completed };
         }
-        if self.agent.ui.code.request.is_some() { return crate::code_editor::assistant::poll(self); }
+        if self.agent.ui.code.request.is_some() { return assistant::poll(self, app); }
         let before = checkpoint(app);
         let mut host = AgentHost { app, renderer };
         let outcome = self.agent.orchestrator.step_once(&self.agent.kernel, &mut host);

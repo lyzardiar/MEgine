@@ -12,6 +12,7 @@ mod drop_context;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const FLAG: &str = "--verify-chat-replay";
+pub(super) const APPROVAL: &str = "--verify-chat-approval";
 const CHAT: &str = "AgentChatPanel";
 const PROMPT: &str = "AgentPromptInput";
 const HISTORY: &str = "AgentHistoryBtn";
@@ -29,6 +30,16 @@ const FRAMES_PER_WINDOW: usize = 27;
 const WINDOWS: [([u32; 2], f32); 2] = [([1280, 800], 420.0), ([880, 640], 310.0)];
 
 pub(super) fn run_if_requested(args: &[OsString]) -> Option<Result> {
+    if args.iter().any(|arg| arg == APPROVAL) {
+        return Some((|| {
+            require(args.len() == 1, "Expected --verify-chat-approval without arguments")?;
+            let report = thread::Builder::new().name("chat-approval".into()).stack_size(8 * 1024 * 1024)
+                .spawn(|| super::replay_chat_approval(None, &Default::default()))?
+                .join().map_err(|_| "CPU approval replay stopped unexpectedly")??;
+            println!("{report}");
+            Ok(())
+        })());
+    }
     if !args.iter().any(|arg| arg == FLAG) { return None; }
     Some((|| {
         let [flag, output] = args else { return Err("Expected --verify-chat-replay <new output directory>".into()); };
@@ -42,7 +53,7 @@ pub(super) fn run_if_requested(args: &[OsString]) -> Option<Result> {
     })())
 }
 
-fn require(condition: bool, message: impl Into<String>) -> Result {
+pub(super) fn require(condition: bool, message: impl Into<String>) -> Result {
     if condition { Ok(()) } else { Err(message.into().into()) }
 }
 

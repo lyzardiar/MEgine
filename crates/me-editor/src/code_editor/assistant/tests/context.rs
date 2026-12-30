@@ -119,6 +119,34 @@ fn stale_picker_cannot_attach_a_replacement_object_or_exceed_the_combined_limit(
 }
 
 #[test]
+fn mixed_replies_recheck_the_original_object_before_queue_and_apply() {
+    for changed_at in ["queue", "apply", "never"] {
+        let (_stage, mut state, _) = editor("one");
+        let mut app = App::new();
+        let actor = object(&mut app, "Pawn");
+        attach(&mut state);
+        attach_objects(&mut state, &app, &[actor]);
+        state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit;
+        if changed_at == "queue" { app.world.despawn(actor); }
+        finish(&mut state, "Review.".into(), vec![(0, "ONE".into())], Some(&app));
+        if changed_at == "queue" {
+            assert!(state.agent.ui.code.changes.is_empty());
+            assert_eq!(state.agent.ui.code.context.len(), 1);
+            continue;
+        }
+        let id = state.agent.ui.code.changes[0].id.clone();
+        state.agent.ui.code.objects.clear();
+        decide(&mut state, &id, true);
+        assert_eq!(state.code.docs[0].buffer.text, "one");
+        if changed_at == "apply" { app.world.despawn(actor); }
+        state.step_agent_if_running(&mut app, None);
+        assert!(!state.agent_busy());
+        assert_eq!(state.agent.ui.code.changes.is_empty(), changed_at == "never");
+        assert_eq!(state.code.docs[0].buffer.text, if changed_at == "never" { "ONE" } else { "one" });
+    }
+}
+
+#[test]
 fn project_file_stays_closed_until_an_edit_is_accepted() {
     let (_stage, mut state, first) = editor("first");
     let path = state.assets_root.join("second.js");

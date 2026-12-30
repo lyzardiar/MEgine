@@ -50,6 +50,7 @@ fn reset_provider(state: &mut EditorState) {
     code.history_start = state.agent.orchestrator.sessions.active().turns.len();
     code.copilot = None;
     code.model = None;
+    code.report = None;
     code.setup = false;
     code.reply = Reply::Answer;
     state.agent.ui.status.clear();
@@ -109,7 +110,7 @@ pub(super) fn action(state: &mut EditorState, name: &str) -> bool {
         match copilot::models() {
             Ok(request) => {
                 code.reply = Reply::Models;
-                code.request = Some(request);
+                state.agent.ui.code.request = Some(super::Pending::new(state, request));
                 state.agent.ui.status = "Loading GitHub Copilot models…".into();
             }
             Err(error) => state.agent.ui.status = error,

@@ -9,7 +9,7 @@ use crate::compositor::EditorCompositor;
 use crate::state::{CompKind, DockDragPreview, EditorState};
 use crate::theme_ext::build_ide_theme;
 use crate::{build_editor_app, build_viewport_scene, gpu_label, overlay_cfg, state, workspace};
-use me_agent::{AgentHost, AgentRunState};
+use me_agent::AgentHost;
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
@@ -19,10 +19,12 @@ use me_ui::{DockDropZone, UiRect};
 use me_ui_bridge::{UiAutomationSnapshot, UiAutomationToolProvider};
 use parking_lot::RwLock;
 use serde_json::json;
-use std::{ffi::OsString, path::Path, sync::Arc};
+use std::{ffi::OsString, path::Path, sync::{Arc, atomic::AtomicBool}};
 use std::time::Instant;
 
 mod animator_state;
+mod approval;
+pub(crate) use approval::replay_chat_approval;
 mod capture_cli;
 mod capture_output;
 mod chat;
@@ -744,59 +746,6 @@ fn capture_profiler_percentiles(samples: &mut [f32]) -> [f32; 2] {
     [(samples[(n - 1) / 2] + samples[n / 2]) * 0.5, samples[(95 * n).div_ceil(100) - 1]]
 }
 
-/// Run the same permission and transaction path as the chat panel in the M3 scratch scene.
-fn verify_local_edit(state: &mut EditorState, app: &mut me_app::App) {
-    use me_agent::AgentMode;
-    use me_scene::TransactionLog;
-
-    fn cube_y(app: &mut me_app::App) -> Option<f32> {
-        let mut query = app.world.query::<(&SceneName, &LocalTransform)>();
-        let mut cubes = query.iter(&app.world).filter(|(name, _)| name.0 == "AgentCube");
-        let y = cubes.next().map(|(_, transform)| transform.translation[1]);
-        assert!(cubes.next().is_none(), "the same plan ran more than once");
-        y
-    }
-
-    let prompt = "spawn red cube & ground snap";
-    let depth = |app: &me_app::App| app.world.resource::<TransactionLog>().undo_len();
-    let before = depth(app);
-    assert_eq!(state.agent.orchestrator.sessions.active().mode, AgentMode::Ask);
-    assert!(state.submit_agent_prompt(prompt.into(), app, None));
-    assert_eq!(state.agent.orchestrator.run_state, AgentRunState::Completed);
-    assert!(state.agent.ui.approval.is_none());
-    assert_eq!(depth(app), before);
-    assert_eq!(cube_y(app), None);
-
-    state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit;
-    assert!(state.submit_agent_prompt(prompt.into(), app, None));
-    let approval = state.agent.ui.approval.as_ref().expect("review the edit plan");
-    assert_eq!(approval.edits.len(), 2);
-    let id = approval.id;
-    assert_eq!(depth(app), before);
-    assert_eq!(cube_y(app), None);
-    state.approve_agent(id, app, None);
-    assert!(state.agent.ui.approval.is_none());
-    assert_eq!(state.agent.orchestrator.run_state, AgentRunState::Completed);
-    assert_eq!(depth(app), before + 2);
-    let snapped = cube_y(app).expect("approved spawn");
-    assert!(snapped.is_finite() && snapped < 2.0, "expected a grounded cube");
-
-    // Redo of the spawn creates a fresh entity. The snap must follow it.
-    assert_eq!(state.undo(app).as_deref(), Some("agent_ground_snap"));
-    assert_eq!(cube_y(app), Some(2.0));
-    assert_eq!(state.undo(app).as_deref(), Some("agent_spawn_AgentCube"));
-    assert_eq!(cube_y(app), None);
-    assert_eq!(state.redo(app).as_deref(), Some("agent_spawn_AgentCube"));
-    assert_eq!(cube_y(app), Some(2.0));
-    assert_eq!(state.redo(app).as_deref(), Some("agent_ground_snap"));
-    assert_eq!(cube_y(app), Some(snapped));
-    state.undo(app).expect("undo snap");
-    state.undo(app).expect("undo spawn");
-    assert_eq!(depth(app), before);
-    assert_eq!(cube_y(app), None);
-    state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Ask;
-}
-
 pub fn run_m3_verification() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
     let _post_fx = PostFxPipelines::new(&gpu, 64);
@@ -823,7 +772,7 @@ pub fn run_m3_verification() {
         let ui_res = editor_state.agent.kernel.dispatch("ui.tree", json!({}), &mut host).unwrap();
         assert!(ui_res["nodeCount"].as_u64().unwrap() >= 40);
     }
-    verify_local_edit(&mut editor_state, &mut app);
+    approval::verify_local_edit(&mut editor_state, &mut app, &AtomicBool::default()).expect("local scene approval replay");
     println!("Ask, review, apply and replay local scene edits                    : PASS");
 
     let warm_tree = workspace::build_editor_ui_tree(&theme, &mut app, &editor_state, 2560.0, 1440.0);
@@ -926,9 +875,9 @@ mod tests {
 
     #[test]
     fn m3_local_edit_honors_approval_and_replays_both_transactions() {
-        let mut app = build_editor_app(true);
-        app.tick_edit_only();
-        verify_local_edit(&mut EditorState::default(), &mut app);
+        assert!(replay_chat_approval(None, &AtomicBool::default()).unwrap().contains("PASS"));
+        assert!(replay_chat_approval(None, &AtomicBool::new(true)).unwrap_err().contains("cancelled"));
+        assert!(chat::run_if_requested(&[chat::APPROVAL.into(), "--project".into()]).unwrap().is_err());
     }
 
     #[test]

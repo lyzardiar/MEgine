@@ -3,6 +3,11 @@ use me_project::{ProjectError, Result};
 use std::{ffi::OsString, path::Path};
 
 pub(crate) fn run_targeted_capture(args: &[OsString]) -> bool {
+    // This is the first CLI gate, before imports and other verifiers can consume mixed flags.
+    if args.len() > 1 && args.iter().any(|arg| arg == super::chat::APPROVAL) {
+        eprintln!("Expected --verify-chat-approval without arguments");
+        std::process::exit(1);
+    }
     let Some(flag) = [super::rig_preview::FLAG, super::animator_state::FLAG, super::animator_state::SCROLL, super::animator_state::GRAPH].into_iter().find(|flag| args.iter().any(|arg| arg == *flag)) else { return false; };
     if let Err(error) = validate_capture_mode(args, flag) { eprintln!("{error}"); std::process::exit(1); }
     run_capture_or_verify_m3(args)

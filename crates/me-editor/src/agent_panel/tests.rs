@@ -341,6 +341,25 @@ fn pending_scene_edits_offer_approval_or_stop_without_duplicate_send() {
 }
 
 #[test]
+fn local_checks_are_discoverable_and_stop_keeps_the_draft_and_history() {
+    let (_project, mut state) = editor();
+    let mut app = me_app::App::new();
+    state.agent.draft = "unsent text".into();
+    let tree = dock(&state, 168.0, 300.0);
+    click(&tree, &mut state, &mut app, "AgentMoreBtn", 168.0);
+    let menu = dock(&state, 168.0, 300.0);
+    check_hit(&menu, "AgentReplayApprovals", 168.0);
+    click(&menu, &mut state, &mut app, "AgentCheckProject", 168.0);
+    assert!(state.agent_busy());
+    let busy = dock(&state, 168.0, 300.0);
+    click(&busy, &mut state, &mut app, "AgentStopBtn", 168.0);
+    assert!(!state.agent_busy());
+    assert_eq!(state.agent.draft, "unsent text");
+    assert!(state.agent.orchestrator.sessions.active().turns.is_empty());
+    assert!(state.agent.ui.code.report.is_none());
+}
+
+#[test]
 fn chat_disambiguates_same_named_code_attachments() {
     use crate::keyboard::EditorKeyInput;
     use winit::keyboard::{KeyCode, ModifiersState};

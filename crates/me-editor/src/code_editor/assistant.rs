@@ -1,5 +1,6 @@
 //! Code is shared only through a visible, explicitly attached buffer snapshot.
 //! The network worker has no editor access. Returned text is never a tool call.
+pub(crate) mod checks;
 mod context;
 mod diff;
 mod objects;
@@ -11,7 +12,7 @@ mod review;
 mod suggest;
 pub(crate) use context::{attach, attach_file, attach_objects, context_action};
 pub(crate) use objects::ObjectSnapshot;
-pub(crate) use review::Change;
+pub(crate) use review::{Change, apply_with_objects};
 pub(super) use review::{current, current_mut, decide, decide_hunk};
 pub(crate) use prompt::{insert_prompt, place_prompt, prompt_selection};
 pub(crate) use providers::{configured_profile_changed, copilot_enabled, copilot_index, copilot_label, copilot_models};
@@ -29,13 +30,37 @@ const CONTEXT_LIMIT: usize = 64 * 1024;
 #[derive(Default)]
 enum Reply { #[default] Answer, Edit, Suggest(usize), Models }
 
+pub(crate) struct Pending<T> {
+    project: PathBuf,
+    assets: PathBuf,
+    session: String,
+    pub(crate) task: T,
+}
+
+impl<T> Pending<T> {
+    pub(crate) fn new(state: &EditorState, task: T) -> Self {
+        Self { project: state.project_root.clone(), assets: state.assets_root.clone(), session: state.agent.orchestrator.sessions.active_id.clone(), task }
+    }
+
+    pub(crate) fn current(&self, state: &EditorState) -> bool {
+        self.project == state.project_root && self.assets == state.assets_root && self.session == state.agent.orchestrator.sessions.active_id
+    }
+}
+
+impl Pending<Request> {
+    pub(crate) fn partial(&self) -> &str { self.task.partial() }
+}
+
 #[derive(Default)]
 pub(crate) struct Chat {
     pub(crate) model: Option<Config>,
     copilot: Option<providers::Catalog>,
     prompt: Option<super::buffer::Buffer>,
     pub(super) dragging_prompt: bool,
-    pub(crate) request: Option<Request>,
+    pub(crate) request: Option<Pending<Request>>,
+    pub(crate) check: Option<Pending<checks::Job>>,
+    pub(crate) report: Option<Pending<Result<String, String>>>,
+    pub(crate) apply: Option<Pending<(String, Option<usize>)>>,
     pub(crate) context: Vec<Snapshot>,
     pub(crate) objects: Vec<ObjectSnapshot>,
     pub(crate) picker: Vec<String>,
@@ -218,10 +243,7 @@ fn replacement(answer: &str, original: &str) -> Option<String> {
     Some(replacements(answer, &[original])?.pop()?.1)
 }
 
-fn finish(state: &mut EditorState, mut answer: String, edits: Vec<(usize, String)>) {
-    let code = &state.agent.ui.code;
-    let mut changes = Vec::new();
-    let mut stale = false;
+fn finish(state: &mut EditorState, mut answer: String, edits: Vec<(usize, String)>, app: Option<&me_app::App>) {
     let mut original = None;
     if !edits.is_empty() && answer.contains("```") {
         let mut inside = false;
@@ -231,11 +253,10 @@ fn finish(state: &mut EditorState, mut answer: String, edits: Vec<(usize, String
         }).collect::<Vec<_>>().join("\n");
         original = Some(std::mem::replace(&mut answer, summary.trim().to_owned()));
     }
-    for (index, text) in edits {
-        let target = &code.context[index];
-        if let Some(change) = Change::new(state, target, text) { changes.push(change); }
-        else if target.verify(state).is_err() { stale = true; }
-    }
+    let (changes, status) = match Change::prepare(state, edits, app) {
+        Ok(changes) => (changes, String::new()),
+        Err(error) => (Vec::new(), format!("{error} No changes queued. Copy the reply to inspect it.")),
+    };
     if answer.is_empty() { answer = if changes.is_empty() { "No changes to review." } else { "Changes ready for review." }.into(); }
     if !changes.is_empty() {
         let code = &mut state.agent.ui.code;
@@ -246,7 +267,7 @@ fn finish(state: &mut EditorState, mut answer: String, edits: Vec<(usize, String
     let turn = state.agent.orchestrator.sessions.active_mut().push_turn(TurnRole::Assistant, answer, Vec::new(), None);
     state.agent.ui.code.original_reply = original.map(|text| (turn, text));
     state.agent.ui.history_page = 0;
-    state.agent.ui.status = if stale { "Code changed. Reattach to retry.".into() } else { String::new() };
+    state.agent.ui.status = status;
 }
 
 pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(), String>> {
@@ -292,7 +313,7 @@ pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(),
         };
         let request = match request { Ok(request) => request, Err(error) => return Some(Err(error)) };
         state.agent.ui.code.reply = reply;
-        state.agent.ui.code.request = Some(request);
+        state.agent.ui.code.request = Some(Pending::new(state, request));
         state.agent.ui.status = "Waiting for model…".into();
         None
     } else if !code.context.is_empty() {
@@ -310,12 +331,12 @@ pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(),
     } else { return Some(Err("Open Code and attach a file or selection.".into())); };
     state.agent.orchestrator.sessions.active_mut().push_turn(TurnRole::User, prompt, Vec::new(), None);
     state.agent.ui.history_page = 0;
-    if let Some((answer, change)) = response { finish(state, answer, change); }
+    if let Some((answer, change)) = response { finish(state, answer, change, None); }
     Some(Ok(()))
 }
 
-pub(crate) fn poll(state: &mut EditorState) -> StepOutcome {
-    let Some(result) = state.agent.ui.code.request.as_mut().and_then(Request::poll_completion) else { return StepOutcome::Idle };
+pub(crate) fn poll(state: &mut EditorState, app: &me_app::App) -> StepOutcome {
+    let Some(result) = state.agent.ui.code.request.as_mut().and_then(|req| req.task.poll_completion()) else { return StepOutcome::Idle };
     state.agent.ui.code.request = None;
     let reply = std::mem::take(&mut state.agent.ui.code.reply);
     if matches!(reply, Reply::Models) {
@@ -332,7 +353,7 @@ pub(crate) fn poll(state: &mut EditorState) -> StepOutcome {
                 replacements(&answer, &sources).unwrap_or_default()
             } else { Vec::new() };
             let suggestion = if let Reply::Suggest(caret) = reply { Some(suggest::present(state, caret, &answer)) } else { None };
-            finish(state, answer, change);
+            finish(state, answer, change, Some(app));
             if let Some(result) = suggestion {
                 state.agent.ui.status = result.err().unwrap_or_default();
             }

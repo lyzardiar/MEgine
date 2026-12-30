@@ -1,12 +1,27 @@
 //! Pending edits own the captured scope. Browsing a diff never edits a document.
-use super::{CONTEXT_LIMIT, EditorState, Snapshot, diff::Diff, editing};
+use super::{CONTEXT_LIMIT, EditorState, ObjectSnapshot, Pending, Snapshot, diff::Diff, editing};
 use crate::code_editor::{buffer, open, show};
 use unicode_segmentation::UnicodeSegmentation;
-use std::{ops::Range, sync::atomic::{AtomicU64, Ordering}};
+use std::{ops::Range, sync::{Arc, atomic::{AtomicU64, Ordering}}};
+
+// One reply can depend on objects and files for which no replacement was returned.
+#[derive(Clone)]
+struct Group {
+    files: Vec<Snapshot>,
+    objects: Vec<ObjectSnapshot>,
+}
+
+impl Group {
+    fn verify(&self, state: &EditorState, app: Option<&me_app::App>) -> Result<(), String> {
+        for object in &self.objects { object.validate(state, app.ok_or("Recheck the attached objects first.")?)?; }
+        self.files.iter().try_for_each(|file| file.verify(state))
+    }
+}
 
 pub(crate) struct Change {
     pub(crate) id: String,
     pub(crate) target: Snapshot,
+    group: Arc<Group>,
     replacement: String,
     pub(crate) diff: Diff,
     pub(in crate::code_editor) top: usize,
@@ -16,12 +31,22 @@ pub(crate) struct Change {
 }
 
 impl Change {
-    pub(super) fn new(state: &EditorState, target: &Snapshot, replacement: String) -> Option<Self> {
-        if replacement == target.source || replacement.contains('\0') || replacement.len() > CONTEXT_LIMIT { return None; }
-        Self::build(state, target, replacement)
+    pub(super) fn prepare(state: &EditorState, edits: Vec<(usize, String)>, app: Option<&me_app::App>) -> Result<Vec<Self>, String> {
+        if edits.is_empty() { return Ok(Vec::new()); }
+        let code = &state.agent.ui.code;
+        let group = Arc::new(Group { files: code.context.clone(), objects: code.objects.clone() });
+        group.verify(state, app)?;
+        let mut changes = Vec::new();
+        for (index, text) in edits {
+            let target = group.files.get(index).ok_or("Unknown attachment.")?;
+            if text == target.source { continue; }
+            if text.contains('\0') || text.len() > CONTEXT_LIMIT { return Err("Invalid code replacement.".into()); }
+            changes.push(Self::build(state, target, text, group.clone()).ok_or("Code changed. Attach it again.")?);
+        }
+        Ok(changes)
     }
 
-    fn build(state: &EditorState, target: &Snapshot, replacement: String) -> Option<Self> {
+    fn build(state: &EditorState, target: &Snapshot, replacement: String, group: Arc<Group>) -> Option<Self> {
         // Complete partial lines locally. Context outside the selection stays off the wire.
         let closed = target.closed_file(state).ok()?;
         let buffer = match &closed { Some(doc) => &doc.buffer, None => &state.code.docs[target.index(state).ok()?].buffer };
@@ -36,7 +61,7 @@ impl Change {
         let columns = diff.rows.iter().map(|row| buffer::width(&row.text)).max().unwrap_or(0);
         static SEQUENCE: AtomicU64 = AtomicU64::new(1);
         let id = SEQUENCE.fetch_add(1, Ordering::Relaxed).to_string();
-        let mut change = Self { id, target: target.clone(), replacement, diff, top: 0, left: 0, hunk: 0, columns };
+        let mut change = Self { id, target: target.clone(), group, replacement, diff, top: 0, left: 0, hunk: 0, columns };
         change.focus_hunk(state.code.viewport.get());
         Some(change)
     }
@@ -115,20 +140,34 @@ fn reveal(state: &mut EditorState, id: &str) {
 }
 
 pub(in crate::code_editor) fn decide(state: &mut EditorState, id: &str, accept: bool) {
-    resolve(state, id, None, accept);
+    resolve(state, id, None, accept, None);
 }
 
 pub(in crate::code_editor) fn decide_hunk(state: &mut EditorState, id: &str, hunk: usize, accept: bool) {
-    if state.code.review.as_deref() == Some(id) { resolve(state, id, Some(hunk), accept); }
+    if state.code.review.as_deref() == Some(id) { resolve(state, id, Some(hunk), accept, None); }
 }
 
-fn resolve(state: &mut EditorState, id: &str, hunk: Option<usize>, accept: bool) {
+pub(crate) fn apply_with_objects(state: &mut EditorState, app: &me_app::App, id: &str, hunk: Option<usize>) {
+    if hunk.is_none() || state.code.review.as_deref() == Some(id) { resolve(state, id, hunk, true, Some(app)); }
+}
+
+fn resolve(state: &mut EditorState, id: &str, hunk: Option<usize>, accept: bool, app: Option<&me_app::App>) {
     if state.agent_busy() || accept && (state.is_playing || !editing(state.agent.orchestrator.sessions.active().mode)) { return; }
     let Some(pos) = state.agent.ui.code.changes.iter().position(|c| c.id == id) else { return };
     let change = &state.agent.ui.code.changes[pos];
     if hunk.is_some_and(|i| i >= change.diff.hunks.len()) { return; }
+    // Code input has no world handle. Recheck mixed replies on the next editor tick.
+    if accept && app.is_none() && !change.group.objects.is_empty() {
+        state.agent.ui.code.apply = Some(Pending::new(state, (id.to_owned(), hunk)));
+        return;
+    }
+    if accept && let Err(error) = change.group.verify(state, app) {
+        state.agent.ui.status = error;
+        return;
+    }
     let partial = hunk.filter(|_| change.diff.hunks.len() > 1);
     if accept || partial.is_some() {
+        let mut group = change.group.clone();
         let mut target = change.target.clone();
         match target.closed_file(state) {
             Ok(Some(doc)) => state.code.docs.push(doc),
@@ -152,18 +191,24 @@ fn resolve(state: &mut EditorState, id: &str, hunk: Option<usize>, accept: bool)
             }
             let start = target.range.start;
             doc.buffer.replace_range(start + old.start..start + old.end, &remaining[new.clone()]);
-            if partial.is_some() {
+            if partial.is_some() || group.files.len() > 1 {
                 target.source.replace_range(old, &remaining[new]);
                 target.range.end = start + target.source.len();
                 target.revision = doc.buffer.revision;
                 target.digest = blake3::hash(doc.buffer.text.as_bytes());
-                state.code.reveal();
+                // Only our accepted edit advances this reply's baseline. Other replies keep theirs.
+                let previous = group.clone();
+                if let Some(file) = Arc::make_mut(&mut group).files.iter_mut().find(|file| file.path == target.path) { *file = target.clone(); }
+                for peer in &mut state.agent.ui.code.changes {
+                    if Arc::ptr_eq(&peer.group, &previous) { peer.group = group.clone(); }
+                }
             }
+            if partial.is_some() { state.code.reveal(); }
         } else {
             remaining.replace_range(new, &target.source[old]);
         }
         // Rebase both sides and issue a fresh ID so an old click cannot act on a shifted block.
-        if let Some(i) = partial && let Some(mut next) = Change::build(state, &target, remaining) {
+        if let Some(i) = partial && let Some(mut next) = Change::build(state, &target, remaining, group) {
             next.hunk = i.min(next.diff.hunks.len() - 1);
             next.focus_hunk(state.code.viewport.get());
             state.code.review = Some(next.id.clone());

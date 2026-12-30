@@ -76,6 +76,11 @@ pub(crate) fn action(state: &mut EditorState, name: &str) -> bool {
     }
     match name {
         "AgentLatestBtn" => state.agent.ui.history_page = 0,
+        "AgentCheckProject" | "AgentReplayApprovals" if open == Some(Menu::More) && !busy => {
+            use assistant::checks::{Check, start};
+            let check = if name == "AgentCheckProject" { Check::Project } else { Check::Approvals };
+            if let Err(error) = start(state, check) { state.agent.ui.status = error; }
+        }
         "AgentAttachCurrent" | "AgentWelcomeAttach" if !busy => assistant::attach(state),
         _ if name.starts_with("AgentObjectDetach_") => {
             let objects = &mut state.agent.ui.code.objects;
@@ -184,6 +189,10 @@ impl Menu {
                 items.push(("AgentContextBack", LEFT, "Add context", false));
             }
             Self::More => {
+                if local && !code.setup {
+                    items.push(("AgentCheckProject", ic::SHIELD_CHECK, "Check current project (read-only)", false));
+                    items.push(("AgentReplayApprovals", ic::LIST, "Replay approvals (CPU)", false));
+                }
                 items.push(("AgentOpenVSCode", ic::APP_WINDOW, "Open in VS Code Chat", false));
                 if code.changes.is_empty() { items.push(("AgentModelSettings", ic::SETTINGS, "Model settings", false)); }
             }
@@ -205,13 +214,15 @@ impl Menu {
         tree.add_child(dismiss, popup);
         for (id, glyph, title, selected) in items {
             let caption = match id {
+                "AgentCheckProject" if width < 235.0 => "Project check",
+                "AgentReplayApprovals" if width < 190.0 => "CPU replay",
                 "AgentOpenVSCode" if width < 154.0 => "VS Code Chat",
                 "AgentUseModel" if width < 145.0 => "Configured",
                 "AgentModelSettings" if width < 140.0 => "Settings",
                 _ => title,
             };
             let lead = (width >= 185.0 || selected && width >= 145.0).then_some(if selected { ic::CHECK } else { glyph });
-            let enabled = id != "AgentPickerEmpty";
+            let enabled = id != "AgentPickerEmpty" && !(state.is_playing && matches!(id, "AgentCheckProject" | "AgentReplayApprovals"));
             let btn = kit::text_btn(tree, state, id, lead, caption, false, item_h, false, selected, if enabled { pk::HI } else { pk::MUTED });
             tree.get_mut(btn).unwrap().style.width = Some((menu_width - 6.0).max(1.0));
             enable(tree, btn, title, enabled);

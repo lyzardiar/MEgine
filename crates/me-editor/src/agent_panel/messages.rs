@@ -55,7 +55,7 @@ fn empty(tree: &mut UiTree, state: &EditorState, view: UiNodeId, width: f32, hei
         let help = if review { "Open a file to review each change." }
             else if local && !ui.code.context.is_empty() { "Try /explain, /review or /fix." }
             else if local && attached { "Choose a model to send objects." }
-            else if local { "Try /perf or /schema." }
+            else if local { "/check · Project\n/replay · CPU approvals" }
             else if attached { "Review attachments before sending." }
             else { "AI responses may be inaccurate." };
         let note = kit::text(tree, "AgentWelcomeHint", help, 12.0, pk::MUTED, FontKind::Sans, Some(width));
@@ -181,9 +181,16 @@ fn transcript(state: &EditorState, width: f32) -> Flow<'_> {
     } else if state.agent_busy() {
         let name = if assistant::copilot_enabled(state) { "GitHub Copilot" } else if ui.code.request.is_some() { "Assistant" } else { "Local tools" };
         flow.heading(name, BOT, pk::HI, None, false);
-        let partial = ui.code.request.as_ref().map(|r| r.partial()).unwrap_or_default();
+        let partial = ui.code.request.as_ref().filter(|r| r.current(state)).map(|r| r.partial()).unwrap_or_default();
         if !partial.is_empty() { flow.content(partial, None); }
         else { flow.text(if ui.status.is_empty() { "Waiting for response…" } else { &ui.status }, pk::MUTED, false); }
+    } else if let Some(report) = assistant::checks::report(state) {
+        let (title, color, message) = match report {
+            Ok(text) => ("Local check complete", pk::OK, text),
+            Err(text) => ("Local check failed", pk::WARN, text),
+        };
+        flow.heading(title, ic::SHIELD_CHECK, color, None, false);
+        flow.text(message.as_str(), pk::TEXT, false);
     }
     flow.height += 10.0;
     flow
@@ -195,7 +202,7 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, wi
     });
     tree.add_child(parent, view);
     if height < 1.0 { return; }
-    if state.agent.orchestrator.sessions.active().turns.is_empty() && !state.agent_busy() {
+    if state.agent.orchestrator.sessions.active().turns.is_empty() && !state.agent_busy() && assistant::checks::report(state).is_none() {
         return empty(tree, state, view, width, height);
     }
     let ui = &state.agent.ui;

@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 mod copilot_offline;
 mod context;
 
-fn editor(source: &str) -> (me_project::StagingDir, EditorState, PathBuf) {
+pub(super) fn editor(source: &str) -> (me_project::StagingDir, EditorState, PathBuf) {
     let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/editor-code/assistant-tests");
     fs::create_dir_all(&parent).unwrap();
     let stage = me_project::StagingDir::new(&parent.canonicalize().unwrap()).unwrap();
@@ -26,7 +26,7 @@ fn select(state: &mut EditorState, source: &str) {
 
 fn propose(state: &mut EditorState, text: &str) -> String {
     state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit;
-    finish(state, "Proposed change.".into(), vec![(0, text.into())]);
+    finish(state, "Proposed change.".into(), vec![(0, text.into())], None);
     state.agent.ui.code.changes[0].id.clone()
 }
 
@@ -106,12 +106,13 @@ fn accepts_one_complete_fence_and_preserves_crlf_and_final_newline() {
     let replaced = replacement(reply, source).unwrap();
     assert_eq!(replaced, "keep\r\nnew\r\n");
     assert_eq!(replacement(reply, "keep\r\nold").unwrap(), "keep\r\nnew");
-    let proposal = Change::new(&state, target, replaced).unwrap();
+    let prepare = |text| Change::prepare(&state, vec![(0, text)], None);
+    let proposal = prepare(replaced).unwrap().pop().unwrap();
     assert_eq!((proposal.diff.added, proposal.diff.removed), (1, 1));
     assert_eq!(proposal.diff.hunks, [1]);
-    assert!(Change::new(&state, target, source.to_owned()).is_none());
-    assert!(Change::new(&state, target, "bad\0data".to_owned()).is_none());
-    assert!(Change::new(&state, target, "x".repeat(CONTEXT_LIMIT + 1)).is_none());
+    assert!(prepare(source.to_owned()).unwrap().is_empty());
+    assert!(prepare("bad\0data".to_owned()).is_err());
+    assert!(prepare("x".repeat(CONTEXT_LIMIT + 1)).is_err());
 
     for ambiguous in ["plain explanation", "```js\nmissing close", "```js\n```", "```diff\n-old\n+new\n```", "```patch\nnew\n```", "```js extra\nnew\n```", "```js\nnew\n```\n```js\nmore\n```"] {
         assert!(replacement(ambiguous, source).is_none(), "accepted {ambiguous}");
@@ -253,7 +254,7 @@ fn jumps_to_the_changed_column_of_a_long_line_and_keeps_model_code_out_of_histor
     attach(&mut state);
     let answer = format!("Review both changes.\n```js\nONE\nkeep\n{prefix}new\n```\nEnd.");
     let edits = replacements(&answer, &[&source]).unwrap();
-    finish(&mut state, answer.clone(), edits);
+    finish(&mut state, answer.clone(), edits, None);
     let turn = state.agent.orchestrator.sessions.active().turns.last().unwrap();
     assert_eq!(turn.content, "Review both changes.\nEnd.");
     assert_eq!(state.agent.ui.code.original_reply, Some((turn.id, answer)));
@@ -271,10 +272,107 @@ fn editing_while_a_reply_is_in_flight_keeps_the_user_buffer() {
     attach(&mut state);
     select(&mut state, "before");
     state.code.current().unwrap().buffer.insert("manual");
-    finish(&mut state, "```js\nproposal\n```".into(), vec![(0, "proposal".into())]);
+    finish(&mut state, "```js\nproposal\n```".into(), vec![(0, "proposal".into())], None);
     assert!(state.agent.ui.code.changes.is_empty());
     assert!(state.agent.ui.status.contains("Code changed"));
     assert_eq!(state.code.docs[0].buffer.text, "manual");
+}
+
+#[test]
+fn one_stale_attachment_blocks_the_entire_reply_including_edits_to_other_files() {
+    for replace_both in [false, true] {
+        let (_stage, mut state, first) = editor("one");
+        let second = state.assets_root.join("second.js");
+        fs::write(&second, "two").unwrap();
+        attach(&mut state);
+        attach_file(&mut state, &second);
+        state.agent.draft = "next draft".into();
+        let mut answer = "Proposed.\n```js file=1\nONE\n```".to_owned();
+        if replace_both { answer.push_str("\n```js file=2\nTWO\n```"); }
+        let edits = replacements(&answer, &["one", "two"]).unwrap();
+        fs::write(&second, "external").unwrap();
+        finish(&mut state, answer.clone(), edits, None);
+        let turn = state.agent.orchestrator.sessions.active().turns.last().unwrap();
+        assert_eq!(turn.content, "Proposed.");
+        assert_eq!(state.agent.ui.code.original_reply, Some((turn.id, answer)));
+        assert!(state.agent.ui.status.contains("No changes queued"));
+        assert!(state.agent.ui.code.changes.is_empty());
+        assert_eq!(state.agent.ui.code.context.len(), 2);
+        assert_eq!(state.agent.draft, "next draft");
+        assert_eq!(state.code.docs.len(), 1);
+        assert_eq!(state.code.docs[0].buffer.text, "one");
+        assert_eq!(fs::read_to_string(first).unwrap(), "one");
+        assert_eq!(fs::read_to_string(second).unwrap(), "external");
+    }
+}
+
+#[test]
+fn review_rechecks_open_disk_and_unchanged_context_before_file_or_hunk_apply() {
+    for stale_target in [false, true] {
+        let (_stage, mut state, first) = editor("a\nkeep\nb");
+        let second = state.assets_root.join("second.js");
+        fs::write(&second, "two").unwrap();
+        attach(&mut state);
+        attach_file(&mut state, &second);
+        let id = propose(&mut state, "A\nkeep\nB");
+        action(&mut state, &format!("AgentCodeOpen_{id}"));
+        fs::write(if stale_target { &first } else { &second }, "external").unwrap();
+        decide_hunk(&mut state, &id, 0, true);
+        decide(&mut state, &id, true);
+        assert!(!state.agent.ui.status.is_empty());
+        assert_eq!(current(&state).unwrap().id, id);
+        assert_eq!(state.code.docs[0].buffer.text, "a\nkeep\nb");
+        decide(&mut state, &id, false);
+        assert!(state.agent.ui.code.changes.is_empty());
+    }
+}
+
+#[test]
+fn local_fix_accepts_files_in_reverse_order_and_undo_stays_in_each_draft() {
+    let (_stage, mut state, first) = editor("one  \n");
+    let second = state.assets_root.join("second.js");
+    fs::write(&second, "two  \n").unwrap();
+    attach(&mut state);
+    attach_file(&mut state, &second);
+    state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit;
+    submit(&mut state, "/fix").unwrap().unwrap();
+    let ids: Vec<_> = state.agent.ui.code.changes.iter().map(|change| change.id.clone()).collect();
+    assert_eq!(ids.len(), 2);
+    for id in ids.iter().rev() { decide(&mut state, id, true); }
+    assert!(state.agent.ui.code.changes.is_empty());
+    for (index, path, text) in [(0, first, "one"), (1, second, "two")] {
+        let doc = &mut state.code.docs[index];
+        assert_eq!(doc.buffer.text, format!("{text}\n"));
+        assert!(doc.dirty());
+        doc.buffer.undo();
+        assert_eq!(doc.buffer.text, fs::read_to_string(path).unwrap());
+    }
+}
+
+#[test]
+fn accepting_one_hunk_rebases_only_its_group_and_later_manual_edits_still_block_apply() {
+    let (_stage, mut state, first) = editor("a\nkeep\nb");
+    let second = state.assets_root.join("second.js");
+    fs::write(&second, "two").unwrap();
+    attach(&mut state);
+    attach_file(&mut state, &second);
+    state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit;
+    finish(&mut state, "Review.".into(), vec![(0, "A\nkeep\nB".into()), (1, "TWO".into())], None);
+    let a = state.agent.ui.code.changes[0].id.clone();
+    let b = state.agent.ui.code.changes[1].id.clone();
+    action(&mut state, &format!("AgentCodeOpen_{a}"));
+    decide_hunk(&mut state, &a, 0, true);
+    let remaining = current(&state).unwrap().id.clone();
+    assert_ne!(a, remaining);
+    assert_eq!(state.code.docs[0].buffer.text, "A\nkeep\nb");
+    decide(&mut state, &b, true);
+    assert_eq!(state.code.docs[1].buffer.text, "TWO");
+    state.code.docs[1].buffer.insert("manual");
+    decide(&mut state, &remaining, true);
+    assert_eq!(state.code.docs[0].buffer.text, "A\nkeep\nb");
+    assert_eq!(state.agent.ui.code.changes.len(), 1);
+    assert_eq!(fs::read_to_string(first).unwrap(), "a\nkeep\nb");
+    assert_eq!(fs::read_to_string(second).unwrap(), "two");
 }
 
 fn review_edits(state: &mut EditorState, replacement: &str) -> String {

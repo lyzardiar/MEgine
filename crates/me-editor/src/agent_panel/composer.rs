@@ -76,7 +76,7 @@ impl Layout {
         let busy = state.agent_busy();
         let attached = attachment_count(state);
         let local_reference = local(state) && !session.attachments.is_empty();
-        let transcript = if busy { 54.0 } else if !session.turns.is_empty() { 36.0 } else { 0.0 };
+        let transcript = if busy || assistant::checks::report(state).is_some() { 54.0 } else if !session.turns.is_empty() { 36.0 } else { 0.0 };
         let needed = if !code.context.is_empty() && !busy { ROW * 2.0 } else if attached > 0 || local_reference { ROW } else { 0.0 };
         let mut space = free - input;
         // Always leave one reachable file and paginate the rest before shrinking the prompt.
