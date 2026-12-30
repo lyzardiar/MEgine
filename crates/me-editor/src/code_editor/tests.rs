@@ -5,6 +5,8 @@ use me_scene::TransactionLog;
 use std::{fs, path::{Path, PathBuf}};
 use winit::{event::{ElementState, Ime, MouseButton}, keyboard::{KeyCode, ModifiersState}};
 
+mod code_chat_layout;
+
 const CTRL: ModifiersState = ModifiersState::CONTROL;
 const PLAIN: ModifiersState = ModifiersState::empty();
 
@@ -445,87 +447,6 @@ fn code_panel_shortcuts_preserve_the_draft_and_respect_ime_and_confirmation() {
     editor.key(KeyCode::Digit7, CTRL);
     assert_eq!(editor.state.focus_panel, FocusPanel::Profiler);
     assert!(editor.state.dock.is_tab_active("profiler"));
-}
-
-#[test]
-fn code_chat_play_restores_the_editor_and_respects_layout_changes() {
-    use crate::state::EditorLayout;
-
-    let mut editor = Editor::new();
-    editor.open("draft.ts", "// original");
-    editor.text("draft");
-    let state = &mut editor.state;
-    state.apply_layout(EditorLayout::CodeChat);
-    for maximize in [false, true] {
-        state.game_maximize_on_play = maximize;
-        state.enter_play_mode(&mut editor.app);
-        assert!(state.is_playing && state.dock.is_tab_active("game_view"));
-        assert_ne!(state.focused_input, FocusedInput::CodeEditor);
-        state.exit_play_mode(&mut editor.app);
-        assert!(state.dock.is_tab_active("code_editor") && state.dock.is_tab_active("copilot"));
-        assert_eq!(state.focused_input, FocusedInput::CodeEditor);
-        assert!(state.code.pending(&Default::default()).is_some());
-    }
-
-    state.enter_play_mode(&mut editor.app);
-    state.apply_layout(EditorLayout::Default);
-    state.exit_play_mode(&mut editor.app);
-    assert!(state.dock.is_tab_active("scene_view") && !state.dock.is_tab_active("code_editor"));
-    state.enter_play_mode(&mut editor.app);
-    state.apply_layout(EditorLayout::CodeChat);
-    state.exit_play_mode(&mut editor.app);
-    assert!(state.dock.is_tab_active("code_editor") && state.dock.is_tab_active("copilot"));
-}
-
-#[test]
-fn code_chat_stop_and_saved_layout_restore_the_underlying_code_tab() {
-    use crate::state::EditorLayout;
-
-    let mut editor = Editor::new();
-    editor.open("play.ts", "// play");
-    let state = &mut editor.state;
-    state.apply_layout(EditorLayout::CodeChat);
-    state.game_maximize_on_play = false;
-    state.toggle_maximize_focused_panel();
-    state.enter_play_mode(&mut editor.app);
-    assert!(state.dock.is_tab_active("game_view"));
-    state.exit_play_mode(&mut editor.app);
-    assert_eq!(state.dock.maximized.as_ref().unwrap().id, "code_editor");
-    state.toggle_maximize_focused_panel();
-    assert!(state.dock.is_tab_active("code_editor") && state.dock.is_tab_active("copilot"));
-
-    let (path, index) = state.dock.tab_location("game_view").unwrap();
-    state.dock.close_tab(&path, index).unwrap();
-    assert!(state.dock.is_tab_active("code_editor"));
-    state.enter_play_mode(&mut editor.app);
-    assert!(state.dock.is_tab_active("game_view"));
-    state.save_custom_layout();
-    assert!(state.dock.is_tab_active("game_view"));
-    state.exit_play_mode(&mut editor.app);
-    assert!(state.dock.is_tab_active("code_editor"));
-    state.apply_layout(EditorLayout::Default);
-    state.restore_custom_layout(&mut editor.app);
-    assert!(state.dock.is_tab_active("code_editor") && state.dock.is_tab_active("copilot"));
-}
-
-#[test]
-fn code_chat_stop_keeps_the_layout_loaded_during_play() {
-    use crate::state::{EditorLayout, ViewportTab};
-
-    let mut editor = Editor::new();
-    let state = &mut editor.state;
-    state.apply_layout(EditorLayout::CodeChat);
-    state.open_dock_panel("game_view", "Game", &["scene_view"]);
-    state.save_custom_layout();
-    state.apply_layout(EditorLayout::Default);
-    state.apply_layout(EditorLayout::CodeChat);
-    state.game_maximize_on_play = true;
-    state.enter_play_mode(&mut editor.app);
-    state.restore_custom_layout(&mut editor.app);
-    assert!(state.dock.is_tab_active("game_view") && state.dock.maximized.is_none());
-    state.exit_play_mode(&mut editor.app);
-    assert_eq!(state.viewport_tab, ViewportTab::Game);
-    assert!(state.dock.is_tab_active("game_view") && state.dock.is_tab_active("copilot"));
 }
 
 #[test]
