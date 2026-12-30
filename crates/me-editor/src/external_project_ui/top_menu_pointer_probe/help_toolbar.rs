@@ -185,7 +185,7 @@ fn top_probe_compact_toolbar_code_chat_readable_tabs_and_close_targets() {
                 assert_eq!(text(label), name);
                 assert!(label.computed_rect.width + 0.5 >= crate::kit::measure(name, 11.5, label.style.font), "{width} {name}");
             } else {
-                assert!(width < 800.0, "{width} {name}");
+                assert!(width < 800.0, "{width} {name} reduced to icon in {rect:?}");
                 assert_eq!(button.accessible_label.as_deref(), Some(name));
                 let icon = crate::workspace::find_rect(&tree, &format!("{tab}::ic")).unwrap();
                 assert!(icon.x >= rect.x && icon.x + icon.width <= rect.x + rect.width);
@@ -201,6 +201,42 @@ fn top_probe_compact_toolbar_code_chat_readable_tabs_and_close_targets() {
             editor.click(&tab);
             assert!(editor.state.dock.is_tab_active(target));
         }
+    }
+}
+
+#[test]
+fn top_probe_compact_toolbar_code_chat_shares_title_space_and_closes_on_hover() {
+    // Force the wider title past half of the 118 px tab strip even on narrower system fonts.
+    let wide = (1..=16).map(|n| "W".repeat(n)).find(|s| crate::kit::measure(s, 11.5, me_ui::FontKind::Sans) > 51.0).unwrap();
+    for reverse in [false, true] {
+        let mut editor = Workspace::new(800.0);
+        editor.state.apply_layout(EditorLayout::CodeChat);
+        let DockNode::Split { second, .. } = &mut editor.state.dock.main else { unreachable!() };
+        let DockNode::Tabs { tabs, active } = second.as_mut() else { unreachable!() };
+        tabs[0].title = "AI".into();
+        tabs[1].title = wide.clone();
+        if reverse {
+            tabs.reverse();
+            *active = 1;
+        }
+        let tree = editor.tree();
+        let (path, index) = editor.state.dock.tab_location("inspector").unwrap();
+        let tab = format!("DockTab_{path}_{index}");
+        let close = format!("DockClose_{path}_{index}");
+        for i in 0..2 {
+            let id = format!("DockTab_{path}_{i}::lbl");
+            let label = tree.iter().find(|(_, n)| n.name == id).unwrap().1;
+            assert!(label.computed_rect.width + 0.5 >= crate::kit::measure(text(label), 11.5, label.style.font));
+        }
+        for id in [&tab, &close] {
+            let tree = editor.tree();
+            let rect = crate::workspace::find_rect(&tree, id).unwrap();
+            let [x, y] = editor.point(&tree, rect, id, None);
+            editor.input.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
+        }
+        editor.click(&close);
+        assert!(!editor.state.dock.is_tab_present("inspector"));
+        assert!(editor.state.dock.is_tab_active("copilot"));
     }
 }
 

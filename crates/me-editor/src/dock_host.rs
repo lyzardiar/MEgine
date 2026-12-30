@@ -293,24 +293,34 @@ fn build_tabs_group(
             "animator" if crate::inspector_anim2d::controller_dirty(state) => "Animator · Clip *",
             _ => tab.title.as_str(),
         };
-        let width = (40.0 + kit::measure(title, 11.5, font) + if can_close { 18.0 } else { 4.0 }).clamp(72.0, 172.0);
-        (title, width, can_close)
+        let text_width = kit::measure(title, 11.5, font);
+        let width = (40.0 + text_width + if can_close { 18.0 } else { 4.0 }).clamp(72.0, 172.0);
+        (title, width, can_close, text_width + 8.0)
     }).collect();
     let toolbar_width = match active_id { "copilot" => 84.0, "inspector" | "project" => 62.0, _ => 42.0 };
     let tabs_width = (rect.width - 4.0 - toolbar_width - tabs.len() as f32).max(1.0);
     let compact_width = tabs_width / (tabs.len().max(1) as f32);
-    let shrink = headers.iter().map(|(_, width, _)| width).sum::<f32>() > tabs_width;
+    let shrink = headers.iter().map(|(_, width, _, _)| width).sum::<f32>() > tabs_width;
     let compact_chat = shrink && tabs.len() == 2 && tabs.iter().any(|t| t.id == "copilot") && tabs.iter().any(|t| t.id == "inspector");
+    let mut chat_widths = [compact_width; 2];
+    if compact_chat {
+        // Borrow only the spare width of the shorter title before falling back to icons.
+        let (left, right) = (headers[0].3, headers[1].3);
+        if left + right <= tabs_width {
+            let first = compact_width.clamp(left, tabs_width - right);
+            chat_widths = [first, tabs_width - first];
+        }
+    }
 
-    for (i, (tab, (title, width, can_close))) in tabs.iter().zip(headers).enumerate() {
+    for (i, (tab, (title, width, can_close, title_width))) in tabs.iter().zip(headers).enumerate() {
         let is_act = i == active;
         let tab_node_id = format!("DockTab_{path}_{i}");
         let close_id = format!("DockClose_{path}_{i}");
         let (glyph, ic_col) = panel_icon(&tab.id);
-        let tw = if shrink { compact_width } else { width };
+        let tw = if compact_chat { chat_widths[i] } else if shrink { compact_width } else { width };
         let tight = compact_chat || tw < 62.0 || (active_id == "inspector" && shrink);
         let font = if is_act { FontKind::SansSemibold } else { FontKind::Sans };
-        let icon_only = if compact_chat { tw < kit::measure(title, 11.5, font) + 8.0 } else { active_id == "inspector" && tw < 62.0 };
+        let icon_only = if compact_chat { tw < title_width } else { active_id == "inspector" && tw < 62.0 };
         let hov = state.hovered == tab_node_id || state.hovered == close_id;
 
         let b = tree.spawn(
