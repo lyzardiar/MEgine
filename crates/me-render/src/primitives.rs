@@ -214,12 +214,13 @@ pub fn create_sphere_mesh(radius: f32, rings: u32, sectors: u32) -> CookedMesh {
     for r in 0..=rings {
         let v = r as f32 / rings as f32;
         let phi = v * PI;
+        let radial = if r == rings { 0.0 } else { phi.sin() };
         for s in 0..=sectors {
             let u = s as f32 / sectors as f32;
             let theta = u * TAU;
-            let nx = phi.sin() * theta.cos();
+            let nx = radial * theta.cos();
             let ny = phi.cos();
-            let nz = phi.sin() * theta.sin();
+            let nz = radial * theta.sin();
             vertices.push(CookedVertex {
                 position: [nx * radius, ny * radius, nz * radius],
                 normal: [nx, ny, nz],
@@ -235,7 +236,7 @@ pub fn create_sphere_mesh(radius: f32, rings: u32, sectors: u32) -> CookedMesh {
             let i1 = i0 + 1;
             let i2 = i0 + stride;
             let i3 = i2 + 1;
-            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+            indices.extend_from_slice(&[i0, i1, i2, i1, i3, i2]);
         }
     }
     CookedMesh {
@@ -261,12 +262,13 @@ pub fn create_capsule_mesh(radius: f32, cyl_height: f32, hemi_rings: u32, sector
             (FRAC_PI_2 + ((r - hemi_rings - 1) as f32 / hemi_rings as f32) * FRAC_PI_2, -half_cyl)
         };
         let v = r as f32 / total_rings as f32;
+        let radial = if r == total_rings { 0.0 } else { phi.sin() };
         for s in 0..=sectors {
             let u = s as f32 / sectors as f32;
             let theta = u * TAU;
-            let nx = phi.sin() * theta.cos();
+            let nx = radial * theta.cos();
             let ny = phi.cos();
-            let nz = phi.sin() * theta.sin();
+            let nz = radial * theta.sin();
             vertices.push(CookedVertex {
                 position: [nx * radius, ny * radius + y_off, nz * radius],
                 normal: [nx, ny, nz],
@@ -282,7 +284,7 @@ pub fn create_capsule_mesh(radius: f32, cyl_height: f32, hemi_rings: u32, sector
             let i1 = i0 + 1;
             let i2 = i0 + stride;
             let i3 = i2 + 1;
-            indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+            indices.extend_from_slice(&[i0, i1, i2, i1, i3, i2]);
         }
     }
     let hy = half_cyl + radius;
@@ -319,7 +321,7 @@ pub fn create_cylinder_mesh(radius: f32, height: f32, sectors: u32) -> CookedMes
     let stride = sectors + 1;
     for s in 0..sectors {
         let (i0, i1, i2, i3) = (s, s + 1, s + stride, s + stride + 1);
-        indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+        indices.extend_from_slice(&[i0, i1, i2, i1, i3, i2]);
     }
     for (y, ny, flip) in [(hy, 1.0f32, false), (-hy, -1.0f32, true)] {
         let center_idx = vertices.len() as u32;
@@ -391,6 +393,23 @@ mod tests {
             assert_eq!(skinned.vram_bytes - meta.vram_bytes, meta.vertex_count as u64 * 24);
         }
         assert!(builtin_mesh_metadata(6).is_none() && builtin_mesh_metadata(u32::MAX).is_none());
+    }
+
+    #[test]
+    fn builtin_triangles_face_their_vertex_normals() {
+        use me_base::Vec3;
+        for (name, mesh) in builtin_meshes() {
+            let mut faces = 0;
+            for &[i, j, k] in mesh.indices.as_chunks::<3>().0 {
+                let vertices = [i, j, k].map(|id| &mesh.vertices[id as usize]);
+                let [a, b, c] = vertices.map(|v| Vec3::from_array(v.position));
+                let face = (b - a).cross(c - a);
+                if face == Vec3::ZERO { continue; } // Shared positions at sphere and capsule poles.
+                assert!(vertices.iter().all(|v| face.dot(Vec3::from_array(v.normal)) > 0.0), "{name} triangle {i}, {j}, {k}");
+                faces += 1;
+            }
+            assert!(faces > 0, "{name}");
+        }
     }
 
     #[test]

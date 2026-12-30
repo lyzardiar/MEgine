@@ -17,6 +17,19 @@ pub enum NavGeometryTopology3D {
     CapsuleY { half_height: f32, radius: f32, offset: [f32; 3] },
 }
 
+// Tags 3 and 4 and the original curved mesh tag 0 refer to inward-facing sides.
+// Only bakes that include those shapes need to be refreshed after the winding fix.
+fn topology_tag(topology: NavGeometryTopology3D) -> u8 {
+    match topology {
+        NavGeometryTopology3D::BuiltinMesh { mesh_id: 1 | 3 | 4 } => 5,
+        NavGeometryTopology3D::BuiltinMesh { .. } => 0,
+        NavGeometryTopology3D::CookedMesh { .. } => 1,
+        NavGeometryTopology3D::Cuboid { .. } => 2,
+        NavGeometryTopology3D::Ball { .. } => 6,
+        NavGeometryTopology3D::CapsuleY { .. } => 7,
+    }
+}
+
 /// Canonical IEEE-754 bytes for the source digest.
 pub fn canon_f32_le(value: f32) -> [u8; 4] {
     let bits = if value == 0.0 { 0 } else if value.is_nan() { 0x7fc0_0000 } else { value.to_bits() };
@@ -45,27 +58,23 @@ pub fn compute_source_geometry_blake3(settings: NavBakeSettings3D, contributions
     hasher.update(&(contributions.len() as u64).to_le_bytes());
     for contribution in contributions {
         hash_values(&mut hasher, contribution.world_transform);
+        hasher.update(&[topology_tag(contribution.topology)]);
         match contribution.topology {
             NavGeometryTopology3D::BuiltinMesh { mesh_id } => {
-                hasher.update(&[0]);
                 hasher.update(&mesh_id.to_le_bytes());
             }
             NavGeometryTopology3D::CookedMesh { geometry_blake3 } => {
-                hasher.update(&[1]);
                 hasher.update(&geometry_blake3);
             }
             NavGeometryTopology3D::Cuboid { half_extents, offset } => {
-                hasher.update(&[2]);
                 hash_values(&mut hasher, half_extents);
                 hash_values(&mut hasher, offset);
             }
             NavGeometryTopology3D::Ball { radius, offset } => {
-                hasher.update(&[3]);
                 hash_values(&mut hasher, [radius]);
                 hash_values(&mut hasher, offset);
             }
             NavGeometryTopology3D::CapsuleY { half_height, radius, offset } => {
-                hasher.update(&[4]);
                 hash_values(&mut hasher, [half_height, radius]);
                 hash_values(&mut hasher, offset);
             }
@@ -100,6 +109,16 @@ mod tests {
         let settings = NavBakeSettings3D { world_bounds_override: Some(([2.0; 3], [0.0; 3])), ..Default::default() };
         let equivalent = NavBakeSettings3D { agent_radius: f32::NAN, world_bounds_override: Some(([-0.0; 3], [2.0; 3])), ..Default::default() };
         assert_eq!(compute_source_geometry_blake3(settings, &[builtin]), compute_source_geometry_blake3(equivalent, &[reopened]));
+    }
+
+    #[test]
+    fn outward_winding_only_invalidates_affected_bakes() {
+        use NavGeometryTopology3D::*;
+        assert_eq!([0, 1, 2, 3, 4, 5].map(|mesh_id| topology_tag(BuiltinMesh { mesh_id })), [0, 5, 0, 5, 5, 0]);
+        assert_eq!(topology_tag(CookedMesh { geometry_blake3: [0; 32] }), 1);
+        assert_eq!(topology_tag(Cuboid { half_extents: [1.0; 3], offset: [0.0; 3] }), 2);
+        assert_eq!(topology_tag(Ball { radius: 1.0, offset: [0.0; 3] }), 6);
+        assert_eq!(topology_tag(CapsuleY { half_height: 1.0, radius: 1.0, offset: [0.0; 3] }), 7);
     }
 
     #[test]

@@ -25,6 +25,17 @@ fn pick(scene: &ExtractedScene) -> Option<Entity> {
 }
 
 #[test]
+fn scene_mesh_pick_hits_the_near_side_of_curved_primitives() {
+    let (mut scene, _world) = fixture();
+    for mesh_id in [1, 3, 4] {
+        scene.draws[0].mesh_id = mesh_id;
+        scene.draws[0].tex_extra[3] = 0.0;
+        let hit = pick_scene_view(None, &scene, [256; 2], [0.52, 0.51], None, |_| true, |_, _| None).unwrap();
+        assert!((-3.55..=-3.49).contains(&hit.point.z), "mesh {mesh_id} at {:?}", hit.point);
+    }
+}
+
+#[test]
 fn scene_mesh_pick_clips_culls_faces_and_follows_forward_blend_order() {
     let (mut scene, mut world) = fixture();
     let back = scene.draws[0];
