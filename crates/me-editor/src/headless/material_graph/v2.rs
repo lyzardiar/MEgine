@@ -2,6 +2,7 @@
 
 use super::*;
 use me_asset::surface_shader::graph::{Channel, Node, Slot, compile_graph};
+use std::io::Write;
 
 const TIME: &str = "GraphNode_1";
 const SAMPLE: &str = "GraphNode_4";
@@ -109,6 +110,16 @@ pub(super) fn replay(output: &Path, size: [u32; 2], gpu: Arc<GpuDevice>, report:
     let reopened = frame(&mut capture, &mut editor, "13-reopened-zero-uv", "uv", key, Selection::Time)?;
     pixels(capture.report, "reopened_zero_uv", &zero, &reopened, true)?;
     require(fs::read(&path)? == saved && fs::read(&sidecar)? == meta, "Reopening v2 changed the saved asset")?;
+    // Keep the exact pair for a package replay after the temporary project is removed.
+    let assets = StagingDir::new(output)?;
+    let shader = assets.path().join(path.file_name().ok_or("Missing graph filename")?);
+    fs::File::create_new(&shader)?.write_all(&saved)?;
+    fs::File::create_new(AssetMeta::sidecar_path(&shader))?.write_all(&meta)?;
+    let relative = editor.state.rel_path(&path);
+    let asset = AssetMeta::read(&shader, &relative, ImporterKind::Shader)?;
+    require(asset.importer == ImporterKind::Shader && !asset.guid.is_zero(), "Saved v2 graph needs Shader metadata and a GUID")?;
+    assets.publish(&output.join("assets"))?;
+    capture.report["asset"] = json!({"path": relative, "guid": asset.guid.to_string()});
     capture.report["checks"] = json!({"slots": 4, "pbr_inputs": 6, "pointer_wire": true, "pbr_link_protection": true, "reference_maps": true,
         "time_drag": true, "play_pause": true, "preview_modes": ["uv", "lit"], "draft_files_unchanged": true, "save_reopen": true});
     Ok(())
