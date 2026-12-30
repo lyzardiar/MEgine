@@ -16,16 +16,21 @@ struct Editor {
     app: App,
     input: EditorInputController,
     entity: Entity,
+    _stage: me_project::StagingDir,
 }
 
 impl Editor {
     fn new() -> Self {
         let mut app = crate::build_editor_app(true);
-        let mut state = EditorState::default();
+        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711_name_edit");
+        std::fs::create_dir_all(&parent).unwrap();
+        let stage = me_project::StagingDir::new(&parent.canonicalize().unwrap()).unwrap();
+        std::fs::create_dir(stage.path().join("assets")).unwrap();
+        let mut state = EditorState::for_replay(stage.path());
         state.new_2d_scene(&mut app);
         let entity = app.world.spawn((SceneName("Start".into()), LocalTransform::default(), WorldTransform::IDENTITY)).id();
         state.select_entity(Some(entity), &app);
-        Self { state, app, input: EditorInputController::default(), entity }
+        Self { state, app, input: EditorInputController::default(), entity, _stage: stage }
     }
 
     fn key(&mut self, code: KeyCode, modifiers: ModifiersState) {
@@ -80,13 +85,14 @@ fn hierarchy_keyboard_owns_text_clipboard_ime_and_history() {
     assert_eq!(editor.state.focused_input, FocusedInput::HierarchyRename);
     assert_eq!(editor.state.name_edit.cursor.selection(), 0..5);
 
-    editor.state.ime_preedit = "灯塔".into();
-    preedit_cursor(&mut editor.state, Some((0, "灯".len())));
+    editor.state.game_window_focus(&mut editor.app, true);
+    editor.state.sync_replay_ime(&mut editor.app);
+    editor.state.route_native_ime(&mut editor.app, winit::event::Ime::Preedit("灯塔".into(), Some((0, "灯".len()))));
     let composed = editor.tree();
     assert!(find_rect(&composed, "HierRenameInput::preedit").is_some());
     editor.key(Enter, plain);
     assert_eq!(editor.name(), "Start");
-    editor.input.handle_ime_commit("灯塔ui", &mut editor.state);
+    editor.state.route_native_ime(&mut editor.app, winit::event::Ime::Commit("灯塔ui".into()));
     editor.key(ArrowLeft, plain);
     editor.key(KeyA, ctrl);
     assert_eq!(editor.state.name_edit.cursor.selection(), 0..4);

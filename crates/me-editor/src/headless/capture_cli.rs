@@ -28,6 +28,19 @@ pub(crate) fn run_capture_or_verify_m3(args: &[OsString]) -> bool {
     false
 }
 
+pub(super) fn script_arguments(args: &[String]) -> Result<Vec<&Path>> {
+    let invalid = || ProjectError::new("InvalidArgument", "Provide an asset-relative path after each --open-script");
+    let mut paths = Vec::new();
+    for (index, arg) in args.iter().enumerate() {
+        if arg == "--open-script" {
+            let value = args.get(index + 1).filter(|value| !value.is_empty() && !value.starts_with("--")).ok_or_else(invalid)?;
+            paths.push(Path::new(value));
+        }
+    }
+    if paths.is_empty() && args.iter().any(|arg| matches!(arg.as_str(), "--code-complete" | "--code-review")) { return Err(invalid()); }
+    Ok(paths)
+}
+
 pub(super) fn capture_script_path(assets: &Path, relative: &Path) -> Result<std::path::PathBuf> {
     use std::path::Component;
     let invalid = || ProjectError::at("InvalidArgument", relative, "Expected a script file relative to the assets directory");
@@ -54,6 +67,15 @@ pub(super) fn camera_override(args: &[String]) -> Option<(Vec3, Vec3)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_capture_keeps_tab_order_and_requires_each_script_argument() {
+        let args = ["--open-script", "a.ts", "--chat-tab", "--open-script", "b.js"].map(str::to_string);
+        assert_eq!(script_arguments(&args).unwrap(), [Path::new("a.ts"), Path::new("b.js")]);
+        assert!(script_arguments(&args[..4]).is_err());
+        assert!(script_arguments(&["--open-script".into(), "--chat-tab".into()]).is_err());
+        assert!(script_arguments(&["--code-review".into()]).is_err());
+    }
 
     #[test]
     fn camera_coordinates_require_exactly_three_finite_values() {

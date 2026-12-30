@@ -3,7 +3,7 @@
 //! Pass `--inspector-scroll <px>` to capture Inspector controls below the first screen.
 //! Pass `--modal settings --quality-scroll <px>` to capture the scrolled Quality panel.
 //! Pass `--select <entity> --animator-state <state>` to inspect an authored 3D state.
-//! Pass `--open-script <asset-relative>` to capture the Code Editor and `--code-complete` to show its completion list.
+//! Repeat `--open-script <asset-relative>` to open Code tabs in order. `--code-complete` targets the last tab.
 
 use crate::compositor::EditorCompositor;
 use crate::state::{CompKind, DockDragPreview, EditorState};
@@ -102,10 +102,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
     let rig_preview = rig_preview::parse(args)?;
     let animator = animator_state::parse(args)?;
     let code_complete = args.iter().any(|a| a == "--code-complete");
-    let script = arg_value(args, "--open-script").filter(|a| !a.starts_with("--") && !a.is_empty());
-    if script.is_none() && (code_complete || args.iter().any(|a| a == "--open-script" || a == "--code-review")) {
-        return Err(me_project::ProjectError::new("InvalidArgument", "Use --open-script <asset-relative> with optional --code-complete"));
-    }
+    let scripts = capture_cli::script_arguments(args)?;
     let demo = args.iter().any(|a| a == "--profiler-demo" || a == "--prof-freeze");
     let mut record = if args.iter().any(|a| a == "--profiler-frames") {
         assert!(!demo && !args.iter().any(|a| a == "--viewport-only" || a == "--playing"),
@@ -148,7 +145,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
     editor_state.apply_layout(state::EditorLayout::Default);
     editor_state.gpu_label = gpu_label(&gpu);
     editor_state.apply_camera_to_world(&mut app);
-    editor_state.select_by_name(&mut app, "HeroSphere");
+    if scene.is_none() { editor_state.select_by_name(&mut app, "HeroSphere"); }
 
     if let Some(l) = arg_value(args, "--layout") {
         match l {
@@ -542,15 +539,12 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
             editor_state.sprite_normal_preview.alpha_only = true;
         }
     }
-    if let Some(relative) = script {
-        let path = capture_cli::capture_script_path(&editor_state.assets_root, Path::new(relative))?;
-        crate::code_editor::open(&mut editor_state, &path);
+    if !scripts.is_empty() {
+        let paths = scripts.into_iter().map(|relative| capture_cli::capture_script_path(&editor_state.assets_root, relative)).collect::<me_project::Result<Vec<_>>>()?;
+        let review = args.iter().any(|a| a == "--code-review");
+        for path in if review { &paths[..1] } else { paths.as_slice() } { crate::code_editor::open(&mut editor_state, path); }
         if code_complete { crate::code_editor::show_completions(&mut editor_state); }
-        if args.iter().any(|a| a == "--code-review") {
-            let paths = args.windows(2).filter(|pair| pair[0] == "--open-script")
-                .map(|pair| capture_cli::capture_script_path(&editor_state.assets_root, Path::new(&pair[1]))).collect::<me_project::Result<Vec<_>>>()?;
-            crate::code_editor::assistant::capture_review(&mut editor_state, &paths)?;
-        }
+        if review { crate::code_editor::assistant::capture_review(&mut editor_state, &paths)?; }
     }
     if let Some((name, seconds)) = rig_preview { rig_preview::apply(&mut app, &mut editor_state, name, seconds)?; }
     else if let Some(target) = animator { target.apply(&mut app, &mut editor_state)?; }

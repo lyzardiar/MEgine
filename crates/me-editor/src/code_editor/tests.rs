@@ -407,6 +407,25 @@ fn focused_keyboard_and_ime_save_the_script_and_keep_scene_dirty() {
 }
 
 #[test]
+fn explorer_preserves_maximized_code_and_reveals_it_from_another_maximized_panel() {
+    let mut editor = Editor::new();
+    let first = editor.open("first.ts", "let one = 1;");
+    let second = editor.open("second.ts", "let two = 2;");
+    editor.state.refresh_assets();
+    editor.state.toggle_maximize_focused_panel();
+    editor.click("CodeExplorerFile_assets/scripts/first.ts");
+    assert_eq!(editor.document().path, first);
+    assert_eq!(editor.state.dock.maximized.as_ref().unwrap().id, "code_editor");
+
+    editor.state.focus_panel = FocusPanel::Project;
+    editor.state.toggle_maximize_focused_panel();
+    assert!(!editor.state.dock.is_tab_active("code_editor"));
+    open(&mut editor.state, &second);
+    assert!(editor.state.dock.is_tab_active("code_editor"));
+    assert_eq!(editor.document().path, second);
+}
+
+#[test]
 fn tab_clicks_and_shortcuts_route_completion_and_definition_to_active_document() {
     let mut editor = Editor::new();
     let first = editor.open("first.ts", "ctx.input.isActionP");

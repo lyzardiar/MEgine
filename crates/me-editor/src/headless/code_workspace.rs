@@ -89,6 +89,7 @@ impl Replay<'_> {
         let scene = root.join(SCENE);
         me_scene::save_scene_ron(&scene, &editor.snapshot())?;
         editor.state.open_scene_document(&scene, &mut editor.app)?;
+        editor.state.game_window_focus(&mut editor.app, true);
         editor.layout(WIDE, 300.0);
 
         self.code(&mut editor, root)?;
@@ -149,7 +150,6 @@ impl Replay<'_> {
             && fs::read_to_string(root.join(LAST_SCRIPT))? == LAST_SOURCE,
             "Switching files or resizing wrote to a fixture file")
     }
-
 
     fn narrow_explorer(&mut self, editor: &mut Editor, alpha_row: &str, beta_row: &str, code_width: f32) -> Result {
         let last_row = format!("CodeExplorerFile_{LAST_SCRIPT}");
@@ -264,7 +264,6 @@ fn first_line(editor: &mut Editor, tab: &str, expected: &str) -> Result {
     let actual = label(&tree, "CodeBody::row_0_0");
     require(actual == Some(expected), format!("The active Code buffer shows {actual:?}, expected {expected:?}"))
 }
-
 
 fn label<'a>(tree: &'a UiTree, id: &str) -> Option<&'a str> {
     tree.iter().find_map(|(_, node)| match &node.kind {

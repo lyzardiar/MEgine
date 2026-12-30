@@ -55,7 +55,7 @@ pub(crate) fn focus(state: &mut EditorState) {
 }
 
 pub(crate) fn show(state: &mut EditorState) {
-    state.open_dock_panel("code_editor", "Code", &["scene_view", "game_view"]);
+    if !state.dock.is_tab_active("code_editor") { state.open_dock_panel("code_editor", "Code", &["scene_view", "game_view"]); }
     focus(state);
 }
 

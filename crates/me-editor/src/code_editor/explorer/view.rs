@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
+use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 
 use crate::{asset_db::file_actions::is_text, kit, panels, state::{DiskAssetEntry, EditorState}, theme_ext::pk};
 
