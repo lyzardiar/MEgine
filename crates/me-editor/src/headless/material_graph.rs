@@ -1,5 +1,7 @@
 //! Offscreen Material Graph replay through the native Editor input and compositor.
 
+mod modes;
+
 use crate::controls_ctx::{find_named_rect, hover_name};
 use crate::headless_lighting_2d::Editor;
 use crate::keyboard::EditorKeyInput;
@@ -50,7 +52,7 @@ fn verify(output: &Path) -> Result {
         let mut failures = Vec::new();
         for size in WINDOWS {
             let directory = output.join(format!("{}x{}", size[0], size[1]));
-            let mut window = json!({"size": size, "previews": [], "passed": false});
+            let mut window = json!({"size": size, "previews": [], "mode_previews": [], "mode_comparisons": [], "passed": false});
             let result = (|| -> Result {
                 fs::create_dir(&directory)?;
                 let _directory = me_project::pin_plain_directory(&directory)?;
@@ -99,6 +101,7 @@ fn replay(output: &Path, size: [u32; 2], gpu: Arc<GpuDevice>, report: &mut Value
     require(asset_meta.importer == ImporterKind::Shader && !asset_meta.guid.is_zero(), "New graph needs Shader metadata and a GUID")?;
     report["asset"] = json!({"path": relative, "guid": asset_meta.guid.to_string()});
     let original = fs::read(&path)?;
+    let draft_stamp = modes::asset_stamp(&path, &sidecar)?;
     require(asset_graph(&original)? == Graph::default(), "New graph does not contain the default Color and Tint")?;
 
     open(&mut editor)?;
@@ -111,23 +114,59 @@ fn replay(output: &Path, size: [u32; 2], gpu: Arc<GpuDevice>, report: &mut Value
     let red = preview.image(&mut editor, "02-connected", Some(output_id), |rgb| dominant(rgb, 0) && rgb[0].abs_diff(blue[0]) >= 20)?;
 
     editor.click(&format!("GraphNode_{output_id}"))?;
+    let red_key = modes::drawn_key(&editor, "uv")?;
+    let red_uv = modes::frame(&mut preview, &mut editor, "02-a-connected-uv", "uv", modes::Program::Same(red_key), false)?;
+    modes::flat_uv(&red_uv, red)?;
+    modes::click(&mut editor, "lit")?;
+    let red_lit = modes::frame(&mut preview, &mut editor, "02-b-connected-lit", "lit", modes::Program::Same(red_key), false)?;
     number(&mut editor, "GraphValue_0", "0.05")?;
+    let green_lit = modes::frame(&mut preview, &mut editor, "02-c-edited-lit", "lit", modes::Program::Changed(red_key), false)?;
+    modes::sphere_colors(&red_lit, &green_lit, preview.report)?;
+    let green = modes::Program::Same(green_lit.key);
+
+    modes::click(&mut editor, "uv")?;
     let edited = preview.image(&mut editor, "03-edited", Some(output_id), |rgb| dominant(rgb, 1) && red[0].saturating_sub(rgb[0]) >= 20)?;
+    let green_uv = modes::frame(&mut preview, &mut editor, "03-a-edited-uv", "uv", green, false)?;
+    modes::flat_uv(&green_uv, edited)?;
+    modes::click(&mut editor, "lit")?;
+    let round_trip = modes::frame(&mut preview, &mut editor, "03-b-lit-round-trip", "lit", green, false)?;
+    modes::same_frame(preview.report, "lit_round_trip", &green_lit, &round_trip)?;
+    modes::click(&mut editor, "uv")?;
     editor.click("GraphUndo")?;
     preview.image(&mut editor, "04-undo", Some(output_id), |rgb| near(rgb, red))?;
+    require(modes::drawn_key(&editor, "uv")? == red_key, "Undo did not restore the original UV Program after switching modes")?;
     editor.click("GraphRedo")?;
     preview.image(&mut editor, "05-redo", Some(output_id), |rgb| near(rgb, edited))?;
+    require(modes::drawn_key(&editor, "uv")? == green_lit.key, "Redo did not restore the edited UV Program after switching modes")?;
     require(fs::read(&path)? == original && fs::read(&sidecar)? == meta, "Draft edits changed the WGSL or its sidecar")?;
 
     let valid = graph_status(&mut editor)?;
     for edge in [ElementState::Pressed, ElementState::Released] { pointer(&mut editor, TINT, MouseButton::Right, edge)?; }
     preview.image(&mut editor, "06-disconnected", None, |rgb| near(rgb, edited))?;
+    let invalid_uv = modes::frame(&mut preview, &mut editor, "06-a-disconnected-uv", "uv", green, true)?;
+    modes::same_frame(preview.report, "invalid_uv", &green_uv, &invalid_uv)?;
     let disconnected = graph_status(&mut editor)?;
     require(disconnected != valid && disconnected.contains("Connect") && disconnected.contains("Tint"),
         format!("Disconnecting Tint did not report the missing connection: {disconnected}"))?;
     preview.report["disconnected_status"] = json!(disconnected);
+    modes::click(&mut editor, "lit")?;
+    let invalid_lit = modes::frame(&mut preview, &mut editor, "06-b-disconnected-lit", "lit", green, true)?;
+    modes::same_frame(preview.report, "invalid_lit", &green_lit, &invalid_lit)?;
+    modes::click(&mut editor, "uv")?;
+    let invalid_uv_again = modes::frame(&mut preview, &mut editor, "06-c-disconnected-uv-return", "uv", green, true)?;
+    modes::same_frame(preview.report, "invalid_uv_return", &green_uv, &invalid_uv_again)?;
     editor.click("GraphUndo")?;
     preview.image(&mut editor, "07-restored", Some(output_id), |rgb| near(rgb, edited))?;
+    let restored_uv = modes::frame(&mut preview, &mut editor, "07-a-restored-uv", "uv", green, false)?;
+    modes::same_frame(preview.report, "restored_uv", &green_uv, &restored_uv)?;
+    modes::click(&mut editor, "lit")?;
+    let restored_lit = modes::frame(&mut preview, &mut editor, "07-b-restored-lit", "lit", green, false)?;
+    modes::same_frame(preview.report, "restored_lit", &green_lit, &restored_lit)?;
+    modes::click(&mut editor, "uv")?;
+    require(fs::read(&path)? == original && fs::read(&sidecar)? == meta && modes::asset_stamp(&path, &sidecar)? == draft_stamp,
+        "Preview replay changed the source bytes, timestamps, metadata or asset listing before explicit save")?;
+    preview.report["draft_files"] = json!({"wgsl_and_meta_bytes_unchanged": true, "wgsl_and_meta_mtime_unchanged": true,
+        "asset_listing_unchanged": true, "asset_entries": draft_stamp.1.iter().map(|entry| entry.to_string_lossy()).collect::<Vec<_>>()});
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
     let saved = fs::read(&path)?;
     let graph = asset_graph(&saved)?;
@@ -155,7 +194,7 @@ fn replay(output: &Path, size: [u32; 2], gpu: Arc<GpuDevice>, report: &mut Value
     editor.click("GraphCancel")?;
     require(find_named_rect(&editor.tree(), PREVIEW).is_some(), "Conflict handling discarded the dirty graph")?;
     preview.report["checks"] = json!({"create": true, "wire": true, "edit": true, "undo_redo": true, "invalid_last_good": true,
-        "reopened": true, "external_save_refused": true, "source_unchanged_while_drafting": true, "metadata_unchanged": true});
+        "reopened": true, "external_save_refused": true, "source_unchanged_while_drafting": true, "metadata_unchanged": true, "lit_and_uv_replay": true});
     Ok(())
 }
 
