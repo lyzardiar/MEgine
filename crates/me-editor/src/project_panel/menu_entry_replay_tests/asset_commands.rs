@@ -90,6 +90,36 @@ fn project_reveal_top_and_context_use_one_existing_selected_path() {
 }
 
 #[test]
+fn project_rename_f2_replaces_the_stem_and_preserves_the_asset_pair() {
+    use crate::{inspector_2d::text_edit::TEST_PASTE, keyboard::EditorKeyInput, state::FocusPanel};
+    use winit::keyboard::{KeyCode, ModifiersState};
+
+    let mut ui = Project::new();
+    let path = ui.create("AssetCreate_Material", "NewMaterial.mat.ron", ImporterKind::Material);
+    let original = ui.pair("NewMaterial.mat.ron", ImporterKind::Material).1;
+    ui.state.focus_panel = FocusPanel::Project;
+    let key = |ui: &mut Project, code, modifiers| {
+        ui.input.modifiers = modifiers;
+        for pressed in [true, false] {
+            ui.input.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text: None }, &mut ui.state, &mut ui.app, None);
+        }
+        ui.input.modifiers = ModifiersState::empty();
+    };
+
+    key(&mut ui, KeyCode::F2, ModifiersState::empty());
+    assert_eq!(ui.state.focused_input, FocusedInput::ProjectRename);
+    assert!(find_rect(&ui.tree(), "ProjRenameInput::selection").is_some());
+    TEST_PASTE.set(Some("石材"));
+    key(&mut ui, KeyCode::KeyV, ModifiersState::CONTROL);
+    TEST_PASTE.set(None);
+    assert_eq!(ui.state.asset_rename_draft, "石材");
+    key(&mut ui, KeyCode::Enter, ModifiersState::empty());
+    let (_, moved) = ui.pair("石材.mat.ron", ImporterKind::Material);
+    assert_eq!(moved.guid, original.guid);
+    assert!(!path.exists() && !AssetMeta::sidecar_path(&path).exists());
+}
+
+#[test]
 fn project_assets_top_actions_preserve_the_pair_and_refresh_the_real_index() {
     let mut ui = Project::new();
     let path = ui.create(

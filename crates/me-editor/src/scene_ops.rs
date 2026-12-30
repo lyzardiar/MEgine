@@ -731,16 +731,15 @@ impl EditorState {
         let cur = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
         self.rename_entity = Some(e);
         self.rename_draft = cur;
-        self.focused_input = FocusedInput::HierarchyRename;
+        crate::name_edit::begin(self, FocusedInput::HierarchyRename);
     }
 
     pub fn commit_rename(&mut self, app: &mut App) {
         let Some(e) = self.rename_entity.take() else { return };
         let new_name = self.rename_draft.trim().to_owned();
         self.focused_input = FocusedInput::None;
-        if new_name.is_empty() {
-            return;
-        }
+        if new_name.is_empty() || self.locked_entities.contains(&e.to_bits())
+            || app.world.get::<SceneName>(e).is_some_and(|name| name.0 == new_name) { return; }
         let batch = TransactionBatch {
             label: "rename_entity".into(),
             ops: vec![SceneOp::SetName { entity_bits: e.to_bits(), name: new_name }],

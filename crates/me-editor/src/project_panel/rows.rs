@@ -367,7 +367,7 @@ pub(super) fn build(
         }
         let row = match layout.row(row_index).0 {
             Row::Assets(item) if list => {
-                let row = asset_list_row(tree, state, item, &items[item], focused_panel);
+                let row = asset_list_row(tree, state, item, &items[item], focused_panel, width - 2.0 * left);
                 if row_index % 2 == 1 {
                     let style = tree.get(row).unwrap().style;
                     if style.fill_color == pk::CLEAR {

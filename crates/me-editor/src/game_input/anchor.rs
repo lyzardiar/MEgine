@@ -79,9 +79,10 @@ pub(crate) fn editor_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 
         FocusedInput::CodeEditor => rect_of(tree, state.code.anchor()),
         FocusedInput::AgentPrompt => rect_of(tree, "AgentPromptInput"),
         FocusedInput::HierarchySearch => rect_of(tree, "HierarchySearchInput"),
-        FocusedInput::HierarchyRename => rect_of(tree, "HierRenameInput"),
-        FocusedInput::ProjectRename => rect_of(tree, "ProjRenameInput"),
-        FocusedInput::InspectorName => rect_of(tree, "InspEntityName"),
+        focus @ (FocusedInput::HierarchyRename | FocusedInput::ProjectRename | FocusedInput::InspectorName) => {
+            let id = crate::name_edit::id(focus)?;
+            first_rect(tree, &[&format!("{id}::caret"), id])
+        }
         FocusedInput::InspectorNumber => state.numeric_field.as_deref().and_then(|id| number_rect(tree, id)),
         FocusedInput::InspectorCanvas => {
             if let Some(id) = crate::inspector_2d::text_edit::caret_id(state)

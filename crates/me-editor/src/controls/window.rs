@@ -164,6 +164,7 @@ impl EditorInputController {
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         crate::surface_preview::graph::blur(state);
         self.cancel_dock_tab(state);
+        if crate::name_edit::id(state.focused_input).is_some() { crate::keyboard::finish_text_focus(state, app); }
         crate::inspector_2d::text_edit::finish(state, app);
         crate::inspector_panel::data_asset::cancel(state);
         crate::physics_material_2d::asset::cancel(state, app);

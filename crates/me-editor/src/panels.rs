@@ -16,7 +16,7 @@ use me_ecs::Entity;
 use me_physics::{Collider3D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
 use me_ui::icons::lucide as ic;
-use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 
 mod row_status;
@@ -335,12 +335,12 @@ fn build_entity_row(
     tree.add_child(r, icn);
 
     if renaming {
-        let inp = tree.spawn("HierRenameInput", WidgetKind::TextInput {
-            value: state.rename_draft.clone(), placeholder: "Name".into(), focused: true, ime_preedit: state.ime_preedit.clone()
-        }, UiStyle {
+        let children = &tree.get(r).unwrap().children;
+        let used: f32 = children.iter().filter_map(|&id| tree.get(id)?.style.width).sum();
+        let input_width = width - used - gap * children.len() as f32 - 12.0 - 2.0 * gap;
+        let inp = crate::name_edit::field(tree, state, crate::name_edit::HIERARCHY, "Name", input_width, UiStyle {
             flex_grow: 1.0, width: Some(0.0), height: Some(19.0), corner_radius: 3.0, border_width: 1.0,
-            border_color: pk::PINK, fill_color: pk::INPUT, text_color: pk::WHITE, text_align: TextAlign::Left,
-            font_size: 12.0, pad: Some([4.0, 0.0, 4.0, 0.0]), ..Default::default()
+            border_color: pk::PINK, fill_color: pk::INPUT, pad: Some([4.0, 0.0, 4.0, 0.0]), ..Default::default()
         });
         tree.add_child(r, inp);
     } else {

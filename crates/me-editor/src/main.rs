@@ -151,6 +151,7 @@ mod rig_3d;
 use inspector_panel::script_ui;
 mod inspector_tilemap;
 mod keyboard;
+mod name_edit;
 mod kit;
 mod lighting_panel;
 mod inspector_lighting_2d;

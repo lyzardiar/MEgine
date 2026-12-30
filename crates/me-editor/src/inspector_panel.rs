@@ -221,30 +221,12 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         let label = if w < 260.0 { format!("{} selected", targets.len()) } else { format!("{} GameObjects", targets.len()) };
         let count = kit::text_grow(tree, "InspSelectionCount", &label, 12.0, pk::HI, FontKind::SansSemibold);
         tree.add_child(hdr, count);
-    } else if state.focused_input == FocusedInput::InspectorName {
-        let inp = tree.spawn(
-            "InspEntityName",
-            WidgetKind::TextInput {
-                value: state.insp_name_draft.clone(),
-                placeholder: "Name".into(),
-                focused: true,
-                ime_preedit: state.ime_preedit.clone(),
-            },
-            UiStyle {
-                flex_grow: 1.0,
-                width: Some(0.0),
-                height: Some(FIELD_H),
-                corner_radius: 2.0,
-                border_width: 1.0,
-                border_color: pk::PINK,
-                fill_color: crate::inspector_style::INPUT,
-                text_color: pk::WHITE,
-                text_align: TextAlign::Left,
-                font_size: 12.5,
-                pad: Some([5.0, 0.0, 4.0, 0.0]),
-                ..Default::default()
-            },
-        );
+    } else if state.focused_input == FocusedInput::InspectorName && state.name_edit.inspector_target.is_none_or(|target| target == e) {
+        let inp = crate::name_edit::field(tree, state, crate::name_edit::INSPECTOR, "Name", w - 106.0, UiStyle {
+            flex_grow: 1.0, width: Some(0.0), height: Some(FIELD_H), corner_radius: 2.0, border_width: 1.0,
+            border_color: pk::PINK, fill_color: crate::inspector_style::INPUT,
+            pad: Some([5.0, 0.0, 4.0, 0.0]), ..Default::default()
+        });
         tree.add_child(hdr, inp);
     } else {
         let field = field_box(tree, "InspEntityName", state.hovered == "InspEntityName");

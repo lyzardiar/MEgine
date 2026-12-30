@@ -320,6 +320,7 @@ pub struct EditorState {
     pub cam_distance: f32,
 
     pub focused_input: FocusedInput,
+    pub(crate) name_edit: crate::name_edit::NameEdit,
     pub hierarchy_search: String,
     pub(crate) scene_references: Option<crate::asset_db::scene_refs::Results>,
     pub asset_search: String,
@@ -695,6 +696,7 @@ impl EditorState {
             collapsed_nodes: HashSet::new(),
             hidden_entities: HashSet::new(),
             locked_entities: HashSet::new(),
+            name_edit: Default::default(),
             rename_entity: None,
             rename_draft: String::new(),
             rename_asset_path: None,

@@ -222,7 +222,7 @@ impl EditorInputController {
             return;
         }
         if crate::code_editor::motion(state, tree, self.cursor_px) { return; }
-        if crate::inspector_2d::text_edit::motion(state, tree, self.cursor_px) { return; }
+        if crate::name_edit::motion(state, tree, self.cursor_px) || crate::inspector_2d::text_edit::motion(state, tree, self.cursor_px) { return; }
         if crate::project_panel::marquee::motion(tree, state, self.cursor_px) { return; }
         // Do not route a captured Scene drag to the Game viewport under the pointer.
         if let Some(ActiveDrag::Rect(drag @ crate::rect_tool::RectDrag::Sprite { .. })) = &self.active_drag {

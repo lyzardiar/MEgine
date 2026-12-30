@@ -449,30 +449,12 @@ fn build_zoom_controls(tree: &mut UiTree, state: &EditorState, foot: UiNodeId) {
     tree.add_child(foot, gb);
 }
 
-fn spawn_asset_rename_input(tree: &mut UiTree, state: &EditorState, fixed_w: Option<f32>) -> UiNodeId {
-    tree.spawn(
-        "ProjRenameInput",
-        WidgetKind::TextInput {
-            value: state.asset_rename_draft.clone(),
-            placeholder: "AssetName".into(),
-            focused: true,
-            ime_preedit: state.ime_preedit.clone(),
-        },
-        UiStyle {
-            flex_grow: if fixed_w.is_none() { 1.0 } else { 0.0 },
-            width: Some(fixed_w.unwrap_or(0.0)),
-            height: Some(18.0),
-            corner_radius: 3.0,
-            border_width: 1.0,
-            border_color: pk::PINK,
-            fill_color: pk::INPUT,
-            text_color: pk::WHITE,
-            text_align: if fixed_w.is_some() { TextAlign::Center } else { TextAlign::Left },
-            font_size: 11.5,
-            pad: Some([4.0, 0.0, 4.0, 0.0]),
-            ..Default::default()
-        },
-    )
+fn spawn_asset_rename_input(tree: &mut UiTree, state: &EditorState, fixed_w: Option<f32>, width: f32) -> UiNodeId {
+    crate::name_edit::field(tree, state, crate::name_edit::PROJECT, "AssetName", width - 8.0, UiStyle {
+        flex_grow: if fixed_w.is_none() { 1.0 } else { 0.0 },
+        width: Some(fixed_w.unwrap_or(0.0)), height: Some(18.0), corner_radius: 3.0, border_width: 1.0,
+        border_color: pk::PINK, fill_color: pk::INPUT, pad: Some([4.0, 0.0, 4.0, 0.0]), ..Default::default()
+    })
 }
 
 fn row_icon(tree: &UiTree, row: UiNodeId) -> Option<UiNodeId> {
@@ -480,14 +462,14 @@ fn row_icon(tree: &UiTree, row: UiNodeId) -> Option<UiNodeId> {
         .find(|id| tree.get(*id).is_some_and(|node| matches!(node.kind, WidgetKind::Icon { .. })))
 }
 
-fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &DiskAssetEntry, focused_panel: bool) -> UiNodeId {
+fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &DiskAssetEntry, focused_panel: bool, width: f32) -> UiNodeId {
     let id = format!("ProjItem_{i}");
     let (glyph, color) = asset_icon(entry, false);
     if state.focused_input == FocusedInput::ProjectRename && state.rename_asset_path.as_ref() == Some(&entry.path) {
         let row = kit::row(tree, &id, ROW_H, 6.0, [24.0, 10.0]);
         let icon = kit::icon(tree, format!("{id}::ic"), glyph, 14.0, color);
         let _ = thumbnails::attach(tree, icon, i, entry, 18.0, 0.0);
-        let input = spawn_asset_rename_input(tree, state, None);
+        let input = spawn_asset_rename_input(tree, state, None, width - 54.0);
         tree.add_child(row, icon);
         tree.add_child(row, input);
         return row;
@@ -661,7 +643,7 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
     }
     tree.add_child(tile, thumb);
     if renaming {
-        let inp = spawn_asset_rename_input(tree, state, Some(z + 12.0));
+        let inp = spawn_asset_rename_input(tree, state, Some(z + 12.0), z + 12.0);
         tree.add_child(tile, inp);
     } else {
         let width = z + 12.0;

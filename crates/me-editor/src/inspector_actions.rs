@@ -272,9 +272,11 @@ pub fn handle_inspector_command(
             return true;
         }
         "InspEntityName" => {
+            if state.focused_input == FocusedInput::InspectorName { return true; }
             if let &[e] = state.inspected_entities() && !state.locked_entities.contains(&e.to_bits()) {
                 state.insp_name_draft = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_default();
-                state.focused_input = FocusedInput::InspectorName;
+                crate::name_edit::begin(state, FocusedInput::InspectorName);
+                state.name_edit.inspector_target = Some(e);
             }
             return true;
         }
@@ -531,7 +533,7 @@ pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let new_name = state.insp_name_draft.trim().to_owned();
     let &[e] = state.inspected_entities() else { return };
-    if state.locked_entities.contains(&e.to_bits()) { return; }
+    if state.name_edit.inspector_target != Some(e) || state.locked_entities.contains(&e.to_bits()) { return; }
     if new_name.is_empty() || app.world.get::<SceneName>(e).is_some_and(|name| name.0 == new_name) {
         return;
     }

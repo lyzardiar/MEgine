@@ -82,6 +82,6 @@ fn project_grid_caption_real_tile_keeps_accessible_name_search_and_rename() {
     state.selected_asset = Some(path);
     state.begin_rename_selected_asset();
     let edit = build(&state);
-    assert!(edit.iter().any(|(_, n)| n.name == "ProjRenameInput"
+    assert!(edit.iter().any(|(_, n)| n.name == "ProjRenameInput::value"
         && matches!(&n.kind, WidgetKind::TextInput { value, .. } if value == name)));
 }

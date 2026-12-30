@@ -1,7 +1,7 @@
-use super::{EditorKeyInput, push_text, shortcuts::focus_panel, text::commit_project_rename};
+use super::{EditorKeyInput, push_text, shortcuts::focus_panel};
 use crate::control_actions::set_view_mode;
 use crate::controls::{ActiveDrag, EditorInputController};
-use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
+use crate::inspector_actions::commit_inspector_number;
 use crate::panels::hierarchy_search;
 use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu};
 use crate::tool_state::{frame_debugger_actions as frame_debugger, frame_debugger_graph_actions as frame_debugger_graph};
@@ -130,6 +130,15 @@ impl EditorInputController {
         }
         if crate::external_project_ui::key(input, self.modifiers, state, app) {
             state.input_actions.consume_owned_key(&input);
+            return;
+        }
+        if state.open_menu == OpenMenu::None && state.active_modal == ActiveModal::None && !state.game_capture_owned()
+            && crate::name_edit::key(state, app, input, self.modifiers) {
+            state.input_actions.consume_owned_key(&input);
+            if let Some(code) = input.code {
+                if !input.pressed { self.editor_shortcut_keys.remove(&code); }
+                else if crate::name_edit::id(state.focused_input).is_none() { self.editor_shortcut_keys.insert(code); }
+            }
             return;
         }
         let EditorKeyInput { code, pressed, repeat, text } = input;
@@ -561,9 +570,7 @@ impl EditorInputController {
                         FocusedInput::CodeEditor => {}
                         FocusedInput::AgentPrompt => {}
                         FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); hierarchy_search::reset_scroll(state); }
-                        FocusedInput::HierarchyRename => { state.rename_draft.pop(); }
-                        FocusedInput::ProjectRename => { state.asset_rename_draft.pop(); }
-                        FocusedInput::InspectorName => { state.insp_name_draft.pop(); }
+                        FocusedInput::HierarchyRename | FocusedInput::ProjectRename | FocusedInput::InspectorName => {}
                         FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas if std::mem::take(&mut state.canvas_replace_draft) => state.numeric_draft.clear(),
                         FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => { state.numeric_draft.pop(); }
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
@@ -579,9 +586,6 @@ impl EditorInputController {
                         FocusedInput::AgentPrompt => {
                             if !repeat && !shift && !ctrl && !alt && !modifiers.super_key && state.ime_preedit.is_empty() && state.dock.is_tab_active("copilot") { state.send_agent_draft(app, renderer); }
                         }
-                        FocusedInput::HierarchyRename => state.commit_rename(app),
-                        FocusedInput::ProjectRename => commit_project_rename(state, app),
-                        FocusedInput::InspectorName => commit_inspector_name(state, app),
                         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
                         FocusedInput::InspectorCanvas => { if !crate::inspector_2d::inspector_sprite_shape_2d::fields::blocks_submit(state) && !crate::nav_actions::finish_field(state, app, true) { crate::inspector_2d_actions::commit_field(state, app); } }
                         _ => state.focused_input = FocusedInput::None,

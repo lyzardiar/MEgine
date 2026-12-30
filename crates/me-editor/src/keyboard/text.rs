@@ -13,7 +13,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::modal_windows::blocks_workspace(state) { return; }
     if crate::state::tag_layers::insert(state, s) { return; }
     if crate::inspector_panel::data_asset::text(state, s) || crate::physics_material_2d::asset::text(state, s) { return; }
-    if crate::component_search::text(state, s) { return; }
+    if crate::component_search::text(state, s) || crate::name_edit::insert(state, s) { return; }
     if crate::external_project_ui::text(state, s) { return; }
     if crate::inspector_2d::sprite_browser::insert(state, s) { return; }
     if crate::inspector_2d::adaptive::text(state, s) { return; }
@@ -40,9 +40,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::CodeEditor => crate::code_editor::insert(state, s),
         FocusedInput::AgentPrompt => crate::code_editor::assistant::insert_prompt(state, s),
         FocusedInput::HierarchySearch => { state.hierarchy_search.push_str(s); hierarchy_search::reset_scroll(state); }
-        FocusedInput::HierarchyRename => state.rename_draft.push_str(s),
-        FocusedInput::ProjectRename => state.asset_rename_draft.push_str(s),
-        FocusedInput::InspectorName => state.insp_name_draft.push_str(s),
+        FocusedInput::HierarchyRename | FocusedInput::ProjectRename | FocusedInput::InspectorName => {}
         FocusedInput::InspectorCanvas => {
             if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
             state.numeric_draft.push_str(s);
@@ -73,7 +71,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
     }
 }
 
-pub(super) fn commit_project_rename(state: &mut EditorState, app: &mut App) {
+fn commit_project_rename(state: &mut EditorState, app: &mut App) {
     let source = state.rename_asset_path.clone();
     if state.commit_asset_rename() && let Some((source, path)) = source.zip(state.selected_asset.clone()) {
         crate::asset_db::relocation::refresh_live(state, app, &source, &path, path.is_dir());
@@ -81,6 +79,20 @@ pub(super) fn commit_project_rename(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::name_edit::id(state.focused_input).is_some() {
+        if crate::name_edit::unchanged(state) {
+            crate::name_edit::cancel(state);
+        } else {
+            match state.focused_input {
+                FocusedInput::HierarchyRename => state.commit_rename(app),
+                FocusedInput::ProjectRename => commit_project_rename(state, app),
+                FocusedInput::InspectorName => commit_inspector_name(state, app),
+                _ => unreachable!(),
+            }
+            crate::name_edit::clear(state);
+        }
+        return;
+    }
     if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref().is_some_and(crate::lighting_panel::probe::is_field) {
         commit_inspector_number(state, app);
         crate::lighting_panel::probe::clear_field(state);
@@ -106,9 +118,6 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     if crate::rig_3d::finish_field(state, app, false) || crate::inspector_components::physics_3d::commit_field(state, app, false) { return; }
     if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {
-        FocusedInput::HierarchyRename => state.commit_rename(app),
-        FocusedInput::ProjectRename => commit_project_rename(state, app),
-        FocusedInput::InspectorName => commit_inspector_name(state, app),
         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
         FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::commit_draft(state, app),

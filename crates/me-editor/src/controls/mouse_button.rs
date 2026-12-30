@@ -97,6 +97,7 @@ impl EditorInputController {
         if button != MouseButton::Right && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
             return;
         }
+        if crate::name_edit::pointer(state, app, tree, self.cursor_px, button, btn_state.is_pressed(), self.modifiers.shift_key()) { return; }
         if button == MouseButton::Left && crate::inspector_2d::text_edit::pointer_boundary(
             state, app, tree, self.cursor_px, btn_state.is_pressed(),
         ) { return; }

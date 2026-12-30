@@ -302,7 +302,7 @@ impl EditorState {
         } else if let Some((ext, _)) = authored::format(p).filter(|_| p.is_file()) {
             name[..name.len() - ext.len()].to_owned()
         } else if crate::localization_actions::is_table(p) { crate::localization_actions::table_stem(&name).to_owned() } else if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
-        self.focused_input = FocusedInput::ProjectRename;
+        crate::name_edit::begin(self, FocusedInput::ProjectRename);
     }
 
     /// Commit inline F2 through the same paired move used by Project drag and drop.
