@@ -285,6 +285,122 @@ mod tests {
         }
     }
 
+    struct CharacterComponentModule;
+
+    impl ScriptSourceLoader for CharacterComponentModule {
+        fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
+            let source = if path.ends_with("reject.js") { r#"
+                import { Behaviour, CharacterController3D } from '@mengine/sdk';
+                export default class Reject extends Behaviour {
+                    static __mengine_component = true;
+                    onAwake() {
+                        this.getComponent(CharacterController3D).move([4,0,0]);
+                        throw Error('discard SDK move');
+                    }
+                }
+            "# } else { r#"
+                import { Behaviour, CharacterController3D } from '@mengine/sdk';
+                const type = CharacterController3D;
+                function mounted(object) {
+                    const value = object.getComponent(type);
+                    const list = object.getComponents(type);
+                    if (!(value instanceof type) || list.length !== 1 || !(list[0] instanceof type) ||
+                        value.gameObject !== object || list[0].gameObject !== object || object.getComponent(type, 1) !== null) throw Error('mounted controller');
+                    return value;
+                }
+                function missing(object) {
+                    if (object.getComponent(type) !== null || object.getComponents(type).length !== 0) throw Error('missing controller');
+                }
+                export default class Probe extends Behaviour {
+                    static __mengine_component = true;
+                    #step = 0;
+                    onAwake() {
+                        this.own = mounted(this.gameObject);
+                        if (this.getComponent(type)?.gameObject !== this.gameObject || this.getComponents(type).length !== 1) throw Error('behaviour lookup');
+                        const sibling = name => this.gameObject.parent.children.find(child => child.name === name);
+                        this.external = sibling('external');
+                        this.other = mounted(this.external);
+                        mounted(sibling('disabled'));
+                        missing(sibling('plain'));
+                        let constructed = false;
+                        try { new CharacterController3D(this.gameObject); constructed = true; } catch (_) {}
+                        let reassigned = false;
+                        try { this.own.gameObject = this.external; reassigned = true; } catch (_) {}
+                        if (constructed || reassigned || this.own.gameObject !== this.gameObject) throw Error('controller ownership');
+                        this.own.move([0.25,0,0]);
+                        this.other.move([0.5,0,0]);
+                        if (this.own.getMovement() !== null || this.other.getMovement() !== null) throw Error('movement at startup');
+                        this.ctx.log.info('SDK controller startup');
+                    }
+                    onFixedUpdate() {
+                        if (++this.#step === 1) {
+                            if (this.own.getMovement() !== null || this.other.getMovement() !== null) throw Error('movement before physics');
+                            this.ctx.log.info('SDK controller first step');
+                        } else if (this.#step === 2) {
+                            const own = this.own.getMovement();
+                            const other = this.other.getMovement();
+                            if (!own || !other || Math.abs(own.translation[0] - 0.25) > 1e-4 ||
+                                Math.abs(other.translation[0] - 0.5) > 1e-4 || !Object.isFrozen(other.translation)) throw Error('previous movement');
+                            this.ctx.log.info('SDK controller previous step');
+                        } else {
+                            missing(this.gameObject);
+                            missing(this.external);
+                            this.ctx.log.info('SDK controller removed');
+                        }
+                    }
+                }
+            "# };
+            Ok(LoadedScriptModule { module_specifier: path.into(), source_map_v3: None, content_blake3: [0; 32], executable_js: source.into() })
+        }
+    }
+
+    #[test]
+    fn character_controller_component_quickjs_lookup_and_move_transaction() {
+        use crate::SceneName;
+        use me_ecs::ParentEntity;
+        use me_physics::CharacterController3D;
+
+        for mode in [ScriptSessionMode::Editor, ScriptSessionMode::Player] {
+            let mut app = App::new();
+            app.add_plugin(PhysicsPlugin).add_plugin(ScriptPlugin);
+            let root = app.world.spawn(LocalTransform::IDENTITY).id();
+            let body = || RigidBody3D { kind: BodyKind::KinematicPosition, ..Default::default() };
+            let actor = app.world.spawn((ParentEntity(root), Collider3D::default(), body(), CharacterController3D::default(),
+                ScriptComponents::from_slots(vec![
+                    ScriptSlot { slot_id: 1, script_path: "assets/controller.js".into(), ..Default::default() },
+                    ScriptSlot { slot_id: 2, script_path: "assets/reject.js".into(), ..Default::default() },
+                ], 3))).id();
+            let external = app.world.spawn((ParentEntity(root), SceneName("external".into()), Collider3D::default(), body(),
+                CharacterController3D::default(), LocalTransform::from_translation(Vec3::X * 8.0))).id();
+            app.world.spawn((ParentEntity(root), SceneName("disabled".into()), CharacterController3D { enabled: false, ..Default::default() }));
+            app.world.spawn((ParentEntity(root), SceneName("plain".into()), LocalTransform::IDENTITY));
+
+            let options = match mode {
+                ScriptSessionMode::Editor => ScriptSessionOptions::editor(".", None),
+                ScriptSessionMode::Player => ScriptSessionOptions::player(".", None),
+            };
+            let mut options = options.with_adapter(SceneScriptHost);
+            options.loader = Some(Arc::new(CharacterComponentModule));
+            begin_play_session(&mut app.world, options).unwrap();
+            let startup = logs(&mut app.world);
+            let host = app.world.non_send::<ScriptHost>();
+            let status = host.slot_status(actor, 2).unwrap();
+            assert!(status.fault.as_ref().is_some_and(|fault| fault.message.contains("discard SDK move")), "{status:?}");
+            assert!(startup.iter().any(|message| message == "SDK controller startup"), "{startup:?}");
+            assert_eq!(app.world.get::<LocalTransform>(actor).unwrap().translation, [0.0; 3]);
+            app.tick_fixed_once();
+            assert_eq!(logs(&mut app.world), ["SDK controller first step"]);
+            assert!((app.world.get::<LocalTransform>(actor).unwrap().translation[0] - 0.25).abs() < 1e-4);
+            assert!((app.world.get::<LocalTransform>(external).unwrap().translation[0] - 8.5).abs() < 1e-4);
+            app.tick_fixed_once();
+            assert_eq!(logs(&mut app.world), ["SDK controller previous step"]);
+            app.world.entity_mut(actor).remove::<CharacterController3D>();
+            assert!(app.world.despawn(external));
+            app.tick_fixed_once();
+            assert_eq!(logs(&mut app.world), ["SDK controller removed"]);
+        }
+    }
+
     #[test]
     fn pst_05_physics_callbacks_read_the_completed_particle_step() {
         use me_vfx::{ParticleBurst, ParticleSystem2D, begin_particle_script_emit_session_2d, initialize_particle_simulation_2d};

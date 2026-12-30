@@ -21,8 +21,22 @@ export class Transform {
     set scale(value) { this.local = { ...this.local, scale: value }; }
 }
 
+const characterControllerKey = Symbol();
+export class CharacterController3D {
+    #object;
+    constructor(object, key) {
+        if (key !== characterControllerKey) throw new TypeError("Obtain CharacterController3D through getComponent");
+        this.#object = object;
+        Object.freeze(this);
+    }
+    get gameObject() { return this.#object; }
+    move(displacement) { this.#object.ctx.moveCharacter3D(this.#object.entity, displacement); }
+    getMovement() { return this.#object.ctx.getCharacterMovement3D(this.#object.entity); }
+}
+
 export class GameObject {
     #host;
+    #characterController;
     constructor(entity, host) {
         this.#host = host;
         this.entity = Object.isFrozen(entity) ? entity : Object.freeze({ lo: entity.lo, hi: entity.hi });
@@ -42,9 +56,17 @@ export class GameObject {
     getComponents(type) {
         if (typeof type !== "function") throw new TypeError("Expected a component constructor");
         if (type === Transform) return [this.transform];
+        if (type === CharacterController3D) {
+            const controller = this.getComponent(type);
+            return controller === null ? [] : [controller];
+        }
         return this.#host.components(this.entity).filter(value => value instanceof type);
     }
     getComponent(type, slotId) {
+        if (type === CharacterController3D) {
+            if (slotId !== undefined || !this.ctx.hasCharacterController3D(this.entity)) return null;
+            return this.#characterController ??= new CharacterController3D(this, characterControllerKey);
+        }
         return this.getComponents(type).find(value => slotId === undefined || value.slotId === slotId) ?? null;
     }
     destroy() { return this.ctx.destroyEntity(this.entity); }

@@ -40,7 +40,7 @@ fn conflicting_edits_report_a_source_position() {
 
 #[test]
 fn behaviour_typescript_get_component_resolves_value_classes() {
-    let source = r#"import { Behaviour, component, serializeField } from "@mengine/sdk";
+    let source = r#"import { Behaviour, CharacterController3D, component, serializeField } from "@mengine/sdk";
         import Door from "./Door.ts";
         import { Type as Imported } from "./Other.ts";
         class Local {}
@@ -49,6 +49,8 @@ fn behaviour_typescript_get_component_resolves_value_classes() {
                 const door = this.getComponent<Door>();
                 const imported = this.gameObject.getComponent<Imported>(/* empty */);
                 const local = (() => this.getComponent<Local>())();
+                const controller = this.getComponent<CharacterController3D>();
+                const objectController = this.gameObject.getComponent<CharacterController3D>();
                 const explicit = this.getComponent(Door);
                 const custom = fake.getComponent<Door>();
                 const dynamic = function() { return this.getComponent<Door>(); };
@@ -59,6 +61,8 @@ fn behaviour_typescript_get_component_resolves_value_classes() {
     assert!(compact.contains("constdoor=this.getComponent(Door);"), "{js}");
     assert!(compact.contains("this.gameObject.getComponent(Imported/*empty*/);"), "{js}");
     assert!(compact.contains("()=>this.getComponent(Local)"), "{js}");
+    assert!(compact.contains("constcontroller=this.getComponent(CharacterController3D);"), "{js}");
+    assert!(compact.contains("constobjectController=this.gameObject.getComponent(CharacterController3D);"), "{js}");
     assert!(compact.contains("constexplicit=this.getComponent(Door);"), "{js}");
     assert!(compact.contains("constcustom=fake.getComponent();"), "{js}");
     assert!(compact.contains("returnthis.getComponent();"), "{js}");

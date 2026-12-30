@@ -64,6 +64,44 @@ fn stage(app: &mut App, expected: ScriptReloadStage, slot: Entity) -> ScriptRelo
 }
 
 #[test]
+fn hr_character_controller_lookup_uses_only_live_callbacks() {
+    struct Attached;
+    impl ScriptHostAdapter for Attached {
+        fn has_character_controller_3d(&self, world: &World, entity: Entity) -> bool { world.get::<TestScene>(entity).is_some() }
+    }
+    let project = Project::new();
+    let source = r#"
+        import { Behaviour, CharacterController3D, component } from "@mengine/sdk";
+        @component
+        export default class Motor extends Behaviour {
+            onStart() {}
+            onFixedUpdate() {
+                const motor = this.getComponent<CharacterController3D>();
+                if (!motor || motor !== this.gameObject.getComponent<CharacterController3D>() || motor.getMovement() !== null) throw Error("bad controller");
+                this.ctx.log.info("motor:old");
+            }
+        }
+    "#;
+    project.write("Motor.ts", source);
+    let mut app = app();
+    let actor = spawn(&mut app.world, "actor", 1, slot(1, "Motor.ts"));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(Attached)).unwrap();
+    app.tick_fixed_once();
+    assert_eq!(trace(&mut app.world), ["motor:old"]);
+
+    project.write("Motor.ts", &source.replace("onStart() {}", "onStart() { try { this.getComponent(CharacterController3D); } catch (_) {} }"));
+    observe(&mut app, false);
+    app.tick_fixed_once();
+    stage(&mut app, ScriptReloadStage::Start, actor);
+    assert_eq!(trace(&mut app.world), ["motor:old"]);
+
+    project.write("Motor.ts", &source.replace("motor:old", "motor:new"));
+    observe(&mut app, false);
+    app.tick_fixed_once();
+    assert_eq!(trace(&mut app.world), ["motor:new"]);
+}
+
+#[test]
 fn hr_fixed_boundary_transaction_and_event_dispatch() {
     let project = Project::new();
     project.write("A.js", A);

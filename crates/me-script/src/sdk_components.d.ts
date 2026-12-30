@@ -1,4 +1,5 @@
-export type ComponentConstructor<T extends Component | Transform = Component | Transform> = abstract new (...args: never[]) => T;
+type ComponentInstance = Component | Transform | CharacterController3D;
+export type ComponentConstructor<T extends ComponentInstance = ComponentInstance> = abstract new (...args: never[]) => T;
 
 export declare class Transform {
   constructor(gameObject: GameObject);
@@ -7,6 +8,14 @@ export declare class Transform {
   position: ScriptVec3;
   rotation: ScriptRgba;
   scale: ScriptVec3;
+}
+
+export declare abstract class CharacterController3D {
+  readonly gameObject: GameObject;
+  /** Stage a world-space displacement in the current callback. */
+  move(displacement: Readonly<ScriptVec3>): void;
+  /** Read the most recently completed fixed step, or null before a result is available. */
+  getMovement(): ScriptCharacterMovement3D | null;
 }
 
 export declare class GameObject {
@@ -21,9 +30,9 @@ export declare class GameObject {
   resolve(entity: EntityId): GameObject;
   resolve(entity: EntityId | null | undefined): GameObject | null;
   /** MEngine compiles the zero-argument form on this.gameObject in a decorated Behaviour. */
-  getComponent<T extends Component | Transform>(): T | null;
-  getComponent<T extends Component | Transform>(type: ComponentConstructor<T>, slotId?: number): T | null;
-  getComponents<T extends Component | Transform>(type: ComponentConstructor<T>): T[];
+  getComponent<T extends ComponentInstance>(): T | null;
+  getComponent<T extends ComponentInstance>(type: ComponentConstructor<T>, slotId?: number): T | null;
+  getComponents<T extends ComponentInstance>(type: ComponentConstructor<T>): T[];
   destroy(): ScriptEntityCommandResult;
 }
 
@@ -35,9 +44,9 @@ export declare abstract class Component {
   readonly transform: Transform;
   readonly ctx: ScriptContext;
   /** MEngine compiles the zero-argument form on this in a decorated Behaviour. */
-  getComponent<T extends Component | Transform>(): T | null;
-  getComponent<T extends Component | Transform>(type: ComponentConstructor<T>, slotId?: number): T | null;
-  getComponents<T extends Component | Transform>(type: ComponentConstructor<T>): T[];
+  getComponent<T extends ComponentInstance>(): T | null;
+  getComponent<T extends ComponentInstance>(type: ComponentConstructor<T>, slotId?: number): T | null;
+  getComponents<T extends ComponentInstance>(type: ComponentConstructor<T>): T[];
 }
 
 export declare class Behaviour extends Component {

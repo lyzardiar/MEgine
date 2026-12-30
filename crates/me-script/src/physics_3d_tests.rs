@@ -15,6 +15,7 @@ fn physics_3d_sdk_keeps_mask_overloads_hooks_and_canvas_fill() {
     assert!(global.contains(target_mask) && context.contains(target_mask) && context.contains(owner_mask) && !global.contains(owner_mask));
     let target_move = "moveCharacter3D(target: EntityId | null, displacement: Readonly<ScriptVec3>): void;";
     let owner_move = "moveCharacter3D(displacement: Readonly<ScriptVec3>): void;";
+    assert!(global.contains("hasCharacterController3D(target?: EntityId | null): boolean;"));
     assert!(global.contains(target_move) && context.contains(target_move) && context.contains(owner_move) && !global.contains(owner_move));
     assert!(global.contains("options?: ScriptShapeQueryOptions3D): ScriptShapeCastHit3D | null;") && global.contains("options?: ScriptShapeQueryOptions3D): readonly ScriptOverlapHit3D[];"));
     for (name, event_type) in [("CollisionEnter", "Collision"), ("CollisionExit", "Collision"), ("TriggerEnter", "Trigger"), ("TriggerExit", "Trigger")] {
@@ -135,6 +136,37 @@ fn physics_3d_raycast_ctx_and_me_filter_high_bits_and_stage_mask_transactions() 
     assert_eq!(app.world.get::<TestCollider3D>(owner).unwrap().mask, 0);
     app.tick(0.0);
     assert_eq!(trace(&mut app.world), ["batch checked"]);
+}
+
+#[test]
+fn physics_3d_character_controller_rejects_invalid_displacements_atomically() {
+    struct Controller;
+    impl ScriptHostAdapter for Controller {
+        fn has_character_controller_3d(&self, _: &World, _: Entity) -> bool { true }
+        fn apply_runtime_command(&self, _: &mut World, _: Entity, _: ScriptRuntimeCommand) { panic!("invalid move was published"); }
+    }
+    let project = Project::new();
+    project.write("assets/motor.js", r#"
+        import { Behaviour, CharacterController3D } from "@mengine/sdk";
+        export default class Motor extends Behaviour {
+            static __mengine_component = true;
+            onCanvasClick() {
+                const motor = this.getComponent(CharacterController3D);
+                motor.move([1,0,0]);
+                for (const invalid of [[1,2], [1,2,3,4], [NaN,0,0], [0,Infinity,0], [0,0,1e40]]) {
+                    try { motor.move(invalid); } catch (error) { if (error instanceof RangeError) continue; throw error; }
+                    throw Error("invalid displacement accepted");
+                }
+                this.ctx.log.info("all invalid moves rejected");
+            }
+        }
+    "#);
+    let mut app = app();
+    let owner = app.world.spawn((LocalTransform::IDENTITY, ScriptComponents::from_slots(vec![slot(1, "assets/motor.js")], 2))).id();
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(Controller)).unwrap();
+    call_canvas_entity_click(&mut app.world, owner, 1);
+    assert!(logs(&mut app.world).iter().any(|log| log.message == "all invalid moves rejected"));
+    assert!(app.world.non_send::<ScriptHost>().slot_status(owner, 1).unwrap().fault.is_some());
 }
 
 #[test]
