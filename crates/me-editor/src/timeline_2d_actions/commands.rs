@@ -253,6 +253,7 @@ fn choice(name: &str, state: &mut EditorState, app: &mut App) -> bool {
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::timeline_panel::preview::group_command(name, state, app) { return true; }
     if events::has_field_focus(state) && !state.is_playing
         && (name.contains("Tl2d") || name.starts_with("Anim2dEvent")) { events::finish_input(state); }
     if name == "Btn_Tl2dLegacy" { state.anim2d.legacy = true; state.anim2d.exit_preview(); return true; }
