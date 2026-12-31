@@ -1,0 +1,180 @@
+//! Viewport scene preparation and headless Game capture helpers for `EditorCompositor`.
+
+use super::{
+    CanvasPreview, CanvasResources, EditorCompositor, ExtractedScene, GameParticleCameraStats3D,
+    PaintOutput, project_maps,
+};
+
+impl EditorCompositor {
+    fn prepare_virtual_camera_preview(&mut self, app: &me_app::App, state: &crate::state::EditorState, paint: &PaintOutput) {
+        self.virtual_camera_preview = paint.viewports.iter().find(|slot| slot.view_id == crate::inspector_virtual_camera_2d::VIEW_ID)
+            .and_then(|slot| crate::inspector_virtual_camera_2d::preview_view(app, state).and_then(|(base, [x, y, half])| {
+                let mut scene = app.world.get_resource::<ExtractedScene>()?.clone();
+                let mut camera = *app.world.get::<me_render::Camera3D>(base)?;
+                let mut pose = me_base::Affine3A::from_mat4(app.world.get::<me_ecs::WorldTransform>(base)?.to_mat4());
+                pose.translation.x = x as f32;
+                pose.translation.y = y as f32;
+                camera.orthographic_size = half as f32;
+                camera.pixel_perfect_2d = None;
+                scene.camera = me_render::ExtractedCamera::from_component(&camera, &me_ecs::WorldTransform::from_affine(pose), slot.rect.width / slot.rect.height.max(1.0), None);
+                Some(scene)
+            }));
+    }
+
+    pub(crate) fn prepare_color_wheel(&mut self, app: &me_app::App, state: &crate::state::EditorState, paint: &PaintOutput) {
+        if paint.viewports.iter().any(|s| crate::color_picker::gpu::slot(s.view_id)) {
+            let wheel = self.color_wheel.get_or_insert_with(|| crate::color_picker::gpu::Painter::new(&self.gpu, self.output_format));
+            if let Some((color, hsv)) = state.external_projects.color_wheel() {
+                wheel.color = color;
+                wheel.hsv = hsv;
+                wheel.hsv_tracks = false;
+                return;
+            }
+            wheel.color = crate::color_picker::current_color(app, state);
+            wheel.hsv = state.color_wheel.hsv(wheel.color);
+            wheel.hsv_tracks = state.color_wheel.hsv_tracks();
+        }
+    }
+
+    pub(crate) fn prepare_views(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        state.sync_environment_hdr(&mut self.scene_renderer);
+        state.sync_reflection_probe(app, &mut self.scene_renderer);
+        self.project_thumbnails.revision = state.asset_index_revision;
+        self.project_thumbnails.set_project_root(&state.project_root);
+        self.project_thumbnails.set_disk_cache(state.asset_refresh.native);
+        self.project_thumbnails.anticipate(state);
+        self.surface_preview.prepare(&self.gpu, state, self.output_format);
+        self.prepare_color_wheel(app, state, paint);
+        self.prepare_virtual_camera_preview(app, state, paint);
+        state.sync_lod_scene_preview(app);
+        use crate::profiler_cpu::{Scope, measure};
+        let skin_changed = measure(Scope::ModelSync, || state.sync_skinning_3d(app, Some(&mut self.scene_renderer)));
+        let textures_changed = measure(Scope::TextureSync, || state.sync_project_textures_with(app, &mut self.scene_renderer, |map, source| !project_maps::owns(map, source)));
+        if skin_changed || textures_changed { app.tick_edit_only(); }
+        measure(Scope::ProjectMaps, || self.project_maps.sync(&mut app.world, state, &mut self.scene_renderer, false));
+        measure(Scope::Navigation, || {
+            if !state.is_playing { me_scene::refresh_navmesh_editor_3d(&mut app.world, &state.project_root, |id| self.scene_renderer.cpu_mesh(id)); }
+            crate::nav_actions::refresh_estimates(app, state, &self.scene_renderer);
+        });
+        if paint.viewports.iter().any(|slot| slot.view_id == 1) { crate::inspector_skinned_3d::sync_preview(state, &mut self.scene_renderer); }
+        self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
+        let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
+        let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
+        self.animation_preview_active = preview;
+        let presented = if preview { self.animation_preview.as_mut().unwrap() } else { &mut *app };
+        if preview { self.preview_maps.sync(&mut presented.world, state, &mut self.scene_renderer, false); }
+        let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
+        let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks);
+        if !preview { self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2); }
+        self.canvas.prepare_swap_thumbnails(app, state, paint);
+        views
+    }
+
+    pub(crate) fn resolved_sprite(&self, reference: &me_render::sprite_assets::SpriteReference) -> Option<me_render::sprite_assets::LoadedSprite> {
+        self.canvas.resolved_sprite(reference)
+    }
+
+    pub(crate) fn sprite_atlas_binding(&self, reference: &me_render::sprite_assets::SpriteReference) -> Option<&me_render::sprite_assets::SpriteAtlasBinding> {
+        self.canvas.sprite_atlas_binding(reference)
+    }
+
+    pub(crate) fn prepare_capture_maps(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState) {
+        self.project_maps.sync(&mut app.world, state, &mut self.scene_renderer, true);
+    }
+
+    pub(crate) fn prepare_viewports(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        state.sync_environment_hdr(&mut self.scene_renderer);
+        state.sync_reflection_probe(app, &mut self.scene_renderer);
+        self.prepare_capture_maps(app, state);
+        self.project_thumbnails.revision = state.asset_index_revision;
+        self.project_thumbnails.set_project_root(&state.project_root);
+        self.project_thumbnails.set_disk_cache(state.asset_refresh.native);
+        self.project_thumbnails.anticipate(state);
+        self.surface_preview.prepare(&self.gpu, state, self.output_format);
+        self.prepare_color_wheel(app, state, paint);
+        self.canvas.sync_adaptive_inspector(app, state, &mut self.scene_renderer);
+        self.prepare_virtual_camera_preview(app, state, paint);
+        state.sync_lod_scene_preview(app);
+        self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
+        let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
+        let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
+        let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, app, state, paint, masks);
+        self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2);
+        views
+    }
+
+    fn attach_particle_gpu_preview(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
+        let game_single = self.canvas.game_screen.as_ref().is_none_or(|screen| screen.plan.mode() == me_render::CameraStackMode2D::Single);
+        self.particle_gpu_preview.prepare(&self.gpu, self.gpu_generation, &mut self.scene_renderer, app, state,
+            [scene, game], game_single, self.lod_draws.is_some());
+    }
+
+    fn prepare_viewports_inner(canvas: &mut CanvasPreview, resources: CanvasResources<'_>, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput,
+        masks: Vec<me_render::sprite_assets::SpriteReference>) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot)
+    {
+        let metrics = crate::game_input::game_viewport_metrics(&app.world);
+        let device_limit = resources.gpu.device.limits().max_texture_dimension_2d;
+        if metrics.texture_limit > device_limit {
+            app.world.insert_resource(crate::game_input::GameViewportMetrics { texture_limit: device_limit, ..metrics });
+        }
+        let particles = canvas.prepare_game_particles_3d(app, state, resources.renderer, paint);
+        if !particles.is_empty() {
+            app.world.insert_resource(crate::game_input::GameParticleDrawFrame3D(particles.clone()));
+        } else { app.world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>(); }
+        use crate::profiler_cpu::{Scope, measure};
+        let (mut scene, mesh, mut game) = measure(Scope::CollectViews, || crate::collect_active_views(app, state, paint));
+        measure(Scope::CanvasPrepare, || canvas.prepare(app, state, paint, [Some(&mut scene), Some(&mut game)], resources, masks, particles));
+        crate::lighting_2d_geometry::sync_textures(state, &mut app.world, canvas);
+        (scene, mesh, game)
+    }
+
+    pub(crate) fn capture_game(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+        self.capture_game_with_particles(app, state, slot).map(|(image, _)| image)
+    }
+
+    pub(crate) fn capture_game_with_particles(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect)
+        -> Result<(image::RgbaImage, Vec<me_render::particle_2d_frame::ParticleEmitterDrawStats2D>), Box<dyn std::error::Error>>
+    {
+        let (scene, w, h) = self.prepare_game_capture(app, state, slot).ok_or("Game viewport unavailable")?;
+        let image = self.capture_prepared_game(&scene, w, h)?;
+        Ok((image, scene.particle_draws_2d.stats().to_vec()))
+    }
+
+    /// Capture the production Game packet and report submissions using the same planned cameras.
+    #[allow(dead_code)] // Used by the Editor 3D particle verification entry point.
+    pub(crate) fn capture_game_with_particles_3d(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect)
+        -> Result<(image::RgbaImage, Vec<GameParticleCameraStats3D>), Box<dyn std::error::Error>>
+    {
+        let (scene, w, h) = self.prepare_game_capture(app, state, slot).ok_or("Game viewport unavailable")?;
+        let row = |entity, frame: Option<me_render::FrameCamera>| GameParticleCameraStats3D {
+            entity, submitted_quads: frame.map_or(0, |camera| scene.particle_draws_3d.submitted_quads_for_frame(&camera)),
+        };
+        let cameras = if let Some(screen) = &self.canvas.game_screen {
+            screen.plan.members().iter().filter_map(|member| Some(row(member.entity()?, member.frame))).collect()
+        } else {
+            scene.active_camera.into_iter().map(|entity| row(entity, self.scene_renderer.frame_camera(&scene, [w, h]))).collect()
+        };
+        Ok((self.capture_prepared_game(&scene, w, h)?, cameras))
+    }
+
+    pub(crate) fn capture_prepared_game(&mut self, scene: &me_render::ExtractedScene, w: u32, h: u32) -> Result<image::RgbaImage, Box<dyn std::error::Error>> {
+        self.capture_prepared_game_with_stats(scene, w, h).map(|(image, _)| image)
+    }
+
+    pub(crate) fn capture_prepared_game_with_stats(&mut self, scene: &me_render::ExtractedScene, w: u32, h: u32)
+        -> Result<(image::RgbaImage, me_render::Frame2dStats), Box<dyn std::error::Error>>
+    {
+        let canvas = me_render::CanvasDraw { primitives: self.canvas.primitives(2), glyph_atlas: Some(&self.canvas_atlas) };
+        let (pixels, stats) = if let Some(screen) = &self.canvas.game_screen {
+            screen.with_draws(scene, canvas.primitives, &self.canvas.game_spans, canvas.glyph_atlas, |input| self.scene_renderer.render_headless_camera_stack_2d(input))?
+        } else { self.scene_renderer.render_headless_capture_with_draws(scene, w, h, canvas)? };
+        let image = image::RgbaImage::from_raw(w, h, pixels).ok_or("Invalid Game readback size")?;
+        Ok((image, stats.frame_2d))
+    }
+
+    pub(crate) fn prepare_game_capture(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, slot: me_ui::UiRect) -> crate::ViewportSceneSlot {
+        let mut paint = PaintOutput::default();
+        paint.viewports.push(me_ui::paint::ViewportSlotRect { view_id: 2, rect: slot });
+        self.prepare_views(app, state, &paint).2
+    }
+}
