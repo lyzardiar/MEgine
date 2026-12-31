@@ -22,6 +22,7 @@ pub(crate) struct HostBridge {
     audio_owner: std::sync::Arc<()>,
     pub(in crate::host_api) current: Rc<RefCell<Option<Invocation>>>,
     pub(crate) asset_reads: Rc<RefCell<crate::asset_reads::Queue>>,
+    pub(crate) timer_callbacks: Rc<RefCell<crate::mailbox::Callbacks>>,
     pub(crate) async_loads: Rc<RefCell<crate::async_load::Queue>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::host_api) read_only: Rc<Cell<bool>>,
@@ -197,6 +198,11 @@ impl HostBridge {
         }
         if outcome.active_changed || invalidate_snapshot { self.invalidate_snapshot(); }
         outcome
+    }
+
+    pub(crate) fn revoke_slot_work(&self, key: crate::lifecycle::SlotKey) {
+        self.asset_reads.borrow_mut().revoke(key);
+        self.timer_callbacks.borrow_mut().retain(|_, (owner, _)| *owner != key);
     }
 
     pub(crate) fn set_asset_slot(&mut self, key: crate::lifecycle::SlotKey, sources: Option<crate::ScriptAssetSources>, update: u64) {

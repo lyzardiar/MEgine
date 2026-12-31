@@ -24,6 +24,7 @@ impl HostBridge {
         }
         let current = self.current.clone();
         let async_loads = self.async_loads.clone();
+        let timer_callbacks = std::rc::Rc::downgrade(&self.timer_callbacks);
         let async_current = current.clone();
         let read_only = self.read_only.clone();
         let raycast_scope = self.raycast_scope.clone();
@@ -95,7 +96,7 @@ impl HostBridge {
             if super::mail::handles(op_str) {
                 if read_only.get() { return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation")); }
                 let args = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
-                return super::mail::native(&ctx, &current, &raycast_scope, token, op_str, args);
+                return super::mail::native(&ctx, &current, &raycast_scope, &timer_callbacks, token, op_str, args);
             }
             let virtual_list = if op_str.starts_with("virtualList.") { Some(&op_str[12..]) } else { None };
             let nav = virtual_list.is_none() && crate::navigation_api::handles(op_str);
@@ -287,6 +288,9 @@ pub(crate) fn context_object<'js>(ctx: &Ctx<'js>, make: &Function<'js>, token: u
     script_time.set("dt", time.dt)?;
     script_time.set("fixedDt", time.fixed_dt)?;
     script_time.set("elapsed", time.elapsed)?;
+    script_time.set("unscaledDt", time.unscaled_dt)?;
+    script_time.set("unscaledElapsed", time.unscaled_elapsed)?;
+    script_time.set("timeScale", time.scale)?;
     script_time.set("frame", time.frame as f64)?;
     make.call((token, entity_object(ctx, entity)?, slot_id, script_time))
 }

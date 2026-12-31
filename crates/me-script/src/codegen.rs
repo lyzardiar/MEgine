@@ -40,6 +40,8 @@ pub fn generate_sdk_dts(registry: &TypeRegistry) -> String {
 
     out.push_str(include_str!("sdk_behavior.d.ts"));
     out.push('\n');
+    out.push_str(include_str!("sdk_services.d.ts"));
+    out.push('\n');
     out.push_str(include_str!("sdk_components.d.ts"));
     out.push('\n');
     out.push_str(include_str!("sdk_save_slots.d.ts"));

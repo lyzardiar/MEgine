@@ -190,7 +190,9 @@ impl PlaySession {
         let mut retirement_faults = Vec::new();
         for (key, old) in retired.into_iter().rev() {
             let old_vm = self.domains.get_mut(&old.status.generation).map_or(&mut *root, |domain| &mut domain.vm);
-            old_vm.script.host.asset_reads.borrow_mut().revoke(key);
+            old_vm.script.host.revoke_slot_work(key);
+            old_vm.script.host.async_loads.borrow_mut().revoke_slot(key);
+            if let Some(mut mailbox) = world.get_resource_mut::<crate::mailbox::Mailbox>() { mailbox.revoke_callbacks(key); }
             retire_slot(world, adapter.as_ref(), old_vm, diagnostics, key, old, &mut retirement_faults);
         }
         self.release_unused_domains();

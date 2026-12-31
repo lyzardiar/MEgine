@@ -151,3 +151,88 @@ fn mailbox_keeps_queued_work_across_successful_reload_domains() {
     app.tick(0.125);
     assert_eq!(trace(&mut app.world), ["return"]);
 }
+
+#[test]
+fn mailbox_callback_timers_coroutines_and_unscaled_resume() {
+    let project = Project::new();
+    project.write("clock.js", r#"
+        export default {
+            onStart(ctx) {
+                if (ctx.getTimeScale() !== 1 || !ctx.setTimeScale(0.5) || ME.getTimeScale() !== 0.5 || ctx.setTimeScale(Infinity)) throw Error("scale");
+                const canceled = ctx.setTimeout(() => { throw Error("canceled timer ran"); });
+                if (canceled === null || !ME.clearTimeout(canceled) || ctx.clearTimeout(canceled)) throw Error("cancel");
+                this.beats = 0;
+                this.interval = ME.setInterval(function (fresh) {
+                    if (fresh === ctx || fresh.time.dt !== 0.0625 || fresh.time.unscaledDt !== 0.125) throw Error("timer clock");
+                    fresh.log.info("beat" + ++this.beats);
+                    if (this.beats === 2 && !fresh.clearInterval(this.interval)) throw Error("clear interval");
+                }, 62.5);
+                ME.setTimeout(fresh => {
+                    if (fresh.time.dt !== 0 || fresh.time.unscaledDt !== 0.125 || fresh.time.timeScale !== 0) throw Error("pause clock");
+                    if (!fresh.setTimeScale(0.5)) throw Error("resume");
+                    fresh.log.info("resume");
+                }, 250, { unscaled: true });
+                this.coroutine = ctx.startCoroutine(function* (first) {
+                    first.log.info("begin");
+                    const next = yield ME.WaitForSeconds(0.125);
+                    if (next === first || next.time.elapsed !== 0.1875) throw Error("coroutine clock");
+                    next.log.info("end");
+                });
+                const stopped = ctx.startCoroutine(function* () { throw Error("canceled coroutine ran"); });
+                if (!this.interval || !this.coroutine || !stopped?.cancel()) throw Error("schedule");
+            },
+        };
+    "#);
+    let mut app = app();
+    spawn(&mut app.world, "clock", 1, vec![slot(0, "clock.js")]);
+    begin_play_session(&mut app.world, ScriptSessionOptions::player(project.root(), None).with_adapter(TestAdapter)).unwrap();
+    app.tick(0.0);
+    assert!(trace(&mut app.world).is_empty());
+    app.tick(0.125);
+    assert_eq!(trace(&mut app.world), ["beat1", "begin"]);
+    assert!(app.world.resource_mut::<me_app::Time>().set_time_scale(0.0));
+    app.tick(0.125);
+    assert_eq!(trace(&mut app.world), ["resume"]);
+    assert_eq!(app.world.resource::<me_app::Time>().time_scale(), 0.5);
+    app.tick(0.125);
+    assert_eq!(trace(&mut app.world), ["beat2"]);
+    app.tick(0.125);
+    assert_eq!(trace(&mut app.world), ["end"]);
+}
+
+#[test]
+fn mailbox_callback_timer_fault_rolls_back_and_revokes_only_the_owner() {
+    let project = Project::new();
+    project.write("fault.js", r#"
+        export default {
+            onStart(ctx) {
+                ctx.setTimeout(fresh => {
+                    if (!fresh.setTimeScale(0) || fresh.setTimeout(() => { throw Error("stale staged callback"); }) === null) throw Error("stage failed");
+                    throw Error("timer rollback");
+                }, 125);
+                ctx.setTimeout(() => { throw Error("stale committed callback"); }, 250);
+            },
+        };
+    "#);
+    project.write("healthy.js", r#"export default { onStart(ctx) { ctx.setTimeout(fresh => fresh.log.info("healthy"), 125); } };"#);
+    project.write("disabled.js", r#"export default { onStart(ctx) { ctx.setTimeout(() => { throw Error("disabled timer"); }, 250); } };"#);
+    let mut app = app();
+    let owner = spawn(&mut app.world, "fault", 1, vec![slot(0, "fault.js")]);
+    spawn(&mut app.world, "healthy", 2, vec![slot(0, "healthy.js")]);
+    let disabled = spawn(&mut app.world, "disabled", 3, vec![slot(0, "disabled.js")]);
+    begin_play_session(&mut app.world, ScriptSessionOptions::player(project.root(), None).with_adapter(TestAdapter)).unwrap();
+    app.tick(0.0);
+    app.world.get_mut::<ScriptComponents>(disabled).unwrap().slots[0].enabled = false;
+    app.tick(0.125);
+    let messages = trace(&mut app.world);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(messages[0].contains("timer rollback"), "{messages:?}");
+    assert_eq!(messages[1], "healthy");
+    let host = app.world.non_send::<ScriptHost>();
+    assert!(host.slot_status(owner, 0).unwrap().fault.is_some());
+    assert!(host.vm.script.host.timer_callbacks.borrow().is_empty());
+    assert_eq!(app.world.resource::<me_app::Time>().time_scale(), 1.0);
+    app.world.get_mut::<ScriptComponents>(disabled).unwrap().slots[0].enabled = true;
+    app.tick(0.25);
+    assert!(trace(&mut app.world).is_empty());
+}

@@ -23,6 +23,7 @@ fn coordinate_pair(value: &JsValue) -> Option<[f64; 2]> {
 pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
     let current = host.current.clone();
     let async_loads = host.async_loads.clone();
+    let timer_callbacks = std::rc::Rc::downgrade(&host.timer_callbacks);
     let raycast_scope = host.raycast_scope.clone();
     Closure::wrap_aborting(Box::new(move |token: u32, op: String, target: JsValue, value: JsValue, notify: JsValue| {
         if crate::asset_reads::handles(&op) {
@@ -47,7 +48,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             return crate::local_storage::slots::bridge::web(&raycast_scope, &op, target, value);
         }
         if super::mail::handles(&op) {
-            return super::mail::web(&current, &raycast_scope, token, &op, [target, value, notify]);
+            return super::mail::web(&current, &raycast_scope, &timer_callbacks, token, &op, [target, value, notify]);
         }
         if let Some(local) = super::point_velocity_space(&op) {
             let active = current.borrow().as_ref().filter(|invocation| token == 0 || invocation.token == token).map(|invocation| invocation.entity);
@@ -111,6 +112,12 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         if matches!(op.as_str(), "framePacing.getTargetFrameRate" | "framePacing.getVSync") { return Ok(JsValue::NULL); }
         if matches!(op.as_str(), "framePacing.setTargetFrameRate" | "framePacing.setVSync") { return Ok(false.into()); }
+        if op == "getTimeScale" {
+            return Ok(super::time::get_scale(current.borrow().as_ref().unwrap(), &raycast_scope).into());
+        }
+        if op == "setTimeScale" {
+            return Ok(super::time::set_scale(current.borrow_mut().as_mut().unwrap(), target.as_f64()).into());
+        }
         if matches!(op.as_str(), "instantiatePrefab" | "destroyEntity") {
             return object([("ok", false.into()), ("reason", JsValue::from_str("UnsupportedHost"))]);
         }
