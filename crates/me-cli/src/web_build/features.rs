@@ -225,6 +225,7 @@ pub(crate) fn analyze_scene_features<'a>(
                 || row.fixed_joint_3d.is_some()
                 || row.hinge_joint_3d.is_some()
                 || row.collider_material_3d.is_some()
+                || row.ragdoll_3d.is_some()
             {
                 features.insert("physics-3d".to_owned());
             }
@@ -284,6 +285,7 @@ pub(crate) fn analyze_scene_features<'a>(
                 || row.sprite_ik_2d.is_some()
                 || row.timeline_player.is_some()
                 || row.animator_controller.is_some()
+                || row.ragdoll_3d.is_some()
             {
                 features.insert("animation".to_owned());
             }
@@ -430,6 +432,8 @@ const SCRIPT_VFX_TOKENS: &[&str] = &[
     "stopParticles3D",
 ];
 
+const SCRIPT_RAGDOLL_TOKENS: &[&str] = &["enableRagdoll", "disableRagdoll", "applyRagdollImpulse"];
+
 const SCRIPT_ANIMATION_TOKENS: &[&str] = &[
     "setAnimator",
     "fireAnimatorTrigger",
@@ -450,6 +454,10 @@ pub(crate) fn analyze_script_features<'a>(
         }
         if contains_any(source, SCRIPT_PHYSICS_3D_TOKENS) {
             features.insert("physics-3d".to_owned());
+        }
+        if contains_any(source, SCRIPT_RAGDOLL_TOKENS) {
+            features.insert("physics-3d".to_owned());
+            features.insert("animation".to_owned());
         }
         if contains_any(source, SCRIPT_AUDIO_TOKENS) {
             features.insert("audio".to_owned());
@@ -693,6 +701,21 @@ mod tests {
         character.character_controller_3d = Some(Default::default());
         scene.entities.push(character);
         assert!(analyze_project_features([&scene], [], [], 0).contains("physics-3d"));
+    }
+
+    #[test]
+    fn web_auto_retains_ragdoll_scene_and_script_features() {
+        let mut scene = empty_scene();
+        for method in SCRIPT_RAGDOLL_TOKENS {
+            let call = format!("ctx.{method}();");
+            let features = analyze_project_features([&scene], [call.as_str()], [], 0);
+            assert!(["script", "physics-3d", "animation"].iter().all(|&feature| features.contains(feature)), "{method}: {features:?}");
+        }
+        let mut row = empty_entity(1);
+        row.ragdoll_3d = Some(Default::default());
+        scene.entities.push(row);
+        let features = analyze_project_features([&scene], [], [], 0);
+        assert_eq!(features, ["physics-3d".to_owned(), "animation".to_owned()].into_iter().collect());
     }
 
     #[test]

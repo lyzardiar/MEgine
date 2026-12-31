@@ -275,7 +275,7 @@ pub(super) struct NavMeshEditBackup {
     lookup: Option<NavMeshLookup3D>,
 }
 
-pub(crate) fn begin_navigation_play(world: &mut World, project: &Path, editor: bool) {
+pub fn begin_navigation_play(world: &mut World, project: &Path, editor: bool) {
     if editor {
         world.insert_resource(NavMeshEditBackup {
             registry: world.get_resource::<NavMeshRegistry3D>().cloned(),
@@ -290,7 +290,7 @@ pub(crate) fn begin_navigation_play(world: &mut World, project: &Path, editor: b
     refresh_play_navmesh(world);
 }
 
-pub(crate) fn end_navigation_play(world: &mut World) {
+pub fn end_navigation_play(world: &mut World) {
     super::agent::end_nav_agents(world);
     world.remove_resource::<PublishedNavigation3D>();
     if let Some(backup) = world.remove_resource::<NavMeshEditBackup>() {

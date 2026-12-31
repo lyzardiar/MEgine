@@ -3,10 +3,11 @@ use crate::{android_payload::AndroidPayload, audio_mixer_pack::AudioMixerPack, b
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
 use me_ecs::SceneRecordId;
+use me_platform::{MemoryMount, Vfs};
 use me_project::StagingDir;
-use me_scene::{NavMeshLink3D, NavMeshSurface3D, PrefabAsset, PrefabSourceRef, SceneAsset, SceneStatic, SerializedPrefabLink,
-    bake_scene_navmesh_3d, load_scene_bin, save_scene_bin, save_scene_ron};
-use std::{fs, path::{Path, PathBuf}};
+use me_scene::{NavMeshAssetStatus3D, NavMeshLink3D, NavMeshRegistry3D, NavMeshSurface3D, PrefabAsset, PrefabSourceRef, SceneAsset, SceneStatic, SerializedPrefabLink,
+    bake_scene_navmesh_3d, begin_navigation_play, load_scene_bin, restore_scene_from_vfs, save_scene_bin, save_scene_ron};
+use std::{fs, path::{Path, PathBuf}, sync::Arc};
 
 const SCENE: &str = "assets/scenes/Main.mscene.bin";
 const DISABLED: &str = "assets/scenes/Disabled.mscene.bin";
@@ -136,11 +137,21 @@ fn navmesh_package_passes_through_all_platforms_and_prunes_previous_desktop_payl
     let fonts = crate::font_pack::FontPack::collect(&f.project, true, plan.records()).unwrap();
     let manifest = plan.manifest(&web, &fonts, Default::default(), &Default::default(), Profile::Debug).unwrap();
     let manifest: serde_json::Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
-    for path in [MOVED.to_owned(), format!("{MOVED}.meta")] {
+    let mount = Arc::new(MemoryMount::new());
+    for path in [SCENE.to_owned(), MOVED.to_owned(), format!("{MOVED}.meta")] {
         let entry = manifest["files"].as_array().unwrap().iter().find(|entry| entry["path"] == path).unwrap();
         assert_eq!(entry["required"], true);
         assert_eq!(entry["vfs"], true);
+        mount.insert(&path, fs::read(web.join(&path)).unwrap()).unwrap();
     }
+    let mut vfs = Vfs::new();
+    vfs.mount(0, mount);
+    let mut app = me_app::App::new();
+    restore_scene_from_vfs(&mut app.world, &vfs, SCENE).unwrap();
+    begin_navigation_play(&mut app.world, Path::new(""), false);
+    let registry = app.world.resource::<NavMeshRegistry3D>();
+    assert_eq!(registry.status, NavMeshAssetStatus3D::Ready);
+    assert_eq!(registry.active_guid, Some(f.guid));
     let android = f.stage.path().join("android");
     AndroidPayload::preflight(&f.project, None, None).unwrap().stage(&f.project, &android, f.stage.path().join("cache")).unwrap();
     f.assert_payload(&android);
