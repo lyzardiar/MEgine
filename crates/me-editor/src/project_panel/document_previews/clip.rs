@@ -50,10 +50,10 @@ pub(crate) fn sample(clip: &AnimationClip2D, track: &Track2D, tick: f64) -> Opti
     let (rgb, opacity) = (channel(rgb), channel(opacity));
     let TrackValue2D::SpriteFrame(frame) = track.kind.sample_at_tick(tick)? else { return None };
     let mut tint = [1.0; 4];
-    if let Some(TrackValue2D::Rgb(color)) = rgb.and_then(|t| t.kind.sample_at_tick(tick)) {
+    if let Some(TrackValue2D::Rgb(color)) = rgb.and_then(|t| t.sample_value_at_tick(tick, clip.ticks_per_second)) {
         tint[..3].copy_from_slice(&color);
     }
-    if let Some(TrackValue2D::Opacity(alpha)) = opacity.and_then(|t| t.kind.sample_at_tick(tick)) {
+    if let Some(TrackValue2D::Opacity(alpha)) = opacity.and_then(|t| t.sample_value_at_tick(tick, clip.ticks_per_second)) {
         tint[3] = alpha;
     }
     Some((frame, tint))

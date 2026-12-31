@@ -235,11 +235,11 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
             bindings.push((source, target));
         }
         preview.world.insert_resource(TransportTargets { session: p.session, bindings });
-        // Scene serialization intentionally omits renderer-local mesh handles and texture layers.
-        for (&source, &target) in &ids {
-            if let Some(mesh) = author.world.get::<me_render::MeshRenderer>(me_ecs::Entity::from_bits(source)) {
-                preview.world.entity_mut(target).insert(*mesh);
-            }
+    }
+    // Scene serialization intentionally omits renderer-local mesh handles and texture layers.
+    for (&source, &target) in &ids {
+        if let Some(mesh) = author.world.get::<me_render::MeshRenderer>(me_ecs::Entity::from_bits(source)) {
+            preview.world.entity_mut(target).insert(*mesh);
         }
     }
     if let Some(draft) = author.world.get_resource::<me_render::SpriteAdaptivePreview>()

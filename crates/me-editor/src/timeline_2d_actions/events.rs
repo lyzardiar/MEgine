@@ -156,13 +156,14 @@ pub(super) fn clamp_duration(state: &mut EditorState, duration: u32) {
     let index = selected(state).map(|(index, _)| index);
     state.anim2d.edit(|clip| {
         for track in &mut clip.tracks {
-            for tick in track.kind.key_ticks().into_iter().filter(|&tick| tick > duration) { track.kind.move_key(tick, duration); }
+            for tick in track.kind.key_ticks().into_iter().filter(|&tick| tick > duration) { track.move_key(tick, duration); }
         }
         for event in &mut clip.events { event.tick = event.tick.min(duration); }
         clip.duration_ticks = duration;
     });
     if let Some(index) = index { select_index(state, index); }
     else { state.anim2d.seek(state.anim2d.cursor.min(duration)); }
+    if let Some(sel) = &mut state.anim2d.selection && let Some(t) = &mut sel.tick { *t = (*t).min(duration); }
 }
 
 pub(super) fn key(code: KeyCode, control: bool, state: &mut EditorState) -> bool {

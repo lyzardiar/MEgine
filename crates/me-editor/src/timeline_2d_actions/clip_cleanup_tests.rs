@@ -7,7 +7,7 @@ fn malformed(tracks: bool, events: bool) -> String {
     if tracks {
         let mut kind = TrackProperty2D::SpriteOpacity.empty_kind();
         assert!(kind.upsert_key(0, TrackValue2D::Opacity(0.5)));
-        clip.tracks = vec![Track2D { slot: 0, kind }; 2];
+        clip.tracks = vec![Track2D::new(0, kind); 2];
     }
     if events {
         // Two identical invalid events share one diagnostic.

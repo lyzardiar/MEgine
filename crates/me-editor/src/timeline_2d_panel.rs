@@ -3,7 +3,7 @@ mod events_ui;
 mod slice_picker;
 pub(crate) use slice_picker::{attach_picker, thumbnail, thumbnail_id, FIRST_THUMBNAIL, PICKER_THUMBNAIL};
 
-use crate::{inspector_anim2d::{CYAN, MAGENTA, button, field, short}, kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, timeline_2d_actions::{self as tl, curve}};
+use crate::{inspector_anim2d::{CYAN, MAGENTA, button, field, short}, kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, timeline_2d_actions::{self as tl, curve, curve_tangents, generic_props}};
 use crate::timeline_2d_bones as bones;
 use me_anim::anim2d::{AnimationClip2D, Track2D, TrackProperty2D, TrackValue2D};
 use me_app::App;
@@ -103,23 +103,37 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     y += RULER;
     events_ui::lane(tree, root, app, state, clip, y, headers, lane, tick, narrow, read_only);
     y += events_ui::EVENT_ROW;
-    let footer_h = if narrow { 50.0 } else { 26.0 };
-    let content = block(tree, root, "Tl2dTracks", [0.0, y, w, (h - y - footer_h).max(0.0)], pk::CANVAS);
+    let show_tangent_row = curve_tangents::show_footer_row(state, clip);
+    let key_footer_h = if narrow { 50.0 } else { 26.0 };
+    let footer_h = key_footer_h + if show_tangent_row { curve_tangents::FOOTER_ROW } else { 0.0 };
+    let avail_h = (h - y - footer_h).max(0.0);
+    let content = block(tree, root, "Tl2dTracks", [0.0, y, w, avail_h], pk::CANVAS);
     tree.set_style(content, UiStyle { clip_children: true, ..tree.get(content).unwrap().style });
-    let rows = ((h - y - footer_h) / ROW).floor().max(0.0) as usize;
     let model_rows = track_rows(state, app, clip);
-    let scroll = state.anim2d.scroll.min(model_rows.len().saturating_sub(rows.max(1)));
-    for (i, row) in model_rows.into_iter().skip(scroll).take(rows).enumerate() {
-        let top = i as f32 * ROW;
+    let scroll = state.anim2d.scroll.min(model_rows.len().saturating_sub(1));
+    let mut top = 0.0;
+    for row in model_rows.into_iter().skip(scroll) {
+        if top >= avail_h { break; }
+        let mut rh = match row {
+            Lane::Group(_) => ROW,
+            Lane::Track(index, track) => curve_tangents::row_height(state, index, track),
+            Lane::BoneChannel(index, track, _, group) => curve_tangents::bone_channel_height(state, index, track, group),
+        };
+        let remaining = avail_h - top;
+        if rh > remaining && rh > ROW {
+            rh = remaining.clamp(ROW, rh);
+        }
         match row {
             Lane::Group(slot) => group(tree, content, app, state, slot, top, w, headers),
-            Lane::Track(index, track) => track_row(tree, content, app, state, clip, index, track, [top, w, headers, lane]),
-            Lane::BoneChannel(index, track, id, group) => bones::channel(tree, content, state, clip, index, track, id, group, [top, w, headers, lane]),
+            Lane::Track(index, track) => track_row(tree, content, app, state, clip, index, track, [top, w, headers, lane, rh]),
+            Lane::BoneChannel(index, track, id, group) => bones::channel(tree, content, state, clip, index, track, id, group, [top, w, headers, lane, rh]),
         }
+        top += rh;
     }
     let footer_y = (h - footer_h).max(y);
     if !events_ui::footer(tree, root, app, state, clip, w, footer_y, narrow, read_only) {
         footer(tree, root, state, clip, w, footer_y, narrow, read_only);
+        if show_tangent_row { curve_tangents::draw_footer_controls(tree, root, state, clip, w, footer_y + key_footer_h); }
         if narrow { events_ui::key_nav(tree, root, state, clip); }
     }
     root
@@ -178,11 +192,11 @@ fn group(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, sl
     }
 }
 
-fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, [y, w, headers, lane]: [f32; 4]) {
+fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, [y, w, headers, lane, rh]: [f32; 5]) {
     let fault = state.anim2d.diagnostics.iter().find(|diag| diag.key.slot == Some(track.slot) && diag.key.property == Some(track.kind.property())
         && diag.key.kind != Fault::MissingSpriteSlice && Some(diag.key.player) == state.anim2d.owner);
     let color = match fault.map(|d| d.key.kind) { Some(Fault::TargetInactive | Fault::TargetMissing) => pk::MUTED, Some(_) => pk::WARN, None => pk::TEXT };
-    let row = block(tree, parent, &format!("Tl2dRow_{index}"), [0.0, y, w, ROW], if index % 2 == 0 { pk::EDITOR } else { pk::ZEBRA });
+    let row = block(tree, parent, &format!("Tl2dRow_{index}"), [0.0, y, w, rh], if index % 2 == 0 { pk::EDITOR } else { pk::ZEBRA });
     let head = bar(tree, row, &format!("Tl2dHead_{index}"), 0.0, headers);
     let selected = state.anim2d.selection.is_some_and(|key| key.track == index);
     let bone = match track.kind.property() { TrackProperty2D::BonePose2D(id) => Some(id), _ => None };
@@ -190,11 +204,11 @@ fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState
     if let Some(id) = bone {
         bones::header(tree, state, &app.world, head, track, id, headers, selected, unknown);
     } else {
-        let name = format!("{:?}", track.kind.property());
+        let name = generic_props::track_label(track.kind.property());
         button(tree, state, head, &format!("Tl2dTrack_{index}"), &name, if selected { CYAN } else { color });
     }
-    let lane_node = block(tree, row, &format!("Tl2dLane_{index}"), [headers, 0.0, lane + END_GUTTER, ROW], pk::CLEAR);
-    cursor(tree, lane_node, tick_x(clip, state.anim2d.runtime_tick.unwrap_or(state.anim2d.cursor), lane), ROW);
+    let lane_node = block(tree, row, &format!("Tl2dLane_{index}"), [headers, 0.0, lane + END_GUTTER, rh], pk::CLEAR);
+    cursor(tree, lane_node, tick_x(clip, state.anim2d.runtime_tick.unwrap_or(state.anim2d.cursor), lane), rh);
     if unknown && let Some(id) = bone {
         let slot = track.slot;
         let status = bar(tree, row, &format!("Tl2dBoneFault_{slot}_{id}"), 0.0, (w - headers).max(1.0));
@@ -209,8 +223,24 @@ fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState
         let (label, repair) = match diagnostic.key.kind {
             Fault::TargetMissing | Fault::BindingMissing => ("Skipped".into(), None),
             Fault::TargetInactive => ("Paused (Target Inactive)".into(), None),
-            Fault::ComponentMissing if track.kind.property() == TrackProperty2D::LocalTranslation => ("Missing LocalTransform".into(), None),
-            Fault::ComponentMissing => (format!("+ Add {}", tl::component(track.kind.property())), Some(format!("Btn_Tl2dAddMissingComp_{index}"))),
+            Fault::ComponentMissing
+                if matches!(
+                    track.kind.property(),
+                    TrackProperty2D::LocalTranslation
+                        | TrackProperty2D::Generic(
+                            me_anim::anim2d::GenericProperty::LocalScale
+                                | me_anim::anim2d::GenericProperty::LocalRotationZ
+                        )
+                ) => ("Missing LocalTransform".into(), None),
+            Fault::ComponentMissing => {
+                let comp = tl::component(track.kind.property());
+                let target = state.anim2d.owner.and_then(|owner| tl::slot_target(&app.world, owner, track.slot));
+                if target.is_some_and(|e| generic_props::can_add_missing_component(&app.world, e, track.kind.property())) {
+                    (format!("+ Add {comp}"), Some(format!("Btn_Tl2dAddMissingComp_{index}")))
+                } else {
+                    (format!("Missing {comp}"), None)
+                }
+            }
             Fault::UnsupportedTargetProperty if track.slot != 0 => ("Rebind to Child…".into(), Some(format!("Btn_Tl2dRebindChild_{}", track.slot))),
             Fault::UnsupportedTargetProperty => ("Unsupported Canvas Target".into(), None),
             Fault::Overridden => (format!("Select Winner: {}", diagnostic.winner.map_or("Animator", |entity| tl::entity_name(&app.world, entity))),
@@ -223,15 +253,15 @@ fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState
         if let Some(repair) = repair { button(tree, state, status, &repair, &short(&label, (lane / 6.0).max(9.0) as usize), color); }
         else { text(tree, status, "Tl2dStatus::label", &short(&label, (lane / 6.0).max(9.0) as usize), color, None); }
     } else {
-        keys(tree, lane_node, state, clip, index, track, lane, selected);
+        keys(tree, lane_node, state, clip, index, track, lane, rh, selected);
     }
 }
 
-fn keys(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, width: f32, is_selected: bool) {
+fn keys(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, width: f32, canvas_h: f32, is_selected: bool) {
     let ticks = track.kind.key_ticks();
     if state.anim2d.curves && !is_step(track) {
         let bone = matches!(track.kind.property(), TrackProperty2D::BonePose2D(_));
-        if draw_curves(tree, parent, state, clip, index, track, width, None, !bone) && !bone { return; }
+        if draw_curves(tree, parent, state, clip, index, track, width, canvas_h, None, !bone) && !bone { return; }
     }
     for (i, &tick) in ticks.iter().enumerate() {
         let Some(value) = track.kind.sample_at_tick(f64::from(tick)) else { continue };
@@ -300,16 +330,18 @@ fn draw_ruler(tree: &mut UiTree, parent: UiNodeId, clip: &AnimationClip2D, width
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_curves(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, width: f32, group: Option<usize>, handles: bool) -> bool {
+pub(crate) fn draw_curves(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, width: f32, canvas_h: f32, group: Option<usize>, handles: bool) -> bool {
     let Some(plot) = curve::Plot::new(clip, track, width) else { return false };
     let channels = match group { Some(0) => 0..2, Some(1) => 2..3, Some(2) => 3..5, _ => 0..plot.axes };
     let ranges = std::array::from_fn::<_, 5, _>(|axis| if axis < plot.axes {
         curve::range(state, index, axis).unwrap_or_else(|| plot.range(track, axis))
     } else { [0.0, 1.0] });
+    let axis_pixels = curve_tangents::axis_pixels_for_height(canvas_h);
+    let pad_top = curve_tangents::pad_top_for_height(canvas_h);
     let y = |axis: usize, value: f32| {
         let [lo, hi] = ranges[axis];
         let scale = ((f64::from(value) - lo) / (hi - lo)).clamp(0.0, 1.0) as f32;
-        3.0 + (1.0 - scale) * curve::AXIS_PIXELS
+        pad_top + (1.0 - scale) * axis_pixels
     };
     let colors = [pk::AXIS_X, pk::AXIS_Y, pk::INFO, pk::AXIS_X, pk::AXIS_Y];
     let dx = width / (plot.points.len() - 1) as f32;
@@ -323,14 +355,9 @@ pub(crate) fn draw_curves(tree: &mut UiTree, parent: UiNodeId, state: &EditorSta
     }
     if !handles { return true; }
     let selected = curve::display_key(state).filter(|key| key.track == index).and_then(|key| key.tick);
-    let labels = match track.kind.property() {
-        TrackProperty2D::BonePose2D(_) => ["Position X", "Position Y", "Rotation Z", "Scale X", "Scale Y"],
-        TrackProperty2D::SpriteRgb | TrackProperty2D::ImageRgb | TrackProperty2D::TextRgb => ["Red", "Green", "Blue", "", ""],
-        _ if plot.axes == 1 => ["Value", "", "", "", ""],
-        _ => ["X", "Y", "Z", "", ""],
-    };
+    let labels = generic_props::axis_labels(track.kind.property());
     for tick in track.kind.key_ticks().into_iter().filter(|&tick| tick <= clip.duration_ticks) {
-        let Some((v, _)) = track.kind.sample_at_tick(f64::from(tick)).as_ref().and_then(curve::values) else { continue };
+        let Some((v, _)) = track.sample_value_at_tick(f64::from(tick), clip.ticks_per_second).as_ref().and_then(curve::values) else { continue };
         let ys = std::array::from_fn::<_, 5, _>(|axis| y(axis, plot.key_value(axis, v[axis], tick, clip.duration_ticks)));
         let overlap = channels.clone().any(|a| channels.clone().any(|b| b > a && (ys[a] - ys[b]).abs() < 7.0));
         let spread = if overlap { 8.0 * channels.len().saturating_sub(1) as f32 } else { 0.0 };
@@ -344,6 +371,7 @@ pub(crate) fn draw_curves(tree: &mut UiTree, parent: UiNodeId, state: &EditorSta
             tree.get_mut(node).unwrap().accessible_label = Some(format!("{} · Tick {tick} · {}", labels[axis], v[axis]));
         }
     }
+    curve_tangents::draw_handles(tree, parent, state, clip, index, track, width, axis_pixels, canvas_h, &ranges, &channels, y);
     true
 }
 
@@ -362,14 +390,19 @@ fn footer(tree: &mut UiTree, root: UiNodeId, state: &EditorState, clip: &Animati
         }
         return;
     }
-    text(tree, row, "Tl2dKeyFooter::track", &format!("Slot {} · {:?}", track.slot, track.kind.property()), pk::TEXT, None);
+    text(tree, row, "Tl2dKeyFooter::track", &format!("Slot {} · {}", track.slot, generic_props::track_label(track.kind.property())), pk::TEXT, None);
     if read_only { return; }
     button(tree, state, row, "Btn_Tl2dAddKey", "+ Key", pk::INFO);
     if !is_step(track) { button(tree, state, row, "Btn_Tl2dInterp", &format!("{:?}", track.kind.interpolation()), pk::MUTED); }
     let Some(tick) = key.tick else { return };
     let edit = if narrow { self::row(tree, root, "Tl2dKeyFields", y + ROW, w) } else { row };
     text(tree, edit, "Tl2dKeyFooter::tick", &format!("Tick {tick}"), CYAN, None);
-    match track.kind.sample_at_tick(f64::from(tick)) {
+    let value = track.sample_value_at_tick(f64::from(tick), clip.ticks_per_second);
+    if let TrackProperty2D::Generic(prop) = track.kind.property() && let Some(ref v) = value {
+        generic_props::footer_fields(tree, state, edit, prop, v);
+        return;
+    }
+    match value {
         Some(TrackValue2D::SpriteFrame(frame)) => {
             if state.anim2d.sprite_faults.contains_key(&me_scene::animation_2d::sprite_reference_2d(&frame)) {
                 button(tree, state, edit, "Btn_Tl2dFixMissingSlice", "Reselect Valid Slice…", MAGENTA);

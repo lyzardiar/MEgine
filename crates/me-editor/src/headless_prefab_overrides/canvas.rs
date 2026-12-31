@@ -185,7 +185,7 @@ fn play(editor: &mut Editor, all: &[&str]) -> Result {
     script_meta.write(&script_path)?;
     let mut kind = TrackProperty2D::ImageFillAmount.empty_kind();
     require(kind.upsert_key(0, TrackValue2D::ImageFillAmount(0.125)), "animation test key rejected")?;
-    let data = AnimationClip2D { tracks: vec![Track2D { slot: 0, kind }], ..Default::default() };
+    let data = AnimationClip2D { tracks: vec![Track2D::new(0, kind)], ..Default::default() };
     fs::write(&clip_path, data.to_ron()?)?;
     clip_meta.write(&clip_path)?;
 

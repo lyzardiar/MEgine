@@ -68,6 +68,7 @@ pub(crate) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Opti
         item_ex(format!("Anim2dAddTrack_{slot}_{kind}"), None, format!("{property:?}"), if exists { "✓ Added" } else { "" }, !exists, false)
         }).collect();
         entries.extend(bones::add_menu(state, &app.world, slot));
+        entries.push(generic_props::add_menu(state, &app.world, slot));
         entries
     };
     if let Some(slot) = anchor.strip_prefix("Btn_Tl2dSlotTrack_").and_then(|slot| slot.parse().ok()) { return Some(entries_for(slot)); }
@@ -147,7 +148,7 @@ fn add_key(state: &mut EditorState, app: &App, anchor: &str) {
     let tick = state.anim2d.cursor;
     let target = state.anim2d.owner.and_then(|owner| slot_target(&app.world, owner, track.slot));
     let author = target.and_then(|e| super::author_value(&app.world, e, track.kind.property()));
-    let sampled = track.kind.sample_at_tick(f64::from(tick));
+    let sampled = clip(state).and_then(|c| track.sample_value_at_tick(f64::from(tick), c.ticks_per_second));
     if let TrackProperty2D::BonePose2D(id) = track.kind.property() {
         if let Some(joint) = bones::joint(state, &app.world, track.slot, id) {
             state.anim2d.write_key(selected.track, tick, sampled.unwrap_or(TrackValue2D::BonePose2D(joint.bind_pose)));
@@ -197,13 +198,14 @@ fn indexed_asset<'a>(state: &'a EditorState, address: &str) -> Option<&'a Path> 
 }
 
 fn choice(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if generic_props::choice(name, state) { return true; }
     if let Some((slot, kind)) = parse_pair(name, "Anim2dAddTrack_") {
         let Some(&property) = PROPERTIES.get(kind as usize) else { return true };
         let mut selected = None;
         state.anim2d.edit(|clip| {
             if clip.tracks.iter().all(|t| t.slot != slot as u32 || t.kind.property() != property) {
                 selected = Some(clip.tracks.len());
-                clip.tracks.push(Track2D { slot: slot as u32, kind: property.empty_kind() });
+                clip.tracks.push(Track2D::new(slot as u32, property.empty_kind()));
             }
         });
         if let Some(track) = selected { state.anim2d.clear_events(); state.anim2d.selection = Some(KeySelection { track, tick: None }); }
@@ -263,7 +265,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return true;
     }
     if state.is_playing { return false; }
-    if events::command(name, state, app) || bones::command(name, state, app) || choice(name, state, app) { return true; }
+    if events::command(name, state, app) || curve_tangents::command(name, state) || bones::command(name, state, app) || choice(name, state, app) { return true; }
     let owner = state.inspected_entity();
     let timeline_owner = state.anim2d.owner;
     match name {
@@ -341,6 +343,7 @@ pub(crate) fn focus_field(state: &mut EditorState, name: &str, value: String) {
 }
 
 fn cycle_interpolation(track: &mut TrackKind2D) {
+    if generic_props::cycle_interpolation(track) { return; }
     use TrackKind2D::*;
     let mode = match track {
         SpriteRgb { interpolation, .. } | ImageRgb { interpolation, .. } | TextRgb { interpolation, .. } |
@@ -352,7 +355,7 @@ fn cycle_interpolation(track: &mut TrackKind2D) {
 }
 
 pub(crate) fn field_value(state: &EditorState, app: &App, field: &str) -> Option<String> {
-    if let Some(value) = events::field_value(state, field) { return Some(value); }
+    if let Some(value) = events::field_value(state, field).or_else(|| curve_tangents::field_value(state, field)) { return Some(value); }
     Some(match field {
         "Input_Tl2dBoneTick" => state.anim2d.selected_key()?.1.to_string(),
         "Input_Anim2dSpeed" => app.world.get::<AnimationPlayer2D>(state.inspected_entity()?)?.speed.to_string(),
@@ -364,7 +367,10 @@ pub(crate) fn field_value(state: &EditorState, app: &App, field: &str) -> Option
         _ => {
             let (track, tick) = state.anim2d.selected_key()?;
             let index: usize = bones::value_field(field).or_else(|| field.strip_prefix("Input_Tl2dValue_")?.parse().ok())?;
-            match clip(state)?.tracks.get(track)?.kind.sample_at_tick(f64::from(tick))? {
+            let active_clip = clip(state)?;
+            let value = active_clip.tracks.get(track)?.sample_value_at_tick(f64::from(tick), active_clip.ticks_per_second)?;
+            if let Some(v) = generic_props::value_channel(&value, index) { return Some(v.to_string()); }
+            match value {
                 TrackValue2D::Rgb(v) => v.get(index)?.to_string(),
                 TrackValue2D::Opacity(v) => v.to_string(),
                 TrackValue2D::ImageFillAmount(v) if index == 0 => v.to_string(),
@@ -379,7 +385,7 @@ pub(crate) fn field_value(state: &EditorState, app: &App, field: &str) -> Option
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) -> bool {
     if !field.starts_with("Input_Tl2d") && field != "Input_Anim2dSpeed" { return false; }
-    if events::commit_field(state, field) { return true; }
+    if events::commit_field(state, field) || curve_tangents::commit_field(state, field) { return true; }
     let input = state.numeric_draft.trim().to_owned();
     let integer = input.parse::<u32>().ok();
     let number = input.parse::<f32>().ok().filter(|number| number.is_finite());
@@ -387,7 +393,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
     match field {
         "Input_Tl2dBoneTick" => if let Some((track, old)) = state.anim2d.selected_key()
             && let Some(tick) = integer.filter(|&t| clip(state).is_some_and(|c| t <= c.duration_ticks)) {
-            state.anim2d.edit(|clip| if let Some(track) = clip.tracks.get_mut(track) { track.kind.move_key(old, tick); });
+            state.anim2d.edit(|clip| if let Some(track) = clip.tracks.get_mut(track) { track.move_key(old, tick); });
             state.anim2d.selection = Some(KeySelection { track, tick: Some(tick) });
             state.anim2d.seek(tick);
         },
@@ -408,16 +414,9 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
         "Input_Tl2dSliceFilter" => { state.anim2d.slice_filter = input; state.anim2d.slice_page = 0; }
         "Input_Tl2dSourceFilter" => state.anim2d.source_filter = input,
         _ => if let Some((track, tick)) = state.anim2d.selected_key() && let Some((index, number)) = bones::value_field(field).or_else(|| field.strip_prefix("Input_Tl2dValue_")?.parse::<usize>().ok()).zip(number)
-            && let Some(mut value) = clip(state).and_then(|clip| clip.tracks.get(track)).and_then(|t| t.kind.sample_at_tick(f64::from(tick))) {
-            match &mut value {
-                TrackValue2D::Rgb(v) if index < 3 => v[index] = number.clamp(0.0, 1.0),
-                TrackValue2D::Opacity(v) => *v = number.clamp(0.0, 1.0),
-                TrackValue2D::ImageFillAmount(v) if index == 0 && (0.0..=1.0).contains(&number) => *v = number,
-                TrackValue2D::LocalTranslation(v) if index < 3 => v[index] = number,
-                TrackValue2D::AnchoredPosition(v) if index < 2 => v[index] = number,
-                TrackValue2D::BonePose2D(v) => bones::set_value(v, index, number),
-                _ => return true,
-            }
+            && let Some((property, mut value)) = clip(state).and_then(|c| c.tracks.get(track).and_then(|t| Some((t.kind.property(), t.sample_value_at_tick(f64::from(tick), c.ticks_per_second)?)))) {
+            if matches!(value, TrackValue2D::ImageFillAmount(_)) && !(0.0..=1.0).contains(&number) { return true; }
+            if !curve::set_value(property, &mut value, index, number) { return true; }
             state.anim2d.write_key(track, tick, value);
         },
     }
@@ -454,7 +453,7 @@ pub(crate) fn key(code: KeyCode, control: bool, state: &mut EditorState, app: &m
         (KeyCode::KeyK, false) => add_key(state, app, "Btn_Tl2dAddKey"),
         (KeyCode::Delete | KeyCode::Backspace, _) => if let Some(selected) = state.anim2d.selection.take() {
             state.anim2d.edit(|clip| if let Some(track) = clip.tracks.get_mut(selected.track) {
-                if let Some(tick) = selected.tick { track.kind.delete_key(tick); }
+                if let Some(tick) = selected.tick { track.delete_key(tick); }
                 else if track.kind.key_ticks().is_empty() { clip.tracks.remove(selected.track); }
             });
         },
@@ -472,6 +471,7 @@ fn parse_pair(id: &str, prefix: &str) -> Option<(usize, u64)> {
 pub(crate) enum PointerDrag {
     Keys { lane: UiRect, start: f32, key: Option<KeySelection>, revision: u64 },
     Curve(curve::Drag),
+    Tangent(curve_tangents::TangentDrag),
     Event(events::MarkerDrag),
 }
 
@@ -479,6 +479,7 @@ pub(crate) fn begin_pointer(name: &str, tree: &UiTree, point: [f32; 2], double: 
     if state.is_playing { return None; }
     events::finish_input(state);
     curve::cancel(state);
+    if name.starts_with(curve_tangents::TANGENT_PREFIX) { return curve_tangents::begin(name, tree, point, state).map(PointerDrag::Tangent); }
     if name.starts_with("Tl2dCurveKey_") { return curve::begin(name, tree, point, state).map(PointerDrag::Curve); }
     state.anim2d.curve_axis = None;
     let [x, _] = point;
@@ -527,6 +528,7 @@ pub(crate) fn move_pointer(drag: PointerDrag, point: [f32; 2], state: &mut Edito
         PointerDrag::Keys { lane, start, key, revision } if drag_current(state, key, revision) => (lane, start, key),
         PointerDrag::Keys { .. } => { state.anim2d.dragged_tick = None; return; }
         PointerDrag::Curve(drag) => { drag.motion(point, state); return; }
+        PointerDrag::Tangent(drag) => { drag.motion(point, state); return; }
         PointerDrag::Event(marker) => { events::move_marker(state, marker, x); return; }
     };
     let ticks = |dx: f32| dx / lane.width.max(1.0) * duration as f32;
@@ -546,10 +548,11 @@ pub(crate) fn finish_pointer(drag: PointerDrag, state: &mut EditorState) {
         PointerDrag::Keys { key, revision, .. } if drag_current(state, key, revision) && !state.anim2d.read_only => key,
         PointerDrag::Keys { .. } => { state.anim2d.dragged_tick = None; return; }
         PointerDrag::Curve(drag) => { drag.finish(state); return; }
+        PointerDrag::Tangent(drag) => { drag.finish(state); return; }
         PointerDrag::Event(marker) => { events::finish_marker(state, marker); return; }
     };
     if let Some(tick) = state.anim2d.dragged_tick.take() && let Some(key) = key && let Some(from) = key.tick {
-        state.anim2d.edit(|clip| if let Some(track) = clip.tracks.get_mut(key.track) { track.kind.move_key(from, tick); });
+        state.anim2d.edit(|clip| if let Some(track) = clip.tracks.get_mut(key.track) { track.move_key(from, tick); });
         state.anim2d.selection = Some(KeySelection { tick: Some(tick), ..key });
     }
 }

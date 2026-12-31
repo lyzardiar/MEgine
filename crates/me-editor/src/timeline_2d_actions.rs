@@ -3,9 +3,15 @@ mod author;
 mod clip_disk;
 mod commands;
 pub(crate) mod curve;
+pub(crate) mod curve_tangents;
 pub(crate) mod event_receivers;
 pub(crate) mod events;
+pub(crate) mod generic_props;
 mod preview;
+#[cfg(test)]
+mod curves_generic_tests;
+#[cfg(test)]
+mod curves_regression_tests;
 #[cfg(test)]
 mod save_clip_tests;
 #[cfg(test)]

@@ -35,7 +35,7 @@ impl EditorInputController {
         if self.workspace_pointer(button, btn_state, tree, state) { return; }
         let prefab_slider = state.prefab_drag.is_some() && matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. })
             if !id.starts_with("Slider_Color") && !material::owns_slider(state, id) && !material::dragging(state));
-        let animation_drag = crate::legacy_animation::is_dragging(state) || matches!(self.active_drag, Some(ActiveDrag::TimelineKey { .. } | ActiveDrag::TimelineMarquee | ActiveDrag::Timeline2d(crate::timeline_2d_actions::PointerDrag::Curve(_))))
+        let animation_drag = crate::legacy_animation::is_dragging(state) || matches!(self.active_drag, Some(ActiveDrag::TimelineKey { .. } | ActiveDrag::TimelineMarquee | ActiveDrag::Timeline2d(crate::timeline_2d_actions::PointerDrag::Curve(_) | crate::timeline_2d_actions::PointerDrag::Tangent(_))))
             || matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. }) if matches!(id.as_str(), "Slider_TlPreview" | "Slider_TlScrub"));
         if (prefab_slider || animation_drag) && button != MouseButton::Left {
             if btn_state.is_pressed() { self.ignored_button_releases.insert(button); }

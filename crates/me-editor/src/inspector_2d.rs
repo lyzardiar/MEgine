@@ -46,7 +46,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         && crate::inspector_2d_actions::object_locked(state, world, entity) {
         label(tree, parent, "CanvasHierarchyLock", "This object or its parent is locked in the Hierarchy.", pk::MUTED);
     }
-    if crate::timeline_2d_actions::driven(state, world, entity, &crate::timeline_2d_actions::PROPERTIES) {
+    if crate::timeline_2d_actions::driven(state, world, entity, &crate::timeline_2d_actions::PROPERTIES)
+        || crate::timeline_2d_actions::driven(state, world, entity, &[me_anim::anim2d::TrackProperty2D::Generic(me_anim::anim2d::GenericProperty::RectSizeDelta)])
+    {
         label(tree, parent, "Anim2dDrivenPreview", "● Driven by Timeline Preview", crate::inspector_anim2d::CYAN);
     }
     if let Some(rect) = world.get::<RectTransform>(entity)

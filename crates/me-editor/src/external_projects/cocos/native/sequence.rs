@@ -209,10 +209,7 @@ pub(super) fn attach(
         } else {
             WrapMode2D::Once
         },
-        tracks: vec![Track2D {
-            slot: 1,
-            kind: TrackKind2D::ImageFrame { keys },
-        }],
+        tracks: vec![Track2D::new(1, TrackKind2D::ImageFrame { keys })],
         ..Default::default()
     };
     let relative = format!("assets/animations/Sequence_{uid}.anim2d.ron");

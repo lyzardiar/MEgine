@@ -8,7 +8,7 @@ fn project() -> (Replay, PathBuf, ClipRef) {
     let mut kind = TrackProperty2D::SpriteOpacity.empty_kind();
     assert!(kind.upsert_key(0, TrackValue2D::Opacity(0.4)));
     let original = AnimationClip2D {
-        tracks: vec![me_anim::anim2d::Track2D { slot: 0, kind }],
+        tracks: vec![me_anim::anim2d::Track2D::new(0, kind)],
         events: vec![marker(5, 0, "first"), marker(5, 0, "second"), marker(20, 0, "last")],
         ..Default::default()
     };

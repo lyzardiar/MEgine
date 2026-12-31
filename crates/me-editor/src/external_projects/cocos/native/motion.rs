@@ -54,13 +54,13 @@ impl TextWave {
             value: [0.0; 2],
         });
         // Linear sampling holds the last value through the end of the loop.
-        Ok(Track2D {
-            slot: index + 1,
-            kind: TrackKind2D::AnchoredPosition {
+        Ok(Track2D::new(
+            index + 1,
+            TrackKind2D::AnchoredPosition {
                 interpolation: CurveInterpMode::Linear,
                 keys,
             },
-        })
+        ))
     }
 }
 

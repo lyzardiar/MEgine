@@ -104,10 +104,7 @@ impl SkeletonClip {
                     value,
                 })
                 .collect();
-            tracks.push(Track2D {
-                slot,
-                kind: TrackKind2D::ImageFrame { keys },
-            });
+            tracks.push(Track2D::new(slot, TrackKind2D::ImageFrame { keys }));
             bindings.push(SerializedAnimationBinding2D {
                 slot,
                 target: AnimationTarget2D::Entity(attachment_id(i, index)?),

@@ -54,7 +54,7 @@ fn seed(clip: &mut AnimationClip2D, slot: u32, id: u32, bind: JointPose2D) -> us
     let index = clip.tracks.len();
     let mut kind = property.empty_kind();
     kind.upsert_key(0, TrackValue2D::BonePose2D(bind));
-    clip.tracks.push(Track2D { slot, kind });
+    clip.tracks.push(Track2D::new(slot, kind));
     index
 }
 
@@ -76,7 +76,10 @@ pub(crate) fn key_selected_joint(state: &mut EditorState, world: &World) -> bool
     let Some((entity, id)) = selected(state, world) else { return false };
     let Some(slot) = slot_for(state, world, entity, id) else { return false };
     let tick = state.anim2d.cursor;
-    let sampled = track(state, slot, id).and_then(|t| tl::clip(state)?.tracks[t].kind.sample_at_tick(f64::from(tick)));
+    let sampled = track(state, slot, id).and_then(|t| {
+        let c = tl::clip(state)?;
+        c.tracks[t].sample_value_at_tick(f64::from(tick), c.ticks_per_second)
+    });
     let pose = match sampled {
         Some(TrackValue2D::BonePose2D(value)) => value,
         _ => match joint(state, world, slot, id) { Some(j) => j.bind_pose, None => return false },
@@ -236,12 +239,13 @@ pub(crate) fn set_value(pose: &mut JointPose2D, index: usize, v: f32) {
     match index { 0 | 1 => pose.translation[index] = v, 2 => pose.rotation_deg = v, 3 | 4 => pose.scale[index - 3] = v, _ => {} }
 }
 
-pub(crate) fn channel(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, id: u32, group: usize, [y, w, headers, lane]: [f32; 4]) {
+pub(crate) fn channel(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, id: u32, group: usize, [y, w, headers, lane, rh]: [f32; 5]) {
     use crate::timeline_2d_panel::{bar, block, text};
     let row = bar(tree, parent, &format!("Tl2dBoneChannel_{}_{}_{group}", track.slot, id), y, w);
+    tree.set_style(row, UiStyle { height: Some(rh), ..tree.get(row).unwrap().style });
     let rotation = if headers >= 260.0 { "Rotation Z · Shortest Arc" } else { "Rotation Z" };
     let name = ["Translation", rotation, "Scale"][group];
-    let value = track.kind.sample_at_tick(f64::from(state.anim2d.runtime_tick.unwrap_or(state.anim2d.cursor)));
+    let value = track.sample_value_at_tick(f64::from(state.anim2d.runtime_tick.unwrap_or(state.anim2d.cursor)), clip.ticks_per_second);
     let values = match value {
         Some(TrackValue2D::BonePose2D(p)) => match group {
             0 => format!("{:.2} / {:.2}", p.translation[0], p.translation[1]),
@@ -252,7 +256,7 @@ pub(crate) fn channel(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, 
     };
     text(tree, row, "Tl2dBoneChannel::value", &format!("{name}  {values}"), pk::MUTED, Some(headers - 8.0));
     if state.anim2d.curves {
-        let graph = block(tree, row, &format!("Tl2dCurveBone_{index}_{group}"), [headers, 0.0, lane, 24.0], pk::CLEAR);
-        crate::timeline_2d_panel::draw_curves(tree, graph, state, clip, index, track, lane, Some(group), true);
+        let graph = block(tree, row, &format!("Tl2dCurveBone_{index}_{group}"), [headers, 0.0, lane, rh], pk::CLEAR);
+        crate::timeline_2d_panel::draw_curves(tree, graph, state, clip, index, track, lane, rh, Some(group), true);
     }
 }

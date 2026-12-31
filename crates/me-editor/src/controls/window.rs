@@ -246,7 +246,13 @@ impl EditorInputController {
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
         crate::physics_2d::joints_gizmo::finish(state, app, false);
         self.cancel_bone_drag(state);
-        if crate::timeline_2d_actions::events::cancel_drag(state) { self.active_drag = None; }
+        if crate::timeline_2d_actions::events::cancel_drag(state)
+            || matches!(self.active_drag, Some(ActiveDrag::Timeline2d(_)))
+        {
+            self.active_drag = None;
+        }
+        crate::timeline_2d_actions::curve::cancel(state);
+        state.anim2d.dragged_tick = None;
         if state.numeric_field.as_deref() == Some("SortingGroupOrder") { crate::keyboard::finish_text_focus(state, app); }
         self.cancel_canvas_field_drag(state, app);
         crate::inspector_sprite_mask::cancel_authoring(state);

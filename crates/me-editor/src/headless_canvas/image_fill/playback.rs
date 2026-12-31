@@ -132,7 +132,7 @@ pub(super) fn play_restore(editor: &mut Verification) -> VerifyResult {
     let mut kind = TrackProperty2D::ImageFillAmount.empty_kind();
     assert!(kind.upsert_key(0, TrackValue2D::ImageFillAmount(0.25)));
     assert!(kind.upsert_key(60, TrackValue2D::ImageFillAmount(0.75)));
-    let clip = AnimationClip2D { tracks: vec![Track2D { slot: 0, kind }], ..Default::default() };
+    let clip = AnimationClip2D { tracks: vec![Track2D::new(0, kind)], ..Default::default() };
     fs::write(&clip_path, clip.to_ron()?)?;
     let clip_meta = AssetMeta::for_path(&clip_asset, ImporterKind::Animation2DClip);
     clip_meta.write(&clip_path)?;

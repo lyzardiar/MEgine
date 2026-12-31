@@ -33,6 +33,7 @@ pub(crate) fn author_value(world: &World, entity: Entity, property: TrackPropert
         }
         LocalTranslation => Some(TrackValue2D::LocalTranslation(world.get::<me_ecs::LocalTransform>(entity)?.translation)),
         AnchoredPosition => Some(TrackValue2D::AnchoredPosition(world.get::<RectTransform>(entity)?.anchored_position)),
+        Generic(prop) => generic_props::author_value(world, entity, prop),
     }
 }
 
@@ -45,22 +46,15 @@ pub(crate) fn component(property: TrackProperty2D) -> &'static str {
         AnchoredPosition => "RectTransform",
         LocalTranslation => "LocalTransform",
         BonePose2D(_) => "SpriteSkin2D",
+        Generic(prop) => prop.component_name(),
     }
 }
 
 pub(super) fn add_missing_component(state: &mut EditorState, app: &mut App, index: usize) {
     let Some(track) = clip(state).and_then(|c| c.tracks.get(index)) else { return };
+    let property = track.kind.property();
     let Some(target) = state.anim2d.owner.and_then(|e| slot_target(&app.world, e, track.slot)) else { return };
-    let kind = match component(track.kind.property()) {
-        "LocalTransform" => return,
-        "SpriteRenderer" => "Sprite", "UiImage" => "Image", "UiText" => "Text", _ => "Rect",
-    };
-    if matches!(track.kind.property(), TrackProperty2D::BonePose2D(_)) {
-        let value = Some(me_scene::SerializedSpriteSkin2D::from(&me_render::SpriteSkin2D::default()));
-        state.commit_tx(app, me_scene::TransactionBatch { label: "Add Sprite Skin 2D".into(), ops: vec![me_scene::SceneOp::SetSpriteSkin2D { entity_bits: target.to_bits(), value }] });
-    } else if kind == "Rect" {
-        crate::canvas_ops::edit_components(state, app, target, "Add RectTransform", [CanvasComponentEdit::Rect(Some(RectTransform::default()))]);
-    } else { crate::inspector_2d_actions::add_component(state, app, target, kind); }
+    generic_props::add_missing_component(state, app, target, property);
 }
 
 pub(crate) fn recording_slot(state: &EditorState, world: &World, entity: Entity) -> Option<(PreviewSession2D, u32)> {
@@ -75,7 +69,7 @@ pub(crate) fn recording_slot(state: &EditorState, world: &World, entity: Entity)
 
 pub(crate) fn record_value(clip: &mut AnimationClip2D, slot: u32, tick: u32, property: TrackProperty2D, value: TrackValue2D) {
     let index = clip.tracks.iter().position(|track| track.slot == slot && track.kind.property() == property).unwrap_or_else(|| {
-        clip.tracks.push(Track2D { slot, kind: property.empty_kind() });
+        clip.tracks.push(Track2D::new(slot, property.empty_kind()));
         clip.tracks.len() - 1
     });
     clip.tracks[index].kind.upsert_key(tick.min(clip.duration_ticks), value);
@@ -132,7 +126,7 @@ pub(crate) fn recorded_color(state: &EditorState, world: &World, entity: Entity,
     for track in &doc.value.tracks {
         let property = track.kind.property();
         if (property == rgb || property == opacity) && slot_target(world, preview.owner, track.slot) == Some(entity) {
-            match track.kind.sample_at_tick(f64::from(preview.tick)) {
+            match track.sample_value_at_tick(f64::from(preview.tick), doc.value.ticks_per_second) {
                 Some(TrackValue2D::Rgb(value)) => baseline[..3].copy_from_slice(&value.map(display)),
                 Some(TrackValue2D::Opacity(value)) => baseline[3] = value,
                 _ => {}
@@ -144,13 +138,28 @@ pub(crate) fn recorded_color(state: &EditorState, world: &World, entity: Entity,
 
 pub(crate) fn key_color(state: &EditorState) -> Option<[f32; 4]> {
     let (index, tick) = state.anim2d.selected_key()?;
-    let TrackValue2D::Rgb([r, g, b]) = clip(state)?.tracks.get(index)?.kind.sample_at_tick(f64::from(tick))? else { return None };
-    Some([display(r), display(g), display(b), 1.0])
+    let active_clip = clip(state)?;
+    let track = active_clip.tracks.get(index)?;
+    match track.sample_value_at_tick(f64::from(tick), active_clip.ticks_per_second)? {
+        TrackValue2D::Rgb([r, g, b]) => Some([display(r), display(g), display(b), 1.0]),
+        TrackValue2D::Vec3([r, g, b]) if matches!(track.kind.property(), TrackProperty2D::Generic(p) if p.is_color()) => {
+            Some([r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), 1.0])
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn set_key_color(state: &mut EditorState, [r, g, b, _]: [f32; 4]) {
     if let Some((index, tick)) = state.anim2d.selected_key() {
-        state.anim2d.write_key(index, tick, TrackValue2D::Rgb([r, g, b].map(linear)));
+        let generic = clip(state).and_then(|c| c.tracks.get(index)).and_then(|t| match t.kind.property() {
+            TrackProperty2D::Generic(p) if p.is_color() => Some(p),
+            _ => None,
+        });
+        let value = match generic {
+            Some(prop) => TrackValue2D::Vec3([r, g, b].map(|v| prop.clamp_scalar(v))),
+            None => TrackValue2D::Rgb([r, g, b].map(linear)),
+        };
+        state.anim2d.write_key(index, tick, value);
     }
 }
 

@@ -370,7 +370,7 @@ fn animation_clip_save_preserves_filtered_external_track_and_local_draft() {
     let mut opacity = TrackProperty2D::SpriteOpacity.empty_kind();
     assert!(opacity.upsert_key(0, TrackValue2D::Opacity(0.5)));
     let authored = AnimationClip2D {
-        tracks: vec![me_anim::anim2d::Track2D { slot: 0, kind: opacity }],
+        tracks: vec![me_anim::anim2d::Track2D::new(0, opacity)],
         ..Default::default()
     };
     let (path, _) = replay.timeline_clip(&authored);
@@ -450,7 +450,7 @@ fn animation_clip_new_safe_duration_cancels_earlier_clamp_confirmation() {
     assert!(opacity.upsert_key(45, TrackValue2D::Opacity(0.5)));
     let authored = AnimationClip2D {
         duration_ticks: 60,
-        tracks: vec![me_anim::anim2d::Track2D { slot: 0, kind: opacity }],
+        tracks: vec![me_anim::anim2d::Track2D::new(0, opacity)],
         events: vec![marker(40, 0, "late")],
         ..Default::default()
     };
@@ -878,7 +878,7 @@ fn timeline_bone_more_pages_seed_joint_pose_and_rebind_without_retiming_keys() {
     let old_pose = JointPose2D { rotation_deg: 30.0, ..Default::default() };
     let mut missing = TrackProperty2D::BonePose2D(99).empty_kind();
     missing.upsert_key(5, TrackValue2D::BonePose2D(old_pose));
-    let initial = AnimationClip2D { tracks: vec![Track2D { slot: 0, kind: missing }], ..Default::default() };
+    let initial = AnimationClip2D { tracks: vec![Track2D::new(0, missing)], ..Default::default() };
     let (clip_file, owner) = replay.timeline_clip(&initial);
     replay.app.world.entity_mut(owner).insert((
         SpriteSkin2D { rig_guid: Some(rig_guid), rig_path: rig_path.into(), ..Default::default() },

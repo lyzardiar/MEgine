@@ -121,7 +121,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        if matches!(self.active_drag, Some(crate::controls::ActiveDrag::Timeline2d(crate::timeline_2d_actions::PointerDrag::Curve(_)))) {
+        if matches!(self.active_drag, Some(crate::controls::ActiveDrag::Timeline2d(crate::timeline_2d_actions::PointerDrag::Curve(_) | crate::timeline_2d_actions::PointerDrag::Tangent(_)))) {
             crate::timeline_2d_actions::curve::cancel(state);
             self.active_drag = None;
             return true;
