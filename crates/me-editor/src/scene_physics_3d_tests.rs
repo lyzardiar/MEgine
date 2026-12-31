@@ -3,6 +3,55 @@ use me_physics::{Collider3D, PhysicsEvents3D, PhysicsWorld3D, RigidBody3D, Scene
 use me_render::{Light2D, SpriteRenderer};
 
 #[test]
+fn ragdoll_3d_editor_steps_while_paused_and_restarts_after_stop() {
+    use me_anim::{Joint, JointPose, Skeleton, SkinMatrices};
+    use me_base::Mat4;
+    use me_physics::RagdollMode;
+    use me_scene::{Ragdoll3D, RagdollRuntime3D};
+
+    let skeleton = Skeleton { joints: vec![
+        Joint { name: "pelvis".into(), parent: None, inverse_bind_matrix: Mat4::IDENTITY, rest_pose: JointPose::default() },
+        Joint { name: "spine".into(), parent: Some(0), inverse_bind_matrix: Mat4::from_translation(Vec3::NEG_Y),
+            rest_pose: JointPose { translation: Vec3::Y, ..Default::default() } },
+    ] };
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.new_2d_scene(&mut app);
+    let authored = Ragdoll3D { start_as_ragdoll: true, ..Default::default() };
+    let actor = app.world.spawn((SceneName("Ragdoll Actor".into()), LocalTransform::from_translation(Vec3::Y * 2.0),
+        authored.clone(), skeleton.clone())).id();
+    state.select_entity(Some(actor), &app);
+    app.tick_edit_only();
+    assert!(app.world.get::<RagdollRuntime3D>(actor).is_none());
+
+    state.enter_play_mode(&mut app);
+    assert!(state.is_playing);
+    assert!(app.world.get::<RagdollRuntime3D>(actor).is_none());
+    state.step_play_frame(&mut app);
+    assert!(state.is_paused);
+    let runtime = app.world.get::<RagdollRuntime3D>(actor).unwrap();
+    assert_eq!((runtime.mode, runtime.body_count), (RagdollMode::Ragdoll, 2));
+    let handle = runtime.handle.unwrap();
+    let root_pose = |app: &App| app.world.get::<SkinMatrices>(actor).unwrap().model_space[0];
+    let paused_pose = root_pose(&app);
+    app.tick_edit_only();
+    assert_eq!(root_pose(&app), paused_pose);
+
+    state.exit_play_mode(&mut app);
+    let restored = state.selected.expect("Stop restored the selected ragdoll actor");
+    assert_eq!(app.world.get::<Ragdoll3D>(restored), Some(&authored));
+    assert!(app.world.get::<RagdollRuntime3D>(restored).is_none());
+    assert!(app.world.resource::<PhysicsWorld3D>().ragdoll_definition(handle).is_none());
+
+    // The test skeleton is runtime data. Production scenes reassemble it from the model.
+    app.world.entity_mut(restored).insert(skeleton);
+    state.enter_play_mode(&mut app);
+    state.step_play_frame(&mut app);
+    let runtime = app.world.get::<RagdollRuntime3D>(restored).unwrap();
+    assert_eq!((runtime.mode, runtime.body_count), (RagdollMode::Ragdoll, 2));
+}
+
+#[test]
 fn physics_3d_editor_play_stop_restores_authorship_and_undo() {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();

@@ -309,6 +309,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .insert_resource(me_render::AuthoritativeScene::default())
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
+    me_scene::register_ragdoll_3d_systems(&mut app);
     tile_anim_scene_preview::register_runtime(&mut app);
     app.add_systems(me_app::Stage::First, play_scene_switch::frame_boundary);
     state::audio::production::install(&mut app, headless_audio);

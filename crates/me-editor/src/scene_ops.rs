@@ -221,6 +221,7 @@ impl EditorState {
         let (snapshot, authored_ids) = PlayWorldSnapshot::capture_with_runtime_ids(&mut app.world, "EditWorldBackup");
         reset_physics_2d(&mut app.world, snapshot.physics_2d);
         reset_physics_3d(&mut app.world, snapshot.physics_3d);
+        me_scene::ragdoll_3d::clear_ragdoll_3d_runtime(&mut app.world);
         me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, &self.project_root, self.asset_index_revision);
         sync_bodies_and_colliders_2d(&mut app.world);
         sync_bodies_and_colliders_3d(&mut app.world);
@@ -444,6 +445,7 @@ impl EditorState {
                 authored_ids.into_iter().filter_map(|(bits, id)| restored.get(&id).map(|&entity| (bits, entity))).collect()
             })
             .unwrap_or_else(|| { reset_physics_worlds(app); Default::default() });
+        me_scene::ragdoll_3d::clear_ragdoll_3d_runtime(&mut app.world);
         me_scene::rebind_navmesh_editor_surface_3d(&mut app.world);
         if let Some(mut transactions) = self.play_restore.edit_transactions.take() {
             transactions.rebind_scene_entities(&id_map);

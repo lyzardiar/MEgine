@@ -191,6 +191,35 @@ fn headless_skinned_character_falls_as_ragdoll_and_blends_back() {
     assert_eq!(app.world.get::<RagdollRuntime3D>(hero).unwrap().mode, RagdollMode::Animated);
 }
 
+#[test]
+fn ragdoll_3d_rebuilds_after_physics_reset_with_stale_handles() {
+    let mut app = App::new();
+    app.add_plugin(PhysicsPlugin);
+    register_ragdoll_3d_systems(&mut app);
+    let spawn = |world: &mut World, x| world.spawn((LocalTransform::from_translation(Vec3::X * x),
+        build_humanoid_skeleton(), Ragdoll3D { start_as_ragdoll: true, ..Default::default() })).id();
+    let first = spawn(&mut app.world, -10.0);
+    app.tick_fixed_once();
+    let first_handle = app.world.get::<RagdollRuntime3D>(first).unwrap().handle.unwrap();
+    let hero = spawn(&mut app.world, 10.0);
+    app.tick_fixed_once();
+    let old = app.world.get::<RagdollRuntime3D>(hero).unwrap();
+    assert_eq!(old.mode, RagdollMode::Ragdoll);
+    let old_handle = old.handle.unwrap();
+    assert_ne!(first_handle, old_handle);
+
+    assert!(app.world.despawn(first));
+    me_physics::reset_physics_3d(&mut app.world, me_physics::PhysicsSettings3D::default());
+    assert!(app.world.resource::<PhysicsWorld3D>().ragdoll_definition(old_handle).is_none());
+    app.tick_fixed_once();
+
+    let rebuilt = app.world.get::<RagdollRuntime3D>(hero).unwrap();
+    assert_eq!((rebuilt.mode, rebuilt.body_count, rebuilt.joint_count), (RagdollMode::Ragdoll, 3, 2));
+    let physics = app.world.resource::<PhysicsWorld3D>();
+    assert!(physics.ragdoll_definition(rebuilt.handle.unwrap()).is_some());
+    assert_eq!(physics.rigid_body_count(), 3);
+}
+
 #[cfg(feature = "script")]
 #[test]
 fn ragdoll_script_sdk_enables_impulses_and_disables() {
