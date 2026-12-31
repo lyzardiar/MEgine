@@ -269,6 +269,20 @@ fn sample_probe(uv: vec2<f32>, mip: f32, band: u32, count: u32) -> vec3<f32> {
     return mix(fine, coarse, fract(mip));
 }
 
+// The CLI reserves two header colors in the top gutter of a lightmap (LM1).
+// A regular emission texture with a black tint must still leave lighting alone.
+fn static_irradiance(uv: vec2<f32>, layer: i32) -> vec4<f32> {
+    let invalid = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    let a = textureSampleLevel(emissive_array, mat_sampler, vec2<f32>(0.25, 0.03125), layer, 0.0);
+    if any(abs(a - vec4<f32>(1.0, 0.0, 1.0, 77.0 / 255.0)) > vec4<f32>(0.001)) { return invalid; }
+    let b = textureSampleLevel(emissive_array, mat_sampler, vec2<f32>(0.75, 0.03125), layer, 0.0);
+    if any(abs(b - vec4<f32>(0.0, 1.0, 1.0, 49.0 / 255.0)) > vec4<f32>(0.001)) { return invalid; }
+    // Use the padded interior at level zero so neither Repeat nor a coarse mip
+    // brings the header into the UV island. RGB is linear after sRGB sampling.
+    let texel = textureSampleLevel(emissive_array, mat_sampler, 0.125 + 0.75 * saturate(uv), layer, 0.0);
+    return vec4<f32>(texel.rgb * 16.0, texel.a);
+}
+
 // Lazarov / Karis analytical GGX split-sum DFG approximation (fast & physically calibrated)
 fn env_brdf_approx(roughness: f32, n_dot_v: f32) -> vec2<f32> {
     let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
@@ -838,22 +852,35 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let r_dir = reflect(-v, n);
     var env_irradiance = sample_env_hdr(n, irr_mip);
     var env_spec = sample_env_specular(r_dir, env_mips.x);
+    var mapped = false;
+    // Bit 3 is a linear probe capture. Never feed an old lightmap back into its source.
+    if emissive_layer > 0 && model_id == 0u && (globals.params.w & 8u) == 0u && all(obj.emissive.rgb == vec3<f32>(0.0)) && graph.emission.x < 0.0 {
+        let baked = static_irradiance(in.uv, emissive_layer);
+        mapped = baked.a >= 0.0;
+        if mapped { env_irradiance = mix(env_irradiance, baked.rgb, baked.a); }
+    }
     let probe_count = (globals.params.w >> 4u) & 7u;
     if probe_count > 0u {
         let blend = probe_blend(in.world_pos, probe_count);
         if blend.a > 0.0 {
             let probe_mips = environment_mips(roughness, globals.environment_mip_counts.y);
-            let diffuse_uv = dir_to_equirect_uv(n);
             let spec_uv = dir_to_equirect_uv(r_dir);
-            var probe_diffuse = sample_probe(diffuse_uv, probe_mips.y, blend.first, probe_count);
+            let t = blend.b / (blend.a + blend.b);
+            let weight = min(blend.a + blend.b, 1.0);
+            // Moving receivers sample the SH9 bands at their current world position.
+            // A static map replaces only that diffuse term, never the specular probe.
+            if !mapped {
+                let diffuse_uv = dir_to_equirect_uv(n);
+                var probe_diffuse = sample_probe(diffuse_uv, probe_mips.y, blend.first, probe_count);
+                if blend.b > 0.0 {
+                    probe_diffuse = mix(probe_diffuse, sample_probe(diffuse_uv, probe_mips.y, blend.second, probe_count), t);
+                }
+                env_irradiance = mix(env_irradiance, probe_diffuse, weight);
+            }
             var probe_spec = sample_probe(spec_uv, probe_mips.x, blend.first, probe_count);
             if blend.b > 0.0 {
-                let t = blend.b / (blend.a + blend.b);
-                probe_diffuse = mix(probe_diffuse, sample_probe(diffuse_uv, probe_mips.y, blend.second, probe_count), t);
                 probe_spec = mix(probe_spec, sample_probe(spec_uv, probe_mips.x, blend.second, probe_count), t);
             }
-            let weight = min(blend.a + blend.b, 1.0);
-            env_irradiance = mix(env_irradiance, probe_diffuse, weight);
             env_spec = mix(env_spec, probe_spec, weight);
         }
     }
