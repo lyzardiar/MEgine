@@ -299,19 +299,69 @@ impl UiPainter {
                     };
                     let size = if st.font_size > 0.0 { st.font_size } else { 12.5 };
                     let rect = if explicit { inset } else { r };
-                    run(&shown, st.font, size, st.text_align, rect, color, target_text);
+                    let line_h = (size * 1.35).max(size + 2.0);
+                    let single_line = st.ellipsis || rect.height <= line_h * 1.9;
+                    let scroll_x = if single_line && *focused {
+                        ctx.text_engine.emit_single_line_tail(
+                            ctx.gpu,
+                            ctx.atlas,
+                            TextRun {
+                                text: &shown,
+                                font_size: size * s,
+                                font: st.font,
+                                color,
+                                rect: scale_rect(rect, s),
+                                clip: phys_clip,
+                                align: st.text_align,
+                                ellipsis: false,
+                            },
+                            target_text,
+                        )
+                    } else if single_line {
+                        ctx.text_engine.emit_text(
+                            ctx.gpu,
+                            ctx.atlas,
+                            TextRun {
+                                text: &shown,
+                                font_size: size * s,
+                                font: st.font,
+                                color,
+                                rect: scale_rect(rect, s),
+                                clip: phys_clip,
+                                align: st.text_align,
+                                ellipsis: true,
+                            },
+                            target_text,
+                        );
+                        0.0
+                    } else {
+                        run(&shown, st.font, size, st.text_align, rect, color, target_text);
+                        0.0
+                    };
                     if *focused && !ime_preedit.is_empty() {
                         let phys_size = size * s;
                         let phys_rect = scale_rect(rect, s);
-                        let max_w = (phys_rect.width - if explicit { 0.0 } else { 4.0 }).max(16.0);
-                        let prefix_w = if value.is_empty() {
-                            0.0
+                        let (prefix_w, preedit_w) = if single_line {
+                            (
+                                ctx.text_engine.measure_single_line(value, phys_size, st.font),
+                                ctx.text_engine.measure_single_line(ime_preedit, phys_size, st.font),
+                            )
                         } else {
-                            ctx.text_engine.measure_with(value, phys_size, st.font, max_w).width
+                            let max_w = (phys_rect.width - if explicit { 0.0 } else { 4.0 }).max(16.0);
+                            (
+                                if value.is_empty() { 0.0 } else { ctx.text_engine.measure_with(value, phys_size, st.font, max_w).width },
+                                ctx.text_engine.measure_with(ime_preedit, phys_size, st.font, max_w).width,
+                            )
                         };
-                        let preedit_w = ctx.text_engine.measure_with(ime_preedit, phys_size, st.font, max_w).width;
                         let line_h = (phys_size * 1.35).max(phys_size + 2.0);
-                        let start_x = phys_rect.x + if explicit { 0.0 } else { 6.0 } + prefix_w;
+                        let start_x = phys_rect.x + if explicit { 0.0 } else { 6.0 } + prefix_w - scroll_x;
+                        let underline_clip = if scroll_x > 0.0 && !explicit {
+                            let left = phys_clip[0].max(phys_rect.x + 6.0);
+                            let right = (phys_clip[0] + phys_clip[2]).min(phys_rect.x + phys_rect.width - 2.0);
+                            [left, phys_clip[1], (right - left).max(0.0), phys_clip[3]]
+                        } else {
+                            phys_clip
+                        };
                         let top_y = phys_rect.y + if explicit {
                             ((phys_rect.height - line_h) * 0.5).max(0.0)
                         } else {
@@ -324,7 +374,7 @@ impl UiPainter {
                                 corner_radii: [0.0; 4],
                                 fill_color: st.text_color,
                                 border_color: [0.0; 4],
-                                clip_rect: phys_clip,
+                                clip_rect: underline_clip,
                                 border_width: 0.0,
                                 shadow_blur: 0.0,
                                 shadow_offset_x: 0.0,
