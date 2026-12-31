@@ -20,6 +20,12 @@ pub(crate) fn restore(world: &mut World, vfs: &Vfs, startup: &str) -> Result<(),
     Ok(())
 }
 
+pub(crate) fn install_storage(world: &mut World, startup: &str, home: Option<&std::path::Path>) {
+    let name = startup.rsplit('/').next().unwrap_or(startup).trim_end_matches(".mscene.bin");
+    let current = me_script::ActiveRuntimeScene { name: name.into(), path: startup.into(), build_index: None, enabled_count: 1 };
+    world.insert_resource(me_script::SceneSwitchQueue::for_packaged_scene(current, home));
+}
+
 pub(crate) fn begin(world: &mut World, vfs: Arc<Vfs>, paths: &[String], startup: &str, entry: Option<String>) -> Result<(), BootError> {
     let scene_error = |message: String| BootError::new(BootStage::SceneRestore, ErrorCode::SceneLoadFailed, message).at(startup);
     me_scene::skinning_3d::install_mounted_skinning_3d(world, Arc::clone(&vfs), paths).map_err(&scene_error)?;

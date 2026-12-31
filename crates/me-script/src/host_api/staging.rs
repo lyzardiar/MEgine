@@ -243,7 +243,7 @@ impl Snapshot {
             self.localization_available = true;
         }
         if let Some(queue) = world.get_resource::<crate::SceneSwitchQueue>() {
-            self.scene = Some(queue.current.clone());
+            self.scene = queue.scene_switching.then(|| queue.current.clone());
             self.additive_scene = queue.additive.clone();
             self.scene_tearing_down = queue.is_tearing_down();
             self.session_values = Some(queue.session_values.clone());

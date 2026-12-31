@@ -49,6 +49,42 @@ fn fixture(script: &str, with_markers: bool) -> (Arc<Vfs>, Vec<String>) {
 }
 
 #[test]
+fn private_storage_survives_a_fresh_vfs_world_and_vm() {
+    let home = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let other = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let launch = |directory: &std::path::Path| {
+        let (vfs, paths) = fixture(r#"
+            export default {
+                onEnable(ctx) {
+                    if (ctx.scene.load("Missing")) throw Error("single-scene host accepted a switch");
+                    const previous = ctx.storage.getItem("chapter");
+                    if (previous === null) {
+                        if (ctx.storage.slots.list().length || !ctx.storage.slots.save("hero", { hp: 83 }).ok ||
+                            !ctx.storage.setItem("chapter", "雪原")) throw Error("private save failed");
+                        ctx.setText("created");
+                    } else {
+                        const slot = ctx.storage.slots.load("hero");
+                        if (!slot.ok) throw Error("missing slot");
+                        ctx.setText(previous + ":" + slot.data.hp);
+                    }
+                }
+            };
+        "#, false);
+        let mut app = App::new();
+        add_plugins(&mut app);
+        restore(&mut app.world, &vfs, SCENE).unwrap();
+        install_storage(&mut app.world, SCENE, Some(directory));
+        begin(&mut app.world, vfs, &paths, SCENE, None).unwrap();
+        let text = app.world.query::<&UiText>().single(&app.world).unwrap().text.clone();
+        me_script::end_play_session(&mut app.world);
+        text
+    };
+    assert_eq!(launch(home.path()), "created");
+    assert_eq!(launch(home.path()), "雪原:83");
+    assert_eq!(launch(other.path()), "created");
+}
+
+#[test]
 fn vfs_motion_and_quickjs_share_f0_and_first_fixed_update() {
     let (vfs, paths) = fixture(r#"
         import {initial} from "./value.ts";

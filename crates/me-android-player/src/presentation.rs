@@ -55,7 +55,7 @@ pub(crate) struct Presentation {
 
 impl Presentation {
     pub fn new(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, boot: BootAssets,
-        apk: &me_platform::vfs_android::AndroidAssetMount, legacy_primary_touch: bool) -> Result<Self, BootError> {
+        apk: &me_platform::vfs_android::AndroidAssetMount, legacy_primary_touch: bool, private_home: Option<&std::path::Path>) -> Result<Self, BootError> {
         let mut app = App::new();
         app.add_plugin(CorePlugin).add_plugin(me_render::RenderPlugin)
             .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin)
@@ -76,6 +76,7 @@ impl Presentation {
         crate::audio::bind(&mut app.world, &boot, apk)?;
         me_audio::begin_play_session(&mut app.world);
         app.world.init_resource::<RuntimePrefabRenderChanges>();
+        session::install_storage(&mut app.world, &boot.index.startup_scene, private_home);
         session::begin(&mut app.world, Arc::clone(&vfs), &paths, &boot.index.startup_scene, entry)?;
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.begin_play(world));
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);

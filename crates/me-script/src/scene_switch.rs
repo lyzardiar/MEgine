@@ -73,6 +73,7 @@ pub struct SceneSwitchQueue {
     #[cfg(not(target_arch = "wasm32"))]
     storage: Option<crate::local_storage::native::Store>,
     pub current: ActiveRuntimeScene,
+    pub(crate) scene_switching: bool,
     pub additive: Option<ActiveRuntimeScene>,
     pub last_error: Option<ProjectError>,
     pending: Option<SceneSwitchTarget>,
@@ -85,7 +86,7 @@ pub struct SceneSwitchQueue {
 impl SceneSwitchQueue {
     pub fn new(current: ActiveRuntimeScene) -> Self {
         Self {
-            current, session_values: Default::default(),
+            current, scene_switching: true, session_values: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             storage: None,
             additive: None, last_error: None, pending: None, superseded: false, tearing_down: false, revision: 1,
@@ -106,6 +107,25 @@ impl SceneSwitchQueue {
             }
             queue
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn for_packaged_scene(current: ActiveRuntimeScene, private_home: Option<&std::path::Path>) -> Self {
+        let mut queue = Self::new(current);
+        // A single-scene host has no consumer for scene switch requests.
+        queue.scene_switching = false;
+        let Some(home) = private_home else {
+            tracing::warn!("No private data directory. Using in-memory storage for this run.");
+            return queue;
+        };
+        match crate::local_storage::native::Store::private_player(home) {
+            Ok((store, values)) => {
+                queue.storage = Some(store);
+                queue.session_values.local = values;
+            }
+            Err(error) => tracing::warn!(%error, "Private storage unavailable. Using memory for this run."),
+        }
+        queue
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -130,6 +150,7 @@ impl SceneSwitchQueue {
     }
 
     pub fn request(&mut self, address: SceneSwitchTarget) -> bool {
+        if !self.scene_switching { return false; }
         if self.tearing_down {
             tracing::warn!("SceneSwitchIgnoredDuringTeardown");
             return false;

@@ -1,4 +1,4 @@
-//! Per-user, per-project desktop preferences. A package and Editor Play
+//! Per-user, per-project preferences. A package and Editor Play
 //! never share a store, even if run from the same development directory.
 use super::LocalValues;
 use crate::ScriptSessionMode;
@@ -80,6 +80,13 @@ fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 impl Store {
+    pub(crate) fn private_player(home: &Path) -> io::Result<(Self, LocalValues)> {
+        if !home.is_absolute() { return Err(invalid("expected an absolute private data path")); }
+        let meta = home.symlink_metadata()?;
+        if !meta.is_dir() || is_reparse_or_symlink(&meta) { return Err(invalid("invalid private data directory")); }
+        Self::load(home.join("MEngine").join("LocalStorage").join("player"))
+    }
+
     pub(crate) fn folder(&self) -> &Path {
         &self.folder
     }

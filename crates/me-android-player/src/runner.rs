@@ -80,13 +80,14 @@ impl Runner<'_> {
         self.report.stage = BootStage::VfsMount;
         let apk = Arc::new(AndroidAssetMount::new(self.app.asset_manager()));
         let mut boot = BootAssets::load(apk.clone()).map_err(|error| { self.report.stage = error.stage; error })?;
-        boot.vfs.mount(10, Arc::new(AndroidSaveMount::new(self.app.internal_data_path())));
+        let private_home = self.app.internal_data_path();
+        boot.vfs.mount(10, Arc::new(AndroidSaveMount::new(private_home.clone())));
         self.report.project_name.clone_from(&boot.project.name);
         self.report.startup_scene.clone_from(&boot.index.startup_scene);
         if !boot.build_id.is_empty() { self.report.build_id.clone_from(&boot.build_id); }
         self.report.stage = BootStage::SceneRestore;
         tracing::info!(stage = "scene_restore", backend = %self.report.graphics_backend, "Android startup progress");
-        let mut player = Presentation::new(Arc::clone(&gpu), surface.render_format, boot, &apk, jni_bridge::legacy_primary_touch(&self.app))?;
+        let mut player = Presentation::new(Arc::clone(&gpu), surface.render_format, boot, &apk, jni_bridge::legacy_primary_touch(&self.app), private_home.as_deref())?;
         self.report.audio_backend = if player.audio().is_headless() { "Mock" } else { "AAudio" };
         self.player = Some(player);
         self.gpu = Some(gpu);
