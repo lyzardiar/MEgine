@@ -1,7 +1,7 @@
 //! Static binary scene preview supporting current (`MSCEN100`) and legacy (`MSCENE88`–`MSCENE99`) archives.
 
 pub use me_scene::format::binary::preview::{BinaryPreviewNode, read_layout, read_option};
-use crate::format::binary::{SCENE_BIN_MAGIC_V97, SCENE_BIN_MAGIC_V98, SCENE_BIN_MAGIC_V99};
+use crate::format::binary::{SCENE_BIN_MAGIC_V97, SCENE_BIN_MAGIC_V98, SCENE_BIN_MAGIC_V99, SCENE_BIN_MAGIC_V100};
 use me_scene::format::{SCENE_BIN_MAGIC, SceneFormatError};
 
 const MAX_BYTES: usize = 512 * 1024;
@@ -37,6 +37,7 @@ pub fn read_binary_scene_preview(
         );
     }
     let read: Reader = match magic {
+        m if m == SCENE_BIN_MAGIC_V100 => crate::format::preview_v100,
         m if m == SCENE_BIN_MAGIC_V99 => crate::format::preview_v99,
         m if m == SCENE_BIN_MAGIC_V98 => crate::format::preview_v98,
         m if m == SCENE_BIN_MAGIC_V97 => crate::format::preview_v97,

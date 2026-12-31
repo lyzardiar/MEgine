@@ -3,7 +3,7 @@
 
 use bevy_ecs::prelude::World;
 use me_anim::{
-    AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
+    AnimatorController, AnimatorLayer3D, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
     CurveInterpMode, TimelinePlayer,
     controller::{OverrideLayer2D, SubStateMachine2D},
 };
@@ -75,6 +75,8 @@ pub struct SerializedAnimatorController {
     pub sub_state_machine_2d: Option<SubStateMachine2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub override_layer_2d: Option<OverrideLayer2D>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers_3d: Vec<AnimatorLayer3D>,
 }
 
 fn initial_parameters(source: &[AnimatorParam]) -> Vec<AnimatorParam> {
@@ -100,22 +102,38 @@ impl From<&AnimatorController> for SerializedAnimatorController {
             parameters: initial_parameters(&graph.parameters),
             sub_state_machine_2d: graph.sub_state_machine_2d.clone(),
             override_layer_2d: graph.override_layer_2d.clone(),
+            layers_3d: graph.layers_3d.clone(),
         }
     }
 }
 
 impl SerializedAnimatorController {
     pub(crate) fn validate_motion_3d(&self) -> Result<(), String> {
-        Self::validate_graph(&self.states, &self.parameters, self.sub_state_machine_2d.is_some(), self.override_layer_2d.as_ref())
+        Self::validate_graph(&self.states, &self.parameters, self.sub_state_machine_2d.is_some(), self.override_layer_2d.as_ref(), &self.layers_3d)
     }
 
     pub(crate) fn validate_live_motion_3d(graph: &AnimatorController) -> Result<(), String> {
-        Self::validate_graph(&graph.states, &graph.parameters, graph.sub_state_machine_2d.is_some(), graph.override_layer_2d.as_ref())
+        Self::validate_graph(&graph.states, &graph.parameters, graph.sub_state_machine_2d.is_some(), graph.override_layer_2d.as_ref(), &graph.layers_3d)
     }
 
-    fn validate_graph(states: &[AnimatorStateNode], parameters: &[AnimatorParam], subgraph: bool, layer: Option<&OverrideLayer2D>) -> Result<(), String> {
+    fn validate_graph(states: &[AnimatorStateNode], parameters: &[AnimatorParam], subgraph: bool, layer: Option<&OverrideLayer2D>, layers_3d: &[AnimatorLayer3D]) -> Result<(), String> {
         if layer.is_some_and(|layer| layer.states.iter().any(AnimatorStateNode::has_motion_3d)) {
             return Err("3D motion cannot be used in a 2D override layer".into());
+        }
+        if !layers_3d.is_empty() {
+            if layer.is_some() || subgraph {
+                return Err("3D animator layers cannot use 2D subgraphs or override layers".into());
+            }
+            if let Some(state) = states.iter().find(|s| s.motion_2d.is_some() || s.blend_tree_1d.is_some() || s.blend_tree_2d_directional.is_some()) {
+                return Err(format!("Base state {:?}: 3D animator layers cannot share a controller with 2D clips", state.name));
+            }
+            let mut names = std::collections::BTreeSet::new();
+            for (index, layer_3d) in layers_3d.iter().enumerate() {
+                layer_3d.validate(parameters).map_err(|err| format!("layers_3d[{index}].{err}"))?;
+                if !names.insert(layer_3d.name.as_str()) {
+                    return Err(format!("layers_3d[{index}].name {:?}: duplicate layer name", layer_3d.name));
+                }
+            }
         }
         for state in states.iter().filter(|state| state.has_motion_3d()) {
             if layer.is_some() || subgraph {
@@ -138,6 +156,7 @@ impl SerializedAnimatorController {
             parameters: initial_parameters(&self.parameters),
             sub_state_machine_2d: self.sub_state_machine_2d.clone(),
             override_layer_2d: self.override_layer_2d.clone(),
+            layers_3d: self.layers_3d.clone(),
             current_state: self.default_state.clone(),
             state_time: 0.0,
             precise_state_time: 0.0,

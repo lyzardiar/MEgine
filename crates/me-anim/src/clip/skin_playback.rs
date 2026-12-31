@@ -32,7 +32,7 @@ pub(super) struct ClockAdvance {
 pub(super) struct ClipClock {
     time: f64,
     roundoff: f64,
-    cycles: f64,
+    pub(super) cycles: f64,
     at_reverse_end: bool,
 }
 
@@ -138,6 +138,10 @@ impl AnimatorStateMachine {
     /// Selects the active graph state's Motion before the first sample. The instance's initial time
     /// is interpreted against the Motion clip, including when the standalone clip is absent.
     pub fn bind_controller(&mut self, controller: &mut AnimatorController, initial_time: f32) {
+        self.bind_controller_with_layers(controller, initial_time);
+    }
+
+    pub(super) fn bind_base_controller(&mut self, controller: &mut AnimatorController, initial_time: f32) {
         if controller.incompatible_3d_extension().is_some() { return; }
         if controller.state_index_cached(self.skin.controller_state_idx).is_none() {
             controller.current_state.clone_from(&controller.default_state);
@@ -186,10 +190,18 @@ impl AnimatorStateMachine {
             if steps > MAX_PREVIEW_STEPS as f64 { return None; }
             let mut delta = RootMotionDelta::default();
             if steps == 0.0 {
-                self.update_skin_playback(0.0, controller.as_deref_mut(), source, skeleton);
+                if let Some(ctrl) = controller.as_deref_mut() {
+                    self.step_skin_controller(0.0, ctrl, source, skeleton, None);
+                } else {
+                    self.update_skin_playback(0.0, None, source, skeleton);
+                }
             }
             for _ in 0..steps as usize {
-                let (_, step_delta) = self.update_skin_playback(fixed_dt, controller.as_deref_mut(), source, skeleton);
+                let (_, step_delta) = if let Some(ctrl) = controller.as_deref_mut() {
+                    self.step_skin_controller(fixed_dt, ctrl, source, skeleton, None)
+                } else {
+                    self.update_skin_playback(fixed_dt, None, source, skeleton)
+                };
                 if step_delta != RootMotionDelta::default() && let Some(pose) = &mut pose { step_delta.apply(pose); }
                 delta = delta.then(step_delta);
                 self.clear_completed_fade();
@@ -201,7 +213,8 @@ impl AnimatorStateMachine {
             if delta != RootMotionDelta::default() && let Some(pose) = &mut pose { delta.apply(pose); }
             (delta, elapsed)
         };
-        self.sample_skin_with_modifiers(skeleton, skin, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), layer_dt);
+        let anim_layers = controller.as_deref().map_or(&[][..], |c| c.layers_3d.as_slice());
+        self.sample_skin_with_animator_layers(skeleton, skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), layer_dt);
         if let (Some(owner), Some(pose)) = (owner, pose) { *owner = pose; }
         Some(delta)
     }
@@ -291,11 +304,25 @@ impl AnimatorStateMachine {
         self.publish_controller_time(controller, clip_duration);
     }
 
+    pub(super) fn skin_playing(&self) -> bool { self.skin.playing }
+
     pub(crate) fn update_skin_playback(&mut self, dt: f64, controller: Option<&mut AnimatorController>, root: Option<(usize, JointPose)>, skeleton: &Skeleton) -> (bool, RootMotionDelta) {
         self.step_skin(dt, controller, root, skeleton, None)
     }
 
     fn step_skin(&mut self, dt: f64, controller: Option<&mut AnimatorController>, root: Option<(usize, JointPose)>, skeleton: &Skeleton, mut events: Option<StepEvents<'_>>) -> (bool, RootMotionDelta) {
+        self.step_skin_inner(dt, controller, root, skeleton, events.as_mut(), None)
+    }
+
+    pub(super) fn step_skin_inner(
+        &mut self,
+        dt: f64,
+        controller: Option<&mut AnimatorController>,
+        root: Option<(usize, JointPose)>,
+        skeleton: &Skeleton,
+        mut events: Option<&mut StepEvents<'_>>,
+        defer_triggers: Option<&mut Vec<usize>>,
+    ) -> (bool, RootMotionDelta) {
         self.resolve_deferred_fade(skeleton.joints.len(), skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks);
         let advancing = self.skin.playing && finite(self.speed) != 0.0 && dt.is_finite() && dt > 0.0;
         let Some(controller) = controller.filter(|controller| controller.incompatible_3d_extension().is_none()) else {
@@ -346,17 +373,29 @@ impl AnimatorStateMachine {
         if duration > 0.0 && reverse { exit_time = 1.0 - exit_time; }
         let elapsed = self.skin.clock.cycles + exit_time;
         if interval.crossed_loop { exit_time = 1.0; }
-        let transition = controller.take_matching_transition(exit_time, elapsed);
+        let transition = if let Some(consumed) = defer_triggers {
+            crate::controller::match_transition(&controller.current_state, &controller.transitions, &controller.parameters, |threshold| {
+                let time = if threshold > 1.0 { elapsed } else { exit_time };
+                !threshold.is_finite() || time < f64::from(threshold)
+            }).map(|(tr_idx, trigger_idx)| {
+                if let Some(idx) = trigger_idx { consumed.push(idx); }
+                tr_idx
+            })
+        } else {
+            controller.take_matching_transition(exit_time, elapsed)
+        };
         if finite(speed) != 0.0 {
             let initial = std::mem::take(&mut self.skin.head_pending);
-            if let (Some(events), Some(index)) = (&mut events, self.skin.controller_state_idx) {
+            if let (Some(events), Some(index)) = (events.as_deref_mut(), self.skin.controller_state_idx) {
+                events.layer_index = 0;
                 events.sweep(&controller.states[index], self, interval, reverse, initial, transition.is_some());
             }
         }
         if let Some(index) = transition {
             self.transition_skin_motion(controller, index, skeleton);
             self.skin.head_pending = false;
-            if let (Some(mut events), Some(target)) = (events, self.skin.controller_state_idx) {
+            if let (Some(events), Some(target)) = (events, self.skin.controller_state_idx) {
+                events.layer_index = 0;
                 events.head(&controller.states[target], self, finite(self.speed) * finite(self.skin.state_speed) < 0.0);
             }
         } else if let Some((index, _)) = controller.active_transition {
@@ -394,9 +433,14 @@ pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHiera
             let rig = &mut *rig;
             let delta = if hierarchy.is_active(entity) {
                 let root = rig.root_motion.as_ref();
-                let (_, delta) = animator.step_skin(dt, controller.as_deref_mut(), root.and_then(|root| root.source(skeleton)), skeleton, Some(StepEvents::new(&mut events, entity)));
+                let (_, delta) = if let Some(ctrl) = controller.as_deref_mut() {
+                    animator.step_skin_controller(dt, ctrl, root.and_then(|root| root.source(skeleton)), skeleton, Some((&mut events, entity)))
+                } else {
+                    animator.step_skin(dt, None, root.and_then(|root| root.source(skeleton)), skeleton, Some(StepEvents::new(&mut events, entity)))
+                };
+                let anim_layers = controller.as_deref().map_or(&[][..], |c| c.layers_3d.as_slice());
                 animator.set_has_skin_modifiers(true);
-                animator.sample_skin_with_modifiers(skeleton, &mut skin, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), dt);
+                animator.sample_skin_with_animator_layers(skeleton, &mut skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), dt);
                 delta
             } else { RootMotionDelta::default() };
             if let Some(root) = &mut rig.root_motion {
@@ -409,10 +453,15 @@ pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHiera
             publish_root_motion(root, None, RootMotionDelta::default());
             continue;
         }
-        let (updated, delta) = animator.step_skin(dt, controller.as_deref_mut(), root.as_deref().and_then(|root| root.source(skeleton)), skeleton, Some(StepEvents::new(&mut events, entity)));
-        let modifiers = animator.set_has_skin_modifiers(layers.is_some() || root.is_some() || ik.is_some());
+        let (updated, delta) = if let Some(ctrl) = controller.as_deref_mut() {
+            animator.step_skin_controller(dt, ctrl, root.as_deref().and_then(|root| root.source(skeleton)), skeleton, Some((&mut events, entity)))
+        } else {
+            animator.step_skin(dt, None, root.as_deref().and_then(|root| root.source(skeleton)), skeleton, Some(StepEvents::new(&mut events, entity)))
+        };
+        let anim_layers = controller.as_deref().map_or(&[][..], |c| c.layers_3d.as_slice());
+        let modifiers = animator.set_has_skin_modifiers(!anim_layers.is_empty() || layers.is_some() || root.is_some() || ik.is_some());
         if updated || modifiers || skin.palette.len() != skeleton.joints.len() {
-            animator.sample_skin_with_modifiers(skeleton, &mut skin, layers.as_deref_mut(), root.as_deref(), ik, dt);
+            animator.sample_skin_with_animator_layers(skeleton, &mut skin, anim_layers, layers.as_deref_mut(), root.as_deref(), ik, dt);
         }
         publish_root_motion(root, transform, delta);
     }

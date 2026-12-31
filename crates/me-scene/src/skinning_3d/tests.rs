@@ -5,6 +5,7 @@ use me_asset::{AssetMeta, ImporterKind};
 use me_ecs::{LocalTransform, ParentEntity, SceneActive};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+mod animator_layers;
 mod authored_rig;
 
 #[cfg(all(feature = "gltf-import", not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]

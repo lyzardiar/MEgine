@@ -268,6 +268,7 @@ fn build_animator_sidebar(
         tree.add_child(card, t1);
         tree.add_child(card, t2);
         tree.add_child(side, card);
+        crate::animator_layers_3d::build(tree, state, side, ctrl, w - 20.0);
     } else if state.tools.anim_sidebar == AnimatorSidebarTab::Parameters && (!is_2d || !state.is_playing) {
         if !state.is_playing {
             let buttons = [("AnimAddParam_Float", "+Float"), ("AnimAddParam_Bool", "+Bool"), ("AnimAddParam_Int", "+Int"), ("AnimAddParam_Trig", "+Trig")];

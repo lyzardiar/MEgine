@@ -10,10 +10,12 @@ mod avatar_mask;
 mod root_motion;
 mod skin_blend;
 mod skin_events;
+mod skin_layers;
 mod skin_playback;
 pub use avatar_mask::{AnimationLayer3D, AnimationLayers3D, AvatarMask};
 pub use root_motion::{RootMotion3D, RootMotionDelta};
 pub use skin_events::{SkinAnimationEvents3D, SkinEvent3D, SkinPlaybackSet3D};
+pub use skin_layers::additive_blend;
 pub use skin_playback::{AuthoredRigPlayback3D, SkinBindPose3D, SkinPlayback3D};
 pub(crate) use skin_playback::{publish_root_motion, update_skin_playback_system};
 
@@ -147,7 +149,7 @@ impl AnimationClip {
         self.sample_tracks(t, out_poses);
     }
 
-    fn sample_tracks(&self, time: f32, out_poses: &mut [JointPose]) {
+    pub(super) fn sample_tracks(&self, time: f32, out_poses: &mut [JointPose]) {
         for track in &self.tracks {
             if let Some(slot) = out_poses.get_mut(track.joint_index) {
                 *slot = track.sample_with_rest(time, *slot);
@@ -161,14 +163,14 @@ impl AnimationClip {
 }
 
 #[derive(Clone, Debug)]
-struct FadeMotion {
-    state: String,
-    blend: Option<Box<skin_blend::SkinBlend>>,
-    clock: skin_playback::ClipClock,
+pub(in crate::clip) struct FadeMotion {
+    pub(in crate::clip) state: String,
+    pub(in crate::clip) blend: Option<Box<skin_blend::SkinBlend>>,
+    pub(in crate::clip) clock: skin_playback::ClipClock,
 }
 
 impl FadeMotion {
-    fn sample(&self, clips: &HashMap<String, AnimationClip>, poses: &mut Vec<JointPose>, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, sample: fn(&AnimationClip, f32, &mut [JointPose]), layer_scratch: &mut Vec<JointPose>) {
+    pub(in crate::clip) fn sample(&self, clips: &HashMap<String, AnimationClip>, poses: &mut Vec<JointPose>, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, sample: fn(&AnimationClip, f32, &mut [JointPose]), layer_scratch: &mut Vec<JointPose>) {
         poses.clear();
         poses.extend(rest.clone().take(joint_count));
         poses.resize(joint_count, JointPose::default());
@@ -181,26 +183,26 @@ impl FadeMotion {
 }
 
 #[derive(Clone, Debug)]
-enum FadePose {
+pub(in crate::clip) enum FadePose {
     Frozen(Vec<JointPose>),
     Deferred(Box<DeferredFadePose>),
 }
 
 #[derive(Clone, Debug)]
-struct DeferredFadePose {
-    from: FadeMotion,
-    to: FadeMotion,
-    frozen_from: Option<Vec<JointPose>>,
-    weight: f32,
+pub(in crate::clip) struct DeferredFadePose {
+    pub(in crate::clip) from: FadeMotion,
+    pub(in crate::clip) to: FadeMotion,
+    pub(in crate::clip) frozen_from: Option<Vec<JointPose>>,
+    pub(in crate::clip) weight: f32,
 }
 
 #[derive(Clone, Debug)]
-struct ActiveCrossFade {
-    from: FadeMotion,
-    pose: Option<FadePose>,
-    from_speed: f32,
-    elapsed: f64,
-    duration: f32,
+pub(in crate::clip) struct ActiveCrossFade {
+    pub(in crate::clip) from: FadeMotion,
+    pub(in crate::clip) pose: Option<FadePose>,
+    pub(in crate::clip) from_speed: f32,
+    pub(in crate::clip) elapsed: f64,
+    pub(in crate::clip) duration: f32,
 }
 
 /// Named animation state machine with smooth cross-fade blending.
@@ -214,6 +216,9 @@ pub struct AnimatorStateMachine {
     pub sampled_poses: Vec<JointPose>,
     blend_scratch: Vec<JointPose>,
     layer_scratch: Vec<JointPose>,
+    layer_pose_scratch: Vec<JointPose>,
+    layer_mask_scratch: Vec<f32>,
+    layer_runtimes: Vec<skin_layers::AnimatorLayerRuntime3D>,
     skin: skin_playback::SkinPlayback,
 }
 
@@ -328,7 +333,7 @@ impl AnimatorStateMachine {
     }
 }
 
-fn blend_frozen_poses(poses: &mut [JointPose], frozen: &[JointPose], rest: impl Iterator<Item = JointPose>, weight: f32) {
+pub(in crate::clip) fn blend_frozen_poses(poses: &mut [JointPose], frozen: &[JointPose], rest: impl Iterator<Item = JointPose>, weight: f32) {
     let from = frozen.iter().copied().chain(rest.skip(frozen.len())).chain(std::iter::repeat(JointPose::default()));
     for (pose, from) in poses.iter_mut().zip(from) {
         *pose = from.lerp(*pose, weight);

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 pub(super) struct SkinBlend {
     pub duration: f64,
     pub looping: bool,
-    samples: [(String, f32); 3],
+    pub samples: [(String, f32); 3],
 }
 
 impl AnimatorStateMachine {
@@ -45,7 +45,7 @@ impl AnimatorStateMachine {
 }
 
 impl SkinBlend {
-    fn dominant(&self) -> &str {
+    pub(super) fn dominant(&self) -> &str {
         let mut best = &self.samples[0];
         for child in &self.samples[1..] {
             if child.1 > best.1 { best = child; }

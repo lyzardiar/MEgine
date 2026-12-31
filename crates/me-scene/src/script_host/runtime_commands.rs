@@ -94,6 +94,7 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
             }
         }
         AnimatorLayerWeight3D { layer_index, weight } => crate::skinning_3d::set_runtime_layer_weight(world, entity, layer_index, weight),
+        AnimatorControllerLayerWeight { layer_index, weight } => crate::skinning_3d::set_animator_controller_layer_weight(world, entity, layer_index, weight),
         AnimationPaused(true) => {
             if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() { runtime.pause_player(entity); }
         }
