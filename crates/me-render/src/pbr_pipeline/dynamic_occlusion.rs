@@ -260,11 +260,37 @@ pub(super) fn hidden_draws(
     hidden_draws_with_meshes(draws, metadata, &[], plan, view, vp, size)
 }
 
+#[allow(dead_code)]
 pub(super) fn hidden_draws_with_meshes(
     draws: &[ExtractedMeshDraw],
     metadata: &[MeshMetadata],
     pick_meshes: &[PickMeshData],
     plan: Option<&LodViewPlan>,
+    view: Mat4,
+    vp: Mat4,
+    size: [u32; 2],
+) -> Vec<bool> {
+    hidden_draws_with_surface_shaders(
+        draws,
+        metadata,
+        pick_meshes,
+        plan,
+        #[cfg(feature = "surface-shader")]
+        None,
+        view,
+        vp,
+        size,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn hidden_draws_with_surface_shaders(
+    draws: &[ExtractedMeshDraw],
+    metadata: &[MeshMetadata],
+    pick_meshes: &[PickMeshData],
+    plan: Option<&LodViewPlan>,
+    #[cfg(feature = "surface-shader")]
+    surface_shaders: Option<&crate::extract::SurfaceShaderAssignments>,
     view: Mat4,
     vp: Mat4,
     size: [u32; 2],
@@ -285,7 +311,25 @@ pub(super) fn hidden_draws_with_meshes(
     let mut items = Vec::new();
     for (index, draw) in draws.iter().enumerate() {
         let eligible = draw.dynamic_occlusion || draw.static_occlusion;
+        let surface_non_occluder = {
+            #[cfg(feature = "surface-shader")]
+            {
+                surface_shaders
+                    .and_then(|map| map.get(&draw.entity))
+                    .map(|program| program.render_state())
+                    .filter(|state| !state.is_default())
+                    .is_some_and(|state| {
+                        state.blend != me_asset::surface_shader::BlendMode::Opaque
+                            || state.alpha_cutoff > 0.001
+                            || !state.depth_write
+                            || state.cull == me_asset::surface_shader::CullMode::Front
+                    })
+            }
+            #[cfg(not(feature = "surface-shader"))]
+            { false }
+        };
         if (!eligible && draw.mesh_id != 0)
+            || surface_non_occluder
             || {
                 #[cfg(all(feature = "anim", feature = "assets"))]
                 { draw.skin.is_some() }
@@ -505,5 +549,37 @@ mod tests {
             [256, 144],
         );
         assert_eq!(hidden, [false, false, true, false, false]);
+    }
+
+    #[cfg(feature = "surface-shader")]
+    #[test]
+    fn dynamic_occlusion_skips_non_opaque_surface_shader_blockers() {
+        use me_asset::surface_shader::{BlendMode, CullMode, RenderState, graph::{Graph, compile_graph}};
+        use std::sync::Arc;
+        let cube = create_cube_mesh(0.5);
+        let meshes = (0..7).map(|id| MeshMetadata::from_cooked(id, "test", None, id < 6, &cube)).collect::<Vec<_>>();
+        let scene = ExtractedScene::material_preview(None, 1.0);
+        let mut world = me_ecs::World::new();
+        let make = |entity, z, scale| ExtractedMeshDraw {
+            entity,
+            mesh_id: 0,
+            model: Mat4::from_translation(Vec3::new(0.0, 0.0, z)) * Mat4::from_scale(Vec3::splat(scale)),
+            ..scene.draws[0]
+        };
+        let cam = ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 60.0, 16.0 / 9.0, 0.1, 50.0);
+        let front = make(world.spawn_empty().id(), -4.0, 2.0);
+        let back = make(world.spawn_empty().id(), -8.0, 0.5);
+        assert_eq!(hidden_draws_with_surface_shaders(&[front, back], &meshes, &[], None, None, cam.view, cam.proj * cam.view, [256, 144]), [false, true]);
+        for render_state in [
+            RenderState { blend: BlendMode::AlphaBlend, depth_write: false, ..Default::default() },
+            RenderState { alpha_cutoff: 0.5, ..Default::default() },
+            RenderState { depth_write: false, ..Default::default() },
+            RenderState { cull: CullMode::Front, ..Default::default() },
+        ] {
+            let program = Arc::new(compile_graph(&Graph { render_state, ..Default::default() }).unwrap().program);
+            let shaders = crate::extract::SurfaceShaderAssignments::from([(front.entity, program)]);
+            let hidden = hidden_draws_with_surface_shaders(&[front, back], &meshes, &[], None, Some(&shaders), cam.view, cam.proj * cam.view, [256, 144]);
+            assert_eq!(hidden, [false, false], "non-opaque surface state {render_state:?} must not occlude");
+        }
     }
 }

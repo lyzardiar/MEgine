@@ -137,7 +137,7 @@ fn graph() -> Graph {
         (1, 3, 0), (2, 3, 1), (3, 4, 0), (3, 5, 0), (3, 6, 0), (3, 7, 0), (6, 8, 0), (6, 9, 0), (6, 10, 0),
         (4, 11, 0), (10, 11, 1), (9, 11, 2), (5, 11, 3), (8, 11, 5),
     ].into_iter().map(|(from, to, input)| Link { from, to, input }).collect();
-    Graph { nodes, links }
+    Graph { nodes, links, ..Default::default() }
 }
 
 fn scrub(editor: &mut Editor, dx: f32, expected: &str) -> Result {

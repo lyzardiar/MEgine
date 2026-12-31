@@ -1,5 +1,5 @@
 //! Validate a portable surface fragment and retain verified graph bindings for PBR.
-use super::graph::{self, Generated, GraphProgram};
+use super::{graph::{self, Generated, GraphProgram}, render_state::RenderState};
 use naga::{Binding, Expression, Module, ScalarKind, ShaderStage, Statement, TypeInner, VectorSize};
 
 pub const MAX_BYTES: usize = 16 * 1024;
@@ -63,6 +63,7 @@ pub struct Program {
     hook: String,
     key: [u8; 32],
     graph: Option<Box<GraphProgram>>,
+    render_state: RenderState,
 }
 
 impl Program {
@@ -84,14 +85,29 @@ impl Program {
         let info = validator().validate(&module).map_err(|error| error.to_string())?;
         let hook = naga::back::wgsl::write_string(&module, &info, naga::back::wgsl::WriterFlags::empty()).map_err(|error| error.to_string())?;
         // The same WGSL without a graph marker is a manual tint, with no material bindings.
-        let (key, graph) = match generated {
-            Some(Generated { body, plan: Some(plan) }) => (blake3::derive_key("MEgine surface graph v2", body.as_bytes()), Some(Box::new(plan))),
-            _ => (*blake3::hash(hook.as_bytes()).as_bytes(), None),
+        let (key, graph, render_state) = match generated {
+            Some(Generated { body, plan, render_state }) => {
+                let base_key = match &plan {
+                    Some(_) => blake3::derive_key("MEgine surface graph v2", body.as_bytes()),
+                    None => *blake3::hash(hook.as_bytes()).as_bytes(),
+                };
+                let key = if render_state.is_default() {
+                    base_key
+                } else {
+                    let mut hasher = blake3::Hasher::new_derive_key("MEgine surface render state v1");
+                    hasher.update(&base_key);
+                    hasher.update(&render_state.hash_bytes());
+                    *hasher.finalize().as_bytes()
+                };
+                (key, plan.map(Box::new), render_state)
+            }
+            None => (*blake3::hash(hook.as_bytes()).as_bytes(), None, RenderState::default()),
         };
-        Ok(Self { hook, key, graph })
+        Ok(Self { hook, key, graph, render_state })
     }
 
     pub fn graph(&self) -> Option<&GraphProgram> { self.graph.as_deref() }
     pub fn hook(&self) -> &str { &self.hook }
     pub fn key(&self) -> [u8; 32] { self.key }
+    pub fn render_state(&self) -> RenderState { self.render_state }
 }

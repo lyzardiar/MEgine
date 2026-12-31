@@ -24,7 +24,7 @@ fn child(tree: &mut UiTree, parent: UiNodeId, name: impl Into<String>, kind: Wid
     id
 }
 
-fn panel(tree: &mut UiTree, parent: UiNodeId, name: impl Into<String>, rect: [f32; 4], fill_color: [f32; 4], clip_children: bool) -> UiNodeId {
+pub(super) fn panel(tree: &mut UiTree, parent: UiNodeId, name: impl Into<String>, rect: [f32; 4], fill_color: [f32; 4], clip_children: bool) -> UiNodeId {
     child(tree, parent, name, WidgetKind::Panel, rect, UiStyle { fill_color, clip_children, corner_radius: 0.0, ..Default::default() })
 }
 
@@ -32,11 +32,11 @@ fn mark(tree: &mut UiTree, parent: UiNodeId, rect: [f32; 4], fill_color: [f32; 4
     child(tree, parent, "GraphMark", WidgetKind::Panel, rect, UiStyle { fill_color, corner_radius, hit_test_transparent: true, ..Default::default() });
 }
 
-fn label(tree: &mut UiTree, parent: UiNodeId, name: &str, rect: [f32; 4], text: impl Into<String>, font_size: f32, text_color: [f32; 4], font: FontKind) -> UiNodeId {
+pub(super) fn label(tree: &mut UiTree, parent: UiNodeId, name: &str, rect: [f32; 4], text: impl Into<String>, font_size: f32, text_color: [f32; 4], font: FontKind) -> UiNodeId {
     child(tree, parent, name, WidgetKind::Label { text: text.into(), font_size }, rect, UiStyle { text_color, font, text_align: TextAlign::Left, ellipsis: true, hit_test_transparent: true, ..Default::default() })
 }
 
-fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, name: &str, rect: [f32; 4], text: &str, glyph: Option<char>, enabled: bool, primary: bool) {
+pub(super) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, name: &str, rect: [f32; 4], text: &str, glyph: Option<char>, enabled: bool, primary: bool) {
     let color = if enabled { pk::HI } else { pk::DIM };
     let id = if let Some(glyph) = glyph.filter(|_| rect[2] < 42.0) {
         kit::icon_btn(tree, state, name, glyph, rect[3], 14.0, enabled && primary, color)
@@ -100,13 +100,15 @@ fn top(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeId, w
         x += w + 4.0;
     }
     let add_h = y + 26.0;
-    let add = panel(tree, root, "GraphAddBar", [0.0, TITLE_H + TOOLS_H, width, add_h], pk::MENU_BAR, true);
+    let state_h = render_state_ui::draw_bar(tree, state, doc, root, TITLE_H + TOOLS_H, width);
+    let add_top = TITLE_H + TOOLS_H + state_h;
+    let add = panel(tree, root, "GraphAddBar", [0.0, add_top, width, add_h], pk::MENU_BAR, true);
     label(tree, add, "GraphAddLabel", [11.0, 4.0, 41.0, 22.0], "Add", 11.0, pk::MUTED, FontKind::SansSemibold);
     let can_add = can_edit && doc.graph.nodes.len() < MAX_NODES;
     for (index, name, rect) in buttons {
         button(tree, state, add, &format!("GraphAdd_{index}"), rect, name, None, can_add, false);
     }
-    TITLE_H + TOOLS_H + add_h
+    add_top + add_h
 }
 
 fn node_height(kind: Kind) -> f32 { PORT_Y + 14.0 + kind.inputs().len().saturating_sub(1) as f32 * PORT_STEP }

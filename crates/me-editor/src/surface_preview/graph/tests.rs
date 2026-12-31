@@ -404,3 +404,89 @@ fn preview_mode_buttons_keep_the_disconnected_draft_and_inspector_intact() {
     assert_eq!(draft.number.as_ref().unwrap().text, "0.5");
     assert_eq!(fs::read(path).unwrap(), original);
 }
+
+#[test]
+fn render_state_controls_cycle_undo_save_reload_and_recompile_preview() {
+    use me_asset::surface_shader::{BlendMode, CullMode, RenderState};
+
+    let (_stage, mut state, path) = fixture();
+    assert_eq!(doc(&mut state).graph.render_state, RenderState::default());
+    doc(&mut state).refresh(false, |_, _| Ok(()));
+    let default_key = preview_state(&state).unwrap().1;
+
+    // Smart depth-write toggle when cycling Blend without manual override.
+    click(&mut state, "GraphBlend");
+    assert_eq!(doc(&mut state).graph.render_state.blend, BlendMode::AlphaBlend);
+    assert!(!doc(&mut state).graph.render_state.depth_write);
+    assert!(doc(&mut state).dirty() && doc(&mut state).pending);
+    doc(&mut state).refresh(false, |_, _| Ok(()));
+    let alpha_key = preview_state(&state).unwrap().1;
+    assert_ne!(alpha_key, default_key);
+
+    click(&mut state, "GraphBlend");
+    assert_eq!(doc(&mut state).graph.render_state.blend, BlendMode::Additive);
+    assert!(!doc(&mut state).graph.render_state.depth_write);
+    click(&mut state, "GraphBlend");
+    assert_eq!(doc(&mut state).graph.render_state.blend, BlendMode::Multiply);
+    assert!(!doc(&mut state).graph.render_state.depth_write);
+    click(&mut state, "GraphBlend");
+    assert_eq!(doc(&mut state).graph.render_state.blend, BlendMode::Opaque);
+    assert!(doc(&mut state).graph.render_state.depth_write);
+
+    // Manual DepthWrite override persists across Blend cycling.
+    click(&mut state, "GraphBlend");
+    assert_eq!(doc(&mut state).graph.render_state.blend, BlendMode::AlphaBlend);
+    assert!(!doc(&mut state).graph.render_state.depth_write);
+    click(&mut state, "GraphDepthWrite");
+    assert!(doc(&mut state).graph.render_state.depth_write);
+    click(&mut state, "GraphBlend");
+    assert_eq!(doc(&mut state).graph.render_state.blend, BlendMode::Additive);
+    assert!(doc(&mut state).graph.render_state.depth_write);
+
+    // Cull cycles Back -> Front -> None -> Back.
+    click(&mut state, "GraphCull");
+    assert_eq!(doc(&mut state).graph.render_state.cull, CullMode::Front);
+    click(&mut state, "GraphCull");
+    assert_eq!(doc(&mut state).graph.render_state.cull, CullMode::None);
+
+    // Alpha cutoff steps by 0.05 and clamps to 0.0 without creating no-op undo entries.
+    let undo_before = doc(&mut state).undo.len();
+    click(&mut state, "GraphAlphaDec");
+    assert_eq!(doc(&mut state).graph.render_state.alpha_cutoff, 0.0);
+    assert_eq!(doc(&mut state).undo.len(), undo_before);
+    click(&mut state, "GraphAlphaInc");
+    assert!((doc(&mut state).graph.render_state.alpha_cutoff - 0.05).abs() < 1e-6);
+    click(&mut state, "GraphAlphaInc");
+    assert!((doc(&mut state).graph.render_state.alpha_cutoff - 0.10).abs() < 1e-6);
+
+    // Undo / Redo restore render_state and trigger preview recompilation.
+    let expected = doc(&mut state).graph.render_state;
+    click(&mut state, "GraphUndo");
+    assert!((doc(&mut state).graph.render_state.alpha_cutoff - 0.05).abs() < 1e-6);
+    assert!(doc(&mut state).pending);
+    click(&mut state, "GraphRedo");
+    assert_eq!(doc(&mut state).graph.render_state, expected);
+
+    // Save & reload preserve non-default render_state and recompiled preview key.
+    doc(&mut state).refresh(false, |_, _| Ok(()));
+    let expected_key = preview_state(&state).unwrap().1;
+    assert_ne!(expected_key, default_key);
+    click(&mut state, "GraphSave");
+    assert!(!doc(&mut state).dirty());
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("\"render_state\""));
+    action(&mut state, "GraphReload");
+    assert_eq!(doc(&mut state).graph.render_state, expected);
+    doc(&mut state).refresh(false, |_, _| Ok(()));
+    assert_eq!(preview_state(&state).unwrap().1, expected_key);
+}
+
+#[test]
+fn render_state_controls_stay_clickable_in_narrow_workspace() {
+    let (_stage, mut state, _) = fixture();
+    let size = [420.0, 520.0];
+    for name in ["GraphBlend", "GraphCull", "GraphDepthWrite", "GraphAlphaInc", "GraphAlphaDec"] {
+        click_at(&mut state, name, size, MouseButton::Left);
+    }
+    assert_eq!(doc(&mut state).graph.render_state.alpha_cutoff, 0.0);
+}

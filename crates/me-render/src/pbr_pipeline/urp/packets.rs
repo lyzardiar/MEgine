@@ -111,7 +111,19 @@ impl SceneRenderer {
         let (mut culled_meshes, mut cpu_occluded, mut culled_shadow_instances) = (0, 0, 0);
         // Truncated frame-debugger replays must also be able to inspect the geometry behind an occluder.
         let hidden = (cpu_occlusion_active && scene.debug_mode == crate::DebugViewMode::Lit && !individual_draws).then(|| {
-            super::super::dynamic_occlusion::hidden_draws_with_meshes(draws, &self.mesh_meta, &self.pick_meshes, plan, camera_view, view_proj_mat, [width, height])
+            #[cfg(feature = "surface-shader")]
+            let surface_shaders = scene.surface_shaders.as_deref();
+            super::super::dynamic_occlusion::hidden_draws_with_surface_shaders(
+                draws,
+                &self.mesh_meta,
+                &self.pick_meshes,
+                plan,
+                #[cfg(feature = "surface-shader")]
+                surface_shaders,
+                camera_view,
+                view_proj_mat,
+                [width, height],
+            )
         });
         #[cfg(feature = "assets")]
         let (mut remaining_sections, texture_generation) = (MAX_DRAWS, self.project_texture_generation());
@@ -146,7 +158,24 @@ impl SceneRenderer {
             for _section in sections {
                 #[cfg(feature = "assets")]
                 let (d, (mesh, wire)) = _section.map_or((*d, (mesh, wire)), |section| (section.draw(*d), section.meshes(mesh, wire)));
-                let transparent = d.is_transparent();
+                #[cfg(feature = "surface-shader")]
+                let surface_state = surface_view.as_ref()
+                    .and_then(|view| view.render_state(d.entity))
+                    .filter(|state| !state.is_default());
+                #[cfg(feature = "surface-shader")]
+                let (mut render_flags, mut tex_extra) = (d.render_flags, d.tex_extra);
+                #[cfg(not(feature = "surface-shader"))]
+                let (render_flags, tex_extra) = (d.render_flags, d.tex_extra);
+                #[cfg(feature = "surface-shader")]
+                if let Some(state) = surface_state {
+                    let is_transparent = state.blend != me_asset::surface_shader::BlendMode::Opaque;
+                    render_flags[3] = if is_transparent { 1.0 } else { 0.0 };
+                    tex_extra[3] = if state.cull == me_asset::surface_shader::CullMode::None { 1.0 } else { 0.0 };
+                    tex_extra[2] = state.alpha_cutoff;
+                }
+                let transparent = render_flags[3] > 0.5;
+                let double_sided = tex_extra[3] > 0.5;
+                let alpha_cutout = tex_extra[2] > 0.001;
                 let shadow_mask = if cast_shadows == 0 || transparent || shadow_views == 0 { 0 } else { *caster_mask.get_or_insert_with(|| {
                     // Only the resolved GPU pose can bound a caster. Draw-by-draw captures retain all skin submissions.
                     #[cfg(all(feature = "anim", feature = "assets"))]
@@ -175,8 +204,8 @@ impl SceneRenderer {
                     mr_model,
                     emissive: env.draw_emissive(d.emissive),
                     uv_st: d.uv_scale_offset,
-                    flags: d.render_flags,
-                    tex_extra: d.tex_extra,
+                    flags: render_flags,
+                    tex_extra,
                     skin_info: [skin_info[0], skin_info[1], skin_info[2], scene.receiver_layer_3d(d.entity)],
                 });
                 #[cfg(feature = "editor-gizmos")]
@@ -209,7 +238,7 @@ impl SceneRenderer {
                             surface_view.as_mut().filter(|_| color_visible && cast_shadows != 3).and_then(|view| {
                                 use crate::pbr_resources::ForwardMode;
                                 let mode = if transparent { ForwardMode::Transparent } else {
-                                    ForwardMode::opaque(d.tex_extra[3] > 0.5, msaa_4x && d.tex_extra[2] > 0.001)
+                                    ForwardMode::opaque(double_sided, msaa_4x && alpha_cutout)
                                 };
                                 let multisampled = if transparent { transparent_msaa } else { msaa_4x };
                                 view.packet(&self.gpu, &pipelines.forward, d.entity, (multisampled, mode, skin_mesh.is_some(), decal_receivers && !transparent))
@@ -227,8 +256,8 @@ impl SceneRenderer {
                     skin_info,
                     cast_shadows,
                     shadow_mask,
-                    double_sided: d.tex_extra[3] > 0.5,
-                    alpha_cutout: d.tex_extra[2] > 0.001,
+                    double_sided,
+                    alpha_cutout,
                     transparent,
                     instanceable: {
                         #[cfg(feature = "assets")]

@@ -302,7 +302,7 @@ fn native_package_keeps_the_v2_material_graph_and_rejects_edited_wgsl() {
         .into_iter().enumerate().map(|(index, kind)| Node { id: index as u32 + 1, at: [0.0; 2], kind }).collect();
     let links = [(1, 3, 0), (2, 3, 1), (3, 4, 0), (4, 5, 0)]
         .into_iter().map(|(from, to, input)| Link { from, to, input }).collect();
-    let graph = Graph { nodes, links };
+    let graph = Graph { nodes, links, ..Default::default() };
     let compiled = compile_graph(&graph).unwrap();
     let shader = "assets/scenes/AnimatedMaterial.wgsl";
     let unused = "assets/scenes/UnusedMaterial.wgsl";

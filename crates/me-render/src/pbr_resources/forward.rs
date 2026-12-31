@@ -33,6 +33,13 @@ impl ForwardMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ForwardStateOverride {
+    pub(crate) blend: Option<Option<wgpu::BlendState>>,
+    pub(crate) cull: Option<Option<wgpu::Face>>,
+    pub(crate) depth_write: Option<bool>,
+}
+
 pub(crate) struct ForwardPipelines {
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
@@ -87,6 +94,21 @@ impl ForwardPipelines {
 
     #[allow(clippy::too_many_arguments)]
     fn create(&self, gpu: &GpuDevice, shader: &wgpu::ShaderModule, msaa: bool, mode: ForwardMode, skinned: bool, receiver: bool, label: &'static str) -> DebugPipeline {
+        self.create_with_override(gpu, shader, msaa, mode, skinned, receiver, label, ForwardStateOverride::default())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_with_override(
+        &self,
+        gpu: &GpuDevice,
+        shader: &wgpu::ShaderModule,
+        msaa: bool,
+        mode: ForwardMode,
+        skinned: bool,
+        receiver: bool,
+        label: &'static str,
+        state: ForwardStateOverride,
+    ) -> DebugPipeline {
         use ForwardMode::*;
         let wire = mode == Wire;
         let vertex = match (wire, skinned) {
@@ -105,9 +127,12 @@ impl ForwardPipelines {
             Opaque | OpaqueDouble if receiver => "fs_main_receiver",
             _ => "fs_main",
         };
+        let default_blend = matches!(mode, Transparent | Wire).then_some(wgpu::BlendState::ALPHA_BLENDING);
+        let default_cull = matches!(mode, Opaque | Cutout).then_some(wgpu::Face::Back);
+        let default_depth_write = mode != Transparent;
         let mut targets = vec![Some(wgpu::ColorTargetState {
             format: wgpu::TextureFormat::Rgba16Float,
-            blend: matches!(mode, Transparent | Wire).then_some(wgpu::BlendState::ALPHA_BLENDING),
+            blend: state.blend.unwrap_or(default_blend),
             write_mask: wgpu::ColorWrites::ALL,
         })];
         if receiver { targets.push(Some(wgpu::ColorTargetState { format: crate::passes::DECAL_RECEIVER_FORMAT, blend: None, write_mask: wgpu::ColorWrites::RED })); }
@@ -122,12 +147,12 @@ impl ForwardPipelines {
             },
             primitive: wgpu::PrimitiveState {
                 topology: if wire { wgpu::PrimitiveTopology::LineList } else { wgpu::PrimitiveTopology::TriangleList },
-                cull_mode: matches!(mode, Opaque | Cutout).then_some(wgpu::Face::Back),
+                cull_mode: state.cull.unwrap_or(default_cull),
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(mode != Transparent),
+                depth_write_enabled: Some(state.depth_write.unwrap_or(default_depth_write)),
                 depth_compare: Some(if wire { wgpu::CompareFunction::LessEqual } else { wgpu::CompareFunction::Less }),
                 stencil: Default::default(),
                 bias: Default::default(),

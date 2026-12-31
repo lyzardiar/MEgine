@@ -21,7 +21,7 @@ fn scrolling_pbr() -> Graph {
         link(4, 6, 0), link(4, 7, 0), link(4, 8, 0), link(9, 10, 0), link(11, 12, 0), link(11, 13, 0),
         link(12, 14, 0), link(10, 14, 1), link(14, 15, 0), link(13, 15, 1), link(15, 1, 0),
     ];
-    Graph { nodes, links }
+    Graph { nodes, links, ..Default::default() }
 }
 
 fn validate(source: &str) {
@@ -143,6 +143,7 @@ fn material_graph_fresnel_uses_preview_reference_and_forward_view_angle() {
     let graph = Graph {
         nodes: vec![node(1, Kind::Time, 0, 0), node(2, Kind::Fresnel, 200, 0), node(3, Kind::Rgb, 400, 0), node(4, Kind::Pbr, 600, 0)],
         links: vec![link(1, 2, 0), link(2, 3, 0), link(2, 3, 1), link(2, 3, 2), link(3, 4, 0)],
+        ..Default::default()
     };
     let compiled = compile_graph(&graph).unwrap();
     let program = &compiled.program;

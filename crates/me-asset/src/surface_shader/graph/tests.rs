@@ -39,6 +39,7 @@ fn stable_order_shared_nodes_and_layout_keep_the_hook() {
     let mut graph = Graph {
         nodes: vec![node(1, Kind::Uv), node(2, Kind::U), node(3, Kind::V), node(4, Kind::Rgb), node(5, Kind::Tint)],
         links: vec![link(1, 2, 0), link(1, 3, 0), link(2, 4, 0), link(3, 4, 1), link(2, 4, 2), link(4, 5, 0)],
+        ..Default::default()
     };
     let original = compile_graph(&graph).unwrap();
     assert_eq!(original.source.matches("let n2 = ").count(), 1);
@@ -69,6 +70,7 @@ fn all_value_nodes_compile_in_one_graph() {
             link(2, 7, 0), link(3, 7, 1), link(6, 7, 2), link(7, 9, 0), link(8, 9, 1), link(9, 10, 0),
             link(8, 10, 1), link(10, 11, 0), link(3, 11, 1), link(11, 12, 0), link(7, 12, 1), link(2, 12, 2), link(12, 13, 0),
         ],
+        ..Default::default()
     };
     let compiled = compile_graph(&graph).unwrap();
     assert_eq!(read_graph(&compiled.source).unwrap(), Some(graph));
@@ -177,6 +179,7 @@ fn animated_pbr() -> Graph {
         nodes: vec![node(1, Kind::Sample(Slot::Albedo)), node(2, Kind::Pbr), node(3, Kind::Sample(Slot::Orm)), node(4, Kind::Channel(Channel::G)),
             node(5, Kind::Time), node(6, Kind::Sin), node(7, Kind::Vec2), node(8, Kind::Float(0.25))],
         links: vec![link(7, 1, 0), link(1, 2, 0), link(4, 2, 2), link(3, 4, 0), link(5, 6, 0), link(6, 7, 0), link(8, 7, 1)],
+        ..Default::default()
     }
 }
 
@@ -187,6 +190,7 @@ fn material_graph_math_fixture() -> Graph {
             node(10, Kind::OneMinus), node(11, Kind::Saturate)],
         links: vec![link(2, 4, 0), link(2, 4, 1), link(3, 5, 0), link(3, 5, 1), link(1, 6, 0), link(4, 6, 1), link(5, 6, 2),
             link(6, 7, 0), link(7, 8, 0), link(11, 8, 2), link(2, 9, 0), link(3, 9, 1), link(9, 10, 0), link(10, 11, 0)],
+        ..Default::default()
     }
 }
 
@@ -248,6 +252,7 @@ fn material_graph_math_value_noise_round_trips_and_validates_ports() {
     let mut graph = Graph {
         nodes: vec![node(1, Kind::Uv), node(2, Kind::Float(4.0)), node(3, Kind::ValueNoise), node(4, Kind::Rgb), node(5, Kind::Tint)],
         links: vec![link(1, 3, 0), link(2, 3, 1), link(3, 4, 0), link(3, 4, 1), link(3, 4, 2), link(4, 5, 0)],
+        ..Default::default()
     };
     let compiled = compile_graph(&graph).unwrap();
     assert!(compiled.source.starts_with("// me-surface-graph v2 "));
@@ -437,4 +442,64 @@ fn dynamic_graph_enforces_the_naga_expression_budget() {
     graph.links.push(link(prior, 2, 0));
     assert_eq!(graph.nodes.len(), MAX_NODES);
     compile_error(&graph, "256 scalar/vector expressions");
+}
+
+#[test]
+fn render_state_omits_default_round_trips_and_salts_program_keys() {
+    let default_graph = Graph::default();
+    let default_compiled = compile_graph(&default_graph).unwrap();
+    assert!(!default_compiled.source.contains("render_state"));
+    assert_eq!(default_compiled.program.render_state(), RenderState::default());
+
+    let states = [
+        RenderState { blend: BlendMode::AlphaBlend, depth_write: false, ..Default::default() },
+        RenderState { blend: BlendMode::Additive, depth_write: false, ..Default::default() },
+        RenderState { blend: BlendMode::Multiply, depth_write: false, ..Default::default() },
+        RenderState { cull: CullMode::Front, ..Default::default() },
+        RenderState { cull: CullMode::None, ..Default::default() },
+        RenderState { depth_write: false, ..Default::default() },
+        RenderState { alpha_cutoff: 0.5, ..Default::default() },
+    ];
+    let mut keys = BTreeSet::from([default_compiled.program.key()]);
+    for state in states {
+        let graph = Graph { render_state: state, ..default_graph.clone() };
+        let compiled = compile_graph(&graph).unwrap();
+        assert!(compiled.source.contains("\"render_state\""));
+        assert_eq!(compiled.program.render_state(), state);
+        assert_eq!(read_graph(&compiled.source).unwrap(), Some(graph));
+        let recompiled = Program::compile(&compiled.source).unwrap();
+        assert_eq!(recompiled.render_state(), state);
+        assert_eq!(recompiled.key(), compiled.program.key());
+        assert!(keys.insert(compiled.program.key()), "collision for {state:?}");
+    }
+
+    let neg_zero = Graph { render_state: RenderState { alpha_cutoff: -0.0, ..Default::default() }, ..default_graph.clone() };
+    let neg_compiled = compile_graph(&neg_zero).unwrap();
+    assert!(!neg_compiled.source.contains("render_state"));
+    assert_eq!(neg_compiled.program.key(), default_compiled.program.key());
+
+    for bad_cutoff in [-0.01, 1.01, f32::NAN, f32::INFINITY] {
+        let bad = Graph { render_state: RenderState { alpha_cutoff: bad_cutoff, ..Default::default() }, ..default_graph.clone() };
+        compile_error(&bad, "alpha cutoff");
+    }
+
+    let bad_json = default_compiled.source.replacen("\"nodes\":", "\"render_state\":{\"unknown\":1},\"nodes\":", 1);
+    assert!(read_graph(&bad_json).unwrap_err().contains("unknown field"));
+    let bad_cutoff_json = default_compiled.source.replacen("\"nodes\":", "\"render_state\":{\"alpha_cutoff\":1.5},\"nodes\":", 1);
+    assert!(read_graph(&bad_cutoff_json).unwrap_err().contains("alpha cutoff"));
+}
+
+#[test]
+fn render_state_works_with_v2_pbr_graphs_and_legacy_headers() {
+    let mut graph = animated_pbr();
+    let legacy = compile_graph(&graph).unwrap();
+    assert!(!legacy.source.contains("render_state"));
+    assert_eq!(read_graph(&legacy.source).unwrap().unwrap().render_state, RenderState::default());
+
+    graph.render_state = RenderState { blend: BlendMode::AlphaBlend, cull: CullMode::None, depth_write: false, alpha_cutoff: 0.25 };
+    let compiled = compile_graph(&graph).unwrap();
+    assert!(compiled.source.starts_with("// me-surface-graph v2 "));
+    assert_ne!(compiled.program.key(), legacy.program.key());
+    assert_eq!(read_graph(&compiled.source).unwrap(), Some(graph.clone()));
+    assert_eq!(Program::compile(&compiled.source).unwrap().render_state(), graph.render_state);
 }

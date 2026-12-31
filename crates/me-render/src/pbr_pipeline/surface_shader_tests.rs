@@ -28,7 +28,7 @@ fn surface_graph_samples_bound_layers_and_updates_time_without_replacing_the_pro
     let nodes = [Kind::Sample(Slot::Albedo), Kind::Time, Kind::Scale, Kind::Sample(Slot::Emissive), Kind::Pbr]
         .into_iter().enumerate().map(|(i, kind)| Node { id: i as u32 + 1, at: [0.0; 2], kind }).collect();
     let links = [(1, 3, 0), (2, 3, 1), (3, 5, 0), (4, 5, 4)].into_iter().map(|(from, to, input)| Link { from, to, input }).collect();
-    let source = compile_graph(&Graph { nodes, links }).unwrap().source;
+    let source = compile_graph(&Graph { nodes, links, ..Default::default() }).unwrap().source;
     let program = Arc::new(Program::compile(&source).unwrap());
     scene.surface_shaders = Some(Arc::new(crate::extract::SurfaceShaderAssignments::from([(draw.entity, program.clone())])));
     let mut sample = |seconds, scale| {
@@ -56,7 +56,7 @@ fn material_graph_fresnel_shades_mesh_view_angle_in_perspective_and_orthographic
     let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
     let nodes = [Kind::Fresnel, Kind::Rgb, Kind::Pbr].into_iter().enumerate().map(|(i, kind)| Node { id: i as u32 + 1, at: [0.0; 2], kind }).collect();
     let links = [(1, 2, 0), (1, 2, 1), (1, 2, 2), (2, 3, 0)].into_iter().map(|(from, to, input)| Link { from, to, input }).collect();
-    let program = Arc::new(compile_graph(&Graph { nodes, links }).unwrap().program);
+    let program = Arc::new(compile_graph(&Graph { nodes, links, ..Default::default() }).unwrap().program);
     let mut scene = ExtractedScene::material_preview(None, 1.5);
     scene.debug_mode = DebugViewMode::Albedo;
     scene.dir_light = None;
@@ -182,7 +182,7 @@ fn surface_graph_four_slots_six_channels_follow_gpu_time() {
         (1, 3, 0), (2, 3, 1), (3, 4, 0), (3, 5, 0), (3, 6, 0), (3, 7, 0), (6, 8, 0), (6, 9, 0), (6, 10, 0),
         (4, 11, 0), (10, 11, 1), (9, 11, 2), (5, 11, 3), (7, 11, 4), (8, 11, 5),
     ].into_iter().map(|(from, to, input)| Link { from, to, input }).collect();
-    let source = compile_graph(&Graph { nodes, links }).unwrap().source;
+    let source = compile_graph(&Graph { nodes, links, ..Default::default() }).unwrap().source;
     let program = Arc::new(Program::compile(&source).unwrap());
     let mut scene = ExtractedScene::material_preview(None, 1.5);
     scene.camera = crate::ExtractedCamera::from_pose_ortho(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 1.0, 1.5);

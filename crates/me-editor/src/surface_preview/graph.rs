@@ -6,6 +6,7 @@ use std::{cell::Cell, path::{Path, PathBuf}, time::Instant};
 
 pub(crate) mod input;
 mod preview;
+mod render_state_ui;
 mod view;
 
 use preview::{LastGood, PreviewMode};
@@ -44,6 +45,7 @@ pub(super) struct Document {
     source: ShaderSource,
     graph: Graph,
     saved: Graph,
+    depth_write_override: bool,
     selection: Option<u32>,
     pan: [f32; 2],
     zoom: f32,
@@ -68,9 +70,10 @@ impl Document {
         let source = ShaderSource::load(state, path)?;
         let graph = read_graph(source.text())?.ok_or("This shader has no Material Graph. Use Edit WGSL to edit the source.")?;
         let selection = graph.nodes.iter().find(|node| matches!(node.kind, Kind::Color(_) | Kind::Float(_))).map(|node| node.id);
+        let depth_write_override = render_state_ui::inferred_depth_override(&graph.render_state);
         Ok(Self {
             path: path.to_owned(), project: state.project_root.clone(), mount: state.assets_root.clone(),
-            source, saved: graph.clone(), graph, selection, pan: [0.0; 2], zoom: 1.0, canvas: Cell::new(None),
+            source, saved: graph.clone(), depth_write_override, graph, selection, pan: [0.0; 2], zoom: 1.0, canvas: Cell::new(None),
             undo: Vec::new(), redo: Vec::new(), drag: None, number: None, confirm: None, notice: String::new(),
             error: None, pending: true, mode: PreviewMode::Uv, seconds: 0.0, playing_since: None, last: None, preview_error: None,
         })
@@ -149,6 +152,7 @@ impl Document {
     fn restore(&mut self, graph: Graph) -> Graph {
         self.cancel();
         if !graph.nodes.iter().any(|node| Some(node.id) == self.selection) { self.select(None); }
+        self.depth_write_override = render_state_ui::inferred_depth_override(&graph.render_state);
         self.queue();
         std::mem::replace(&mut self.graph, graph)
     }

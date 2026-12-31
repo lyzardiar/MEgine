@@ -154,6 +154,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
             "GraphFit" => { if let Some(canvas) = canvas(tree) { view::fit(doc, canvas); } return; }
             _ => {}
         }
+        if render_state_ui::handle_click(doc, &name) { return; }
         if let Some(index) = node_choice(&name, "GraphSlot_") && let Some(&slot) = SLOTS.get(index)
             && matches!(doc.selected_kind(), Some(Kind::Sample(_))) {
             change_kind(doc, Kind::Sample(slot));

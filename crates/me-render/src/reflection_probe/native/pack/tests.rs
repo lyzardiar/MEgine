@@ -141,7 +141,7 @@ fn moving_metal_crosses_two_probe_volumes_without_reloading_the_atlas() {
             .into_iter().enumerate().map(|(index, kind)| Node { id: index as u32 + 1, at: [0.0; 2], kind }).collect();
         let links = [(1, 5, 0), (2, 4, 0), (3, 4, 1), (4, 5, 4)]
             .into_iter().map(|(from, to, input)| Link { from, to, input }).collect();
-        let source = compile_graph(&Graph { nodes, links }).unwrap().source;
+        let source = compile_graph(&Graph { nodes, links, ..Default::default() }).unwrap().source;
         let program = Arc::new(Program::compile(&source).unwrap());
         scene.surface_shaders = Some(Arc::new(crate::extract::SurfaceShaderAssignments::from([(scene.draws[0].entity, program)])));
         scene.env.emissive_scale = 1.0;

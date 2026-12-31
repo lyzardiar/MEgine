@@ -1,6 +1,6 @@
-use super::{ForwardMode, ForwardPipelines};
+use super::{ForwardMode, ForwardPipelines, ForwardStateOverride};
 use crate::pbr_resources::{DebugPipeline, pbr_forward_with_surface};
-use me_asset::surface_shader::Program;
+use me_asset::surface_shader::{BlendMode, CullMode, Program, RenderState};
 use crate::extract::SurfaceShaderAssignments;
 use me_ecs::Entity;
 use me_gpu::{GpuDevice, wgpu};
@@ -44,6 +44,10 @@ pub(crate) struct SurfaceView<'a> {
 }
 
 impl SurfaceView<'_> {
+    pub(crate) fn render_state(&self, entity: Entity) -> Option<RenderState> {
+        self.assignments.get(&entity).map(|program| program.render_state())
+    }
+
     pub(crate) fn packet(&mut self, gpu: &GpuDevice, forward: &ForwardPipelines, entity: Entity, variant: Variant) -> Option<usize> {
         let program = self.assignments.get(&entity)?;
         let key = program.key();
@@ -74,7 +78,8 @@ fn compile(gpu: &GpuDevice, forward: &ForwardPipelines, key: ShaderKey, program:
         source: wgpu::ShaderSource::Wgsl(pbr_forward_with_surface(gpu.caps.backend, program, forward.preview).into()),
     }));
     let (msaa, mode, skinned, receiver) = variant;
-    let pipeline = forward.create(gpu, shader, msaa, mode, skinned, receiver, "me-render-custom-surface");
+    let state = state_override(program.render_state());
+    let pipeline = forward.create_with_override(gpu, shader, msaa, mode, skinned, receiver, "me-render-custom-surface", state);
     let (internal, oom, validation) = (internal.pop(), oom.pop(), validation.pop());
     let publish = async move {
         let errors = [internal.await, oom.await, validation.await];
@@ -90,6 +95,50 @@ fn compile(gpu: &GpuDevice, forward: &ForwardPipelines, key: ShaderKey, program:
     pollster::block_on(publish);
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_futures::spawn_local(publish);
+}
+
+fn state_override(render_state: RenderState) -> ForwardStateOverride {
+    if render_state.is_default() {
+        return ForwardStateOverride::default();
+    }
+    let blend = match render_state.blend {
+        BlendMode::Opaque => None,
+        BlendMode::AlphaBlend => Some(wgpu::BlendState::ALPHA_BLENDING),
+        BlendMode::Additive => Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        }),
+        BlendMode::Multiply => Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Dst,
+                dst_factor: wgpu::BlendFactor::Zero,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        }),
+    };
+    let cull = match render_state.cull {
+        CullMode::Back => Some(wgpu::Face::Back),
+        CullMode::Front => Some(wgpu::Face::Front),
+        CullMode::None => None,
+    };
+    ForwardStateOverride {
+        blend: Some(blend),
+        cull: Some(cull),
+        depth_write: Some(render_state.depth_write),
+    }
 }
 
 #[cfg(test)]
@@ -117,5 +166,77 @@ mod tests {
         let shaders = surfaces.shaders.lock().unwrap();
         assert!(!shaders.contains_key(&key));
         assert!(shaders.contains_key(&other_key));
+    }
+
+    #[test]
+    fn render_state_maps_to_expected_forward_overrides() {
+        assert_eq!(state_override(RenderState::default()), ForwardStateOverride::default());
+
+        let alpha = state_override(RenderState { blend: BlendMode::AlphaBlend, depth_write: false, ..Default::default() });
+        assert_eq!(alpha.blend, Some(Some(wgpu::BlendState::ALPHA_BLENDING)));
+        assert_eq!(alpha.cull, Some(Some(wgpu::Face::Back)));
+        assert_eq!(alpha.depth_write, Some(false));
+
+        let additive = state_override(RenderState { blend: BlendMode::Additive, depth_write: false, ..Default::default() });
+        let add_blend = additive.blend.unwrap().unwrap();
+        assert_eq!(add_blend.color.src_factor, wgpu::BlendFactor::SrcAlpha);
+        assert_eq!(add_blend.color.dst_factor, wgpu::BlendFactor::One);
+        assert_eq!(add_blend.alpha.src_factor, wgpu::BlendFactor::One);
+        assert_eq!(add_blend.alpha.dst_factor, wgpu::BlendFactor::One);
+
+        let multiply = state_override(RenderState { blend: BlendMode::Multiply, depth_write: false, ..Default::default() });
+        let mul_blend = multiply.blend.unwrap().unwrap();
+        assert_eq!(mul_blend.color.src_factor, wgpu::BlendFactor::Dst);
+        assert_eq!(mul_blend.color.dst_factor, wgpu::BlendFactor::Zero);
+        assert_eq!(mul_blend.alpha.src_factor, wgpu::BlendFactor::Zero);
+        assert_eq!(mul_blend.alpha.dst_factor, wgpu::BlendFactor::One);
+
+        let front = state_override(RenderState { cull: CullMode::Front, ..Default::default() });
+        assert_eq!(front.cull, Some(Some(wgpu::Face::Front)));
+        let none = state_override(RenderState { cull: CullMode::None, ..Default::default() });
+        assert_eq!(none.cull, Some(None));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn render_state_variants_compile_with_distinct_cache_keys() {
+        let gpu = GpuDevice::new_headless(Default::default()).expect("headless device");
+        let bgl = crate::pbr_resources::create_pbr_bind_group_layout(&gpu);
+        let forward = ForwardPipelines::new(&gpu, &bgl);
+        let states = [
+            RenderState::default(),
+            RenderState { blend: BlendMode::AlphaBlend, depth_write: false, ..Default::default() },
+            RenderState { blend: BlendMode::Additive, depth_write: false, ..Default::default() },
+            RenderState { blend: BlendMode::Multiply, depth_write: false, ..Default::default() },
+            RenderState { cull: CullMode::Front, ..Default::default() },
+            RenderState { cull: CullMode::None, ..Default::default() },
+            RenderState { depth_write: false, ..Default::default() },
+            RenderState { alpha_cutoff: 0.5, ..Default::default() },
+        ];
+        let mut world = me_ecs::World::new();
+        let mut assignments = SurfaceShaderAssignments::new();
+        let mut keys = std::collections::HashSet::new();
+        let mut entries = Vec::new();
+        for render_state in states {
+            let graph = Graph { render_state, ..Default::default() };
+            let program = Arc::new(compile_graph(&graph).unwrap().program);
+            assert!(keys.insert(program.key()), "duplicate cache key for {render_state:?}");
+            let entity = world.spawn_empty().id();
+            assignments.insert(entity, program);
+            entries.push((entity, render_state));
+        }
+        {
+            let mut view = forward.surfaces.view(&assignments);
+            for (entity, state) in &entries {
+                let mode = if state.blend != BlendMode::Opaque {
+                    ForwardMode::Transparent
+                } else {
+                    ForwardMode::opaque(state.cull == CullMode::None, false)
+                };
+                assert!(view.packet(&gpu, &forward, *entity, (false, mode, false, false)).is_some(), "failed to compile {state:?}");
+            }
+            assert_eq!(view.into_pipelines().len(), entries.len());
+        }
+        assert_eq!(forward.surfaces.shaders.lock().unwrap().len(), entries.len());
     }
 }

@@ -9,9 +9,13 @@ mod index;
 #[cfg(feature = "surface-shader")]
 mod program;
 #[cfg(feature = "surface-shader")]
+mod render_state;
+#[cfg(feature = "surface-shader")]
 pub use index::{Index, Source};
 #[cfg(feature = "surface-shader")]
 pub use program::{MAX_BYTES, Program, validate};
+#[cfg(feature = "surface-shader")]
+pub use render_state::{BlendMode, CullMode, RenderState};
 
 pub fn is_shader(path: &str) -> bool {
     Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("wgsl"))

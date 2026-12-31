@@ -1,5 +1,6 @@
 //! Typed surface graphs stored in the first line of the generated WGSL.
-use super::{MAX_BYTES, Program};
+use super::{MAX_BYTES, Program, render_state::RenderState};
+pub use super::render_state::{BlendMode, CullMode};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -16,6 +17,8 @@ const UV: &str = "me_graph_v2_uv";
 pub struct Graph {
     pub nodes: Vec<Node>,
     pub links: Vec<Link>,
+    #[serde(default, skip_serializing_if = "RenderState::is_default")]
+    pub render_state: RenderState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -156,6 +159,7 @@ impl Default for Graph {
         Self {
             nodes: vec![Node { id: 1, at: [40.0, 72.0], kind: Kind::Color([0.20, 0.55, 0.90]) }, Node { id: 2, at: [300.0, 72.0], kind: Kind::Tint }],
             links: vec![Link { from: 1, to: 2, input: 0 }],
+            render_state: RenderState::default(),
         }
     }
 }
@@ -187,16 +191,21 @@ pub struct CompiledGraph {
 pub(super) struct Generated {
     pub body: String,
     pub plan: Option<GraphProgram>,
+    pub render_state: RenderState,
 }
 
 /// Compile only reachable nodes and preserve the full draft in the source header.
 pub fn compile_graph(graph: &Graph) -> Result<CompiledGraph, String> {
+    graph.render_state.validate()?;
     let topology = Topology::new(graph)?;
     let version = graph.version();
-    let generated = topology.generate()?;
+    let mut generated = topology.generate()?;
+    let render_state = graph.render_state.normalized();
+    generated.render_state = render_state;
     let canonical = Graph {
         nodes: topology.nodes.values().copied().collect(),
         links: topology.inputs.iter().map(|(&(to, input), &from)| Link { from, to, input }).collect(),
+        render_state,
     };
     let json = serde_json::to_string(&canonical).map_err(|error| error.to_string())?;
     let source = format!("{MARKER} {version} {json}\n{}", generated.body);
@@ -231,8 +240,10 @@ pub(super) fn decode(source: &str) -> Result<Option<(Graph, Generated)>, String>
     }
     let graph: Graph = serde_json::from_str(json).map_err(|error| format!("Invalid surface graph JSON: {error}"))?;
     if version != graph.version() { return Err("Surface graph version does not match its node types.".into()); }
+    graph.render_state.validate()?;
     let topology = Topology::new(&graph)?;
-    let generated = topology.generate()?;
+    let mut generated = topology.generate()?;
+    generated.render_state = graph.render_state.normalized();
     let body = text.split_once('\n').map_or("", |(_, body)| body).replace("\r\n", "\n");
     if body != generated.body && !(version == "v2" && topology.matches_tagged_fragment(&body)?) {
         return Err("Surface graph WGSL differs from the generated source.".into());
@@ -374,12 +385,12 @@ impl Topology {
                     continue;
                 }
                 Kind::Tint if legacy => {
-                    return Ok(Generated { body: fragment("uv", &code, a), plan: None });
+                    return Ok(Generated { body: fragment("uv", &code, a), plan: None, render_state: RenderState::default() });
                 }
                 Kind::Tint | Kind::Pbr => {
                     let output = GraphOutput::write(&mut code, kind, inputs);
                     let plan = GraphProgram { steps, code, output, uses_fresnel };
-                    return Ok(Generated { body: plan.preview("me_uv.x * 0.0"), plan: Some(plan) });
+                    return Ok(Generated { body: plan.preview("me_uv.x * 0.0"), plan: Some(plan), render_state: RenderState::default() });
                 }
             };
             writeln!(code, "    let {name} = {expression};").unwrap();
