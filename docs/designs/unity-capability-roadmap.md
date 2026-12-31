@@ -53,7 +53,7 @@
 | B3 生产工具 | 导航区域编辑和成本、多 Agent 导航类型（`ProjectSettings/NavigationSettings.ron` + `NavMeshAgentType` 按类型独立多 Surface 共存、烘焙、动态切割与脚本 `agentTypeId` 寻路）、String Table CSV、XLIFF 1.2 纯文本与 CLDR 基数复数形式、`.locassets.ron` 本地化资产表、Profiler 工作线程时间轴和 QuickJS 内存指标、Mixer 总线改派、效果排序与 v8 推子前后并行 Send/Return 路由。 | Player 远程采样。 |
 | B2 脚本与场景 | 实体创建、克隆、挂接、受控组件增删、按标签查询、常用原生组件封装。多场景叠加，可按唯一名称或路径卸载。 | 扩大受控组件范围、HTTP、WebSocket。 |
 | B2 音频 | 3D Voice、音高、淡变、定位、DSP 参数、多普勒、单射线遮挡与 3D `AudioReverbZone` 混响区（多预设、内外半径衰减与优先级混合）。原生支持 MP3、FLAC 和 ADTS AAC-LC。 | 更多容器与编码组合、设备听感。 |
-| B2 运动与界面 | 2D 固定与铰链关节写入、四种布局的 Tilemap 寻路、3D 导航区域掩码和代价、2D 自由笛卡尔混合树、3D 临时单骨瞄准与预览。富文本支持下划线、删除线、词距和段距。 | Distance、Spring、Prismatic、Configurable 关节，3D 子状态机、脚部接地、多骨约束持久化和 SDF 字体。 |
+| B2 运动与界面 | 2D 固定与铰链关节写入、2D／3D Distance、Spring、Prismatic 物理关节（Rapier2D/3D 同步、场景 `v106` 归档与 `v105` 历史冻结、事务撤销、Prefab 覆盖、Hierarchy 搜索、Inspector 与 Scene Gizmo）、四种布局的 Tilemap 寻路、3D 导航区域掩码和代价、2D 自由笛卡尔混合树、3D 临时单骨瞄准与预览。富文本支持下划线、删除线、词距和段距。 | Configurable 关节，3D 子状态机、脚部接地、多骨约束持久化和 SDF 字体。 |
 | B1 跨平台与交付 | 桌面 Player 可显式选择一个 2D GPU 粒子发射器，默认使用 CPU。 | 多发射器与按平台画质覆盖。Web、Android 的切场、预读、本地化与手柄，Web 动态 Prefab、对象池、Ogg 流式、Voice 和侧链，Android AAB、iOS 与设备回归后排。崩溃诊断另排。 |
 | B4 渲染 | 沿用前期已验收的画面能力；新增 `ColorGradingSettings`（色温、色调、对比度、饱和度、Lift/Gamma/Gain）、`VignetteSettings` 暗角、`PostProcessVolume3D` 局部／全局后处理体积（场景 `v105` 归档持久化、事务撤销、Prefab 覆盖与 Inspector／Add Component 编辑）、以及 `LOD Cross-Fade` 4×4 Bayer 抖动过渡（前向与阴影互补抖动、避开 MSAA Early-Z 冲突及单／多选 Inspector 编辑）。 | 多通道贴花、实时反射探针、2D 光照、天空、水与植被、半透明、景深和运动模糊质量、自定义 Pass、SpriteShape 路径复核。 |
 
