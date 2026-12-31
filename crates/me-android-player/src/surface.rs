@@ -8,7 +8,7 @@ pub struct Surface {
 }
 
 impl Surface {
-    pub fn new(gpu: &GpuDevice, raw: wgpu::Surface<'static>, [width, height]: [u32; 2], previous: Option<wgpu::TextureFormat>) -> Result<Self, String> {
+    pub fn new(gpu: &GpuDevice, raw: wgpu::Surface<'static>, [width, height]: [u32; 2], previous: Option<wgpu::TextureFormat>, vsync: bool) -> Result<Self, String> {
         let caps = raw.get_capabilities(&gpu.adapter);
         let srgb = caps.formats.iter().copied().find(|f| matches!(f, wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Bgra8UnormSrgb));
         let format = srgb.or_else(|| caps.formats.iter().copied().find(|f| matches!(f, wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm)))
@@ -21,13 +21,21 @@ impl Surface {
             else if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Inherit) { wgpu::CompositeAlphaMode::Inherit }
             else { caps.alpha_modes.first().copied().ok_or("Android surface has no alpha mode")? };
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT, format, width, height, present_mode: wgpu::PresentMode::Fifo,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT, format, width, height, present_mode: present_mode(vsync),
             desired_maximum_frame_latency: 2, alpha_mode, color_space: wgpu::SurfaceColorSpace::Srgb,
             view_formats: if can_view && format != render_format { vec![render_format] } else { vec![] },
         };
         raw.configure(&gpu.device, &config);
         let intermediate = (!direct).then(|| SurfaceBlit::new(gpu, &config, render_format));
         Ok(Self { raw, config, render_format, intermediate })
+    }
+
+    pub fn set_vsync(&mut self, gpu: &GpuDevice, vsync: bool) {
+        let mode = present_mode(vsync);
+        if self.config.present_mode != mode {
+            self.config.present_mode = mode;
+            self.raw.configure(&gpu.device, &self.config);
+        }
     }
 
     pub fn draw(&self, gpu: &GpuDevice, frame: &wgpu::SurfaceTexture, draw: impl FnOnce(&wgpu::TextureView)) {
@@ -39,6 +47,10 @@ impl Surface {
             draw(&view);
         }
     }
+}
+
+fn present_mode(vsync: bool) -> wgpu::PresentMode {
+    if vsync { wgpu::PresentMode::Fifo } else { wgpu::PresentMode::AutoNoVsync }
 }
 
 struct SurfaceBlit {

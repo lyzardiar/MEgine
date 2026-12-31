@@ -10,6 +10,7 @@ use me_asset::{AssetMeta, ScriptAssetIndex, SpriteAtlasCatalog, is_script_asset}
 use me_base::Vec3;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH;
+use me_project::frame_pacing::{FRAME_PACING_PATH, ProjectFramePacing};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer};
 use me_scene::{SceneName, capture_scene_snapshot};
 use serde::Serialize;
@@ -68,6 +69,8 @@ struct BuildManifest<'a> {
     audio_mixer_hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_actions_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    frame_pacing_hash: Option<String>,
 }
 
 pub(crate) fn basic_scene(app: &mut App, name: String) -> me_scene::SceneAsset {
@@ -179,6 +182,7 @@ pub(crate) fn build_project_with_options(project_dir: &Path, out_dir: &Path, mix
 
 pub(crate) fn build_native_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack, target: &str,
     stage_player: impl FnOnce(&Path) -> Result<NativePlayer, String>) -> Result<(CookSummary, PathBuf), BuildError> {
+    let frame_pacing = ProjectFramePacing::load(project_dir).map_err(|error| BuildError::ScenePreflight(error.to_string()))?;
     // The Editor already compiled before freezing its input snapshot. A normal CLI build owns this step itself.
     let creator_scripts = if crate::editor_scenes::root(project_dir) == project_dir {
         me_project::creator_scripts::compile_if_enabled(project_dir)
@@ -200,6 +204,7 @@ pub(crate) fn build_native_project(project_dir: &Path, out_dir: &Path, mixer: Au
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
     Ok(stage_package(out_dir, |stage| {
+        stage_frame_pacing(frame_pacing, stage).map_err(|error| error.to_string())?;
         raw_images.stage(stage)?;
         render_textures.stage(stage).map_err(|error| error.to_string())?;
         let staged_shaders = surface_shaders.stage(project_dir, stage)?;
@@ -227,6 +232,8 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
 
     let script_root = project_dir.canonicalize().map_err(|error| error.to_string())?;
     let input_actions_hash = stage_input_actions(&script_root, out_dir)?.as_deref().map(hash_payload_file).transpose()?;
+    let frame_pacing_path = out_dir.join(FRAME_PACING_PATH);
+    let frame_pacing_hash = frame_pacing_path.is_file().then(|| hash_payload_file(&frame_pacing_path)).transpose()?;
     for (relative, source) in ScriptAssetIndex::source_files(&script_root).map_err(|error| error.to_string())? {
         let relative = Path::new(&relative);
         if creator_scripts && relative.starts_with(me_project::creator_scripts::SOURCE_DIR) { continue; }
@@ -327,12 +334,21 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         localization_payload,
         audio_mixer_hash,
         input_actions_hash,
+        frame_pacing_hash,
     };
     let manifest_path = out_dir.join("build-manifest.ron");
     let ron_str = ron::ser::to_string_pretty(&manifest, ron::ser::PrettyConfig::default())
         .map_err(|e| e.to_string())?;
     std::fs::write(&manifest_path, ron_str).map_err(|e| e.to_string())?;
     Ok((summary, manifest_path))
+}
+
+pub(crate) fn stage_frame_pacing(settings: ProjectFramePacing, output: &Path) -> me_project::Result<()> {
+    if settings == ProjectFramePacing::default() { return Ok(()); }
+    let destination = output.join(FRAME_PACING_PATH);
+    std::fs::create_dir_all(destination.parent().expect("frame pacing settings directory"))
+        .map_err(|error| me_project::ProjectError::at("WriteFramePacingFailed", &destination, error))?;
+    me_project::atomic_ron(&destination, &settings, false)
 }
 
 pub(crate) fn stage_input_actions(project: &Path, output: &Path) -> Result<Option<PathBuf>, String> {

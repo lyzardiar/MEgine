@@ -109,6 +109,8 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             if !target.is_string() { return Err(type_error("Android permission name must be a string")); }
             return Ok(if op == "androidPermissions.getStatus" { JsValue::from_str("unsupported") } else { false.into() });
         }
+        if matches!(op.as_str(), "framePacing.getTargetFrameRate" | "framePacing.getVSync") { return Ok(JsValue::NULL); }
+        if matches!(op.as_str(), "framePacing.setTargetFrameRate" | "framePacing.setVSync") { return Ok(false.into()); }
         if matches!(op.as_str(), "instantiatePrefab" | "destroyEntity") {
             return object([("ok", false.into()), ("reason", JsValue::from_str("UnsupportedHost"))]);
         }

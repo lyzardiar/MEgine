@@ -10,6 +10,8 @@ pub mod clipboard;
 pub mod dialog;
 pub mod gamepad;
 pub mod input;
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+pub mod redraw_pacer;
 pub mod text_input;
 pub mod vfs;
 #[cfg(target_os = "android")]

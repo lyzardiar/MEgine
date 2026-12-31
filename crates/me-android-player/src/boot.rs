@@ -3,6 +3,7 @@ use std::{collections::{BTreeMap, BTreeSet}, io::Read, sync::Arc};
 use me_base::AssetGuid;
 use me_platform::{Vfs, VfsError, VfsMount, vfs::normalize_virtual_path};
 use me_project::{PROJECT_FILE, ProjectManifest};
+use me_project::frame_pacing::{FRAME_PACING_PATH, ProjectFramePacing};
 use serde::{Deserialize, Serialize};
 
 use crate::{BootError, BootStage, ErrorCode};
@@ -64,6 +65,7 @@ pub struct BootAssets {
     pub texture_payload: BTreeMap<String, String>,
     pub scenes: Vec<RuntimeScene>,
     pub permissions: Vec<String>,
+    pub frame_pacing: ProjectFramePacing,
     pub vfs: Vfs,
 }
 
@@ -127,7 +129,12 @@ impl BootAssets {
             return Err(manifest_error(ANDROID_SETTINGS, "unsupported schema or zero version_code"));
         }
         validate_android_permissions(&settings.permissions).map_err(|error| manifest_error(ANDROID_SETTINGS, error))?;
-        Ok(Self { index, project, build_id: build.build_id, texture_payload: build.texture_payload, scenes: build.scenes, permissions: settings.permissions, vfs })
+        let frame_pacing = if vfs.exists(FRAME_PACING_PATH) {
+            let bytes = vfs.read_bytes(FRAME_PACING_PATH).map_err(|error| manifest_error(FRAME_PACING_PATH, error))?;
+            ProjectFramePacing::from_ron(&bytes).map_err(|error| manifest_error(FRAME_PACING_PATH, error))?
+        } else { ProjectFramePacing::default() };
+        Ok(Self { index, project, build_id: build.build_id, texture_payload: build.texture_payload, scenes: build.scenes,
+            permissions: settings.permissions, frame_pacing, vfs })
     }
 }
 

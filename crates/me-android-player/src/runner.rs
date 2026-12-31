@@ -2,6 +2,7 @@ use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 use android_activity::AndroidApp;
 use me_gpu::{GpuDevice, GpuDeviceConfig, GpuError, wgpu};
+use me_platform::redraw_pacer::RedrawPacer;
 use me_platform::vfs_android::{AndroidAssetMount, AndroidSaveMount};
 use me_render::FrameTarget;
 use serde_json::{Value, json};
@@ -18,7 +19,7 @@ pub fn run(app: AndroidApp, report: &mut LaunchReport) -> Result<(), BootError> 
     let mut runner = Runner {
         app, report, window: None, gpu: None, player: None, surface: None,
         issue: Arc::new(Mutex::new(None)), failure: None, last_frame: None, active: false, resumed: false, resized: false,
-        first_acquire_logged: false,
+        first_acquire_logged: false, redraw_pacer: RedrawPacer::default(),
     };
     events.run_app(&mut runner).map_err(|error| BootError::new(runner.report.stage, ErrorCode::GpuDeviceRequestFailed, error))?;
     runner.failure.map_or(Ok(()), Err)
@@ -34,6 +35,7 @@ struct Runner<'a> {
     issue: Arc<Mutex<Option<(ErrorCode, String)>>>,
     failure: Option<BootError>,
     last_frame: Option<Instant>,
+    redraw_pacer: RedrawPacer,
     active: bool,
     resumed: bool,
     resized: bool,
@@ -76,10 +78,11 @@ impl Runner<'_> {
         self.report.graphics_backend = format!("{:?}", gpu.caps.backend);
         self.report.adapter_name = Some(gpu.caps.adapter_name.clone());
         self.report.is_fallback_adapter = gpu.caps.is_software;
-        let surface = Surface::new(&gpu, raw, [size.width, size.height], None).map_err(surface_failure)?;
         self.report.stage = BootStage::VfsMount;
         let apk = Arc::new(AndroidAssetMount::new(self.app.asset_manager()));
         let mut boot = BootAssets::load(apk.clone()).map_err(|error| { self.report.stage = error.stage; error })?;
+        self.report.stage = BootStage::GpuInit;
+        let surface = Surface::new(&gpu, raw, [size.width, size.height], None, boot.frame_pacing.vsync).map_err(surface_failure)?;
         boot.vfs.mount(10, Arc::new(AndroidSaveMount::new(self.app.internal_data_path())));
         self.report.project_name.clone_from(&boot.project.name);
         self.report.startup_scene.clone_from(&boot.index.startup_scene);
@@ -108,7 +111,8 @@ impl Runner<'_> {
             None => gpu.create_surface(window).map_err(gpu_failure)?,
         };
         let format = self.player.as_ref().map(|player| player.format);
-        self.surface = Some(Surface::new(gpu, raw, [size.width, size.height], format).map_err(surface_failure)?);
+        let vsync = self.player.as_ref().is_none_or(|player| player.frame_pacing().vsync);
+        self.surface = Some(Surface::new(gpu, raw, [size.width, size.height], format, vsync).map_err(surface_failure)?);
         self.update_geometry();
         self.window().request_redraw();
         Ok(())
@@ -139,8 +143,10 @@ impl Runner<'_> {
     }
 
     fn draw(&mut self) -> Result<(), BootError> {
-        let Some(surface) = &self.surface else { return Ok(()); };
+        let Some(surface) = &mut self.surface else { return Ok(()); };
         let Some(gpu) = &self.gpu else { return Ok(()); };
+        let player = self.player.as_mut().expect("assembled player for configured surface");
+        surface.set_vsync(gpu, player.frame_pacing().vsync);
         let stage = self.report.stage;
         let gpu_issue = |issue: &Mutex<Option<(ErrorCode, String)>>| {
             issue.lock().unwrap().take().map(|(code, message)| BootError::new(stage, code, message))
@@ -161,7 +167,6 @@ impl Runner<'_> {
             wgpu::CurrentSurfaceTexture::Lost => { self.surface = None; return self.attach_surface(None); }
             wgpu::CurrentSurfaceTexture::Validation => return Err(gpu_issue(&self.issue).unwrap_or_else(|| surface_failure("surface validation failed"))),
         };
-        let player = self.player.as_mut().expect("assembled player for configured surface");
         let now = Instant::now();
         let dt = self.last_frame.map(|last| (now - last).as_secs_f32().min(0.1));
         let size = self.report.target_size;
@@ -229,11 +234,17 @@ impl ApplicationHandler for Runner<'_> {
     }
 
     fn suspended(&mut self, events: &ActiveEventLoop) {
+        self.redraw_pacer.reset(events);
         let was_active = std::mem::take(&mut self.active) && self.player.is_some();
         self.app.hide_soft_input(false);
         self.drop_surface();
         events.set_control_flow(ControlFlow::Wait);
         if was_active { self.lifecycle("Suspended", json!({ "surface_dropped": true, "audio_paused": true })); }
+    }
+
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        let window = self.window.as_deref().filter(|_| self.surface.is_some());
+        self.redraw_pacer.wake(events, window);
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -244,6 +255,7 @@ impl ApplicationHandler for Runner<'_> {
                 if size.width == 0 || size.height == 0 {
                     self.surface = None;
                     self.last_frame = None;
+                    self.redraw_pacer.reset(events);
                     if let Some(player) = &mut self.player { player.resize_input([size.width, size.height], self.report.scale_factor as f32); }
                     return;
                 }
@@ -267,8 +279,14 @@ impl ApplicationHandler for Runner<'_> {
                 Ok(())
             }
             WindowEvent::RedrawRequested if self.surface.is_some() => {
+                let now = Instant::now();
+                if !self.redraw_pacer.can_draw(now) { return; }
                 let result = self.draw();
-                if result.is_ok() && self.surface.is_some() { self.window().request_redraw(); }
+                if result.is_ok() && self.surface.is_some() {
+                    let player = self.player.as_ref().expect("assembled player for configured surface");
+                    let window = self.window.as_deref().expect("window available in foreground");
+                    self.redraw_pacer.next(events, window, now, player.frame_pacing().frame_period());
+                }
                 result
             }
             _ => Ok(()),

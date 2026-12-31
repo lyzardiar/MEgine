@@ -481,6 +481,12 @@
                 getStatus: (name) => call(token, "androidPermissions.getStatus", name),
                 request: (name) => call(token, "androidPermissions.request", name),
             }),
+            framePacing: freeze({
+                getTargetFrameRate: () => call(token, "framePacing.getTargetFrameRate"),
+                setTargetFrameRate: (rate) => call(token, "framePacing.setTargetFrameRate", rate),
+                getVSync: () => call(token, "framePacing.getVSync"),
+                setVSync: (enabled) => call(token, "framePacing.setVSync", enabled),
+            }),
             uiText: freeze({
                 setLocalizationKey: write("uiText.setLocalizationKey"),
                 setLocalizationParam: (...args) => args.length === 2

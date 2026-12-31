@@ -19,7 +19,10 @@ pub mod virtual_list_api;
 mod sorting_group;
 mod canvas_group;
 pub mod localization_api;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod android_permission_api;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod frame_pacing_api;
 pub mod codegen;
 pub const BEHAVIOUR_SDK_MODULE: &str = "@mengine/sdk";
 #[cfg(not(target_arch = "wasm32"))]

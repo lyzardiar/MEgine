@@ -14,6 +14,8 @@ use me_ecs::{LocalTransform, SceneActive};
 pub(crate) enum StagedOp {
     #[cfg(not(target_arch = "wasm32"))]
     AndroidPermissionRequest(String),
+    #[cfg(not(target_arch = "wasm32"))]
+    FramePacing(me_project::frame_pacing::ProjectFramePacing),
     Mail(crate::mailbox::Command),
     EmitParticles2D(Entity, me_vfx::ParticleScriptEmitTarget2D, u32),
     ParticlePlayback3D(Entity, me_vfx::ParticlePlayback3D),
@@ -53,7 +55,7 @@ impl StagedOp {
     pub(in crate::host_api) fn target(&self) -> Option<Entity> {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
-            Self::AndroidPermissionRequest(_) => None,
+            Self::AndroidPermissionRequest(_) | Self::FramePacing(_) => None,
             Self::MoveSibling(command) => Some(command.target),
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(entity, _) => Some(*entity),
@@ -77,6 +79,8 @@ impl StagedOp {
             Self::AndroidPermissionRequest(name) => {
                 if let Some(runtime) = world.get_resource::<crate::android_permission_api::AndroidPermissionRuntime>() { runtime.request(&name); }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::FramePacing(_) => unreachable!("frame pacing writes update the callback snapshot"),
             Self::Mail(command) => {
                 if let Some(mut mailbox) = world.get_resource_mut::<crate::mailbox::Mailbox>() { mailbox.commit(command); }
             }
