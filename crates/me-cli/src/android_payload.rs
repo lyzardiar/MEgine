@@ -3,6 +3,7 @@
 mod scripts;
 mod settings;
 mod audio;
+mod prefabs;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +28,9 @@ pub(crate) struct AndroidPayload {
     mesh_textures: crate::mesh_texture_pkg::MeshTexturePack,
     surface_shaders: crate::surface_shader_pack::SurfaceShaderPack,
     render_textures: crate::render_texture_pkg::RenderTexturePack,
+    prefabs: prefabs::Prefabs,
+    skinned: crate::web_build::SkinnedMeshes,
+    static_meshes: crate::web_build::StaticMeshes,
     scripts: BTreeMap<String, PathBuf>,
     fonts: FontPack,
     input_settings: Option<PathBuf>,
@@ -37,30 +41,35 @@ pub(crate) struct AndroidPayload {
 impl AndroidPayload {
     pub(crate) fn preflight(root: &Path, startup: Option<&Path>, package_id: Option<&str>) -> Result<Self, BuildError> {
         let mixer = AudioMixerPack::preflight(root)?;
-        let scenes = ScenePlan::read_android(root, startup)?;
-        let render_textures = crate::render_texture_pkg::RenderTexturePack::collect(root, scenes.records())
+        let mut scenes = ScenePlan::read_android(root, startup)?;
+        let prefabs = prefabs::Prefabs::collect(root, &mut scenes)?;
+        let records = || scenes.records().chain(prefabs.records());
+        let assets = || scenes.assets().chain(prefabs.records().map(|(_, prefab)| prefab));
+        let render_textures = crate::render_texture_pkg::RenderTexturePack::collect(root, records())
             .map_err(|error| BuildError::scene(&error.code, error.message))?;
-        let mesh_textures = crate::mesh_texture_pkg::MeshTexturePack::collect(root, scenes.records())
+        let mesh_textures = crate::mesh_texture_pkg::MeshTexturePack::collect(root, records())
             .map_err(|error| BuildError::scene(&error.code, error.message))?;
-        let surface_shaders = crate::surface_shader_pack::SurfaceShaderPack::collect(root, scenes.records())
+        let surface_shaders = crate::surface_shader_pack::SurfaceShaderPack::collect(root, records())
             .map_err(|error| BuildError::scene(&error.code, error.message))?;
+        let skinned = crate::web_build::SkinnedMeshes::collect(root, records()).map_err(asset_error)?;
+        let static_meshes = crate::web_build::StaticMeshes::collect(root, records()).map_err(asset_error)?;
         let mut settings = Settings::load(root)?;
         let slug = settings::slug(scenes.project_name());
         let package_id = package_id.map(str::to_owned).or_else(|| settings.package_id.clone()).unwrap_or_else(|| format!("com.mengine.{slug}"));
         settings.package_id = Some(package_id.clone());
         let app_slug = slug.replace('_', "-");
-        let sprites = SpritePayload::preflight_android(root, scenes.startup(), scenes.records()).map_err(asset_error)?;
-        let scripts = scripts::collect(root, scenes.script_entry(), scenes.assets()).map_err(|error| {
+        let sprites = SpritePayload::preflight_android(root, scenes.startup(), records()).map_err(asset_error)?;
+        let scripts = scripts::collect(root, scenes.script_entry(), assets()).map_err(|error| {
             BuildError::new(3, "ScriptPreflightFailed", error, "Check the configured scripts and their relative imports.")
         })?;
-        let fonts = FontPack::collect(root, true, scenes.records()).map_err(asset_error)?;
+        let fonts = FontPack::collect(root, true, records()).map_err(asset_error)?;
         let input_settings = regular_source(root, Path::new("ProjectSettings/InputActions.ron")).map_err(asset_error)?;
-        let audio = audio::Audio::collect(root, scenes.assets()).map_err(asset_error)?;
-        Ok(Self { scenes, settings, package_id, app_slug, sprites, render_textures, mesh_textures, surface_shaders, scripts, fonts, input_settings, audio, mixer })
+        let audio = audio::Audio::collect(root, assets()).map_err(asset_error)?;
+        Ok(Self { scenes, settings, package_id, app_slug, sprites, render_textures, mesh_textures, surface_shaders, prefabs, skinned, static_meshes, scripts, fonts, input_settings, audio, mixer })
     }
 
     pub(crate) fn stage(self, root: &Path, payload: &Path, cache: PathBuf) -> Result<StagedPayload, BuildError> {
-        let Self { mut scenes, settings, package_id, app_slug, sprites, render_textures, mesh_textures, surface_shaders, scripts, fonts, input_settings, audio, mixer } = self;
+        let Self { mut scenes, settings, package_id, app_slug, sprites, render_textures, mesh_textures, surface_shaders, prefabs, skinned, static_meshes, scripts, fonts, input_settings, audio, mixer } = self;
         let (mut summary, sprites) = sprites.cook_mobile(root, cache.clone()).map_err(asset_error)?;
         scenes.materials.publish(&cache).map_err(asset_error)?;
         let cooked_sprites = sprites.stage_assets(root, payload, &summary).map_err(asset_error)?;
@@ -82,6 +91,9 @@ impl AndroidPayload {
             fs::copy(source, payload.join("ProjectSettings/InputActions.ron")).map_err(BuildError::io)?;
         }
         let startup = scenes.archive_android(root, payload, cooked_sprites)?;
+        prefabs.stage(payload)?;
+        skinned.stage(root, payload).map_err(asset_error)?;
+        static_meshes.stage(root, payload).map_err(asset_error)?;
         mixer.stage(payload).map_err(BuildError::io)?;
         render_textures.stage(payload).map_err(BuildError::io)?;
         mesh_textures.stage(root, payload).map_err(BuildError::io)?;

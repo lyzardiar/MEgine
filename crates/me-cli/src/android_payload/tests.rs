@@ -286,3 +286,110 @@ fn android_payload_preflight_rejects_broken_dependencies_without_writing() {
         assert!(!fixture.project.join(settings::SETTINGS_PATH).exists());
     }
 }
+
+#[test]
+fn android_payload_stages_reachable_runtime_prefabs_and_dependencies() {
+    use me_scene::{PrefabAsset, PrefabSourceRef, SerializedPrefabLink};
+    use me_script::{ScriptAssetItem, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+    const BASE: &str = "assets/scenes/RuntimeBase.prefab.ron";
+    const NESTED: &str = "assets/scenes/RuntimeNested.prefab.ron";
+    const VARIANT: &str = "assets/scenes/RuntimeVariant.prefab.ron";
+    const LEAF: &str = "assets/scenes/RuntimeLeaf.prefab.ron";
+    const UNUSED_PREFAB: &str = "assets/scenes/Unused.prefab.ron";
+    const PREFAB_SCRIPT: &str = "scripts/events/prefab.js";
+    let fixture = Fixture::new();
+    let project = &fixture.project;
+    let mut scene = me_scene::load_scene_ron(&project.join(SCENE)).unwrap();
+    let mut root = scene.entities[0].clone();
+    let saved = |name: &str, entities| PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: name.into(), entities };
+    let leaf_guid = fixture.asset(LEAF, &ron::to_string(&saved("Leaf", vec![root.clone()])).unwrap(), ImporterKind::Prefab);
+    root.animation_player_2d = None;
+    let script = fixture.asset(PREFAB_SCRIPT, "export default {};", ImporterKind::Script);
+    let mut child = root.clone();
+    child.scripts.push(ScriptSlot { slot_id: 1, script_guid: Some(script), script_path: PREFAB_SCRIPT.into(), fields: vec![ScriptFieldEntry {
+        name: "leaf".into(), value: ScriptFieldValue::AssetRef { guid: Some(leaf_guid), path: String::new() },
+    }], ..Default::default() });
+    let nested_guid = fixture.asset(NESTED, &ron::to_string(&saved("Nested", vec![child.clone()])).unwrap(), ImporterKind::Prefab);
+    let nested = PrefabSourceRef { guid: Some(nested_guid), path: NESTED.into() };
+    child.prefab_link = Some(SerializedPrefabLink { source: nested, instance_root_id: 2, source_entity_id: child.stable_id, overridden_fields: Default::default() });
+    child.stable_id = 2;
+    child.parent_id = Some(root.stable_id);
+    child.scripts.clear();
+    let base_guid = fixture.asset(BASE, &ron::to_string(&saved("Base", vec![root, child])).unwrap(), ImporterKind::Prefab);
+    let base = PrefabSourceRef { guid: Some(base_guid), path: BASE.into() };
+    let variant = format!("(schema_version:{SCENE_SCHEMA_VERSION},name:\"Variant\",base:{},patches:[])", ron::to_string(&base).unwrap());
+    let variant_guid = fixture.asset(VARIANT, &variant, ImporterKind::Prefab);
+    fixture.asset(UNUSED_PREFAB, "broken unreferenced source", ImporterKind::Prefab);
+    scene.entities[0].animation_player_2d = None;
+    scene.entities[0].scripts.push(ScriptSlot { slot_id: 1, script_path: ENTRY.into(), fields: vec![ScriptFieldEntry { name: "prefabs".into(),
+        value: ScriptFieldValue::AssetList(vec![
+            ScriptAssetItem { guid: Some(variant_guid), path: "assets/scenes/OldVariant.prefab.ron".into() },
+            ScriptAssetItem { guid: None, path: VARIANT.replace('/', "\\") },
+        ]),
+    }], ..Default::default() });
+    me_scene::save_scene_ron(&project.join(SCENE), &scene).unwrap();
+    let plan = AndroidPayload::preflight(project, None, None).unwrap();
+    assert!(!project.join("Library").exists());
+    let stage = fixture.stage.path().join("apk");
+    fs::create_dir_all(&stage).unwrap();
+    let cache = crate::web_cook::raw_cache_root(project, "AndroidCache").unwrap();
+    let staged = plan.stage(project, &stage, cache).unwrap();
+    assert_eq!(staged.scenes.android_scenes().count(), 2);
+    let index: ReadIndex = ron::from_str(&fs::read_to_string(stage.join(INDEX)).unwrap()).unwrap();
+    for path in [VARIANT, LEAF] {
+        let meta = AssetMeta::sidecar_path(Path::new(path));
+        assert_eq!(fs::read(stage.join(&meta)).unwrap(), fs::read(project.join(&meta)).unwrap());
+        for path in [Path::new(path), &meta] {
+            assert_eq!(index.files.iter().filter(|entry| entry.vfs_path == slash(path)).count(), 1);
+        }
+    }
+    for path in [BASE, NESTED, UNUSED_PREFAB] {
+        assert!(!stage.join(path).exists());
+        assert!(!stage.join(AssetMeta::sidecar_path(Path::new(path))).exists());
+    }
+    let packed: PrefabAsset = ron::from_str(&fs::read_to_string(stage.join(VARIANT)).unwrap()).unwrap();
+    assert_eq!(packed.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(packed.entities.len(), 2);
+    assert!(packed.entities.iter().all(|row| row.prefab_link.is_none()));
+    let leaf_ref = &packed.entities[1].scripts[0].fields[0].value;
+    assert_eq!(leaf_ref.asset_refs().collect::<Vec<_>>(), [(Some(leaf_guid), LEAF)]);
+    assert!(stage.join(PREFAB_SCRIPT).is_file());
+    assert!(stage.join(DIRECT).is_file());
+    let scene = me_scene::load_scene_bin(&stage.join(&staged.startup)).unwrap();
+    let variants = &scene.entities[0].scripts[0].fields[0].value;
+    assert_eq!(variants.asset_refs().collect::<Vec<_>>(), [(Some(variant_guid), VARIANT); 2]);
+}
+
+#[test]
+fn android_payload_rejects_invalid_runtime_prefab_references() {
+    const VALID: &str = "assets/scenes/Valid.prefab.ron";
+    const CORRUPT: &str = "assets/scenes/Corrupt.prefab.ron";
+    const DUPLICATE: &str = "assets/scenes/Duplicate.prefab.ron";
+    let fixture = Fixture::new();
+    let project = &fixture.project;
+    let mut scene = me_scene::load_scene_ron(&project.join(SCENE)).unwrap();
+    let prefab = me_scene::PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Valid".into(), entities: scene.entities.clone() };
+    let valid_guid = fixture.asset(VALID, &ron::to_string(&prefab).unwrap(), ImporterKind::Prefab);
+    fixture.asset(CORRUPT, "corrupt source", ImporterKind::Prefab);
+    for (guid, path, detail) in [
+        (None, "assets/scenes/Missing.prefab.ron", "missing Prefab asset"),
+        (None, CORRUPT, "InvalidAsset"),
+        (Some(valid_guid), CORRUPT, "different Prefab"),
+        (Some(valid_guid), "../Valid.prefab.ron", "invalid project Prefab reference"),
+        (Some(valid_guid), DUPLICATE, "Duplicate Prefab AssetGuid"),
+    ] {
+        if path == DUPLICATE {
+            fs::copy(project.join(VALID), project.join(DUPLICATE)).unwrap();
+            fs::copy(AssetMeta::sidecar_path(&project.join(VALID)), AssetMeta::sidecar_path(&project.join(DUPLICATE))).unwrap();
+        }
+        scene.entities[0].scripts = vec![me_script::ScriptSlot { slot_id: 1, script_path: ENTRY.into(), fields: vec![me_script::ScriptFieldEntry {
+            name: "prefab".into(), value: me_script::ScriptFieldValue::AssetRef { guid, path: path.into() },
+        }], ..Default::default() }];
+        me_scene::save_scene_ron(&project.join(SCENE), &scene).unwrap();
+        let error = AndroidPayload::preflight(project, None, None).err().unwrap();
+        assert_eq!(error.exit, 3);
+        let error = error.to_string();
+        assert!(error.contains("RuntimePrefabPreflightFailed") && error.contains(detail), "{path}: {error}");
+        assert!(!project.join("Library").exists());
+    }
+}

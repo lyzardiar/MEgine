@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{Read, Write}, path::{Path, PathBuf}};
 
 #[derive(Default)]
-pub(super) struct SkinnedMeshes {
+pub(crate) struct SkinnedMeshes {
     models: BTreeMap<String, Model>,
 }
 
@@ -20,7 +20,7 @@ struct Model {
 }
 
 impl SkinnedMeshes {
-    pub(super) fn collect<'a>(root: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<Self, String> {
+    pub(crate) fn collect<'a>(root: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<Self, String> {
         let mut pack = Self::default();
         let mut project = None;
         for (scene_path, scene) in scenes {
@@ -95,7 +95,7 @@ impl SkinnedMeshes {
         Ok(pack)
     }
 
-    pub(super) fn stage(&self, root: &Path, stage: &Path) -> Result<(), String> {
+    pub(crate) fn stage(&self, root: &Path, stage: &Path) -> Result<(), String> {
         if self.models.is_empty() { return Ok(()); }
         let root = root.canonicalize().map_err(|error| error.to_string())?;
         if reparse(&fs::symlink_metadata(stage).map_err(|error| error.to_string())?) {

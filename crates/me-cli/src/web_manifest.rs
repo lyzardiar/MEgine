@@ -157,6 +157,11 @@ impl ScenePlan {
     pub(crate) fn project_name(&self) -> &str { &self.project.name }
     pub(crate) fn assets(&self) -> impl Iterator<Item = &me_scene::SceneAsset> { self.scenes.iter().map(|scene| &scene.asset) }
 
+    pub(crate) fn rewrite_android_records(&mut self, mut rewrite: impl FnMut(&Path, &mut me_scene::SceneAsset) -> Result<bool, WebBuildError>) -> Result<(), WebBuildError> {
+        for scene in &mut self.scenes { scene.rewritten |= rewrite(&scene.path, &mut scene.asset)?; }
+        Ok(())
+    }
+
     pub(crate) fn android_scenes(&self) -> impl Iterator<Item = (u32, AssetGuid, String, String)> + '_ {
         self.scenes.iter().map(|scene| (scene.build_index.expect("enabled Android scene"), scene.guid, slash(&scene.path), slash(&bundle_path(&scene.path))))
     }
