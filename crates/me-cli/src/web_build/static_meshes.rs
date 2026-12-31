@@ -8,7 +8,7 @@ use me_scene::SceneAsset;
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{Read, Write}, path::{Path, PathBuf}};
 
 #[derive(Default)]
-pub(super) struct StaticMeshes {
+pub(crate) struct StaticMeshes {
     bindings: BTreeMap<String, Binding>,
     models: BTreeMap<String, Model>,
 }
@@ -33,7 +33,7 @@ struct Fingerprint {
 }
 
 impl StaticMeshes {
-    pub(super) fn collect<'a>(root: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<Self, String> {
+    pub(crate) fn collect<'a>(root: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<Self, String> {
         let mut meshes = Self::default();
         let mut project = None;
         let mut sources = BTreeMap::new();
@@ -88,7 +88,7 @@ impl StaticMeshes {
         Ok(meshes)
     }
 
-    pub(super) fn stage(&self, root: &Path, stage: &Path) -> Result<(), String> {
+    pub(crate) fn stage(&self, root: &Path, stage: &Path) -> Result<(), String> {
         if self.bindings.is_empty() { return Ok(()); }
         let root = checked_directory(root)?;
         let stage = checked_directory(stage)?;

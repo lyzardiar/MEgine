@@ -13,6 +13,9 @@ mod single;
 mod skinned_meshes;
 mod static_meshes;
 
+pub(crate) use skinned_meshes::SkinnedMeshes;
+pub(crate) use static_meshes::StaticMeshes;
+
 #[cfg(test)]
 mod animation_tests;
 #[cfg(test)]
