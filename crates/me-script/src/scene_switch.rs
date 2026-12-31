@@ -108,6 +108,18 @@ impl SceneSwitchQueue {
         }
     }
 
+    pub(crate) fn save_slots_folder(&self) -> Option<std::path::PathBuf> {
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.storage.as_ref().map(|store| store.folder().join("slots")) }
+        #[cfg(target_arch = "wasm32")]
+        { None }
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn set_storage_for_test(&mut self, store: crate::local_storage::native::Store) {
+        self.storage = Some(store);
+    }
+
     pub(crate) fn commit_values(&mut self, values: SceneSessionValues) {
         #[cfg(not(target_arch = "wasm32"))]
         if !self.session_values.local.same_snapshot(&values.local)

@@ -29,6 +29,12 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
             return crate::asset_reads::web(invocation, &op, target, value);
         }
+        if crate::local_storage::slots::bridge::handles(&op) {
+            if current.borrow().as_ref().filter(|invocation| token == 0 || invocation.token == token).is_none() {
+                return Err(type_error("script host API requires an active callback"));
+            }
+            return crate::local_storage::slots::bridge::web(&raycast_scope, &op, target, value);
+        }
         if super::mail::handles(&op) {
             return super::mail::web(&current, &raycast_scope, token, &op, [target, value, notify]);
         }

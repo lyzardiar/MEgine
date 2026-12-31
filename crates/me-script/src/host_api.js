@@ -153,6 +153,164 @@
         });
         return freeze({ cancel: () => call(0, "asset.cancel", id) });
     };
+    const MAX_SAVE_DATA_BYTES = 512 * 1024;
+    const MAX_SAVE_THUMBNAIL_BYTES = 256 * 1024;
+    const utf8Length = (text) => {
+        let bytes = 0;
+        for (let i = 0; i < text.length; ++i) {
+            const code = charCodeAt(text, i);
+            bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
+            if (code >= 0xd800 && code <= 0xdbff) { bytes += 1; ++i; }
+        }
+        return bytes;
+    };
+    const isU32 = (value) => isInteger(value) && value >= 0 && value <= 0xffffffff;
+    const saveSlotFail = (code, message) => freeze({ ok: false, error: freeze({ code, message }) });
+    const encodeSaveJson = (data) => {
+        const seen = new Set();
+        const visit = (value, depth) => {
+            if (depth > 64) throw new RangeError("Save slot data exceeds maximum nesting depth");
+            if (value === null || typeof value === "boolean") return;
+            if (typeof value === "number") {
+                if (!isFiniteNumber(value)) throw new TypeError("Save slot data requires finite numbers");
+                return;
+            }
+            if (typeof value === "string") return;
+            if (typeof value !== "object") throw new TypeError("Save slot data must be JSON-compatible");
+            if (seen.has(value)) throw new TypeError("Save slot data cannot contain circular references");
+            seen.add(value);
+            if (isArray(value)) {
+                for (let i = 0; i < value.length; ++i) {
+                    const prop = getOwn(value, i);
+                    if (!prop || !hasOwn(prop, "value")) throw new TypeError("Save slot arrays require own data elements");
+                    visit(prop.value, depth + 1);
+                }
+            } else {
+                const proto = getProto(value);
+                if (proto !== plainObject && proto !== null) throw new TypeError("Save slot objects must be plain objects");
+                const props = keys(value);
+                for (let i = 0; i < props.length; ++i) {
+                    const prop = getOwn(value, props[i]);
+                    if (!prop || !hasOwn(prop, "value")) throw new TypeError("Save slot objects require own data properties");
+                    visit(prop.value, depth + 1);
+                }
+            }
+            seen.delete(value);
+        };
+        visit(data, 0);
+        const text = stringifyJson(data);
+        if (typeof text !== "string") throw new TypeError("Save slot data must be JSON-compatible");
+        if (utf8Length(text) > MAX_SAVE_DATA_BYTES) throw new RangeError("Save slot data exceeds 512 KiB");
+        return text;
+    };
+    const normalizeThumbnail = (value) => {
+        if (value === undefined || value === null) return null;
+        if (value instanceof ArrayBuffer) {
+            if (value.byteLength > MAX_SAVE_THUMBNAIL_BYTES) return { error: saveSlotFail("tooLarge", "Save slot thumbnail exceeds 256 KiB") };
+            return value.byteLength === 0 ? null : new Uint8Array(value.slice(0));
+        }
+        if (ArrayBuffer.isView(value) && value instanceof Uint8Array) {
+            if (value.byteLength > MAX_SAVE_THUMBNAIL_BYTES) return { error: saveSlotFail("tooLarge", "Save slot thumbnail exceeds 256 KiB") };
+            return value.byteLength === 0 ? null : new Uint8Array(value);
+        }
+        return { error: saveSlotFail("invalidData", "Save slot thumbnail must be a Uint8Array, ArrayBuffer, or null") };
+    };
+    const saveSlots = (token) => freeze({
+        list(options) {
+            const includeThumbnail = options !== null && typeof options === "object" && options.includeThumbnail === true;
+            const items = call(token, "saveSlot.list", includeThumbnail);
+            if (!isArray(items)) return freeze([]);
+            for (let i = 0; i < items.length; ++i) freeze(items[i]);
+            return freeze(items);
+        },
+        save(slot, data, options) {
+            if (typeof slot !== "string") return saveSlotFail("invalidSlot", "Save slot name must be a string");
+            if (options !== undefined && options !== null && (typeof options !== "object" || isArray(options))) {
+                return saveSlotFail("invalidData", "Save slot options must be an object");
+            }
+            let encoded;
+            try { encoded = encodeSaveJson(data); }
+            catch (error) {
+                return saveSlotFail(error instanceof RangeError ? "tooLarge" : "invalidData", String(error?.message ?? error));
+            }
+            const opts = options ?? {};
+            const schemaVersion = opts.schemaVersion === undefined ? 1 : opts.schemaVersion;
+            if (!isU32(schemaVersion)) return saveSlotFail("invalidData", "Save slot schemaVersion must be an unsigned 32-bit integer");
+            const appVersion = opts.appVersion === undefined ? null : opts.appVersion;
+            if (appVersion !== null && typeof appVersion !== "string") return saveSlotFail("invalidData", "Save slot appVersion must be a string or null");
+            const thumb = normalizeThumbnail(opts.thumbnail);
+            if (thumb !== null && !(thumb instanceof Uint8Array)) return thumb.error;
+            const result = call(token, "saveSlot.save", slot, { data: encoded, schemaVersion, appVersion, thumbnail: thumb });
+            if (result && result.ok) {
+                freeze(result.meta);
+                return freeze(result);
+            }
+            if (result && result.error) freeze(result.error);
+            return freeze(result);
+        },
+        load(slot, options) {
+            if (typeof slot !== "string") return saveSlotFail("invalidSlot", "Save slot name must be a string");
+            if (options !== undefined && options !== null && (typeof options !== "object" || isArray(options))) {
+                return saveSlotFail("invalidData", "Save slot options must be an object");
+            }
+            const opts = options ?? {};
+            const includeThumbnail = opts.includeThumbnail === true;
+            const hasTarget = opts.targetVersion !== undefined;
+            if (hasTarget && !isU32(opts.targetVersion)) return saveSlotFail("invalidData", "Save slot targetVersion must be an unsigned 32-bit integer");
+            const result = call(token, "saveSlot.load", slot, includeThumbnail);
+            if (!result || !result.ok) {
+                if (result && result.error) freeze(result.error);
+                return freeze(result);
+            }
+            let data;
+            try { data = parseJson(result.dataJson); }
+            catch { return saveSlotFail("corrupted", "Save slot JSON payload could not be parsed"); }
+            let meta = result.meta;
+            const fromVersion = meta.schemaVersion;
+            let migrated = false;
+            if (hasTarget) {
+                if (fromVersion > opts.targetVersion) {
+                    return saveSlotFail("versionTooNew", `Save slot schema v${fromVersion} is newer than target v${opts.targetVersion}`);
+                }
+                if (fromVersion < opts.targetVersion) {
+                    const migrate = opts.migrate;
+                    if (typeof migrate !== "function") {
+                        return saveSlotFail("migrationFailed", "No migration hook provided for schema upgrade");
+                    }
+                    const proto = getProto(migrate);
+                    if (proto === asyncHandlerPrototype || proto === asyncGeneratorPrototype) {
+                        return saveSlotFail("migrationFailed", "Save slot migration hook must execute synchronously");
+                    }
+                    let nextData;
+                    try {
+                        nextData = applyAssetHandler(migrate, undefined, [data, fromVersion, opts.targetVersion, freeze({ ...meta })]);
+                    } catch (error) {
+                        return saveSlotFail("migrationFailed", String(error?.message ?? error));
+                    }
+                    if (nextData instanceof NativePromise) {
+                        void applyAssetHandler(promiseThen, nextData, [undefined, () => {}]);
+                        return saveSlotFail("migrationFailed", "Save slot migration hook must execute synchronously");
+                    }
+                    let nextJson;
+                    try { nextJson = encodeSaveJson(nextData); }
+                    catch (error) {
+                        return saveSlotFail("migrationFailed", String(error?.message ?? error));
+                    }
+                    data = parseJson(nextJson);
+                    meta = { ...meta, schemaVersion: opts.targetVersion };
+                    migrated = true;
+                }
+            }
+            freeze(meta);
+            return freeze({ ok: true, data, meta, migrated, fromVersion, recoveredFromBackup: meta.recoveredFromBackup });
+        },
+        delete(slot) {
+            if (typeof slot !== "string") return saveSlotFail("invalidSlot", "Save slot name must be a string");
+            const result = call(token, "saveSlot.delete", slot);
+            if (result && !result.ok && result.error) freeze(result.error);
+            return freeze(result);
+        },
+    });
     const actionInput = (token) => {
         const invoke = (op) => (...args) => call(token, "input." + op, args);
         return freeze({
@@ -298,6 +456,7 @@
                 setItem: (key, value) => call(token, "scene.storageSet", key, value),
                 keys: () => freeze(call(token, "scene.storageKeys")),
                 clear: () => call(token, "scene.storageClear"),
+                slots: saveSlots(token),
             }),
             getPlatform: () => call(token, "scene.platform"),
             scene: freeze({

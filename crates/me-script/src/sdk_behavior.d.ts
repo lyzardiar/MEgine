@@ -426,6 +426,8 @@ export interface ScriptHostApi {
     setItem(key: string, value: string | null): boolean;
     keys(): readonly string[];
     clear(): boolean;
+    /** Named versioned save slots with checksum verification and backup fallback. */
+    readonly slots: ScriptSaveSlotsApi;
   };
   /** The native OS, or "web" for the browser player. */
   getPlatform(): string;
