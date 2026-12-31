@@ -11,11 +11,6 @@ use me_script::{ActiveRuntimeScene, AsyncSceneLoadQueue, AsyncSceneRequest, Scen
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-#[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-const HAS_IO_POOL: bool = true;
-#[cfg(not(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux"))))]
-const HAS_IO_POOL: bool = false;
-
 type ReadOutcome = Arc<Mutex<Option<me_project::Result<SceneAsset>>>>;
 
 enum State {
@@ -27,7 +22,7 @@ enum State {
         is_additive: bool,
         outcome: ReadOutcome,
         #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-        _task: Option<me_jobs::Task<()>>,
+        _task: me_jobs::Task<()>,
     },
     Decoded {
         req: AsyncSceneRequest,
@@ -227,19 +222,18 @@ fn start_next(world: &mut World, load_bin: SceneLoader, load_ron: SceneLoader) -
     world.resource_mut::<AsyncSceneLoadQueue>().push_progress(req.id, 0.15, "reading");
     let outcome: ReadOutcome = Arc::new(Mutex::new(None));
     #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    let _task = if HAS_IO_POOL {
+    let _task = {
         let out = outcome.clone();
         let rel = relative.clone();
-        Some(me_jobs::spawn_platform_io(async move {
+        me_jobs::spawn_platform_io(async move {
             let loaded = read_target_with_loaders(&project, &rel, load_bin, load_ron);
             if let Ok(mut slot) = out.lock() {
                 *slot = Some(loaded);
             }
-        }))
-    } else {
-        None
+        })
     };
-    if !HAS_IO_POOL {
+    #[cfg(not(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux"))))]
+    {
         let loaded = read_target_with_loaders(&project, &relative, load_bin, load_ron);
         if let Ok(mut slot) = outcome.lock() {
             *slot = Some(loaded);
