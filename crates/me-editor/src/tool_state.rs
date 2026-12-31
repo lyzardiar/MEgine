@@ -358,6 +358,8 @@ pub struct ToolWindowState {
     pub bloom_threshold: f32,
     pub ssao_enabled: bool,
     pub ssao_radius: f32,
+    pub dof: me_render::DofSettings,
+    pub motion_blur: me_render::MotionBlurSettings,
     pub exposure_ev: f32,
     pub play_backup: Option<PlayModeRuntimeBackup>,
 }
@@ -420,6 +422,8 @@ impl Default for ToolWindowState {
             bloom_threshold: env.bloom_threshold,
             ssao_enabled: env.ssao_enabled,
             ssao_radius: env.ssao_radius,
+            dof: env.dof,
+            motion_blur: env.motion_blur,
             exposure_ev: env.exposure_ev,
             play_backup: None,
         }

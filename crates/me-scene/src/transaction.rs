@@ -34,6 +34,7 @@ pub use reverse::HistoryChange;
 pub use particle_2d_transaction::ParticleEdit;
 mod particle_3d;
 mod nav_3d;
+mod decals;
 #[path = "trail_2d_transaction.rs"]
 mod trail_2d_transaction;
 #[path = "sprite_shape_transaction.rs"]
@@ -141,6 +142,7 @@ pub enum SceneOp {
     SetNavMeshLink3D { entity_bits: u64, link: Option<crate::NavMeshLink3D> },
     SetNavMeshObstacle3D { entity_bits: u64, obstacle: Option<crate::NavMeshObstacle3D> },
     SetNavAgent3D { entity_bits: u64, agent: Option<crate::NavAgent3D> },
+    SetDecalProjector { entity_bits: u64, decal: Option<Box<me_render::DecalProjector>> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
     #[serde(skip)]
@@ -343,6 +345,7 @@ enum InverseOp {
     RestoreNavMeshLink3D(Entity, Option<crate::NavMeshLink3D>),
     RestoreNavMeshObstacle3D(Entity, Option<crate::NavMeshObstacle3D>),
     RestoreNavAgent3D(Entity, Option<crate::NavAgent3D>),
+    RestoreDecalProjector(Entity, Option<Box<me_render::DecalProjector>>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreSpriteShape2D(Entity, Option<Box<me_render::SpriteShape2D>>),
     RestoreLineRenderer2D(Entity, Option<Box<me_render::LineRenderer2D>>),

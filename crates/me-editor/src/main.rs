@@ -252,6 +252,7 @@ mod viewport_scene;
 mod nav_actions;
 mod nav_panel;
 mod inspector_nav;
+mod inspector_decal;
 mod headless_nav3d;
 mod lod_viewport;
 mod viewport_tabs;

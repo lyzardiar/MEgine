@@ -138,6 +138,7 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreNavMeshLink3D(entity, previous) => nav_3d::restore_link(world, entity, previous),
         InverseOp::RestoreNavMeshObstacle3D(entity, previous) => nav_3d::restore_obstacle(world, entity, previous),
         InverseOp::RestoreNavAgent3D(entity, previous) => nav_3d::restore_agent(world, entity, previous),
+        InverseOp::RestoreDecalProjector(entity, previous) => decals::restore(world, entity, previous.map(|v| *v)),
         InverseOp::RestoreLineRenderer2D(entity, previous) => restore_line_renderer_2d(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),
         InverseOp::RestorePhysicsMaterial2D(entity, tilemap, material, path) => super::physics_material_2d::restore(world, entity, tilemap, material, path),

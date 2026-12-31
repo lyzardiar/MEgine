@@ -79,6 +79,8 @@ impl ExtractedScene {
                 camera_follow_bounds: None,
             },
             active_camera: None,
+            camera_cut: false,
+            decals: Vec::new(),
             uses_runtime_display: false,
             aspect: aspect.max(0.25),
             debug_mode,

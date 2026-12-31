@@ -520,7 +520,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::WrapWithSpawnedParent { entity_bits, .. } | SceneOp::ReparentToSpawned { entity_bits, .. }
         | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshMaterial { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
         | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetParticleModules3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavMeshObstacle3D { entity_bits, .. } | SceneOp::SetNavMeshSurface3D { entity_bits, .. }
-        | SceneOp::SetNavAgent3D { entity_bits, .. } | SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. }
+        | SceneOp::SetNavAgent3D { entity_bits, .. } | SceneOp::SetDecalProjector { entity_bits, .. } | SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. }
         | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::SetLineRenderer2D { entity_bits, .. }
         | SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. }
         | SceneOp::SetAudioListenerState { entity_bits, .. }
@@ -561,7 +561,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         // A path-only repair is undoable without creating or clearing an override key.
         return Ok(None);
     }
-    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::RemoveLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. } | SceneOp::SetNavMeshObstacle3D { .. } | SceneOp::SetNavMeshSurface3D { .. } | SceneOp::SetNavAgent3D { .. }
+    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::RemoveLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. } | SceneOp::SetNavMeshObstacle3D { .. } | SceneOp::SetNavMeshSurface3D { .. } | SceneOp::SetNavAgent3D { .. } | SceneOp::SetDecalProjector { .. }
         | SceneOp::SetPhysicsMaterial2D { .. } | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. }
         | SceneOp::SetColliderGeometry3D { .. } | SceneOp::SetCharacterController3D { .. } | SceneOp::SetSceneLayer { .. }) { assign_document_ids(world); }
     validate_edit_input(op)?;

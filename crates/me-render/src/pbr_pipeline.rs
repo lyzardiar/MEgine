@@ -54,6 +54,46 @@ pub(crate) struct BloomMipPyramid {
     views: [wgpu::TextureView; 4],
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PrevCameraState {
+    key: (Option<me_ecs::Entity>, [u32; 2]),
+    view_proj: me_base::Mat4,
+    position: me_base::Vec3,
+    forward: me_base::Vec3,
+}
+
+impl PrevCameraState {
+    pub(crate) fn resolve(
+        history: &mut Vec<Self>,
+        key: (Option<me_ecs::Entity>, [u32; 2]),
+        position: me_base::Vec3,
+        forward: me_base::Vec3,
+        view_proj: me_base::Mat4,
+        cut: bool,
+        record: bool,
+    ) -> me_base::Mat4 {
+        let prev = history.iter().find(|entry| entry.key == key).copied();
+        let out = if cut {
+            view_proj
+        } else if let Some(p) = prev {
+            let moved_far = position.distance(p.position) > 5.0;
+            let flipped = forward.dot(p.forward) < 0.5;
+            if moved_far || flipped { view_proj } else { p.view_proj }
+        } else {
+            view_proj
+        };
+        if record {
+            if let Some(pos) = history.iter().position(|entry| entry.key == key) {
+                history.remove(pos);
+            } else if history.len() >= 4 {
+                history.remove(0);
+            }
+            history.push(Self { key, view_proj, position, forward });
+        }
+        out
+    }
+}
+
 mod bind_group_cache;
 pub(crate) use bind_group_cache::{PbrBindGroupCache, PostTexCacheSlot};
 
@@ -102,12 +142,18 @@ pub struct SceneRenderer {
     probe_bloom_allocations: u64,
     pub(crate) bloom_pyramid: Option<BloomMipPyramid>,
     idle_bloom_pyramid: Option<BloomMipPyramid>,
+    prev_cameras: Vec<PrevCameraState>,
     reuse_viewport_attachments: bool,
     #[cfg(feature = "assets")]
     pub(crate) render_textures: crate::render_texture::RenderTexturePool,
 }
 
 impl SceneRenderer {
+    /// Clear cached previous camera matrices so motion blur resets on the next frame.
+    pub fn reset_motion_history(&mut self) {
+        self.prev_cameras.clear();
+    }
+
     /// Drop surface-size attachments while retaining pipelines and uploaded assets.
     pub fn release_frame_targets(&mut self) {
         self.pool.clear();
@@ -115,6 +161,7 @@ impl SceneRenderer {
         self.bind_group_cache.lock().unwrap().clear();
         self.bloom_pyramid = None;
         self.idle_bloom_pyramid = None;
+        self.prev_cameras.clear();
         self.frame_2d.release_frame_targets();
     }
 
@@ -254,6 +301,7 @@ impl SceneRenderer {
             probe_bloom_allocations: 0,
             bloom_pyramid: None,
             idle_bloom_pyramid: None,
+            prev_cameras: Vec::new(),
             reuse_viewport_attachments: false,
             #[cfg(feature = "assets")]
             render_textures: Default::default(),
@@ -308,6 +356,7 @@ impl SceneRenderer {
         self.mesh_index_fingerprints.truncate(self.builtin_mesh_count);
         self.pick_meshes.truncate(self.builtin_mesh_count);
         self.textures.reset_custom_layers();
+        self.prev_cameras.clear();
         self.material_layers = Arc::new(());
     }
 

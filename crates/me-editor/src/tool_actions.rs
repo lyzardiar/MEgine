@@ -26,7 +26,7 @@ use me_ecs::LocalTransform;
 pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
     if id.starts_with("Slider_Sun") && crate::inspector_actions::light3d::slider(id, t, state, app) { return true; }
     if id == crate::animator_override_layers::SLIDER { crate::animator_override_layers::set_drag_weight(state, t); return true; }
-    if crate::preview_lighting::slider(state, app, id, t) {
+    if crate::preview_lighting::slider(state, app, id, t) || crate::inspector_decal::slider(state, app, id, t) {
         return true;
     }
     if let Some(pi) = id.strip_prefix("Slider_AnimParam_").and_then(|s| s.parse::<usize>().ok()) {

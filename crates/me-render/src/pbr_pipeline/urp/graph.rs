@@ -26,6 +26,9 @@ pub(super) struct UrpGraphParams<'a> {
     pub(super) is_software: bool,
     pub(super) ssao_active: bool,
     pub(super) fog_active: bool,
+    pub(super) dof_active: bool,
+    pub(super) motion_blur_active: bool,
+    pub(super) decals: Option<Arc<Vec<crate::ExtractedDecal>>>,
     pub(super) msaa_4x: bool,
     pub(super) linear_capture: bool,
     pub(super) clear: [f32; 4],
@@ -68,6 +71,9 @@ pub(super) fn build_urp_graph<'a, 'd>(
         is_software,
         ssao_active,
         fog_active,
+        dof_active,
+        motion_blur_active,
+        decals,
         msaa_4x,
         linear_capture,
         clear,
@@ -117,7 +123,27 @@ pub(super) fn build_urp_graph<'a, 'd>(
     let ssao_id = graph.create_transient(ao_desc());
     // Match fs_tonemap's intensity cutoff. An unused binding can alias HDR without a mip chain.
     let bloom_active = bloom_mip_views.is_some();
-    let bloom_id = if !bloom_active { hdr_id } else {
+    let (dof_targets, mut post_hdr_id) = if dof_active {
+        let coc_id = graph.create_transient(tex_desc(half_w, half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
+        let gather_id = graph.create_transient(tex_desc(half_w, half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
+        let out_hdr_id = graph.create_transient(tex_desc(width, height, wgpu::TextureFormat::Rgba16Float, color_usage));
+        graph.label_resource(coc_id, "dof_coc_half");
+        graph.label_resource(gather_id, "dof_gather_half");
+        graph.label_resource(out_hdr_id, "dof_color");
+        (Some((coc_id, gather_id, out_hdr_id)), out_hdr_id)
+    } else {
+        (None, hdr_id)
+    };
+    let mb_input_id = post_hdr_id;
+    let mb_out_id = if motion_blur_active {
+        let id = graph.create_transient(tex_desc(width, height, wgpu::TextureFormat::Rgba16Float, color_usage));
+        graph.label_resource(id, "motion_blur_color");
+        post_hdr_id = id;
+        Some(id)
+    } else {
+        None
+    };
+    let bloom_id = if !bloom_active { post_hdr_id } else {
         let id = graph.create_transient(tex_desc(half_w, half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
         graph.label_resource(id, "bloom_mip0");
         id
@@ -170,7 +196,7 @@ pub(super) fn build_urp_graph<'a, 'd>(
     });
     // Keep the bound count texture separate from effects that filter or re-expose it.
     let bloom = bloom_mip_views.map(|views| {
-        let mut access = vec![PassAccess::Read(hdr_id), PassAccess::Write(bloom_id)];
+        let mut access = vec![PassAccess::Read(post_hdr_id), PassAccess::Write(bloom_id)];
         let names = ["bloom_mip1", "bloom_mip2", "bloom_mip3", "bloom_mip4"];
         let ids = std::array::from_fn(|index| {
             let view = &views[index];
@@ -203,10 +229,18 @@ pub(super) fn build_urp_graph<'a, 'd>(
         }),
         &shadow_access,
     );
+    let split_for_decals = decals.is_some();
+    let (forward_surface, transparent_surface) = if split_for_decals {
+        (surface_pipelines.clone(), surface_pipelines)
+    } else {
+        (surface_pipelines, Vec::new())
+    };
+    #[cfg(feature = "vfx")]
+    let (forward_particles, transparent_particles) = if split_for_decals { (None, particles) } else { (particles, None) };
     graph.add_pass(
         wrap_forward(ForwardPbrPassNode {
             indirect,
-            surface_pipelines,
+            surface_pipelines: forward_surface,
             pipelines: Arc::clone(pipelines),
             bind_group_cache: Arc::clone(bind_group_cache),
             views: views.clone(),
@@ -214,7 +248,7 @@ pub(super) fn build_urp_graph<'a, 'd>(
             skin_palette: skin_palette.clone(),
             draws: Arc::clone(packets),
             #[cfg(feature = "vfx")]
-            particles,
+            particles: forward_particles,
             shadow_id,
             depth_id,
             hdr_id,
@@ -222,10 +256,44 @@ pub(super) fn build_urp_graph<'a, 'd>(
             depth_ms_id,
             clear,
             debug_mode,
+            split_for_decals,
             counters: Arc::clone(&counters),
         }),
         &forward_access,
     );
+    if let Some(decals) = decals {
+        graph.add_pass(
+            Box::new(DecalPassNode {
+                pipelines: Arc::clone(pipelines),
+                views: views.clone(),
+                decals,
+                depth_id,
+                hdr_id,
+            }),
+            &[PassAccess::Read(depth_id), PassAccess::Read(hdr_id), PassAccess::Write(hdr_id)],
+        );
+        let mut transparent_access = vec![PassAccess::Read(shadow_id), PassAccess::Read(depth_id), PassAccess::Read(hdr_id), PassAccess::Write(hdr_id)];
+        for id in local_shadow_ids.iter().flatten() { transparent_access.push(PassAccess::Read(*id)); }
+        graph.add_pass(
+            Box::new(ForwardTransparentPassNode {
+                pipelines: Arc::clone(pipelines),
+                surface_pipelines: transparent_surface,
+                bind_group_cache: Arc::clone(bind_group_cache),
+                views: views.clone(),
+                mega: Arc::clone(mega),
+                skin_palette: skin_palette.clone(),
+                draws: Arc::clone(packets),
+                #[cfg(feature = "vfx")]
+                particles: transparent_particles,
+                shadow_id,
+                depth_id,
+                hdr_id,
+                debug_mode,
+                counters: Arc::clone(&counters),
+            }),
+            &transparent_access,
+        );
+    }
     graph.add_pass(
         Box::new(SsaoPassNode {
             pipelines: Arc::clone(pipelines),
@@ -245,13 +313,37 @@ pub(super) fn build_urp_graph<'a, 'd>(
         }),
         &[PassAccess::Read(ssao_raw_id), PassAccess::Write(ssao_id)],
     );
+    if let Some((coc_id, gather_id, out_hdr_id)) = dof_targets {
+        graph.add_pass(
+            Box::new(DofPassNode {
+                pipelines: Arc::clone(pipelines),
+                hdr_id,
+                depth_id,
+                coc_id,
+                gather_id,
+                out_id: out_hdr_id,
+            }),
+            &[PassAccess::Read(hdr_id), PassAccess::Read(depth_id), PassAccess::Write(coc_id), PassAccess::Write(gather_id), PassAccess::Write(out_hdr_id)],
+        );
+    }
+    if let Some(out_id) = mb_out_id {
+        graph.add_pass(
+            Box::new(MotionBlurPassNode {
+                pipelines: Arc::clone(pipelines),
+                hdr_id: mb_input_id,
+                depth_id,
+                out_id,
+            }),
+            &[PassAccess::Read(mb_input_id), PassAccess::Read(depth_id), PassAccess::Write(out_id)],
+        );
+    }
     if let Some((mip_ids, access)) = bloom {
         graph.add_pass(
             Box::new(BloomPyramidPassNode {
                 pipelines: Arc::clone(pipelines),
                 bind_group_cache: Arc::clone(bind_group_cache),
                 env_hdr_view: views.env_hdr.clone(),
-                hdr_id,
+                hdr_id: post_hdr_id,
                 bloom_out_id: bloom_id,
                 mip_ids,
             }),
@@ -287,18 +379,18 @@ pub(super) fn build_urp_graph<'a, 'd>(
         (coverage, &FOG)
     } else {
         // Neither occlusion nor atmospheric fog reads the SSAO channels.
-        (hdr_id, &UNUSED)
+        (post_hdr_id, &UNUSED)
     };
-    let mut tonemap_access = vec![PassAccess::Read(hdr_id)];
-    if bloom_id != hdr_id { tonemap_access.push(PassAccess::Read(bloom_id)); }
-    if ssao_input != hdr_id { tonemap_access.push(PassAccess::Read(ssao_input)); }
+    let mut tonemap_access = vec![PassAccess::Read(post_hdr_id)];
+    if bloom_id != post_hdr_id { tonemap_access.push(PassAccess::Read(bloom_id)); }
+    if ssao_input != post_hdr_id { tonemap_access.push(PassAccess::Read(ssao_input)); }
     tonemap_access.push(PassAccess::Write(ldr_id));
     graph.add_pass(
         Box::new(ToneMapPassNode {
             pipelines: Arc::clone(pipelines),
             bind_group_cache: Arc::clone(bind_group_cache),
             env_hdr_view: views.env_hdr,
-            hdr_id,
+            hdr_id: post_hdr_id,
             bloom_id,
             ssao_input,
             texture_bindings: &bindings[usize::from(bloom_active)],
