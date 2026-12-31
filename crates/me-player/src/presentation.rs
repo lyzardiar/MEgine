@@ -701,6 +701,10 @@ impl Presentation {
         Ok(self.renderer.render_frame_with_draws(scene, target, canvas))
     }
 
+    pub(crate) fn flush_occlusion_stats(&mut self) -> me_render::OcclusionFrameStats {
+        self.renderer.flush_occlusion_stats()
+    }
+
     pub fn capture(&mut self, app: &mut App, gpu: &GpuDevice, width: u32, height: u32) -> Result<(Vec<u8>, me_render::CaptureStats), String> {
         self.prepare_frame(app, gpu)?;
         let scene = app.world.resource::<ExtractedScene>();

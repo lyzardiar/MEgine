@@ -56,7 +56,7 @@ impl Packet {
             || scene.lighting_2d.active_lights() != 0
         { return None; }
         let me_render::ExtractedMeshDraw {
-            entity: _, stable_id: _, skin: _, mesh_id, dynamic_occlusion, model, base_color,
+            entity: _, stable_id: _, skin: _, mesh_id, dynamic_occlusion, static_occlusion: _, model, base_color,
             metallic_roughness_model, emissive, uv_scale_offset, render_flags, tex_extra,
         } = *draw;
         Some(Self {

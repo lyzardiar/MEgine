@@ -203,6 +203,7 @@ pub fn build_urp_project_settings(tree: &mut UiTree, pane: UiNodeId, app: &App, 
     pill_row(tree, pane, state, "UrpRow_Flags", "Preview", [
         ("UrpLocalShadowsBtn", "8-Light Shadows", urp.additional_light_shadows),
         ("UrpSsaoFullBtn", "Full-Res SSAO", urp.ssao_full_resolution),
+        ("UrpOcclusionCullingBtn", "Occlusion Culling", urp.occlusion_culling),
     ]);
 
     pill_row(
@@ -349,6 +350,7 @@ pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) ->
         "UrpSoftShadowsBtn" => urp.soft_shadows = !urp.soft_shadows,
         "UrpLocalShadowsBtn" => urp.additional_light_shadows = !urp.additional_light_shadows,
         "UrpSsaoFullBtn" => urp.ssao_full_resolution = !urp.ssao_full_resolution,
+        "UrpOcclusionCullingBtn" => urp.occlusion_culling = !urp.occlusion_culling,
         "UrpTm_Neutral" | "UrpTm_AgxBase" | "UrpTm_AgxPunchy" | "UrpTm_Aces"
             if !crate::preview_lighting::viewport_environment(state).tone_mapping => return true,
         "UrpTm_Neutral" => urp.tonemap_mode = TonemapMode::Neutral,

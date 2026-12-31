@@ -349,6 +349,8 @@ pub struct FrameCaptureReport {
     pub lod_view: Option<LodViewEvidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geometry_camera: Option<GeometryCameraEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occlusion_stats: Option<crate::pbr_pipeline::OcclusionFrameStats>,
     #[serde(default)]
     pub render_graph: RenderGraphCaptureState,
     #[serde(default)]

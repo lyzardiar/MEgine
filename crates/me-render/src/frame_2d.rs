@@ -102,8 +102,10 @@ pub struct GeometryFrameStats {
     pub mesh_instances: usize,
     /// Submitted indexed triangles across all forward instances, excluding lines.
     pub mesh_triangles: u64,
-    /// Color candidates rejected by frustum or dynamic occlusion tests.
+    /// Color candidates rejected by frustum or occlusion culling tests.
     pub culled_meshes: usize,
+    /// Color candidates rejected by Hi-Z or CPU occlusion culling (subset of `culled_meshes` on CPU path).
+    pub occluded_meshes: usize,
     /// Shadow work summed across active cascades and local lights.
     pub shadow_draws: usize,
     /// Indexed multi-draw calls and their logical draws across all shadow views.
@@ -129,6 +131,7 @@ impl GeometryFrameStats {
         self.mesh_instances += other.mesh_instances;
         self.mesh_triangles += other.mesh_triangles;
         self.culled_meshes += other.culled_meshes;
+        self.occluded_meshes += other.occluded_meshes;
         self.shadow_draws += other.shadow_draws;
         self.shadow_mdi_calls += other.shadow_mdi_calls;
         self.shadow_mdi_draws += other.shadow_mdi_draws;

@@ -146,6 +146,7 @@ impl ExtractedScene {
                 entity: Entity::PLACEHOLDER,
                 stable_id: None,
                 dynamic_occlusion: mat.dynamic_occlusion,
+                static_occlusion: false,
                 mesh_id,
                 #[cfg(all(feature = "anim", feature = "assets"))]
                 skin: None,

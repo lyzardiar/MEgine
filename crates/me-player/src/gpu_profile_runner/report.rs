@@ -101,7 +101,7 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
             "geometry": sample.geometry.map(|g| json!({
                 "mesh_draws": g.mesh_draws, "mesh_instances": g.mesh_instances, "mesh_triangles": g.mesh_triangles,
                 "mesh_mdi_calls": g.mesh_mdi_calls, "mesh_mdi_draws": g.mesh_mdi_draws,
-                "saved_mesh_draws": g.saved_mesh_draws(), "culled_meshes": g.culled_meshes, "local_lights_uploaded": g.local_lights_uploaded,
+                "saved_mesh_draws": g.saved_mesh_draws(), "culled_meshes": g.culled_meshes, "occluded_meshes": g.occluded_meshes, "local_lights_uploaded": g.local_lights_uploaded,
                 "shadow_draws": g.shadow_draws, "shadow_instances": g.shadow_instances, "culled_shadow_instances": g.culled_shadow_instances,
                 "shadow_mdi_calls": g.shadow_mdi_calls, "shadow_mdi_draws": g.shadow_mdi_draws,
                 "reused_shadow_views": g.reused_shadow_views,

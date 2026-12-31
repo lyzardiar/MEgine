@@ -111,7 +111,7 @@ pub use gizmo::{
 };
 #[cfg(feature = "editor-gizmos")]
 pub use overlay::{EditorOverlayRenderer, LodReferenceOverlay, OverlayDrawDesc};
-pub use pbr_pipeline::{CaptureStats, SceneRenderer};
+pub use pbr_pipeline::{CaptureStats, OcclusionBackend, OcclusionFrameStats, SceneRenderer};
 #[cfg(all(feature = "anim", feature = "assets"))]
 pub use skinning_3d::{SkinInstanceTelemetry, SkinMeshKey, SkinPaletteStatus, SkinnedMesh3D};
 pub use pipeline_asset::{

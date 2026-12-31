@@ -14,6 +14,8 @@ pub(super) struct UrpGraphParams<'a> {
     pub(super) packets: &'a Arc<Vec<DrawPacket>>,
     pub(super) surface_pipelines: Vec<Arc<super::super::frame_debug_3d::DebugPipeline>>,
     pub(super) indirect: Option<Arc<crate::passes::IndexedMeshIndirect>>,
+    pub(super) hiz_indirect: Option<wgpu::Buffer>,
+    pub(super) hiz_build: Option<(super::super::hiz_cull::HiZBuildPassNode, &'a wgpu::TextureView)>,
     #[cfg(feature = "vfx")]
     pub(super) particles: Option<ParticleSubmission3D>,
     pub(super) reuse: super::super::shadow_cache::ShadowReuse,
@@ -56,6 +58,8 @@ pub(super) fn build_urp_graph<'a, 'd>(
         packets,
         surface_pipelines,
         indirect,
+        hiz_indirect,
+        hiz_build,
         #[cfg(feature = "vfx")]
         particles,
         reuse,
@@ -206,6 +210,7 @@ pub(super) fn build_urp_graph<'a, 'd>(
     graph.add_pass(
         wrap_forward(ForwardPbrPassNode {
             indirect,
+            hiz_indirect,
             surface_pipelines,
             pipelines: Arc::clone(pipelines),
             bind_group_cache: Arc::clone(bind_group_cache),
@@ -317,6 +322,18 @@ pub(super) fn build_urp_graph<'a, 'd>(
             }),
             &[PassAccess::Read(ldr_id), PassAccess::Write(out_id)],
         );
+    }
+    if let Some((mut node, mip0_view)) = hiz_build {
+        let tex = mip0_view.texture();
+        let hiz_id = graph.import_external(tex_desc(tex.width(), tex.height(), tex.format(), tex.usage()));
+        graph.label_resource(hiz_id, "hiz_pyramid");
+        ext.insert(hiz_id, mip0_view);
+        node.depth_id = depth_id;
+        graph.add_pass(
+            Box::new(node),
+            &[PassAccess::Read(depth_id), PassAccess::Write(hiz_id)],
+        );
+        graph.mark_output(hiz_id);
     }
     graph.mark_output(out_id);
     UrpGraph { graph, ext, shadow_id, counters }

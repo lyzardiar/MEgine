@@ -35,8 +35,8 @@ fn mesh_runs<'a, K: Eq + Copy + 'a>(draws: &'a [DrawPacket], variant: impl Fn(&D
     std::iter::from_fn(move || {
         let (first, key) = visible.next()?;
         let mut count = 1;
-        if first.instanceable {
-            while visible.next_if(|(p, k)| p.instanceable && *k == key && p.mesh_id == first.mesh_id && p.obj_idx == first.obj_idx + count).is_some() {
+        if first.instanceable && first.hiz_arg_index.is_none() {
+            while visible.next_if(|(p, k)| p.instanceable && p.hiz_arg_index.is_none() && *k == key && p.mesh_id == first.mesh_id && p.obj_idx == first.obj_idx + count).is_some() {
                 count += 1;
             }
         }
@@ -221,6 +221,13 @@ impl PassMeshPrefixes {
             base_vertex: self.base_vertex(mesh, skinned)?, first_instance,
         })
     }
+}
+
+pub(crate) fn prefix_indirect_args(mega: &MegaBuffer, mesh: MeshAllocation, skinned: bool, first_instance: u32, instance_count: u32) -> Option<IndexedMeshArgs> {
+    let index_bytes = mega.initialized_index_prefix_bytes();
+    let vertex_bytes = mega.initialized_cooked_vertex_prefix_bytes();
+    (index_bytes != 0 && vertex_bytes != 0).then(|| PassMeshPrefixes { index_bytes, vertex_bytes, ..Default::default() })
+        .and_then(|prefixes| prefixes.indirect_args(mesh, skinned, first_instance, instance_count))
 }
 
 fn bind_mesh_streams(pass: &mut wgpu::RenderPass<'_>, mega: &MegaBuffer, packet: &DrawPacket, indices: MeshAllocation, mut prefixes: Option<&mut PassMeshPrefixes>) -> (u32, i32) {
@@ -442,6 +449,7 @@ pub(crate) struct ForwardPbrPassNode {
     pub(crate) debug_mode: u32,
     pub(crate) counters: Arc<GeometryCounters>,
     pub(crate) indirect: Option<Arc<IndexedMeshIndirect>>,
+    pub(crate) hiz_indirect: Option<wgpu::Buffer>,
 }
 
 impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
@@ -555,10 +563,16 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 for (pkt, count, (mode, surface)) in mesh_runs(&self.draws, |packet| packet.opaque_forward(msaa)) {
                     let skinned = pkt.skin_mesh.is_some();
                     let state = (mode, skinned, surface);
-                    let queued = indirect.as_mut().is_some_and(|batch| {
-                        let args = prefixes.as_ref().and_then(|prefix| prefix.indirect_args(pkt.mesh, skinned, pkt.obj_idx, count));
-                        batch.push(&mut pass, &mut totals, current != Some(state), args)
-                    });
+                    let hiz_arg = self.hiz_indirect.as_ref().zip(pkt.hiz_arg_index);
+                    let queued = if hiz_arg.is_some() {
+                        if let Some(batch) = indirect.as_mut() { batch.flush(&mut pass, &mut totals); }
+                        false
+                    } else {
+                        indirect.as_mut().is_some_and(|batch| {
+                            let args = prefixes.as_ref().and_then(|prefix| prefix.indirect_args(pkt.mesh, skinned, pkt.obj_idx, count));
+                            batch.push(&mut pass, &mut totals, current != Some(state), args)
+                        })
+                    };
                     let pipeline = surface.map_or_else(|| self.pipelines.forward.get(ctx.gpu, msaa, mode, skinned), |index| self.surface_pipelines[index].as_ref());
                     if current != Some(state) {
                         pass.set_pipeline(&pipeline.raw);
@@ -568,7 +582,9 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     let offsets = bind_mesh_streams(&mut pass, &self.mega, pkt, alloc, prefixes.as_mut());
                     drew = true;
                     totals.record(count, alloc.index_count);
-                    if !queued && draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_opaque", FORWARD_BINDINGS, alloc, offsets, count) {
+                    if let Some((hiz_buf, arg_idx)) = hiz_arg {
+                        pass.draw_indexed_indirect(hiz_buf, u64::from(arg_idx) * size_of::<IndexedMeshArgs>() as u64);
+                    } else if !queued && draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_opaque", FORWARD_BINDINGS, alloc, offsets, count) {
                         break 'geometry;
                     }
                 }

@@ -27,6 +27,7 @@ pub(crate) struct DrawPacket {
     pub instanceable: bool,
     pub color_visible: bool,
     pub lod_source: Option<crate::LodDrawSource>,
+    pub hiz_arg_index: Option<u32>,
     #[cfg(feature = "editor-gizmos")]
     pub geometry_source: Option<crate::lod_draw_evidence::GeometrySourceEvidence>,
 }
@@ -80,7 +81,7 @@ mod geometry;
 mod layouts;
 mod post;
 
-pub(crate) use geometry::{ForwardPbrPassNode, IndexedMeshIndirect, ShadowPassNode};
+pub(crate) use geometry::{ForwardPbrPassNode, IndexedMeshIndirect, ShadowPassNode, prefix_indirect_args};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use geometry::ForwardPrewarm;
 pub(crate) use layouts::{create_aux_bind_group_layouts, create_bloom_prefilter_bind_group_layout, create_pbr_bind_group_layout};
