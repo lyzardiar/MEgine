@@ -1,11 +1,67 @@
 # MEngine v2 对标 Unity 6 全能力盘点与分期实施路线图
 
 - **任务编号**：`task_39487497`
-- **基线分支与提交**：`rewrite/v2`（基线提交 `93dc3b4`）
+- **功能完整性基线**　`rewrite/v2@ec5653cd`。第 1–5 节是 `93dc3b4` 的历史盘点，保留原验收条件和架构约束。
 - **关联首期规格**：[canvas-2d-mvp.md](canvas-2d-mvp.md)
 - **验证台账基线**：[testing-batches.md](../testing-batches.md)
 - **已实现能力盘点**：[implemented-capabilities.md](../implemented-capabilities.md)，含固定基线、可达入口及验收状态
 - **架构门禁脚本**：[check-arch.py](../../scripts/check-arch.py)
+
+## 功能完整性清单
+
+第 53–70 批已接入 Hi-Z、景深、相机运动模糊、贴花、静态光照贴图、局部探针、3D GPU 粒子、多对象 Timeline 预览和地形高度编辑等能力。当前平台和资产限制见[能力表](../implemented-capabilities.md)，实测范围见[批次台账](../testing-batches.md#production)。以下只跟踪后续缺口。
+
+### A 批 · 补齐常用功能
+
+本批由 `hub_32826711_ca` 跟踪。状态按[定向验证记录](../testing-batches.md#completeness-a)填写。场景格式升至 `v103`，旧场景通过编辑器导入层升级。设备、浏览器、完整视觉与性能验收单独记录。
+
+| 编号 | 功能与验收范围 | 状态 |
+|---|---|---|
+| A1 | 时间缩放、暂停和脚本访问 | 固定步暂停和恢复通过 |
+| A2 | 一次与循环定时器、协程、等待与取消 | 原生与 JS 定时、取消和回滚通过 |
+| A3 | 刚体力与冲量、速度、重力、2D 查询和碰撞／触发回调 | 刚体联动、事件顺序、非法写入回滚与 Android 宿主首帧射线通过 |
+| A4 | 鼠标、触点、手势、手柄轴、动作绑定和震动 | 脚本和动作测试通过，设备待测 |
+| A5 | 静摩擦与材质合成 | 接触求解、材质覆盖与撤销通过 |
+| A6 | Canvas SafeArea 和 Tooltip 的编辑、归档与运行 | 布局、悬停、归档、预览参数和 Web 安全区交叠计算通过，设备与浏览器待测 |
+| A7 | Mixer 高通、带通、均衡器、侧链闪避 | 原生处理、Web 滤波参数、Windows v1–v6 打包和跨端预检通过。侧链仅原生，听感待测 |
+| A8 | Android 应用私有存档，重建脚本会话后恢复键值和槽位 | 宿主重建通过，设备冷启动待测 |
+| A9 | Android 权限清单与运行时请求 | 清单生成与脚本授权请求通过，系统弹框待测 |
+| A10 | 帧率和垂直同步的项目配置与脚本接口 | 桌面和 Android 配置与脚本通过，帧率待测 |
+| A11 | 文件日志、轮转与导出 | UTF-8、轮转和导出通过，设备待测 |
+| A12 | Web 目录包与单文件包可按需锁定方向 | 两种包的模拟宿主测试通过，浏览器待测 |
+| A13 | Android 中文字体发现与字形检查 | 宿主字形与替代字体测试通过，厂商 ROM 待测 |
+| A14 | Project 全部重导入、标签、类型与标签组合筛选 | 组合查询、标签持久化、重导入和 GUID 保护通过 |
+| A15 | Console 正则和来源筛选、Player 日志与导出 | 筛选导出、文件跟读与 ADB 解析通过，设备连读待测 |
+| A16 | Scene 多选旋转和缩放、吸附配置、顶点吸附与脚本 Gizmo | 多选变换与撤销、吸附和脚本绘制命令通过 |
+| A17 | Tile Palette 填充、旋转翻转、多格印章和随机笔刷 | 跨块填充、取样变换、随机笔刷和撤销通过 |
+| A18 | 停止 Play 时可选择保留编辑 | 可保留的属性、临时组件过滤与单次撤销通过 |
+| A19 | 全局快捷键管理与统一搜索 | 重绑、按键冲突处理、跨来源搜索与跳转通过 |
+| A20 | 3D 灯光与贴花的接收层掩码 | 灯光过滤、阴影和着色器通过，设备画质待测 |
+| A21 | 等距和六边形 Tilemap 分块缓存与交错排序 | 跨块排序、两种网格的离屏绘制与缓存复用通过 |
+| A22 | 人群避让优先级与邻居、预测参数 | 避让、脚本提交与回滚通过 |
+
+### B 批 · 编辑器与通用运行时优先
+
+`hub_32826711_editor_runtime` 以 `rewrite/v2@a01bf891` 及 A 批工作区为基础。优先补齐桌面编辑、Play 和独立 Player 的同一工作流。验收按[能力边界](../implemented-capabilities.md#editor-runtime-b)与[定向验证](../testing-batches.md#editor-runtime-b)分别记录。Web、Android、iOS、模拟器和真机另排。
+
+| 分组 | 已接入的桌面能力 | 仍需补齐 |
+|---|---|---|
+| B3 工程设置 | Player 窗口、分辨率、帧率、垂直同步、应用标识、版本、图标。2D 与 3D 独立的 32 层碰撞矩阵。按脚本 GUID 设置工程默认执行顺序，组件可覆盖。多档画质配置（`ProjectSettings/QualitySettings.ron`）支持编辑器编辑／保存、桌面 Player 启动应用、Windows 打包校验与脚本 `ctx.quality` 运行时切换。 | 启动图、按平台覆盖、更多生命周期阶段的执行顺序。 |
+| B3 资产管线 | 纹理 Inspector、颜色空间、法线、尺寸、Mip、桌面压缩或 RGBA8、RawImage 采样。自动切片、单轮廓 Polygon Collider2D。`.mepackage` 预览、导入与导出支持静态依赖，含脚本模块、Sprite 法线图与 Sprite Atlas 目录成员。 | 通用采样器的 Wrap 和各向异性、网格平台压缩、复杂轮廓与手工多边形编辑、运行时拼接的资产引用。 |
+| B3 Inspector 与历史 | 脚本字段分组、范围、提示、只读。多选可改共同脚本字段、渲染属性及部分粒子、贴花、LOD 与 Tilemap 参数。Project 单资产改名和移动支持撤销。嵌套 Prefab 预览与整实例 Apply。 | 嵌套结构、PropertyDrawer、批处理及跨资产完整统一历史、持久历史。 |
+| B3 动画与材质 | 2D、3D 曲线逐轴编辑与裁剪显示。3D 位移和缩放支持逐键插值、入出切线与可视手柄，支持框选、成组平移、删除与撤销。材质图增加 UV 变换、标量运算、噪声与 Fresnel。 | 通用属性曲线、2D 分段切线、SubGraph、自定义节点和渲染状态。 |
+| B3 生产工具 | 导航区域编辑和成本、String Table CSV、XLIFF 1.2 纯文本与 CLDR 基数复数形式、`.locassets.ron` 本地化资产表、Profiler 工作线程时间轴和 QuickJS 内存指标、Mixer 总线改派、效果排序与 v8 推子前后并行 Send/Return 路由。 | 多种 Agent、Player 远程采样。 |
+| B2 脚本与场景 | 实体创建、克隆、挂接、受控组件增删、按标签查询、常用原生组件封装。多场景叠加，可按唯一名称或路径卸载。 | 扩大受控组件范围、HTTP、WebSocket。 |
+| B2 音频 | 3D Voice、音高、淡变、定位、DSP 参数、多普勒、单射线遮挡与 3D `AudioReverbZone` 混响区（多预设、内外半径衰减与优先级混合）。原生支持 MP3、FLAC 和 ADTS AAC-LC。 | 更多容器与编码组合、设备听感。 |
+| B2 运动与界面 | 2D 固定与铰链关节写入、四种布局的 Tilemap 寻路、3D 导航区域掩码和代价、2D 自由笛卡尔混合树、3D 临时单骨瞄准与预览。富文本支持下划线、删除线、词距和段距。 | Distance、Spring、Prismatic、Configurable 关节，3D 子状态机、脚部接地、多骨约束持久化和 SDF 字体。 |
+| B1 跨平台与交付 | 桌面 Player 可显式选择一个 2D GPU 粒子发射器，默认使用 CPU。 | 多发射器与按平台画质覆盖。Web、Android 的切场、预读、本地化与手柄，Web 动态 Prefab、对象池、Ogg 流式、Voice 和侧链，Android AAB、iOS 与设备回归后排。崩溃诊断另排。 |
+| B4 渲染 | 沿用前期已验收的画面能力；新增 `ColorGradingSettings`（色温、色调、对比度、饱和度、Lift/Gamma/Gain）、`VignetteSettings` 暗角与 `PostProcessVolume3D` 局部／全局后处理体积混合及 Lighting 面板调色控制。 | 多通道贴花、实时反射探针、LOD 过渡、2D 光照、天空、水与植被、半透明、景深和运动模糊质量、自定义 Pass、SpriteShape 路径复核。 |
+
+### C 批 · 大型子系统
+
+- **内容生产**　通用 UV2 与间接光烘焙、运行时 Terrain、FBX 和 OBJ 导入、Blend Shape、Humanoid 重定向、可保存的多轨 Timeline。
+- **渲染**　3D 粒子扩展、分簇光照、TAA 与超分、SSR 与体积雾、高级 PBR 和 Shader 扩展、WebGL2 与 GLES 对等。
+- **运行和工具**　联机同步、行为树与感知、载具、布料与软体、编辑器扩展 API v2、版本控制、DLC 和远程分包。
 
 ## P3 TODO · 扩展、分发与历史规格
 
@@ -16,9 +72,9 @@
 - [ ] **Hub 在线安装与更新**　Windows x64 已验证 GitHub Releases 发现、签名与哈希核对、并存安装，见[批次 4](../testing-batches.md#production)。已登记工程可手动切换并回退一次，见[批次 17](../testing-batches.md#production)。尚未实现自动更新。实际工程跨版本兼容性和在线升级中断恢复待验。
 - [ ] **Hub 案例模板**　2D 版 Cavern Lantern 已通过 Windows 离线新建、Editor 打开、回放通关及原生导出，保留来源声明与元数据，见[批次 12](../testing-batches.md#production)。TPS 和 Nature 待核对分发许可并完成同项验收。
 - [ ] **受信任分发**　接入受信任的代码签名和时间戳服务，提供标准安装器。干净设备核验发布者、安装、升级、卸载及项目保留。私钥留在签名服务中。
-- [ ] **既有 2D 和音频规格**　逐项核对 RawImage、Canvas Tooltip、Canvas SafeArea、SpriteShape2D 和 Audio Mixer Low-Pass 的实现缺口。按各自规格补齐编辑、序列化、运行与导出回归。
-- [x] **多层嵌套 Prefab**　普通 Prefab 支持最多 32 条嵌套边。[批次 15](../testing-batches.md#production) 已验证分层覆盖与还原、循环检测、重载、源码和 Windows 包实例一致性。变体仍限单层，不能参与嵌套。
-- [ ] **多轨 Timeline**　验证多轨编排、预览与运行时同步、跳转、停止复位和保存重载。
+- [ ] **既有 2D 和音频规格**　A6 接入 Canvas Tooltip 和 SafeArea 的编辑、归档与运行。设备旋转和导出画面待验。继续按规格复核 RawImage、SpriteShape2D 和 Audio Mixer Low-Pass。
+- [x] **多层嵌套 Prefab**　普通 Prefab 支持最多 32 条嵌套边。[批次 15 和 37](../testing-batches.md#production) 记录嵌套与变体演进。B 批已接入嵌套覆盖的差异预览与整实例 Apply，适用边界见[能力表](../implemented-capabilities.md#editor-runtime-b)。
+- [ ] **多轨 Timeline**　第 68 批已支持多对象同步预览、逐帧、循环与停止复位。可保存的多轨资产及运行时同步留在 C 批。
 - [ ] **wgpu 补丁回收**　按 `third_party/wgpu*` 差异追踪上游修复，逐项移除已合并补丁。在同一设备复测渲染正确性、Profiler 时间戳和帧耗。
 
 ---
