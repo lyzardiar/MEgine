@@ -182,7 +182,7 @@ pub(crate) fn build_project_with_options(project_dir: &Path, out_dir: &Path, mix
 
 pub(crate) fn build_native_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack, target: &str,
     stage_player: impl FnOnce(&Path) -> Result<NativePlayer, String>) -> Result<(CookSummary, PathBuf), BuildError> {
-    let frame_pacing = ProjectFramePacing::load(project_dir).map_err(|error| BuildError::ScenePreflight(error.to_string()))?;
+    let frame_pacing = ProjectFramePacing::load(project_dir).map_err(BuildError::ScenePreflight)?;
     // The Editor already compiled before freezing its input snapshot. A normal CLI build owns this step itself.
     let creator_scripts = if crate::editor_scenes::root(project_dir) == project_dir {
         me_project::creator_scripts::compile_if_enabled(project_dir)
