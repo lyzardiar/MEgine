@@ -79,8 +79,8 @@ pub(super) struct PreloadJob {
     started_emitted: bool,
     canceled: Arc<AtomicBool>,
     cancel_emitted: bool,
-    pending_items: Vec<PreloadItemResult>,
-    incoming: Arc<Mutex<VecDeque<WorkerOutcome>>>,
+    pending_items: Vec<Option<PreloadItemResult>>,
+    incoming: Arc<Mutex<VecDeque<(usize, WorkerOutcome)>>>,
     _tasks: Vec<me_jobs::Task<()>>,
 }
 
@@ -99,9 +99,9 @@ impl PreloadJob {
         let mut tasks = Vec::new();
         let mut cached_outcomes = Vec::new();
 
-        for reference in references {
+        for (index, reference) in references.into_iter().enumerate() {
             if let Some(bytes) = cache.get(&reference) {
-                cached_outcomes.push(WorkerOutcome {
+                cached_outcomes.push((index, WorkerOutcome {
                     item: PreloadItemResult {
                         reference: reference.clone(),
                         ok: true,
@@ -112,7 +112,7 @@ impl PreloadJob {
                         error_message: None,
                     },
                     cache_bytes: None,
-                });
+                }));
                 continue;
             }
             let out = incoming.clone();
@@ -128,16 +128,14 @@ impl PreloadJob {
                     return;
                 }
                 if let Ok(mut queue) = out.lock() {
-                    queue.push_back(outcome);
+                    queue.push_back((index, outcome));
                 }
             });
             tasks.push(task);
         }
 
         if !cached_outcomes.is_empty() && let Ok(mut queue) = incoming.lock() {
-            for outcome in cached_outcomes {
-                queue.push_back(outcome);
-            }
+            queue.extend(cached_outcomes);
         }
 
         Self {
@@ -149,7 +147,7 @@ impl PreloadJob {
             started_emitted: false,
             canceled,
             cancel_emitted: false,
-            pending_items: Vec::with_capacity(total),
+            pending_items: vec![None; total],
             incoming,
             _tasks: tasks,
         }
@@ -197,13 +195,13 @@ impl PreloadJob {
             });
         }
 
-        let drained: Vec<WorkerOutcome> = self
+        let drained: Vec<_> = self
             .incoming
             .lock()
             .map(|mut q| q.drain(..).collect())
             .unwrap_or_default();
 
-        for outcome in drained {
+        for (index, outcome) in drained {
             if let Some(bytes) = outcome.cache_bytes {
                 cache.insert(outcome.item.reference.clone(), bytes);
             }
@@ -212,7 +210,7 @@ impl PreloadJob {
                 self.failed += 1;
             }
             let current = outcome.item.reference.clone();
-            self.pending_items.push(outcome.item);
+            self.pending_items[index] = Some(outcome.item);
             let progress = (self.completed as f32 / self.total as f32).clamp(0.0, 1.0);
             events.push(LoadEventKind::Progress {
                 progress,
@@ -225,7 +223,8 @@ impl PreloadJob {
         }
 
         if self.completed >= self.total {
-            let items = std::mem::take(&mut self.pending_items);
+            // Progress follows I/O completion. Results and the first error follow request order.
+            let items: Vec<_> = std::mem::take(&mut self.pending_items).into_iter().map(|item| item.expect("each request completed once")).collect();
             if self.failed > 0 {
                 let first = items.iter().find(|item| !item.ok);
                 events.push(LoadEventKind::Failed {
@@ -340,4 +339,42 @@ fn failed_outcome(reference: String, code: &'static str, message: impl Into<Stri
         },
         cache_bytes: None,
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn preload_reports_progress_as_ready_but_settles_in_request_order() {
+    let runtime = rquickjs::Runtime::new().unwrap();
+    let context = rquickjs::Context::full(&runtime).unwrap();
+    context.with(|ctx| {
+        let callback = rquickjs::Persistent::save(&ctx, ctx.eval::<rquickjs::Function, _>("() => {}").unwrap());
+        let mut cache = PreloadCache::default();
+        cache.insert("a".into(), vec![1]);
+        cache.insert("b".into(), vec![2, 3]);
+        for fail in [false, true] {
+            let mut job = PreloadJob::start(None, vec!["a".into(), "a".into(), "b".into()], None, None, &cache, callback.clone());
+            // Hold back the first two requests until the next tick.
+            let mut held = job.incoming.lock().unwrap().drain(..2).collect::<Vec<_>>();
+            let (events, done) = job.poll(&mut cache);
+            assert!(!done);
+            assert!(matches!(events.last(), Some(LoadEventKind::Progress { current: Some(key), completed: 1, .. }) if key == "b"));
+            if fail {
+                held[0].1 = failed_outcome("a".into(), "missing", "first");
+                held[1].1 = failed_outcome("a".into(), "readFailed", "second");
+            }
+            job.incoming.lock().unwrap().extend(held.into_iter().rev());
+            let (events, done) = job.poll(&mut cache);
+            assert!(done);
+            match events.last().unwrap() {
+                LoadEventKind::PreloadDone { items, total: 3, .. } if !fail => {
+                    assert_eq!(items.iter().map(|item| item.bytes).collect::<Vec<_>>(), [1, 1, 2]);
+                }
+                LoadEventKind::Failed { code, items: Some(items), failed: 2, .. } if fail => {
+                    assert_eq!(code, "missing");
+                    assert_eq!(items.iter().map(|item| item.error_code).collect::<Vec<_>>(), [Some("missing"), Some("readFailed"), None]);
+                }
+                event => panic!("unexpected event {event:?}"),
+            }
+        }
+    });
 }

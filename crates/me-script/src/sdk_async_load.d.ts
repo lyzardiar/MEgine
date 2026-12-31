@@ -5,6 +5,7 @@ export interface ScriptAsyncLoadError {
   readonly message: string;
   readonly failed?: number;
   readonly total?: number;
+  /** One entry per requested reference, in request order. */
   readonly items?: readonly ScriptPreloadItemResult[];
 }
 
@@ -32,6 +33,7 @@ export interface ScriptPreloadResult {
   readonly total: number;
   readonly loaded: number;
   readonly failed: number;
+  /** One entry per requested reference, in request order. */
   readonly items: readonly ScriptPreloadItemResult[];
 }
 

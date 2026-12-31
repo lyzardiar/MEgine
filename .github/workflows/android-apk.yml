@@ -18,6 +18,8 @@ on:
       - 'crates/me-audio/src/voice.rs'
       - 'crates/me-audio/src/voice_routing.rs'
       - 'crates/me-script/Cargo.toml'
+      - 'crates/me-script/src/async_load.rs'
+      - 'crates/me-script/src/async_load/**'
       - 'crates/me-script/src/debug_watchdog.rs'
       - 'crates/me-script/src/debug_watchdog/**'
       - 'crates/me-script/src/vm_runtime.rs'
