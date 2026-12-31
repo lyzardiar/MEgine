@@ -1,5 +1,5 @@
 //! Offscreen GPU verification for B65: Depth of Field, Camera Motion Blur, and Projected Decals.
-//! Writes PNG evidence to `G:\work\github\MEgine\tmp\docs-artifacts\hub_32826711\production\gate\b65\`.
+//! Set MENGINE_POST_FX_ARTIFACTS to save the comparison images.
 
 use me_app::{App, CorePlugin};
 use me_base::{Quat, Vec3};
@@ -13,7 +13,6 @@ use std::path::PathBuf;
 
 const W: u32 = 384;
 const H: u32 = 216;
-const EVIDENCE_DIR: &str = r"G:\work\github\MEgine\tmp\docs-artifacts\hub_32826711\production\gate\b65";
 
 fn make_checker(size: u32, cells: u32, a: [u8; 4], b: [u8; 4]) -> Vec<u8> {
     let mut out = Vec::with_capacity((size * size * 4) as usize);
@@ -49,8 +48,8 @@ fn make_decal_cross(size: u32) -> Vec<u8> {
 }
 
 fn save_png(name: &str, rgba: &[u8]) {
-    let dir = PathBuf::from(EVIDENCE_DIR);
-    let _ = std::fs::create_dir_all(&dir);
+    let Some(dir) = std::env::var_os("MENGINE_POST_FX_ARTIFACTS").map(PathBuf::from) else { return };
+    std::fs::create_dir_all(&dir).expect("create post FX evidence directory");
     let path = dir.join(name);
     #[cfg(feature = "env-ibl")]
     {
