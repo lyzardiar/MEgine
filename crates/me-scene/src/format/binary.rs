@@ -118,6 +118,7 @@ fn binary_decoder_rejects_legacy_versions() {
         (b"MSCENE98".as_slice(), 98),
         (b"MSCENE99".as_slice(), 99),
         (b"MSCEN100".as_slice(), 100),
+        (b"MSCEN101".as_slice(), 101),
     ] {
         assert!(matches!(
             decode_scene_bin(bytes),

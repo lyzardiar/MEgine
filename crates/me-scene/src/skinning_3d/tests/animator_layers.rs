@@ -125,13 +125,13 @@ fn headless_skin_matrices_match_override_mask_additive_and_script_weights() {
     assert_eq!(authored.layers_3d[0].weight, 0.5);
     assert_eq!(authored.layers_3d[1].weight, 1.0);
 
-    // Scene RON & binary (MSCEN101) round-trip preserves layers_3d.
+    // Scene RON & binary round-trip preserves layers_3d.
     let doc = capture_scene_document(&mut app.world, "MultiLayer");
     let ron_text = ron::to_string(&doc).unwrap();
     assert!(ron_text.contains("layers_3d"));
     let ron_loaded = crate::format::decode_scene_ron(&ron_text).unwrap();
     assert_eq!(ron_loaded, doc);
     let bin = crate::format::encode_scene_bin(&doc).unwrap();
-    assert!(bin.starts_with(b"MSCEN101"));
+    assert!(bin.starts_with(crate::format::SCENE_BIN_MAGIC));
     assert_eq!(crate::format::decode_scene_bin(&bin).unwrap(), doc);
 }
