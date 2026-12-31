@@ -1,0 +1,240 @@
+//! Staged script write operations and their world commit dispatch.
+
+use super::{EntitySnapshot, ScriptHostAdapter, World};
+use crate::canvas_sibling_order::MoveSibling;
+use crate::host_api::{
+    CanvasControlCommand, CanvasGroupWrite, ScriptRuntimeCommand, SortingGroupWrite,
+};
+use crate::runtime_api::{ScriptCanvasInputClaim, ScriptGameInput};
+use crate::scene_switch::SceneSessionValues;
+use crate::{ScriptCanvasLayoutSource, ScriptImageFillPatch};
+use bevy_ecs::prelude::Entity;
+use me_ecs::{LocalTransform, SceneActive};
+
+pub(crate) enum StagedOp {
+    Mail(crate::mailbox::Command),
+    EmitParticles2D(Entity, me_vfx::ParticleScriptEmitTarget2D, u32),
+    ParticlePlayback3D(Entity, me_vfx::ParticlePlayback3D),
+    ResizeRenderTexture(crate::RenderTextureIdentifier, [u32; 2]),
+    Locale(String),
+    LocalizationDiagnostic(Box<crate::localization_api::Resolution>),
+    LocalizedText(Entity, crate::localization_api::BindingWrite),
+    SortingGroup(Entity, SortingGroupWrite),
+    CanvasGroup(Entity, CanvasGroupWrite),
+    MoveSibling(MoveSibling),
+    CanvasDrag(Entity, crate::ScriptCanvasDragWrite),
+    ImageFill(Entity, ScriptImageFillPatch),
+    Position(Entity, [f32; 3]),
+    AnchoredPosition(Entity, [f32; 2]),
+    FixedRect(Entity, crate::ScriptFixedRect),
+    RectRotation(Entity, f32),
+    Transform(Entity, LocalTransform),
+    Text(Entity, String),
+    SpriteOrder(Entity, i32),
+    SpriteColor(Entity, [f32; 4]),
+    Active(Entity, bool),
+    Canvas(Entity, CanvasControlCommand, bool),
+    #[cfg(not(target_arch = "wasm32"))]
+    VirtualList(Entity, crate::virtual_list_api::VirtualListCommand),
+    ScrollRect(crate::ScriptScrollRectBinding, [f64; 2]),
+    Runtime(Entity, ScriptRuntimeCommand),
+    Audio(crate::ScriptAudioCommand),
+    #[cfg(target_arch = "wasm32")]
+    WebOneShot2D(Entity, f32),
+    RequestSceneSwitch(crate::SceneSwitchTarget),
+    SceneSession(SceneSessionValues),
+    #[cfg(not(target_arch = "wasm32"))]
+    RuntimeEntity(crate::host_api::runtime_entities::RuntimeEntityCommand),
+}
+
+impl StagedOp {
+    pub(in crate::host_api) fn target(&self) -> Option<Entity> {
+        match self {
+            Self::MoveSibling(command) => Some(command.target),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::VirtualList(entity, _) => Some(*entity),
+            Self::ScrollRect(binding, _) => Some(binding.owner),
+            Self::AnchoredPosition(entity, _) | Self::FixedRect(entity, _) | Self::RectRotation(entity, _) => Some(*entity),
+            Self::LocalizedText(entity, _) | Self::SortingGroup(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
+            | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
+            | Self::EmitParticles2D(entity, ..) | Self::ParticlePlayback3D(entity, _) => Some(*entity),
+            Self::Audio(_) | Self::Mail(_) => None,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::RuntimeEntity(_) => None,
+            #[cfg(target_arch = "wasm32")]
+            Self::WebOneShot2D(..) => None,
+            Self::SceneSession(_) | Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) | Self::ResizeRenderTexture(..) => None,
+        }
+    }
+
+    pub(in crate::host_api) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
+        match self {
+            Self::Mail(command) => {
+                if let Some(mut mailbox) = world.get_resource_mut::<crate::mailbox::Mailbox>() { mailbox.commit(command); }
+            }
+            Self::EmitParticles2D(entity, target, count) => adapter.commit_particle_emit_2d(world, entity, target, count),
+            Self::ParticlePlayback3D(entity, command) => me_vfx::queue_particle_playback_3d(world, entity, command),
+            Self::MoveSibling(_) => unreachable!("sibling moves update the host snapshot and Canvas layout together"),
+            Self::LocalizationDiagnostic(result) => {
+                if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() { runtime.warn(&result); }
+            }
+            Self::Locale(_) => unreachable!("locale writes update the callback snapshot"),
+            Self::SceneSession(_) => unreachable!("scene session writes update the callback snapshot"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::RuntimeEntity(command) => world.resource_mut::<crate::host_api::runtime_entities::RuntimeEntityQueue>().operations.push(command),
+            Self::LocalizedText(entity, write) => {
+                if adapter.apply_localized_text(world, entity, write) && let Some(changed) = layout_changed { *changed = true; }
+            }
+            Self::Audio(command) => adapter.apply_audio_command(world, command),
+            #[cfg(target_arch = "wasm32")]
+            Self::WebOneShot2D(entity, volume_scale) => adapter.apply_web_one_shot_2d(world, entity, volume_scale),
+            Self::RequestSceneSwitch(address) => {
+                if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() { queue.request(address); }
+            }
+            Self::SortingGroup(entity, write) => {
+                if adapter.apply_sorting_group(world, entity, write) != Some(false) && let Some(snapshot) = snapshot {
+                    snapshot.sorting_group = adapter.get_sorting_group(world, entity);
+                }
+            }
+            Self::CanvasGroup(..) => unreachable!("CanvasGroup writes need the full commit outcome"),
+            Self::CanvasDrag(entity, write) => {
+                if adapter.apply_canvas_drag(world, entity, write) {
+                    if let Some(changed) = layout_changed { *changed = true; }
+                    if let Some(snapshot) = snapshot {
+                        snapshot.drag_source = adapter.get_drag_source(world, entity);
+                        snapshot.drop_zone = adapter.get_drop_zone(world, entity);
+                    }
+                }
+            }
+            Self::ImageFill(entity, patch) => {
+                if adapter.apply_image_fill(world, entity, patch) == Some(true) {
+                    if let Some(changed) = layout_changed { *changed = true; }
+                    if let Some(snapshot) = snapshot { snapshot.image_fill = adapter.get_image_fill(world, entity); }
+                }
+            }
+            Self::AnchoredPosition(entity, position) => {
+                if adapter.set_anchored_position(world, entity, position) {
+                    if let Some(changed) = layout_changed { *changed = true; }
+                    if let Some(snapshot) = snapshot { snapshot.anchored_position = Some(position); }
+                }
+            }
+            Self::FixedRect(entity, value) => {
+                if adapter.set_fixed_rect(world, entity, value) {
+                    if let Some(changed) = layout_changed { *changed = true; }
+                    if let Some(snapshot) = snapshot { snapshot.fixed_rect = Some(value); }
+                }
+            }
+            Self::RectRotation(entity, degrees) => {
+                if adapter.set_rect_rotation(world, entity, degrees) {
+                    if let Some(changed) = layout_changed { *changed = true; }
+                    if let Some(snapshot) = snapshot { snapshot.rect_rotation = Some(degrees); }
+                }
+            }
+            Self::Position(entity, position) => {
+                if let Some(mut transform) = world.get_mut::<LocalTransform>(entity) {
+                    if let Some(changed) = layout_changed { *changed |= transform.translation != position; }
+                    transform.translation = position;
+                    if let Some(snapshot) = snapshot { snapshot.transform = Some(*transform); }
+                }
+            }
+            Self::Transform(entity, value) => {
+                if let Some(mut transform) = world.get_mut::<LocalTransform>(entity) {
+                    if let Some(changed) = layout_changed { *changed |= *transform != value; }
+                    *transform = value;
+                    if let Some(snapshot) = snapshot { snapshot.transform = Some(value); }
+                }
+            }
+            Self::Text(entity, value) => {
+                let before = layout_changed.as_ref().and_then(|_| adapter.get_text(world, entity)).map(str::to_owned);
+                let was_localized = layout_changed.is_some() && adapter.localization_enabled(world, entity);
+                adapter.set_text(world, entity, value);
+                if snapshot.is_some() || layout_changed.is_some() {
+                    let text = adapter.get_text(world, entity);
+                    if let Some(changed) = layout_changed { *changed |= was_localized || before.as_deref() != text; }
+                    if let Some(snapshot) = snapshot { snapshot.text = text.map(str::to_owned); }
+                }
+            }
+            Self::SpriteOrder(entity, value) => {
+                adapter.set_sprite_order(world, entity, value);
+                if let Some(snapshot) = snapshot { snapshot.sprite_order = adapter.get_sprite_order(world, entity); }
+            }
+            Self::SpriteColor(entity, value) => {
+                adapter.set_sprite_color(world, entity, value);
+                if let Some(snapshot) = snapshot { snapshot.sprite_color = adapter.get_sprite_color(world, entity); }
+            }
+            Self::Runtime(entity, command) => match command {
+                ScriptRuntimeCommand::PointerLock(enabled) => {
+                    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.pointer_lock = enabled; }
+                }
+                ScriptRuntimeCommand::ConsumeCanvasInput => {
+                    if let Some(mut claim) = world.get_resource_mut::<ScriptCanvasInputClaim>() { claim.0 = true; }
+                }
+                command @ ScriptRuntimeCommand::Joint3D(joint) => {
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot {
+                        if joint.is_fixed() { snapshot.fixed_joint_3d = adapter.get_fixed_joint_3d(world, entity).map(Box::new); }
+                        else { snapshot.hinge_joint_3d = adapter.get_hinge_joint_3d(world, entity).map(Box::new); }
+                    }
+                }
+                #[cfg(feature = "navigation")]
+                command @ (ScriptRuntimeCommand::SetAgentDestination3D { .. } | ScriptRuntimeCommand::StopAgent3D) => {
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot { snapshot.nav_agent = adapter.navigation_agent(world, entity); }
+                }
+                #[cfg(not(feature = "navigation"))]
+                command @ ScriptRuntimeCommand::StopAgent3D => {
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot { snapshot.nav_agent = adapter.navigation_agent(world, entity); }
+                }
+                command => {
+                    use ScriptRuntimeCommand::*;
+                    let refresh_motion = matches!(command, BodyVelocity2D(_) | BodyFrozen2D(_));
+                    let refresh_fixed = matches!(command, FixedJointEnabled(_) | FixedJointConnectedBody(_));
+                    let refresh_mask = matches!(command, CollisionMask3D(_));
+                    let refresh_image_color = matches!(command, ImageColor(_));
+                    let refresh_text_color = matches!(command, TextColor(_));
+                    let refresh_animation = matches!(command, ReplayAnimation | ReplayAnimationTracked(_));
+                    let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
+                    // The adapter has no change query for these commands. Refresh conservatively.
+                    if let Some(changed) = layout_changed {
+                        *changed |= matches!(command, ButtonInteractable(_) | TextColor(_) | ImageColor(_) | ImageSprite(_) | GridColumns(_) | GridSpacing(_) | CanvasInputEnabled(_) | CanvasModal(_) | CanvasFocus(_));
+                    }
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot {
+                        if refresh_mask { snapshot.collision_mask_3d = adapter.get_collision_mask_3d(world, entity); }
+                        if refresh_image_color { snapshot.image_color = adapter.get_image_color(world, entity); }
+                        if refresh_text_color { snapshot.text_color = adapter.get_text_color(world, entity); }
+                        if refresh_animation { snapshot.animation = adapter.get_animation_run(world, entity); }
+                        if refresh_motion { snapshot.body_motion = adapter.get_body_motion_2d(world, entity); }
+                        if refresh_fixed { snapshot.fixed_joint = adapter.get_fixed_joint_2d(world, entity).map(Box::new); }
+                        if refresh_hinge { snapshot.hinge_joint = adapter.get_hinge_joint_2d(world, entity).map(Box::new); }
+                    }
+                }
+            },
+            Self::ScrollRect(binding, value) => {
+                let changed = world.get_resource::<ScriptCanvasLayoutSource>().cloned()
+                    .is_some_and(|source| source.commit_scroll(world, binding, value));
+                if let Some(layout_changed) = layout_changed { *layout_changed |= changed; }
+            }
+            Self::Canvas(..) => unreachable!("canvas writes need the full snapshot and event queue"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::VirtualList(..) => unreachable!("virtual list writes need the Canvas callback cause"),
+            Self::ResizeRenderTexture(target, size) => world.get_resource_or_init::<crate::RenderTextureResizes>().0.push((target, size)),
+            Self::Active(entity, value) => {
+                if let Ok(mut target) = world.get_entity_mut(entity) {
+                    if let Some(mut active) = target.get_mut::<SceneActive>() {
+                        if active.0 == value { return false; }
+                        active.0 = value;
+                    } else if value {
+                        return false;
+                    } else {
+                        target.insert(SceneActive(value));
+                    }
+                    if !value { adapter.entity_deactivated(world, entity); }
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
