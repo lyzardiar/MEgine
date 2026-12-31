@@ -53,6 +53,8 @@ pub(crate) struct Snapshot {
     pub(super) render_texture_sizes: crate::RenderTextureSizes,
     pub(super) language: crate::localization_api::LanguageSnapshot,
     pub(super) localization_available: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) android_permissions: Option<crate::android_permission_api::AndroidPermissionRuntime>,
     names: HashMap<Rc<str>, Cell<NamedEntity>>,
     hierarchy: hierarchy::Hierarchy,
     pub(super) input: ScriptInputSample,
@@ -181,6 +183,8 @@ impl Snapshot {
         self.render_texture_sizes = Default::default();
         self.language = Default::default();
         self.localization_available = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.android_permissions = None; }
         self.hierarchy.clear();
         self.input = Default::default();
         self.entities.clear();
@@ -238,6 +242,8 @@ impl Snapshot {
             self.nav_mesh.1 = adapter.navigation_links(world);
         }
         self.render_texture_sizes = world.get_resource::<crate::RenderTextureSizes>().cloned().unwrap_or_default();
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.android_permissions = world.get_resource::<crate::android_permission_api::AndroidPermissionRuntime>().cloned(); }
         if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
             self.language = runtime.snapshot();
             self.localization_available = true;

@@ -3,7 +3,7 @@ use jni::{Env, JavaVM, errors::Result, objects::{JIntArray, JObject, JString, JV
 
 use crate::report::LaunchReport;
 
-fn with_activity<T>(app: &AndroidApp, call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<T>) -> Result<T> {
+pub(super) fn with_activity<T>(app: &AndroidApp, call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<T>) -> Result<T> {
     // The VM and global Activity reference are owned by AndroidApp for this call.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     vm.attach_current_thread(|env| {

@@ -477,6 +477,10 @@
                 setLocale: (tag) => call(token, "localization.setLocale", tag),
                 resolve: (key, params) => call(token, "localization.resolve", key, params),
             }),
+            androidPermissions: freeze({
+                getStatus: (name) => call(token, "androidPermissions.getStatus", name),
+                request: (name) => call(token, "androidPermissions.request", name),
+            }),
             uiText: freeze({
                 setLocalizationKey: write("uiText.setLocalizationKey"),
                 setLocalizationParam: (...args) => args.length === 2

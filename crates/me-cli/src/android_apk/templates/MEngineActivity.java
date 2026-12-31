@@ -2,6 +2,7 @@ package com.mengine.player;
 
 import android.app.AlertDialog;
 import android.app.NativeActivity;
+import android.content.pm.PackageManager;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
@@ -12,7 +13,12 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
+import java.util.LinkedHashSet;
+
 public final class MEngineActivity extends NativeActivity {
+    private static final int PERMISSION_REQUEST_CODE = 0x4d45;
+    private final LinkedHashSet<String> permissionQueue = new LinkedHashSet<>();
+    private String requestingPermission;
     private volatile int[] insets = new int[5];
     @Override
     protected void onCreate(Bundle state) {
@@ -83,6 +89,45 @@ public final class MEngineActivity extends NativeActivity {
 
     public int getImeBottomInsetPx() {
         return insets[4];
+    }
+
+    public synchronized int getEnginePermissionStatus(String name) {
+        if (checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED) return 1;
+        if (name.equals(requestingPermission) || permissionQueue.contains(name)) return 2;
+        return 0;
+    }
+
+    public void requestEnginePermission(String name) {
+        synchronized (this) {
+            if (getEnginePermissionStatus(name) != 0) return;
+            permissionQueue.add(name);
+        }
+        runOnUiThread(this::requestNextEnginePermission);
+    }
+
+    private synchronized void requestNextEnginePermission() {
+        if (requestingPermission != null) return;
+        while (!permissionQueue.isEmpty()) {
+            String name = permissionQueue.iterator().next();
+            permissionQueue.remove(name);
+            if (isFinishing() || isDestroyed() || checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED) continue;
+            requestingPermission = name;
+            try {
+                requestPermissions(new String[] {name}, PERMISSION_REQUEST_CODE);
+                return;
+            } catch (RuntimeException exception) {
+                requestingPermission = null;
+                android.util.Log.w("MEngine", "Could not request permission " + name, exception);
+            }
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != PERMISSION_REQUEST_CODE) return;
+        synchronized (this) { requestingPermission = null; }
+        getWindow().getDecorView().post(this::requestNextEnginePermission);
     }
 
     public void showFatalErrorDialog(String code, String message) {

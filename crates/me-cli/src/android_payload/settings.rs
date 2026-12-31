@@ -2,7 +2,7 @@ use crate::{font_pack::regular_source, web_build::WebBuildError as BuildError};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
-pub(super) const SETTINGS_PATH: &str = "ProjectSettings/AndroidSettings.ron";
+pub(super) use me_project::android_permissions::ANDROID_SETTINGS_PATH as SETTINGS_PATH;
 const PACKAGE_HINT: &str = "Use a lowercase Android applicationId like com.company.gamename (at least two segments).";
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -21,13 +21,15 @@ pub(crate) struct Settings {
     pub(crate) version_code: u32,
     pub(crate) version_name: String,
     pub(crate) screen_orientation: Orientation,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) permissions: Vec<String>,
     back_behavior: BackBehavior,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self { schema_version: 1, package_id: None, app_label: None, version_code: 1, version_name: "0.1.0".into(),
-            screen_orientation: Orientation::default(), back_behavior: BackBehavior::default() }
+            screen_orientation: Orientation::default(), permissions: Vec::new(), back_behavior: BackBehavior::default() }
     }
 }
 
@@ -42,6 +44,7 @@ impl Settings {
         }
         if settings.package_id.as_deref() == Some("") { settings.package_id = None; }
         if let Some(id) = &settings.package_id { validate_package(id, 3)?; }
+        me_project::android_permissions::validate_android_permissions(&settings.permissions).map_err(invalid)?;
         Ok(settings)
     }
 }

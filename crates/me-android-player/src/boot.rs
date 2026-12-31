@@ -9,7 +9,7 @@ use crate::{BootError, BootStage, ErrorCode};
 
 pub const ASSET_INDEX: &str = "asset-index.ron";
 const BUILD_MANIFEST: &str = "build-manifest.ron";
-const ANDROID_SETTINGS: &str = "ProjectSettings/AndroidSettings.ron";
+use me_project::android_permissions::{ANDROID_SETTINGS_PATH as ANDROID_SETTINGS, validate_android_permissions};
 const FALLBACK_FONT: &str = "assets/fonts/me-ui-fallback.ttf";
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -50,7 +50,12 @@ pub struct RuntimeScene {
 }
 
 #[derive(Deserialize)]
-struct AndroidSettings { schema_version: u32, version_code: u32 }
+struct AndroidSettings {
+    schema_version: u32,
+    version_code: u32,
+    #[serde(default)]
+    permissions: Vec<String>,
+}
 
 pub struct BootAssets {
     pub index: AndroidAssetIndex,
@@ -58,6 +63,7 @@ pub struct BootAssets {
     pub build_id: String,
     pub texture_payload: BTreeMap<String, String>,
     pub scenes: Vec<RuntimeScene>,
+    pub permissions: Vec<String>,
     pub vfs: Vfs,
 }
 
@@ -120,7 +126,8 @@ impl BootAssets {
         if settings.schema_version != 1 || settings.version_code == 0 {
             return Err(manifest_error(ANDROID_SETTINGS, "unsupported schema or zero version_code"));
         }
-        Ok(Self { index, project, build_id: build.build_id, texture_payload: build.texture_payload, scenes: build.scenes, vfs })
+        validate_android_permissions(&settings.permissions).map_err(|error| manifest_error(ANDROID_SETTINGS, error))?;
+        Ok(Self { index, project, build_id: build.build_id, texture_payload: build.texture_payload, scenes: build.scenes, permissions: settings.permissions, vfs })
     }
 }
 

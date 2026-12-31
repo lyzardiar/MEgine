@@ -13,6 +13,7 @@ pub mod creator_scripts;
 #[cfg(all(test, feature = "ron-format"))]
 mod cache_tests;
 pub mod environment_settings;
+pub mod android_permissions;
 pub mod font_settings;
 mod legacy_environment;
 pub mod localization_settings;

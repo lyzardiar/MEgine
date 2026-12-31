@@ -11,6 +11,7 @@ use std::cell::RefCell;
 
 mod localization;
 mod drag_drop;
+mod android_permissions;
 
 pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, scope: &crate::physics_3d::RaycastScope, token: u32, op: &str, [a, b, notify]: [Option<Value<'js>>; 3]) -> rquickjs::Result<Value<'js>> {
     if let Some(local) = super::point_velocity_space(op) {
@@ -32,6 +33,9 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if matches!(op, "androidPermissions.getStatus" | "androidPermissions.request") {
+        return android_permissions::dispatch(ctx, current, &snapshot, op, a);
+    }
     if matches!(op, "instantiatePrefab" | "getPrefabSpawnResult" | "destroyEntity") {
         return super::runtime_entities::dispatch(ctx, current, scope, op, a, b, entity);
     }

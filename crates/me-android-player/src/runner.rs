@@ -86,7 +86,7 @@ impl Runner<'_> {
         if !boot.build_id.is_empty() { self.report.build_id.clone_from(&boot.build_id); }
         self.report.stage = BootStage::SceneRestore;
         tracing::info!(stage = "scene_restore", backend = %self.report.graphics_backend, "Android startup progress");
-        let mut player = Presentation::new(Arc::clone(&gpu), surface.render_format, boot, &apk, jni_bridge::legacy_primary_touch(&self.app))?;
+        let mut player = Presentation::new(Arc::clone(&gpu), surface.render_format, boot, &apk, &self.app)?;
         self.report.audio_backend = if player.audio().is_headless() { "Mock" } else { "AAudio" };
         self.player = Some(player);
         self.gpu = Some(gpu);

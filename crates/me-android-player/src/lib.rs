@@ -15,6 +15,8 @@ mod jni_bridge;
 #[cfg(target_os = "android")]
 mod logcat;
 #[cfg(target_os = "android")]
+mod permissions;
+#[cfg(target_os = "android")]
 mod presentation;
 #[cfg(target_os = "android")]
 mod runner;
