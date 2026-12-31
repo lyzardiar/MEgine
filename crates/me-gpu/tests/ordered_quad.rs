@@ -1,4 +1,4 @@
-use me_asset::{CookedTexture, CookedTextureFormat, MipSlice};
+use me_base::{CookedTexture, CookedTextureFormat, MipSlice};
 use me_gpu::{wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass, QuadBatchRenderer, QuadFilter, QuadInstance};
 
 fn pixel(rgba: &[u8], x: usize, y: usize) -> [u8; 4] {

@@ -1,5 +1,5 @@
 use me_base::{Mat4, Vec3};
-use me_asset::{CookedTexture, CookedTextureFormat, MipSlice};
+use me_base::{CookedTexture, CookedTextureFormat, MipSlice};
 use me_gpu::{wgpu, BindlessTextureTable, GpuDevice, GpuDeviceConfig, LightMap2DDirectionalFrame, LightMap2DDirectionalPoint, LightMap2DDirectionalSlice, LightMap2DPoint, LightMap2DRenderer, LightMap2DShadow, OffscreenCaptureTarget, OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStreamPass, QuadFilter, QuadNormal};
 
 const SIZE: [u32; 2] = [8, 4];
