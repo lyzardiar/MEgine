@@ -272,8 +272,11 @@ impl QuickJsVm {
         use crate::debug_watchdog::{Budget, CALL_BUDGET};
         let limit = match callback.args.hook() {
             Some(Hook::Awake) => Budget::Elapsed(behavior.awake_budget),
-            // Only large generated modules have a cold allowance above CALL_BUDGET.
-            Some(Hook::Update) if behavior.awake_budget > CALL_BUDGET => Budget::LargeBundleUpdate,
+            // Frame work keeps its 50 ms CPU limit even when Android deschedules the VM.
+            #[cfg(target_os = "android")]
+            Some(Hook::Update | Hook::FixedUpdate) => Budget::FrameCpu,
+            #[cfg(not(target_os = "android"))]
+            Some(Hook::Update) if behavior.awake_budget > CALL_BUDGET => Budget::FrameCpu,
             _ => Budget::Elapsed(CALL_BUDGET),
         };
         #[cfg(target_os = "android")]

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy)]
 pub(crate) enum Budget {
     Elapsed(Duration),
-    LargeBundleUpdate,
+    FrameCpu,
 }
 
 impl From<Duration> for Budget {
@@ -19,7 +19,7 @@ impl Budget {
     pub(super) fn limit(self) -> Duration {
         match self {
             Self::Elapsed(limit) => limit,
-            Self::LargeBundleUpdate => CALL_BUDGET,
+            Self::FrameCpu => CALL_BUDGET,
         }
     }
 
@@ -27,7 +27,7 @@ impl Budget {
         let wall = Instant::now() + self.limit();
         let cpu = match self {
             Self::Elapsed(_) => None,
-            Self::LargeBundleUpdate => thread_cpu().and_then(|t| t.checked_add(CALL_BUDGET)),
+            Self::FrameCpu => thread_cpu().and_then(|t| t.checked_add(CALL_BUDGET)),
         };
         Deadline { wall, cpu }
     }
@@ -56,16 +56,17 @@ impl Deadline {
 
     pub(super) fn finish(self, path: &str) -> bool {
         let now = Instant::now();
-        let expired = self.expired_at(now, thread_cpu);
+        let cpu = if now >= self.wall && self.cpu.is_some() { thread_cpu() } else { None };
+        let expired = self.expired_at(now, || cpu);
         if now >= self.wall
             && let Some(end) = self.cpu
         {
             let elapsed = CALL_BUDGET + now.duration_since(self.wall);
-            let used = thread_cpu().and_then(|cpu| cpu.checked_sub(end.checked_sub(CALL_BUDGET)?));
-            tracing::debug!(
-                target: "me_script::watchdog",
-                path, ?elapsed, cpu_time = ?used, expired, "Generated update crossed its wall-clock budget"
-            );
+            let used = cpu.and_then(|cpu| cpu.checked_sub(end.checked_sub(CALL_BUDGET)?));
+            #[cfg(target_os = "android")]
+            tracing::info!(target: "me_script::watchdog", path, wall_us = elapsed.as_micros() as u64, cpu_us = ?used.map(|t| t.as_micros() as u64), expired, "Frame callback crossed wall budget");
+            #[cfg(not(target_os = "android"))]
+            tracing::debug!(target: "me_script::watchdog", path, ?elapsed, cpu_time = ?used, expired, "Generated update crossed its wall-clock budget");
         }
         expired
     }
@@ -85,7 +86,18 @@ impl Deadline {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+fn thread_cpu() -> Option<Duration> {
+    let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
+    // SAFETY: clock_gettime initializes the local timespec on success. Read it only then.
+    let time = unsafe {
+        if libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, time.as_mut_ptr()) != 0 { return None; }
+        time.assume_init()
+    };
+    Some(Duration::new(time.tv_sec.try_into().ok()?, time.tv_nsec.try_into().ok()?))
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 fn thread_cpu() -> Option<Duration> {
     None
 }
@@ -131,11 +143,16 @@ mod tests {
             cpu: Some(end),
         };
         assert!(!deadline.expired_at(wall - Duration::from_millis(1), || unreachable!()));
+        assert!(!deadline.expired_at(wall, || Some(end - Duration::from_nanos(1))));
+        assert!(deadline.expired_at(wall, || Some(end)));
+        assert!(deadline.expired_at(wall, || None));
         let late = wall + Duration::from_millis(15);
         assert!(!deadline.expired_at(late, || Some(end - Duration::from_millis(3))));
         assert!(deadline.expired_at(late, || Some(end)));
         assert!(deadline.expired_at(late, || None));
-        assert!(deadline.expired_at(wall + CALL_BUDGET, || unreachable!()));
+        let cap = wall + CALL_BUDGET;
+        assert!(!deadline.expired_at(cap - Duration::from_nanos(1), || Some(end - Duration::from_nanos(1))));
+        assert!(deadline.expired_at(cap, || unreachable!()));
         assert!(Deadline { wall, cpu: None }.expired_at(wall, || unreachable!()));
     }
 
@@ -149,9 +166,9 @@ mod tests {
     }
 
     #[test]
-    #[cfg(windows)]
-    fn windows_accounts_for_the_current_thread() {
-        let deadline = Budget::LargeBundleUpdate.start();
+    #[cfg(any(windows, target_os = "android"))]
+    fn frame_budget_accounts_for_the_current_thread() {
+        let deadline = Budget::FrameCpu.start();
         assert!(deadline.cpu.is_some());
         let before = deadline.pause_cpu().expect("current thread CPU clock");
         let resumed = deadline.resume(Duration::from_secs(1), Some(before));

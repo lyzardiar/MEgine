@@ -45,6 +45,7 @@ tree-sitter-typescript = "=0.23.2"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
 # rquickjs-sys 0.15 does not ship either Android ABI's Rust bindings.
 rquickjs-sys = { version = "=0.15.0", features = ["bindgen"] }
 
