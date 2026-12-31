@@ -233,6 +233,15 @@ impl CanvasPreview {
             .expect("Editor particle assets use the missing Sprite fallback")
     }
 
+    pub(crate) fn resolve_sprite_for_particle_3d(&mut self, state: &EditorState, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<me_render::SpriteTexture, String> {
+        self.refresh_assets_if_changed(state, renderer);
+        let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
+        match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve(renderer, reference)) {
+            Ok(sprite) => Ok(sprite.texture),
+            Err(_) => Ok(me_render::SpriteTexture::default()),
+        }
+    }
+
     pub(crate) fn prepare_game_particles_3d(&mut self, app: &App, state: &mut EditorState, renderer: &mut SceneRenderer, paint: &PaintOutput) -> ParticleDrawFrame3D {
         if !state.is_playing || !paint.viewports.iter().any(|slot| matches!(slot.view_id, 0 | 2)) { return ParticleDrawFrame3D::default(); }
         let simulation = app.world.get_resource::<me_vfx::ParticleRuntime3D>().map(me_vfx::ParticleRuntime3D::simulation);

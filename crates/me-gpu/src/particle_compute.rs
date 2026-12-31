@@ -21,7 +21,7 @@ use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 
 pub use pipeline::{ParticleGpuFallback, ParticleGpuOptions, ParticleGpuSupport, SimulatedGpuLimits};
 pub use readback::{ParticleGpuCounts, ParticleGpuReadback, ParticleGpuSnapshot};
-pub(crate) use pipeline::Pipelines;
+pub(crate) use pipeline::{Pipelines, resolve_scopes};
 use pool::{Input, Pool, Slot};
 
 pub const MAX_GPU_EMITTERS: usize = 256;

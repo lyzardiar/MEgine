@@ -61,7 +61,7 @@ pub(crate) struct GameParticleCameraStats3D {
 
 pub struct EditorCompositor {
     gpu: Arc<GpuDevice>,
-    gpu_generation: u64,
+    pub(crate) gpu_generation: u64,
     dock_outputs: Vec<(me_ui::UiRect, wgpu::TextureView)>,
     skip_primary: bool,
     pub output_format: wgpu::TextureFormat,
@@ -100,6 +100,7 @@ pub struct EditorCompositor {
     animation_preview_active: bool,
     virtual_camera_preview: Option<ExtractedScene>,
     particle_gpu_preview: crate::particle_gpu_preview::Preview,
+    pub(crate) gpu_particles_3d: Option<me_render::particle_3d_frame::GpuParticleRuntime3D>,
 }
 
 impl EditorCompositor {
@@ -165,6 +166,7 @@ impl EditorCompositor {
             frame_debug_capture: frame_debugger_capture::capture,
             frame_debug_blitters: None,
             animation_preview: None, animation_preview_active: false, virtual_camera_preview: None, particle_gpu_preview: Default::default(),
+            gpu_particles_3d: None,
         }
     }
 

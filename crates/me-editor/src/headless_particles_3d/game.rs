@@ -23,6 +23,9 @@ pub(super) fn run(editor: &mut Editor) -> Vec<Value> {
 
 fn capture(editor: &mut Editor, name: &str, last: u64, failures: &mut Vec<String>) -> Result {
     editor.open(name)?;
+    if let Some(gpu_rt) = editor.compositor.gpu_particles_3d.as_mut() {
+        gpu_rt.reset(editor.compositor.gpu_generation);
+    }
     editor.state.enter_play_mode(&mut editor.app);
     require(editor.state.is_playing, format!("{name} failed to enter Play"))?;
     let rect = editor.slot();
@@ -79,12 +82,14 @@ fn capture(editor: &mut Editor, name: &str, last: u64, failures: &mut Vec<String
     Ok(())
 }
 
-fn sample(editor: &Editor, scene: &ExtractedScene, expected_frame: u64) -> Result<Value> {
+fn sample(editor: &mut Editor, scene: &ExtractedScene, expected_frame: u64) -> Result<Value> {
     let world = &editor.app.world;
-    let simulation = world.get_resource::<ParticleRuntime3D>().ok_or("missing Play 3D particle runtime")?.simulation();
+    let runtime = world.get_resource::<ParticleRuntime3D>().ok_or("missing Play 3D particle runtime")?;
+    let simulation = runtime.simulation();
     let frame = simulation.fixed_step();
     require(frame == expected_frame, format!("expected fixed step F{expected_frame}, got F{frame}"))?;
     let mut emitters = Vec::new();
+    let mut gpu_submitted_quads = 0usize;
     for emitter in simulation.emitters() {
         let entity_id = Entity::try_from_bits(emitter.key).and_then(|entity| me_scene::scene_record_id(world, entity)).ok_or("emitter has no persistent scene ID")?;
         let stats = emitter.stats;
@@ -103,13 +108,41 @@ fn sample(editor: &Editor, scene: &ExtractedScene, expected_frame: u64) -> Resul
             "entity_id": entity_id, "seed": emitter.actual_seed, "fixed_step": emitter.fixed_step,
             "requested": stats.requested, "spawned": stats.spawned, "expired": stats.expired, "invalid": stats.invalid,
             "dropped_capacity": stats.dropped_capacity, "alive": stats.alive, "diagnostic": diagnostic, "particles": particles,
+            "backend": "Cpu",
         })));
+    }
+    let gpu_snapshots = runtime.gpu_journal().snapshots();
+    if let Some(gpu_rt) = editor.compositor.gpu_particles_3d.as_mut() {
+        for snap in gpu_snapshots {
+            let entity_id = Entity::try_from_bits(snap.key).and_then(|entity| me_scene::scene_record_id(world, entity)).ok_or("emitter has no persistent scene ID")?;
+            let (counts, states) = gpu_rt.read_states_exact(snap.key)?;
+            gpu_submitted_quads += counts.quads as usize;
+            let config = gpu_rt.emitter_config(snap.key).unwrap_or(&snap.config).clone();
+            let world_tf = gpu_rt.emitter_world_transform(snap.key).unwrap_or(snap.world_transform);
+            let particles: Vec<_> = states.iter().map(|s| {
+                let t = (f64::from(s.age_ticks) / f64::from(s.life_ticks.max(1))) as f32;
+                let center = me_render::particle_3d_frame::state_world_center(&config, world_tf, s);
+                let size = s.start_size * me_vfx::sample_size_curve(&config.size_curve, t);
+                let color = me_vfx::sample_color_gradient(&config.color_gradient, t);
+                let ordinal = u64::from(s.ordinal_lo) | (u64::from(s.ordinal_hi) << 32);
+                json!({
+                    "ordinal": ordinal, "center": center.to_array(), "color": color,
+                    "size": size, "age_ticks": s.age_ticks, "life_ticks": s.life_ticks,
+                })
+            }).collect();
+            emitters.push((entity_id, json!({
+                "entity_id": entity_id, "seed": Some(config.seed), "fixed_step": snap.fixed_step,
+                "requested": counts.requested, "spawned": counts.spawned, "expired": counts.expired, "invalid": 0u64,
+                "dropped_capacity": counts.dropped_capacity, "alive": counts.alive, "diagnostic": Value::Null, "particles": particles,
+                "backend": "Gpu",
+            })));
+        }
     }
     emitters.sort_unstable_by_key(|(id, _)| *id);
     let camera_row = |camera: &me_render::FrameCamera| {
         json!({
             "entity_id": camera.entity.and_then(|entity| me_scene::scene_record_id(world, entity)),
-            "submitted_quads": scene.particle_draws_3d.submitted_quads_for_frame(camera),
+            "submitted_quads": scene.particle_draws_3d.submitted_quads_for_frame(camera) + gpu_submitted_quads,
             "position": camera.position.to_array(), "projection": format!("{:?}", camera.projection),
             "right": camera.right.to_array(), "up": camera.up.to_array(), "forward": camera.forward.to_array(),
             "near": camera.near, "far": camera.far, "view": camera.view.to_cols_array(), "view_proj": camera.view_proj.to_cols_array(),

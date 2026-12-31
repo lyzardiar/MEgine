@@ -57,6 +57,7 @@ impl From<ParticleSystem3DV94> for SerializedParticleSystem3D {
             spread_degrees: 0.0,
             simulation_space: ParticleSimulationSpace::World,
             gravity: [0.0; 3],
+            simulation_backend: Default::default(),
         }
     }
 }
@@ -151,6 +152,7 @@ impl From<ParticleSystem3DV95> for SerializedParticleSystem3D {
             sprite_slice_id: row.sprite_slice_id,
             blend_mode: row.blend_mode,
             max_particles: row.max_particles,
+            simulation_backend: Default::default(),
         }
     }
 }

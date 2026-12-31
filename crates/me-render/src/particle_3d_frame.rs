@@ -1,7 +1,9 @@
 //! World-space CPU particle snapshots shared by Editor and Player.
 
 mod gpu;
+mod gpu_compute;
 pub(crate) use gpu::{ParticlePipelines3D, ParticleSubmission3D};
+pub use gpu_compute::{EmitterSyncInput3D, GpuParticleDraw3D, GpuParticleRuntime3D, ParticleGpu3DParams, camera_to_gpu_view_3d, sprite_to_gpu_material_3d, state_world_center};
 pub use crate::particle_2d_assets::ParticleSpritePolicy;
 
 use crate::{FrameCamera, SceneRenderer, SpriteTexture, extract::ExtractedCamera, sprite_assets::{SpriteAssets, SpriteReference}};
@@ -34,6 +36,7 @@ pub struct ParticleDrawFrame3D {
     quads: Arc<[ParticleQuad3D]>,
     meshes: Arc<[Arc<ParticleRenderMesh3D>]>,
     warnings: Arc<[String]>,
+    gpu_draws: Arc<[GpuParticleDraw3D]>,
 }
 
 impl ParticleDrawFrame3D {
@@ -82,10 +85,17 @@ impl ParticleDrawFrame3D {
                     color: particle.color, hierarchy_order: particle.hierarchy_order, ordinal: particle.ordinal, sprite: texture, blend: particle.blend_mode, mesh });
             }
         }
-        Ok(Self { quads: quads.into(), meshes: meshes.into(), warnings: warnings.into() })
+        Ok(Self { quads: quads.into(), meshes: meshes.into(), warnings: warnings.into(), gpu_draws: Arc::from([]) })
     }
 
-    pub fn is_empty(&self) -> bool { self.quads.is_empty() }
+    pub fn with_gpu_draws(mut self, gpu_draws: Vec<GpuParticleDraw3D>) -> Self {
+        self.gpu_draws = gpu_draws.into();
+        self
+    }
+
+    pub fn gpu_draws(&self) -> &[GpuParticleDraw3D] { &self.gpu_draws }
+
+    pub fn is_empty(&self) -> bool { self.quads.is_empty() && self.gpu_draws.is_empty() }
 
     /// Missing authoring references use the white texture while preserving their diagnostics.
     pub fn warnings(&self) -> &[String] { &self.warnings }

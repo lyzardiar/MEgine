@@ -79,6 +79,7 @@ fn author_settings() -> SerializedParticleSystem3D {
         spread_degrees: 25.0,
         simulation_space: ParticleSimulationSpace::Local,
         gravity: [0.0, -3.0, 1.0],
+        simulation_backend: Default::default(),
     }
 }
 
