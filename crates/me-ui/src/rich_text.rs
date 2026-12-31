@@ -73,8 +73,14 @@ pub struct RichTextStyle {
     pub size: Option<f32>,
     pub bold: bool,
     pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
     /// Extra advance in logical Canvas pixels, independent of nested font sizes.
     pub spacing_px: Option<f32>,
+    /// Extra advance for authored U+0020 spaces.
+    pub word_spacing_px: Option<f32>,
+    /// Extra vertical distance after an authored CR, LF, or U+2029 paragraph separator.
+    pub paragraph_spacing_px: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +94,8 @@ pub struct RichTextRun {
 pub struct ParsedRichText {
     text: String,
     styles: Vec<RichTextRun>,
+    shaping_styles: Option<Vec<RichTextRun>>,
+    paragraph_gaps: Vec<(usize, f32)>,
     link_colors: Vec<(Range<usize>, [u8; 4])>,
     links: Vec<ParsedLinkSpan>,
     diagnostics: Vec<RichTextDiagnostic>,
@@ -100,7 +108,7 @@ impl ParsedRichText {
     /// Construct a layout source that preserves the complete literal text.
     pub fn plain_for_layout(text: String) -> Self {
         let scalar_bytes = text.char_indices().map(|(byte, _)| byte).chain([text.len()]).collect();
-        Self { text, styles: Vec::new(), link_colors: Vec::new(), links: Vec::new(), diagnostics: Vec::new(), scalar_bytes, sprites: Vec::new(), semantic_text: None }
+        Self { text, styles: Vec::new(), shaping_styles: None, paragraph_gaps: Vec::new(), link_colors: Vec::new(), links: Vec::new(), diagnostics: Vec::new(), scalar_bytes, sprites: Vec::new(), semantic_text: None }
     }
 
     /// The leading strong mark carries the original paragraph direction into the fragment shaper.
@@ -111,8 +119,9 @@ impl ParsedRichText {
         text.push(direction);
         text.push_str(&self.text[bytes.clone()]);
         let mut fragment = Self::plain_for_layout(text);
-        let first_style = self.styles.partition_point(|style| style.byte_range.end <= bytes.start);
-        fragment.styles.extend(self.styles[first_style..].iter().take_while(|style| style.byte_range.start < bytes.end).map(|style| RichTextRun {
+        let styles = self.shaping_styles();
+        let first_style = styles.partition_point(|style| style.byte_range.end <= bytes.start);
+        fragment.styles.extend(styles[first_style..].iter().take_while(|style| style.byte_range.start < bytes.end).map(|style| RichTextRun {
             byte_range: (prefix_bytes + style.byte_range.start.max(bytes.start) - bytes.start)..(prefix_bytes + style.byte_range.end.min(bytes.end) - bytes.start),
             style: style.style,
         }));
@@ -135,6 +144,8 @@ impl ParsedRichText {
     /// use `semantic_text` for a spoken label.
     pub fn text(&self) -> &str { &self.text }
     pub fn styles(&self) -> &[RichTextRun] { &self.styles }
+    pub(crate) fn shaping_styles(&self) -> &[RichTextRun] { self.shaping_styles.as_deref().unwrap_or(&self.styles) }
+    pub(crate) fn paragraph_gaps(&self) -> &[(usize, f32)] { &self.paragraph_gaps }
     pub fn links(&self) -> &[ParsedLinkSpan] { &self.links }
     pub fn diagnostics(&self) -> &[RichTextDiagnostic] { &self.diagnostics }
     pub fn inline_sprites(&self) -> &[ParsedInlineSprite] { &self.sprites }
@@ -153,9 +164,12 @@ impl ParsedRichText {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Kind { Link, Color, Size, Bold, Italic, Spacing, Sprite }
+enum SpacingKind { Character, Word, Paragraph }
 
-enum Tag { Link(String), Color([u8; 4]), Size(f32), Bold, Italic, Spacing(f32), Sprite(usize), Close, Invalid(RichTextDiagnosticCode) }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Kind { Link, Color, Size, Bold, Italic, Underline, Strikethrough, Spacing(SpacingKind), Sprite }
+
+enum Tag { Link(String), Color([u8; 4]), Size(f32), Bold, Italic, Underline, Strikethrough, Spacing(SpacingKind, f32), Sprite(usize), Close, Invalid(RichTextDiagnosticCode) }
 
 struct Token { range: Range<usize>, kind: Kind, tag: Tag, paired: bool }
 
@@ -188,14 +202,14 @@ fn parse(source: &str, rich_text: bool, bindings: Option<&[InlineSpriteBinding<'
     render(source, tokens, diagnostics, bindings.unwrap_or_default())
 }
 
-/// Original UTF-8 byte ranges of matched b, i and cspace pairs, in closing order.
+/// Original UTF-8 byte ranges of matched b, i, u, s and spacing tag pairs, in closing order.
 /// Adjacent equal styles can merge in the rendered runs, but remain separate here.
 pub fn rich_text_wrappers(source: &str) -> Vec<(Range<usize>, Range<usize>)> {
     let (tokens, _) = tokenize(source, true, None);
     let mut starts = Vec::new();
     let mut pairs = Vec::new();
     for token in tokens {
-        if !token.paired || !matches!(token.kind, Kind::Bold | Kind::Italic | Kind::Spacing) { continue; }
+        if !token.paired || !matches!(token.kind, Kind::Bold | Kind::Italic | Kind::Underline | Kind::Strikethrough | Kind::Spacing(_)) { continue; }
         if matches!(token.tag, Tag::Close) {
             if let Some(start) = starts.pop() { pairs.push((start, token.range)); }
         } else {
@@ -241,7 +255,11 @@ fn token_at(source: &str, start: usize, rich_text: bool, sprites: bool) -> Optio
         else if rich_text && name.eq_ignore_ascii_case("size") { Kind::Size }
         else if rich_text && name.eq_ignore_ascii_case("b") { Kind::Bold }
         else if rich_text && name.eq_ignore_ascii_case("i") { Kind::Italic }
-        else if rich_text && name.eq_ignore_ascii_case("cspace") { Kind::Spacing }
+        else if rich_text && name.eq_ignore_ascii_case("u") { Kind::Underline }
+        else if rich_text && name.eq_ignore_ascii_case("s") { Kind::Strikethrough }
+        else if rich_text && name.eq_ignore_ascii_case("cspace") { Kind::Spacing(SpacingKind::Character) }
+        else if rich_text && name.eq_ignore_ascii_case("wspace") { Kind::Spacing(SpacingKind::Word) }
+        else if rich_text && name.eq_ignore_ascii_case("pspace") { Kind::Spacing(SpacingKind::Paragraph) }
         else if sprites && name.eq_ignore_ascii_case("sprite") { Kind::Sprite }
         else { return None; };
     let suffix = &body[name_end..];
@@ -263,8 +281,10 @@ fn token_at(source: &str, start: usize, rich_text: bool, sprites: bool) -> Optio
                 .map_or(Tag::Invalid(InvalidSize), Tag::Size),
             Kind::Bold if terminated && raw.is_empty() => Tag::Bold,
             Kind::Italic if terminated && raw.is_empty() => Tag::Italic,
-            Kind::Bold | Kind::Italic if terminated => Tag::Invalid(InvalidStyle),
-            Kind::Spacing if terminated => value.and_then(spacing_px).map_or(Tag::Invalid(InvalidSpacing), Tag::Spacing),
+            Kind::Underline if terminated && raw.is_empty() => Tag::Underline,
+            Kind::Strikethrough if terminated && raw.is_empty() => Tag::Strikethrough,
+            Kind::Bold | Kind::Italic | Kind::Underline | Kind::Strikethrough if terminated => Tag::Invalid(InvalidStyle),
+            Kind::Spacing(kind) if terminated => value.and_then(spacing_px).map_or(Tag::Invalid(InvalidSpacing), |px| Tag::Spacing(kind, px)),
             _ => Tag::Invalid(InvalidTag),
         }
     };
@@ -410,7 +430,7 @@ fn pair(source: &str, tokens: &mut [Token]) -> Vec<RichTextDiagnostic> {
 }
 
 fn render(source: &str, tokens: Vec<Token>, diagnostics: Vec<RichTextDiagnostic>, bindings: &[InlineSpriteBinding<'_>]) -> ParsedRichText {
-    let mut parsed = ParsedRichText { text: String::with_capacity(source.len()), styles: Vec::new(), links: Vec::new(), link_colors: Vec::new(),
+    let mut parsed = ParsedRichText { text: String::with_capacity(source.len()), styles: Vec::new(), shaping_styles: None, paragraph_gaps: Vec::new(), links: Vec::new(), link_colors: Vec::new(),
         diagnostics, scalar_bytes: Vec::new(), sprites: Vec::new(), semantic_text: None };
     let mut frames = Vec::new();
     let mut style = RichTextStyle::default();
@@ -431,7 +451,16 @@ fn render(source: &str, tokens: Vec<Token>, diagnostics: Vec<RichTextDiagnostic>
             Tag::Size(size) => { frames.push((style, local_color)); style.size = Some(size); }
             Tag::Bold => { frames.push((style, local_color)); style.bold = true; }
             Tag::Italic => { frames.push((style, local_color)); style.italic = true; }
-            Tag::Spacing(px) => { frames.push((style, local_color)); style.spacing_px = Some(px); }
+            Tag::Underline => { frames.push((style, local_color)); style.underline = true; }
+            Tag::Strikethrough => { frames.push((style, local_color)); style.strikethrough = true; }
+            Tag::Spacing(kind, px) => {
+                frames.push((style, local_color));
+                match kind {
+                    SpacingKind::Character => style.spacing_px = Some(px),
+                    SpacingKind::Word => style.word_spacing_px = Some(px),
+                    SpacingKind::Paragraph => style.paragraph_spacing_px = Some(px),
+                }
+            }
             Tag::Sprite(index) => {
                 let binding = bindings[index];
                 parsed.sprites.push(ParsedInlineSprite { key: binding.key.to_owned(), source_range: token.range, logical_index: char_offset,
@@ -449,6 +478,7 @@ fn render(source: &str, tokens: Vec<Token>, diagnostics: Vec<RichTextDiagnostic>
     }
     append(&mut parsed, &source[offset..], style, local_color, true, &mut char_offset);
     parsed.scalar_bytes = parsed.text.char_indices().map(|(byte, _)| byte).chain([parsed.text.len()]).collect();
+    derive_layout_styles(&mut parsed);
     if !parsed.sprites.is_empty() {
         let mut semantic = String::with_capacity(parsed.text.len());
         let mut from = 0;
@@ -462,6 +492,41 @@ fn render(source: &str, tokens: Vec<Token>, diagnostics: Vec<RichTextDiagnostic>
         parsed.semantic_text = Some(semantic);
     }
     parsed
+}
+
+fn derive_layout_styles(parsed: &mut ParsedRichText) {
+    // Paint and paragraph boundaries must preserve shaping across them.
+    if parsed.styles.iter().any(|run| run.style.underline || run.style.strikethrough || run.style.word_spacing_px.is_some() || run.style.paragraph_spacing_px.is_some()) {
+        let mut styles = Vec::new();
+        for run in &parsed.styles {
+            let style = RichTextStyle { underline: false, strikethrough: false, word_spacing_px: None, paragraph_spacing_px: None, ..run.style };
+            let mut start = run.byte_range.start;
+            if let Some(px) = run.style.word_spacing_px.filter(|&px| px > 0.0) {
+                let space_style = RichTextStyle { spacing_px: Some(style.spacing_px.unwrap_or_default() + px), ..style };
+                for (offset, _) in parsed.text[run.byte_range.clone()].match_indices(' ') {
+                    let byte = run.byte_range.start + offset;
+                    push_style(&mut styles, start..byte, style);
+                    push_style(&mut styles, byte..byte + 1, space_style);
+                    start = byte + 1;
+                }
+            }
+            push_style(&mut styles, start..run.byte_range.end, style);
+        }
+        parsed.shaping_styles = Some(styles);
+    }
+    if !parsed.styles.iter().any(|run| run.style.paragraph_spacing_px.is_some_and(|px| px > 0.0)) { return; }
+    let mut breaks = parsed.text.match_indices(['\r', '\n', '\u{2029}']).peekable();
+    let mut styles = parsed.styles.iter().peekable();
+    while let Some((start, separator)) = breaks.next() {
+        // Native LineIter also treats LFCR as one separator.
+        let paired = breaks.next_if(|&(next, ch)| next == start + 1
+            && ((separator, ch) == ("\r", "\n") || cfg!(feature = "font") && (separator, ch) == ("\n", "\r"))).is_some();
+        while styles.next_if(|run| run.byte_range.end <= start).is_some() {}
+        let px = styles.peek().filter(|run| run.byte_range.contains(&start)).and_then(|run| run.style.paragraph_spacing_px);
+        if let Some(px) = px.filter(|&px| px > 0.0) {
+            parsed.paragraph_gaps.push((start + separator.len() + usize::from(paired), px));
+        }
+    }
 }
 
 fn append(parsed: &mut ParsedRichText, text: &str, style: RichTextStyle, local_color: Option<[u8; 4]>, unescape: bool, char_offset: &mut usize) {
@@ -480,8 +545,12 @@ fn append(parsed: &mut ParsedRichText, text: &str, style: RichTextStyle, local_c
         if let Some((range, previous)) = parsed.link_colors.last_mut() && range.end == start_scalar && *previous == color { range.end = *char_offset; }
         else { parsed.link_colors.push((start_scalar..*char_offset, color)); }
     }
-    if start == end || style == RichTextStyle::default() { return; }
-    if let Some(previous) = parsed.styles.last_mut() && previous.byte_range.end == start && previous.style == style {
-        previous.byte_range.end = end;
-    } else { parsed.styles.push(RichTextRun { byte_range: start..end, style }); }
+    push_style(&mut parsed.styles, start..end, style);
+}
+
+fn push_style(styles: &mut Vec<RichTextRun>, byte_range: Range<usize>, style: RichTextStyle) {
+    if byte_range.is_empty() || style == RichTextStyle::default() { return; }
+    if let Some(previous) = styles.last_mut() && previous.byte_range.end == byte_range.start && previous.style == style {
+        previous.byte_range.end = byte_range.end;
+    } else { styles.push(RichTextRun { byte_range, style }); }
 }

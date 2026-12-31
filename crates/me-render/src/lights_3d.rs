@@ -144,8 +144,9 @@ pub struct LightingQueries3D<'w, 's> {
 
 impl LightingQueries3D<'_, '_> {
     pub(crate) fn extract(&mut self, out: &mut ExtractedScene, hierarchy: &SceneHierarchy, display: Option<&me_ecs::transform::RuntimeDisplayTransforms>) {
+        // Keep an authored zero-mask sun when every active sun is masked so it suppresses fallback lighting.
         out.dir_light = self.directional.iter().filter(|(entity, ..)| hierarchy.is_active(*entity))
-            .min_by_key(|(entity, _, _, order)| (order.map_or(entity.index_u32(), |order| order.0), entity.to_bits()))
+            .min_by_key(|(entity, _, _, order)| (out.target_layers_3d(Some(*entity)) == 0, order.map_or(entity.index_u32(), |order| order.0), entity.to_bits()))
             .map(|(entity, light, world, _)| {
                 let light = light.normalized_shadows();
                 ExtractedDirLight {
@@ -224,6 +225,32 @@ mod tests {
             assert_eq!(light.source, Some(source));
             assert!(light.direction.abs_diff_eq(expected, 1e-6), "{:?} != {expected:?}", light.direction);
         }
+    }
+
+    #[test]
+    fn directional_light_prioritizes_nonempty_target_layers() {
+        let mut world = World::new();
+        world.insert_resource(ExtractedScene::default());
+        let light = (DirectionalLight::default(), WorldTransform::IDENTITY);
+        let empty = crate::RenderTargetLayers3D { mask: 0 };
+        let mask = 1 << 31;
+        let earlier = world.spawn((light, HierarchyOrder(1), empty)).id();
+        let later = world.spawn((light, HierarchyOrder(2), crate::RenderTargetLayers3D { mask })).id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(crate::extract_scene_system);
+        let selected = |world: &World| {
+            let scene = world.resource::<ExtractedScene>();
+            let source = scene.dir_light.unwrap().source;
+            (source, scene.target_layers_3d(source))
+        };
+        schedule.run(&mut world);
+        assert_eq!(selected(&world), (Some(later), mask));
+        world.entity_mut(later).insert(empty);
+        schedule.run(&mut world);
+        assert_eq!(selected(&world), (Some(earlier), 0));
+        world.entity_mut(earlier).remove::<crate::RenderTargetLayers3D>();
+        schedule.run(&mut world);
+        assert_eq!(selected(&world), (Some(earlier), u32::MAX));
     }
 
     #[test]

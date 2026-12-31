@@ -50,6 +50,7 @@ pub(crate) fn emit_unity_gizmo(
     scale: f32,
     camera_pos: Vec3,
     active: Option<GizmoAxis>,
+    planar: bool,
 ) {
     if mode == GizmoMode::View {
         return;
@@ -104,6 +105,12 @@ pub(crate) fn emit_unity_gizmo(
         }
         GizmoMode::Rotate => {
             let r = s * crate::gizmo::AXIS_RING_RADIUS;
+            if planar {
+                let color = axis_color(GizmoAxis::Z, active);
+                let tube = if active == Some(GizmoAxis::Z) { 0.028 } else { 0.020 };
+                emit_torus_ring(tris, origin, ax_x, ax_y, r, s * tube, 48, 8, view_dir, color);
+                return;
+            }
             // Subtle Unity trackball glass sphere
             emit_sphere(tris, origin, r * 0.97, 20, 12, [0.55, 0.60, 0.68, 0.09]);
             // 3 smooth 3D torus rings with Unity front-hemisphere brightness
@@ -136,6 +143,7 @@ pub(crate) fn emit_unity_gizmo(
                 (GizmoAxis::Z, ax_z, ax_x, ax_y),
             ] {
                 let col = axis_color(ax, active);
+                if planar && ax == GizmoAxis::Z { continue; }
                 let shaft_start = origin + dir * (s * 0.08);
                 let shaft_end = origin + dir * (s * 0.88);
                 let cube_center = origin + dir * (s * 0.94);

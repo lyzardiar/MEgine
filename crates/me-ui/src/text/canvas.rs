@@ -181,11 +181,15 @@ impl TextEngine {
         }
         self.canvas_shapes += 1;
         #[cfg(feature = "font")]
-        let layout = Arc::new(self.shape_resolved_canvas(text, font_size, font, &stack, legacy, mode, max_width, rich, inline));
+        let layout = self.shape_resolved_canvas(text, font_size, font, &stack, legacy, mode, max_width, rich, inline);
         #[cfg(feature = "font")]
         if !legacy { self.canvas_registry.report(&stack, style.fonts, &layout.missing); }
         #[cfg(not(feature = "font"))]
-        let layout = Arc::new(super::raster::shape(text, font_size, font, max_width, f32::INFINITY, mode, rich, inline));
+        let layout = super::raster::shape(text, font_size, font, max_width, f32::INFINITY, mode, rich, inline);
+        let layout = Arc::new(match rich {
+            Some(rich) if !rich.paragraph_gaps.is_empty() => with_paragraph_gaps(layout, rich.paragraph_gaps),
+            _ => layout,
+        });
         self.layout_cache.insert(key, layout.clone());
         layout
     }
@@ -200,7 +204,7 @@ impl TextEngine {
         max_width: Option<f32>, rich: Option<RichShape<'_>>, inline: Option<&crate::ParsedRichText>,
     ) -> CachedLayout {
         let LayoutMode::Canvas { line_height_bits, edit, .. } = mode else { unreachable!() };
-        if let Some(parsed) = inline {
+        if let Some(parsed) = inline.filter(|parsed| legacy || !parsed.inline_sprites().is_empty()) {
             self.shape_canvas_inline(parsed, font_size, font, stack, legacy, f32::from_bits(line_height_bits), max_width, rich.unwrap())
         } else if legacy {
             self.shape_raw_with_styles(text, font_size, font, max_width.unwrap_or_default(), 0.0, mode, rich)
@@ -257,6 +261,22 @@ impl TextEngine {
         }
         font_fallback::supports_char(&mut self.canvas_registry, self.editor_font_system.db(), &stack, '•')
     }
+}
+
+fn with_paragraph_gaps(mut layout: CachedLayout, gaps: &[(usize, f32)]) -> CachedLayout {
+    let mut gaps = gaps.iter().peekable();
+    let mut offset = 0.0;
+    for line in &mut layout.runs {
+        while let Some(&(_, px)) = gaps.next_if(|&&(byte, _)| byte <= line.source_bytes.start) { offset += px; }
+        line.line_y += offset;
+        if let Some(edit) = &mut line.edit_line {
+            edit.top += offset;
+            edit.baseline += offset;
+        }
+        for sprite in &mut line.inline { sprite.rect.y += offset; }
+    }
+    layout.metrics.height += offset;
+    layout
 }
 
 #[cfg(feature = "font")]

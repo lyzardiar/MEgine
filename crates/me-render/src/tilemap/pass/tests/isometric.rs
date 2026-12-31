@@ -40,21 +40,32 @@ fn isometric_bands_sort_across_chunks_cull_by_overhang_and_reuse_on_camera_move(
     assert_eq!(surfaces, [[15, 1], [16, 0], [15, 0], [-32, 0]]);
     assert_eq!(pixel(&rgba, 64, 32, 32), RED);
     assert_eq!((stats.frame_2d.tilemap.visible_chunks, stats.frame_2d.tilemap.culled_chunks, stats.frame_2d.tilemap.quads), (2, 1, 3));
-    assert_eq!((stats.frame_2d.tilemap.batches, stats.frame_2d.world.batches), (1, 1));
+    assert_eq!((stats.frame_2d.tilemap.batches, stats.frame_2d.world.batches), (3, 3));
+    assert_eq!(stats.frame_2d.tilemap.uploaded_chunks, 2);
     let debug = renderer.capture_frame_debug(FrameDebugCaptureInput { target: FrameDebugTarget::GameView, size: [64; 2],
         format, scene, canvas: CanvasDraw::default(), overlay: None }, None).unwrap();
     let slices: Vec<_> = debug.report().events.iter().flat_map(|event| &event.quad_sources)
         .filter(|source| source.entity_bits == layer.to_bits()).map(|source| source.sprite_slice_id).collect();
     assert_eq!(slices, [2, 1, 0]);
 
-    app.world.get_mut::<LocalTransform>(camera).unwrap().translation = [-32.0, -14.0, 10.0];
-    app.world.get_mut::<Camera3D>(camera).unwrap().orthographic_size = 0.25;
+    let isolated_position = [-32.0, -14.0, 10.0];
+    let isolated_size = 0.25;
+    app.world.get_mut::<LocalTransform>(camera).unwrap().translation = isolated_position;
+    app.world.get_mut::<Camera3D>(camera).unwrap().orthographic_size = isolated_size;
     app.tick(0.0);
     let (rgba, moved) = renderer.render_headless_capture(app.world.resource::<ExtractedScene>(), 64, 64).unwrap();
     assert_eq!(pixel(&rgba, 64, 32, 32), RED);
-    assert_eq!((moved.frame_2d.tilemap.visible_chunks, moved.frame_2d.tilemap.culled_chunks, moved.frame_2d.tilemap.uploaded_chunks), (1, 2, 0));
-    assert!(renderer.tilemap_chunk_stats().iter().all(|chunk| chunk.geometry_builds == 0 && chunk.uploaded_bytes == 0));
+    assert_eq!((moved.frame_2d.tilemap.visible_chunks, moved.frame_2d.tilemap.culled_chunks, moved.frame_2d.tilemap.uploaded_chunks), (1, 2, 1));
+    assert!(renderer.tilemap_chunk_stats().iter().all(|chunk| chunk.geometry_builds == 0 && (chunk.coord == [-2, 0] || chunk.uploaded_bytes == 0)));
+    app.world.get_mut::<LocalTransform>(camera).unwrap().translation = [15.5, 10.5, 10.0];
+    app.world.get_mut::<Camera3D>(camera).unwrap().orthographic_size = 3.0;
+    app.tick(0.0);
+    let (rgba, returned) = renderer.render_headless_capture(app.world.resource::<ExtractedScene>(), 64, 64).unwrap();
+    assert_eq!(pixel(&rgba, 64, 32, 32), RED);
+    assert_eq!((returned.frame_2d.tilemap.visible_chunks, returned.frame_2d.tilemap.culled_chunks, returned.frame_2d.tilemap.quads, returned.frame_2d.tilemap.uploaded_chunks), (2, 1, 3, 0));
 
+    app.world.get_mut::<LocalTransform>(camera).unwrap().translation = isolated_position;
+    app.world.get_mut::<Camera3D>(camera).unwrap().orthographic_size = isolated_size;
     set(&mut app.world, other_layer, [15, 0], Some(&tiles[0]));
     app.world.get_mut::<Grid2D>(grid).unwrap().cell_size = [0.0, 1.0];
     app.tick(0.0);
@@ -67,12 +78,13 @@ fn isometric_bands_sort_across_chunks_cull_by_overhang_and_reuse_on_camera_move(
     assert!(renderer.take_tilemap_warnings().is_empty());
     app.world.get_mut::<Grid2D>(grid).unwrap().cell_size = [2.0, 1.0];
     app.tick(0.0);
-    let (_, repaired) = renderer.render_headless_capture(app.world.resource::<ExtractedScene>(), 64, 64).unwrap();
-    assert_eq!(repaired.frame_2d.tilemap.quads, 1);
+    let (rgba, repaired) = renderer.render_headless_capture(app.world.resource::<ExtractedScene>(), 64, 64).unwrap();
+    assert_eq!(pixel(&rgba, 64, 32, 32), RED);
+    assert_eq!((repaired.frame_2d.tilemap.visible_chunks, repaired.frame_2d.tilemap.culled_chunks, repaired.frame_2d.tilemap.quads), (1, 3, 1));
 }
 
 #[test]
-fn hex_bands_merge_at_negative_seams_reuse_static_layers_and_invalidate_on_change() {
+fn hex_bands_merge_at_negative_seams_reuse_chunks_and_invalidate_on_change() {
     let mut app = App::new();
     app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
     app.world.resource_mut::<ExtractedScene>().aspect = 1.0;
@@ -95,11 +107,9 @@ fn hex_bands_merge_at_negative_seams_reuse_static_layers_and_invalidate_on_chang
         assert_eq!(surfaces, expected);
         let (pixels, first) = renderer.render_headless_capture(scene, 64, 64).unwrap();
         assert_eq!(first.frame_2d.tilemap.quads, 4);
-        let (cached, upload) = renderer.render_headless_capture(scene, 64, 64).unwrap();
-        assert_eq!(upload.frame_2d.tilemap.uploaded_chunks, 4);
+        assert_eq!(first.frame_2d.tilemap.uploaded_chunks, 4);
         let (steady, reuse) = renderer.render_headless_capture(scene, 64, 64).unwrap();
         assert_eq!(reuse.frame_2d.tilemap.uploaded_chunks, 0);
-        assert_eq!(cached, pixels);
         assert_eq!(steady, pixels);
         set(&mut app.world, layer, [-1, 0], None);
         app.tick(0.0);

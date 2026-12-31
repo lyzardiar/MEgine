@@ -1,10 +1,5 @@
 use super::*;
 
-pub(super) struct CachedLayer {
-    visible: Vec<ChunkKey>,
-    pub(super) buffer: Option<OrderedQuadBuffer>,
-}
-
 #[derive(Default)]
 pub(super) struct Bands {
     cells: Vec<BandCell>,
@@ -39,27 +34,48 @@ impl Bands {
         Some(Self { cells, bounds: Some(grid.world_local_aabb_corners(bounds)?) })
     }
 
-    fn slices(&self) -> impl Iterator<Item = &[BandCell]> {
-        self.cells.chunk_by(|a, b| a.key.0 == b.key.0)
+    fn spans(&self) -> impl Iterator<Item = ((i64, i32), Range<usize>)> {
+        self.cells.chunk_by(|a, b| a.key.0 == b.key.0).scan(0, |offset, cells| {
+            let start = *offset;
+            *offset += cells.len();
+            Some((cells[0].key, start..*offset))
+        })
     }
+
+    pub(super) fn quads<'a>(&'a self, samples: &'a [CellSample], slice: Option<u8>) -> impl Iterator<Item = OrderedQuad> + 'a {
+        self.cells.iter().map(move |cell| match slice {
+            Some(slice) if samples[cell.sample_index].sample.is_some() => cell.quad.with_light_slice(slice),
+            _ => cell.quad,
+        })
+    }
+}
+
+struct BandSpan {
+    order: (i64, i32),
+    chunk: ChunkKey,
+    rank: Option<i32>,
+    stats_index: usize,
+    range: Range<usize>,
+}
+
+fn sort_spans(spans: &mut [BandSpan]) {
+    // Chunks at the same depth occupy disjoint x intervals for all three layouts.
+    me_base::sort::sort_unstable_by_key(spans, |span| span.order);
 }
 
 impl TilemapCache {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_iso_layer(
-        &mut self, stream: &WorldStream<'_>, quads: &mut Vec<OrderedQuad>, mut lighting: Option<&mut Vec<LitQuadRange>>,
+        &mut self, stream: &WorldStream<'_>, quads: &mut Vec<OrderedQuad>, lighting: Option<&mut Vec<LitQuadRange>>,
         layer: &ExtractedTilemap, grid: GridGeometry2D, order: World2dOrder, instance: TilemapSceneInstance, stats: &mut TilemapStats,
     ) {
         let view_proj = stream.projection.view_proj();
-        let rank = stream.sorting_groups.root_layer_rank(order);
-        let light = layer.light_mode.is_lit() && layer.color[3] > 0.0;
+        let rank = (lighting.is_some() && layer.light_mode.is_lit() && layer.color[3] > 0.0).then(|| stream.sorting_groups.root_layer_rank(order));
         let preview = stream.layers.preview_mask.as_ref().filter(|(entity, _)| *entity == layer.entity).map(|(_, mask)| mask);
-        let mut visible = Vec::new();
-        let mut cacheable = (!light || lighting.is_none()) && preview.is_none() && stream.layers.isometric_preview(layer.entity).is_empty();
-        let mut rebuilt = false;
-        let first_stat = self.chunk_stats.len();
+        let mut spans = Vec::new();
         for (&(y, x), chunk) in layer.chunks.iter() {
             let key = ChunkKey { scene: instance, layer: layer.entity, coord: [x, y], revision: chunk.revision };
+            let stats_index = self.chunk_stats.len();
             let mut chunk_stats = TilemapChunkStats::inactive(layer.entity, key.coord);
             let block = self.blocks.entry(key).or_insert_with(|| CachedBlock::new(chunk, grid, layer));
             let mut samples = ChunkSamples { assets: &self.samples, clock: stream.layers.animation_clock,
@@ -73,91 +89,129 @@ impl TilemapCache {
                 block.lit_buffer = None;
                 block.bands = Some(Bands::build(key, block).unwrap_or_default());
                 chunk_stats.geometry_builds += 1;
-                rebuilt = true;
             }
-            let bounds = block.bands.as_ref().and_then(|bands| bands.bounds);
-            if let Some(bounds) = bounds {
+            let bands = block.bands.as_ref().expect("prepared Tilemap bands");
+            if let Some(bounds) = bands.bounds {
                 self.issues.retain(|(entity, coord, _)| (*entity, *coord) != (layer.entity, Some([x, y])));
                 chunk_stats.visible = intersects_clip(view_proj, bounds);
                 if chunk_stats.visible {
                     let hidden = preview.and_then(|mask| mask.get(&key.coord));
-                    if hidden.is_none_or(|hidden| chunk.cells.iter().any(|(index, _)| !hidden.contains(index))) {
-                        cacheable &= !block.has_multi_frame;
-                        visible.push(key);
+                    let visible_cell = |cell: &BandCell| hidden.is_none_or(|hidden| !hidden.contains(&cell.index));
+                    let visible_count = hidden.map_or(bands.cells.len(), |_| bands.cells.iter().filter(|cell| visible_cell(cell)).count());
+                    if visible_count != 0 {
+                        if block.buffer.as_ref().is_none_or(|buffer| !buffer.is_compatible(stream.textures)) {
+                            let geometry: Vec<_> = bands.quads(&block.samples, None).collect();
+                            block.buffer = Some(OrderedQuadBuffer::upload(stream.gpu, stream.textures, &geometry));
+                            stats.uploaded_chunks += usize::from(chunk_stats.uploaded(geometry.len()));
+                        }
+                        let rank = rank.filter(|_| {
+                            if hidden.is_none() { block.sampling.missing < visible_count }
+                            else { bands.cells.iter().any(|cell| visible_cell(cell) && block.samples[cell.sample_index].sample.is_some()) }
+                        });
+                        if let Some(rank) = rank && block.has_normal && self.lit_normal_layers & rank_bit(rank) == 0
+                            && bands.cells.iter().any(|cell| visible_cell(cell) && sprite_normals::visible(&cell.quad, stream.textures, view_proj))
+                        {
+                            self.lit_normal_layers |= rank_bit(rank);
+                        }
+                        spans.extend(bands.spans().map(|(order, range)| BandSpan { order, chunk: key, rank, stats_index, range }));
                         stats.visible_chunks += 1;
+                        stats.quads += visible_count;
+                        if hidden.is_none() { stats.sampling.add(block.sampling); }
+                        else {
+                            for cell in bands.cells.iter().filter(|cell| visible_cell(cell)) {
+                                stats.sampling.count(block.samples[cell.sample_index].sample.as_deref());
+                            }
+                        }
                     }
                 } else { stats.culled_chunks += 1; }
             } else { self.report(layer.entity, Some([x, y]), "tile bounds collapsed at draw precision"); }
             self.chunk_stats.push(chunk_stats);
         }
 
-        // Keep one ordered GPU buffer per static layer while its visible set is unchanged.
-        // Dynamic samples, light slices and transient brush edits use the stream below.
-        if rebuilt || !cacheable || visible.is_empty() { self.static_layers.remove(&layer.entity); }
-        if let Some(cached) = self.static_layers.get(&layer.entity)
-            && cached.visible == visible && let Some(buffer) = &cached.buffer && buffer.is_compatible(stream.textures)
-        {
-            stats.batches += buffer.batches();
-            stats.quads += buffer.len();
-            for key in &visible { stats.sampling.add(self.blocks[key].sampling); }
-            self.batches.push(WorldBatch::StaticLayer(layer.entity));
-            return;
+        sort_spans(&mut spans);
+        let first_batch = self.batches.len();
+        let mut ghosts = stream.layers.isometric_preview(layer.entity).iter().map(|(coord, quad)| (grid.layout().painter_key(*coord).unwrap(), *quad)).peekable();
+        for span in spans {
+            let hidden = preview.and_then(|mask| mask.get(&span.chunk.coord));
+            if hidden.is_none() && ghosts.peek().is_none() {
+                append_span(&mut self.batches, &span, span.range.clone());
+                continue;
+            }
+            let bands = self.blocks[&span.chunk].bands.as_ref().expect("visible block has bands");
+            for index in span.range.clone() {
+                let cell = &bands.cells[index];
+                while let Some((_, quad)) = ghosts.next_if(|(key, _)| *key < cell.key) {
+                    append_ghost(&mut self.batches, quads, quad, stats);
+                }
+                if hidden.is_none_or(|hidden| !hidden.contains(&cell.index)) {
+                    append_span(&mut self.batches, &span, index..index + 1);
+                }
+            }
         }
+        for (_, quad) in ghosts { append_ghost(&mut self.batches, quads, quad, stats); }
+        for batch in &self.batches[first_batch..] {
+            if let WorldBatch::TileBlock(key, _, _, Some(range)) = batch {
+                stats.batches += self.blocks[key].buffer.as_ref().expect("visible chunk buffer").range_batches(range.clone());
+            }
+        }
+    }
+}
 
-        // At the same depth, disjoint chunks occupy disjoint x intervals. The sorted
-        // band slices give the global painter order without re-sorting any cell quads.
-        let mut bands: Vec<_> = visible.iter().flat_map(|key| {
-            let hidden = preview.and_then(|mask| mask.get(&key.coord));
-            let block = &self.blocks[key];
-            block.bands.as_ref().expect("visible block has bands").slices().map(move |slice| (slice, &block.samples, hidden))
-        }).collect();
-        me_base::sort::sort_unstable_by_key(&mut bands, |(slice, ..)| slice[0].key);
-        let start = quads.len();
-        let mut page = None;
-        let mut sampling = TileSamplingStats::default();
-        let previous_batches = stats.batches;
-        let mut ghosts = stream.layers.isometric_preview(layer.entity).iter().peekable();
-        for (slice, samples, hidden) in bands {
-            for cell in slice.iter().filter(|cell| hidden.is_none_or(|hidden| !hidden.contains(&cell.index))) {
-                while ghosts.peek().is_some_and(|(coord, _)| grid.layout().painter_key(*coord).unwrap() < cell.key) {
-                    quads.push(ghosts.next().unwrap().1);
-                    stats.batches += 1;
-                    page = None;
+fn append_span(batches: &mut Vec<WorldBatch>, span: &BandSpan, range: Range<usize>) {
+    if let Some(WorldBatch::TileBlock(key, _, _, Some(previous))) = batches.last_mut() && *key == span.chunk && previous.end == range.start {
+        previous.end = range.end;
+    } else {
+        batches.push(WorldBatch::TileBlock(span.chunk, span.rank, span.stats_index, Some(range)));
+    }
+}
+
+fn append_ghost(batches: &mut Vec<WorldBatch>, quads: &mut Vec<OrderedQuad>, quad: OrderedQuad, stats: &mut TilemapStats) {
+    let start = quads.len();
+    quads.push(quad);
+    stats.quads += 1;
+    if let Some(WorldBatch::Stream(previous, QuadBlend::Alpha, None)) = batches.last_mut() && previous.end == start {
+        previous.end += 1;
+    } else {
+        batches.push(WorldBatch::Stream(start..start + 1, QuadBlend::Alpha, None));
+        stats.batches += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_painter_spans_match_global_order_across_signed_chunk_seams() {
+        for layout in [GridLayout2D::Isometric, GridLayout2D::HexagonalPointyTop, GridLayout2D::HexagonalFlatTop] {
+            let mut expected = Vec::new();
+            let mut spans = Vec::new();
+            let mut blocks = HashMap::new();
+            let scene = TilemapSceneInstance::new();
+            for y in -2..2 {
+                for x in -2..2 {
+                    let chunk = ChunkKey { scene, layer: Entity::from_raw_u32(1).unwrap(), coord: [x, y], revision: 0 };
+                    let mut bands = Bands::default();
+                    for index in [0, 1, 8, 15, 16, 17, 45, 123, 244, 255] {
+                        let coord = CellCoord::from_chunk_index(chunk.coord, index).unwrap();
+                        let key = layout.painter_key(coord).unwrap();
+                        expected.push(key);
+                        bands.cells.push(BandCell { key, index, sample_index: 0, quad: OrderedQuad::world_solid([0.0; 3], [[0.0; 3]; 2], [1.0; 4]) });
+                    }
+                    bands.cells.sort_unstable_by_key(|cell| cell.key);
+                    spans.extend(bands.spans().map(|(order, range)| BandSpan { order, chunk, rank: None, stats_index: 0, range }));
+                    blocks.insert(chunk, bands);
                 }
-                let sample = samples[cell.sample_index].sample.as_deref();
-                let sample_page = sample.map(|sample| sample.gpu.binding_page);
-                if quads.len() == start || page.zip(sample_page).is_some_and(|(a, b)| a != b) { stats.batches += 1; }
-                page = sample_page.or(page);
-                sampling.count(sample);
-                if light && sample.is_some() && let Some(ranges) = lighting.as_deref_mut() {
-                    let index = quads.len();
-                    if let Some(last) = ranges.last_mut().filter(|last| last.rank == rank && last.quads.end == index) {
-                        last.quads.end += 1;
-                    } else { ranges.push(LitQuadRange { rank, quads: index..index + 1 }); }
-                }
-                quads.push(cell.quad);
             }
-        }
-        for (_, quad) in ghosts {
-            quads.push(*quad);
-            stats.batches += 1;
-        }
-        stats.sampling.add(sampling);
-        // Avoid allocating a new persistent buffer on each camera movement.
-        if cacheable && start < quads.len() && self.static_layers.get(&layer.entity).is_some_and(|cached| cached.visible == visible) {
-            let buffer = OrderedQuadBuffer::upload(stream.gpu, stream.textures, &quads[start..]);
-            stats.batches = previous_batches + buffer.batches();
-            stats.quads += buffer.len();
-            for (chunk, key) in self.chunk_stats[first_stat..].iter_mut().filter(|chunk| chunk.visible).zip(&visible) {
-                stats.uploaded_chunks += usize::from(chunk.uploaded(self.blocks[key].source.cells.len()));
-            }
-            quads.truncate(start);
-            self.static_layers.insert(layer.entity, CachedLayer { visible, buffer: Some(buffer) });
-            self.batches.push(WorldBatch::StaticLayer(layer.entity));
-        } else if start < quads.len() {
-            if cacheable { self.static_layers.insert(layer.entity, CachedLayer { visible, buffer: None }); }
-            stats.quads += quads.len() - start;
-            self.batches.push(WorldBatch::Stream(start..quads.len(), QuadBlend::Alpha, None));
+            expected.sort_unstable();
+            sort_spans(&mut spans);
+            let mut draws = Vec::new();
+            for span in spans { append_span(&mut draws, &span, span.range.clone()); }
+            let actual: Vec<_> = draws.into_iter().flat_map(|draw| {
+                let WorldBatch::TileBlock(chunk, _, _, Some(range)) = draw else { unreachable!() };
+                blocks[&chunk].cells[range].iter().map(|cell| cell.key)
+            }).collect();
+            assert_eq!(actual, expected, "{layout:?}");
         }
     }
 }

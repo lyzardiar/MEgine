@@ -25,6 +25,9 @@ pub(crate) use event_trigger::ordinary_trigger_focus_eligible;
 pub use event_trigger::{CanvasEventTriggerDiagnostic, CanvasEventTriggerRoute, CanvasEventTriggerTraceRow};
 #[path = "canvas_drag_input.rs"]
 mod drag_input;
+#[path = "canvas_tooltip.rs"]
+mod tooltip;
+pub use tooltip::CanvasTooltipState;
 use drag_input::TooltipInput;
 pub use drag_input::TooltipInputBoundary;
 pub(crate) use pointer::invalidation_reason as drag_receiver_invalidation;
@@ -187,6 +190,7 @@ pub struct CanvasRuntime {
     slider_rollbacks: Vec<(CanvasReceiver, f32)>,
     pub(crate) drag_drop: crate::canvas_drag_drop::CanvasDragDropSession,
     tooltip_input: TooltipInput,
+    tooltip: tooltip::TooltipRuntime,
     history: HashMap<Entity, ButtonHistory>,
     cancels: Vec<CanvasPointerEvent>,
     new_diagnostics: Vec<CanvasDiagnostic>,
@@ -298,7 +302,7 @@ impl CanvasRuntime {
     /// Install the main Game view before callbacks, including before its first layout.
     pub fn prepare_script_view(&mut self, world: &mut World, view: CanvasView, screen: Option<std::sync::Arc<CanvasScreenPlan>>) {
         if !view.is_main_game() { return; }
-        let view = screen.as_ref().map_or(view, |plan| CanvasView { layout_in_target_pixels: view.layout_in_target_pixels, ..plan.view(view.id, view.viewport) });
+        let view = screen.as_ref().map_or(view, |plan| CanvasView { layout_in_target_pixels: view.layout_in_target_pixels, safe_insets: view.safe_insets, orientation: view.orientation, ..plan.view(view.id, view.viewport) });
         let previous = self.prepared_script_view.as_ref().map(|(view, _)| *view).or_else(|| self.frame.view().filter(|view| view.is_main_game()));
         let previous_viewport = self.script_viewport.or_else(|| self.frame.view().filter(|view| view.is_main_game()).map(|view| view.viewport));
         if previous.is_none_or(|old| old.id != view.id || old.layout_in_target_pixels != view.layout_in_target_pixels) || previous_viewport != Some(view.viewport) || !view.viewport.is_valid() {
@@ -337,7 +341,7 @@ impl CanvasRuntime {
     }
 
     pub fn layout_screen_view(&mut self, world: &mut World, view: CanvasView, plan: std::sync::Arc<CanvasScreenPlan>) -> &CanvasFrame {
-        let view = CanvasView { layout_in_target_pixels: view.layout_in_target_pixels, ..plan.view(view.id, view.viewport) };
+        let view = CanvasView { layout_in_target_pixels: view.layout_in_target_pixels, safe_insets: view.safe_insets, orientation: view.orientation, ..plan.view(view.id, view.viewport) };
         self.frame.screen = Some(plan);
         self.relayout(world, view);
         self.publish_script_scrolls_before_input(world);
@@ -362,6 +366,9 @@ impl CanvasRuntime {
             && self.script_viewport.is_none_or(|viewport| viewport == view.viewport);
         if publishes_coordinates && self.frame.view().is_none_or(|old| old.id != view.id || old.viewport != view.viewport || old.layout_in_target_pixels != view.layout_in_target_pixels) {
             me_script::ScriptCanvasCoordinates::invalidate(world);
+        }
+        if !self.visual_subpass && self.frame.view().is_some_and(|old| old.viewport != view.viewport || old.safe_insets != view.safe_insets || old.orientation != view.orientation) {
+            self.tooltip_require_move();
         }
         let trigger_boundary = route_triggers && self.begin_trigger_layout(view);
         let old_id = self.frame.view().map_or(view.id, |old| old.id);
@@ -428,6 +435,7 @@ impl CanvasRuntime {
             self.inputs.blur(world);
         }
         self.refresh_standard_controls(world);
+        self.advance_tooltip(world, 0.0);
         if !self.nav.paused && let Some(entity) = self.focused_entity() && world.get::<me_scene::UiScrollbar>(entity).is_some()
             && !self.frame.focusable(world, entity)
         { self.clear_focus(world); }

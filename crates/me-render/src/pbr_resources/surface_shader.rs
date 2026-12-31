@@ -7,7 +7,7 @@ use me_gpu::{GpuDevice, wgpu};
 use std::{collections::HashMap, sync::{Arc, Mutex, MutexGuard, OnceLock}};
 
 type ShaderKey = [u8; 32];
-type Variant = (bool, ForwardMode, bool);
+type Variant = (bool, ForwardMode, bool, bool);
 type Attempt = Arc<OnceLock<Result<Arc<DebugPipeline>, String>>>;
 
 struct Shader {
@@ -44,10 +44,9 @@ pub(crate) struct SurfaceView<'a> {
 }
 
 impl SurfaceView<'_> {
-    pub(crate) fn packet(&mut self, gpu: &GpuDevice, forward: &ForwardPipelines, entity: Entity, msaa: bool, mode: ForwardMode, skinned: bool) -> Option<usize> {
+    pub(crate) fn packet(&mut self, gpu: &GpuDevice, forward: &ForwardPipelines, entity: Entity, variant: Variant) -> Option<usize> {
         let program = self.assignments.get(&entity)?;
         let key = program.key();
-        let variant = (msaa, mode, skinned);
         *self.slots.entry((key, variant)).or_insert_with(|| {
             let shader = self.shaders.entry(key).or_insert_with(|| Shader { program: Arc::clone(program), module: None, variants: HashMap::new() });
             let attempt = shader.variants.entry(variant).or_insert_with(|| {
@@ -74,8 +73,8 @@ fn compile(gpu: &GpuDevice, forward: &ForwardPipelines, key: ShaderKey, program:
         label: Some("me-render-custom-surface"),
         source: wgpu::ShaderSource::Wgsl(pbr_forward_with_surface(gpu.caps.backend, program, forward.preview).into()),
     }));
-    let (msaa, mode, skinned) = variant;
-    let pipeline = forward.create(gpu, shader, msaa, mode, skinned, "me-render-custom-surface");
+    let (msaa, mode, skinned, receiver) = variant;
+    let pipeline = forward.create(gpu, shader, msaa, mode, skinned, receiver, "me-render-custom-surface");
     let (internal, oom, validation) = (internal.pop(), oom.pop(), validation.pop());
     let publish = async move {
         let errors = [internal.await, oom.await, validation.await];
@@ -110,7 +109,7 @@ mod tests {
         assert!(attempt.set(Err("pipeline rejected".into())).is_ok());
         let shader = |program, variants| Shader { program, module: None, variants };
         let surfaces = SurfacePipelines { shaders: Mutex::new(HashMap::from([
-            (key, shader(program, HashMap::from([((false, ForwardMode::Opaque, false), attempt)]))),
+            (key, shader(program, HashMap::from([((false, ForwardMode::Opaque, false, false), attempt)]))),
             (other_key, shader(other, HashMap::new())),
         ])) };
 

@@ -48,6 +48,56 @@ fn surface_graph_samples_bound_layers_and_updates_time_without_replacing_the_pro
 }
 
 #[test]
+fn material_graph_fresnel_shades_mesh_view_angle_in_perspective_and_orthographic_cameras() {
+    use crate::{DebugViewMode, pipeline_asset::AntiAliasingMode};
+    use me_asset::surface_shader::graph::{Graph, Kind, Link, Node, compile_graph};
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let nodes = [Kind::Fresnel, Kind::Rgb, Kind::Pbr].into_iter().enumerate().map(|(i, kind)| Node { id: i as u32 + 1, at: [0.0; 2], kind }).collect();
+    let links = [(1, 2, 0), (1, 2, 1), (1, 2, 2), (2, 3, 0)].into_iter().map(|(from, to, input)| Link { from, to, input }).collect();
+    let program = Arc::new(compile_graph(&Graph { nodes, links }).unwrap().program);
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.debug_mode = DebugViewMode::Albedo;
+    scene.dir_light = None;
+    scene.point_lights.clear();
+    scene.pipeline.cas_sharpness = 0.0;
+    scene.env.ssao_enabled = false;
+    scene.env.tone_mapping = false;
+    scene.env.background_enabled = false;
+    let draw = &mut scene.draws[0];
+    draw.mesh_id = 5;
+    draw.entity = me_ecs::World::new().spawn_empty().id();
+    draw.dynamic_occlusion = false;
+    draw.tex_extra[3] = 1.0; // Double-sided.
+    scene.surface_shaders = Some(Arc::new(crate::extract::SurfaceShaderAssignments::from([(draw.entity, program)])));
+    let center = ((SIZE[0] * (SIZE[1] / 2) + SIZE[0] / 2) * 4) as usize;
+    let mut render = |scene: &mut ExtractedScene, angle: f32| {
+        scene.draws[0].model = Mat4::from_translation(Vec3::NEG_Z * 3.0) * Mat4::from_rotation_y(angle);
+        renderer.render_urp_frame(scene, FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format }, None, None).unwrap().unwrap();
+        let pixels = output.readback_rgba8(&gpu).unwrap();
+        <[u8; 4]>::try_from(&pixels[center..center + 4]).unwrap()
+    };
+    for camera in [
+        crate::ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 40.0, 1.5, 0.05, 20.0),
+        crate::ExtractedCamera::from_pose_ortho(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 1.0, 1.5),
+    ] {
+        scene.camera = camera;
+        scene.camera.clear_color = [1.0, 0.0, 0.0, 1.0];
+        for aa in [AntiAliasingMode::Disabled, AntiAliasingMode::Msaa4x] {
+            if aa == AntiAliasingMode::Msaa4x && (!gpu.caps.supports_msaa_4x || gpu.caps.is_software) { continue; }
+            scene.pipeline.anti_aliasing = aa;
+            let front = render(&mut scene, 0.0);
+            let angled = render(&mut scene, std::f32::consts::FRAC_PI_3);
+            let back = render(&mut scene, std::f32::consts::PI);
+            assert!(front[..3].iter().all(|&value| value <= 8), "{front:?}");
+            assert!(angled[..3].iter().all(|&value| (64..=224).contains(&value)), "{angled:?}");
+            assert!(back[..3].iter().all(|&value| value <= 8), "{back:?}");
+        }
+    }
+}
+
+#[test]
 fn custom_surface_variants_render_distinct_tints_and_restore_builtin() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
     let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);

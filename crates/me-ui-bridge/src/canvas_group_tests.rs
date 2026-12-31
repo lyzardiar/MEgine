@@ -344,3 +344,105 @@ fn canvas_group_disabled_explicit_target_is_live_and_reenabled_default_does_not_
     let out = runtime.route_nav_input(&mut world, &CanvasNavInput { keys_just_pressed: vec![KeyCode::Tab], ..Default::default() });
     assert_eq!(out.focused_entity, Some(source));
 }
+
+#[test]
+fn tooltip_hover_delay_warm_switch_and_pointer_cancellation() {
+    use me_scene::UiTooltipTrigger;
+    let mut world = World::new();
+    let root = canvas(&mut world);
+    let first = button(&mut world, root, 0, [0.0, 0.0]);
+    let second = button(&mut world, root, 1, [120.0, 0.0]);
+    for (entity, label) in [(first, "First"), (second, "Second")] {
+        world.entity_mut(entity).insert(UiTooltipTrigger { text: label.into(), ..Default::default() });
+    }
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    layout(&mut runtime, &mut world);
+    let source = |entity| CanvasReceiver { entity, canvas: root };
+    let first_pos = [10.0, 10.0];
+    let second_pos = [130.0, 10.0];
+    let blank = [230.0, 10.0];
+    pointer(&mut runtime, &mut world, PointerAction::Move, first_pos);
+    runtime.advance_tooltip(&world, 499.0);
+    assert_eq!(runtime.tooltip_state(), CanvasTooltipState::Pending { source: source(first), elapsed_ms: 499.0 });
+    let moved = [11.0, 10.0];
+    pointer(&mut runtime, &mut world, PointerAction::Move, moved);
+    runtime.advance_tooltip(&world, 1.0);
+    assert_eq!(runtime.tooltip_state(), CanvasTooltipState::Open { source: source(first), anchor: moved });
+
+    pointer(&mut runtime, &mut world, PointerAction::Move, blank);
+    runtime.advance_tooltip(&world, 299.0);
+    assert_eq!(runtime.tooltip_state(), CanvasTooltipState::WarmGrace { remaining_ms: 1.0 });
+    pointer(&mut runtime, &mut world, PointerAction::Move, second_pos);
+    assert_eq!(runtime.tooltip_state(), CanvasTooltipState::Open { source: source(second), anchor: second_pos });
+    pointer(&mut runtime, &mut world, PointerAction::Move, blank);
+    runtime.advance_tooltip(&world, 300.0);
+    pointer(&mut runtime, &mut world, PointerAction::Move, first_pos);
+    assert_eq!(runtime.tooltip_state(), CanvasTooltipState::Pending { source: source(first), elapsed_ms: 0.0 });
+
+    click(&mut runtime, &mut world, first_pos);
+    runtime.advance_tooltip(&world, 500.0);
+    assert_eq!(runtime.tooltip_state(), CanvasTooltipState::Hidden);
+    pointer(&mut runtime, &mut world, PointerAction::Move, second_pos);
+    runtime.advance_tooltip(&world, 500.0);
+    runtime.route_pointer(&mut world, CanvasPointerSample { pointer_id: 1, action: PointerAction::Press(Left), position: Some(second_pos), time: 0 });
+    runtime.route_pointer(&mut world, CanvasPointerSample { pointer_id: 1, action: PointerAction::Release(Left), position: Some(second_pos), time: 1 });
+    runtime.advance_tooltip(&world, 500.0);
+    assert_eq!(runtime.tooltip_state(), CanvasTooltipState::Hidden);
+
+    pointer(&mut runtime, &mut world, PointerAction::Move, first_pos);
+    runtime.advance_tooltip(&world, 500.0);
+    runtime.layout_frame(&mut world, CanvasView::new(1, CanvasViewport::from_target(500, 300, 1.0), None));
+    assert_eq!(runtime.tooltip_state(), CanvasTooltipState::Hidden);
+}
+
+#[test]
+fn tooltip_relayout_hands_off_open_but_restarts_pending_delay() {
+    let mut world = World::new();
+    let root = canvas(&mut world);
+    let first = button(&mut world, root, 0, [0.0; 2]);
+    let second = button(&mut world, root, 1, [120.0, 0.0]);
+    for entity in [first, second] {
+        world.entity_mut(entity).insert(me_scene::UiTooltipTrigger { text: "Hover".into(), ..Default::default() });
+    }
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    layout(&mut runtime, &mut world);
+    let anchor = [10.0; 2];
+    pointer(&mut runtime, &mut world, PointerAction::Move, anchor);
+    runtime.advance_tooltip(&world, 499.0);
+    world.get_mut::<RectTransform>(second).unwrap().anchored_position[0] = 0.0;
+    layout(&mut runtime, &mut world);
+    assert_eq!(runtime.tooltip_state(), CanvasTooltipState::Pending { source: CanvasReceiver { entity: second, canvas: root }, elapsed_ms: 0.0 });
+    runtime.advance_tooltip(&world, 500.0);
+    world.get_mut::<RectTransform>(second).unwrap().anchored_position[0] = 120.0;
+    layout(&mut runtime, &mut world);
+    assert_eq!(runtime.tooltip_state(), CanvasTooltipState::Open { source: CanvasReceiver { entity: first, canvas: root }, anchor });
+    world.entity_mut(first).remove::<me_scene::UiTooltipTrigger>();
+    layout(&mut runtime, &mut world);
+    assert_eq!(runtime.tooltip_state(), CanvasTooltipState::Hidden);
+}
+
+#[test]
+fn safe_area_insets_use_window_pixels_and_nested_components_only_inset_once() {
+    let mut world = World::new();
+    let root = canvas(&mut world);
+    let stretch = RectTransform { anchor_min: [0.0; 2], anchor_max: [1.0; 2], size_delta: [0.0; 2], ..Default::default() };
+    let outer = world.spawn((ParentEntity(root), stretch, me_scene::UiSafeArea::default())).id();
+    let inner = world.spawn((ParentEntity(outer), stretch, me_scene::UiSafeArea::default())).id();
+    let mut runtime = CanvasRuntime::default();
+    let viewport = CanvasViewport { window_slot: me_ui::UiRect { x: 12.0, y: 8.0, width: 800.0, height: 600.0 },
+        ..CanvasViewport::from_target(400, 300, 2.0) };
+    let view = CanvasView::new(1, viewport, None);
+    runtime.layout_frame(&mut world, view);
+    assert_eq!(runtime.frame().node(inner).unwrap().target_rect, viewport.target_rect());
+    let insets = SafeAreaInsets { left: 80.0, top: 60.0, right: 40.0, bottom: 20.0 };
+    runtime.layout_frame(&mut world, view.with_safe_area(insets, ScreenOrientation::LandscapeLeft));
+    for entity in [outer, inner] {
+        let rect = runtime.frame().node(entity).unwrap().target_rect;
+        let actual = [rect.x, rect.y, rect.width, rect.height];
+        assert!(actual.into_iter().zip([40.0, 30.0, 340.0, 260.0]).all(|(value, expected)| (value - expected).abs() < 0.01), "{actual:?}");
+    }
+    assert_eq!(world.get::<RectTransform>(outer), Some(&stretch));
+    assert_eq!(world.get::<RectTransform>(inner), Some(&stretch));
+}

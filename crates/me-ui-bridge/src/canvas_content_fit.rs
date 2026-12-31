@@ -177,6 +177,9 @@ impl CanvasAutoLayout {
                 children: Vec::new(), item: LayoutItem { flexible: overrides.flexible, authored_size: authored, ..Default::default() },
                 fallback: LayoutMeasure::default(), driver: None, slot: None, placed: empty_rect(), local: empty_rect(),
                 height: PreparedHeight::Known(0.0), aspect: None,
+                safe_area: world.get::<me_scene::UiSafeArea>(entity).copied().filter(|value| value.enabled),
+                aligned: parent.is_none_or(|index| nodes[index].aligned) && rect.is_none_or(|rect| rect.rotation_degrees % 360.0 == 0.0),
+                origin: [0.0; 2], plane_scale: [1.0; 2], local_scale: crate::canvas::rect_local_scale(world, entity).to_array(),
             };
             let parent_node = parent.map(|parent| &nodes[parent]);
             node.height = aspect::baseline_height(&node, parent_node, root);
@@ -280,6 +283,11 @@ struct SolveNode {
     local: CanvasRect,
     height: PreparedHeight,
     aspect: Option<AspectSolve>,
+    safe_area: Option<me_scene::UiSafeArea>,
+    aligned: bool,
+    origin: [f32; 2],
+    plane_scale: [f32; 2],
+    local_scale: [f32; 2],
 }
 
 impl SolveNode {
@@ -327,7 +335,14 @@ struct SolveGroup {
 }
 
 fn arrange_node(nodes: &mut [SolveNode], index: usize, axis: usize, root: CanvasRoot) {
-    let parent = nodes[index].parent.map_or(root.local_rect, |parent| nodes[parent].local);
+    let parent_node = nodes[index].parent.map(|parent| &nodes[parent]);
+    let mut parent = parent_node.map_or(root.local_rect, |parent| parent.local);
+    let [origin, scale] = parent_node.map_or([0.0, 1.0], |parent| [parent.origin[axis], parent.plane_scale[axis]]);
+    if let Some(settings) = nodes[index].safe_area && let Some(safe) = root.safe_area
+        && parent_node.is_some_and(|parent| parent.aligned) {
+        let interval = crate::canvas_safe_area::safe_parent_axis(range(parent, axis), safe, settings, axis, origin, scale);
+        set_range(&mut parent, axis, interval);
+    }
     let node = &mut nodes[index];
     let interval = if index == 0 {
         if let Some(size) = node.fitted(axis) {
@@ -347,6 +362,10 @@ fn arrange_node(nodes: &mut [SolveNode], index: usize, axis: usize, root: Canvas
         around_pivot(0.0, interval[1] - interval[0], node.rect.unwrap().pivot[axis])
     };
     set_range(&mut node.local, axis, local);
+    if index != 0 {
+        node.origin[axis] = node.rect.map_or(origin, |_| origin + scale * (interval[0] - local[0]));
+        node.plane_scale[axis] = scale * node.rect.map_or(1.0, |_| node.local_scale[axis]);
+    }
     if let Some(group) = nodes[index].group.take() {
         nodes[index].group = Some(arrange_group(nodes, index, group, axis));
     }

@@ -14,11 +14,15 @@ pub(super) struct UrpPacketParams<'a> {
     pub(super) msaa_4x: bool,
     #[cfg(feature = "surface-shader")]
     pub(super) transparent_msaa: bool,
+    #[cfg(feature = "surface-shader")]
+    pub(super) decal_receivers: bool,
     pub(super) depth_view: bool,
     pub(super) individual_draws: bool,
     pub(super) geometry_evidence: bool,
     pub(super) cascade_vps: &'a [[[f32; 4]; 4]],
     pub(super) local_shadow_matrices: &'a LocalShadowMatrices,
+    pub(super) shadow_layers: [u32; MAX_LOCAL_SHADOWS],
+    pub(super) sun_layers: u32,
     pub(super) hiz_eligible: bool,
     pub(super) cpu_occlusion_active: bool,
     #[cfg(feature = "surface-shader")]
@@ -35,6 +39,24 @@ pub(super) struct PreparedUrpPackets {
     pub(super) shadow_views: u32,
 }
 
+fn shadow_views_for_layer(receiver: u32, sun: u32, local: [u32; MAX_LOCAL_SHADOWS]) -> u64 {
+    let cascades = if receiver & sun != 0 { (1 << MAX_CSM_CASCADES) - 1 } else { 0 };
+    local.iter().enumerate().filter(|(_, mask)| receiver & **mask != 0).fold(cascades, |views, (slot, _)| {
+        views | (((1 << LOCAL_SHADOW_FACES) - 1) << (MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES))
+    })
+}
+
+#[test]
+fn cpu_shadow_layers_filter_cascades_and_local_faces() {
+    let mut local = [0; MAX_LOCAL_SHADOWS];
+    local[0] = 1 << 3;
+    local[2] = (1 << 31) | (1 << 3);
+    assert_eq!(shadow_views_for_layer(1, 1, local), 0b1111);
+    assert_eq!(shadow_views_for_layer(1 << 3, 1, local), (0b111111 << 4) | (0b111111 << 16));
+    assert_eq!(shadow_views_for_layer(1 << 31, 1, local), 0b111111 << 16);
+    assert_eq!(shadow_views_for_layer(1 << 6, 1, local), 0);
+}
+
 impl SceneRenderer {
     pub(super) fn prepare_urp_packets(&mut self, params: UrpPacketParams<'_>) -> Option<PreparedUrpPackets> {
         let UrpPacketParams {
@@ -48,11 +70,15 @@ impl SceneRenderer {
             msaa_4x,
             #[cfg(feature = "surface-shader")]
             transparent_msaa,
+            #[cfg(feature = "surface-shader")]
+            decal_receivers,
             depth_view,
             individual_draws,
             geometry_evidence,
             cascade_vps,
             local_shadow_matrices,
+            shadow_layers,
+            sun_layers,
             hiz_eligible,
             cpu_occlusion_active,
             #[cfg(feature = "surface-shader")]
@@ -81,6 +107,7 @@ impl SceneRenderer {
         let preview = self.skin_meshes.begin_view(draws);
         let frustum = Frustum::camera(view_proj_mat, scene.debug_mode);
         let shadow_views = self.shadow_masks.begin_view(cascade_vps, local_shadow_matrices, draw_count);
+        let shadow_layer_masks: [u64; 32] = std::array::from_fn(|layer| shadow_views_for_layer(1 << layer, sun_layers, shadow_layers));
         let (mut culled_meshes, mut cpu_occluded, mut culled_shadow_instances) = (0, 0, 0);
         // Truncated frame-debugger replays must also be able to inspect the geometry behind an occluder.
         let hidden = (cpu_occlusion_active && scene.debug_mode == crate::DebugViewMode::Lit && !individual_draws).then(|| {
@@ -130,7 +157,7 @@ impl SceneRenderer {
                     } else { bounds };
                     #[cfg(not(all(feature = "anim", feature = "assets")))]
                     let shadow_bounds = bounds;
-                    let mask = self.shadow_masks.mask(draw_index, shadow_bounds);
+                    let mask = self.shadow_masks.mask(draw_index, shadow_bounds) & shadow_layer_masks[scene.receiver_layer_3d(d.entity).trailing_zeros() as usize];
                     culled_shadow_instances += (shadow_views - mask.count_ones()) as usize;
                     mask
                 }) };
@@ -150,7 +177,7 @@ impl SceneRenderer {
                     uv_st: d.uv_scale_offset,
                     flags: d.render_flags,
                     tex_extra: d.tex_extra,
-                    skin_info,
+                    skin_info: [skin_info[0], skin_info[1], skin_info[2], scene.receiver_layer_3d(d.entity)],
                 });
                 #[cfg(feature = "editor-gizmos")]
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
@@ -185,7 +212,7 @@ impl SceneRenderer {
                                     ForwardMode::opaque(d.tex_extra[3] > 0.5, msaa_4x && d.tex_extra[2] > 0.001)
                                 };
                                 let multisampled = if transparent { transparent_msaa } else { msaa_4x };
-                                view.packet(&self.gpu, &pipelines.forward, d.entity, multisampled, mode, skin_mesh.is_some())
+                                view.packet(&self.gpu, &pipelines.forward, d.entity, (multisampled, mode, skin_mesh.is_some(), decal_receivers && !transparent))
                             })
                         }
                         #[cfg(not(feature = "surface-shader"))]

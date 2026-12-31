@@ -21,6 +21,8 @@ use std::sync::Arc;
 const SCRIPT_CALLBACKS: bool = cfg!(any(not(target_arch = "wasm32"), feature = "script"));
 
 mod canvas;
+mod canvas_safe_area;
+pub use me_ui::safe_area::{SafeAreaInsets, ScreenOrientation};
 pub mod canvas_a11y;
 mod canvas_actions;
 mod canvas_controls;
@@ -106,7 +108,7 @@ pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, Canv
 pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
 mod canvas_drag_drop;
 pub use canvas_drag_drop::{CanvasDragCancel, CanvasDragCapture, CanvasDragCounters, CanvasDragDispatch, CanvasDragEvent, CanvasDragPhase, CanvasDragStatus, CanvasDropOutcome, DropZoneVisualOverride};
-pub use canvas_input::{CanvasEventTriggerDiagnostic, CanvasEventTriggerRoute, CanvasEventTriggerTraceRow, TooltipInputBoundary};
+pub use canvas_input::{CanvasEventTriggerDiagnostic, CanvasEventTriggerRoute, CanvasEventTriggerTraceRow, CanvasTooltipState, TooltipInputBoundary};
 #[cfg(feature = "devtools-probes")]
 pub mod canvas_stack_probe;
 #[cfg(all(not(target_arch = "wasm32"), feature = "legacy-scene-import"))]

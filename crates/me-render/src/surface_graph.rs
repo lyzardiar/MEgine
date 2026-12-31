@@ -13,7 +13,7 @@ fn sample(slot: Slot, uv: &str) -> String {
 }
 
 pub(crate) fn forward_hook(graph: &GraphProgram, preview: bool) -> String {
-    let body = graph.body("uv", "globals.surface_time", |slot, uv| if preview { slot.reference(uv) } else { sample(slot, uv) });
+    let body = graph.body_with_normal_dot_view("uv", "globals.surface_time", "normal_dot_view", |slot, uv| if preview { slot.reference(uv) } else { sample(slot, uv) });
     let output = match graph.output() {
         GraphOutput::Tint(color) => format!("tint_channels({color})"),
         GraphOutput::Pbr { base, metallic, roughness, normal, emission, occlusion } => {
@@ -22,5 +22,5 @@ pub(crate) fn forward_hook(graph: &GraphProgram, preview: bool) -> String {
                 normal.unwrap_or(vector), emission.unwrap_or(vector), occlusion.unwrap_or("-1.0"))
         }
     };
-    format!("fn me_surface_graph(uv: vec2<f32>, me_obj: GpuDrawObject) -> SurfaceChannels {{\n{body}    return {output};\n}}\n")
+    format!("fn me_surface_graph(uv: vec2<f32>, me_obj: GpuDrawObject, normal_dot_view: f32) -> SurfaceChannels {{\n{body}    return {output};\n}}\n")
 }

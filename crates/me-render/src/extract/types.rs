@@ -364,6 +364,10 @@ pub struct SceneEnvironment {
     pub dof: crate::DofSettings,
     #[serde(default, skip_serializing_if = "crate::MotionBlurSettings::is_default")]
     pub motion_blur: crate::MotionBlurSettings,
+    #[serde(default, skip_serializing_if = "crate::ColorGradingSettings::is_default")]
+    pub color_grading: crate::ColorGradingSettings,
+    #[serde(default, skip_serializing_if = "crate::VignetteSettings::is_default")]
+    pub vignette: crate::VignetteSettings,
 }
 
 fn default_enabled() -> bool { true }
@@ -408,6 +412,8 @@ impl Default for SceneEnvironment {
             ssao_radius: 0.35,
             dof: crate::DofSettings::default(),
             motion_blur: crate::MotionBlurSettings::default(),
+            color_grading: crate::ColorGradingSettings::default(),
+            vignette: crate::VignetteSettings::default(),
         }
     }
 }
@@ -447,5 +453,15 @@ mod environment_tests {
         let night = SceneEnvironment { emissive_scale: 1.25, ..env };
         let night = ron::from_str::<SceneEnvironment>(&ron::to_string(&night).unwrap()).unwrap();
         assert_eq!(night.draw_emissive(emissive), [0.3125, 0.625, 2.5, 17.0]);
+    }
+
+    #[cfg(feature = "ron-format")]
+    #[test]
+    fn scene_env_color_grading_and_vignette_omitted_when_default() {
+        let env = SceneEnvironment::default();
+        let text = ron::to_string(&env).unwrap();
+        assert!(!text.contains("color_grading"));
+        assert!(!text.contains("vignette"));
+        assert_eq!(ron::from_str::<SceneEnvironment>(&text).unwrap(), env);
     }
 }

@@ -8,6 +8,7 @@ use me_scene::{CanvasBindingSlot, ScrollRect, UiCanvas, UiInputField};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CanvasControlIssue {
     InvalidMaskPadding,
+    SafeAreaOnCanvasRoot,
     EmptyMask,
     ScrollContentUnassigned,
     InvalidScrollViewport(me_scene::CanvasBindingError),

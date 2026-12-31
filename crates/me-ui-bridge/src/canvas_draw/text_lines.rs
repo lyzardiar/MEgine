@@ -1,4 +1,4 @@
-//! Paint whole-text lines from the glyph layout already used by this draw. These
+//! Paint text decorations from the glyph layout already used by this draw. These
 //! quads inherit the text's clip, projection, source, masks and Canvas effects.
 use super::*;
 use crate::CanvasRichTextPaint;
@@ -12,9 +12,11 @@ struct Ink {
     color: [f32; 4],
     size: f32,
     link_thickness: Option<f32>,
+    underline: bool,
+    strikethrough: bool,
 }
 
-fn ink_at(rich: CanvasRichTextPaint<'_>, run: TextRun<'_>, scalar: usize) -> Option<Ink> {
+fn ink_at(rich: CanvasRichTextPaint<'_>, base: Ink, scalar: usize) -> Option<Ink> {
     let parsed = &rich.layout.parsed;
     let sprites = parsed.inline_sprites();
     let slot = sprites.partition_point(|sprite| sprite.logical_index < scalar);
@@ -24,25 +26,26 @@ fn ink_at(rich: CanvasRichTextPaint<'_>, run: TextRun<'_>, scalar: usize) -> Opt
     let index = styles.partition_point(|style| style.byte_range.end <= offset);
     let style = styles.get(index).filter(|style| style.byte_range.contains(&offset)).map(|r| r.style).unwrap_or_default();
     let glyph = RichTextGlyph { char_range: scalar..scalar + 1, color: style.color };
-    let color = rich.glyph_color(&glyph, glyph.authored_color(run.color), run.color);
+    let color = rich.glyph_color(&glyph, glyph.authored_color(base.color), base.color);
     let links = parsed.links();
     let index = links.partition_point(|link| link.char_range.end <= scalar);
     let linked = rich.underline() && links.get(index).is_some_and(|link| link.char_range.contains(&scalar));
-    Some(Ink { color, size: style.size.unwrap_or(run.font_size), link_thickness: linked.then_some(rich.layout.thickness) })
+    // When the component underline is off, the link pass paints this range.
+    Some(Ink { color, size: style.size.unwrap_or(base.size), link_thickness: linked.then_some(rich.layout.thickness),
+        underline: base.underline || style.underline && !linked, strikethrough: base.strikethrough || style.strikethrough })
 }
 
 // Coalesce adjacent visual advances of equal style, including ligatures and
 // right-to-left runs. Inline sprites leave a gap. An ellipsis has no source span.
-fn spans(run: TextRun<'_>, rich: Option<CanvasRichTextPaint<'_>>, line: usize, rect: UiRect,
+fn spans(base: Ink, rich: Option<CanvasRichTextPaint<'_>>, line: usize, rect: UiRect,
     advances: &[CharSpan], mut paint: impl FnMut(f32, f32, Ink)) {
-    let base = Ink { color: run.color, size: run.font_size, link_thickness: None };
     let Some(rich) = rich else { paint(rect.x, rect.x + rect.width, base); return };
     let mut pending: Option<(f32, f32, Ink)> = None;
     for span in advances {
         let left = rect.x + span.leading.min(span.trailing).max(0.0);
         let right = rect.x + span.leading.max(span.trailing).min(rect.width);
         if right <= left { continue; }
-        let Some(ink) = ink_at(rich, run, span.index) else { continue };
+        let Some(ink) = ink_at(rich, base, span.index) else { continue };
         if let Some((x, end, old)) = &mut pending
             && ink == *old && left <= *end + 0.001 && right >= *x - 0.001 {
             *x = (*x).min(left);
@@ -62,8 +65,9 @@ impl CanvasFrame {
     pub(super) fn emit_text_lines(&self, world: &World, engine: &mut TextEngine, command: &CanvasDrawCommand<'_>,
         mut emit: impl FnMut(UiRect, [f32; 4])) {
         let Some(text) = command.font_entity().and_then(|owner| world.get::<UiText>(owner)) else { return };
-        if !text.underline && !text.strikethrough { return; }
         let CanvasPrimitive::Text { rich, .. } = command.primitive else { return };
+        if !text.underline && !text.strikethrough && !rich.is_some_and(|rich| rich.layout.parsed.styles().iter()
+            .any(|run| run.style.underline || run.style.strikethrough)) { return; }
         let Some((run, layout, edit, geometry)) = self.command_text_run(command) else { return };
         if run.text.is_empty() || !run.font_size.is_finite() || run.font_size <= 0.0 { return; }
         let visible = rich.is_some_and(|r| r.layout.visible.is_some());
@@ -75,9 +79,10 @@ impl CanvasFrame {
             engine.shape_canvas_text(run.text, run.font_size, run.font, style, Some(run.rect.width), edit)
         };
         let scale = geometry.map_or(1.0, |g| g.scale[1]);
+        let base = Ink { color: run.color, size: run.font_size, link_thickness: None, underline: text.underline, strikethrough: text.strikethrough };
         shaped.visit_canvas_lines(run, shaping, |line, bounds, baseline, advances| {
             if !(bounds.height > 0.0 && baseline.is_finite()) { return; }
-            spans(run, rich, line, bounds, advances, |left, right, ink| {
+            spans(base, rich, line, bounds, advances, |left, right, ink| {
                 if ink.color[3] <= 0.0 { return; }
                 let mut rule = |offset: f32, thickness: f32| {
                     let height = thickness.min(bounds.height);
@@ -95,11 +100,11 @@ impl CanvasFrame {
                 };
                 // Font-relative placement follows nested size spans and Auto Size.
                 let thickness = (ink.size / 16.0).max(1.0);
-                if text.underline {
+                if ink.underline {
                     if let Some(link) = ink.link_thickness { rule(1.0, link / scale); }
                     else { rule(ink.size * 0.08, thickness); }
                 }
-                if text.strikethrough { rule(-ink.size * 0.30, thickness); }
+                if ink.strikethrough { rule(-ink.size * 0.30, thickness); }
             });
         });
     }

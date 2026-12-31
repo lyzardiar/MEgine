@@ -55,13 +55,20 @@ pub mod post_fx;
 pub mod decal;
 pub use decal::{DecalProjector, ExtractedDecal, project_decal_uv};
 pub mod post_fx_settings;
-pub use post_fx_settings::{DofSettings, MotionBlurSettings, compute_dof_coc, compute_reprojected_velocity};
+pub use post_fx_settings::{
+    ColorGradingGpuUniforms, ColorGradingSettings, DofSettings, MotionBlurSettings,
+    PostProcessVolume3D, PostProcessVolumeShape, VignetteSettings, apply_color_grading_cpu,
+    apply_vignette_cpu, compute_dof_coc, compute_reprojected_velocity,
+    evaluate_post_process_volumes,
+};
 pub mod reflection_probe;
 pub mod primitives;
 #[cfg(all(feature = "vfx", feature = "assets"))]
 pub mod particle_2d_assets;
 #[cfg(feature = "vfx")]
 pub mod particle_2d_frame;
+#[cfg(feature = "vfx")]
+pub mod particle_gpu_2d;
 #[cfg(feature = "vfx")]
 pub mod particle_3d_frame;
 #[cfg(feature = "assets")]
@@ -99,7 +106,7 @@ pub use camera_stack_2d::*;
 pub use extract::{
     display_transform, extract_scene_system, AuthoritativeScene, Camera3D, CameraClearFlags, CameraProjection, DebugViewMode, DirectionalLight, ExtractedCamera,
     ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
-    PointLight, SceneEnvironment, ShadowCastingMode,
+    PointLight, RenderTargetLayers3D, SceneEnvironment, ShadowCastingMode,
 };
 pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget, GeometryFrameStats, World2dDraw};
 pub use frame_camera::FrameCamera;

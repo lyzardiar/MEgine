@@ -26,12 +26,23 @@ struct FrameGlobals {
     surface_time: f32,
     emissive_scale: f32,
     extra_reflection_probes: array<vec4<f32>, 3>,
+    dof_params: vec4<f32>,
+    prev_view_proj: mat4x4<f32>,
+    motion_blur_params: vec4<f32>,
+    light_layer_masks: vec4<u32>,
+    color_grading_params: vec4<f32>,
+    color_grading_lift: vec4<f32>,
+    color_grading_gamma: vec4<f32>,
+    color_grading_gain: vec4<f32>,
+    vignette_params: vec4<f32>,
+    vignette_color: vec4<f32>,
 };
 struct GpuLocalLight {
     pos_range: vec4<f32>,
     color_intensity: vec4<f32>,
     dir_scale: vec4<f32>, // spot direction and cone scale, or point shadow weight in x with zero scale
     offset_shadow: vec4<f32>,
+    layers: vec4<u32>,
 };
 struct GpuDrawObject {
     model: mat4x4<f32>,
@@ -663,7 +674,7 @@ struct ForwardSurface {
     channels: SurfaceChannels,
 };
 
-fn prepare_surface(in: VsOut) -> ForwardSurface {
+fn prepare_surface(in: VsOut, front_facing: bool) -> ForwardSurface {
     let bias_scale = exp2(globals.urp_params.x);
     let duv_dx = dpdx(in.uv) * bias_scale;
     let duv_dy = dpdy(in.uv) * bias_scale;
@@ -682,7 +693,9 @@ fn prepare_surface(in: VsOut) -> ForwardSurface {
     if (albedo_layer > 0) {
         tex_albedo = textureSampleGrad(albedo_array, mat_sampler, in.uv, albedo_layer, duv_dx, duv_dy);
     }
-    let graph = me_surface_graph(in.uv, obj);
+    // Graph normal outputs can alter lighting after graph evaluation. Fresnel uses the geometric normal.
+    let graph_normal = select(-world_normal, world_normal, front_facing);
+    let graph = me_surface_graph(in.uv, obj, dot(graph_normal, v));
     let custom = graph.color;
     let tint = clamp(select(vec3<f32>(1.0), custom, custom == custom), vec3<f32>(0.0), vec3<f32>(1.0));
     let material = obj.base_color * tex_albedo;
@@ -766,13 +779,16 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let energy_comp = vec3<f32>(1.0) + f0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
 
     let is_foliage = !opaque_msaa && obj.tex_extra.z > 0.001 && obj.tex_extra.w > 0.5 && metallic < 0.15;
+    let receiver_layer = obj.skin_info.w;
+    let sun_applies = (globals.light_layer_masks.x & receiver_layer) != 0u;
+    let sun_intensity = select(0.0, globals.dir_light_color.w, sun_applies);
     let l_dir = normalize(-globals.dir_light_dir.xyz);
     // Back-facing GGX and Standard contribute zero. Keep grazing and invalid inputs on the shadow path.
     let sun_ndl = dot(n, l_dir);
     let skip_sun_shadow = !is_foliage && model_id != 1u && sun_ndl >= -1.00001 && sun_ndl < -1e-5
         && abs(globals.directional_shadow.x) <= 1.0;
     var shadow = 1.0;
-    if (obj.flags.x > 0.5 && globals.dir_light_dir.w > 0.5 && !skip_sun_shadow) {
+    if (sun_applies && obj.flags.x > 0.5 && globals.dir_light_dir.w > 0.5 && !skip_sun_shadow) {
         let visibility = sample_shadow(in.world_pos, shadow_normal, l_dir, in.clip_pos.xy, is_foliage);
         shadow = mix(1.0, visibility, globals.directional_shadow.x);
         if (is_foliage) {
@@ -786,13 +802,13 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
         let ndl = dot(n, l_dir) * shadow;
         let band = smoothstep(0.05, 0.12, ndl) * 0.65 + smoothstep(0.55, 0.62, ndl) * 0.35;
         let rim = pow(1.0 - n_dot_v, 3.0) * 0.32;
-        radiance += albedo * globals.dir_light_color.rgb * globals.dir_light_color.w * (0.20 + band * 0.80) * INV_PI
+        radiance += albedo * globals.dir_light_color.rgb * sun_intensity * (0.20 + band * 0.80) * INV_PI
             + vec3<f32>(rim) * albedo;
     } else if (model_id == 3u) {
         radiance += eval_standard_blinn(n, v, l_dir, albedo, metallic, roughness)
-            * globals.dir_light_color.rgb * globals.dir_light_color.w * shadow;
+            * globals.dir_light_color.rgb * sun_intensity * shadow;
     } else {
-        let sun_rad = globals.dir_light_color.rgb * globals.dir_light_color.w;
+        let sun_rad = globals.dir_light_color.rgb * sun_intensity;
         radiance += eval_pbr(n, v, l_dir, albedo, metallic, roughness, surface.min_alpha, energy_comp) * sun_rad * shadow;
         if (is_foliage) {
             // Wrapped diffuse + view-dependent backlit subsurface transmission for crisp, vibrant foliage.
@@ -811,6 +827,7 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let recv_sh = obj.flags.x > 0.5;
     for (var i = 0u; i < local_count; i++) {
         let pt = local_lights[i];
+        if ((pt.layers.x & receiver_layer) == 0u) { continue; }
         let to_l = pt.pos_range.xyz - in.world_pos;
         let dist2 = dot(to_l, to_l);
         let range = pt.pos_range.w;
@@ -908,7 +925,7 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
         let fog_eff = fog_d * mix(0.55, 1.15, height_falloff);
         let fog_f = clamp(1.0 - exp(-pow(view_dist * fog_eff, 2.0)), 0.0, 1.0);
         let sun_amount = max(dot(view_dir, l_dir), 0.0);
-        let sun_scatter = globals.dir_light_color.rgb * clamp(globals.dir_light_color.w * 0.14, 0.0, 0.55) * pow(sun_amount, 6.0);
+        let sun_scatter = globals.dir_light_color.rgb * clamp(sun_intensity * 0.14, 0.0, 0.55) * pow(sun_amount, 6.0);
         lit = mix(lit, globals.fog_color.rgb + sun_scatter, fog_f);
     }
     lit = clamp_hdr_output(lit);
@@ -927,11 +944,11 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
 // Keep discard out of its entire call graph so drivers can reject hidden fragments early.
 @fragment
 fn fs_opaque_msaa(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    return shade_surface(in, front_facing, prepare_surface(in), 1.0, true);
+    return shade_surface(in, front_facing, prepare_surface(in, front_facing), 1.0, true);
 }
 
 fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
-    let surface = prepare_surface(in);
+    let surface = prepare_surface(in, front_facing);
     let obj = objects[in.obj_idx];
     let alpha_cutoff = obj.tex_extra.z;
     let msaa_active = (globals.params.w & 2u) != 0u;
@@ -959,31 +976,4 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     return fs_main_impl(in, front_facing);
-}
-
-struct CutoutMsaaOut {
-    @location(0) color: vec4<f32>,
-    @builtin(sample_mask) mask: u32,
-};
-
-@fragment
-fn fs_main_a2c(in: VsOut, @builtin(front_facing) front_facing: bool) -> CutoutMsaaOut {
-    let res = fs_main_impl(in, front_facing);
-    let cov = clamp(res.a, 0.0, 1.0);
-    let count = u32(clamp(floor(cov * 4.0 + 0.5), 0.0, 4.0));
-    if (count == 0u) {
-        discard;
-    }
-    var base_mask = 0xFu;
-    if (count == 1u) {
-        base_mask = 0x1u;
-    } else if (count == 2u) {
-        base_mask = 0x5u;
-    } else if (count == 3u) {
-        base_mask = 0x7u;
-    }
-    let px = vec2<u32>(in.clip_pos.xy);
-    let rot = ((px.x & 1u) + ((px.y & 1u) << 1u)) & 3u;
-    let mask = ((base_mask << rot) | (base_mask >> (4u - rot))) & 0xFu;
-    return CutoutMsaaOut(vec4<f32>(res.rgb, 1.0), mask);
 }

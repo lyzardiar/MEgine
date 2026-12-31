@@ -18,6 +18,7 @@ pub mod canvas_font;
 pub use me_base::canvas_group_math;
 pub use me_base::drag_drop;
 pub use me_base::rect_layout;
+pub mod safe_area;
 pub use me_base::slider_math;
 pub use me_base::virtual_list_identity;
 pub use me_base::virtual_list_math;

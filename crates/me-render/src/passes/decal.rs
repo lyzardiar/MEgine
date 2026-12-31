@@ -7,7 +7,13 @@ use bytemuck::{Pod, Zeroable};
 use me_gpu::GpuDevice;
 use wgpu::util::DeviceExt;
 
+pub(crate) const DECAL_RECEIVER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DECAL_BOX_WGSL: &str = include_str!("../shaders/decal_box.wgsl");
+
+fn decal_shader(msaa: bool) -> &'static str {
+    // Downlevel devices validate the entire module, including unused sample_index inputs.
+    if msaa { DECAL_BOX_WGSL } else { DECAL_BOX_WGSL.split_once("// MSAA only").expect("MSAA shader boundary").0 }
+}
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -17,9 +23,10 @@ pub(crate) struct GpuDecal {
     base_color: [f32; 4],
     proj_axis_opacity: [f32; 4],
     params: [f32; 4],
+    layers: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<GpuDecal>() == 176);
+const _: () = assert!(std::mem::size_of::<GpuDecal>() == 192);
 
 // Unit cube [-0.5, 0.5]^3, 36 vertices, outward CCW winding.
 const UNIT_CUBE_VERTS: [[f32; 3]; 36] = [
@@ -51,11 +58,13 @@ pub(crate) struct DecalPipelines {
 }
 
 impl DecalPipelines {
-    pub(crate) fn new(gpu: &GpuDevice) -> Self {
+    pub(crate) fn new(gpu: &GpuDevice, msaa: bool) -> Self {
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-decal-box"),
-            source: wgpu::ShaderSource::Wgsl(DECAL_BOX_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(decal_shader(msaa).into()),
         });
+        let depth_binding = if msaa { 6 } else { 2 };
+        let receiver_binding = if msaa { 7 } else { 5 };
         let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-decal-bgl"),
             entries: &[
@@ -80,12 +89,12 @@ impl DecalPipelines {
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
-                    binding: 2,
+                    binding: depth_binding,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
                         view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
+                        multisampled: msaa,
                     },
                     count: None,
                 },
@@ -105,6 +114,16 @@ impl DecalPipelines {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: receiver_binding,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: msaa,
+                    },
+                    count: None,
+                },
             ],
         });
         let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -112,7 +131,7 @@ impl DecalPipelines {
             bind_group_layouts: &[Some(&bgl)],
             immediate_size: 0,
         });
-        let entry = if gpu.caps.backend == wgpu::Backend::Gl { "fs_decal_gl" } else { "fs_decal" };
+        let entry = if msaa { "fs_decal_msaa" } else { "fs_decal" };
         let pipe = DebugPipeline::new(gpu, "me-render-decal-pipe", wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&layout),
@@ -136,7 +155,7 @@ impl DecalPipelines {
                 ..Default::default()
             },
             depth_stencil: None,
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState { count: if msaa { 4 } else { 1 }, ..Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some(entry),
@@ -179,8 +198,10 @@ impl DecalPipelines {
 pub(crate) struct DecalPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
     pub(crate) views: SceneTextureViews,
-    pub(crate) decals: Arc<Vec<ExtractedDecal>>,
+    pub(crate) decals: Arc<Vec<(ExtractedDecal, u32)>>,
     pub(crate) depth_id: GraphResourceId,
+    pub(crate) receiver_layers_id: GraphResourceId,
+    pub(crate) hdr_ms_id: Option<GraphResourceId>,
     pub(crate) hdr_id: GraphResourceId,
 }
 
@@ -191,18 +212,22 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for DecalPassNode {
 
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         if self.decals.is_empty() { return; }
-        let dp = self.pipelines.decals(ctx.gpu);
+        let depth_view = ctx.view(self.depth_id).expect("depth view");
+        let receiver_view = ctx.view(self.receiver_layers_id).expect("decal receiver layers");
+        let hdr_ms = self.hdr_ms_id.map(|id| ctx.view(id).expect("hdr msaa view"));
+        let msaa = hdr_ms.is_some();
+        let dp = self.pipelines.decals(ctx.gpu, msaa);
         let max_layer = self.views.albedo.texture().size().depth_or_array_layers.saturating_sub(1);
-        let gpu_decals: Vec<GpuDecal> = self.decals.iter().take(MAX_DECALS).map(|d| GpuDecal {
+        let gpu_decals: Vec<GpuDecal> = self.decals.iter().take(MAX_DECALS).map(|(d, mask)| GpuDecal {
             model: d.model.to_cols_array_2d(),
             inv_model: d.inv_model.to_cols_array_2d(),
             base_color: d.base_color,
             proj_axis_opacity: [d.proj_axis.x, d.proj_axis.y, d.proj_axis.z, d.opacity],
             params: [d.albedo_tex.min(max_layer) as f32, d.fade_angle, 0.0, 0.0],
+            layers: [*mask, 0, 0, 0],
         }).collect();
         ctx.gpu.queue.write_buffer(&dp.decals_buf, 0, bytemuck::cast_slice(&gpu_decals));
 
-        let depth_view = ctx.view(self.depth_id).expect("depth view");
         let hdr_view = ctx.view(self.hdr_id).expect("hdr view");
         let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-render-decal-bg"),
@@ -210,17 +235,18 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for DecalPassNode {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: self.pipelines.globals_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: dp.decals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(depth_view) },
+                wgpu::BindGroupEntry { binding: if msaa { 6 } else { 2 }, resource: wgpu::BindingResource::TextureView(depth_view) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.views.albedo) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.views.material_sampler) },
+                wgpu::BindGroupEntry { binding: if msaa { 7 } else { 5 }, resource: wgpu::BindingResource::TextureView(receiver_view) },
             ],
         });
         let desc = wgpu::RenderPassDescriptor {
             label: Some("projected_decals_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: hdr_view,
+                view: hdr_ms.unwrap_or(hdr_view),
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target: hdr_ms.map(|_| hdr_view),
                 ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
             })],
             ..Default::default()
@@ -241,7 +267,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for DecalPassNode {
             "projected_decal",
             "projected_decals_pass",
             Some(&dp.pipe),
-            &["frame globals", "decals", "main_depth", "albedo texture array", "material sampler"],
+            &["frame globals", "decals", "main_depth", "albedo texture array", "material sampler", "decal receiver layers"],
             None,
         );
         close_pass(pass, info.as_ref());
@@ -251,13 +277,17 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for DecalPassNode {
 
 #[cfg(test)]
 mod tests {
-    use super::DECAL_BOX_WGSL;
+    use super::decal_shader;
     use me_gpu::wgpu::naga::{front::wgsl, valid::{Capabilities, ValidationFlags, Validator}};
 
     #[test]
     fn decal_box_wgsl_validates() {
-        let module = wgsl::parse_str(DECAL_BOX_WGSL).unwrap_or_else(|e| panic!("{}", e.emit_to_string(DECAL_BOX_WGSL)));
-        Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
-            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(DECAL_BOX_WGSL)));
+        for msaa in [false, true] {
+            let source = decal_shader(msaa);
+            let module = wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+            let caps = if msaa { Capabilities::all() } else { Capabilities::empty() };
+            Validator::new(ValidationFlags::all(), caps).validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+            assert_eq!(module.entry_points.iter().any(|entry| entry.name == "fs_decal_msaa"), msaa);
+        }
     }
 }

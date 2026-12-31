@@ -153,7 +153,8 @@ impl TextEngine {
         metrics.line_count = runs.len();
         let mut seen = HashSet::new();
         missing.retain(|ch| seen.insert(*ch));
-        CachedLayout { metrics, preferred_width: Some(preferred_width), runs, missing, registered_fonts: !legacy }
+        let preferred_width = (!sprites.is_empty()).then_some(preferred_width);
+        CachedLayout { metrics, preferred_width, runs, missing, registered_fonts: !legacy }
     }
 }
 

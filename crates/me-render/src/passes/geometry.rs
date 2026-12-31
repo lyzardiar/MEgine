@@ -447,7 +447,7 @@ pub(crate) struct ForwardPbrPassNode {
     pub(crate) depth_ms_id: Option<GraphResourceId>,
     pub(crate) clear: [f32; 4],
     pub(crate) debug_mode: u32,
-    pub(crate) split_for_decals: bool,
+    pub(crate) receiver_layers_id: Option<GraphResourceId>,
     pub(crate) counters: Arc<GeometryCounters>,
     pub(crate) indirect: Option<Arc<IndexedMeshIndirect>>,
     pub(crate) hiz_indirect: Option<wgpu::Buffer>,
@@ -553,9 +553,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
         } else {
             (hdr_view, None, depth_view)
         };
-        let desc = wgpu::RenderPassDescriptor {
-            label: Some(if overdraw { "overdraw_count_pass" } else { "forward_pbr_pass" }),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+        let receiver_view = self.receiver_layers_id.map(|id| ctx.view(id).expect("decal receiver layers"));
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
                 view: color_target,
                 depth_slice: None,
                 resolve_target,
@@ -568,7 +567,15 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     }),
                     store: wgpu::StoreOp::Store,
                 },
-            })],
+            }), receiver_view.map(|view| wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+            })];
+        let desc = wgpu::RenderPassDescriptor {
+            label: Some(if overdraw { "overdraw_count_pass" } else { "forward_pbr_pass" }),
+            color_attachments: &attachments[..1 + usize::from(receiver_view.is_some())],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: pass_depth_view,
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
@@ -634,7 +641,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                             batch.push(&mut pass, &mut totals, current != Some(state), args)
                         })
                     };
-                    let pipeline = surface.map_or_else(|| self.pipelines.forward.get(ctx.gpu, msaa, mode, skinned), |index| self.surface_pipelines[index].as_ref());
+                    let pipeline = surface.map_or_else(|| self.pipelines.forward.get_with_receiver(ctx.gpu, msaa, mode, skinned, receiver_view.is_some()), |index| self.surface_pipelines[index].as_ref());
                     if current != Some(state) {
                         pass.set_pipeline(&pipeline.raw);
                         current = Some(state);
@@ -653,8 +660,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
 
                 // The Depth view ends with the last depth-writing surface (including cutouts).
                 if self.debug_mode == crate::DebugViewMode::Depth as u32 { break 'geometry; }
-                // Split after opaque so projected decals sample resolved depth and blend before transparents.
-                if self.split_for_decals { break 'geometry; }
+                // Projected decals read opaque depth and layer coverage before transparents.
+                if receiver_view.is_some() { break 'geometry; }
             }
 
             let mut skip_noop = drew;

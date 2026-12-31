@@ -232,6 +232,12 @@ impl CanvasRuntime {
     pub fn route_nav_samples(&mut self, world: &mut World, input: &CanvasNavInput,
         dispatch: impl FnOnce(&mut Self, &mut World, &CanvasNavOutput),
     ) -> CanvasNavOutput {
+        self.route_nav_samples_with_tooltip_dt(world, input, input.unscaled_dt_sec, dispatch)
+    }
+
+    pub fn route_nav_samples_with_tooltip_dt(&mut self, world: &mut World, input: &CanvasNavInput, tooltip_seconds: f32,
+        dispatch: impl FnOnce(&mut Self, &mut World, &CanvasNavOutput),
+    ) -> CanvasNavOutput {
         me_base::canvas_layout_probe::input_dispatch();
         self.refresh_sibling_order(world);
         let trigger_boundary = self.begin_trigger_input();
@@ -311,6 +317,7 @@ impl CanvasRuntime {
         output.focus_state = self.focus_state();
         output.ime_request = self.nav_ime_request(world);
         output.diagnostics = self.take_focus_diagnostics();
+        self.advance_tooltip(world, tooltip_seconds * 1000.0);
         output
     }
 

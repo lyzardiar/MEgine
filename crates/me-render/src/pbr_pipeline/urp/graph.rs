@@ -30,7 +30,7 @@ pub(super) struct UrpGraphParams<'a> {
     pub(super) fog_active: bool,
     pub(super) dof_active: bool,
     pub(super) motion_blur_active: bool,
-    pub(super) decals: Option<Arc<Vec<crate::ExtractedDecal>>>,
+    pub(super) decals: Option<Arc<Vec<(crate::ExtractedDecal, u32)>>>,
     pub(super) msaa_4x: bool,
     pub(super) linear_capture: bool,
     pub(super) clear: [f32; 4],
@@ -169,18 +169,28 @@ pub(super) fn build_urp_graph<'a, 'd>(
     if let Some(dv) = external_depth {
         ext.insert(depth_id, dv);
     }
-    let mut import_view = |view: &wgpu::TextureView, label| {
-        let tex = view.texture();
-        let id = graph.import_external(tex_desc(tex.width(), tex.height(), tex.format(), tex.usage()));
-        graph.label_resource(id, label);
-        id
-    };
     let mut shadow_access = vec![PassAccess::Write(shadow_id)];
     let mut forward_access = vec![PassAccess::Read(shadow_id), PassAccess::Write(depth_id), PassAccess::Write(hdr_id)];
     if let (Some(hm), Some(dm)) = (hdr_ms_id, depth_ms_id) {
         forward_access.push(PassAccess::Write(hm));
         forward_access.push(PassAccess::Write(dm));
     }
+    let receiver_layers_id = decals.as_ref().map(|_| {
+        let id = graph.create_transient(ResourceDesc {
+            width, height, format: super::super::super::passes::DECAL_RECEIVER_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            sample_count: if msaa_4x { 4 } else { 1 },
+        });
+        graph.label_resource(id, "decal_receiver_layers");
+        forward_access.push(PassAccess::Write(id));
+        id
+    });
+    let mut import_view = |view: &wgpu::TextureView, label| {
+        let tex = view.texture();
+        let id = graph.import_external(tex_desc(tex.width(), tex.height(), tex.format(), tex.usage()));
+        graph.label_resource(id, label);
+        id
+    };
     const LOCAL_DEPTH_LABELS: [&str; MAX_LOCAL_SHADOWS] = [
         "shadow_local_depth[0]", "shadow_local_depth[1]", "shadow_local_depth[2]", "shadow_local_depth[3]",
         "shadow_local_depth[4]", "shadow_local_depth[5]", "shadow_local_depth[6]", "shadow_local_depth[7]",
@@ -261,22 +271,27 @@ pub(super) fn build_urp_graph<'a, 'd>(
             depth_ms_id,
             clear,
             debug_mode,
-            split_for_decals,
+            receiver_layers_id,
             counters: Arc::clone(&counters),
         }),
         &forward_access,
     );
     // Attachment loads blend in writer order. Declaring HDR reads would depend on later writers.
-    if let Some(decals) = decals {
+    if let (Some(decals), Some(receiver_layers_id)) = (decals, receiver_layers_id) {
+        let decal_depth_id = depth_ms_id.unwrap_or(depth_id);
+        let mut decal_access = vec![PassAccess::Read(decal_depth_id), PassAccess::Read(receiver_layers_id), PassAccess::Write(hdr_id)];
+        if let Some(id) = hdr_ms_id { decal_access.push(PassAccess::Write(id)); }
         graph.add_pass(
             Box::new(DecalPassNode {
                 pipelines: Arc::clone(pipelines),
                 views: views.clone(),
                 decals,
-                depth_id,
+                depth_id: decal_depth_id,
+                receiver_layers_id,
+                hdr_ms_id,
                 hdr_id,
             }),
-            &[PassAccess::Read(depth_id), PassAccess::Write(hdr_id)],
+            &decal_access,
         );
         let mut transparent_access = vec![PassAccess::Read(shadow_id), PassAccess::Read(depth_id), PassAccess::Write(hdr_id)];
         for id in local_shadow_ids.iter().flatten() { transparent_access.push(PassAccess::Read(*id)); }

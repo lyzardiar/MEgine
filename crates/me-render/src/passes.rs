@@ -79,6 +79,7 @@ pub(crate) struct SceneTextureViews {
 }
 
 mod decal;
+pub(crate) use decal::DECAL_RECEIVER_FORMAT;
 mod dof;
 mod geometry;
 mod layouts;

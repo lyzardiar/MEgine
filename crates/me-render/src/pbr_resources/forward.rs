@@ -37,6 +37,7 @@ pub(crate) struct ForwardPipelines {
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
     variants: [[[OnceLock<DebugPipeline>; 2]; 6]; 2],
+    receiver_variants: [[[OnceLock<DebugPipeline>; 2]; 6]; 2],
     #[cfg(feature = "surface-shader")]
     pub(crate) surfaces: surface_shader::SurfacePipelines,
     #[cfg(feature = "surface-shader")]
@@ -60,7 +61,7 @@ impl ForwardPipelines {
             immediate_size: 0,
         });
         Self {
-            shader, layout, variants: Default::default(),
+            shader, layout, variants: Default::default(), receiver_variants: Default::default(),
             #[cfg(feature = "surface-shader")]
             surfaces: Default::default(),
             #[cfg(feature = "surface-shader")]
@@ -69,7 +70,12 @@ impl ForwardPipelines {
     }
 
     pub(crate) fn get(&self, gpu: &GpuDevice, msaa: bool, mode: ForwardMode, skinned: bool) -> &DebugPipeline {
-        self.slot(msaa, mode, skinned).get_or_init(|| Phase::UrpForwardPsoCreate.measure(|| self.create(gpu, &self.shader, msaa, mode, skinned, mode.label(skinned))))
+        self.get_with_receiver(gpu, msaa, mode, skinned, false)
+    }
+
+    pub(crate) fn get_with_receiver(&self, gpu: &GpuDevice, msaa: bool, mode: ForwardMode, skinned: bool, receiver: bool) -> &DebugPipeline {
+        let slot = if receiver { &self.receiver_variants[usize::from(msaa)][mode as usize][usize::from(skinned)] } else { self.slot(msaa, mode, skinned) };
+        slot.get_or_init(|| Phase::UrpForwardPsoCreate.measure(|| self.create(gpu, &self.shader, msaa, mode, skinned, receiver, mode.label(skinned))))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -79,7 +85,8 @@ impl ForwardPipelines {
         &self.variants[usize::from(msaa)][mode as usize][usize::from(skinned)]
     }
 
-    fn create(&self, gpu: &GpuDevice, shader: &wgpu::ShaderModule, msaa: bool, mode: ForwardMode, skinned: bool, label: &'static str) -> DebugPipeline {
+    #[allow(clippy::too_many_arguments)]
+    fn create(&self, gpu: &GpuDevice, shader: &wgpu::ShaderModule, msaa: bool, mode: ForwardMode, skinned: bool, receiver: bool, label: &'static str) -> DebugPipeline {
         use ForwardMode::*;
         let wire = mode == Wire;
         let vertex = match (wire, skinned) {
@@ -91,10 +98,19 @@ impl ForwardPipelines {
         // Cutouts write a sample mask and exact alpha 1.0 on covered samples to prevent sky halos.
         let fragment = match mode {
             Wire => "fs_wire",
+            Cutout | CutoutDouble if receiver => "fs_main_a2c_receiver",
             Cutout | CutoutDouble => "fs_main_a2c",
+            Opaque | OpaqueDouble if msaa && receiver => "fs_opaque_msaa_receiver",
             Opaque | OpaqueDouble if msaa => "fs_opaque_msaa",
+            Opaque | OpaqueDouble if receiver => "fs_main_receiver",
             _ => "fs_main",
         };
+        let mut targets = vec![Some(wgpu::ColorTargetState {
+            format: wgpu::TextureFormat::Rgba16Float,
+            blend: matches!(mode, Transparent | Wire).then_some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        if receiver { targets.push(Some(wgpu::ColorTargetState { format: crate::passes::DECAL_RECEIVER_FORMAT, blend: None, write_mask: wgpu::ColorWrites::RED })); }
         DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&self.layout),
@@ -121,11 +137,7 @@ impl ForwardPipelines {
                 module: shader,
                 entry_point: Some(fragment),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: matches!(mode, Transparent | Wire).then_some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &targets,
             }),
             multiview_mask: None,
             cache: None,

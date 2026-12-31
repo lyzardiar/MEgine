@@ -81,3 +81,86 @@ fn surface_graph_constant_outputs_inherit_defaults_and_reject_manual_lookalikes(
     assert!(hook.contains("return tint_channels(me_tint)") && hook.contains("normal_array"));
     validate(&pbr_forward_with_surface(wgpu::Backend::Vulkan, &program, false));
 }
+
+#[test]
+fn material_graph_math_uses_the_same_transformed_uv_and_pbr_values_in_preview_and_runtime() {
+    let mut graph = scrolling_pbr();
+    graph.nodes.extend([node(16, Kind::Float(2.0), 0, 0), node(17, Kind::Float(0.125), 0, 0), node(18, Kind::Vec2, 0, 0),
+        node(19, Kind::Vec2, 0, 0), node(20, Kind::TilingAndOffset, 0, 0), node(21, Kind::Subtract, 0, 0),
+        node(22, Kind::OneMinus, 0, 0), node(23, Kind::Saturate, 0, 0)]);
+    for edge in [link(16, 18, 0), link(16, 18, 1), link(17, 19, 0), link(17, 19, 1), link(15, 20, 0), link(18, 20, 1), link(19, 20, 2),
+        link(20, 1, 0), link(8, 21, 0), link(7, 21, 1), link(21, 22, 0), link(22, 23, 0), link(23, 2, 2)] {
+        assert!(graph.connect(edge).unwrap());
+    }
+    let source = compile_graph(&graph).unwrap().source;
+    let program = Program::compile(&source).unwrap();
+    let graph = program.graph().unwrap();
+    let uv = graph.timed_uv_preview().unwrap();
+    let preview = forward_hook(graph, true);
+    let runtime = forward_hook(graph, false);
+    for shader in [&uv, &preview, &runtime] {
+        for expression in ["n20v = n15v * n18v + n19v", "mg1_coords = n20v", "n21v = n8v - n7v", "n22v = 1.0f - n21v",
+            "n23v = clamp(n22v, 0.0f, 1.0f)", "me_roughness = clamp(n23v, 0.0, 1.0)"] {
+            assert!(shader.contains(expression), "missing {expression}");
+        }
+    }
+    assert!(runtime.contains("textureSampleGrad(albedo_array, mat_sampler, mg1_coords"));
+    assert!(preview.contains("fract(mg1_coords.x * 4.0)"));
+    validate(&uv);
+    for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
+        for preview in [true, false] { validate(&pbr_forward_with_surface(backend, &program, preview)); }
+    }
+}
+
+#[test]
+fn material_graph_math_value_noise_uses_shared_wgsl_in_every_preview_and_backend() {
+    let mut graph = scrolling_pbr();
+    graph.nodes.push(node(16, Kind::ValueNoise, 824, 578));
+    for edge in [link(15, 16, 0), link(9, 16, 1), link(16, 2, 2)] {
+        assert!(graph.connect(edge).unwrap());
+    }
+    let compiled = compile_graph(&graph).unwrap();
+    let program = &compiled.program;
+    let graph = program.graph().unwrap();
+    let timed = graph.timed_uv_preview().unwrap();
+    let expected = |source: &str| source.lines().filter(|line| line.contains("mg16_")).collect::<Vec<_>>().join("\n");
+    let noise = expected(&compiled.source);
+    assert!(noise.contains("clamp(n15v * mg9_seconds") && noise.contains("smoothstep") && noise.contains("mix(mix("));
+    assert_eq!(expected(&timed), noise);
+    validate(&timed);
+    for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
+        for preview in [true, false] {
+            let source = pbr_forward_with_surface(backend, program, preview);
+            assert_eq!(expected(&source), noise);
+            assert!(source.contains("me_roughness = clamp(n16v"));
+            validate(&source);
+        }
+    }
+}
+
+#[test]
+fn material_graph_fresnel_uses_preview_reference_and_forward_view_angle() {
+    let graph = Graph {
+        nodes: vec![node(1, Kind::Time, 0, 0), node(2, Kind::Fresnel, 200, 0), node(3, Kind::Rgb, 400, 0), node(4, Kind::Pbr, 600, 0)],
+        links: vec![link(1, 2, 0), link(2, 3, 0), link(2, 3, 1), link(2, 3, 2), link(3, 4, 0)],
+    };
+    let compiled = compile_graph(&graph).unwrap();
+    let program = &compiled.program;
+    let timed = program.graph().unwrap().timed_uv_preview().unwrap();
+    let power = "pow(1.0 - clamp(me_normal_dot_view, 0.0, 1.0), max(mg1_seconds, 0.0001))";
+    for source in [&compiled.source, &timed] {
+        assert!(source.contains("let me_normal_dot_view = sqrt(max(1.0 - dot(me_uv"));
+        assert!(source.contains(power));
+        validate(source);
+    }
+    assert!(timed.contains("let mg1_seconds = me_preview_clock.x;"));
+    for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
+        for preview in [true, false] {
+            let source = pbr_forward_with_surface(backend, program, preview);
+            assert!(source.contains("let me_normal_dot_view = normal_dot_view;"));
+            assert!(source.contains("me_surface_graph(in.uv, obj, dot(graph_normal, v))"));
+            assert!(source.contains(power));
+            validate(&source);
+        }
+    }
+}

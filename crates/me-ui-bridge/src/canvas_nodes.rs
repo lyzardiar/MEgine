@@ -56,7 +56,11 @@ impl CanvasFrame {
                 let mut placement = self.auto_layout.placements.get(&entity).copied();
                 let virtual_height = self.virtual_contents.get(&entity).map(|&(_, height)| height);
                 let grouped = self.auto_layout.slots.contains_key(&entity);
-                let driven = virtual_height.is_some() || grouped || (0..2).any(|axis| {
+                if is_root && world.get::<me_scene::UiSafeArea>(entity).is_some() {
+                    self.control_diagnostics.push(CanvasControlDiagnostic::new(view.id, root.entity, entity, CanvasControlIssue::SafeAreaOnCanvasRoot));
+                }
+                let safe = unrotated && !scale_collapsed && root.safe_area.is_some() && world.get::<me_scene::UiSafeArea>(entity).is_some_and(|safe| safe.enabled);
+                let driven = virtual_height.is_some() || grouped || safe || (0..2).any(|axis| {
                     self.layout_axis(entity, axis).is_some_and(|info| matches!(info.source, CanvasLayoutAxisSource::SelfFitter | CanvasLayoutAxisSource::AspectRatioFitter))
                 }) || self.auto_layout.cycle_fallbacks.contains(&entity);
                 if grouped && let Some(rect) = authored_rect.filter(|_| scrolls.legacy_contents.contains(&entity)) {

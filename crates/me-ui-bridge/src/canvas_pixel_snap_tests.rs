@@ -1,13 +1,14 @@
-use super::CanvasRawImageAssets;
+use super::{CanvasRawImageAssets, QuadFilter};
 use crate::{CanvasRuntime, CanvasScreenPresentation, CanvasViewport, PointerAction};
 use bevy_ecs::prelude::*;
-use me_asset::{CookedTexture, CookedTextureFormat, MipSlice};
+use me_asset::{AssetMeta, CookedTexture, CookedTextureFormat, ImporterKind, MipSlice, SpriteFilterMode};
 use me_ecs::{ParentEntity, SiblingIndex};
 use me_gpu::{GlyphAtlas, GpuDevice, GpuDeviceConfig, wgpu};
 use me_platform::MouseButton::Left;
 use me_render::{CameraClearFlags, CameraStack2D, CameraStackTarget2D, CanvasDraw, ExtractedScene, SceneRenderer};
 use me_scene::{CanvasScaleMode, CanvasScaler, RawImageTexture, RectMask2D, RectTransform, UiButton, UiCanvas, UiImage, UiRawImage};
 use me_ui::{TextEngine, UiRect};
+use std::{fs, path::Path};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
@@ -46,6 +47,66 @@ fn check_pixels(rgba: &[u8], width: u32, pixels: &[(u32, u32, [u8; 4])]) {
 fn edges(rect: UiRect) -> [f32; 4] { [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height] }
 
 #[test]
+fn raw_image_filter_updates_sampling_without_changing_pixels_or_scene() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless adapter");
+    let mut renderer = SceneRenderer::new(gpu.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut atlas = GlyphAtlas::new(&gpu, 256);
+    let mut text = TextEngine::new();
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/raw-image-filter");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    let project = stage.path();
+    fs::create_dir(project.join("assets")).unwrap();
+    let mut world = World::new();
+    world.spawn(CameraStack2D::default());
+    let root = canvas(&mut world);
+    let rgb = image::RgbaImage::from_raw(2, 1, [RED, [0, 0, 255, 255]].concat()).unwrap();
+    let [a, b] = [("assets/a.png", 10.0), ("assets/b.png", 40.0)].map(|(relative, x)| {
+        let path = project.join(relative);
+        rgb.save(&path).unwrap();
+        let meta = AssetMeta::for_path(relative, ImporterKind::TextureColor);
+        fs::write(AssetMeta::sidecar_path(&path), ron::to_string(&meta).unwrap()).unwrap();
+        let image = UiRawImage { texture: RawImageTexture { path: relative.into(), guid: Some(meta.guid) }, ..Default::default() };
+        world.spawn((ParentEntity(root), corner(x, 10.0, 20.0, 10.0), image)).id()
+    });
+    let authored = world.get::<UiRawImage>(a).unwrap().clone();
+    let mut scene = ExtractedScene::default();
+    scene.camera.clear_flags = CameraClearFlags::SolidColor;
+    scene.camera.clear_color = [0.0, 0.0, 0.0, 1.0];
+    let [w, h] = [320, 180];
+    let viewport = CanvasViewport::from_target(w, h, 1.0);
+    let presentation = CanvasScreenPresentation::build(&mut world, &scene, CameraStackTarget2D { size: [w, h], has_depth: true, max_texture_side: 4096 }).unwrap();
+    let mut runtime = CanvasRuntime::default();
+    runtime.layout_screen(&mut world, 1, viewport, presentation.canvas_plan());
+    let mut capture = |renderer: &mut SceneRenderer, world: &World| {
+        let mut primitives = Vec::new();
+        runtime.append_screen_primitives(world, &gpu, &mut atlas, &mut text, |_, _, _| None, &mut primitives, &mut Vec::new());
+        renderer.render_headless_capture_with_draws(&scene, w, h, CanvasDraw { primitives: &primitives, glyph_atlas: Some(&atlas) }).unwrap().0
+    };
+
+    CanvasRawImageAssets::sync(&mut world, &mut renderer, project);
+    let first = CanvasRawImageAssets::binding(&world, a).unwrap();
+    let second = CanvasRawImageAssets::binding(&world, b).unwrap();
+    assert_eq!((first.1, second.1), (QuadFilter::Nearest, QuadFilter::Nearest));
+    let before = capture(&mut renderer, &world);
+    check_pixels(&before, w, &[(18, 15, RED), (48, 15, RED)]);
+
+    let relative = "assets/a.png";
+    let mut meta = AssetMeta::for_path(relative, ImporterKind::TextureColor);
+    meta.texture.raw_image_filter = SpriteFilterMode::Linear;
+    fs::write(AssetMeta::sidecar_path(&project.join(relative)), meta.encode_bin().unwrap()).unwrap();
+    CanvasRawImageAssets::sync(&mut world, &mut renderer, project);
+    assert_eq!(CanvasRawImageAssets::binding(&world, a), Some((first.0, QuadFilter::Linear)));
+    assert_eq!(CanvasRawImageAssets::binding(&world, b), Some(second));
+    assert_eq!(world.get::<UiRawImage>(a), Some(&authored));
+    let after = capture(&mut renderer, &world);
+    check_pixels(&after, w, &[(48, 15, RED)]);
+    let mixed = ((15 * w + 18) * 4) as usize;
+    assert!(after[mixed] > 0 && after[mixed] < 255 && after[mixed + 2] > 0 && after[mixed + 2] < 255);
+    assert_eq!((after[mixed + 1], after[mixed + 3]), (0, 255));
+}
+
+#[test]
 fn canvas_pixel_snap_shared_pixels_and_clicks() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless adapter");
     let mut renderer = SceneRenderer::new(gpu.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
@@ -61,7 +122,7 @@ fn canvas_pixel_snap_shared_pixels_and_clicks() {
     let b = world.spawn((ParentEntity(mask), corner(-3.5, -2.0, 18.5, 12.5), button(), UiRawImage {
         texture: RawImageTexture { path: "fixture.png".into(), ..Default::default() }, raycast_target: true, ..Default::default()
     })).id();
-    world.insert_resource(CanvasRawImageAssets { textures: [(b, texture)].into(), ..Default::default() });
+    world.insert_resource(CanvasRawImageAssets { textures: [(b, (texture, QuadFilter::Nearest))].into(), ..Default::default() });
     let rotated = world.spawn((ParentEntity(root), RectTransform { pivot: [0.5; 2], rotation_degrees: 90.0,
         ..corner(100.25, 40.25, 8.0, 8.0) }, image(), button())).id();
     let narrow = world.spawn((ParentEntity(root), corner(60.0625, 12.25, 0.125, 12.5), RectMask2D { enabled: false, ..Default::default() })).id();

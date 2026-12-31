@@ -39,7 +39,7 @@ mod tests;
 
 fn directional_shadow_size(scene: &ExtractedScene, software: bool) -> Option<u32> {
     if scene.debug_mode == crate::DebugViewMode::Overdraw || !scene.dir_light.is_some_and(|light| {
-        light.cast_shadows && light.shadow_strength != Some(0.0) && light.shadow_distance != Some(0.0)
+        light.cast_shadows && light.shadow_strength != Some(0.0) && light.shadow_distance != Some(0.0) && scene.target_layers_3d(light.source) != 0
     }) {
         return None;
     }
@@ -259,12 +259,15 @@ impl SceneRenderer {
             intensity: if urp.fallback_directional_light { 3.0 } else { 0.0 },
             ..Default::default()
         });
+        let sun_layers = scene.target_layers_3d(dir_light.source);
+        let decals_active = !unfiltered_debug && !linear_capture && scene.debug_mode != crate::DebugViewMode::Wireframe
+            && self.gpu.caps.backend != wgpu::Backend::Gl && scene.decals.iter().any(|decal| scene.target_layers_3d(Some(decal.entity)) != 0);
         let msaa_4x = urp.anti_aliasing == AntiAliasingMode::Msaa4x
             && !unfiltered_debug
             && self.gpu.caps.supports_msaa_4x
-            && !self.gpu.caps.is_software;
-        let decals_active = !unfiltered_debug && !linear_capture && !scene.decals.is_empty() && self.gpu.caps.backend != wgpu::Backend::Gl;
-        // Projectors read resolved depth. Everything drawn after them uses single-sample attachments.
+            && !self.gpu.caps.is_software
+            && (!decals_active || self.gpu.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING));
+        // Projectors resolve the opaque samples before the single-sample transparent pass.
         #[cfg(any(feature = "vfx", feature = "surface-shader"))]
         let transparent_msaa = msaa_4x && !decals_active;
         let csm = sun_resolution.map(|size| super::csm::CsmPlan::build(camera, [width, height], dir_light.direction, urp.shadow_distance, dir_light.shadow_distance, size, draw_count)).unwrap_or_default();
@@ -305,7 +308,8 @@ impl SceneRenderer {
         }
         let inv_view_proj_mat = view_proj_mat.inverse();
 
-        let env = &scene.env;
+        let env = scene.effective_env();
+        let env = &env;
         let srgb_to_lin = |c: f32| {
             let x = c.clamp(0.0, 1.0);
             if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
@@ -329,6 +333,9 @@ impl SceneRenderer {
         let cam_fwd = if cam_fwd.length_squared() < 1e-4 { Vec3::NEG_Z } else { cam_fwd };
         let dof_active = !unfiltered_debug && !linear_capture && env.dof.is_active();
         let motion_blur_active = !unfiltered_debug && !linear_capture && env.motion_blur.is_active();
+        let cg_allow = !unfiltered_debug && !linear_capture;
+        let cg_uniforms = env.color_grading.gpu_uniforms_with_active(cg_allow);
+        let vig_aspect = width as f32 / height.max(1) as f32;
         let prev_view_proj_mat = PrevCameraState::resolve(
             &mut self.prev_cameras,
             (scene.active_camera, [width, height]),
@@ -402,6 +409,13 @@ impl SceneRenderer {
             dof_params: if dof_active { env.dof.gpu_params() } else { [env.dof.focus_distance, env.dof.aperture, env.dof.max_blur, 0.0] },
             prev_view_proj: prev_view_proj_mat.to_cols_array_2d(),
             motion_blur_params: if motion_blur_active { env.motion_blur.gpu_params() } else { [0.0, env.motion_blur.sample_count as f32, 0.0, env.motion_blur.max_uv_step] },
+            light_layer_masks: [sun_layers, 0, 0, 0],
+            color_grading_params: cg_uniforms.params,
+            color_grading_lift: cg_uniforms.lift,
+            color_grading_gamma: cg_uniforms.gamma,
+            color_grading_gain: cg_uniforms.gain,
+            vignette_params: env.vignette.gpu_params_with_active(cg_allow),
+            vignette_color: env.vignette.gpu_color(vig_aspect),
             // GLES cannot query the level count in the shader. Both views span their full mip chains.
             environment_mip_counts: [self.textures.env_hdr_texture.mip_level_count(), probe_view.texture().mip_level_count()],
             #[cfg(feature = "surface-shader")]
@@ -438,11 +452,15 @@ impl SceneRenderer {
             msaa_4x,
             #[cfg(feature = "surface-shader")]
             transparent_msaa,
+            #[cfg(feature = "surface-shader")]
+            decal_receivers: decals_active,
             depth_view,
             individual_draws,
             geometry_evidence,
             cascade_vps: &csm.light_vps[..csm.cascade_count],
             local_shadow_matrices,
+            shadow_layers: local_lights.as_ref().map_or([0; MAX_LOCAL_SHADOWS], |lights| lights.shadow_layers),
+            sun_layers,
             hiz_eligible,
             cpu_occlusion_active,
             #[cfg(feature = "surface-shader")]
@@ -557,7 +575,10 @@ impl SceneRenderer {
                 fog_active: !unfiltered_debug && fog_lin[3] > 0.0001,
                 dof_active,
                 motion_blur_active,
-                decals: decals_active.then(|| Arc::new(scene.decals.clone())),
+                decals: decals_active.then(|| Arc::new(scene.decals.iter().filter_map(|decal| {
+                    let mask = scene.target_layers_3d(Some(decal.entity));
+                    (mask != 0).then_some((*decal, mask))
+                }).collect())),
                 msaa_4x,
                 linear_capture,
                 clear: if depth_view { [1.0; 4] } else if solid_clear || overdraw { [0.0; 4] } else { clear_color },

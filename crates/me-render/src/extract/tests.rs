@@ -73,6 +73,70 @@ fn mesh_extraction_keeps_runtime_and_authoritative_view_state() {
     assert_eq!(game.skin_matrices.len(), 1);
 }
 
+#[test]
+fn post_process_volume_extraction_and_effective_env() {
+    use crate::{ColorGradingSettings, PostProcessVolume3D, PostProcessVolumeShape, VignetteSettings};
+    use me_base::Affine3A;
+    use me_ecs::{ParentEntity, SceneActive, Schedule};
+
+    let mut world = World::new();
+    world.insert_resource(ExtractedScene {
+        env: SceneEnvironment { exposure_ev: 0.25, ..Default::default() },
+        ..Default::default()
+    });
+    let cam = world.spawn((
+        Camera3D { active: true, ..Default::default() },
+        WorldTransform::from_affine(Affine3A::from_translation(Vec3::ZERO)),
+    )).id();
+    world.spawn((
+        PostProcessVolume3D {
+            enabled: true,
+            is_global: false,
+            shape: PostProcessVolumeShape::Sphere { radius: 3.0 },
+            blend_distance: 2.0,
+            weight: 1.0,
+            priority: 1,
+            exposure_ev: Some(2.25),
+            color_grading: Some(ColorGradingSettings { enabled: true, temperature: 0.5, ..Default::default() }),
+            vignette: Some(VignetteSettings { enabled: true, intensity: 0.4, ..Default::default() }),
+            ..Default::default()
+        },
+        WorldTransform::from_affine(Affine3A::from_translation(Vec3::ZERO)),
+    ));
+    let hidden_parent = world.spawn(SceneActive(false)).id();
+    world.spawn((
+        PostProcessVolume3D { is_global: true, priority: 99, exposure_ev: Some(-9.0), ..Default::default() },
+        ParentEntity(hidden_parent),
+        WorldTransform::IDENTITY,
+    ));
+    world.spawn((
+        PostProcessVolume3D { enabled: false, is_global: true, priority: 99, exposure_ev: Some(-9.0), ..Default::default() },
+        WorldTransform::IDENTITY,
+    ));
+
+    let mut schedule = Schedule::default();
+    schedule.add_systems(extract_scene_system);
+    schedule.run(&mut world);
+
+    let extracted = world.resource::<ExtractedScene>();
+    assert_eq!(extracted.post_process_volumes.len(), 1);
+    assert_eq!(extracted.env.exposure_ev, 0.25);
+    let inside_env = extracted.effective_env();
+    assert!((inside_env.exposure_ev - 2.25).abs() < 1e-5);
+    assert!(inside_env.color_grading.enabled);
+    assert!((inside_env.color_grading.temperature - 0.5).abs() < 1e-5);
+    assert!(inside_env.vignette.enabled);
+    assert!((inside_env.vignette.intensity - 0.4).abs() < 1e-5);
+
+    // Leaving the volume restores the untouched base SceneEnvironment.
+    world.entity_mut(cam).insert(WorldTransform::from_affine(Affine3A::from_translation(Vec3::new(20.0, 0.0, 0.0))));
+    schedule.run(&mut world);
+    let outside_env = world.resource::<ExtractedScene>().effective_env();
+    assert_eq!(outside_env.exposure_ev, 0.25);
+    assert!(!outside_env.color_grading.enabled);
+    assert!(!outside_env.vignette.enabled);
+}
+
 #[cfg(all(test, feature = "anim", feature = "assets"))]
 #[test]
 fn skinned_lod_extraction_selects_its_own_pose_and_material_and_handles_unavailable_skin() {

@@ -81,6 +81,8 @@ impl ExtractedScene {
             active_camera: None,
             camera_cut: false,
             decals: Vec::new(),
+            render_target_layers_3d: Default::default(),
+            render_receiver_layers_3d: Default::default(),
             uses_runtime_display: false,
             aspect: aspect.max(0.25),
             debug_mode,
@@ -90,6 +92,7 @@ impl ExtractedScene {
                 fog_enabled: false,
                 ..SceneEnvironment::default()
             },
+            post_process_volumes: Vec::new(),
             pipeline: RenderPipelineAsset {
                 render_scale: 1.0,
                 anti_aliasing: crate::pipeline_asset::AntiAliasingMode::FxaaQuality,

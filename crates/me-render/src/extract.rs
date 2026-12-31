@@ -28,7 +28,16 @@ use crate::tilemap::{ExtractedTilemaps, TilemapQueries};
 use crate::lights_3d::{ExtractedSpotLight, LightingQueries3D, PointLightSource};
 use me_base::{Mat4, Vec3};
 use me_ecs::transform::RuntimeDisplayTransforms;
-use me_ecs::{Entity, Query, Res, ResMut, Resource, SceneHierarchy, SceneRecordId, Without, World, WorldTransform};
+use me_ecs::{Entity, Query, Res, ResMut, Resource, SceneHierarchy, SceneLayer, SceneRecordId, With, Without, World, WorldTransform};
+use std::collections::HashMap;
+
+/// Which scene layers a 3D light or decal projector affects. Missing masks affect all 32 layers.
+#[derive(me_ecs::Component, Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub struct RenderTargetLayers3D { pub mask: u32 }
+
+impl Default for RenderTargetLayers3D {
+    fn default() -> Self { Self { mask: u32::MAX } }
+}
 
 #[derive(Resource, Clone)]
 pub struct ExtractedScene {
@@ -42,6 +51,8 @@ pub struct ExtractedScene {
     pub aspect: f32,
     pub debug_mode: DebugViewMode,
     pub env: SceneEnvironment,
+    /// Active `PostProcessVolume3D` components extracted for per-camera evaluation.
+    pub post_process_volumes: Vec<(WorldTransform, crate::PostProcessVolume3D)>,
     pub pipeline: RenderPipelineAsset,
     pub dir_light: Option<ExtractedDirLight>,
     pub point_lights: Vec<ExtractedPointLight>,
@@ -49,6 +60,8 @@ pub struct ExtractedScene {
     pub spot_lights: Vec<ExtractedSpotLight>,
     pub draws: Vec<ExtractedMeshDraw>,
     pub decals: Vec<crate::ExtractedDecal>,
+    pub render_target_layers_3d: HashMap<Entity, RenderTargetLayers3D>,
+    pub render_receiver_layers_3d: HashMap<Entity, SceneLayer>,
     #[cfg(feature = "assets")]
     pub preview_model_sections: Option<crate::pbr_pipeline::PreviewModelSections>,
     #[cfg(feature = "surface-shader")]
@@ -85,8 +98,9 @@ impl Default for ExtractedScene {
     fn default() -> Self {
         Self {
             camera: ExtractedCamera::default(), active_camera: None, camera_cut: false, uses_runtime_display: false, aspect: 0.0,
-            debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), pipeline: RenderPipelineAsset::default(),
+            debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), post_process_volumes: Vec::new(), pipeline: RenderPipelineAsset::default(),
             dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), decals: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
+            render_target_layers_3d: HashMap::new(), render_receiver_layers_3d: HashMap::new(),
             #[cfg(feature = "assets")]
             preview_model_sections: None,
             #[cfg(feature = "surface-shader")]
@@ -113,6 +127,24 @@ impl Default for ExtractedScene {
 }
 
 impl ExtractedScene {
+    /// Evaluates extracted `PostProcessVolume3D` components over `self.env` at the camera position.
+    pub fn effective_env(&self) -> SceneEnvironment {
+        if self.post_process_volumes.is_empty() {
+            return self.env;
+        }
+        let refs: Vec<(&WorldTransform, &crate::PostProcessVolume3D)> =
+            self.post_process_volumes.iter().map(|(wt, vol)| (wt, vol)).collect();
+        crate::evaluate_post_process_volumes(&self.env, self.camera.position.to_array(), &refs)
+    }
+
+    pub(crate) fn target_layers_3d(&self, entity: Option<Entity>) -> u32 {
+        entity.and_then(|entity| self.render_target_layers_3d.get(&entity)).copied().unwrap_or_default().mask
+    }
+
+    pub(crate) fn receiver_layer_3d(&self, entity: Entity) -> u32 {
+        self.render_receiver_layers_3d.get(&entity).copied().unwrap_or_default().mask()
+    }
+
     /// Whether the extracted output requires 3D drawing, including live 3D particles.
     pub fn has_3d_draws(&self) -> bool {
         #[cfg(feature = "vfx")]
@@ -184,8 +216,11 @@ pub struct SceneQueries<'w, 's> {
     #[cfg(not(feature = "assets"))]
     cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>, Option<&'static crate::VirtualCamera2D>)>,
     lights_3d: LightingQueries3D<'w, 's>,
+    post_process_volumes: Query<'w, 's, (Entity, &'static WorldTransform, &'static crate::PostProcessVolume3D)>,
     meshes: MeshQueries<'w, 's>,
     decals: crate::decal::DecalQuery<'w, 's>,
+    targets_3d: Query<'w, 's, (Entity, &'static RenderTargetLayers3D)>,
+    receivers_3d: Query<'w, 's, (Entity, &'static SceneLayer), With<MeshRenderer>>,
     sprites: SpriteQuery<'w, 's>,
     #[cfg(feature = "assets")]
     masks: crate::sprite_mask::SpriteMaskQuery<'w, 's>,
@@ -263,7 +298,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
 fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, #[cfg(all(feature = "anim", feature = "assets"))] rigs: Option<&SpriteRigAssets2D>) {
     #[cfg(feature = "surface-shader")]
     { out.surface_time = queries.time.as_ref().map_or(0.0, |clock| clock.elapsed_seconds as f32); }
-    let SceneQueries { hierarchy, cameras, lights_3d, decals, sprites, adaptive_preview, lighting, trails, lines, trail_runtime, sorting_groups, .. } = queries;
+    let SceneQueries { hierarchy, cameras, lights_3d, post_process_volumes, decals, sprites, adaptive_preview, lighting, trails, lines, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
     let active_camera = cameras.iter().find(|(entity, cam, _, _, virtual_camera)| {
@@ -274,8 +309,18 @@ fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: O
         ExtractedCamera::from_component(cam, display_transform(display, entity, wt), aspect, follow.and_then(|follow| follow.active_bounds(cam)))
     });
 
+    out.render_target_layers_3d.clear();
+    out.render_target_layers_3d.extend(queries.targets_3d.iter().map(|(entity, mask)| (entity, *mask)));
+    out.post_process_volumes.clear();
+    for (entity, wt, volume) in post_process_volumes.iter() {
+        if volume.enabled && hierarchy.is_active(entity) {
+            out.post_process_volumes.push((*display_transform(display, entity, wt), *volume));
+        }
+    }
     lights_3d.extract(out, hierarchy, display);
     decals.extract(&mut out.decals, hierarchy, display);
+    out.render_receiver_layers_3d.clear();
+    out.render_receiver_layers_3d.extend(queries.receivers_3d.iter().filter(|(_, layer)| layer.0 != 0).map(|(entity, layer)| (entity, *layer)));
     #[cfg(all(feature = "anim", feature = "assets"))]
     extract_sprites(&mut out.sprites, &mut out.sprite_mask_receivers, sprites, hierarchy, display, queries.visuals.as_deref(), rigs, adaptive_preview.as_deref());
     #[cfg(not(all(feature = "anim", feature = "assets")))]

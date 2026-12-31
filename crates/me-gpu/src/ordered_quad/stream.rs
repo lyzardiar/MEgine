@@ -8,6 +8,7 @@ use crate::projected_quad::ProjectedTriangleInstance;
 use crate::draw_truncate::OrderedQuadDebugSource;
 use crate::{BindlessTextureTable, GpuDevice, LightMap2D, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind};
 use bytemuck::Pod;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// Persistent painter-ordered world quads. Encoded draws retain their uploaded buffers.
@@ -32,6 +33,22 @@ impl OrderedQuadBuffer {
     /// Draws in directional mode. Flat frames may coalesce adjacent runs of the same albedo page.
     pub fn batches(&self) -> usize { self.buffers.iter().map(|buffer| buffer.runs.len()).sum() }
 
+    /// Count directional draw runs intersecting a contiguous instance range.
+    pub fn range_batches(&self, range: Range<usize>) -> usize {
+        self.instance_ranges(range).map(|(buffer, range)| runs_in_range(&buffer.runs, range).len()).sum()
+    }
+
+    fn instance_ranges(&self, range: Range<usize>) -> impl Iterator<Item = (&InstanceBuffer, Range<u32>)> {
+        assert!(range.start <= range.end && range.end <= self.len, "cached quad range out of bounds");
+        self.buffers.iter().scan(0, move |offset, buffer| {
+            let start = *offset;
+            *offset += buffer.contributions.len();
+            let first = range.start.max(start);
+            let end = range.end.min(*offset);
+            Some((first < end).then(|| (buffer, (first - start) as u32..(end - start) as u32)))
+        }).flatten()
+    }
+
     pub fn is_empty(&self) -> bool { self.len == 0 }
 
     pub fn is_compatible(&self, textures: &BindlessTextureTable) -> bool {
@@ -41,6 +58,14 @@ impl OrderedQuadBuffer {
 }
 
 impl<'a> OrderedQuadDraw<'a> {
+    fn cached(self) -> Option<(&'a OrderedQuadBuffer, Range<usize>)> {
+        match self {
+            Self::Cached(buffer) => Some((buffer, 0..buffer.len())),
+            Self::CachedRange { buffer, start, end } => Some((buffer, start..end)),
+            _ => None,
+        }
+    }
+
     pub fn triangles(triangles: &'a [crate::WorldProjectedTriangle], blend: QuadBlend) -> Self {
         match blend { QuadBlend::Alpha => Self::Projected(triangles), QuadBlend::Additive => Self::ProjectedAdditive(triangles) }
     }
@@ -76,7 +101,7 @@ impl OrderedQuadRenderer {
         let mut draws = frame.draws.iter().copied().filter(|draw| !draw.is_empty()).peekable();
         if draws.peek().is_none() && frame.clear.is_none() { return OrderedQuadStats::default(); }
         for draw in frame.draws {
-            if let OrderedQuadDraw::Cached(buffer) = draw {
+            if let Some((buffer, _)) = draw.cached() {
                 assert!(buffer.is_empty() || buffer.is_compatible(textures), "cached quads require upload for this texture table or normal format revision");
             } else if let OrderedQuadDraw::Particle(particle) = draw {
                 assert!(Arc::ptr_eq(particle.table, &textures.identity), "particle quads belong to a different texture table");
@@ -108,9 +133,9 @@ impl OrderedQuadRenderer {
                 let triangles = first.iter().chain(rest.flat_map(|draw| draw.streamed_triangles().expect("compatible stream").0))
                     .map(|triangle| (triangle.0.instance, true, triangle.0.source));
                 if draw_instances(gpu, textures, &self.upload_pool, &mut pass, &mut stats, normals, 3, triangles, |triangle| &mut triangle.material, &mut observer) { break; }
-            } else if let OrderedQuadDraw::Cached(buffer) = draw {
+            } else if let Some((buffer, range)) = draw.cached() {
                 pass.set_pipeline(&self.pipeline);
-                if buffer.buffers.iter().any(|instances| instances.draw(gpu, textures, &mut pass, &mut stats, normals, &mut observer)) { break; }
+                if buffer.instance_ranges(range).any(|(instances, range)| instances.draw(gpu, textures, &mut pass, &mut stats, normals, &mut observer, range)) { break; }
             } else if let OrderedQuadDraw::Particle(particle) = draw {
                 let index = usize::from(particle.blend == QuadBlend::Additive);
                 let pipeline = self.particle_pipelines[index].get_or_init(|| create_pipeline(gpu, &self.shader, &self.layout, self.format, Geometry::Particle, particle.blend, None, false));
@@ -245,6 +270,12 @@ impl PageRun {
     fn color(self) -> usize { self.albedo.unwrap_or(0) }
 }
 
+fn runs_in_range(runs: &[PageRun], range: Range<u32>) -> &[PageRun] {
+    let first = runs.partition_point(|run| run.start <= range.start).saturating_sub(1);
+    let end = runs.partition_point(|run| run.start < range.end);
+    &runs[first..end]
+}
+
 fn push_pages(runs: &mut Vec<PageRun>, material: &mut QuadMaterial, textures: &BindlessTextureTable, directional: bool, start: u32) {
     let albedo = material.texture().map(|texture| {
         material.kind_texture_filter[1] = textures.batch_slot(texture);
@@ -262,14 +293,14 @@ fn push_pages(runs: &mut Vec<PageRun>, material: &mut QuadMaterial, textures: &B
 
 impl InstanceBuffer {
     pub(super) fn draw(&self, gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
-        normals: NormalPages<'_>, observer: &mut Option<&mut dyn OrderedDrawObserver>,
+        normals: NormalPages<'_>, observer: &mut Option<&mut dyn OrderedDrawObserver>, range: Range<u32>,
     ) -> bool {
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        let mut runs = self.runs.iter().peekable();
+        let mut runs = runs_in_range(&self.runs, range.clone()).iter().peekable();
         while let Some(run) = runs.next() {
             let page = run.color();
             if !normals.directional { while runs.next_if(|next| next.color() == page).is_some() {} }
-            let range = run.start..runs.peek().map_or(self.contributions.len() as u32, |next| next.start);
+            let range = run.start.max(range.start)..runs.peek().map_or(range.end, |next| next.start);
             let normal = run.normal.filter(|_| normals.directional);
             pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
             normals.bind(gpu, textures, pass, normal);

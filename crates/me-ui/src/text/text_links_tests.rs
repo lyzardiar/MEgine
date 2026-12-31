@@ -25,7 +25,7 @@ fn rich_typography_restores_nested_styles_and_exposes_only_paired_wrappers() {
     assert!(crate::rich_text_wrappers(r#"\<b\>literal\</b\><link="x<i>">a</link>"#).is_empty());
     assert_eq!(parse_rich_text(&escape_rich_text(source)).text(), source);
     assert_eq!(crate::parse_inline_sprites(source, &[]).text(), source);
-    let unknown = "<u>A</u><bold>unhandled</bold>";
+    let unknown = "<underline>A</underline><bold>unhandled</bold>";
     assert_eq!(parse_rich_text(unknown).text(), unknown);
     for value in ["-1", "129px", "NaN", "inf", "1em", "2%", "px", ""] {
         let input = format!("<cspace={value}>X</cspace>");
@@ -40,6 +40,42 @@ fn rich_typography_restores_nested_styles_and_exposes_only_paired_wrappers() {
         assert!(!parsed.diagnostics().is_empty());
         assert!(crate::rich_text_wrappers(input).is_empty());
     }
+}
+
+#[test]
+fn rich_decoration_parses_nested_wrappers_and_restores_flags() {
+    let source = "A<U>中<s>B</s><u>C</u>D</U><s>E</s>F";
+    let parsed = parse_rich_text(source);
+    assert_eq!(parsed.text(), "A中BCDEF");
+    assert!(parsed.diagnostics().is_empty());
+    assert_eq!(parsed.styles().iter().map(|run| (&parsed.text()[run.byte_range.clone()], run.style.underline, run.style.strikethrough))
+        .collect::<Vec<_>>(), [("中", true, false), ("B", true, true), ("CD", true, false), ("E", false, true)]);
+    let pairs = crate::rich_text_wrappers(source);
+    assert_eq!(pairs.iter().map(|(open, close)| (&source[open.clone()], &source[close.clone()])).collect::<Vec<_>>(),
+        [("<s>", "</s>"), ("<u>", "</u>"), ("<U>", "</U>"), ("<s>", "</s>")]);
+    assert_eq!(crate::parse_inline_sprites(source, &[]).text(), source);
+    assert_eq!(parse_rich_text(&escape_rich_text(source)).text(), source);
+    for input in ["<u=1>x</u>", "<s>x", "<u><s>x</u></s>", "</u>"] {
+        let invalid = parse_rich_text(input);
+        assert_eq!(invalid.text(), input);
+        assert!(!invalid.diagnostics().is_empty() && invalid.styles().is_empty());
+    }
+}
+
+#[test]
+fn rich_decoration_preserves_shaping_and_visible_cache_boundaries() {
+    let mut engine = TextEngine::new();
+    let plain = parse_rich_text("<b>fi</b> AB");
+    let decorated = parse_rich_text("<b><u>f</u>i</b> <s>A</s>B");
+    let run = TextRun { text: plain.text(), font_size: 20.0, font: FontKind::Sans, color: [1.0; 4],
+        rect: UiRect { x: 0.0, y: 0.0, width: 38.0, height: 30.0 }, clip: [0.0, 0.0, 38.0, 30.0], align: TextAlign::Left, ellipsis: false };
+    let layout = CanvasTextLayout { line_height_scale: 1.25, vertical: TextAlignV::Top, wrap: false, pixel_perfect: false };
+    let shaped = engine.shape_canvas_rich_text(&plain, run, layout.into());
+    assert!(std::sync::Arc::ptr_eq(&shaped, &engine.shape_canvas_rich_text(&decorated, run, layout.into())));
+    let overflow = crate::CanvasVisibleOverflow::Ellipsis;
+    let visible = engine.shape_canvas_visible_text(Some(&plain), run, layout.into(), overflow);
+    let decorated = engine.shape_canvas_visible_text(Some(&decorated), run, layout.into(), overflow);
+    assert!(std::sync::Arc::ptr_eq(&visible.shared_layout(), &decorated.shared_layout()));
 }
 
 #[test]

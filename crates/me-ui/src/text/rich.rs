@@ -18,6 +18,7 @@ pub(super) struct RichRunKey {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(super) struct RichLayoutKey {
     runs: Vec<RichRunKey>,
+    paragraph_gaps: Vec<(usize, u32)>,
     #[cfg(not(feature = "font"))]
     links: Vec<Range<usize>>,
 }
@@ -47,6 +48,7 @@ impl RichTextGlyph {
 #[derive(Clone, Copy)]
 pub(crate) struct RichShape<'a> {
     pub(super) styles: &'a [RichTextRun],
+    pub(super) paragraph_gaps: &'a [(usize, f32)],
     pub(super) canvas: super::CanvasTextLayout,
     pub(super) base_size: f32,
     pub(super) min_line_height: f32,
@@ -72,6 +74,7 @@ impl RichShape<'_> {
         }).collect();
         RichLayoutKey {
             runs,
+            paragraph_gaps: self.paragraph_gaps.iter().map(|&(byte, px)| (byte, px.to_bits())).collect(),
             #[cfg(not(feature = "font"))]
             links: _parsed.into_iter().flat_map(|p| p.links()).map(|link| link.char_range.clone()).collect(),
         }
@@ -119,8 +122,10 @@ impl TextEngine {
 
     pub(super) fn shape_canvas_rich_text_mode(&mut self, parsed: &ParsedRichText, run: TextRun<'_>, style: CanvasTextStyle<'_>, explicit_visible: bool) -> Arc<CachedLayout> {
         let super::LayoutMode::Canvas { line_height_bits, .. } = canvas_mode(run.font_size, style.layout, false, false) else { unreachable!() };
-        let rich = RichShape { styles: parsed.styles(), canvas: style.layout, base_size: run.font_size, min_line_height: f32::from_bits(line_height_bits), explicit_visible };
-        let inline = (!parsed.inline_sprites().is_empty() || (!cfg!(feature = "font") && !parsed.links().is_empty())).then_some(parsed);
+        let rich = RichShape { styles: parsed.shaping_styles(), paragraph_gaps: parsed.paragraph_gaps(), canvas: style.layout, base_size: run.font_size, min_line_height: f32::from_bits(line_height_bits), explicit_visible };
+        // Pass Unicode line separators to the shared native line shaper when system fonts are used.
+        let needs_geometry = if cfg!(feature = "font") { parsed.text().contains(['\u{2028}', '\u{2029}']) } else { !parsed.links().is_empty() };
+        let inline = (!parsed.inline_sprites().is_empty() || needs_geometry).then_some(parsed);
         self.shape_canvas_impl(parsed.text(), run.font_size, run.font, style, Some(line_width(run)), false, Some(rich), inline)
     }
 

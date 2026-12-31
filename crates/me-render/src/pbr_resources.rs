@@ -60,12 +60,28 @@ pub(crate) struct FrameGlobals {
     pub(crate) dof_params: [f32; 4], // focus_distance, aperture(f-stop), max_blur_px, enabled
     pub(crate) prev_view_proj: [[f32; 4]; 4],
     pub(crate) motion_blur_params: [f32; 4], // intensity, sample_count, enabled, max_uv_step
+    pub(crate) light_layer_masks: [u32; 4], // x = directional light's target layers
+    pub(crate) color_grading_params: [f32; 4], // temperature, tint, contrast, saturation
+    pub(crate) color_grading_lift: [f32; 4], // lift.r, lift.g, lift.b, enabled
+    pub(crate) color_grading_gamma: [f32; 4], // gamma.r, gamma.g, gamma.b, 0.0
+    pub(crate) color_grading_gain: [f32; 4], // gain.r, gain.g, gain.b, 0.0
+    pub(crate) vignette_params: [f32; 4], // intensity, smoothness, roundness, enabled
+    pub(crate) vignette_color: [f32; 4], // r, g, b, aspect
 }
 
 const _: () = {
     assert!(std::mem::offset_of!(FrameGlobals, dof_params) == 3744);
     assert!(std::mem::offset_of!(FrameGlobals, prev_view_proj) == 3760);
     assert!(std::mem::offset_of!(FrameGlobals, motion_blur_params) == 3824);
+    assert!(std::mem::offset_of!(FrameGlobals, light_layer_masks) == 3840);
+    assert!(std::mem::offset_of!(FrameGlobals, color_grading_params) == 3856);
+    assert!(std::mem::offset_of!(FrameGlobals, color_grading_lift) == 3872);
+    assert!(std::mem::offset_of!(FrameGlobals, color_grading_gamma) == 3888);
+    assert!(std::mem::offset_of!(FrameGlobals, color_grading_gain) == 3904);
+    assert!(std::mem::offset_of!(FrameGlobals, vignette_params) == 3920);
+    assert!(std::mem::offset_of!(FrameGlobals, vignette_color) == 3936);
+    assert!(std::mem::size_of::<FrameGlobals>() == 3952);
+    assert!(std::mem::size_of::<FrameGlobals>() % 16 == 0);
 };
 
 #[repr(C, align(16))]
@@ -75,9 +91,10 @@ pub(crate) struct GpuLocalLight {
     pub(crate) color_intensity: [f32; 4],
     pub(crate) dir_scale: [f32; 4], // spot direction and cone scale, or point shadow weight in x with zero scale
     pub(crate) offset_shadow: [f32; 4], // angle offset, shadow slot, spot depth bias or point bias scale, point-light projection B coefficient or spot outer cosine
+    pub(crate) layers: [u32; 4], // x = target layer mask
 }
 
-const _: () = assert!(std::mem::size_of::<GpuLocalLight>() == 64);
+const _: () = assert!(std::mem::size_of::<GpuLocalLight>() == 80);
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -89,7 +106,7 @@ pub(crate) struct GpuDrawObject {
     pub(crate) uv_st: [f32; 4],
     pub(crate) flags: [f32; 4],
     pub(crate) tex_extra: [f32; 4],
-    pub(crate) skin_info: [u32; 4],
+    pub(crate) skin_info: [u32; 4], // w = scene layer bit, read only by the forward fragment shader
 }
 const _: () = {
     assert!(std::mem::size_of::<CookedVertex>() == 48);
@@ -100,6 +117,8 @@ const _: () = {
 const SHADOW_CORE_WGSL: &str = include_str!("shaders/shadow.wgsl");
 const SKIN_PALETTE_WGSL: &str = include_str!("shaders/skin_palette.wgsl");
 const PBR_FORWARD_CORE_WGSL: &str = include_str!("shaders/pbr_forward.wgsl");
+const PBR_ALPHA_COVERAGE_WGSL: &str = include_str!("shaders/pbr_alpha_coverage.wgsl");
+const PBR_DECAL_RECEIVERS_WGSL: &str = include_str!("shaders/pbr_decal_receivers.wgsl");
 const PBR_POINT_SHADOW_COMPARE_WGSL: &str = include_str!("shaders/pbr_point_shadow_compare.wgsl");
 #[cfg(not(target_arch = "wasm32"))]
 const PBR_POINT_SHADOW_GATHER_WGSL: &str = include_str!("shaders/pbr_point_shadow_gather.wgsl");
@@ -115,14 +134,14 @@ fn shadow_wgsl() -> String {
 }
 
 fn pbr_forward_wgsl(backend: wgpu::Backend) -> String {
-    compose_forward(backend, "fn me_surface_graph(uv: vec2<f32>, obj: GpuDrawObject) -> SurfaceChannels { return tint_channels(vec3<f32>(1.0)); }")
+    compose_forward(backend, "fn me_surface_graph(uv: vec2<f32>, obj: GpuDrawObject, normal_dot_view: f32) -> SurfaceChannels { return tint_channels(vec3<f32>(1.0)); }")
 }
 
 #[cfg(feature = "surface-shader")]
 pub(crate) fn pbr_forward_with_surface(backend: wgpu::Backend, program: &me_asset::surface_shader::Program, preview: bool) -> String {
     let hook = match program.graph() {
         Some(graph) => crate::surface_graph::forward_hook(graph, preview),
-        None => format!("{}\nfn me_surface_graph(uv: vec2<f32>, obj: GpuDrawObject) -> SurfaceChannels {{ return tint_channels(me_surface_tint(uv).rgb); }}\n", program.hook()),
+        None => format!("{}\nfn me_surface_graph(uv: vec2<f32>, obj: GpuDrawObject, normal_dot_view: f32) -> SurfaceChannels {{ return tint_channels(me_surface_tint(uv).rgb); }}\n", program.hook()),
     };
     compose_forward(backend, &hook)
 }
@@ -138,15 +157,8 @@ fn compose_forward(backend: wgpu::Backend, surface: &str) -> String {
         let _ = backend;
         PBR_POINT_SHADOW_COMPARE_WGSL
     };
-    let mut wgsl = String::with_capacity(PBR_FORWARD_CORE_WGSL.len() + SKIN_PALETTE_WGSL.len() + tail.len() + surface.len() + 3);
-    wgsl.push_str(PBR_FORWARD_CORE_WGSL);
-    wgsl.push('\n');
-    wgsl.push_str(SKIN_PALETTE_WGSL);
-    wgsl.push('\n');
-    wgsl.push_str(tail);
-    wgsl.push('\n');
-    wgsl.push_str(surface);
-    wgsl
+    let receivers = if backend == wgpu::Backend::Gl { "" } else { PBR_DECAL_RECEIVERS_WGSL };
+    [PBR_FORWARD_CORE_WGSL, SKIN_PALETTE_WGSL, tail, surface, PBR_ALPHA_COVERAGE_WGSL, receivers].join("\n")
 }
 
 #[cfg(test)]
@@ -222,15 +234,76 @@ mod tests {
     }
 
     #[test]
+    fn tonemap_agx_and_frame_globals_shaders_validate() {
+        let sources = [
+            ("tonemap_agx", super::TONEMAP_AGX_WGSL),
+            ("post_bloom_ssao", super::POST_BLOOM_SSAO_WGSL),
+            ("post_dof", include_str!("shaders/post_dof.wgsl")),
+            ("post_motion_blur", include_str!("shaders/post_motion_blur.wgsl")),
+            ("decal_box", include_str!("shaders/decal_box.wgsl")),
+        ];
+        for (name, source) in sources {
+            let module = wgsl::parse_str(source).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+            Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
+                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+            let (_, ty) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("FrameGlobals"))
+                .unwrap_or_else(|| panic!("{name}: missing FrameGlobals struct"));
+            let wgpu::naga::TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("{name}: FrameGlobals is not a struct");
+            };
+            assert_eq!(*span as usize, std::mem::size_of::<super::FrameGlobals>(), "{name}: FrameGlobals byte size mismatch");
+            let offset_of = |field: &str| {
+                members.iter().find(|m| m.name.as_deref() == Some(field))
+                    .unwrap_or_else(|| panic!("{name}: missing FrameGlobals.{field}"))
+                    .offset as usize
+            };
+            assert_eq!(offset_of("dof_params"), std::mem::offset_of!(super::FrameGlobals, dof_params), "{name}");
+            assert_eq!(offset_of("prev_view_proj"), std::mem::offset_of!(super::FrameGlobals, prev_view_proj), "{name}");
+            assert_eq!(offset_of("motion_blur_params"), std::mem::offset_of!(super::FrameGlobals, motion_blur_params), "{name}");
+            assert_eq!(offset_of("light_layer_masks"), std::mem::offset_of!(super::FrameGlobals, light_layer_masks), "{name}");
+            assert_eq!(offset_of("color_grading_params"), std::mem::offset_of!(super::FrameGlobals, color_grading_params), "{name}");
+            assert_eq!(offset_of("color_grading_lift"), std::mem::offset_of!(super::FrameGlobals, color_grading_lift), "{name}");
+            assert_eq!(offset_of("color_grading_gamma"), std::mem::offset_of!(super::FrameGlobals, color_grading_gamma), "{name}");
+            assert_eq!(offset_of("color_grading_gain"), std::mem::offset_of!(super::FrameGlobals, color_grading_gain), "{name}");
+            assert_eq!(offset_of("vignette_params"), std::mem::offset_of!(super::FrameGlobals, vignette_params), "{name}");
+            assert_eq!(offset_of("vignette_color"), std::mem::offset_of!(super::FrameGlobals, vignette_color), "{name}");
+        }
+        let fwd_src = pbr_forward_wgsl(wgpu::Backend::Vulkan);
+        let fwd_mod = wgsl::parse_str(&fwd_src).unwrap_or_else(|e| panic!("pbr_forward: {}", e.emit_to_string(&fwd_src)));
+        let (_, ty) = fwd_mod.types.iter().find(|(_, t)| t.name.as_deref() == Some("FrameGlobals")).unwrap();
+        let wgpu::naga::TypeInner::Struct { span, .. } = &ty.inner else { panic!("pbr_forward FrameGlobals not struct"); };
+        assert_eq!(*span as usize, std::mem::size_of::<super::FrameGlobals>(), "pbr_forward: FrameGlobals byte size mismatch");
+    }
+
+    #[test]
+    fn decal_receiver_shader_validates_for_single_and_multisampled_depth() {
+        let source = include_str!("shaders/decal_box.wgsl");
+        let module = wgsl::parse_str(source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+        Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
+            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+        for name in ["fs_decal", "fs_decal_msaa"] {
+            let fragment = module.entry_points.iter().find(|entry| entry.stage == ShaderStage::Fragment && entry.name == name).unwrap();
+            assert!(can_discard(&module, &fragment.function.body));
+        }
+    }
+
+    #[test]
     fn pbr_fragment_discard_is_unreachable_from_opaque_msaa() {
         for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
             let source = pbr_forward_wgsl(backend);
             let module = wgsl::parse_str(&source).unwrap_or_else(|err| panic!("{backend:?}: {}", err.emit_to_string(&source)));
             Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
                 .unwrap_or_else(|err| panic!("{backend:?}: {}", err.emit_to_string(&source)));
-            for (name, expected) in [("fs_opaque_msaa", false), ("fs_main", true), ("fs_main_a2c", true)] {
-                let fragment = module.entry_points.iter().find(|entry| entry.stage == ShaderStage::Fragment && entry.name == name)
-                    .unwrap_or_else(|| panic!("{backend:?}: missing fragment entry {name}"));
+            for (name, expected, receiver) in [
+                ("fs_opaque_msaa", false, false), ("fs_main", true, false), ("fs_main_a2c", true, false),
+                ("fs_opaque_msaa_receiver", false, true), ("fs_main_receiver", true, true), ("fs_main_a2c_receiver", true, true),
+            ] {
+                let fragment = module.entry_points.iter().find(|entry| entry.stage == ShaderStage::Fragment && entry.name == name);
+                if receiver && backend == wgpu::Backend::Gl {
+                    assert!(fragment.is_none(), "GLES must omit {name}");
+                    continue;
+                }
+                let fragment = fragment.unwrap_or_else(|| panic!("{backend:?}: missing fragment entry {name}"));
                 assert_eq!(can_discard(&module, &fragment.function.body), expected, "{backend:?}: discard reachability from {name}");
             }
         }
@@ -341,7 +414,7 @@ pub(crate) struct SharedPipelines {
     depth_resolve: std::sync::OnceLock<DepthResolve>,
     dof_pipelines: std::sync::OnceLock<crate::passes::DofPipelines>,
     motion_blur_pipelines: std::sync::OnceLock<crate::passes::MotionBlurPipelines>,
-    decal_pipelines: std::sync::OnceLock<crate::passes::DecalPipelines>,
+    decal_pipelines: [std::sync::OnceLock<crate::passes::DecalPipelines>; 2],
     pub(crate) ssao_pipeline: DebugPipeline,
     pub(crate) ssao_blur_pipeline: DebugPipeline,
     pub(crate) bloom_prefilter_pipeline: DebugPipeline,
@@ -445,8 +518,8 @@ impl SharedPipelines {
         self.motion_blur_pipelines.get_or_init(|| crate::passes::MotionBlurPipelines::new(gpu))
     }
 
-    pub(crate) fn decals(&self, gpu: &GpuDevice) -> &crate::passes::DecalPipelines {
-        self.decal_pipelines.get_or_init(|| crate::passes::DecalPipelines::new(gpu))
+    pub(crate) fn decals(&self, gpu: &GpuDevice, msaa: bool) -> &crate::passes::DecalPipelines {
+        self.decal_pipelines[usize::from(msaa)].get_or_init(|| crate::passes::DecalPipelines::new(gpu, msaa))
     }
 
     pub(crate) fn overdraw_pipelines(&self, gpu: &GpuDevice) -> &[[DebugPipeline; 2]; 2] {
@@ -712,7 +785,7 @@ impl SharedPipelines {
             depth_resolve: std::sync::OnceLock::new(),
             dof_pipelines: std::sync::OnceLock::new(),
             motion_blur_pipelines: std::sync::OnceLock::new(),
-            decal_pipelines: std::sync::OnceLock::new(),
+            decal_pipelines: Default::default(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, post_pl, post_shader,
             shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,

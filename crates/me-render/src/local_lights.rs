@@ -146,8 +146,9 @@ impl LocalLight<'_> {
 
     fn is_point(self) -> bool { matches!(self, Self::Point(..)) }
 
-    fn gpu(self, slot: Option<usize>, point_shadow_weight: f32) -> GpuLocalLight {
+    fn gpu(self, slot: Option<usize>, point_shadow_weight: f32, target_layers: u32) -> GpuLocalLight {
         let slot = slot.map_or(-1.0, |slot| slot as f32);
+        let layers = [target_layers, 0, 0, 0];
         match self {
             Self::Point(light, _) => {
                 let (near, far) = point_shadow_planes(light.range);
@@ -158,6 +159,7 @@ impl LocalLight<'_> {
                     color_intensity: light.color.extend(light.intensity).to_array(),
                     dir_scale: [point_shadow_weight, -1.0, 0.0, 0.0],
                     offset_shadow: [1.0, slot, bias_scale, near * (far / (far - near))],
+                    layers,
                 }
             }
             Self::Spot(spot) => {
@@ -168,6 +170,7 @@ impl LocalLight<'_> {
                     color_intensity: [light.color[0], light.color[1], light.color[2], light.intensity],
                     dir_scale: spot.direction.extend(scale).to_array(),
                     offset_shadow: [-outer_cos * scale, slot, light.shadow_bias, outer_cos],
+                    layers,
                 }
             }
         }
@@ -275,11 +278,13 @@ struct SelectedLight<'a> {
     light: LocalLight<'a>,
     slot: Option<usize>,
     point_shadow_weight: f32,
+    target_layers: u32,
 }
 
 pub(crate) struct LocalLightPlan<'a> {
     lights: Vec<SelectedLight<'a>>,
     pub(crate) shadow_matrices: LocalShadowMatrices,
+    pub(crate) shadow_layers: [u32; MAX_LOCAL_SHADOWS],
 }
 
 impl<'a> LocalLightPlan<'a> {
@@ -293,19 +298,22 @@ impl<'a> LocalLightPlan<'a> {
 
     fn for_settings(scene: &'a ExtractedScene, camera: &ExtractedCamera, additional_shadows: bool) -> Self {
         let metrics = CameraLightMetrics::new(camera);
-        let mixed = !scene.spot_lights.is_empty();
-        let exceeds_budget = scene.point_lights.len() + scene.spot_lights.len() > MAX_LIGHTS;
-        let lights: Vec<_> = if mixed && exceeds_budget {
-            let mut ranked: Vec<_> = all_lights(scene).map(|light| (metrics.measure(light).2, light)).collect();
+        let active_lights = || all_lights(scene).filter(|light| scene.target_layers_3d(light.entity()) != 0);
+        let rank_uploads = scene.point_lights.len() + scene.spot_lights.len() > MAX_LIGHTS
+            && scene.spot_lights.iter().any(|light| scene.target_layers_3d(Some(light.entity)) != 0)
+            && active_lights().nth(MAX_LIGHTS).is_some();
+        let lights: Vec<_> = if rank_uploads {
+            let mut ranked: Vec<_> = active_lights().map(|light| (metrics.measure(light).2, light)).collect();
             me_base::sort::sort_by(&mut ranked, |(score_a, a), (score_b, b)| score_b.total_cmp(score_a).then_with(|| a.hierarchy_key().cmp(&b.hierarchy_key())));
             ranked.into_iter().take(MAX_LIGHTS).map(|(_, light)| light).collect()
         } else {
-            all_lights(scene).take(MAX_LIGHTS).collect()
+            active_lights().take(MAX_LIGHTS).collect()
         };
 
         let mut plan = Self {
-            lights: lights.into_iter().map(|light| SelectedLight { light, slot: None, point_shadow_weight: 0.0 }).collect(),
+            lights: lights.into_iter().map(|light| SelectedLight { light, slot: None, point_shadow_weight: 0.0, target_layers: scene.target_layers_3d(light.entity()) }).collect(),
             shadow_matrices: [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS],
+            shadow_layers: [0; MAX_LOCAL_SHADOWS],
         };
         if !additional_shadows { return plan; }
 
@@ -325,19 +333,20 @@ impl<'a> LocalLightPlan<'a> {
         }
         // Stable sorting preserves legacy point-light tie order and the mixed upload ordering.
         me_base::sort::sort_by(&mut candidates, |a, b| b.0.total_cmp(&a.0));
-        let mut chosen_points = Vec::<Vec3>::with_capacity(MAX_LOCAL_SHADOWS);
+        let mut chosen_points = Vec::<(Vec3, u32)>::with_capacity(MAX_LOCAL_SHADOWS);
         let mut slot = 0;
         for (_, index, weight) in candidates {
             let entry = &mut plan.lights[index];
             let light = entry.light;
             if light.is_point() {
                 // Coincident spotlights can aim in distinct directions. Deduplicate legacy bulbs.
-                if chosen_points.iter().any(|pos| nearby_point(*pos, light.position())) { continue; }
-                chosen_points.push(light.position());
+                if chosen_points.iter().any(|(pos, layers)| *layers == entry.target_layers && nearby_point(*pos, light.position())) { continue; }
+                chosen_points.push((light.position(), entry.target_layers));
                 entry.point_shadow_weight = weight;
             }
             entry.slot = Some(slot);
             plan.shadow_matrices[slot] = light.shadow_view_projections();
+            plan.shadow_layers[slot] = entry.target_layers;
             slot += 1;
             if slot == MAX_LOCAL_SHADOWS { break; }
         }
@@ -345,7 +354,7 @@ impl<'a> LocalLightPlan<'a> {
     }
 
     pub(crate) fn gpu_lights(&self) -> Vec<GpuLocalLight> {
-        self.lights.iter().map(|entry| entry.light.gpu(entry.slot, entry.point_shadow_weight)).collect()
+        self.lights.iter().map(|entry| entry.light.gpu(entry.slot, entry.point_shadow_weight, entry.target_layers)).collect()
     }
 }
 

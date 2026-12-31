@@ -38,6 +38,13 @@ pub struct SelectionBox {
     pub max: [f32; 3],
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct OverlayLine {
+    pub from: Vec3,
+    pub to: Vec3,
+    pub color: [f32; 4],
+}
+
 /// Complete 3D editor gizmo & helper overlay descriptor for a single frame.
 #[derive(Clone, Debug)]
 pub struct OverlayDrawDesc {
@@ -47,6 +54,7 @@ pub struct OverlayDrawDesc {
     pub show_gizmos: bool,
     pub show_light_guides: bool,
     pub gizmo_mode: GizmoMode,
+    pub planar_gizmo: bool,
     pub gizmo_origin: Option<Vec3>,
     pub gizmo_rotation: Quat,
     pub gizmo_scale: f32,
@@ -59,6 +67,7 @@ pub struct OverlayDrawDesc {
     pub dir_light_gizmo: Option<(Vec3, Vec3)>,
     pub camera_frustum: Option<[[Vec3; 4]; 2]>,
     pub camera_frame: Option<[Vec3; 4]>,
+    pub script_lines: std::sync::Arc<[OverlayLine]>,
     pub camera_pos: Vec3,
     pub clip_pixels: Option<[u32; 4]>,
     pub physics_outlines: std::sync::Arc<[ColliderOutline3D]>,
@@ -81,6 +90,7 @@ impl Default for OverlayDrawDesc {
             show_gizmos: true,
             show_light_guides: true,
             gizmo_mode: GizmoMode::Translate,
+            planar_gizmo: false,
             gizmo_origin: None,
             gizmo_rotation: Quat::IDENTITY,
             gizmo_scale: 1.2,
@@ -93,6 +103,7 @@ impl Default for OverlayDrawDesc {
             dir_light_gizmo: None,
             camera_frustum: None,
             camera_frame: None,
+            script_lines: Default::default(),
             camera_pos: Vec3::new(0.0, 2.0, 5.0),
             clip_pixels: None,
             physics_outlines: Default::default(),
@@ -343,6 +354,7 @@ impl EditorOverlayRenderer {
         }
         if desc.show_gizmos {
             emit_selection(&mut lines, &desc, 0.18);
+            for line in desc.script_lines.iter() { push_line(&mut lines, line.from, line.to, line.color); }
         }
         if desc.show_gizmos && desc.show_light_guides {
             if let Some((center, range)) = desc.point_light_gizmo {
@@ -373,6 +385,7 @@ impl EditorOverlayRenderer {
                 s,
                 desc.camera_pos,
                 desc.active_axis,
+                desc.planar_gizmo,
             );
         }
         let gizmo_solid_end = solids.len().min(self.max_solid_verts);

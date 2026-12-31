@@ -77,6 +77,7 @@ struct NodeLayoutInput {
     element: Option<UiLayoutElement>,
     content_fit: Option<ContentSizeFitter>,
     aspect_fit: Option<AspectRatioFitter>,
+    safe_area: Option<me_scene::UiSafeArea>,
     scroll: Option<ScrollRect>,
     scrollbar: Option<UiScrollbar>,
     text: Option<UiText>,
@@ -125,6 +126,7 @@ impl CanvasGeometryKey {
                 rect, scale,
                 group: world.get::<UiLayoutGroup>(entity).copied(), element: world.get::<UiLayoutElement>(entity).copied(),
                 content_fit: world.get::<ContentSizeFitter>(entity).copied(), aspect_fit: world.get::<AspectRatioFitter>(entity).copied(),
+                safe_area: world.get::<me_scene::UiSafeArea>(entity).copied(),
                 scroll: world.get::<ScrollRect>(entity).copied(), scrollbar: world.get::<UiScrollbar>(entity).copied(),
                 text: label, text_override: text_override.map(|(_, layout, edit)| (layout, edit)), rich_text: text.markup.contains_key(&entity),
             }

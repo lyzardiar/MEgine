@@ -1,4 +1,17 @@
-//! Post-processing settings and CPU-side math helpers for Depth of Field and Motion Blur.
+//! Post-processing settings and CPU-side math helpers for Depth of Field, Motion Blur,
+//! Color Grading, Vignette, and `PostProcessVolume3D`.
+
+mod grading;
+mod volume;
+
+pub use grading::{
+    COLOR_GRADING_DEFAULT_CONTRAST, COLOR_GRADING_DEFAULT_GAIN, COLOR_GRADING_DEFAULT_GAMMA,
+    COLOR_GRADING_DEFAULT_LIFT, COLOR_GRADING_DEFAULT_SATURATION, COLOR_GRADING_DEFAULT_TEMPERATURE,
+    COLOR_GRADING_DEFAULT_TINT, ColorGradingGpuUniforms, ColorGradingSettings,
+    VIGNETTE_DEFAULT_COLOR, VIGNETTE_DEFAULT_INTENSITY, VIGNETTE_DEFAULT_ROUNDNESS,
+    VIGNETTE_DEFAULT_SMOOTHNESS, VignetteSettings, apply_color_grading_cpu, apply_vignette_cpu,
+};
+pub use volume::{PostProcessVolume3D, PostProcessVolumeShape, evaluate_post_process_volumes};
 
 use me_base::Mat4;
 use serde::{Deserialize, Serialize};

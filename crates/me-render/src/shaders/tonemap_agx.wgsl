@@ -24,6 +24,17 @@ struct FrameGlobals {
     environment_mip_counts: vec2<u32>,
     surface_time: f32,
     emissive_scale: f32,
+    extra_reflection_probes: array<vec4<f32>, 3>,
+    dof_params: vec4<f32>,
+    prev_view_proj: mat4x4<f32>,
+    motion_blur_params: vec4<f32>,
+    light_layer_masks: vec4<u32>,
+    color_grading_params: vec4<f32>, // x=temperature, y=tint, z=contrast, w=saturation
+    color_grading_lift: vec4<f32>,   // xyz=lift, w=enabled
+    color_grading_gamma: vec4<f32>,  // xyz=gamma, w=0
+    color_grading_gain: vec4<f32>,   // xyz=gain, w=0
+    vignette_params: vec4<f32>,      // x=intensity, y=smoothness, z=roundness, w=enabled
+    vignette_color: vec4<f32>,       // rgb=color, w=aspect
 };
 
 @group(0) @binding(0) var hdr_tex: texture_2d<f32>;
@@ -142,6 +153,65 @@ fn display_srgb(col: vec3<f32>) -> vec3<f32> {
     return tonemap_aces_filmic(col);
 }
 
+fn apply_color_grading(rgb: vec3<f32>) -> vec3<f32> {
+    if (globals.color_grading_lift.w < 0.5) {
+        return rgb;
+    }
+    let temperature = globals.color_grading_params.x;
+    let tint = globals.color_grading_params.y;
+    let contrast = globals.color_grading_params.z;
+    let saturation = globals.color_grading_params.w;
+    let lift = globals.color_grading_lift.xyz;
+    let gamma = globals.color_grading_gamma.xyz;
+    let gain = globals.color_grading_gain.xyz;
+
+    let wb = vec3<f32>(
+        max(1.0 + temperature * 0.25 + tint * 0.10, 0.05),
+        max(1.0 - tint * 0.20, 0.05),
+        max(1.0 - temperature * 0.25 + tint * 0.10, 0.05),
+    );
+    var c = max(rgb * wb, vec3<f32>(0.0));
+
+    // Lift / Gamma / Gain (ASC CDL-style in linear space).
+    let linear_lgg = max(c * gain + lift, vec3<f32>(0.0));
+    let gamma_exp = exp2(-gamma);
+    c = select(pow(max(linear_lgg, vec3<f32>(1e-6)), gamma_exp), vec3<f32>(0.0), linear_lgg <= vec3<f32>(0.0));
+
+    // Contrast around linear mid-gray (0.18).
+    let pivot = vec3<f32>(0.18);
+    c = max((c - pivot) * (1.0 + contrast) + pivot, vec3<f32>(0.0));
+
+    // Saturation using Rec.709 luminance weights.
+    let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    c = max(vec3<f32>(luma) + (c - vec3<f32>(luma)) * (1.0 + saturation), vec3<f32>(0.0));
+    return c;
+}
+
+fn apply_vignette(rgb: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    if (globals.vignette_params.w < 0.5) {
+        return rgb;
+    }
+    let intensity = globals.vignette_params.x;
+    let smoothness = globals.vignette_params.y;
+    let roundness = globals.vignette_params.z;
+    let color = globals.vignette_color.rgb;
+    let raw_aspect = globals.vignette_color.w;
+
+    let d = abs(uv - vec2<f32>(0.5)) * 2.0;
+    let asp = select(1.0, max(raw_aspect, 0.05), raw_aspect > 0.0);
+    let aspect_scale = mix(1.0, asp, roundness);
+    let dx = d.x * aspect_scale;
+    let dy = d.y;
+    let dist_circ = sqrt(dx * dx + dy * dy);
+    let dist_box = max(d.x, d.y);
+    let dist = mix(dist_box, dist_circ, roundness);
+    let edge_start = max(1.0 - smoothness, 0.0);
+    let edge_end = 1.0 + max(smoothness, 0.01) * 0.5;
+    let vig = smoothstep(edge_start, edge_end, dist * (0.65 + intensity * 0.55));
+    let factor = clamp(vig * intensity, 0.0, 1.0);
+    return mix(rgb, color, factor);
+}
+
 fn clear_linear_with_glow(glow_srgb: vec3<f32>) -> vec3<f32> {
     return min(srgb_to_linear(globals.clear_srgb.rgb) + srgb_to_linear(glow_srgb), vec3<f32>(1.0));
 }
@@ -236,7 +306,8 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(linear_to_srgb(clear), globals.clear_srgb.a);
     }
 
-    let out_srgb = display_srgb((col + bloom) * exposure);
+    let graded_hdr = apply_color_grading((col + bloom) * exposure);
+    let out_srgb = apply_vignette(display_srgb(graded_hdr), in.uv);
     if solid {
         if additive_only {
             return vec4<f32>(linear_to_srgb(clear_linear_with_glow(out_srgb)), globals.clear_srgb.a);

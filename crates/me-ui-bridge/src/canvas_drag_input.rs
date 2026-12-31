@@ -112,7 +112,7 @@ impl CanvasRuntime {
 
     pub fn tooltip_input_boundary(&self) -> TooltipInputBoundary {
         let suppressed_by_capture = !self.tooltip_input.held.is_empty() || self.open_dropdown().is_some()
-            || self.drag_drop.states.contains_key(&MOUSE_POINTER_ID)
+            || !self.touches.is_empty() || self.drag_drop.states.contains_key(&MOUSE_POINTER_ID)
             || self.pointers.get(&MOUSE_POINTER_ID).is_some_and(|pointer| pointer.left_down || pointer.active_receiver().is_some());
         TooltipInputBoundary { suppressed_by_capture, ..self.tooltip_input.boundary }
     }
@@ -126,7 +126,7 @@ impl CanvasRuntime {
             PointerAction::Press(button) => {
                 input.held.insert((sample.pointer_id, button));
                 if sample.position.is_some() { input.boundary.position = sample.position; }
-                input.boundary.epoch = input.boundary.epoch.wrapping_add(1);
+                input.require_move();
             }
             PointerAction::Release(button) => { input.held.remove(&(sample.pointer_id, button)); }
             PointerAction::Move => {

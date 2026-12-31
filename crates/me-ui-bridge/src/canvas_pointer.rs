@@ -15,6 +15,7 @@ impl CanvasRuntime {
         if self.restore_cancelled_sliders(world) && let Some(view) = self.frame.view() { self.relayout(world, view); }
         let sample = match self.prepare_pointer_sample(sample) { Ok(sample) => sample, Err(ignored) => return ignored };
         let touch = sample.pointer_id != MOUSE_POINTER_ID;
+        if touch && sample.action == PointerAction::Press(Left) { self.tooltip_require_move(); }
         let previous_touch_position = touch.then(|| self.pointers.get(&sample.pointer_id).and_then(|pointer| pointer.position)).flatten();
         let touch_drag = touch && (self.drag_drop.pending(sample.pointer_id) || self.drag_drop.active(sample.pointer_id).is_some());
         let touch_hit = if touch_drag || touch && self.pointer_suppressed(sample.pointer_id) {
@@ -61,6 +62,8 @@ impl CanvasRuntime {
         }
         event.layout_changed |= self.refresh_sibling_order(world);
         self.finish_pointer_sample(sample, &mut event);
+        if !touch && sample.action == PointerAction::Move { self.update_tooltip_pointer(world); }
+        else { self.advance_tooltip(world, 0.0); }
         event
     }
 

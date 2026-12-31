@@ -58,6 +58,7 @@ impl TilemapCache {
                 let (mut geometry, sampling) = chunk_quads([x, y], chunk, grid, layer.color, &block.samples).unwrap_or_default();
                 tag_cell_quads(&mut geometry, &block.samples, layer.entity, None);
                 block.lit_buffer = None;
+                block.bands = None;
                 // An empty compatible buffer remembers a failed build.
                 block.buffer = Some(OrderedQuadBuffer::upload(stream.gpu, stream.textures, &geometry));
                 block.sampling = sampling;
@@ -86,7 +87,7 @@ impl TilemapCache {
             {
                 self.lit_normal_layers |= rank_bit(rank);
             }
-            self.batches.push(WorldBatch::TileBlock(key, rank, stats_index));
+            self.batches.push(WorldBatch::TileBlock(key, rank, stats_index, None));
         }
     }
 }

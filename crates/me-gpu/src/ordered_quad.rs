@@ -353,6 +353,7 @@ pub enum OrderedQuadDraw<'a> {
     Projected(&'a [WorldProjectedTriangle]),
     ProjectedAdditive(&'a [WorldProjectedTriangle]),
     Cached(&'a OrderedQuadBuffer),
+    CachedRange { buffer: &'a OrderedQuadBuffer, start: usize, end: usize },
     Particle(OrderedParticleIndirect<'a>),
     Primitives { primitives: &'a [OrderedPrimitive], light_slice: Option<u8> },
 }
@@ -378,6 +379,7 @@ impl<'a> OrderedQuadDraw<'a> {
             Self::Stream(quads) | Self::Additive(quads) => quads.is_empty(),
             Self::Projected(triangles) | Self::ProjectedAdditive(triangles) => triangles.is_empty(),
             Self::Cached(buffer) => buffer.is_empty(),
+            Self::CachedRange { start, end, .. } => start == end,
             Self::Particle(_) => false,
             Self::Primitives { primitives, .. } => primitives.is_empty(),
         }

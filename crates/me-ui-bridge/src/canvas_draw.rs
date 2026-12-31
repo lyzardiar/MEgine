@@ -10,7 +10,7 @@ use crate::canvas_projection::mat4_from_2d;
 use bevy_ecs::prelude::*;
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, UnitPolygonList};
 use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, SpriteQuadRegion, warn_sprite_geometry};
-use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSource, OrientedClip, ProjectedQuad, TextQuadInstance};
+use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSource, OrientedClip, ProjectedQuad, QuadFilter, TextQuadInstance};
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D};
 use me_render::sprite_assets::InlineSpriteState;
@@ -27,6 +27,7 @@ use gradient::CanvasGradient;
 mod scrollbar;
 mod stream;
 mod text_lines;
+mod tooltip;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod softness_tests;
 use effects::{EffectHost, PaintProjection};
@@ -36,7 +37,7 @@ pub enum CanvasPrimitive<'a> {
     Solid { corner_radius: f32 },
     Sprite(CanvasSprite),
     SpriteTile { sprite: CanvasSprite, source: [f32; 4], sample: [f32; 4] },
-    RawTexture { texture: u16, uv: [f32; 4] },
+    RawTexture { texture: u16, uv: [f32; 4], filter: QuadFilter },
     MissingSprite,
     RenderTextureFeedback,
     Text { text: &'a str, font_size: f32, horizontal: TextAlign, layout: CanvasTextLayout, rich: Option<crate::CanvasRichTextPaint<'a>> },
@@ -342,14 +343,14 @@ impl CanvasRuntime {
             }
             if world.get::<UiImage>(node.entity).is_none() && let Some(raw) = world.get::<me_scene::UiRawImage>(node.entity) {
                 #[cfg(feature = "ron-format")]
-                let raw_texture = crate::CanvasRawImageAssets::texture(world, node.entity);
+                let raw_texture = crate::CanvasRawImageAssets::binding(world, node.entity);
                 #[cfg(not(feature = "ron-format"))]
                 let raw_texture = None;
                 let primitive = if raw.texture.is_empty() {
                     CanvasPrimitive::Solid { corner_radius: 0.0 }
-                } else if let Some(texture) = raw_texture {
+                } else if let Some((texture, filter)) = raw_texture {
                     let [x, y, w, h] = raw.preview_uv();
-                    CanvasPrimitive::RawTexture { texture, uv: [x, 1.0 - (y + h), x + w, 1.0 - y] }
+                    CanvasPrimitive::RawTexture { texture, filter, uv: [x, 1.0 - (y + h), x + w, 1.0 - y] }
                 } else {
                     CanvasPrimitive::MissingSprite
                 };
@@ -477,7 +478,7 @@ impl CanvasRuntime {
                     tracing::trace!(target: "me_ui_bridge::canvas_geometry", entity = ?command.entity, target_rect = ?rect, source_rect = ?source, ?uv, ?uv_clamp, "Submit Canvas sprite region");
                     sprite.isolate_sampling(OrderedQuad::sprite(rect, uv, command.color, sprite.texture, sprite.filter, clip), source, sample)
                 }
-                CanvasPrimitive::RawTexture { texture, uv } => OrderedQuad::sprite(rect, uv, command.color, texture, me_gpu::QuadFilter::Nearest, clip),
+                CanvasPrimitive::RawTexture { texture, uv, filter } => OrderedQuad::sprite(rect, uv, command.color, texture, filter, clip),
                 CanvasPrimitive::MissingSprite => OrderedQuad::missing_sprite(rect, clip)
                     .with_opacity(self.frame().effective_group(command.entity).effective_alpha),
                 CanvasPrimitive::Text { .. } => {

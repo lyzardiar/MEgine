@@ -146,7 +146,6 @@ impl RuleIssues {
 #[derive(Default)]
 pub(crate) struct TilemapCache {
     blocks: HashMap<ChunkKey, CachedBlock>,
-    static_layers: HashMap<Entity, bands::CachedLayer>,
     scene: Option<TilemapSceneInstance>,
     samples: TileSamples,
     rule_issues: RuleIssues,
@@ -195,8 +194,7 @@ impl CachedBlock {
 enum WorldBatch {
     Stream(Range<usize>, QuadBlend, Option<crate::sprite_mask::MaskDraw>),
     Triangles(Range<usize>, Option<i32>, Option<crate::sprite_mask::MaskDraw>),
-    StaticLayer(Entity),
-    TileBlock(ChunkKey, Option<i32>, usize),
+    TileBlock(ChunkKey, Option<i32>, usize, Option<Range<usize>>),
     External(usize, Option<i32>),
 }
 
@@ -262,15 +260,12 @@ impl TilemapCache {
         if self.scene != Some(instance) {
             self.scene = Some(instance);
             self.blocks.clear();
-            self.static_layers.clear();
             self.issues.clear();
             self.invalid_sizes.clear();
             self.new_issues.clear();
         }
         if scene.layers.is_empty() && self.blocks.is_empty() && self.issues.is_empty() && self.invalid_sizes.is_empty() { return; }
         let layers: HashMap<_, _> = scene.layers.iter().map(|layer| (layer.entity, layer)).collect();
-        self.static_layers.retain(|entity, _| layers.get(entity).is_some_and(|layer| layer.visible && !layer.chunks.is_empty()
-            && layer.grid.is_some_and(|grid| grid.layout() != GridLayout2D::Rectangular)));
         self.blocks.retain(|key, block| {
             let [x, y] = key.coord;
             key.scene == instance && layers.get(&key.layer).and_then(|layer| layer.chunks.get(&(y, x)))
@@ -409,7 +404,7 @@ impl TilemapCache {
 
     pub(crate) fn lit_layers(&self) -> u8 {
         self.batches.iter().fold(0, |bits, batch| match batch {
-            WorldBatch::TileBlock(_, Some(rank), _) | WorldBatch::Triangles(_, Some(rank), _) | WorldBatch::External(_, Some(rank)) => bits | rank_bit(*rank),
+            WorldBatch::TileBlock(_, Some(rank), _, _) | WorldBatch::Triangles(_, Some(rank), _) | WorldBatch::External(_, Some(rank)) => bits | rank_bit(*rank),
             _ => bits,
         })
     }
@@ -421,12 +416,17 @@ impl TilemapCache {
     pub(crate) fn prepare_lit_blocks(&mut self, gpu: &GpuDevice, textures: &BindlessTextureTable, plan: &LightingPlan2D) -> usize {
         let mut uploaded = 0;
         for batch in &self.batches {
-            let WorldBatch::TileBlock(key, Some(rank), index) = batch else { continue; };
+            let WorldBatch::TileBlock(key, Some(rank), index, _) = batch else { continue; };
             let Some(slice) = plan.slice(*rank) else { continue; };
             let block = self.blocks.get_mut(key).expect("prepared Tilemap block");
             if block.lit_buffer.as_ref().is_some_and(|(previous, buffer)| *previous == slice && buffer.is_compatible(textures)) { continue; }
-            let (mut geometry, _) = chunk_quads(key.coord, &block.source, block.grid, block.color, &block.samples).unwrap_or_default();
-            tag_cell_quads(&mut geometry, &block.samples, key.layer, Some(slice));
+            let geometry = if let Some(bands) = &block.bands {
+                bands.quads(&block.samples, Some(slice)).collect()
+            } else {
+                let (mut geometry, _) = chunk_quads(key.coord, &block.source, block.grid, block.color, &block.samples).unwrap_or_default();
+                tag_cell_quads(&mut geometry, &block.samples, key.layer, Some(slice));
+                geometry
+            };
             block.lit_buffer = Some((slice, OrderedQuadBuffer::upload(gpu, textures, &geometry)));
             let stats = &mut self.chunk_stats[*index];
             stats.geometry_builds += 1;
@@ -439,11 +439,11 @@ impl TilemapCache {
         self.batches.iter().map(|batch| match batch {
             WorldBatch::Stream(range, blend, _) => OrderedQuadDraw::stream(&quads[range.clone()], *blend),
             WorldBatch::Triangles(range, rank, _) => OrderedQuadDraw::Primitives { primitives: &self.primitives[range.clone()], light_slice: rank.and_then(|rank| plan.slice(rank)) },
-            WorldBatch::StaticLayer(entity) => OrderedQuadDraw::Cached(self.static_layers[entity].buffer.as_ref().expect("prepared static layer")),
-            WorldBatch::TileBlock(key, rank, _) => {
+            WorldBatch::TileBlock(key, rank, _, range) => {
                 let block = &self.blocks[key];
                 let lit = rank.and_then(|rank| plan.slice(rank)).and_then(|slice| block.lit_buffer.as_ref().filter(|(cached, _)| *cached == slice));
-                OrderedQuadDraw::Cached(lit.map_or_else(|| block.buffer.as_ref().expect("prepared Tilemap buffer"), |(_, buffer)| buffer))
+                let buffer = lit.map_or_else(|| block.buffer.as_ref().expect("prepared Tilemap buffer"), |(_, buffer)| buffer);
+                range.as_ref().map_or(OrderedQuadDraw::Cached(buffer), |range| OrderedQuadDraw::CachedRange { buffer, start: range.start, end: range.end })
             }
             WorldBatch::External(index, rank) => match external[*index].draw {
                 OrderedQuadDraw::Primitives { primitives, light_slice } => OrderedQuadDraw::Primitives { primitives, light_slice: rank.and_then(|rank| plan.slice(rank)).or(light_slice) },

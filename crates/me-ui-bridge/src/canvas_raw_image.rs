@@ -4,7 +4,8 @@
 mod pixel_snap_tests;
 
 use bevy_ecs::prelude::*;
-use me_asset::{CookCache, color_texture::{ColorTextureIndex, PACKAGE_INDEX, PackagedColorTexture, normalized_reference}};
+use me_asset::{CookCache, SpriteFilterMode, color_texture::{ColorTextureIndex, PACKAGE_INDEX, PackagedColorTexture, normalized_reference}};
+use me_gpu::QuadFilter;
 use me_render::SceneRenderer;
 use me_scene::{RawImageTexture, SceneName, UiImage, UiRawImage};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, time::SystemTime};
@@ -13,7 +14,7 @@ use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, time::SystemTi
 pub struct CanvasRawImageAssets {
     project: PathBuf,
     slots: HashMap<PathBuf, Resident>,
-    textures: HashMap<Entity, u16>,
+    textures: HashMap<Entity, (u16, QuadFilter)>,
     issues: HashSet<(Entity, String)>,
 }
 
@@ -24,6 +25,10 @@ struct Resident {
 
 impl CanvasRawImageAssets {
     pub fn texture(world: &World, entity: Entity) -> Option<u16> {
+        Self::binding(world, entity).map(|(texture, _)| texture)
+    }
+
+    pub(crate) fn binding(world: &World, entity: Entity) -> Option<(u16, QuadFilter)> {
         world.get_resource::<Self>()?.textures.get(&entity).copied()
     }
 
@@ -59,11 +64,12 @@ impl CanvasRawImageAssets {
                     index.and_then(|index| {
                         let source = index.resolve(raw.texture.guid, &raw.texture.path)?;
                         let cache = cache.as_ref().expect("source bindings have a cache").as_ref().map_err(|error| error.to_string())?;
-                        assets.resolve(renderer, &source.path, || source.cook(cache).map(|(_, texture)| texture))
+                        let slot = assets.resolve(renderer, &source.path, || source.cook(cache).map(|(_, texture)| texture))?;
+                        Ok((slot, filter(source.meta.texture.raw_image_filter)))
                     })
                 };
                 match resolved {
-                    Ok(slot) => { assets.textures.insert(entity, slot); }
+                    Ok(binding) => { assets.textures.insert(entity, binding); }
                     Err(error) => { issues.insert((entity, format!("Raw Image {:?}: {error}", raw.texture))); }
                 }
             }
@@ -76,14 +82,15 @@ impl CanvasRawImageAssets {
         world.insert_resource(assets);
     }
 
-    fn resolve_packaged(&mut self, renderer: &mut SceneRenderer, project: &Path, rows: &[PackagedColorTexture], texture: &RawImageTexture) -> Result<u16, String> {
+    fn resolve_packaged(&mut self, renderer: &mut SceneRenderer, project: &Path, rows: &[PackagedColorTexture], texture: &RawImageTexture) -> Result<(u16, QuadFilter), String> {
         let hint = (!texture.path.is_empty()).then(|| normalized_reference(me_project::asset_mount(project) == project, &texture.path)).transpose()?;
         let row = rows.iter().find(|row| match texture.guid {
             Some(guid) => row.guid == guid,
             None => Some(row.relative.as_str()) == hint.as_deref(),
         }).ok_or("Missing Texture: no cooked Raw Image payload")?;
         let path = me_project::contained_file(project, Path::new(&row.payload), "RawImagePayloadMissing").map_err(|error| error.to_string())?;
-        self.resolve(renderer, &path, || me_asset::load_cooked_texture(&path).map_err(|error| error.to_string()))
+        let slot = self.resolve(renderer, &path, || me_asset::load_cooked_texture(&path).map_err(|error| error.to_string()))?;
+        Ok((slot, filter(row.raw_image_filter)))
     }
 
     fn resolve(&mut self, renderer: &mut SceneRenderer, path: &Path, load: impl FnOnce() -> Result<me_asset::CookedTexture, String>) -> Result<u16, String> {
@@ -95,4 +102,8 @@ impl CanvasRawImageAssets {
         self.slots.insert(path.to_owned(), Resident { stamp, slot: page.texture });
         Ok(page.texture)
     }
+}
+
+fn filter(mode: SpriteFilterMode) -> QuadFilter {
+    match mode { SpriteFilterMode::Nearest => QuadFilter::Nearest, SpriteFilterMode::Linear => QuadFilter::Linear }
 }

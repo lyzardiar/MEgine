@@ -199,7 +199,7 @@ impl TextEngine {
         let mode = canvas_mode(run.font_size, style.layout, false, false);
         let LayoutMode::Canvas { line_height_bits, .. } = mode else { unreachable!() };
         let shape = |parsed: &ParsedRichText| {
-            let rich = RichShape { styles: parsed.styles(), canvas: style.layout, base_size: run.font_size, min_line_height: f32::from_bits(line_height_bits), explicit_visible: true };
+            let rich = RichShape { styles: parsed.shaping_styles(), paragraph_gaps: &[], canvas: style.layout, base_size: run.font_size, min_line_height: f32::from_bits(line_height_bits), explicit_visible: true };
             #[cfg(feature = "font")]
             let inline = (!parsed.inline_sprites().is_empty()).then_some(parsed);
             #[cfg(feature = "font")]

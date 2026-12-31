@@ -28,6 +28,15 @@ struct FrameGlobals {
     emissive_scale: f32,
     extra_reflection_probes: array<vec4<f32>, 3>,
     dof_params: vec4<f32>, // x=focus_distance, y=aperture(f-stop), z=max_blur_px, w=enabled
+    prev_view_proj: mat4x4<f32>,
+    motion_blur_params: vec4<f32>,
+    light_layer_masks: vec4<u32>,
+    color_grading_params: vec4<f32>,
+    color_grading_lift: vec4<f32>,
+    color_grading_gamma: vec4<f32>,
+    color_grading_gain: vec4<f32>,
+    vignette_params: vec4<f32>,
+    vignette_color: vec4<f32>,
 };
 
 struct VsOut {

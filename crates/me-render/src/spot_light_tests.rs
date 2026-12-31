@@ -350,7 +350,7 @@ fn point_shadow_projection_scales_with_range_and_preserves_depth_offset() {
         assert!((depth(vp, far) - 1.0).abs() < 2e-5);
         assert!(depth(vp, near * 0.95) < 0.0);
 
-        let packed = light.gpu(Some(0), 1.0);
+        let packed = light.gpu(Some(0), 1.0, u32::MAX);
         let legacy = glam::camera::rh::proj::directx::perspective(142.0f32.to_radians(), 1.0, 0.55, far) * view;
         let depth_delta = |matrix| depth(matrix, 1.0) - depth(matrix, 0.75);
         assert_eq!(packed.pos_range[3], range);
@@ -486,6 +486,39 @@ fn point_shadow_projection_is_finite_when_position_cannot_represent_target_offse
         assert_eq!(matrix.row(3).truncate(), direction);
     }
     assert_eq!(scene.point_shadow_status(point, &scene.camera, true), PointShadowStatus::Assigned(0));
+}
+
+#[test]
+fn local_light_upload_order_ignores_empty_target_layers() {
+    let mut scene = local_scene();
+    let mut world = World::new();
+    let position = Vec3::new(0.0, 2.0, -9.0);
+    let points: Vec<_> = (0..MAX_LIGHTS).map(|index| {
+        let entity = world.spawn_empty().id();
+        scene.point_lights.push(ExtractedPointLight { position, intensity: index as f32 + 1.0, range: 10.0, color: Vec3::ONE });
+        scene.point_light_sources.push(PointLightSource { entity, hierarchy_order: 0, cast_shadows: false });
+        entity
+    }).collect();
+    let spot_entity = world.spawn_empty().id();
+    scene.spot_lights.push(spot(spot_entity, SpotLight { intensity: 1000.0, ..Default::default() }, position, -Vec3::Z));
+    let uploaded = |scene: &ExtractedScene| LocalLightPlan::for_settings(scene, &scene.camera, false).lights
+        .iter().map(|entry| entry.light.entity().unwrap()).collect::<Vec<_>>();
+    let empty = crate::RenderTargetLayers3D { mask: 0 };
+
+    scene.render_target_layers_3d.insert(spot_entity, empty);
+    assert_eq!(uploaded(&scene), points);
+
+    scene.render_target_layers_3d.remove(&spot_entity);
+    scene.render_target_layers_3d.insert(points[0], empty);
+    let mut expected = points[1..].to_vec();
+    expected.push(spot_entity);
+    assert_eq!(uploaded(&scene), expected);
+
+    scene.render_target_layers_3d.remove(&points[0]);
+    let ranked = uploaded(&scene);
+    assert_eq!(ranked.len(), MAX_LIGHTS);
+    assert_eq!(ranked[0], spot_entity);
+    assert!(!ranked.contains(&points[0]));
 }
 
 #[test]

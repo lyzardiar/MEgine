@@ -46,6 +46,8 @@ pub(crate) fn place_rect(parent: Mat3, rect: &RectTransform, placed: CanvasRect,
 pub struct CanvasView {
     pub id: u64,
     pub viewport: CanvasViewport,
+    pub safe_insets: crate::SafeAreaInsets,
+    pub orientation: crate::ScreenOrientation,
     /// Lay out screen canvases in output pixels when a host embeds a fixed-resolution display.
     pub layout_in_target_pixels: bool,
     pub camera: Option<FrameCamera>,
@@ -61,11 +63,17 @@ pub struct CanvasView {
 
 impl CanvasView {
     pub fn new(id: u64, viewport: CanvasViewport, camera: Option<FrameCamera>) -> Self {
-        Self { id, viewport, layout_in_target_pixels: false, camera, presented_camera: camera.and_then(|camera| camera.entity), uses_runtime_display: false, world_preview: None, overlay_preview: None }
+        Self { id, viewport, safe_insets: crate::SafeAreaInsets::ZERO, orientation: crate::ScreenOrientation::from_size(viewport.target_size), layout_in_target_pixels: false, camera, presented_camera: camera.and_then(|camera| camera.entity), uses_runtime_display: false, world_preview: None, overlay_preview: None }
     }
 
     pub fn from_extracted(id: u64, viewport: CanvasViewport, scene: &ExtractedScene, max_texture_side: u32) -> Self {
         Self { presented_camera: scene.active_camera, uses_runtime_display: scene.uses_runtime_display, ..Self::new(id, viewport, scene.frame_camera(viewport.target_size, max_texture_side)) }
+    }
+
+    pub fn with_safe_area(mut self, insets: crate::SafeAreaInsets, orientation: crate::ScreenOrientation) -> Self {
+        self.safe_insets = if self.viewport.is_valid() { insets.sanitize(self.viewport.window_slot) } else { crate::SafeAreaInsets::ZERO };
+        self.orientation = orientation;
+        self
     }
 
     pub(crate) fn is_main_game(self) -> bool {
@@ -145,6 +153,7 @@ pub struct CanvasRoot {
     pub owner: CanvasOwner,
     camera_order: usize,
     pub(crate) projection: CanvasProjection,
+    pub(crate) safe_area: Option<CanvasRect>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -762,7 +771,8 @@ fn prepare_root(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, sc
             (layout, CanvasRect { min: (-pivot * size).to_array(), max: ((Vec2::ONE - pivot) * size).to_array() }, projection, depth)
         }
     };
-    Ok(Some(CanvasRoot { entity, mode, sorting_order: canvas.sorting_order, depth, layout, local_rect, owner, camera_order, projection }))
+    let safe_area = crate::canvas_safe_area::root_safe_area(view, mode, projection, local_rect);
+    Ok(Some(CanvasRoot { entity, mode, sorting_order: canvas.sorting_order, depth, layout, local_rect, owner, camera_order, projection, safe_area }))
 }
 
 fn bound_camera_entity(world: &World, hierarchy: &CanvasHierarchy, view: CanvasView, canvas: UiCanvas) -> Result<Entity, CanvasIssue> {

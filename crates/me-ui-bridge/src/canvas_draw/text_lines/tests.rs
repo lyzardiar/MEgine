@@ -76,6 +76,51 @@ fn text_lines_follow_nested_sizes_colors_and_alpha() {
 }
 
 #[test]
+fn rich_decoration_uses_nested_colors_and_visible_ranges() {
+    let source = "P<u><s><color=#F00>AB</color></s></u>X\n<s><color=#00F>CD</color></s>";
+    let (mut world, mut runtime, entity) = setup(source, [240.0, 100.0], true);
+    {
+        let mut text = world.get_mut::<UiText>(entity).unwrap();
+        text.underline = false;
+        text.strikethrough = false;
+        text.color[3] = 0.5;
+    }
+    let rules = lines(&mut world, &mut runtime, entity);
+    assert_eq!(rules.len(), 3);
+    let [(under, under_color), (strike, strike_color), (next, next_color)] = rules.as_slice() else { unreachable!() };
+    assert_eq!(*under_color, [1.0, 0.0, 0.0, 0.5]);
+    assert_eq!(*strike_color, *under_color);
+    assert_eq!(*next_color, [0.0, 0.0, 1.0, 0.5]);
+    assert_eq!((under.x, under.width), (strike.x, strike.width));
+    assert!(under.x > 40.0 && strike.y < under.y && under.y < next.y);
+    assert!((next.x - 40.0).abs() < 1.0);
+    world.get_mut::<UiText>(entity).unwrap().rich_text = false;
+    assert!(lines(&mut world, &mut runtime, entity).is_empty());
+}
+
+#[test]
+fn rich_decoration_wraps_clips_and_leaves_ellipsis_unstyled() {
+    let (mut world, mut runtime, entity) = setup("<u>WW WW WW WW WW WW</u>", [72.0, 65.0], true);
+    {
+        let mut text = world.get_mut::<UiText>(entity).unwrap();
+        text.underline = false;
+        text.strikethrough = false;
+        text.wrap = true;
+    }
+    world.entity_mut(entity).insert(UiTextOverflow::Clip);
+    let clipped = lines(&mut world, &mut runtime, entity);
+    assert_eq!(clipped.len(), 2);
+    assert!(clipped[0].0.y < clipped[1].0.y && clipped.iter().all(|(rect, _)| rect.x + rect.width <= 112.01));
+    world.entity_mut(entity).insert(UiTextOverflow::Ellipsis);
+    let decorated = lines(&mut world, &mut runtime, entity);
+    let frame = runtime.frame();
+    let marker = frame.text_overflow(entity).unwrap().lines().iter().find_map(|line| line.marker).unwrap();
+    assert_eq!(decorated.len(), 2);
+    let last = decorated.last().unwrap().0;
+    assert!(last.x + last.width <= marker.x + 40.01);
+}
+
+#[test]
 fn text_lines_keep_auto_sized_link_geometry_and_sprite_gap() {
     let source = "<link=go><b><i><cspace=2px>AB</cspace></i></b></link><sprite=coin>";
     let (mut world, mut runtime, entity) = setup(source, [160.0, 36.0], true);
@@ -126,16 +171,25 @@ fn text_lines_clip_or_decorate_the_visible_ellipsis_once() {
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
-fn text_lines_game_and_scene_streams_do_not_double_paint_underlined_links() {
+fn rich_decoration_game_and_scene_streams_do_not_double_paint_underlined_links() {
     let (mut world, mut runtime, entity) = setup("<link=go>AB</link>", [200.0, 90.0], true);
     world.entity_mut(entity).insert(UiTextLinks::default());
     world.get_mut::<RectTransform>(entity).unwrap().rotation_degrees = 15.0;
     let gpu = GpuDevice::new_headless(Default::default()).unwrap();
     let mut atlas = GlyphAtlas::new(&gpu, 512);
     let mut engine = TextEngine::new();
-    for (underline, strike, link, expected) in [(true, true, true, 2), (false, false, true, 1), (true, false, false, 1), (false, false, false, 0)] {
-        world.get_mut::<UiText>(entity).unwrap().underline = underline;
-        world.get_mut::<UiText>(entity).unwrap().strikethrough = strike;
+    for (source, underline, strike, link, expected) in [
+        ("<link=go>AB</link>", true, true, true, 2), ("<link=go>AB</link>", false, false, true, 1),
+        ("<link=go>AB</link>", true, false, false, 1), ("<link=go>AB</link>", false, false, false, 0),
+        ("<link=go><u><s>AB</s></u></link>", false, false, true, 2), ("<u><link=go>AB</link></u>", false, false, false, 1),
+        ("<u><link=go>AB</link></u>", true, false, true, 1),
+    ] {
+        {
+            let mut text = world.get_mut::<UiText>(entity).unwrap();
+            text.text = source.into();
+            text.underline = underline;
+            text.strikethrough = strike;
+        }
         world.get_mut::<UiTextLinks>(entity).unwrap().underline = link;
         runtime.layout_frame(&mut world, viewport());
         let mut game = Vec::new();

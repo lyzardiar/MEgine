@@ -22,6 +22,128 @@ fn atoms(text: &ParsedRichText, visible: &crate::CanvasVisibleLine) -> String {
 }
 
 #[test]
+fn text_word_paragraph_spacing_changes_space_advance_and_wrap() {
+    let mut engine = fixed_fonts();
+    let plain = parse_rich_text("A B");
+    let word = parse_rich_text("<wspace=9px>A B</wspace>");
+    let characters = parse_rich_text("<cspace=2px>A B</cspace>");
+    let both = parse_rich_text("<cspace=2px><wspace=9px>A B</wspace></cspace>");
+    let width = |engine: &mut TextEngine, text| visible(engine, text, [100.0, 100.0], Clip, false, TextAlign::Left).intrinsic_size()[0];
+    let plain_width = width(&mut engine, &plain);
+    near(width(&mut engine, &word), plain_width + 9.0);
+    let character_width = width(&mut engine, &characters);
+    near(width(&mut engine, &both), character_width + 9.0);
+    let area = [plain_width + 4.0, 100.0];
+    assert_eq!(visible(&mut engine, &plain, area, Clip, true, TextAlign::Left).lines().len(), 1);
+    assert_eq!(visible(&mut engine, &word, area, Clip, true, TextAlign::Left).lines().len(), 2);
+
+    let text = "中中	<sprite=dot>AB";
+    let sprites = [InlineSpriteBinding { key: "dot", width_em: 0.75, height_em: 1.0, alt: "dot" }];
+    let inline = parse_rich_text_with_sprites(text, &sprites);
+    let spaced = parse_rich_text_with_sprites(&format!("<wspace=128px>{text}</wspace>"), &sprites);
+    near(width(&mut engine, &inline), width(&mut engine, &spaced));
+}
+
+#[test]
+fn text_word_paragraph_spacing_moves_explicit_lines_links_and_sprites() {
+    let mut engine = fixed_fonts();
+    let sprites = [InlineSpriteBinding { key: "dot", width_em: 0.75, height_em: 1.0, alt: "dot" }];
+    let canvas = CanvasTextLayout { line_height_scale: 1.2, wrap: false, ..CANVAS };
+    for separator in ["
+", "
+", "
+"] {
+        let source = format!("A{separator}<link=go>B<sprite=dot></link>");
+        let base = parse_rich_text_with_sprites(&source, &sprites);
+        let spaced = parse_rich_text_with_sprites(&format!("<pspace=9px>{source}</pspace>"), &sprites);
+        let suppressed = parse_rich_text_with_sprites(&format!("<pspace=9px>A<pspace=0>{separator}</pspace><link=go>B<sprite=dot></link></pspace>"), &sprites);
+        assert_eq!(base.text(), spaced.text());
+        assert_eq!(base.links(), spaced.links());
+        let text_run = run(base.text(), 150.0);
+        let base_shape = engine.shape_canvas_rich_text(&base, text_run, canvas.into());
+        let spaced_shape = engine.shape_canvas_rich_text(&spaced, text_run, canvas.into());
+        let suppressed_shape = engine.shape_canvas_rich_text(&suppressed, text_run, canvas.into());
+        let repeated_shape = engine.shape_canvas_rich_text(&spaced, text_run, canvas.into());
+        assert!(std::sync::Arc::ptr_eq(&base_shape, &suppressed_shape));
+        assert!(std::sync::Arc::ptr_eq(&spaced_shape, &repeated_shape));
+        near(spaced_shape.metrics().height, base_shape.metrics().height + 9.0);
+        near(spaced_shape.metrics().width, base_shape.metrics().width);
+        let base_sprite = &base_shape.canvas_inline_sprites(&base, text_run, canvas)[0];
+        let spaced_sprite = &spaced_shape.canvas_inline_sprites(&spaced, text_run, canvas)[0];
+        near(spaced_sprite.rect.y, base_sprite.rect.y + 9.0);
+        let base_links = crate::link_hit_segments(&base, &base_shape.canvas_geometry(text_run, canvas), 1.0);
+        let spaced_links = crate::link_hit_segments(&spaced, &spaced_shape.canvas_geometry(text_run, canvas), 1.0);
+        near(spaced_links[0].rect.y, base_links[0].rect.y + 9.0);
+        near(spaced_links[0].underline_y, base_links[0].underline_y + 9.0);
+        let height = base_shape.metrics().height;
+        let clipped = visible(&mut engine, &spaced, [150.0, height], Ellipsis, false, TextAlign::Left);
+        assert_eq!(clipped.lines().len(), 1);
+        assert!(clipped.lines()[0].marker.is_some());
+        assert!(clipped.link_segments(1.0).is_empty());
+    }
+}
+
+#[test]
+fn text_word_paragraph_spacing_distinguishes_unicode_paragraph_and_line_separators() {
+    let sprite = [InlineSpriteBinding { key: "dot", width_em: 0.75, height_em: 1.0, alt: "dot" }];
+    for mut engine in [fixed_fonts(), TextEngine::new()] {
+        for sprites in [&sprite[..0], sprite.as_slice()] {
+            let sprite_tag = if sprites.is_empty() { "" } else { "<sprite=dot>" };
+            for (separator, expected_gap) in [("\u{2029}", 9.0), ("\u{2028}", 0.0), ("\r\u{2029}", 18.0)] {
+                let source = format!("A{separator}<link=go>B{sprite_tag}</link>");
+                let base = parse_rich_text_with_sprites(&source, sprites);
+                let spaced = parse_rich_text_with_sprites(&format!("<pspace=9px>{source}</pspace>"), sprites);
+                let canvas = CanvasTextLayout { line_height_scale: 1.2, wrap: false, ..CANVAS };
+                let run = run(base.text(), 150.0);
+                let base_shape = engine.shape_canvas_rich_text(&base, run, canvas.into());
+                let spaced_shape = engine.shape_canvas_rich_text(&spaced, run, canvas.into());
+                assert_eq!(spaced_shape.metrics().line_count, if expected_gap == 18.0 { 3 } else { 2 });
+                near(spaced_shape.metrics().height, base_shape.metrics().height + expected_gap);
+
+                let base_links = crate::link_hit_segments(&base, &base_shape.canvas_geometry(run, canvas), 1.0);
+                let spaced_links = crate::link_hit_segments(&spaced, &spaced_shape.canvas_geometry(run, canvas), 1.0);
+                assert_eq!(spaced_links.len(), 1);
+                near(spaced_links[0].rect.y, base_links[0].rect.y + expected_gap);
+                near(spaced_links[0].rect.height, base_links[0].rect.height);
+                let bounds = spaced_links[0].rect;
+                assert_eq!(hit_link(&spaced_links, [bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5])
+                    .map(|link| link.line_index as usize), Some(spaced_shape.metrics().line_count - 1));
+                if !sprites.is_empty() {
+                    let base_sprite = &base_shape.canvas_inline_sprites(&base, run, canvas)[0];
+                    let spaced_sprite = &spaced_shape.canvas_inline_sprites(&spaced, run, canvas)[0];
+                    near(spaced_sprite.rect.y, base_sprite.rect.y + expected_gap);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn text_word_paragraph_spacing_leaves_soft_wrap_compact_and_reduces_auto_size() {
+    let mut engine = fixed_fonts();
+    let base = parse_rich_text("A B C
+D");
+    let spaced = parse_rich_text("<pspace=8px>A B C
+D</pspace>");
+    let area = [24.0, 200.0];
+    let base_visible = visible(&mut engine, &base, area, Clip, true, TextAlign::Left);
+    let spaced_visible = visible(&mut engine, &spaced, area, Clip, true, TextAlign::Left);
+    assert!(base_visible.lines().len() > 2);
+    assert_eq!(base_visible.lines().len(), spaced_visible.lines().len());
+    for (index, (a, b)) in base_visible.lines().iter().zip(spaced_visible.lines()).enumerate() {
+        let gap = if index + 1 == base_visible.lines().len() { 8.0 } else { 0.0 };
+        near(b.rect.y, a.rect.y + gap);
+        near(b.baseline, a.baseline + gap);
+    }
+    let mut style = query(&[]);
+    style.layout = CanvasTextLayout { line_height_scale: 1.2, wrap: true, ..CANVAS };
+    let text_run = TextRun { rect: UiRect { width: area[0], height: base_visible.intrinsic_size()[1], ..Default::default() }, ..run(base.text(), area[0]) };
+    let bounds = [5.0, 20.0];
+    assert_eq!(engine.fit_canvas_font_size(Some(&base), text_run, style, bounds, 1.0, true), 20.0);
+    assert!(engine.fit_canvas_font_size(Some(&spaced), text_run, style, bounds, 1.0, true) < 20.0);
+}
+
+#[test]
 fn rich_typography_ellipsis_replays_authored_style_and_spacing_on_the_visible_prefix() {
     let mut engine = fixed_fonts();
     let text = parse_rich_text("<link=id><b><i><cspace=3>ABC</cspace></i></b></link>");
