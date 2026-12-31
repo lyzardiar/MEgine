@@ -50,12 +50,12 @@
 | B3 资产管线 | 纹理 Inspector、颜色空间、法线、尺寸、Mip、桌面压缩或 RGBA8、RawImage 采样，以及通用采样器 Wrap U/V（Repeat／Clamp／Mirror）与各向异性过滤（Auto／1x–16x）元数据与 `me-gpu` 采样器缓存。自动切片、单轮廓 Polygon Collider2D。`.mepackage` 预览、导入与导出支持静态依赖，含脚本模块、Sprite 法线图与 Sprite Atlas 目录成员。 | 网格平台压缩、复杂轮廓与手工多边形编辑、运行时拼接的资产引用。 |
 | B3 Inspector 与历史 | 脚本字段分组、范围、提示、只读。多选可改共同脚本字段、渲染属性及部分粒子、贴花、LOD 与 Tilemap 参数。Project 单资产改名和移动支持撤销。嵌套 Prefab 预览与整实例 Apply。 | 嵌套结构、PropertyDrawer、批处理及跨资产完整统一历史、持久历史。 |
 | B3 动画与材质 | 2D、3D 曲线逐轴编辑与裁剪显示。3D 位移和缩放支持逐键插值、入出切线与可视手柄，支持框选、成组平移、删除与撤销。材质图增加 UV 变换、标量运算、噪声、Fresnel，以及渲染状态配置（`BlendMode`、`CullMode`、`DepthWrite`、`AlphaCutoff`）与前向管线变体／遮挡联动。 | 通用属性曲线、2D 分段切线、SubGraph、自定义节点。 |
-| B3 生产工具 | 导航区域编辑和成本、String Table CSV、XLIFF 1.2 纯文本与 CLDR 基数复数形式、`.locassets.ron` 本地化资产表、Profiler 工作线程时间轴和 QuickJS 内存指标、Mixer 总线改派、效果排序与 v8 推子前后并行 Send/Return 路由。 | 多种 Agent、Player 远程采样。 |
+| B3 生产工具 | 导航区域编辑和成本、多 Agent 导航类型（`ProjectSettings/NavigationSettings.ron` + `NavMeshAgentType` 按类型独立多 Surface 共存、烘焙、动态切割与脚本 `agentTypeId` 寻路）、String Table CSV、XLIFF 1.2 纯文本与 CLDR 基数复数形式、`.locassets.ron` 本地化资产表、Profiler 工作线程时间轴和 QuickJS 内存指标、Mixer 总线改派、效果排序与 v8 推子前后并行 Send/Return 路由。 | Player 远程采样。 |
 | B2 脚本与场景 | 实体创建、克隆、挂接、受控组件增删、按标签查询、常用原生组件封装。多场景叠加，可按唯一名称或路径卸载。 | 扩大受控组件范围、HTTP、WebSocket。 |
 | B2 音频 | 3D Voice、音高、淡变、定位、DSP 参数、多普勒、单射线遮挡与 3D `AudioReverbZone` 混响区（多预设、内外半径衰减与优先级混合）。原生支持 MP3、FLAC 和 ADTS AAC-LC。 | 更多容器与编码组合、设备听感。 |
 | B2 运动与界面 | 2D 固定与铰链关节写入、四种布局的 Tilemap 寻路、3D 导航区域掩码和代价、2D 自由笛卡尔混合树、3D 临时单骨瞄准与预览。富文本支持下划线、删除线、词距和段距。 | Distance、Spring、Prismatic、Configurable 关节，3D 子状态机、脚部接地、多骨约束持久化和 SDF 字体。 |
 | B1 跨平台与交付 | 桌面 Player 可显式选择一个 2D GPU 粒子发射器，默认使用 CPU。 | 多发射器与按平台画质覆盖。Web、Android 的切场、预读、本地化与手柄，Web 动态 Prefab、对象池、Ogg 流式、Voice 和侧链，Android AAB、iOS 与设备回归后排。崩溃诊断另排。 |
-| B4 渲染 | 沿用前期已验收的画面能力；新增 `ColorGradingSettings`（色温、色调、对比度、饱和度、Lift/Gamma/Gain）、`VignetteSettings` 暗角与 `PostProcessVolume3D` 局部／全局后处理体积混合及 Lighting 面板调色控制。 | 多通道贴花、实时反射探针、LOD 过渡、2D 光照、天空、水与植被、半透明、景深和运动模糊质量、自定义 Pass、SpriteShape 路径复核。 |
+| B4 渲染 | 沿用前期已验收的画面能力；新增 `ColorGradingSettings`（色温、色调、对比度、饱和度、Lift/Gamma/Gain）、`VignetteSettings` 暗角、`PostProcessVolume3D` 局部／全局后处理体积（场景 `v105` 归档持久化、事务撤销、Prefab 覆盖与 Inspector／Add Component 编辑）、以及 `LOD Cross-Fade` 4×4 Bayer 抖动过渡（前向与阴影互补抖动、避开 MSAA Early-Z 冲突及单／多选 Inspector 编辑）。 | 多通道贴花、实时反射探针、2D 光照、天空、水与植被、半透明、景深和运动模糊质量、自定义 Pass、SpriteShape 路径复核。 |
 
 ### C 批 · 大型子系统
 
