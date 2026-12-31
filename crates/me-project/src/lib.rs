@@ -43,6 +43,7 @@ pub use publish::{StagingDir, atomic_bytes_checked, rename_exclusive, unique_id}
 pub use publish::{atomic_ron, atomic_ron_checked, atomic_ron_in};
 #[cfg(any(windows, unix))]
 pub use publish::{DirectoryFileId, SceneWriter, directory_file_id, open_plain_file, open_plain_single_link_file, opened_file_id, pin_plain_directory, same_open_file};
+pub mod nav_settings;
 pub mod physics_layers;
 pub mod quality_settings;
 pub mod script_order;

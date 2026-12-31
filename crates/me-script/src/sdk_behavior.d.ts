@@ -37,6 +37,8 @@ export type ScriptAgentState3D = "Stopped" | "Moving" | "Arrived";
 export interface ScriptNavQueryOptions3D {
   queryExtents?: ScriptVec3;
   allowPartial?: boolean;
+  /** Optional NavMesh agent type ID for findPath3D. Defaults to 0. */
+  agentTypeId?: number;
 }
 export interface ScriptNavPathResult3D {
   readonly status: ScriptNavPathStatus3D;
@@ -69,6 +71,7 @@ export interface ScriptAgentStatus3D {
   readonly waypointCount: number;
   readonly currentWaypointIndex: number;
   readonly avoidance: Readonly<Required<ScriptNavAvoidanceSettings3D>>;
+  readonly agentTypeId: number;
 }
 export type ScriptRgba = [number, number, number, number];
 export interface ScriptTransform {

@@ -223,6 +223,22 @@ pub trait ScriptHostAdapter {
     fn navigation_mesh(&self, _world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> { None }
     #[cfg(feature = "navigation")]
     fn navigation_links(&self, _world: &World) -> std::sync::Arc<[me_nav::NavLinkEdge3D]> { Default::default() }
+    #[cfg(feature = "navigation")]
+    fn navigation_meshes(&self, world: &World) -> std::collections::BTreeMap<u32, std::sync::Arc<me_nav::NavMesh3D>> {
+        self.navigation_mesh(world)
+            .into_iter()
+            .map(|mesh| (me_base::nav_types::DEFAULT_NAV_AGENT_TYPE_ID, mesh))
+            .collect()
+    }
+    #[cfg(feature = "navigation")]
+    fn navigation_links_by_type(&self, world: &World) -> std::collections::BTreeMap<u32, std::sync::Arc<[me_nav::NavLinkEdge3D]>> {
+        let links = self.navigation_links(world);
+        if links.is_empty() {
+            Default::default()
+        } else {
+            std::iter::once((me_base::nav_types::DEFAULT_NAV_AGENT_TYPE_ID, links)).collect()
+        }
+    }
     fn navigation_agent(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptAgentStatus3D> { None }
     #[cfg(all(feature = "navigation", not(target_arch = "wasm32")))]
     fn navigation_agent_area_filter(&self, _world: &World, _entity: Entity) -> Option<me_nav::NavAreaFilter3D> { None }

@@ -258,8 +258,8 @@ impl Snapshot {
         self.canvas_coordinates = world.get_resource::<crate::ScriptCanvasCoordinates>().cloned();
         #[cfg(feature = "navigation")]
         {
-            self.nav_mesh.0 = adapter.navigation_mesh(world);
-            self.nav_mesh.1 = adapter.navigation_links(world);
+            self.nav_mesh.meshes = adapter.navigation_meshes(world);
+            self.nav_mesh.links = adapter.navigation_links_by_type(world);
         }
         self.render_texture_sizes = world.get_resource::<crate::RenderTextureSizes>().cloned().unwrap_or_default();
         #[cfg(not(target_arch = "wasm32"))]

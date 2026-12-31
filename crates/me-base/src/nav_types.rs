@@ -2,6 +2,59 @@
 
 pub const MAX_VOXEL_AXIS_DIM: u32 = 2048;
 pub const MAX_VERTS_PER_POLY: usize = 6;
+pub const DEFAULT_NAV_AGENT_TYPE_ID: u32 = 0;
+pub const MAX_NAV_AGENT_TYPES: usize = 32;
+pub const MAX_NAV_AGENT_TYPE_NAME_CHARS: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct NavMeshAgentType {
+    pub id: u32,
+    pub name: String,
+    pub settings: NavBakeSettings3D,
+}
+
+impl NavMeshAgentType {
+    pub fn default_humanoid() -> Self {
+        Self {
+            id: DEFAULT_NAV_AGENT_TYPE_ID,
+            name: "Humanoid".into(),
+            settings: NavBakeSettings3D::default(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let trimmed = self.name.trim();
+        if trimmed.is_empty() {
+            return Err(format!("agent type {}: name must not be empty", self.id));
+        }
+        if trimmed.chars().count() > MAX_NAV_AGENT_TYPE_NAME_CHARS {
+            return Err(format!(
+                "agent type {}: name must be at most {MAX_NAV_AGENT_TYPE_NAME_CHARS} characters after trimming",
+                self.id
+            ));
+        }
+        let s = self.settings;
+        if !s.agent_radius.is_finite() || s.agent_radius <= 0.0 {
+            return Err(format!("agent type \"{trimmed}\": agent_radius must be finite and > 0"));
+        }
+        if !s.agent_height.is_finite() || s.agent_height <= 0.0 {
+            return Err(format!("agent type \"{trimmed}\": agent_height must be finite and > 0"));
+        }
+        if !s.max_slope_deg.is_finite() || s.max_slope_deg <= 0.0 || s.max_slope_deg > 89.0 {
+            return Err(format!("agent type \"{trimmed}\": max_slope_deg must be finite and in (0, 89]"));
+        }
+        if !s.max_step_height.is_finite() || s.max_step_height < 0.0 {
+            return Err(format!("agent type \"{trimmed}\": max_step_height must be finite and >= 0"));
+        }
+        if !s.cell_size.is_finite() || s.cell_size <= 0.0 {
+            return Err(format!("agent type \"{trimmed}\": cell_size must be finite and > 0"));
+        }
+        if !s.cell_height.is_finite() || s.cell_height <= 0.0 {
+            return Err(format!("agent type \"{trimmed}\": cell_height must be finite and > 0"));
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum NavLinkDirection3D {
@@ -82,5 +135,49 @@ impl NavBakeSettings3D {
             }
         }
         (self, warnings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nav_mesh_agent_type_default_and_validation() {
+        let humanoid = NavMeshAgentType::default_humanoid();
+        assert_eq!(humanoid.id, DEFAULT_NAV_AGENT_TYPE_ID);
+        assert_eq!(humanoid.name, "Humanoid");
+        assert_eq!(humanoid.settings, NavBakeSettings3D::default());
+        humanoid.validate().unwrap();
+
+        let padded_64 = NavMeshAgentType {
+            id: 1,
+            name: format!("  {}  ", "A".repeat(MAX_NAV_AGENT_TYPE_NAME_CHARS)),
+            settings: NavBakeSettings3D { max_slope_deg: 89.0, max_step_height: 0.0, ..Default::default() },
+        };
+        padded_64.validate().unwrap();
+
+        let cases: Vec<NavMeshAgentType> = vec![
+            NavMeshAgentType { name: "".into(), ..humanoid.clone() },
+            NavMeshAgentType { name: "   \t  ".into(), ..humanoid.clone() },
+            NavMeshAgentType { name: "B".repeat(MAX_NAV_AGENT_TYPE_NAME_CHARS + 1), ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { agent_radius: 0.0, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { agent_radius: -0.1, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { agent_radius: f32::NAN, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { agent_height: 0.0, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { agent_height: f32::INFINITY, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { max_slope_deg: 0.0, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { max_slope_deg: 89.1, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { max_slope_deg: f32::NAN, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { max_step_height: -0.01, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { max_step_height: f32::INFINITY, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { cell_size: 0.0, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { cell_size: f32::NEG_INFINITY, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { cell_height: 0.0, ..Default::default() }, ..humanoid.clone() },
+            NavMeshAgentType { settings: NavBakeSettings3D { cell_height: f32::NAN, ..Default::default() }, ..humanoid.clone() },
+        ];
+        for (idx, invalid) in cases.into_iter().enumerate() {
+            assert!(invalid.validate().is_err(), "case {idx} should fail validation");
+        }
     }
 }
