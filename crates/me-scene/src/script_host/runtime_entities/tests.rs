@@ -126,6 +126,11 @@ fn cache_session(options: ScriptSessionOptions, enabled: bool, value: ScriptFiel
     (app, owner)
 }
 
+fn project_prefabs(world: &World) -> &ProjectPrefabs {
+    let RuntimePrefabs::Project(assets) = world.resource::<RuntimePrefabs>() else { panic!("expected project Prefabs"); };
+    assets
+}
+
 fn assert_first_spawn(world: &mut World, owner: Entity, failure: Option<&str>) {
     call_canvas_entity_click(world, owner, 1);
     assert_eq!(world.query::<&crate::PrefabInstanceNode>().iter(world).count(), 0);
@@ -153,7 +158,7 @@ fn runtime_prefab_warms_only_enabled_typed_fields_and_keeps_templates_lazy() {
         ] {
             let (mut app, owner) = cache_session(options.clone(), enabled, value);
             {
-                let cache = app.world.resource::<RuntimePrefabs>().registry.lock().unwrap();
+                let cache = project_prefabs(&app.world).registry.lock().unwrap();
                 assert_eq!(cache.is_some(), warm);
                 if let Some(index) = cache.as_ref() {
                     assert!(index.as_ref().unwrap().get(&PrefabSourceRef { guid: None, path: PREFAB.into() }).is_none());
@@ -174,14 +179,14 @@ fn runtime_prefab_first_request_sees_new_assets_and_retries_failed_warmup() {
         if broken { std::fs::write(&assets, b"not a directory").unwrap(); }
         let options = ScriptSessionOptions::editor(project.path(), None);
         let (mut app, owner) = cache_session(options, true, ScriptFieldValue::AssetRef { guid: None, path: PREFAB.into() });
-        assert_eq!(app.world.resource::<RuntimePrefabs>().registry.lock().unwrap().is_none(), broken);
+        assert_eq!(project_prefabs(&app.world).registry.lock().unwrap().is_none(), broken);
         if repair {
             if broken { std::fs::remove_file(assets).unwrap(); }
             write_drone(project.path());
         }
         let reason = (!repair).then(|| PrefabSourceRegistry::scan(project.path()).err().unwrap().to_string());
         assert_first_spawn(&mut app.world, owner, reason.as_deref());
-        assert_eq!(app.world.resource::<RuntimePrefabs>().registry.lock().unwrap().as_ref().unwrap().is_ok(), repair);
+        assert_eq!(project_prefabs(&app.world).registry.lock().unwrap().as_ref().unwrap().is_ok(), repair);
         end_play_session(&mut app.world);
         assert!(!app.world.contains_resource::<RuntimePrefabs>());
     }

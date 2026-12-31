@@ -267,3 +267,129 @@ fn packaged_3d_physics_restores_f0_and_dispatches_collision_in_android_session()
     assert!((0.47..0.53).contains(&height(&app)));
     assert_eq!(label(&app), "F0:4|enter:1");
 }
+
+const PREFAB: &str = "assets/Prefabs/Drone.prefab.ron";
+const PREFAB_CLIP: &str = "assets/Prefabs/Drone.anim2d.ron";
+
+fn mounted_prefab_asset(clip: &AssetMeta) -> me_scene::PrefabAsset {
+    let mut world = World::new();
+    let root = world.spawn((SceneName("Drone".into()), LocalTransform::from_translation(Vec3::X), UiImage::default())).id();
+    world.spawn((SceneName("Drone Child".into()), LocalTransform::IDENTITY, me_ecs::ParentEntity(root), Collider3D::default()));
+    let mut player = AnimationPlayer2D::default();
+    player.driver = AnimationDriver2D::Timeline(ClipRef { guid: clip.guid, path: PREFAB_CLIP.into() });
+    player.set_binding(1, Some(RuntimeAnimationTarget2D::bind(root)));
+    world.entity_mut(root).insert(player);
+    let scene = me_scene::capture_scene_snapshot(&mut world, "Drone");
+    me_scene::PrefabAsset { schema_version: scene.schema_version, name: scene.name, entities: scene.entities }
+}
+
+#[test]
+fn mounted_prefab_spawns_from_awake_and_returns_its_linked_animated_tree() {
+    let script = r#"
+        let pending;
+        export default {
+            onAwake(ctx) {
+                pending = ctx.instantiatePrefab("assets/Prefabs/Drone.prefab.ron", { parent: ctx.entity, offset: [4, 5, 6] });
+                if (!pending.ok || ctx.getPrefabSpawnResult(pending.requestId) !== null) throw Error("expected pending Prefab spawn");
+                ctx.setText("queued");
+            },
+            onFixedUpdate(ctx) {
+                const result = ctx.getPrefabSpawnResult(pending.requestId);
+                if (!result?.ok || ctx.getNodeInfo(result.entity).children.length !== 1) throw Error("expected spawned Prefab tree");
+                ctx.setText("spawned");
+            }
+        };
+    "#;
+    let (mut vfs, _) = fixture(script, false);
+    let mount = Arc::new(MemoryMount::new());
+    let meta = AssetMeta::for_path(PREFAB, ImporterKind::Prefab);
+    let clip_meta = AssetMeta::for_path(PREFAB_CLIP, ImporterKind::Animation2DClip);
+    let mut kind = TrackProperty2D::ImageFillAmount.empty_kind();
+    assert!(kind.upsert_key(0, TrackValue2D::ImageFillAmount(0.375)));
+    let clip = AnimationClip2D { name: "Drone".into(), duration_ticks: 1, tracks: vec![Track2D { slot: 1, kind }], ..Default::default() };
+    mount.insert(PREFAB, ron::to_string(&mounted_prefab_asset(&clip_meta)).unwrap().into_bytes()).unwrap();
+    mount.insert(&format!("{PREFAB}.meta"), ron::to_string(&meta).unwrap().into_bytes()).unwrap();
+    mount.insert(PREFAB_CLIP, clip.to_ron().unwrap().into_bytes()).unwrap();
+    mount.insert(&format!("{PREFAB_CLIP}.meta"), clip_meta.encode_bin().unwrap()).unwrap();
+    Arc::get_mut(&mut vfs).unwrap().mount(0, mount);
+    let paths = vfs.list_paths().unwrap();
+    let mut app = App::new();
+    add_plugins(&mut app);
+    restore(&mut app.world, &vfs, SCENE).unwrap();
+    app.world.init_resource::<me_scene::scene_switch::RuntimePrefabRenderChanges>();
+    begin(&mut app.world, vfs, &paths, SCENE, None).unwrap();
+    let receiver = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world).find(|(_, name)| name.0 == "Receiver").unwrap().0;
+    assert_eq!(app.world.get::<UiText>(receiver).unwrap().text, "queued");
+    assert_eq!(app.world.query::<&me_scene::PrefabInstanceNode>().iter(&app.world).count(), 0);
+
+    me_script::sync_play_session(&mut app.world);
+    let render_changes = &app.world.resource::<me_scene::scene_switch::RuntimePrefabRenderChanges>().0;
+    assert_eq!(render_changes.len(), 1);
+    let [root, child] = render_changes[0].0.as_slice() else { panic!("expected Prefab root and child"); };
+    assert_eq!(app.world.get::<me_ecs::ParentEntity>(*root).unwrap().0, receiver);
+    assert_eq!(app.world.get::<me_ecs::ParentEntity>(*child).unwrap().0, *root);
+    assert_eq!(app.world.get::<LocalTransform>(*root).unwrap().translation, Vec3::new(5.0, 5.0, 6.0));
+    assert_eq!(app.world.get::<UiImage>(*root).unwrap().fill.amount, 0.375);
+    assert!(app.world.get::<Collider3D>(*child).is_some());
+    for &entity in [root, child] {
+        let link = app.world.get::<me_scene::PrefabInstanceNode>(entity).unwrap();
+        assert_eq!(link.instance_root, *root);
+        assert_eq!(link.source.guid, Some(meta.guid));
+        assert_eq!(link.source.path, PREFAB);
+    }
+    app.tick_fixed_once();
+    assert_eq!(app.world.get::<UiText>(receiver).unwrap().text, "spawned");
+}
+
+#[test]
+fn mounted_prefabs_reject_missing_and_corrupt_indexed_payloads() {
+    let meta_path = format!("{PREFAB}.meta");
+    let meta = AssetMeta::for_path(PREFAB, ImporterKind::Prefab).encode_bin().unwrap();
+    let empty_prefab = ron::to_string(&me_scene::PrefabAsset { schema_version: me_scene::SCENE_SCHEMA_VERSION, name: "Empty".into(), entities: Vec::new() }).unwrap();
+    for (include_meta, payload, expected) in [
+        (false, None, "metadata is absent from the package index"),
+        (true, None, "not found"),
+        (true, Some(b"invalid Prefab".as_slice()), "Expected"),
+        (true, Some(empty_prefab.as_bytes()), "expected one root"),
+    ] {
+        let (mut vfs, mut paths) = fixture("export default {};", false);
+        let mount = Arc::new(MemoryMount::new());
+        mount.insert(&meta_path, meta.clone()).unwrap();
+        if let Some(payload) = payload { mount.insert(PREFAB, payload.to_vec()).unwrap(); }
+        paths.push(PREFAB.into());
+        if include_meta { paths.push(meta_path.clone()); }
+        Arc::get_mut(&mut vfs).unwrap().mount(0, mount);
+        let mut app = App::new();
+        add_plugins(&mut app);
+        restore(&mut app.world, &vfs, SCENE).unwrap();
+        let error = begin(&mut app.world, vfs, &paths, SCENE, None).unwrap_err();
+        assert_eq!(error.code, ErrorCode::SceneLoadFailed);
+        assert!(error.message.contains(PREFAB) && error.message.to_lowercase().contains(&expected.to_lowercase()), "{error:?}");
+        assert_eq!(app.world.query::<&me_scene::PrefabInstanceNode>().iter(&app.world).count(), 0);
+    }
+}
+
+#[test]
+fn mounted_prefab_lookup_rejects_payload_outside_an_empty_package_index() {
+    let (mut vfs, paths) = fixture(r#"
+        export default {
+            onAwake(ctx) {
+                const result = ctx.instantiatePrefab("assets/Prefabs/Drone.prefab.ron");
+                if (result.ok || result.reason !== "PrefabMissing") throw Error("unindexed Prefab accepted: " + result.reason);
+                ctx.setText(result.reason);
+            }
+        };
+    "#, false);
+    let mount = Arc::new(MemoryMount::new());
+    let meta = AssetMeta::for_path(PREFAB, ImporterKind::Prefab);
+    let clip = AssetMeta::for_path(PREFAB_CLIP, ImporterKind::Animation2DClip);
+    mount.insert(PREFAB, ron::to_string(&mounted_prefab_asset(&clip)).unwrap().into_bytes()).unwrap();
+    mount.insert(&format!("{PREFAB}.meta"), meta.encode_bin().unwrap()).unwrap();
+    Arc::get_mut(&mut vfs).unwrap().mount(0, mount);
+    let mut app = App::new();
+    add_plugins(&mut app);
+    restore(&mut app.world, &vfs, SCENE).unwrap();
+    begin(&mut app.world, vfs, &paths, SCENE, None).unwrap();
+    assert!(app.world.query::<&UiText>().iter(&app.world).any(|text| text.text == "PrefabMissing"));
+    assert_eq!(app.world.query::<&me_scene::PrefabInstanceNode>().iter(&app.world).count(), 0);
+}

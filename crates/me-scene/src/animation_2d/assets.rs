@@ -14,7 +14,7 @@ use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 #[cfg(test)]
 mod binary_tests;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Motions<T> {
     by_guid: BTreeMap<AssetGuid, Result<T, String>>,
     reference_errors: BTreeMap<AssetGuid, BTreeMap<String, String>>,
@@ -44,7 +44,7 @@ impl<T> Motions<T> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct AnimationAssets2D {
     clips: Motions<AnimationClip2D>,
     controllers: Motions<LoadedController2D>,
@@ -53,7 +53,7 @@ pub struct AnimationAssets2D {
     motion_sprite_origins: BTreeMap<SpriteReference, String>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct LoadedController2D {
     value: AnimatorController,
     override_error: Option<String>,

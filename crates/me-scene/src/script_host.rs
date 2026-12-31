@@ -48,6 +48,12 @@ pub struct SceneScriptHost;
 pub struct ScriptImageSpriteChanges(pub std::collections::BTreeSet<Entity>);
 
 impl SceneScriptHost {
+    /// Preflight the Prefabs in the package index before starting the script session.
+    #[cfg(all(feature = "ron-format", not(target_arch = "wasm32")))]
+    pub fn prepare_mounted_prefabs(world: &mut World, vfs: &me_platform::Vfs, paths: &[String]) -> Result<(), String> {
+        runtime_entities::prepare_mounted(world, vfs, paths)
+    }
+
     pub fn invalidate_deactivated_particle_targets(world: &mut World, entity: Entity) {
         for emitter in crate::transaction::particle_2d_transaction::emitters_under(world, entity) {
             me_vfx::invalidate_particle_script_emit_target_2d(world, emitter);
