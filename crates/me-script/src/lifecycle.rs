@@ -481,7 +481,7 @@ impl PlaySession {
         metrics
     }
 
-    fn deliver_async_loads(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {
+    pub(crate) fn deliver_async_loads(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {
         if !vm.script.host.async_loads.borrow().has_pending() {
             return;
         }
@@ -520,11 +520,11 @@ impl PlaySession {
                 }
                 Ok(()) => {
                     let reason = invocation.invalid().unwrap_or("invalid async load write").to_owned();
-                    diagnostics.fault(log_origin, ScriptFault::new(ScriptFaultKind::RuntimeException, &self.global_path, reason), delivery.owner.is_none(), false);
+                    diagnostics.fault(log_origin, ScriptFault::new(ScriptFaultKind::RuntimeException, &self.global_path, reason), true, false);
                 }
                 Err(fault) => {
                     if !vm.debugger_stopped() {
-                        diagnostics.fault(log_origin, fault, delivery.owner.is_none(), false);
+                        diagnostics.fault(log_origin, fault, true, false);
                     }
                 }
             }

@@ -14,8 +14,9 @@ const SANCTUM: &str = "assets/scenes/Sanctum.mscene.ron";
 const PROBE_SCRIPT: &str = "scripts/async_probe.js";
 
 pub(crate) fn run(output: &Path) -> me_scene::scene_switch::verify::Result {
-    let root = output.join("async_sandbox");
-    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(output)?;
+    let sandbox = me_project::StagingDir::new(output)?;
+    let root = sandbox.path();
     fs::create_dir_all(root.join("assets/scenes"))?;
     fs::create_dir_all(root.join("assets/Data"))?;
     fs::create_dir_all(root.join("assets/textures"))?;
@@ -70,18 +71,19 @@ export default {
                     const load = c.scene.loadAsync("Sanctum", {
                         onProgress(p) { self.sceneProgress.push(p); },
                         onComplete(scene, doneCtx) {
-                            if (scene.name !== "Sanctum") throw new Error("wrong scene: " + scene.name);
+                            if (scene.name !== "Sanctum" || doneCtx.scene.current()?.name !== "Outpost") throw new Error("wrong scene: " + scene.name);
                             doneCtx.log.info("ASYNC_SCENE_COMPLETE:" + JSON.stringify(self.sceneProgress));
                         },
                         onError(e) { throw new Error("sanctum load failed: " + JSON.stringify(e)); },
                     });
                     load.promise.then((scene) => {
+                        if (me.scene.current()?.name !== "Outpost") throw new Error("late scene promise");
                         me.log.info("ASYNC_SCENE_PROMISE:" + scene.name);
-                    });
+                    }).catch(err => me.log.error("scene promise: " + String(err)));
                 },
             });
             void broken;
-        });
+        }).catch(err => me.log.error("preload promise: " + String(err)));
     },
 };
 "#,
@@ -144,7 +146,8 @@ export default {
 
     let mut logs: Vec<ScriptLog> = Vec::new();
     let mut reached_sanctum = false;
-    for _ in 0..80 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
         app.tick_fixed_once();
         if let Some(mut host) = app.world.get_non_send_mut::<ScriptHost>() {
             logs.extend(host.drain_logs());
@@ -175,7 +178,6 @@ export default {
         "errors": errors,
         "messages": messages,
     });
-    fs::create_dir_all(output)?;
     fs::write(output.join("report.json"), serde_json::to_string_pretty(&report)?)?;
 
     if !errors.is_empty() {

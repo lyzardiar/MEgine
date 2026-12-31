@@ -260,6 +260,15 @@ fn script_physics_events_system(world: &mut World) {
     });
 }
 
+/// Settle the outgoing VM's scene listeners before a successful Single replacement destroys it.
+pub fn flush_scene_load_callbacks(world: &mut World) {
+    with_host(world, |host, world| {
+        if let Some(session) = &mut host.session {
+            session.deliver_async_loads(world, &mut host.vm, &mut host.diagnostics);
+        }
+    });
+}
+
 /// Exclusive ECS system executing slot updates, then the optional legacy POD batch.
 pub fn script_update_system(world: &mut World) {
     if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.begin_frame_update(); }

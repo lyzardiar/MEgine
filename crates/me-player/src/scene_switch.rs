@@ -89,13 +89,12 @@ pub(crate) fn frame_boundary(world: &mut World) {
 pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World, &std::path::Path) -> Result<(), String>) -> Option<SceneChangeKind> {
     let prepared_audio = std::cell::Cell::new(None);
     let audio_replacement = std::cell::Cell::new(None);
-    let mut preflight = Some(preflight);
-    let sync = me_scene::scene_switch::apply_pending_with_loaders(world, me_scene_importer::load_scene_bin, me_scene_importer::load_scene_ron, |world, project, scene, kind| {
+    me_scene::scene_switch::apply_pending_with_loaders(world, me_scene_importer::load_scene_bin, me_scene_importer::load_scene_ron, |world, project, scene, kind| {
         crate::tilemap_capture::preflight(project, scene, world)?;
         crate::presentation::prepare_shared_sprite_parts(world, project)?;
         me_render::sprite_skin::SpriteRigAssets2D::prepare_player(world, project, me_scene::scene_record_id)
             .map_err(|errors| format!("SpriteSkin2D preflight failed: {errors:?}"))?;
-        if let Some(check) = preflight.take() { check(world, project)?; }
+        preflight(world, project)?;
         if kind == SceneChangeKind::Single { prepared_audio.set(Some(crate::audio_session::prepare_scene(world, project))); }
         Ok(())
     }, |world, _, project, replacement| {
@@ -103,31 +102,6 @@ pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World,
             world.resource_mut::<CanvasRuntime>().reset_interaction();
             if let Err(error) = crate::audio_session::stop_for_scene_replacement(world, project, scene.audio_startup_snapshot) { tracing::error!(%error, "could not reset Player scene mixer"); }
             let prepared = prepared_audio.take().expect("Single scene audio was prepared");
-            audio_replacement.set(Some(crate::audio_session::replace_clips(world, project, prepared)));
-        }
-    }, |world, project, kind| {
-        if kind == SceneChangeKind::Single {
-            world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
-            let replacement = audio_replacement.take().expect("Single scene audio was published");
-            crate::audio_session::scene_ready(world, project, replacement);
-        } else {
-            crate::audio_session::sync_world(world, project, None);
-        }
-    });
-    if sync.is_some() { return sync; }
-    let audio_replacement = std::cell::Cell::new(None);
-    me_scene::scene_switch::advance_async_with_loaders(world, me_scene_importer::load_scene_bin, me_scene_importer::load_scene_ron, |world, project, scene, _kind| {
-        crate::tilemap_capture::preflight(project, scene, world)?;
-        crate::presentation::prepare_shared_sprite_parts(world, project)?;
-        me_render::sprite_skin::SpriteRigAssets2D::prepare_player(world, project, me_scene::scene_record_id)
-            .map_err(|errors| format!("SpriteSkin2D preflight failed: {errors:?}"))?;
-        if let Some(check) = preflight.take() { check(world, project)?; }
-        Ok(())
-    }, |world, _, project, replacement| {
-        if let Some(scene) = replacement {
-            world.resource_mut::<CanvasRuntime>().reset_interaction();
-            if let Err(error) = crate::audio_session::stop_for_scene_replacement(world, project, scene.audio_startup_snapshot) { tracing::error!(%error, "could not reset Player scene mixer"); }
-            let prepared = crate::audio_session::prepare_scene(world, project);
             audio_replacement.set(Some(crate::audio_session::replace_clips(world, project, prepared)));
         }
     }, |world, project, kind| {

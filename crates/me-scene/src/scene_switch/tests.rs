@@ -48,6 +48,84 @@ fn destroy_log(world: &mut World) -> Vec<String> {
 }
 
 #[test]
+fn async_completion_fault_keeps_the_slot_diagnostic_and_settled_promise() {
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = verify::prepare(stage.path()).unwrap().canonicalize().unwrap();
+    let catalog = Project::open(&root).unwrap().scene_list().unwrap().catalog;
+    let main = scene(&root, "main", [0.0, 0.0]);
+    fs::write(root.join("scripts/main.js"), r#"
+        export default { onAwake(ctx) {
+            const load = ctx.scene.loadAsync(1, { onComplete() { throw new Error("completion fault"); } });
+            load.promise.then(scene => me.log.info("settled:" + scene.name));
+        }};
+    "#).unwrap();
+    let mut world = me_app::App::new().world;
+    restore_scene_snapshot(&mut world, &main);
+    let options = ScriptSessionOptions::player(&root, None).with_adapter(crate::SceneScriptHost);
+    let dest = active_scene(&catalog, &catalog.resolve(&SceneAddress::Index(1)).unwrap().path);
+    begin(&mut world, catalog, verify::OUTPOST, options.clone(), 0);
+    me_script::begin_play_session(&mut world, options).unwrap();
+    let mut queue = world.resource::<me_script::AsyncSceneLoadQueue>().clone();
+    let request = queue.take_next().unwrap_or_else(|| panic!("{:?}", destroy_log(&mut world)));
+    queue.push_complete(request.id, dest);
+    me_script::flush_scene_load_callbacks(&mut world);
+    let messages = destroy_log(&mut world);
+    assert!(messages.iter().any(|message| message == "settled:Sanctum"), "{messages:?}");
+    assert!(messages.iter().any(|message| message.contains("completion fault")), "{messages:?}");
+}
+
+#[test]
+fn deferred_single_stages_and_publishes_on_the_activation_frame() {
+    use me_script::AsyncSceneLoadQueue;
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = verify::prepare(stage.path()).unwrap().canonicalize().unwrap();
+    let catalog = Project::open(&root).unwrap().scene_list().unwrap().catalog;
+    let incoming = scene(&root, "incoming", [0.0, 0.0]);
+    let next = catalog.resolve(&SceneAddress::Index(1)).unwrap();
+    save_scene_ron(&root.join(next.load_path()), &incoming).unwrap();
+    let options = ScriptSessionOptions::player(&root, None).with_adapter(crate::SceneScriptHost);
+    let mut world = me_app::App::new().world;
+    begin(&mut world, catalog, verify::OUTPOST, options.clone(), 0);
+    me_script::begin_play_session(&mut world, options).unwrap();
+    let mut queue = world.resource::<AsyncSceneLoadQueue>().clone();
+    let request = queue.enqueue(SceneSwitchTarget::Index(1), false, false).unwrap();
+    queue.enqueue(SceneSwitchTarget::Index(0), false, true).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let wait = |world: &mut World| {
+        assert_eq!(apply_pending_with(world, |_, _, _, _| panic!("early preflight"),
+            |_, _, _, _| panic!("early teardown"), |_, _, _| panic!("early publication")), None);
+    };
+    loop {
+        wait(&mut world);
+        let events = queue.drain_events();
+        assert!(events.iter().all(|event| event.error.is_none()), "{events:?}");
+        if events.iter().any(|event| event.id == request && event.phase == "ready") { break; }
+        assert!(std::time::Instant::now() < deadline, "scene did not finish reading");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    wait(&mut world);
+    assert!(queue.activate(request));
+    let phase = Cell::new(0);
+    let changed = apply_pending_with(&mut world, |scratch, _, _, kind| {
+        assert_eq!(phase.replace(1), 0);
+        assert_eq!(kind, SceneChangeKind::Single);
+        assert_eq!(target_entities(scratch).len(), 2);
+        Ok(())
+    }, |_, _, _, replacement| {
+        assert!(replacement.is_some());
+        assert_eq!(phase.replace(2), 1);
+    }, |world, _, _| {
+        assert_eq!(phase.replace(3), 2);
+        assert_eq!(target_entities(world).len(), 2);
+    });
+    assert_eq!(changed, Some(SceneChangeKind::Single));
+    assert_eq!(phase.get(), 3);
+    assert!(queue.is_tearing_down());
+    assert!(world.resource_mut::<AsyncSceneLoadQueue>().take_next().is_none());
+    assert!(!world.resource::<AsyncSceneLoadQueue>().is_tearing_down());
+}
+
+#[test]
 fn pst_07_single_scene_replacement_publishes_new_f0_after_startup() {
     use me_vfx::{ParticleBurst, ParticlePlugin2D, ParticleState2D, ParticleSystem2D, get_particle_state_2d, initialize_particle_simulation_2d};
 

@@ -445,13 +445,17 @@ impl QuickJsVm {
                     self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?.get::<_, Object>("global")?.into_value()
                 };
                 me_base::canvas_layout_probe::script_callback();
-                let woke: Value = func.call((kind, payload, context))?;
-                if woke.as_bool().unwrap_or(false)
-                    && let Err(job_err) = ctx.drain_jobs()
-                {
-                    let thrown = job_err.into_value(&ctx)?;
-                    return Err(ctx.throw(thrown));
-                }
+                let thrown = match func.call::<_, Value>((kind, payload, context)) {
+                    Ok(woke) if woke.as_bool() == Some(true) => None,
+                    Ok(_) => return Ok(()),
+                    // The JS adapter settles the Promise before calling the user handler.
+                    // Run its continuations before the old VM exits, preserving the handler fault.
+                    Err(rquickjs::Error::Exception) if !matches!(event, crate::async_load::LoadEventKind::Progress { .. }) => Some(ctx.catch()),
+                    Err(error) => return Err(error),
+                };
+                let jobs = ctx.drain_jobs();
+                if let Some(error) = thrown { return Err(ctx.throw(error)); }
+                if let Err(error) = jobs { return Err(ctx.throw(error.into_value(&ctx)?)); }
                 Ok(())
             };
             run().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))

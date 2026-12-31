@@ -1,13 +1,12 @@
 //! Asynchronous scene loading driven by `me-jobs` IO tasks and `AsyncSceneLoadQueue`.
 
 use super::{
-    PendingChange, RuntimeScenes, SceneChangeKind, SceneLoader, active_scene, commit_pending,
-    prepare_change_from_source, read_target_with_loaders,
+    RuntimeScenes, SceneChangeKind, SceneLoader, active_scene, commit_pending, prepare_change, read_target_with_loaders,
 };
 use crate::SceneAsset;
 use me_ecs::World;
 use me_project::{ProjectError, SceneAddress, SceneEntry};
-use me_script::{ActiveRuntimeScene, AsyncSceneLoadQueue, AsyncSceneRequest, SceneSwitchQueue, SceneSwitchTarget};
+use me_script::{AsyncSceneLoadQueue, AsyncSceneRequest, SceneSwitchQueue, SceneSwitchTarget};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -18,7 +17,6 @@ enum State {
     Reading {
         req: AsyncSceneRequest,
         target: SceneEntry,
-        relative: PathBuf,
         is_additive: bool,
         outcome: ReadOutcome,
         #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
@@ -29,13 +27,6 @@ enum State {
         target: SceneEntry,
         is_additive: bool,
         source: SceneAsset,
-    },
-    StagedSingle {
-        req: AsyncSceneRequest,
-        pending: PendingChange,
-        active: ActiveRuntimeScene,
-        ready_emitted: bool,
-        waiting_emitted: bool,
     },
 }
 
@@ -80,7 +71,7 @@ pub fn advance_async_with_loaders(
 
     let (next_state, committed) = match state {
         State::Idle => start_next(world, load_bin, load_ron),
-        State::Reading { req, target, relative, is_additive, outcome, #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))] _task } => {
+        State::Reading { req, target, is_additive, outcome, #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))] _task } => {
             if is_canceled(world, req.id) {
                 finish_canceled(world, req.id);
                 (State::Idle, None)
@@ -91,7 +82,6 @@ pub fn advance_async_with_loaders(
                         State::Reading {
                             req,
                             target,
-                            relative,
                             is_additive,
                             outcome,
                             #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
@@ -100,7 +90,11 @@ pub fn advance_async_with_loaders(
                         None,
                     ),
                     Some(Ok(source)) => {
-                        world.resource_mut::<AsyncSceneLoadQueue>().push_progress(req.id, 0.5, "decoded");
+                        let mut queue = world.resource_mut::<AsyncSceneLoadQueue>();
+                        queue.push_progress(req.id, 0.5, "decoded");
+                        if !req.activate_on_ready && !queue.is_activated(req.id) {
+                            queue.push_progress(req.id, 0.8, "ready");
+                        }
                         (State::Decoded { req, target, is_additive, source }, None)
                     }
                     Some(Err(error)) => {
@@ -114,29 +108,25 @@ pub fn advance_async_with_loaders(
             if is_canceled(world, req.id) {
                 finish_canceled(world, req.id);
                 (State::Idle, None)
+            } else if !req.activate_on_ready && !world.resource::<AsyncSceneLoadQueue>().is_activated(req.id) {
+                (State::Decoded { req, target, is_additive, source }, None)
             } else {
-                let kind = if is_additive { SceneChangeKind::AdditiveLoad } else { SceneChangeKind::Single };
-                let active = {
-                    let runtime = world.get_non_send::<RuntimeScenes>().expect("scene switch requires an active runtime");
-                    active_scene(&runtime.catalog, &target.path)
-                };
-                match prepare_change_from_source(world, target, kind, source, preflight) {
-                    Ok(Some(pending)) if is_additive => {
-                        let committed = commit_pending(world, pending, teardown, ready);
-                        world.resource_mut::<AsyncSceneLoadQueue>().clear_request_flags(req.id);
-                        world.resource_mut::<AsyncSceneLoadQueue>().push_progress(req.id, 1.0, "complete");
-                        world.resource_mut::<AsyncSceneLoadQueue>().push_complete(req.id, active);
-                        (State::Idle, Some(committed))
-                    }
-                    Ok(Some(pending)) => {
-                        world.resource_mut::<AsyncSceneLoadQueue>().push_progress(req.id, 0.85, "preflight");
-                        (State::StagedSingle { req, pending, active, ready_emitted: false, waiting_emitted: false }, None)
-                    }
-                    Ok(None) => {
-                        world.resource_mut::<AsyncSceneLoadQueue>().clear_request_flags(req.id);
-                        world.resource_mut::<AsyncSceneLoadQueue>().push_progress(req.id, 1.0, "complete");
-                        world.resource_mut::<AsyncSceneLoadQueue>().push_complete(req.id, active);
-                        (State::Idle, None)
+                let runtime = world.get_non_send::<RuntimeScenes>().expect("scene switch requires an active runtime");
+                let active = active_scene(&runtime.catalog, &target.path);
+                // The host owns staged GPU and audio resources for this frame only. Recheck
+                // additive occupancy after the asynchronous read, then preflight and publish together.
+                world.resource_mut::<AsyncSceneLoadQueue>().push_progress(req.id, 0.85, "preflight");
+                match prepare_change(world, req.target, |_, _| Ok(source), preflight) {
+                    Ok(pending) => {
+                        let mut queue = world.resource_mut::<AsyncSceneLoadQueue>();
+                        queue.clear_request_flags(req.id);
+                        queue.push_progress(req.id, 1.0, "complete");
+                        queue.push_complete(req.id, active);
+                        if !is_additive && pending.is_some() {
+                            super::stop_requests(world);
+                            me_script::flush_scene_load_callbacks(world);
+                        }
+                        (State::Idle, pending.map(|change| commit_pending(world, change, teardown, ready)))
                     }
                     Err(error) => {
                         finish_error(world, req.id, error);
@@ -145,31 +135,9 @@ pub fn advance_async_with_loaders(
                 }
             }
         }
-        State::StagedSingle { req, pending, active, ready_emitted, waiting_emitted } => {
-            if is_canceled(world, req.id) {
-                finish_canceled(world, req.id);
-                (State::Idle, None)
-            } else if ready_emitted {
-                let committed = commit_pending(world, pending, teardown, ready);
-                world.resource_mut::<AsyncSceneLoadQueue>().clear_request_flags(req.id);
-                (State::Idle, Some(committed))
-            } else {
-                let allowed = req.activate_on_ready || world.resource::<AsyncSceneLoadQueue>().is_activated(req.id);
-                if allowed {
-                    world.resource_mut::<AsyncSceneLoadQueue>().push_progress(req.id, 1.0, "complete");
-                    world.resource_mut::<AsyncSceneLoadQueue>().push_complete(req.id, active.clone());
-                    (State::StagedSingle { req, pending, active, ready_emitted: true, waiting_emitted: true }, None)
-                } else {
-                    if !waiting_emitted {
-                        world.resource_mut::<AsyncSceneLoadQueue>().push_progress(req.id, 0.9, "ready");
-                    }
-                    (State::StagedSingle { req, pending, active, ready_emitted: false, waiting_emitted: true }, None)
-                }
-            }
-        }
     };
 
-    world.insert_non_send(AsyncSceneRunner { state: next_state });
+    if !matches!(next_state, State::Idle) { world.insert_non_send(AsyncSceneRunner { state: next_state }); }
     committed
 }
 
@@ -224,9 +192,8 @@ fn start_next(world: &mut World, load_bin: SceneLoader, load_ron: SceneLoader) -
     #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     let _task = {
         let out = outcome.clone();
-        let rel = relative.clone();
         me_jobs::spawn_platform_io(async move {
-            let loaded = read_target_with_loaders(&project, &rel, load_bin, load_ron);
+            let loaded = read_target_with_loaders(&project, &relative, load_bin, load_ron);
             if let Ok(mut slot) = out.lock() {
                 *slot = Some(loaded);
             }
@@ -244,7 +211,6 @@ fn start_next(world: &mut World, load_bin: SceneLoader, load_ron: SceneLoader) -
         State::Reading {
             req,
             target,
-            relative,
             is_additive,
             outcome,
             #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]

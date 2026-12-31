@@ -38,6 +38,7 @@ struct RuntimeScenes {
 pub fn begin(world: &mut World, catalog: RuntimeSceneCatalog, path: &str, scripts: ScriptSessionOptions, asset_revision: u64) {
     let generation = instances::next_generation(world);
     instances::mark_main(world, generation);
+    async_load::clear(world);
     world.insert_resource(SceneSwitchQueue::for_play(active_scene(&catalog, path), &scripts));
     world.insert_resource(me_script::AsyncSceneLoadQueue::with_project_root(&scripts.project_root));
     world.insert_non_send(RuntimeScenes { catalog, scripts, asset_revision, main_generation: generation, additive: None });
@@ -196,7 +197,7 @@ fn prepare_change(
     prepare_change_from_source(world, target.clone(), kind, source, preflight)
 }
 
-pub(crate) fn prepare_change_from_source(
+fn prepare_change_from_source(
     world: &mut World,
     target: SceneEntry,
     kind: SceneChangeKind,
@@ -255,7 +256,9 @@ pub fn apply_pending_with_loaders(
     teardown: impl FnOnce(&mut World, SceneChangeKind, &Path, Option<&SceneAsset>),
     ready: impl FnOnce(&mut World, &Path, SceneChangeKind),
 ) -> Option<SceneChangeKind> {
-    let request = world.get_resource_mut::<SceneSwitchQueue>()?.take_request()?;
+    let Some(request) = world.get_resource_mut::<SceneSwitchQueue>()?.take_request() else {
+        return advance_async_with_loaders(world, load_bin, load_ron, preflight, teardown, ready);
+    };
     world.get_non_send::<RuntimeScenes>()?;
     let load_target = |project: &Path, relative: &Path| read_target_with_loaders(project, relative, load_bin, load_ron);
     let pending = match prepare_change(world, request, load_target, preflight) {
@@ -269,7 +272,7 @@ pub fn apply_pending_with_loaders(
     Some(commit_pending(world, pending, teardown, ready))
 }
 
-pub(crate) fn commit_pending(
+fn commit_pending(
     world: &mut World,
     pending: PendingChange,
     teardown: impl FnOnce(&mut World, SceneChangeKind, &Path, Option<&SceneAsset>),
@@ -369,6 +372,9 @@ fn replace_scene(world: &mut World, scene: instances::PreparedScene, animations:
     let mut queue = world.resource_mut::<SceneSwitchQueue>();
     queue.set_current(active);
     queue.set_tearing_down(false);
+    // The old VM no longer owns a listener. Discard its pending reads before new onAwake requests.
+    async_load::clear(world);
+    world.insert_resource(me_script::AsyncSceneLoadQueue::with_project_root(project));
     crate::tilemap_physics::set_tilemap_physics_project(world, project, asset_revision);
     crate::skinning_3d::restart_skinning_3d(world, project);
     if let Err(error) = crate::particle_modules_3d::sync_project(world, project, 0) { tracing::error!(%error); }
