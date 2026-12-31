@@ -8,8 +8,8 @@ use super::{
     skin_playback::{ClipClock, clip_duration, finite},
 };
 use crate::{
-    AimConstraint3D, AnimatorController, AnimatorLayer3D, AnimatorParam, JointPose, LayerBlendMode3D, Skeleton,
-    SkinMatrices, TwoBoneIk3D,
+    AimConstraint3D, AnimatorController, AnimatorLayer3D, AnimatorParam, BoneConstraint3D, FootGroundingHits3D,
+    FootGroundingIk3D, JointPose, LayerBlendMode3D, Skeleton, SkinMatrices, TwoBoneIk3D,
     skeleton::{normalize_joint_rotation, slerp_joint_rotation},
 };
 use me_base::Quat;
@@ -84,7 +84,15 @@ impl AnimatorLayerRuntime3D {
     fn bind(&mut self, clips: &HashMap<String, AnimationClip>, parameters: &[AnimatorParam], layer: &AnimatorLayer3D, initial_time: f32) {
         self.bound_name.clone_from(&layer.name);
         if self.state_index_cached(layer).is_none() {
-            self.current_state.clone_from(&layer.default_state);
+            let entry_name = layer.sub_state_machine_3d.as_ref().and_then(|ssm| {
+                let resolved = ssm.resolve(&layer.states, parameters);
+                resolved.issues.is_empty().then_some(resolved.entry).flatten().map(|idx| layer.states[idx].name.as_str())
+            });
+            if let Some(name) = entry_name {
+                self.current_state = name.to_owned();
+            } else {
+                self.current_state.clone_from(&layer.default_state);
+            }
             self.state_idx = None;
         }
         let (motion, speed, fallback_duration, fallback_looping) = self.state_motion(layer);
@@ -119,13 +127,12 @@ impl AnimatorLayerRuntime3D {
         Some(FadePose::Deferred(Box::new(DeferredFadePose { from: fade.from, to, frozen_from, weight })))
     }
 
-    fn transition(&mut self, clips: &HashMap<String, AnimationClip>, parameters: &[AnimatorParam], layer: &AnimatorLayer3D, index: usize, global_speed: f32) {
-        let transition = &layer.transitions[index];
-        let duration = transition.duration;
+    fn transition_to(&mut self, clips: &HashMap<String, AnimationClip>, parameters: &[AnimatorParam], layer: &AnimatorLayer3D, index: usize, target_name: &str, duration: f32, global_speed: f32) {
         let fading = duration.is_finite() && duration > 1e-4;
         self.clear_completed_fade();
         let pose = if fading { self.defer_interrupted_pose() } else { None };
-        self.current_state.clone_from(&transition.to_state);
+        self.current_state.clear();
+        self.current_state.push_str(target_name);
         self.state_idx = None;
         let (motion, speed, fallback_duration, fallback_looping) = self.state_motion(layer);
         let from_clip = std::mem::replace(&mut self.current_clip, motion.to_owned());
@@ -187,14 +194,28 @@ impl AnimatorLayerRuntime3D {
         if duration > 0.0 && reverse { exit_time = 1.0 - exit_time; }
         let elapsed = self.clock.cycles + exit_time;
         if interval.crossed_loop { exit_time = 1.0; }
-        let matched = crate::controller::match_transition(&self.current_state, &layer.transitions, parameters, |threshold| {
-            let time = if threshold > 1.0 { elapsed } else { exit_time };
-            !threshold.is_finite() || time < f64::from(threshold)
-        });
-        let transition = matched.map(|(tr_idx, trigger_idx)| {
-            if let Some(idx) = trigger_idx { consumed_triggers.push(idx); }
-            tr_idx
-        });
+        let transition: Option<(usize, String, f32)> = if let Some(ssm) = &layer.sub_state_machine_3d {
+            let resolved = ssm.resolve(&layer.states, parameters);
+            if resolved.issues.is_empty() {
+                ssm.match_edge(&resolved, &layer.states, &self.current_state, parameters, |threshold| {
+                    let time = if threshold > 1.0 { elapsed } else { exit_time };
+                    !threshold.is_finite() || time < f64::from(threshold)
+                }).map(|(edge_idx, target_idx, dur, trigger_idx)| {
+                    if let Some(idx) = trigger_idx { consumed_triggers.push(idx); }
+                    (edge_idx, layer.states[target_idx].name.clone(), dur)
+                })
+            } else {
+                None
+            }
+        } else {
+            crate::controller::match_transition(&self.current_state, &layer.transitions, parameters, |threshold| {
+                let time = if threshold > 1.0 { elapsed } else { exit_time };
+                !threshold.is_finite() || time < f64::from(threshold)
+            }).map(|(tr_idx, trigger_idx)| {
+                if let Some(idx) = trigger_idx { consumed_triggers.push(idx); }
+                (tr_idx, layer.transitions[tr_idx].to_state.clone(), layer.transitions[tr_idx].duration)
+            })
+        };
         if finite(speed) != 0.0 {
             let initial = std::mem::take(&mut self.head_pending);
             if let (Some(events), Some(index)) = (events.as_deref_mut(), self.state_idx) {
@@ -202,8 +223,8 @@ impl AnimatorLayerRuntime3D {
                 events.sweep_clip(&layer.states[index], self.effective_clip_name(), self.effective_duration(clips), interval, reverse, initial, transition.is_some());
             }
         }
-        if let Some(index) = transition {
-            self.transition(clips, parameters, layer, index, global_speed);
+        if let Some((index, target_name, dur)) = transition {
+            self.transition_to(clips, parameters, layer, index, &target_name, dur, global_speed);
             if let (Some(events), Some(target)) = (events, self.state_idx) {
                 events.layer_index = layer_index;
                 let target_reverse = finite(global_speed) * finite(self.state_speed) < 0.0;
@@ -398,6 +419,24 @@ impl AnimatorStateMachine {
         aim: Option<&AimConstraint3D>,
         rig_layer_dt: f64,
     ) {
+        self.sample_skin_with_rig_and_aim(skeleton, skin, layers, rig_layers, root, ik, &[], None, None, aim, rig_layer_dt);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sample_skin_with_rig_and_aim(
+        &mut self,
+        skeleton: &Skeleton,
+        skin: &mut SkinMatrices,
+        layers: &[AnimatorLayer3D],
+        rig_layers: Option<&mut AnimationLayers3D>,
+        root: Option<&RootMotion3D>,
+        ik: Option<&TwoBoneIk3D>,
+        constraints: &[BoneConstraint3D],
+        foot_grounding: Option<&FootGroundingIk3D>,
+        foot_hits: Option<&mut FootGroundingHits3D>,
+        aim: Option<&AimConstraint3D>,
+        rig_layer_dt: f64,
+    ) {
         let joint_count = skeleton.joints.len();
         self.sample_poses(joint_count, skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks);
         if !layers.is_empty() {
@@ -437,6 +476,10 @@ impl AnimatorStateMachine {
             self.sampled_poses[index].rotation = rest.rotation;
         }
         if let Some(ik) = ik { ik.solve(skeleton, &mut self.sampled_poses); }
+        for constraint in constraints { constraint.solve(skeleton, &mut self.sampled_poses); }
+        if let (Some(fg), Some(hits)) = (foot_grounding, foot_hits) {
+            fg.solve(skeleton, &mut self.sampled_poses, &hits.hits, &mut hits.state, rig_layer_dt as f32);
+        }
         if let Some(aim) = aim { aim.solve(skeleton, &mut self.sampled_poses); }
         skin.evaluate(skeleton, &self.sampled_poses);
     }

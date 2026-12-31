@@ -33,7 +33,7 @@ impl AimConstraint3D {
     }
 }
 
-fn joint_parent_model(skeleton: &Skeleton, poses: &[JointPose], mut joint: usize) -> Option<Mat4> {
+pub(crate) fn joint_parent_model(skeleton: &Skeleton, poses: &[JointPose], mut joint: usize) -> Option<Mat4> {
     let mut model = Mat4::IDENTITY;
     while let Some(parent) = skeleton.joints.get(joint)?.parent {
         if parent >= joint { return None; }

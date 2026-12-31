@@ -35,7 +35,7 @@ fn authored_rig_preview_matches_fixed_playback_across_an_automatic_transition() 
     layer.speed = -1.0;
     layer.looping = Some(true);
     let layers = AnimationLayers3D { layers: vec![layer] };
-    let rig = || AuthoredRigPlayback3D { layers: layers.clone(), root_motion: Some(RootMotion3D::new(0)), two_bone_ik: None };
+    let rig = || AuthoredRigPlayback3D { layers: layers.clone(), root_motion: Some(RootMotion3D::new(0)), two_bone_ik: None, ..Default::default() };
     animator.configure_playback("Source", true, false, 1.0, 0.0);
     animator.bind_controller(&mut controller, 0.0);
 

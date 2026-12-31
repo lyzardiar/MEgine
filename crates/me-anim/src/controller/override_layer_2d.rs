@@ -58,7 +58,7 @@ impl OverrideLayer2D {
         AnimatorController {
             controller_name: base.controller_name.clone(), entry_pos: base.entry_pos, any_state_pos: base.any_state_pos, exit_pos: base.exit_pos,
             default_state: self.default_state.clone(), states: self.states.clone(), transitions: self.transitions.clone(), parameters: base.parameters.clone(),
-            sub_state_machine_2d: None, override_layer_2d: None, layers_3d: Vec::new(), current_state: self.default_state.clone(), state_time: 0.0, normalized_time: 0.0,
+            sub_state_machine_2d: None, override_layer_2d: None, sub_state_machine_3d: None, layers_3d: Vec::new(), current_state: self.default_state.clone(), state_time: 0.0, normalized_time: 0.0,
             active_transition: None, base_y: None, last_bob_y: 0.0, precise_state_time: 0.0,
         }
     }

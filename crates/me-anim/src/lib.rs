@@ -6,6 +6,7 @@ pub mod clip;
 pub mod controller;
 pub mod ik2d;
 pub mod ik3d;
+pub mod ik3d_constraints;
 pub mod skeleton;
 
 pub use me_base::JointPose2D;
@@ -25,9 +26,15 @@ pub use clip::{SkinAnimationEvents3D, SkinEvent3D, SkinPlaybackSet3D};
 pub use controller::{
     AnimatorController, AnimatorLayer3D, AnimatorMask3D, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
     ANIMATION_TICKS_3D, AnimationEvent3D, BlendTree3D, ConditionOp, LayerBlendMode3D, ParamCondition, validate_layers_3d,
+    GraphEdge3D, GraphEntry3D, GraphGroup3D, GraphId3D, GraphIssue3D, GraphLeaf3D, GraphScope3D, GraphSource3D,
+    GraphTarget3D, MAX_GROUP_DEPTH_3D, ResolvedGraph3D, ResolvedGraphEdge3D, SubStateMachine3D,
 };
 pub use skeleton::{Joint, JointPose, Skeleton, SkinMatrices, SkinMatrixGpu};
 pub use ik3d::{AimConstraint3D, TwoBoneIk3D};
+pub use ik3d_constraints::{
+    BoneConstraint3D, FootChain3D, FootGroundHit3D, FootGroundingHits3D, FootGroundingIk3D, FootGroundingState3D,
+    ParentConstraint3D, PositionConstraint3D, RotationConstraint3D,
+};
 
 use me_app::{App, Plugin, Stage, Time};
 use me_ecs::{DetectChangesMut, Entity, LocalTransform, Query, Res, SceneHierarchy, Without};
@@ -129,6 +136,9 @@ mod skin_blend_tests;
 
 #[cfg(test)]
 mod skin_event_tests;
+
+#[cfg(test)]
+mod ik3d_constraints_tests;
 
 #[cfg(test)]
 mod tests {

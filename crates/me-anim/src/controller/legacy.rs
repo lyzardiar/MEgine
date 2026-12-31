@@ -109,6 +109,9 @@ pub fn is_controller_binary(bytes: &[u8]) -> bool {
 
 /// Serialize a standalone 2D controller using the oldest layout that supports it.
 pub fn encode_controller_bin(controller: &AnimatorController) -> Result<Vec<u8>, String> {
+    if controller.sub_state_machine_3d.is_some() {
+        return Err("sub_state_machine_3d cannot be saved to a standalone 2D controller".into());
+    }
     if !controller.layers_3d.is_empty() {
         return Err("layers_3d cannot be saved to a standalone 2D controller".into());
     }
@@ -161,6 +164,7 @@ impl From<AnimatorControllerV98> for AnimatorController {
             controller_name: frozen.controller_name, entry_pos: frozen.entry_pos, any_state_pos: frozen.any_state_pos, exit_pos: frozen.exit_pos,
             default_state: frozen.default_state, states: frozen.states.into_iter().map(Into::into).collect(), transitions: frozen.transitions,
             parameters: frozen.parameters, sub_state_machine_2d: frozen.sub_state_machine_2d, override_layer_2d: frozen.override_layer_2d.map(Into::into),
+            sub_state_machine_3d: None,
             layers_3d: Vec::new(), current_state: frozen.current_state, state_time: frozen.state_time, normalized_time: frozen.normalized_time,
             active_transition: frozen.active_transition, base_y: None, last_bob_y: 0.0, precise_state_time: 0.0,
         }

@@ -103,6 +103,7 @@ fn override_mask_and_weights_zero_half_one_blend_only_selected_subtrees() {
         default_state: "Wave".into(),
         states: vec![upper],
         transitions: Vec::new(),
+        sub_state_machine_3d: None,
     }];
 
     let base_leg = JointPose { translation: Vec3::new(0.0, -1.0, 2.0), ..Default::default() };
@@ -173,6 +174,7 @@ fn additive_layer_applies_deltas_from_rest_and_ignores_unkeyed_joints() {
         default_state: "Breathe".into(),
         states: vec![breathe],
         transitions: Vec::new(),
+        sub_state_machine_3d: None,
     }];
 
     let mut player = AnimatorStateMachine::new("Base");
@@ -251,6 +253,7 @@ fn events_fire_in_layer_order_share_triggers_and_obey_player_cap() {
                 exit_time: 0.0,
                 condition: Some(ParamCondition { param: "Fire".into(), op: ConditionOp::IfTrue, threshold: 1.0 }),
             }],
+            sub_state_machine_3d: None,
         },
         AnimatorLayer3D {
             name: "Face".into(),
@@ -260,6 +263,7 @@ fn events_fire_in_layer_order_share_triggers_and_obey_player_cap() {
             default_state: "Face".into(),
             states: vec![layer2_state],
             transitions: Vec::new(),
+            sub_state_machine_3d: None,
         },
     ];
 
@@ -300,6 +304,7 @@ fn events_fire_in_layer_order_share_triggers_and_obey_player_cap() {
         default_state: "Extra".into(),
         states: vec![capped_layer_state],
         transitions: Vec::new(),
+        sub_state_machine_3d: None,
     }];
     events.0.clear();
     player.bind_controller_layers(&mut capped_base, &capped_layers, 0.0);
@@ -336,6 +341,7 @@ fn override_layer_crossfade_interpolates_keyed_joint_over_base() {
             exit_time: 0.0,
             condition: Some(ParamCondition { param: "Active".into(), op: ConditionOp::IfTrue, threshold: 1.0 }),
         }],
+        sub_state_machine_3d: None,
     }];
     let mut player = AnimatorStateMachine::new("Base");
     player.add_clip(pose_clip("Base", 1.0, true, vec![(2, JointPose::default())]));
@@ -390,6 +396,7 @@ fn old_asset_and_layer_ron_round_trip_and_validation() {
         default_state: "Smile".into(),
         states: vec![AnimatorStateNode::empty("Smile".into(), [10.0, 20.0])],
         transitions: Vec::new(),
+        sub_state_machine_3d: None,
     };
     let round_trip: AnimatorLayer3D = ron::from_str(&ron::to_string(&full).unwrap()).unwrap();
     assert_eq!(round_trip, full);

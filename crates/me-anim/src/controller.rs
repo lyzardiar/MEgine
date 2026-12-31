@@ -14,9 +14,12 @@ mod layers_3d;
 pub mod legacy;
 mod override_layer_2d;
 mod sub_state_machine_2d;
+mod sub_state_machine_3d;
+mod sub_state_machine_3d_ops;
 pub use layers_3d::{AnimatorLayer3D, AnimatorMask3D, LayerBlendMode3D, validate_layers_3d};
 pub use override_layer_2d::OverrideLayer2D;
 pub use sub_state_machine_2d::*;
+pub use sub_state_machine_3d::*;
 mod blend_tree_2d_cartesian;
 mod blend_tree_2d_directional;
 pub use self::{blend_tree_2d_cartesian::BlendTree2DFreeformCartesian, blend_tree_2d_directional::{BlendTree2DDirectional, BlendTreeDirection2D}};
@@ -167,6 +170,8 @@ pub struct AnimatorController {
     pub sub_state_machine_2d: Option<SubStateMachine2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub override_layer_2d: Option<OverrideLayer2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_state_machine_3d: Option<SubStateMachine3D>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers_3d: Vec<AnimatorLayer3D>,
     pub current_state: String,
@@ -200,6 +205,7 @@ impl AnimatorController {
             controller_name: "Animator".into(), entry_pos: [12.0, 96.0], any_state_pos: [12.0, 224.0], exit_pos: [568.0, 224.0],
             default_state: "Idle".into(), states: vec![AnimatorStateNode::empty("Idle".into(), [158.0, 92.0])],
             transitions: Vec::new(), parameters: Vec::new(), sub_state_machine_2d: None, override_layer_2d: None,
+            sub_state_machine_3d: None,
             layers_3d: Vec::new(),
             current_state: "Idle".into(), state_time: 0.0, normalized_time: 0.0, active_transition: None,
             base_y: None, last_bob_y: 0.0, precise_state_time: 0.0,
@@ -213,129 +219,31 @@ impl AnimatorController {
 
     /// Four-state locomotion sample. Kept as the library default for existing callers.
     pub fn default_locomotion() -> Self {
+        let state = |name: &str, motion: &str, speed, duration, looping, position, bob_amp, spin_deg| AnimatorStateNode {
+            name: name.into(), motion: motion.into(), speed, duration, looping, position, bob_amp, spin_deg,
+            ..AnimatorStateNode::empty(String::new(), [0.0; 2])
+        };
+        let edge = |from: &str, to: &str, duration, has_exit_time, exit_time, condition| AnimatorTransition {
+            from_state: from.into(), to_state: to.into(), duration, blend_2d: TransitionBlend2D::default(),
+            has_exit_time, exit_time, condition,
+        };
         Self {
             controller_name: "HeroLocomotion".into(),
-            entry_pos: [12.0, 96.0],
-            any_state_pos: [12.0, 224.0],
-            exit_pos: [568.0, 224.0],
+            entry_pos: [12.0, 96.0], any_state_pos: [12.0, 224.0], exit_pos: [568.0, 224.0],
             default_state: "Idle".into(),
             states: vec![
-                AnimatorStateNode {
-                    name: "Idle".into(),
-                    motion: "Clips/Idle_Breathe.anim".into(),
-                    motion_2d: None,
-                    blend_tree_1d: None,
-                    blend_tree_2d_directional: None,
-                    blend_tree_2d_cartesian: None,
-                    speed: 1.0,
-                    duration: 2.0,
-                    looping: true,
-                    position: [158.0, 92.0],
-                    bob_amp: 0.04,
-                    spin_deg: 0.0,
-                    blend_tree_3d: None, events_3d: Vec::new(),
-                },
-                AnimatorStateNode {
-                    name: "Walk".into(),
-                    motion: "Clips/Walk_Forward.anim".into(),
-                    motion_2d: None,
-                    blend_tree_1d: None,
-                    blend_tree_2d_directional: None,
-                    blend_tree_2d_cartesian: None,
-                    speed: 1.15,
-                    duration: 1.2,
-                    looping: true,
-                    position: [364.0, 32.0],
-                    bob_amp: 0.12,
-                    spin_deg: 35.0,
-                    blend_tree_3d: None, events_3d: Vec::new(),
-                },
-                AnimatorStateNode {
-                    name: "Run".into(),
-                    motion: "Clips/Run_Sprint.anim".into(),
-                    motion_2d: None,
-                    blend_tree_1d: None,
-                    blend_tree_2d_directional: None,
-                    blend_tree_2d_cartesian: None,
-                    speed: 1.5,
-                    duration: 0.75,
-                    looping: true,
-                    position: [568.0, 92.0],
-                    bob_amp: 0.22,
-                    spin_deg: 95.0,
-                    blend_tree_3d: None, events_3d: Vec::new(),
-                },
-                AnimatorStateNode {
-                    name: "Jump".into(),
-                    motion: "Clips/Jump_Arc.anim".into(),
-                    motion_2d: None,
-                    blend_tree_1d: None,
-                    blend_tree_2d_directional: None,
-                    blend_tree_2d_cartesian: None,
-                    speed: 1.0,
-                    duration: 0.90,
-                    looping: false,
-                    position: [364.0, 222.0],
-                    bob_amp: 0.65,
-                    spin_deg: 180.0,
-                    blend_tree_3d: None, events_3d: Vec::new(),
-                },
+                state("Idle", "Clips/Idle_Breathe.anim", 1.0, 2.0, true, [158.0, 92.0], 0.04, 0.0),
+                state("Walk", "Clips/Walk_Forward.anim", 1.15, 1.2, true, [364.0, 32.0], 0.12, 35.0),
+                state("Run", "Clips/Run_Sprint.anim", 1.5, 0.75, true, [568.0, 92.0], 0.22, 95.0),
+                state("Jump", "Clips/Jump_Arc.anim", 1.0, 0.90, false, [364.0, 222.0], 0.65, 180.0),
             ],
             transitions: vec![
-                AnimatorTransition {
-                    from_state: "Idle".into(),
-                    to_state: "Walk".into(),
-                    duration: 0.20,
-                    blend_2d: TransitionBlend2D::default(),
-                    has_exit_time: false,
-                    exit_time: 0.0,
-                    condition: Some(ParamCondition { param: "Speed".into(), op: ConditionOp::Greater, threshold: 0.10 }),
-                },
-                AnimatorTransition {
-                    from_state: "Walk".into(),
-                    to_state: "Idle".into(),
-                    duration: 0.20,
-                    blend_2d: TransitionBlend2D::default(),
-                    has_exit_time: false,
-                    exit_time: 0.0,
-                    condition: Some(ParamCondition { param: "Speed".into(), op: ConditionOp::Less, threshold: 0.08 }),
-                },
-                AnimatorTransition {
-                    from_state: "Walk".into(),
-                    to_state: "Run".into(),
-                    duration: 0.15,
-                    blend_2d: TransitionBlend2D::default(),
-                    has_exit_time: false,
-                    exit_time: 0.0,
-                    condition: Some(ParamCondition { param: "IsRunning".into(), op: ConditionOp::IfTrue, threshold: 1.0 }),
-                },
-                AnimatorTransition {
-                    from_state: "Run".into(),
-                    to_state: "Walk".into(),
-                    duration: 0.18,
-                    blend_2d: TransitionBlend2D::default(),
-                    has_exit_time: false,
-                    exit_time: 0.0,
-                    condition: Some(ParamCondition { param: "IsRunning".into(), op: ConditionOp::IfFalse, threshold: 0.0 }),
-                },
-                AnimatorTransition {
-                    from_state: "Any State".into(),
-                    to_state: "Jump".into(),
-                    duration: 0.10,
-                    blend_2d: TransitionBlend2D::default(),
-                    has_exit_time: false,
-                    exit_time: 0.0,
-                    condition: Some(ParamCondition { param: "Jump".into(), op: ConditionOp::IfTrue, threshold: 1.0 }),
-                },
-                AnimatorTransition {
-                    from_state: "Jump".into(),
-                    to_state: "Idle".into(),
-                    duration: 0.22,
-                    blend_2d: TransitionBlend2D::default(),
-                    has_exit_time: true,
-                    exit_time: 0.92,
-                    condition: None,
-                },
+                edge("Idle", "Walk", 0.20, false, 0.0, Some(ParamCondition { param: "Speed".into(), op: ConditionOp::Greater, threshold: 0.10 })),
+                edge("Walk", "Idle", 0.20, false, 0.0, Some(ParamCondition { param: "Speed".into(), op: ConditionOp::Less, threshold: 0.08 })),
+                edge("Walk", "Run", 0.15, false, 0.0, Some(ParamCondition { param: "IsRunning".into(), op: ConditionOp::IfTrue, threshold: 1.0 })),
+                edge("Run", "Walk", 0.18, false, 0.0, Some(ParamCondition { param: "IsRunning".into(), op: ConditionOp::IfFalse, threshold: 0.0 })),
+                edge("Any State", "Jump", 0.10, false, 0.0, Some(ParamCondition { param: "Jump".into(), op: ConditionOp::IfTrue, threshold: 1.0 })),
+                edge("Jump", "Idle", 0.22, true, 0.92, None),
             ],
             parameters: vec![
                 AnimatorParam { name: "Speed".into(), value: AnimatorParamValue::Float(0.0) },
@@ -343,16 +251,9 @@ impl AnimatorController {
                 AnimatorParam { name: "Jump".into(), value: AnimatorParamValue::Trigger(false) },
                 AnimatorParam { name: "ComboStep".into(), value: AnimatorParamValue::Int(0) },
             ],
-            sub_state_machine_2d: None,
-            override_layer_2d: None,
-            layers_3d: Vec::new(),
-            current_state: "Idle".into(),
-            state_time: 0.0,
-            normalized_time: 0.0,
-            active_transition: None,
-            base_y: None,
-            last_bob_y: 0.0,
-            precise_state_time: 0.0,
+            sub_state_machine_2d: None, override_layer_2d: None, sub_state_machine_3d: None, layers_3d: Vec::new(),
+            current_state: "Idle".into(), state_time: 0.0, normalized_time: 0.0, active_transition: None,
+            base_y: None, last_bob_y: 0.0, precise_state_time: 0.0,
         }
     }
 
@@ -413,8 +314,9 @@ impl AnimatorController {
         {
             return Err("Missing default or current Animator state".into());
         }
+        let max_transitions = self.sub_state_machine_3d.as_ref().map_or(self.transitions.len(), |g| g.edges.len());
         if !self.entry_pos.into_iter().chain(self.any_state_pos).chain(self.exit_pos).chain([self.state_time, self.normalized_time]).all(f32::is_finite)
-            || self.active_transition.is_some_and(|(i, p)| i >= self.transitions.len() || !(0.0..=1.0).contains(&p))
+            || self.active_transition.is_some_and(|(i, p)| i >= max_transitions || !(0.0..=1.0).contains(&p))
         {
             return Err("Invalid Animator position, time or active transition".into());
         }
@@ -427,6 +329,12 @@ impl AnimatorController {
             }
         }
         if let Some(graph) = &self.sub_state_machine_2d { graph.validate(self)?; }
+        if let Some(graph) = &self.sub_state_machine_3d {
+            if let Some(field) = self.incompatible_3d_extension() {
+                return Err(format!("sub_state_machine_3d cannot be used with {field}"));
+            }
+            graph.validate(&self.states, &self.parameters)?;
+        }
         if let Some(layer) = &self.override_layer_2d {
             OverrideLayer2D::validate_weight(layer.weight)?;
             layer.validate_graph(&self.parameters)?;
@@ -447,9 +355,19 @@ impl AnimatorController {
     }
 
     fn evaluate_at(&mut self, phase: f64, elapsed: f64) -> Option<(String, f32)> {
-        let idx = self.take_matching_transition(phase, elapsed)?;
-        let next = self.transitions[idx].to_state.clone();
-        let dur = self.transitions[idx].duration;
+        let (idx, next, dur) = if let Some(ssm) = &self.sub_state_machine_3d {
+            let resolved = ssm.resolve(&self.states, &self.parameters);
+            if !resolved.issues.is_empty() { return None; }
+            let (edge_idx, target_idx, dur, trigger_idx) = ssm.match_edge(&resolved, &self.states, &self.current_state, &self.parameters, |threshold| {
+                let time = if threshold > 1.0 { elapsed } else { phase };
+                !threshold.is_finite() || time < f64::from(threshold)
+            })?;
+            if let Some(ti) = trigger_idx { self.parameters[ti].value = AnimatorParamValue::Trigger(false); }
+            (edge_idx, self.states[target_idx].name.clone(), dur)
+        } else {
+            let idx = self.take_matching_transition(phase, elapsed)?;
+            (idx, self.transitions[idx].to_state.clone(), self.transitions[idx].duration)
+        };
         self.current_state = next.clone();
         self.state_time = 0.0;
         self.precise_state_time = 0.0;
@@ -487,8 +405,16 @@ impl AnimatorController {
 
     pub fn advance(&mut self, dt: f32, tr: Option<&mut LocalTransform>) -> Option<(String, f32)> {
         if self.incompatible_3d_extension().is_some() || !dt.is_finite() || dt < 0.0 { return None; }
-        if self.current_state.is_empty() {
-            self.current_state = self.default_state.clone();
+        if self.current_state.is_empty() || !self.states.iter().any(|s| s.name == self.current_state) {
+            let entry = self.sub_state_machine_3d.as_ref().and_then(|ssm| {
+                let resolved = ssm.resolve(&self.states, &self.parameters);
+                resolved.issues.is_empty().then_some(resolved.entry).flatten()
+            });
+            if let Some(idx) = entry {
+                self.current_state.clone_from(&self.states[idx].name);
+            } else if self.current_state.is_empty() {
+                self.current_state = self.default_state.clone();
+            }
         }
         let (spd, dur, looping, bob, spin) = self
             .states
@@ -508,8 +434,11 @@ impl AnimatorController {
         let phase = if crossed_loop { 1.0 } else { progress };
 
         if let Some((idx, prog)) = self.active_transition {
-            self.active_transition = self.transitions.get(idx).filter(|tr| tr.duration > 1e-4).and_then(|tr| {
-                let next = prog + dt / tr.duration;
+            let dur = self.sub_state_machine_3d.as_ref()
+                .and_then(|ssm| ssm.edges.get(idx).map(|e| e.duration))
+                .or_else(|| self.transitions.get(idx).map(|tr| tr.duration));
+            self.active_transition = dur.filter(|&d| d > 1e-4).and_then(|d| {
+                let next = prog + dt / d;
                 (next < 1.0).then_some((idx, next))
             });
         }
@@ -598,3 +527,6 @@ fn match_transition_where(
 
 #[cfg(test)]
 mod layers_3d_tests;
+
+#[cfg(test)]
+mod sub_state_machine_3d_tests;

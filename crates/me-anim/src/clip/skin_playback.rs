@@ -1,6 +1,6 @@
 use super::{ActiveCrossFade, AnimationClip, AnimationLayers3D, AnimatorStateMachine, FadeMotion, FadePose, RootMotion3D, RootMotionDelta};
 use super::{skin_blend::SkinBlend, skin_events::{SkinAnimationEvents3D, StepEvents}};
-use crate::{AimConstraint3D, AnimatorController, JointPose, Skeleton, SkinMatrices, TwoBoneIk3D};
+use crate::{AimConstraint3D, AnimatorController, BoneConstraint3D, FootGroundingHits3D, FootGroundingIk3D, JointPose, Skeleton, SkinMatrices, TwoBoneIk3D};
 use me_app::Time;
 use me_ecs::{bevy_ecs, Component, DetectChangesMut, Entity, LocalTransform, Mut, Query, Res, SceneHierarchy, With, Without};
 
@@ -18,6 +18,8 @@ pub struct AuthoredRigPlayback3D {
     pub layers: AnimationLayers3D,
     pub root_motion: Option<RootMotion3D>,
     pub two_bone_ik: Option<TwoBoneIk3D>,
+    pub constraints: Vec<BoneConstraint3D>,
+    pub foot_grounding: Option<FootGroundingIk3D>,
 }
 
 #[derive(Clone, Copy)]
@@ -144,7 +146,15 @@ impl AnimatorStateMachine {
     pub(super) fn bind_base_controller(&mut self, controller: &mut AnimatorController, initial_time: f32) {
         if controller.incompatible_3d_extension().is_some() { return; }
         if controller.state_index_cached(self.skin.controller_state_idx).is_none() {
-            controller.current_state.clone_from(&controller.default_state);
+            let entry_idx = controller.sub_state_machine_3d.as_ref().and_then(|ssm| {
+                let resolved = ssm.resolve(&controller.states, &controller.parameters);
+                resolved.issues.is_empty().then_some(resolved.entry).flatten()
+            });
+            if let Some(idx) = entry_idx {
+                controller.current_state.clone_from(&controller.states[idx].name);
+            } else {
+                controller.current_state.clone_from(&controller.default_state);
+            }
             self.skin.controller_state_idx = None;
         }
         let (motion, speed, fallback_duration, looping) = state_motion(controller, &mut self.skin.controller_state_idx);
@@ -219,7 +229,7 @@ impl AnimatorStateMachine {
             (delta, elapsed)
         };
         let anim_layers = controller.as_deref().map_or(&[][..], |c| c.layers_3d.as_slice());
-        self.sample_skin_with_aim(skeleton, skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), aim, layer_dt);
+        self.sample_skin_with_rig_and_aim(skeleton, skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), &rig.constraints, rig.foot_grounding.as_ref(), None, aim, layer_dt);
         if let (Some(owner), Some(pose)) = (owner, pose) { *owner = pose; }
         Some(delta)
     }
@@ -277,9 +287,7 @@ impl AnimatorStateMachine {
         controller.normalized_time = if duration > 0.0 { (self.skin.clock.seconds() / duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
     }
 
-    fn transition_skin_motion(&mut self, controller: &mut AnimatorController, index: usize, skeleton: &Skeleton) {
-        let transition = &controller.transitions[index];
-        let duration = transition.duration;
+    fn transition_skin_motion_to(&mut self, controller: &mut AnimatorController, index: usize, target_name: &str, duration: f32, skeleton: &Skeleton) {
         let fading = duration.is_finite() && duration > 1e-4;
         self.clear_completed_fade();
         // Clocks have advanced for this step. Capture the base before replacing the nominal root-motion source.
@@ -288,7 +296,8 @@ impl AnimatorStateMachine {
             self.sample_poses(skeleton.joints.len(), skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks);
             Some(FadePose::Frozen(std::mem::replace(&mut self.sampled_poses, published)))
         } else { None };
-        controller.current_state.clone_from(&transition.to_state);
+        controller.current_state.clear();
+        controller.current_state.push_str(target_name);
         let (motion, speed, fallback_duration, looping) = state_motion(controller, &mut self.skin.controller_state_idx);
         let from_state = std::mem::replace(&mut self.current_state, motion.to_owned());
         let from = FadeMotion { state: from_state, blend: self.skin.blend.take(), clock: self.skin.clock };
@@ -345,7 +354,7 @@ impl AnimatorStateMachine {
         let (motion, speed, fallback_duration, fallback_looping) = state_motion(controller, &mut self.skin.controller_state_idx);
         let rebound = self.skin.controller_state.as_deref() != Some(&controller.current_state) || self.current_state != motion;
         let (speed, fallback_duration, fallback_looping) = if rebound {
-            self.bind_controller(controller, self.current_time);
+            self.bind_base_controller(controller, self.current_time);
             if !advancing { return (true, RootMotionDelta::default()); }
             let (_, speed, fallback_duration, fallback_looping) = state_motion(controller, &mut self.skin.controller_state_idx);
             (speed, fallback_duration, fallback_looping)
@@ -371,16 +380,38 @@ impl AnimatorStateMachine {
         if duration > 0.0 && reverse { exit_time = 1.0 - exit_time; }
         let elapsed = self.skin.clock.cycles + exit_time;
         if interval.crossed_loop { exit_time = 1.0; }
-        let transition = if let Some(consumed) = defer_triggers {
-            crate::controller::match_transition(&controller.current_state, &controller.transitions, &controller.parameters, |threshold| {
-                let time = if threshold > 1.0 { elapsed } else { exit_time };
-                !threshold.is_finite() || time < f64::from(threshold)
-            }).map(|(tr_idx, trigger_idx)| {
-                if let Some(idx) = trigger_idx { consumed.push(idx); }
-                tr_idx
-            })
+        let transition: Option<(usize, String, f32)> = if let Some(ssm) = &controller.sub_state_machine_3d {
+            let resolved = ssm.resolve(&controller.states, &controller.parameters);
+            if resolved.issues.is_empty() {
+                ssm.match_edge(&resolved, &controller.states, &controller.current_state, &controller.parameters, |threshold| {
+                    let time = if threshold > 1.0 { elapsed } else { exit_time };
+                    !threshold.is_finite() || time < f64::from(threshold)
+                }).map(|(edge_idx, target_idx, dur, trigger_idx)| {
+                    if let Some(ti) = trigger_idx {
+                        if let Some(consumed) = defer_triggers {
+                            consumed.push(ti);
+                        } else {
+                            controller.parameters[ti].value = crate::AnimatorParamValue::Trigger(false);
+                        }
+                    }
+                    (edge_idx, controller.states[target_idx].name.clone(), dur)
+                })
+            } else {
+                None
+            }
         } else {
-            controller.take_matching_transition(exit_time, elapsed)
+            let tr_idx = if let Some(consumed) = defer_triggers {
+                crate::controller::match_transition(&controller.current_state, &controller.transitions, &controller.parameters, |threshold| {
+                    let time = if threshold > 1.0 { elapsed } else { exit_time };
+                    !threshold.is_finite() || time < f64::from(threshold)
+                }).map(|(tr_idx, trigger_idx)| {
+                    if let Some(idx) = trigger_idx { consumed.push(idx); }
+                    tr_idx
+                })
+            } else {
+                controller.take_matching_transition(exit_time, elapsed)
+            };
+            tr_idx.map(|i| (i, controller.transitions[i].to_state.clone(), controller.transitions[i].duration))
         };
         if finite(speed) != 0.0 {
             let initial = std::mem::take(&mut self.skin.head_pending);
@@ -389,8 +420,8 @@ impl AnimatorStateMachine {
                 events.sweep(&controller.states[index], self, interval, reverse, initial, transition.is_some());
             }
         }
-        if let Some(index) = transition {
-            self.transition_skin_motion(controller, index, skeleton);
+        if let Some((index, target_name, dur)) = transition {
+            self.transition_skin_motion_to(controller, index, &target_name, dur, skeleton);
             self.skin.head_pending = false;
             if let (Some(events), Some(target)) = (events, self.skin.controller_state_idx) {
                 events.layer_index = 0;
@@ -422,11 +453,11 @@ fn state_motion<'a>(controller: &'a AnimatorController, cached_idx: &mut Option<
 }
 
 pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHierarchy, mut events: me_ecs::ResMut<SkinAnimationEvents3D>, mut query: Query<(
-    Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>, Option<&mut AnimationLayers3D>, Option<&mut RootMotion3D>, Option<&TwoBoneIk3D>, Option<&mut LocalTransform>, Option<&mut AuthoredRigPlayback3D>, Option<&AimConstraint3D>,
+    Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>, Option<&mut AnimationLayers3D>, Option<&mut RootMotion3D>, Option<&TwoBoneIk3D>, Option<&mut LocalTransform>, Option<&mut AuthoredRigPlayback3D>, Option<&AimConstraint3D>, Option<&mut FootGroundingHits3D>,
 ), (With<SkinPlayback3D>, Without<SkinBindPose3D>)>) {
     let dt = time.fixed_step_seconds().max(1e-4);
     events.0.clear();
-    for (entity, skeleton, mut animator, mut skin, mut controller, mut layers, root, ik, transform, rig, aim) in &mut query {
+    for (entity, skeleton, mut animator, mut skin, mut controller, mut layers, root, ik, transform, rig, aim, mut foot_hits) in &mut query {
         if let Some(mut rig) = rig {
             let rig = &mut *rig;
             let delta = if hierarchy.is_active(entity) {
@@ -438,7 +469,7 @@ pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHiera
                 };
                 let anim_layers = controller.as_deref().map_or(&[][..], |c| c.layers_3d.as_slice());
                 animator.set_has_skin_modifiers(true);
-                animator.sample_skin_with_aim(skeleton, &mut skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), aim, dt);
+                animator.sample_skin_with_rig_and_aim(skeleton, &mut skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), &rig.constraints, rig.foot_grounding.as_ref(), foot_hits.as_deref_mut(), aim, dt);
                 delta
             } else { RootMotionDelta::default() };
             if let Some(root) = &mut rig.root_motion {

@@ -105,6 +105,8 @@ pub struct AnimatorLayer3D {
     pub states: Vec<AnimatorStateNode>,
     #[serde(default)]
     pub transitions: Vec<AnimatorTransition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_state_machine_3d: Option<super::SubStateMachine3D>,
 }
 
 impl Default for AnimatorLayer3D {
@@ -117,6 +119,7 @@ impl Default for AnimatorLayer3D {
             default_state: String::new(),
             states: Vec::new(),
             transitions: Vec::new(),
+            sub_state_machine_3d: None,
         }
     }
 }
@@ -168,6 +171,9 @@ impl AnimatorLayer3D {
                 return Err(format!("transitions[{index}].condition: invalid parameter, operation or threshold"));
             }
         }
+        if let Some(graph) = &self.sub_state_machine_3d {
+            graph.validate(&self.states, parameters)?;
+        }
         Ok(())
     }
 
@@ -184,6 +190,7 @@ impl AnimatorLayer3D {
             parameters: parameters.to_vec(),
             sub_state_machine_2d: None,
             override_layer_2d: None,
+            sub_state_machine_3d: self.sub_state_machine_3d.clone(),
             layers_3d: Vec::new(),
             current_state: self.default_state.clone(),
             state_time: 0.0,
