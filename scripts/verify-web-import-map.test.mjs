@@ -22,9 +22,10 @@ const toUrl = (path) => new URL(path.split('/').map(encodeURIComponent).join('/'
 const encoder = new TextEncoder();
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function rig(embedded, rejected, wrongLength, { sceneOverride, optionalPaths = [], editManifest } = {}) {
+function rig(embedded, rejected, wrongLength, { sceneOverride, optionalPaths = [], editManifest, orientation } = {}) {
     const params = new URLSearchParams();
     if (sceneOverride !== undefined) params.set('scene', sceneOverride);
+    if (orientation !== undefined) params.set('orientation', orientation);
     const quote = (path, relative) => JSON.stringify(embedded ? '@mengine/' + path : relative);
     const sources = new Map([
         [main, [
@@ -160,7 +161,45 @@ function rig(embedded, rejected, wrongLength, { sceneOverride, optionalPaths = [
     return { context, capture, events, reads, urls, revoked, lifecycle, page, done, get map() { return map; } };
 }
 
+function orientationRig(embedded, orientation, rejectLock = false) {
+    const run = rig(embedded, undefined, undefined, { orientation });
+    const canvas = new EventTarget();
+    const calls = [];
+    const doc = Object.assign(new EventTarget(), run.context.document, {
+        getElementById: () => canvas, fullscreenEnabled: true,
+        documentElement: { async requestFullscreen() { calls.push('fullscreen'); doc.fullscreenElement = this; } },
+        async exitFullscreen() { calls.push('exit'); doc.fullscreenElement = null; doc.dispatchEvent(new Event('fullscreenchange')); },
+    });
+    run.context.document = doc;
+    run.context.screen = { orientation: {
+        async lock(mode) { calls.push(mode); if (rejectLock) throw Error('unsupported'); },
+        unlock() { calls.push('unlock'); },
+    } };
+    return { ...run, calls, canvas };
+}
+
 for (const embedded of [true, false]) {
+    test((embedded ? 'Single JS' : 'Directory') + ' locks orientation on the first canvas click and releases it on disposal', async () => {
+        const run = orientationRig(embedded, 'landscape');
+        assert.equal((await run.done).status, 'Ready');
+        assert.deepEqual(run.calls, []);
+        run.canvas.dispatchEvent(new Event('click'));
+        run.canvas.dispatchEvent(new Event('click'));
+        await tick();
+        assert.deepEqual(run.calls, ['fullscreen', 'landscape']);
+        if (embedded) run.lifecycle.abort();
+        else run.page.dispatchEvent(new Event('pagehide'));
+        assert.deepEqual(run.calls, ['fullscreen', 'landscape', 'unlock']);
+    });
+    test((embedded ? 'Single JS' : 'Directory') + ' tolerates refused orientation and leaves default mounts untouched', async () => {
+        for (const mode of ['auto', 'bad', 'portrait']) {
+            const run = orientationRig(embedded, mode, true);
+            assert.equal((await run.done).status, 'Ready');
+            run.canvas.dispatchEvent(new Event('click'));
+            await tick();
+            assert.deepEqual(run.calls, mode === 'portrait' ? ['fullscreen', 'portrait', 'exit'] : []);
+        }
+    });
     test((embedded ? 'Single JS' : 'Directory') + ' registers the graph before any module request', { timeout: 2000 }, async () => {
         const run = rig(embedded);
         assert.equal((await run.done).status, 'Ready', JSON.stringify(run.capture));
@@ -367,10 +406,11 @@ test('single JS mounts a classic host and aborts its payload before removing the
             ['scene.mscene.bin', ['ref', 'file']], ['sky.environment.rgba16f', ['ref', 'file']],
         ]),
     });
-    const mod = new vm.SourceTextModule(single, { context: ctx });
+    const mod = new vm.SourceTextModule(single, { context: ctx, initializeImportMeta(meta) { meta.url = base + 'game.js'; } });
     await mod.link(() => { throw new Error('unexpected dependency'); });
     await mod.evaluate();
     const mounted = mod.namespace.mount(container);
+    assert.equal(child.__MENGINE_SAVE_STORAGE_BASE__, base + 'game.js');
     const ready = assert.rejects(mounted.ready, { name: 'AbortError' });
     assert.equal(inside.length, 1);
     assert.notEqual(inside[0].type, 'module');

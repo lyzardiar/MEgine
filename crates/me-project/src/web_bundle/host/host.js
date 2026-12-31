@@ -269,6 +269,46 @@ async function preload(builder, selected, prefetched, total, bindingsBytes, life
     }, lifetime);
 }
 
+function installOrientation(canvas, signal) {
+    const mode = params.get('orientation');
+    if (!mode || mode === 'auto') return;
+    if (!/^(portrait|landscape)(-primary|-secondary)?$/.test(mode)) {
+        console.warn('[MEngine] Ignoring unsupported orientation', mode);
+        return;
+    }
+    const orientation = window.screen?.orientation;
+    if (typeof orientation?.lock !== 'function') return;
+    let locked = false;
+    const release = () => {
+        if (!locked) return;
+        locked = false;
+        try { orientation.unlock(); } catch { /* The browser may already have released it. */ }
+    };
+    signal.addEventListener('abort', release, { once: true });
+    document.addEventListener('fullscreenchange', () => {
+        if (!document.fullscreenElement) release();
+    }, { signal });
+    // A touch click carries transient user activation. Keep boot independent of browser policy.
+    canvas.addEventListener('click', async () => {
+        let entered = false;
+        try {
+            if (!document.fullscreenElement && document.fullscreenEnabled && document.documentElement.requestFullscreen) {
+                await document.documentElement.requestFullscreen();
+                entered = true;
+            }
+            if (signal.aborted) return;
+            await orientation.lock(mode);
+            locked = true;
+            if (signal.aborted || (entered && !document.fullscreenElement)) release();
+        } catch (error) {
+            if (entered && document.fullscreenElement === document.documentElement) {
+                try { await document.exitFullscreen(); } catch { /* The host controls fullscreen. */ }
+            }
+            if (!signal.aborted) console.warn('[MEngine] Orientation lock unavailable', error);
+        }
+    }, { once: true, signal });
+}
+
 async function boot() {
     let stage = 'preflight';
     let builder;
@@ -343,6 +383,7 @@ async function boot() {
             || ready.rendered_frames < 1 || ready.session_id !== options.session_id || ready.build_id !== manifest.build_id) {
             throw new Error('Wasm returned no matching presentation receipt');
         }
+        installOrientation(canvas, signal);
         host.publish(ready);
 
         let complete = 0;
