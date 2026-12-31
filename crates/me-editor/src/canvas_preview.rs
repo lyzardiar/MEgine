@@ -233,7 +233,7 @@ impl CanvasPreview {
             .expect("Editor particle assets use the missing Sprite fallback")
     }
 
-    pub(crate) fn resolve_sprite_for_particle_3d(&mut self, state: &EditorState, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<me_render::SpriteTexture, String> {
+    pub(crate) fn resolve_sprite_for_particle_3d(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, reference: &SpriteReference) -> Result<me_render::SpriteTexture, String> {
         self.refresh_assets_if_changed(state, renderer);
         let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&state.project_root));
         match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| assets.resolve(renderer, reference)) {
