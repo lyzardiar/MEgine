@@ -377,9 +377,12 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         "AnimSaveAssetBtn" => if !state.is_playing && !crate::inspector_anim2d::save_controller(state) { state.save_animation(app, crate::state::CompKind::Animator); },
         "AnimExportCopyBtn" if state.animator2d.active.is_none() => legacy::export_controller(state, app),
         "AnimBeginTransBtn" => {
-            if !state.is_playing && let AnimatorSelection::State(si) = state.tools.anim_selected {
-                state.focus_panel = FocusPanel::Animator;
-                state.tools.anim_pending_src = crate::inspector_anim2d::graph(state, app).and_then(|ctrl| ctrl.states.get(si).map(|st| st.name.clone()));
+            if !state.is_playing {
+                if crate::animator_sub_state_machine_3d::toolbar_action(name, state, app) { return true; }
+                if let AnimatorSelection::State(si) = state.tools.anim_selected {
+                    state.focus_panel = FocusPanel::Animator;
+                    state.tools.anim_pending_src = crate::inspector_anim2d::graph(state, app).and_then(|ctrl| ctrl.states.get(si).map(|st| st.name.clone()));
+                }
             }
         }
         "AnimDelTransitionBtn" if state.animator2d.active.is_none() => {
@@ -395,43 +398,11 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         "AnimAddStateBtn" | "AnimAddParam_Float" | "AnimAddParam_Bool" | "AnimAddParam_Int" | "AnimAddParam_Trig" |
         "AnimStateLoopToggle" | "AnimTransExitToggle" | "AnimSetDefaultBtn" | "AnimDelStateBtn" => {
             if state.is_playing { return true; }
-            let is_2d = state.animator2d.active.is_some();
-            if !is_2d
+            if state.animator2d.active.is_none()
                 && matches!(name, "AnimAddStateBtn" | "AnimDelStateBtn" | "AnimSetDefaultBtn")
-                && let Some(owner) = state.inspected_entity()
-                && let Some(ctrl) = app.world.get::<me_anim::AnimatorController>(owner)
-                && ctrl.sub_state_machine_3d.is_some()
+                && crate::animator_sub_state_machine_3d::toolbar_action(name, state, app)
             {
-                if name == "AnimAddStateBtn" {
-                    return crate::animator_sub_state_machine_3d::command("AnimSSM3dAddLeaf", state, app);
-                }
-                if let AnimatorSelection::State(si) = state.tools.anim_selected {
-                    let mut next = ctrl.clone();
-                    let found = next.states.get(si).and_then(|st| {
-                        next.sub_state_machine_3d.as_ref()?.leaves.iter().find(|l| l.state == st.name).map(|l| (l.id, l.scope))
-                    });
-                    if let Some((leaf_id, leaf_scope)) = found {
-                        use me_anim::controller::{GraphEntry3D, GraphScope3D};
-                        let res = if name == "AnimDelStateBtn" {
-                            next.remove_graph_node_3d(GraphEntry3D::Leaf(leaf_id))
-                        } else {
-                            let r = next.set_graph_entry_3d(leaf_scope, GraphEntry3D::Leaf(leaf_id));
-                            if r.is_ok() && leaf_scope == GraphScope3D::Root { animator::reset_playhead(&mut next); }
-                            r
-                        };
-                        match res {
-                            Ok(()) => {
-                                let label = if name == "AnimDelStateBtn" { "Delete Animator State" } else { "Set Default Animator State" };
-                                if crate::legacy_animation::set_controller(state, app, owner, Some(&next), label) && name == "AnimDelStateBtn" {
-                                    state.tools.anim_pending_src = None;
-                                    state.tools.anim_selected = if next.states.is_empty() { AnimatorSelection::None } else { AnimatorSelection::State(0) };
-                                }
-                            }
-                            Err(err) => state.log("WARN", format!("SubStateMachine3D: {err}")),
-                        }
-                        return true;
-                    }
-                }
+                return true;
             }
             if matches!(name, "AnimAddStateBtn" | "AnimDelStateBtn") {
                 if state.animator2d.active.is_none() && crate::inspector_anim2d::controller(state, app).is_some_and(|ctrl| ctrl.sub_state_machine_2d.is_some()) {

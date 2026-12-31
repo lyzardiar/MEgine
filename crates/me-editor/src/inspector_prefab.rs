@@ -43,6 +43,21 @@ pub(crate) fn field_controls_for_test(key: &str, entity: Entity) -> Vec<String> 
     field_controls(key, entity)
 }
 
+#[cfg(test)]
+pub(crate) fn marks_control_directly_for_test(key: &str) -> bool {
+    fields::marks_control_directly_for_test(key)
+}
+
+#[cfg(test)]
+pub(crate) fn supports_list_apply_for_test(key: &str) -> bool {
+    fields::supports_list_apply(key)
+}
+
+#[cfg(test)]
+pub(crate) fn component_scope_for_test(app: &App, state: &EditorState, entity: Entity, key: &str) -> Option<PrefabApplyScope> {
+    component_scope(app, state, entity, key)
+}
+
 pub(crate) fn hierarchy_mark(app: &App, entity: Entity) -> Option<(char, [f32; 4], [f32; 4], f32)> {
     let node = linked(app, entity)?;
     if entity != node.instance_root { return Some((ic::CORNER_DOWN_RIGHT, pk::PREFAB_BLUE, with_alpha(pk::PREFAB_BLUE, 0.88), 11.0)); }
@@ -496,7 +511,7 @@ fn mesh_menu(section: PrefabMeshSection) -> &'static str {
 }
 
 fn component_scope(app: &App, state: &EditorState, entity: Entity, key: &str) -> Option<PrefabApplyScope> {
-    if matches!(key, "fixed_joint_2d" | "hinge_joint_2d" | "fixed_joint_3d" | "hinge_joint_3d" | "rigid_body_3d" | "collider_3d" | "nav_agent_3d")
+    if matches!(key, "fixed_joint_2d" | "hinge_joint_2d" | "distance_joint_2d" | "spring_joint_2d" | "prismatic_joint_2d" | "fixed_joint_3d" | "hinge_joint_3d" | "distance_joint_3d" | "spring_joint_3d" | "prismatic_joint_3d" | "configurable_joint_3d" | "rigid_body_3d" | "collider_3d" | "nav_agent_3d")
         && matches!(state.open_menu, OpenMenu::CanvasPicker | OpenMenu::CompContext)
         && (crate::inspector_actions::components::current_owner(state, app) != Some(entity)
             || !crate::inspector_actions::components::blocked(state, app, entity).is_empty()) { return None; }

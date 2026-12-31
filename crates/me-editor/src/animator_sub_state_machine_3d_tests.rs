@@ -207,3 +207,112 @@ fn ssm3d_resets_on_entity_switch_layer_remove_and_clamps_stale_scope_after_undo(
     assert_eq!(state.ssm3d.selected_edge, None);
     assert_eq!(state.ssm3d.pending_source, None);
 }
+
+#[test]
+fn toolbar_buttons_target_active_ssm3d_layer_and_never_corrupt_base_or_flat_transitions() {
+    let (mut app, mut state, entity) = setup_3d_entity();
+    assert!(crate::animator_layers_3d::command("Anim3dLayerAdd", &mut state, &mut app));
+    assert!(command("AnimSSM3dLayer_0", &mut state, &mut app));
+
+    // Flat non-Base layer must ignore toolbar state buttons instead of mutating Base Layer.
+    let base_before = ctrl(&app, entity).states.len();
+    let base_default_before = ctrl(&app, entity).default_state.clone();
+    state.tools.anim_selected = AnimatorSelection::State(0);
+    assert!(crate::tool_actions::handle_tool_command("AnimAddStateBtn", &mut state, &mut app));
+    assert!(crate::tool_actions::handle_tool_command("AnimSetDefaultBtn", &mut state, &mut app));
+    assert!(crate::tool_actions::handle_tool_command("AnimDelStateBtn", &mut state, &mut app));
+    assert!(crate::tool_actions::handle_tool_command("AnimBeginTransBtn", &mut state, &mut app));
+    assert_eq!(ctrl(&app, entity).states.len(), base_before);
+    assert_eq!(ctrl(&app, entity).default_state, base_default_before);
+    assert_eq!(state.tools.anim_pending_src, None);
+
+    // Enable SSM3D on layers_3d[0] and verify toolbar buttons mutate only layers_3d[0].
+    state.tools.anim_selected = AnimatorSelection::State(0);
+    state.tools.anim_pending_src = Some("Empty".into());
+    assert!(command("AnimSSM3dEnable", &mut state, &mut app));
+    assert_eq!(state.tools.anim_selected, AnimatorSelection::None);
+    assert_eq!(state.tools.anim_pending_src, None);
+
+    assert!(crate::tool_actions::handle_tool_command("AnimAddStateBtn", &mut state, &mut app));
+    assert_eq!(ctrl(&app, entity).states.len(), base_before);
+    assert_eq!(ctrl(&app, entity).layers_3d[0].states.len(), 2);
+    let new_state_name = ctrl(&app, entity).layers_3d[0].states[1].name.clone();
+
+    state.tools.anim_selected = AnimatorSelection::State(1);
+    assert!(crate::tool_actions::handle_tool_command("AnimSetDefaultBtn", &mut state, &mut app));
+    assert_eq!(ctrl(&app, entity).default_state, base_default_before);
+    assert_eq!(ctrl(&app, entity).layers_3d[0].default_state, new_state_name);
+
+    // Set default back to index 0, then delete index 1 via AnimDelStateBtn.
+    state.tools.anim_selected = AnimatorSelection::State(0);
+    assert!(crate::tool_actions::handle_tool_command("AnimSetDefaultBtn", &mut state, &mut app));
+    state.tools.anim_selected = AnimatorSelection::State(1);
+    assert!(crate::tool_actions::handle_tool_command("AnimDelStateBtn", &mut state, &mut app));
+    assert_eq!(ctrl(&app, entity).layers_3d[0].states.len(), 1);
+    assert_eq!(ctrl(&app, entity).states.len(), base_before);
+    assert_eq!(state.tools.anim_selected, AnimatorSelection::None);
+
+    // Switching back to Base clears any lingering flat selection / pending link.
+    state.tools.anim_selected = AnimatorSelection::State(0);
+    state.tools.anim_pending_src = Some("Empty".into());
+    assert!(command("AnimSSM3dLayer_Base", &mut state, &mut app));
+    assert_eq!(state.tools.anim_selected, AnimatorSelection::None);
+    assert_eq!(state.tools.anim_pending_src, None);
+
+    // Base Layer SSM3D: AnimBeginTransBtn routes into ssm3d.pending_source (not anim_pending_src).
+    assert!(command("AnimSSM3dEnable", &mut state, &mut app));
+    assert!(command("AnimSSM3dAddLeaf", &mut state, &mut app));
+    let (src_id, dst_id) = {
+        let leaves = &ctrl(&app, entity).sub_state_machine_3d.as_ref().unwrap().leaves;
+        (leaves[0].id, leaves[1].id)
+    };
+    assert!(command(&format!("AnimSSM3dLeaf_{src_id}"), &mut state, &mut app));
+    assert!(crate::tool_actions::handle_tool_command("AnimBeginTransBtn", &mut state, &mut app));
+    assert_eq!(state.ssm3d.pending_source, Some(GraphSource3D::Leaf(src_id)));
+    assert_eq!(state.tools.anim_pending_src, None);
+
+    // Completing the link on target leaf creates the edge and clears pending_source.
+    assert!(command(&format!("AnimSSM3dLeaf_{dst_id}"), &mut state, &mut app));
+    assert_eq!(state.ssm3d.pending_source, None);
+    let edge_id = state.ssm3d.selected_edge.expect("edge created");
+    assert_eq!(ctrl(&app, entity).transitions.len(), 1);
+
+    // AnimDelStateBtn with AnimatorSelection::Transition(_) must NOT mutate flat ctrl.transitions.
+    state.tools.anim_selected = AnimatorSelection::Transition(0);
+    assert!(crate::tool_actions::handle_tool_command("AnimDelStateBtn", &mut state, &mut app));
+    assert_eq!(ctrl(&app, entity).transitions.len(), 1);
+    assert_eq!(ctrl(&app, entity).sub_state_machine_3d.as_ref().unwrap().edges.len(), 1);
+
+    // Deleting the linked leaf clears pending_source, selected_edge, and anim_selected.
+    state.ssm3d.pending_source = Some(GraphSource3D::Leaf(dst_id));
+    state.ssm3d.selected_edge = Some(edge_id);
+    state.tools.anim_selected = AnimatorSelection::State(1);
+    assert!(command(&format!("AnimSSM3dDelLeaf_{dst_id}"), &mut state, &mut app));
+    assert_eq!(state.ssm3d.pending_source, None);
+    assert_eq!(state.ssm3d.selected_edge, None);
+    assert_eq!(state.tools.anim_selected, AnimatorSelection::None);
+}
+
+#[test]
+fn deleting_group_clears_pending_source_for_nested_nodes_and_edges() {
+    let (mut app, mut state, entity) = setup_3d_entity();
+    assert!(command("AnimSSM3dEnable", &mut state, &mut app));
+    assert!(command("AnimSSM3dAddGroup", &mut state, &mut app));
+    let gid = state.ssm3d.selected_group.expect("group id");
+    assert!(command(&format!("AnimSSM3dOpen_{gid}"), &mut state, &mut app));
+    assert!(command("AnimSSM3dAddLeaf", &mut state, &mut app));
+    let child_leaf = ctrl(&app, entity).sub_state_machine_3d.as_ref().unwrap().leaves.iter().find(|l| l.scope == GraphScope3D::Group(gid)).unwrap().id;
+    let root_leaf = ctrl(&app, entity).sub_state_machine_3d.as_ref().unwrap().leaves.iter().find(|l| l.scope == GraphScope3D::Root).unwrap().id;
+    assert!(command(&format!("AnimSSM3dBeginLeaf_{child_leaf}"), &mut state, &mut app));
+    assert!(command(&format!("AnimSSM3dExitToLeaf_{root_leaf}"), &mut state, &mut app));
+    let edge_id = state.ssm3d.selected_edge.expect("exit edge");
+
+    state.ssm3d.pending_source = Some(GraphSource3D::Leaf(child_leaf));
+    state.ssm3d.selected_edge = Some(edge_id);
+    state.ssm3d.selected_group = Some(gid);
+    assert!(command(&format!("AnimSSM3dDelGroup_{gid}"), &mut state, &mut app));
+    assert_eq!(state.ssm3d.pending_source, None);
+    assert_eq!(state.ssm3d.selected_edge, None);
+    assert_eq!(state.ssm3d.selected_group, None);
+    assert_eq!(state.ssm3d.scope, GraphScope3D::Root);
+}

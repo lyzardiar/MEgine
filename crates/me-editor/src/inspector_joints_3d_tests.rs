@@ -347,3 +347,61 @@ fn configurable_joint_3d_bind_rotated_body_b_keeps_axes_non_collinear() {
     let tree = layout(&app, &state, false);
     assert!(crate::workspace::find_rect(&tree, "Lbl_Cfg3DBadAxesB").is_none());
 }
+
+#[test]
+fn extended_joints_prefab_direct_marking_list_apply_and_component_scope_guards() {
+    use crate::inspector_panel::prefab::{component_scope_for_test, marks_control_directly_for_test, supports_list_apply_for_test};
+
+    for field in [
+        "configurable_joint_3d.enabled",
+        "configurable_joint_3d.x_drive",
+        "configurable_joint_3d.local_axis_a",
+        "distance_joint_2d.distance",
+        "spring_joint_2d.stiffness",
+        "prismatic_joint_2d.limits",
+        "distance_joint_3d.distance",
+        "spring_joint_3d.stiffness",
+        "prismatic_joint_3d.limits",
+    ] {
+        assert!(marks_control_directly_for_test(field), "{field} must mark control directly");
+        assert!(supports_list_apply_for_test(field), "{field} must support list apply");
+    }
+
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let owner = app.world.spawn((SceneName("OwnerJ".into()), LocalTransform::IDENTITY, RigidBody3D::default())).id();
+    let other = app.world.spawn((SceneName("OtherJ".into()), LocalTransform::IDENTITY, RigidBody3D::default())).id();
+    state.select_entity(Some(owner), &app);
+    assert!(command("AddComp_ConfigurableJoint3D", &mut state, &mut app));
+
+    let ext_keys = [
+        "distance_joint_2d",
+        "spring_joint_2d",
+        "prismatic_joint_2d",
+        "distance_joint_3d",
+        "spring_joint_3d",
+        "prismatic_joint_3d",
+        "configurable_joint_3d",
+    ];
+
+    // Without a matching menu owner, CanvasPicker and CompContext must block every extended joint scope.
+    for menu in [OpenMenu::CanvasPicker, OpenMenu::CompContext] {
+        state.open_menu = menu;
+        state.component_menu_owner = None;
+        for key in ext_keys {
+            assert!(component_scope_for_test(&app, &state, owner, key).is_none(), "{key} must be blocked on {menu:?} without owner");
+        }
+    }
+
+    // With Menu_Cfg3D open on owner: unlocked owner passes, mismatched entity and Play Mode lock are blocked.
+    state.open_menu = OpenMenu::None;
+    assert!(command("Menu_Cfg3D", &mut state, &mut app));
+    assert_eq!(state.open_menu, OpenMenu::CanvasPicker);
+    assert!(component_scope_for_test(&app, &state, owner, "configurable_joint_3d").is_some());
+    assert!(component_scope_for_test(&app, &state, other, "configurable_joint_3d").is_none());
+
+    state.is_playing = true;
+    for key in ext_keys {
+        assert!(component_scope_for_test(&app, &state, owner, key).is_none(), "{key} must be blocked while playing");
+    }
+}

@@ -28,22 +28,12 @@ pub struct Session3D {
 }
 
 impl Session3D {
-    pub(crate) fn select_layer(&mut self, layer_index: Option<usize>) {
-        if self.layer_index != layer_index { *self = Self { layer_index, ..Default::default() }; }
-    }
+    pub(crate) fn select_layer(&mut self, layer_index: Option<usize>) { if self.layer_index != layer_index { *self = Self { layer_index, ..Default::default() }; } }
     pub(crate) fn on_layer_removed(&mut self, removed: usize) {
-        match self.layer_index {
-            Some(cur) if cur == removed => *self = Self::default(),
-            Some(cur) if cur > removed => *self = Self { layer_index: Some(cur - 1), ..Default::default() },
-            _ => {}
-        }
+        match self.layer_index { Some(cur) if cur == removed => *self = Self::default(), Some(cur) if cur > removed => *self = Self { layer_index: Some(cur - 1), ..Default::default() }, _ => {} }
     }
     pub(crate) fn on_layers_swapped(&mut self, a: usize, b: usize) {
-        match self.layer_index {
-            Some(cur) if cur == a => *self = Self { layer_index: Some(b), ..Default::default() },
-            Some(cur) if cur == b => *self = Self { layer_index: Some(a), ..Default::default() },
-            _ => {}
-        }
+        match self.layer_index { Some(cur) if cur == a => *self = Self { layer_index: Some(b), ..Default::default() }, Some(cur) if cur == b => *self = Self { layer_index: Some(a), ..Default::default() }, _ => {} }
     }
 }
 
@@ -354,6 +344,85 @@ fn edit_edge(state: &mut EditorState, app: &mut App, idx: Option<usize>, eid: Gr
     })
 }
 
+fn clear_flat_selection(state: &mut EditorState) { state.tools.anim_selected = AnimatorSelection::None; state.tools.anim_pending_src = None; }
+
+fn layer_view(ctrl: &AnimatorController, idx: Option<usize>) -> Option<(&[AnimatorStateNode], &SubStateMachine3D)> {
+    match idx { None => Some((ctrl.states.as_slice(), ctrl.sub_state_machine_3d.as_ref()?)), Some(i) => ctrl.layers_3d.get(i).and_then(|l| Some((l.states.as_slice(), l.sub_state_machine_3d.as_ref()?))) }
+}
+
+fn reconcile_after_delete(state: &mut EditorState, app: &App, removed_state: Option<&str>) {
+    let Some(ctrl) = state.inspected_entity().and_then(|o| app.world.get::<AnimatorController>(o)) else { return };
+    match active_ssm(state, ctrl) {
+        Some(g) => {
+            if state.ssm3d.selected_group.is_some_and(|gid| !g.groups.iter().any(|x| x.id == gid)) { state.ssm3d.selected_group = None; }
+            if matches!(state.ssm3d.scope, GraphScope3D::Group(gid) if !g.groups.iter().any(|x| x.id == gid)) { state.ssm3d.scope = GraphScope3D::Root; }
+            if state.ssm3d.selected_edge.is_some_and(|eid| !g.edges.iter().any(|e| e.id == eid)) { state.ssm3d.selected_edge = None; }
+            let ok = match state.ssm3d.pending_source {
+                Some(GraphSource3D::Leaf(id)) => g.leaves.iter().any(|l| l.id == id),
+                Some(GraphSource3D::AnyState(GraphScope3D::Group(id))) => g.groups.iter().any(|x| x.id == id),
+                _ => true,
+            };
+            if !ok { state.ssm3d.pending_source = None; }
+        }
+        None => { state.ssm3d.selected_group = None; state.ssm3d.selected_edge = None; state.ssm3d.pending_source = None; }
+    }
+    let states = active_states(state, ctrl);
+    let stale = match state.tools.anim_selected {
+        AnimatorSelection::None => false,
+        AnimatorSelection::State(si) => state.ssm3d.layer_index.is_some() || si >= states.len() || removed_state.is_some_and(|n| !states.iter().any(|s| s.name == n)),
+        AnimatorSelection::Transition(_) => active_ssm(state, ctrl).is_some() || state.ssm3d.layer_index.is_some(),
+    };
+    if stale { clear_flat_selection(state); }
+}
+
+pub(crate) fn toolbar_action(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if state.animator2d.active.is_some() { return false; }
+    let Some(ctrl) = state.inspected_entity().and_then(|o| app.world.get::<AnimatorController>(o)) else { return false };
+    let layer_idx = state.ssm3d.layer_index;
+    if !is_active_3d_ssm(state, ctrl) {
+        if layer_idx.is_some() { state.log("WARN", "Enable Sub-State Machine on the selected 3D layer to edit its states."); return true; }
+        return false;
+    }
+    if state.is_playing { return true; }
+    match name {
+        "AnimAddStateBtn" => command("AnimSSM3dAddLeaf", state, app),
+        "AnimBeginTransBtn" => {
+            if let AnimatorSelection::State(si) = state.tools.anim_selected {
+                state.focus_panel = FocusPanel::Animator;
+                state.tools.anim_pending_src = None;
+                if let Some((states, g)) = layer_view(ctrl, layer_idx)
+                    && let Some(lid) = states.get(si).and_then(|st| g.leaves.iter().find(|l| l.state == st.name).map(|l| l.id))
+                { state.ssm3d.pending_source = Some(GraphSource3D::Leaf(lid)); }
+            }
+            true
+        }
+        "AnimDelStateBtn" | "AnimSetDefaultBtn" => {
+            let is_del = name == "AnimDelStateBtn";
+            let AnimatorSelection::State(si) = state.tools.anim_selected else {
+                if is_del && matches!(state.tools.anim_selected, AnimatorSelection::Transition(_)) { state.log("WARN", "Delete transitions from the SubStateMachine3D edges list."); }
+                return true;
+            };
+            let (mut prev, mut removed) = (None, false);
+            edit_ctrl(state, app, if is_del { "Delete Animator State" } else { "Set Default Animator State" }, |next| {
+                let Some((states, g)) = layer_view(next, layer_idx) else { return Ok(false) };
+                let Some(st) = states.get(si) else { return Ok(false) };
+                let Some((lid, scope)) = g.leaves.iter().find(|l| l.state == st.name).map(|l| (l.id, l.scope)) else { return Ok(false) };
+                if is_del {
+                    prev = Some(st.name.clone());
+                    apply_layer(next, layer_idx, |c| { c.remove_graph_node_3d(GraphEntry3D::Leaf(lid))?; Ok(true) }, |l, p| { l.remove_graph_node_3d(GraphEntry3D::Leaf(lid), p)?; Ok(true) })?;
+                    removed = true;
+                } else {
+                    apply_layer(next, layer_idx, |c| { c.set_graph_entry_3d(scope, GraphEntry3D::Leaf(lid))?; if scope == GraphScope3D::Root { crate::inspector_components::animator::reset_playhead(c); } Ok(true) }, |l, p| { l.set_graph_entry_3d(scope, GraphEntry3D::Leaf(lid), p)?; Ok(true) })?;
+                }
+                Ok(true)
+            });
+            if removed { reconcile_after_delete(state, app, prev.as_deref()); }
+            true
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if name == "AnimNode_Exit::box" && state.animator2d.active.is_none()
         && let Some(GraphSource3D::Leaf(_)) = state.ssm3d.pending_source
@@ -369,8 +438,8 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     }
     if !name.starts_with("AnimSSM3d") && !name.starts_with("Input_AnimSSM3d") || state.animator2d.active.is_some() { return false; }
     state.focus_panel = FocusPanel::Animator;
-    if name == "AnimSSM3dLayer_Base" { state.ssm3d.select_layer(None); return true; }
-    if let Some(i) = parse_id(name, "AnimSSM3dLayer_") { state.ssm3d.select_layer(Some(i as usize)); return true; }
+    let next_layer = if name == "AnimSSM3dLayer_Base" { Some(None) } else { parse_id(name, "AnimSSM3dLayer_").map(|i| Some(i as usize)) };
+    if let Some(next) = next_layer { if state.ssm3d.layer_index != next { state.ssm3d.select_layer(next); clear_flat_selection(state); } return true; }
     if name == "AnimSSM3dScope_Root" { state.ssm3d.scope = GraphScope3D::Root; state.ssm3d.selected_group = None; return true; }
     if let Some(id) = parse_id(name, "AnimSSM3dScope_").or_else(|| parse_id(name, "AnimSSM3dOpen_")) {
         state.ssm3d.scope = GraphScope3D::Group(id); state.ssm3d.selected_group = None; return true;
@@ -389,9 +458,14 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if name == "AnimSSM3dBeginAny" { state.ssm3d.pending_source = Some(GraphSource3D::AnyState(scope)); return true; }
 
     if name == "AnimSSM3dEnable" {
-        return edit_ctrl(state, app, "Enable SubStateMachine3D", |ctrl| {
-            apply_layer(ctrl, layer_idx, |c| { c.ensure_sub_state_machine_3d(1)?; Ok(true) }, |l, p| { l.ensure_sub_state_machine_3d(p, 1)?; Ok(true) })
+        let mut enabled = false;
+        let handled = edit_ctrl(state, app, "Enable SubStateMachine3D", |ctrl| {
+            let res = apply_layer(ctrl, layer_idx, |c| { c.ensure_sub_state_machine_3d(1)?; Ok(true) }, |l, p| { l.ensure_sub_state_machine_3d(p, 1)?; Ok(true) });
+            enabled = res.is_ok();
+            res
         });
+        if enabled && state.inspected_entity().and_then(|o| app.world.get::<AnimatorController>(o)).is_some_and(|c| ssm_at(c, layer_idx).is_some()) { clear_flat_selection(state); }
+        return handled;
     }
     if name == "AnimSSM3dAddGroup" {
         let mut new_id = None;
@@ -449,13 +523,14 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if let Some(id) = parse_id(name, "AnimSSM3dDelGroup_").or_else(|| parse_id(name, "AnimSSM3dDelLeaf_")) {
         let is_grp = name.starts_with("AnimSSM3dDelGroup_");
         let node = if is_grp { GraphEntry3D::GroupEntry(id) } else { GraphEntry3D::Leaf(id) };
+        let prev_selected = state.inspected_entity().and_then(|o| app.world.get::<AnimatorController>(o)).and_then(|c| {
+            let AnimatorSelection::State(si) = state.tools.anim_selected else { return None };
+            active_states(state, c).get(si).map(|s| s.name.clone())
+        });
         let ok = edit_ctrl(state, app, "Delete 3D SSM Node", |ctrl| {
             apply_layer(ctrl, layer_idx, |c| { c.remove_graph_node_3d(node)?; Ok(true) }, |l, p| { l.remove_graph_node_3d(node, p)?; Ok(true) })
         });
-        if is_grp {
-            if state.ssm3d.selected_group == Some(id) { state.ssm3d.selected_group = None; }
-            if state.ssm3d.scope == GraphScope3D::Group(id) { state.ssm3d.scope = GraphScope3D::Root; }
-        }
+        reconcile_after_delete(state, app, prev_selected.as_deref());
         return ok;
     }
     if let Some(id) = parse_id(name, "AnimSSM3dMoveLeaf_") {

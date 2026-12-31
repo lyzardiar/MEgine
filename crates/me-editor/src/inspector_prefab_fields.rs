@@ -465,7 +465,12 @@ pub(super) fn is_whole(key: &str) -> bool {
 
 fn marks_control_directly(key: &str) -> bool {
     crate::rig_3d::prefab_anchor(key).is_some() || key == "collider_geometry_3d.shape" || crate::inspector_components::physics_3d::advanced::prefab_controls(key).is_some()
-        || PHYSICS_FIELDS.iter().chain(sprite_bindings::FIELDS).any(|(field, _)| *field == key) || AGENT_FIELDS.iter().any(|(field, _)| *field == key) || OBSTACLE_FIELDS.iter().any(|(field, _)| *field == key)
+        || PHYSICS_FIELDS.iter().chain(extended_joints::FIELDS.iter()).chain(sprite_bindings::FIELDS).any(|(field, _)| *field == key) || AGENT_FIELDS.iter().any(|(field, _)| *field == key) || OBSTACLE_FIELDS.iter().any(|(field, _)| *field == key)
+}
+
+#[cfg(test)]
+pub(super) fn marks_control_directly_for_test(key: &str) -> bool {
+    marks_control_directly(key)
 }
 
 pub(super) fn supports_list_apply(key: &str) -> bool {
@@ -739,7 +744,7 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
             .into_iter().chain(slot.fields.iter().map(move |field| format!("scripts.{id}.{}", field.name)))
     }).collect::<Vec<_>>();
     let controls = tree.iter().map(|(id, node)| (node.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
-    let keys = FIELDS.iter().chain(PHYSICS_FIELDS).chain(authoring_2d::FIELDS).chain(sprite_bindings::FIELDS).chain(OBSTACLE_FIELDS).map(|(key, _)| *key)
+    let keys = FIELDS.iter().chain(PHYSICS_FIELDS).chain(extended_joints::FIELDS).chain(authoring_2d::FIELDS).chain(sprite_bindings::FIELDS).chain(OBSTACLE_FIELDS).map(|(key, _)| *key)
         .chain(AGENT_FIELDS.iter().map(|(key, _)| *key)).chain(script_keys.iter().map(String::as_str))
         .chain(me_scene::physics_3d_inspector::COMPONENTS.iter().flat_map(|component| component.fields.iter().map(|field| field.key)));
     let mut occupied = std::collections::HashSet::new();

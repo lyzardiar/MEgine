@@ -315,7 +315,9 @@ fn build_animator_sidebar(
     }
 
     // Selected Node / Transition Mini-Inspector
-    let selected = if is_2d && state.is_playing && state.tools.anim_selected == AnimatorSelection::None {
+    let selected = if !is_2d && state.ssm3d.layer_index.is_some() {
+        AnimatorSelection::None
+    } else if is_2d && state.is_playing && state.tools.anim_selected == AnimatorSelection::None {
         ctrl.states.iter().position(|node| node.name == ctrl.current_state).map_or(AnimatorSelection::None, AnimatorSelection::State)
     } else { state.tools.anim_selected };
     let side = selection;
