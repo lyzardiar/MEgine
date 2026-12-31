@@ -193,6 +193,8 @@ impl GameFrame {
                     failure
                 })?;
             }
+            #[cfg(all(feature = "navigation", not(feature = "script")))]
+            me_scene::begin_navigation_play(&mut app.world, std::path::Path::new(""), false);
             #[cfg(all(not(feature = "script"), feature = "ui"))]
             app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
             #[cfg(feature = "devtools-probes")]
@@ -435,6 +437,8 @@ fn initialize_particles(world: &mut me_ecs::World) -> Result<(), String> {
 
 fn stop_play(world: &mut me_ecs::World) {
     let _ = world;
+    #[cfg(all(feature = "navigation", not(feature = "script")))]
+    me_scene::end_navigation_play(world);
     #[cfg(feature = "vfx")]
     {
         me_vfx::reset_particle_simulation_2d(world);
