@@ -107,6 +107,55 @@ fn packaged_clip_dispatches_f0_once_and_f1_through_quickjs() {
 }
 
 #[test]
+fn packaged_ragdoll_assembles_at_startup_and_drives_skin_on_fixed_steps() {
+    use me_anim::{Skeleton, SkinMatrices};
+    use me_asset::gltf_skin::{CookedGltfModel, CookedJoint, CookedJointPose, CookedSkin, PrecompiledGltfModel, SkinVertexData};
+    use me_base::{CookedMesh, CookedVertex, Mat4};
+    use me_physics::RagdollMode;
+    use me_scene::{Ragdoll3D, RagdollRuntime3D, SkinnedMesh3D};
+
+    let model_path = "assets/Actor.glb";
+    let joints = [("pelvis", None, Vec3::ZERO), ("spine", Some(0), Vec3::Y)].into_iter().map(|(name, parent, offset)| CookedJoint {
+        name: name.into(), parent, inverse_bind_matrix: Mat4::from_translation(-offset).to_cols_array_2d(),
+        rest_pose: CookedJointPose { translation: offset.to_array(), rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3] },
+    }).collect();
+    let vertices = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into_iter().map(|position| CookedVertex {
+        position, normal: [0.0, 0.0, 1.0], uv: [0.0; 2], tangent: [1.0, 0.0, 0.0, 1.0],
+    }).collect();
+    let mesh = CookedMesh { vertices, indices: vec![0, 1, 2], aabb_min: [0.0; 3], aabb_max: [1.0, 1.0, 0.0],
+        sphere_center: [0.5, 0.5, 0.0], sphere_radius: 0.71 };
+    let skin = CookedSkin { joints, clips: Vec::new(), vertices: vec![SkinVertexData { joints: [0; 4], weights: [1.0, 0.0, 0.0, 0.0] }; 3] };
+    let model = CookedGltfModel { material: Default::default(), materials: Vec::new(), sections: Vec::new(), mesh, skin: Some(Ok(skin)), warnings: Vec::new() };
+    let mut authored = World::new();
+    authored.spawn((SceneName("Actor".into()), LocalTransform::from_translation(Vec3::Y * 2.0),
+        SkinnedMesh3D { model_path: model_path.into(), ..Default::default() }, Ragdoll3D { start_as_ragdoll: true, ..Default::default() }));
+    let snapshot = me_scene::capture_scene_snapshot(&mut authored, "Ragdoll");
+    let mount = Arc::new(MemoryMount::new());
+    mount.insert(SCENE, me_scene::format::encode_scene_bin(&snapshot).unwrap()).unwrap();
+    mount.insert(model_path, PrecompiledGltfModel::encode_bin(model).unwrap()).unwrap();
+    let mut vfs = Vfs::new();
+    vfs.mount(0, mount);
+    let paths = vfs.list_paths().unwrap();
+
+    let mut app = App::new();
+    app.add_plugin(me_app::CorePlugin).add_plugin(me_anim::AnimPlugin);
+    add_plugins(&mut app);
+    restore(&mut app.world, &vfs, SCENE).unwrap();
+    begin(&mut app.world, Arc::new(vfs), &paths, SCENE, None).unwrap();
+    let actor = app.world.query_filtered::<me_ecs::Entity, me_ecs::With<Ragdoll3D>>().single(&app.world).unwrap();
+    assert_eq!(app.world.get::<Skeleton>(actor).unwrap().joints.len(), 2);
+    let pelvis_y = |app: &App| app.world.get::<SkinMatrices>(actor).unwrap().model_space[0].w_axis.y;
+    let initial = pelvis_y(&app);
+    app.tick_edit_only();
+    assert!(app.world.get::<RagdollRuntime3D>(actor).is_none());
+    assert_eq!(pelvis_y(&app), initial);
+    for _ in 0..20 { app.tick_fixed_once(); }
+    let runtime = app.world.get::<RagdollRuntime3D>(actor).unwrap();
+    assert_eq!((runtime.mode, runtime.body_count), (RagdollMode::Ragdoll, 2));
+    assert!(pelvis_y(&app) < initial - 0.1);
+}
+
+#[test]
 fn packaged_3d_physics_restores_f0_and_dispatches_collision_in_android_session() {
     use me_physics::{CharacterController3D, ColliderGeometry3D, CompoundColliderPart3D};
 

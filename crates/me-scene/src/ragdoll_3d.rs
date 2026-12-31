@@ -1,7 +1,7 @@
 //! Authored `Ragdoll3D` component and runtime skeleton/physics synchronization.
 
 use bevy_ecs::prelude::*;
-use me_anim::{Skeleton, SkinMatrices, SkinMatrixGpu};
+use me_anim::{Skeleton, SkinMatrices, SkinMatrixGpu, SkinPlaybackSet3D};
 use me_app::{App, PhysicsFixedUpdate, Stage, Time};
 use me_base::{Mat4, Quat, Vec3};
 use me_ecs::{IntoScheduleConfigs, LocalTransform, ParentEntity};
@@ -124,6 +124,20 @@ pub struct RagdollRuntime3D {
     pending_impulses: Vec<PendingImpulse>,
 }
 
+impl RagdollRuntime3D {
+    fn clear_binding(&mut self) {
+        self.handle = None;
+        self.mode = RagdollMode::Animated;
+        self.body_count = 0;
+        self.joint_count = 0;
+        self.last_blend_weight = None;
+        self.built_config = None;
+        self.built_joint_count = 0;
+        self.previous_world_poses.clear();
+        self.last_local_poses.clear();
+    }
+}
+
 #[derive(Resource, Default)]
 struct RagdollRegistry3D {
     handles: HashMap<Entity, RagdollHandle>,
@@ -134,10 +148,17 @@ pub fn register_ragdoll_3d_systems(app: &mut App) {
     app.add_systems(
         Stage::FixedUpdate,
         (
-            sync_ragdoll_3d_before_physics.before(PhysicsFixedUpdate),
-            sync_ragdoll_3d_after_physics.after(PhysicsFixedUpdate),
+            sync_ragdoll_3d_before_physics.after(me_script::ScriptFixedUpdate).before(PhysicsFixedUpdate),
+            sync_ragdoll_3d_after_physics.after(PhysicsFixedUpdate).after(SkinPlaybackSet3D),
         ),
     );
+}
+
+/// Clear the scene-side handles after replacing its physics world.
+pub fn clear_ragdoll_3d_runtime(world: &mut World) {
+    world.remove_resource::<RagdollRegistry3D>();
+    let entities: Vec<_> = world.query_filtered::<Entity, With<RagdollRuntime3D>>().iter(world).collect();
+    for entity in entities { world.entity_mut(entity).remove::<RagdollRuntime3D>(); }
 }
 
 pub fn enable_ragdoll_3d(world: &mut World, entity: Entity) -> bool {
@@ -278,35 +299,22 @@ fn local_poses_from_models(skeleton: &Skeleton, models: &[Mat4]) -> Vec<RagdollL
 }
 
 fn prune_stale_ragdolls(world: &mut World) {
-    let active: Vec<(Entity, RagdollHandle)> = world
-        .get_resource::<RagdollRegistry3D>()
-        .map(|reg| reg.handles.iter().map(|(&e, &h)| (e, h)).collect())
-        .unwrap_or_default();
-    let mut removed = Vec::new();
-    for (entity, handle) in active {
-        let keep = world.get_entity(entity).is_ok_and(|row| {
-            row.get::<Ragdoll3D>().is_some_and(|r| r.enabled) && row.get::<Skeleton>().is_some()
+    let physics = world.resource::<PhysicsWorld3D>();
+    let removed: Vec<_> = world.resource::<RagdollRegistry3D>().handles.iter().filter_map(|(&entity, &handle)| {
+        let exists_in_physics = physics.ragdoll_definition(handle).is_some();
+        let keep = exists_in_physics && world.get_entity(entity).is_ok_and(|row| {
+            row.get::<Ragdoll3D>().is_some_and(|r| r.enabled)
+                && row.get::<Skeleton>().is_some_and(|skeleton| !skeleton.joints.is_empty())
+                && row.get::<RagdollRuntime3D>().is_some_and(|runtime| runtime.handle == Some(handle))
         });
-        if !keep {
-            removed.push((entity, handle));
-        }
-    }
-    if removed.is_empty() { return; }
-    for (entity, handle) in removed {
-        if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld3D>() {
-            physics.remove_ragdoll(handle);
-        }
-        if let Some(mut reg) = world.get_resource_mut::<RagdollRegistry3D>() {
-            reg.handles.remove(&entity);
-        }
-        if let Ok(mut row) = world.get_entity_mut(entity)
-            && let Some(mut runtime) = row.get_mut::<RagdollRuntime3D>()
-        {
-            runtime.handle = None;
-            runtime.mode = RagdollMode::Animated;
-            runtime.body_count = 0;
-            runtime.joint_count = 0;
-            runtime.built_config = None;
+        (!keep).then_some((entity, handle, exists_in_physics))
+    }).collect();
+    for (entity, handle, exists_in_physics) in removed {
+        if exists_in_physics { world.resource_mut::<PhysicsWorld3D>().remove_ragdoll(handle); }
+        world.resource_mut::<RagdollRegistry3D>().handles.remove(&entity);
+        if let Some(mut runtime) = world.get_mut::<RagdollRuntime3D>(entity) {
+            runtime.clear_binding();
+            if !exists_in_physics { runtime.auto_started = false; }
         }
     }
 }
@@ -340,6 +348,7 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
             if let Some(old) = world.get::<RagdollRuntime3D>(entity).and_then(|rt| rt.handle) {
                 world.resource_mut::<PhysicsWorld3D>().remove_ragdoll(old);
                 world.resource_mut::<RagdollRegistry3D>().handles.remove(&entity);
+                world.get_mut::<RagdollRuntime3D>(entity).unwrap().clear_binding();
             }
             let sources = build_ragdoll_sources_from_skeleton(&skeleton, &ragdoll);
             let Ok(def) = build_ragdoll_definition(&sources, &ragdoll.to_build_config()) else {

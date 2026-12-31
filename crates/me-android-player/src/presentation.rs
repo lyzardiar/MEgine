@@ -81,6 +81,7 @@ impl Presentation {
 
         tracing::info!(stage = "renderer_init", "Android startup progress");
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
+        me_scene::skinning_3d::preflight_mounted_skinning_3d(&mut app.world, Some(&mut renderer)).map_err(|issue| scene_error(issue.to_string()))?;
         tracing::info!(stage = "sprite_upload", "Android startup progress");
         let sprites = load_sprites(&mut app.world, &mut renderer, Arc::clone(&vfs), &paths, boot.texture_payload).map_err(scene_error)?;
         let mut mesh_textures = MeshTextures {
@@ -104,8 +105,9 @@ impl Presentation {
             self.app.tick(dt);
             begin_game_touches(&mut self.app.world);
         } else { self.app.tick_edit_only(); }
-        // A tick may replace the scene or spawn Prefabs after startup. Publish both
-        // channels to the extracted draws before any offscreen or surface pass.
+        // A tick can spawn skinned Prefabs. Refresh extraction only when their bindings change.
+        if me_scene::skinning_3d::sync_mounted_skinning_3d(&mut self.app.world, Some(&mut self.renderer)) { self.app.tick_edit_only(); }
+        // Publish texture and shader bindings before any offscreen or surface pass.
         self.mesh_textures.sync(&mut self.app.world, &mut self.renderer)
     }
 
