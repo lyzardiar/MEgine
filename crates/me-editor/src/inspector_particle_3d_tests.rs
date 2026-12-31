@@ -758,7 +758,7 @@ fn particle_3d_inspector_backend_picker_and_status_note() {
     editor.state.particle_3d_inspector.backend_status = "CPU · ParticleCollision3D".into();
     let tree = editor.tree();
     assert!(find_rect(&tree, BACKEND).is_some());
-    assert!(find_rect(&tree, "Particle3DBackendStatus").is_some());
+    assert!(find_rect(&tree, "Particle3DBackendStatus::text-0").is_some());
 
     let before = editor.history();
     editor.click(BACKEND);

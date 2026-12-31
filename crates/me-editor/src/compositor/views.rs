@@ -67,9 +67,8 @@ impl EditorCompositor {
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { &mut *app };
         if preview { self.preview_maps.sync(&mut presented.world, state, &mut self.scene_renderer, false); }
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
-        let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks);
+        let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks, self.gpu_particles_3d.as_mut().filter(|_| !preview));
         if !preview {
-            self.attach_gpu_particles_3d(app, state, &mut views.2);
             self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2);
         }
         self.canvas.prepare_swap_thumbnails(app, state, paint);
@@ -105,8 +104,7 @@ impl EditorCompositor {
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
         self.sync_gpu_particles_3d(app, state);
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
-        let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, app, state, paint, masks);
-        self.attach_gpu_particles_3d(app, state, &mut views.2);
+        let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, app, state, paint, masks, self.gpu_particles_3d.as_mut());
         self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2);
         views
     }
@@ -176,19 +174,6 @@ impl EditorCompositor {
         }
     }
 
-    fn attach_gpu_particles_3d(&mut self, app: &mut me_app::App, state: &crate::state::EditorState, game: &mut crate::ViewportSceneSlot) {
-        if !state.is_playing { return; }
-        let Some(gpu_rt) = self.gpu_particles_3d.as_mut().filter(|rt| rt.has_active_emitters()) else { return; };
-        let Some((scene, w, h)) = game.as_mut() else { return; };
-        let Some(cam) = self.scene_renderer.frame_camera(scene, [*w, *h]) else { return; };
-        let draws = gpu_rt.build_draws(&self.gpu, cam.view, cam.view_proj);
-        if !draws.is_empty() {
-            let frame = std::mem::take(&mut scene.particle_draws_3d).with_gpu_draws(draws);
-            scene.particle_draws_3d = frame.clone();
-            app.world.insert_resource(crate::game_input::GameParticleDrawFrame3D(frame));
-        }
-    }
-
     fn attach_particle_gpu_preview(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
         let game_single = self.canvas.game_screen.as_ref().is_none_or(|screen| screen.plan.mode() == me_render::CameraStackMode2D::Single);
         self.particle_gpu_preview.prepare(&self.gpu, self.gpu_generation, &mut self.scene_renderer, app, state,
@@ -196,7 +181,7 @@ impl EditorCompositor {
     }
 
     fn prepare_viewports_inner(canvas: &mut CanvasPreview, resources: CanvasResources<'_>, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput,
-        masks: Vec<me_render::sprite_assets::SpriteReference>) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot)
+        masks: Vec<me_render::sprite_assets::SpriteReference>, gpu_rt: Option<&mut me_render::particle_3d_frame::GpuParticleRuntime3D>) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot)
     {
         let metrics = crate::game_input::game_viewport_metrics(&app.world);
         let device_limit = resources.gpu.device.limits().max_texture_dimension_2d;
@@ -204,11 +189,23 @@ impl EditorCompositor {
             app.world.insert_resource(crate::game_input::GameViewportMetrics { texture_limit: device_limit, ..metrics });
         }
         let particles = canvas.prepare_game_particles_3d(app, state, resources.renderer, paint);
-        if !particles.is_empty() {
-            app.world.insert_resource(crate::game_input::GameParticleDrawFrame3D(particles.clone()));
-        } else { app.world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>(); }
+        let gpu_rt = gpu_rt.filter(|rt| state.is_playing && rt.has_active_emitters() && paint.viewports.iter().any(|slot| slot.view_id == 2));
+        let set_frame = |app: &mut me_app::App, frame: me_render::particle_3d_frame::ParticleDrawFrame3D| {
+            if frame.is_empty() { app.world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>(); }
+            else { app.world.insert_resource(crate::game_input::GameParticleDrawFrame3D(frame)); }
+        };
+        set_frame(app, if gpu_rt.is_some() { particles.clone().with_pending_gpu_draws() } else { particles.clone() });
         use crate::profiler_cpu::{Scope, measure};
         let (mut scene, mesh, mut game) = measure(Scope::CollectViews, || crate::collect_active_views(app, state, paint));
+        if let Some(rt) = gpu_rt {
+            let frame = if let Some((view, w, h)) = game.as_mut() {
+                let draws = view.active_camera.and_then(|_| resources.renderer.frame_camera(view, [*w, *h]))
+                    .map(|cam| rt.build_draws(resources.gpu, cam.view, cam.view_proj)).unwrap_or_default();
+                view.particle_draws_3d = std::mem::take(&mut view.particle_draws_3d).with_gpu_draws(draws);
+                view.particle_draws_3d.clone()
+            } else { particles.clone() };
+            set_frame(app, frame);
+        }
         measure(Scope::CanvasPrepare, || canvas.prepare(app, state, paint, [Some(&mut scene), Some(&mut game)], resources, masks, particles));
         crate::lighting_2d_geometry::sync_textures(state, &mut app.world, canvas);
         (scene, mesh, game)
@@ -232,8 +229,13 @@ impl EditorCompositor {
         -> Result<(image::RgbaImage, Vec<GameParticleCameraStats3D>), Box<dyn std::error::Error>>
     {
         let (scene, w, h) = self.prepare_game_capture(app, state, slot).ok_or("Game viewport unavailable")?;
+        let draws = scene.particle_draws_3d.gpu_draws();
+        let gpu_quads = if draws.is_empty() { 0 } else {
+            let stats = self.gpu_particles_3d.as_mut().ok_or("Missing GPU particle runtime")?.read_stats_exact()?;
+            draws.iter().filter_map(|draw| stats.get(&draw.key)).map(|counts| counts.quads as usize).sum::<usize>()
+        };
         let row = |entity, frame: Option<me_render::FrameCamera>| GameParticleCameraStats3D {
-            entity, submitted_quads: frame.map_or(0, |camera| scene.particle_draws_3d.submitted_quads_for_frame(&camera)),
+            entity, submitted_quads: frame.map_or(0, |camera| scene.particle_draws_3d.submitted_quads_for_frame(&camera) + gpu_quads),
         };
         let cameras = if let Some(screen) = &self.canvas.game_screen {
             screen.plan.members().iter().filter_map(|member| Some(row(member.entity()?, member.frame))).collect()

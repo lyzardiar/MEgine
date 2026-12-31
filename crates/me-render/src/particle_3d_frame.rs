@@ -37,6 +37,7 @@ pub struct ParticleDrawFrame3D {
     meshes: Arc<[Arc<ParticleRenderMesh3D>]>,
     warnings: Arc<[String]>,
     gpu_draws: Arc<[GpuParticleDraw3D]>,
+    pending_gpu: bool,
 }
 
 impl ParticleDrawFrame3D {
@@ -85,17 +86,25 @@ impl ParticleDrawFrame3D {
                     color: particle.color, hierarchy_order: particle.hierarchy_order, ordinal: particle.ordinal, sprite: texture, blend: particle.blend_mode, mesh });
             }
         }
-        Ok(Self { quads: quads.into(), meshes: meshes.into(), warnings: warnings.into(), gpu_draws: Arc::from([]) })
+        Ok(Self { quads: quads.into(), meshes: meshes.into(), warnings: warnings.into(), gpu_draws: Arc::from([]), pending_gpu: false })
+    }
+
+    /// Reserve the 3D path while the Game camera is being selected. The final camera
+    /// determines the projection used to generate indirect instances.
+    pub fn with_pending_gpu_draws(mut self) -> Self {
+        self.pending_gpu = true;
+        self
     }
 
     pub fn with_gpu_draws(mut self, gpu_draws: Vec<GpuParticleDraw3D>) -> Self {
+        self.pending_gpu = false;
         self.gpu_draws = gpu_draws.into();
         self
     }
 
     pub fn gpu_draws(&self) -> &[GpuParticleDraw3D] { &self.gpu_draws }
 
-    pub fn is_empty(&self) -> bool { self.quads.is_empty() && self.gpu_draws.is_empty() }
+    pub fn is_empty(&self) -> bool { !self.pending_gpu && self.quads.is_empty() && self.gpu_draws.is_empty() }
 
     /// Missing authoring references use the white texture while preserving their diagnostics.
     pub fn warnings(&self) -> &[String] { &self.warnings }
