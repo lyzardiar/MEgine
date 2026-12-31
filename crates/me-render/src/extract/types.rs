@@ -296,6 +296,8 @@ pub struct ExtractedMeshDraw {
     pub stable_id: Option<u64>,
     /// The author enabled dynamic occlusion on a non-static scene object.
     pub dynamic_occlusion: bool,
+    /// The author kept occlusion culling enabled on a static (`SceneStatic`) object.
+    pub static_occlusion: bool,
     pub mesh_id: u32,
     pub model: Mat4,
     pub base_color: [f32; 4],

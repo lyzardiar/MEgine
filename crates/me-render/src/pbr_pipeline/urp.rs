@@ -392,11 +392,27 @@ impl SceneRenderer {
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
         let individual_draws = geometry_evidence || debug.as_ref().is_some_and(|trace| trace.captures_draw_events());
+        let (occ_backend, occ_fallback) = self.hiz_cull.backend_for(&self.gpu, urp.occlusion_culling);
+        let hiz_eligible = occ_backend == super::hiz_cull::OcclusionBackend::GpuHiZ
+            && !individual_draws && scene.debug_mode == crate::DebugViewMode::Lit && !linear_capture;
+        let cur_proj = plan.map_or_else(|| camera.projection_for_target(width, height), |plan| plan.camera.proj);
+        let (hiz_cull_active, prev_vp) = if hiz_eligible {
+            let (can_cull, prev_vp, _) = self.hiz_cull.begin_gpu_frame(
+                &self.gpu, camera.view, cur_proj, view_proj_mat, [width, height],
+                &self.frame_debug_resources, self.meshes.len(),
+            );
+            (can_cull, prev_vp)
+        } else {
+            (false, me_base::Mat4::IDENTITY)
+        };
+        let cpu_occlusion_active = occ_backend == super::hiz_cull::OcclusionBackend::CpuCoarse
+            && !individual_draws && scene.debug_mode == crate::DebugViewMode::Lit;
         let Some(packets::PreparedUrpPackets {
             gpu_objs,
             packets,
             surface_pipelines,
             culled_meshes,
+            occluded_meshes: cpu_occluded,
             culled_shadow_instances,
             shadow_views,
         }) = self.prepare_urp_packets(packets::UrpPacketParams {
@@ -413,11 +429,26 @@ impl SceneRenderer {
             geometry_evidence,
             cascade_vps: &csm.light_vps[..csm.cascade_count],
             local_shadow_matrices,
+            hiz_cull_active,
+            cpu_occlusion_active,
             #[cfg(feature = "surface-shader")]
             required_surface: output.required_surface,
         }) else {
             return None;
         };
+        let prepared_hiz_cull = hiz_cull_active.then(|| self.hiz_cull.prepare_cull(&self.gpu, prev_vp, [width, height])).flatten();
+        let hiz_build = hiz_eligible.then(|| self.hiz_cull.prepare_build(&self.gpu, [width, height]));
+        let built_hiz = hiz_build.is_some();
+        let hiz_indirect = prepared_hiz_cull.as_ref().map(|c| c.indirect_args.clone());
+        if !hiz_eligible {
+            if occ_backend == super::hiz_cull::OcclusionBackend::CpuCoarse {
+                self.hiz_cull.record_non_gpu(occ_backend, occ_fallback, cpu_occluded, draws.len());
+            } else if occ_backend == super::hiz_cull::OcclusionBackend::Disabled {
+                self.hiz_cull.record_non_gpu(occ_backend, occ_fallback, 0, 0);
+            } else if !individual_draws && scene.debug_mode != crate::DebugViewMode::Lit {
+                self.hiz_cull.invalidate();
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let mut forward_prewarm = if prepare.is_active() && render_cpu_profile::wants_forward_prewarm()
             && !debug.as_ref().is_some_and(|capture| capture.captures_draw_events()) {
@@ -474,6 +505,7 @@ impl SceneRenderer {
         let skin_palette = &self.skin_palette.buffer;
         #[cfg(not(all(feature = "anim", feature = "assets")))]
         let skin_palette = &self.identity_skin_palette;
+        let hiz_build_ref = hiz_build.as_ref().map(|b| (b.clone_node(), &b.mip0_view));
         let graph::UrpGraph { graph, ext, shadow_id, counters } = graph::build_urp_graph(
             graph::UrpGraphParams {
                 target_view,
@@ -488,6 +520,8 @@ impl SceneRenderer {
                 packets: &packets_arc,
                 surface_pipelines,
                 indirect: indirect.clone(),
+                hiz_indirect,
+                hiz_build: hiz_build_ref,
                 #[cfg(feature = "vfx")]
                 particles,
                 reuse,
@@ -523,6 +557,7 @@ impl SceneRenderer {
             label: self.frame_2d.render_texture_label.as_deref().or(Some(ENCODER_LABEL)),
         });
         begin_graph_submit(&mut debug, ENCODER_LABEL, &graph, &compiled);
+        if let Some(cull) = &prepared_hiz_cull { cull.encode(&mut encoder); }
         let allocations_before = encode.is_active().then(|| self.pool.probe_allocations());
         graph.execute_with_context(&compiled, &self.gpu, &mut self.pool, &mut encoder, &ext, &mut debug);
         // A stopped or culled graph can skip Forward. Propagate worker errors before submitting.
@@ -545,6 +580,13 @@ impl SceneRenderer {
         } else { render_cpu_profile::Submission::Urp };
         render_cpu_profile::submit(&self.gpu.queue, encoder, submission);
         let _cleanup = Phase::UrpCleanup.enter();
+        if built_hiz || prepared_hiz_cull.is_some() {
+            let ok = !debug.as_ref().is_some_and(|trace| trace.stopped()) && counters.forward.get().is_some();
+            self.hiz_cull.finish_frame(
+                camera.view, cur_proj, view_proj_mat, [width, height],
+                &self.frame_debug_resources, self.meshes.len(), built_hiz && ok,
+            );
+        }
         if debug.as_ref().is_some_and(|trace| trace.stopped()) || counters.forward.get().is_none() || counters.shadow.get().is_none() {
             self.shadow_cache.invalidate();
         } else {
@@ -557,13 +599,19 @@ impl SceneRenderer {
             self.scratch_packets = recovered;
         }
         let (shadow, reused) = counters.shadow.get()?;
+        let occluded_meshes = if hiz_eligible {
+            self.hiz_cull.last_occluded()
+        } else {
+            cpu_occluded
+        };
         counters.forward.get().map(|forward| crate::GeometryFrameStats {
             mesh_draws: forward.draws,
             mesh_mdi_calls: forward.mdi_calls,
             mesh_mdi_draws: forward.mdi_draws,
             mesh_instances: forward.instances,
             mesh_triangles: forward.triangles,
-            culled_meshes,
+            culled_meshes: culled_meshes + if hiz_eligible { occluded_meshes } else { 0 },
+            occluded_meshes,
             shadow_draws: shadow.draws,
             shadow_mdi_calls: shadow.mdi_calls,
             shadow_mdi_draws: shadow.mdi_draws,

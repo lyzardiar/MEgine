@@ -384,7 +384,12 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         if width == 0 || height == 0 {
             println!("me-player headless capture suspended ({width}x{height})");
         } else {
+            let warmup = std::env::var("MENGINE_CAPTURE_WARMUP_FRAMES").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+            for _ in 0..warmup {
+                let _ = presentation.capture(app, &gpu, width, height)?;
+            }
             let (rgba, stats) = presentation.capture(app, &gpu, width, height)?;
+            let occ = presentation.flush_occlusion_stats();
             write_png(path, &rgba, width, height)?;
             let scene = app.world.resource::<me_render::ExtractedScene>();
             tilemap_capture::report_adapter(scene, &gpu);
@@ -396,6 +401,10 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             }
             presentation::report_particles(app, fixed_steps);
             println!("me-player headless capture OK -> {} ({width}x{height}, draws={}, mean_luma={:.3})", path.display(), stats.draw_count, stats.mean_luma);
+            if let Some(g) = stats.frame_2d.geometry {
+                println!("Occlusion culling: mode={} occluded={} tested={} view_culled={} camera_cut={} fallback={:?}",
+                    occ.mode, occ.occluded_meshes, occ.tested_meshes, g.culled_meshes, occ.camera_cut, occ.fallback_reason);
+            }
             let events = app.world.get_resource::<me_physics::PhysicsEvents2D>();
             println!("Player frame evidence: fixed_steps={fixed_steps} world_batches={} world_quads={} collisions={} triggers={}",
                 stats.frame_2d.world.batches, stats.frame_2d.world.quads, events.map_or(0, |e| e.collisions.len()), events.map_or(0, |e| e.triggers.len()));

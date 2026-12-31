@@ -120,7 +120,7 @@ fn camera_stack_accumulates_mesh_work_only_from_rendered_members() {
     stack.members.resize(3, Default::default());
     assert!(stack.frame_2d().geometry.is_none());
     let stats = crate::GeometryFrameStats {
-        mesh_draws: 8, mesh_mdi_calls: 1, mesh_mdi_draws: 4, mesh_instances: 10, mesh_triangles: 80, culled_meshes: 5,
+        mesh_draws: 8, mesh_mdi_calls: 1, mesh_mdi_draws: 4, mesh_instances: 10, mesh_triangles: 80, culled_meshes: 5, occluded_meshes: 0,
         shadow_draws: 9, shadow_mdi_calls: 2, shadow_mdi_draws: 8, shadow_instances: 12, culled_shadow_instances: 7, reused_shadow_views: 2, local_lights_uploaded: 8,
         resolved_msaa_depth: true,
     };
@@ -136,7 +136,9 @@ fn camera_stack_accumulates_mesh_work_only_from_rendered_members() {
 
 #[test]
 fn dynamic_occlusion_lit_pixels_draw_count_and_visible_cast_shadow() {
-    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let mut gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    // Exercise the deterministic CPU coarse fallback contract on any adapter.
+    std::sync::Arc::get_mut(&mut gpu).unwrap().caps.is_software = true;
     let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
     let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
     let target = || FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };

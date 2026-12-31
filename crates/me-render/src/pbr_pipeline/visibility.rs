@@ -12,6 +12,10 @@ pub(super) struct Bounds {
 impl Bounds {
     pub(super) fn from_pose((center, extent): (Vec3, Vec3)) -> Self { Self { center, extent } }
 
+    pub(super) fn world_aabb(self) -> ([f32; 3], [f32; 3]) {
+        ((self.center - self.extent).to_array(), (self.center + self.extent).to_array())
+    }
+
     pub(super) fn for_draw(mesh: Option<&PickMeshData>, model: Mat4, animated: bool) -> Option<Self> {
         if animated { return None; }
         let mesh = mesh.filter(|m| !m.positions.is_empty())?;

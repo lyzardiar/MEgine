@@ -268,7 +268,7 @@ impl SceneRenderer {
             adapter_name: gpu.caps.adapter_name.clone(), backend: format!("{:?}", gpu.caps.backend), bindless_slots_per_page: 1,
             gpu_timing_mode, total_gpu_time_ms: None, total_cpu_encode_us: 0.0, culled_graph_passes: 0, timestamp_pool_exhausted: false,
             submits: Vec::new(), passes: Vec::new(), events: Vec::new(), lod_view: lod_plan.as_ref().map(|plan| LodViewEvidence::from_plan(plan, &frozen_scene)),
-            particle_2d_order: Vec::new(), geometry_camera: None, render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new() };
+            particle_2d_order: Vec::new(), geometry_camera: None, occlusion_stats: None, render_graph: RenderGraphCaptureState::default(), unmapped_pass_indices: Vec::new() };
         let target_view = |label, format, copy| gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
@@ -286,6 +286,7 @@ impl SceneRenderer {
         let mut graphs = Vec::new();
         let mut pixel_history = PixelHistoryCapture::default();
         inputs.encode(self, overlay, CaptureRun::Capture { report: &mut report, timing: &mut timing, graphs: &mut graphs, pixel_history: Some(&mut pixel_history) });
+        if allows_3d { report.occlusion_stats = Some(self.occlusion_stats()); }
         pixel_history.seal();
         if report.events.is_empty() { return Err(FrameDebugError::EmptyCapture); }
         if !inputs.scene.trails_2d.is_empty() || !inputs.scene.lines_2d.is_empty() || !inputs.scene.sorting_groups_2d.is_empty() || inputs.scene.particle_draws_2d.trail_segments() != 0 {

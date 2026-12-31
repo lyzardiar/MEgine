@@ -157,7 +157,11 @@ fn push_render_rows(rows: &mut Vec<Row>, stats: Option<Frame2dStats>) {
             ("instances", "3D instances", format!("{} · {saved} {draw} saved", g.mesh_instances)),
             ("triangles", "3D triangles", g.mesh_triangles.to_string()),
             ("shadow", "Shadow draws", shadow),
-            ("culled", "Culled", format!("{} view · {} shadow", g.culled_meshes, g.culled_shadow_instances)),
+            ("culled", "Culled", if g.occluded_meshes > 0 {
+                format!("{} view ({} occ) · {} shadow", g.culled_meshes, g.occluded_meshes, g.culled_shadow_instances)
+            } else {
+                format!("{} view · {} shadow", g.culled_meshes, g.culled_shadow_instances)
+            }),
         ]);
     }
     rows.extend([

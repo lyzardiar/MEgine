@@ -209,7 +209,7 @@ mod tests {
             obj_idx, entity: me_ecs::Entity::PLACEHOLDER, mesh_id: obj_idx, surface_pipeline: None, texture_layers: [0; 4], mesh, wire: mesh,
             skin_mesh: None, skin_info: [0; 4], cast_shadows: 1, shadow_mask: 1 << (MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES),
             double_sided: false, alpha_cutout: false, transparent: false, instanceable: true, color_visible: true,
-            lod_source: None, geometry_source: None,
+            lod_source: None, hiz_arg_index: None, geometry_source: None,
         }
     }
 

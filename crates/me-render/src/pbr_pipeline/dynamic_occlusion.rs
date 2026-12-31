@@ -1,10 +1,13 @@
-//! Conservative color-pass occlusion by a single rasterized face of a solid built-in cube.
+//! Conservative color-pass occlusion by built-in cubes and static meshes with a 64x36 software depth raster.
 
-use crate::{extract::ExtractedMeshDraw, lod_group::LodViewPlan, primitives::MeshMetadata};
+use crate::{extract::ExtractedMeshDraw, gizmo::PickMeshData, lod_group::LodViewPlan, primitives::MeshMetadata};
 use me_base::{Mat4, Vec2, Vec3, Vec4};
 
 const DEPTH_MARGIN: f32 = 0.0001;
 const MAX_BLOCKERS: usize = 16;
+const RASTER_W: usize = 64;
+const RASTER_H: usize = 36;
+const MAX_STATIC_RASTER_TRIS: usize = 256;
 // Corner index bits select max X, Y and Z respectively. Winding matches create_cube_mesh.
 const FACES: [[usize; 4]; 6] = [
     [4, 5, 7, 6],
@@ -135,6 +138,117 @@ impl Blocker {
     }
 }
 
+struct SoftDepth {
+    cells: [f32; RASTER_W * RASTER_H],
+    any_written: bool,
+}
+
+impl Default for SoftDepth {
+    fn default() -> Self {
+        Self { cells: [1.0; RASTER_W * RASTER_H], any_written: false }
+    }
+}
+
+impl SoftDepth {
+    fn ndc_to_cell(p: Vec2) -> Vec2 {
+        Vec2::new((p.x * 0.5 + 0.5) * RASTER_W as f32, (0.5 - p.y * 0.5) * RASTER_H as f32)
+    }
+
+    // Write only cells whose entire [x, x+1] x [y, y+1] square lies strictly inside the triangle.
+    fn raster_convex(&mut self, pts: &[Vec2], far_z: f32) {
+        if pts.len() < 3 || !far_z.is_finite() || far_z >= 1.0 - DEPTH_MARGIN { return; }
+        let mut lo = Vec2::splat(f32::INFINITY);
+        let mut hi = Vec2::splat(f32::NEG_INFINITY);
+        let mut edges = [(Vec2::ZERO, Vec2::ZERO); 4];
+        let count = pts.len().min(4);
+        for i in 0..count {
+            let a = pts[i];
+            let b = pts[(i + 1) % count];
+            lo = lo.min(a);
+            hi = hi.max(a);
+            let e = b - a;
+            // Cell space has +Y downward, so inward normal for CCW NDC becomes (e.y, -e.x).
+            edges[i] = (a, Vec2::new(e.y, -e.x));
+        }
+        let x0 = (lo.x.ceil() as i32).clamp(0, RASTER_W as i32 - 1) as usize;
+        let x1 = (hi.x.floor() as i32 - 1).clamp(-1, RASTER_W as i32 - 1);
+        let y0 = (lo.y.ceil() as i32).clamp(0, RASTER_H as i32 - 1) as usize;
+        let y1 = (hi.y.floor() as i32 - 1).clamp(-1, RASTER_H as i32 - 1);
+        if x1 < x0 as i32 || y1 < y0 as i32 { return; }
+        for y in y0..=y1 as usize {
+            for x in x0..=x1 as usize {
+                let inside = edges[..count].iter().all(|&(orig, n)| {
+                    let cx = if n.x >= 0.0 { x as f32 } else { (x + 1) as f32 };
+                    let cy = if n.y >= 0.0 { y as f32 } else { (y + 1) as f32 };
+                    n.dot(Vec2::new(cx, cy) - orig) > 0.0
+                });
+                if inside {
+                    let slot = &mut self.cells[y * RASTER_W + x];
+                    if far_z < *slot {
+                        *slot = far_z;
+                        self.any_written = true;
+                    }
+                }
+            }
+        }
+    }
+
+    fn raster_quad(&mut self, face: [Vec2; 4], far_z: f32) {
+        self.raster_convex(&face.map(Self::ndc_to_cell), far_z);
+    }
+
+    fn raster_mesh(&mut self, draw: &ExtractedMeshDraw, mesh: &PickMeshData, view: Mat4, vp: Mat4, double_sided: bool) {
+        if mesh.indices.len() / 3 > MAX_STATIC_RASTER_TRIS { return; }
+        let model = draw.model;
+        for tri in mesh.indices.chunks_exact(3) {
+            let mut cell = [Vec2::ZERO; 3];
+            let mut ndc_xy = [Vec2::ZERO; 3];
+            let mut far_z = f32::NEG_INFINITY;
+            let mut ok = true;
+            for (k, &idx) in tri.iter().enumerate() {
+                let Some(&pos) = mesh.positions.get(idx as usize) else { ok = false; break; };
+                let world = model * Vec3::from_array(pos).extend(1.0);
+                let eye = view * world;
+                let clip = vp * world;
+                if !eye.is_finite() || !clip.is_finite() || eye.z >= -0.0001 || clip.w <= 0.0001 {
+                    ok = false; break;
+                }
+                let ndc = clip.truncate() / clip.w;
+                if ndc.z <= DEPTH_MARGIN || ndc.z >= 1.0 - DEPTH_MARGIN { ok = false; break; }
+                ndc_xy[k] = ndc.truncate();
+                cell[k] = Self::ndc_to_cell(ndc_xy[k]);
+                far_z = far_z.max(ndc.z);
+            }
+            if !ok { continue; }
+            let area = (ndc_xy[1] - ndc_xy[0]).perp_dot(ndc_xy[2] - ndc_xy[0]);
+            if area > 0.0 {
+                self.raster_convex(&cell, far_z);
+            } else if double_sided && area < 0.0 {
+                cell.swap(1, 2);
+                self.raster_convex(&cell, far_z);
+            }
+        }
+    }
+
+    fn covers(&self, target: &Projection) -> bool {
+        if !self.any_written { return false; }
+        let lo = Self::ndc_to_cell(Vec2::new(target.min.x, target.max.y));
+        let hi = Self::ndc_to_cell(Vec2::new(target.max.x, target.min.y));
+        let x0 = (lo.x.floor() as i32 - 1).clamp(0, RASTER_W as i32 - 1) as usize;
+        let x1 = (hi.x.floor() as i32 + 1).clamp(0, RASTER_W as i32 - 1) as usize;
+        let y0 = (lo.y.floor() as i32 - 1).clamp(0, RASTER_H as i32 - 1) as usize;
+        let y1 = (hi.y.floor() as i32 + 1).clamp(0, RASTER_H as i32 - 1) as usize;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                if self.cells[y * RASTER_W + x] + DEPTH_MARGIN >= target.min.z {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
 pub(super) fn hidden_draws(
     draws: &[ExtractedMeshDraw],
     metadata: &[MeshMetadata],
@@ -143,9 +257,23 @@ pub(super) fn hidden_draws(
     vp: Mat4,
     size: [u32; 2],
 ) -> Vec<bool> {
+    hidden_draws_with_meshes(draws, metadata, &[], plan, view, vp, size)
+}
+
+pub(super) fn hidden_draws_with_meshes(
+    draws: &[ExtractedMeshDraw],
+    metadata: &[MeshMetadata],
+    pick_meshes: &[PickMeshData],
+    plan: Option<&LodViewPlan>,
+    view: Mat4,
+    vp: Mat4,
+    size: [u32; 2],
+) -> Vec<bool> {
+    let any_candidate = draws.iter().any(|d| d.dynamic_occlusion || d.static_occlusion);
+    let any_blocker = draws.iter().any(|d| d.mesh_id == 0 || d.static_occlusion);
     if draws.len() < 2
-        || !draws.iter().any(|d| d.mesh_id == 0)
-        || !draws.iter().any(|d| d.dynamic_occlusion)
+        || !any_blocker
+        || !any_candidate
         || size.contains(&0)
         || !view.is_finite()
         || !vp.is_finite()
@@ -156,7 +284,8 @@ pub(super) fn hidden_draws(
     let margin = 2.0 / size[0].min(size[1]) as f32 + DEPTH_MARGIN;
     let mut items = Vec::new();
     for (index, draw) in draws.iter().enumerate() {
-        if (!draw.dynamic_occlusion && draw.mesh_id != 0)
+        let eligible = draw.dynamic_occlusion || draw.static_occlusion;
+        if (!eligible && draw.mesh_id != 0)
             || {
                 #[cfg(all(feature = "anim", feature = "assets"))]
                 { draw.skin.is_some() }
@@ -171,30 +300,41 @@ pub(super) fn hidden_draws(
         {
             continue;
         }
-        let Some(meta) = metadata
-            .get(draw.mesh_id as usize)
-            .filter(|meta| meta.is_builtin)
-        else {
+        let Some(meta) = metadata.get(draw.mesh_id as usize) else {
             continue;
         };
+        if !meta.is_builtin && !draw.static_occlusion {
+            continue;
+        }
         if let Some(bounds) = project(draw, meta, view, vp, margin) {
             items.push((index, bounds));
         }
     }
     me_base::sort::sort_unstable_by(&mut items, |a, b| a.1.min.z.total_cmp(&b.1.min.z).then(a.0.cmp(&b.0)));
     let mut blockers: Vec<Blocker> = Vec::new();
+    let mut raster = SoftDepth::default();
+    let mut raster_blockers = 0usize;
     let mut hidden = vec![false; draws.len()];
     for (index, bounds) in items {
-        if draws[index].dynamic_occlusion
-            && blockers
-                .iter()
-                .any(|blocker| blocker.covers(&bounds, margin))
+        let draw = &draws[index];
+        let can_cull = draw.dynamic_occlusion || draw.static_occlusion;
+        if can_cull
+            && (blockers.iter().any(|blocker| blocker.covers(&bounds, margin))
+                || raster.covers(&bounds))
         {
             hidden[index] = true;
         } else if let Some(face) = bounds.face
             && blockers.len() < MAX_BLOCKERS
         {
+            raster.raster_quad(face, bounds.max.z);
             blockers.push(Blocker::new(face, bounds.max.z));
+            raster_blockers += 1;
+        } else if draw.static_occlusion
+            && raster_blockers < MAX_BLOCKERS
+            && let Some(pick) = pick_meshes.get(draw.mesh_id as usize)
+        {
+            raster.raster_mesh(draw, pick, view, vp, draw.tex_extra[3] > 0.5);
+            raster_blockers += 1;
         }
     }
     hidden
@@ -331,5 +471,39 @@ mod tests {
             )
             .contains(&true)
         );
+    }
+
+    #[test]
+    fn cpu_coarse_raster_culls_static_aabbs_behind_combined_blockers() {
+        let cube = create_cube_mesh(0.5);
+        let pick = PickMeshData::from_cooked(&cube);
+        let meshes = (0..7)
+            .map(|id| MeshMetadata::from_cooked(id, "test", None, id < 6, &cube))
+            .collect::<Vec<_>>();
+        let picks = vec![pick; 7];
+        let scene = ExtractedScene::material_preview(None, 1.0);
+        let make_static = |mesh_id, pos: Vec3, scale: Vec3| ExtractedMeshDraw {
+            mesh_id,
+            dynamic_occlusion: false,
+            static_occlusion: true,
+            model: Mat4::from_translation(pos) * Mat4::from_scale(scale),
+            ..scene.draws[0]
+        };
+        let cam = ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 60.0, 16.0 / 9.0, 0.1, 50.0);
+        let left_wall = make_static(6, Vec3::new(-0.9, 0.0, -3.0), Vec3::new(2.0, 3.0, 0.4));
+        let right_wall = make_static(6, Vec3::new(0.9, 0.0, -3.0), Vec3::new(2.0, 3.0, 0.4));
+        let hidden_box = make_static(6, Vec3::new(0.0, 0.0, -8.0), Vec3::splat(0.6));
+        let visible_side = make_static(6, Vec3::new(4.0, 0.0, -8.0), Vec3::splat(0.6));
+        let opt_out = ExtractedMeshDraw { static_occlusion: false, ..hidden_box };
+        let hidden = hidden_draws_with_meshes(
+            &[left_wall, right_wall, hidden_box, visible_side, opt_out],
+            &meshes,
+            &picks,
+            None,
+            cam.view,
+            cam.proj * cam.view,
+            [256, 144],
+        );
+        assert_eq!(hidden, [false, false, true, false, false]);
     }
 }
