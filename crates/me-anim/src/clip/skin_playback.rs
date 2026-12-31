@@ -32,7 +32,7 @@ pub(super) struct ClockAdvance {
 pub(super) struct ClipClock {
     time: f64,
     roundoff: f64,
-    cycles: f64,
+    pub(super) cycles: f64,
     at_reverse_end: bool,
 }
 
@@ -291,11 +291,25 @@ impl AnimatorStateMachine {
         self.publish_controller_time(controller, clip_duration);
     }
 
+    pub(super) fn skin_playing(&self) -> bool { self.skin.playing }
+
     pub(crate) fn update_skin_playback(&mut self, dt: f64, controller: Option<&mut AnimatorController>, root: Option<(usize, JointPose)>, skeleton: &Skeleton) -> (bool, RootMotionDelta) {
         self.step_skin(dt, controller, root, skeleton, None)
     }
 
     fn step_skin(&mut self, dt: f64, controller: Option<&mut AnimatorController>, root: Option<(usize, JointPose)>, skeleton: &Skeleton, mut events: Option<StepEvents<'_>>) -> (bool, RootMotionDelta) {
+        self.step_skin_inner(dt, controller, root, skeleton, events.as_mut(), None)
+    }
+
+    pub(super) fn step_skin_inner(
+        &mut self,
+        dt: f64,
+        controller: Option<&mut AnimatorController>,
+        root: Option<(usize, JointPose)>,
+        skeleton: &Skeleton,
+        mut events: Option<&mut StepEvents<'_>>,
+        defer_triggers: Option<&mut Vec<usize>>,
+    ) -> (bool, RootMotionDelta) {
         self.resolve_deferred_fade(skeleton.joints.len(), skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks);
         let advancing = self.skin.playing && finite(self.speed) != 0.0 && dt.is_finite() && dt > 0.0;
         let Some(controller) = controller.filter(|controller| controller.incompatible_3d_extension().is_none()) else {
@@ -346,17 +360,29 @@ impl AnimatorStateMachine {
         if duration > 0.0 && reverse { exit_time = 1.0 - exit_time; }
         let elapsed = self.skin.clock.cycles + exit_time;
         if interval.crossed_loop { exit_time = 1.0; }
-        let transition = controller.take_matching_transition(exit_time, elapsed);
+        let transition = if let Some(consumed) = defer_triggers {
+            crate::controller::match_transition(&controller.current_state, &controller.transitions, &controller.parameters, |threshold| {
+                let time = if threshold > 1.0 { elapsed } else { exit_time };
+                !threshold.is_finite() || time < f64::from(threshold)
+            }).map(|(tr_idx, trigger_idx)| {
+                if let Some(idx) = trigger_idx { consumed.push(idx); }
+                tr_idx
+            })
+        } else {
+            controller.take_matching_transition(exit_time, elapsed)
+        };
         if finite(speed) != 0.0 {
             let initial = std::mem::take(&mut self.skin.head_pending);
-            if let (Some(events), Some(index)) = (&mut events, self.skin.controller_state_idx) {
+            if let (Some(events), Some(index)) = (events.as_deref_mut(), self.skin.controller_state_idx) {
+                events.layer_index = 0;
                 events.sweep(&controller.states[index], self, interval, reverse, initial, transition.is_some());
             }
         }
         if let Some(index) = transition {
             self.transition_skin_motion(controller, index, skeleton);
             self.skin.head_pending = false;
-            if let (Some(mut events), Some(target)) = (events, self.skin.controller_state_idx) {
+            if let (Some(events), Some(target)) = (events, self.skin.controller_state_idx) {
+                events.layer_index = 0;
                 events.head(&controller.states[target], self, finite(self.speed) * finite(self.skin.state_speed) < 0.0);
             }
         } else if let Some((index, _)) = controller.active_transition {

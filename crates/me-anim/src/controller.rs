@@ -10,9 +10,11 @@ use serde::{Deserialize, Serialize};
 
 mod blend_tree_1d;
 mod blend_tree_3d;
+mod layers_3d;
 pub mod legacy;
 mod override_layer_2d;
 mod sub_state_machine_2d;
+pub use layers_3d::{AnimatorLayer3D, AnimatorMask3D, LayerBlendMode3D, validate_layers_3d};
 pub use override_layer_2d::OverrideLayer2D;
 pub use sub_state_machine_2d::*;
 mod blend_tree_2d_directional;
@@ -463,43 +465,11 @@ impl AnimatorController {
     }
 
     pub(crate) fn take_matching_transition_where(&mut self, exit_pending: impl Fn(f32) -> bool, source_matches: impl Fn(usize, &AnimatorTransition, &str) -> bool) -> Option<usize> {
-        let cur = &self.current_state;
-        let mut fired_idx: Option<usize> = None;
-        let mut consume_trigger_idx: Option<usize> = None;
-
-        for (i, tr) in self.transitions.iter().enumerate() {
-            if !source_matches(i, tr, cur) {
-                continue;
-            }
-            if tr.has_exit_time && exit_pending(tr.exit_time) {
-                continue;
-            }
-            match &tr.condition {
-                None => {
-                    if tr.has_exit_time {
-                        fired_idx = Some(i);
-                        break;
-                    }
-                }
-                Some(c) => {
-                    if let Some((param_idx, param)) = self.parameters.iter().enumerate().find(|(_, p)| p.name == c.param)
-                        && Self::eval_condition(&param.value, c)
-                    {
-                        if matches!(param.value, AnimatorParamValue::Trigger(true)) {
-                            consume_trigger_idx = Some(param_idx);
-                        }
-                        fired_idx = Some(i);
-                        break;
-                    }
-                }
-            }
-        }
-
+        let (fired_idx, consume_trigger_idx) = match_transition_where(&self.current_state, &self.transitions, &self.parameters, exit_pending, source_matches)?;
         if let Some(idx) = consume_trigger_idx {
             self.parameters[idx].value = AnimatorParamValue::Trigger(false);
         }
-
-        fired_idx
+        Some(fired_idx)
     }
 
     pub fn advance(&mut self, dt: f32, tr: Option<&mut LocalTransform>) -> Option<(String, f32)> {
@@ -566,3 +536,52 @@ impl AnimatorController {
         }
     }
 }
+
+/// Find the first matching transition without consuming triggers.
+/// Returns `(transition_index, optional_trigger_param_index)`.
+pub(crate) fn match_transition(
+    current_state: &str,
+    transitions: &[AnimatorTransition],
+    parameters: &[AnimatorParam],
+    exit_pending: impl Fn(f32) -> bool,
+) -> Option<(usize, Option<usize>)> {
+    match_transition_where(current_state, transitions, parameters, exit_pending, |_, tr, cur| {
+        tr.from_state == cur || (tr.from_state == "Any State" && tr.to_state != cur)
+    })
+}
+
+fn match_transition_where(
+    cur: &str,
+    transitions: &[AnimatorTransition],
+    parameters: &[AnimatorParam],
+    exit_pending: impl Fn(f32) -> bool,
+    source_matches: impl Fn(usize, &AnimatorTransition, &str) -> bool,
+) -> Option<(usize, Option<usize>)> {
+    for (i, tr) in transitions.iter().enumerate() {
+        if !source_matches(i, tr, cur) {
+            continue;
+        }
+        if tr.has_exit_time && exit_pending(tr.exit_time) {
+            continue;
+        }
+        match &tr.condition {
+            None => {
+                if tr.has_exit_time {
+                    return Some((i, None));
+                }
+            }
+            Some(c) => {
+                if let Some((param_idx, param)) = parameters.iter().enumerate().find(|(_, p)| p.name == c.param)
+                    && AnimatorController::eval_condition(&param.value, c)
+                {
+                    let consume = matches!(param.value, AnimatorParamValue::Trigger(true)).then_some(param_idx);
+                    return Some((i, consume));
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod layers_3d_tests;
