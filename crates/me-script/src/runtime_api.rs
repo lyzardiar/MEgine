@@ -94,6 +94,13 @@ pub(crate) fn next_animation_run() -> u64 {
         .expect("animation replay ticket space exhausted")
 }
 
+/// Target bone identifier supplied by scripts for ragdoll impulses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScriptRagdollBone {
+    Index(usize),
+    Name(String),
+}
+
 pub enum ScriptRuntimeCommand {
     #[cfg(feature = "navigation")]
     SetAgentDestination3D { goal: [f32; 3], options: me_nav::NavQueryOptions3D },
@@ -105,6 +112,9 @@ pub enum ScriptRuntimeCommand {
     ClearOneWayPassThrough2D,
     CollisionMask3D(u32),
     MoveCharacter3D([f32; 3]),
+    EnableRagdoll3D,
+    DisableRagdoll3D { blend_duration: Option<f32> },
+    ApplyRagdollImpulse3D { bone: ScriptRagdollBone, impulse: [f32; 3], world_point: Option<[f32; 3]> },
     SpotLight { inner: f32, outer: f32, color: [f32; 3] },
     FixedJointEnabled(bool),
     FixedJointConnectedBody(Option<(Entity, u64)>),

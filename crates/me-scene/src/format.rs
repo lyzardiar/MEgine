@@ -84,6 +84,7 @@ mod drag_drop;
 pub(crate) mod font;
 mod joints_2d;
 mod joints_3d;
+mod ragdoll_3d;
 pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
 pub(crate) mod relative_joint_2d;
 pub use relative_joint_2d::{RelativeJointNumericField, SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D};
@@ -377,6 +378,8 @@ pub struct EntityRecord {
     pub particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rig_3d: Option<crate::SerializedRig3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ragdoll_3d: Option<crate::Ragdoll3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navmesh_obstacle_3d: Option<crate::NavMeshObstacle3D>,
 }

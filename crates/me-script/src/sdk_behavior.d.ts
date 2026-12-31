@@ -489,6 +489,9 @@ export interface ScriptHostApi {
   hasNativeComponent(target: EntityId | null, kind: ScriptNativeComponentType): boolean;
   /** Native. Stage world-space displacement for an enabled kinematic character. Requests add up before the next fixed step. */
   moveCharacter3D(target: EntityId | null, displacement: Readonly<ScriptVec3>): void;
+  enableRagdoll(target?: EntityId | null): void;
+  disableRagdoll(target: EntityId | null, blendDuration?: number): void;
+  applyRagdollImpulse(target: EntityId | null, bone: string | number, impulse: Readonly<ScriptVec3>, worldPoint?: Readonly<ScriptVec3>): void;
   /** Native. Read the translation and grounding from the last fixed step. Omit the target for the callback owner. */
   getCharacterMovement3D(target?: EntityId | null): ScriptCharacterMovement3D | null;
   getInput(): ScriptInputSample;
@@ -767,6 +770,11 @@ export interface ScriptContext extends ScriptHostApi {
   setCollisionMask3D(mask: number): void;
   moveCharacter3D(displacement: Readonly<ScriptVec3>): void;
   moveCharacter3D(target: EntityId | null, displacement: Readonly<ScriptVec3>): void;
+  enableRagdoll(target?: EntityId | null): void;
+  disableRagdoll(blendDuration?: number): void;
+  disableRagdoll(target: EntityId | null, blendDuration?: number): void;
+  applyRagdollImpulse(bone: string | number, impulse: Readonly<ScriptVec3>, worldPoint?: Readonly<ScriptVec3>): void;
+  applyRagdollImpulse(target: EntityId | null, bone: string | number, impulse: Readonly<ScriptVec3>, worldPoint?: Readonly<ScriptVec3>): void;
   setSpotLight(target: EntityId | null, light: { innerAngleDeg: number; outerAngleDeg: number; color: [number, number, number] }): void;
   setCollisionMask3D(target: EntityId | null, mask: number): void;
   getDragSource(target?: EntityId | null): DragSourceState | null;
