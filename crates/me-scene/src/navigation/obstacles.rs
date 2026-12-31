@@ -3,12 +3,16 @@ use std::{collections::BTreeMap, sync::Arc};
 use bevy_ecs::prelude::Resource;
 use me_app::Time;
 use me_base::Vec3;
+use me_base::nav_types::DEFAULT_NAV_AGENT_TYPE_ID;
 use me_ecs::{Entity, World};
 use me_nav::{NavCarveObstacle3D, NavCarveSettings3D, NavCarveShape3D, NavMeshCarver3D};
 
 use crate::{NavMeshObstacle3D, NavObstacleShape3D};
 
-use super::{NavMesh3D, NavMeshRegistry3D, NavObstacle3D, registry::{PublishedNavigation3D, publish_navigation}};
+use super::{
+    NavMesh3D, NavMeshRegistry3D, NavObstacle3D,
+    registry::{PublishedNavigation3D, publish_navigation},
+};
 
 #[derive(Clone, Default)]
 pub(super) struct ObstacleSnapshot {
@@ -46,11 +50,13 @@ impl RuntimeObstacles {
     }
 }
 
-#[derive(Resource)]
-pub(super) struct NavMeshCarverState {
+struct NavMeshCarverEntry {
     base: Arc<NavMesh3D>,
     carver: NavMeshCarver3D,
 }
+
+#[derive(Default, Resource)]
+pub(super) struct NavMeshCarverStates(BTreeMap<u32, NavMeshCarverEntry>);
 
 /// Registers or moves a world-space navigation obstacle using a caller-owned ID.
 /// Returns true when valid bounds changed the current overlay.
@@ -111,71 +117,134 @@ pub(super) fn refresh_authored_obstacles(world: &mut World) {
     sync_carve_mesh(world, dt);
 }
 
+fn loaded_bases(world: &World) -> Vec<(u32, Arc<NavMesh3D>)> {
+    let Some(registry) = world.get_resource::<NavMeshRegistry3D>() else { return Vec::new(); };
+    let mut bases = Vec::new();
+    if let Some(mesh) = &registry.loaded_mesh {
+        bases.push((DEFAULT_NAV_AGENT_TYPE_ID, mesh.clone()));
+    }
+    for (&id, slot) in &registry.slots {
+        if id != DEFAULT_NAV_AGENT_TYPE_ID
+            && let Some(mesh) = &slot.loaded_mesh
+        {
+            bases.push((id, mesh.clone()));
+        }
+    }
+    bases
+}
+
 pub(super) fn sync_carve_mesh(world: &mut World, dt_secs: f32) {
-    let Some(base) = world.get_resource::<NavMeshRegistry3D>().and_then(|r| r.loaded_mesh.clone()) else {
+    let bases = loaded_bases(world);
+    if bases.is_empty() {
         drop_carver_state(world);
-        clear_carved_snapshot(world);
+        clear_all_carved_snapshots(world);
         return;
-    };
+    }
     let (has_carve, carve_list) = {
         let Some(registry) = world.get_resource::<NavMeshRegistry3D>() else { return; };
         (registry.obstacles.has_carve(), registry.obstacles.carve_list())
     };
-    if !has_carve && !world.contains_resource::<NavMeshCarverState>() {
+    if !has_carve && !world.contains_resource::<NavMeshCarverStates>() {
         return;
     }
-    let needs_reset = world.get_resource::<NavMeshCarverState>().is_none_or(|state| !Arc::ptr_eq(&state.base, &base));
-    if needs_reset {
-        if !has_carve {
-            drop_carver_state(world);
-            clear_carved_snapshot(world);
-            return;
+    let mut states = world.remove_resource::<NavMeshCarverStates>().unwrap_or_default();
+    let live_ids: BTreeMap<u32, Arc<NavMesh3D>> = bases.into_iter().collect();
+    states.0.retain(|id, _| live_ids.contains_key(id));
+    let mut updates: Vec<(u32, Option<Arc<NavMesh3D>>)> = Vec::new();
+    for (&agent_type_id, base) in &live_ids {
+        let needs_reset = states.0.get(&agent_type_id).is_none_or(|state| !Arc::ptr_eq(&state.base, base));
+        if needs_reset {
+            if !has_carve {
+                states.0.remove(&agent_type_id);
+                updates.push((agent_type_id, None));
+                continue;
+            }
+            let carver = NavMeshCarver3D::with_runtime_mesh((**base).clone(), NavCarveSettings3D::default());
+            states.0.insert(agent_type_id, NavMeshCarverEntry { base: base.clone(), carver });
         }
-        let carver = NavMeshCarver3D::with_runtime_mesh((*base).clone(), NavCarveSettings3D::default());
-        world.insert_resource(NavMeshCarverState { base: base.clone(), carver });
+        let state = states.0.get_mut(&agent_type_id).expect("carver entry present");
+        if state.carver.update(&carve_list, dt_secs) {
+            let carved = (state.carver.active_count() > 0).then(|| Arc::new(state.carver.mesh().clone()));
+            updates.push((agent_type_id, carved));
+        }
     }
-    let (changed, next_mesh) = {
-        let mut state = world.resource_mut::<NavMeshCarverState>();
-        let updated = state.carver.update(&carve_list, dt_secs);
-        let mesh = if !updated {
-            None
-        } else if state.carver.active_count() == 0 {
-            Some(None)
-        } else {
-            Some(Some(Arc::new(state.carver.mesh().clone())))
-        };
-        (updated, mesh)
-    };
-    if !has_carve {
-        drop_carver_state(world);
+    if has_carve && !states.0.is_empty() {
+        world.insert_resource(states);
     }
-    if changed {
-        let carved = next_mesh.flatten();
-        let mut registry = world.resource_mut::<NavMeshRegistry3D>();
-        registry.obstacles.snapshot.revision = registry.obstacles.snapshot.revision.checked_add(1).expect("navigation obstacle revision exhausted");
-        registry.obstacles.snapshot.carved_mesh = carved;
-        if world.contains_resource::<PublishedNavigation3D>() { publish_navigation(world); }
+    let mut any_changed = false;
+    if let Some(mut registry) = world.get_resource_mut::<NavMeshRegistry3D>() {
+        // Clear carved meshes for slots that are no longer loaded.
+        if !live_ids.contains_key(&DEFAULT_NAV_AGENT_TYPE_ID) && registry.obstacles.snapshot.carved_mesh.take().is_some() {
+            registry.obstacles.snapshot.revision = registry.obstacles.snapshot.revision.checked_add(1).expect("navigation obstacle revision exhausted");
+            any_changed = true;
+        }
+        let secondary_ids: Vec<u32> = registry.slots.keys().copied().filter(|&id| id != DEFAULT_NAV_AGENT_TYPE_ID).collect();
+        for id in secondary_ids {
+            if !live_ids.contains_key(&id)
+                && let Some(slot) = registry.slots.get_mut(&id)
+                && slot.obstacles.snapshot.carved_mesh.take().is_some()
+            {
+                slot.obstacles.snapshot.revision = slot.obstacles.snapshot.revision.checked_add(1).expect("navigation obstacle revision exhausted");
+                any_changed = true;
+            }
+        }
+        for (agent_type_id, carved) in updates {
+            let snap = if agent_type_id == DEFAULT_NAV_AGENT_TYPE_ID {
+                &mut registry.obstacles.snapshot
+            } else if let Some(slot) = registry.slots.get_mut(&agent_type_id) {
+                &mut slot.obstacles.snapshot
+            } else {
+                continue;
+            };
+            if snap.carved_mesh.is_none() && carved.is_none() {
+                continue;
+            }
+            snap.revision = snap.revision.checked_add(1).expect("navigation obstacle revision exhausted");
+            snap.carved_mesh = carved;
+            any_changed = true;
+        }
+        if any_changed {
+            registry.sync_primary_mirror();
+        }
+    }
+    if any_changed && world.contains_resource::<PublishedNavigation3D>() {
+        publish_navigation(world);
     }
 }
 
 pub(super) fn update_carver_polygon_area(world: &mut World, previous: &Arc<NavMesh3D>, base: Arc<NavMesh3D>, poly: u32, area: u8) {
-    let Some(mut state) = world.get_resource_mut::<NavMeshCarverState>() else { return; };
+    let Some(mut states) = world.get_resource_mut::<NavMeshCarverStates>() else { return; };
+    let Some(state) = states.0.get_mut(&DEFAULT_NAV_AGENT_TYPE_ID) else { return; };
     if !Arc::ptr_eq(&state.base, previous) { return; }
     state.base = base;
     state.carver.set_base_polygon_area(poly, area);
     let carved = (state.carver.active_count() > 0).then(|| Arc::new(state.carver.mesh().clone()));
-    world.resource_mut::<NavMeshRegistry3D>().obstacles.snapshot.carved_mesh = carved;
+    let mut registry = world.resource_mut::<NavMeshRegistry3D>();
+    registry.obstacles.snapshot.carved_mesh = carved;
+    registry.sync_primary_mirror();
 }
 
 pub(super) fn drop_carver_state(world: &mut World) {
-    world.remove_resource::<NavMeshCarverState>();
+    world.remove_resource::<NavMeshCarverStates>();
 }
 
-fn clear_carved_snapshot(world: &mut World) {
+fn clear_all_carved_snapshots(world: &mut World) {
     let Some(mut registry) = world.get_resource_mut::<NavMeshRegistry3D>() else { return; };
-    if registry.obstacles.snapshot.carved_mesh.take().is_none() { return; }
-    registry.obstacles.snapshot.revision = registry.obstacles.snapshot.revision.checked_add(1).expect("navigation obstacle revision exhausted");
-    if world.contains_resource::<PublishedNavigation3D>() { publish_navigation(world); }
+    let mut changed = false;
+    if registry.obstacles.snapshot.carved_mesh.take().is_some() {
+        registry.obstacles.snapshot.revision = registry.obstacles.snapshot.revision.checked_add(1).expect("navigation obstacle revision exhausted");
+        changed = true;
+    }
+    for (&id, slot) in registry.slots.iter_mut() {
+        if id != DEFAULT_NAV_AGENT_TYPE_ID && slot.obstacles.snapshot.carved_mesh.take().is_some() {
+            slot.obstacles.snapshot.revision = slot.obstacles.snapshot.revision.checked_add(1).expect("navigation obstacle revision exhausted");
+            changed = true;
+        }
+    }
+    if changed {
+        registry.sync_primary_mirror();
+        if world.contains_resource::<PublishedNavigation3D>() { publish_navigation(world); }
+    }
 }
 
 pub(super) fn clear_authored_obstacles(world: &mut World) {
@@ -216,11 +285,7 @@ fn world_carve_shape(world: &World, entity: Entity, obstacle: NavMeshObstacle3D)
     let center = affine.transform_point3(Vec3::from_array(obstacle.center)).to_array();
     let shape = match obstacle.shape {
         NavObstacleShape3D::Box => {
-            let yaw_radians = if sx > 1e-6 {
-                (-matrix.x_axis.z).atan2(matrix.x_axis.x)
-            } else {
-                matrix.z_axis.x.atan2(matrix.z_axis.z)
-            };
+            let yaw_radians = if sx > 1e-6 { (-matrix.x_axis.z).atan2(matrix.x_axis.x) } else { matrix.z_axis.x.atan2(matrix.z_axis.z) };
             NavCarveShape3D::Box {
                 center,
                 half_extents: [obstacle.size[0] * 0.5 * sx, obstacle.size[1] * 0.5 * sy, obstacle.size[2] * 0.5 * sz],
@@ -239,11 +304,31 @@ fn world_carve_shape(world: &World, entity: Entity, obstacle: NavMeshObstacle3D)
 
 fn update(world: &mut World, change: impl FnOnce(&mut RuntimeObstacles) -> bool) -> bool {
     let Some(mut registry) = world.get_resource_mut::<NavMeshRegistry3D>() else { return false; };
-    let obstacles = &mut registry.obstacles;
-    if !change(obstacles) { return false; }
-    obstacles.snapshot.revision = obstacles.snapshot.revision.checked_add(1).expect("navigation obstacle revision exhausted");
-    obstacles.snapshot.bounds = obstacles.manual.values().chain(obstacles.authored.values()).copied().collect();
-    let snapshot = obstacles.snapshot.clone();
-    if let Some(mut published) = world.get_resource_mut::<PublishedNavigation3D>() { published.obstacles = snapshot; }
+    if !change(&mut registry.obstacles) { return false; }
+    let max_rev = registry.slots.values()
+        .map(|slot| slot.obstacles.snapshot.revision)
+        .fold(registry.obstacles.snapshot.revision, u64::max);
+    let next_rev = max_rev.checked_add(1).expect("navigation obstacle revision exhausted");
+    registry.obstacles.snapshot.revision = next_rev;
+    registry.obstacles.snapshot.bounds = registry.obstacles.manual.values().chain(registry.obstacles.authored.values()).copied().collect();
+    let bounds = registry.obstacles.snapshot.bounds.clone();
+    let primary_snap = registry.obstacles.snapshot.clone();
+    for (&id, slot) in registry.slots.iter_mut() {
+        if id == DEFAULT_NAV_AGENT_TYPE_ID { continue; }
+        slot.obstacles.snapshot.revision = next_rev;
+        slot.obstacles.snapshot.bounds = bounds.clone();
+    }
+    registry.sync_primary_mirror();
+    if let Some(mut published) = world.get_resource_mut::<PublishedNavigation3D>() {
+        let primary_carved = primary_snap.carved_mesh.clone();
+        published.obstacles = primary_snap;
+        for (&id, slot) in published.slots.iter_mut() {
+            slot.obstacles.revision = next_rev;
+            slot.obstacles.bounds = bounds.clone();
+            if id == DEFAULT_NAV_AGENT_TYPE_ID {
+                slot.obstacles.carved_mesh = primary_carved.clone();
+            }
+        }
+    }
     true
 }

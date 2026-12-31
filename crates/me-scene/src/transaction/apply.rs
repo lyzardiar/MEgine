@@ -8,7 +8,7 @@ use super::{
     composite_2d_transaction, decals, entity_from_bits, get_grid, get_tilemap, joint_3d_transaction,
     light3d, lighting_transaction, lod_group_transaction, mesh_textures, nav_3d,
     particle_2d_transaction, particle_3d, physics_3d_transaction, physics_material_2d,
-    prefab_transaction, ragdoll_3d, script_transaction, sorting_group_transaction, spot_light,
+    post_process_volume, prefab_transaction, ragdoll_3d, script_transaction, sorting_group_transaction, spot_light,
     sprite_ik_transaction, sprite_shape_transaction, sprite_skin_2d_transaction,
     tilemap_transaction, trail_2d_transaction,
 };
@@ -134,6 +134,7 @@ pub(super) fn apply_single_op(
         SceneOp::SetNavAgent3D { entity_bits, agent } => nav_3d::apply_agent(world, *entity_bits, *agent),
         SceneOp::SetRagdoll3D { entity_bits, ragdoll } => ragdoll_3d::apply(world, *entity_bits, ragdoll.as_deref()),
         SceneOp::SetDecalProjector { entity_bits, decal } => decals::apply(world, *entity_bits, decal.as_deref()),
+        SceneOp::SetPostProcessVolume3D { entity_bits, volume } => post_process_volume::apply(world, *entity_bits, volume.as_deref()),
         SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SpawnSpriteShape2D { local, sibling_index } => Ok(sprite_shape_transaction::spawn(world, *local, *sibling_index, spawned)),
         SceneOp::AddSpriteShape2D { entity_bits } => sprite_shape_transaction::Edit::Add.apply(world, *entity_bits),

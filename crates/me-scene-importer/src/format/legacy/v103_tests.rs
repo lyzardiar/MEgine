@@ -4,7 +4,7 @@ fn assert_mscene103_upgrade(bytes: &[u8]) -> SceneAsset {
     assert!(bytes.starts_with(b"MSCEN103"));
     let mut diagnostics = SceneLoadDiagnostics::default();
     let scene = decode_scene_bin_with_diagnostics(bytes, &mut diagnostics).unwrap();
-    assert_eq!(scene.schema_version, 104);
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     assert_eq!(diagnostics.source_schema_version, 103);
     assert!(diagnostics.upgraded_from_legacy());
     assert_eq!(scene.name, "Timeline archive");
@@ -37,7 +37,7 @@ fn assert_mscene103_upgrade(bytes: &[u8]) -> SceneAsset {
     assert!(preview.iter().all(|row| row.unsupported_mesh_components));
 
     let current = encode_scene_bin(&scene).unwrap();
-    assert!(current.starts_with(b"MSCEN104"));
+    assert!(current.starts_with(SCENE_BIN_MAGIC));
     assert_eq!(me_scene::format::decode_scene_bin(&current).unwrap(), scene);
     scene
 }
@@ -106,7 +106,7 @@ fn mscene103_ron_defaults_timeline_key_curves() {
     let mut diagnostics = SceneLoadDiagnostics::default();
     let scene = decode_scene_ron_with_diagnostics(text, &mut diagnostics).unwrap();
     assert_eq!(diagnostics.source_schema_version, 103);
-    assert_eq!(scene.schema_version, 104);
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     let timeline = scene.entities[0].timeline_player.as_ref().unwrap();
     assert_eq!(timeline.curve_mode, me_anim::CurveInterpMode::Linear);
     assert_eq!(timeline.translation_keys, [(0.5, [1.0, 2.0, 3.0])]);

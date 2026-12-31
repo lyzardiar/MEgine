@@ -66,7 +66,7 @@ fn animator_v103_binary_migrates_base_override_and_3d_layer_states() {
     assert_upgraded_graphs(&scene, &diagnostics, &expected);
     assert_eq!(read_binary_scene_preview(&bytes, 2, || false).unwrap().len(), 2);
     let current = encode_scene_bin(&scene).unwrap();
-    assert!(current.starts_with(b"MSCEN104"));
+    assert!(current.starts_with(SCENE_BIN_MAGIC));
     assert_eq!(me_scene::format::decode_scene_bin(&current).unwrap(), scene);
 }
 
@@ -92,7 +92,7 @@ fn animator_v103_cartesian_requires_current_binary_layout() {
     assert!(SerializedAnimatorControllerV101::try_from(graph.clone()).is_err());
     let scene = scene_with_controllers(SCENE_SCHEMA_VERSION, [graph]);
     let current = encode_scene_bin(&scene).unwrap();
-    assert!(current.starts_with(b"MSCEN104"));
+    assert!(current.starts_with(SCENE_BIN_MAGIC));
     assert_eq!(me_scene::format::decode_scene_bin(&current).unwrap().entities[0].animator_controller, scene.entities[0].animator_controller);
 
     let [mut graph_2d, mut graph_3d] = nested_controller_fixtures();

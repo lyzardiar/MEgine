@@ -9,8 +9,8 @@ archived_scene!(NavEntityV63, NavSceneV63, UiImageBeforeGradient, SerializedAudi
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
     ui_virtual_list: Option<crate::SerializedUiVirtualList>,
-    navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
-    nav_agent_3d: Option<crate::SerializedNavAgent3D>,
+    navmesh_surface_3d: Option<super::v104::NavMeshSurface3DV104>,
+    nav_agent_3d: Option<super::v104::NavAgent3DV104>,
     line_renderer_2d: Option<LineRenderer2D>);
 
 archived_scene!(IkEntityV63, IkSceneV63, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, None,
@@ -36,7 +36,7 @@ fn archive_migrates_both_mscene63_parent_layouts() {
     let nav_scene = NavSceneV63 {
         schema_version: 63, name: "Nav".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         audio_startup_snapshot: None, entities: vec![NavEntityV63 { stable_id: 1, line_renderer_2d: Some(line.clone()),
-            navmesh_surface_3d: Some(surface.clone()), nav_agent_3d: Some(agent), ..Default::default() }],
+            navmesh_surface_3d: Some(surface.clone().into()), nav_agent_3d: Some(agent.into()), ..Default::default() }],
     };
     let ik_scene = IkSceneV63 {
         schema_version: 63, name: "IK".into(), physics_2d: Default::default(), physics_3d: Default::default(),

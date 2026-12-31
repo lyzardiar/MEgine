@@ -170,6 +170,7 @@ impl BaseEntityRecord {
             tilemap_collider_2d_material_path: String::new(),
             canvas_renderer: None,
             rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None, render_target_layers_3d: None,
+            post_process_volume_3d: None,
             ui_safe_area: None, ui_tooltip: None,
         }
     }

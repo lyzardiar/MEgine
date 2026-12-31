@@ -15,13 +15,15 @@ archived_scene!(NavEntityV62, NavSceneV62, UiImageBeforeGradient, SerializedAudi
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
     ui_virtual_list: Option<crate::SerializedUiVirtualList>,
-    navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
-    nav_agent_3d: Option<crate::SerializedNavAgent3D>);
+    navmesh_surface_3d: Option<super::v104::NavMeshSurface3DV104>,
+    nav_agent_3d: Option<super::v104::NavAgent3DV104>);
 
 macro_rules! take_legacy_entity_field {
     ($entity:ident, timeline_player) => { $entity.timeline_player.take().map(Into::into) };
     ($entity:ident, animator_controller) => { $entity.animator_controller.take().map(Into::into) };
     ($entity:ident, navmesh_obstacle_3d) => { $entity.navmesh_obstacle_3d.take().map(Into::into) };
+    ($entity:ident, navmesh_surface_3d) => { $entity.navmesh_surface_3d.take().map(Into::into) };
+    ($entity:ident, nav_agent_3d) => { $entity.nav_agent_3d.take().map(Into::into) };
     ($entity:ident, $field:ident) => { std::mem::take(&mut $entity.$field) };
 }
 pub(super) use take_legacy_entity_field;
@@ -78,7 +80,7 @@ fn archive_migrates_both_mscene62_parent_layouts() {
     };
     let nav_scene = NavSceneV62 {
         schema_version: 62, name: "Nav".into(), physics_2d: Default::default(), physics_3d: Default::default(),
-        audio_startup_snapshot: None, entities: vec![NavEntityV62 { stable_id: 1, nav_agent_3d: Some(nav), ..Default::default() }],
+        audio_startup_snapshot: None, entities: vec![NavEntityV62 { stable_id: 1, nav_agent_3d: Some(nav.into()), ..Default::default() }],
     };
     let decode = |payload: &[u8]| {
         let mut bytes = b"MSCENE62".to_vec();

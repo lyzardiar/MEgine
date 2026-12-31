@@ -12,8 +12,8 @@ macro_rules! raw_image_scene {
             ui_virtual_list: Option<crate::SerializedUiVirtualList>,
             line_renderer_2d: Option<LineRenderer2D>,
             sprite_ik_2d: Option<SerializedSpriteIk2D>,
-            navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
-            nav_agent_3d: Option<crate::SerializedNavAgent3D>,
+            navmesh_surface_3d: Option<super::v104::NavMeshSurface3DV104>,
+            nav_agent_3d: Option<super::v104::NavAgent3DV104>,
             ui_event_trigger: Option<crate::SerializedUiEventTrigger>,
             surface_effector_2d: Option<me_physics::SurfaceEffector2D>,
             ui_raw_image: Option<crate::UiRawImage> $(, $extra: $ty)*);

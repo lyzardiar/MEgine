@@ -16,14 +16,19 @@ mod link_tests;
 mod dynamic_tests;
 #[cfg(all(test, feature = "ron-format", not(target_arch = "wasm32")))]
 mod area_asset_tests;
+#[cfg(test)]
+mod multi_agent_tests;
 
 pub use agent::*;
-pub use bake::{BakeSceneNavMeshError, bake_scene_navmesh_3d, bake_scene_navmesh_revision_3d, repair_scene_navmesh_3d};
+pub use bake::{BakeSceneNavMeshError, bake_scene_navmesh_3d, bake_scene_navmesh_revision_3d,
+    bake_scene_navmesh_revision_with_settings_3d, bake_scene_navmesh_with_settings_3d,
+    repair_scene_navmesh_3d, resolve_surface_bake_settings_3d};
 pub use geometry::{NavGeometryWarning, NavGeometryWarningKind, StaticNavGeometry3D, collect_static_nav_geometry_3d, collect_visible_nav_geometry_3d};
 pub use links::{NAV_LINK_QUERY_EXTENTS_3D, NavMeshLink3D, NavMeshLinkDiagnostic3D, NavMeshLinkStatus3D, SerializedNavMeshLink3D,
     published_navmesh_link_diagnostic_3d, resolve_navmesh_link_3d};
 pub use obstacles::{remove_nav_carve_obstacle_3d, remove_nav_obstacle_3d, set_nav_carve_obstacle_3d, set_nav_obstacle_3d};
 pub use registry::*;
+pub use me_base::nav_types::{DEFAULT_NAV_AGENT_TYPE_ID, MAX_NAV_AGENT_TYPES, NavMeshAgentType};
 pub use me_nav::{NAV_AREA_COUNT_3D, NavAreaFilter3D, NavAvoidanceSettings3D, NavBakeSettings3D, NavCarveObstacle3D, NavCarveSettings3D, NavCarveShape3D, NavLinkDirection3D, NavLinkEdge3D, NavLinkSpan3D, NavMesh3D, NavObstacle3D, NavPathResult3D, NavPathStatus3D, NavProjection3D, NavQueryOptions3D};
 
 use bevy_ecs::{prelude::Component, schedule::{IntoScheduleConfigs, common_conditions::any_with_component}};
@@ -41,10 +46,20 @@ pub struct NavMeshSurface3D {
     pub settings: NavBakeSettings3D,
     pub asset_guid: Option<AssetGuid>,
     pub asset_path: String,
+    #[serde(default)]
+    pub agent_type_id: u32,
 }
 
 impl Default for NavMeshSurface3D {
-    fn default() -> Self { Self { enabled: true, settings: NavBakeSettings3D::default(), asset_guid: None, asset_path: String::new() } }
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            settings: NavBakeSettings3D::default(),
+            asset_guid: None,
+            asset_path: String::new(),
+            agent_type_id: me_base::nav_types::DEFAULT_NAV_AGENT_TYPE_ID,
+        }
+    }
 }
 
 pub type SerializedNavMeshSurface3D = NavMeshSurface3D;

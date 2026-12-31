@@ -57,8 +57,8 @@ fn nested_reference_repair_preserves_required_targets_and_clears_optional_physic
     });
     owner.composite_member_2d = Some(SerializedCompositeMember2D { group: me_physics::SerializedBodyBinding::Entity(2) });
     owner.lod_group = Some(SerializedLodGroup {
-        local_center: [0.0; 3], local_diameter: 1.0,
-        levels: vec![SerializedLodLevel { min_screen_height: 0.1, members: vec![SerializedLodMemberRef::Entity(2)] }],
+        local_center: [0.0; 3], local_diameter: 1.0, fade_mode: me_scene::format::SerializedLodFadeMode::None,
+        levels: vec![SerializedLodLevel { min_screen_height: 0.1, members: vec![SerializedLodMemberRef::Entity(2)], fade_transition_width: 0.0 }],
     });
     let parent = source(&scratch.0, "Parent", &prefab("Parent", vec![owner, record(2, Some(1))]));
     let mut workspace = NestedPrefabWorkspace::open(&scratch.0, &parent).unwrap();

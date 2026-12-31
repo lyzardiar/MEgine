@@ -3,24 +3,56 @@
 use crate::record_keys::{record_id, scene_record_id};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
-use me_render::{LodGroup, LodLevel, LodMemberRef};
+use me_render::{LodFadeMode, LodGroup, LodLevel, LodMemberRef};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const LEVELS: &str = "lod_group.levels";
 
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize,
+    RkyvDeserialize,
+)]
+pub enum SerializedLodFadeMode {
+    #[default]
+    None,
+    CrossFade,
+}
+
+impl From<LodFadeMode> for SerializedLodFadeMode {
+    fn from(mode: LodFadeMode) -> Self {
+        match mode {
+            LodFadeMode::None => Self::None,
+            LodFadeMode::CrossFade => Self::CrossFade,
+        }
+    }
+}
+
+impl From<SerializedLodFadeMode> for LodFadeMode {
+    fn from(mode: SerializedLodFadeMode) -> Self {
+        match mode {
+            SerializedLodFadeMode::None => Self::None,
+            SerializedLodFadeMode::CrossFade => Self::CrossFade,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct SerializedLodGroup {
     pub local_center: [f32; 3],
     pub local_diameter: f32,
     pub levels: Vec<SerializedLodLevel>,
+    #[serde(default)]
+    pub fade_mode: SerializedLodFadeMode,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct SerializedLodLevel {
     pub min_screen_height: f32,
     pub members: Vec<SerializedLodMemberRef>,
+    #[serde(default)]
+    pub fade_transition_width: f32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
@@ -56,9 +88,18 @@ pub(super) fn capture(world: &World, group: &LodGroup, target_id: impl Fn(Entity
             LodMemberRef::Resolved { entity, stable_id } => target_id(entity).filter(|_| live_target(world, entity, stable_id))
                 .map_or(SerializedLodMemberRef::Missing(stable_id), SerializedLodMemberRef::Entity),
         }).collect();
-        SerializedLodLevel { min_screen_height: level.min_screen_height, members }
+        SerializedLodLevel {
+            min_screen_height: level.min_screen_height,
+            members,
+            fade_transition_width: level.fade_transition_width,
+        }
     }).collect();
-    SerializedLodGroup { local_center: group.local_center, local_diameter: group.local_diameter, levels }
+    SerializedLodGroup {
+        local_center: group.local_center,
+        local_diameter: group.local_diameter,
+        levels,
+        fade_mode: group.fade_mode.into(),
+    }
 }
 
 pub(super) fn resolve(group: &SerializedLodGroup, target: impl Fn(u64) -> Option<(Entity, u64)>, missing_id: impl Fn(u64) -> u64) -> LodGroup {
@@ -68,9 +109,18 @@ pub(super) fn resolve(group: &SerializedLodGroup, target: impl Fn(u64) -> Option
             SerializedLodMemberRef::Entity(id) => target(id).map_or_else(|| LodMemberRef::Missing(missing_id(id)),
                 |(entity, stable_id)| LodMemberRef::Resolved { entity, stable_id }),
         }).collect();
-        LodLevel { min_screen_height: level.min_screen_height, members }
+        LodLevel {
+            min_screen_height: level.min_screen_height,
+            members,
+            fade_transition_width: level.fade_transition_width,
+        }
     }).collect();
-    LodGroup { local_center: group.local_center, local_diameter: group.local_diameter, levels }
+    LodGroup {
+        local_center: group.local_center,
+        local_diameter: group.local_diameter,
+        levels,
+        fade_mode: group.fade_mode.into(),
+    }
 }
 
 pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>) {

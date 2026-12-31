@@ -175,12 +175,32 @@ impl ScriptHostAdapter for SceneScriptHost {
     }
 
     #[cfg(feature = "navigation")]
+    fn navigation_meshes(&self, world: &World) -> std::collections::BTreeMap<u32, std::sync::Arc<me_nav::NavMesh3D>> {
+        crate::navigation::registry::published_navigation(world)
+            .slots
+            .into_iter()
+            .filter_map(|(id, slot)| Some((id, slot.mesh?)))
+            .collect()
+    }
+
+    #[cfg(feature = "navigation")]
+    fn navigation_links_by_type(&self, world: &World) -> std::collections::BTreeMap<u32, std::sync::Arc<[me_nav::NavLinkEdge3D]>> {
+        crate::navigation::registry::published_navigation(world)
+            .slots
+            .into_iter()
+            .filter(|(_, slot)| !slot.edges.is_empty())
+            .map(|(id, slot)| (id, slot.edges))
+            .collect()
+    }
+
+    #[cfg(feature = "navigation")]
     fn navigation_agent(&self, world: &World, entity: Entity) -> Option<me_script::ScriptAgentStatus3D> {
         let agent = world.get::<crate::NavAgent3D>(entity)?;
         let runtime = world.get::<crate::NavAgentRuntime3D>(entity);
         let avoidance = crate::nav_agent_avoidance_3d(world, entity)?;
         let mut status = me_script::ScriptAgentStatus3D { enabled: agent.enabled, state: crate::AgentState::Stopped, path_status: None,
-            has_path: false, velocity: [0.0; 3], speed: 0.0, remaining_distance: 0.0, destination: None, waypoint_count: 0, current_waypoint_index: 0, avoidance };
+            has_path: false, velocity: [0.0; 3], speed: 0.0, remaining_distance: 0.0, destination: None, waypoint_count: 0,
+            current_waypoint_index: 0, avoidance, agent_type_id: agent.agent_type_id };
         if let Some(runtime) = runtime {
             status.state = runtime.state;
             status.path_status = runtime.last_path_status;

@@ -220,6 +220,7 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         navmesh_obstacle_3d: world.get::<crate::NavMeshObstacle3D>(e).copied(),
         decal_projector: world.get::<me_render::DecalProjector>(e).map(super::decals::normalized),
         render_target_layers_3d: world.get::<me_render::RenderTargetLayers3D>(e).copied(),
+        post_process_volume_3d: world.get::<me_render::PostProcessVolume3D>(e).map(super::SerializedPostProcessVolume3D::from),
         one_way_platform_2d: world.get::<OneWayPlatform2D>(e).copied(),
         one_way_platform_2d_source: None,
         nav_agent_3d: world.get::<crate::NavAgent3D>(e).copied(),

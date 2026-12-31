@@ -75,7 +75,12 @@ pub(crate) mod camera_stack;
 pub(crate) mod lod_group;
 pub(crate) mod composite_2d;
 pub use composite_2d::SerializedCompositeMember2D;
-pub use lod_group::{SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef};
+pub use lod_group::{SerializedLodFadeMode, SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef};
+pub(crate) mod post_process_volume;
+pub use post_process_volume::{
+    SerializedColorGradingSettings, SerializedPostProcessVolume3D,
+    SerializedPostProcessVolumeShape, SerializedVignetteSettings,
+};
 pub(crate) mod virtual_camera;
 pub use virtual_camera::SerializedVirtualCameraRig2D;
 pub use camera_stack::{SerializedCameraStack2D, SerializedCameraStackOverlay2D};
@@ -137,7 +142,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 104;
+pub const SCENE_SCHEMA_VERSION: u32 = 105;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -394,6 +399,8 @@ pub struct EntityRecord {
     pub ui_tooltip: Option<crate::UiTooltipTrigger>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub render_target_layers_3d: Option<me_render::RenderTargetLayers3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_process_volume_3d: Option<SerializedPostProcessVolume3D>,
 }
 
 #[derive(

@@ -38,6 +38,7 @@ mod particle_3d;
 mod nav_3d;
 mod ragdoll_3d;
 mod decals;
+mod post_process_volume;
 #[path = "trail_2d_transaction.rs"]
 mod trail_2d_transaction;
 #[path = "sprite_shape_transaction.rs"]
@@ -147,6 +148,7 @@ pub enum SceneOp {
     SetNavAgent3D { entity_bits: u64, agent: Option<crate::NavAgent3D> },
     SetRagdoll3D { entity_bits: u64, ragdoll: Option<Box<crate::Ragdoll3D>> },
     SetDecalProjector { entity_bits: u64, decal: Option<Box<me_render::DecalProjector>> },
+    SetPostProcessVolume3D { entity_bits: u64, volume: Option<Box<me_render::PostProcessVolume3D>> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
     #[serde(skip)]
@@ -352,6 +354,7 @@ enum InverseOp {
     RestoreNavAgent3D(Entity, Option<crate::NavAgent3D>),
     RestoreRagdoll3D(Entity, Option<crate::Ragdoll3D>),
     RestoreDecalProjector(Entity, Option<Box<me_render::DecalProjector>>),
+    RestorePostProcessVolume3D(Entity, Option<Box<me_render::PostProcessVolume3D>>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreSpriteShape2D(Entity, Option<Box<me_render::SpriteShape2D>>),
     RestoreLineRenderer2D(Entity, Option<Box<me_render::LineRenderer2D>>),

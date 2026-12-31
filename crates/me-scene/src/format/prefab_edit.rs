@@ -136,6 +136,9 @@ pub fn apply_record_patch(
     component!(navmesh_surface_3d);
     component!(decal_projector);
     component!(render_target_layers_3d);
+    if before.post_process_volume_3d != after.post_process_volume_3d {
+        put(&mut owner, after.post_process_volume_3d.map(me_render::PostProcessVolume3D::from));
+    }
     if before.navmesh_obstacle_3d.map(crate::prefab_diff::nav_obstacle::bits) != after.navmesh_obstacle_3d.map(crate::prefab_diff::nav_obstacle::bits) {
         put(&mut owner, after.navmesh_obstacle_3d);
     }

@@ -9,8 +9,8 @@ archived_scene!(@collider [Collider2D] EntityV65, SceneV65, UiImageBeforeGradien
     ui_virtual_list: Option<crate::SerializedUiVirtualList>,
     line_renderer_2d: Option<LineRenderer2D>,
     sprite_ik_2d: Option<SerializedSpriteIk2D>,
-    navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
-    nav_agent_3d: Option<crate::SerializedNavAgent3D>);
+    navmesh_surface_3d: Option<super::v104::NavMeshSurface3DV104>,
+    nav_agent_3d: Option<super::v104::NavAgent3DV104>);
 
 archived_scene!(@collider [Collider2D] GradientEntityV66, GradientSceneV66, super::image_v82::ImageV82, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
@@ -19,8 +19,8 @@ archived_scene!(@collider [Collider2D] GradientEntityV66, GradientSceneV66, supe
     ui_virtual_list: Option<crate::SerializedUiVirtualList>,
     line_renderer_2d: Option<LineRenderer2D>,
     sprite_ik_2d: Option<SerializedSpriteIk2D>,
-    navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
-    nav_agent_3d: Option<crate::SerializedNavAgent3D>);
+    navmesh_surface_3d: Option<super::v104::NavMeshSurface3DV104>,
+    nav_agent_3d: Option<super::v104::NavAgent3DV104>);
 
 archived_scene!(@collider [Collider2D] EventEntityV66, EventSceneV66, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
@@ -29,8 +29,8 @@ archived_scene!(@collider [Collider2D] EventEntityV66, EventSceneV66, UiImageBef
     ui_virtual_list: Option<crate::SerializedUiVirtualList>,
     line_renderer_2d: Option<LineRenderer2D>,
     sprite_ik_2d: Option<SerializedSpriteIk2D>,
-    navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
-    nav_agent_3d: Option<crate::SerializedNavAgent3D>,
+    navmesh_surface_3d: Option<super::v104::NavMeshSurface3DV104>,
+    nav_agent_3d: Option<super::v104::NavAgent3DV104>,
     ui_event_trigger: Option<crate::SerializedUiEventTrigger>);
 
 pub(in crate::format) fn decode_bin_v65(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -79,7 +79,7 @@ fn canvas_event_trigger_reads_frozen_mscene65_layout() {
     let old = SceneV65 {
         schema_version: 65, name: "Before EventTrigger".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
         entities: vec![EntityV65 { stable_id: 23, collider_2d: Some(edge.clone()), ..Default::default() },
-            EntityV65 { stable_id: 27, nav_agent_3d: Some(agent.clone()), ..Default::default() }],
+            EntityV65 { stable_id: 27, nav_agent_3d: Some(agent.clone().into()), ..Default::default() }],
     };
     let mut bytes = b"MSCENE65".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());

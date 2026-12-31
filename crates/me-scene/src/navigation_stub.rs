@@ -1,6 +1,9 @@
 //! Schema-preserving navigation stubs compiled when feature `navigation` is disabled.
 
-pub use me_base::nav_types::{NavBakeError, NavBakeSettings3D, NavBakeWarning, NavLinkDirection3D};
+pub use me_base::nav_types::{
+    DEFAULT_NAV_AGENT_TYPE_ID, MAX_NAV_AGENT_TYPES, NavBakeError, NavBakeSettings3D,
+    NavBakeWarning, NavLinkDirection3D, NavMeshAgentType,
+};
 
 use bevy_ecs::prelude::Component;
 use me_app::{App, Plugin};
@@ -17,11 +20,19 @@ pub struct NavMeshSurface3D {
     pub settings: NavBakeSettings3D,
     pub asset_guid: Option<AssetGuid>,
     pub asset_path: String,
+    #[serde(default)]
+    pub agent_type_id: u32,
 }
 
 impl Default for NavMeshSurface3D {
     fn default() -> Self {
-        Self { enabled: true, settings: NavBakeSettings3D::default(), asset_guid: None, asset_path: String::new() }
+        Self {
+            enabled: true,
+            settings: NavBakeSettings3D::default(),
+            asset_guid: None,
+            asset_path: String::new(),
+            agent_type_id: DEFAULT_NAV_AGENT_TYPE_ID,
+        }
     }
 }
 
@@ -57,6 +68,8 @@ pub struct NavAgent3D {
     pub stopping_distance: f32,
     pub auto_braking: bool,
     pub base_offset: f32,
+    #[serde(default)]
+    pub agent_type_id: u32,
 }
 
 pub type SerializedNavAgent3D = NavAgent3D;
@@ -71,6 +84,7 @@ impl Default for NavAgent3D {
             stopping_distance: 0.1,
             auto_braking: true,
             base_offset: 0.0,
+            agent_type_id: DEFAULT_NAV_AGENT_TYPE_ID,
         }
     }
 }

@@ -131,6 +131,12 @@ impl PrefabVariantDocument {
         if self.schema_version < 104 && self.patches.iter().flat_map(|patch| &patch.fields).any(has_v104_animation_override) {
             self.schema_version = 104;
         }
+        if self.schema_version < 105 && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| {
+            matches!(field.key.split('.').next(), Some("post_process_volume_3d"))
+                || matches!(field.key.as_str(), "nav_agent_3d.agent_type_id" | "navmesh_surface_3d.agent_type_id" | "lod_group.fade_mode")
+        }) {
+            self.schema_version = 105;
+        }
         Ok(ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?)
     }
 

@@ -79,7 +79,7 @@ struct EntityV42 {
     ui_text_links: Option<UiTextLinks>,
     camera_stack_2d: Option<SerializedCameraStack2D>,
     aspect_ratio_fitter: Option<AspectRatioFitter>,
-    lod_group: Option<SerializedLodGroup>,
+    lod_group: Option<super::v104::SerializedLodGroupV104>,
 }
 
 #[derive(Archive, Deserialize)]
@@ -124,13 +124,13 @@ pub(in crate::format) fn decode_bin_v42(payload: &[u8]) -> Result<SceneAsset, Sc
                 ui_mask: row.ui_mask, sprite_mask_2d: row.sprite_mask_2d, ui_text_links: row.ui_text_links, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
                 sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, buoyancy_effector_2d: None, sprite_shape_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
                 timeline_player: None, animator_controller: None, collider_material_3d: None, static_mesh_3d: None, prefab_audio_tracked: false, mesh_textures: None,
-                collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None, rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None, ui_safe_area: None, ui_tooltip: None, physics_combine_3d: None, render_target_layers_3d: None,
+                collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None, rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None, ui_safe_area: None, ui_tooltip: None, physics_combine_3d: None, render_target_layers_3d: None, post_process_volume_3d: None,
                 collider_2d_material_path: String::new(), tilemap_collider_2d_material_path: String::new(),
                 canvas_renderer: None,
                 camera_stack_2d: row.camera_stack_2d,
                 ui_scrollbar: row.ui_scrollbar,
                 aspect_ratio_fitter: row.aspect_ratio_fitter,
-                lod_group: row.lod_group, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
+                lod_group: row.lod_group.map(Into::into), ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
         }).collect(),
     })
 }
@@ -139,10 +139,11 @@ pub(in crate::format) fn decode_bin_v42(payload: &[u8]) -> Result<SceneAsset, Sc
 fn text_overflow_mscene42_preserves_lod_and_authored_text() {
     let lod = SerializedLodGroup {
         local_center: [2.0, 3.0, 4.0], local_diameter: 6.0,
-        levels: vec![SerializedLodLevel { min_screen_height: 0.5, members: vec![SerializedLodMemberRef::Entity(20), SerializedLodMemberRef::Missing(30)] }],
+        levels: vec![SerializedLodLevel { min_screen_height: 0.5, members: vec![SerializedLodMemberRef::Entity(20), SerializedLodMemberRef::Missing(30)], fade_transition_width: 0.0 }],
+        fade_mode: SerializedLodFadeMode::None,
     };
     let text = UiText { text: "<link=reward>Original</link>".into(), rich_text: true, ..Default::default() };
-    let label = EntityV42 { stable_id: 10, ui_text: Some(text.clone().into()), lod_group: Some(lod.clone()), ..Default::default() };
+    let label = EntityV42 { stable_id: 10, ui_text: Some(text.clone().into()), lod_group: Some(lod.clone().into()), ..Default::default() };
     let member = EntityV42 { stable_id: 20, parent_id: Some(10), ..Default::default() };
     let scene = SceneV42 { schema_version: 42, name: "LOD archive with Canvas text".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![label, member] };
@@ -165,8 +166,8 @@ fn composite_archive_reads_the_frozen_v42_writer_with_lod_and_independent_collid
         (stable_id:1,name:"Old LOD",tag:"",translation:(0.0,0.0,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)),
     ])"#).unwrap();
     expected.entities[0].lod_group = Some(SerializedLodGroup { local_center: [0.0; 3], local_diameter: 2.0, levels: vec![
-        SerializedLodLevel { min_screen_height: 0.5, members: vec![SerializedLodMemberRef::Missing(200)] },
-    ] });
+        SerializedLodLevel { min_screen_height: 0.5, members: vec![SerializedLodMemberRef::Missing(200)], fade_transition_width: 0.0 },
+    ], fade_mode: SerializedLodFadeMode::None });
     expected.entities[0].collider_2d = Some(Collider2D { shape: ColliderShape2D::Ball { radius: 0.5 }, ..Default::default() });
     expected.entities[0].sprite = Some(SpriteRenderer { sprite_path: "Sprites/Panel.png".into(), sprite_slice_id: 9, ..Default::default() });
     expected.entities[0].camera_follow_2d = Some(SerializedCameraFollow2D {

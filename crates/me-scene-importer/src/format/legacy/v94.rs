@@ -397,7 +397,7 @@ fn prefab_v94_preserves_untracked_agent_until_the_source_is_available() {
     let link = SerializedPrefabLink { source: source.clone(), instance_root_id: 8, source_entity_id: 1, overridden_fields: Default::default() };
     let local = NavAgent3D { speed: 7.0, acceleration: 2.0, ..Default::default() };
     let old = SceneV94 { schema_version: 94, entities: vec![EntityV94 {
-        stable_id: 8, active: true, nav_agent_3d: Some(local), prefab_link: Some(link), ..Default::default()
+        stable_id: 8, active: true, nav_agent_3d: Some(local.into()), prefab_link: Some(link), ..Default::default()
     }], ..Default::default() };
     let mut bytes = b"MSCENE94".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());

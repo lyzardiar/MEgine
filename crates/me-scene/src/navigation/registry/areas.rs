@@ -43,6 +43,7 @@ pub fn revert_navmesh_areas_3d(world: &mut World) -> Result<(), String> {
     edit.changed = 0;
     registry.loaded_mesh = Some(edit.original.clone());
     registry.bump_revision();
+    registry.sync_primary_mirror();
     Ok(())
 }
 

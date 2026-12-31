@@ -12,9 +12,9 @@ const LEGACY_RON: &str = r#"(schema_version:41,name:"LOD Archive",entities:[
 fn authored_scene() -> SceneAsset {
     let mut scene = decode_scene_ron(LEGACY_RON).unwrap();
     scene.entities[0].lod_group = Some(SerializedLodGroup { local_center: [2.0, 3.0, 4.0], local_diameter: 6.0, levels: vec![
-        SerializedLodLevel { min_screen_height: 0.5, members: vec![SerializedLodMemberRef::Entity(20), SerializedLodMemberRef::Missing(20)] },
-        SerializedLodLevel { min_screen_height: 0.0625, members: Vec::new() },
-    ] });
+        SerializedLodLevel { min_screen_height: 0.5, members: vec![SerializedLodMemberRef::Entity(20), SerializedLodMemberRef::Missing(20)], fade_transition_width: 0.0 },
+        SerializedLodLevel { min_screen_height: 0.0625, members: Vec::new(), fade_transition_width: 0.0 },
+    ], fade_mode: SerializedLodFadeMode::None });
     scene
 }
 
@@ -124,7 +124,7 @@ fn lod_archive_prefab_field_revert_remaps_template_members() {
     let member_id = scene_record_id(&world, instance[1]).unwrap();
     let key = "lod_group.levels".to_owned();
     let mut log = TransactionLog::default();
-    let levels = vec![SerializedLodLevel { min_screen_height: 0.25, members: vec![SerializedLodMemberRef::Missing(member_id)] }];
+    let levels = vec![SerializedLodLevel { min_screen_height: 0.25, members: vec![SerializedLodMemberRef::Missing(member_id)], fade_transition_width: 0.0 }];
     let value = Some(PrefabFieldValue::new(&levels).unwrap());
     apply(&mut log, &mut world, vec![SceneOp::SetPrefabField { entity_bits: instance[0].to_bits(), field_key: key.clone(), value }]);
     assert_eq!(group(&world, instance[0]).levels[0].members, [LodMemberRef::Missing(member_id)]);

@@ -79,6 +79,9 @@ pub(super) fn validate<'a>(world: &'a World, bits: u64, next: &LodGroup) -> Resu
     let before = world.get::<LodGroup>(owner);
     if before == Some(next) { return Ok((owner, before)); }
     if !valid_lod_thresholds(next) { return Err(TxError::InvalidLodGroup("Thresholds must be finite, strictly decreasing, and in (0, 100%].")); }
+    if next.levels.iter().any(|level| !level.fade_transition_width.is_finite() || !(0.0..=1.0).contains(&level.fade_transition_width)) {
+        return Err(TxError::InvalidLodGroup("Fade transition width must be finite and in [0, 100%]."));
+    }
     if (!next.local_center.iter().all(|value| value.is_finite()) || !next.local_diameter.is_finite() || next.local_diameter <= 0.0)
         && before.is_none_or(|before| before.local_center != next.local_center || before.local_diameter != next.local_diameter)
     { return Err(TxError::InvalidLodGroup("Reference sphere requires a finite center and positive finite diameter.")); }

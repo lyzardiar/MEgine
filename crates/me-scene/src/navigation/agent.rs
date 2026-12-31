@@ -1,4 +1,4 @@
-use super::{NavAreaFilter3D, NavLinkSpan3D, NavPathStatus3D, NavProjection3D, NavQueryOptions3D, agent_link::LinkTraversal, registry::{PublishedNavigation3D, published_navigation}};
+use super::{NavAreaFilter3D, NavLinkSpan3D, NavPathStatus3D, NavProjection3D, NavQueryOptions3D, agent_link::LinkTraversal, registry::{PublishedNavSlot3D, published_navigation}};
 use bevy_ecs::{prelude::{Component, Resource}, schedule::SystemSet, system::SystemState};
 use me_base::{Affine3A, FieldConstraints, FieldKind, FieldMeta, Quat, ReflectedType, SchemaVersion, TypeMeta, TypeUuid, Vec3};
 use me_ecs::{Entity, LocalTransform, Or, ParentEntity, SceneHierarchy, With, World, WorldTransform};
@@ -22,6 +22,8 @@ pub struct NavAgent3D {
     pub stopping_distance: f32,
     pub auto_braking: bool,
     pub base_offset: f32,
+    #[serde(default)]
+    pub agent_type_id: u32,
 }
 
 pub type SerializedNavAgent3D = NavAgent3D;
@@ -64,7 +66,8 @@ impl Default for NavAgent3D {
     fn default() -> Self {
         let settings = NavAgentMotionSettings3D::default();
         Self { enabled: true, speed: settings.speed, acceleration: settings.acceleration, angular_speed_deg: settings.angular_speed_deg,
-            stopping_distance: settings.stopping_distance, auto_braking: settings.auto_braking, base_offset: settings.base_offset }
+            stopping_distance: settings.stopping_distance, auto_braking: settings.auto_braking, base_offset: settings.base_offset,
+            agent_type_id: me_base::nav_types::DEFAULT_NAV_AGENT_TYPE_ID }
     }
 }
 
@@ -97,7 +100,8 @@ impl ReflectedType for NavAgent3D {
         }
         TypeMeta { uuid: TypeUuid::from_name("me.scene.NavAgent3D"), name: "NavAgent3D", version: SchemaVersion(1), size: size_of::<Self>(),
             align: align_of::<Self>(), is_pod: false, fields: &[field!(enabled, Bool, bool), field!(speed, F32, f32), field!(acceleration, F32, f32),
-                field!(angular_speed_deg, F32, f32), field!(stopping_distance, F32, f32), field!(auto_braking, Bool, bool), field!(base_offset, F32, f32)] }
+                field!(angular_speed_deg, F32, f32), field!(stopping_distance, F32, f32), field!(auto_braking, Bool, bool), field!(base_offset, F32, f32),
+                field!(agent_type_id, U32, u32)] }
     }
 }
 
@@ -134,13 +138,20 @@ impl NavAgentRuntime3D {
         self.remaining_distance = 0.0;
     }
 
-    pub(super) fn query(&mut self, snapshot: &PublishedNavigation3D, foot: Vec3, projection: Option<NavProjection3D>) {
+    pub(super) fn query(&mut self, slot: Option<&PublishedNavSlot3D>, foot: Vec3, projection: Option<NavProjection3D>) {
         let Some(goal) = self.destination else { return; };
-        self.observed_obstacle_revision = snapshot.obstacles.revision;
         self.area_filter_changed = false;
-        let result = snapshot.mesh.as_ref().map_or_else(super::unavailable_path, |mesh| match projection {
-            Some(hit) => mesh.find_path_from_projection_with_obstacles_filtered(hit, goal, self.last_query_options, &snapshot.edges, &snapshot.obstacles.bounds, &self.area_filter),
-            None => mesh.find_path_with_obstacles_filtered(foot, goal, self.last_query_options, &snapshot.edges, &snapshot.obstacles.bounds, &self.area_filter),
+        let Some(slot) = slot else {
+            self.observed_obstacle_revision = 0;
+            self.last_path_status = Some(NavPathStatus3D::NavMeshUnavailable);
+            self.last_path_polys = [None; 2];
+            self.halt(AgentState::Stopped);
+            return;
+        };
+        self.observed_obstacle_revision = slot.obstacles.revision;
+        let result = slot.mesh.as_ref().map_or_else(super::unavailable_path, |mesh| match projection {
+            Some(hit) => mesh.find_path_from_projection_with_obstacles_filtered(hit, goal, self.last_query_options, &slot.edges, &slot.obstacles.bounds, &self.area_filter),
+            None => mesh.find_path_with_obstacles_filtered(foot, goal, self.last_query_options, &slot.edges, &slot.obstacles.bounds, &self.area_filter),
         });
         self.last_path_status = Some(result.status);
         self.last_path_polys = [result.start_poly, result.end_poly];
@@ -196,14 +207,15 @@ pub fn set_agent_destination_3d(world: &mut World, entity: Entity, goal: Vec3, o
     if !agent.enabled || !active { return; }
     let position = world_pose(world, entity).map(|pose| pose.position);
     let snapshot = published_navigation(world);
+    let slot = snapshot.for_agent_type(agent.agent_type_id);
     if world.get::<NavAgentRuntime3D>(entity).is_none() { world.entity_mut(entity).insert(NavAgentRuntime3D::default()); }
     let mut runtime = world.get_mut::<NavAgentRuntime3D>(entity).expect("initialized agent runtime");
     runtime.destination = Some(goal);
     runtime.last_query_options = options;
     if let Some(link) = runtime.traversal.as_mut() { link.request_replan(); return; }
-    runtime.observed_revision = snapshot.revision;
+    runtime.observed_revision = slot.map_or(0, |slot| slot.revision);
     if let Some(position) = position {
-        runtime.query(&snapshot, position - Vec3::Y * agent.motion_settings().base_offset, None);
+        runtime.query(slot, position - Vec3::Y * agent.motion_settings().base_offset, None);
     } else {
         runtime.halt(AgentState::Stopped);
         runtime.last_path_status = Some(NavPathStatus3D::InvalidStart);
