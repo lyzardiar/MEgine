@@ -51,7 +51,9 @@ impl OffscreenCaptureTarget {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn readback_rgba8(&self, gpu: &GpuDevice) -> Result<Vec<u8>, GpuError> {
-        if self.format != wgpu::TextureFormat::Rgba8UnormSrgb { return Err(readback_error("expected RGBA8 capture")); }
+        if !matches!(self.format, wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Rgba8Unorm) {
+            return Err(readback_error("expected RGBA8 capture"));
+        }
         self.readback(gpu)
     }
 
@@ -71,7 +73,9 @@ impl OffscreenCaptureTarget {
 
     /// Returns row-major RGBA8. Every request owns its staging buffer, including when canceled.
     pub async fn readback_rgba8_async(&self, gpu: &GpuDevice) -> Result<Vec<u8>, GpuError> {
-        if self.format != wgpu::TextureFormat::Rgba8UnormSrgb { return Err(readback_error("expected RGBA8 capture")); }
+        if !matches!(self.format, wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Rgba8Unorm) {
+            return Err(readback_error("expected RGBA8 capture"));
+        }
         let (buffer, completion) = self.copy_and_map(gpu);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -176,5 +180,22 @@ mod tests {
         let center = &pixels[(67 + 4) * 4..(67 + 4) * 4 + 4];
         assert!(center[..3].iter().all(|value| (187..=189).contains(value)), "glyph alpha should blend in linear light: {center:?}");
         assert_eq!(&pixels[(67 + 15) * 4..(67 + 15) * 4 + 4], &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn rgba8_readback_accepts_unorm_and_rejects_hdr() {
+        let gpu = GpuDevice::new_headless(Default::default()).unwrap();
+        let unorm = OffscreenCaptureTarget::with_format(&gpu, 2, 1, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        crate::OrderedQuadRenderer::clear_target(&mut encoder, &unorm.view, wgpu::Color { r: 0.0, g: 1.0, b: 0.0, a: 1.0 }, None);
+        gpu.queue.submit([encoder.finish()]);
+        let sync_bytes = unorm.readback_rgba8(&gpu).unwrap();
+        assert_eq!(sync_bytes, [0, 255, 0, 255, 0, 255, 0, 255]);
+        assert_eq!(pollster::block_on(unorm.readback_rgba8_async(&gpu)).unwrap(), sync_bytes);
+        assert!(unorm.readback_rgba16f(&gpu).is_err());
+
+        let hdr = OffscreenCaptureTarget::try_new_hdr(&gpu, 2, 1).unwrap();
+        assert!(hdr.readback_rgba8(&gpu).is_err());
+        assert!(pollster::block_on(hdr.readback_rgba8_async(&gpu)).is_err());
     }
 }
