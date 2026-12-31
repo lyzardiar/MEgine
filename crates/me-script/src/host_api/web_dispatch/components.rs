@@ -234,7 +234,10 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
             to: vector(&get(value, "to")?)?,
             color: vector::<4>(&get(value, "color")?)?.map(|channel| channel.clamp(0.0, 1.0)),
         }),
-        _ => return Err(type_error("unknown script host operation")),
+        _ => match super::extended::parse_ik(op, value) {
+            Some(result) => return result,
+            None => return Err(type_error("unknown script host operation")),
+        },
     })
 }
 

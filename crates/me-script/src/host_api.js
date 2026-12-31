@@ -512,10 +512,18 @@
             if (joint === null) return null;
             freeze(joint.localAnchorA);
             freeze(joint.localAnchorB);
-            if (joint.referenceRotation !== undefined) freeze(joint.referenceRotation);
-            if (joint.localAxisA !== undefined) freeze(joint.localAxisA);
-            if (joint.localAxisB !== undefined) freeze(joint.localAxisB);
-            if (joint.connectedEntity !== null) freeze(joint.connectedEntity);
+            for (const key of [
+                "referenceRotation", "localAxisA", "localAxisB", "localSecondaryAxisA", "localSecondaryAxisB",
+                "linearLimitX", "linearLimitY", "linearLimitZ",
+                "angularLimitXDeg", "angularLimitYDeg", "angularLimitZDeg",
+                "targetPosition", "targetVelocity", "targetRotationDeg", "targetAngularVelocityDeg",
+                "xDrive", "yDrive", "zDrive", "angularXDrive", "angularYDrive", "angularZDrive",
+            ]) {
+                if (joint[key] !== undefined) freeze(joint[key]);
+            }
+            for (const key of ["currentLinearOffset", "currentAngularOffsetDeg", "connectedEntity"]) {
+                if (joint[key] !== undefined && joint[key] !== null) freeze(joint[key]);
+            }
             return freeze(joint);
         };
         const setCameraFollowTarget = (...args) => {
@@ -939,6 +947,9 @@
             },
             getFixedJoint2D: jointRead("getFixedJoint2D"),
             getHingeJoint2D: jointRead("getHingeJoint2D"),
+            getDistanceJoint2D: jointRead("getDistanceJoint2D"),
+            getSpringJoint2D: jointRead("getSpringJoint2D"),
+            getPrismaticJoint2D: jointRead("getPrismaticJoint2D"),
             ...(nativeHost ? {
                 setFixedJoint2DEnabled: write("setFixedJoint2DEnabled"),
                 setFixedJoint2DConnectedBody: write("setFixedJoint2DConnectedBody"),
@@ -948,17 +959,57 @@
                 setHingeJoint2DCollideConnected: write("setHingeJoint2DCollideConnected"),
                 setHingeJoint2DLimits: write("setHingeJoint2DLimits"),
                 setHingeJoint2DMotor: write("setHingeJoint2DMotor"),
+                setDistanceJoint2DEnabled: write("setDistanceJoint2DEnabled"),
+                setDistanceJoint2DConnectedBody: write("setDistanceJoint2DConnectedBody"),
+                setDistanceJoint2DCollideConnected: write("setDistanceJoint2DCollideConnected"),
+                setDistanceJoint2DSettings: write("setDistanceJoint2DSettings"),
+                setSpringJoint2DEnabled: write("setSpringJoint2DEnabled"),
+                setSpringJoint2DConnectedBody: write("setSpringJoint2DConnectedBody"),
+                setSpringJoint2DCollideConnected: write("setSpringJoint2DCollideConnected"),
+                setSpringJoint2DSettings: write("setSpringJoint2DSettings"),
+                setPrismaticJoint2DEnabled: write("setPrismaticJoint2DEnabled"),
+                setPrismaticJoint2DConnectedBody: write("setPrismaticJoint2DConnectedBody"),
+                setPrismaticJoint2DCollideConnected: write("setPrismaticJoint2DCollideConnected"),
+                setPrismaticJoint2DLimits: write("setPrismaticJoint2DLimits"),
+                setPrismaticJoint2DMotor: write("setPrismaticJoint2DMotor"),
             } : {}),
             getFixedJoint3D: jointRead("getFixedJoint3D"),
             getHingeJoint3D: jointRead("getHingeJoint3D"),
-            setFixedJoint3DEnabled: write("setFixedJoint3DEnabled"),
-            setFixedJoint3DConnectedBody: write("setFixedJoint3DConnectedBody"),
-            setFixedJoint3DCollideConnected: write("setFixedJoint3DCollideConnected"),
-            setHingeJoint3DEnabled: write("setHingeJoint3DEnabled"),
-            setHingeJoint3DConnectedBody: write("setHingeJoint3DConnectedBody"),
-            setHingeJoint3DCollideConnected: write("setHingeJoint3DCollideConnected"),
-            setHingeJoint3DLimits: write("setHingeJoint3DLimits"),
-            setHingeJoint3DMotor: write("setHingeJoint3DMotor"),
+            getDistanceJoint3D: jointRead("getDistanceJoint3D"),
+            getSpringJoint3D: jointRead("getSpringJoint3D"),
+            getPrismaticJoint3D: jointRead("getPrismaticJoint3D"),
+            getConfigurableJoint3D: jointRead("getConfigurableJoint3D"),
+            ...(nativeHost ? {
+                setFixedJoint3DEnabled: write("setFixedJoint3DEnabled"),
+                setFixedJoint3DConnectedBody: write("setFixedJoint3DConnectedBody"),
+                setFixedJoint3DCollideConnected: write("setFixedJoint3DCollideConnected"),
+                setHingeJoint3DEnabled: write("setHingeJoint3DEnabled"),
+                setHingeJoint3DConnectedBody: write("setHingeJoint3DConnectedBody"),
+                setHingeJoint3DCollideConnected: write("setHingeJoint3DCollideConnected"),
+                setHingeJoint3DLimits: write("setHingeJoint3DLimits"),
+                setHingeJoint3DMotor: write("setHingeJoint3DMotor"),
+                setDistanceJoint3DEnabled: write("setDistanceJoint3DEnabled"),
+                setDistanceJoint3DConnectedBody: write("setDistanceJoint3DConnectedBody"),
+                setDistanceJoint3DCollideConnected: write("setDistanceJoint3DCollideConnected"),
+                setDistanceJoint3DSettings: write("setDistanceJoint3DSettings"),
+                setSpringJoint3DEnabled: write("setSpringJoint3DEnabled"),
+                setSpringJoint3DConnectedBody: write("setSpringJoint3DConnectedBody"),
+                setSpringJoint3DCollideConnected: write("setSpringJoint3DCollideConnected"),
+                setSpringJoint3DSettings: write("setSpringJoint3DSettings"),
+                setPrismaticJoint3DEnabled: write("setPrismaticJoint3DEnabled"),
+                setPrismaticJoint3DConnectedBody: write("setPrismaticJoint3DConnectedBody"),
+                setPrismaticJoint3DCollideConnected: write("setPrismaticJoint3DCollideConnected"),
+                setPrismaticJoint3DLimits: write("setPrismaticJoint3DLimits"),
+                setPrismaticJoint3DMotor: write("setPrismaticJoint3DMotor"),
+                setConfigurableJoint3DEnabled: write("setConfigurableJoint3DEnabled"),
+                setConfigurableJoint3DConnectedBody: write("setConfigurableJoint3DConnectedBody"),
+                setConfigurableJoint3DCollideConnected: write("setConfigurableJoint3DCollideConnected"),
+                setConfigurableJoint3DMotion: write("setConfigurableJoint3DMotion"),
+                setConfigurableJoint3DLimits: write("setConfigurableJoint3DLimits"),
+                setConfigurableJoint3DDrive: write("setConfigurableJoint3DDrive"),
+                setConfigurableJoint3DTarget: write("setConfigurableJoint3DTarget"),
+                setConfigurableJoint3DBreak: write("setConfigurableJoint3DBreak"),
+            } : {}),
             setFixedJointEnabled: write("setFixedJointEnabled"),
             setFixedJointConnectedBody: write("setFixedJointConnectedBody"),
             setHingeJointEnabled: write("setHingeJointEnabled"),
@@ -978,6 +1029,18 @@
             setAnimatorLayerWeight3D: (target, layerIndex, weight) => call(token, "setAnimatorLayerWeight3D", target, { layerIndex, weight }),
             setLayerWeight: (target, layerIndex, weight) => call(token, "setLayerWeight", target, { layerIndex, weight }),
             setAimConstraint3D: write("setAimConstraint3D"),
+            getAnimatorState3D(target = entity) {
+                const state = call(token, "getAnimatorState3D", target);
+                if (state === null) return null;
+                freeze(state.subStatePath);
+                return freeze(state);
+            },
+            setFootIkWeight3D: write("setFootIkWeight3D"),
+            setRigConstraintWeight3D(...args) {
+                const scoped = entity !== undefined && args.length === 2;
+                const [target, index, weight] = scoped ? [entity, ...args] : args;
+                call(token, "setRigConstraintWeight3D", target, { index, weight });
+            },
             setAnimationPaused: write("setAnimationPaused"),
             replayAnimation: (target = entity) => call(token, "replayAnimation", target, true),
             replayAnimationTracked: (target = entity) => call(token, "replayAnimationTracked", target, true),

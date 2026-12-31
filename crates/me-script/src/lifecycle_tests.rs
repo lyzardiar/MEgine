@@ -68,6 +68,8 @@ mod audio_mixer_tests;
 mod joints_2d_tests;
 #[path = "joints_3d_tests.rs"]
 mod joints_3d_tests;
+#[path = "joints_extended_tests.rs"]
+mod joints_extended_tests;
 
 #[path = "physics_3d_tests.rs"]
 mod physics_3d_tests;

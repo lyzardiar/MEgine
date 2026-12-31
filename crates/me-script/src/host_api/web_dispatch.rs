@@ -2,6 +2,7 @@
 
 mod actions;
 mod components;
+mod extended;
 #[cfg(test)]
 mod audio_mixer_tests;
 #[cfg(test)]
@@ -454,7 +455,10 @@ fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
         "getCanvasGroupIgnoreParentGroups" => or_null(state.and_then(|entry| entry.canvas_group).map(|group| group.ignore_parent_groups)),
         "getImageFillAmount" => or_null(state.and_then(|entry| entry.image_fill).map(|image| image.fill.amount)),
         "getImageFill" => state.and_then(|entry| entry.image_fill).map_or(Ok(JsValue::NULL), components::image)?,
-        _ => return Err(type_error("unknown script host operation")),
+        _ => match extended::read(op, state) {
+            Some(result) => result?,
+            None => return Err(type_error("unknown script host operation")),
+        },
     })
 }
 

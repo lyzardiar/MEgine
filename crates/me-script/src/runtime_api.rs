@@ -147,6 +147,7 @@ pub enum ScriptRuntimeCommand {
     #[cfg(not(target_arch = "wasm32"))]
     JointCollision2D { fixed: bool, collide: bool },
     Joint3D(crate::ScriptJoint3DCommand),
+    Joint2DExtended(crate::ScriptJoint2DExtendedCommand),
     HingeJointEnabled(bool),
     HingeJointLimits { enabled: bool, min_deg: f32, max_deg: f32 },
     HingeJointMotor { enabled: bool, speed_deg: f32, max_torque: f32 },
@@ -159,6 +160,8 @@ pub enum ScriptRuntimeCommand {
     AnimatorControllerLayerWeight { layer_index: u32, weight: f64 },
     SetAimConstraint3D { joint_path: Vec<String>, local_axis: [f32; 3], model_target: [f32; 3], weight: f32 },
     ClearAimConstraint3D,
+    SetFootIkWeight3D(f32),
+    SetRigConstraintWeight3D { index: usize, weight: f32 },
     AnimationPaused(bool),
     ReplayAnimation,
     ReplayAnimationTracked(u64),
@@ -485,6 +488,11 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
             }
         }
         "setAimConstraint3D" if value.is_null() => ClearAimConstraint3D,
+        "setFootIkWeight3D" => SetFootIkWeight3D(crate::animator_state_3d::parse_foot_ik_weight(ctx, value)?),
+        "setRigConstraintWeight3D" => {
+            let (index, weight) = crate::animator_state_3d::parse_rig_constraint_weight(ctx, value)?;
+            SetRigConstraintWeight3D { index, weight }
+        }
         "setAimConstraint3D" => {
             let settings = Object::from_js(ctx, value)?;
             let joint_path: Vec<String> = settings.get("jointPath")?;

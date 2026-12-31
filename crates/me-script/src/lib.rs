@@ -7,6 +7,8 @@ mod action_input;
 pub use action_input::ScriptActionState;
 mod anim_events;
 pub use anim_events::*;
+mod animator_state_3d;
+pub use animator_state_3d::ScriptAnimatorState3D;
 mod canvas_controls;
 mod canvas_coordinates;
 pub use canvas_coordinates::{CanvasLayoutRects, CanvasRaycastHit, ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptScrollRectBinding};
@@ -142,6 +144,17 @@ pub use runtime_api::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 pub use runtime_api::{ScriptMixerEffect, ScriptVoice, ScriptVoiceAction, ScriptVoiceOcclusion, ScriptVoiceSpatial, ScriptVoiceState};
 mod joints_3d_host;
 pub use joints_3d_host::{ScriptFixedJoint3D, ScriptHingeJoint3D, ScriptJoint3DCommand, ScriptJoint3DState};
+mod joints_3d_extended;
+pub use joints_3d_extended::{
+    ScriptConfigurableAxis3D, ScriptConfigurableJoint3D, ScriptDistanceJoint3D,
+    ScriptJointDrive3D, ScriptJointMotion3D, ScriptJointSpringModel,
+    ScriptPrismaticJoint3D, ScriptSpringJoint3D,
+};
+mod joints_2d_extended;
+pub use joints_2d_extended::{
+    ScriptDistanceJoint2D, ScriptJoint2DExtendedCommand, ScriptPrismaticJoint2D,
+    ScriptSpringJoint2D,
+};
 pub use schema::{ScriptComponentType, ScriptFieldInspector, ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};
 #[cfg(not(target_arch = "wasm32"))]
 pub use schema::{ScriptSchemaCache, query_script_schema};

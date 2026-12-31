@@ -209,6 +209,184 @@ export interface ScriptHingeJoint3D extends ScriptJoint3DState {
 }
 export type ScriptHingeJointLimits3D = ScriptHingeJointLimits2D;
 export type ScriptHingeJointMotor3D = ScriptHingeJointMotor2D;
+export type ScriptJointSpringModel = "force" | "acceleration";
+export type ScriptJointMotion3D = "locked" | "limited" | "free";
+export type ScriptConfigurableAxis3D = "x" | "y" | "z" | "angularX" | "angularY" | "angularZ";
+export interface ScriptJointDrive3D {
+  readonly stiffness: number;
+  readonly damping: number;
+  readonly maxForce: number;
+  readonly model: ScriptJointSpringModel;
+}
+export interface ScriptDistanceJointSettings {
+  autoConfigureDistance?: boolean;
+  distance: number;
+  maxDistanceOnly: boolean;
+}
+export interface ScriptSpringJointSettings {
+  autoConfigureDistance?: boolean;
+  restLength: number;
+  stiffness: number;
+  damping: number;
+  springModel?: ScriptJointSpringModel;
+}
+export interface ScriptPrismaticJointLimits {
+  enabled: boolean;
+  minDistance: number;
+  maxDistance: number;
+}
+export interface ScriptPrismaticJointMotor {
+  enabled: boolean;
+  speed: number;
+  maxForce: number;
+}
+export interface ScriptDistanceJoint2D {
+  readonly enabled: boolean;
+  readonly connectedEntity: EntityId | null;
+  readonly collideConnected: boolean;
+  readonly autoConfigureConnectedAnchor: boolean;
+  readonly localAnchorA: readonly [number, number];
+  readonly localAnchorB: readonly [number, number];
+  readonly autoConfigureDistance: boolean;
+  readonly distance: number;
+  readonly maxDistanceOnly: boolean;
+  readonly currentDistance: number | null;
+  readonly isActive: boolean;
+}
+export interface ScriptSpringJoint2D {
+  readonly enabled: boolean;
+  readonly connectedEntity: EntityId | null;
+  readonly collideConnected: boolean;
+  readonly autoConfigureConnectedAnchor: boolean;
+  readonly localAnchorA: readonly [number, number];
+  readonly localAnchorB: readonly [number, number];
+  readonly autoConfigureDistance: boolean;
+  readonly restLength: number;
+  readonly stiffness: number;
+  readonly damping: number;
+  readonly springModel: ScriptJointSpringModel;
+  readonly currentDistance: number | null;
+  readonly isActive: boolean;
+}
+export interface ScriptPrismaticJoint2D {
+  readonly enabled: boolean;
+  readonly connectedEntity: EntityId | null;
+  readonly collideConnected: boolean;
+  readonly autoConfigureConnectedAnchor: boolean;
+  readonly localAnchorA: readonly [number, number];
+  readonly localAnchorB: readonly [number, number];
+  readonly localAxisA: readonly [number, number];
+  readonly localAxisB: readonly [number, number];
+  readonly referenceAngleDeg: number;
+  readonly useLimits: boolean;
+  readonly minDistance: number;
+  readonly maxDistance: number;
+  readonly useMotor: boolean;
+  readonly motorSpeed: number;
+  readonly maxForce: number;
+  readonly currentPosition: number | null;
+  readonly currentSpeed: number | null;
+  readonly isActive: boolean;
+}
+export interface ScriptDistanceJoint3D extends ScriptJoint3DState {
+  readonly autoConfigureDistance: boolean;
+  readonly distance: number;
+  readonly maxDistanceOnly: boolean;
+  readonly currentDistance: number | null;
+}
+export interface ScriptSpringJoint3D extends ScriptJoint3DState {
+  readonly autoConfigureDistance: boolean;
+  readonly restLength: number;
+  readonly stiffness: number;
+  readonly damping: number;
+  readonly springModel: ScriptJointSpringModel;
+  readonly currentDistance: number | null;
+}
+export interface ScriptPrismaticJoint3D extends ScriptJoint3DState {
+  readonly localAxisA: readonly [number, number, number];
+  readonly localAxisB: readonly [number, number, number];
+  readonly referenceAngleDeg: number;
+  readonly useLimits: boolean;
+  readonly minDistance: number;
+  readonly maxDistance: number;
+  readonly useMotor: boolean;
+  readonly motorSpeed: number;
+  readonly maxForce: number;
+  readonly currentPosition: number | null;
+  readonly currentSpeed: number | null;
+}
+export interface ScriptConfigurableJoint3D extends ScriptJoint3DState {
+  readonly localAxisA: readonly [number, number, number];
+  readonly localSecondaryAxisA: readonly [number, number, number];
+  readonly localAxisB: readonly [number, number, number];
+  readonly localSecondaryAxisB: readonly [number, number, number];
+  readonly xMotion: ScriptJointMotion3D;
+  readonly yMotion: ScriptJointMotion3D;
+  readonly zMotion: ScriptJointMotion3D;
+  readonly angularXMotion: ScriptJointMotion3D;
+  readonly angularYMotion: ScriptJointMotion3D;
+  readonly angularZMotion: ScriptJointMotion3D;
+  readonly linearLimitX: readonly [number, number];
+  readonly linearLimitY: readonly [number, number];
+  readonly linearLimitZ: readonly [number, number];
+  readonly angularLimitXDeg: readonly [number, number];
+  readonly angularLimitYDeg: readonly [number, number];
+  readonly angularLimitZDeg: readonly [number, number];
+  readonly targetPosition: readonly [number, number, number];
+  readonly targetVelocity: readonly [number, number, number];
+  readonly targetRotationDeg: readonly [number, number, number];
+  readonly targetAngularVelocityDeg: readonly [number, number, number];
+  readonly xDrive: ScriptJointDrive3D;
+  readonly yDrive: ScriptJointDrive3D;
+  readonly zDrive: ScriptJointDrive3D;
+  readonly angularXDrive: ScriptJointDrive3D;
+  readonly angularYDrive: ScriptJointDrive3D;
+  readonly angularZDrive: ScriptJointDrive3D;
+  readonly limitStiffness: number;
+  readonly limitDamping: number;
+  readonly breakForce: number;
+  readonly breakTorque: number;
+  readonly currentLinearOffset: readonly [number, number, number] | null;
+  readonly currentAngularOffsetDeg: readonly [number, number, number] | null;
+  readonly currentForce: number;
+  readonly currentTorque: number;
+  readonly isBroken: boolean;
+}
+export interface ScriptConfigurableJointMotion3D {
+  x?: ScriptJointMotion3D;
+  y?: ScriptJointMotion3D;
+  z?: ScriptJointMotion3D;
+  angularX?: ScriptJointMotion3D;
+  angularY?: ScriptJointMotion3D;
+  angularZ?: ScriptJointMotion3D;
+}
+export interface ScriptConfigurableJointLimits3D {
+  linearX?: readonly [number, number];
+  linearY?: readonly [number, number];
+  linearZ?: readonly [number, number];
+  angularXDeg?: readonly [number, number];
+  angularYDeg?: readonly [number, number];
+  angularZDeg?: readonly [number, number];
+}
+export interface ScriptConfigurableJointDrive3D extends ScriptJointDrive3D {
+  axis: ScriptConfigurableAxis3D;
+}
+export interface ScriptConfigurableJointTarget3D {
+  position?: readonly [number, number, number];
+  velocity?: readonly [number, number, number];
+  rotationDeg?: readonly [number, number, number];
+  angularVelocityDeg?: readonly [number, number, number];
+}
+export interface ScriptConfigurableJointBreak3D {
+  breakForce: number;
+  breakTorque: number;
+}
+export interface ScriptAnimatorState3D {
+  readonly currentState: string;
+  readonly stateTime: number;
+  readonly normalizedTime: number;
+  readonly subStatePath: readonly string[];
+}
 export type CapsuleAxis2D = "horizontal" | "vertical";
 
 export interface ScriptBoxCastOptions2D {
@@ -709,8 +887,41 @@ export interface ScriptHostApi {
   /** Native only. Speed in degrees per second and nonnegative torque must be finite 32-bit floats. */
   setHingeJoint2DMotor(target: EntityId | null, motor: ScriptHingeJointMotor2D): void;
   setHingeJoint2DMotor(motor: ScriptHingeJointMotor2D): void;
+  getDistanceJoint2D(target?: EntityId | null): ScriptDistanceJoint2D | null;
+  getSpringJoint2D(target?: EntityId | null): ScriptSpringJoint2D | null;
+  getPrismaticJoint2D(target?: EntityId | null): ScriptPrismaticJoint2D | null;
+  setDistanceJoint2DEnabled(target: EntityId | null, enabled: boolean): void;
+  setDistanceJoint2DEnabled(enabled: boolean): void;
+  setDistanceJoint2DConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setDistanceJoint2DConnectedBody(body: EntityId | null): void;
+  setDistanceJoint2DCollideConnected(target: EntityId | null, collide: boolean): void;
+  setDistanceJoint2DCollideConnected(collide: boolean): void;
+  setDistanceJoint2DSettings(target: EntityId | null, settings: ScriptDistanceJointSettings): void;
+  setDistanceJoint2DSettings(settings: ScriptDistanceJointSettings): void;
+  setSpringJoint2DEnabled(target: EntityId | null, enabled: boolean): void;
+  setSpringJoint2DEnabled(enabled: boolean): void;
+  setSpringJoint2DConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setSpringJoint2DConnectedBody(body: EntityId | null): void;
+  setSpringJoint2DCollideConnected(target: EntityId | null, collide: boolean): void;
+  setSpringJoint2DCollideConnected(collide: boolean): void;
+  setSpringJoint2DSettings(target: EntityId | null, settings: ScriptSpringJointSettings): void;
+  setSpringJoint2DSettings(settings: ScriptSpringJointSettings): void;
+  setPrismaticJoint2DEnabled(target: EntityId | null, enabled: boolean): void;
+  setPrismaticJoint2DEnabled(enabled: boolean): void;
+  setPrismaticJoint2DConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setPrismaticJoint2DConnectedBody(body: EntityId | null): void;
+  setPrismaticJoint2DCollideConnected(target: EntityId | null, collide: boolean): void;
+  setPrismaticJoint2DCollideConnected(collide: boolean): void;
+  setPrismaticJoint2DLimits(target: EntityId | null, limits: ScriptPrismaticJointLimits): void;
+  setPrismaticJoint2DLimits(limits: ScriptPrismaticJointLimits): void;
+  setPrismaticJoint2DMotor(target: EntityId | null, motor: ScriptPrismaticJointMotor): void;
+  setPrismaticJoint2DMotor(motor: ScriptPrismaticJointMotor): void;
   getFixedJoint3D(target?: EntityId | null): ScriptFixedJoint3D | null;
   getHingeJoint3D(target?: EntityId | null): ScriptHingeJoint3D | null;
+  getDistanceJoint3D(target?: EntityId | null): ScriptDistanceJoint3D | null;
+  getSpringJoint3D(target?: EntityId | null): ScriptSpringJoint3D | null;
+  getPrismaticJoint3D(target?: EntityId | null): ScriptPrismaticJoint3D | null;
+  getConfigurableJoint3D(target?: EntityId | null): ScriptConfigurableJoint3D | null;
   setFixedJoint3DEnabled(target: EntityId | null, enabled: boolean): void;
   setFixedJoint3DEnabled(enabled: boolean): void;
   setFixedJoint3DConnectedBody(target: EntityId | null, body: EntityId | null): void;
@@ -727,6 +938,48 @@ export interface ScriptHostApi {
   setHingeJoint3DLimits(limits: ScriptHingeJointLimits3D): void;
   setHingeJoint3DMotor(target: EntityId | null, motor: ScriptHingeJointMotor3D): void;
   setHingeJoint3DMotor(motor: ScriptHingeJointMotor3D): void;
+  setDistanceJoint3DEnabled(target: EntityId | null, enabled: boolean): void;
+  setDistanceJoint3DEnabled(enabled: boolean): void;
+  setDistanceJoint3DConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setDistanceJoint3DConnectedBody(body: EntityId | null): void;
+  setDistanceJoint3DCollideConnected(target: EntityId | null, collide: boolean): void;
+  setDistanceJoint3DCollideConnected(collide: boolean): void;
+  setDistanceJoint3DSettings(target: EntityId | null, settings: ScriptDistanceJointSettings): void;
+  setDistanceJoint3DSettings(settings: ScriptDistanceJointSettings): void;
+  setSpringJoint3DEnabled(target: EntityId | null, enabled: boolean): void;
+  setSpringJoint3DEnabled(enabled: boolean): void;
+  setSpringJoint3DConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setSpringJoint3DConnectedBody(body: EntityId | null): void;
+  setSpringJoint3DCollideConnected(target: EntityId | null, collide: boolean): void;
+  setSpringJoint3DCollideConnected(collide: boolean): void;
+  setSpringJoint3DSettings(target: EntityId | null, settings: ScriptSpringJointSettings): void;
+  setSpringJoint3DSettings(settings: ScriptSpringJointSettings): void;
+  setPrismaticJoint3DEnabled(target: EntityId | null, enabled: boolean): void;
+  setPrismaticJoint3DEnabled(enabled: boolean): void;
+  setPrismaticJoint3DConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setPrismaticJoint3DConnectedBody(body: EntityId | null): void;
+  setPrismaticJoint3DCollideConnected(target: EntityId | null, collide: boolean): void;
+  setPrismaticJoint3DCollideConnected(collide: boolean): void;
+  setPrismaticJoint3DLimits(target: EntityId | null, limits: ScriptPrismaticJointLimits): void;
+  setPrismaticJoint3DLimits(limits: ScriptPrismaticJointLimits): void;
+  setPrismaticJoint3DMotor(target: EntityId | null, motor: ScriptPrismaticJointMotor): void;
+  setPrismaticJoint3DMotor(motor: ScriptPrismaticJointMotor): void;
+  setConfigurableJoint3DEnabled(target: EntityId | null, enabled: boolean): void;
+  setConfigurableJoint3DEnabled(enabled: boolean): void;
+  setConfigurableJoint3DConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setConfigurableJoint3DConnectedBody(body: EntityId | null): void;
+  setConfigurableJoint3DCollideConnected(target: EntityId | null, collide: boolean): void;
+  setConfigurableJoint3DCollideConnected(collide: boolean): void;
+  setConfigurableJoint3DMotion(target: EntityId | null, motion: ScriptConfigurableJointMotion3D): void;
+  setConfigurableJoint3DMotion(motion: ScriptConfigurableJointMotion3D): void;
+  setConfigurableJoint3DLimits(target: EntityId | null, limits: ScriptConfigurableJointLimits3D): void;
+  setConfigurableJoint3DLimits(limits: ScriptConfigurableJointLimits3D): void;
+  setConfigurableJoint3DDrive(target: EntityId | null, drive: ScriptConfigurableJointDrive3D): void;
+  setConfigurableJoint3DDrive(drive: ScriptConfigurableJointDrive3D): void;
+  setConfigurableJoint3DTarget(target: EntityId | null, targetState: ScriptConfigurableJointTarget3D): void;
+  setConfigurableJoint3DTarget(targetState: ScriptConfigurableJointTarget3D): void;
+  setConfigurableJoint3DBreak(target: EntityId | null, limits: ScriptConfigurableJointBreak3D): void;
+  setConfigurableJoint3DBreak(limits: ScriptConfigurableJointBreak3D): void;
   setFixedJointEnabled(target: EntityId | null, enabled: boolean): void;
   setFixedJointEnabled(enabled: boolean): void;
   setFixedJointConnectedBody(target: EntityId | null, body: EntityId | null): void;
@@ -765,6 +1018,14 @@ export interface ScriptHostApi {
   /** Set the temporary Aim on an assembled Skinned Mesh 3D, or clear it with null. */
   setAimConstraint3D(target: EntityId | null, constraint: ScriptAimConstraint3D | null): void;
   setAimConstraint3D(constraint: ScriptAimConstraint3D | null): void;
+  /** Read the committed 3D Animator state snapshot. Omit target for the callback entity. */
+  getAnimatorState3D(target?: EntityId | null): ScriptAnimatorState3D | null;
+  /** Stage the 3D foot IK blend weight in [0, 1]. */
+  setFootIkWeight3D(target: EntityId | null, weight: number): void;
+  setFootIkWeight3D(weight: number): void;
+  /** Stage a 3D rig constraint weight in [0, 1] by zero-based constraint index. */
+  setRigConstraintWeight3D(target: EntityId | null, index: number, weight: number): void;
+  setRigConstraintWeight3D(index: number, weight: number): void;
   setAnimationPaused(target: EntityId | null, paused: boolean): void;
   /** Restart the target's current animation driver when this callback commits. */
   replayAnimation(target?: EntityId | null): void;

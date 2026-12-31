@@ -117,8 +117,16 @@ pub(crate) struct EntitySnapshot {
     pub(super) collision_mask_3d: Option<u32>,
     pub(super) fixed_joint: Option<Box<ScriptFixedJoint2D>>,
     pub(super) hinge_joint: Option<Box<ScriptHingeJoint2D>>,
+    pub(super) distance_joint_2d: Option<Box<crate::ScriptDistanceJoint2D>>,
+    pub(super) spring_joint_2d: Option<Box<crate::ScriptSpringJoint2D>>,
+    pub(super) prismatic_joint_2d: Option<Box<crate::ScriptPrismaticJoint2D>>,
     pub(super) fixed_joint_3d: Option<Box<ScriptFixedJoint3D>>,
     pub(super) hinge_joint_3d: Option<Box<ScriptHingeJoint3D>>,
+    pub(super) distance_joint_3d: Option<Box<crate::ScriptDistanceJoint3D>>,
+    pub(super) spring_joint_3d: Option<Box<crate::ScriptSpringJoint3D>>,
+    pub(super) prismatic_joint_3d: Option<Box<crate::ScriptPrismaticJoint3D>>,
+    pub(super) configurable_joint_3d: Option<Box<crate::ScriptConfigurableJoint3D>>,
+    pub(super) animator_state_3d: Option<Box<crate::ScriptAnimatorState3D>>,
     pub(super) canvas_size: Option<[f32; 2]>,
 }
 
@@ -360,8 +368,16 @@ impl Snapshot {
                 collision_mask_3d: if fields.collision_mask { adapter.get_collision_mask_3d(world, entity) } else { None },
                 fixed_joint: (if fields.fixed_joint { adapter.get_fixed_joint_2d(world, entity) } else { None }).map(Box::new),
                 hinge_joint: (if fields.hinge_joint { adapter.get_hinge_joint_2d(world, entity) } else { None }).map(Box::new),
+                distance_joint_2d: (if fields.distance_joint_2d { adapter.get_distance_joint_2d(world, entity) } else { None }).map(Box::new),
+                spring_joint_2d: (if fields.spring_joint_2d { adapter.get_spring_joint_2d(world, entity) } else { None }).map(Box::new),
+                prismatic_joint_2d: (if fields.prismatic_joint_2d { adapter.get_prismatic_joint_2d(world, entity) } else { None }).map(Box::new),
                 fixed_joint_3d: (if fields.fixed_joint_3d { adapter.get_fixed_joint_3d(world, entity) } else { None }).map(Box::new),
                 hinge_joint_3d: (if fields.hinge_joint_3d { adapter.get_hinge_joint_3d(world, entity) } else { None }).map(Box::new),
+                distance_joint_3d: (if fields.distance_joint_3d { adapter.get_distance_joint_3d(world, entity) } else { None }).map(Box::new),
+                spring_joint_3d: (if fields.spring_joint_3d { adapter.get_spring_joint_3d(world, entity) } else { None }).map(Box::new),
+                prismatic_joint_3d: (if fields.prismatic_joint_3d { adapter.get_prismatic_joint_3d(world, entity) } else { None }).map(Box::new),
+                configurable_joint_3d: (if fields.configurable_joint_3d { adapter.get_configurable_joint_3d(world, entity) } else { None }).map(Box::new),
+                animator_state_3d: (if fields.animator_state_3d { adapter.get_animator_state_3d(world, entity) } else { None }).map(Box::new),
                 canvas_size,
             });
         }

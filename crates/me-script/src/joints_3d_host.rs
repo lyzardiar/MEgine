@@ -17,9 +17,16 @@ pub struct ScriptJoint3DState {
     pub is_active: bool,
 }
 
+use crate::joints_3d_extended::{
+    ScriptConfigurableAxis3D, ScriptJoint3DKind, ScriptJointDrive3D, ScriptJointMotion3D,
+    ScriptJointSpringModel,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::joints_3d_extended::{is_write_extended, parse_write_extended};
+
 #[cfg(not(target_arch = "wasm32"))]
 impl ScriptJoint3DState {
-    fn to_js<'js>(self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+    pub(crate) fn to_js<'js>(self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         let object = Object::new(ctx.clone())?;
         object.set("enabled", self.enabled)?;
         let connected = self.connected_entity.map(|entity| entity_object(ctx, entity).map(Object::into_value)).transpose()?;
@@ -97,11 +104,85 @@ pub enum ScriptJoint3DCommand {
     HingeCollideConnected(bool),
     HingeLimits { enabled: bool, min_deg: f32, max_deg: f32 },
     HingeMotor { enabled: bool, speed_deg: f32, max_torque: f32 },
+    DistanceEnabled(bool),
+    DistanceBody(Option<(Entity, u64)>),
+    DistanceCollideConnected(bool),
+    DistanceSettings { auto_configure_distance: Option<bool>, distance: f32, max_distance_only: bool },
+    SpringEnabled(bool),
+    SpringBody(Option<(Entity, u64)>),
+    SpringCollideConnected(bool),
+    SpringSettings {
+        auto_configure_distance: Option<bool>,
+        rest_length: f32,
+        stiffness: f32,
+        damping: f32,
+        spring_model: Option<ScriptJointSpringModel>,
+    },
+    PrismaticEnabled(bool),
+    PrismaticBody(Option<(Entity, u64)>),
+    PrismaticCollideConnected(bool),
+    PrismaticLimits { enabled: bool, min_distance: f32, max_distance: f32 },
+    PrismaticMotor { enabled: bool, speed: f32, max_force: f32 },
+    ConfigurableEnabled(bool),
+    ConfigurableBody(Option<(Entity, u64)>),
+    ConfigurableCollideConnected(bool),
+    ConfigurableMotion {
+        x: Option<ScriptJointMotion3D>,
+        y: Option<ScriptJointMotion3D>,
+        z: Option<ScriptJointMotion3D>,
+        angular_x: Option<ScriptJointMotion3D>,
+        angular_y: Option<ScriptJointMotion3D>,
+        angular_z: Option<ScriptJointMotion3D>,
+    },
+    ConfigurableLimits {
+        linear_x: Option<[f32; 2]>,
+        linear_y: Option<[f32; 2]>,
+        linear_z: Option<[f32; 2]>,
+        angular_x_deg: Option<[f32; 2]>,
+        angular_y_deg: Option<[f32; 2]>,
+        angular_z_deg: Option<[f32; 2]>,
+    },
+    ConfigurableDrive { axis: ScriptConfigurableAxis3D, drive: ScriptJointDrive3D },
+    ConfigurableTarget {
+        position: Option<[f32; 3]>,
+        velocity: Option<[f32; 3]>,
+        rotation_deg: Option<[f32; 3]>,
+        angular_velocity_deg: Option<[f32; 3]>,
+    },
+    ConfigurableBreak { break_force: f32, break_torque: f32 },
 }
 
 impl ScriptJoint3DCommand {
+    pub(crate) fn kind(self) -> ScriptJoint3DKind {
+        use ScriptJoint3DCommand::*;
+        match self {
+            FixedEnabled(_) | FixedBody(_) | FixedCollideConnected(_) => ScriptJoint3DKind::Fixed,
+            HingeEnabled(_) | HingeBody(_) | HingeCollideConnected(_) | HingeLimits { .. } | HingeMotor { .. } => {
+                ScriptJoint3DKind::Hinge
+            }
+            DistanceEnabled(_) | DistanceBody(_) | DistanceCollideConnected(_) | DistanceSettings { .. } => {
+                ScriptJoint3DKind::Distance
+            }
+            SpringEnabled(_) | SpringBody(_) | SpringCollideConnected(_) | SpringSettings { .. } => {
+                ScriptJoint3DKind::Spring
+            }
+            PrismaticEnabled(_) | PrismaticBody(_) | PrismaticCollideConnected(_) | PrismaticLimits { .. } | PrismaticMotor { .. } => {
+                ScriptJoint3DKind::Prismatic
+            }
+            ConfigurableEnabled(_)
+            | ConfigurableBody(_)
+            | ConfigurableCollideConnected(_)
+            | ConfigurableMotion { .. }
+            | ConfigurableLimits { .. }
+            | ConfigurableDrive { .. }
+            | ConfigurableTarget { .. }
+            | ConfigurableBreak { .. } => ScriptJoint3DKind::Configurable,
+        }
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn is_fixed(self) -> bool {
-        matches!(self, Self::FixedEnabled(_) | Self::FixedBody(_) | Self::FixedCollideConnected(_))
+        self.kind() == ScriptJoint3DKind::Fixed
     }
 }
 
@@ -110,6 +191,7 @@ pub(crate) fn is_write(op: &str) -> bool {
     matches!(op, "setFixedJoint3DEnabled" | "setFixedJoint3DConnectedBody" | "setFixedJoint3DCollideConnected"
         | "setHingeJoint3DEnabled" | "setHingeJoint3DConnectedBody" | "setHingeJoint3DCollideConnected"
         | "setHingeJoint3DLimits" | "setHingeJoint3DMotor")
+        || is_write_extended(op)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -139,6 +221,9 @@ pub(crate) fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'js>, owne
     use ScriptJoint3DCommand::*;
     let binding = |value: Value| -> rquickjs::Result<Option<(Entity, u64)>> {
         if value.is_null() { return Ok(None); }
+        if !crate::physics_3d::entity_world_matches(&value)? {
+            return Err(Exception::throw_range(ctx, "3D joint entity belongs to another world"));
+        }
         let body = entity_ref(ctx, value)?;
         if Some(body) == owner { return Err(Exception::throw_range(ctx, "self-connected 3D joint")); }
         stable_id(body).map(|id| Some((body, id))).ok_or_else(|| Exception::throw_range(ctx, "3D joint body is not a live scene entity"))
@@ -170,6 +255,6 @@ pub(crate) fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'js>, owne
                 HingeMotor { enabled, speed_deg: speed as f32, max_torque: torque as f32 }
             }
         }
-        _ => unreachable!("only 3D joint setters are dispatched here"),
+        _ => return parse_write_extended(ctx, op, value, binding),
     })
 }

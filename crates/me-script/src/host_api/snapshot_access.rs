@@ -25,8 +25,16 @@ pub struct ScriptSnapshotAccess {
     pub collision_mask: bool,
     pub fixed_joint: bool,
     pub hinge_joint: bool,
+    pub distance_joint_2d: bool,
+    pub spring_joint_2d: bool,
+    pub prismatic_joint_2d: bool,
     pub fixed_joint_3d: bool,
     pub hinge_joint_3d: bool,
+    pub distance_joint_3d: bool,
+    pub spring_joint_3d: bool,
+    pub prismatic_joint_3d: bool,
+    pub configurable_joint_3d: bool,
+    pub animator_state_3d: bool,
 }
 
 impl ScriptSnapshotAccess {
@@ -52,8 +60,16 @@ impl ScriptSnapshotAccess {
         collision_mask: true,
         fixed_joint: true,
         hinge_joint: true,
+        distance_joint_2d: true,
+        spring_joint_2d: true,
+        prismatic_joint_2d: true,
         fixed_joint_3d: true,
         hinge_joint_3d: true,
+        distance_joint_3d: true,
+        spring_joint_3d: true,
+        prismatic_joint_3d: true,
+        configurable_joint_3d: true,
+        animator_state_3d: true,
     };
 }
 

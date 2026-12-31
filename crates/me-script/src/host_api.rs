@@ -217,8 +217,16 @@ pub trait ScriptHostAdapter {
     fn ignore_collision_2d(&self, _world: &World, _a: &str, _b: &str, _ignore: bool) -> bool { false }
     fn get_fixed_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint2D> { None }
     fn get_hinge_joint_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint2D> { None }
+    fn get_distance_joint_2d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptDistanceJoint2D> { None }
+    fn get_spring_joint_2d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptSpringJoint2D> { None }
+    fn get_prismatic_joint_2d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptPrismaticJoint2D> { None }
     fn get_fixed_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedJoint3D> { None }
     fn get_hinge_joint_3d(&self, _world: &World, _entity: Entity) -> Option<ScriptHingeJoint3D> { None }
+    fn get_distance_joint_3d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptDistanceJoint3D> { None }
+    fn get_spring_joint_3d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptSpringJoint3D> { None }
+    fn get_prismatic_joint_3d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptPrismaticJoint3D> { None }
+    fn get_configurable_joint_3d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptConfigurableJoint3D> { None }
+    fn get_animator_state_3d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptAnimatorState3D> { None }
     #[cfg(feature = "navigation")]
     fn navigation_mesh(&self, _world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> { None }
     #[cfg(feature = "navigation")]

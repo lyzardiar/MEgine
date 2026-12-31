@@ -206,8 +206,26 @@ impl StagedOp {
                 command @ ScriptRuntimeCommand::Joint3D(joint) => {
                     adapter.apply_runtime_command(world, entity, command);
                     if let Some(snapshot) = snapshot {
-                        if joint.is_fixed() { snapshot.fixed_joint_3d = adapter.get_fixed_joint_3d(world, entity).map(Box::new); }
-                        else { snapshot.hinge_joint_3d = adapter.get_hinge_joint_3d(world, entity).map(Box::new); }
+                        use crate::joints_3d_extended::ScriptJoint3DKind;
+                        match joint.kind() {
+                            ScriptJoint3DKind::Fixed => snapshot.fixed_joint_3d = adapter.get_fixed_joint_3d(world, entity).map(Box::new),
+                            ScriptJoint3DKind::Hinge => snapshot.hinge_joint_3d = adapter.get_hinge_joint_3d(world, entity).map(Box::new),
+                            ScriptJoint3DKind::Distance => snapshot.distance_joint_3d = adapter.get_distance_joint_3d(world, entity).map(Box::new),
+                            ScriptJoint3DKind::Spring => snapshot.spring_joint_3d = adapter.get_spring_joint_3d(world, entity).map(Box::new),
+                            ScriptJoint3DKind::Prismatic => snapshot.prismatic_joint_3d = adapter.get_prismatic_joint_3d(world, entity).map(Box::new),
+                            ScriptJoint3DKind::Configurable => snapshot.configurable_joint_3d = adapter.get_configurable_joint_3d(world, entity).map(Box::new),
+                        }
+                    }
+                }
+                command @ ScriptRuntimeCommand::Joint2DExtended(joint) => {
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot {
+                        use crate::joints_2d_extended::ScriptJoint2DExtendedKind;
+                        match joint.kind() {
+                            ScriptJoint2DExtendedKind::Distance => snapshot.distance_joint_2d = adapter.get_distance_joint_2d(world, entity).map(Box::new),
+                            ScriptJoint2DExtendedKind::Spring => snapshot.spring_joint_2d = adapter.get_spring_joint_2d(world, entity).map(Box::new),
+                            ScriptJoint2DExtendedKind::Prismatic => snapshot.prismatic_joint_2d = adapter.get_prismatic_joint_2d(world, entity).map(Box::new),
+                        }
                     }
                 }
                 #[cfg(not(target_arch = "wasm32"))]

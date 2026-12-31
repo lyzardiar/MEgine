@@ -41,6 +41,7 @@ impl ScriptHostAdapter for Joint3DAdapter {
             HingeMotor { enabled, speed_deg, max_torque } => {
                 (joints.1.use_motor, joints.1.motor_speed_deg, joints.1.max_torque) = (enabled, speed_deg, max_torque);
             }
+            _ => {}
         }
     }
 }
@@ -80,8 +81,8 @@ fn joint_3d_ctx_and_me_read_and_commit_native_joint_values() {
         } };
     "#);
     let mut app = app();
-    let pivot = app.world.spawn(TestScene::new("pivot", 42)).id();
-    let actor = app.world.spawn((TestScene::new("joint", 1), Joints3D::default(), ScriptComponents::from_slots(vec![slot(1, "assets/3d.js")], 2))).id();
+    let pivot = app.world.spawn((TestScene::new("pivot", 42), me_ecs::LocalTransform::default())).id();
+    let actor = app.world.spawn((TestScene::new("joint", 1), me_ecs::LocalTransform::default(), Joints3D::default(), ScriptComponents::from_slots(vec![slot(1, "assets/3d.js")], 2))).id();
     begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), Some("scripts/main.js".into())).with_adapter(Joint3DAdapter)).unwrap();
     dispatch_canvas_click(&mut app.world, actor, 1, Some("editJoints")).unwrap();
     assert_eq!(app.world.get::<TestScene>(actor).unwrap().text, "checked");
