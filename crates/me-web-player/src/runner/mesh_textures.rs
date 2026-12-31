@@ -48,8 +48,11 @@ impl MountedMeshTextures {
     pub fn sync(&mut self, world: &mut World, renderer: &mut SceneRenderer) -> Result<(), String> {
         #[cfg(feature = "surface-shader")]
         self.surface_shaders.sync(world);
-        if !self.ensure_index(world)? { return Ok(()); }
-        self.bindings.sync_index(world, renderer, self.index.as_ref().unwrap())?;
+        if self.ensure_index(world)? {
+            self.bindings.sync_index(world, renderer, self.index.as_ref().unwrap())?;
+        } else if world.component_id::<me_render::DecalProjector>().is_some() {
+            self.bindings.apply(world);
+        } else { return Ok(()); }
         // The frame may already have been extracted when a script spawned a Prefab.
         refresh_extracted_mesh_textures(world);
         Ok(())

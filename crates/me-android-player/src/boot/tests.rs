@@ -150,6 +150,18 @@ fn apk_mesh_textures_are_lazy_and_support_late_renderers_and_scene_replacement()
 }
 
 #[test]
+fn apk_decal_only_scene_loads_the_mounted_texture_index() {
+    let (mut catalog, _) = texture_catalog(false);
+    let mut world = me_ecs::World::new();
+    let entity = world.spawn(me_scene::DecalProjector::default()).id();
+    assert!(catalog.for_world(&world).unwrap().is_none());
+
+    world.get_mut::<me_scene::DecalProjector>(entity).unwrap().albedo_path = "assets/moved.png".into();
+    let index = catalog.for_world(&world).unwrap().unwrap();
+    assert_eq!(index.resolve(None, "assets/moved.png").unwrap().bytes, b"packaged image");
+}
+
+#[test]
 fn apk_mesh_textures_reject_ambiguous_guid_even_for_exact_path() {
     let (mut catalog, guid) = texture_catalog(true);
     let mut world = me_ecs::World::new();

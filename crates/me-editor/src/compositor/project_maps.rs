@@ -1,9 +1,9 @@
-//! Material uploads are independent of the Project thumbnail atlas. Only references
-//! on scene meshes are considered. One outstanding decode bounds peak pixel memory
+//! Material uploads are independent of the Project thumbnail atlas. One
+//! outstanding decode for meshes and decals bounds peak pixel memory
 //! and one publication per redraw bounds render-thread uploads.
 use crate::state::EditorState;
 use me_ecs::{QueryState, World, bevy_ecs::{entity_disabling::Disabled, query::Allow, world::WorldId}};
-use me_render::{MeshRenderer, SceneRenderer};
+use me_render::{DecalProjector, MeshRenderer, SceneRenderer};
 use me_scene::{MaterialMap, MeshTextureRef, MeshTextureRefs, mesh_textures::runtime};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::{Arc, mpsc}};
 use worker::{Decoded, Digest, Worker, decode};
@@ -16,6 +16,7 @@ mod tests;
 const MAPS: [MaterialMap; 2] = [MaterialMap::Base, MaterialMap::Normal];
 pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
 type MeshQuery = QueryState<(&'static MeshTextureRefs, &'static mut MeshRenderer), Allow<Disabled>>;
+type DecalQuery = QueryState<&'static mut DecalProjector, Allow<Disabled>>;
 type Request = (MeshTextureRef, MaterialMap, u32);
 
 pub(super) fn owns(map: MaterialMap, source: &MeshTextureRef) -> bool {
@@ -52,7 +53,8 @@ pub(super) struct ProjectMaps {
     pending: Option<Pending>,
     worker: Worker,
     wake: Option<Wake>,
-    query: Option<(WorldId, MeshQuery)>,
+    query: Option<(WorldId, MeshQuery, DecalQuery)>,
+    decal_sources: HashMap<String, MeshTextureRef>,
     surface_shaders: me_scene::mesh_surface_shader::Bindings,
     // A layer of zero is a diagnosed failure. Retry on the next index revision.
     resident: HashMap<MeshTextureRef, [Option<Binding>; 2]>,
@@ -113,7 +115,7 @@ impl ProjectMaps {
 
     fn prepare_query(&mut self, world: &mut World) {
         let id = world.id();
-        if self.query.as_ref().is_none_or(|(cached, _)| *cached != id) { self.query = Some((id, world.query_filtered())); }
+        if self.query.as_ref().is_none_or(|(cached, _, _)| *cached != id) { self.query = Some((id, world.query_filtered(), world.query_filtered())); }
     }
 
     fn next(&mut self, world: &World) -> Option<Request> {
@@ -127,6 +129,18 @@ impl ProjectMaps {
                     _ => None,
                 }
             })
+        }).or_else(|| self.next_decal(world))
+    }
+
+    fn next_decal(&mut self, world: &World) -> Option<Request> {
+        self.query.as_mut().unwrap().2.iter(world).find_map(|decal| {
+            let path = decal.albedo_path.trim();
+            let key = if let Some(key) = self.decal_sources.get(path) { key } else {
+                if !crate::canvas_ops::mesh_texture_asset(Path::new(path)) { return None; }
+                self.decal_sources.entry(path.to_owned()).or_insert_with(|| MeshTextureRef { guid: None, path: path.to_owned() })
+            };
+            let current = self.resident.get(key).and_then(|slots| slots[MaterialMap::Base.slot()]);
+            (!current.is_some_and(|binding| binding.epoch == self.epoch)).then(|| (key.clone(), MaterialMap::Base, 0))
         })
     }
 
@@ -175,6 +189,17 @@ impl ProjectMaps {
                 }
             }
         }
+        if collect_request { request = self.next_decal(world); }
+        for mut decal in self.query.as_mut().unwrap().2.iter_mut(world) {
+            let layer = self.decal_sources.get(decal.albedo_path.trim())
+                .and_then(|key| self.resident.get(key))
+                .and_then(|slots| slots[MaterialMap::Base.slot()])
+                .map_or(0, |binding| binding.layer);
+            if layer != decal.albedo_tex {
+                decal.albedo_tex = layer;
+                changed = true;
+            }
+        }
         (changed, request)
     }
 
@@ -218,6 +243,7 @@ impl ProjectMaps {
             self.revision = state.asset_index_revision;
             if replaced {
                 self.resident.clear();
+                self.decal_sources.clear();
             } else {
                 // Sources missing from the new GUID index (including conflicts)
                 // must disappear immediately. Valid bindings remain visible until
@@ -237,7 +263,10 @@ impl ProjectMaps {
         });
         if let Some(data) = arrival {
             let pending = self.pending.take().unwrap();
-            if pending.epoch == self.epoch && self.query.as_mut().unwrap().1.iter(world).any(|(refs, _)| refs.get(pending.normal) == Some(&pending.key)) {
+            let (_, meshes, decals) = self.query.as_mut().unwrap();
+            if pending.epoch == self.epoch && (meshes.iter(world).any(|(refs, _)| refs.get(pending.normal) == Some(&pending.key))
+                || (!pending.normal && pending.key.guid.is_none() && decals.iter(world).any(|decal| decal.albedo_path.trim() == pending.key.path)))
+            {
                 self.publish(state, renderer, pending.key, pending.normal, pending.path, data);
             }
         }

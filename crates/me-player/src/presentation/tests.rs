@@ -486,6 +486,48 @@ fn player_mesh_textures_publish_a_complete_startup_batch_after_repair() {
 }
 
 #[test]
+fn player_decal_albedo_binds_before_draw_and_caches_missing_source() {
+    use me_render::DecalProjector;
+
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711_b65");
+    fs::create_dir_all(&artifacts).unwrap();
+    let project = me_project::StagingDir::new(&artifacts).unwrap();
+    let root = project.path();
+    fs::create_dir_all(root.join("assets")).unwrap();
+    let path = "assets/decal.png";
+    let missing = "assets/missing.png";
+    image::RgbaImage::from_pixel(3, 2, image::Rgba([221, 53, 36, 220])).save(root.join(path)).unwrap();
+    let digest = *blake3::hash(&fs::read(root.join(path)).unwrap()).as_bytes();
+
+    let mut app = crate::new_player_app(true);
+    let entities = [path, missing, ""].map(|path| app.world.spawn(DecalProjector {
+        albedo_tex: 12, albedo_path: path.into(), ..Default::default()
+    }).id());
+    app.tick_edit_only();
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let mut renderer = SceneRenderer::with_project_startup(gpu, HEADLESS_FORMAT, None);
+    renderer.configure_textures_for_scene([4; 4], (8, 4, 2, 1));
+    let mut bindings = MeshTextureBindings::default();
+    bindings.sync_startup(&mut app.world, &mut renderer, root).unwrap();
+    refresh_extracted_mesh_textures(&mut app.world);
+    let layers = |app: &App| entities.map(|entity| app.world.get::<DecalProjector>(entity).unwrap().albedo_tex);
+    let draw_layers = |app: &App| entities.map(|entity| {
+        app.world.resource::<ExtractedScene>().decals.iter().find(|draw| draw.entity == entity).unwrap().albedo_tex
+    });
+    let [base, _, _] = layers(&app);
+    assert_ne!(base, 0);
+    assert_eq!(renderer.project_texture_digest(0, base), Some(digest));
+    assert_eq!(draw_layers(&app), [base, 0, 0]);
+
+    fs::copy(root.join(path), root.join(missing)).unwrap();
+    bindings.sync(&mut app.world, &mut renderer, root).unwrap();
+    assert_eq!(layers(&app), [base, 0, 0], "a missing texture stays cached in this renderer");
+    MeshTextureBindings::default().sync(&mut app.world, &mut renderer, root).unwrap();
+    assert_eq!(layers(&app), [base, base, 0], "a cold binding resolves the repaired source and reuses the Base layer");
+}
+
+#[test]
 fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
     use me_ecs::{LocalTransform, WorldTransform};
     use me_render::MeshRenderer;

@@ -4,8 +4,8 @@ use super::{MeshTextureRef, MeshTextureRefs};
 use crate::MaterialMap;
 use me_asset::mesh_texture::{Index, Source};
 use me_ecs::{Entity, World};
-use me_render::{MeshRenderer, SceneRenderer};
-use std::{collections::HashMap, path::{Path, PathBuf}};
+use me_render::{DecalProjector, MeshRenderer, SceneRenderer};
+use std::{collections::{BTreeSet, HashMap}, path::{Path, PathBuf}};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub(crate) mod startup;
@@ -25,15 +25,24 @@ pub fn visit(world: &World, mut f: impl FnMut(Entity, &MeshTextureRefs, &MeshRen
     for (entity, refs, mesh) in rows(world).into_iter().flatten() { f(entity, refs, mesh); }
 }
 
-/// Whether any mesh needs the project texture index.
+fn decal_rows(world: &World) -> Option<impl Iterator<Item = (Entity, &DecalProjector)>> {
+    let decal_id = world.component_id::<DecalProjector>()?;
+    Some(world.archetypes().iter().filter(move |a| a.contains(decal_id)).flat_map(|a| a.entities()).filter_map(move |row| {
+        Some((row.id(), world.get::<DecalProjector>(row.id())?))
+    }))
+}
+
+/// Whether any mesh or decal needs the project texture index.
 pub fn has_references(world: &World) -> bool {
     rows(world).is_some_and(|mut rows| rows.any(|(_, refs, _)| !refs.is_empty()))
+        || decal_rows(world).is_some_and(|mut rows| rows.any(|(_, decal)| !decal.albedo_path.trim().is_empty()))
 }
 
 /// Extraction can precede a texture upload or a runtime Prefab spawn. Update only
 /// project slots on that same frame, without making the app advance a second tick.
 pub fn refresh_extracted_mesh_textures(world: &mut World) {
-    if world.component_id::<MeshTextureRefs>().is_none() || !world.contains_resource::<me_render::ExtractedScene>() { return; }
+    if !world.contains_resource::<me_render::ExtractedScene>()
+        || (world.component_id::<MeshTextureRefs>().is_none() && world.component_id::<DecalProjector>().is_none()) { return; }
     world.resource_scope(|world, mut scene: me_ecs::Mut<me_render::ExtractedScene>| {
         for draw in &mut scene.draws {
             let Ok(entity) = world.get_entity(draw.entity) else { continue; };
@@ -43,6 +52,9 @@ pub fn refresh_extracted_mesh_textures(world: &mut World) {
             if refs.normal.is_some() { draw.emissive[3] = mesh.normal_tex as f32; }
             if refs.orm.is_some() { draw.tex_extra[0] = mesh.orm_tex as f32; }
             if refs.emission.is_some() { draw.tex_extra[1] = mesh.emissive_tex as f32; }
+        }
+        for draw in &mut scene.decals {
+            if let Some(decal) = world.get::<DecalProjector>(draw.entity) { draw.albedo_tex = decal.albedo_tex; }
         }
     });
 }
@@ -109,6 +121,8 @@ pub struct Bindings {
     generation: Option<u64>,
     project: PathBuf,
     layers: Layers,
+    // Zero records a failed optional source for this project/renderer generation.
+    decal_layers: HashMap<String, u32>,
 }
 
 impl Bindings {
@@ -129,16 +143,32 @@ impl Bindings {
                 else { missing.entry(key.clone()).or_insert(([false; 4], entity)).0[slot] = true; }
             }
         });
-        if missing.is_empty() {
-            if !reuse { self.layers.clear(); self.generation = Some(generation); self.project = project.to_owned(); }
+        let decals: BTreeSet<_> = decal_rows(world).into_iter().flatten().map(|(_, decal)| decal.albedo_path.trim())
+            .filter(|&path| !path.is_empty() && (!reuse || !self.decal_layers.contains_key(path))).collect();
+        if missing.is_empty() && decals.is_empty() {
+            if !reuse {
+                self.layers.clear();
+                self.decal_layers.clear();
+                self.generation = Some(generation);
+                self.project = project.to_owned();
+            }
             return Ok(());
         }
         let disk;
-        let index = if let Some(index) = index { index } else { disk = Index::scan(project)?; &disk };
-        let pending = load_requests(renderer, index, reuse.then_some(&self.layers), missing, startup)?;
+        let index = if let Some(index) = index { Ok(index) } else { disk = Index::scan(project); disk.as_ref() };
+        let pending = if missing.is_empty() { Vec::new() } else {
+            load_requests(renderer, index.map_err(Clone::clone)?, reuse.then_some(&self.layers), missing, startup)?
+        };
         // Don't publish only one channel of a material when a sibling failed to load.
-        if !reuse { self.layers.clear(); }
+        if !reuse { self.layers.clear(); self.decal_layers.clear(); }
         self.layers.extend(pending);
+        for path in decals {
+            let layer = index.map_err(Clone::clone)
+                .and_then(|index| index.resolve(None, path))
+                .and_then(|source| upload_slot(renderer, &source, MaterialMap::Base))
+                .unwrap_or_else(|error| { tracing::warn!("Decal albedo '{path}': {error}"); 0 });
+            self.decal_layers.insert(path.to_owned(), layer);
+        }
         self.generation = Some(generation);
         self.project = project.to_owned();
         Ok(())
@@ -177,11 +207,23 @@ impl Bindings {
                 }
             }
         }
+        let edits: Vec<_> = decal_rows(world).into_iter().flatten().filter_map(|(entity, decal)| {
+            let layer = self.decal_layers.get(decal.albedo_path.trim()).copied().unwrap_or_default();
+            (layer != decal.albedo_tex).then_some((entity, layer))
+        }).collect();
+        for (entity, layer) in edits {
+            if let Some(mut decal) = world.get_mut::<DecalProjector>(entity) { decal.albedo_tex = layer; }
+        }
         true
     }
 
     fn sync_with(&mut self, world: &mut World, renderer: &mut SceneRenderer, project: &Path, index: Option<&Index>, startup: bool) -> Result<(), String> {
-        if self.is_current(project, renderer.project_texture_generation()) && self.apply_layers(world, true) { return Ok(()); }
+        if self.is_current(project, renderer.project_texture_generation())
+            && decal_rows(world).is_none_or(|mut rows| rows.all(|(_, decal)| {
+                let path = decal.albedo_path.trim();
+                path.is_empty() || self.decal_layers.contains_key(path)
+            }))
+            && self.apply_layers(world, true) { return Ok(()); }
         self.prepare(world, renderer, project, index, startup)?;
         self.apply(world);
         Ok(())
