@@ -116,6 +116,7 @@ pub use binary::decode_scene_bin;
 pub use binary::{BinaryPreviewNode, read_binary_scene_preview};
 pub use binary::{backfill_scene_bin, encode_scene_bin, load_scene_bin, load_scene_bin_bytes_with_diagnostics, load_scene_bin_with_diagnostics, save_scene_bin};
 mod scripts;
+mod decals;
 mod lighting_2d;
 pub(crate) mod one_way;
 #[cfg(test)]
@@ -382,6 +383,8 @@ pub struct EntityRecord {
     pub ragdoll_3d: Option<crate::Ragdoll3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navmesh_obstacle_3d: Option<crate::NavMeshObstacle3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decal_projector: Option<me_render::DecalProjector>,
 }
 
 #[derive(

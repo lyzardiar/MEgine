@@ -27,6 +27,78 @@ impl MainLightShadows {
     }
 }
 
+/// Optional project-level Depth of Field settings in `EnvironmentSettings.ron`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectDofSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_dof_focus_distance")]
+    pub focus_distance: f32,
+    #[serde(default = "default_dof_aperture")]
+    pub aperture: f32,
+    #[serde(default = "default_dof_max_blur")]
+    pub max_blur: f32,
+}
+
+fn default_dof_focus_distance() -> f32 { 10.0 }
+fn default_dof_aperture() -> f32 { 4.0 }
+fn default_dof_max_blur() -> f32 { 8.0 }
+
+impl Default for ProjectDofSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            focus_distance: default_dof_focus_distance(),
+            aperture: default_dof_aperture(),
+            max_blur: default_dof_max_blur(),
+        }
+    }
+}
+
+impl ProjectDofSettings {
+    pub fn is_valid(self) -> bool {
+        (0.1..=10_000.0).contains(&self.focus_distance)
+            && (1.0..=32.0).contains(&self.aperture)
+            && (0.0..=32.0).contains(&self.max_blur)
+    }
+}
+
+/// Optional project-level camera Motion Blur settings in `EnvironmentSettings.ron`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectMotionBlurSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_mb_intensity")]
+    pub intensity: f32,
+    #[serde(default = "default_mb_samples")]
+    pub sample_count: u32,
+    #[serde(default = "default_mb_max_step")]
+    pub max_uv_step: f32,
+}
+
+fn default_mb_intensity() -> f32 { 0.5 }
+fn default_mb_samples() -> u32 { 8 }
+fn default_mb_max_step() -> f32 { 0.06 }
+
+impl Default for ProjectMotionBlurSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            intensity: default_mb_intensity(),
+            sample_count: default_mb_samples(),
+            max_uv_step: default_mb_max_step(),
+        }
+    }
+}
+
+impl ProjectMotionBlurSettings {
+    pub fn is_valid(self) -> bool {
+        (0.0..=2.0).contains(&self.intensity)
+            && (2..=16).contains(&self.sample_count)
+            && (0.005..=0.25).contains(&self.max_uv_step)
+    }
+}
+
 fn default_true() -> bool { true }
 fn default_ambient_intensity() -> f32 { 1.0 }
 fn default_ibl_intensity() -> f32 { 0.85 }
@@ -74,6 +146,10 @@ pub struct ProjectEnvironmentSettings {
     pub fog_density: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main_light_shadows: Option<MainLightShadows>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dof: Option<ProjectDofSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion_blur: Option<ProjectMotionBlurSettings>,
 }
 
 impl Default for ProjectEnvironmentSettings {
@@ -95,6 +171,8 @@ impl Default for ProjectEnvironmentSettings {
             fog_color: default_fog_color(),
             fog_density: default_fog_density(),
             main_light_shadows: None,
+            dof: None,
+            motion_blur: None,
         }
     }
 }
@@ -108,6 +186,12 @@ impl ProjectEnvironmentSettings {
         settings.background_intensity = settings.background_intensity.filter(|value| value.is_finite());
         if settings.main_light_shadows.is_some_and(|shadows| !shadows.is_valid()) {
             return Err(invalid("Main light shadows require a 1024, 2048 or 4096 atlas and softness in 0.2..=2.0".into()));
+        }
+        if settings.dof.is_some_and(|dof| !dof.is_valid()) {
+            return Err(invalid("DOF settings out of range".into()));
+        }
+        if settings.motion_blur.is_some_and(|mb| !mb.is_valid()) {
+            return Err(invalid("Motion blur settings out of range".into()));
         }
         if !settings.is_valid() { return Err(invalid("Environment settings out of range".into())); }
         Ok(settings)
@@ -262,6 +346,8 @@ mod tests {
                 fog_color: [0.2, 0.3, 0.4],
                 fog_density: 0.025,
                 main_light_shadows: None,
+                dof: None,
+                motion_blur: None,
             }
         );
         assert_eq!(loaded.resolve_hdr_path(&project), Some(fs::canonicalize(&hdr).unwrap()));

@@ -447,9 +447,70 @@ pub(crate) struct ForwardPbrPassNode {
     pub(crate) depth_ms_id: Option<GraphResourceId>,
     pub(crate) clear: [f32; 4],
     pub(crate) debug_mode: u32,
+    pub(crate) split_for_decals: bool,
     pub(crate) counters: Arc<GeometryCounters>,
     pub(crate) indirect: Option<Arc<IndexedMeshIndirect>>,
     pub(crate) hiz_indirect: Option<wgpu::Buffer>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_transparent_particles_wire(
+    pass: &mut wgpu::RenderPass<'_>,
+    debug: &mut Option<&mut dyn FrameDebug3d>,
+    gpu: &me_gpu::GpuDevice,
+    pipelines: &SharedPipelines,
+    surface_pipelines: &[Arc<DebugPipeline>],
+    mega: &MegaBuffer,
+    draws: &[DrawPacket],
+    bg: &wgpu::BindGroup,
+    #[cfg(feature = "vfx")] particles: &Option<crate::particle_3d_frame::ParticleSubmission3D>,
+    msaa: bool,
+    debug_mode: u32,
+    drew: &mut bool,
+    totals: &mut MeshTotals,
+) {
+    if debug_mode != 4 {
+        let mut current = None;
+        for pkt in draws.iter() {
+            if !pkt.draws_transparent() { continue; }
+            let skinned = pkt.skin_mesh.is_some();
+            let state = (skinned, pkt.surface_pipeline);
+            let pipeline = pkt.surface_pipeline.map_or_else(|| pipelines.forward.get(gpu, msaa, ForwardMode::Transparent, skinned), |index| surface_pipelines[index].as_ref());
+            if current != Some(state) {
+                pass.set_pipeline(&pipeline.raw);
+                current = Some(state);
+            }
+            let alloc = pkt.mesh;
+            let offsets = bind_mesh_streams(pass, mega, pkt, alloc, None);
+            *drew = true;
+            totals.record(1, alloc.index_count);
+            if draw_mesh(debug, pass, pkt, pipeline, "pbr_transparent", FORWARD_BINDINGS, alloc, offsets, 1) { return; }
+        }
+    }
+    #[cfg(feature = "vfx")]
+    if let Some(particles) = particles {
+        *drew = true;
+        if particles.draw(pass, debug) { return; }
+    }
+    if debug_mode == 4 || debug_mode == 6 {
+        #[cfg(feature = "vfx")]
+        if particles.is_some() { pass.set_bind_group(0, bg, &[]); }
+        let mut current = None;
+        for pkt in draws.iter() {
+            if !pkt.draws_wire() { continue; }
+            let skinned = pkt.skin_mesh.is_some();
+            let pipeline = pipelines.forward.get(gpu, msaa, ForwardMode::Wire, skinned);
+            if current != Some(skinned) {
+                pass.set_pipeline(&pipeline.raw);
+                current = Some(skinned);
+            }
+            let offsets = bind_mesh_streams(pass, mega, pkt, pkt.wire, None);
+            *drew = true;
+            totals.record(1, 0);
+            if draw_mesh(debug, pass, pkt, pipeline, "wireframe", FORWARD_BINDINGS, pkt.wire, offsets, 1) { return; }
+        }
+    }
+    let _ = bg;
 }
 
 impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
@@ -592,58 +653,16 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
 
                 // The Depth view ends with the last depth-writing surface (including cutouts).
                 if self.debug_mode == crate::DebugViewMode::Depth as u32 { break 'geometry; }
-
-                // 2. Transparent glass & decals second (alpha-blended, depth test on, depth write off)
-                let mut current = None;
-                for pkt in self.draws.iter() {
-                    if !pkt.draws_transparent() {
-                        continue;
-                    }
-                    let skinned = pkt.skin_mesh.is_some();
-                    let state = (skinned, pkt.surface_pipeline);
-                    let pipeline = pkt.surface_pipeline.map_or_else(|| self.pipelines.forward.get(ctx.gpu, msaa, ForwardMode::Transparent, skinned), |index| self.surface_pipelines[index].as_ref());
-                    if current != Some(state) {
-                        pass.set_pipeline(&pipeline.raw);
-                        current = Some(state);
-                    }
-                    let alloc = pkt.mesh;
-                    let offsets = bind_mesh_streams(&mut pass, &self.mega, pkt, alloc, None);
-                    drew = true;
-                    totals.record(1, alloc.index_count);
-                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_transparent", FORWARD_BINDINGS, alloc, offsets, 1) {
-                        break 'geometry;
-                    }
-                }
+                // Split after opaque so projected decals sample resolved depth and blend before transparents.
+                if self.split_for_decals { break 'geometry; }
             }
 
-            #[cfg(feature = "vfx")]
-            if let Some(particles) = &self.particles {
-                drew = true;
-                if particles.draw(&mut pass, ctx.data) { break 'geometry; }
-            }
-
-            if self.debug_mode == 4 || self.debug_mode == 6 {
-                #[cfg(feature = "vfx")]
-                if self.particles.is_some() { pass.set_bind_group(0, &bg, &[]); }
-                let mut current = None;
-                for pkt in self.draws.iter() {
-                    if !pkt.draws_wire() {
-                        continue;
-                    }
-                    let skinned = pkt.skin_mesh.is_some();
-                    let pipeline = self.pipelines.forward.get(ctx.gpu, msaa, ForwardMode::Wire, skinned);
-                    if current != Some(skinned) {
-                        pass.set_pipeline(&pipeline.raw);
-                        current = Some(skinned);
-                    }
-                    let offsets = bind_mesh_streams(&mut pass, &self.mega, pkt, pkt.wire, None);
-                    drew = true;
-                    totals.record(1, 0);
-                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "wireframe", FORWARD_BINDINGS, pkt.wire, offsets, 1) {
-                        break 'geometry;
-                    }
-                }
-            }
+            let mut skip_noop = drew;
+            draw_transparent_particles_wire(
+                &mut pass, ctx.data, ctx.gpu, &self.pipelines, &self.surface_pipelines, &self.mega, &self.draws, &bg,
+                #[cfg(feature = "vfx")] &self.particles, msaa, self.debug_mode, &mut skip_noop, &mut totals,
+            );
+            drew = skip_noop;
         }
         let _ = self.counters.forward.set(totals);
         if !drew && info.is_some() {
@@ -677,6 +696,76 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             rpass.set_bind_group(0, &resolve_bg, &[]);
             rpass.draw(0..3, 0..1);
         }
+        finish_pass(ctx, info);
+    }
+}
+
+/// Secondary forward pass executed only when projected decals split opaque from transparent draws.
+/// Always runs on single-sample resolved `hdr_color` and `main_depth` with `LoadOp::Load`.
+pub(crate) struct ForwardTransparentPassNode {
+    pub(crate) pipelines: Arc<SharedPipelines>,
+    pub(crate) surface_pipelines: Vec<Arc<DebugPipeline>>,
+    pub(crate) bind_group_cache: Arc<std::sync::Mutex<crate::pbr_pipeline::PbrBindGroupCache>>,
+    pub(crate) views: SceneTextureViews,
+    pub(crate) mega: Arc<MegaBuffer>,
+    pub(crate) skin_palette: wgpu::Buffer,
+    pub(crate) draws: Arc<Vec<DrawPacket>>,
+    #[cfg(feature = "vfx")]
+    pub(crate) particles: Option<crate::particle_3d_frame::ParticleSubmission3D>,
+    pub(crate) shadow_id: GraphResourceId,
+    pub(crate) depth_id: GraphResourceId,
+    pub(crate) hdr_id: GraphResourceId,
+    pub(crate) debug_mode: u32,
+    pub(crate) counters: Arc<GeometryCounters>,
+}
+
+impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardTransparentPassNode {
+    fn name(&self) -> &str {
+        "forward_transparent"
+    }
+
+    fn execute(&self, ctx: &mut PassContext<'_, '_>) {
+        let shadow_view = ctx.view(self.shadow_id).expect("shadow view");
+        let depth_view = ctx.view(self.depth_id).expect("depth view");
+        let hdr_view = ctx.view(self.hdr_id).expect("hdr view");
+        let bg = crate::pbr_pipeline::PbrBindGroupCache::forward(
+            &self.bind_group_cache, ctx.gpu, &self.pipelines.pbr_bgl,
+            &self.pipelines.globals_buf, &self.pipelines.objects_buf, &self.pipelines.lights_buf,
+            shadow_view, &self.pipelines.shadow_sampler,
+            &self.views.albedo, &self.views.normal, &self.views.material_sampler,
+            &self.views.orm, &self.views.emissive, &self.views.env_hdr, &self.views.reflection_probe,
+            &self.pipelines.env_sampler, &self.pipelines.local_shadow_array_view, &self.skin_palette,
+        );
+        let desc = wgpu::RenderPassDescriptor {
+            label: Some("forward_transparent_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: hdr_view, depth_slice: None, resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        };
+        let info = ctx.data.is_some().then(|| {
+            let mut info = DebugPass::from_descriptor(&desc, Some(ctx.node), "hdr_color", "main_depth", None);
+            info.color_graph_id = Some(self.hdr_id);
+            info
+        });
+        let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
+        pass.set_bind_group(0, &bg, &[]);
+        let mut drew = false;
+        let mut totals = MeshTotals::default();
+        draw_transparent_particles_wire(
+            &mut pass, ctx.data, ctx.gpu, &self.pipelines, &self.surface_pipelines, &self.mega, &self.draws, &bg,
+            #[cfg(feature = "vfx")] &self.particles, false, self.debug_mode, &mut drew, &mut totals,
+        );
+        let _ = self.counters.transparent.set(totals);
+        close_pass(pass, info.as_ref());
         finish_pass(ctx, info);
     }
 }

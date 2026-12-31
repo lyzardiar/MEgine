@@ -360,6 +360,10 @@ pub struct SceneEnvironment {
     pub bloom_threshold: f32,
     pub ssao_enabled: bool,
     pub ssao_radius: f32,
+    #[serde(default, skip_serializing_if = "crate::DofSettings::is_default")]
+    pub dof: crate::DofSettings,
+    #[serde(default, skip_serializing_if = "crate::MotionBlurSettings::is_default")]
+    pub motion_blur: crate::MotionBlurSettings,
 }
 
 fn default_enabled() -> bool { true }
@@ -402,6 +406,8 @@ impl Default for SceneEnvironment {
             bloom_threshold: 1.15,
             ssao_enabled: true,
             ssao_radius: 0.35,
+            dof: crate::DofSettings::default(),
+            motion_blur: crate::MotionBlurSettings::default(),
         }
     }
 }

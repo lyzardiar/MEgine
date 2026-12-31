@@ -35,6 +35,8 @@ pub struct ExtractedScene {
     pub camera: ExtractedCamera,
     /// The active ECS camera, when one supplied the extracted camera matrices.
     pub active_camera: Option<Entity>,
+    /// Set true for one frame on a camera cut to reset motion blur history.
+    pub camera_cut: bool,
     /// Canvas and camera stacks use the same transform source as this extraction.
     pub uses_runtime_display: bool,
     pub aspect: f32,
@@ -46,6 +48,7 @@ pub struct ExtractedScene {
     pub point_light_sources: Vec<PointLightSource>,
     pub spot_lights: Vec<ExtractedSpotLight>,
     pub draws: Vec<ExtractedMeshDraw>,
+    pub decals: Vec<crate::ExtractedDecal>,
     #[cfg(feature = "assets")]
     pub preview_model_sections: Option<crate::pbr_pipeline::PreviewModelSections>,
     #[cfg(feature = "surface-shader")]
@@ -81,9 +84,9 @@ pub struct ExtractedScene {
 impl Default for ExtractedScene {
     fn default() -> Self {
         Self {
-            camera: ExtractedCamera::default(), active_camera: None, uses_runtime_display: false, aspect: 0.0,
+            camera: ExtractedCamera::default(), active_camera: None, camera_cut: false, uses_runtime_display: false, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), pipeline: RenderPipelineAsset::default(),
-            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
+            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), decals: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
             #[cfg(feature = "assets")]
             preview_model_sections: None,
             #[cfg(feature = "surface-shader")]
@@ -182,6 +185,7 @@ pub struct SceneQueries<'w, 's> {
     cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>, Option<&'static crate::VirtualCamera2D>)>,
     lights_3d: LightingQueries3D<'w, 's>,
     meshes: MeshQueries<'w, 's>,
+    decals: crate::decal::DecalQuery<'w, 's>,
     sprites: SpriteQuery<'w, 's>,
     #[cfg(feature = "assets")]
     masks: crate::sprite_mask::SpriteMaskQuery<'w, 's>,
@@ -259,7 +263,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
 fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, #[cfg(all(feature = "anim", feature = "assets"))] rigs: Option<&SpriteRigAssets2D>) {
     #[cfg(feature = "surface-shader")]
     { out.surface_time = queries.time.as_ref().map_or(0.0, |clock| clock.elapsed_seconds as f32); }
-    let SceneQueries { hierarchy, cameras, lights_3d, sprites, adaptive_preview, lighting, trails, lines, trail_runtime, sorting_groups, .. } = queries;
+    let SceneQueries { hierarchy, cameras, lights_3d, decals, sprites, adaptive_preview, lighting, trails, lines, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
     let active_camera = cameras.iter().find(|(entity, cam, _, _, virtual_camera)| {
@@ -271,6 +275,7 @@ fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: O
     });
 
     lights_3d.extract(out, hierarchy, display);
+    decals.extract(&mut out.decals, hierarchy, display);
     #[cfg(all(feature = "anim", feature = "assets"))]
     extract_sprites(&mut out.sprites, &mut out.sprite_mask_receivers, sprites, hierarchy, display, queries.visuals.as_deref(), rigs, adaptive_preview.as_deref());
     #[cfg(not(all(feature = "anim", feature = "assets")))]

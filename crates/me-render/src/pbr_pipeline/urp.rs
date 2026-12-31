@@ -2,7 +2,8 @@ use super::*;
 use super::frame_debug_3d::{FrameDebug3d, begin_graph_submit};
 use super::visibility::{Bounds, Frustum};
 use crate::passes::{
-    BloomPyramidPassNode, DrawPacket, ForwardPbrPassNode, PostResolvePassNode, SceneTextureViews,
+    BloomPyramidPassNode, DecalPassNode, DofPassNode, DrawPacket, ForwardPbrPassNode,
+    ForwardTransparentPassNode, MotionBlurPassNode, PostResolvePassNode, SceneTextureViews,
     ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
 };
 use crate::pbr_resources::{
@@ -320,6 +321,20 @@ impl SceneRenderer {
         } else {
             camera.clear_color
         };
+        let cam_row2 = camera.view.row(2);
+        let cam_fwd = Vec3::new(-cam_row2.x, -cam_row2.y, -cam_row2.z).normalize_or_zero();
+        let cam_fwd = if cam_fwd.length_squared() < 1e-4 { Vec3::NEG_Z } else { cam_fwd };
+        let dof_active = !unfiltered_debug && !linear_capture && env.dof.is_active();
+        let motion_blur_active = !unfiltered_debug && !linear_capture && env.motion_blur.is_active();
+        let prev_view_proj_mat = PrevCameraState::resolve(
+            &mut self.prev_cameras,
+            (scene.active_camera, [width, height]),
+            camera.position,
+            cam_fwd,
+            view_proj_mat,
+            scene.camera_cut || linear_capture,
+            !linear_capture && !unfiltered_debug,
+        );
         let globals = FrameGlobals {
             view_proj: view_proj_mat.to_cols_array_2d(),
             inv_view_proj: inv_view_proj_mat.to_cols_array_2d(),
@@ -372,7 +387,7 @@ impl SceneRenderer {
             clear_srgb: clear_color,
             csm_vp: [csm.light_vps[1], csm.light_vps[2], csm.light_vps[3]],
             csm_splits: csm.splits,
-            cam_forward: csm.cam_forward,
+            cam_forward: if sun_resolution.is_some() { csm.cam_forward } else { cam_fwd.extend(0.0).to_array() },
             directional_shadow: [
                 dir_light.shadow_strength.unwrap_or(1.0),
                 dir_light.shadow_bias.unwrap_or(-1.0),
@@ -381,6 +396,9 @@ impl SceneRenderer {
             ],
             reflection_probe: first_probe,
             extra_reflection_probes,
+            dof_params: if dof_active { env.dof.gpu_params() } else { [env.dof.focus_distance, env.dof.aperture, env.dof.max_blur, 0.0] },
+            prev_view_proj: prev_view_proj_mat.to_cols_array_2d(),
+            motion_blur_params: if motion_blur_active { env.motion_blur.gpu_params() } else { [0.0, env.motion_blur.sample_count as f32, 0.0, env.motion_blur.max_uv_step] },
             // GLES cannot query the level count in the shader. Both views span their full mip chains.
             environment_mip_counts: [self.textures.env_hdr_texture.mip_level_count(), probe_view.texture().mip_level_count()],
             #[cfg(feature = "surface-shader")]
@@ -534,6 +552,9 @@ impl SceneRenderer {
                 is_software: self.gpu.caps.is_software,
                 ssao_active: !unfiltered_debug && globals.env_post[3] > 0.001,
                 fog_active: !unfiltered_debug && fog_lin[3] > 0.0001,
+                dof_active,
+                motion_blur_active,
+                decals: (!unfiltered_debug && !linear_capture && !scene.decals.is_empty()).then(|| Arc::new(scene.decals.clone())),
                 msaa_4x,
                 linear_capture,
                 clear: if depth_view { [1.0; 4] } else if solid_clear || overdraw { [0.0; 4] } else { clear_color },
@@ -604,12 +625,13 @@ impl SceneRenderer {
         } else {
             cpu_occluded
         };
+        let transparent = counters.transparent.get();
         counters.forward.get().map(|forward| crate::GeometryFrameStats {
-            mesh_draws: forward.draws,
-            mesh_mdi_calls: forward.mdi_calls,
-            mesh_mdi_draws: forward.mdi_draws,
-            mesh_instances: forward.instances,
-            mesh_triangles: forward.triangles,
+            mesh_draws: forward.draws + transparent.map_or(0, |t| t.draws),
+            mesh_mdi_calls: forward.mdi_calls + transparent.map_or(0, |t| t.mdi_calls),
+            mesh_mdi_draws: forward.mdi_draws + transparent.map_or(0, |t| t.mdi_draws),
+            mesh_instances: forward.instances + transparent.map_or(0, |t| t.instances),
+            mesh_triangles: forward.triangles + transparent.map_or(0, |t| t.triangles),
             culled_meshes: culled_meshes + if hiz_eligible { occluded_meshes } else { 0 },
             occluded_meshes,
             shadow_draws: shadow.draws,

@@ -52,6 +52,10 @@ mod pixel_perfect;
 #[cfg(feature = "assets")]
 mod quad_visuals;
 pub mod post_fx;
+pub mod decal;
+pub use decal::{DecalProjector, ExtractedDecal, project_decal_uv};
+pub mod post_fx_settings;
+pub use post_fx_settings::{DofSettings, MotionBlurSettings, compute_dof_coc, compute_reprojected_velocity};
 pub mod reflection_probe;
 pub mod primitives;
 #[cfg(all(feature = "vfx", feature = "assets"))]

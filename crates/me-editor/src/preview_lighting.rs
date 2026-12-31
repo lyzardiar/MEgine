@@ -81,6 +81,10 @@ struct EnvironmentOverrides {
     ssao_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ssao_radius: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dof: Option<me_render::DofSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    motion_blur: Option<me_render::MotionBlurSettings>,
 }
 
 impl EnvironmentOverrides {
@@ -96,6 +100,8 @@ impl EnvironmentOverrides {
         record_field(&mut self.bloom_threshold, before.settings.bloom_threshold, after.settings.bloom_threshold);
         record_field(&mut self.ssao_enabled, before.settings.ssao_enabled, after.settings.ssao_enabled);
         record_field(&mut self.ssao_radius, before.settings.ssao_radius, after.settings.ssao_radius);
+        record_field(&mut self.dof, before.settings.dof, after.settings.dof);
+        record_field(&mut self.motion_blur, before.settings.motion_blur, after.settings.motion_blur);
     }
 
     fn apply(self, scene: PreviewEnvironment) -> PreviewEnvironment {
@@ -112,6 +118,8 @@ impl EnvironmentOverrides {
             bloom_threshold: self.bloom_threshold.unwrap_or(scene.settings.bloom_threshold),
             ssao_enabled: self.ssao_enabled.unwrap_or(scene.settings.ssao_enabled),
             ssao_radius: self.ssao_radius.unwrap_or(scene.settings.ssao_radius),
+            dof: self.dof.unwrap_or(scene.settings.dof),
+            motion_blur: self.motion_blur.unwrap_or(scene.settings.motion_blur),
             ..scene.settings
         };
         PreviewEnvironment { settings, fog_alpha }
@@ -149,6 +157,8 @@ impl EnvironmentOverrides {
             (self.bloom_threshold, 0.0, 16.0),
             (self.ssao_radius, 0.0, 8.0),
         ].into_iter().all(|(value, min, max)| value.is_none_or(|value| (min..=max).contains(&value)))
+            && self.dof.is_none_or(|d| d.is_valid())
+            && self.motion_blur.is_none_or(|m| m.is_valid())
             && self.fog_color.is_none_or(|rgba| rgba.into_iter().all(|c| (0.0..=1.0).contains(&c)))
     }
 }
@@ -180,6 +190,8 @@ impl PreviewEnvironment {
                 bloom_threshold: tools.bloom_threshold,
                 ssao_enabled: tools.ssao_enabled,
                 ssao_radius: tools.ssao_radius,
+                dof: tools.dof,
+                motion_blur: tools.motion_blur,
                 ..state.preview_lighting.scene_environment.map_or_else(SceneEnvironment::default, |scene| scene.settings)
             },
             fog_alpha,
@@ -205,6 +217,8 @@ impl PreviewEnvironment {
         tools.bloom_threshold = env.bloom_threshold;
         tools.ssao_enabled = env.ssao_enabled;
         tools.ssao_radius = env.ssao_radius;
+        tools.dof = env.dof;
+        tools.motion_blur = env.motion_blur;
     }
 }
 
@@ -466,6 +480,8 @@ pub(crate) fn is_slider(id: &str) -> bool {
     matches!(id,
         "Slider_LightAmbient" | "Slider_FogDensity" | "Slider_IblIntensity" | "Slider_ExposureEv" | "Slider_BackgroundGain"
         | "Slider_BloomIntensity" | "Slider_BloomThreshold" | "Slider_SsaoRadius"
+        | "Slider_DofFocus" | "Slider_DofAperture" | "Slider_DofMaxBlur"
+        | "Slider_MotionBlurIntensity" | "Slider_MotionBlurSamples"
         | "Slider_UrpRenderScale" | "Slider_UrpCasSharp" | "Slider_UrpMipBias"
         | "Slider_UrpShadowDist" | "Slider_UrpShadowSoftness" | "Slider_UrpSsaoIntensity" | "Slider_UrpSsaoDirect")
 }
@@ -494,6 +510,11 @@ pub(crate) fn slider(state: &mut EditorState, app: &mut App, id: &str, t: f32) -
         "Slider_BloomIntensity" => state.tools.bloom_intensity = t * 1.5,
         "Slider_BloomThreshold" => state.tools.bloom_threshold = 0.4 + t * 2.6,
         "Slider_SsaoRadius" => state.tools.ssao_radius = 0.05 + t * 1.15,
+        "Slider_DofFocus" => state.tools.dof.focus_distance = 0.5 + t * 49.5,
+        "Slider_DofAperture" => state.tools.dof.aperture = 1.0 + t * 21.0,
+        "Slider_DofMaxBlur" => state.tools.dof.max_blur = t * 24.0,
+        "Slider_MotionBlurIntensity" => state.tools.motion_blur.intensity = t * 2.0,
+        "Slider_MotionBlurSamples" => state.tools.motion_blur.sample_count = (2.0 + t * 14.0).round() as u32,
         "Slider_UrpShadowDist" => state.preview_lighting.shadow_distance_override = Some(t * MAX_SHADOW_DISTANCE),
         _ => { crate::urp_settings::apply_urp_slider(id, t, app); }
     });
@@ -533,6 +554,8 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
         "LightFogToggle" => change(state, app, |state, _| state.tools.fog_enabled = !state.tools.fog_enabled),
         "LightBloomToggle" => change(state, app, |state, _| state.tools.bloom_enabled = !state.tools.bloom_enabled),
         "LightSsaoToggle" => change(state, app, |state, _| state.tools.ssao_enabled = !state.tools.ssao_enabled),
+        "LightDofToggle" => change(state, app, |state, _| state.tools.dof.enabled = !state.tools.dof.enabled),
+        "LightMotionBlurToggle" => change(state, app, |state, _| state.tools.motion_blur.enabled = !state.tools.motion_blur.enabled),
         "UseSceneEnvironment" => {
             if state.preview_lighting.pending.is_some() { return true; }
             let before = Snapshot::capture(state, app);

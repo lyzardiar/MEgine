@@ -304,6 +304,27 @@ pub fn build_urp_lighting_postfx_sections(tree: &mut UiTree, body: UiNodeId, app
         tree.add_child(ao, rst);
         tree.add_child(body, ao);
     }
+
+    let open_dof = !state.tools.light_folded.contains("PostSec_Dof");
+    component_header(tree, state, body, "PostSec_Dof", Some((ic::SPARKLES, pk::ACCENT)), "Depth of Field", open_dof, None);
+    if open_dof {
+        let dof = section_body(tree, "PostDofBody");
+        checkbox_row(tree, dof, "LightDofToggle", "DOF Enabled", state.tools.dof.enabled);
+        slider_row(tree, dof, "Slider_DofFocus", "Focus Distance (m)", state.tools.dof.focus_distance, 0.5, 50.0);
+        slider_row(tree, dof, "Slider_DofAperture", "Aperture (f-stop)", state.tools.dof.aperture, 1.0, 22.0);
+        slider_row(tree, dof, "Slider_DofMaxBlur", "Max Blur (px)", state.tools.dof.max_blur, 0.0, 24.0);
+        tree.add_child(body, dof);
+    }
+
+    let open_mb = !state.tools.light_folded.contains("PostSec_MotionBlur");
+    component_header(tree, state, body, "PostSec_MotionBlur", Some((ic::SPARKLES, pk::WARN)), "Motion Blur (Camera)", open_mb, None);
+    if open_mb {
+        let mb = section_body(tree, "PostMotionBlurBody");
+        checkbox_row(tree, mb, "LightMotionBlurToggle", "Motion Blur Enabled", state.tools.motion_blur.enabled);
+        slider_row(tree, mb, "Slider_MotionBlurIntensity", "Intensity", state.tools.motion_blur.intensity, 0.0, 2.0);
+        slider_row(tree, mb, "Slider_MotionBlurSamples", "Samples", state.tools.motion_blur.sample_count as f32, 2.0, 16.0);
+        tree.add_child(body, mb);
+    }
 }
 
 pub fn apply_urp_slider(id: &str, t: f32, app: &mut App) -> bool {
