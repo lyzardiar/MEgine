@@ -18,7 +18,7 @@ pub mod vfs;
 pub mod vfs_android;
 pub mod window;
 
-pub use gamepad::{DirectionRepeatState, GamepadButton, GamepadButtonSet, GamepadId, GamepadState, NativeGamepads, NavDirection, NavMove, NavMoveSet, StickCardinalState};
+pub use gamepad::{AxisDirection, DirectionRepeatState, GamepadAxis, GamepadButton, GamepadButtonSet, GamepadId, GamepadState, NativeGamepads, NavDirection, NavMove, NavMoveSet, StickCardinalState};
 pub use input::{ImeState, InputState, KeyCode, Modifiers, MouseButton};
 pub use vfs::{FileStamp, MemoryMount, Vfs, VfsError, VfsMount};
 #[cfg(not(target_arch = "wasm32"))]

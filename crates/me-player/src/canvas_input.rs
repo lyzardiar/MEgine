@@ -152,6 +152,9 @@ impl CanvasInput {
             ime_committed: self.raw.ime.committed.clone(),
             ime_disabled: self.ime_disabled,
             gamepads,
+            publish_devices: true,
+            pointer: Some(me_script::ScriptPointerInput::from_state(&self.raw, self.last_position.map(|position| position.to_array()),
+                |button| !self.masked_buttons.contains(&button) && !self.owned_buttons.contains(&button))),
             clipboard,
         }
     }
@@ -196,7 +199,7 @@ impl CanvasInput {
             clean.typed_chars.clone_from(&raw.typed_chars);
         }
         if !consumption.ime { clean.ime.clone_from(&raw.ime); }
-        let gamepads = input.gamepads.into_iter().map(|(id, mut state)| {
+        let gamepads = input.gamepads.into_iter().filter(|(id, _)| !consumption.hides_gamepad(*id)).map(|(id, mut state)| {
             for button in PAD_BUTTONS {
                 if consumption.consumes_gamepad_button(id, button) {
                     state.pressed.remove(button);

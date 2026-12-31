@@ -3,6 +3,8 @@
 use crate::{CanvasPointerSample, PointerAction};
 use bevy_ecs::prelude::{Resource, World};
 use me_platform::MouseButton::Left;
+use me_script::{ScriptTouch, ScriptTouchInput, ScriptTouchPhase};
+mod gestures;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -126,33 +128,74 @@ impl<D: Copy + Eq + Hash> CanvasTouchInput<D> {
 pub struct CanvasGameTouches {
     active: HashMap<u64, Contact>,
     edges: Vec<CanvasTouchEvent>,
+    gestures: gestures::Gestures,
+    script_cursor: (usize, usize),
 }
 
 impl CanvasGameTouches {
     pub fn edges(&self) -> &[CanvasTouchEvent] { &self.edges }
     pub fn held(&self) -> impl Iterator<Item = &CanvasTouchEvent> { self.active.values().map(|contact| &contact.latest) }
+
+    pub(crate) fn script_snapshot(&self) -> ScriptTouchInput {
+        let mut touches: Vec<_> = self.held().filter_map(script_touch).collect();
+        touches.sort_unstable_by_key(|touch| touch.id);
+        ScriptTouchInput { touches, touch_events: self.edges[self.script_cursor.0..].iter().filter_map(script_touch).collect(),
+            gestures: self.gestures.events[self.script_cursor.1..].to_vec() }
+    }
+}
+
+fn script_touch(event: &CanvasTouchEvent) -> Option<ScriptTouch> {
+    let phase = match event.phase {
+        CanvasTouchPhase::Down => ScriptTouchPhase::Down,
+        CanvasTouchPhase::Move => ScriptTouchPhase::Move,
+        CanvasTouchPhase::Up => ScriptTouchPhase::Up,
+        CanvasTouchPhase::Cancel => ScriptTouchPhase::Cancel,
+    };
+    Some(ScriptTouch { id: event.sample.pointer_id, position: event.sample.position?, phase })
+}
+
+pub fn submit_game_touch_input(world: &mut World) {
+    let touch = take_script_touches(world);
+    if let Some(mut input) = world.get_resource_mut::<me_script::ScriptGameInput>() {
+        input.submit(me_script::ScriptInputSample { touch: Some(touch), ..Default::default() });
+    }
+}
+
+pub(crate) fn take_script_touches(world: &mut World) -> ScriptTouchInput {
+    world.get_resource_mut::<CanvasGameTouches>().map_or_else(ScriptTouchInput::default, |mut input| {
+        let snapshot = input.script_snapshot();
+        input.script_cursor = (input.edges.len(), input.gestures.events.len());
+        snapshot
+    })
 }
 
 pub fn begin_game_touches(world: &mut World) {
-    if let Some(mut input) = world.get_resource_mut::<CanvasGameTouches>() { input.edges.clear(); }
+    if let Some(mut input) = world.get_resource_mut::<CanvasGameTouches>() {
+        input.edges.clear();
+        input.gestures.events.clear();
+        input.script_cursor = (0, 0);
+    }
 }
 
-pub fn publish_game_touch(world: &mut World, event: CanvasTouchEvent, down_consumed: bool) {
+pub fn publish_game_touch(world: &mut World, mut event: CanvasTouchEvent, down_consumed: bool) {
     let id = event.sample.pointer_id;
     if event.phase == CanvasTouchPhase::Down {
-        if down_consumed { return; }
+        if down_consumed || event.sample.position.is_none() { return; }
         let mut input = world.get_resource_or_insert_with(CanvasGameTouches::default);
         input.active.insert(id, Contact { down_sequence: event.sequence, latest: event });
+        if let Some(touch) = script_touch(&event) { input.gestures.apply(id, touch.phase, touch.position); }
         input.edges.push(event);
         return;
     }
     let Some(mut input) = world.get_resource_mut::<CanvasGameTouches>() else { return; };
     let Some(contact) = input.active.get_mut(&id) else { return; };
+    event.sample.position = event.sample.position.or(contact.latest.sample.position);
     match event.phase {
         CanvasTouchPhase::Move => contact.latest = event,
         CanvasTouchPhase::Up | CanvasTouchPhase::Cancel => { input.active.remove(&id); }
         CanvasTouchPhase::Down => unreachable!(),
     }
+    if let Some(touch) = script_touch(&event) { input.gestures.apply(id, touch.phase, touch.position); }
     input.edges.push(event);
 }
 
@@ -160,7 +203,11 @@ pub fn cancel_game_touches(world: &mut World, time: u64) {
     let Some(mut input) = world.get_resource_mut::<CanvasGameTouches>() else { return; };
     let mut active: Vec<_> = input.active.drain().map(|(_, contact)| contact).collect();
     me_base::sort::sort_unstable_by_key(&mut active, |contact| contact.down_sequence);
-    input.edges.extend(active.into_iter().map(|contact| contact.latest.cancelled(time)));
+    for contact in active {
+        let event = contact.latest.cancelled(time);
+        if let Some(touch) = script_touch(&event) { input.gestures.apply(touch.id, touch.phase, touch.position); }
+        input.edges.push(event);
+    }
 }
 
 #[cfg(test)]

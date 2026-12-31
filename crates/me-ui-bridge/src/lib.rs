@@ -53,7 +53,8 @@ pub mod canvas_replay;
 #[cfg(all(not(target_arch = "wasm32"), feature = "devtools-probes"))]
 pub mod canvas_multi_touch_replay;
 mod canvas_touch_input;
-pub use canvas_touch_input::{CanvasGameTouches, CanvasTouchEvent, CanvasTouchInput, CanvasTouchKey, CanvasTouchPhase, begin_game_touches, cancel_game_touches, publish_game_touch};
+pub use me_script::ScriptPointerInput;
+pub use canvas_touch_input::{CanvasGameTouches, CanvasTouchEvent, CanvasTouchInput, CanvasTouchKey, CanvasTouchPhase, begin_game_touches, cancel_game_touches, publish_game_touch, submit_game_touch_input};
 #[cfg(feature = "devtools-probes")]
 pub mod canvas_event_trigger_replay;
 #[cfg(feature = "devtools-probes")]

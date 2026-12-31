@@ -4,7 +4,7 @@ use crate::canvas::PlayerCanvas;
 use crate::canvas_events::{CanvasEvent, ImeEvent, KeyPhase};
 use me_app::App;
 use me_ecs::{Entity, World};
-use me_platform::{GamepadButtonSet, GamepadId, KeyCode, Modifiers, MouseButton, NativeGamepads, clipboard};
+use me_platform::{GamepadId, KeyCode, Modifiers, MouseButton, NativeGamepads, clipboard};
 use me_platform::text_input::{ImeSession, logical_candidate_area, set_ime_cursor_area};
 use me_ui_bridge::{CanvasRuntime, CanvasTouchInput, CanvasTouchKey, CanvasTouchPhase, CanvasWheelDelta, PointerAction};
 use std::collections::HashSet;
@@ -30,6 +30,7 @@ pub struct NativeCanvasInput {
     text_cursor: bool,
     locked: bool,
     motion: [f32; 2],
+    locked_wheel: [f32; 2],
 }
 
 impl NativeCanvasInput {
@@ -52,8 +53,10 @@ impl NativeCanvasInput {
             canvas.focus_gained(app);
         } else {
             self.motion = [0.0; 2];
+            self.locked_wheel = [0.0; 2];
             self.modifiers = Modifiers::default();
             self.cursor = None;
+            self.gamepads.stop_vibration();
             self.reset_gamepads = true;
             self.pending.push((CanvasEvent::FocusLost, None));
             canvas.apply_native_frame(app, std::mem::take(&mut self.pending), 0.0, &[], None, |_, _| {})?;
@@ -134,11 +137,16 @@ impl NativeCanvasInput {
                 else { CanvasEvent::Pointer(if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) }, self.cursor) }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let Some(position) = self.cursor else { return Ok(()); };
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => CanvasWheelDelta::Lines([x, y]),
                     MouseScrollDelta::PixelDelta(pos) => CanvasWheelDelta::PhysicalPixels([pos.x as f32, pos.y as f32]),
                 };
+                if self.locked {
+                    let (CanvasWheelDelta::Lines(axes) | CanvasWheelDelta::PhysicalPixels(axes)) = delta;
+                    for (axis, value) in self.locked_wheel.iter_mut().zip(axes) { *axis += value; }
+                    return Ok(());
+                }
+                let Some(position) = self.cursor else { return Ok(()); };
                 CanvasEvent::Wheel { position, delta, shift: self.modifiers.shift }
             }
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -185,7 +193,7 @@ impl NativeCanvasInput {
         let mut pads = Vec::new();
         if self.focused && window.is_some() {
             let samples = self.gamepads.poll();
-            let neutral = |state: &me_platform::GamepadState| state.pressed == GamepadButtonSet::EMPTY && state.left_stick.length() < 0.35;
+            let neutral = me_platform::GamepadState::is_neutral;
             if std::mem::take(&mut self.reset_gamepads) {
                 self.awaiting_neutral = samples.iter().filter(|(_, state)| state.connected && !neutral(state)).map(|(id, _)| *id).collect();
             }
@@ -196,12 +204,18 @@ impl NativeCanvasInput {
             && let Some(window) = window { clipboard::write(window, &text); }
         if self.locked && let Some(mut input) = app.world.get_resource_mut::<me_script::ScriptGameInput>() {
             input.add_cursor_delta(std::mem::take(&mut self.motion));
+            input.add_wheel_delta(std::mem::take(&mut self.locked_wheel));
         }
         self.sync_window_state(window, app);
         Ok(())
     }
 
-    pub fn sync_window(&mut self, window: &Window, app: &App) {
+    pub fn sync_window(&mut self, window: &Window, app: &mut App) {
+        if let Some(mut input) = app.world.get_resource_mut::<me_script::ScriptGameInput>() {
+            for command in input.take_gamepad_vibration().filter(|_| self.focused) {
+                self.gamepads.vibrate(command.id, command.low, command.high, std::time::Duration::from_millis(command.duration_ms.into()));
+            }
+        }
         self.sync_window_state(Some(window), app);
     }
 
@@ -236,6 +250,7 @@ impl NativeCanvasInput {
             self.cursor = None;
             self.last_cursor = None;
             self.motion = [0.0; 2];
+            self.locked_wheel = [0.0; 2];
             window.set_cursor_visible(!self.locked);
         }
         let caret = focus.and(request.cursor_area_px).map(|area| logical_candidate_area(area, window.scale_factor()));

@@ -675,6 +675,11 @@
             isActive: read("isActive"),
             getInput: read("getInput"),
             setPointerLock: (enabled) => call(token, "setPointerLock", entity, enabled),
+            setGamepadVibration: (id, low, high, durationMs) => {
+                if (!call(token, "getInput", entity).gamepads.some((pad) => pad.id === id && pad.canVibrate)) return false;
+                call(token, "setGamepadVibration", entity, [id, low, high, durationMs]);
+                return true;
+            },
             physics2d: freeze({
                 allowOneWayPassThrough: (actor, platform, durationSec = 0.2) => call(token, "allowOneWayPassThrough", actor, platform, durationSec),
                 clearOneWayPassThrough: (actor) => call(token, "clearOneWayPassThrough", actor, true),

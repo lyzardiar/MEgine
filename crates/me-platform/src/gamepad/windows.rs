@@ -9,6 +9,7 @@ use std::io;
 use std::mem::size_of;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 
 const XINPUT_SLOTS: usize = 4;
 const RIM_TYPEHID: u32 = 2;
@@ -68,9 +69,20 @@ struct Overlapped {
     event: isize,
 }
 
+#[repr(C)]
+struct XInputVibration { low: u16, high: u16 }
+
+fn set_motors(slot: u32, low: f32, high: f32) -> bool {
+    let speed = |strength: f32| (strength.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16;
+    let mut vibration = XInputVibration { low: speed(low), high: speed(high) };
+    // XInput reads one SDK-layout motor value during the call.
+    unsafe { XInputSetState(slot, &mut vibration) == 0 }
+}
+
 #[link(name = "xinput")]
 unsafe extern "system" {
     fn XInputGetState(slot: u32, state: *mut XInputState) -> u32;
+    fn XInputSetState(slot: u32, vibration: *mut XInputVibration) -> u32;
 }
 
 #[link(name = "user32")]
@@ -99,22 +111,53 @@ unsafe extern "system" {
 /// A disconnected pad is returned for one frame with zero holds and release edges.
 pub struct NativeGamepads {
     xinput: [GamepadState; XINPUT_SLOTS],
+    vibration_until: [Option<Instant>; XINPUT_SLOTS],
     hid: BTreeMap<isize, HidDevice>,
     next_hid_id: u32,
     snapshots: Vec<(GamepadId, GamepadState)>,
 }
 
+impl Drop for NativeGamepads {
+    fn drop(&mut self) { self.stop_vibration(); }
+}
+
 impl Default for NativeGamepads {
     fn default() -> Self {
-        Self { xinput: Default::default(), hid: BTreeMap::new(), next_hid_id: XINPUT_SLOTS as u32, snapshots: Vec::new() }
+        Self { xinput: Default::default(), vibration_until: [None; XINPUT_SLOTS], hid: BTreeMap::new(), next_hid_id: XINPUT_SLOTS as u32, snapshots: Vec::new() }
     }
 }
 
 impl NativeGamepads {
     pub fn new() -> Self { Self::default() }
 
+    pub fn vibrate(&mut self, id: GamepadId, low: f32, high: f32, duration: Duration) -> bool {
+        let slot = id.0 as usize;
+        if !self.xinput.get(slot).is_some_and(|state| state.connected) { return false; }
+        let duration = duration.min(Duration::from_secs(5));
+        if duration.is_zero() || low == 0.0 && high == 0.0 {
+            self.vibration_until[slot] = None;
+            return set_motors(id.0, 0.0, 0.0);
+        }
+        if !set_motors(id.0, low, high) { return false; }
+        self.vibration_until[slot] = Some(Instant::now() + duration);
+        true
+    }
+
+    pub fn stop_vibration(&mut self) {
+        for (slot, deadline) in self.vibration_until.iter_mut().enumerate() {
+            if deadline.take().is_some() { set_motors(slot as u32, 0.0, 0.0); }
+        }
+    }
+
     pub fn poll(&mut self) -> &[(GamepadId, GamepadState)] {
         self.snapshots.clear();
+        let now = Instant::now();
+        for (slot, deadline) in self.vibration_until.iter_mut().enumerate() {
+            if deadline.is_some_and(|deadline| now >= deadline) {
+                *deadline = None;
+                set_motors(slot as u32, 0.0, 0.0);
+            }
+        }
         for (slot, state) in self.xinput.iter_mut().enumerate() {
             state.begin_frame();
             let mut sample = XInputState::default();
@@ -122,8 +165,10 @@ impl NativeGamepads {
             if unsafe { XInputGetState(slot as u32, &mut sample) } == 0 {
                 let left = Vec2::new(signed_axis(sample.left_x), signed_axis(sample.left_y));
                 let right = Vec2::new(signed_axis(sample.right_x), signed_axis(sample.right_y));
-                state.update_native(xinput_buttons(sample.buttons), left, right, sample.triggers.map(|value| f32::from(value) / 255.0));
+                state.update_with_axes(xinput_buttons(sample.buttons), left, right, sample.triggers.map(|value| f32::from(value) / 255.0));
+                state.can_vibrate = true;
             } else if state.connected {
+                self.vibration_until[slot] = None;
                 state.disconnect();
             } else {
                 continue;
@@ -278,7 +323,7 @@ impl HidDevice {
                 // A successful completion gives Rust access to the initialized report.
                 let report = unsafe { std::slice::from_raw_parts(report, bytes as usize) };
                 if let Some((buttons, left, right, triggers)) = dualsense_report(report, self.bluetooth) {
-                    self.state.update_native(buttons, left, right, triggers);
+                    self.state.update_with_axes(buttons, left, right, triggers);
                 }
             }
         }

@@ -202,6 +202,13 @@ pub(super) fn parse_binding(spec: &str) -> Option<InputBinding> {
     let name = parts.next()?;
     let trigger = if name == "Unbound" {
         InputTrigger::Unbound
+    } else if let Some(button) = name.strip_prefix("Gamepad:") {
+        InputTrigger::GamepadButton(me_platform::GamepadButton::deserialize(StrDeserializer::<Error>::new(button)).ok()?)
+    } else if let Some(axis) = name.strip_prefix("GamepadAxis:") {
+        let (axis, direction) = axis.split_once(':')?;
+        let axis = me_platform::GamepadAxis::deserialize(StrDeserializer::<Error>::new(axis)).ok()?;
+        let direction = me_platform::AxisDirection::deserialize(StrDeserializer::<Error>::new(direction)).ok()?;
+        InputTrigger::GamepadAxis(axis, direction)
     } else if let Some(button) = name.strip_prefix("Mouse") {
         InputTrigger::Mouse(MouseButton::deserialize(StrDeserializer::<Error>::new(button)).ok()?)
     } else {

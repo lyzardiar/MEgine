@@ -148,6 +148,7 @@ pub enum ScriptRuntimeCommand {
     CanvasFocus(Option<Entity>),
     ConsumeCanvasInput,
     PointerLock(bool),
+    GamepadVibration(crate::GamepadVibration),
 }
 
 /// Opt-in script navigation policy, attached to a live canvas for the Play session.
@@ -170,6 +171,8 @@ pub struct ScriptInputSample {
     pub keys_down: Vec<KeyCode>,
     pub keys_pressed: Vec<KeyCode>,
     pub cursor_delta: [f32; 2],
+    pub pointer: Option<crate::ScriptPointerInput>,
+    pub touch: Option<crate::ScriptTouchInput>,
     pub gamepads: Vec<(GamepadId, GamepadState)>,
 }
 
@@ -180,6 +183,7 @@ pub struct ScriptGameInput {
     fixed: ScriptInputSample,
     in_fixed_update: bool,
     pub(crate) pointer_lock: bool,
+    vibration: std::collections::BTreeMap<GamepadId, crate::GamepadVibration>,
 }
 
 impl ScriptGameInput {
@@ -188,7 +192,22 @@ impl ScriptGameInput {
         Self::merge(&mut self.fixed, next);
     }
 
+    pub fn submit_keys(&mut self, next: ScriptInputSample) {
+        let frame = ScriptInputSample { gamepads: self.frame.gamepads.clone(), ..next.clone() };
+        let fixed = ScriptInputSample { gamepads: self.fixed.gamepads.clone(), ..next };
+        Self::merge(&mut self.frame, frame);
+        Self::merge(&mut self.fixed, fixed);
+    }
+
     pub fn pointer_lock_requested(&self) -> bool { self.pointer_lock }
+
+    pub(crate) fn queue_gamepad_vibration(&mut self, command: crate::GamepadVibration) {
+        self.vibration.insert(command.id, command);
+    }
+
+    pub fn take_gamepad_vibration(&mut self) -> impl Iterator<Item = crate::GamepadVibration> {
+        std::mem::take(&mut self.vibration).into_values()
+    }
 
     pub fn add_cursor_delta(&mut self, delta: [f32; 2]) {
         for sample in [&mut self.frame, &mut self.fixed] {
@@ -196,15 +215,43 @@ impl ScriptGameInput {
         }
     }
 
+    pub fn add_wheel_delta(&mut self, delta: [f32; 2]) {
+        for sample in [&mut self.frame, &mut self.fixed] {
+            let pointer = sample.pointer.get_or_insert_with(Default::default);
+            pointer.position = None;
+            for (axis, value) in pointer.wheel.iter_mut().zip(delta) { *axis += value; }
+        }
+    }
+
     fn merge(previous: &mut ScriptInputSample, mut next: ScriptInputSample) {
         for (axis, value) in next.cursor_delta.iter_mut().zip(previous.cursor_delta) { *axis += value; }
+        if let Some(pointer) = &mut next.pointer {
+            if let Some(old) = &previous.pointer {
+                for (axis, value) in pointer.wheel.iter_mut().zip(old.wheel) { *axis += value; }
+                for &button in &old.buttons_pressed {
+                    if !pointer.buttons_pressed.contains(&button) { pointer.buttons_pressed.push(button); }
+                }
+                for &button in &old.buttons_released {
+                    if !pointer.buttons_released.contains(&button) { pointer.buttons_released.push(button); }
+                }
+            }
+        } else { next.pointer = previous.pointer.take(); }
+        if let Some(touch) = &mut next.touch {
+            if let Some(mut old) = previous.touch.take() {
+                old.touch_events.append(&mut touch.touch_events);
+                old.gestures.append(&mut touch.gestures);
+                touch.touch_events = old.touch_events;
+                touch.gestures = old.gestures;
+            }
+        } else { next.touch = previous.touch.take(); }
         for &key in &previous.keys_pressed {
             if !next.keys_pressed.contains(&key) { next.keys_pressed.push(key); }
         }
         for (id, state) in &mut next.gamepads {
             if let Some((_, old_state)) = previous.gamepads.iter().find(|(old_id, _)| old_id == id) {
-                for button in PAD_BUTTONS.into_iter().filter(|&button| old_state.just_pressed.contains(button)) {
-                    state.just_pressed.insert(button);
+                for button in PAD_BUTTONS {
+                    if old_state.just_pressed.contains(button) { state.just_pressed.insert(button); }
+                    if old_state.just_released.contains(button) { state.just_released.insert(button); }
                 }
             }
         }
@@ -233,6 +280,16 @@ impl ScriptGameInput {
     fn clear_edges(sample: &mut ScriptInputSample) {
         sample.keys_pressed.clear();
         sample.cursor_delta = [0.0; 2];
+        if let Some(pointer) = &mut sample.pointer {
+            pointer.wheel = [0.0; 2];
+            pointer.delta = [0.0; 2];
+            pointer.buttons_pressed.clear();
+            pointer.buttons_released.clear();
+        }
+        if let Some(touch) = &mut sample.touch {
+            touch.touch_events.clear();
+            touch.gestures.clear();
+        }
         for (_, state) in &mut sample.gamepads { state.begin_frame(); }
     }
 }
@@ -252,6 +309,58 @@ impl ScriptInputSample {
             names
         };
         input.set("cursorDelta", array(ctx, self.cursor_delta)?)?;
+        let empty = crate::ScriptPointerInput::default();
+        let pointer = self.pointer.as_ref().unwrap_or(&empty);
+        let position = pointer.position.map(|point| array(ctx, point)).transpose()?;
+        input.set("cursorPosition", position.map_or_else(|| Value::new_null(ctx.clone()), |point| point.into_value()))?;
+        input.set("wheelDelta", array(ctx, pointer.wheel)?)?;
+        let buttons = |buttons: &[me_platform::MouseButton]| buttons.iter().map(|button| format!("{button:?}")).collect::<Vec<_>>();
+        input.set("mouseButtonsDown", buttons(&pointer.buttons_down))?;
+        input.set("mouseButtonsPressed", buttons(&pointer.buttons_pressed))?;
+        input.set("mouseButtonsReleased", buttons(&pointer.buttons_released))?;
+        let empty = crate::ScriptTouchInput::default();
+        let touch = self.touch.as_ref().unwrap_or(&empty);
+        let contacts = |touches: &[crate::ScriptTouch]| -> rquickjs::Result<_> {
+            let result = rquickjs::Array::new(ctx.clone())?;
+            for (index, touch) in touches.iter().enumerate() {
+                let contact = Object::new(ctx.clone())?;
+                contact.set("id", touch.id as f64)?;
+                contact.set("position", array(ctx, touch.position)?)?;
+                contact.set("phase", touch.phase.as_str())?;
+                result.set(index, contact)?;
+            }
+            Ok(result)
+        };
+        input.set("touches", contacts(&touch.touches)?)?;
+        input.set("touchEvents", contacts(&touch.touch_events)?)?;
+        let gestures = rquickjs::Array::new(ctx.clone())?;
+        for (index, gesture) in touch.gestures.iter().enumerate() {
+            use crate::ScriptTouchGesture::*;
+            let entry = Object::new(ctx.clone())?;
+            match *gesture {
+                Tap { id, position } => {
+                    entry.set("kind", "tap")?;
+                    entry.set("id", id as f64)?;
+                    entry.set("position", array(ctx, position)?)?;
+                }
+                Swipe { id, delta } => {
+                    entry.set("kind", "swipe")?;
+                    entry.set("id", id as f64)?;
+                    entry.set("delta", array(ctx, delta)?)?;
+                }
+                Transform { ids, center, scale, rotation } => {
+                    entry.set("kind", "transform")?;
+                    let pair = rquickjs::Array::new(ctx.clone())?;
+                    for (index, id) in ids.into_iter().enumerate() { pair.set(index, id as f64)?; }
+                    entry.set("ids", pair)?;
+                    entry.set("center", array(ctx, center)?)?;
+                    entry.set("scale", scale)?;
+                    entry.set("rotation", rotation)?;
+                }
+            }
+            gestures.set(index, entry)?;
+        }
+        input.set("gestures", gestures)?;
         input.set("keysDown", keys(&self.keys_down))?;
         input.set("keysPressed", keys(&self.keys_pressed))?;
         let mut pads = self.gamepads.iter().filter(|(_, state)| state.connected).collect::<Vec<_>>();
@@ -262,7 +371,12 @@ impl ScriptInputSample {
             pad.set("id", f64::from(id.0))?;
             pad.set("buttonsDown", PAD_BUTTONS.into_iter().filter(|&button| state.pressed.contains(button)).map(|button| format!("{button:?}")).collect::<Vec<_>>())?;
             pad.set("buttonsPressed", PAD_BUTTONS.into_iter().filter(|&button| state.just_pressed.contains(button)).map(|button| format!("{button:?}")).collect::<Vec<_>>())?;
+            pad.set("buttonsReleased", PAD_BUTTONS.into_iter().filter(|&button| state.just_released.contains(button)).map(|button| format!("{button:?}")).collect::<Vec<_>>())?;
             pad.set("leftStick", array(ctx, state.left_stick.to_array())?)?;
+            pad.set("rightStick", array(ctx, state.right_stick.to_array())?)?;
+            pad.set("leftTrigger", state.left_trigger)?;
+            pad.set("rightTrigger", state.right_trigger)?;
+            pad.set("canVibrate", state.can_vibrate)?;
             gamepads.set(index, pad)?;
         }
         input.set("gamepads", gamepads)?;
@@ -348,6 +462,11 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
         "setCanvasFocus" => CanvasFocus(parse_target(ctx, value, None)?),
         "consumeCanvasInput" => ConsumeCanvasInput,
         "setPointerLock" => PointerLock(boolean(&value)?),
+        "setGamepadVibration" => {
+            let data = rquickjs::Array::from_js(ctx, value)?;
+            let values = [data.get(0)?, data.get(1)?, data.get(2)?, data.get(3)?];
+            GamepadVibration(crate::GamepadVibration::from_values(values).ok_or_else(|| Exception::throw_range(ctx, "invalid gamepad vibration"))?)
+        }
         _ => return Err(Exception::throw_type(ctx, "unknown script host operation")),
     })
 }

@@ -12,6 +12,7 @@ use me_scene::{UiButton, UiDropdown, UiInputField, UiCanvas, UiSlider, UiToggle}
 use me_script::{ScriptCanvasState, ScriptGameInput, ScriptInputSample, call_canvas_input};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
+mod device_routes;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CanvasImeRequest {
@@ -37,6 +38,9 @@ pub struct CanvasNavInput {
     pub ime_committed: String,
     pub ime_disabled: bool,
     pub gamepads: Vec<(GamepadId, GamepadState)>,
+    /// Hosts set this on the final sample, after ordered pointer and keyboard dispatch.
+    pub publish_devices: bool,
+    pub pointer: Option<me_script::ScriptPointerInput>,
     /// Clipboard contents supplied by the host for Paste.
     pub clipboard: Option<String>,
 }
@@ -49,6 +53,7 @@ pub struct CanvasNavConsumption {
     pub keys: HashSet<KeyCode>,
     pub gamepad_buttons: HashMap<GamepadId, GamepadButtonSet>,
     pub left_sticks: HashSet<GamepadId>,
+    pub hidden_gamepads: HashSet<GamepadId>,
     pub typed_chars: bool,
     pub ime: bool,
 }
@@ -57,10 +62,12 @@ impl CanvasNavConsumption {
     pub fn consumes_key(&self, key: KeyCode) -> bool { self.blocked || self.keys.contains(&key) }
 
     pub fn consumes_gamepad_button(&self, id: GamepadId, button: GamepadButton) -> bool {
-        self.blocked || self.gamepad_buttons.get(&id).is_some_and(|buttons| buttons.contains(button))
+        self.hides_gamepad(id) || self.gamepad_buttons.get(&id).is_some_and(|buttons| buttons.contains(button))
     }
 
-    pub fn consumes_left_stick(&self, id: GamepadId) -> bool { self.blocked || self.left_sticks.contains(&id) }
+    pub fn consumes_left_stick(&self, id: GamepadId) -> bool { self.hides_gamepad(id) || self.left_sticks.contains(&id) }
+
+    pub fn hides_gamepad(&self, id: GamepadId) -> bool { self.blocked || self.hidden_gamepads.contains(&id) }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -103,6 +110,7 @@ pub(crate) struct CanvasNavState {
     sticks: HashMap<GamepadId, StickCardinalState>,
     suppress_stick_edges: bool,
     owned: CanvasNavConsumption,
+    rebind_pads: HashSet<GamepadId>,
     pub(crate) time: u64,
 }
 
@@ -228,6 +236,15 @@ impl CanvasRuntime {
         self.refresh_sibling_order(world);
         let trigger_boundary = self.begin_trigger_input();
         let mut output = CanvasNavOutput::default();
+        let gamepad_frame = input.publish_devices || !input.gamepads.is_empty();
+        let raw_pads = &input.gamepads;
+        let mut rebinding = false;
+        let filtered;
+        let input = if gamepad_frame {
+            rebinding = self.nav.route_gamepad_rebind(world, raw_pads, &mut output.consumption);
+            filtered = CanvasNavInput { gamepads: raw_pads.iter().copied().filter(|(id, _)| !output.consumption.hides_gamepad(*id)).collect(), ..input.clone() };
+            &filtered
+        } else { input };
         let end_revision = self.inputs.end_callback_revision;
         let pointer_clicked = std::mem::take(&mut self.pointer_clicked);
         let pointer_ended_edit = std::mem::take(&mut self.pointer_ended_edit);
@@ -274,9 +291,14 @@ impl CanvasRuntime {
             self.nav.take_ownership(input, &pads, &mut output.consumption);
             self.finish_trigger_boundary(world, trigger_boundary);
         }
+        if gamepad_frame && !rebinding { device_routes::route_gamepad_actions(world, raw_pads, &output.consumption); }
+        let touch = (input.publish_devices && !output.consumption.blocked).then(|| crate::canvas_touch_input::take_script_touches(world));
         if let Some(mut published) = world.get_resource_mut::<ScriptGameInput>() {
             if output.consumption.blocked { *published = ScriptGameInput::default(); }
-            else { published.submit(script_input(input, &output.consumption)); }
+            else {
+                let sample = ScriptInputSample { touch, ..script_input(input, &output.consumption) };
+                if gamepad_frame { published.submit(sample); } else { published.submit_keys(sample); }
+            }
         }
         if self.inputs.end_callback_revision != end_revision && !output.layout_changed {
             self.refresh_after_nav_callback(world, true);
@@ -357,7 +379,10 @@ impl CanvasRuntime {
         }
         if let Some((canvas, _)) = script_canvas.filter(|_| !editing && !pointer_clicked)
             && (!input.keys_just_pressed.is_empty() || pads.iter().any(|(_, pad)| pad.just_pressed != GamepadButtonSet::EMPTY))
-            && call_canvas_input(world, canvas, &script_input(input, &output.consumption), self.focused_entity())
+            && call_canvas_input(world, canvas, &ScriptInputSample {
+                touch: input.publish_devices.then(|| world.get_resource::<crate::CanvasGameTouches>().map_or_else(Default::default, |touches| touches.script_snapshot())),
+                ..script_input(input, &output.consumption)
+            }, self.focused_entity())
         {
             output.consumption.keys.extend(input.keys_just_pressed.iter().copied());
             for &(id, pad) in pads {
@@ -660,7 +685,9 @@ fn script_input(input: &CanvasNavInput, consumed: &CanvasNavConsumption) -> Scri
         if consumed.consumes_left_stick(*id) { pad.left_stick = me_base::Vec2::ZERO; }
     }
     ScriptInputSample {
-        cursor_delta: [0.0; 2],
+        cursor_delta: input.pointer.as_ref().map_or([0.0; 2], |pointer| pointer.delta),
+        pointer: input.pointer.clone(),
+        touch: None,
         keys_down: input.keys_down.iter().copied().filter(|&key| !consumed.consumes_key(key)).collect(),
         keys_pressed: input.keys_just_pressed.iter().copied().filter(|&key| !consumed.consumes_key(key)).collect(),
         gamepads,

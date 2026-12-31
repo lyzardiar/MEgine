@@ -214,7 +214,7 @@ fn capture_modifier_and_all_mouse_buttons() {
             let input = match trigger {
                 InputTrigger::Key(key) => { mods.shift = pressed; InputEdge::Key { key, pressed } }
                 InputTrigger::Mouse(button) => InputEdge::Mouse { button, pressed },
-                InputTrigger::Unbound => unreachable!(),
+                _ => unreachable!(),
             };
             assert!(physical(&mut state, input, false, mods));
             if pressed && trigger.is_modifier() { assert!(state.is_listening()); }

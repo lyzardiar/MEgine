@@ -190,6 +190,9 @@ impl StagedOp {
                 ScriptRuntimeCommand::PointerLock(enabled) => {
                     if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.pointer_lock = enabled; }
                 }
+                ScriptRuntimeCommand::GamepadVibration(command) => {
+                    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.queue_gamepad_vibration(command); }
+                }
                 ScriptRuntimeCommand::ConsumeCanvasInput => {
                     if let Some(mut claim) = world.get_resource_mut::<ScriptCanvasInputClaim>() { claim.0 = true; }
                 }

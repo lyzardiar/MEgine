@@ -27,15 +27,59 @@ impl NativeGamepads {
     pub fn poll(&mut self) -> &[(GamepadId, GamepadState)] { &[] }
 }
 
+#[cfg(not(windows))]
+impl NativeGamepads {
+    pub fn vibrate(&mut self, _id: GamepadId, _low: f32, _high: f32, _duration: Duration) -> bool { false }
+
+    pub fn stop_vibration(&mut self) {}
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct GamepadId(pub u32);
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[repr(u8)]
 pub enum GamepadButton {
     South, East, West, North,
     DPadUp, DPadDown, DPadLeft, DPadRight,
     LeftShoulder, RightShoulder, Start, Select,
+}
+
+impl GamepadButton {
+    pub const ALL: [Self; 12] = {
+        use GamepadButton::*;
+        [South, East, West, North, DPadUp, DPadDown, DPadLeft, DPadRight, LeftShoulder, RightShoulder, Start, Select]
+    };
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum GamepadAxis { LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger }
+
+impl GamepadAxis {
+    pub const ALL: [Self; 6] = {
+        use GamepadAxis::*;
+        [LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger]
+    };
+
+    pub fn value(self, state: &GamepadState) -> f32 {
+        match self {
+            Self::LeftX => state.left_stick.x,
+            Self::LeftY => state.left_stick.y,
+            Self::RightX => state.right_stick.x,
+            Self::RightY => state.right_stick.y,
+            Self::LeftTrigger => state.left_trigger,
+            Self::RightTrigger => state.right_trigger,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum AxisDirection { Negative, Positive }
+
+impl AxisDirection {
+    pub fn directed(self, value: f32) -> f32 {
+        match self { Self::Negative => -value, Self::Positive => value }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -68,9 +112,15 @@ pub struct GamepadState {
     /// Analog trigger values in the inclusive range 0–1.
     pub left_trigger: f32,
     pub right_trigger: f32,
+    pub can_vibrate: bool,
 }
 
 impl GamepadState {
+    pub fn is_neutral(&self) -> bool {
+        self.pressed == GamepadButtonSet::EMPTY && self.left_stick.length() < STICK_EXIT_THRESHOLD && self.right_stick.length() < STICK_EXIT_THRESHOLD
+            && self.left_trigger < STICK_EXIT_THRESHOLD && self.right_trigger < STICK_EXIT_THRESHOLD
+    }
+
     pub fn begin_frame(&mut self) {
         self.just_pressed = GamepadButtonSet::EMPTY;
         self.just_released = GamepadButtonSet::EMPTY;
@@ -85,8 +135,7 @@ impl GamepadState {
         self.left_stick = normalize_stick(left_stick);
     }
 
-    #[cfg(any(test, windows, target_os = "linux", target_os = "macos"))]
-    fn update_native(&mut self, pressed: GamepadButtonSet, left_stick: Vec2, right_stick: Vec2, triggers: [f32; 2]) {
+    pub fn update_with_axes(&mut self, pressed: GamepadButtonSet, left_stick: Vec2, right_stick: Vec2, triggers: [f32; 2]) {
         self.update(pressed, left_stick);
         self.right_stick = normalize_stick(right_stick);
         let [left, right] = triggers.map(|value| if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 });
@@ -97,6 +146,7 @@ impl GamepadState {
     /// A disconnected snapshot cancels pending actions. Its release edges are cleanup signals.
     pub fn disconnect(&mut self) {
         self.connected = false;
+        self.can_vibrate = false;
         self.just_pressed = GamepadButtonSet::EMPTY;
         self.just_released.0 |= self.pressed.0;
         self.pressed = GamepadButtonSet::EMPTY;

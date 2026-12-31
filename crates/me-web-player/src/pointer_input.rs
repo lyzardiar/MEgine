@@ -16,6 +16,8 @@ enum ContactSource { Touch, Pen }
 pub(crate) enum QueuedInput {
     Mouse(CanvasPointerSample, CanvasViewport, Modifiers),
     Contact(CanvasTouchEvent, CanvasViewport),
+    Wheel(me_ui_bridge::CanvasWheelSample, CanvasViewport),
+    MouseLeft,
     Key { key: KeyCode, pressed: bool, modifiers: Modifiers },
     Modifiers(Modifiers),
     MouseCancelled(CanvasPointerSample, CanvasViewport, u16),
@@ -86,6 +88,12 @@ impl PointerQueue {
         self.pending.push_back(QueuedInput::FocusLost(cancels, releases));
         captures
     }
+
+    pub(crate) fn push_wheel(&mut self, sample: me_ui_bridge::CanvasWheelSample) {
+        if self.focused && self.visible { self.pending.push_back(QueuedInput::Wheel(sample, self.viewport)); }
+    }
+
+    pub(crate) fn mouse_left(&mut self) { self.pending.push_back(QueuedInput::MouseLeft); }
 
     pub(crate) fn push_dom_key(&mut self, code: &str, pressed: bool, repeat: bool, modifiers: Modifiers) -> Option<KeyCode> {
         if !self.accepts_keyboard() { return None; }

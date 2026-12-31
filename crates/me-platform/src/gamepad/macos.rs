@@ -101,7 +101,7 @@ unsafe fn update(state: &mut GamepadState, pad: Object) {
         let left = stick(object(pad, c"leftThumbstick"));
         let right = stick(object(pad, c"rightThumbstick"));
         let triggers = [value(object(pad, c"leftTrigger")), value(object(pad, c"rightTrigger"))];
-        state.update_native(buttons, left, right, triggers);
+        state.update_with_axes(buttons, left, right, triggers);
     }
 }
 

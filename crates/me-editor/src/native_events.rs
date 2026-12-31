@@ -407,6 +407,13 @@ impl NativeEditorRunner {
                         me_ui_bridge::begin_game_touches(&mut self.app.world);
                     }
                     self.editor_state.flush_game_action_save(&mut self.app);
+                    let game_captured = drawable && self.editor_state.game_captured();
+                    if !game_captured { self.gamepads.stop_vibration(); }
+                    if let Some(mut input) = self.app.world.get_resource_mut::<me_script::ScriptGameInput>() {
+                        for command in input.take_gamepad_vibration().filter(|_| game_captured) {
+                            self.gamepads.vibrate(command.id, command.low, command.high, std::time::Duration::from_millis(command.duration_ms.into()));
+                        }
+                    }
                     if close { self.request_close(event_loop); return; }
                     state::audio::production::advance_edit_preview(&mut self.app, f64::from(dt_sec));
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);

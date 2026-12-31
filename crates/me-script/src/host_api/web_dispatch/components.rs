@@ -203,6 +203,11 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
         "setCanvasFocus" => CanvasFocus(parse_entity(value, None)?),
         "consumeCanvasInput" => ConsumeCanvasInput,
         "setPointerLock" => PointerLock(boolean(value)?),
+        "setGamepadVibration" => {
+            let values = Array::from(value);
+            let values = [number(&values.get(0))?, number(&values.get(1))?, number(&values.get(2))?, number(&values.get(3))?];
+            GamepadVibration(crate::GamepadVibration::from_values(values).ok_or_else(|| range_error("invalid gamepad vibration"))?)
+        }
         _ => return Err(type_error("unknown script host operation")),
     })
 }
