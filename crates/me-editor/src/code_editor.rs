@@ -20,7 +20,7 @@ use std::{cell::Cell, path::Path};
 pub(crate) use input::{insert, key, motion, press, release, wheel};
 
 #[derive(Default, Copy, Clone, PartialEq, Eq)]
-enum Field { #[default] Body, Find, Replace, Go, Rename }
+enum Field { #[default] Body, Find, Replace, Go, Rename, ExplorerFilter }
 
 #[derive(Default)]
 pub(crate) struct Workspace {
@@ -54,7 +54,7 @@ pub(crate) fn build(tree: &mut me_ui::UiTree, state: &EditorState, w: f32, h: f3
 
 pub(crate) fn focus(state: &mut EditorState) {
     state.focus_panel = FocusPanel::CodeEditor;
-    state.focused_input = if state.code.docs.is_empty() { FocusedInput::None } else { FocusedInput::CodeEditor };
+    state.focused_input = if state.code.docs.is_empty() && state.code.field != Field::ExplorerFilter { FocusedInput::None } else { FocusedInput::CodeEditor };
 }
 
 pub(crate) fn show(state: &mut EditorState) {
@@ -122,7 +122,7 @@ impl Workspace {
 
     pub(crate) fn anchor(&self) -> &'static str {
         match self.field {
-            Field::Body => "CodeCaret", Field::Find => "CodeFindInput", Field::Replace => "CodeReplaceInput", Field::Go => "CodeGoInput", Field::Rename => "CodeRenameInput",
+            Field::Body => "CodeCaret", Field::Find => "CodeFindInput", Field::Replace => "CodeReplaceInput", Field::Go => "CodeGoInput", Field::Rename => "CodeRenameInput", Field::ExplorerFilter => "CodeExplorerFilter",
         }
     }
 
@@ -265,4 +265,22 @@ fn request_close(state: &mut EditorState, reload: bool) {
     code.reload = reload;
     code.close = !reload;
     if code.current().is_some_and(|doc| !doc.dirty()) { discard(state); }
+}
+
+fn close_tab(state: &mut EditorState, index: usize) {
+    if index >= state.code.docs.len() { return; }
+    if state.code.docs[index].dirty() {
+        state.code.activate(index);
+        state.code.close = true;
+        focus(state);
+        return;
+    }
+    let doc = state.code.docs.remove(index);
+    if diagnostics::input(&doc) { state.code.diagnostics.get_mut().invalidate(); }
+    if index == state.code.active {
+        state.code.activate(index);
+    } else if index < state.code.active {
+        state.code.active -= 1;
+    }
+    focus(state);
 }

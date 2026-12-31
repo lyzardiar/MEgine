@@ -12,6 +12,7 @@ pub(super) struct Catalog {
     children: BTreeMap<PathBuf, Children>,
     expanded: BTreeSet<PathBuf>,
     selected: Option<PathBuf>,
+    filter_key: String,
     rows_dirty: bool,
     pub(super) name: String,
     pub(super) files: BTreeMap<PathBuf, usize>,
@@ -35,7 +36,7 @@ impl Catalog {
         self.revision == Some(revision) && self.root == root && self.mount == mount
     }
 
-    pub(super) fn sync(&mut self, state: &EditorState, active: Option<&Path>, reveal: bool) -> bool {
+    pub(super) fn sync(&mut self, state: &EditorState, active: Option<&Path>, reveal: bool, filter: &str) -> bool {
         let selected = active.and_then(|path| path.strip_prefix(&state.project_root).ok());
         let was_indexed = selected.is_some_and(|path| self.files.contains_key(path));
         let remounted = self.root != state.project_root || self.mount != state.assets_root || self.revision.is_none();
@@ -45,6 +46,11 @@ impl Catalog {
                 |_| state.project_root.file_name().and_then(|name| name.to_str()).unwrap_or("Project").to_owned(),
                 |project| project.manifest.name,
             );
+        }
+        let query = filter.trim().to_ascii_lowercase();
+        if self.filter_key != query {
+            self.filter_key = query;
+            self.rows_dirty = true;
         }
         if !self.is_current(state.asset_index_revision, &state.project_root, &state.assets_root) {
             self.refresh(state);
@@ -96,6 +102,11 @@ impl Catalog {
 
     pub(super) fn has_folder(&self, path: &Path) -> bool { self.children.contains_key(path) }
 
+    pub(super) fn is_filtering(&self) -> bool { !self.filter_key.is_empty() }
+
+    pub(super) fn expanded_in_view(&self, path: &Path) -> bool { self.is_filtering() || self.expanded.contains(path) }
+
+    #[cfg(test)]
     pub(super) fn expanded(&self, path: &Path) -> bool { self.expanded.contains(path) }
 
     pub(super) fn toggle(&mut self, path: &Path) {
@@ -105,6 +116,13 @@ impl Catalog {
     }
 
     fn collect_rows(&mut self) {
+        if self.is_filtering() {
+            let mut rows = Vec::new();
+            self.collect_filtered(Path::new(""), 0, false, &mut rows);
+            self.rows = rows;
+            self.rows_dirty = false;
+            return;
+        }
         let mut stack = Vec::new();
         let add = |stack: &mut Vec<Entry>, path: &Path, depth| {
             if !self.expanded.contains(path) { return; }
@@ -120,5 +138,25 @@ impl Catalog {
         }
         self.rows = rows;
         self.rows_dirty = false;
+    }
+
+    fn collect_filtered(&self, dir: &Path, depth: usize, parent_matched: bool, rows: &mut Vec<Entry>) -> bool {
+        let Some(group) = self.children.get(dir) else { return false; };
+        let mut matched = false;
+        let query = self.filter_key.as_str();
+        for folder in &group.folders {
+            let self_matched = parent_matched || folder.to_string_lossy().replace('\\', "/").to_ascii_lowercase().contains(query);
+            let slot = rows.len();
+            rows.push(Entry { path: folder.clone(), depth, folder: true });
+            let child_matched = self.collect_filtered(folder, depth + 1, self_matched, rows);
+            if self_matched || child_matched { matched = true; } else { rows.truncate(slot); }
+        }
+        for file in &group.files {
+            if parent_matched || file.to_string_lossy().replace('\\', "/").to_ascii_lowercase().contains(query) {
+                rows.push(Entry { path: file.clone(), depth, folder: false });
+                matched = true;
+            }
+        }
+        matched
     }
 }

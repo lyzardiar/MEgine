@@ -132,6 +132,16 @@ impl Replay<'_> {
         editor.click("CodeExplorerDir_assets/scripts")?;
         self.frame(editor, "01-project-tree", &[PROJECT, &alpha_row, &beta_row])?;
 
+        // Filter isolates alpha without opening files, then clears cleanly.
+        editor.click("CodeExplorerFilter")?;
+        editor.route_key(EditorKeyInput { code: None, pressed: true, repeat: false, text: Some("alpha") });
+        let filtered = editor.tree();
+        require(has_rect(&filtered, &alpha_row) && !has_rect(&filtered, &beta_row),
+            "Explorer filter did not narrow the project tree to alpha")?;
+        self.frame(editor, "01b-explorer-filtered", &["CodeExplorerFilter", "CodeExplorerFilterClear", &alpha_row])?;
+        editor.click("CodeExplorerFilterClear")?;
+        require(has_rect(&editor.tree(), &beta_row), "Clearing Explorer filter did not restore beta")?;
+
         editor.click(&alpha_row)?;
         first_line(editor, "CodeTab_0", ALPHA_SOURCE.trim_end())?;
         editor.click(CODE)?;
@@ -233,7 +243,13 @@ impl Replay<'_> {
         editor.click(alpha_row)?;
         require(!has_rect(&editor.tree(), EXPLORER), "Selecting alpha did not close the Explorer overlay")?;
         first_line(editor, "CodeTab_0", UNSAVED)?;
-        self.frame(editor, "05d-narrow-alpha-restored", &[TOGGLE, CODE, "CodeTab_0::dirty"])
+        self.frame(editor, "05d-narrow-alpha-restored", &[TOGGLE, CODE, "CodeTab_0::dirty"])?;
+        // Per-tab close removes the clean extra tab while preserving alpha's unsaved edit.
+        editor.click("CodeTabClose_2")?;
+        let after_close = editor.tree();
+        require(!has_rect(&after_close, "CodeTab_2") && has_rect(&after_close, "CodeTab_1"),
+            "Closing the third tab did not remove it")?;
+        first_line(editor, "CodeTab_0", UNSAVED)
     }
 
     fn code_chat_layout(&mut self, editor: &mut Editor) -> Result {
@@ -259,8 +275,13 @@ impl Replay<'_> {
         editor.click(TOGGLE)?;
         let tree = editor.tree();
         let overlay = required_rect(&tree, EXPLORER)?;
+        let filter = required_rect(&tree, "CodeExplorerFilter")?;
+        let close_tab = required_rect(&tree, "CodeTabClose_0")?;
+        let tabs = required_rect(&tree, "CodeTabs")?;
         require(overlay.x + overlay.width <= required_rect(&tree, prompt)?.x, "Explorer covered the Chat prompt")?;
-        self.frame(editor, "06c-code-chat-overlay", &[EXPLORER, OPEN_FILES, prompt])?;
+        require(filter.x + filter.width <= overlay.x + overlay.width, "Explorer filter clipped in narrow overlay")?;
+        require(close_tab.x + close_tab.width <= tabs.x + tabs.width + 0.5, "Tab close button clipped in narrow panel")?;
+        self.frame(editor, "06c-code-chat-overlay", &[EXPLORER, "CodeExplorerFilter", OPEN_FILES, prompt])?;
         editor.click(TOGGLE)?;
         editor.click(prompt)?;
         require(editor.state.focused_input == FocusedInput::AgentPrompt, "Compact Chat could not receive input")?;

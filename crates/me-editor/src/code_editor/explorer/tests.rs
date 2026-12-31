@@ -433,3 +433,112 @@ fn explorer_initializes_audio_and_preserves_project_selection_until_discard() {
     assert!(state.script_ui.project_reveal.get());
     assert!(state.dock.is_tab_active("code_editor"));
 }
+
+#[test]
+fn explorer_filter_matches_nested_files_without_losing_expansion_state() {
+    use crate::{keyboard::EditorKeyInput, state::FocusedInput};
+    use winit::keyboard::{KeyCode, ModifiersState};
+
+    let (_stage, mut state) = project();
+    let nested = state.assets_root.join("scripts/player/HeroMotor.ts");
+    let other = state.assets_root.join("scripts/enemy/Drone.js");
+    fs::create_dir_all(nested.parent().unwrap()).unwrap();
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&nested, "export class HeroMotor {}").unwrap();
+    fs::write(&other, "export class Drone {}").unwrap();
+    state.refresh_assets();
+
+    let tree = ui(&state, 920.0, 360.0);
+    assert!(!state.code.explorer.catalog.borrow().expanded(Path::new("assets/scripts")));
+    click(&mut state, &tree, super::FILTER);
+    assert_eq!(state.focused_input, FocusedInput::CodeEditor);
+    assert_eq!(state.code.anchor(), super::FILTER);
+    super::super::insert(&mut state, "heromotor");
+    let tree = ui(&state, 920.0, 360.0);
+    let hero = "CodeExplorerFile_assets/scripts/player/HeroMotor.ts";
+    let drone = "CodeExplorerFile_assets/scripts/enemy/Drone.js";
+    assert!(find_named_rect(&tree, hero).is_some());
+    assert!(find_named_rect(&tree, drone).is_none());
+    assert!(find_named_rect(&tree, super::FILTER_CLEAR).is_some());
+
+    // A miss shows an explicit empty-filter message.
+    super::super::insert(&mut state, "_missing");
+    let tree = ui(&state, 920.0, 360.0);
+    let (_, empty) = tree.iter().find(|(_, node)| node.name == "CodeExplorerEmpty::label").unwrap();
+    assert!(matches!(&empty.kind, WidgetKind::Label { text, .. } if text == "No matching files"));
+
+    // Clear restores the original collapsed folders without mutating them.
+    click(&mut state, &tree, super::FILTER_CLEAR);
+    assert!(state.code.explorer.filter.is_empty());
+    let tree = ui(&state, 920.0, 360.0);
+    assert!(find_named_rect(&tree, hero).is_none());
+    assert!(!state.code.explorer.catalog.borrow().expanded(Path::new("assets/scripts")));
+
+    // Filter also works inside the narrow 360px overlay and Escape clears before closing.
+    let tree = ui(&state, 360.0, 360.0);
+    click(&mut state, &tree, super::TOGGLE);
+    let tree = ui(&state, 360.0, 360.0);
+    let filter_rect = find_named_rect(&tree, super::FILTER).unwrap();
+    let pane_rect = find_named_rect(&tree, "CodeExplorer").unwrap();
+    assert!(filter_rect.x + filter_rect.width <= pane_rect.x + pane_rect.width);
+    click(&mut state, &tree, super::FILTER);
+    super::super::insert(&mut state, "HERO");
+    let tree = ui(&state, 360.0, 360.0);
+    assert!(find_named_rect(&tree, hero).is_some());
+    super::super::key(&mut state, EditorKeyInput { code: Some(KeyCode::Escape), pressed: true, repeat: false, text: None }, ModifiersState::empty());
+    assert!(state.code.explorer.filter.is_empty() && state.code.explorer.is_open());
+    super::super::key(&mut state, EditorKeyInput { code: Some(KeyCode::Escape), pressed: true, repeat: false, text: None }, ModifiersState::empty());
+    assert!(!state.code.explorer.is_open());
+    let tree = ui(&state, 360.0, 360.0);
+    click(&mut state, &tree, super::TOGGLE);
+    let tree = ui(&state, 360.0, 360.0);
+    click(&mut state, &tree, super::FILTER);
+    super::super::insert(&mut state, "hero");
+    let tree = ui(&state, 360.0, 360.0);
+    click(&mut state, &tree, hero);
+    assert_eq!(state.code.current().unwrap().name, "HeroMotor.ts");
+    assert_eq!(state.code.explorer.filter, "hero");
+}
+
+#[test]
+fn tab_close_buttons_preserve_active_draft_and_guard_unsaved_tabs() {
+    let (_stage, mut state) = project();
+    let a = state.assets_root.join("scripts/a.ts");
+    let b = state.assets_root.join("scripts/b.ts");
+    let c = state.assets_root.join("scripts/c.ts");
+    for (path, body) in [(&a, "a"), (&b, "b"), (&c, "c")] {
+        fs::write(path, body).unwrap();
+        super::super::open(&mut state, path);
+    }
+    // Edit tab 0 (a.ts), leave tab 1 (b.ts) and tab 2 (c.ts) clean, active = 2.
+    state.code.activate(0);
+    state.code.current().unwrap().buffer.insert("// dirty");
+    state.code.activate(2);
+
+    // At 360px narrow width all 3 tabs fit with close buttons inside CodeTabs.
+    let narrow = ui(&state, 360.0, 300.0);
+    let bar = find_named_rect(&narrow, "CodeTabs").unwrap();
+    for i in 0..3 {
+        let close = find_named_rect(&narrow, &format!("CodeTabClose_{i}")).unwrap();
+        assert!(close.x + close.width <= bar.x + bar.width + 0.5);
+    }
+    // Closing inactive clean tab 1 preserves active c.ts.
+    click(&mut state, &narrow, "CodeTabClose_1");
+    assert_eq!(state.code.docs.len(), 2);
+    assert_eq!(state.code.current().unwrap().path, c);
+
+    // Closing inactive dirty tab 0 activates it and opens unsaved confirmation.
+    let tree = ui(&state, 920.0, 300.0);
+    click(&mut state, &tree, "CodeTabClose_0");
+    assert!(state.code.close && state.code.active == 0);
+    assert_eq!(state.code.current().unwrap().path, a);
+    let tree = ui(&state, 920.0, 300.0);
+    click(&mut state, &tree, "CodeCancel");
+    assert!(!state.code.close && state.code.docs.len() == 2);
+    let tree = ui(&state, 920.0, 300.0);
+    click(&mut state, &tree, "CodeTabClose_0");
+    let tree = ui(&state, 920.0, 300.0);
+    click(&mut state, &tree, "CodeDiscard");
+    assert_eq!(state.code.docs.len(), 1);
+    assert_eq!(state.code.current().unwrap().path, c);
+}
