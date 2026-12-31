@@ -165,3 +165,117 @@ fn material_graph_fresnel_uses_preview_reference_and_forward_view_angle() {
         }
     }
 }
+
+#[test]
+fn surface_graph_custom_function_validates_in_preview_and_both_forward_backends() {
+    use me_asset::surface_shader::graph::CustomFunctionSpec;
+    let graph = Graph {
+        nodes: vec![
+            node(1, Kind::Time, 0, 0),
+            node(2, Kind::Sin, 160, 0),
+            node(3, Kind::Float(-1.0), 160, 80),
+            node(4, Kind::Float(1.0), 160, 140),
+            node(5, Kind::Float(0.2), 160, 200),
+            node(6, Kind::Float(0.9), 160, 260),
+            node(7, Kind::Custom(CustomFunctionSpec::remap_preset()), 340, 80),
+            node(8, Kind::Color([0.2, 0.6, 0.9]), 160, 340),
+            node(9, Kind::Float(4.0), 160, 420),
+            node(10, Kind::Custom(CustomFunctionSpec::posterize_preset()), 340, 340),
+            node(11, Kind::Pbr, 560, 180),
+        ],
+        links: vec![
+            link(1, 2, 0),
+            link(2, 7, 0), link(3, 7, 1), link(4, 7, 2), link(5, 7, 3), link(6, 7, 4),
+            link(8, 10, 0), link(9, 10, 1),
+            link(10, 11, 0), link(7, 11, 2),
+        ],
+        ..Default::default()
+    };
+    let compiled = compile_graph(&graph).unwrap();
+    let program = Program::compile(&compiled.source).unwrap();
+    assert_eq!(program.key(), compiled.program.key());
+    let timed = program.graph().unwrap().timed_uv_preview().unwrap();
+    validate(&timed);
+    for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
+        for preview in [true, false] {
+            validate(&pbr_forward_with_surface(backend, &program, preview));
+        }
+    }
+}
+
+#[test]
+fn surface_graph_nested_subgraph_with_time_sample_and_fresnel_validates_on_both_forward_backends() {
+    use me_asset::surface_shader::graph::{
+        CustomFunctionSpec, CustomPort, MemorySubGraphResolver, Port, SubGraphAsset, compile_graph_with,
+    };
+    let inner = SubGraphAsset {
+        schema_version: 1,
+        name: "AnimatedRim".into(),
+        inputs: vec![CustomPort { name: "UV".into(), port: Port::Vec2 }],
+        output: Port::Rgb,
+        nodes: vec![
+            node(1, Kind::SubGraphInput(0), 0, 0),
+            node(2, Kind::Sample(Slot::Albedo), 180, 0),
+            node(3, Kind::Time, 0, 120),
+            node(4, Kind::Sin, 180, 120),
+            node(5, Kind::Fresnel, 180, 200),
+            node(6, Kind::Add, 360, 160),
+            node(7, Kind::Scale, 520, 80),
+            node(8, Kind::SubGraphOutput, 680, 80),
+        ],
+        links: vec![
+            link(1, 2, 0), link(3, 4, 0), link(4, 6, 0), link(5, 6, 1),
+            link(2, 7, 0), link(6, 7, 1), link(7, 8, 0),
+        ],
+    };
+    let inner_path = "assets/shaders/Inner.mgraph.ron";
+    let outer_path = "assets/shaders/Outer.mgraph.ron";
+    let outer = SubGraphAsset {
+        schema_version: 1,
+        name: "PosterizedRim".into(),
+        inputs: vec![
+            CustomPort { name: "UV".into(), port: Port::Vec2 },
+            CustomPort { name: "Steps".into(), port: Port::Float },
+        ],
+        output: Port::Rgb,
+        nodes: vec![
+            node(1, Kind::SubGraphInput(0), 0, 0),
+            node(2, Kind::SubGraphInput(1), 0, 120),
+            node(3, Kind::SubGraph(inner.reference(None, inner_path, String::new())), 180, 0),
+            node(4, Kind::Custom(CustomFunctionSpec::posterize_preset()), 360, 40),
+            node(5, Kind::SubGraphOutput, 540, 40),
+        ],
+        links: vec![link(1, 3, 0), link(3, 4, 0), link(2, 4, 1), link(4, 5, 0)],
+    };
+    let mut resolver = MemorySubGraphResolver::new();
+    resolver.insert(inner_path, None, &inner).unwrap();
+    resolver.insert(outer_path, None, &outer).unwrap();
+
+    let graph = Graph {
+        nodes: vec![
+            node(1, Kind::Uv, 0, 0),
+            node(2, Kind::Float(4.0), 0, 120),
+            node(3, Kind::SubGraph(outer.reference(None, outer_path, String::new())), 200, 40),
+            node(4, Kind::Pbr, 420, 40),
+        ],
+        links: vec![link(1, 3, 0), link(2, 3, 1), link(3, 4, 0)],
+        ..Default::default()
+    };
+    let compiled = compile_graph_with(&graph, Some(&resolver)).unwrap();
+    assert_eq!(compiled.dependencies.len(), 2);
+    let (program, deps) = Program::compile_with(&compiled.source, &resolver).unwrap();
+    assert_eq!(deps.len(), 2);
+    assert_eq!(program.key(), compiled.program.key());
+
+    let plan = program.graph().unwrap();
+    validate(&plan.timed_uv_preview().unwrap());
+    let runtime_hook = forward_hook(plan, false);
+    assert!(runtime_hook.contains("globals.surface_time"));
+    assert!(runtime_hook.contains("textureSampleGrad(albedo_array,"));
+    assert!(runtime_hook.contains("me_normal_dot_view"));
+    for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
+        for preview in [true, false] {
+            validate(&pbr_forward_with_surface(backend, &program, preview));
+        }
+    }
+}

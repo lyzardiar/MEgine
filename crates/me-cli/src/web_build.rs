@@ -28,6 +28,8 @@ mod mesh_texture_tests;
 mod orca_tests;
 #[cfg(test)]
 mod physics_material_tests;
+#[cfg(test)]
+mod surface_shader_tests;
 
 pub(crate) const USAGE: &str = "me-cli build <project> --target web-wasm [--preset auto|full|game-3d|game-2d|minimal-scene] [--features <csv>] [--without <csv>] [--single-js] --out <dir|file.js|file.mjs> [--release | --debug] [--opt-level z|s] [--wasm-opt auto|Oz|Os|O2|O3|off] [--scene <rel_path>]";
 
