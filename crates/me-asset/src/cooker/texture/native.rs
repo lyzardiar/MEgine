@@ -90,8 +90,8 @@ pub fn cook_texture_bc5_normal(
         if !generate_mips || (cur_w <= 4 && cur_h <= 4) {
             break;
         }
-        let next_w = (cur_w / 2).max(4);
-        let next_h = (cur_h / 2).max(4);
+        let next_w = (cur_w / 2).max(4).next_multiple_of(4);
+        let next_h = (cur_h / 2).max(4).next_multiple_of(4);
         cur_rgba = downsample_box_2x2(cur_w, cur_h, &cur_rgba, next_w, next_h);
         cur_w = next_w;
         cur_h = next_h;

@@ -66,7 +66,7 @@ impl Wav {
                     AudioSourceFormat::WavPcmS16Le => f32::from(i16::from_le_bytes(src.try_into().unwrap())) / 32768.0,
                     AudioSourceFormat::WavPcmS24Le => (i32::from_le_bytes([0, src[0], src[1], src[2]]) >> 8) as f32 / 8388608.0,
                     AudioSourceFormat::WavFloatF32Le => sample(f32::from_le_bytes(src.try_into().unwrap()), frame + (i / channels) as u64)?,
-                    AudioSourceFormat::OggVorbisI => unreachable!(),
+                    _ => unreachable!(),
                 };
             }
             chunk(&samples[..frames * channels])?;

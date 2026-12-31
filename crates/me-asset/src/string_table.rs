@@ -7,8 +7,16 @@ use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
+#[path = "string_table_csv.rs"]
+mod csv;
+#[path = "string_table_plural.rs"]
+mod plural;
+
+pub use plural::{PluralCategory, cldr_cardinal_category};
+
 pub const STRING_TABLE_SUFFIX: &str = ".loctable.ron";
-const COOK_HEADER: &[u8] = b"MEStringTable01";
+const LEGACY_COOK_HEADER: &[u8] = b"MEStringTable01";
+const COOK_HEADER: &[u8] = b"MEStringTable02";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct StringTableAsset {
@@ -23,8 +31,26 @@ pub struct StringTableEntry {
     pub entry_id: u64,
     pub key: String,
     pub translations: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plural_translations: BTreeMap<String, BTreeMap<PluralCategory, String>>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub comment: String,
+}
+
+#[derive(Clone, Debug, Archive, RkyvSerialize, RkyvDeserialize)]
+struct LegacyStringTableAsset {
+    schema_version: u32,
+    table_name: String,
+    next_entry_id: u64,
+    entries: Vec<LegacyStringTableEntry>,
+}
+
+#[derive(Clone, Debug, Archive, RkyvSerialize, RkyvDeserialize)]
+struct LegacyStringTableEntry {
+    entry_id: u64,
+    key: String,
+    translations: BTreeMap<String, String>,
+    comment: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -61,7 +87,7 @@ impl StringTableAsset {
             key = format!("new_entry_{entry_id}_{suffix}");
             suffix += 1;
         }
-        self.entries.push(StringTableEntry { entry_id, key, translations: BTreeMap::new(), comment: String::new() });
+        self.entries.push(StringTableEntry { entry_id, key, translations: BTreeMap::new(), plural_translations: BTreeMap::new(), comment: String::new() });
         Ok(self.entries.last_mut().unwrap())
     }
 
@@ -88,6 +114,17 @@ impl StringTableAsset {
                 if translations.insert(locale.clone(), template).is_some() { return Err(Error::DuplicateLocale(locale)); }
             }
             entry.translations = translations;
+            let mut plural_translations = BTreeMap::new();
+            for (locale, forms) in std::mem::take(&mut entry.plural_translations) {
+                let locale = normalize_locale_tag(&locale).map_err(Error::InvalidLocaleTag)?;
+                for template in forms.values() {
+                    visit_template(template, |_| {}, |_| {}).map_err(|byte_offset| Error::MalformedPlaceholderSyntax {
+                        key: entry.key.clone(), locale: locale.clone(), byte_offset,
+                    })?;
+                }
+                if plural_translations.insert(locale.clone(), forms).is_some() { return Err(Error::DuplicateLocale(locale)); }
+            }
+            entry.plural_translations = plural_translations;
         }
         if self.next_entry_id <= ids.last().copied().unwrap_or(0) { return Err(Error::InvalidNextEntryId(self.next_entry_id)); }
         self.entries.sort_by_key(|entry| entry.entry_id);
@@ -116,9 +153,26 @@ impl StringTableAsset {
 
     pub fn from_cooked(bytes: &[u8]) -> Result<Self, AssetError> {
         let parts = envelope::decode(bytes)?;
-        if parts.header != COOK_HEADER { return Err(envelope::corrupt("invalid string table header")); }
         let payload = envelope::aligned_header(&parts.payload);
-        let table = rkyv::from_bytes::<Self, rkyv::rancor::Error>(&payload).map_err(envelope::corrupt)?;
+        let table = if parts.header == COOK_HEADER {
+            rkyv::from_bytes::<Self, rkyv::rancor::Error>(&payload).map_err(envelope::corrupt)?
+        } else if parts.header == LEGACY_COOK_HEADER {
+            let legacy = rkyv::from_bytes::<LegacyStringTableAsset, rkyv::rancor::Error>(&payload).map_err(envelope::corrupt)?;
+            Self {
+                schema_version: legacy.schema_version,
+                table_name: legacy.table_name,
+                next_entry_id: legacy.next_entry_id,
+                entries: legacy.entries.into_iter().map(|entry| StringTableEntry {
+                    entry_id: entry.entry_id,
+                    key: entry.key,
+                    translations: entry.translations,
+                    plural_translations: BTreeMap::new(),
+                    comment: entry.comment,
+                }).collect(),
+            }
+        } else {
+            return Err(envelope::corrupt("invalid string table header"));
+        };
         Ok(table.normalized()?)
     }
 }
@@ -235,8 +289,8 @@ mod tests {
             table_name: "Quest".into(),
             next_entry_id: 3,
             entries: vec![
-                StringTableEntry { entry_id: 2, key: "quest:step-1/title".into(), translations: [(" ZH_cn ".into(), "金币 {gold}".into())].into(), comment: String::new() },
-                StringTableEntry { entry_id: 1, key: "hud.confirm".into(), translations: [("en_us".into(), "{{{player}}}".into())].into(), comment: "Action".into() },
+                StringTableEntry { entry_id: 2, key: "quest:step-1/title".into(), translations: [(" ZH_cn ".into(), "金币 {gold}".into())].into(), plural_translations: BTreeMap::new(), comment: String::new() },
+                StringTableEntry { entry_id: 1, key: "hud.confirm".into(), translations: [("en_us".into(), "{{{player}}}".into())].into(), plural_translations: BTreeMap::new(), comment: "Action".into() },
             ],
         }
     }
@@ -285,5 +339,93 @@ mod tests {
             assert!(table.save(&path).is_err());
             assert_eq!(fs::read(&path).unwrap(), original);
         }
+    }
+
+    #[test]
+    fn string_table_plural_roundtrip_validation_and_legacy_cooked_compat() {
+        let mut table = StringTableAsset::new("Inventory".into());
+        let entry = table.add_entry().unwrap();
+        entry.key = "items.apple".into();
+        entry.translations.insert("en-US".into(), "{count} apples".into());
+        entry.plural_translations.insert(
+            " EN_us ".into(),
+            BTreeMap::from([
+                (PluralCategory::One, "{count} apple".into()),
+                (PluralCategory::Other, "{count} apples".into()),
+            ]),
+        );
+
+        let normalized = table.normalized().unwrap();
+        assert_eq!(normalized.entries[0].plural_translations["en-US"][&PluralCategory::One], "{count} apple");
+        let ron_text = ron::to_string(&normalized).unwrap();
+        assert!(ron_text.contains("one:") && ron_text.contains("other:"), "{ron_text}");
+        assert_eq!(StringTableAsset::from_ron(&ron_text).unwrap(), normalized);
+
+        let cooked = normalized.cook().unwrap();
+        assert_eq!(StringTableAsset::from_cooked(&cooked).unwrap(), normalized);
+
+        // Legacy .loctable.ron without plural_translations still deserializes cleanly.
+        let legacy_ron = r#"(schema_version: 1, table_name: "Old", next_entry_id: 2, entries: [(entry_id: 1, key: "ok", translations: {"en-US": "OK"})])"#;
+        let loaded = StringTableAsset::from_ron(legacy_ron).unwrap();
+        assert!(loaded.entries[0].plural_translations.is_empty());
+
+        // Legacy MEStringTable01 cooked payload still decodes cleanly.
+        let legacy = LegacyStringTableAsset {
+            schema_version: 1,
+            table_name: "Old".into(),
+            next_entry_id: 2,
+            entries: vec![LegacyStringTableEntry {
+                entry_id: 1,
+                key: "ok".into(),
+                translations: [("en-US".into(), "OK".into())].into(),
+                comment: String::new(),
+            }],
+        };
+        let legacy_payload = rkyv::to_bytes::<rkyv::rancor::Error>(&legacy).unwrap();
+        let legacy_cooked = envelope::encode_native(LEGACY_COOK_HEADER, &legacy_payload).unwrap();
+        assert_eq!(StringTableAsset::from_cooked(&legacy_cooked).unwrap(), loaded);
+
+        // Duplicate normalized plural locale and invalid placeholders are rejected.
+        let mut bad_dup = normalized.clone();
+        bad_dup.entries[0].plural_translations.insert("en_US".into(), BTreeMap::from([(PluralCategory::Other, "x".into())]));
+        assert!(matches!(bad_dup.normalized(), Err(LocalizationImportError::DuplicateLocale(loc)) if loc == "en-US"));
+
+        let mut bad_ph = normalized;
+        bad_ph.entries[0].plural_translations.insert("en-US".into(), BTreeMap::from([(PluralCategory::One, "{0} apple".into())]));
+        assert!(matches!(bad_ph.normalized(), Err(LocalizationImportError::MalformedPlaceholderSyntax { byte_offset: 0, .. })));
+    }
+
+    #[test]
+    fn cldr_cardinal_category_matches_major_locales() {
+        use PluralCategory::{Few, Many, One, Other, Two, Zero};
+        for loc in ["zh-CN", "ja-JP", "ko-KR", "vi", "th", "id", "ms"] {
+            for n in [0, 1, 2, 5, 21, -1] {
+                assert_eq!(cldr_cardinal_category(loc, n), Other, "{loc} {n}");
+            }
+        }
+        assert_eq!(cldr_cardinal_category("en-US", 0), Other);
+        assert_eq!(cldr_cardinal_category("en-US", 1), One);
+        assert_eq!(cldr_cardinal_category("en-US", 2), Other);
+        assert_eq!(cldr_cardinal_category("fr-FR", 0), One);
+        assert_eq!(cldr_cardinal_category("fr-FR", 1), One);
+        assert_eq!(cldr_cardinal_category("fr-FR", 2), Other);
+        assert_eq!(cldr_cardinal_category("ru-RU", 1), One);
+        assert_eq!(cldr_cardinal_category("ru-RU", 2), Few);
+        assert_eq!(cldr_cardinal_category("ru-RU", 5), Many);
+        assert_eq!(cldr_cardinal_category("ru-RU", 11), Many);
+        assert_eq!(cldr_cardinal_category("ru-RU", 21), One);
+        assert_eq!(cldr_cardinal_category("ru-RU", 24), Few);
+        assert_eq!(cldr_cardinal_category("pl-PL", 1), One);
+        assert_eq!(cldr_cardinal_category("pl-PL", 2), Few);
+        assert_eq!(cldr_cardinal_category("pl-PL", 12), Many);
+        assert_eq!(cldr_cardinal_category("pl-PL", 21), Many);
+        assert_eq!(cldr_cardinal_category("ar", 0), Zero);
+        assert_eq!(cldr_cardinal_category("ar", 1), One);
+        assert_eq!(cldr_cardinal_category("ar", 2), Two);
+        assert_eq!(cldr_cardinal_category("ar", 3), Few);
+        assert_eq!(cldr_cardinal_category("ar", 11), Many);
+        assert_eq!(cldr_cardinal_category("ar", 100), Other);
+        assert_eq!(cldr_cardinal_category("xx", -1), One);
+        assert_eq!(cldr_cardinal_category("xx", 0), Other);
     }
 }

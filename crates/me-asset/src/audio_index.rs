@@ -147,7 +147,7 @@ fn regular(root: &Path, relative: &Path) -> Result<Option<PathBuf>, AssetError> 
 }
 
 pub(crate) fn is_audio(path: &Path) -> bool {
-    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("wav") || ext.eq_ignore_ascii_case("ogg"))
+    crate::cooker::audio::AudioSourceKind::from_path(path).is_some()
 }
 
 fn corrupt(message: impl Into<String>) -> AssetError { AssetError::CorruptCooked(message.into()) }

@@ -1,5 +1,5 @@
 #![cfg_attr(not(feature = "ron-format"), allow(dead_code, unused_imports))]
-use super::{NavMeshAssetError, NavMeshAssetIndex, Storage, NAVMESH_SUFFIX, checked_path, duplicate, reserved};
+use super::{NavMeshAssetError, NavMeshAssetIndex, NavMeshAssetSource, Storage, NAVMESH_SUFFIX, checked_path, duplicate, reserved};
 use crate::{AssetMeta, ImporterKind, file};
 use me_base::AssetGuid;
 use me_nav::{NavMeshArchiveV1, NavMeshFormatError};
@@ -50,20 +50,44 @@ pub fn publish_navmesh_revision(project: &Path, saved_guid: Option<AssetGuid>, s
     archive: &NavMeshArchiveV1) -> Result<(AssetGuid, String), NavMeshPublishError> {
     let _publish = PUBLISH.lock();
     let index = NavMeshAssetIndex::scan(project)?;
-    let Storage::Native(root) = &index.storage else { unreachable!() };
     let binary = me_nav::encode_navmesh(archive)?;
     let saved_guid = saved_guid.filter(|guid| !guid.is_zero());
     if let Ok(Some(source)) = index.resolve(saved_guid, saved_path)
         && saved_guid.is_none_or(|guid| guid == source.guid)
-        && source.binary.as_ref() == binary.as_slice()
+        && (source.binary.as_ref() == binary.as_slice() || !source.binary.starts_with(me_nav::NAVMESH_BIN_MAGIC)
+            && source.decode().is_ok_and(|previous| me_nav::encode_navmesh(&previous).is_ok_and(|geometry| geometry == binary)))
     {
         return Ok((source.guid, source.path));
     }
+    publish_revision_pair(&index, scene, entity, saved_guid.is_none() && saved_path.is_empty(), &binary)
+}
 
+/// Publish a changed area table as a new asset while the exact source remains current.
+#[cfg(feature = "ron-format")]
+pub fn publish_navmesh_area_revision(project: &Path, source: &NavMeshAssetSource, scene: &str, entity: &str, areas: &[u8])
+    -> Result<(AssetGuid, String), NavMeshPublishError> {
+    let (archive, previous) = me_nav::decode_navmesh_with_areas(&source.binary)?;
+    let binary = (previous.as_slice() != areas).then(|| me_nav::encode_navmesh_with_areas(&archive, areas)).transpose()?;
+    let _publish = PUBLISH.lock();
+    let index = NavMeshAssetIndex::scan(project)?;
+    let current = index.resolve(Some(source.guid), &source.path)?
+        .filter(|current| current.guid == source.guid && current.path == source.path
+            && current.binary == source.binary && current.sidecar == source.sidecar)
+        .ok_or_else(|| NavMeshAssetError::CorruptNavMesh(format!("{}: navigation asset changed since it was loaded", source.path)))?;
+    if index.read(&format!("{}.meta", current.path))? != source.sidecar {
+        return Err(NavMeshAssetError::CorruptNavMesh(format!("{}: navigation sidecar changed during publication", current.path)).into());
+    }
+    let Some(binary) = binary else { return Ok((current.guid, current.path)); };
+    publish_revision_pair(&index, scene, entity, false, &binary)
+}
+
+#[cfg(feature = "ron-format")]
+fn publish_revision_pair(index: &NavMeshAssetIndex, scene: &str, entity: &str, mut use_base: bool, binary: &[u8])
+    -> Result<(AssetGuid, String), NavMeshPublishError> {
+    let Storage::Native(root) = &index.storage else { unreachable!() };
     // Leave room for the GUID suffix even when scene and entity names use multibyte characters.
     let base = format!("assets/NavMeshes/{:.20}_{:.20}{NAVMESH_SUFFIX}", safe_name(scene, "Untitled"), safe_name(entity, "Surface"));
     let stem = base.strip_suffix(NAVMESH_SUFFIX).expect("generated suffix");
-    let mut use_base = saved_guid.is_none() && saved_path.is_empty();
     loop {
         let guid = AssetGuid::from_hash(file::unique_name().as_bytes());
         if index.by_guid.contains_key(&guid) { continue; }
@@ -79,7 +103,7 @@ pub fn publish_navmesh_revision(project: &Path, saved_guid: Option<AssetGuid>, s
         if let Some(parent) = full.parent() { fs::create_dir_all(parent)?; }
         checked_path(root, &path)?;
         checked_path(root, &sidecar_path)?;
-        match file::publish_pair(&full, &binary, &sidecar, metadata.as_bytes()) {
+        match file::publish_pair(&full, binary, &sidecar, metadata.as_bytes()) {
             Ok(()) => return Ok((guid, path)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error.into()),

@@ -16,6 +16,7 @@ pub mod environment_settings;
 pub mod android_permissions;
 pub mod font_settings;
 pub mod frame_pacing;
+pub mod player_settings;
 mod legacy_environment;
 pub mod localization_settings;
 mod paths;
@@ -41,7 +42,10 @@ pub use publish::{StagingDir, atomic_bytes_checked, rename_exclusive, unique_id}
 #[cfg(feature = "ron-format")]
 pub use publish::{atomic_ron, atomic_ron_checked, atomic_ron_in};
 #[cfg(any(windows, unix))]
-pub use publish::{DirectoryFileId, SceneWriter, directory_file_id, open_plain_file, open_plain_single_link_file, pin_plain_directory, same_open_file};
+pub use publish::{DirectoryFileId, SceneWriter, directory_file_id, open_plain_file, open_plain_single_link_file, opened_file_id, pin_plain_directory, same_open_file};
+pub mod physics_layers;
+pub mod quality_settings;
+pub mod script_order;
 #[cfg(any(windows, unix))]
 pub use paths::same_absolute_path;
 #[cfg(feature = "ron-format")]

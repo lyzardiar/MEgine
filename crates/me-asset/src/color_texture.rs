@@ -1,5 +1,5 @@
 //! Read-only project identity and the lossless base-level color texture payload.
-use crate::{AssetMeta, CookCache, CookKey, CookedTexture, ImporterKind, cook_texture_rgba8};
+use crate::{AssetMeta, CookCache, CookKey, CookedTexture, ImporterKind, SpriteFilterMode, cook_texture_rgba8};
 use crate::sprite_index::{normalize_asset_path, project_asset_files, regular_file};
 use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,8 @@ pub struct PackagedColorTexture {
     pub guid: AssetGuid,
     pub relative: String,
     pub payload: String,
+    #[serde(default = "SpriteFilterMode::raw_image_default", skip_serializing_if = "SpriteFilterMode::is_raw_image_default")]
+    pub raw_image_filter: SpriteFilterMode,
 }
 
 pub struct ColorTextureSource {
@@ -35,8 +37,8 @@ impl ColorTextureIndex {
             let sidecar = AssetMeta::sidecar_path(&path);
             if !regular_file(&sidecar) { continue; }
             let is_image = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "tga" | "bmp"));
-            let source = std::fs::read_to_string(sidecar).map_err(|e| e.to_string())
-                .and_then(|text| ron::from_str::<AssetMeta>(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string()))
+            let source = std::fs::read(sidecar).map_err(|e| e.to_string())
+                .and_then(|bytes| AssetMeta::parse_bytes(&bytes).map_err(|e| e.to_string()))
                 .map(|meta| ColorTextureSource { path, relative: relative.clone(), meta, is_image });
             by_path.insert(relative, source);
         }
@@ -96,5 +98,25 @@ impl ColorTextureSource {
     pub fn validate_decode(&self) -> Result<(), String> {
         let bytes = std::fs::read(&self.path).map_err(|e| format!("Unsupported Texture: {}: {e}", self.relative))?;
         crate::decode_source_image(&self.path, &bytes).map(|_| ()).map_err(|e| format!("Unsupported Texture: {}: {e}", self.relative))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_raw_image_package_index_defaults_to_point_and_bilinear_round_trips() {
+        let guid = AssetGuid::from_hash(b"raw-image-filter");
+        let guid_ron = ron::to_string(&guid).unwrap();
+        let old = format!(r#"[(guid: {guid_ron}, relative: "assets/panel.png", payload: "Library/RawImage/panel.mcook")]"#);
+        let mut rows: Vec<PackagedColorTexture> = ron::from_str(&old).unwrap();
+        assert_eq!(rows[0].raw_image_filter, SpriteFilterMode::Nearest);
+        assert!(!ron::to_string(&rows).unwrap().contains("raw_image_filter"));
+        rows[0].raw_image_filter = SpriteFilterMode::Linear;
+        let encoded = ron::to_string(&rows).unwrap();
+        let decoded: Vec<PackagedColorTexture> = ron::from_str(&encoded).unwrap();
+        assert_eq!(decoded[0].guid, guid);
+        assert_eq!(decoded[0].raw_image_filter, SpriteFilterMode::Linear);
     }
 }

@@ -1,6 +1,6 @@
 //! Runtime audio metadata shared by the Web exporter and browser player.
 
-use crate::audio_mixer::{AudioMixerAsset, MixerGroupDef, MixerGroupId, MixerGroupOverride, MixerSnapshotDef, MixerSnapshotId, SceneLoadMixerPolicy, validate_mixer_graph};
+use crate::audio_mixer::{AUDIO_MIXER_SCHEMA_VERSION, AudioMixerAsset, MixerGroupDef, MixerGroupId, MixerGroupOverride, MixerSnapshotDef, MixerSnapshotId, SceneLoadMixerPolicy, validate_mixer_graph};
 use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -74,8 +74,40 @@ mod mixer_wire {
 
     pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<AudioMixerAsset, D::Error> {
         let Mixer { schema_version, default_snapshot, scene_load_policy, groups, snapshots } = Mixer::deserialize(deserializer)?;
+        let schema_version = if schema_version == 6 {
+            if groups.iter().any(|group| group.insert_order.is_some()) { return Err(serde::de::Error::custom("insert_order requires audio mixer schema version 7")); }
+            AUDIO_MIXER_SCHEMA_VERSION
+        } else { schema_version };
         Ok(AudioMixerAsset { schema_version, default_snapshot, scene_load_policy, groups,
             snapshots: snapshots.into_iter().map(|snapshot| MixerSnapshotDef { id: snapshot.id, name: snapshot.name, overrides: snapshot.overrides }).collect() })
+    }
+}
+
+#[cfg(all(test, feature = "ron-format"))]
+mod tests {
+    use super::*;
+    use crate::audio_mixer::{MixerEchoDef, MixerInsert, MixerLowPassDef};
+
+    #[test]
+    fn mixer_insert_order_web_wire_upgrades_schema_six() {
+        let mut pack = WebAudioPack { mixer: AudioMixerAsset::builtin_default(), clips: BTreeMap::new() };
+        pack.mixer.groups[1].echo = Some(MixerEchoDef::default());
+        pack.mixer.groups[1].low_pass = Some(MixerLowPassDef::default());
+        let wire = ron::to_string(&pack).unwrap();
+        let legacy: WebAudioPack = ron::from_str(&wire.replacen("schema_version:7", "schema_version:6", 1)).unwrap();
+        legacy.validate().unwrap();
+        assert_eq!(legacy.mixer, pack.mixer);
+        let modern: WebAudioPack = ron::from_str(&ron::to_string(&legacy).unwrap()).unwrap();
+        assert_eq!(modern.mixer, pack.mixer);
+
+        pack.mixer.groups[1].insert_order = Some(vec![MixerInsert::Echo, MixerInsert::LowPass]);
+        let ordered = ron::to_string(&pack).unwrap();
+        let current: WebAudioPack = ron::from_str(&ordered).unwrap();
+        current.validate().unwrap();
+        assert_eq!(current.mixer, pack.mixer);
+        assert!(ron::from_str::<WebAudioPack>(&ordered.replacen("schema_version:7", "schema_version:6", 1)).is_err());
+        let future: WebAudioPack = ron::from_str(&wire.replacen("schema_version:7", "schema_version:8", 1)).unwrap();
+        assert!(future.validate().is_err());
     }
 }
 

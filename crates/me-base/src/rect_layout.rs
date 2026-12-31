@@ -135,7 +135,7 @@ impl CanvasViewport {
     pub fn is_valid(self) -> bool {
         let slot = self.window_slot;
         [slot.x, slot.y, slot.width, slot.height, self.dpi_scale].into_iter().all(f32::is_finite)
-            && slot.width > 0.0 && slot.height > 0.0 && !self.target_size.contains(&0)
+            && slot.width > 0.0 && slot.height > 0.0 && self.dpi_scale > 0.0 && !self.target_size.contains(&0)
     }
 
     /// Unbounded mapping for captured pointers. Test containment separately.

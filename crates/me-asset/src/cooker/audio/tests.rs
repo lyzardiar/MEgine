@@ -1,4 +1,5 @@
 use super::*;
+#[path = "native_codecs_tests.rs"] mod native_codecs;
 use crate::{AudioAssetIndex, audio_stream_path, resolve_audio_backing};
 use std::io::{Cursor, SeekFrom};
 use symphonia::core::{checksum::Crc32, io::Monitor};
@@ -389,7 +390,7 @@ fn invalid(f: &Fixture, name: &str, bytes: &[u8], check: impl FnOnce(AudioImport
 fn invalid_wav_rejections_are_precise_and_leave_no_artifacts() {
     use AudioImportError::*;
     let f = Fixture::new();
-    invalid(&f, "unsupported.mp3", b"ID3!", |e| e == UnsupportedExtension { ext: "mp3".into() });
+    invalid(&f, "unsupported.m4a", b"ID3!", |e| e == UnsupportedExtension { ext: "m4a".into() });
     invalid(&f, "mismatch.wav", b"OggS\0\0\0\0\0\0\0\0", |e| e == ContainerExtensionMismatch { ext: "wav".into(), detected: "OggS".into() });
     for magic in [b"RF64", b"BW64"] { invalid(&f, "large.wav", magic, |e| e == Rf64Unsupported); }
     for channels in [0, 6] {

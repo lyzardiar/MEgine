@@ -2,13 +2,13 @@
 
 use crate::{AssetMeta, ImporterKind, file};
 use me_base::AssetGuid;
-use me_nav::{NavMeshArchiveV1, NavMeshFormatError, decode_navmesh};
+use me_nav::{NavMeshArchiveV1, NavMeshFormatError, decode_navmesh, decode_navmesh_with_areas};
 use me_platform::{Vfs, VfsError};
 use std::{collections::{BTreeMap, HashMap}, fs, io, path::{Path, PathBuf}, sync::Arc};
 
 mod publish;
 #[cfg(feature = "ron-format")]
-pub use publish::{NavMeshPublishError, publish_navmesh, publish_navmesh_revision, repair_navmesh};
+pub use publish::{NavMeshPublishError, publish_navmesh, publish_navmesh_area_revision, publish_navmesh_revision, repair_navmesh};
 pub use publish::default_navmesh_path;
 
 pub const NAVMESH_SUFFIX: &str = ".navmesh.bin";
@@ -42,7 +42,14 @@ pub struct NavMeshAssetSource {
 }
 
 impl NavMeshAssetSource {
-    pub fn decode(&self) -> Result<NavMeshArchiveV1, NavMeshAssetError> { Ok(decode_navmesh(&self.binary)?) }
+    pub fn decode(&self) -> Result<NavMeshArchiveV1, NavMeshAssetError> {
+        if self.binary.starts_with(me_nav::NAVMESH_BIN_MAGIC) { return Ok(decode_navmesh(&self.binary)?); }
+        self.decode_with_areas().map(|(archive, _)| archive)
+    }
+
+    pub fn decode_with_areas(&self) -> Result<(NavMeshArchiveV1, Vec<u8>), NavMeshAssetError> {
+        Ok(decode_navmesh_with_areas(&self.binary)?)
+    }
 }
 
 #[derive(Clone)]

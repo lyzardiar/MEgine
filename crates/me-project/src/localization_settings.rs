@@ -8,9 +8,18 @@ use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, ErrorKind}, path::Pa
 
 pub const PROJECT_LOCALIZATION_REL_PATH: &str = "ProjectSettings/LocalizationSettings.ron";
 pub const USER_LOCALE_REL_PATH: &str = "Save/localization_user.ron";
+pub const ASSET_TABLE_SUFFIX: &str = ".locassets.ron";
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct StringTableRef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guid: Option<AssetGuid>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub struct AssetTableRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guid: Option<AssetGuid>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -35,11 +44,13 @@ pub struct ProjectLocalizationSettings {
     pub fallback_chains: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub tables: Vec<StringTableRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asset_tables: Vec<AssetTableRef>,
 }
 
 impl Default for ProjectLocalizationSettings {
     fn default() -> Self {
-        Self { schema_version: 1, default_locale: "en-US".into(), supported_locales: vec!["en-US".into()], startup_policy: StartupLocalePolicy::default(), fallback_chains: BTreeMap::new(), tables: Vec::new() }
+        Self { schema_version: 1, default_locale: "en-US".into(), supported_locales: vec!["en-US".into()], startup_policy: StartupLocalePolicy::default(), fallback_chains: BTreeMap::new(), tables: Vec::new(), asset_tables: Vec::new() }
     }
 }
 
@@ -103,6 +114,7 @@ impl ProjectLocalizationSettings {
         let mut complete = BTreeSet::new();
         for tag in chains.keys() { check_cycle(&chains, tag, &mut BTreeSet::new(), &mut complete)?; }
         self.fallback_chains = chains;
+        validate_asset_tables(&mut self.asset_tables)?;
         Ok(self)
     }
 
@@ -177,6 +189,32 @@ fn write_pretty(path: &Path, value: &impl Serialize) -> Result<(), String> {
     crate::atomic_ron(path, value, true).map_err(|error| error.to_string())
 }
 
+fn validate_asset_tables(asset_tables: &mut [AssetTableRef]) -> Result<(), String> {
+    let mut paths = BTreeSet::new();
+    let mut guids = BTreeSet::new();
+    for entry in asset_tables {
+        let normalized = crate::relative_path(Path::new(&entry.path))
+            .map_err(|error| format!("InvalidAssetTablePath: {error}"))?;
+        let path = normalized.to_string_lossy().replace('\\', "/");
+        if !path.to_ascii_lowercase().ends_with(ASSET_TABLE_SUFFIX) {
+            return Err(format!("InvalidAssetTableExtension: {path:?}"));
+        }
+        if !paths.insert(path.clone()) {
+            return Err(format!("DuplicateAssetTablePath: {path}"));
+        }
+        if let Some(guid) = entry.guid {
+            if guid.is_zero() {
+                return Err(format!("ZeroAssetTableGuid: {path}"));
+            }
+            if !guids.insert(guid) {
+                return Err(format!("DuplicateAssetTableGuid: {guid}"));
+            }
+        }
+        entry.path = path;
+    }
+    Ok(())
+}
+
 fn check_cycle<'a>(chains: &'a BTreeMap<String, Vec<String>>, tag: &'a str, visiting: &mut BTreeSet<&'a str>, complete: &mut BTreeSet<&'a str>) -> Result<(), String> {
     if complete.contains(tag) { return Ok(()); }
     if !visiting.insert(tag) { return Err(format!("CyclicLocaleChain: {tag}")); }
@@ -226,6 +264,62 @@ mod tests {
 
         settings.fallback_chains = [("zh-tw".into(), vec!["zh-cn".into()]), ("zh-CN".into(), vec!["zh-TW".into()])].into();
         assert!(settings.normalized().unwrap_err().starts_with("CyclicLocaleChain"));
+    }
+
+    #[test]
+    fn localization_settings_validate_asset_tables_and_keep_legacy_ron_compatible() {
+        let legacy_ron = r#"(
+            schema_version: 1,
+            default_locale: "en-US",
+            supported_locales: ["en-US", "zh-CN"],
+            startup_policy: DefaultLocale,
+            tables: [],
+        )"#;
+        let legacy = ProjectLocalizationSettings::from_ron(legacy_ron).unwrap();
+        assert!(legacy.asset_tables.is_empty());
+        let saved = ron::to_string(&legacy).unwrap();
+        assert!(!saved.contains("asset_tables"));
+
+        let g1 = AssetGuid::from_hash(b"asset-table-1");
+        let g2 = AssetGuid::from_hash(b"asset-table-2");
+        let settings = ProjectLocalizationSettings {
+            asset_tables: vec![
+                AssetTableRef { guid: Some(g1), path: r"assets\Loc\UI.locassets.ron".into() },
+                AssetTableRef { guid: Some(g2), path: "assets/Loc/Audio.locassets.ron".into() },
+            ],
+            ..Default::default()
+        }.normalized().unwrap();
+        assert_eq!(settings.asset_tables[0].path, "assets/Loc/UI.locassets.ron");
+        assert_eq!(ProjectLocalizationSettings::from_ron(&ron::to_string(&settings).unwrap()).unwrap(), settings);
+
+        for bad_path in ["", "../escape.locassets.ron", "assets/Loc/UI.loctable.ron"] {
+            let bad = ProjectLocalizationSettings {
+                asset_tables: vec![AssetTableRef { guid: Some(g1), path: bad_path.into() }],
+                ..Default::default()
+            };
+            assert!(bad.normalized().is_err(), "{bad_path:?}");
+        }
+        let dup_path = ProjectLocalizationSettings {
+            asset_tables: vec![
+                AssetTableRef { guid: Some(g1), path: "assets/Loc/UI.locassets.ron".into() },
+                AssetTableRef { guid: Some(g2), path: r"assets\Loc\UI.locassets.ron".into() },
+            ],
+            ..Default::default()
+        };
+        assert!(dup_path.normalized().unwrap_err().starts_with("DuplicateAssetTablePath"));
+        let dup_guid = ProjectLocalizationSettings {
+            asset_tables: vec![
+                AssetTableRef { guid: Some(g1), path: "assets/Loc/A.locassets.ron".into() },
+                AssetTableRef { guid: Some(g1), path: "assets/Loc/B.locassets.ron".into() },
+            ],
+            ..Default::default()
+        };
+        assert!(dup_guid.normalized().unwrap_err().starts_with("DuplicateAssetTableGuid"));
+        let zero_guid = ProjectLocalizationSettings {
+            asset_tables: vec![AssetTableRef { guid: Some(AssetGuid::ZERO), path: "assets/Loc/A.locassets.ron".into() }],
+            ..Default::default()
+        };
+        assert!(zero_guid.normalized().unwrap_err().starts_with("ZeroAssetTableGuid"));
     }
 
     #[cfg(unix)]

@@ -9,8 +9,12 @@ use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{ErrorKind, Write}, path::{Path, PathBuf}};
 
+#[path = "audio_mixer_sends.rs"]
+mod sends;
+pub use sends::{MAX_MIXER_SENDS_PER_GROUP, MixerSendDef};
+
 pub const PROJECT_AUDIO_MIXER_REL_PATH: &str = "ProjectSettings/AudioMixer.ron";
-pub const AUDIO_MIXER_SCHEMA_VERSION: u32 = 6;
+pub const AUDIO_MIXER_SCHEMA_VERSION: u32 = 8;
 pub const MAX_MIXER_DEPTH: usize = 8;
 pub const MAX_MIXER_GROUPS: usize = 64;
 pub const MAX_MIXER_SNAPSHOTS: usize = 64;
@@ -84,6 +88,33 @@ pub struct MixerGroupDef {
     pub compressor: Option<MixerCompressorDef>,
     #[serde(default, skip_serializing_if = "MixerProcessingDef::is_empty")]
     pub processing: MixerProcessingDef,
+    /// Pre-fader inserts, in signal order. Omitted by assets using the legacy order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert_order: Option<Vec<MixerInsert>>,
+    /// Parallel send taps into other non-Master groups (e.g. shared reverb/delay return buses).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<MixerSendDef>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MixerInsert { HighPass, BandPass, Eq, LowPass, Reverb, Echo, Compressor }
+
+impl MixerGroupDef {
+    pub fn configured_inserts(&self) -> impl Iterator<Item = MixerInsert> {
+        [
+            (MixerInsert::HighPass, self.processing.high_pass.is_some()),
+            (MixerInsert::BandPass, self.processing.band_pass.is_some()),
+            (MixerInsert::Eq, self.processing.eq.is_some()),
+            (MixerInsert::LowPass, self.low_pass.is_some()),
+            (MixerInsert::Reverb, self.reverb.is_some()),
+            (MixerInsert::Echo, self.echo.is_some()),
+            (MixerInsert::Compressor, self.compressor.is_some()),
+        ].into_iter().filter_map(|(insert, configured)| configured.then_some(insert))
+    }
+
+    pub fn ordered_inserts(&self) -> Vec<MixerInsert> {
+        self.insert_order.clone().unwrap_or_else(|| self.configured_inserts().collect())
+    }
 }
 
 /// Optional inserts shared by the group's snapshots.
@@ -202,6 +233,8 @@ impl Default for MixerCompressorDef {
     fn default() -> Self { Self { threshold_db: -18.0, ratio: 4.0, attack_ms: 10.0, release_ms: 100.0, bypass: false } }
 }
 
+fn effect_parameter_in_range(value: f32, (min, max): (f64, f64)) -> bool { (min as f32..=max as f32).contains(&value) }
+
 impl MixerCompressorDef {
     pub const THRESHOLD_DB: (f64, f64) = (-80.0, 0.0);
     pub const RATIO: (f64, f64) = (1.0, 20.0);
@@ -209,9 +242,8 @@ impl MixerCompressorDef {
     pub const RELEASE_MS: (f64, f64) = (1.0, 2000.0);
 
     pub fn is_valid(self) -> bool {
-        let contains = |(min, max): (f64, f64), value| (min as f32..=max as f32).contains(&value);
-        contains(Self::THRESHOLD_DB, self.threshold_db) && contains(Self::RATIO, self.ratio)
-            && contains(Self::ATTACK_MS, self.attack_ms) && contains(Self::RELEASE_MS, self.release_ms)
+        effect_parameter_in_range(self.threshold_db, Self::THRESHOLD_DB) && effect_parameter_in_range(self.ratio, Self::RATIO)
+            && effect_parameter_in_range(self.attack_ms, Self::ATTACK_MS) && effect_parameter_in_range(self.release_ms, Self::RELEASE_MS)
     }
 }
 
@@ -221,6 +253,17 @@ pub struct MixerEchoDef {
     pub feedback: f32,
     pub wet: f32,
     pub bypass: bool,
+}
+
+impl MixerEchoDef {
+    pub const DELAY_MS: (f64, f64) = (1.0, 2000.0);
+    pub const FEEDBACK: (f64, f64) = (0.0, 0.95);
+    pub const WET: (f64, f64) = (0.0, 1.0);
+
+    pub fn is_valid(self) -> bool {
+        effect_parameter_in_range(self.delay_ms, Self::DELAY_MS) && effect_parameter_in_range(self.feedback, Self::FEEDBACK)
+            && effect_parameter_in_range(self.wet, Self::WET)
+    }
 }
 
 impl Default for MixerEchoDef {
@@ -233,6 +276,12 @@ pub struct MixerLowPassDef {
     pub bypass: bool,
 }
 
+impl MixerLowPassDef {
+    pub const CUTOFF_HZ: (f64, f64) = (20.0, 20_000.0);
+
+    pub fn is_valid(self) -> bool { effect_parameter_in_range(self.cutoff_hz, Self::CUTOFF_HZ) }
+}
+
 impl Default for MixerLowPassDef {
     fn default() -> Self { Self { cutoff_hz: 5000.0, bypass: false } }
 }
@@ -242,6 +291,15 @@ pub struct MixerReverbDef {
     pub bypass: bool,
     pub wet: f32,
     pub decay_seconds: f32,
+}
+
+impl MixerReverbDef {
+    pub const WET: (f64, f64) = (0.0, 1.0);
+    pub const DECAY_SECONDS: (f64, f64) = (0.2, 5.0);
+
+    pub fn is_valid(self) -> bool {
+        effect_parameter_in_range(self.wet, Self::WET) && effect_parameter_in_range(self.decay_seconds, Self::DECAY_SECONDS)
+    }
 }
 
 impl Default for MixerReverbDef {
@@ -304,7 +362,7 @@ impl AudioMixerLoadState {
 impl AudioMixerAsset {
     pub fn builtin_default() -> Self {
         let groups = BUILTIN_GROUPS.into_iter().map(|(id, name)| MixerGroupDef {
-            id, name: name.into(), output: (id != MixerGroupId::MASTER).then_some(MixerGroupId::MASTER), volume: 1.0, muted: false, reverb: None, low_pass: None, compressor: None, echo: None, processing: MixerProcessingDef::default(),
+            id, name: name.into(), output: (id != MixerGroupId::MASTER).then_some(MixerGroupId::MASTER), volume: 1.0, muted: false, reverb: None, low_pass: None, compressor: None, echo: None, processing: MixerProcessingDef::default(), insert_order: None, sends: Vec::new(),
         }).collect();
         let snapshots = vec![MixerSnapshotDef { id: MixerSnapshotId::DEFAULT, name: "Default".into(), overrides: BTreeMap::new() }];
         Self { schema_version: AUDIO_MIXER_SCHEMA_VERSION, default_snapshot: MixerSnapshotId::DEFAULT, scene_load_policy: SceneLoadMixerPolicy::default(), groups, snapshots }
@@ -478,6 +536,10 @@ fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Opti
             compressor: bool,
             #[serde(default, deserialize_with = "field_present")]
             processing: bool,
+            #[serde(default, deserialize_with = "field_present")]
+            insert_order: bool,
+            #[serde(default, deserialize_with = "field_present")]
+            sends: bool,
         }
         fn field_present<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<bool, D::Error> {
             serde::de::IgnoredAny::deserialize(value).map(|_| true)
@@ -495,8 +557,14 @@ fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Opti
         if probe.schema_version < 5 && legacy.groups.iter().any(|group| group.compressor) {
             return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "compressor requires audio mixer schema version 5")));
         }
-        if legacy.groups.iter().any(|group| group.processing) {
+        if probe.schema_version < 6 && legacy.groups.iter().any(|group| group.processing) {
             return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "processing requires audio mixer schema version 6")));
+        }
+        if probe.schema_version < 7 && legacy.groups.iter().any(|group| group.insert_order) {
+            return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "insert_order requires audio mixer schema version 7")));
+        }
+        if legacy.groups.iter().any(|group| group.sends) {
+            return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "sends requires audio mixer schema version 8")));
         }
     }
     let mut asset: AudioMixerAsset = ron::from_str(text).map_err(invalid)?;
@@ -532,18 +600,22 @@ fn validate_graph(asset: &AudioMixerAsset) -> Result<BTreeMap<MixerGroupId, usiz
     check_groups(groups, "InvalidMixerGroupName", |group| !valid_name(&group.name))?;
     check_groups(groups, "InvalidMixerGroupVolume", |group| !valid_volume(group.volume))?;
     check_groups(groups, "InvalidMixerMasterReverb", |group| group.id == MixerGroupId::MASTER && group.reverb.is_some())?;
-    check_groups(groups, "InvalidMixerReverbWet", |group| group.reverb.is_some_and(|reverb| !(0.0..=1.0).contains(&reverb.wet)))?;
-    check_groups(groups, "InvalidMixerReverbDecay", |group| group.reverb.is_some_and(|reverb| !(0.2..=5.0).contains(&reverb.decay_seconds)))?;
+    check_groups(groups, "InvalidMixerReverbWet", |group| group.reverb.is_some_and(|reverb| !effect_parameter_in_range(reverb.wet, MixerReverbDef::WET)))?;
+    check_groups(groups, "InvalidMixerReverbDecay", |group| group.reverb.is_some_and(|reverb| !effect_parameter_in_range(reverb.decay_seconds, MixerReverbDef::DECAY_SECONDS)))?;
     check_groups(groups, "InvalidMixerMasterLowPass", |group| group.id == MixerGroupId::MASTER && group.low_pass.is_some())?;
-    check_groups(groups, "InvalidMixerLowPassCutoff", |group| group.low_pass.is_some_and(|low_pass| !(20.0..=20_000.0).contains(&low_pass.cutoff_hz)))?;
+    check_groups(groups, "InvalidMixerLowPassCutoff", |group| group.low_pass.is_some_and(|low_pass| !low_pass.is_valid()))?;
     check_groups(groups, "InvalidMixerMasterEcho", |group| group.id == MixerGroupId::MASTER && group.echo.is_some())?;
-    check_groups(groups, "InvalidMixerEchoDelay", |group| group.echo.is_some_and(|echo| !(1.0..=2000.0).contains(&echo.delay_ms)))?;
-    check_groups(groups, "InvalidMixerEchoFeedback", |group| group.echo.is_some_and(|echo| !(0.0..=0.95).contains(&echo.feedback)))?;
-    check_groups(groups, "InvalidMixerEchoWet", |group| group.echo.is_some_and(|echo| !(0.0..=1.0).contains(&echo.wet)))?;
+    check_groups(groups, "InvalidMixerEchoDelay", |group| group.echo.is_some_and(|echo| !effect_parameter_in_range(echo.delay_ms, MixerEchoDef::DELAY_MS)))?;
+    check_groups(groups, "InvalidMixerEchoFeedback", |group| group.echo.is_some_and(|echo| !effect_parameter_in_range(echo.feedback, MixerEchoDef::FEEDBACK)))?;
+    check_groups(groups, "InvalidMixerEchoWet", |group| group.echo.is_some_and(|echo| !effect_parameter_in_range(echo.wet, MixerEchoDef::WET)))?;
     check_groups(groups, "InvalidMixerMasterCompressor", |group| group.id == MixerGroupId::MASTER && group.compressor.is_some())?;
     check_groups(groups, "InvalidMixerCompressor", |group| group.compressor.is_some_and(|compressor| !compressor.is_valid()))?;
     check_groups(groups, "InvalidMixerMasterProcessing", |group| group.id == MixerGroupId::MASTER && !group.processing.is_empty())?;
     check_groups(groups, "InvalidMixerProcessing", |group| !group.processing.is_valid())?;
+    check_groups(groups, "InvalidMixerInsertOrder", |group| group.insert_order.as_ref().is_some_and(|order| {
+        order.len() != group.configured_inserts().count()
+            || order.iter().enumerate().any(|(index, insert)| order[..index].contains(insert) || !group.configured_inserts().any(|configured| configured == *insert))
+    }))?;
     check_groups(groups, "InvalidMixerDuckingSource", |group| group.processing.ducking.is_some_and(|ducking| {
         ducking.source == group.id || ducking.source == MixerGroupId::MASTER || !parents.contains_key(&ducking.source)
     }))?;
@@ -555,6 +627,7 @@ fn validate_graph(asset: &AudioMixerAsset) -> Result<BTreeMap<MixerGroupId, usiz
     for group in groups { visit(group.id, &parents, &mut visits)?; }
     let depths: BTreeMap<_, _> = visits.into_iter().map(|(id, depth)| (id, depth.expect("resolved mixer depth"))).collect();
     check_groups(groups, "MixerDepthExceeded", |group| depths[&group.id] > MAX_MIXER_DEPTH)?;
+    sends::validate_sends(groups, &parents)?;
     let mut names = BTreeSet::new();
     check_groups(groups, "DuplicateMixerGroupName", |group| !names.insert((group.output, group.name.to_lowercase())))?;
     validate_snapshots(asset, &parents)?;

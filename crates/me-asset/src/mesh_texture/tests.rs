@@ -77,6 +77,59 @@ fn mounted_pair_keeps_exact_bytes_and_decodes_without_a_project() {
 }
 
 #[test]
+fn texture_import_material_maps_apply_color_and_size_without_changing_data_roles() {
+    let mount = Arc::new(MemoryMount::new());
+    let path = "assets/brick_orm.png";
+    let sidecar = format!("{path}.meta");
+    let mut encoded = Cursor::new(Vec::new());
+    RgbaImage::from_pixel(64, 32, image::Rgba([128, 64, 32, 170])).write_to(&mut encoded, ImageFormat::Png).unwrap();
+    mount.insert(path, encoded.into_inner()).unwrap();
+    let mut meta = AssetMeta::for_path(path, ImporterKind::TextureColor);
+    mount.insert(&sidecar, ron::to_string(&meta).unwrap().into_bytes()).unwrap();
+    let mut vfs = Vfs::new();
+    vfs.mount(0, mount.clone());
+    let index = Index::from_vfs(&vfs, [path, sidecar.as_str()]).unwrap();
+    let old = index.resolve(Some(meta.guid), path).unwrap();
+    assert!(old.material_settings().unwrap().is_none());
+    assert_eq!(old.decode_material_pixels(false).unwrap().dimensions(), (64, 32));
+
+    meta.texture.raw_image_filter = SpriteFilterMode::Linear;
+    mount.insert(&sidecar, meta.encode_bin().unwrap()).unwrap();
+    let filter_only = index.resolve(Some(meta.guid), path).unwrap();
+    assert_eq!(filter_only.material_digest(), old.material_digest());
+    assert!(filter_only.material_settings().unwrap().is_none());
+    meta.texture.desktop_format = crate::DesktopTextureFormat::Rgba8;
+    mount.insert(&sidecar, meta.encode_bin().unwrap()).unwrap();
+    let format_only = index.resolve(Some(meta.guid), path).unwrap();
+    assert_eq!(format_only.material_digest(), old.material_digest());
+    assert!(format_only.material_settings().unwrap().is_none());
+
+    meta.texture = TextureImportSettings { srgb: false, normal_map: false, generate_mips: false, max_size: 32, ..Default::default() };
+    mount.insert(&sidecar, ron::to_string(&meta).unwrap().into_bytes()).unwrap();
+    let updated = index.resolve(Some(meta.guid), path).unwrap();
+    assert_eq!(old.digest, updated.digest);
+    assert_ne!(old.material_digest(), updated.material_digest());
+    let data = updated.decode_material_pixels(false).unwrap();
+    assert_eq!(data.dimensions(), (32, 16));
+    assert_eq!(data.get_pixel(0, 0).0, [128, 64, 32, 170]);
+    let color = updated.decode_material_pixels(true).unwrap();
+    assert_eq!(color.dimensions(), (32, 16));
+    assert_eq!(color.get_pixel(0, 0).0, [188, 137, 99, 170]);
+
+    meta.texture.raw_image_filter = SpriteFilterMode::Linear;
+    meta.texture.desktop_format = crate::DesktopTextureFormat::Rgba8;
+    mount.insert(&sidecar, meta.encode_bin().unwrap()).unwrap();
+    let explicit_filter = index.resolve(Some(meta.guid), path).unwrap();
+    assert_eq!(explicit_filter.material_digest(), updated.material_digest());
+    assert_eq!(explicit_filter.decode_material_pixels(true).unwrap(), color);
+
+    meta.importer = ImporterKind::Sprite;
+    mount.insert(&sidecar, ron::to_string(&meta).unwrap().into_bytes()).unwrap();
+    let sprite = index.resolve(Some(meta.guid), path).unwrap();
+    assert_eq!(sprite.decode_material_pixels(true).unwrap().dimensions(), (64, 32));
+}
+
+#[test]
 fn flat_path_without_identity_and_legacy_json_never_repair_disk() {
     let dir = fixture();
     let root = dir.path();

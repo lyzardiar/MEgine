@@ -1,5 +1,5 @@
 //! Mesh material textures. Index only identities and read encoded pixels on demand.
-use crate::ImporterKind;
+use crate::{AssetMeta, ImporterKind, SpriteFilterMode, TextureImportSettings};
 use image::{ImageFormat, ImageReader, RgbaImage};
 use me_base::AssetGuid;
 use me_platform::{Vfs, VfsError};
@@ -24,6 +24,30 @@ pub struct Source {
 }
 
 impl Source {
+    pub fn material_digest(&self) -> [u8; 32] {
+        match self.material_settings() {
+            Ok(None) => self.digest,
+            Ok(Some(settings)) => {
+                let mut tag = *b"mesh-texture-pixels-v1\0\0\0\0\0\0";
+                tag[22] = u8::from(settings.srgb);
+                tag[23] = u8::from(settings.normal_map);
+                tag[24..].copy_from_slice(&settings.max_size.to_le_bytes());
+                crate::CookKey::compute(&self.digest, &[], &tag).0
+            }
+            Err(_) => crate::CookKey::compute(&self.digest, &[*blake3::hash(self.meta.as_deref().unwrap_or_default()).as_bytes()], b"mesh-texture-invalid-sidecar-v1").0,
+        }
+    }
+
+    pub fn material_settings(&self) -> Result<Option<TextureImportSettings>, String> {
+        material_settings(&self.path, self.meta.as_deref())
+    }
+
+    pub fn decode_material_pixels(&self, color: bool) -> Result<RgbaImage, String> {
+        let settings = self.material_settings()?;
+        let pixels = self.decode()?;
+        Ok(prepare_material_pixels(pixels, settings, color))
+    }
+
     pub fn decode(&self) -> Result<RgbaImage, String> {
         let fail = |e: image::ImageError| format!("{}: {e}", self.path);
         if self.bytes.len() > MAX_BYTES {
@@ -48,6 +72,39 @@ impl Source {
         }
         reader().decode().map(|image| image.into_rgba8()).map_err(fail)
     }
+}
+
+/// Only the native generic importer contributes settings to a material slot.
+pub fn material_settings(path: &str, bytes: Option<&[u8]>) -> Result<Option<TextureImportSettings>, String> {
+    let Some(bytes) = bytes else { return Ok(None); };
+    let current = bytes.starts_with(me_base::MEBIN_MAGIC) || std::str::from_utf8(bytes).is_ok_and(|text| text.trim_start_matches('\u{feff}').trim_start().starts_with('('));
+    if !current { return Ok(None); }
+    let meta = crate::meta::texture_meta_from_bytes(Some(bytes), path, true).map_err(|error| error.to_string())?;
+    if !matches!(meta.importer, ImporterKind::TextureColor | ImporterKind::TextureNormal) { return Ok(None); }
+    let default = AssetMeta::for_path(path, meta.importer).texture;
+    let texture = TextureImportSettings { raw_image_filter: SpriteFilterMode::raw_image_default(), desktop_format: crate::DesktopTextureFormat::Auto, ..meta.texture };
+    if texture == default { return Ok(None); }
+    Ok(Some(texture.effective()))
+}
+
+/// Convert color into the sRGB encoding required by color arrays. Data slots keep their channels.
+pub fn prepare_material_pixels(mut pixels: RgbaImage, settings: Option<TextureImportSettings>, color: bool) -> RgbaImage {
+    let Some(settings) = settings else { return pixels; };
+    let (width, height) = settings.limited_dimensions(pixels.width(), pixels.height());
+    if (width, height) != pixels.dimensions() {
+        pixels = image::imageops::resize(&pixels, width, height, image::imageops::FilterType::Triangle);
+    }
+    if color && !settings.normal_map && !settings.srgb {
+        let linear_to_srgb: [u8; 256] = std::array::from_fn(|index| {
+            let linear = index as f32 / 255.0;
+            let encoded = if linear <= 0.0031308 { linear * 12.92 } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
+            (encoded * 255.0).round() as u8
+        });
+        for pixel in pixels.pixels_mut() {
+            for value in &mut pixel.0[..3] { *value = linear_to_srgb[usize::from(*value)]; }
+        }
+    }
+    pixels
 }
 
 enum Storage {

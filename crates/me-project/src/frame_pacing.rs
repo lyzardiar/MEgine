@@ -38,17 +38,7 @@ impl ProjectFramePacing {
 
     #[cfg(feature = "ron-format")]
     pub fn load(root: &std::path::Path) -> crate::Result<Self> {
-        use std::{fs, io::ErrorKind, path::Path};
-        let path = root.join(FRAME_PACING_PATH);
-        let io_error = |error| crate::ProjectError::at("ReadFramePacingFailed", &path, error);
-        match fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            Err(error) => return Err(io_error(error)),
-            Ok(_) => {}
-        }
-        let root = root.canonicalize().map_err(io_error)?;
-        let file = crate::contained_file(&root, Path::new(FRAME_PACING_PATH), "ReadFramePacingFailed")?;
-        Self::from_ron(&fs::read(file).map_err(io_error)?)
+        crate::player_settings::load_settings(root, FRAME_PACING_PATH, "ReadFramePacingFailed", Self::from_ron)
     }
 }
 

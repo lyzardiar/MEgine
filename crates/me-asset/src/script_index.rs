@@ -16,6 +16,46 @@ pub struct ScriptAssetIndex {
     paths: BTreeMap<AssetGuid, Vec<String>>,
 }
 
+/// Immutable for a Play session. Project changes take effect on the next launch.
+#[derive(Default)]
+pub struct ScriptExecutionOrder {
+    by_guid: BTreeMap<AssetGuid, i32>,
+    by_path: BTreeMap<String, i32>,
+}
+
+impl ScriptExecutionOrder {
+    #[cfg(feature = "ron-format")]
+    pub fn load(root: &Path) -> Result<Self, AssetError> {
+        let settings = me_project::script_order::ProjectScriptOrder::load(root).map_err(|e| AssetError::InvalidMeta(e.to_string()))?;
+        Self::resolve(root, &settings)
+    }
+
+    pub fn resolve(root: &Path, settings: &me_project::script_order::ProjectScriptOrder) -> Result<Self, AssetError> {
+        settings.validate().map_err(|e| AssetError::InvalidMeta(e.to_string()))?;
+        let mut order = Self::default();
+        if settings.entries.is_empty() { return Ok(order); }
+        let index = ScriptAssetIndex::scan(root)?;
+        for entry in &settings.entries {
+            let path = index.path_of(entry.guid).ok_or_else(|| AssetError::InvalidMeta(format!(
+                "{}: Script {} is missing, invalid or duplicated.", me_project::script_order::SCRIPT_ORDER_PATH, entry.guid
+            )))?;
+            order.by_guid.insert(entry.guid, entry.priority);
+            order.by_path.insert(path.to_owned(), entry.priority);
+        }
+        Ok(order)
+    }
+
+    pub fn priority(&self, guid: Option<AssetGuid>, path: &str, slot: i32) -> i32 {
+        if slot != 0 || self.by_guid.is_empty() { return slot; }
+        let value = match guid {
+            Some(guid) => self.by_guid.get(&guid),
+            None if path.contains('\\') => self.by_path.get(&path.replace('\\', "/")),
+            None => self.by_path.get(path),
+        };
+        value.copied().unwrap_or(0)
+    }
+}
+
 impl ScriptAssetIndex {
     pub fn scan(project_root: &Path) -> Result<Self, AssetError> {
         let root = project_root.canonicalize()?;
@@ -38,6 +78,21 @@ impl ScriptAssetIndex {
         Ok(files)
     }
 
+    /// Include orphans since a package update can supply their missing source.
+    pub fn sidecar_sources(root: &Path, flat: bool) -> Result<Vec<String>, AssetError> {
+        let files = crate::sprite_index::files_for_layout(root, flat)?;
+        Ok(files.into_iter().filter_map(|(mut relative, path)| {
+            if !path.extension()?.eq_ignore_ascii_case("meta") { return None; }
+            relative.truncate(relative.len() - ".meta".len());
+            is_script_asset(Path::new(&relative)).then_some(relative)
+        }).collect())
+    }
+
+    /// Only unambiguous runnable assets can be selected for project defaults.
+    pub fn unique_scripts(&self) -> impl Iterator<Item = (AssetGuid, &str)> {
+        self.paths.keys().filter_map(|&guid| self.path_of(guid).map(|path| (guid, path)))
+    }
+
     /// A unique script GUID resolves to a project-relative path with forward slashes.
     pub fn path_of(&self, guid: AssetGuid) -> Option<&str> {
         let [relative] = self.paths.get(&guid)?.as_slice() else { return None };
@@ -58,6 +113,33 @@ impl ScriptAssetIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_script_order_resolves_moved_scripts_and_rejects_reused_guids() {
+        use me_project::script_order::{ProjectScriptOrder, ScriptOrderEntry};
+        let temp = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = temp.path();
+        let mut settings = ProjectScriptOrder::default();
+        // An empty order must not require or index a source directory.
+        assert!(ScriptExecutionOrder::resolve(&root.join("missing"), &settings).is_ok());
+        std::fs::create_dir(root.join("assets")).unwrap();
+        let first = root.join("assets/A.js");
+        let second = root.join("assets/B.js");
+        std::fs::write(&first, "export default {};").unwrap();
+        let guid = AssetMeta::load_or_create(&first, "assets/A.js", ImporterKind::Script).unwrap().guid;
+        settings.entries.push(ScriptOrderEntry { guid, priority: -50 });
+        std::fs::rename(&first, &second).unwrap();
+        std::fs::rename(AssetMeta::sidecar_path(&first), AssetMeta::sidecar_path(&second)).unwrap();
+        let order = ScriptExecutionOrder::resolve(root, &settings).unwrap();
+        assert_eq!(order.priority(Some(guid), "assets/A.js", 0), -50);
+        assert_eq!(order.priority(None, "assets/A.js", 0), 0);
+        assert_eq!(order.priority(None, "assets\\B.js", 0), -50);
+        assert_eq!(order.priority(Some(AssetGuid::from_hash(b"other")), "assets/B.js", 0), 0);
+        assert_eq!(order.priority(Some(guid), "assets/B.js", 31), 31);
+        std::fs::copy(&second, &first).unwrap();
+        std::fs::copy(AssetMeta::sidecar_path(&second), AssetMeta::sidecar_path(&first)).unwrap();
+        assert!(ScriptExecutionOrder::resolve(root, &settings).is_err());
+    }
 
     #[test]
     fn script_asset_index_follows_moved_sidecar_and_ignores_foreign_importers() {

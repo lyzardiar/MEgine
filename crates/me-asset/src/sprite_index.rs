@@ -260,11 +260,15 @@ pub(crate) fn normalize_asset_path(path: &str) -> Result<String, AssetError> {
 
 pub(crate) fn project_asset_files(project: &Path) -> Result<(bool, Vec<(String, PathBuf)>), AssetError> {
     let flat = me_project::asset_mount(project) == project;
-    if !flat { return Ok((false, asset_files(project)?)); }
+    Ok((flat, files_for_layout(project, flat)?))
+}
+
+pub(crate) fn files_for_layout(project: &Path, flat: bool) -> Result<Vec<(String, PathBuf)>, AssetError> {
+    if !flat { return asset_files(project); }
     let mut files = Vec::new();
     collect(project, "", &mut files)?;
     files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    Ok((true, files))
+    Ok(files)
 }
 
 pub(crate) fn asset_files(project: &Path) -> Result<Vec<(String, PathBuf)>, AssetError> {

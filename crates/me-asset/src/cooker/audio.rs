@@ -8,6 +8,10 @@ use std::{fs::{self, File, OpenOptions}, io::{self, Read, Seek, Write}, path::{P
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod envelope;
+mod source_kind;
+pub use source_kind::AudioSourceKind;
+#[cfg(feature = "audio-decode")]
+mod compressed;
 #[cfg(feature = "audio-decode")]
 mod ogg;
 #[cfg(feature = "audio-decode")]
@@ -23,7 +27,7 @@ const MAX_SEEK_POINTS: usize = 500_000;
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AudioImportError {
-    #[error("unsupported audio extension '.{ext}' (only .wav and .ogg are supported)")]
+    #[error("unsupported audio extension '.{ext}' (expected .wav, .ogg, .mp3, .flac, or .aac)")]
     UnsupportedExtension { ext: String },
     #[error("container magic '{detected}' does not match file extension '.{ext}'")]
     ContainerExtensionMismatch { ext: String, detected: String },
@@ -53,7 +57,7 @@ pub enum AudioImportError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Archive, RkyvSerialize, RkyvDeserialize)]
 #[rkyv(compare(PartialEq), derive(Debug))]
-pub enum AudioSourceFormat { WavPcmU8, WavPcmS16Le, WavPcmS24Le, WavFloatF32Le, OggVorbisI }
+pub enum AudioSourceFormat { WavPcmU8, WavPcmS16Le, WavPcmS24Le, WavFloatF32Le, OggVorbisI, Mp3, Flac, AacAdtsLc }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Archive, RkyvSerialize, RkyvDeserialize)]
 #[rkyv(compare(PartialEq), derive(Debug))]
@@ -126,7 +130,7 @@ pub struct AudioProbe {
 struct Layout { source_format: AudioSourceFormat, channels: u16, rate: u32, frames: u64 }
 
 #[cfg(feature = "audio-decode")]
-enum Format { Wav(wav::Wav), Ogg(ogg::Ogg) }
+enum Format { Wav(wav::Wav), Ogg(ogg::Ogg), Compressed(compressed::Compressed) }
 
 #[cfg(feature = "audio-decode")]
 struct Source { file: File, metadata: fs::Metadata, format: Format }
@@ -153,13 +157,13 @@ impl<R: Seek> Seek for CheckedReader<'_, R> {
 #[cfg(feature = "audio-decode")]
 impl Source {
     fn open(path: &Path) -> Result<Self, AssetError> {
-        Self::open_bounded(path, u64::MAX, &AtomicBool::new(false))
+        Self::open_bounded(path, u64::MAX, u64::MAX, &AtomicBool::new(false))
     }
 
-    fn open_bounded(path: &Path, max_bytes: u64, cancelled: &AtomicBool) -> Result<Self, AssetError> {
+    fn open_bounded(path: &Path, max_bytes: u64, max_frames: u64, cancelled: &AtomicBool) -> Result<Self, AssetError> {
         check_cancelled(cancelled)?;
-        let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase();
-        if !matches!(ext.as_str(), "wav" | "ogg") { return Err(AudioImportError::UnsupportedExtension { ext }.into()); }
+        let extension = || path.extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let kind = AudioSourceKind::from_path(path).ok_or_else(|| AudioImportError::UnsupportedExtension { ext: extension() })?;
         let metadata = fs::symlink_metadata(path)?;
         if !metadata.is_file() || crate::file::is_link(&metadata) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "audio source must be a regular file").into());
@@ -180,27 +184,30 @@ impl Source {
         bytes(&mut file, &mut prefix[..prefix_len], "audio container magic")?;
         if prefix_len < 4 { return Err(truncated("audio container magic")); }
         let head = &prefix[..4];
-        if ext == "wav" && matches!(head, b"RF64" | b"BW64") { return Err(AudioImportError::Rf64Unsupported.into()); }
-        if ext == "wav" && head == b"RIFF" && prefix_len < 12 { return Err(truncated("RIFF/WAVE header")); }
-        let wav = head == b"RIFF" && &prefix[8..12] == b"WAVE";
-        if !((ext == "wav" && wav) || (ext == "ogg" && head == b"OggS")) {
-            return Err(AudioImportError::ContainerExtensionMismatch { ext, detected: String::from_utf8_lossy(head).escape_default().to_string() }.into());
+        if kind == AudioSourceKind::Wav && matches!(head, b"RF64" | b"BW64") { return Err(AudioImportError::Rf64Unsupported.into()); }
+        if kind == AudioSourceKind::Wav && head == b"RIFF" && prefix_len < 12 { return Err(truncated("RIFF/WAVE header")); }
+        if !kind.matches_header(&prefix[..prefix_len]) {
+            return Err(AudioImportError::ContainerExtensionMismatch { ext: extension(), detected: String::from_utf8_lossy(head).escape_default().to_string() }.into());
         }
         file.rewind()?;
         let mut input = CheckedReader { reader: &mut file, cancelled };
-        let format = if wav { Format::Wav(wav::Wav::read(&mut input, metadata.len())?) }
-            else { Format::Ogg(ogg::Ogg::read(&mut input, metadata.len())?) };
+        let format = match kind {
+            AudioSourceKind::Wav => Format::Wav(wav::Wav::read(&mut input, metadata.len())?),
+            AudioSourceKind::Ogg => Format::Ogg(ogg::Ogg::read(&mut input, metadata.len())?),
+            _ => Format::Compressed(compressed::Compressed::read(kind, &mut file, metadata.len(), max_frames, cancelled)?),
+        };
         Ok(Self { file, metadata, format })
     }
 
     fn layout(&self) -> Layout {
-        match &self.format { Format::Wav(wav) => wav.layout, Format::Ogg(ogg) => ogg.layout }
+        match &self.format { Format::Wav(wav) => wav.layout, Format::Ogg(ogg) => ogg.layout, Format::Compressed(compressed) => compressed.layout }
     }
 
-    fn decode(&mut self, chunk: impl FnMut(&[f32]) -> Result<(), AssetError>) -> Result<(), AssetError> {
+    fn decode(&mut self, cancelled: &AtomicBool, chunk: impl FnMut(&[f32]) -> Result<(), AssetError>) -> Result<(), AssetError> {
         match &self.format {
             Format::Wav(wav) => wav.decode(&mut self.file, chunk),
             Format::Ogg(ogg) => ogg.decode(&mut self.file, chunk),
+            Format::Compressed(compressed) => compressed.decode(&mut self.file, self.metadata.len(), cancelled, chunk),
         }
     }
 
@@ -246,11 +253,11 @@ pub fn visit_audio_samples_cancellable(
     path: &Path, max_bytes: u64, max_frames: u64, cancelled: &AtomicBool,
     mut visit: impl FnMut(u16, u64, &[f32]),
 ) -> Result<(), AssetError> {
-    let mut source = Source::open_bounded(path, max_bytes, cancelled)?;
+    let mut source = Source::open_bounded(path, max_bytes, max_frames, cancelled)?;
     let layout = source.layout();
     if layout.frames > max_frames { return Err(decode_error("audio exceeds the decoded frame budget")); }
     let mut remaining = layout.frames;
-    source.decode(|samples| {
+    source.decode(cancelled, |samples| {
         let channels = usize::from(layout.channels);
         if samples.len() % channels != 0 { return Err(corrupt("incomplete decoded sample frame")); }
         let frames = samples.len() / channels;
@@ -268,7 +275,8 @@ pub fn probe_audio_file(path: &Path) -> Result<AudioProbe, AssetError> {
     let mut source = Source::open(path)?;
     let layout = source.layout();
     let mut peak = 0f32;
-    source.decode(|chunk| { peak = chunk.iter().fold(peak, |peak, value| peak.max(value.abs())); Ok(()) })?;
+    if let Format::Compressed(compressed) = &source.format { peak = compressed.linear_peak; }
+    else { source.decode(&AtomicBool::new(false), |chunk| { peak = chunk.iter().fold(peak, |peak, value| peak.max(value.abs())); Ok(()) })?; }
     source.check_unchanged()?;
     Ok(AudioProbe { source_format: layout.source_format, source_channels: layout.channels, sample_rate_hz: layout.rate, total_frames: layout.frames, linear_peak: peak })
 }
@@ -287,7 +295,7 @@ pub fn import_audio_cancellable(
     cache: &CookCache, path: &Path, relative: &str, cancelled: &AtomicBool,
     validate_revision: impl Fn() -> io::Result<()>,
 ) -> Result<(AssetMeta, CookedAudioClip), AssetError> {
-    let mut source = Source::open_bounded(path, u64::MAX, cancelled)?;
+    let mut source = Source::open_bounded(path, u64::MAX, u64::MAX, cancelled)?;
     let sidecar = AssetMeta::sidecar_path(path);
     let existing = read_sidecar(path, relative)?;
     let meta = existing.clone().unwrap_or_else(|| {
@@ -301,7 +309,7 @@ pub fn import_audio_cancellable(
     validate_revision()?;
     if existing.is_none() && let Err(err) = me_project::atomic_ron(&sidecar, &meta, false) {
         if let Some(saved) = read_sidecar(path, relative)? {
-            let (key, clip) = cook_source(cache, &mut Source::open_bounded(path, u64::MAX, cancelled)?, &saved, false, cancelled)?;
+            let (key, clip) = cook_source(cache, &mut Source::open_bounded(path, u64::MAX, u64::MAX, cancelled)?, &saved, false, cancelled)?;
             check_cancelled(cancelled)?;
             validate_revision()?;
             crate::audio_index::publish_locator(cache.root(), saved.guid, key)?;
@@ -365,7 +373,7 @@ fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta, portabl
     let (_temporary, mut payload) = envelope::stage(cache.root())?;
     let mut writer = PcmWriter::new(layout.channels, channels, encoding, meta.audio.load_type != AudioLoadType::DecompressOnLoad);
     let (setup_len, seek_table) = if encoding == AudioPayloadEncoding::OggVorbis {
-        source.decode(|samples| { check_cancelled(cancelled)?; writer.consume(samples, &mut io::sink()) })?;
+        source.decode(cancelled, |samples| { check_cancelled(cancelled)?; writer.consume(samples, &mut io::sink()) })?;
         source.file.rewind()?;
         io::copy(&mut CheckedReader { reader: &mut source.file, cancelled }, &mut payload)?;
         let Format::Ogg(ogg) = &mut source.format else { unreachable!() };
@@ -373,11 +381,11 @@ fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta, portabl
     } else if compression == AudioPayloadCompression::Zstd {
         let mut encoder = zstd::stream::write::Encoder::new(&mut payload, 3)?;
         encoder.set_pledged_src_size(Some(raw_bytes))?;
-        source.decode(|samples| { check_cancelled(cancelled)?; writer.consume(samples, &mut encoder) })?;
+        source.decode(cancelled, |samples| { check_cancelled(cancelled)?; writer.consume(samples, &mut encoder) })?;
         encoder.finish()?;
         (0, Vec::new())
     } else {
-        source.decode(|samples| { check_cancelled(cancelled)?; writer.consume(samples, &mut payload) })?;
+        source.decode(cancelled, |samples| { check_cancelled(cancelled)?; writer.consume(samples, &mut payload) })?;
         (0, std::mem::take(&mut writer.seek_table))
     };
     source.check_unchanged()?;

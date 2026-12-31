@@ -99,6 +99,96 @@ impl ProjectMotionBlurSettings {
     }
 }
 
+/// Optional project-level Color Grading settings in `EnvironmentSettings.ron`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectColorGradingSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub temperature: f32,
+    #[serde(default)]
+    pub tint: f32,
+    #[serde(default)]
+    pub contrast: f32,
+    #[serde(default)]
+    pub saturation: f32,
+    #[serde(default)]
+    pub lift: [f32; 3],
+    #[serde(default)]
+    pub gamma: [f32; 3],
+    #[serde(default = "default_cg_gain")]
+    pub gain: [f32; 3],
+}
+
+fn default_cg_gain() -> [f32; 3] { [1.0; 3] }
+
+impl Default for ProjectColorGradingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            temperature: 0.0,
+            tint: 0.0,
+            contrast: 0.0,
+            saturation: 0.0,
+            lift: [0.0; 3],
+            gamma: [0.0; 3],
+            gain: default_cg_gain(),
+        }
+    }
+}
+
+impl ProjectColorGradingSettings {
+    pub fn is_valid(self) -> bool {
+        let unit = |v: f32| v.is_finite() && (-1.0..=1.0).contains(&v);
+        unit(self.temperature)
+            && unit(self.tint)
+            && unit(self.contrast)
+            && unit(self.saturation)
+            && self.lift.into_iter().all(unit)
+            && self.gamma.into_iter().all(unit)
+            && self.gain.into_iter().all(|v| v.is_finite() && (0.0..=4.0).contains(&v))
+    }
+}
+
+/// Optional project-level Vignette settings in `EnvironmentSettings.ron`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectVignetteSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub intensity: f32,
+    #[serde(default = "default_vignette_smoothness")]
+    pub smoothness: f32,
+    #[serde(default = "default_vignette_roundness")]
+    pub roundness: f32,
+    #[serde(default)]
+    pub color: [f32; 3],
+}
+
+fn default_vignette_smoothness() -> f32 { 0.4 }
+fn default_vignette_roundness() -> f32 { 1.0 }
+
+impl Default for ProjectVignetteSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            intensity: 0.0,
+            smoothness: default_vignette_smoothness(),
+            roundness: default_vignette_roundness(),
+            color: [0.0; 3],
+        }
+    }
+}
+
+impl ProjectVignetteSettings {
+    pub fn is_valid(self) -> bool {
+        self.intensity.is_finite() && (0.0..=1.0).contains(&self.intensity)
+            && self.smoothness.is_finite() && (0.01..=1.0).contains(&self.smoothness)
+            && self.roundness.is_finite() && (0.0..=1.0).contains(&self.roundness)
+            && self.color.into_iter().all(|c| c.is_finite() && (0.0..=1.0).contains(&c))
+    }
+}
+
 fn default_true() -> bool { true }
 fn default_ambient_intensity() -> f32 { 1.0 }
 fn default_ibl_intensity() -> f32 { 0.85 }
@@ -150,6 +240,10 @@ pub struct ProjectEnvironmentSettings {
     pub dof: Option<ProjectDofSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_blur: Option<ProjectMotionBlurSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_grading: Option<ProjectColorGradingSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vignette: Option<ProjectVignetteSettings>,
 }
 
 impl Default for ProjectEnvironmentSettings {
@@ -173,6 +267,8 @@ impl Default for ProjectEnvironmentSettings {
             main_light_shadows: None,
             dof: None,
             motion_blur: None,
+            color_grading: None,
+            vignette: None,
         }
     }
 }
@@ -192,6 +288,12 @@ impl ProjectEnvironmentSettings {
         }
         if settings.motion_blur.is_some_and(|mb| !mb.is_valid()) {
             return Err(invalid("Motion blur settings out of range".into()));
+        }
+        if settings.color_grading.is_some_and(|cg| !cg.is_valid()) {
+            return Err(invalid("Color grading settings out of range".into()));
+        }
+        if settings.vignette.is_some_and(|v| !v.is_valid()) {
+            return Err(invalid("Vignette settings out of range".into()));
         }
         if !settings.is_valid() { return Err(invalid("Environment settings out of range".into())); }
         Ok(settings)
@@ -348,6 +450,8 @@ mod tests {
                 main_light_shadows: None,
                 dof: None,
                 motion_blur: None,
+                color_grading: None,
+                vignette: None,
             }
         );
         assert_eq!(loaded.resolve_hdr_path(&project), Some(fs::canonicalize(&hdr).unwrap()));
@@ -357,5 +461,48 @@ mod tests {
 
         let missing = ProjectEnvironmentSettings { hdr_texture: Some("assets/Textures/missing.hdr".into()), ..Default::default() };
         assert_eq!(missing.resolve_hdr_path(&project), None);
+    }
+
+    #[test]
+    fn color_grading_and_vignette_ron_roundtrip_and_legacy_omission() {
+        let temp = crate::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = temp.path();
+
+        // Legacy RON omitting both sections loads as None.
+        write_settings(project, "(exposure_ev: 0.25)");
+        let legacy = ProjectEnvironmentSettings::load(project).unwrap();
+        assert_eq!(legacy.color_grading, None);
+        assert_eq!(legacy.vignette, None);
+        let serialized_legacy = ron::to_string(&legacy).unwrap();
+        assert!(!serialized_legacy.contains("color_grading"));
+        assert!(!serialized_legacy.contains("vignette"));
+
+        let authored = ProjectEnvironmentSettings {
+            color_grading: Some(ProjectColorGradingSettings {
+                enabled: true,
+                temperature: 0.35,
+                tint: -0.15,
+                contrast: 0.2,
+                saturation: -0.3,
+                lift: [0.01, 0.0, -0.02],
+                gamma: [0.1, 0.05, -0.05],
+                gain: [1.1, 1.0, 0.9],
+            }),
+            vignette: Some(ProjectVignetteSettings {
+                enabled: true,
+                intensity: 0.45,
+                smoothness: 0.6,
+                roundness: 0.8,
+                color: [0.05, 0.02, 0.08],
+            }),
+            ..Default::default()
+        };
+        let ron_text = ron::to_string(&authored).unwrap();
+        let roundtrip = ProjectEnvironmentSettings::from_ron_bytes(ron_text.as_bytes()).unwrap();
+        assert_eq!(roundtrip, authored);
+
+        // Out-of-range values are rejected cleanly.
+        assert!(ProjectEnvironmentSettings::from_ron_bytes(b"(color_grading: Some((gain: (5.0, 1.0, 1.0))))").is_err());
+        assert!(ProjectEnvironmentSettings::from_ron_bytes(b"(vignette: Some((smoothness: 0.0)))").is_err());
     }
 }

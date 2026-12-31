@@ -13,6 +13,14 @@ impl Default for SceneActive {
 #[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SceneStatic(pub bool);
 
+/// Shared scene layer index. Layer masks clamp indices above 31 to layer 31.
+#[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SceneLayer(pub u8);
+
+impl SceneLayer {
+    pub fn mask(self) -> u32 { 1 << self.0.min(31) }
+}
+
 /// Scene-wide DFS preorder index, supplied by the scene hierarchy owner.
 #[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
 pub struct HierarchyOrder(pub u32);

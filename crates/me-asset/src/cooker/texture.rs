@@ -15,6 +15,29 @@ pub fn load_cooked_texture(path: &Path) -> Result<CookedTexture, AssetError> {
     envelope::read_file(path, decode_cooked_texture_bytes)
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) fn is_cached_texture(path: &Path) -> bool {
+    use CookedTextureFormat::{Rgba8Srgb, Rgba8Unorm};
+
+    let Ok(bytes) = envelope::read_header_for_classification(path, 1024) else { return false; };
+    let Ok(header) = rkyv::from_bytes::<CookedTextureHeader, rkyv::rancor::Error>(&bytes) else { return false; };
+    if header.width == 0 || header.height == 0 || header.mips.is_empty() || header.mips.len() > 32 { return false; }
+    // BC7 keeps the logical image size in the header and the padded block extent in each level.
+    let rgba = matches!(header.format, Rgba8Srgb | Rgba8Unorm);
+    let extent = |size: u32| if rgba { Some(size) } else { size.checked_next_multiple_of(4) };
+    let first = &header.mips[0];
+    if extent(header.width) != Some(first.width) || extent(header.height) != Some(first.height) { return false; }
+    let mut offset = 0u32;
+    for mip in &header.mips {
+        let size = if rgba { rgba_bytes(mip.width, mip.height) }
+            else { mip.width.div_ceil(4).checked_mul(mip.height.div_ceil(4)).and_then(|blocks| blocks.checked_mul(16)) };
+        if mip.offset != offset || mip.byte_len == 0 || size != Some(mip.byte_len) { return false; }
+        let Some(next) = offset.checked_add(mip.byte_len) else { return false; };
+        offset = next;
+    }
+    rkyv::to_bytes::<rkyv::rancor::Error>(&header).is_ok_and(|encoded| encoded.as_slice() == bytes.as_slice())
+}
+
 /// Decode a verified texture directly from VFS bytes. The browser accepts raw RGBA8 frames.
 pub fn decode_cooked_texture_bytes(bytes: &[u8]) -> Result<CookedTexture, AssetError> {
     let parts = envelope::decode(bytes)?;
@@ -25,7 +48,7 @@ pub fn decode_cooked_texture_bytes(bytes: &[u8]) -> Result<CookedTexture, AssetE
     Ok(CookedTexture { width: header.width, height: header.height, format: header.format, mips: header.mips, data: parts.payload.into_owned() })
 }
 
-/// Bake uncompressed RGBA8 into a caller-selected Web cache. Supply a Web-specific CookKey tag.
+/// Bake uncompressed RGBA8 using the caller's format-specific cache key.
 pub fn cook_texture_rgba8(cache: &CookCache, key: CookKey, width: u32, height: u32, rgba: &[u8], srgb: bool, generate_mips: bool) -> Result<CookedTexture, AssetError> {
     if width == 0 || height == 0 || rgba_bytes(width, height).map(|bytes| bytes as usize) != Some(rgba.len()) {
         return Err(envelope::corrupt("RGBA8 input size does not match dimensions"));

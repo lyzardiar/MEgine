@@ -28,6 +28,8 @@ pub mod surface_shader;
 pub mod terrain;
 pub mod mesh_texture;
 pub mod meta;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod texture_import;
 mod model_index;
 pub use model_index::{ModelAssetIndex, ModelSource};
 #[cfg(all(feature = "ron-format", any(windows, unix), not(any(target_arch = "wasm32", target_os = "android"))))]
@@ -50,9 +52,17 @@ pub mod sprite_atlas;
 mod sprite_index;
 #[cfg(feature = "ron-format")]
 pub mod color_texture;
+#[cfg(all(feature = "ron-format", feature = "image-png", any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub mod window_icon;
+pub mod asset_table;
 pub mod sprite_rig;
 pub mod sprite_parts;
 pub mod string_table;
+pub use asset_table::{
+    ASSET_TABLE_EXTENSION, ASSET_TABLE_SCHEMA_VERSION, AssetTableAsset, AssetTableEntry,
+    AssetTableError, AssetTableIndex, AssetTableSource, is_asset_table_path,
+};
+pub use string_table::{PluralCategory, cldr_cardinal_category};
 pub use sprite_parts::{SpritePart2D, SpritePartCategory2D, SpriteParts2DAsset, SpritePartsAssetIndex, SpriteSkeleton2DAsset};
 mod tile;
 
@@ -82,10 +92,10 @@ pub use meta::{AudioImportSettings, AudioLoadType};
 pub use font::import_font;
 pub use font::{FontImportError, FontImportSettings, FontOutlineKind, FontStyle, FontSummary, MAX_FONT_ASSET_BYTES, MAX_FONT_COLLECTION_FACES, is_font_asset};
 pub use font_index::{FontAssetIndex, FontAssetIssue, FontAssetSource, load_project_font_settings_from_vfs};
-pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
+pub use meta::{AssetDatabase, AssetMeta, DesktopTextureFormat, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
 pub use rule_tile::{NeighborCondition, QuadTransform2D, RULE_NEIGHBOR_OFFSETS, RuleSymmetry, RuleTileAsset, RuleTileAssetSource, RuleTileMatch, RuleTileNeighbor, RuleTileShadow, RuleTileSpriteDependency, RuleTileSpriteRef, TilingRule};
 pub use rule_tile_variant::{RuleTileBaseRef, RuleTileOverrideSprite, RuleTileRuleOverride, RuleTileVariantAsset, RuleTileVariantAssetSource};
-pub use script_index::{ScriptAssetIndex, is_script_asset};
+pub use script_index::{ScriptAssetIndex, ScriptExecutionOrder, is_script_asset};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use server::{AssetEvent, AssetLease, AssetServer, AssetServerStats, AssetState, LoadedAsset, ReadyAssetServer, SharedAudioClip};
 pub use sprite_atlas::{SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteAtlasManifest, SpriteAtlasNormalSummary, SpriteAtlasPage, SpriteAtlasRegion, bake_sprite_atlases, bake_sprite_atlases_for_cook};
@@ -99,6 +109,8 @@ pub use render_texture::{RenderTextureAsset, RenderTextureAssetIndex, RenderText
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssetError {
+    #[error(transparent)]
+    AssetTable(#[from] asset_table::AssetTableError),
     #[error(transparent)]
     Localization(#[from] string_table::LocalizationImportError),
     #[error(transparent)]

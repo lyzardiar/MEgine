@@ -1,15 +1,18 @@
 //! Asynchronous asset loading on the IO pool, with main-thread publication.
 
-use crate::cooker::{cook_texture_bc7, CookCache, CookKey, CookedMesh, CookedTexture};
+use crate::cooker::{CookCache, CookedMesh, CookedTexture, cook_sprite_with_key_at};
 use crate::material::MaterialAsset;
-use crate::{AssetError, AudioClipHeader, CookedAudioClip, CookedTextureFormat, resolve_audio_backing};
+use crate::{AssetError, AudioClipHeader, CookedAudioClip, CookedTextureFormat, ImporterKind, meta::texture_meta_from_bytes, resolve_audio_backing, texture_import::cook_native_texture};
 use me_base::{AssetGuid, FlatSlotPool, Handle};
-use me_platform::{Vfs, vfs::normalize_virtual_path};
+use me_platform::{Vfs, VfsError, vfs::normalize_virtual_path};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::mem::size_of_val;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
+
+#[cfg(feature = "ron-format")]
+mod texture_package;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AssetState {
@@ -92,6 +95,7 @@ struct Entry {
     pinned: bool,
     owner: Weak<()>,
     job: Option<u64>,
+    was_ready: bool,
 }
 
 impl Entry {
@@ -119,6 +123,8 @@ struct Completion {
 pub struct AssetServer {
     vfs: Arc<Vfs>,
     cache: Arc<CookCache>,
+    #[cfg(feature = "ron-format")]
+    packaged_textures: Arc<texture_package::Index>,
     ready: ReadyAssetServer,
     completed_queue: Arc<Mutex<Vec<Completion>>>,
     pending_jobs: usize,
@@ -136,6 +142,8 @@ impl AssetServer {
     pub fn new(vfs: Arc<Vfs>, cache: Arc<CookCache>) -> Self {
         Self {
             vfs, cache, ready: Self::ready_only(),
+            #[cfg(feature = "ron-format")]
+            packaged_textures: Arc::default(),
             completed_queue: Arc::new(Mutex::new(Vec::new())), pending_jobs: 0, next_job: 0,
         }
     }
@@ -176,21 +184,50 @@ impl AssetServer {
         self.request_texture(rel_path, srgb, true).lease()
     }
 
+    /// Discard resident source textures and restart their jobs without retiring handles or leases.
+    pub fn reload_texture(&mut self, rel_path: &str) {
+        let path = asset_path(rel_path);
+        #[cfg(feature = "ron-format")]
+        { self.packaged_textures = Arc::default(); }
+        for srgb in [false, true] {
+            let key = AssetKey::File(path.clone(), AssetKind::Texture(srgb));
+            let Some(entry) = self.ready.entries.get_mut(&key) else { continue; };
+            entry.job = None;
+            let slot = self.ready.slots.get_mut(entry.handle).expect("indexed asset slot");
+            slot.state = AssetState::Loading;
+            slot.payload = None;
+            self.request_texture(&path, srgb, true);
+        }
+    }
+
     fn request_texture(&mut self, rel_path: &str, srgb: bool, retry_failed: bool) -> &mut Entry {
         let path = asset_path(rel_path);
         let key = AssetKey::File(path.clone(), AssetKind::Texture(srgb));
         let vfs = Arc::clone(&self.vfs);
         let cache = Arc::clone(&self.cache);
+        #[cfg(feature = "ron-format")]
+        let packaged = Arc::clone(&self.packaged_textures);
         self.request(key, retry_failed, move || {
-            let raw = vfs.read_shared_bytes(&path)?;
-            let input = crate::source_image::reader(Path::new(&path), &raw)?;
-            let key = CookKey::compute(&raw, &[], if srgb { b"bc7_srgb_mips" } else { b"bc7_unorm_mips" });
-            let tex = if cache.contains(key) {
-                crate::cooker::load_cooked_texture(&cache.path_for(key))?
+            let raw = match vfs.read_shared_bytes(&path) {
+                Ok(raw) => raw,
+                #[cfg(feature = "ron-format")]
+                Err(VfsError::NotFound(_)) => return packaged.load(&vfs, &path).map(|tex| LoadedAsset::Texture(Arc::new(tex))),
+                Err(error) => return Err(error.into()),
+            };
+            let sidecar = format!("{path}.meta");
+            let bytes = match vfs.read_shared_bytes(&sidecar) {
+                Ok(bytes) => Some(bytes),
+                Err(VfsError::NotFound(_)) => None,
+                Err(error) => return Err(AssetError::InvalidMeta(format!("{sidecar}: {error}"))),
+            };
+            let meta = texture_meta_from_bytes(bytes.as_deref(), &path, srgb)?;
+            let source = Path::new(&path);
+            let tex = if meta.importer == ImporterKind::Sprite {
+                let (_, texture) = cook_sprite_with_key_at(source, &cache, &raw, &meta.sprite)?;
+                meta.sprite.validate_slices([texture.width, texture.height])?;
+                texture
             } else {
-                let img = input.decode()?.into_rgba8();
-                let (w, h) = img.dimensions();
-                cook_texture_bc7(&cache, key, w, h, img.as_raw(), srgb, true)?
+                cook_native_texture(&cache, source, &raw, meta.texture)?.1
             };
             Ok(LoadedAsset::Texture(Arc::new(tex)))
         })
@@ -267,6 +304,7 @@ impl ReadyAssetServer {
         let was_present = self.entries.contains_key(&key);
         let entry = entry_for(&mut self.entries, &mut self.slots, key);
         entry.job = None;
+        entry.was_ready = true;
         let slot = self.slots.get_mut(entry.handle).expect("indexed asset slot");
         slot.state = AssetState::Ready;
         slot.payload = Some(asset);
@@ -285,7 +323,8 @@ impl ReadyAssetServer {
             Ok(payload) => {
                 slot.state = AssetState::Ready;
                 slot.payload = Some(payload);
-                AssetEvent::Loaded(handle)
+                let was_ready = std::mem::replace(&mut entry.was_ready, true);
+                if was_ready { AssetEvent::Modified(handle) } else { AssetEvent::Loaded(handle) }
             }
             Err(error) => {
                 slot.state = AssetState::Failed;
@@ -353,7 +392,7 @@ fn entry_for<'a>(entries: &'a mut HashMap<AssetKey, Entry>, slots: &mut FlatSlot
             AssetKey::CookedAudio(project, guid) => (*guid, format!("audio:{}:{guid}", project.display())),
         };
         let handle = slots.insert(AssetSlot { guid, path, state: AssetState::Loading, payload: None, error: None });
-        Entry { handle, pinned: false, owner: Weak::new(), job: None }
+        Entry { handle, pinned: false, owner: Weak::new(), job: None, was_ready: false }
     })
 }
 

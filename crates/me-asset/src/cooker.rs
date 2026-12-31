@@ -24,6 +24,8 @@ pub use sprite::import_sprite;
 pub use sprite::{cook_sprite, cook_sprite_with_key, cook_sprite_with_key_at, decode_sprite_texture, decode_sprite_texture_at, import_sprite_readonly};
 pub(crate) use sprite::write_atlas_page;
 pub use texture::{cook_texture_rgba8, decode_cooked_texture_bytes, load_cooked_texture};
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) use texture::is_cached_texture;
 #[cfg(feature = "ktx2")]
 pub use texture::{KTX2_IDENTIFIER, Ktx2Target, transcode_ktx2};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]

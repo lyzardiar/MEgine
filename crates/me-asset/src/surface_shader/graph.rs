@@ -69,11 +69,18 @@ pub enum Kind {
     Sin,
     Vec2,
     Pbr,
+    TilingAndOffset,
+    OneMinus,
+    Saturate,
+    Subtract,
+    ValueNoise,
+    Fresnel,
 }
 
 impl Kind {
     fn extended(self) -> bool {
-        matches!(self, Self::Sample(_) | Self::Channel(_) | Self::Time | Self::Sin | Self::Vec2 | Self::Pbr)
+        matches!(self, Self::Sample(_) | Self::Channel(_) | Self::Time | Self::Sin | Self::Vec2 | Self::Pbr
+            | Self::TilingAndOffset | Self::OneMinus | Self::Saturate | Self::Subtract | Self::ValueNoise | Self::Fresnel)
     }
 
     pub fn label(self) -> &'static str {
@@ -99,6 +106,12 @@ impl Kind {
             Self::Sin => "Sin",
             Self::Vec2 => "Vec2",
             Self::Pbr => "PBR",
+            Self::TilingAndOffset => "UV Tiling and Offset",
+            Self::OneMinus => "One Minus",
+            Self::Saturate => "Saturate",
+            Self::Subtract => "Subtract",
+            Self::ValueNoise => "Value Noise",
+            Self::Fresnel => "Fresnel",
         }
     }
 
@@ -107,13 +120,17 @@ impl Kind {
             Self::Uv | Self::Time | Self::Float(_) | Self::Color(_) => &[],
             Self::U | Self::V | Self::Sample(_) => &[("UV", Port::Vec2)],
             Self::Rgb => &[("R", Port::Float), ("G", Port::Float), ("B", Port::Float)],
-            Self::Add | Self::Multiply => &[("A", Port::Float), ("B", Port::Float)],
+            Self::Add | Self::Multiply | Self::Subtract => &[("A", Port::Float), ("B", Port::Float)],
             Self::AddRgb | Self::MultiplyRgb => &[("A", Port::Rgb), ("B", Port::Rgb)],
             Self::Scale => &[("RGB", Port::Rgb), ("Factor", Port::Float)],
             Self::Mix => &[("A", Port::Rgb), ("B", Port::Rgb), ("Factor", Port::Float)],
             Self::Tint | Self::Channel(_) => &[("RGB", Port::Rgb)],
             Self::Sin => &[("Radians", Port::Float)],
             Self::Vec2 => &[("U", Port::Float), ("V", Port::Float)],
+            Self::TilingAndOffset => &[("UV", Port::Vec2), ("Tiling", Port::Vec2), ("Offset", Port::Vec2)],
+            Self::ValueNoise => &[("UV", Port::Vec2), ("Scale", Port::Float)],
+            Self::Fresnel => &[("Power", Port::Float)],
+            Self::OneMinus | Self::Saturate => &[("Value", Port::Float)],
             Self::Pbr => &[("Base Color", Port::Rgb), ("Metallic", Port::Float), ("Roughness", Port::Float),
                 ("Normal", Port::Rgb), ("Emission", Port::Rgb), ("Occlusion", Port::Float)],
         }
@@ -121,15 +138,16 @@ impl Kind {
 
     pub fn output(self) -> Option<Port> {
         match self {
-            Self::Uv | Self::Vec2 => Some(Port::Vec2),
-            Self::U | Self::V | Self::Float(_) | Self::Add | Self::Multiply | Self::Time | Self::Sin | Self::Channel(_) => Some(Port::Float),
+            Self::Uv | Self::Vec2 | Self::TilingAndOffset => Some(Port::Vec2),
+            Self::U | Self::V | Self::Float(_) | Self::Add | Self::Multiply | Self::Time | Self::Sin | Self::Channel(_)
+                | Self::OneMinus | Self::Saturate | Self::Subtract | Self::ValueNoise | Self::Fresnel => Some(Port::Float),
             Self::Color(_) | Self::Rgb | Self::AddRgb | Self::MultiplyRgb | Self::Scale | Self::Mix | Self::Sample(_) => Some(Port::Rgb),
             Self::Tint | Self::Pbr => None,
         }
     }
 
     pub fn required(self, input: usize) -> bool {
-        match self { Self::Pbr => input == 0, Self::Sample(_) => false, _ => true }
+        match self { Self::Pbr => input == 0, Self::Sample(_) | Self::Fresnel => false, _ => true }
     }
 }
 
@@ -308,6 +326,7 @@ impl Topology {
     fn emit(&self, legacy: bool) -> Result<Generated, String> {
         let mut code = String::new();
         let mut steps = Vec::new();
+        let mut uses_fresnel = false;
         let mut names = BTreeMap::<u32, String>::new();
         for &id in &self.reachable {
             let kind = self.nodes[&id].kind;
@@ -328,8 +347,18 @@ impl Topology {
                 Kind::Rgb => format!("vec3<f32>({a}, {b}, {c})"),
                 Kind::Add | Kind::AddRgb => format!("{a} + {b}"),
                 Kind::Multiply | Kind::MultiplyRgb | Kind::Scale => format!("{a} * {b}"),
+                Kind::Subtract => format!("{a} - {b}"),
+                Kind::OneMinus => format!("1.0f - {a}"),
+                Kind::Saturate => format!("clamp({a}, 0.0f, 1.0f)"),
                 Kind::Mix => format!("mix({a}, {b}, vec3<f32>({c}))"),
                 Kind::Vec2 => format!("vec2<f32>({a}, {b})"),
+                Kind::TilingAndOffset => format!("{a} * {b} + {c}"),
+                Kind::ValueNoise => value_noise(&mut code, id, a, b),
+                Kind::Fresnel => {
+                    uses_fresnel = true;
+                    let power = if a.is_empty() { "1.0" } else { a };
+                    format!("pow(1.0 - clamp(me_normal_dot_view, 0.0, 1.0), max({power}, 0.0001))")
+                }
                 Kind::Sin => format!("sin({a})"),
                 Kind::Channel(channel) => format!("{a}.{}", match channel { Channel::R => "r", Channel::G => "g", Channel::B => "b" }),
                 Kind::Time => {
@@ -349,7 +378,7 @@ impl Topology {
                 }
                 Kind::Tint | Kind::Pbr => {
                     let output = GraphOutput::write(&mut code, kind, inputs);
-                    let plan = GraphProgram { steps, code, output };
+                    let plan = GraphProgram { steps, code, output, uses_fresnel };
                     return Ok(Generated { body: plan.preview("me_uv.x * 0.0"), plan: Some(plan) });
                 }
             };
@@ -358,6 +387,24 @@ impl Topology {
         }
         Err("Missing surface graph output.".into())
     }
+}
+
+fn value_noise(code: &mut String, id: u32, uv: &str, scale: &str) -> String {
+    // Keep unit lattice steps representable, including after large tiling or offset.
+    let p = format!("mg{id}_p");
+    let cell = format!("mg{id}_cell");
+    let weight = format!("mg{id}_weight");
+    let seed = format!("mg{id}_seed");
+    let hash = format!("mg{id}_hash");
+    let corners = format!("mg{id}_corners");
+    writeln!(code, "    let {p} = clamp({uv} * {scale}, vec2<f32>(-8388608.0), vec2<f32>(8388607.0));").unwrap();
+    writeln!(code, "    let {cell} = bitcast<vec2<u32>>(vec2<i32>(floor({p})));").unwrap();
+    writeln!(code, "    let {weight} = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), fract({p}));").unwrap();
+    // Hash the four corners in (00, 10, 01, 11) order.
+    writeln!(code, "    let {seed} = ((vec4<u32>({cell}.x) + vec4<u32>(0u, 1u, 0u, 1u)) * 0x8da6b343u) ^ ((vec4<u32>({cell}.y) + vec4<u32>(0u, 0u, 1u, 1u)) * 0xd8163841u);").unwrap();
+    writeln!(code, "    let {hash} = ({seed} ^ ({seed} >> vec4<u32>(16u))) * 0x45d9f3bu;").unwrap();
+    writeln!(code, "    let {corners} = vec4<f32>(({hash} ^ ({hash} >> vec4<u32>(16u))) >> vec4<u32>(8u)) / 16777215.0f;").unwrap();
+    format!("mix(mix({corners}.x, {corners}.y, {weight}.x), mix({corners}.z, {corners}.w, {weight}.x), {weight}.y)")
 }
 
 fn fragment(uv: &str, code: &str, color: &str) -> String {
@@ -421,13 +468,21 @@ pub struct GraphProgram {
     steps: Vec<Step>,
     code: String,
     output: GraphOutput,
+    uses_fresnel: bool,
 }
 
 impl GraphProgram {
     pub fn output(&self) -> GraphOutput { self.output }
 
     pub fn body(&self, uv: &str, time: &str, sample: impl Fn(Slot, &str) -> String) -> String {
+        // The portable fragment has only UV input. Model a unit sphere under an orthographic view.
+        let reference_angle = "sqrt(max(1.0 - dot(me_uv * 2.0 - vec2<f32>(1.0), me_uv * 2.0 - vec2<f32>(1.0)), 0.0))";
+        self.body_with_normal_dot_view(uv, time, reference_angle, sample)
+    }
+
+    pub fn body_with_normal_dot_view(&self, uv: &str, time: &str, normal_dot_view: &str, sample: impl Fn(Slot, &str) -> String) -> String {
         let mut body = format!("    let me_uv = {uv} + vec2<f32>(0.0);\n");
+        if self.uses_fresnel { writeln!(body, "    let me_normal_dot_view = {normal_dot_view};").unwrap(); }
         for step in &self.steps {
             match step {
                 Step::Time { prefix, id } => writeln!(body, "{prefix}    let mg{id}_seconds = {time};").unwrap(),

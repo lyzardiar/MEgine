@@ -100,3 +100,51 @@ fn async_jobs_cannot_publish_into_reclaimed_or_replaced_slots() {
     assert_eq!(&**bytes, &[7, 8]);
     assert!(matches!(server.take_events().as_slice(), [AssetEvent::Modified(h)] if *h == published.handle()));
 }
+
+#[cfg(all(feature = "image-png", feature = "ron-format"))]
+#[test]
+fn texture_import_reload_rejects_old_jobs_and_clears_resident_pixels() {
+    use crate::{AssetMeta, TextureImportSettings};
+    use image::ImageEncoder;
+
+    let (_stage, mut server) = fixture();
+    let path = "assets/brick_orm.png";
+    let mut pixels = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut pixels).write_image(&[120; 64 * 32 * 4], 64, 32, image::ExtendedColorType::Rgba8).unwrap();
+    let mount = Arc::new(MemoryMount::new());
+    mount.insert(path, pixels).unwrap();
+    let mut vfs = Vfs::new();
+    vfs.mount(0, mount.clone());
+    server.vfs = Arc::new(vfs);
+
+    let lease = server.lease_texture_async(path, true);
+    let handle = lease.handle();
+    drain_jobs(&mut server);
+    let old = server.get(handle).unwrap().payload.clone().unwrap();
+    assert!(matches!(&old, LoadedAsset::Texture(texture) if texture.format == CookedTextureFormat::Bc7RgbaSrgb));
+    server.take_events();
+    server.reload_texture(path);
+    let key = AssetKey::File(path.into(), AssetKind::Texture(true));
+    let job = server.ready.entries.get(&key).unwrap().job.unwrap();
+
+    let mut meta = AssetMeta::for_path(path, ImporterKind::TextureColor);
+    meta.texture = TextureImportSettings { srgb: false, normal_map: false, generate_mips: false, max_size: 32, ..Default::default() };
+    mount.insert(&format!("{path}.meta"), meta.encode_bin().unwrap()).unwrap();
+    server.reload_texture(path);
+    server.ready.publish_completion(Completion { key, job, outcome: Ok(old) });
+    assert_eq!(server.state(handle), Some(AssetState::Loading));
+    assert!(server.get(handle).unwrap().payload.is_none());
+    drain_jobs(&mut server);
+    let Some(LoadedAsset::Texture(texture)) = &server.get(handle).unwrap().payload else { panic!("expected imported texture"); };
+    assert_eq!((texture.width, texture.height, texture.format, texture.mips.len()), (32, 16, CookedTextureFormat::Bc7RgbaUnorm, 1));
+    assert!(matches!(server.take_events().as_slice(), [AssetEvent::Modified(h)] if *h == handle));
+    for (desktop_format, expected) in [(crate::DesktopTextureFormat::Rgba8, CookedTextureFormat::Rgba8Unorm), (crate::DesktopTextureFormat::Auto, CookedTextureFormat::Bc7RgbaUnorm)] {
+        meta.texture.desktop_format = desktop_format;
+        mount.insert(&format!("{path}.meta"), meta.encode_bin().unwrap()).unwrap();
+        server.reload_texture(path);
+        drain_jobs(&mut server);
+        let Some(LoadedAsset::Texture(texture)) = &server.get(handle).unwrap().payload else { panic!("missing reloaded texture"); };
+        assert_eq!((texture.format, texture.mips.len()), (expected, 1));
+        assert!(matches!(server.take_events().as_slice(), [AssetEvent::Modified(h)] if *h == handle));
+    }
+}

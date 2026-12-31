@@ -38,15 +38,38 @@ pub(crate) fn decode_bounded(bytes: &[u8], max_payload: usize) -> Result<Parts<'
 
 fn verified_parts(bytes: &[u8]) -> Result<(&[u8], &[u8], bool), AssetError> {
     let prefix = bytes.get(..PREFIX_LEN).ok_or_else(|| corrupt("truncated cooked header"))?;
+    let (raw, header_len) = header_extent(prefix)?;
+    let (header, payload) = bytes[PREFIX_LEN..].split_at_checked(header_len).ok_or_else(|| corrupt("cooked header extends past artifact"))?;
+    if blake3::hash(&bytes[40..]).as_bytes() != &prefix[8..40] { return Err(corrupt("BLAKE3 checksum mismatch")); }
+    Ok((header, payload, raw))
+}
+
+fn header_extent(prefix: &[u8]) -> Result<(bool, usize), AssetError> {
     let raw = match &prefix[..8] {
         magic if magic == RAW_MAGIC => true,
         magic if magic == NATIVE_MAGIC => false,
         _ => return Err(corrupt("invalid cooked magic")),
     };
     let header_len = u32::from_le_bytes(prefix[40..44].try_into().unwrap()) as usize;
-    let (header, payload) = bytes[PREFIX_LEN..].split_at_checked(header_len).ok_or_else(|| corrupt("cooked header extends past artifact"))?;
-    if blake3::hash(&bytes[40..]).as_bytes() != &prefix[8..40] { return Err(corrupt("BLAKE3 checksum mismatch")); }
-    Ok((header, payload, raw))
+    Ok((raw, header_len))
+}
+
+/// Read only the envelope header for cache inventory. Loading still verifies the full checksum.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(super) fn read_header_for_classification(path: &Path, max_header: usize) -> Result<AlignedVec, AssetError> {
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut prefix = [0; PREFIX_LEN];
+    file.read_exact(&mut prefix)?;
+    let (_, header_len) = header_extent(&prefix)?;
+    if header_len > max_header || file.metadata()?.len() <= (PREFIX_LEN + header_len) as u64 {
+        return Err(corrupt("invalid cooked header length"));
+    }
+    let mut header = AlignedVec::with_capacity(header_len);
+    header.resize(header_len, 0);
+    file.read_exact(&mut header)?;
+    Ok(header)
 }
 
 pub(crate) fn aligned_header(bytes: &[u8]) -> AlignedVec {

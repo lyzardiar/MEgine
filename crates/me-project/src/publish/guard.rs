@@ -99,35 +99,32 @@ pub fn open_plain_single_link_file(path: &Path) -> io::Result<File> {
 
 /// Compare open file identities without using modification dates or path names.
 pub fn same_open_file(first: &File, second: &File) -> io::Result<bool> {
-    #[cfg(windows)]
-    return Ok(crate::paths::windows_file_id(first)? == crate::paths::windows_file_id(second)?);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let first = first.metadata()?;
-        let second = second.metadata()?;
-        return Ok((first.dev(), first.ino()) == (second.dev(), second.ino()));
-    }
-    #[cfg(not(any(unix, windows)))]
-    Err(io::Error::new(io::ErrorKind::Unsupported, "open file identity is unavailable"))
+    Ok(opened_file_id(first)? == opened_file_id(second)?)
 }
 
 /// Hold an ordinary directory handle. On Windows this blocks renaming the directory while held.
 pub fn pin_plain_directory(path: &Path) -> io::Result<File> { open_directory(path, true) }
 
 pub fn directory_file_id(path: &Path) -> io::Result<DirectoryFileId> {
-    let dir = open_directory(path, false)?;
+    opened_file_id(&open_directory(path, false)?)
+}
+
+/// Return the stable filesystem identity of an open ordinary file or directory.
+pub fn opened_file_id(file: &File) -> io::Result<DirectoryFileId> {
     #[cfg(windows)]
-    let (volume, index) = crate::paths::windows_file_id(&dir)?;
+    let (volume, index) = crate::paths::windows_file_id(file)?;
     #[cfg(unix)]
     let (volume, index) = {
         use std::os::unix::fs::MetadataExt;
-        let meta = dir.metadata()?;
+        let meta = file.metadata()?;
         let mut index = [0; 16];
         index[..8].copy_from_slice(&meta.ino().to_le_bytes());
         (meta.dev(), index)
     };
-    Ok(DirectoryFileId { volume, index })
+    #[cfg(any(unix, windows))]
+    return Ok(DirectoryFileId { volume, index });
+    #[cfg(not(any(unix, windows)))]
+    Err(io::Error::new(io::ErrorKind::Unsupported, "open file identity is unavailable"))
 }
 
 fn open_directory(path: &Path, _pin: bool) -> io::Result<File> {

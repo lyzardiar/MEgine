@@ -180,6 +180,119 @@ fn animated_pbr() -> Graph {
     }
 }
 
+fn material_graph_math_fixture() -> Graph {
+    Graph {
+        nodes: vec![node(1, Kind::Uv), node(2, Kind::Float(2.0)), node(3, Kind::Float(0.25)), node(4, Kind::Vec2), node(5, Kind::Vec2),
+            node(6, Kind::TilingAndOffset), node(7, Kind::Sample(Slot::Albedo)), node(8, Kind::Pbr), node(9, Kind::Subtract),
+            node(10, Kind::OneMinus), node(11, Kind::Saturate)],
+        links: vec![link(2, 4, 0), link(2, 4, 1), link(3, 5, 0), link(3, 5, 1), link(1, 6, 0), link(4, 6, 1), link(5, 6, 2),
+            link(6, 7, 0), link(7, 8, 0), link(11, 8, 2), link(2, 9, 0), link(3, 9, 1), link(9, 10, 0), link(10, 11, 0)],
+    }
+}
+
+#[test]
+fn material_graph_math_round_trips_typed_uv_and_scalar_expressions() {
+    let graph = material_graph_math_fixture();
+    let compiled = compile_graph(&graph).unwrap();
+    assert!(compiled.source.starts_with("// me-surface-graph v2 "));
+    let restored = read_graph(&compiled.source).unwrap().unwrap();
+    assert_eq!(restored, graph);
+    assert_eq!(compile_graph(&restored).unwrap().source, compiled.source);
+    assert_eq!(Program::compile(&compiled.source).unwrap().key(), compiled.program.key());
+    for line in ["let n6v = me_uv * n4v + n5v;", "let mg7_coords = n6v + vec2<f32>(0.0);", "let n9v = n2v - n3v;",
+        "let n10v = 1.0f - n9v;", "let n11v = clamp(n10v, 0.0f, 1.0f);", "let me_roughness = clamp(n11v, 0.0, 1.0);"] {
+        assert!(compiled.source.contains(line), "missing {line}");
+    }
+}
+
+#[test]
+fn material_graph_math_rejects_incompatible_wires_and_reports_disconnections() {
+    let mut graph = material_graph_math_fixture();
+    let original = graph.clone();
+    for (edge, hint) in [(link(2, 6, 1), "Tiling on node 6. Expected Vec2"), (link(6, 10, 0), "Value on node 10. Expected Float"),
+        (link(6, 6, 2), "cycle"), (link(3, 11, 1), "Unknown input 1")] {
+        assert!(graph.connect(edge).unwrap_err().contains(hint));
+        assert_eq!(graph, original);
+    }
+    for (to, input, hint) in [(6, 0, "Connect UV on UV Tiling and Offset node 6"), (6, 1, "Connect Tiling on UV Tiling and Offset node 6"),
+        (6, 2, "Connect Offset on UV Tiling and Offset node 6"), (9, 1, "Connect B on Subtract node 9"),
+        (10, 0, "Connect Value on One Minus node 10"), (11, 0, "Connect Value on Saturate node 11")] {
+        let mut disconnected = graph.clone();
+        disconnected.links.retain(|edge| edge.to != to || edge.input != input);
+        compile_error(&disconnected, hint);
+    }
+}
+
+#[test]
+fn material_graph_math_keeps_saved_v2_bytes_and_ignores_unused_nodes_at_runtime() {
+    const SAVED: &str = concat!(
+        "// me-surface-graph v2 {\"nodes\":[{\"id\":1,\"at\":[40.0,72.0],\"kind\":{\"Color\":[0.2,0.55,0.9]}},{\"id\":2,\"at\":[300.0,72.0],\"kind\":\"Pbr\"}],\"links\":[{\"from\":1,\"to\":2,\"input\":0}]}\n",
+        "@fragment fn fs_custom(@location(2) me_graph_v2_uv: vec2<f32>) -> @location(0) vec4<f32> {\n",
+        "    let me_uv = me_graph_v2_uv + vec2<f32>(0.0);\n",
+        "    let n1v = vec3<f32>(2e-1f, 5.5e-1f, 9e-1f);\n",
+        "    let me_base = clamp(n1v, vec3<f32>(0.0), vec3<f32>(1.0));\n",
+        "    return vec4<f32>(me_base, 1.0);\n}\n",
+    );
+    let mut graph = read_graph(SAVED).unwrap().unwrap();
+    assert_eq!(compile_graph(&graph).unwrap().source, SAVED);
+    let original = Program::compile(SAVED).unwrap();
+    graph.nodes.extend([node(3, Kind::TilingAndOffset), node(4, Kind::OneMinus), node(5, Kind::Saturate), node(6, Kind::Subtract), node(7, Kind::ValueNoise), node(8, Kind::Fresnel)]);
+    let draft = compile_graph(&graph).unwrap();
+    assert_eq!(draft.source.split_once('\n').unwrap().1, SAVED.split_once('\n').unwrap().1);
+    assert_eq!(draft.program.key(), original.key());
+    assert_eq!(read_graph(&draft.source).unwrap(), Some(graph));
+}
+
+#[test]
+fn material_graph_math_value_noise_round_trips_and_validates_ports() {
+    let mut graph = Graph {
+        nodes: vec![node(1, Kind::Uv), node(2, Kind::Float(4.0)), node(3, Kind::ValueNoise), node(4, Kind::Rgb), node(5, Kind::Tint)],
+        links: vec![link(1, 3, 0), link(2, 3, 1), link(3, 4, 0), link(3, 4, 1), link(3, 4, 2), link(4, 5, 0)],
+    };
+    let compiled = compile_graph(&graph).unwrap();
+    assert!(compiled.source.starts_with("// me-surface-graph v2 "));
+    assert_eq!(read_graph(&compiled.source).unwrap(), Some(graph.clone()));
+    assert_eq!(Program::compile(&compiled.source).unwrap().key(), compiled.program.key());
+    for (edge, hint) in [(link(2, 3, 0), "UV on node 3. Expected Vec2"), (link(1, 3, 1), "Scale on node 3. Expected Float"),
+        (link(3, 5, 0), "RGB on node 5. Expected Rgb"), (link(3, 3, 1), "cycle")] {
+        assert!(graph.connect(edge).unwrap_err().contains(hint));
+    }
+    assert_eq!(read_graph(&compiled.source).unwrap(), Some(graph.clone()));
+    for (input, name) in [(0, "UV"), (1, "Scale")] {
+        let mut disconnected = graph.clone();
+        disconnected.links.retain(|edge| edge.to != 3 || edge.input != input);
+        compile_error(&disconnected, &format!("Connect {name} on Value Noise node 3"));
+    }
+}
+
+#[test]
+fn material_graph_fresnel_uses_optional_float_power_and_preserves_legacy_drafts() {
+    let mut graph = Graph::default();
+    let original = compile_graph(&graph).unwrap();
+    graph.nodes.extend([node(3, Kind::Fresnel), node(4, Kind::Rgb), node(5, Kind::Float(2.0)), node(6, Kind::Uv)]);
+    let draft = compile_graph(&graph).unwrap();
+    assert_eq!(draft.source.split_once('\n').unwrap().1, original.source.split_once('\n').unwrap().1);
+    assert_eq!(draft.program.key(), original.program.key());
+    assert_eq!(read_graph(&draft.source).unwrap(), Some(graph.clone()));
+
+    for edge in [link(3, 4, 0), link(3, 4, 1), link(3, 4, 2), link(4, 2, 0)] {
+        assert!(graph.connect(edge).unwrap());
+    }
+    let default_power = compile_graph(&graph).unwrap();
+    assert_ne!(default_power.program.key(), original.program.key());
+    assert!(default_power.source.contains("pow(1.0 - clamp(me_normal_dot_view, 0.0, 1.0), max(1.0, 0.0001))"));
+    assert!(graph.connect(link(6, 3, 0)).unwrap_err().contains("Power on node 3. Expected Float"));
+    assert!(graph.connect(link(3, 2, 0)).unwrap_err().contains("Expected Rgb"));
+
+    assert!(graph.connect(link(5, 3, 0)).unwrap());
+    let powered = compile_graph(&graph).unwrap();
+    assert_ne!(powered.program.key(), default_power.program.key());
+    assert!(powered.source.contains("max(n5v, 0.0001)"));
+    graph.links.sort_unstable_by_key(|edge| (edge.to, edge.input));
+    assert_eq!(read_graph(&powered.source).unwrap(), Some(graph));
+    assert_eq!(Program::compile(&powered.source).unwrap().key(), powered.program.key());
+}
+
 #[test]
 fn v2_round_trip_keeps_bindings_and_distinguishes_the_same_handwritten_fragment() {
     let graph = animated_pbr();
