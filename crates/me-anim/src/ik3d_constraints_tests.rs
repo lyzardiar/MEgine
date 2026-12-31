@@ -224,7 +224,10 @@ fn foot_grounding_smoothing_converges_and_ungrounded_is_noop() {
     let mut animator = AnimatorStateMachine::new("Idle");
     animator.add_clip(AnimationClip { name: "Idle".into(), duration: 1.0, looping: true, tracks: Vec::new() });
     let mut skin = SkinMatrices::default();
-    let rig = AuthoredRigPlayback3D { foot_grounding: Some(fg), ..Default::default() };
+    let rig = AuthoredRigPlayback3D {
+        foot_grounding: Some(FootGroundingIk3D { pelvis_smooth_speed: 0.0, foot_smooth_speed: 0.0, ..fg }),
+        ..Default::default()
+    };
     let mut hit_comp = FootGroundingHits3D { hits: hits.to_vec(), state: FootGroundingState3D::default() };
     animator.sample_skin_with_rig_and_aim(
         &skeleton, &mut skin, &[], None, None, None, &rig.constraints, rig.foot_grounding.as_ref(), Some(&mut hit_comp), None, 0.0,
@@ -266,4 +269,130 @@ fn parent_and_rotation_constraints_reject_singular_source_scale() {
     assert_eq!(poses[3].translation, orig[3].translation);
     assert_eq!(poses[3].rotation, orig[3].rotation);
     assert_eq!(poses[3].scale, orig[3].scale);
+}
+
+#[test]
+fn foot_grounding_records_pre_ik_ankles_with_and_without_hits() {
+    let skeleton = biped_skeleton();
+    let mut poses = rest_poses(&skeleton);
+    let fg = FootGroundingIk3D {
+        enabled: true,
+        pelvis: 1,
+        max_pelvis_drop: 0.4,
+        pelvis_smooth_speed: 0.0,
+        foot_smooth_speed: 0.0,
+        align_foot_rotation: false,
+        max_foot_tilt_deg: 20.0,
+        weight: 1.0,
+        feet: vec![
+            FootChain3D { hip: 2, knee: 3, ankle: 4, toe: None, pole_offset: Vec3::Z, foot_height: 0.0, foot_up_axis: Vec3::Y, weight: 1.0 },
+            FootChain3D { hip: 5, knee: 6, ankle: 7, toe: None, pole_offset: Vec3::Z, foot_height: 0.0, foot_up_axis: Vec3::Y, weight: 1.0 },
+            FootChain3D { hip: 99, knee: 99, ankle: 99, toe: None, pole_offset: Vec3::Z, foot_height: 0.0, foot_up_axis: Vec3::Y, weight: 1.0 },
+        ],
+    };
+    let hits = [
+        FootGroundHit3D { grounded: true, point_model: Vec3::new(-0.15, -0.25, 0.0), normal_model: Vec3::Y },
+        FootGroundHit3D::default(),
+    ];
+    let mut state = FootGroundingState3D::default();
+    assert!(fg.solve(&skeleton, &mut poses, &hits, &mut state, 1.0 / 60.0));
+    let left_pre = Vec3::from_array(state.pre_ik_ankle(0).expect("left pre-IK ankle recorded"));
+    let right_pre = Vec3::from_array(state.pre_ik_ankle(1).expect("unhit right pre-IK ankle recorded"));
+    assert!(left_pre.abs_diff_eq(Vec3::new(-0.15, 0.0, 0.0), 1e-4));
+    assert!(right_pre.abs_diff_eq(Vec3::new(0.15, 0.0, 0.0), 1e-4));
+    assert_eq!(state.pre_ik_ankle(2), None);
+    assert_eq!(state.pre_ik_ankle(9), None);
+    // Post-IK left ankle dropped, while stored pre-IK ankle remains the animated position.
+    assert!((world_pos(&skeleton, &poses, 4).y - (-0.25)).abs() < 1e-3);
+    assert!((state.pre_ik_ankle(0).unwrap()[1]).abs() < 1e-4);
+}
+
+#[test]
+fn foot_grounding_scales_pelvis_drop_by_per_foot_weight() {
+    let skeleton = biped_skeleton();
+    let mut poses = rest_poses(&skeleton);
+    let fg = FootGroundingIk3D {
+        enabled: true,
+        pelvis: 1,
+        max_pelvis_drop: 0.5,
+        pelvis_smooth_speed: 0.0,
+        foot_smooth_speed: 0.0,
+        align_foot_rotation: false,
+        max_foot_tilt_deg: 20.0,
+        weight: 1.0,
+        feet: vec![
+            FootChain3D { hip: 2, knee: 3, ankle: 4, toe: None, pole_offset: Vec3::Z, foot_height: 0.0, foot_up_axis: Vec3::Y, weight: 0.5 },
+            FootChain3D { hip: 5, knee: 6, ankle: 7, toe: None, pole_offset: Vec3::Z, foot_height: 0.0, foot_up_axis: Vec3::Y, weight: 0.0 },
+        ],
+    };
+    let hits = [
+        FootGroundHit3D { grounded: true, point_model: Vec3::new(-0.15, -0.20, 0.0), normal_model: Vec3::Y },
+        FootGroundHit3D { grounded: true, point_model: Vec3::new(0.15, -0.40, 0.0), normal_model: Vec3::Y },
+    ];
+    let mut state = FootGroundingState3D::default();
+    assert!(fg.solve(&skeleton, &mut poses, &hits, &mut state, 1.0 / 60.0));
+    // Foot 0 contributes -0.20 * 0.5 = -0.10; foot 1 has weight 0.0 and must not pull the pelvis down.
+    assert!((state.last_applied_pelvis_drop - (-0.10)).abs() < 1e-4, "got {}", state.last_applied_pelvis_drop);
+}
+
+#[test]
+fn foot_grounding_resets_state_when_disabled_or_non_positive_weight() {
+    let skeleton = biped_skeleton();
+    let fg = FootGroundingIk3D {
+        enabled: true,
+        pelvis: 1,
+        max_pelvis_drop: 0.5,
+        pelvis_smooth_speed: 0.0,
+        foot_smooth_speed: 0.0,
+        align_foot_rotation: false,
+        max_foot_tilt_deg: 20.0,
+        weight: 1.0,
+        feet: vec![FootChain3D {
+            hip: 2, knee: 3, ankle: 4, toe: None, pole_offset: Vec3::Z, foot_height: 0.0, foot_up_axis: Vec3::Y, weight: 1.0,
+        }],
+    };
+    let hits = [FootGroundHit3D { grounded: true, point_model: Vec3::new(-0.15, -0.25, 0.0), normal_model: Vec3::Y }];
+
+    for (enabled, weight) in [(false, 1.0), (true, 0.0), (true, -0.5), (true, f32::NAN)] {
+        let mut poses = rest_poses(&skeleton);
+        let mut state = FootGroundingState3D::default();
+        assert!(fg.solve(&skeleton, &mut poses, &hits, &mut state, 1.0 / 60.0));
+        assert!(state.pre_ik_ankle(0).is_some() && state.pelvis_offset_y < 0.0);
+
+        let off = FootGroundingIk3D { enabled, weight, ..fg.clone() };
+        assert!(!off.solve(&skeleton, &mut poses, &hits, &mut state, 1.0 / 60.0));
+        assert_eq!(state, FootGroundingState3D::default());
+    }
+}
+
+#[test]
+fn foot_grounding_zero_dt_preserves_smoothed_state() {
+    let skeleton = biped_skeleton();
+    let fg = FootGroundingIk3D {
+        enabled: true,
+        pelvis: 1,
+        max_pelvis_drop: 0.5,
+        pelvis_smooth_speed: 10.0,
+        foot_smooth_speed: 10.0,
+        align_foot_rotation: false,
+        max_foot_tilt_deg: 20.0,
+        weight: 1.0,
+        feet: vec![FootChain3D {
+            hip: 2, knee: 3, ankle: 4, toe: None, pole_offset: Vec3::Z, foot_height: 0.0, foot_up_axis: Vec3::Y, weight: 1.0,
+        }],
+    };
+    let mut state = FootGroundingState3D::default();
+    let hit1 = [FootGroundHit3D { grounded: true, point_model: Vec3::new(-0.15, -0.20, 0.0), normal_model: Vec3::Y }];
+    let mut poses = rest_poses(&skeleton);
+    assert!(fg.solve(&skeleton, &mut poses, &hit1, &mut state, 1.0 / 60.0));
+    let mid_pelvis = state.pelvis_offset_y;
+    let mid_hit = state.smoothed_hits[0];
+    assert!(mid_pelvis < 0.0 && mid_pelvis > -0.20);
+
+    // Resampling with dt == 0.0 and a new ground sample must not snap or discard smoothing state.
+    let hit2 = [FootGroundHit3D { grounded: true, point_model: Vec3::new(-0.15, -0.40, 0.0), normal_model: Vec3::Y }];
+    let mut poses2 = rest_poses(&skeleton);
+    assert!(fg.solve(&skeleton, &mut poses2, &hit2, &mut state, 0.0));
+    assert_eq!(state.pelvis_offset_y, mid_pelvis);
+    assert_eq!(state.smoothed_hits[0], mid_hit);
 }

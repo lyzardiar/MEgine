@@ -16,10 +16,12 @@ fn joint_model(skeleton: &Skeleton, poses: &[JointPose], joint: usize) -> Option
 }
 
 fn smooth_alpha(speed: f32, dt: f32) -> f32 {
-    if dt.is_finite() && dt > 0.0 && speed.is_finite() && speed > 0.0 {
-        (1.0 - (-speed * dt).exp()).clamp(0.0, 1.0)
-    } else {
+    if !speed.is_finite() || speed <= 0.0 {
         1.0
+    } else if !dt.is_finite() || dt <= 0.0 {
+        0.0
+    } else {
+        (1.0 - (-speed * dt).exp()).clamp(0.0, 1.0)
     }
 }
 
@@ -253,7 +255,14 @@ impl Default for FootGroundHit3D {
 pub struct FootGroundingState3D {
     pub pelvis_offset_y: f32,
     pub smoothed_hits: Vec<FootGroundHit3D>,
+    pub animated_ankles: Vec<Option<[f32; 3]>>,
     pub last_applied_pelvis_drop: f32,
+}
+
+impl FootGroundingState3D {
+    pub fn pre_ik_ankle(&self, foot_index: usize) -> Option<[f32; 3]> {
+        self.animated_ankles.get(foot_index).copied().flatten()
+    }
 }
 
 /// ECS component holding per-foot ground hits (populated externally by physics/raycasts) and smoothing state.
@@ -286,28 +295,42 @@ impl FootGroundingIk3D {
         state: &mut FootGroundingState3D,
         dt: f32,
     ) -> bool {
-        if !self.enabled || self.pelvis >= poses.len() || self.feet.is_empty() {
+        if !self.enabled || !self.weight.is_finite() || self.weight <= 0.0 {
+            *state = FootGroundingState3D::default();
             return false;
         }
-        let Some(global_w) = valid_weight(self.weight) else { return false; };
+        if self.pelvis >= poses.len() || self.feet.is_empty() {
+            return false;
+        }
+        let Some(global_w) = valid_weight(self.weight) else {
+            *state = FootGroundingState3D::default();
+            return false;
+        };
         let foot_alpha = smooth_alpha(self.foot_smooth_speed, dt);
         let pelvis_alpha = smooth_alpha(self.pelvis_smooth_speed, dt);
 
         if state.smoothed_hits.len() != self.feet.len() {
             state.smoothed_hits.resize(self.feet.len(), FootGroundHit3D::default());
         }
+        if state.animated_ankles.len() != self.feet.len() {
+            state.animated_ankles.resize(self.feet.len(), None);
+        }
 
         let mut target_pelvis_drop = 0.0_f32;
         for (i, foot) in self.feet.iter().enumerate() {
+            state.animated_ankles[i] = joint_model(skeleton, poses, foot.ankle)
+                .map(|m| m.w_axis.truncate())
+                .filter(|p| p.is_finite())
+                .map(|p| p.to_array());
             if foot.hip >= poses.len() || foot.knee >= poses.len() || foot.ankle >= poses.len() {
                 state.smoothed_hits[i] = FootGroundHit3D::default();
                 continue;
             }
-            let Some(ankle_model) = joint_model(skeleton, poses, foot.ankle) else {
+            let Some(ankle_arr) = state.animated_ankles[i] else {
                 state.smoothed_hits[i] = FootGroundHit3D::default();
                 continue;
             };
-            let animated_ankle = ankle_model.w_axis.truncate();
+            let animated_ankle = Vec3::from_array(ankle_arr);
             let raw = hits.get(i).copied().unwrap_or_default();
             if raw.grounded && raw.point_model.is_finite() {
                 let raw_normal = raw.normal_model.try_normalize().filter(|n| n.is_finite()).unwrap_or(Vec3::Y);
@@ -326,7 +349,8 @@ impl FootGroundingIk3D {
                 if foot.weight.is_finite() && foot.weight > 0.0 {
                     let foot_h = if foot.foot_height.is_finite() { foot.foot_height } else { 0.0 };
                     let desired_y = smoothed.point_model.y + foot_h;
-                    target_pelvis_drop = target_pelvis_drop.min((desired_y - animated_ankle.y).min(0.0));
+                    let drop = (desired_y - animated_ankle.y).min(0.0) * foot.weight.clamp(0.0, 1.0);
+                    target_pelvis_drop = target_pelvis_drop.min(drop);
                 }
             } else {
                 state.smoothed_hits[i] = FootGroundHit3D { grounded: false, point_model: animated_ankle, normal_model: Vec3::Y };

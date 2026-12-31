@@ -333,6 +333,9 @@ impl AnimatorController {
             if let Some(field) = self.incompatible_3d_extension() {
                 return Err(format!("sub_state_machine_3d cannot be used with {field}"));
             }
+            if self.states.iter().any(AnimatorStateNode::has_motion_2d) {
+                return Err("sub_state_machine_3d cannot be used with 2D clips".into());
+            }
             graph.validate(&self.states, &self.parameters)?;
         }
         if let Some(layer) = &self.override_layer_2d {

@@ -390,3 +390,75 @@ fn ssm_3d_ops_reject_incompatible_2d_extensions() {
     assert!(with_override2d.ensure_sub_state_machine_3d(1).unwrap_err().contains("override_layer_2d"));
     assert!(with_override2d.add_graph_group_3d("G".into(), GraphScope3D::Root, [0.0; 2], 1).unwrap_err().contains("override_layer_2d"));
 }
+
+#[test]
+fn ssm_3d_remaps_or_clears_active_transition_on_edge_node_and_move_ops() {
+    let (mut ctrl, _group_a, _group_b, _idle, a1, _b1, _hit) = build_nested_controller();
+    let edge_ids: Vec<GraphId3D> = ctrl.sub_state_machine_3d.as_ref().unwrap().edges.iter().map(|e| e.id).collect();
+    let cancel_edge_id = edge_ids[4];
+
+    // Removing an earlier edge shifts the surviving active edge index.
+    ctrl.active_transition = Some((4, 0.4));
+    ctrl.remove_graph_edge_3d(edge_ids[0]).unwrap();
+    let new_idx = ctrl.sub_state_machine_3d.as_ref().unwrap().edges.iter().position(|e| e.id == cancel_edge_id).unwrap();
+    assert_eq!(ctrl.active_transition, Some((new_idx, 0.4)));
+    ctrl.validate_asset().unwrap();
+
+    // Removing the active edge clears active_transition.
+    ctrl.remove_graph_edge_3d(cancel_edge_id).unwrap();
+    assert_eq!(ctrl.active_transition, None);
+    ctrl.validate_asset().unwrap();
+
+    // Moving a leaf clears an invalidated active edge and remaps a surviving edge.
+    let survive_id = ctrl.sub_state_machine_3d.as_ref().unwrap().edges[1].id;
+    ctrl.active_transition = Some((1, 0.6));
+    ctrl.move_graph_leaf_3d(a1, GraphScope3D::Root, [10.0, 10.0]).unwrap();
+    let survive_idx = ctrl.sub_state_machine_3d.as_ref().unwrap().edges.iter().position(|e| e.id == survive_id).unwrap();
+    assert_eq!(ctrl.active_transition, Some((survive_idx, 0.6)));
+    ctrl.validate_asset().unwrap();
+
+    let (mut ctrl4, _, _, _, a1_4, _, _) = build_nested_controller();
+    ctrl4.active_transition = Some((1, 0.25));
+    ctrl4.move_graph_leaf_3d(a1_4, GraphScope3D::Root, [20.0, 20.0]).unwrap();
+    assert_eq!(ctrl4.active_transition, None);
+    ctrl4.validate_asset().unwrap();
+
+    // Removing a nested group clears an active transition targeting it.
+    let (mut ctrl2, _, group_b2, ..) = build_nested_controller();
+    ctrl2.active_transition = Some((1, 0.3));
+    ctrl2.remove_graph_node_3d(GraphEntry3D::GroupEntry(group_b2)).unwrap();
+    assert_eq!(ctrl2.active_transition, None);
+    ctrl2.validate_asset().unwrap();
+
+    // Removing an unrelated group remaps a surviving active transition.
+    let (mut ctrl3, _, group_b3, ..) = build_nested_controller();
+    let cancel_id3 = ctrl3.sub_state_machine_3d.as_ref().unwrap().edges[4].id;
+    ctrl3.active_transition = Some((4, 0.5));
+    ctrl3.remove_graph_node_3d(GraphEntry3D::GroupEntry(group_b3)).unwrap();
+    let idx3 = ctrl3.sub_state_machine_3d.as_ref().unwrap().edges.iter().position(|e| e.id == cancel_id3).unwrap();
+    assert_eq!(ctrl3.active_transition, Some((idx3, 0.5)));
+    ctrl3.validate_asset().unwrap();
+}
+
+#[test]
+fn ssm_3d_rejects_non_finite_group_positions_and_2d_clips() {
+    let (base, ..) = build_nested_controller();
+    for field in 0..4 {
+        let mut ctrl = base.clone();
+        let g = &mut ctrl.sub_state_machine_3d.as_mut().unwrap().groups[0];
+        match field {
+            0 => g.position[0] = f32::NAN,
+            1 => g.entry_pos[1] = f32::INFINITY,
+            2 => g.exit_pos[0] = f32::NEG_INFINITY,
+            _ => g.any_state_pos[1] = f32::NAN,
+        }
+        assert!(ctrl.validate_asset().unwrap_err().contains("non-finite group node position"));
+    }
+
+    let mut with_2d = base.clone();
+    with_2d.states[0].motion_2d = Some(crate::ClipRef { guid: Default::default(), path: "idle.anim2d.ron".into() });
+    assert!(with_2d.validate_asset().unwrap_err().contains("2D clips"));
+    with_2d.sub_state_machine_3d = None;
+    assert!(with_2d.ensure_sub_state_machine_3d(1).unwrap_err().contains("2D clips"));
+    assert!(with_2d.add_graph_group_3d("G".into(), GraphScope3D::Root, [0.0; 2], 1).unwrap_err().contains("2D clips"));
+}

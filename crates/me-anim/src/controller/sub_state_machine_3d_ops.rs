@@ -306,10 +306,31 @@ impl AnimatorController {
         }
     }
 
-    pub fn ensure_sub_state_machine_3d(&mut self, watermark: GraphId3D) -> Result<&mut SubStateMachine3D, String> {
+    fn check_ssm_3d_compat(&self) -> Result<(), String> {
         if let Some(field) = self.incompatible_3d_extension() {
             return Err(format!("sub_state_machine_3d cannot be used with {field}"));
         }
+        if self.states.iter().any(AnimatorStateNode::has_motion_2d) {
+            return Err("sub_state_machine_3d cannot be used with 2D clips".into());
+        }
+        Ok(())
+    }
+
+    fn active_edge_id_3d(&self) -> Option<(GraphId3D, f32)> {
+        let (idx, prog) = self.active_transition?;
+        let id = self.sub_state_machine_3d.as_ref()?.edges.get(idx)?.id;
+        Some((id, prog))
+    }
+
+    fn restore_active_edge_3d(&mut self, saved: Option<(GraphId3D, f32)>) {
+        self.active_transition = saved.and_then(|(id, prog)| {
+            let idx = self.sub_state_machine_3d.as_ref()?.edges.iter().position(|e| e.id == id)?;
+            Some((idx, prog))
+        });
+    }
+
+    pub fn ensure_sub_state_machine_3d(&mut self, watermark: GraphId3D) -> Result<&mut SubStateMachine3D, String> {
+        self.check_ssm_3d_compat()?;
         if self.sub_state_machine_3d.is_none() {
             let migrated = SubStateMachine3D::migrate(&self.states, &self.default_state, &self.transitions, &self.parameters, watermark)?;
             self.sub_state_machine_3d = Some(migrated);
@@ -318,9 +339,7 @@ impl AnimatorController {
     }
 
     pub fn add_graph_group_3d(&mut self, name: String, parent: GraphScope3D, position: [f32; 2], watermark: GraphId3D) -> Result<GraphId3D, String> {
-        if let Some(field) = self.incompatible_3d_extension() {
-            return Err(format!("sub_state_machine_3d cannot be used with {field}"));
-        }
+        self.check_ssm_3d_compat()?;
         self.graph_view_3d().add_group(name, parent, position, watermark)
     }
 
@@ -342,7 +361,9 @@ impl AnimatorController {
     }
 
     pub fn remove_graph_node_3d(&mut self, node: GraphEntry3D) -> Result<(), String> {
+        let saved = self.active_edge_id_3d();
         self.graph_view_3d().remove_node(node)?;
+        self.restore_active_edge_3d(saved);
         if !self.states.iter().any(|s| s.name == self.current_state) {
             self.current_state.clone_from(&self.default_state);
         }
@@ -350,7 +371,10 @@ impl AnimatorController {
     }
 
     pub fn move_graph_leaf_3d(&mut self, id: GraphId3D, scope: GraphScope3D, position: [f32; 2]) -> Result<(), String> {
-        self.graph_view_3d().move_leaf(id, scope, position)
+        let saved = self.active_edge_id_3d();
+        self.graph_view_3d().move_leaf(id, scope, position)?;
+        self.restore_active_edge_3d(saved);
+        Ok(())
     }
 
     pub fn set_graph_entry_3d(&mut self, scope: GraphScope3D, target: GraphEntry3D) -> Result<(), String> {
@@ -370,7 +394,10 @@ impl AnimatorController {
     }
 
     pub fn remove_graph_edge_3d(&mut self, id: GraphId3D) -> Result<(), String> {
-        self.graph_view_3d().remove_edge(id)
+        let saved = self.active_edge_id_3d();
+        self.graph_view_3d().remove_edge(id)?;
+        self.restore_active_edge_3d(saved);
+        Ok(())
     }
 
     pub fn sync_sub_state_machine_3d_flat_fields(&mut self) {

@@ -256,6 +256,9 @@ impl SubStateMachine3D {
                 issue(&mut issues, Some(group.id), format!("groups[{i}].id"), "ambiguous or invalid ID");
                 continue;
             }
+            if !group.position.into_iter().chain(group.entry_pos).chain(group.exit_pos).chain(group.any_state_pos).all(f32::is_finite) {
+                issue(&mut issues, Some(group.id), format!("groups[{i}].position"), "non-finite group node position");
+            }
             if !valid_graph_name_2d(&group.name)
                 || group_names_by_scope[&(group.parent, group.name.as_str())] != 1
                 || leaf_names_by_scope.contains(&(group.parent, group.name.as_str()))
