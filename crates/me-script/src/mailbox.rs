@@ -1,6 +1,14 @@
 use crate::lifecycle::SlotKey;
 use me_ecs::Resource;
-use std::{collections::{BTreeMap, HashMap}, sync::atomic::{AtomicU32, Ordering}};
+use std::{cell::RefCell, collections::{BTreeMap, HashMap}, rc::Weak, sync::atomic::{AtomicU32, Ordering}};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Callback = rquickjs::Persistent<rquickjs::Function<'static>>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type Callback = js_sys::Function;
+
+pub(crate) type Callbacks = HashMap<u32, (SlotKey, Callback)>;
+pub(crate) type CallbackScope = Weak<RefCell<Callbacks>>;
 
 pub(crate) const MAX_DATA_BYTES: usize = 4096;
 pub(crate) const MAX_CALLBACK_OPS: usize = 32;
@@ -22,8 +30,11 @@ pub(crate) struct Timer {
     pub(crate) id: u32,
     pub(crate) delay: f64,
     pub(crate) repeat: bool,
-    pub(crate) data: String,
+    pub(crate) unscaled: bool,
+    pub(crate) data: Option<String>,
 }
+
+pub(crate) enum CallbackChange { Register(u32, SlotKey, Callback), Cancel(u32) }
 
 pub(crate) enum Command { Send(Event), Schedule(Timer), Cancel(Route, u32) }
 pub(crate) enum Delivery { Event(Event), Timer(u32) }
@@ -35,6 +46,8 @@ pub(crate) struct Mailbox {
     next_timer: AtomicU32,
     update: u64,
     now: f64,
+    unscaled_now: f64,
+    scaled_timers_paused: bool,
     events: Vec<(u64, Event)>,
     timers: BTreeMap<u32, (u64, f64, Timer)>,
 }
@@ -52,6 +65,10 @@ impl Mailbox {
         if keep { self.register(key); }
     }
 
+    pub(crate) fn revoke_callbacks(&mut self, key: SlotKey) {
+        self.timers.retain(|_, (_, _, timer)| timer.owner.key != key || timer.data.is_some());
+    }
+
     pub(crate) fn route(&self, key: SlotKey) -> Option<Route> { Some(Route { key, revision: *self.routes.get(&key)? }) }
 
     pub(crate) fn valid(&self, route: Route) -> bool { self.route(route.key) == Some(route) }
@@ -67,22 +84,27 @@ impl Mailbox {
         self.timers.get(&id).is_some_and(|(_, _, timer)| timer.owner == route)
     }
 
-    pub(crate) fn commit(&mut self, command: Command) {
+    pub(crate) fn commit(&mut self, command: Command) -> bool {
         match command {
             Command::Send(event) if self.valid(event.source) && self.valid(event.target) && self.has_room_for_events(0) => {
                 self.events.push((self.update + 1, event));
+                true
             }
             Command::Schedule(timer) if self.valid(timer.owner) && self.timers.len() < MAX_TIMERS => {
-                self.timers.insert(timer.id, (self.update + 1, self.now + timer.delay, timer));
+                let now = if timer.unscaled { self.unscaled_now } else { self.now };
+                self.timers.insert(timer.id, (self.update + 1, now + timer.delay, timer));
+                true
             }
-            Command::Cancel(owner, id) if self.owns_timer(owner, id) => { self.timers.remove(&id); }
-            _ => {}
+            Command::Cancel(owner, id) if self.owns_timer(owner, id) => self.timers.remove(&id).is_some(),
+            _ => false,
         }
     }
 
-    pub(crate) fn advance(&mut self, dt: f64) {
+    pub(crate) fn advance(&mut self, dt: f64, unscaled_dt: f64, scaled_timers_paused: bool) {
         self.update += 1;
         if dt.is_finite() && dt > 0.0 { self.now += dt; }
+        if unscaled_dt.is_finite() && unscaled_dt > 0.0 { self.unscaled_now += unscaled_dt; }
+        self.scaled_timers_paused = scaled_timers_paused;
     }
 
     pub(crate) fn take_ready(&mut self, enabled: impl Fn(SlotKey) -> bool) -> HashMap<SlotKey, Vec<Delivery>> {
@@ -95,22 +117,24 @@ impl Mailbox {
         }
         self.timers.retain(|_, (_, _, timer)| enabled(timer.owner.key));
         for (&id, (update, deadline, timer)) in &self.timers {
-            if *update <= self.update && *deadline <= self.now {
+            let now = if timer.unscaled { self.unscaled_now } else { self.now };
+            if (timer.unscaled || !self.scaled_timers_paused) && *update <= self.update && *deadline <= now {
                 ready.entry(timer.owner.key).or_default().push(Delivery::Timer(id));
             }
         }
         ready
     }
 
-    pub(crate) fn take_timer(&mut self, id: u32) -> Option<(u32, String)> {
+    pub(crate) fn take_timer(&mut self, id: u32) -> Option<(Option<String>, bool)> {
         let (update, deadline, timer) = self.timers.get_mut(&id)?;
         if timer.repeat {
+            let now = if timer.unscaled { self.unscaled_now } else { self.now };
             *update = self.update + 1;
             *deadline += timer.delay;
-            if *deadline <= self.now { *deadline = self.now + timer.delay; }
-            Some((id, timer.data.clone()))
+            if *deadline <= now { *deadline = now + timer.delay; }
+            Some((timer.data.clone(), true))
         } else {
-            self.timers.remove(&id).map(|(_, _, timer)| (id, timer.data))
+            self.timers.remove(&id).map(|(_, _, timer)| (timer.data, false))
         }
     }
 }

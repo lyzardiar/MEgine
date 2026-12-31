@@ -220,7 +220,7 @@ impl PlaySession {
                     let origin = origin(world, self.adapter.as_ref(), path, Some(key.0), Some(key.1), "fields");
                     let fault = diagnostics.with_mapper(mapper, |diagnostics| diagnostics.fault(origin.clone(), fault, true, true));
                     running.mark_fault(origin, fault);
-                    slot_vm.script.host.asset_reads.borrow_mut().revoke(key);
+                    slot_vm.script.host.revoke_slot_work(key);
                     if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.revoke(key, true); }
                 }
             }
@@ -313,7 +313,7 @@ impl PlaySession {
                 if slot.status.currently_enabled && (!slot.eligible() || !active.contains(&key.0)) && disabled.insert(key) {
                     let generation = slot.status.generation;
                     self.slots.get_mut(&key).unwrap().status.currently_enabled = false;
-                    self.asset_vm(vm, generation).script.host.asset_reads.borrow_mut().revoke(key);
+                    self.asset_vm(vm, generation).script.host.revoke_slot_work(key);
                     if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.revoke(key, true); }
                     if self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Disable)) {
                         active = active_slots(world, &order);
@@ -374,9 +374,11 @@ impl PlaySession {
     fn run_phase(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, hook: Hook) {
         let deferred = matches!(hook, Hook::Update);
         if deferred && !self.debugger_stopped(vm) {
-            let dt = f64::from(ScriptTime::read(world).dt);
+            let time = ScriptTime::read(world);
             self.asset_update = self.asset_update.saturating_add(1);
-            if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.advance(dt); }
+            if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() {
+                mailbox.advance(f64::from(time.dt), f64::from(time.unscaled_dt), time.dt == 0.0 && time.scale == 0.0);
+            }
         }
         self.synchronize(world, vm, diagnostics);
         if self.debugger_stopped(vm) { return; }
@@ -419,7 +421,16 @@ impl PlaySession {
                     }
                     Delivery::Timer(id) => {
                         let timer = world.get_resource_mut::<Mailbox>().and_then(|mut mailbox| mailbox.take_timer(id));
-                        timer.is_some_and(|(id, data)| self.call(world, vm, diagnostics, key, SlotArgs::Timer(id, &data)))
+                        match timer {
+                            Some((Some(data), _)) => self.call(world, vm, diagnostics, key, SlotArgs::Timer(id, &data)),
+                            Some((None, repeat)) => {
+                                let mut callbacks = self.asset_vm(vm, self.slots[&key].status.generation).script.host.timer_callbacks.borrow_mut();
+                                let callback = if repeat { callbacks.get(&id).cloned() } else { callbacks.remove(&id) };
+                                drop(callbacks);
+                                callback.is_some_and(|(owner, callback)| owner == key && self.call(world, vm, diagnostics, key, SlotArgs::TimerCallback(&callback)))
+                            }
+                            None => false,
+                        }
                     }
                 };
                 if changed { active = active_slots(world, &self.order); }
@@ -706,7 +717,7 @@ impl PlaySession {
             Err(fault) => {
                 let generation = slot.status.generation;
                 slot.mark_fault(origin, fault.clone());
-                self.asset_vm(vm, generation).script.host.asset_reads.borrow_mut().revoke(key);
+                self.asset_vm(vm, generation).script.host.revoke_slot_work(key);
                 vm.script.host.async_loads.borrow_mut().revoke_slot(key);
                 if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.revoke(key, true); }
                 SlotCall::RolledBack { ops, fault }
@@ -720,7 +731,7 @@ impl PlaySession {
         let generation = slot.status.generation;
         let was_enabled = slot.status.currently_enabled;
         slot.status.currently_enabled = false;
-        self.asset_vm(vm, generation).script.host.asset_reads.borrow_mut().revoke(key);
+        self.asset_vm(vm, generation).script.host.revoke_slot_work(key);
         vm.script.host.async_loads.borrow_mut().revoke_slot(key);
         if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.revoke(key, false); }
         #[cfg(not(target_arch = "wasm32"))]

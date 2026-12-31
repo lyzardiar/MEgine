@@ -81,6 +81,8 @@ impl WebJsVm {
         let run = || {
             let function = if let SlotArgs::Asset(completion) = callback.args {
                 completion.callback.clone()
+            } else if let SlotArgs::TimerCallback(handler) = callback.args {
+                handler.clone()
             } else if let Some(name) = callback.args.named_function() {
                 let exists = if behavior.is_class {
                     self.has_component_method.call2(&JsValue::UNDEFINED, instance, &name.into())?
@@ -94,8 +96,7 @@ impl WebJsVm {
                 let Some(function) = &behavior.hooks[callback.args.hook().unwrap() as usize] else { return Ok(false); };
                 function.clone()
             };
-            let time = callback.time;
-            let time = object([("dt", time.dt.into()), ("fixedDt", time.fixed_dt.into()), ("elapsed", time.elapsed.into()), ("frame", (time.frame as f64).into())])?;
+            let time = time_object(callback.time)?;
             let context = self.context.call4(&self.bridge, &callback.token.into(), &entity(callback.entity), &callback.slot_id.into(), &time)?;
             let function = if behavior.is_class { self.scope_component_handler.call2(&JsValue::UNDEFINED, &function, &context)?.dyn_into()? } else { function };
             if let SlotArgs::Animation { param, context: event, .. } = callback.args {
@@ -115,7 +116,7 @@ impl WebJsVm {
             match callback.args {
                 SlotArgs::Lifecycle(Hook::Update) => { args.push(&callback.time.dt.into()); }
                 SlotArgs::Lifecycle(Hook::FixedUpdate) => { args.push(&callback.time.fixed_dt.into()); }
-                SlotArgs::Lifecycle(_) => {}
+                SlotArgs::Lifecycle(_) | SlotArgs::TimerCallback(_) => {}
                 SlotArgs::Event(event) => {
                     let source = self.freeze.call1(&self.bridge, &entity(event.source.key.0))?;
                     let payload = object([("source", source), ("sourceSlotId", event.source.key.1.into()), ("name", event.name.as_str().into()),
@@ -361,7 +362,7 @@ impl crate::WebJsVm {
         let run = || {
             let (kind, payload) = crate::async_load::bridge::event_to_web(event)?;
             let context = if let Some((target, slot_id)) = owner {
-                let time = object([("dt", time.dt.into()), ("fixedDt", time.fixed_dt.into()), ("elapsed", time.elapsed.into()), ("frame", (time.frame as f64).into())])?;
+                let time = time_object(time)?;
                 self.context.call4(&self.bridge, &token.into(), &entity(target), &slot_id.into(), &time)?
             } else {
                 self.global_api.clone()
@@ -371,4 +372,9 @@ impl crate::WebJsVm {
         };
         run().map_err(|error| fault(error, path, ScriptFaultKind::RuntimeException))
     }
+}
+
+fn time_object(time: crate::host_api::ScriptTime) -> Result<JsValue, JsValue> {
+    object([("dt", time.dt.into()), ("fixedDt", time.fixed_dt.into()), ("elapsed", time.elapsed.into()), ("frame", (time.frame as f64).into()),
+        ("unscaledDt", time.unscaled_dt.into()), ("unscaledElapsed", time.unscaled_elapsed.into()), ("timeScale", time.scale.into())])
 }

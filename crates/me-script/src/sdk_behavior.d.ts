@@ -404,7 +404,24 @@ export type ScriptEntityCommandResult = { readonly ok: true } | { readonly ok: f
 export type ScriptPrefabSpawnRequest = { readonly ok: true; readonly requestId: number } | Extract<ScriptEntityCommandResult, { readonly ok: false }>;
 export type ScriptPrefabSpawnResult = { readonly ok: true; readonly entity: EntityId } | Extract<ScriptEntityCommandResult, { readonly ok: false }>;
 
+export interface ScriptTimerOptions { readonly unscaled?: boolean; }
+export interface ScriptWaitForSeconds { readonly seconds: number; }
+export interface ScriptCoroutine { cancel(): boolean; }
+export type ScriptCoroutineIterator = Generator<ScriptWaitForSeconds | void, void, ScriptContext>;
+
 export interface ScriptHostApi {
+  getTimeScale(): number;
+  /** Stage a finite non-negative scale for subsequent frames, where 0 pauses simulation time. */
+  setTimeScale(scale: number): boolean;
+  /** Schedule a slot-owned callback with a fresh context. Delays use milliseconds and simulation time by default. */
+  setTimeout(handler: (ctx: ScriptContext) => void, milliseconds?: number, options?: ScriptTimerOptions): number | null;
+  /** Schedule a repeating slot-owned callback. Runs at most once per frame. */
+  setInterval(handler: (ctx: ScriptContext) => void, milliseconds?: number, options?: ScriptTimerOptions): number | null;
+  clearTimeout(id: number): boolean;
+  clearInterval(id: number): boolean;
+  /** Run a synchronous generator in the slot. An empty yield waits for the next simulated Update. */
+  startCoroutine(script: ScriptCoroutineIterator | ((ctx: ScriptContext) => ScriptCoroutineIterator)): ScriptCoroutine | null;
+  WaitForSeconds(seconds: number, options?: ScriptTimerOptions): ScriptWaitForSeconds;
   /** Queue a project-relative .prefab.ron source in native Play. The callback must complete successfully. */
   instantiatePrefab(path: string, options?: ScriptPrefabSpawnOptions): ScriptPrefabSpawnRequest;
   /** Read a recent prefab spawn result after a lifecycle synchronization. Pending and expired requests return null. */
@@ -822,7 +839,8 @@ export interface ScriptContext extends ScriptHostApi {
   setSortingGroupSortAtRoot(target: EntityId | null, value: boolean): void;
   readonly entity: EntityId;
   readonly slotId: number;
-  readonly time: Readonly<{dt: number; fixedDt: number; elapsed: number; frame: number}>;
+  /** dt and elapsed use simulation seconds. unscaledDt and unscaledElapsed use frame seconds independently of the scale. */
+  readonly time: Readonly<{dt: number; fixedDt: number; elapsed: number; unscaledDt: number; unscaledElapsed: number; timeScale: number; frame: number}>;
 }
 interface ScalarScriptFieldTypes {
   bool: boolean;

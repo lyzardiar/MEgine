@@ -364,6 +364,9 @@ fn replace_scene(world: &mut World, scene: instances::PreparedScene, animations:
         time.frame_count = old.frame_count;
         time.elapsed_seconds = old.elapsed_seconds;
         time.delta_seconds = old.delta_seconds;
+        time.unscaled_delta_seconds = old.unscaled_delta_seconds;
+        time.unscaled_elapsed_seconds = old.unscaled_elapsed_seconds;
+        time.time_scale = old.time_scale();
         time.fixed_steps_this_frame = old.fixed_steps_this_frame;
         time.single_fixed_step = old.single_fixed_step;
         time.fixed_accumulator = 0.0;

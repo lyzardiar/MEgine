@@ -12,7 +12,8 @@ use bevy_ecs::prelude::Entity;
 use me_ecs::{LocalTransform, SceneActive};
 
 pub(crate) enum StagedOp {
-    Mail(crate::mailbox::Command),
+    Mail(crate::mailbox::Command, crate::mailbox::CallbackScope, Option<crate::mailbox::CallbackChange>),
+    TimeScale(f32),
     EmitParticles2D(Entity, me_vfx::ParticleScriptEmitTarget2D, u32),
     ParticlePlayback3D(Entity, me_vfx::ParticlePlayback3D),
     ResizeRenderTexture(crate::RenderTextureIdentifier, [u32; 2]),
@@ -58,7 +59,7 @@ impl StagedOp {
             Self::LocalizedText(entity, _) | Self::SortingGroup(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
             | Self::EmitParticles2D(entity, ..) | Self::ParticlePlayback3D(entity, _) => Some(*entity),
-            Self::Audio(_) | Self::Mail(_) => None,
+            Self::Audio(_) | Self::Mail(..) | Self::TimeScale(_) => None,
             #[cfg(not(target_arch = "wasm32"))]
             Self::RuntimeEntity(_) => None,
             #[cfg(target_arch = "wasm32")]
@@ -69,8 +70,19 @@ impl StagedOp {
 
     pub(in crate::host_api) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
         match self {
-            Self::Mail(command) => {
-                if let Some(mut mailbox) = world.get_resource_mut::<crate::mailbox::Mailbox>() { mailbox.commit(command); }
+            Self::Mail(command, scope, change) => {
+                use crate::mailbox::{CallbackChange, Mailbox};
+                if world.get_resource_mut::<Mailbox>().is_some_and(|mut mailbox| mailbox.commit(command))
+                    && let (Some(callbacks), Some(change)) = (scope.upgrade(), change)
+                {
+                    match change {
+                        CallbackChange::Register(id, owner, callback) => { callbacks.borrow_mut().insert(id, (owner, callback)); }
+                        CallbackChange::Cancel(id) => { callbacks.borrow_mut().remove(&id); }
+                    }
+                }
+            }
+            Self::TimeScale(scale) => {
+                if let Some(mut time) = world.get_resource_mut::<me_app::Time>() { time.set_time_scale(scale); }
             }
             Self::EmitParticles2D(entity, target, count) => adapter.commit_particle_emit_2d(world, entity, target, count),
             Self::ParticlePlayback3D(entity, command) => me_vfx::queue_particle_playback_3d(world, entity, command),

@@ -32,6 +32,12 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if op == "getTimeScale" {
+        return super::time::get_scale(current.borrow().as_ref().unwrap(), scope).into_js(ctx);
+    }
+    if op == "setTimeScale" {
+        return super::time::set_scale(current.borrow_mut().as_mut().unwrap(), a.as_number()).into_js(ctx);
+    }
     if matches!(op, "instantiatePrefab" | "getPrefabSpawnResult" | "destroyEntity") {
         return super::runtime_entities::dispatch(ctx, current, scope, op, a, b, entity);
     }

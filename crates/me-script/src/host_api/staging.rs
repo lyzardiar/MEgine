@@ -23,19 +23,27 @@ pub(crate) use invocation::Invocation;
 pub(super) use invocation::{canvas_point, flush_canvas_layout};
 pub(crate) use ops::StagedOp;
 use std::{cell::Cell, collections::HashMap, rc::Rc};
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ScriptTime {
     pub dt: f32,
     pub fixed_dt: f32,
     pub elapsed: f64,
+    pub unscaled_dt: f32,
+    pub unscaled_elapsed: f64,
+    pub scale: f32,
     pub frame: u64,
 }
 
+impl Default for ScriptTime {
+    fn default() -> Self { Self::from_clock(&Time::default()) }
+}
+
 impl ScriptTime {
-    pub fn read(world: &World) -> Self {
-        world.get_resource::<Time>().map_or_else(Self::default, |time| Self {
-            dt: time.delta_seconds, fixed_dt: time.fixed_dt, elapsed: time.elapsed_seconds, frame: time.frame_count,
-        })
+    pub fn read(world: &World) -> Self { world.get_resource::<Time>().map_or_else(Self::default, Self::from_clock) }
+
+    fn from_clock(time: &Time) -> Self {
+        Self { dt: time.delta_seconds, fixed_dt: time.fixed_dt, elapsed: time.elapsed_seconds, frame: time.frame_count,
+            unscaled_dt: time.unscaled_delta_seconds, unscaled_elapsed: time.unscaled_elapsed_seconds, scale: time.time_scale() }
     }
 }
 

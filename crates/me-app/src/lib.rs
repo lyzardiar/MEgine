@@ -50,6 +50,9 @@ const DEFAULT_FIXED_STEP_SECONDS: f64 = 1.0 / 60.0;
 pub struct Time {
     pub delta_seconds: f32,
     pub elapsed_seconds: f64,
+    pub unscaled_delta_seconds: f32,
+    pub unscaled_elapsed_seconds: f64,
+    pub time_scale: f32,
     pub fixed_dt: f32,
     pub max_fixed_substeps: u32,
     pub fixed_accumulator: f64,
@@ -64,6 +67,9 @@ impl Default for Time {
         Self {
             delta_seconds: 0.0,
             elapsed_seconds: 0.0,
+            unscaled_delta_seconds: 0.0,
+            unscaled_elapsed_seconds: 0.0,
+            time_scale: 1.0,
             fixed_dt: DEFAULT_FIXED_STEP_SECONDS as f32,
             max_fixed_substeps: 8,
             fixed_accumulator: 0.0,
@@ -92,6 +98,16 @@ impl Time {
         (self.fixed_accumulator / self.effective_fixed_step_seconds()).clamp(0.0, 1.0) as f32
     }
 
+    pub fn set_time_scale(&mut self, scale: f32) -> bool {
+        if !scale.is_finite() || scale < 0.0 { return false; }
+        self.time_scale = scale;
+        true
+    }
+
+    pub fn time_scale(&self) -> f32 {
+        if self.time_scale.is_finite() && self.time_scale >= 0.0 { self.time_scale } else { 1.0 }
+    }
+
     /// Advance clock by raw `dt` (clamped against NaN/negative/huge spikes) and compute substeps.
     pub fn advance(&mut self, raw_dt: f32) -> u32 {
         let dt = if raw_dt.is_finite() && raw_dt >= 0.0 {
@@ -99,11 +115,17 @@ impl Time {
         } else {
             0.0
         };
-        self.begin_frame(dt as f64);
+        let scale = self.time_scale();
+        let scaled = f64::from(dt) * f64::from(scale);
+        self.begin_frame(scaled, f64::from(dt));
 
         self.single_fixed_step = false;
+        if scale == 0.0 {
+            self.fixed_steps_this_frame = 0;
+            return 0;
+        }
         let fixed = self.effective_fixed_step_seconds();
-        self.fixed_accumulator += dt as f64;
+        self.fixed_accumulator += scaled;
         let mut steps = 0u32;
         while self.fixed_accumulator >= fixed && steps < self.max_fixed_substeps {
             self.fixed_accumulator -= fixed;
@@ -117,14 +139,17 @@ impl Time {
         steps
     }
 
-    fn begin_frame(&mut self, dt: f64) {
+    fn begin_frame(&mut self, dt: f64, unscaled: f64) {
         self.delta_seconds = dt as f32;
         self.elapsed_seconds += dt;
+        self.unscaled_delta_seconds = unscaled as f32;
+        self.unscaled_elapsed_seconds += unscaled;
         self.frame_count = self.frame_count.wrapping_add(1);
     }
 
     fn advance_fixed_once(&mut self) {
-        self.begin_frame(self.fixed_step_seconds().max(1e-4));
+        let dt = self.fixed_step_seconds().max(1e-4);
+        self.begin_frame(dt, dt);
         self.fixed_steps_this_frame = 1;
         self.single_fixed_step = true;
     }
@@ -337,6 +362,26 @@ mod tests {
         assert_eq!((time.delta_seconds, time.elapsed_seconds, time.fixed_accumulator), (0.0, 0.0, 0.0));
         assert_eq!((time.frame_count, time.fixed_steps_this_frame), (0, 0));
         assert_eq!(time.advance(time.fixed_dt), 1);
+    }
+
+    #[test]
+    fn time_scale_preserves_fixed_lag_while_paused() {
+        let mut time = Time { fixed_dt: 0.125, ..Time::default() };
+        assert_eq!(time.time_scale(), 1.0);
+        assert!(!time.set_time_scale(f32::NAN));
+        assert!(!time.set_time_scale(-1.0));
+        assert!(time.set_time_scale(0.5));
+        assert_eq!(time.advance(0.125), 0);
+        assert_eq!((time.delta_seconds, time.unscaled_delta_seconds, time.fixed_accumulator), (0.0625, 0.125, 0.0625));
+
+        assert!(time.set_time_scale(0.0));
+        assert_eq!(time.advance(0.25), 0);
+        assert_eq!((time.elapsed_seconds, time.unscaled_elapsed_seconds, time.fixed_accumulator), (0.0625, 0.375, 0.0625));
+        time.advance_fixed_once();
+        assert_eq!((time.fixed_steps_this_frame, time.fixed_accumulator), (1, 0.0625));
+        assert!(time.set_time_scale(2.0));
+        assert_eq!(time.advance(0.03125), 1);
+        assert_eq!((time.delta_seconds, time.unscaled_delta_seconds, time.fixed_accumulator), (0.0625, 0.03125, 0.0));
     }
 
     #[test]

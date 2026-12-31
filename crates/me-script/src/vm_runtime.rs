@@ -287,6 +287,8 @@ impl QuickJsVm {
                 let factory = if behavior.is_class { Some(self.script.clone_behavior.as_ref().unwrap().clone().restore(&ctx)?) } else { None };
                 let function = if let SlotArgs::Asset(completion) = callback.args {
                     completion.callback.clone().restore(&ctx)?
+                } else if let SlotArgs::TimerCallback(handler) = callback.args {
+                    handler.clone().restore(&ctx)?
                 } else if let Some(function) = callback.args.named_function() {
                     let has_own = if let Some(factory) = &factory { factory.get::<_, Function>("hasMethod")? }
                         else { self.script.has_own_fn.as_ref().unwrap().clone().restore(&ctx)? };
@@ -315,7 +317,7 @@ impl QuickJsVm {
                     }
                     SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
                     SlotArgs::Lifecycle(Hook::FixedUpdate) => function.call((This(instance), arg, callback.time.fixed_dt))?,
-                    SlotArgs::Lifecycle(_) => function.call((This(instance), arg))?,
+                    SlotArgs::Lifecycle(_) | SlotArgs::TimerCallback(_) => function.call((This(instance), arg))?,
                     SlotArgs::Event(event) => {
                         let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
                         let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;

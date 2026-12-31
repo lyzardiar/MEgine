@@ -394,6 +394,40 @@
             saveInputOverrides: invoke("saveInputOverrides"),
         });
     };
+    const waits = new WeakMap();
+    const waitForSeconds = (seconds, options) => {
+        if (!isFiniteNumber(seconds) || seconds < 0 || seconds > 3600) throw new RangeError("Expected a wait from 0 to 3600 seconds");
+        const wait = freeze({ seconds });
+        waits.set(wait, options?.unscaled === true);
+        return wait;
+    };
+    const scheduleTimer = (token, handler, seconds, repeat, unscaled) => {
+        if (typeof handler !== "function") throw new TypeError("Expected a timer callback");
+        const prototype = getProto(handler);
+        if (prototype === asyncHandlerPrototype || prototype === asyncGeneratorPrototype) throw new TypeError("Timer callbacks must execute synchronously");
+        return call(token, "setCallbackTimer", seconds, (repeat ? 1 : 0) | (unscaled ? 2 : 0), handler);
+    };
+    const startCoroutine = (token, script) => {
+        if (typeof script === "function" && [asyncHandlerPrototype, asyncGeneratorPrototype].includes(getProto(script))) throw new TypeError("Expected a synchronous coroutine");
+        let iterator;
+        let timer = scheduleTimer(token, resume, 0, false, false);
+        if (timer === null) return null;
+        return freeze({ cancel: () => timer !== null && call(0, "cancelTimer", timer) });
+
+        function resume(ctx) {
+            timer = null;
+            iterator ??= typeof script === "function" ? applyAssetHandler(script, this, [ctx]) : script;
+            if (iterator[Symbol.asyncIterator]) throw new TypeError("Expected a synchronous coroutine");
+            const result = iterator.next(ctx);
+            if (result instanceof NativePromise) void applyAssetHandler(promiseThen, result, [undefined, () => {}]);
+            if (typeof result?.done !== "boolean") throw new TypeError("Expected a synchronous coroutine");
+            if (result.done) return;
+            const wait = result.value;
+            if (wait !== undefined && !waits.has(wait)) throw new TypeError("Expected WaitForSeconds or an empty yield");
+            timer = scheduleTimer(0, resume, wait?.seconds ?? 0, false, waits.get(wait) ?? false);
+            if (timer === null) throw new RangeError("Coroutine could not schedule its next turn");
+        }
+    };
     const methods = (token, entity, extras) => {
         const write = (op) => (...args) => {
             const target = args.length === 1 ? entity : args[0];
@@ -536,6 +570,14 @@
                 additive: () => freeze(call(token, "scene.additive")),
                 lastError: () => freeze(call(token, "scene.lastError")),
             }),
+            getTimeScale: () => call(token, "getTimeScale"),
+            setTimeScale: scale => call(token, "setTimeScale", scale),
+            setTimeout: (handler, milliseconds = 0, options) => scheduleTimer(token, handler, isFiniteNumber(milliseconds) ? milliseconds / 1000 : NaN, false, options?.unscaled === true),
+            setInterval: (handler, milliseconds = 1, options) => scheduleTimer(token, handler, isFiniteNumber(milliseconds) ? milliseconds / 1000 : NaN, true, options?.unscaled === true),
+            clearTimeout: id => call(token, "cancelTimer", id),
+            clearInterval: id => call(token, "cancelTimer", id),
+            startCoroutine: script => startCoroutine(token, script),
+            WaitForSeconds: waitForSeconds,
             setCameraFollowTarget,
             snapCameraFollow: (camera = entity) => call(token, "snapCameraFollow", camera),
             setCameraFollowOffset: scopedWrite("setCameraFollowOffset"),
