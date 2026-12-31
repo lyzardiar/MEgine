@@ -6,6 +6,8 @@ pub(crate) mod bridge;
 pub(crate) mod native;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod web;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod web_scope;
 
 pub(crate) const FORMAT_VERSION: u32 = 1;
 pub(crate) const DEFAULT_SCHEMA_VERSION: u32 = 1;

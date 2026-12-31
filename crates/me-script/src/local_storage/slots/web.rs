@@ -9,12 +9,11 @@ use js_sys::{Function, Reflect};
 use std::collections::BTreeSet;
 use wasm_bindgen::{JsCast, JsValue};
 
-const PREFIX: &str = "mengine.save.v1.";
-const PRIMARY_SUFFIX: &str = ".slot";
-const BACKUP_SUFFIX: &str = ".bak";
+use super::web_scope::WebSlotKeys;
 
 struct BrowserStorage {
     target: JsValue,
+    keys: WebSlotKeys,
     get_item: Function,
     set_item: Function,
     remove_item: Function,
@@ -24,6 +23,17 @@ struct BrowserStorage {
 impl BrowserStorage {
     fn open() -> Result<Self, SlotError> {
         let global = js_sys::global();
+        let embedded = Reflect::get(&global, &JsValue::from_str("__MENGINE_SAVE_STORAGE_BASE__")).ok().and_then(|value| value.as_string());
+        let deployment = embedded.or_else(|| {
+            Reflect::get(&global, &JsValue::from_str("location")).ok().and_then(|location| {
+                let protocol = Reflect::get(&location, &JsValue::from_str("protocol")).ok()?.as_string()?;
+                if !matches!(protocol.as_str(), "http:" | "https:") { return None; }
+                let origin = Reflect::get(&location, &JsValue::from_str("origin")).ok()?.as_string()?;
+                let path = Reflect::get(&location, &JsValue::from_str("pathname")).ok()?.as_string()?;
+                Some(format!("{origin}{path}"))
+            })
+        });
+        let keys = WebSlotKeys::new(deployment.as_deref().unwrap_or_default())?;
         let target = Reflect::get(&global, &JsValue::from_str("localStorage"))
             .map_err(|_| SlotError::new("unavailable", "Browser localStorage is unavailable"))?;
         if target.is_undefined() || target.is_null() || !target.is_object() {
@@ -41,6 +51,7 @@ impl BrowserStorage {
             remove_item: method("removeItem")?,
             key: method("key")?,
             target,
+            keys,
         })
     }
 
@@ -89,21 +100,11 @@ fn classify_write_error(error: JsValue) -> SlotError {
     }
 }
 
-fn slot_keys(id: &str) -> (String, String) {
-    (format!("{PREFIX}{id}{PRIMARY_SUFFIX}"), format!("{PREFIX}{id}{BACKUP_SUFFIX}"))
-}
-
-fn is_valid_id(id: &str) -> bool {
-    id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
 fn collect_ids(storage: &BrowserStorage) -> Result<BTreeSet<String>, SlotError> {
     let mut ids = BTreeSet::new();
     for index in 0..storage.length()? {
         let Some(name) = storage.key_at(index)? else { continue; };
-        let Some(rest) = name.strip_prefix(PREFIX) else { continue; };
-        let id = rest.strip_suffix(PRIMARY_SUFFIX).or_else(|| rest.strip_suffix(BACKUP_SUFFIX));
-        if let Some(id) = id.filter(|id| is_valid_id(id)) {
+        if let Some(id) = storage.keys.slot_id(&name) {
             ids.insert(id.to_owned());
         }
     }
@@ -111,7 +112,7 @@ fn collect_ids(storage: &BrowserStorage) -> Result<BTreeSet<String>, SlotError> 
 }
 
 fn load_pair(storage: &BrowserStorage, id: &str, expected_slot: Option<&str>) -> Result<Option<(SlotRecord, bool)>, SlotError> {
-    let (primary, backup) = slot_keys(id);
+    let (primary, backup) = storage.keys.pair(id);
     let mut saw_corrupt = false;
     if let Some(text) = storage.get(&primary)? {
         match decode_and_verify(text.as_bytes(), expected_slot, Some(id)) {
@@ -148,7 +149,7 @@ pub(crate) fn save(mut request: SaveRequest) -> Result<SlotMetadata, SlotError> 
         return Err(SlotError::new("slotLimit", "Maximum number of save slots (64) reached"));
     }
 
-    let (primary, backup) = slot_keys(&id);
+    let (primary, backup) = storage.keys.pair(&id);
     if let Some(prev_text) = storage.get(&primary)? {
         if decode_and_verify(prev_text.as_bytes(), Some(&slot_name), Some(&id)).is_ok() {
             storage.set(&backup, &prev_text)?;
@@ -188,7 +189,7 @@ pub(crate) fn list(include_thumbnail: bool) -> Result<Vec<SlotMetadata>, SlotErr
 pub(crate) fn delete(slot: &str) -> Result<bool, SlotError> {
     validate_slot_name(slot)?;
     let storage = BrowserStorage::open()?;
-    let (primary, backup) = slot_keys(&slot_id(slot));
+    let (primary, backup) = storage.keys.pair(&slot_id(slot));
     let existed = storage.get(&primary)?.is_some() || storage.get(&backup)?.is_some();
     storage.remove(&primary)?;
     storage.remove(&backup)?;
