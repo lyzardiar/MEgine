@@ -86,14 +86,7 @@ fn tracks<B: Backend>(
     manager: &mut AudioManager<B>, asset: &AudioMixerAsset, slots: &BTreeMap<MixerGroupId, usize>, gate: &Arc<RenderGate>, render: &Arc<Mutex<RenderMix>>, control: &Arc<RenderControl>, commands: &MixBatch,
 ) -> (TrackHandle, BTreeMap<MixerGroupId, TrackHandle>) {
     let mut tracks = BTreeMap::<_, TrackHandle>::new();
-    let mut ordered = asset.topological_order().expect("validated mixer graph");
-    // Keep the original Music, Sfx, Ui sibling summation order.
-    ordered.sort_by_key(|&id| {
-        let mut depth = 0;
-        let mut cursor = id;
-        while let Some(parent) = asset.groups[slots[&cursor]].output { depth += 1; cursor = parent; }
-        (depth, AudioBus::ALL.iter().position(|&bus| MixerGroupId::from(bus) == id).unwrap_or(4))
-    });
+    let (ordered, send_delays) = crate::mixer_sends::build_track_order(asset, slots);
     for id in ordered.into_iter().filter(|id| *id != MixerGroupId::MASTER) {
         let slot = slots[&id];
         let parent = asset.groups[slot].output.unwrap();
@@ -102,11 +95,16 @@ fn tracks<B: Backend>(
         let reverb = asset.groups[slot].reverb.map(|target| (target, commands[slot].reverb.map_or(0, |(serial, _)| serial)));
         let echo = asset.groups[slot].echo.map(|target| (target, commands[slot].echo.map_or(0, |(serial, _)| serial)));
         let compressor = asset.groups[slot].compressor.map(|target| (target, commands[slot].compressor.map_or(0, |(serial, _)| serial)));
+        let sends = asset.groups[slot].sends.iter().enumerate().map(|(idx, send)| {
+            (slots[&send.target], send.pre_fader, send_delays[slot][idx], send.level)
+        }).collect();
         let builder = TrackBuilder::new().sound_capacity(128).sub_track_capacity(children)
             .with_effect(LinearGainEffect {
                 gate: gate.clone(), render: render.clone(), control: control.clone(), index: Some(slot), scene_gate: parent == MixerGroupId::MASTER,
                 reader: None, low_pass, reverb, compressor, echo, processing: asset.groups[slot].processing,
+                insert_order: asset.groups[slot].ordered_inserts(),
                 duck_source: asset.groups[slot].processing.ducking.map(|duck| slots[&duck.source]),
+                sends,
             });
         let track = if parent == MixerGroupId::MASTER { manager.add_sub_track(builder) } else { tracks.get_mut(&parent).unwrap().add_sub_track(builder) };
         tracks.insert(id, track.expect("validated mixer track capacity"));
@@ -114,7 +112,7 @@ fn tracks<B: Backend>(
     // Master-direct scene voices sum after the built-in buses, as in the
     // legacy mixer. The main track also receives previews, outside the scene gate.
     let scene = manager.add_sub_track(TrackBuilder::new().sound_capacity(128).sub_track_capacity(0)
-        .with_effect(LinearGainEffect { gate: gate.clone(), render: render.clone(), control: control.clone(), index: None, scene_gate: true, reader: None, low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default(), duck_source: None }))
+        .with_effect(LinearGainEffect { gate: gate.clone(), render: render.clone(), control: control.clone(), index: None, scene_gate: true, reader: None, low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default(), insert_order: Vec::new(), duck_source: None, sends: Vec::new() }))
         .expect("Master direct scene track capacity");
     (scene, tracks)
 }
@@ -129,7 +127,7 @@ impl Mixer {
         let control = resume.map_or_else(|| RenderControl::new(&states, editor_mute), |old| old.control.clone());
         let (writer, reader) = command_writer_and_reader();
         let commands = resume.map_or([GroupCommand::default(); MAX_MIXER_GROUPS], |old| old.commands);
-        let effect = LinearGainEffect { gate: render_gate.clone(), render: render.clone(), control: control.clone(), index: Some(slots[&MixerGroupId::MASTER]), scene_gate: false, reader: Some(reader), low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default(), duck_source: None };
+        let effect = LinearGainEffect { gate: render_gate.clone(), render: render.clone(), control: control.clone(), index: Some(slots[&MixerGroupId::MASTER]), scene_gate: false, reader: Some(reader), low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default(), insert_order: Vec::new(), duck_source: None, sends: Vec::new() };
         let (scene, tracks, output) = if status == AudioDeviceStatus::Hardware {
             let mut manager = Box::new(AudioManager::<CpalBackend>::new(settings(Default::default(), effect)).map_err(|e| e.to_string())?);
             let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render_gate, &render, &control, &commands);
@@ -213,7 +211,7 @@ impl Mixer {
         let slot = self.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
         let old = self.commands[slot];
         let outstanding = self.control.applied(slot) != old.serial;
-        let mut cmd = if outstanding { old } else { GroupCommand { low_pass: old.low_pass, reverb: old.reverb, compressor: old.compressor, echo: old.echo, ..Default::default() } };
+        let mut cmd = if outstanding { old } else { GroupCommand { low_pass: old.low_pass, reverb: old.reverb, compressor: old.compressor, echo: old.echo, send_levels: old.send_levels, ..Default::default() } };
         if cmd.snapshot {
             cmd.volume_frames = frames;
             cmd.mute_frames = frames;
@@ -235,8 +233,8 @@ impl Mixer {
     pub fn queue_states(&mut self, states: [BusState; MAX_MIXER_GROUPS], frames: u64, curve: MixerCurve) {
         let serial = self.next_serial();
         for (slot, state) in states.into_iter().take(self.slots.len()).enumerate() {
-            let GroupCommand { low_pass, reverb, compressor, echo, .. } = self.commands[slot];
-            self.commands[slot] = GroupCommand { serial, volume: Some(state.volume), muted: Some(state.muted), snapshot_frames: frames, curve, snapshot: true, low_pass, reverb, compressor, echo, ..Default::default() };
+            let GroupCommand { low_pass, reverb, compressor, echo, send_levels, .. } = self.commands[slot];
+            self.commands[slot] = GroupCommand { serial, volume: Some(state.volume), muted: Some(state.muted), snapshot_frames: frames, curve, snapshot: true, low_pass, reverb, compressor, echo, send_levels, ..Default::default() };
         }
     }
 
@@ -262,6 +260,21 @@ impl Mixer {
         let serial = self.next_serial();
         self.commands[slot].echo = Some((serial, echo));
         self.asset.groups[slot].echo = Some(echo);
+    }
+
+    pub fn queue_send_level(&mut self, slot: usize, send_index: usize, level: f32) {
+        let serial = self.next_serial();
+        let mut levels = self.commands[slot].send_levels.map_or_else(
+            || {
+                let mut arr = [0.0; me_project::audio_mixer::MAX_MIXER_SENDS_PER_GROUP];
+                for (idx, send) in self.asset.groups[slot].sends.iter().enumerate() { arr[idx] = send.level; }
+                arr
+            },
+            |(_, arr)| arr,
+        );
+        levels[send_index] = level;
+        self.commands[slot].send_levels = Some((serial, levels));
+        self.asset.groups[slot].sends[send_index].level = level;
     }
 
     pub fn author_states(&self) -> [BusState; MAX_MIXER_GROUPS] {

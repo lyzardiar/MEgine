@@ -1,4 +1,4 @@
-use crate::{AudioBus, AudioDeviceStatus, AudioEngine, AudioError, BusState, MixerCurve, MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerGroupRef, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, mixer_graph::Mixer};
+use crate::{AudioBus, AudioDeviceStatus, AudioEngine, AudioError, BusState, MixerCurve, MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerGroupRef, MixerLowPassDef, MixerReverbDef, MixerSendDef, MixerSnapshotId, mixer_graph::Mixer};
 use me_project::audio_mixer::{AudioMixerAsset, AudioMixerLoadState, MAX_MIXER_GROUPS, SceneLoadMixerPolicy, validate_mixer_graph};
 use std::{collections::BTreeSet, path::{Path, PathBuf}};
 
@@ -110,7 +110,7 @@ impl AudioEngine {
         let Some(current) = self.mixer.asset.groups[slot].low_pass else {
             return Err(AudioError::InvalidMixer("mixer group has no low-pass insert".into()));
         };
-        if !(20.0..=20_000.0).contains(&low_pass.cutoff_hz) {
+        if !low_pass.is_valid() {
             return Err(AudioError::InvalidMixer("low-pass cutoff_hz must be in 20..=20000".into()));
         }
         if current != low_pass { self.mixer.queue_low_pass(slot, low_pass); }
@@ -128,7 +128,7 @@ impl AudioEngine {
         let Some(current) = self.mixer.asset.groups[slot].reverb else {
             return Err(AudioError::InvalidMixer("mixer group has no reverb insert".into()));
         };
-        if !(0.0..=1.0).contains(&reverb.wet) || !(0.2..=5.0).contains(&reverb.decay_seconds) {
+        if !reverb.is_valid() {
             return Err(AudioError::InvalidMixer("reverb wet must be in 0..=1 and decay_seconds in 0.2..=5".into()));
         }
         if current != reverb { self.mixer.queue_reverb(slot, reverb); }
@@ -162,10 +162,30 @@ impl AudioEngine {
         let Some(current) = self.mixer.asset.groups[slot].echo else {
             return Err(AudioError::InvalidMixer("mixer group has no echo insert".into()));
         };
-        if !(1.0..=2000.0).contains(&echo.delay_ms) || !(0.0..=0.95).contains(&echo.feedback) || !(0.0..=1.0).contains(&echo.wet) {
+        if !echo.is_valid() {
             return Err(AudioError::InvalidMixer("echo delay_ms must be in 1..=2000, feedback in 0..=0.95 and wet in 0..=1".into()));
         }
         if current != echo { self.mixer.queue_echo(slot, echo); }
+        Ok(())
+    }
+
+    /// Returns the authored sends for a group, including pending live level updates.
+    pub fn mixer_group_sends(&self, id: MixerGroupId) -> Option<&[MixerSendDef]> {
+        Some(&self.mixer.asset.groups[self.mixer.slot(id)?].sends)
+    }
+
+    /// Smoothly updates an existing send's level. Adding or removing sends requires applying a mixer asset.
+    pub fn set_mixer_group_send_level(&mut self, id: MixerGroupId, target: MixerGroupId, level: f32) -> Result<(), AudioError> {
+        let slot = self.mixer.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
+        let Some(index) = self.mixer.asset.groups[slot].sends.iter().position(|send| send.target == target) else {
+            return Err(AudioError::InvalidMixer("mixer group has no send to the specified target".into()));
+        };
+        if !level.is_finite() || !(MixerSendDef::LEVEL.0..=MixerSendDef::LEVEL.1).contains(&level) {
+            return Err(AudioError::InvalidMixer("send level must be in 0..=2".into()));
+        }
+        if self.mixer.asset.groups[slot].sends[index].level != level {
+            self.mixer.queue_send_level(slot, index, level);
+        }
         Ok(())
     }
 

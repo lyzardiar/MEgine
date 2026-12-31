@@ -15,16 +15,9 @@ impl GroupLowPass {
     pub fn new(target: MixerLowPassDef, serial: u64, rate: u32) -> Self {
         Self {
             target, serial, boundary: InsertBoundary::default(), rate, duration: transition_frames(rate),
-            coefficient: InsertRamp::steady(Self::coefficient(target.cutoff_hz, rate)),
+            coefficient: InsertRamp::steady(low_pass_coefficient(target.cutoff_hz, f64::from(rate))),
             enabled: InsertRamp::steady(Self::enabled(target)), history: Frame::ZERO,
         }
-    }
-
-    fn coefficient(cutoff_hz: f32, rate: u32) -> f32 {
-        let rate = f64::from(rate);
-        let cutoff = f64::from(cutoff_hz).min(0.45 * rate);
-        let u = 2.0 * (std::f64::consts::PI * cutoff / rate).sin().powi(2);
-        ((u * (u + 2.0)).sqrt() - u) as f32
     }
 
     fn enabled(target: MixerLowPassDef) -> f32 { if target.bypass { 0.0 } else { 1.0 } }
@@ -39,7 +32,7 @@ impl GroupLowPass {
         if advancing == 0 { return; }
         if let Some((serial, target)) = command && serial > self.serial {
             if target.cutoff_hz != self.target.cutoff_hz {
-                self.coefficient.retarget(Self::coefficient(target.cutoff_hz, self.rate), self.duration);
+                self.coefficient.retarget(low_pass_coefficient(target.cutoff_hz, f64::from(self.rate)), self.duration);
             }
             self.enabled.retarget(Self::enabled(target), self.duration);
             self.target = target;
@@ -59,13 +52,23 @@ impl GroupLowPass {
                 self.history = Frame::ZERO;
             } else {
                 let coefficient = self.coefficient.value(self.duration);
-                self.history = Frame::new(filter(frame.left, self.history.left, coefficient), filter(frame.right, self.history.right, coefficient));
+                self.history = filter_frame(*frame, self.history, coefficient);
                 *frame = if enabled == 1.0 { self.history } else { *frame * (1.0 - enabled) + self.history * enabled };
             }
             self.coefficient.advance();
             self.enabled.advance();
         }
     }
+}
+
+pub(crate) fn low_pass_coefficient(cutoff_hz: f32, rate: f64) -> f32 {
+    let cutoff = f64::from(cutoff_hz).min(0.45 * rate);
+    let u = 2.0 * (std::f64::consts::PI * cutoff / rate).sin().powi(2);
+    ((u * (u + 2.0)).sqrt() - u) as f32
+}
+
+pub(crate) fn filter_frame(sample: Frame, history: Frame, coefficient: f32) -> Frame {
+    Frame::new(filter(sample.left, history.left, coefficient), filter(sample.right, history.right, coefficient))
 }
 
 fn filter(sample: f32, history: f32, coefficient: f32) -> f32 {

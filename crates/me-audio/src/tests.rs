@@ -1,5 +1,9 @@
-use super::*;
+use {self::controlled_voice::voice, super::*};
+mod controlled_voice;
 #[path = "allocation_probe.rs"] pub(crate) mod allocation_probe;
+#[path = "native_codec_tests.rs"] mod native_codecs;
+#[path = "tests_doppler.rs"] mod doppler;
+#[path = "tests_voice_occlusion.rs"] mod voice_occlusion;
 use kira::sound::static_sound::StaticSoundData;
 use me_app::App;
 use me_asset::{AudioClipHeader, AudioPayloadCompression, AudioPayloadEncoding, AudioSeekPoint, AudioSourceFormat};
@@ -81,10 +85,6 @@ fn render(engine: &mut AudioEngine, frames: usize) -> Vec<f32> {
 
 fn peak(output: &[f32]) -> f32 {
     output.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()))
-}
-
-fn voice(engine: &AudioEngine, id: VoiceId) -> VoiceTelemetry {
-    engine.voice_telemetry(id).unwrap()
 }
 
 #[test]
@@ -669,3 +669,5 @@ fn vorbis_crc_damage_releases_and_fades_without_using_a_cursor_as_output() {
 #[path = "mixer_low_pass_tests.rs"] mod mixer_low_pass;
 #[path = "mixer_compressor_tests.rs"] mod mixer_compressor;
 #[path = "mixer_reverb_tests.rs"] mod mixer_reverb;
+#[path = "mixer_sends_tests.rs"] mod mixer_sends;
+#[path = "reverb_zone_tests.rs"] mod reverb_zone;

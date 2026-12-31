@@ -7,7 +7,7 @@ const QUIET: MixerSnapshotId = MixerSnapshotId(me_base::AssetGuid([10; 16]));
 
 fn asset() -> AudioMixerAsset {
     let mut asset = AudioMixerAsset::builtin_default();
-    asset.groups.push(MixerGroupDef { id: WEAPONS, name: "Weapons".into(), output: Some(MixerGroupId::SFX), volume: 0.5, muted: false, reverb: None, low_pass: None, compressor: None, echo: None, processing: Default::default() });
+    asset.groups.push(MixerGroupDef { id: WEAPONS, name: "Weapons".into(), output: Some(MixerGroupId::SFX), volume: 0.5, muted: false, reverb: None, low_pass: None, compressor: None, echo: None, processing: Default::default(), insert_order: None, sends: Vec::new() });
     asset.snapshots.push(MixerSnapshotDef {
         id: COMBAT, name: "Combat".into(), overrides: [
             (WEAPONS, MixerGroupOverride { volume: 1.0, muted: None }),
@@ -36,6 +36,25 @@ fn start(engine: &mut AudioEngine, entity: me_ecs::Entity, name: &str, bus: Audi
 fn assert_stereo(pcm: &[f32], frame: usize, left: f32, right: f32) {
     assert!((pcm[frame * 2] - left).abs() <= 1e-7 && (pcm[frame * 2 + 1] - right).abs() <= 1e-7,
         "frame {frame}: {:?} expected [{left}, {right}]", &pcm[frame * 2..frame * 2 + 2]);
+}
+
+#[test]
+fn mixer_insert_order_output_reassignment_changes_native_path_gain() {
+    let mut config = asset();
+    config.groups.iter_mut().find(|group| group.id == MixerGroupId::MUSIC).unwrap().volume = 0.25;
+    let mix = |config, path| {
+        let mut audio = AudioEngine::new_headless();
+        audio.apply_mixer_asset(config).unwrap();
+        calibrated(&mut audio);
+        let reference = audio.mixer_group(path).unwrap();
+        assert_eq!(reference.id, WEAPONS);
+        let mut world = me_ecs::World::new();
+        start(&mut audio, world.spawn_empty().id(), "left", AudioBus::Sfx, Some(reference));
+        render(&mut audio, 1)
+    };
+    assert_stereo(&mix(config.clone(), "Sfx/Weapons"), 0, 0.25, 0.0);
+    config.groups.iter_mut().find(|group| group.id == WEAPONS).unwrap().output = Some(MixerGroupId::MUSIC);
+    assert_stereo(&mix(config, "Music/Weapons"), 0, 0.0625, 0.0);
 }
 
 #[test]

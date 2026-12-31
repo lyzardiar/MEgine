@@ -1,6 +1,6 @@
-use crate::{PlaybackState, streaming::{StreamReader, pack}};
+use crate::{PlaybackState, streaming::{StreamReader, pack}, voice_occlusion::VoiceLowPass};
 use kira::{Frame, Panning, sound::static_sound::StaticSoundData};
-use std::sync::{Arc, atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}}};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}}};
 
 pub(crate) struct Shared {
     state: AtomicU8,
@@ -17,6 +17,7 @@ pub(crate) struct Shared {
     gain: AtomicU32,
     pan: AtomicU32,
     pitch: AtomicU64,
+    occlusion_cutoff: AtomicU32,
 }
 
 impl Shared {
@@ -26,7 +27,7 @@ impl Shared {
             loops: AtomicU64::new(0), underruns: AtomicU64::new(0),
             corrupted: AtomicBool::new(false), eof: AtomicBool::new(false), finished: AtomicBool::new(false), last: AtomicU64::new(0),
             session_suspended: AtomicBool::new(false),
-            fault_fade_frames: AtomicU32::new(0), stop_fade: AtomicBool::new(false), gain: AtomicU32::new(gain.to_bits()), pan: AtomicU32::new(pan.to_bits()), pitch: AtomicU64::new(pitch.to_bits()),
+            fault_fade_frames: AtomicU32::new(0), stop_fade: AtomicBool::new(false), gain: AtomicU32::new(gain.to_bits()), pan: AtomicU32::new(pan.to_bits()), pitch: AtomicU64::new(pitch.to_bits()), occlusion_cutoff: AtomicU32::new(0),
         }
     }
 
@@ -45,6 +46,8 @@ impl Shared {
 
     pub fn position(&self) -> f64 { f64::from_bits(self.position.load(Acquire)) }
 
+    pub fn set_occlusion_cutoff(&self, cutoff: f32) { self.occlusion_cutoff.store(cutoff.to_bits(), Relaxed); }
+
     pub fn params(&self, gain: f32, pan: f32, pitch: f64) {
         self.gain.store(gain.to_bits(), Relaxed);
         self.pan.store(pan.to_bits(), Relaxed);
@@ -57,6 +60,35 @@ pub(crate) enum Input {
     Stream(StreamReader),
 }
 
+pub(crate) struct GainFade {
+    gain: f32,
+    from: f32,
+    to: f32,
+    seconds: f64,
+    elapsed: f64,
+}
+
+impl Default for GainFade {
+    fn default() -> Self { Self { gain: 1.0, from: 1.0, to: 1.0, seconds: 0.0, elapsed: 0.0 } }
+}
+
+impl GainFade {
+    pub fn schedule(&mut self, from: Option<f32>, to: f32, seconds: f64) {
+        let from = from.unwrap_or(self.gain);
+        let gain = if seconds == 0.0 { to } else { from };
+        *self = Self { gain, from, to, seconds, elapsed: 0.0 };
+    }
+
+    fn advance(&mut self, dt: f64) -> f32 {
+        let gain = self.gain;
+        if self.elapsed < self.seconds {
+            self.elapsed = (self.elapsed + dt).min(self.seconds);
+            self.gain = self.from + (self.to - self.from) * (self.elapsed / self.seconds) as f32;
+        }
+        gain
+    }
+}
+
 pub(crate) struct VoiceSound {
     pub shared: Arc<Shared>,
     pub input: Input,
@@ -65,16 +97,18 @@ pub(crate) struct VoiceSound {
     pub region: Option<[u64; 2]>,
     pub initial: (f32, f32, f64),
     pub crossfade: Option<Frame>,
+    pub gain_fade: Arc<Mutex<GainFade>>,
 }
 
 impl VoiceSound {
     pub fn into_render(self) -> RenderSound {
         let position = self.shared.position();
+        let fade_gain = self.gain_fade.lock().unwrap().gain;
         RenderSound {
             cursor: position.floor() as u64, fraction: position.fract(), source: self,
             previous: None, last: Frame::ZERO, state: PlaybackState::Playing,
             fade_left: 0, fade_total: 0, recovery: 64, failed: false,
-            params: None, param_frames: 0, target: (0.0, 0.0, 0.0),
+            params: None, param_frames: 0, target: (0.0, 0.0, 0.0), fade_gain, low_pass: None,
         }
     }
 }
@@ -93,6 +127,8 @@ pub(crate) struct RenderSound {
     params: Option<(f32, f32, f64)>,
     param_frames: usize,
     target: (f32, f32, f64),
+    fade_gain: f32,
+    low_pass: Option<VoiceLowPass>,
 }
 
 impl RenderSound {
@@ -186,12 +222,18 @@ impl RenderSound {
 
 impl RenderSound {
     pub fn process(&mut self, out: &mut [Frame], dt: f64) {
+        let gain_fade = self.source.gain_fade.clone();
+        // A control call can overlap this block. Keep the previous gain until the next block.
+        let mut gain_fade = gain_fade.try_lock().ok();
         let shared = &self.source.shared;
         let target = (f32::from_bits(shared.gain.load(Relaxed)), f32::from_bits(shared.pan.load(Relaxed)), f64::from_bits(shared.pitch.load(Relaxed)));
         if self.target != target {
             self.target = target;
             self.param_frames = (0.010 / dt).round().max(1.0) as usize;
         }
+        let cutoff = f32::from_bits(shared.occlusion_cutoff.load(Relaxed));
+        if cutoff > 0.0 && self.low_pass.is_none() { self.low_pass = Some(VoiceLowPass::new(cutoff, dt, self.params.is_none())); }
+        if let Some(low_pass) = &mut self.low_pass { low_pass.update(cutoff, dt); }
         let mut params = self.params.unwrap_or(self.source.initial);
         for out in out {
             if self.source.shared.finished.load(Relaxed) { *out = Frame::ZERO; continue; }
@@ -203,9 +245,11 @@ impl RenderSound {
                 self.param_frames -= 1;
             }
             let (gain, pan, pitch) = params;
-            let frame = self.render(dt, dt * f64::from(self.source.rate) * pitch);
+            let mut frame = self.render(dt, dt * f64::from(self.source.rate) * pitch);
             if self.state == PlaybackState::Playing && !self.failed {
-                let mut frame = frame.panned(Panning(pan)) * gain;
+                if let Some(fade) = gain_fade.as_deref_mut() { self.fade_gain = fade.advance(dt); }
+                if let Some(low_pass) = &mut self.low_pass { frame = low_pass.process(frame); }
+                let mut frame = frame.panned(Panning(pan)) * (gain * self.fade_gain);
                 if let Some(previous) = self.source.crossfade {
                     if self.fade_total != 32 { self.fade(32); }
                     self.fade_left -= 1;
@@ -219,6 +263,7 @@ impl RenderSound {
                 *out = frame;
             }
         }
+        if self.low_pass.as_ref().is_some_and(VoiceLowPass::bypassed) { self.low_pass = None; }
         self.params = Some(params);
         self.publish();
     }

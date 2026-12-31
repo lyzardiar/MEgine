@@ -1,9 +1,9 @@
 use crate::{Frame, headless_backend::MIX_BLOCK, mixer_insert::InsertBoundary};
-use me_project::audio_mixer::{MixerDuckingDef, MixerFilterDef, MixerProcessingDef};
+use me_project::audio_mixer::{MixerDuckingDef, MixerFilterDef, MixerInsert, MixerProcessingDef};
 
 pub(crate) struct GroupFilters {
     filters: [Option<Biquad>; 5],
-    boundary: InsertBoundary,
+    boundaries: [InsertBoundary; 3],
 }
 
 impl GroupFilters {
@@ -17,14 +17,21 @@ impl GroupFilters {
                 if band.gain_db != 0.0 { *filter = Some(Biquad::new(band.frequency_hz, band.q, Kind::Peak(band.gain_db), rate)); }
             }
         }
-        Self { filters, boundary: InsertBoundary::default() }
+        Self { filters, boundaries: [InsertBoundary::default(); 3] }
     }
 
-    pub fn process(&mut self, frames: &mut [Frame], advancing: usize, boundary: InsertBoundary) {
+    pub fn process(&mut self, insert: MixerInsert, frames: &mut [Frame], advancing: usize, boundary: InsertBoundary) {
+        let (slot, filters) = match insert {
+            MixerInsert::HighPass => (0, &mut self.filters[..1]),
+            MixerInsert::BandPass => (1, &mut self.filters[1..2]),
+            MixerInsert::Eq => (2, &mut self.filters[2..]),
+            _ => unreachable!("invalid filter insert"),
+        };
+        if filters.iter().all(Option::is_none) { return; }
         if advancing == 0 { frames.fill(Frame::ZERO); return; }
-        let reset = self.boundary != boundary;
-        self.boundary = boundary;
-        for filter in self.filters.iter_mut().flatten() {
+        let reset = self.boundaries[slot] != boundary;
+        self.boundaries[slot] = boundary;
+        for filter in filters.iter_mut().flatten() {
             if reset { filter.history = [[0.0; 2]; 2]; }
             for frame in &mut frames[..advancing] { *frame = filter.process(*frame); }
         }

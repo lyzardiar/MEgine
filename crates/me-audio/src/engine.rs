@@ -56,6 +56,7 @@ impl AudioEngine {
             ordinal: 0, totals: Default::default(), carry: 0.0, policy: Default::default(),
             session: AudioSessionMode::Edit, session_paused: false, session_stepping: false, awake: HashSet::new(),
             listener: Default::default(), warned_listeners: HashSet::new(), warned_no_listener: false, record_ids: HashMap::new(), device_loss: false, commands: HashMap::new(), inactive_scratch: Vec::new(), last_app_frame: 0, mock_capture_limit: 0,
+            reverb_zones: Vec::new(), effective_reverb: Default::default(), reverb_zone_target: None,
         }
     }
 

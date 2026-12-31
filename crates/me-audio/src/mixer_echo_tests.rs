@@ -15,7 +15,7 @@ fn group(asset: &mut AudioMixerAsset, id: MixerGroupId) -> &mut MixerGroupDef {
 fn graph(id: MixerGroupId, echo: Option<MixerEchoDef>) -> AudioMixerAsset {
     let mut asset = AudioMixerAsset::builtin_default();
     for (id, name) in [(A, "A"), (B, "B")] {
-        asset.groups.push(MixerGroupDef { id, name: name.into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None, low_pass: None, echo: None, compressor: None, processing: Default::default() });
+        asset.groups.push(MixerGroupDef { id, name: name.into(), output: Some(MixerGroupId::SFX), volume: 1.0, muted: false, reverb: None, low_pass: None, echo: None, compressor: None, processing: Default::default(), insert_order: None, sends: Vec::new() });
     }
     group(&mut asset, id).echo = echo;
     asset.snapshots.push(MixerSnapshotDef { id: ALT, name: "Alt".into(), overrides: Default::default() });
@@ -49,6 +49,29 @@ fn stereo(pcm: &[f32], left: &[f64]) {
         sample(frame[0], expected, n);
         sample(frame[1], 0.0, n);
     }
+}
+
+#[test]
+fn mixer_insert_order_changes_native_pcm_and_preserves_legacy_order() {
+    use me_project::{StagingDir, audio_mixer::{MixerInsert, PROJECT_AUDIO_MIXER_REL_PATH}};
+    let mut asset = graph(A, Some(FULL));
+    group(&mut asset, A).compressor = Some(MixerCompressorDef { threshold_db: -24.0, ratio: 4.0, attack_ms: 0.1, release_ms: 50.0, bypass: false });
+    let stage = StagingDir::new(&std::env::temp_dir()).unwrap();
+    asset.save(stage.path()).unwrap();
+    let source = std::fs::read_to_string(stage.path().join(PROJECT_AUDIO_MIXER_REL_PATH)).unwrap();
+    let legacy = AudioMixerAsset::from_ron(&source.replacen("schema_version: 8", "schema_version: 6", 1)).unwrap();
+    let mix = |asset| {
+        let mut audio = engine(asset);
+        play(&mut audio, AudioBus::Sfx, Some(A), vec![Frame::new(0.75, 0.375); 1_440]);
+        render(&mut audio, 2_400)
+    };
+    let original = mix(legacy);
+    group(&mut asset, A).insert_order = Some(vec![MixerInsert::Echo, MixerInsert::Compressor]);
+    assert_eq!(original.iter().map(|sample| sample.to_bits()).collect::<Vec<_>>(), mix(asset.clone()).iter().map(|sample| sample.to_bits()).collect::<Vec<_>>());
+
+    group(&mut asset, A).insert_order = Some(vec![MixerInsert::Compressor, MixerInsert::Echo]);
+    let reordered = mix(asset);
+    assert!(original.iter().zip(reordered).skip(1_920).any(|(left, right)| (left - right).abs() > 0.01));
 }
 
 #[test]

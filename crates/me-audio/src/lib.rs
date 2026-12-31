@@ -19,9 +19,12 @@ mod mixer_insert;
 mod mixer_compressor;
 #[cfg(feature = "native-audio")]
 mod mixer_low_pass;
+#[cfg(feature = "native-audio")]
 mod mixer_processing;
 #[cfg(feature = "native-audio")]
 mod mixer_reverb;
+#[cfg(feature = "native-audio")]
+mod mixer_sends;
 #[cfg(feature = "native-audio")]
 mod mixer_session;
 #[cfg(feature = "native-audio")]
@@ -32,6 +35,7 @@ mod ogg_input;
 mod render_sound;
 #[cfg(feature = "native-audio")]
 mod residency;
+mod reverb_zone;
 #[cfg(feature = "native-audio")]
 mod scene;
 #[cfg(feature = "native-audio")]
@@ -40,6 +44,8 @@ mod streaming;
 mod voice;
 #[cfg(feature = "native-audio")]
 mod voice_routing;
+#[cfg(feature = "native-audio")]
+mod voice_occlusion;
 #[cfg(feature = "native-audio")]
 mod vorbis;
 
@@ -50,7 +56,8 @@ pub use kira::Frame;
 pub use me_asset::AudioLoadType;
 #[cfg(feature = "native-audio")]
 pub use headless_backend::{HeadlessAudioBackend, MOCK_SAMPLE_RATE};
-pub use me_project::audio_mixer::{MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerGroupRef, MixerLowPassDef, MixerReverbDef, MixerSnapshotId};
+pub use me_project::audio_mixer::{MAX_MIXER_SENDS_PER_GROUP, MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerGroupRef, MixerLowPassDef, MixerReverbDef, MixerSendDef, MixerSnapshotId};
+pub use reverb_zone::{AudioReverbZone, AudioReverbZoneDef, MAX_REVERB_ZONE_DECAY_SECONDS, MIN_REVERB_ZONE_DECAY_SECONDS, ResolvedReverbZone, ReverbZonePreset, evaluate_reverb_zones};
 #[cfg(feature = "native-audio")]
 pub use mixer_graph::AudioDeviceStatus;
 #[cfg(feature = "native-audio")]
@@ -63,7 +70,9 @@ pub use scene::{AudioPlugin, AudioVoiceCommand, ExternalHeadlessAudioClock, List
 #[cfg(feature = "native-audio")]
 pub use streaming::{COMPRESSED_SLOT_BUDGET_BYTES, STREAM_CHUNK_FRAMES, STREAM_POOL_BUDGET_BYTES, STREAM_READAHEAD_BYTES, STREAM_RING_CAPACITY_FRAMES, STREAM_SLOT_BUDGET_BYTES, STREAM_VOICE_LIMIT};
 #[cfg(feature = "native-audio")]
-pub use voice::{AudioEngine, AudioStats, VOICE_LIMIT};
+pub use voice::{AudioEngine, AudioStats, VOICE_LIMIT, VoiceSpatial};
+#[cfg(feature = "native-audio")]
+pub use voice_occlusion::VoiceOcclusion;
 
 #[cfg(not(feature = "native-audio"))]
 pub mod stub {
@@ -158,6 +167,12 @@ pub enum AudioError {
     ClipNotFound(String),
     #[error("audio playback failed: {0}")]
     PlayFailed(String),
+    #[error("audio voice {0:?} is no longer active")]
+    InvalidVoice(VoiceId),
+    #[error("invalid audio voice parameter: {0}")]
+    InvalidVoiceParameter(&'static str),
+    #[error("unsupported audio voice operation: {0}")]
+    UnsupportedVoiceOperation(&'static str),
     #[error("audio clip `{clip_id}` is not registered")]
     AssetNotLoaded { clip_id: String },
     #[error("unsupported audio clip `{clip_id}`: {detail}")]

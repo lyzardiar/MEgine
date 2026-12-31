@@ -1,14 +1,37 @@
 use crate::{
     AudioBus, AudioClipRef, AudioError, AudioSessionMode, AudioSource, BuiltInAudioClip,
-    MixerGroupId, MixerGroupRef, PlaybackState, VoiceId, VoiceLimitPolicy, VoiceParams, VoiceTelemetry, sanitize_pitch,
-    mixer_graph::Mixer, voice_routing::ActiveRoute, render_sound::{Input, Shared, VoiceSound},
+    ListenerTelemetry, MixerGroupId, MixerGroupRef, PlaybackState, VoiceId, VoiceLimitPolicy, VoiceParams, VoiceTelemetry, sanitize_pitch,
+    mixer_graph::Mixer, voice_routing::ActiveRoute, render_sound::{GainFade, Input, Shared, VoiceSound},
     residency::{Clip, Residency, StaticKey}, streaming::{STREAM_VOICE_LIMIT, StreamLease, StreamPool, unpack},
+    voice_occlusion::{Occlusion, VoiceOcclusion},
 };
 use kira::{Frame, sound::static_sound::StaticSoundData};
+use me_base::Vec3;
 use me_ecs::Entity;
 use std::{cmp::Reverse, collections::{HashMap, HashSet, VecDeque}, sync::{Arc, Mutex, atomic::Ordering::{Acquire, Relaxed}}};
 
+mod control;
+#[path = "motion.rs"] mod motion;
+use motion::Doppler;
+
 pub const VOICE_LIMIT: usize = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VoiceSpatial {
+    pub position: Vec3,
+    pub min_distance: f32,
+    pub max_distance: f32,
+}
+
+impl VoiceSpatial {
+    fn validate(self) -> Result<(), AudioError> {
+        if !self.position.is_finite() { return Err(AudioError::InvalidVoiceParameter("spatial position")); }
+        if !self.min_distance.is_finite() || !self.max_distance.is_finite() || self.min_distance <= 0.0 || self.max_distance <= self.min_distance {
+            return Err(AudioError::InvalidVoiceParameter("spatial distances"));
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Owner { Detached, Entity(Entity), Preview }
@@ -26,6 +49,10 @@ pub(crate) struct Voice {
     control: Option<VoiceControl>,
     clip: Clip,
     params: VoiceParams,
+    spatial: Option<VoiceSpatial>,
+    doppler: Option<Doppler>,
+    occlusion: Option<Occlusion>,
+    gain_fade: Arc<Mutex<GainFade>>,
     shared: Arc<Shared>,
     stream: Option<StreamLease>,
     route: ActiveRoute,
@@ -84,6 +111,9 @@ pub struct AudioEngine {
     pub(crate) inactive_scratch: Vec<Entity>,
     pub(crate) last_app_frame: u64,
     pub(crate) mock_capture_limit: usize,
+    pub(crate) reverb_zones: Vec<crate::reverb_zone::AudioReverbZoneDef>,
+    pub(crate) effective_reverb: crate::reverb_zone::ResolvedReverbZone,
+    pub(crate) reverb_zone_target: Option<MixerGroupId>,
 }
 
 impl AudioEngine {
@@ -110,12 +140,12 @@ impl AudioEngine {
 
     pub fn play_clip(&mut self, id: &str, linear_gain: f32, pan: f32, pitch: f64) -> Result<(), AudioError> {
         let clip = self.resolve_named(id, false)?;
-        self.play(Owner::Detached, clip, VoiceParams { volume: linear_gain, pan, pitch, ..Default::default() }, None).map(|_| ())
+        self.play(Owner::Detached, clip, VoiceParams { volume: linear_gain, pan, pitch, ..Default::default() }, None, None).map(|_| ())
     }
 
     pub fn play_ref(&mut self, clip: &AudioClipRef, params: VoiceParams) -> Result<VoiceId, AudioError> {
         let clip = self.resolve(clip, "")?;
-        self.play(Owner::Detached, clip, params, None)
+        self.play(Owner::Detached, clip, params, None, None)
     }
 
     pub fn play_preview(&mut self, clip: &AudioClipRef, params: VoiceParams) -> Result<VoiceId, AudioError> {
@@ -132,7 +162,7 @@ impl AudioEngine {
         if self.session != AudioSessionMode::Edit { return Err(AudioError::InvalidSession); }
         params.bus = AudioBus::Master;
         let clip = self.resolve(clip, "")?;
-        self.play(Owner::Preview, clip, params, binding)
+        self.play(Owner::Preview, clip, params, binding, None)
     }
 
     /// Apply source changes to the current mixer-routed preview without restarting playback.
@@ -170,50 +200,16 @@ impl AudioEngine {
         let params = VoiceParams {
             looping: false, loop_region: None, ..VoiceParams::from_source(source, gain, 0.0)
         };
-        self.play(Owner::Detached, clip, params, source.output_group.clone())
-    }
-
-    /// Look up an independently controlled 2D source. At most VOICE_LIMIT
-    /// entries are inspected. Finished or stolen voices need no separate map.
-    pub fn controlled_voice(&self, owner: &std::sync::Weak<()>, slot: u32) -> Option<(VoiceId, PlaybackState)> {
-        self.voices.iter().find_map(|(&id, voice)| {
-            let control = voice.control.as_ref()?;
-            (control.slot == slot && control.owner.ptr_eq(owner) && owner.strong_count() != 0)
-                .then(|| (id, voice.shared.state()))
-        })
-    }
-
-    pub fn play_controlled_2d(&mut self, owner: &std::sync::Weak<()>, slot: u32, source: &AudioSource,
-                              volume: f32, looping: bool) -> Result<(), AudioError> {
-        if owner.strong_count() == 0 { return Ok(()); }
-        let clip = self.resolve(&source.clip, &source.clip_id)?;
-        if let Some((id, _)) = self.controlled_voice(owner, slot) { self.stop_voice(id); }
-        let source_gain = crate::sanitize_gain(source.volume);
-        let gain = source_gain * volume.clamp(0.0, 1.0);
-        let params = VoiceParams {
-            looping, loop_region: None, ..VoiceParams::from_source(source, gain, 0.0)
-        };
-        let id = self.play(Owner::Detached, clip, params, source.output_group.clone())?;
-        self.voices.get_mut(&id).expect("just played").control = Some(VoiceControl {
-            owner: owner.clone(), slot, source_gain,
-        });
-        Ok(())
-    }
-
-    pub fn update_controlled_2d(&mut self, id: VoiceId, volume: f32, looping: bool) -> Result<(), AudioError> {
-        let Some(voice) = self.voices.get(&id) else { return Ok(()); };
-        let Some(control) = voice.control.as_ref() else { return Ok(()); };
-        let volume = control.source_gain * volume.clamp(0.0, 1.0);
-        self.update_voice(id, VoiceParams { volume, looping, ..voice.params })
+        self.play(Owner::Detached, clip, params, source.output_group.clone(), None)
     }
 
     pub fn play_entity_voice(&mut self, entity: Entity, source: &AudioSource, gain: f32, pan: f32) -> Result<VoiceId, AudioError> {
         self.stop_entity_voice(entity);
         let clip = self.resolve(&source.clip, &source.clip_id)?;
-        self.play(Owner::Entity(entity), clip, VoiceParams::from_source(source, gain, pan), source.output_group.clone())
+        self.play(Owner::Entity(entity), clip, VoiceParams::from_source(source, gain, pan), source.output_group.clone(), None)
     }
 
-    fn play(&mut self, owner: Owner, clip: Clip, params: VoiceParams, binding: Option<MixerGroupRef>) -> Result<VoiceId, AudioError> {
+    fn play(&mut self, owner: Owner, clip: Clip, params: VoiceParams, binding: Option<MixerGroupRef>, spatial: Option<VoiceSpatial>) -> Result<VoiceId, AudioError> {
         self.reap_finished();
         let params = params.sanitized();
         if clip.frames() == 0 || clip.sample_rate() == 0 { return Err(AudioError::UnsupportedFormat { clip_id: "static".into(), detail: "empty clip or zero rate".into() }); }
@@ -221,7 +217,7 @@ impl AudioEngine {
         let id = VoiceId(self.ordinal.wrapping_add(1));
         let paused = owner != Owner::Preview && self.session_paused && (!self.session_stepping || !self.is_headless());
         let position = if paused { PlaybackState::Paused } else { PlaybackState::Playing };
-        let mut voice = self.start_voice(owner, clip, params, binding, Restart { state: position, ..Default::default() })?;
+        let mut voice = self.start_voice(owner, clip, params, binding, Restart { state: position, spatial, ..Default::default() })?;
         voice.set_session_suspended(paused);
         self.ordinal = id.0;
         self.totals.played_count += 1;
@@ -264,7 +260,11 @@ impl AudioEngine {
         if let Some([start, end]) = params.loop_region.filter(|_| params.looping) {
             if start >= end.min(clip.frames()) { tracing::warn!(start, end, frames = clip.frames(), "invalid audio loop range; using the entire clip"); }
         }
-        let shared = Arc::new(Shared::new(restart.state, restart.position, params.volume, params.pan, params.pitch));
+        let (mut gain, pan) = mix_voice(params, restart.spatial, &self.listener);
+        if let Some(occlusion) = restart.occlusion { gain *= occlusion.gain(); }
+        let pitch = effective_pitch(params.pitch, restart.doppler.as_ref());
+        let shared = Arc::new(Shared::new(restart.state, restart.position, gain, pan, pitch));
+        if let Some(occlusion) = restart.occlusion { shared.set_occlusion_cutoff(occlusion.cutoff()); }
         shared.loops.store(restart.loops, Relaxed);
         shared.underruns.store(restart.underruns, Relaxed);
         let (input, stream) = match &clip {
@@ -274,7 +274,8 @@ impl AudioEngine {
                 (Input::Stream(reader), Some(lease))
             }
         };
-        let sound = VoiceSound { shared: shared.clone(), input, rate: clip.sample_rate(), total: clip.frames(), region, initial: (params.volume, params.pan, params.pitch), crossfade: restart.crossfade };
+        let gain_fade = restart.gain_fade.unwrap_or_default();
+        let sound = VoiceSound { shared: shared.clone(), input, rate: clip.sample_rate(), total: clip.frames(), region, initial: (gain, pan, pitch), crossfade: restart.crossfade, gain_fade: gain_fade.clone() };
         let pcm = Arc::new(Mutex::new(sound.into_render()));
         let group = self.resolve_source_group(params.bus, binding.as_ref());
         let direct_preview = owner == Owner::Preview && binding.is_none();
@@ -283,7 +284,7 @@ impl AudioEngine {
             if let Some(stream) = stream { self.streams.close(stream); }
             return Err(error);
         }
-        Ok(Voice { owner, control: None, clip, params, shared, stream, route, paused_by_editor_session: false })
+        Ok(Voice { owner, control: None, clip, params, spatial: restart.spatial, doppler: restart.doppler, occlusion: restart.occlusion, gain_fade, shared, stream, route, paused_by_editor_session: false })
     }
 
     pub fn pause_voice(&mut self, id: VoiceId) {
@@ -291,7 +292,7 @@ impl AudioEngine {
         if let Some(voice) = self.voices.get_mut(&id) {
             if voice.shared.state() == PlaybackState::Playing || session_paused {
                 voice.set_session_suspended(false);
-                voice.pause();
+                voice.pause(&self.listener);
             }
         }
     }
@@ -383,24 +384,25 @@ impl AudioEngine {
         if params.region(total) != voice.params.region(total) {
             if !same_binding { voice.route.binding = binding.cloned(); }
             let state = voice.shared.state();
-            let position = normalize_position(voice.shared.position() as u64, total, params.region(total)).unwrap_or(0);
-            return self.rebind(id, position as f64, params, state, true);
+            let position = voice.shared.position();
+            let position = normalize_position(position as u64, total, params.region(total)).map_or(0.0, |frame| frame as f64 + position.fract());
+            return self.rebind(id, position, params, state, true);
         }
         if voice.route.group != group { voice.route.select(&mut self.mixer, group, 240)?; }
         if !same_binding { voice.route.binding = binding.cloned(); }
         if (params.volume - voice.params.volume).abs() <= 0.0001 { params.volume = voice.params.volume; }
         if (params.pan - voice.params.pan).abs() <= 0.0001 { params.pan = voice.params.pan; }
         if (params.pitch - voice.params.pitch).abs() <= 0.00001 { params.pitch = voice.params.pitch; }
-        if (params.volume, params.pan, params.pitch) != (voice.params.volume, voice.params.pan, voice.params.pitch) {
-            voice.shared.params(params.volume, params.pan, params.pitch);
-        }
+        let changed = (params.volume, params.pan, params.pitch) != (voice.params.volume, voice.params.pan, voice.params.pitch);
         voice.params = params;
+        if changed { voice.sync_params(&self.listener); }
         Ok(())
     }
 
     fn rebind(&mut self, id: VoiceId, position: f64, params: VoiceParams, state: PlaybackState, crossfade: bool) -> Result<(), AudioError> {
         let (old, telemetry) = self.remove_voice(id, false, false).unwrap();
-        let mut restart = Restart { position, state, loops: telemetry.loop_count, underruns: telemetry.underrun_count, crossfade: None };
+        let mut restart = Restart { position, state, spatial: old.spatial, doppler: old.doppler, occlusion: old.occlusion, gain_fade: Some(old.gain_fade),
+            loops: telemetry.loop_count, underruns: telemetry.underrun_count, crossfade: None };
         if crossfade && state == PlaybackState::Playing { restart.crossfade = Some(unpack(old.shared.last.load(Acquire))); }
         match self.start_voice(old.owner, old.clip, params, old.route.binding, restart) {
             Ok(mut voice) => {
@@ -456,10 +458,7 @@ impl AudioEngine {
     }
 
     pub(crate) fn reap_finished(&mut self) {
-        let ids: Vec<_> = self.voices.iter().filter(|(_, voice)| {
-            voice.shared.state() == PlaybackState::Stopped ||
-                voice.control.as_ref().is_some_and(|control| control.owner.strong_count() == 0)
-        }).map(|(id, _)| *id).collect();
+        let ids: Vec<_> = self.voices.iter().filter(|(_, voice)| !voice.is_active()).map(|(id, _)| *id).collect();
         for id in ids { self.remove_voice(id, false, true); }
     }
 
@@ -494,6 +493,16 @@ impl AudioEngine {
 }
 
 impl Voice {
+    fn is_active(&self) -> bool {
+        self.state() != PlaybackState::Stopped && self.control.as_ref().is_none_or(|control| control.owner.strong_count() != 0)
+    }
+
+    fn sync_params(&self, listener: &ListenerTelemetry) {
+        let (gain, pan) = mix_voice(self.params, self.spatial, listener);
+        self.shared.params(gain * self.occlusion.map_or(1.0, Occlusion::gain), pan, effective_pitch(self.params.pitch, self.doppler.as_ref()));
+        self.shared.set_occlusion_cutoff(self.occlusion.map_or(0.0, Occlusion::cutoff));
+    }
+
     pub(crate) fn resident_clip(&self) -> &Clip { &self.clip }
     pub(crate) fn reserved_stream_bytes(&self) -> usize { self.stream.as_ref().map_or(0, StreamLease::reserved_bytes) }
 
@@ -502,8 +511,9 @@ impl Voice {
         self.shared.session_suspended.store(suspended, std::sync::atomic::Ordering::Release);
     }
 
-    pub(crate) fn pause(&self) {
+    pub(crate) fn pause(&mut self, listener: &ListenerTelemetry) {
         if self.shared.state() == PlaybackState::Playing {
+            if self.doppler.as_mut().is_some_and(Doppler::reset) { self.sync_params(listener); }
             self.shared.set_state(PlaybackState::Paused);
             if let Some(stream) = &self.stream { stream.pause_barrier(); }
         }
@@ -542,9 +552,24 @@ impl Voice {
 struct Restart {
     position: f64,
     state: PlaybackState,
+    spatial: Option<VoiceSpatial>,
+    doppler: Option<Doppler>,
+    occlusion: Option<Occlusion>,
+    gain_fade: Option<Arc<Mutex<GainFade>>>,
     loops: u64,
     underruns: u64,
     crossfade: Option<Frame>,
+}
+
+fn mix_voice(params: VoiceParams, spatial: Option<VoiceSpatial>, listener: &ListenerTelemetry) -> (f32, f32) {
+    let Some(spatial) = spatial else { return (params.volume, params.pan); };
+    let (gain, pan) = crate::evaluate_source_spatial(listener.position, listener.right, spatial.position, spatial.min_distance, spatial.max_distance);
+    let gain = gain * params.volume;
+    (if crate::linear_to_decibels(gain) <= -60.0 { 0.0 } else { gain }, pan)
+}
+
+fn effective_pitch(base: f64, doppler: Option<&Doppler>) -> f64 {
+    doppler.map_or(base, |motion| sanitize_pitch(base * motion.ratio))
 }
 
 fn normalize_position(frame: u64, total: u64, region: Option<[u64; 2]>) -> Option<u64> {

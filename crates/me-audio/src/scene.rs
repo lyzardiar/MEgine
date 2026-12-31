@@ -1,6 +1,6 @@
 use crate::{
     AudioBus, AudioDeviceStatus, AudioEngine, AudioError, AudioSessionMode, AudioSource, AudioListener, BusState, BusTelemetry,
-    ListenerCandidate, ListenerFrame, PlaybackState, VoiceParams,
+    ListenerCandidate, ListenerFrame, MixerGroupId, PlaybackState, VoiceParams,
     mixer_graph::Mixer, mixer_snapshot::duration_frames, resolve_active_listener, sanitize_gain,
 };
 use me_app::{App, Plugin, Stage, Time};
@@ -100,6 +100,47 @@ impl AudioEngine {
     pub fn session_paused(&self) -> bool { self.session_paused }
     pub fn listener_telemetry(&self) -> &ListenerTelemetry { &self.listener }
 
+    /// Replace the active 3D reverb zones evaluated against the listener position.
+    pub fn set_reverb_zones(&mut self, zones: Vec<crate::reverb_zone::AudioReverbZoneDef>) -> Result<(), AudioError> {
+        for zone in &zones { zone.validate()?; }
+        self.reverb_zones = zones;
+        self.refresh_reverb_zone();
+        Ok(())
+    }
+
+    pub fn clear_reverb_zones(&mut self) {
+        self.reverb_zones.clear();
+        self.refresh_reverb_zone();
+    }
+
+    pub fn reverb_zones(&self) -> &[crate::reverb_zone::AudioReverbZoneDef] { &self.reverb_zones }
+
+    /// Designate a mixer group whose existing reverb insert tracks the resolved spatial reverb zone.
+    pub fn set_reverb_zone_target_group(&mut self, group: Option<MixerGroupId>) -> Result<(), AudioError> {
+        if let Some(id) = group && self.mixer.slot(id).is_none() {
+            return Err(AudioError::MixerGroupNotFound(id));
+        }
+        self.reverb_zone_target = group;
+        self.refresh_reverb_zone();
+        Ok(())
+    }
+
+    pub fn reverb_zone_target_group(&self) -> Option<MixerGroupId> { self.reverb_zone_target }
+
+    pub fn effective_reverb_zone(&self) -> crate::reverb_zone::ResolvedReverbZone { self.effective_reverb }
+
+    pub(crate) fn refresh_reverb_zone(&mut self) {
+        let pos = self.listener.position;
+        self.effective_reverb = crate::reverb_zone::evaluate_reverb_zones([pos.x, pos.y, pos.z], &self.reverb_zones);
+        let Some(target_id) = self.reverb_zone_target else { return; };
+        let Some(slot) = self.mixer.slot(target_id) else { return; };
+        let Some(current) = self.mixer.asset.groups[slot].reverb else { return; };
+        let next = self.effective_reverb.as_mixer_reverb(current.bypass);
+        if current != next {
+            self.mixer.queue_reverb(slot, next);
+        }
+    }
+
     /// Legacy identity override for hosts without scene record components.
     pub fn set_listener_record_id(&mut self, entity: Entity, record_id: u64) { self.record_ids.insert(entity, record_id); }
 
@@ -134,7 +175,7 @@ impl AudioEngine {
         self.mixer.set_paused(true);
         for voice in self.voices.values_mut().filter(|voice| !voice.preview() && voice.state() == PlaybackState::Playing) {
             voice.set_session_suspended(true);
-            voice.pause();
+            voice.pause(&self.listener);
         }
     }
 
@@ -164,7 +205,7 @@ impl AudioEngine {
         self.mixer.set_paused(true);
         for voice in self.voices.values_mut().filter(|voice| !voice.preview() && voice.state() == PlaybackState::Playing) {
             voice.set_session_suspended(true);
-            voice.pause();
+            voice.pause(&self.listener);
         }
     }
 
@@ -223,7 +264,12 @@ fn update_listener(audio: &mut AudioEngine, listener: ListenerTelemetry) {
             tracing::warn!(record_ids = ?listener.conflict_record_ids, "MultipleActiveListeners");
         }
     }
+    let moved = audio.listener.position != listener.position || audio.listener.right != listener.right;
     audio.listener = listener;
+    if moved {
+        audio.refresh_spatial_voices();
+        audio.refresh_reverb_zone();
+    }
 }
 
 pub fn sync_audio_sources_system(
@@ -256,7 +302,7 @@ pub fn sync_audio_sources_system(
     update_listener(&mut audio, listener);
 
     let diagnose_fallback = audio.session == AudioSessionMode::Play && audio.listener.active.is_none() && !audio.warned_no_listener;
-    let mut playing_spatial = false;
+    let mut playing_spatial = diagnose_fallback && audio.has_playing_spatial_voice();
     let mut commands = std::mem::take(&mut audio.commands);
     for (entity, world, mut source) in &mut q_sources {
         let requested = source.play_requested;
@@ -298,13 +344,16 @@ pub fn sync_audio_sources_system(
         audio.totals.no_active_listener_warnings += 1;
         tracing::warn!("NoActiveListener");
     }
-    audio.mixer.flush();
-    if audio.last_app_frame != time.frame_count {
+    let new_frame = audio.last_app_frame != time.frame_count;
+    if new_frame {
         audio.last_app_frame = time.frame_count;
-        if !(external_clock.is_some() && audio.is_headless()) && (!audio.session_paused || audio.session_stepping) {
-            let dt = if audio.session_stepping || time.delta_seconds == time.fixed_dt { time.fixed_step_seconds() } else { f64::from(time.delta_seconds) };
-            audio.advance_audio_tick(dt);
-        }
+        let dt = if !audio.session_paused && !time.single_fixed_step && time.delta_seconds > 0.0 { time.unscaled_delta_seconds } else { 0.0 };
+        audio.update_doppler(time.frame_count, dt);
+    }
+    audio.mixer.flush();
+    if new_frame && !(external_clock.is_some() && audio.is_headless()) && (!audio.session_paused || audio.session_stepping) {
+        let dt = if audio.session_stepping || time.delta_seconds == time.fixed_dt { time.fixed_step_seconds() } else { f64::from(time.delta_seconds) };
+        audio.advance_audio_tick(dt);
     }
 }
 
