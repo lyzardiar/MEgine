@@ -272,7 +272,7 @@ pub(crate) fn web(
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn event_to_web(event: &LoadEventKind) -> crate::web_value::JsResult<(&'static str, wasm_bindgen::JsValue)> {
-    use crate::web_value::object;
+    use crate::web_value::{object, set};
     use js_sys::Array;
     use wasm_bindgen::JsValue;
 
@@ -332,16 +332,14 @@ pub(crate) fn event_to_web(event: &LoadEventKind) -> crate::web_value::JsResult<
             ])?,
         ),
         LoadEventKind::Failed { code, message, items, failed, total } => {
-            let mut props: Vec<(&'static str, JsValue)> = vec![
+            let error = object([
                 ("code", JsValue::from_str(code)),
                 ("message", JsValue::from_str(message)),
                 ("failed", JsValue::from_f64(*failed as f64)),
                 ("total", JsValue::from_f64(*total as f64)),
-            ];
-            if let Some(items) = items {
-                props.push(("items", items_to_js(items)?));
-            }
-            ("error", object(props)?)
+            ])?;
+            if let Some(items) = items { set(&error, "items", items_to_js(items)?)?; }
+            ("error", error)
         }
         LoadEventKind::Canceled => (
             "canceled",
