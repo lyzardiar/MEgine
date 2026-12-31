@@ -6,7 +6,7 @@ license.workspace = true
 
 [features]
 default = ["native-audio"]
-native-audio = ["dep:kira", "dep:symphonia", "dep:zstd", "me-asset/audio-decode"]
+native-audio = ["dep:kira", "dep:symphonia", "dep:zstd", "me-asset/audio-decode", "me-project/ron-format"]
 
 [dependencies]
 me-base   = { workspace = true }
