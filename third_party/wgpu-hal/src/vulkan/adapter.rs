@@ -2983,6 +2983,7 @@ impl super::Adapter {
             },
         );
 
+        let pool_warmer = super::command_pool_warmer::CommandPoolWarmer::new(shared.vendor_id);
         let device = super::Device {
             shared,
             mem_allocator: Mutex::new(mem_allocator),
@@ -2991,6 +2992,7 @@ impl super::Adapter {
             naga_options,
             #[cfg(feature = "renderdoc")]
             render_doc: Default::default(),
+            pool_warmer,
             counters: Default::default(),
         };
 

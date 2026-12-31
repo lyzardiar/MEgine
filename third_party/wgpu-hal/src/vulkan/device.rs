@@ -1399,15 +1399,23 @@ impl crate::Device for super::Device {
         &self,
         desc: &crate::CommandEncoderDescriptor<super::Queue>,
     ) -> Result<super::CommandEncoder, crate::DeviceError> {
-        let vk_info = vk::CommandPoolCreateInfo::default()
-            .queue_family_index(desc.queue.family_index)
-            .flags(vk::CommandPoolCreateFlags::TRANSIENT);
+        let (raw, free) = if let Some(warmed) = self
+            .pool_warmer
+            .take(&self.shared, desc.queue.family_index)
+        {
+            warmed
+        } else {
+            let vk_info = vk::CommandPoolCreateInfo::default()
+                .queue_family_index(desc.queue.family_index)
+                .flags(vk::CommandPoolCreateFlags::TRANSIENT);
 
-        let raw = unsafe {
-            self.shared
-                .raw
-                .create_command_pool(&vk_info, None)
-                .map_err(super::map_host_device_oom_err)?
+            let raw = unsafe {
+                self.shared
+                    .raw
+                    .create_command_pool(&vk_info, None)
+                    .map_err(super::map_host_device_oom_err)?
+            };
+            (raw, Vec::new())
         };
 
         self.counters.command_encoders.add(1);
@@ -1418,7 +1426,7 @@ impl crate::Device for super::Device {
             active: vk::CommandBuffer::null(),
             bind_point: vk::PipelineBindPoint::default(),
             temp: super::Temp::default(),
-            free: Vec::new(),
+            free,
             discarded: Vec::new(),
             rpass_debug_marker_active: false,
             end_of_pass_timer_query: None,
