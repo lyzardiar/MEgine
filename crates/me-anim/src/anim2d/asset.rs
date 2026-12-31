@@ -3,6 +3,7 @@
 #[cfg(feature = "ron-format")]
 use super::events::canonicalize_events;
 use super::events::{AnimationEventMarker2D, ClipEventDiagnostic2D, sanitize_events, validate_events};
+use super::legacy;
 use super::track::{TrackDiagnostic2D, Track2D, TrackSample2D};
 use me_base::AssetGuid;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
@@ -116,25 +117,12 @@ impl std::error::Error for ClipError2D {}
 
 impl AnimationClip2D {
     pub fn encode_bin(&self) -> Result<Vec<u8>, ClipError2D> {
-        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(self).map_err(|err| ClipError2D::Binary(err.to_string()))?;
-        let mut out = Vec::with_capacity(me_base::MEBIN_MAGIC.len() + payload.len());
-        out.extend_from_slice(me_base::MEBIN_MAGIC);
-        out.extend_from_slice(&payload);
-        Ok(out)
+        legacy::encode_clip_bin(self)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<(Self, Vec<ClipDiagnostic2D>), ClipError2D> {
-        if let Some(payload) = bytes.strip_prefix(me_base::MEBIN_MAGIC) {
-            let mut aligned = rkyv::util::AlignedVec::<16>::new();
-            let payload = if payload.as_ptr().align_offset(16) == 0 {
-                payload
-            } else {
-                aligned.extend_from_slice(payload);
-                aligned.as_slice()
-            };
-            let clip: Self = rkyv::from_bytes::<Self, rkyv::rancor::Error>(payload)
-                .map_err(|err| ClipError2D::Binary(err.to_string()))?;
-            return clip.sanitize();
+        if let Some(decoded) = legacy::decode_clip_bin(bytes) {
+            return decoded?.sanitize();
         }
         #[cfg(feature = "ron-format")]
         {
@@ -143,7 +131,7 @@ impl AnimationClip2D {
         }
         #[cfg(not(feature = "ron-format"))]
         {
-            Err(ClipError2D::Binary("RON format support is disabled; expected MEBIN01 binary 2D clip".into()))
+            Err(ClipError2D::Binary("RON format support is disabled; expected MEBIN01 or MEBIN02 binary 2D clip".into()))
         }
     }
 
@@ -213,7 +201,8 @@ impl AnimationClip2D {
     /// Sample a position on the ruler, including the terminal tick of a looping clip.
     pub fn sample_at_tick(&self, tick: f64) -> impl Iterator<Item = TrackSample2D> + '_ {
         let tick = tick.clamp(0.0, f64::from(self.duration_ticks));
-        self.tracks.iter().filter_map(move |track| track.sample_at_tick(tick))
+        let tps = self.ticks_per_second;
+        self.tracks.iter().filter_map(move |track| track.sample_at_tick_with_tps(tick, tps))
     }
 
     /// Visit even future frame keys for asset preflight.

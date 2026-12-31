@@ -109,6 +109,21 @@ pub(super) fn move_key(keys: &mut [(f32, Vec3)], curves: &mut Vec<TimelineKeyCur
     Some(index)
 }
 
+/// Evaluate a scalar Hermite segment with slopes expressed in value units per second.
+pub(crate) fn hermite_scalar(v0: f32, v1: f32, a: f32, dt_seconds: f64, blend: f32, out_slope: f32, in_slope: f32) -> f32 {
+    let blend = f64::from(blend);
+    let base = f64::from(v0) * (1.0 - blend) + f64::from(v1) * blend;
+    if out_slope == 0.0 && in_slope == 0.0 {
+        return base as f32;
+    }
+    // The Hermite basis is normalized in the segment, while slopes are authored per second.
+    let u = f64::from(a.clamp(0.0, 1.0));
+    let out_weight = u * (1.0 - u) * (1.0 - u) * dt_seconds;
+    let in_weight = -u * u * (1.0 - u) * dt_seconds;
+    let value = base + f64::from(out_slope) * out_weight + f64::from(in_slope) * in_weight;
+    value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32
+}
+
 pub(super) fn sample(keys: &[(f32, Vec3)], curves: &[TimelineKeyCurveEntry], time: f32, fallback: CurveInterpMode) -> Option<Vec3> {
     let &(first_time, first) = keys.first()?;
     if keys.len() == 1 || time <= first_time { return Some(first); }
@@ -128,16 +143,10 @@ pub(super) fn sample(keys: &[(f32, Vec3)], curves: &[TimelineKeyCurveEntry], tim
     let out = left.out_tangent.map(|slope| slope.unwrap_or(0.0));
     let incoming = at(curves, t1).in_tangent.map(|slope| slope.unwrap_or(0.0));
     if out == [0.0; 3] && incoming == [0.0; 3] { return Some(value); }
-    // The Hermite basis is normalized in the segment, while slopes are authored per second.
-    let u = f64::from(a.clamp(0.0, 1.0));
-    let out_weight = u * (1.0 - u) * (1.0 - u) * f64::from(dt);
-    let in_weight = -u * u * (1.0 - u) * f64::from(dt);
-    let blend = f64::from(blend);
+    let dt_seconds = f64::from(dt);
     Some(Vec3::from_array(std::array::from_fn(|axis| {
         if out[axis] == 0.0 && incoming[axis] == 0.0 { return value[axis]; }
-        let base = f64::from(v0[axis]) * (1.0 - blend) + f64::from(v1[axis]) * blend;
-        let value = base + f64::from(out[axis]) * out_weight + f64::from(incoming[axis]) * in_weight;
-        value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32
+        hermite_scalar(v0[axis], v1[axis], a, dt_seconds, blend, out[axis], incoming[axis])
     })))
 }
 

@@ -16,7 +16,7 @@ fn track(slot: u32, property: TrackProperty2D, keys: impl IntoIterator<Item = (u
     for (tick, value) in keys {
         assert!(kind.upsert_key(tick, value));
     }
-    Track2D { slot, kind }
+    Track2D::new(slot, kind)
 }
 
 fn motion_clip(wrap_mode: WrapMode2D) -> AnimationClip2D {
@@ -91,7 +91,7 @@ fn v1_defaults_and_all_builtin_tracks_round_trip() {
                 Property::ImageFillAmount => TrackValue2D::ImageFillAmount(0.25),
                 Property::AnchoredPosition => TrackValue2D::AnchoredPosition([120.0, 60.0]),
                 Property::LocalTranslation => TrackValue2D::LocalTranslation([1.0, 2.0, 3.0]),
-                Property::BonePose2D(_) => unreachable!("dynamic joint properties are not in ALL"),
+                Property::BonePose2D(_) | Property::Generic(_) => unreachable!("dynamic and generic properties are not in ALL"),
             };
             track(0, property, [(14, value)])
         }).collect(),

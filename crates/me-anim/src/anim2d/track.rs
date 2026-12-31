@@ -1,6 +1,8 @@
 //! Integer-keyed 2D tracks, discrete frame references, and interpolated properties.
 
 use super::asset::SpriteFrameRef;
+use super::generic_property::{GenericProperty, GenericValueKind};
+use super::track_curves::{self, KeyCurve2D, KeyCurveEntry2D};
 use crate::clip::{CurveInterpMode, key_at_or_before};
 use me_base::JointPose2D;
 use serde::{Deserialize, Serialize};
@@ -44,6 +46,7 @@ pub enum TrackProperty2D {
     BonePose2D(u32),
     ImageFillAmount,
     LocalTranslation,
+    Generic(GenericProperty),
 }
 
 impl TrackProperty2D {
@@ -64,6 +67,11 @@ impl TrackProperty2D {
             Self::LocalTranslation => TrackKind2D::LocalTranslation { interpolation: CurveInterpMode::Linear, keys: Vec::new() },
             Self::AnchoredPosition => TrackKind2D::AnchoredPosition { interpolation: CurveInterpMode::Linear, keys: Vec::new() },
             Self::BonePose2D(joint_id) => TrackKind2D::BonePose2D { joint_id, interpolation: CurveInterpMode::Linear, keys: Vec::new() },
+            Self::Generic(property) => match property.value_kind() {
+                GenericValueKind::Scalar => TrackKind2D::GenericScalar { property, interpolation: CurveInterpMode::Linear, keys: Vec::new() },
+                GenericValueKind::Vec2 => TrackKind2D::GenericVec2 { property, interpolation: CurveInterpMode::Linear, keys: Vec::new() },
+                GenericValueKind::Vec3 => TrackKind2D::GenericVec3 { property, interpolation: CurveInterpMode::Linear, keys: Vec::new() },
+            },
         }
     }
 }
@@ -123,6 +131,24 @@ pub enum TrackKind2D {
         interpolation: CurveInterpMode,
         keys: Vec<Key2D<[f32; 3]>>,
     },
+    GenericScalar {
+        property: GenericProperty,
+        #[serde(default = "linear")]
+        interpolation: CurveInterpMode,
+        keys: Vec<Key2D<f32>>,
+    },
+    GenericVec2 {
+        property: GenericProperty,
+        #[serde(default = "linear")]
+        interpolation: CurveInterpMode,
+        keys: Vec<Key2D<[f32; 2]>>,
+    },
+    GenericVec3 {
+        property: GenericProperty,
+        #[serde(default = "linear")]
+        interpolation: CurveInterpMode,
+        keys: Vec<Key2D<[f32; 3]>>,
+    },
 }
 
 fn linear() -> CurveInterpMode {
@@ -133,6 +159,8 @@ fn linear() -> CurveInterpMode {
 pub struct Track2D {
     pub slot: u32,
     pub kind: TrackKind2D,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_curves: Vec<KeyCurveEntry2D>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -144,6 +172,9 @@ pub enum TrackValue2D {
     BonePose2D(JointPose2D),
     ImageFillAmount(f32),
     LocalTranslation([f32; 3]),
+    Scalar(f32),
+    Vec2([f32; 2]),
+    Vec3([f32; 3]),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -160,6 +191,8 @@ pub enum TrackError2D {
     TickOutOfBounds(u32),
     KeysNotStrictlyIncreasing(u32),
     InvalidValue(u32),
+    InvalidKeyCurve(u32),
+    MismatchedPropertyKind,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -177,15 +210,62 @@ impl fmt::Display for TrackDiagnostic2D {
 }
 
 impl Track2D {
+    pub fn new(slot: u32, kind: TrackKind2D) -> Self {
+        Self { slot, kind, key_curves: Vec::new() }
+    }
+
+    pub fn key_curve(&self, tick: u32) -> KeyCurve2D {
+        track_curves::at(&self.key_curves, tick)
+    }
+
+    pub fn set_key_curve(&mut self, tick: u32, curve: KeyCurve2D) -> bool {
+        let property = self.kind.property();
+        if !curve.valid_for(property) || self.kind.key_ticks().binary_search(&tick).is_err() {
+            return false;
+        }
+        track_curves::set(&mut self.key_curves, tick, curve)
+    }
+
+    pub fn move_key(&mut self, from_tick: u32, to_tick: u32) -> bool {
+        if !self.kind.move_key(from_tick, to_tick) {
+            return false;
+        }
+        track_curves::move_tick(&mut self.key_curves, from_tick, to_tick);
+        true
+    }
+
+    pub fn delete_key(&mut self, tick: u32) -> bool {
+        if !self.kind.delete_key(tick) {
+            return false;
+        }
+        track_curves::remove_tick(&mut self.key_curves, tick);
+        true
+    }
+
+    pub fn clamp_duration(&mut self, max_tick: u32) {
+        self.kind.clamp_duration(max_tick);
+        track_curves::clamp_duration(&mut self.key_curves, max_tick);
+    }
+
+    pub fn sample_value_at_tick(&self, tick: f64, ticks_per_second: u32) -> Option<TrackValue2D> {
+        self.kind.sample_at_tick_curved(tick, &self.key_curves, ticks_per_second)
+    }
+
+    pub fn sample_at_tick_with_tps(&self, tick: f64, ticks_per_second: u32) -> Option<TrackSample2D> {
+        Some(TrackSample2D { slot: self.slot, property: self.kind.property(), value: self.sample_value_at_tick(tick, ticks_per_second)? })
+    }
+
     pub fn sample_at_tick(&self, tick: f64) -> Option<TrackSample2D> {
-        Some(TrackSample2D { slot: self.slot, property: self.kind.property(), value: self.kind.sample_at_tick(tick)? })
+        self.sample_at_tick_with_tps(tick, 60)
     }
 
     pub(super) fn diagnostic(&self, track_index: usize, duration: u32, seen: &mut HashSet<(u32, TrackProperty2D)>) -> Option<TrackDiagnostic2D> {
         let property = self.kind.property();
-        let reason = self.kind.validation_error(duration).or_else(|| {
-            (!seen.insert((self.slot, property))).then_some(TrackError2D::DuplicateTrack)
-        })?;
+        let reason = self
+            .kind
+            .validation_error(duration)
+            .or_else(|| track_curves::validate_curves(&self.key_curves, &self.kind.key_ticks(), property, duration))
+            .or_else(|| (!seen.insert((self.slot, property))).then_some(TrackError2D::DuplicateTrack))?;
         Some(TrackDiagnostic2D { track_index, slot: self.slot, property, reason })
     }
 }
@@ -205,6 +285,7 @@ impl TrackKind2D {
             Self::AnchoredPosition { .. } => TrackProperty2D::AnchoredPosition,
             Self::LocalTranslation { .. } => TrackProperty2D::LocalTranslation,
             Self::BonePose2D { joint_id, .. } => TrackProperty2D::BonePose2D(*joint_id),
+            Self::GenericScalar { property, .. } | Self::GenericVec2 { property, .. } | Self::GenericVec3 { property, .. } => TrackProperty2D::Generic(*property),
         }
     }
 
@@ -214,31 +295,47 @@ impl TrackKind2D {
             Self::SpriteRgb { interpolation, .. } | Self::ImageRgb { interpolation, .. } | Self::TextRgb { interpolation, .. } => *interpolation,
             Self::SpriteOpacity { interpolation, .. } | Self::ImageOpacity { interpolation, .. } | Self::TextOpacity { interpolation, .. } => *interpolation,
             Self::AnchoredPosition { interpolation, .. } | Self::LocalTranslation { interpolation, .. } | Self::BonePose2D { interpolation, .. } | Self::ImageFillAmount { interpolation, .. } => *interpolation,
+            Self::GenericScalar { interpolation, .. } | Self::GenericVec2 { interpolation, .. } | Self::GenericVec3 { interpolation, .. } => *interpolation,
         }
     }
 
     pub fn sample_at_tick(&self, tick: f64) -> Option<TrackValue2D> {
+        self.sample_at_tick_curved(tick, &[], 60)
+    }
+
+    pub(super) fn sample_at_tick_curved(&self, tick: f64, curves: &[KeyCurveEntry2D], tps: u32) -> Option<TrackValue2D> {
         if !tick.is_finite() {
             return None;
         }
+        let clamp_unit = |v: f32| v.clamp(0.0, 1.0);
+        let no_clamp = |v: f32| v;
         match self {
             Self::SpriteFrame { keys } | Self::ImageFrame { keys } => {
                 let index = key_at_or_before(keys, |key| f64::from(key.tick) <= tick);
                 keys.get(index).map(|key| TrackValue2D::SpriteFrame(key.value.clone()))
             }
             Self::SpriteRgb { keys, interpolation } | Self::ImageRgb { keys, interpolation } | Self::TextRgb { keys, interpolation } => {
-                sample_keys(keys, tick, *interpolation, |key| key.value, lerp_array).map(TrackValue2D::Rgb)
+                track_curves::sample_array_curved(keys, curves, tick, *interpolation, tps, clamp_unit).map(TrackValue2D::Rgb)
             }
             Self::SpriteOpacity { keys, interpolation } | Self::ImageOpacity { keys, interpolation } | Self::TextOpacity { keys, interpolation } => {
-                sample_keys(keys, tick, *interpolation, |key| key.value, lerp).map(TrackValue2D::Opacity)
+                track_curves::sample_scalar_curved(keys, curves, tick, *interpolation, tps, clamp_unit).map(TrackValue2D::Opacity)
             }
-            Self::ImageFillAmount { keys, interpolation } => sample_keys(keys, tick, *interpolation, |key| key.value, lerp).map(TrackValue2D::ImageFillAmount),
+            Self::ImageFillAmount { keys, interpolation } => track_curves::sample_scalar_curved(keys, curves, tick, *interpolation, tps, clamp_unit).map(TrackValue2D::ImageFillAmount),
             Self::AnchoredPosition { keys, interpolation } => {
-                sample_keys(keys, tick, *interpolation, |key| key.value, lerp_array).map(TrackValue2D::AnchoredPosition)
+                track_curves::sample_array_curved(keys, curves, tick, *interpolation, tps, no_clamp).map(TrackValue2D::AnchoredPosition)
             }
-            Self::LocalTranslation { keys, interpolation } => sample_keys(keys, tick, *interpolation, |key| key.value, lerp_array).map(TrackValue2D::LocalTranslation),
+            Self::LocalTranslation { keys, interpolation } => track_curves::sample_array_curved(keys, curves, tick, *interpolation, tps, no_clamp).map(TrackValue2D::LocalTranslation),
             Self::BonePose2D { joint_id: 0, .. } => None,
-            Self::BonePose2D { keys, interpolation, .. } => sample_keys(keys, tick, *interpolation, BonePoseKey2D::pose, lerp_bone_pose).filter(|pose| pose.is_finite()).map(TrackValue2D::BonePose2D),
+            Self::BonePose2D { keys, interpolation, .. } => track_curves::sample_bone_pose_curved(keys, curves, tick, *interpolation, tps).filter(|pose| pose.is_finite()).map(TrackValue2D::BonePose2D),
+            Self::GenericScalar { property, keys, interpolation } => (property.value_kind() == GenericValueKind::Scalar)
+                .then(|| track_curves::sample_scalar_curved(keys, curves, tick, *interpolation, tps, |v| property.clamp_scalar(v)).map(TrackValue2D::Scalar))
+                .flatten(),
+            Self::GenericVec2 { property, keys, interpolation } => (property.value_kind() == GenericValueKind::Vec2)
+                .then(|| track_curves::sample_array_curved(keys, curves, tick, *interpolation, tps, |v| property.clamp_scalar(v)).map(TrackValue2D::Vec2))
+                .flatten(),
+            Self::GenericVec3 { property, keys, interpolation } => (property.value_kind() == GenericValueKind::Vec3)
+                .then(|| track_curves::sample_array_curved(keys, curves, tick, *interpolation, tps, |v| property.clamp_scalar(v)).map(TrackValue2D::Vec3))
+                .flatten(),
         }
     }
 
@@ -255,8 +352,9 @@ impl TrackKind2D {
             Self::SpriteFrame { keys } | Self::ImageFrame { keys } => key_ticks(keys),
             Self::SpriteRgb { keys, .. } | Self::ImageRgb { keys, .. } | Self::TextRgb { keys, .. } => key_ticks(keys),
             Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } | Self::ImageFillAmount { keys, .. } => key_ticks(keys),
-            Self::AnchoredPosition { keys, .. } => key_ticks(keys),
-            Self::LocalTranslation { keys, .. } => key_ticks(keys),
+            Self::AnchoredPosition { keys, .. } | Self::GenericVec2 { keys, .. } => key_ticks(keys),
+            Self::LocalTranslation { keys, .. } | Self::GenericVec3 { keys, .. } => key_ticks(keys),
+            Self::GenericScalar { keys, .. } => key_ticks(keys),
             Self::BonePose2D { keys, .. } => key_ticks(keys),
         }
     }
@@ -292,6 +390,18 @@ impl TrackKind2D {
                 upsert_key(keys, BonePoseKey2D::new(tick, pose));
                 true
             }
+            (Self::GenericScalar { property, keys, .. }, TrackValue2D::Scalar(value)) if property.value_kind() == GenericValueKind::Scalar && property.is_valid_scalar(value) => {
+                upsert_key(keys, Key2D { tick, value });
+                true
+            }
+            (Self::GenericVec2 { property, keys, .. }, TrackValue2D::Vec2(value)) if property.value_kind() == GenericValueKind::Vec2 && value.iter().all(|&v| property.is_valid_scalar(v)) => {
+                upsert_key(keys, Key2D { tick, value });
+                true
+            }
+            (Self::GenericVec3 { property, keys, .. }, TrackValue2D::Vec3(value)) if property.value_kind() == GenericValueKind::Vec3 && value.iter().all(|&v| property.is_valid_scalar(v)) => {
+                upsert_key(keys, Key2D { tick, value });
+                true
+            }
             _ => false,
         }
     }
@@ -301,9 +411,9 @@ impl TrackKind2D {
         match self {
             Self::SpriteFrame { keys } | Self::ImageFrame { keys } => move_key(keys, from_tick, to_tick),
             Self::SpriteRgb { keys, .. } | Self::ImageRgb { keys, .. } | Self::TextRgb { keys, .. } => move_key(keys, from_tick, to_tick),
-            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } | Self::ImageFillAmount { keys, .. } => move_key(keys, from_tick, to_tick),
-            Self::AnchoredPosition { keys, .. } => move_key(keys, from_tick, to_tick),
-            Self::LocalTranslation { keys, .. } => move_key(keys, from_tick, to_tick),
+            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } | Self::ImageFillAmount { keys, .. } | Self::GenericScalar { keys, .. } => move_key(keys, from_tick, to_tick),
+            Self::AnchoredPosition { keys, .. } | Self::GenericVec2 { keys, .. } => move_key(keys, from_tick, to_tick),
+            Self::LocalTranslation { keys, .. } | Self::GenericVec3 { keys, .. } => move_key(keys, from_tick, to_tick),
             Self::BonePose2D { keys, .. } => move_key(keys, from_tick, to_tick),
         }
     }
@@ -312,10 +422,21 @@ impl TrackKind2D {
         match self {
             Self::SpriteFrame { keys } | Self::ImageFrame { keys } => delete_key(keys, tick).is_some(),
             Self::SpriteRgb { keys, .. } | Self::ImageRgb { keys, .. } | Self::TextRgb { keys, .. } => delete_key(keys, tick).is_some(),
-            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } | Self::ImageFillAmount { keys, .. } => delete_key(keys, tick).is_some(),
-            Self::AnchoredPosition { keys, .. } => delete_key(keys, tick).is_some(),
-            Self::LocalTranslation { keys, .. } => delete_key(keys, tick).is_some(),
+            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } | Self::ImageFillAmount { keys, .. } | Self::GenericScalar { keys, .. } => delete_key(keys, tick).is_some(),
+            Self::AnchoredPosition { keys, .. } | Self::GenericVec2 { keys, .. } => delete_key(keys, tick).is_some(),
+            Self::LocalTranslation { keys, .. } | Self::GenericVec3 { keys, .. } => delete_key(keys, tick).is_some(),
             Self::BonePose2D { keys, .. } => delete_key(keys, tick).is_some(),
+        }
+    }
+
+    pub fn clamp_duration(&mut self, max_tick: u32) {
+        match self {
+            Self::SpriteFrame { keys } | Self::ImageFrame { keys } => keys.retain(|key| key.tick <= max_tick),
+            Self::SpriteRgb { keys, .. } | Self::ImageRgb { keys, .. } | Self::TextRgb { keys, .. } => keys.retain(|key| key.tick <= max_tick),
+            Self::SpriteOpacity { keys, .. } | Self::ImageOpacity { keys, .. } | Self::TextOpacity { keys, .. } | Self::ImageFillAmount { keys, .. } | Self::GenericScalar { keys, .. } => keys.retain(|key| key.tick <= max_tick),
+            Self::AnchoredPosition { keys, .. } | Self::GenericVec2 { keys, .. } => keys.retain(|key| key.tick <= max_tick),
+            Self::LocalTranslation { keys, .. } | Self::GenericVec3 { keys, .. } => keys.retain(|key| key.tick <= max_tick),
+            Self::BonePose2D { keys, .. } => keys.retain(|key| key.tick <= max_tick),
         }
     }
 
@@ -328,6 +449,10 @@ impl TrackKind2D {
             Self::LocalTranslation { keys, .. } => validate_keys(keys, duration, |key| valid_position(&key.value)),
             Self::BonePose2D { joint_id: 0, .. } => Some(TrackError2D::InvalidJointId),
             Self::BonePose2D { keys, .. } => validate_keys(keys, duration, |key| key.pose().is_finite()),
+            Self::GenericScalar { property, keys, .. } if property.value_kind() == GenericValueKind::Scalar => validate_keys(keys, duration, |key| property.is_valid_scalar(key.value)),
+            Self::GenericVec2 { property, keys, .. } if property.value_kind() == GenericValueKind::Vec2 => validate_keys(keys, duration, |key| key.value.iter().all(|&v| property.is_valid_scalar(v))),
+            Self::GenericVec3 { property, keys, .. } if property.value_kind() == GenericValueKind::Vec3 => validate_keys(keys, duration, |key| key.value.iter().all(|&v| property.is_valid_scalar(v))),
+            Self::GenericScalar { .. } | Self::GenericVec2 { .. } | Self::GenericVec3 { .. } => Some(TrackError2D::MismatchedPropertyKind),
         }
     }
 }
@@ -413,40 +538,8 @@ fn move_key<K: TickedKey>(keys: &mut Vec<K>, from_tick: u32, to_tick: u32) -> bo
     true
 }
 
-fn sample_keys<K: TickedKey, T>(keys: &[K], tick: f64, mode: CurveInterpMode, value: impl Fn(&K) -> T, interpolate: impl Fn(T, T, f32) -> T) -> Option<T> {
-    let index = key_at_or_before(keys, |key| f64::from(key.tick()) <= tick);
-    let left = keys.get(index)?;
-    let left_tick = f64::from(left.tick());
-    if tick <= left_tick || mode == CurveInterpMode::Stepped {
-        return Some(value(left));
-    }
-    let Some(right) = keys.get(index + 1) else {
-        return Some(value(left));
-    };
-    let alpha = mode.remap_alpha(((tick - left_tick) / (f64::from(right.tick()) - left_tick)) as f32);
-    Some(interpolate(value(left), value(right), alpha))
-}
-
 /// Shortest signed rotation from `from` to `to`, in degrees. A half-turn uses -180°.
 pub fn shortest_angle_delta_deg(from: f32, to: f32) -> f32 {
     let (from, to) = (f64::from(from).rem_euclid(360.0), f64::from(to).rem_euclid(360.0));
     ((to - from + 180.0).rem_euclid(360.0) - 180.0) as f32
-}
-
-fn lerp_bone_pose(a: JointPose2D, b: JointPose2D, weight: f32) -> JointPose2D {
-    JointPose2D {
-        translation: lerp_array(a.translation, b.translation, weight),
-        rotation_deg: a.rotation_deg + shortest_angle_delta_deg(a.rotation_deg, b.rotation_deg) * weight,
-        scale: lerp_array(a.scale, b.scale, weight),
-    }
-}
-
-fn lerp(a: f32, b: f32, weight: f32) -> f32 {
-    // Use a wider intermediate to keep opposite finite position endpoints finite.
-    let (a, b, weight) = (f64::from(a), f64::from(b), f64::from(weight));
-    (a + (b - a) * weight) as f32
-}
-
-fn lerp_array<const N: usize>(a: [f32; N], b: [f32; N], weight: f32) -> [f32; N] {
-    std::array::from_fn(|axis| lerp(a[axis], b[axis], weight))
 }

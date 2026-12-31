@@ -20,6 +20,7 @@ pub use skin_events::{SkinAnimationEvents3D, SkinEvent3D, SkinPlaybackSet3D};
 pub use skin_layers::additive_blend;
 pub use skin_playback::{AuthoredRigPlayback3D, SkinBindPose3D, SkinPlayback3D};
 pub(crate) use skin_playback::{publish_root_motion, update_skin_playback_system};
+pub(crate) use timeline_curves::hermite_scalar;
 pub use timeline_curves::{TimelineKeyCurve, TimelineKeyCurveEntry, TimelineKeyCurves};
 
 /// Unity Animation Curve tangent interpolation mode (`Smooth` Hermite, `Linear`, or `Stepped` constant hold).

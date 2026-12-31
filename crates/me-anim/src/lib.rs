@@ -12,9 +12,11 @@ pub use me_base::JointPose2D;
 
 pub use anim2d::{
     AnimationClip2D, AnimatorBlendFrame2D, AnimatorClock2D, AnimatorError2D, AnimatorFrame2D, AnimatorStepPolicy2D,
-    BlendCurve2D, BonePoseKey2D, ClipError2D, ClipRef, ClipTiming2D, ControllerRef, FixedClock2D, Key2D, MAX_BLEND_DURATION_2D,
-    SpriteFrameRef, Track2D, TrackDiagnostic2D, TrackError2D, TrackKind2D, TrackProperty2D, TrackSample2D,
-    TrackValue2D, TransitionBlend2D, WrapMode2D, shortest_angle_delta_deg,
+    BlendCurve2D, BonePoseKey2D, ClipError2D, ClipRef, ClipTiming2D, ControllerRef, FixedClock2D,
+    GenericDomain, GenericProperty, GenericValueKind, Key2D, KeyCurve2D, KeyCurveEntry2D,
+    MAX_BLEND_DURATION_2D, MAX_CURVE_AXES_2D, SpriteFrameRef, Track2D, TrackDiagnostic2D, TrackError2D,
+    TrackKind2D, TrackProperty2D, TrackSample2D, TrackValue2D, TransitionBlend2D, WrapMode2D,
+    shortest_angle_delta_deg, supports_key_curves, supports_tangent_axis, track_axis_count,
 };
 pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointChannel, JointTrack, SkinBindPose3D, SkinPlayback3D, TimelinePlayer};
 pub use clip::{TimelineKeyCurve, TimelineKeyCurveEntry, TimelineKeyCurves};
