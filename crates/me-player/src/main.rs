@@ -542,7 +542,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                     #[cfg(windows)]
                     if let Some(reader) = &mut self.screen_reader { reader.publish(window, &self.app); }
                     canvas.report_focus(&self.app);
-                    self.canvas_input.sync_window(window, &self.app);
+                    self.canvas_input.sync_window(window, &mut self.app);
                     let frame_opt = match native_surface::acquire(gpu, surface) {
                         wgpu::CurrentSurfaceTexture::Success(f)
                         | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),

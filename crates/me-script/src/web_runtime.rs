@@ -340,12 +340,43 @@ pub(crate) fn input_value(input: &ScriptInputSample) -> JsResult<JsValue> {
             PAD_BUTTONS.into_iter().filter(|&button| pressed(button)).map(|button| JsValue::from(format!("{button:?}"))).collect::<Array>().into()
         };
         gamepads.push(&object([
-            ("id", id.0.into()), ("leftStick", array(state.left_stick.to_array())),
+            ("id", id.0.into()), ("leftStick", array(state.left_stick.to_array())), ("rightStick", array(state.right_stick.to_array())),
+            ("leftTrigger", state.left_trigger.into()), ("rightTrigger", state.right_trigger.into()), ("canVibrate", state.can_vibrate.into()),
             ("buttonsDown", buttons(&|button| state.pressed.contains(button))),
             ("buttonsPressed", buttons(&|button| state.just_pressed.contains(button))),
+            ("buttonsReleased", buttons(&|button| state.just_released.contains(button))),
         ])?);
     }
-    object([("keysDown", keys(&input.keys_down)), ("keysPressed", keys(&input.keys_pressed)), ("gamepads", gamepads.into())])
+    let empty = crate::ScriptPointerInput::default();
+    let pointer = input.pointer.as_ref().unwrap_or(&empty);
+    let buttons = |buttons: &[me_platform::MouseButton]| buttons.iter().map(|button| JsValue::from(format!("{button:?}"))).collect::<Array>().into();
+    let empty = crate::ScriptTouchInput::default();
+    let touch = input.touch.as_ref().unwrap_or(&empty);
+    let contacts = |touches: &[crate::ScriptTouch]| -> JsResult<JsValue> {
+        let result = Array::new();
+        for touch in touches {
+            result.push(&object([
+                ("id", (touch.id as f64).into()), ("position", array(touch.position)), ("phase", touch.phase.as_str().into()),
+            ])?);
+        }
+        Ok(result.into())
+    };
+    let gestures = Array::new();
+    for gesture in &touch.gestures {
+        use crate::ScriptTouchGesture::*;
+        gestures.push(&match *gesture {
+            Tap { id, position } => object([("kind", "tap".into()), ("id", (id as f64).into()), ("position", array(position))])?,
+            Swipe { id, delta } => object([("kind", "swipe".into()), ("id", (id as f64).into()), ("delta", array(delta))])?,
+            Transform { ids: [a, b], center, scale, rotation } => object([
+                ("kind", "transform".into()), ("ids", Array::of2(&(a as f64).into(), &(b as f64).into()).into()),
+                ("center", array(center)), ("scale", scale.into()), ("rotation", rotation.into()),
+            ])?,
+        });
+    }
+    object([("keysDown", keys(&input.keys_down)), ("keysPressed", keys(&input.keys_pressed)), ("gamepads", gamepads.into()),
+        ("cursorDelta", array(input.cursor_delta)), ("cursorPosition", pointer.position.map_or(JsValue::NULL, array)), ("wheelDelta", array(pointer.wheel)),
+        ("mouseButtonsDown", buttons(&pointer.buttons_down)), ("mouseButtonsPressed", buttons(&pointer.buttons_pressed)), ("mouseButtonsReleased", buttons(&pointer.buttons_released)),
+        ("touches", contacts(&touch.touches)?), ("touchEvents", contacts(&touch.touch_events)?), ("gestures", gestures.into())])
 }
 
 impl crate::WebJsVm {

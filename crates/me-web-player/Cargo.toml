@@ -66,7 +66,7 @@ js-sys = "=0.3.107"
 ron = { workspace = true, optional = true }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
-web-sys = { version = "=0.3.107", features = ["AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "BiquadFilterNode", "BiquadFilterType", "ConvolverNode", "DelayNode", "DynamicsCompressorNode", "StereoPannerNode", "GainNode", "CssStyleDeclaration", "CustomEvent", "CustomEventInit", "Document", "DomRect", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "MouseEvent", "Performance", "PointerEvent", "Window", "console"] }
+web-sys = { version = "=0.3.107", features = ["AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "BiquadFilterNode", "BiquadFilterType", "ConvolverNode", "DelayNode", "DynamicsCompressorNode", "StereoPannerNode", "GainNode", "CssStyleDeclaration", "CustomEvent", "CustomEventInit", "Document", "DomRect", "Element", "Event", "EventTarget", "Gamepad", "GamepadButton", "GamepadMappingType", "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "MouseEvent", "Navigator", "Performance", "PointerEvent", "WheelEvent", "Window", "console"] }
 
 [dev-dependencies]
 image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }

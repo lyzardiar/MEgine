@@ -16,6 +16,7 @@ pub(super) fn options(query: &str) -> Vec<OptionItem> {
     for (category, keys) in [("Letters A–Z", LETTERS), ("Digits 0–9", DIGITS), ("Navigation & Editing", NAV), ("Function Keys F1–F12", FUNCTION), ("Modifiers", MODIFIERS)] {
         triggers.extend(keys.iter().map(|key| (category, InputTrigger::Key(*key))));
     }
+    triggers.extend(InputTrigger::gamepad_triggers().map(|trigger| ("Gamepad", trigger)));
     let query = query.trim().to_lowercase();
     triggers.into_iter().enumerate().filter_map(|(index, (category, trigger))| {
         let name = if trigger == InputTrigger::Unbound { "Unbound (Clear)".into() } else { trigger_label(trigger) };
@@ -37,6 +38,7 @@ fn trigger_label(trigger: InputTrigger) -> String {
         InputTrigger::Unbound => return "Unbound".into(),
         InputTrigger::Mouse(button) => return format!("Mouse {button:?}"),
         InputTrigger::Key(key) => key,
+        trigger => return InputBinding::new(trigger).label(),
     };
     match key {
         K::ArrowUp => "Up Arrow",

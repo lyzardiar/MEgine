@@ -238,3 +238,41 @@ fn action_input_memory_saves_preserve_session_overrides() {
     assert!(app.world.resource::<ScriptActionState>().evaluator().bindings().overrides().overrides.is_empty());
     assert!(!project.root().join("Save").exists());
 }
+
+#[test]
+fn device_input_script_reads_mouse_touch_and_gamepad_and_requests_vibration() {
+    use me_platform::{GamepadButton::South, GamepadId, GamepadState, MouseButton};
+    let project = Project::new();
+    project.write("assets/devices.js", r#"
+        export default { onUpdate(ctx) {
+            const input = ctx.getInput();
+            if (input.cursorPosition.join() !== "20,40" || input.wheelDelta.join() !== "0,-2") throw Error("pointer");
+            if (input.mouseButtonsPressed.join() !== "Left" || input.mouseButtonsReleased.join() !== "Left") throw Error("mouse tap");
+            if (input.touchEvents[0].phase !== "up" || input.gestures[0].kind !== "tap") throw Error("touch");
+            const pad = input.gamepads[0];
+            if (pad.id !== 7 || pad.rightStick[0] !== 0.5 || pad.leftTrigger !== 0.25 || pad.buttonsReleased.join() !== "South") throw Error("gamepad");
+            if (ctx.setGamepadVibration(8, 0.25, 0.5, 200) || !ctx.setGamepadVibration(pad.id, 0.25, 0.5, 200)) throw Error("vibration");
+            ctx.log.info("device input validated");
+        } };
+    "#);
+    let mut app = app();
+    app.world.spawn(ScriptComponents::from_slots(vec![slot(1, "assets/devices.js")], 2));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    let mut pad = GamepadState { connected: true, can_vibrate: true, left_trigger: 0.25, ..Default::default() };
+    pad.right_stick.x = 0.5;
+    pad.just_released.insert(South);
+    app.world.resource_mut::<ScriptGameInput>().submit(ScriptInputSample {
+        pointer: Some(crate::ScriptPointerInput { position: Some([20.0, 40.0]), wheel: [0.0, -2.0], buttons_pressed: vec![MouseButton::Left], buttons_released: vec![MouseButton::Left], ..Default::default() }),
+        touch: Some(crate::ScriptTouchInput {
+            touch_events: vec![crate::ScriptTouch { id: 1, position: [10.0, 20.0], phase: crate::ScriptTouchPhase::Up }],
+            gestures: vec![crate::ScriptTouchGesture::Tap { id: 1, position: [10.0, 20.0] }],
+            ..Default::default()
+        }),
+        gamepads: vec![(GamepadId(7), pad)],
+        ..Default::default()
+    });
+    app.tick(0.0625);
+    assert_eq!(trace(&mut app.world), ["device input validated"]);
+    assert_eq!(app.world.resource_mut::<ScriptGameInput>().take_gamepad_vibration().collect::<Vec<_>>(),
+        [crate::GamepadVibration { id: GamepadId(7), low: 0.25, high: 0.5, duration_ms: 200 }]);
+}

@@ -176,7 +176,7 @@ impl Device {
         let right = Vec2::new(axis(3), -axis(4));
         let triggers = [(2, 10), (5, 9)].map(|(primary, alternate)| self.axes[primary].or(self.axes[alternate]).map(Axis::fraction));
         let triggers = std::array::from_fn(|index| triggers[index].unwrap_or(f32::from(u8::from(self.digital_triggers[index]))));
-        self.state.update_native(buttons, left, right, triggers);
+        self.state.update_with_axes(buttons, left, right, triggers);
     }
 }
 

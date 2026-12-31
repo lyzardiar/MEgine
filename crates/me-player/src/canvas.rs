@@ -211,9 +211,6 @@ impl PlayerCanvas {
         self.replay_input = (published.keyboard_pointer.scroll_delta.to_array(),
             published.gamepads.iter().any(|(_, pad)| pad.pressed.contains(GamepadButton::East) || pad.just_pressed.contains(GamepadButton::East)),
             published.keyboard_pointer.is_key_down(KeyCode::Escape) || published.keyboard_pointer.is_key_just_pressed(KeyCode::Escape));
-        if let Some(mut input) = app.world.get_resource_mut::<me_script::ScriptGameInput>() {
-            input.add_cursor_delta(published.keyboard_pointer.cursor_delta.to_array());
-        }
         *app.world.resource_mut::<GameInputState>() = published;
         report_standard_logs(&mut app.world);
         for click in output.clicks { self.trace.click(&app.world, click); }
@@ -252,9 +249,8 @@ impl PlayerCanvas {
                 clicked = result.click.is_some();
                 refresh = result.layout_changed;
             }
-            CanvasEvent::Touch(mut contact) if contact.view_id == Some(self.view_id) && self.viewport.is_valid() => {
-                contact.sample.time = time;
-                let result = self.route_pointer_sample(world, contact.sample, observe);
+            CanvasEvent::Touch(contact) if contact.view_id == Some(self.view_id) && self.viewport.is_valid() => {
+                let result = self.route_pointer_sample(world, me_ui_bridge::CanvasPointerSample { time, ..contact.sample }, observe);
                 me_ui_bridge::publish_game_touch(world, contact, result.consumed);
                 clicked = result.click.is_some();
                 refresh = result.layout_changed;
@@ -364,6 +360,7 @@ impl PlayerCanvas {
         let _ = self.actions.route_event(&mut app.world, action_input::evaluator, CanvasEvent::FocusLost, false,
             |_, _| Ok::<_, std::convert::Infallible>(CanvasActionFeedback::default()));
         self.input = CanvasInput::default();
+        if let Some(mut input) = app.world.get_resource_mut::<me_script::ScriptGameInput>() { *input = Default::default(); }
         *app.world.resource_mut::<GameInputState>() = GameInputState::default();
         me_ui_bridge::cancel_game_touches(&mut app.world, self.sample_time);
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.set_canvas_event_trigger_input_active(world, false));

@@ -1,6 +1,8 @@
 use std::{cell::RefCell, rc::{Rc, Weak}, sync::{Arc, Mutex}};
 #[cfg(feature = "ui")]
 use std::time::Duration;
+#[cfg(feature = "ui")]
+mod browser_gamepads;
 
 use js_sys::{Object, Promise, Reflect};
 use me_base::rect_layout::CanvasViewport;
@@ -215,6 +217,9 @@ pub(super) fn drain_pointer_queue(_input: &RefCell<PointerQueue>, _world: &mut W
 struct WebInputRuntime {
     actions: GameActionRuntime,
     keys: InputState,
+    mouse: InputState,
+    mouse_position: Option<[f32; 2]>,
+    gamepads: browser_gamepads::BrowserGamepads,
     frame: u64,
     last_ms: Option<f64>,
 }
@@ -227,6 +232,7 @@ pub(super) fn stop_input(input: &RefCell<PointerQueue>, world: &mut World, canva
     release_captures(canvas, input.borrow_mut().stop());
     if let Some(mut runtime) = world.remove_resource::<WebInputRuntime>() {
         runtime.actions.set_enabled(world, evaluator, false, |_| {});
+        runtime.gamepads.stop();
     }
     #[cfg(feature = "script")]
     if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { *input = ScriptGameInput::default(); }
@@ -255,12 +261,22 @@ pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut Wor
             match entry {
                 QueuedInput::Mouse(sample, viewport, modifiers) => {
                     route_modifiers(&mut runtime, world, modifiers);
-                    route_mouse(&mut runtime.actions, world, sample, viewport, max_texture_side);
+                    route_mouse(&mut runtime, world, sample, viewport, max_texture_side);
                 }
                 QueuedInput::MouseCancelled(sample, viewport, buttons) => {
-                    route_mouse(&mut runtime.actions, world, sample, viewport, max_texture_side);
+                    route_mouse(&mut runtime, world, sample, viewport, max_texture_side);
                     for edge in mouse_neutral_edges(buttons) { route_neutral(&mut runtime.actions, world, edge); }
                 }
+                QueuedInput::Wheel(sample, viewport) if runtime.actions.is_active() => {
+                    sync_view(world, viewport, max_texture_side);
+                    let result = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_wheel(world, sample));
+                    if !result.consumed {
+                        let axes = match sample.delta { me_ui_bridge::CanvasWheelDelta::Lines(axes) | me_ui_bridge::CanvasWheelDelta::PhysicalPixels(axes) => axes };
+                        runtime.mouse.scroll_delta += me_base::Vec2::from_array(axes);
+                    }
+                }
+                QueuedInput::Wheel(..) => {}
+                QueuedInput::MouseLeft => { runtime.mouse_position = None; }
                 QueuedInput::Contact(event, viewport) => {
                     let consumed = event.view_id.is_some() && route_sample(world, event.sample, viewport, max_texture_side);
                     publish_game_touch(world, event, consumed);
@@ -277,6 +293,9 @@ pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut Wor
                     });
                     for edge in releases { route_neutral(&mut runtime.actions, world, edge); }
                     runtime.keys.clear_all_holds();
+                    runtime.mouse.clear_all_holds();
+                    runtime.mouse_position = None;
+                    runtime.gamepads.stop();
                     #[cfg(feature = "script")]
                     if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { *input = ScriptGameInput::default(); }
                     for event in cancels { publish_game_touch(world, event, false); }
@@ -288,11 +307,22 @@ pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut Wor
         }
         sync_view(world, viewport, max_texture_side);
         if runtime.actions.is_active() {
-            let feedback = route_nav(world, &runtime.keys, elapsed);
+            let pointer = me_ui_bridge::ScriptPointerInput::from_state(&runtime.mouse, runtime.mouse_position, |_| true);
+            let pads = runtime.gamepads.poll();
+            let feedback = route_nav(world, &runtime.keys, elapsed, Some((pointer, pads)));
             runtime.actions.sync_canvas(world, evaluator, &feedback);
         }
+        runtime.mouse.begin_frame();
         world.resource_mut::<CanvasRuntime>().end_nav_frame();
     });
+}
+
+#[cfg(all(feature = "ui", feature = "script"))]
+pub(super) fn flush_gamepad_vibration(world: &mut World) {
+    let active = world.get_resource::<WebInputRuntime>().is_some_and(|runtime| runtime.actions.is_active());
+    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() {
+        for command in input.take_gamepad_vibration().filter(|_| active) { browser_gamepads::vibrate(command); }
+    }
 }
 
 #[cfg(feature = "ui")]
@@ -329,7 +359,7 @@ fn route_key(runtime: &mut WebInputRuntime, world: &mut World, key: KeyCode, pre
     let phase = if pressed { KeyPhase::Down } else { KeyPhase::Up };
     route_action(actions, world, CanvasEvent::Key { key, phase, modifiers }, false, |world, _| {
         keys.set_key(key, pressed);
-        let feedback = route_nav(world, keys, 0.0);
+        let feedback = route_nav(world, keys, 0.0, None);
         keys.begin_frame();
         feedback
     });
@@ -341,9 +371,15 @@ fn route_key(runtime: &mut WebInputRuntime, world: &mut World, key: KeyCode, pre
 }
 
 #[cfg(feature = "ui")]
-fn route_nav(world: &mut World, keys: &InputState, elapsed: f32) -> CanvasActionFeedback {
+type FrameDevices = (me_ui_bridge::ScriptPointerInput, Vec<(me_platform::GamepadId, me_platform::GamepadState)>);
+
+#[cfg(feature = "ui")]
+fn route_nav(world: &mut World, keys: &InputState, elapsed: f32, devices: Option<FrameDevices>) -> CanvasActionFeedback {
+    let publish_devices = devices.is_some();
+    let (pointer, gamepads) = devices.map_or((None, Vec::new()), |(pointer, pads)| (Some(pointer), pads));
     let input = CanvasNavInput { unscaled_dt_sec: elapsed, modifiers: keys.modifiers, keys_down: keys.keys_down().collect(),
-        keys_just_pressed: keys.keys_just_pressed().collect(), keys_just_released: keys.keys_just_released().collect(), ..Default::default() };
+        keys_just_pressed: keys.keys_just_pressed().collect(), keys_just_released: keys.keys_just_released().collect(),
+        pointer, gamepads, publish_devices, ..Default::default() };
     world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
         let output = canvas.route_nav_samples(world, &input, |_, _, _| {});
         CanvasActionFeedback::from_canvas(&canvas, false, output.consumption)
@@ -351,7 +387,12 @@ fn route_nav(world: &mut World, keys: &InputState, elapsed: f32) -> CanvasAction
 }
 
 #[cfg(feature = "ui")]
-fn route_mouse(actions: &mut GameActionRuntime, world: &mut World, sample: CanvasPointerSample, viewport: CanvasViewport, max_texture_side: u32) {
+fn route_mouse(runtime: &mut WebInputRuntime, world: &mut World, sample: CanvasPointerSample, viewport: CanvasViewport, max_texture_side: u32) {
+    let WebInputRuntime { actions, mouse, mouse_position, .. } = runtime;
+    if sample.action == PointerAction::Cancel {
+        mouse.clear_all_holds();
+        *mouse_position = None;
+    }
     let secondary = matches!(sample.action, PointerAction::Press(button) | PointerAction::Release(button) if button != MouseButton::Left);
     if !actions.is_active() {
         if !secondary { route_sample(world, sample, viewport, max_texture_side); }
@@ -366,9 +407,17 @@ fn route_mouse(actions: &mut GameActionRuntime, world: &mut World, sample: Canva
             } else {
                 canvas.route_pointer(world, sample).consumed
             };
+            if sample.action != PointerAction::Cancel {
+                if let (Some(old), Some(point)) = (*mouse_position, sample.position) && !consumed {
+                    mouse.cursor_delta += me_base::Vec2::from_array(point) - me_base::Vec2::from_array(old);
+                }
+                *mouse_position = sample.position;
+            }
+            if let PointerAction::Press(button) = sample.action && !consumed { mouse.set_mouse_button(button, true); }
             CanvasActionFeedback::from_canvas(&canvas, consumed, Default::default())
         })
     });
+    if let PointerAction::Release(button) = sample.action { mouse.set_mouse_button(button, false); }
 }
 
 #[cfg(feature = "ui")]
@@ -399,7 +448,7 @@ fn route_sample(world: &mut me_ecs::World, sample: CanvasPointerSample, viewport
 }
 
 #[cfg(feature = "ui")]
-fn pointer_position(canvas: &HtmlCanvasElement, event: &PointerEvent) -> Option<[f32; 2]> {
+fn pointer_position(canvas: &HtmlCanvasElement, event: &MouseEvent) -> Option<[f32; 2]> {
     let rect = canvas.get_bounding_client_rect();
     let client = |key: &str| Reflect::get(event.as_ref(), &key.into()).ok()?.as_f64();
     css_pointer_position([client("clientX")?, client("clientY")?], [rect.x(), rect.y(), rect.width(), rect.height()], [canvas.width(), canvas.height()])
@@ -493,6 +542,32 @@ fn install_pointer_queue(input: &Rc<RefCell<PointerQueue>>, window: &Window, can
         });
         listeners.listen(canvas, name, callback.into_js_value())?;
     }
+    let source = Rc::downgrade(input);
+    let receiver = canvas.clone();
+    let wheel = Closure::<dyn FnMut(web_sys::WheelEvent)>::new(move |event: web_sys::WheelEvent| {
+        let Some(input) = source.upgrade() else { return; };
+        let Some(position) = pointer_position(&receiver, &event) else { return; };
+        let axes = [-event.delta_x() as f32, -event.delta_y() as f32];
+        if axes.iter().any(|axis| !axis.is_finite()) { return; }
+        let delta = match event.delta_mode() {
+            web_sys::WheelEvent::DOM_DELTA_LINE => me_ui_bridge::CanvasWheelDelta::Lines(axes),
+            web_sys::WheelEvent::DOM_DELTA_PAGE => me_ui_bridge::CanvasWheelDelta::PhysicalPixels([axes[0] * receiver.width() as f32, axes[1] * receiver.height() as f32]),
+            _ => {
+                let rect = receiver.get_bounding_client_rect();
+                me_ui_bridge::CanvasWheelDelta::PhysicalPixels([(f64::from(axes[0]) * f64::from(receiver.width()) / rect.width()) as f32,
+                    (f64::from(axes[1]) * f64::from(receiver.height()) / rect.height()) as f32])
+            }
+        };
+        input.borrow_mut().push_wheel(me_ui_bridge::CanvasWheelSample { pointer_id: me_ui_bridge::MOUSE_POINTER_ID, position, delta,
+            shift: event.shift_key(), time: event.time_stamp() as u64 });
+        event.prevent_default();
+    });
+    listeners.listen(canvas, "wheel", wheel.into_js_value())?;
+    let source = Rc::downgrade(input);
+    let leave = Closure::<dyn FnMut(Event)>::new(move |_| {
+        if let Some(input) = source.upgrade() { input.borrow_mut().mouse_left(); }
+    });
+    listeners.listen(canvas, "pointerleave", leave.into_js_value())?;
     for (name, pressed) in [("keydown", true), ("keyup", false)] {
         let input = Rc::downgrade(input);
         let audio_player = audio_player.cloned();

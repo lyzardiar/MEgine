@@ -3,6 +3,9 @@
 use crate::action_model::{ActionBindings, BindingError, ConflictPolicy, InputBinding, InputTrigger, ModifierMask, SLOTS_PER_ACTION};
 use crate::action_rebind::{DEFAULT_REBIND_TIMEOUT, RebindCancelReason, RebindSession, RebindStatus};
 use crate::input::{InputEdge, KeyCode};
+use crate::{GamepadId, GamepadState};
+mod gamepad;
+use gamepad::GamepadHolds;
 use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -67,6 +70,7 @@ pub struct ActionEvaluator {
     bindings: ActionBindings,
     maps: Vec<LiveMap>,
     held: HashSet<InputTrigger>,
+    gamepads: GamepadHolds,
     awaiting_neutral: HashSet<InputTrigger>,
     focused: bool,
     rebind: RebindSession,
@@ -80,7 +84,7 @@ impl Clone for ActionEvaluator {
     fn clone(&self) -> Self {
         Self {
             bindings: self.bindings.clone(), maps: self.maps.clone(), held: self.held.clone(),
-            awaiting_neutral: self.awaiting_neutral.clone(), focused: self.focused, rebind: self.rebind.clone(),
+            gamepads: self.gamepads.clone(), awaiting_neutral: self.awaiting_neutral.clone(), focused: self.focused, rebind: self.rebind.clone(),
             frame: self.frame, now: self.now, events: self.events.clone(), unknown_ids: Mutex::new(self.unknown_ids.lock().clone()),
         }
     }
@@ -95,7 +99,7 @@ impl ActionEvaluator {
                 latched: [false; SLOTS_PER_ACTION], state: ActionState::default(),
             }).collect(),
         }).collect();
-        Self { bindings, maps, held: HashSet::new(), awaiting_neutral: HashSet::new(), focused: true,
+        Self { bindings, maps, held: HashSet::new(), gamepads: GamepadHolds::default(), awaiting_neutral: HashSet::new(), focused: true,
             rebind: RebindSession::default(), frame: 0, now: Duration::ZERO,
             events: Vec::new(), unknown_ids: Mutex::default() }
     }
@@ -228,6 +232,10 @@ impl ActionEvaluator {
             InputEdge::Key { key, pressed } => (InputTrigger::Key(key), pressed),
             InputEdge::Mouse { button, pressed } => (InputTrigger::Mouse(button), pressed),
         };
+        self.process_trigger(trigger, pressed, consumed, hardware);
+    }
+
+    fn process_trigger(&mut self, trigger: InputTrigger, pressed: bool, consumed: bool, hardware: ModifierMask) {
         if !self.focused {
             if pressed { self.awaiting_neutral.insert(trigger); } else { self.awaiting_neutral.remove(&trigger); }
             return;
@@ -260,6 +268,27 @@ impl ActionEvaluator {
                 }
             }
         }
+    }
+
+    /// Sample each controller once per frame after Canvas has assigned ownership.
+    pub fn process_gamepads(&mut self, pads: &[(GamepadId, GamepadState)], blocked: impl Fn(GamepadId, InputTrigger) -> bool) {
+        let mut holds = std::mem::take(&mut self.gamepads);
+        let binding = self.rebind.is_listening();
+        holds.sample(pads, |id, trigger| !self.focused || blocked(id, trigger));
+        let hardware = ModifierMask::NONE;
+        for trigger in InputTrigger::gamepad_triggers() {
+            let sample = holds.transition(trigger);
+            if sample.canceled { self.cancel_where(|active| active == trigger); }
+            if sample.before && !sample.after { self.process_trigger(trigger, false, sample.canceled, hardware); }
+            if sample.tap && !sample.before && !sample.after && (!binding || self.rebind.is_listening()) {
+                self.process_trigger(trigger, true, false, hardware);
+                self.process_trigger(trigger, false, false, hardware);
+            }
+            if !sample.before && sample.after {
+                self.process_trigger(trigger, true, binding && !self.rebind.is_listening(), hardware);
+            }
+        }
+        self.gamepads = holds;
     }
 
     pub fn bind_action(&mut self, action_id: &str, slot: usize, binding: InputBinding, policy: ConflictPolicy) -> Result<(), BindingError> {

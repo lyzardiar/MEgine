@@ -322,7 +322,9 @@ impl GameInput {
             keys_down: self.platform.keys_down().collect(), keys_just_pressed: std::mem::take(&mut self.key_presses),
             keys_just_released: self.platform.keys_just_released().collect(),
             typed_chars: self.platform.typed_chars.clone(), ime_committed: self.platform.ime.committed.clone(),
-            gamepads: self.gamepads.clone(), ..Default::default()
+            gamepads: self.gamepads.clone(), publish_devices: true,
+            pointer: Some(self.script_pointer()),
+            ..Default::default()
         };
         self.take_game_ime(&mut frame);
         frame
@@ -338,7 +340,7 @@ impl GameInput {
             }
         }
         if !consumed.ime { platform.ime.clone_from(&self.platform.ime); }
-        let mut pads = self.gamepads.clone();
+        let mut pads: Vec<_> = self.gamepads.iter().copied().filter(|(id, _)| !consumed.hides_gamepad(*id)).collect();
         for (id, pad) in &mut pads {
             if let Some(buttons) = consumed.gamepad_buttons.get(id) {
                 for button in PAD_BUTTONS.into_iter().filter(|&button| buttons.contains(button)) {

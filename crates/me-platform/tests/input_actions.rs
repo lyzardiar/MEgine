@@ -317,3 +317,63 @@ fn focus_consumption_and_binding_edits_cancel_without_releasing() {
     send(&mut eval, Q, false);
     assert_eq!(edges(&eval), [(JUMP, Canceled)]);
 }
+
+#[test]
+fn gamepad_actions_keep_aggregate_holds_and_cancel_on_ownership_loss() {
+    use me_platform::{GamepadButton::South, GamepadId, GamepadState};
+    use ActionPhase::*;
+    let mut eval = ActionEvaluator::new(defaults());
+    let trigger = InputTrigger::GamepadButton(South);
+    eval.bind_action(JUMP, 1, InputBinding::new(trigger), ConflictPolicy::Reject).unwrap();
+    let mut down = GamepadState { connected: true, ..Default::default() };
+    down.pressed.insert(South);
+    let mut pads = [(GamepadId(1), down), (GamepadId(2), down)];
+    frame(&mut eval, 1);
+    eval.process_gamepads(&pads, |_, _| false);
+    assert_eq!(edges(&eval), [(JUMP, Started)]);
+    frame(&mut eval, 2);
+    pads[0].1.connected = false;
+    eval.process_gamepads(&pads, |_, _| false);
+    assert!(edges(&eval).is_empty());
+    eval.process_gamepads(&pads, |_, active| active == trigger);
+    assert_eq!(edges(&eval), [(JUMP, Canceled)]);
+    frame(&mut eval, 3);
+    eval.process_gamepads(&pads, |_, _| false);
+    assert!(edges(&eval).is_empty());
+    pads[1].1.pressed.remove(South);
+    eval.process_gamepads(&pads, |_, _| false);
+    pads[1].1.just_pressed.insert(South);
+    pads[1].1.just_released.insert(South);
+    eval.process_gamepads(&pads, |_, _| false);
+    assert_eq!(edges(&eval), [(JUMP, Started), (JUMP, Released)]);
+}
+
+#[test]
+fn gamepad_actions_rebind_axis_with_hysteresis_and_round_trip() {
+    use me_platform::{AxisDirection::Positive, GamepadAxis::RightX, GamepadId, GamepadState};
+    use ActionPhase::*;
+    let mut eval = ActionEvaluator::new(defaults());
+    let binding = InputBinding::new(InputTrigger::GamepadAxis(RightX, Positive));
+    let mut pads = [(GamepadId(1), GamepadState { connected: true, ..Default::default() })];
+    frame(&mut eval, 1);
+    eval.start_interactive_rebind(JUMP, 1, ConflictPolicy::Reject, None).unwrap();
+    pads[0].1.right_stick.x = 0.6;
+    eval.process_gamepads(&pads, |_, _| false);
+    assert_eq!(eval.effective_binding(JUMP, 1), Some(binding));
+    assert!(edges(&eval).is_empty());
+    pads[0].1.right_stick.x = 0.3;
+    eval.process_gamepads(&pads, |_, _| true);
+    frame(&mut eval, 2);
+    for x in [0.45, 0.6, 0.4] {
+        pads[0].1.right_stick.x = x;
+        eval.process_gamepads(&pads, |_, _| false);
+        assert_eq!(eval.state(JUMP).unwrap().is_pressed, x != 0.45);
+    }
+    pads[0].1.right_stick.x = 0.3;
+    eval.process_gamepads(&pads, |_, _| false);
+    assert_eq!(edges(&eval), [(JUMP, Started), (JUMP, Released)]);
+    let asset = eval.bindings().effective();
+    assert_eq!(&InputActionAsset::decode_bytes(&asset.encode_bin().unwrap()).unwrap(), asset);
+    let ron = ron::to_string(asset).unwrap();
+    assert_eq!(&InputActionAsset::decode_bytes(ron.as_bytes()).unwrap(), asset);
+}

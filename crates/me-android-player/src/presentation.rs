@@ -105,6 +105,7 @@ impl Presentation {
         }
         self.app.world.resource_mut::<ExtractedScene>().aspect = size[0] as f32 / size[1] as f32;
         if let Some(dt) = dt {
+            me_ui_bridge::submit_game_touch_input(&mut self.app.world);
             self.app.tick(dt);
             begin_game_touches(&mut self.app.world);
         } else { self.app.tick_edit_only(); }

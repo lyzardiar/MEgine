@@ -151,6 +151,8 @@ impl Runner {
                 self.steps += u64::from(self.frame.app.world.resource::<me_app::Time>().fixed_steps_this_frame);
             }
         }
+        #[cfg(all(feature = "ui", feature = "script"))]
+        hooks::flush_gamepad_vibration(&mut self.frame.app.world);
         self.browser.present(|target| self.frame.draw(target))?;
         #[cfg(feature = "audio")]
         if let Some(audio) = &mut self.audio { audio.play_pending(&mut self.frame.app.world); }

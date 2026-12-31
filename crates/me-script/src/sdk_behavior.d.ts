@@ -77,16 +77,40 @@ export interface ScriptImageFillPatch {
   amount?: number;
   clockwise?: boolean;
 }
+export type ScriptMouseButton = "Left" | "Right" | "Middle" | "Back" | "Forward";
+export type ScriptTouch = Readonly<{ id: number; position: ScriptVec2; phase: "down" | "move" | "up" | "cancel" }>;
+export type ScriptTouchGesture =
+  | Readonly<{ kind: "tap"; id: number; position: ScriptVec2 }>
+  | Readonly<{ kind: "swipe"; id: number; delta: ScriptVec2 }>
+  | Readonly<{ kind: "transform"; ids: readonly [number, number]; center: ScriptVec2; scale: number; rotation: number }>;
 export interface ScriptInputSample {
-  /** Desktop Player pointer motion in window pixels, or raw mouse deltas while locked. */
-  readonly cursorDelta?: ScriptVec2;
+  /** Physical game viewport pixels. Raw mouse deltas while locked. */
+  readonly cursorDelta: ScriptVec2;
+  /** Last absolute mouse position, or null while unavailable. */
+  readonly cursorPosition: ScriptVec2 | null;
+  /** Unconsumed horizontal and vertical wheel deltas. Uses host wheel units. */
+  readonly wheelDelta: ScriptVec2;
+  readonly mouseButtonsDown: readonly ScriptMouseButton[];
+  readonly mouseButtonsPressed: readonly ScriptMouseButton[];
+  readonly mouseButtonsReleased: readonly ScriptMouseButton[];
+  /** Current game-owned contacts, ordered by ID. */
+  readonly touches: readonly ScriptTouch[];
+  /** Game-owned touch changes in arrival order, including contacts that ended this update. */
+  readonly touchEvents: readonly ScriptTouch[];
+  /** Tap up to 8 pixels, swipe at least 24 pixels, or two-contact transform deltas. Rotation is in radians. */
+  readonly gestures: readonly ScriptTouchGesture[];
   readonly keysDown: readonly string[];
   readonly keysPressed: readonly string[];
   readonly gamepads: readonly Readonly<{
     id: number;
     buttonsDown: readonly string[];
     buttonsPressed: readonly string[];
+    buttonsReleased: readonly string[];
     leftStick: ScriptVec2;
+    rightStick: ScriptVec2;
+    leftTrigger: number;
+    rightTrigger: number;
+    canVibrate: boolean;
   }>[];
 }
 export interface ScriptFixedJoint2D {
@@ -332,6 +356,7 @@ export interface ScriptActionInput {
   startInteractiveRebind(actionId: string, slot: ScriptActionSlot, policy?: ScriptRebindPolicy): void;
   cancelInteractiveRebind(): void;
   resolveRebindConflict(policy: "Swap" | "UnbindExisting"): boolean;
+  /** Examples include "Gamepad:South" and "GamepadAxis:RightX:Positive". */
   bindAction(actionId: string, slot: ScriptActionSlot, spec: string, policy?: ScriptRebindPolicy): boolean;
   resetActionBindings(actionId?: string, slot?: ScriptActionSlot): void;
   resetActionMapBindings(mapName: string): void;
@@ -502,6 +527,8 @@ export interface ScriptHostApi {
   getInput(): ScriptInputSample;
   /** Request relative mouse input and a hidden cursor for this frame in a focused desktop Player. Call from onUpdate. */
   setPointerLock(enabled: boolean): void;
+  /** Queue dual-motor vibration. Each strength is 0–1 and durationMs is 0–5000. Returns false for unavailable controllers. */
+  setGamepadVibration(id: number, low: number, high: number, durationMs: number): boolean;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
   /** Read the last published solver mass, centers of mass and inertia about the center of mass. */
   getBodyMassProperties2D(target?: EntityId | null): ScriptBodyMassProperties2D | null;

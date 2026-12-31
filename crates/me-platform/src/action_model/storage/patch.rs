@@ -134,9 +134,9 @@ impl Edits<'_> {
             if before == after { continue; }
             let binding: Binding = raw.into_rust().ok()?;
             if before.trigger != after.trigger {
-                match (binding.trigger.into_rust::<Trigger>().ok()?, after.trigger) {
-                    (Trigger::Key(value), InputTrigger::Key(key)) => self.replace(value, &key)?,
-                    (Trigger::Mouse(value), InputTrigger::Mouse(button)) => self.replace(value, &button)?,
+                match (binding.trigger.into_rust::<Trigger>().ok(), after.trigger) {
+                    (Some(Trigger::Key(value)), InputTrigger::Key(key)) => self.replace(value, &key)?,
+                    (Some(Trigger::Mouse(value)), InputTrigger::Mouse(button)) => self.replace(value, &button)?,
                     _ => self.replace(binding.trigger, &after.trigger)?,
                 }
             }

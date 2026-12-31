@@ -48,6 +48,8 @@ pub enum InputTrigger {
     Unbound,
     Key(KeyCode),
     Mouse(MouseButton),
+    GamepadButton(crate::GamepadButton),
+    GamepadAxis(crate::GamepadAxis, crate::AxisDirection),
 }
 
 impl InputTrigger {
@@ -56,7 +58,16 @@ impl InputTrigger {
         matches!(self, Self::Key(ControlLeft | ControlRight | ShiftLeft | ShiftRight | AltLeft | AltRight))
     }
 
-    pub fn is_supported(self) -> bool { !matches!(self, Self::Key(KeyCode::Other(_))) }
+    pub fn is_supported(self) -> bool {
+        !matches!(self, Self::Key(KeyCode::Other(_)) | Self::GamepadAxis(crate::GamepadAxis::LeftTrigger | crate::GamepadAxis::RightTrigger, crate::AxisDirection::Negative))
+    }
+
+    pub fn gamepad_triggers() -> impl Iterator<Item = Self> {
+        use crate::{AxisDirection::{Negative, Positive}, GamepadAxis, GamepadButton};
+        GamepadButton::ALL.into_iter().map(Self::GamepadButton)
+            .chain(GamepadAxis::ALL.into_iter().flat_map(|axis| [Negative, Positive].map(|direction| Self::GamepadAxis(axis, direction))))
+            .filter(|trigger| trigger.is_supported())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
@@ -82,6 +93,8 @@ impl InputBinding {
         label.push_str(&match binding.trigger {
             InputTrigger::Key(key) => format!("{key:?}"),
             InputTrigger::Mouse(button) => format!("Mouse {button:?}"),
+            InputTrigger::GamepadButton(button) => format!("Gamepad {button:?}"),
+            InputTrigger::GamepadAxis(axis, direction) => format!("Gamepad {axis:?} {direction:?}"),
             InputTrigger::Unbound => "Unbound".into(),
         });
         label

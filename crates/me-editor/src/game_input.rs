@@ -190,6 +190,12 @@ impl GameInput {
         self.sequence
     }
 
+    pub(crate) fn script_pointer(&self) -> me_script::ScriptPointerInput {
+        let position = (self.mouse_position == MousePositionState::Tracking).then(|| self.platform.cursor_position.to_array());
+        me_script::ScriptPointerInput::from_state(&self.platform, position,
+            |button| !self.hidden_mouse_releases.contains(&button) || self.platform.is_mouse_down(button))
+    }
+
     pub(crate) fn cancel_touch_contacts(&mut self) {
         if let Some(window) = self.touch_window.take() { self.touches.cancel_window(window, self.sequence); }
     }
@@ -604,9 +610,7 @@ impl EditorState {
         let view = sync_game_view(app, self, slot).1;
         let event = route_pointer_sample(&mut app.world, view, contact.sample);
         let mut game_contact = contact;
-        if view.layout_in_target_pixels {
-            game_contact.sample.position = contact.sample.position.and_then(|point| view.viewport.window_to_target_unbounded(point));
-        }
+        game_contact.sample.position = contact.sample.position.and_then(|point| view.viewport.window_to_target_unbounded(point));
         me_ui_bridge::publish_game_touch(&mut app.world, game_contact, event.consumed);
         self.observe_game_pointer(app, slot, &event);
         true

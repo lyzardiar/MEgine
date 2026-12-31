@@ -121,6 +121,8 @@ mod navigation_api;
 #[path = "navigation_api_stub.rs"]
 mod navigation_api;
 pub use navigation_api::ScriptAgentStatus3D;
+mod device_input;
+pub use device_input::{GamepadVibration, ScriptPointerInput, ScriptTouch, ScriptTouchGesture, ScriptTouchInput, ScriptTouchPhase};
 pub use runtime_api::{ScriptAnimationRun, ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRagdollBone, ScriptRuntimeCommand};
 pub use runtime_api::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 #[cfg(not(target_arch = "wasm32"))]
