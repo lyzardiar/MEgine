@@ -11,7 +11,7 @@ fn mixer_asset() -> AudioMixerAsset {
     for (id, output) in [(MUSIC_CHILD, MUSIC), (SFX_CHILD, MixerGroupId::SFX)] {
         asset.groups.push(MixerGroupDef {
             id, name: "Detail".into(), output: Some(output), volume: 0.75, muted: true,
-            reverb: None, low_pass: None, echo: None, compressor: None,
+            reverb: None, low_pass: None, echo: None, compressor: None, processing: Default::default(),
         });
     }
     asset.snapshots.push(MixerSnapshotDef {

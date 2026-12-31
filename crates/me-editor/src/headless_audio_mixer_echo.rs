@@ -184,8 +184,8 @@ impl Editor {
         let path = self.root.join(PROJECT_AUDIO_MIXER_REL_PATH);
         self.command(SAVE)?;
         let modern = fs::read_to_string(&path).map_err(err)?;
-        require(modern.contains("schema_version: 5") && !modern.contains("echo:"), "saving empty slots must omit Echo")?;
-        let v3 = modern.replacen("schema_version: 5", "schema_version: 3", 1);
+        require(modern.contains("schema_version: 6") && !modern.contains("echo:"), "saving empty slots must omit Echo")?;
+        let v3 = modern.replacen("schema_version: 6", "schema_version: 3", 1);
         let legacy_group = self.state.mixer.group(group).cloned().ok_or("missing legacy group")?;
         fs::write(&path, &v3).map_err(err)?;
         self.command("MixerReload")?;
@@ -205,7 +205,7 @@ impl Editor {
         require(fs::read(&path).map_err(err)? == v3.as_bytes(), "author edits saved implicitly")?;
         self.command(SAVE)?;
         let saved = fs::read_to_string(&path).map_err(err)?;
-        require(saved.contains("schema_version: 5") && saved.contains("echo:"), "explicit save did not write the Echo insert")?;
+        require(saved.contains("schema_version: 6") && saved.contains("echo:"), "explicit save did not write the Echo insert")?;
         fs::write(self.output.join("echo-u04.saved.AudioMixer.ron"), &saved).map_err(err)?;
         self.command("MixerReload")?;
         self.select_echo_group(group)?;
@@ -227,7 +227,7 @@ impl Editor {
         self.command("MixerReload")?;
         self.command("MixerConfirmReload")?;
         require(!self.state.mixer.dirty(), "confirmed Reload did not load the valid external mixer")?;
-        let newer = saved.replacen("schema_version: 5", "schema_version: 999", 1);
+        let newer = saved.replacen("schema_version: 6", "schema_version: 999", 1);
         fs::write(&path, &newer).map_err(err)?;
         self.command("MixerReload")?;
         self.select_echo_group(SFX)?;

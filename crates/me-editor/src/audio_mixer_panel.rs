@@ -146,6 +146,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         crate::audio_mixer_reverb::build(tree, app, state, path_parent, path_width, width < 284.0, group);
         crate::audio_mixer_echo::build(tree, app, state, path_parent, path_width, width < 284.0, group);
         crate::audio_mixer_compressor::build(tree, app, state, path_parent, path_width, width < 284.0, group);
+        crate::audio_mixer_processing::build(tree, state, path_parent, path_width, group);
     }
     let bottom = row(tree, body, "MixerBottom", 8.0);
     let half = (width - 8.0) * 0.5;
@@ -157,6 +158,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
     button(tree, state, bottom, "Btn_MixerClearAllSolo", "Clear Solo", half, pk::WARN, solo_active);
     if mix.menu.as_deref() == Some("delete") {
         ui::notice(tree, body, "MixerDeleteConfirm", "Children move to the parent. Sources fall back to Master. Snapshot overrides are removed.", width, pk::WARN, me_ui::icons::lucide::TRIANGLE_ALERT);
+        if mix.asset.groups.iter().any(|group| group.processing.ducking.is_some_and(|duck| duck.source == mix.group)) {
+            ui::wrapped_text(tree, body, "MixerDeleteSidechains", "Sidechain Ducking inserts keyed by this group are removed.", width, pk::WARN);
+        }
         button(tree, state, body, "MixerConfirmDelete", "Delete Group", width, pk::ERR, editable);
         button(tree, state, body, "MixerCancelMenu", "Cancel", width, pk::TEXT, true);
     }

@@ -19,6 +19,7 @@ mod mixer_insert;
 mod mixer_compressor;
 #[cfg(feature = "native-audio")]
 mod mixer_low_pass;
+mod mixer_processing;
 #[cfg(feature = "native-audio")]
 mod mixer_reverb;
 #[cfg(feature = "native-audio")]
