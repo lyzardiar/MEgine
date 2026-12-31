@@ -65,6 +65,7 @@ pub struct AndroidPackageSettings<'a> {
     pub version_code: u32,
     pub version_name: &'a str,
     pub screen_orientation: AndroidOrientation,
+    pub permissions: &'a [String],
 }
 
 pub struct AndroidPackageRequest<'a> {

@@ -291,6 +291,24 @@ export interface ActiveRuntimeScene {
   readonly buildIndex: number | null;
   readonly enabledCount: number;
 }
+export type ScriptAndroidPermissionStatus = "unsupported" | "undeclared" | "unavailable" | "granted" | "denied" | "pending";
+
+export interface ScriptAndroidPermissions {
+  getStatus(name: string): ScriptAndroidPermissionStatus;
+  /** Stages an Android permission request. Query getStatus for the Android result. */
+  request(name: string): boolean;
+}
+
+export interface ScriptFramePacing {
+  /** The requested FPS limit, or null when uncapped or unsupported. */
+  getTargetFrameRate(): number | null;
+  /** Use null to remove the FPS limit or an integer from 1 to 1000. */
+  setTargetFrameRate(rate: number | null): boolean;
+  /** The requested VSync setting, or null when unsupported. */
+  getVSync(): boolean | null;
+  setVSync(enabled: boolean): boolean;
+}
+
 export interface ScriptLocalization {
   getLocale(): string;
   getSupportedLocales(): readonly string[];
@@ -415,6 +433,8 @@ export interface ScriptHostApi {
   resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
   getRenderTextureSize(rt?: string | ScriptAssetRef | EntityId): readonly [number, number] | null;
   readonly localization: ScriptLocalization;
+  readonly androidPermissions: ScriptAndroidPermissions;
+  readonly framePacing: ScriptFramePacing;
   readonly uiText: ScriptUiTextLocalization;
   /** Action mapping for the QuickJS runtime. */
   readonly input: ScriptActionInput;

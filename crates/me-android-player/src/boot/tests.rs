@@ -45,6 +45,24 @@ fn loads_index_and_exposes_only_verified_paths() {
 }
 
 #[test]
+fn frame_pacing_and_android_permissions_load_from_verified_apk_settings() {
+    let (mount, mut index) = fixture();
+    let android = b"(schema_version:1,version_code:1,permissions:[\"android.permission.CAMERA\"])";
+    mount.insert(ANDROID_SETTINGS, android.to_vec()).unwrap();
+    let settings = index.files.iter_mut().find(|entry| entry.vfs_path == ANDROID_SETTINGS).unwrap();
+    *settings = AndroidAssetEntry { vfs_path: ANDROID_SETTINGS.into(), bytes: android.len() as u64, blake3: blake3::hash(android).to_hex().to_string() };
+    let frame_pacing = b"(target_frame_rate:Some(30),vsync:false)";
+    mount.insert(FRAME_PACING_PATH, frame_pacing.to_vec()).unwrap();
+    publish(&mount, &index);
+    assert_eq!(BootAssets::load(mount.clone()).unwrap().frame_pacing, ProjectFramePacing::default());
+    index.files.push(AndroidAssetEntry { vfs_path: FRAME_PACING_PATH.into(), bytes: frame_pacing.len() as u64, blake3: blake3::hash(frame_pacing).to_hex().to_string() });
+    publish(&mount, &index);
+    let boot = BootAssets::load(mount).unwrap();
+    assert_eq!(boot.permissions, ["android.permission.CAMERA"]);
+    assert_eq!(boot.frame_pacing, ProjectFramePacing { target_frame_rate: Some(30), vsync: false, ..Default::default() });
+}
+
+#[test]
 fn rejects_missing_malformed_and_duplicate_index() {
     let (mount, mut index) = fixture();
     failure(mount.clone(), ErrorCode::VfsMountFailed, ASSET_INDEX);

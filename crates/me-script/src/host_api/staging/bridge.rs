@@ -125,6 +125,14 @@ impl HostBridge {
         let mut layout_changed = world.get_resource::<CanvasLinkLayoutChanged>().map(|changed| changed.0);
         for op in ops {
             #[cfg(not(target_arch = "wasm32"))]
+            if let StagedOp::FramePacing(settings) = op {
+                if let Some(mut runtime) = world.get_resource_mut::<crate::frame_pacing_api::FramePacingRuntime>() {
+                    runtime.0 = settings;
+                    if let Some(snapshot) = cached.as_deref_mut() { snapshot.frame_pacing = Some(settings); }
+                }
+                continue;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             if let StagedOp::VirtualList(list, command) = op {
                 use crate::virtual_list_api::{VirtualListCallbackCause, VirtualListCommand, VirtualListScriptQueue, VirtualListScrollRequest};
                 let cause = VirtualListCallbackCause(dispatch.clone().unwrap_or_default());

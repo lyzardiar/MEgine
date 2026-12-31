@@ -7,6 +7,10 @@ use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 #[path = "scene_switch_tests.rs"]
 mod scene_switch_tests;
+#[path = "android_permission_api/tests.rs"]
+mod android_permission_tests;
+#[path = "frame_pacing_api/tests.rs"]
+mod frame_pacing_tests;
 #[path = "scene_node_api_tests.rs"]
 mod scene_node_api_tests;
 

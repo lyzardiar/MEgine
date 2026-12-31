@@ -32,7 +32,7 @@ pub(super) fn prepare(root: &Path, tools: &AndroidToolchain, request: &AndroidPa
     write(root, "settings.gradle.kts", include_str!("templates/settings.gradle.kts"))?;
     write(root, "app/build.gradle.kts", include_str!("templates/build.gradle.kts"))?;
     write(root, "app/src/main/java/com/mengine/player/MEngineActivity.java", include_str!("templates/MEngineActivity.java"))?;
-    let manifest = include_str!("templates/AndroidManifest.xml").replace("@ORIENTATION@", orientation(request.settings.screen_orientation));
+    let manifest = android_manifest(request.settings.screen_orientation, request.settings.permissions)?;
     write(root, "app/src/main/AndroidManifest.xml", &manifest)?;
     let label = resource_string(request.settings.app_label);
     write(root, "app/src/main/res/values/mengine.xml", &format!("<resources><string name=\"mengine_app_name\" formatted=\"false\">{label}</string></resources>\n"))?;
@@ -131,6 +131,15 @@ fn write(root: &Path, relative: &str, contents: &str) -> Result<()> {
     unreachable!("fixed Android template path")
 }
 
+fn android_manifest(orientation_setting: AndroidOrientation, permissions: &[String]) -> Result<String> {
+    me_project::android_permissions::validate_android_permissions(permissions).map_err(|error| {
+        AndroidBuildError::new(3, "InvalidAndroidSettings", error, "Fix the permission names in ProjectSettings/AndroidSettings.ron.")
+    })?;
+    let declarations: String = permissions.iter().map(|name| format!("    <uses-permission android:name=\"{name}\" />\n")).collect();
+    Ok(include_str!("templates/AndroidManifest.xml").replace("@PERMISSIONS@", &declarations)
+        .replace("@ORIENTATION@", orientation(orientation_setting)))
+}
+
 fn orientation(value: AndroidOrientation) -> &'static str {
     match value {
         AndroidOrientation::Landscape => "sensorLandscape",
@@ -188,5 +197,19 @@ mod tests {
     fn labels_and_properties_preserve_unicode_and_escape_syntax() {
         assert_eq!(property(" a\\中\n🚀"), "\\u0020a\\u005c\\u4e2d\\u000a\\ud83d\\ude80");
         assert_eq!(resource_string(" @<日>&\"'\\\n"), "\" @&lt;日&gt;&amp;\\&quot;'\\\\\\n\"");
+    }
+
+    #[test]
+    fn android_permissions_are_injected_as_manifest_children() {
+        let empty = android_manifest(AndroidOrientation::Landscape, &[]).unwrap();
+        assert!(!empty.contains("uses-permission"));
+        let permissions = ["android.permission.CAMERA".to_owned(), "com.example.permission.SENSOR".to_owned()];
+        let manifest = android_manifest(AndroidOrientation::Portrait, &permissions).unwrap();
+        let (declarations, app) = manifest.split_once("<application").unwrap();
+        for name in &permissions {
+            assert_eq!(declarations.matches(&format!("<uses-permission android:name=\"{name}\" />")).count(), 1);
+        }
+        assert!(app.contains("android:screenOrientation=\"sensorPortrait\""));
+        assert!(android_manifest(AndroidOrientation::Landscape, &["android.permission.\"/>".into()]).is_err());
     }
 }

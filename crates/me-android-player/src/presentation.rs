@@ -54,9 +54,10 @@ pub(crate) struct Presentation {
 }
 
 impl Presentation {
-    pub fn new(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, boot: BootAssets,
-        apk: &me_platform::vfs_android::AndroidAssetMount, legacy_primary_touch: bool, private_home: Option<&std::path::Path>) -> Result<Self, BootError> {
+    pub fn new(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, mut boot: BootAssets,
+        apk: &me_platform::vfs_android::AndroidAssetMount, android: &android_activity::AndroidApp) -> Result<Self, BootError> {
         let mut app = App::new();
+        let legacy_primary_touch = crate::jni_bridge::legacy_primary_touch(android);
         app.add_plugin(CorePlugin).add_plugin(me_render::RenderPlugin)
             .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin)
             .add_plugin(me_anim::AnimPlugin).add_plugin(me_vfx::ParticlePlugin2D).add_plugin(AudioPlugin::default());
@@ -76,7 +77,10 @@ impl Presentation {
         crate::audio::bind(&mut app.world, &boot, apk)?;
         me_audio::begin_play_session(&mut app.world);
         app.world.init_resource::<RuntimePrefabRenderChanges>();
-        session::install_storage(&mut app.world, &boot.index.startup_scene, private_home);
+        session::install_storage(&mut app.world, &boot.index.startup_scene, android.internal_data_path().as_deref());
+        app.world.insert_resource(me_script::android_permission_api::AndroidPermissionRuntime::new(
+            std::mem::take(&mut boot.permissions), crate::permissions::Permissions(android.clone())));
+        app.world.insert_resource(me_script::frame_pacing_api::FramePacingRuntime(boot.frame_pacing));
         session::begin(&mut app.world, Arc::clone(&vfs), &paths, &boot.index.startup_scene, entry)?;
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.begin_play(world));
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
@@ -191,6 +195,10 @@ impl Presentation {
     }
 
     pub fn audio(&mut self) -> &mut AudioEngine { self.app.world.non_send_mut::<AudioEngine>().into_inner() }
+
+    pub fn frame_pacing(&self) -> me_project::frame_pacing::ProjectFramePacing {
+        self.app.world.resource::<me_script::frame_pacing_api::FramePacingRuntime>().0
+    }
 
     pub fn suspend(&mut self) {
         self.cancel_input();

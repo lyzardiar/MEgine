@@ -30,7 +30,7 @@ pub(super) fn run(root: &Path, output: &Path, options: &Options, plan: AndroidPa
                     Orientation::Landscape => AndroidOrientation::Landscape,
                     Orientation::Portrait => AndroidOrientation::Portrait,
                     Orientation::AutoRotate => AndroidOrientation::AutoRotate,
-                } },
+                }, permissions: &staged.settings.permissions },
             startup_scene: &staged.startup, startup_build_index: staged.scenes.startup_build_index(),
             script_entry: Some(staged.scenes.script_entry()).filter(|entry| !entry.is_empty()), scenes: &scenes,
         };

@@ -85,10 +85,12 @@ use me_render::{
     Camera3D, DirectionalLight, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
 };
 use me_project::{Project, ProjectError, Role, StartupReporter};
+use me_project::frame_pacing::ProjectFramePacing;
+use me_platform::redraw_pacer::RedrawPacer;
 use me_scene_importer::{load_scene_bin, load_scene_ron};
 use me_scene::animation_2d::AnimationPlugin2D;
 use me_scene::camera_follow_2d::{CameraFollow2DPlugin, begin_play_camera_follow_2d};
-use me_script::ScriptPlugin;
+use me_script::{ScriptPlugin, frame_pacing_api::FramePacingRuntime};
 use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin};
 use native_canvas::NativeCanvasInput;
 use presentation::Presentation;
@@ -363,6 +365,8 @@ struct PlayerWindowApp {
     window_capture: Option<me_gpu::NativeWindowCapture>,
     presentation: Option<Presentation>,
     last_frame: Option<Instant>,
+    redraw_pacer: RedrawPacer,
+    vsync_mode: wgpu::PresentMode,
     error: Option<ProjectError>,
     reporter: StartupReporter,
 }
@@ -385,6 +389,8 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
         if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
             if let Err(error) = self.canvas_input.handle(window, canvas, &mut self.app, WindowEvent::Focused(window.has_focus())) {
                 self.fail_graphics(event_loop, error);
+            } else {
+                window.request_redraw();
             }
             return;
         }
@@ -428,7 +434,8 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
             .expect("surface supported by adapter");
         config.format = format;
         let adapter = gpu.adapter.get_info();
-        config.present_mode = native_present_mode(adapter.backend, adapter.vendor, &caps.present_modes);
+        self.vsync_mode = native_present_mode(adapter.backend, adapter.vendor, &caps.present_modes);
+        config.present_mode = if self.app.world.resource::<FramePacingRuntime>().0.vsync { self.vsync_mode } else { wgpu::PresentMode::AutoNoVsync };
         tracing::info!(mode = ?config.present_mode, "Player surface presentation");
         self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
         native_surface::configure(&gpu, &surface, &config);
@@ -457,11 +464,16 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.redraw_pacer.reset(event_loop);
         if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
             if let Err(error) = self.canvas_input.handle(window, canvas, &mut self.app, WindowEvent::Focused(false)) {
                 self.fail_graphics(event_loop, error);
             }
         }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.redraw_pacer.wake(event_loop, self.window.as_deref());
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: PlayerUserEvent) {
@@ -510,6 +522,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                     (&self.window, &self.gpu, &self.surface, &mut self.surface_config, &mut self.presentation, &mut self.canvas)
                 {
                     let now = Instant::now();
+                    if !self.redraw_pacer.can_draw(now) { return; }
                     let delta = self.last_frame.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f32());
                     match presentation.advance_scene(&mut self.app) {
                         Ok(true) => canvas.refresh(&mut self.app),
@@ -528,13 +541,16 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                         #[cfg(windows)]
                         if let Some(reader) = &mut self.screen_reader { reader.suspend_view(); }
                         self.last_frame = None;
+                        self.redraw_pacer.reset(event_loop);
                         return;
                     }
                     let [width, height] = canvas.target_size();
-                    if width == 0 || height == 0 { self.last_frame = None; return; }
-                    if [cfg.width, cfg.height] != [width, height] {
+                    if width == 0 || height == 0 { self.last_frame = None; self.redraw_pacer.reset(event_loop); return; }
+                    let mode = if self.app.world.resource::<FramePacingRuntime>().0.vsync { self.vsync_mode } else { wgpu::PresentMode::AutoNoVsync };
+                    if [cfg.width, cfg.height] != [width, height] || cfg.present_mode != mode {
                         cfg.width = width;
                         cfg.height = height;
+                        cfg.present_mode = mode;
                         native_surface::configure(gpu, surface, cfg);
                     }
                     canvas.tick(&mut self.app, delta, |app| { presentation.sync_canvas_mask_assets(app); });
@@ -565,15 +581,13 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                             }
                         }
                     }
-                }
-                if let Some(w) = &self.window {
-                    w.request_redraw();
+                    self.redraw_pacer.next(event_loop, window, now, self.app.world.resource::<FramePacingRuntime>().0.frame_period());
                 }
             }
             event => {
                 if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
                     if matches!(&event, WindowEvent::Resized(size) if size.width == 0 || size.height == 0)
-                        || matches!(&event, WindowEvent::Occluded(true)) { self.last_frame = None; }
+                        || matches!(&event, WindowEvent::Occluded(true)) { self.last_frame = None; self.redraw_pacer.reset(event_loop); }
                     let redraw = matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Focused(_) | WindowEvent::Occluded(false));
                     #[cfg(windows)]
                     let focus_lost = matches!(event, WindowEvent::Focused(false));
@@ -795,6 +809,11 @@ fn run(process_started: Instant) -> me_project::Result<()> {
         }
         return reporter.ready();
     }
+    let frame_pacing = match ProjectFramePacing::load(&project) {
+        Ok(settings) => settings,
+        Err(error) => return publish_failure(&mut reporter, error),
+    };
+    app.world.insert_resource(FramePacingRuntime(frame_pacing));
     let event_loop = match me_platform::input::build_touch_event_loop::<PlayerUserEvent>() {
         Ok(loop_) => loop_,
         Err(err) => return publish_failure(&mut reporter, ProjectError::new("GraphicsInitFailed", err.to_string())),
@@ -815,6 +834,7 @@ fn run(process_started: Instant) -> me_project::Result<()> {
         screen_reader: None,
         event_proxy: event_loop.create_proxy(),
         surface: None, surface_config: None, window_capture: None, presentation: None, last_frame: None, error: None,
+        redraw_pacer: RedrawPacer::default(), vsync_mode: wgpu::PresentMode::AutoVsync,
     };
     let result = event_loop.run_app(&mut runner).map_err(|err| ProjectError::new("GraphicsInitFailed", err.to_string()));
     end_player_session(&mut runner.app);

@@ -200,6 +200,8 @@ struct PreviousPayload {
     audio_mixer_hash: Option<String>,
     #[serde(default)]
     input_actions_hash: Option<String>,
+    #[serde(default)]
+    frame_pacing_hash: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -304,6 +306,7 @@ fn package_changes(output: &Path, stage: &Path, manifest: &Path, desktop: bool) 
     for (hash, relative, error_code) in [
         (old.audio_mixer_hash.filter(|_| desktop), me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH, "AudioMixerPackageFileChanged"),
         (old.input_actions_hash, me_platform::action_model::INPUT_ACTIONS_PATH, "InputActionsPackageFileChanged"),
+        (old.frame_pacing_hash.filter(|_| desktop), me_project::frame_pacing::FRAME_PACING_PATH, "FramePacingPackageFileChanged"),
     ] {
         let Some(hash) = hash else { continue; };
         let relative = Path::new(relative);

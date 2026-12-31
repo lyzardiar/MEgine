@@ -13,6 +13,7 @@ pub(crate) use settings::Orientation;
 use crate::{audio_mixer_pack::AudioMixerPack, build_cmd::copy_script_with_meta, cook::CookSummary, font_pack::{FontPack, regular_source},
     sprite_normals::SpritePayload, web_build::WebBuildError as BuildError, web_manifest::{ScenePlan, slash}};
 use serde::Serialize;
+use me_project::frame_pacing::ProjectFramePacing;
 use settings::Settings;
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
 
@@ -24,6 +25,7 @@ pub(crate) struct AndroidPayload {
     pub(crate) settings: Settings,
     pub(crate) package_id: String,
     pub(crate) app_slug: String,
+    frame_pacing: ProjectFramePacing,
     sprites: SpritePayload,
     mesh_textures: crate::mesh_texture_pkg::MeshTexturePack,
     surface_shaders: crate::surface_shader_pack::SurfaceShaderPack,
@@ -54,6 +56,8 @@ impl AndroidPayload {
         let skinned = crate::web_build::SkinnedMeshes::collect(root, records()).map_err(asset_error)?;
         let static_meshes = crate::web_build::StaticMeshes::collect(root, records()).map_err(asset_error)?;
         let mut settings = Settings::load(root)?;
+        let frame_pacing = ProjectFramePacing::load(root).map_err(|error| BuildError::new(3, "InvalidFramePacing",
+            error.to_string(), "Fix or remove ProjectSettings/FramePacing.ron and rebuild."))?;
         let slug = settings::slug(scenes.project_name());
         let package_id = package_id.map(str::to_owned).or_else(|| settings.package_id.clone()).unwrap_or_else(|| format!("com.mengine.{slug}"));
         settings.package_id = Some(package_id.clone());
@@ -65,11 +69,11 @@ impl AndroidPayload {
         let fonts = FontPack::collect(root, true, records()).map_err(asset_error)?;
         let input_settings = regular_source(root, Path::new("ProjectSettings/InputActions.ron")).map_err(asset_error)?;
         let audio = audio::Audio::collect(root, assets()).map_err(asset_error)?;
-        Ok(Self { scenes, settings, package_id, app_slug, sprites, render_textures, mesh_textures, surface_shaders, prefabs, skinned, static_meshes, scripts, fonts, input_settings, audio, mixer })
+        Ok(Self { scenes, settings, package_id, app_slug, frame_pacing, sprites, render_textures, mesh_textures, surface_shaders, prefabs, skinned, static_meshes, scripts, fonts, input_settings, audio, mixer })
     }
 
     pub(crate) fn stage(self, root: &Path, payload: &Path, cache: PathBuf) -> Result<StagedPayload, BuildError> {
-        let Self { mut scenes, settings, package_id, app_slug, sprites, render_textures, mesh_textures, surface_shaders, prefabs, skinned, static_meshes, scripts, fonts, input_settings, audio, mixer } = self;
+        let Self { mut scenes, settings, package_id, app_slug, frame_pacing, sprites, render_textures, mesh_textures, surface_shaders, prefabs, skinned, static_meshes, scripts, fonts, input_settings, audio, mixer } = self;
         let (mut summary, sprites) = sprites.cook_mobile(root, cache.clone()).map_err(asset_error)?;
         scenes.materials.publish(&cache).map_err(asset_error)?;
         let cooked_sprites = sprites.stage_assets(root, payload, &summary).map_err(asset_error)?;
@@ -99,6 +103,7 @@ impl AndroidPayload {
         mesh_textures.stage(root, payload).map_err(BuildError::io)?;
         surface_shaders.stage(root, payload).map_err(BuildError::io)?;
         crate::project_data_pack::stage(root, payload, crate::project_data_pack::Sidecars::Portable).map_err(|error| asset_error(error.to_string()))?;
+        crate::build_cmd::stage_frame_pacing(frame_pacing, payload).map_err(BuildError::io)?;
         write_index(payload, &startup)?;
         Ok(StagedPayload { startup, settings, package_id, app_slug, scenes, summary })
     }
