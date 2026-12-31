@@ -305,3 +305,20 @@ fn gpu_profile_rejects_ambiguous_or_empty_measurements() {
         assert!(parse(args).err().unwrap().contains(expected));
     }
 }
+
+#[test]
+fn player_gpu_particle_args_require_one_desktop_emitter_id() {
+    assert_eq!(parse(&[]).unwrap().unwrap().particle_2d_gpu, None);
+    assert_eq!(parse(&["--particle-2d-gpu", "4294967296"]).unwrap().unwrap().particle_2d_gpu, Some(1 << 32));
+    for args in [
+        &["--particle-2d-gpu"][..],
+        &["--particle-2d-gpu", "-1"],
+        &["--particle-2d-gpu", "18446744073709551616"],
+        &["--particle-2d-gpu", "42", "--particle-2d-gpu", "43"],
+        &["--particle-2d-gpu", "42", "--headless-capture", "proof.png"],
+        &["--particle-2d-gpu", "42", "--frame-debug-capture", "proof"],
+        &["--particle-2d-gpu", "42", "--gpu-profile-report", "proof.json"],
+    ] {
+        assert!(parse(args).is_err(), "{args:?}");
+    }
+}

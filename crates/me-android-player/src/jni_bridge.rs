@@ -26,14 +26,17 @@ pub fn identity(app: &AndroidApp, report: &mut LaunchReport) {
     if let Err(error) = result { tracing::warn!(%error, "Android identity unavailable"); }
 }
 
-pub fn safe_area(app: &AndroidApp) -> Option<[f32; 4]> {
-    with_activity(app, |env, activity| {
-        let insets = env.call_method(activity, jni::jni_str!("getSafeAreaInsetsPx"), jni::jni_sig!("()[I"), &[])?.l()?;
+pub fn safe_area(app: &AndroidApp, size: [u32; 2]) -> Option<[f32; 4]> {
+    if size.contains(&0) { return None; }
+    let [left, top, right, bottom, _, width, height] = with_activity(app, |env, activity| {
+        let insets = env.call_method(activity, jni::jni_str!("getSafeAreaSnapshotPx"), jni::jni_sig!("()[I"), &[])?.l()?;
         let insets = JIntArray::cast_local(env, insets)?;
-        let mut edges = [0; 4];
-        insets.get_region(env, 0, &mut edges)?;
-        Ok(edges.map(|edge| edge.max(0) as f32))
-    }).ok()
+        let mut snapshot = [0; 7];
+        insets.get_region(env, 0, &mut snapshot)?;
+        Ok(snapshot)
+    }).ok()?;
+    (width > 0 && height > 0 && [width as u32, height as u32] == size)
+        .then(|| [left, top, right, bottom].map(|edge| edge.max(0) as f32))
 }
 
 pub fn legacy_primary_touch(app: &AndroidApp) -> bool {

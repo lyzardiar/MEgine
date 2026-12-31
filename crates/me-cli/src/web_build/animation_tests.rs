@@ -8,6 +8,7 @@ use me_project::StagingDir;
 use me_scene::{SCENE_SCHEMA_VERSION, SceneAsset, animation_2d::{AnimationAssets2D, AnimationDriver2D, AnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D}, save_scene_ron};
 use serde::Deserialize;
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}, sync::Arc};
+mod cartesian;
 
 const STARTUP: &str = "assets/scenes/Main.mscene.ron";
 const CONTROLLER: &str = "assets/motions/Main.controller.ron";
@@ -558,7 +559,6 @@ fn web_animation_directional_cook_reads_center_directions_and_fallback_from_isol
     fs::remove_file(fixture.project.join(ZERO_TEXTURE)).unwrap();
     rejects("missing-zero-texture", "directions[1].clip");
 }
-
 
 #[test]
 fn tga_sprite_and_linear_normal_package_across_windows_web_and_android() {

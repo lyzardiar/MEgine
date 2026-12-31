@@ -179,7 +179,7 @@ fn navmesh_package_rejects_missing_corrupt_unsupported_and_duplicate_assets() {
             "corrupt navigation asset" => fs::write(&binary, b"damaged").unwrap(),
             "unsupported navigation version" => {
                 let mut unsupported = bytes.clone();
-                unsupported[..8].copy_from_slice(b"MENAVM02");
+                unsupported[..8].copy_from_slice(b"MENAVM99");
                 fs::write(&binary, unsupported).unwrap();
             }
             _ => { fs::copy(f.project.join(format!("{MOVED}.meta")), f.project.join(format!("{ORPHAN}.meta"))).unwrap(); }

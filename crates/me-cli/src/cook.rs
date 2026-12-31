@@ -10,7 +10,7 @@ use crate::font_pack::FontPack;
 use crate::localization_pack::LocalizationPack;
 use me_asset::{
     AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlasCatalog, TileAnimationFrameWarning, TileAssetIndex, TileSpriteDependency, cook_gltf_mesh,
-    cook_texture_bc5_normal, cook_texture_bc7, import_sprite_readonly, load_cooked_mesh, load_cooked_texture,
+    import_sprite_readonly, load_cooked_mesh, load_cooked_texture, texture_import::cook_native_texture,
 };
 use me_asset::sprite_atlas::bake_sprite_atlases_for_cook_with_tile_fallbacks;
 use me_base::AssetGuid;
@@ -18,11 +18,12 @@ use me_project::{Project, ProjectError};
 use me_project::active_lock::{ActiveRole, ExclusiveProjectLock, SharedProjectLock, verify_delegated_lock_tx};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-pub(crate) use sources::{is_link, is_normal_map};
+pub(crate) use me_asset::meta::legacy_texture_is_normal as is_normal_map;
+pub(crate) use sources::is_link;
 pub(crate) use rule_tile_variants::RuleTileVariantDependency;
 use sources::{SourceItem, collect_sources};
 
@@ -35,6 +36,8 @@ pub struct CookSummary {
     #[serde(default)]
     pub font_bytes: u64,
     pub textures_cooked: usize,
+    #[serde(skip)]
+    pub(crate) texture_cache_files: BTreeMap<String, PathBuf>,
     pub meshes_cooked: usize,
     pub audio_clips_cooked: usize,
     #[serde(skip)]
@@ -171,14 +174,14 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
     let mut items = Vec::new();
     let mount = me_project::asset_mount(project_dir);
     let source_root = if delegated && mount.is_dir() { mount.clone() } else { project_dir.to_owned() };
-    collect_sources(project_dir, &source_root, clean_cache, &mount, &mut items).map_err(|err| format!("enumerate Cook sources: {err}"))?;
+    collect_sources(project_dir, &source_root, clean_cache, &mount, web_cache.is_none(), &mut items).map_err(|err| format!("enumerate Cook sources: {err}"))?;
     items.sort_by(|a, b| a.path().cmp(b.path()));
 
     let tex_count = Arc::new(AtomicUsize::new(0));
     let mesh_count = Arc::new(AtomicUsize::new(0));
     let tri_count = Arc::new(AtomicU64::new(0));
     let src_bytes = Arc::new(AtomicU64::new(0));
-    let cooked_keys = Arc::new(std::sync::Mutex::new(Vec::<(bool, CookKey)>::new()));
+    let cooked_keys = Arc::new(std::sync::Mutex::new(Vec::<(Option<String>, CookKey)>::new()));
     let errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let audio_results = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sprite_errors = Arc::new(std::sync::Mutex::new(Vec::<(String, me_asset::AssetError)>::new()));
@@ -231,40 +234,22 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
                                 Err(error) => return Err(error),
                             };
                             tex_count.fetch_add(1, Ordering::Relaxed);
-                            cooked_keys.lock().unwrap().push((true, key));
+                            cooked_keys.lock().unwrap().push((Some(relative.clone()), key));
                             Ok(())
                         })() {
                             sprite_errors.lock().unwrap().push((relative, error));
                         }
                     }
-                    SourceItem::Texture { path, is_normal, .. } => {
+                    SourceItem::Texture { path, relative, settings } => {
                         let raw = match std::fs::read(&path) {
                             Ok(raw) => raw,
                             Err(err) => { errors.lock().unwrap().push(format!("{}: {err}", me_project::cache_paths::display(&path))); return; }
                         };
                         src_bytes.fetch_add(raw.len() as u64, Ordering::Relaxed);
-                        let tag: &[u8] = if is_normal { b"bc5_mips" } else { b"bc7_srgb_mips" };
-                        let key = CookKey::compute(&raw, &[], tag);
-                        let res = (|| {
-                            if cache.contains(key) {
-                                // Magic-less TGA input must still be legal under the current path.
-                                if image::guess_format(&raw).is_err() {
-                                    me_asset::source_image_dimensions(&path, &raw)?;
-                                }
-                                return load_cooked_texture(&cache.path_for(key));
-                            }
-                            let rgba = me_asset::decode_source_image(&path, &raw)?.into_rgba8();
-                            let (w, h) = rgba.dimensions();
-                            if is_normal {
-                                cook_texture_bc5_normal(&cache, key, w, h, &rgba, true)
-                            } else {
-                                cook_texture_bc7(&cache, key, w, h, &rgba, true, true)
-                            }
-                        })();
-                        match res {
-                            Ok(_) => {
+                        match cook_native_texture(&cache, &path, &raw, settings) {
+                            Ok((key, _)) => {
                                 tex_count.fetch_add(1, Ordering::Relaxed);
-                                cooked_keys.lock().unwrap().push((true, key));
+                                cooked_keys.lock().unwrap().push((Some(relative), key));
                             }
                             Err(e) => {
                                 errors
@@ -290,7 +275,7 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
                                 mesh_count.fetch_add(1, Ordering::Relaxed);
                                 tri_count
                                     .fetch_add((mesh.indices.len() / 3) as u64, Ordering::Relaxed);
-                                cooked_keys.lock().unwrap().push((false, key));
+                                cooked_keys.lock().unwrap().push((None, key));
                             }
                             Err(e) => {
                                 errors
@@ -363,11 +348,12 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
     let cook_seconds = t_cook.elapsed().as_secs_f64();
 
     // Measure warm rkyv + mmap parallel load across all cooked artifacts.
-    let keys = cooked_keys.lock().unwrap().clone();
+    let keys = std::mem::take(&mut *cooked_keys.lock().unwrap());
     let t_warm = Instant::now();
     pool.scope(|s| {
-        for &(is_tex, key) in &keys {
-            let path = cache.path_for(key);
+        for (source, key) in &keys {
+            let is_tex = source.is_some();
+            let path = cache.path_for(*key);
             s.spawn(async move {
                 if is_tex {
                     let _ = load_cooked_texture(&path);
@@ -427,6 +413,7 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
         fonts_packaged: 0,
         font_bytes: 0,
         textures_cooked: tex_count.load(Ordering::Relaxed),
+        texture_cache_files: keys.into_iter().filter_map(|(source, key)| source.map(|name| (name, cache.path_for(key)))).collect(),
         meshes_cooked: mesh_count.load(Ordering::Relaxed),
         audio_clips_cooked: audio.len(),
         audio,

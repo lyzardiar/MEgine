@@ -8,6 +8,8 @@ use me_scene::{
 };
 use serde::Deserialize;
 
+mod desktop_settings;
+
 const SCENE: &str = "assets/scenes/Main.mscene.ron";
 const SKIN: &str = "assets/Models/hero.gltf";
 const STATIC: &str = "assets/Models/crate.glb";

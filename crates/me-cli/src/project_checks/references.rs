@@ -5,7 +5,7 @@ use me_asset::{AudioAssetIndex, ModelAssetIndex, SpriteAssetIndex, TileAssetInde
 use me_audio::AudioClipRef;
 use me_project::Project;
 use me_scene::SceneAsset;
-use std::path::{Path, PathBuf};
+use std::{collections::HashMap, path::{Path, PathBuf}};
 
 pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf, SceneAsset)], issues: &mut Vec<String>) {
     let root = &project.root;
@@ -37,6 +37,7 @@ pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf
     let mut audio = None;
     let mut models = None;
     let mut textures = None;
+    let mut texture_decodes = HashMap::new();
     for (path, scene) in entries() {
         for entity in &scene.entities {
             let context = |field, error| format!("{}: entity {} ({}) {field}: {error}", path.display(), entity.stable_id, entity.name);
@@ -55,7 +56,9 @@ pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf
             }
             if let Some(image) = entity.ui_raw_image.as_ref().filter(|image| !image.texture.is_empty()) {
                 let index = textures.get_or_insert_with(|| ColorTextureIndex::scan(root)).as_ref().map_err(ToString::to_string);
-                record(index.and_then(|index| index.resolve(image.texture.guid, &image.texture.path)).map_err(|error| context("Raw Image", error)), issues);
+                let result = index.and_then(|index| index.resolve(image.texture.guid, &image.texture.path))
+                    .and_then(|source| texture_decodes.entry(source.relative.clone()).or_insert_with(|| source.validate_decode()).clone());
+                record(result.map_err(|error| context("Raw Image", error)), issues);
             }
             for slot in &entity.scripts {
                 for field in &slot.fields {

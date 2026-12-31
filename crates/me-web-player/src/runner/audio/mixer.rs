@@ -66,6 +66,22 @@ impl Mixer {
     }
 
     fn insert_effects(&mut self, context: &AudioContext, group: &MixerGroupDef, mut current: AudioNode, output: &GainNode) -> Result<(), JsValue> {
+        use crate::audio_filters::{Shape, filters};
+        if group.processing.ducking.is_some_and(|key| !key.bypass) {
+            web_sys::console::warn_2(&JsValue::from_str("Web Audio skips sidechain ducking for mixer group"), &JsValue::from_str(&group.name));
+        }
+        for spec in filters(group.processing, context.sample_rate()) {
+            let filter = context.create_biquad_filter()?;
+            filter.set_type(match spec.shape {
+                Shape::HighPass => BiquadFilterType::Highpass,
+                Shape::BandPass => BiquadFilterType::Bandpass,
+                Shape::Peak(db) => { filter.gain().set_value(db); BiquadFilterType::Peaking }
+            });
+            filter.frequency().set_value(spec.hz);
+            filter.q().set_value(spec.q);
+            current.connect_with_audio_node(&filter)?;
+            self.nodes.push(std::mem::replace(&mut current, filter.into()));
+        }
         if let Some(settings) = group.low_pass.filter(|settings| !settings.bypass) {
             let filter = context.create_biquad_filter()?;
             filter.set_type(BiquadFilterType::Lowpass);

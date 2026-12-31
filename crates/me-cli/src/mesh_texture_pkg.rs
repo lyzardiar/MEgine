@@ -79,6 +79,7 @@ impl MeshTexturePack {
                         }
                         continue;
                     }
+                    source.material_settings().map_err(&context)?;
                     source.decode().map_err(&context)?;
                     pack.0.insert(source.path, stamp);
                 }
@@ -90,6 +91,7 @@ impl MeshTexturePack {
                 .and_then(|db| db.resolve(None, path))
                 .and_then(|source| {
                     if !pack.0.contains_key(&source.path) {
+                        source.material_settings()?;
                         source.decode()?;
                         let stamp = Fingerprint::of(&source);
                         pack.0.insert(source.path, stamp);

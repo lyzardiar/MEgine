@@ -8,6 +8,21 @@ mod async_data;
 mod render_texture_v57;
 
 #[test]
+fn desktop_physics_layers_reject_invalid_config_before_script_session() {
+    use me_project::physics_layers::PHYSICS_LAYERS_PATH;
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = stage.path();
+    std::fs::create_dir(root.join("ProjectSettings")).unwrap();
+    std::fs::write(root.join(PHYSICS_LAYERS_PATH), "(schema_version:2)").unwrap();
+    let mut app = new_player_app(true);
+    let before = app.world.get_resource::<me_physics::PhysicsLayerMatrix>().copied();
+    let error = begin_player_session(&mut app, root, Some("must-not-start.js".into())).unwrap_err();
+    assert!(error.contains("PhysicsLayers.ron"), "{error}");
+    assert_eq!(app.world.get_resource::<me_physics::PhysicsLayerMatrix>().copied(), before);
+    assert!(!app.world.contains_resource::<me_script::ScriptAssetSources>());
+}
+
+#[test]
 fn desktop_player_switches_original_v99_package_scenes_transactionally() {
     use me_asset::{AssetMeta, ImporterKind};
     use me_project::{Project, ProjectManifest, ProjectSceneEntry, StagingDir};
@@ -35,12 +50,19 @@ fn desktop_player_switches_original_v99_package_scenes_transactionally() {
         engine_build: None, template: None, startup_scene: START.into(), script_entry: String::new(), scenes: Some(scenes),
     };
     me_project::atomic_ron(&root.join(me_project::PROJECT_FILE), &manifest, true).unwrap();
+    let mut layers = me_project::physics_layers::ProjectPhysicsLayers::default();
+    layers.set_pair(true, 1, 31, false);
+    layers.set_pair(false, 3, 3, false);
+    fs::create_dir(root.join("ProjectSettings")).unwrap();
+    me_project::atomic_ron(&root.join(me_project::physics_layers::PHYSICS_LAYERS_PATH), &layers, true).unwrap();
+    let expected = me_physics::PhysicsLayerMatrix { layers_2d: layers.layers_2d, layers_3d: layers.layers_3d };
     let project = Project::open(root).unwrap();
     let mut app = load_app(&project.root, Some(Path::new(START)), true).unwrap();
     let main = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world).find(|(_, name)| name.0 == "LegacyRig").unwrap().0;
     let scripts = ScriptSessionOptions::player(&project.root, None).with_adapter(me_scene::SceneScriptHost);
     begin(&mut app.world, project.scene_list().unwrap().catalog, START, scripts, 0);
     begin_player_session(&mut app, &project.root, None).unwrap();
+    assert_eq!(app.world.resource::<me_physics::PhysicsLayerMatrix>(), &expected);
     assert_eq!(read_target(&project.root, Path::new(NEXT)).unwrap_err().code, "SceneCorruptOrUnsupported");
 
     let request = |world: &mut me_ecs::World, target| assert!(world.resource_mut::<SceneSwitchQueue>().request(target));
@@ -68,6 +90,7 @@ fn desktop_player_switches_original_v99_package_scenes_transactionally() {
     assert_eq!(target_entities(&mut app.world).len(), 2);
     assert!(app.world.get_entity(main).is_ok());
     assert!(app.world.resource::<SceneSwitchQueue>().additive.is_some());
+    assert_eq!(app.world.resource::<me_physics::PhysicsLayerMatrix>(), &expected);
     request(&mut app.world, SceneSwitchTarget::Index(1));
     assert_eq!(scene_switch::advance_with(&mut app.world, |_, _| Ok(())), Some(SceneChangeKind::Single));
     assert_eq!(target_entities(&mut app.world).len(), 1);
@@ -75,6 +98,7 @@ fn desktop_player_switches_original_v99_package_scenes_transactionally() {
     let queue = app.world.resource::<SceneSwitchQueue>();
     assert_eq!(queue.current.path, NEXT);
     assert!(queue.additive.is_none() && queue.last_error.is_none());
+    assert_eq!(app.world.resource::<me_physics::PhysicsLayerMatrix>(), &expected);
     end_player_session(&mut app);
 }
 

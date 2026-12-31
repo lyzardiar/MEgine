@@ -7,6 +7,7 @@ import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.DisplayCutout;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -19,15 +20,17 @@ public final class MEngineActivity extends NativeActivity {
     private static final int PERMISSION_REQUEST_CODE = 0x4d45;
     private final LinkedHashSet<String> permissionQueue = new LinkedHashSet<>();
     private String requestingPermission;
-    private volatile int[] insets = new int[5];
+    private volatile int[] insets = new int[7];
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         View decor = getWindow().getDecorView();
         decor.setOnApplyWindowInsetsListener((view, applied) -> {
-            updateInsets(applied);
+            updateInsets(view, applied);
             return view.onApplyWindowInsets(applied);
         });
+        decor.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) ->
+            updateInsets(view, view.getRootWindowInsets()));
         enterFullscreen();
         decor.requestApplyInsets();
     }
@@ -61,8 +64,31 @@ public final class MEngineActivity extends NativeActivity {
                 | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
         }
     }
-    private void updateInsets(WindowInsets applied) {
-        int[] next = new int[5];
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        View decor = getWindow().getDecorView();
+        updateInsets(decor, decor.getRootWindowInsets());
+        super.surfaceChanged(holder, format, width, height);
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        insets = new int[7];
+        super.surfaceDestroyed(holder);
+    }
+
+    private void updateInsets(View decor, WindowInsets applied) {
+        if (applied == null) return;
+        int[] next = new int[7];
+        // Decor insets are relative to the window frame and already account for window clipping.
+        if (Build.VERSION.SDK_INT >= 35) {
+            android.util.Size frame = applied.getFrame();
+            next[5] = frame.getWidth();
+            next[6] = frame.getHeight();
+        } else {
+            next[5] = decor.getWidth();
+            next[6] = decor.getHeight();
+        }
         if (Build.VERSION.SDK_INT >= 28) {
             DisplayCutout cutout = applied.getDisplayCutout();
             if (cutout != null) {
@@ -85,6 +111,10 @@ public final class MEngineActivity extends NativeActivity {
     public int[] getSafeAreaInsetsPx() {
         int[] current = insets;
         return new int[] {current[0], current[1], current[2], current[3]};
+    }
+
+    public int[] getSafeAreaSnapshotPx() {
+        return insets.clone();
     }
 
     public int getImeBottomInsetPx() {

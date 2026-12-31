@@ -19,7 +19,7 @@ pub fn run(app: AndroidApp, report: &mut LaunchReport) -> Result<(), BootError> 
     let mut runner = Runner {
         app, report, window: None, gpu: None, player: None, surface: None,
         issue: Arc::new(Mutex::new(None)), failure: None, last_frame: None, active: false, resumed: false, resized: false,
-        first_acquire_logged: false, redraw_pacer: RedrawPacer::default(),
+        first_acquire_logged: false, next_safe_area_sample: None, redraw_pacer: RedrawPacer::default(),
     };
     events.run_app(&mut runner).map_err(|error| BootError::new(runner.report.stage, ErrorCode::GpuDeviceRequestFailed, error))?;
     runner.failure.map_or(Ok(()), Err)
@@ -40,6 +40,7 @@ struct Runner<'a> {
     resumed: bool,
     resized: bool,
     first_acquire_logged: bool,
+    next_safe_area_sample: Option<Instant>,
 }
 
 impl Runner<'_> {
@@ -128,8 +129,19 @@ impl Runner<'_> {
         self.report.render_format = Some(format!("{:?}", surface.render_format));
         self.report.window_origin = origin;
         self.report.scale_factor = scale;
-        self.report.safe_area_px = jni_bridge::safe_area(&self.app).unwrap_or_default();
-        if let Some(player) = &mut self.player { player.resize_input(self.report.target_size, scale as f32); }
+        self.refresh_safe_area(true);
+    }
+
+    fn refresh_safe_area(&mut self, geometry_changed: bool) {
+        let now = Instant::now();
+        if !geometry_changed && self.next_safe_area_sample.is_some_and(|next| now < next) { return; }
+        self.next_safe_area_sample = Some(now + Duration::from_millis(100));
+        let size = self.report.target_size;
+        let insets = jni_bridge::safe_area(&self.app, size).unwrap_or_default();
+        if geometry_changed || self.report.safe_area_px != insets {
+            self.report.safe_area_px = insets;
+            if let Some(player) = &mut self.player { player.resize_input(size, self.report.scale_factor as f32, insets); }
+        }
     }
 
     fn drop_surface(&mut self) {
@@ -143,6 +155,7 @@ impl Runner<'_> {
     }
 
     fn draw(&mut self) -> Result<(), BootError> {
+        self.refresh_safe_area(false);
         let Some(surface) = &mut self.surface else { return Ok(()); };
         let Some(gpu) = &self.gpu else { return Ok(()); };
         let player = self.player.as_mut().expect("assembled player for configured surface");
@@ -256,7 +269,8 @@ impl ApplicationHandler for Runner<'_> {
                     self.surface = None;
                     self.last_frame = None;
                     self.redraw_pacer.reset(events);
-                    if let Some(player) = &mut self.player { player.resize_input([size.width, size.height], self.report.scale_factor as f32); }
+                    self.report.safe_area_px = [0.0; 4];
+                    if let Some(player) = &mut self.player { player.resize_input([size.width, size.height], self.report.scale_factor as f32, [0.0; 4]); }
                     return;
                 }
                 if self.gpu.is_none() { self.start(events) } else {

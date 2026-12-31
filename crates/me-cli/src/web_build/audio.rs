@@ -1,6 +1,6 @@
 use super::WebBuildError;
 use crate::audio_mixer_pack::AudioMixerPack;
-use me_asset::{AudioAssetIndex, cooker::audio::probe_audio_file};
+use me_asset::{AudioAssetIndex, cooker::audio::{AudioSourceKind, probe_audio_file}};
 use me_audio::AudioClipRef;
 use me_project::{audio_mixer::AudioMixerAsset, web_bundle::audio::{WEB_AUDIO_DIR, WEB_AUDIO_PACK, WebAudioClip, WebAudioFormat, WebAudioPack}};
 use me_scene::SceneAsset;
@@ -20,7 +20,11 @@ pub(super) fn stage<'a>(project: &Path, stage: &Path, scenes: impl IntoIterator<
         let index = AudioAssetIndex::scan(project).map_err(|error| preflight(error.to_string()))?;
         for (guid, hint) in references {
             let source = index.resolve(guid, hint).map_err(|error| preflight(error.to_string()))?;
-            let format = if source.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav")) { WebAudioFormat::Wav } else { WebAudioFormat::Ogg };
+            let format = match AudioSourceKind::from_path(&source.path) {
+                Some(AudioSourceKind::Wav) => WebAudioFormat::Wav,
+                Some(AudioSourceKind::Ogg) => WebAudioFormat::Ogg,
+                _ => return Err(preflight(format!("{} ({guid}): Web packages support WAV and Ogg Vorbis audio", source.relative))),
+            };
             let mut clip = WebAudioClip { format, sample_rate: 0, frames: 0 };
             let target = stage.join(clip.path(guid));
             fs::copy(&source.path, &target).map_err(WebBuildError::io)?;

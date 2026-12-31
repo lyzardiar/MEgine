@@ -85,6 +85,29 @@ fn private_storage_survives_a_fresh_vfs_world_and_vm() {
 }
 
 #[test]
+fn awake_reads_2d_colliders_and_applies_an_impulse_before_the_first_step() {
+    use me_physics::{Collider2D, PhysicsWorld2D, RigidBody2D};
+    let (vfs, paths) = fixture(r#"
+        export default {
+            onAwake(ctx) {
+                const hit = ctx.raycast2D([-2, 0], [1, 0], 4);
+                if (!hit || hit.toi !== 1.5) throw Error("missing F0 collider");
+                ctx.addImpulse2D([2, 0]);
+                ctx.setText("awake");
+            }
+        };
+    "#, false);
+    let mut app = App::new();
+    add_plugins(&mut app);
+    restore(&mut app.world, &vfs, SCENE).unwrap();
+    let actor = app.world.query_filtered::<me_ecs::Entity, me_ecs::With<ScriptComponents>>().single(&app.world).unwrap();
+    app.world.entity_mut(actor).insert((Collider2D::default(), RigidBody2D::default()));
+    begin(&mut app.world, vfs, &paths, SCENE, None).unwrap();
+    assert_eq!(app.world.get::<UiText>(actor).unwrap().text, "awake");
+    assert_eq!(app.world.resource::<PhysicsWorld2D>().body_velocity(actor).unwrap().x, 2.0);
+}
+
+#[test]
 fn vfs_motion_and_quickjs_share_f0_and_first_fixed_update() {
     let (vfs, paths) = fixture(r#"
         import {initial} from "./value.ts";

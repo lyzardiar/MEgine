@@ -187,6 +187,10 @@ struct PreviousPayload {
     #[serde(default)]
     mesh_texture_payload: BTreeMap<String, String>,
     #[serde(default)]
+    texture_cache_payload: BTreeMap<String, String>,
+    #[serde(default)]
+    raw_image_payload: BTreeMap<String, String>,
+    #[serde(default)]
     font_payload: BTreeMap<String, String>,
     #[serde(default)]
     rule_tile_payload: BTreeMap<String, String>,
@@ -202,6 +206,16 @@ struct PreviousPayload {
     input_actions_hash: Option<String>,
     #[serde(default)]
     frame_pacing_hash: Option<String>,
+    #[serde(default)]
+    player_settings_hash: Option<String>,
+    #[serde(default)]
+    window_icon_hash: Option<String>,
+    #[serde(default)]
+    physics_layers_hash: Option<String>,
+    #[serde(default)]
+    quality_settings_hash: Option<String>,
+    #[serde(default)]
+    script_order_hash: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -271,11 +285,37 @@ fn check_windows_outputs(output: &Path, stage: &Path, old: &PreviousPayload, new
         let probe = crate::package_scenes::is_reflection_probe_payload(relative_path);
         if let Some(path) = regular_source(output, relative_path)?
             && (relative == crate::scaffold::SAMPLE_NOTICE || me_asset::project_data::is_payload_path(relative)
-                || probe && hash_payload_file(&path)? != *expected)
+                || (probe || me_asset::is_script_asset(Path::new(relative.strip_suffix(".meta").unwrap_or(relative)))) && hash_payload_file(&path)? != *expected)
         {
             return Err(format!("Refusing to replace unrelated Windows data file {}", path.display()));
         }
         if probe { changes.new_probe_files.insert(output.join(relative_path)); }
+    }
+    Ok(())
+}
+
+// Old manifests did not own scripts. A retained sidecar must not shadow a
+// staged script GUID when the Player indexes the merged package.
+fn check_script_order_output(output: &Path, stage: &Path, changes: &PackageChanges) -> Result<(), String> {
+    use me_asset::{AssetMeta, ImporterKind, ScriptAssetIndex};
+    let order = me_project::script_order::ProjectScriptOrder::load(stage).map_err(|e| e.to_string())?;
+    if order.entries.is_empty() { return Ok(()); }
+    let ordered: BTreeSet<_> = order.entries.iter().map(|entry| entry.guid).collect();
+    let flat = me_project::asset_mount(stage) == stage;
+    if flat && !matches!(fs::symlink_metadata(output.join("assets")), Err(err) if err.kind() == ErrorKind::NotFound) {
+        return Err(format!("ScriptOrderPackageConflict: {} would hide the flat script directory. Choose an empty output directory.", output.join("assets").display()));
+    }
+    for relative in ScriptAssetIndex::sidecar_sources(output, flat).map_err(|e| e.to_string())? {
+        let source = Path::new(&relative);
+        let sidecar = AssetMeta::sidecar_path(source);
+        if stage.join(&sidecar).is_file() || changes.obsolete.contains_key(&output.join(&sidecar)) { continue; }
+        if !stage.join(source).is_file() && (changes.obsolete.contains_key(&output.join(source)) || regular_source(output, source)?.is_none()) { continue; }
+        if regular_source(output, &sidecar)?.is_none() { continue; }
+        if let Ok(meta) = AssetMeta::read(&output.join(source), &relative, ImporterKind::Script)
+            && ordered.contains(&meta.guid)
+        {
+            return Err(format!("ScriptOrderPackageConflict: {} would duplicate script GUID {}. Choose an empty output directory.", output.join(sidecar).display(), meta.guid));
+        }
     }
     Ok(())
 }
@@ -301,12 +341,28 @@ fn package_changes(output: &Path, stage: &Path, manifest: &Path, desktop: bool) 
         let text = fs::read_to_string(stage.join(manifest)).map_err(|e| e.to_string())?;
         let new: PreviousPayload = ron::from_str(&text).map_err(|e| e.to_string())?;
         check_mesh_outputs(output, stage, &old, &new, &mut changes.obsolete)?;
+        crate::build_cmd::texture_cache::check_output(output, &old.texture_cache_payload, &new.texture_cache_payload, &mut changes.obsolete)?;
+        crate::raw_image_pkg::check_output(output, &old.raw_image_payload, &new.raw_image_payload, &mut changes.obsolete)?;
         check_windows_outputs(output, stage, &old, &new, &mut changes)?;
+        if new.script_order_hash.is_some() { check_script_order_output(output, stage, &changes)?; }
+        for (hash, relative, code) in [
+            (&old.frame_pacing_hash, me_project::frame_pacing::FRAME_PACING_PATH, "FramePacingPackageFileChanged"),
+            (&old.player_settings_hash, me_project::player_settings::PLAYER_SETTINGS_PATH, "PlayerSettingsPackageFileChanged"),
+            (&old.window_icon_hash, me_asset::window_icon::PACKAGE_PATH, "WindowIconPackageFileChanged"),
+            (&old.physics_layers_hash, me_project::physics_layers::PHYSICS_LAYERS_PATH, "PhysicsLayersPackageFileChanged"),
+            (&old.quality_settings_hash, me_project::quality_settings::QUALITY_SETTINGS_PATH, "QualitySettingsPackageFileChanged"),
+            (&old.script_order_hash, me_project::script_order::SCRIPT_ORDER_PATH, "ScriptOrderPackageFileChanged"),
+        ] {
+            let relative = Path::new(relative);
+            let Some(path) = regular_source(output, relative)? else { continue };
+            let actual = hash_payload_file(&path)?;
+            if hash.as_ref() != Some(&actual) { return Err(format!("{code}: {}", path.display())); }
+            if !stage.join(relative).is_file() { changes.obsolete.insert(path, actual); }
+        }
     }
     for (hash, relative, error_code) in [
         (old.audio_mixer_hash.filter(|_| desktop), me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH, "AudioMixerPackageFileChanged"),
         (old.input_actions_hash, me_platform::action_model::INPUT_ACTIONS_PATH, "InputActionsPackageFileChanged"),
-        (old.frame_pacing_hash.filter(|_| desktop), me_project::frame_pacing::FRAME_PACING_PATH, "FramePacingPackageFileChanged"),
     ] {
         let Some(hash) = hash else { continue; };
         let relative = Path::new(relative);

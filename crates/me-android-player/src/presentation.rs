@@ -47,6 +47,7 @@ pub(crate) struct Presentation {
     contacts: CanvasTouchInput<DeviceId>,
     input_started: Instant,
     legacy_primary_touch: bool,
+    safe_area: me_ui_bridge::SafeAreaInsets,
     audio_retry_attempted: bool,
     pub format: wgpu::TextureFormat,
     render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
@@ -99,7 +100,7 @@ impl Presentation {
         };
         mesh_textures.sync(&mut app.world, &mut renderer).map_err(scene_error)?;
         Ok(Self { app, gpu, renderer, mesh_textures, static_meshes, atlas, sprites, primitives: Vec::new(), contacts: CanvasTouchInput::default(), input_started: Instant::now(),
-            legacy_primary_touch, audio_retry_attempted: false, format, render_textures: Default::default(), render_texture_index })
+            legacy_primary_touch, safe_area: Default::default(), audio_retry_attempted: false, format, render_textures: Default::default(), render_texture_index })
     }
 
     pub fn prepare_frame(&mut self, size: [u32; 2], dt: Option<f32>) -> Result<(), String> {
@@ -124,7 +125,6 @@ impl Presentation {
 
     pub fn draw(&mut self, target: FrameTarget<'_>, dpr: f32) {
         let size = target.size;
-        let limit = self.gpu.device.limits().max_texture_dimension_2d;
         match self.audio().device_status() {
             AudioDeviceStatus::Hardware => self.audio_retry_attempted = false,
             AudioDeviceStatus::DeviceLost if !self.audio_retry_attempted => {
@@ -139,7 +139,7 @@ impl Presentation {
         let sprites = &self.sprites;
         self.render_textures.prepare(&mut self.app.world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
             |guid, path, slice_id| sprites.get(&SpriteReference { guid, path: path.into(), slice_id }).copied(), &self.render_texture_index, frame, true, None, viewport);
-        let view = CanvasView::from_extracted(ANDROID_VIEW, viewport, self.app.world.resource::<ExtractedScene>(), limit);
+        let view = self.canvas_view(viewport);
         self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
         let canvas = self.app.world.resource::<CanvasRuntime>();
         let frame = canvas.frame();
@@ -156,12 +156,14 @@ impl Presentation {
         canvas.frame().nodes.iter().map(|node| u64::from(canvas.click_count(node.entity))).sum()
     }
 
-    fn input_view(&self, viewport: CanvasViewport) -> CanvasView {
+    fn canvas_view(&self, viewport: CanvasViewport) -> CanvasView {
         CanvasView::from_extracted(ANDROID_VIEW, viewport, self.app.world.resource::<ExtractedScene>(), self.gpu.device.limits().max_texture_dimension_2d)
+            .with_safe_area(self.safe_area, me_ui_bridge::ScreenOrientation::from_size(viewport.target_size))
     }
 
-    pub fn resize_input(&mut self, size: [u32; 2], dpr: f32) {
-        let view = self.input_view(CanvasViewport::from_target(size[0], size[1], dpr));
+    pub fn resize_input(&mut self, size: [u32; 2], dpr: f32, [left, top, right, bottom]: [f32; 4]) {
+        self.safe_area = me_ui_bridge::SafeAreaInsets { left, top, right, bottom };
+        let view = self.canvas_view(CanvasViewport::from_target(size[0], size[1], dpr));
         self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| sync_input_view(world, &mut canvas, view));
     }
 
@@ -179,7 +181,7 @@ impl Presentation {
         let time = self.input_started.elapsed().as_millis() as u64;
         let Some(event) = self.contacts.ingest(key, phase, Some(point), time, down_view) else { return; };
         let consumed = event.view_id.is_some() && {
-            let view = self.input_view(CanvasViewport::from_target(size[0], size[1], dpr));
+            let view = self.canvas_view(CanvasViewport::from_target(size[0], size[1], dpr));
             self.app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
                 sync_input_view(world, &mut canvas, view);
                 canvas.route_pointer(world, event.sample).consumed

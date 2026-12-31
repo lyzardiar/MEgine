@@ -27,6 +27,7 @@ use std::sync::Arc;
 mod environment;
 mod sprite_normals;
 pub(crate) use environment::ProjectEnvironment;
+mod particle_gpu;
 mod particles;
 pub use particles::report_particles;
 
@@ -51,6 +52,7 @@ pub struct Presentation {
     render_texture_index_scanned: bool,
     environment: PresentationEnvironment,
     gpu_particles_3d: Option<me_render::particle_3d_frame::GpuParticleRuntime3D>,
+    window_particle_gpu: Option<particle_gpu::WindowParticles2D>,
 }
 
 enum PresentationEnvironment {
@@ -171,7 +173,7 @@ impl Presentation {
         app.world.init_resource::<me_scene::ScriptImageSpriteChanges>();
         app.world.init_resource::<me_scene::scene_switch::RuntimePrefabRenderChanges>();
         Ok(Self { renderer, gpu, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), mesh_textures, surface_shaders, project: project.to_path_buf(),
-            render_textures: Default::default(), render_texture_index, render_texture_index_scanned: scan_rt, environment, gpu_particles_3d: None })
+            render_textures: Default::default(), render_texture_index, render_texture_index_scanned: scan_rt, environment, gpu_particles_3d: None, window_particle_gpu: None })
     }
 
     pub(crate) fn clear_project_env(&mut self) {
@@ -364,6 +366,7 @@ impl Presentation {
     }
 
     fn commit_scene(&mut self, app: &mut App, staged: StagedPresentation) {
+        self.end_window_particle_gpu(app, "Scene changed");
         let StagedPresentation { textures, sprites, rigs, mesh_textures } = staged;
         rigs.install_prepared(&mut app.world, me_scene::scene_record_id);
         mesh_textures.apply(&mut app.world);
@@ -406,6 +409,7 @@ impl Presentation {
     pub(crate) fn sync_replaced_scene(&mut self, app: &mut App) -> Result<bool, String> {
         let revision = scene_revision(app);
         if self.scene_revision == revision { return Ok(false); }
+        self.end_window_particle_gpu(app, "Scene changed");
         self.renderer.reset_sprite_assets();
         self.assets = None;
         self.clear_scene_mask_bindings(app);
@@ -742,12 +746,38 @@ impl Presentation {
         Ok(self.renderer.render_frame_with_live_gpu_timings(app.world.resource::<ExtractedScene>(), target, canvas, me_render::Lighting2DPreview::Enabled, sink))
     }
 
-    pub fn render(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<(), String> {
-        self.render_with_stats(app, gpu, target).map(|_| ())
+    pub(crate) fn begin_window_particle_gpu(&mut self, app: &mut App, record_id: u64, window_capture: bool) {
+        let result = if window_capture { Err("Native window capture uses CPU") }
+            else if self.gpu.caps.is_software { Err("Software graphics adapters use CPU particles") }
+            else { particle_gpu::WindowParticles2D::begin(&mut app.world, record_id) };
+        match result {
+            Ok(mirror) => self.window_particle_gpu = Some(mirror),
+            Err(reason) => tracing::info!(record_id, reason, "Desktop 2D particles use CPU"),
+        }
+    }
+
+    fn end_window_particle_gpu(&mut self, app: &mut App, reason: &str) {
+        if let Some(mirror) = self.window_particle_gpu.take() { mirror.end(&mut app.world, reason); }
+    }
+
+    pub(crate) fn render_window(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<(), String> {
+        self.prepare_frame(app, gpu)?;
+        if let Some(mirror) = &mut self.window_particle_gpu
+            && let Err(reason) = mirror.prepare(&mut app.world, &self.gpu, &mut self.renderer)
+        {
+            self.end_window_particle_gpu(app, &reason);
+        }
+        let stats = self.render_prepared(app, target)?;
+        if let Some(mirror) = &mut self.window_particle_gpu { mirror.report_draw(stats.gpu_particle_indirect); }
+        Ok(())
     }
 
     pub fn render_with_stats(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<me_render::Frame2dStats, String> {
         self.prepare_frame(app, gpu)?;
+        self.render_prepared(app, target)
+    }
+
+    fn render_prepared(&mut self, app: &mut App, target: FrameTarget<'_>) -> Result<me_render::Frame2dStats, String> {
         let scene = app.world.resource::<ExtractedScene>();
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
         if let Some(screen) = &self.screen {

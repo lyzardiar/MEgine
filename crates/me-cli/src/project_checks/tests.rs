@@ -376,3 +376,62 @@ fn doctor_rejects_invalid_combinations_before_probing() {
         assert_eq!(doctor(&args.into_iter().map(OsString::from).collect::<Vec<_>>()).unwrap_err().0, 2);
     }
 }
+
+#[test]
+fn validate_texture_import_reports_zero_max_size_and_normal_srgb_conflict() {
+    let (_folder, project) = fixture();
+    let write = |relative: &str, importer| {
+        let source = project.root.join(relative);
+        fs::write(&source, "source").unwrap();
+        (source, AssetMeta::for_path(relative, importer))
+    };
+
+    let (normal, meta) = write("assets/authored.png", ImporterKind::TextureNormal);
+    let guid = ron::to_string(&meta.guid).unwrap();
+    fs::write(AssetMeta::sidecar_path(&normal), format!("(schema_version: 2, guid: {guid}, importer: TextureNormal)")).unwrap();
+    let (color, meta) = write("assets/explicit_normal.png", ImporterKind::TextureColor);
+    meta.write(&color).unwrap();
+    let (legacy, meta) = write("assets/legacy_normal.png", ImporterKind::TextureNormal);
+    fs::write(AssetMeta::sidecar_path(&legacy), format!("guid: {}\n", meta.guid)).unwrap();
+    let (invalid, mut meta) = write("assets/invalid.png", ImporterKind::TextureColor);
+    meta.texture.max_size = 0;
+    meta.write(&invalid).unwrap();
+    let (conflict, mut meta) = write("assets/conflict.png", ImporterKind::TextureColor);
+    meta.texture.normal_map = true;
+    meta.write(&conflict).unwrap();
+
+    let mut issues = Vec::new();
+    let inventory = assets::Inventory::scan(&project, &mut issues);
+    assert!(inventory.missing.is_empty());
+    assert_eq!(issues.len(), 2, "{issues:?}");
+    assert!(issues.iter().any(|issue| issue.contains("invalid.png.meta") && issue.contains("texture.max_size")), "{issues:?}");
+    assert!(issues.iter().any(|issue| issue.contains("conflict.png.meta") && issue.contains("texture.srgb") && issue.contains("texture.normal_map")), "{issues:?}");
+}
+
+#[test]
+fn validate_texture_import_decodes_resolved_raw_image_sources() {
+    let (_folder, project) = fixture();
+    let relative = "assets/preview.png";
+    let source = project.root.join(relative);
+    let meta = AssetMeta::for_path(relative, ImporterKind::TextureColor);
+    meta.write(&source).unwrap();
+    fs::write(&source, b"\x89PNG\r\n\x1a\n").unwrap();
+    let mut issues = Vec::new();
+    let files = assets::Inventory::scan(&project, &mut issues);
+    assert!(issues.is_empty(), "{issues:?}");
+
+    let mut scene = load_scene(&project, Path::new(SCENE), &mut None).unwrap();
+    scene.entities[0].ui_raw_image = Some(me_scene::UiRawImage {
+        texture: me_scene::RawImageTexture { guid: Some(meta.guid), path: "assets/moved.png".into() },
+        ..Default::default()
+    });
+    let mut scenes = [(PathBuf::from(SCENE), scene)];
+    references::check(&project, &files, &mut scenes, &mut issues);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(issues[0].contains("Raw Image: Unsupported Texture: assets/preview.png"), "{issues:?}");
+
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(source).unwrap();
+    issues.clear();
+    references::check(&project, &files, &mut scenes, &mut issues);
+    assert!(issues.is_empty(), "{issues:?}");
+}

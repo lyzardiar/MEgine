@@ -17,7 +17,7 @@ pub(crate) struct PlayerScreenPlan(pub Option<Arc<CanvasScreenPresentation>>);
 pub(crate) fn layout_canvas(world: &mut World, canvas: &mut CanvasRuntime, view: CanvasView) {
     if let Some(screen) = world.get_resource::<PlayerScreenPlan>().and_then(|plan| plan.0.as_ref()) {
         let plan = screen.canvas_plan();
-        canvas.layout_screen(world, view.id, view.viewport, plan);
+        canvas.layout_screen_view(world, view, plan);
     } else { canvas.layout_frame(world, view); }
 }
 
@@ -139,6 +139,7 @@ impl PlayerCanvas {
         (dispatch, mut observe): (impl FnOnce(&mut CanvasRuntime, &mut World), impl FnMut(&World, RoutedCanvasInput<'_>))) -> Result<Option<String>, String>
     {
         self.sample_time = self.sample_time.wrapping_add(1);
+        let tooltip_dt = dt;
         app.world.resource_mut::<CanvasRuntime>().begin_nav_frame();
         let elapsed = events.iter().filter_map(|(event, _)| match event { CanvasEvent::StepMs(ms) => Some(u64::from(*ms)), _ => None }).sum();
         let frame_dt = if dt == 0.0 && !self.action_frame_open.get() { app.world.resource::<me_app::Time>().fixed_dt } else { dt };
@@ -180,7 +181,10 @@ impl PlayerCanvas {
                     result?;
                     if clicked { self.refresh(app); }
                 }
-                CanvasEvent::StepMs(ms) => dt += ms as f32 * 0.001,
+                CanvasEvent::StepMs(ms) => {
+                    app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.advance_tooltip(world, ms as f32));
+                    dt += ms as f32 * 0.001;
+                }
                 CanvasEvent::FocusLost => self.focus_lost(app),
                 CanvasEvent::FocusGained => self.focus_gained(app),
             }
@@ -200,7 +204,7 @@ impl PlayerCanvas {
             let mut nav = input.clone();
             nav.keys_just_pressed.retain(|key| !routed_keys.contains(key));
             nav.keys_just_released.retain(|key| !routed_keys.contains(key));
-            let output = canvas.route_nav_samples(world, &nav, |runtime, world, _| dispatch(runtime, world));
+            let output = canvas.route_nav_samples_with_tooltip_dt(world, &nav, tooltip_dt, |runtime, world, _| dispatch(runtime, world));
             canvas.end_nav_frame();
             let feedback = CanvasActionFeedback::from_canvas(&canvas, false, output.consumption.clone());
             (output, previous, feedback)

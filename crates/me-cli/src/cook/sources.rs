@@ -1,9 +1,9 @@
-use me_asset::{AssetMeta, ImporterKind, SpriteAtlas};
+use me_asset::{ImporterKind, SpriteAtlas, TextureImportSettings, meta::read_texture_meta};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
 pub(super) enum SourceItem {
-    Texture { path: PathBuf, relative: String, is_normal: bool },
+    Texture { path: PathBuf, relative: String, settings: TextureImportSettings },
     Sprite { path: PathBuf, relative: String },
     Mesh { path: PathBuf },
     Atlas { path: PathBuf, relative: String },
@@ -16,12 +16,7 @@ impl SourceItem {
     }
 }
 
-pub(crate) fn is_normal_map(path: &Path) -> bool {
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
-    stem.ends_with("_norm") || stem.contains("normal")
-}
-
-pub(super) fn collect_sources(project: &Path, dir: &Path, strict: bool, audio_mount: &Path, out: &mut Vec<SourceItem>) -> std::io::Result<()> {
+pub(super) fn collect_sources(project: &Path, dir: &Path, strict: bool, audio_mount: &Path, native: bool, out: &mut Vec<SourceItem>) -> std::io::Result<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) if strict => return Err(err),
@@ -40,7 +35,7 @@ pub(super) fn collect_sources(project: &Path, dir: &Path, strict: bool, audio_mo
             if name.starts_with('.') || name == "target" {
                 continue;
             }
-            collect_sources(project, &p, strict, audio_mount, out)?;
+            collect_sources(project, &p, strict, audio_mount, native, out)?;
         } else if metadata.is_file() {
             let ext = p
                 .extension()
@@ -48,16 +43,16 @@ pub(super) fn collect_sources(project: &Path, dir: &Path, strict: bool, audio_mo
                 .unwrap_or("")
                 .to_ascii_lowercase();
             match ext.as_str() {
-                "png" | "jpg" | "jpeg" | "tga" | "webp" => {
+                "png" | "jpg" | "jpeg" | "tga" | "webp" if native => {
                     let relative = p.strip_prefix(project).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-                    if AssetMeta::read(&p, &relative, ImporterKind::TextureColor).is_ok_and(|meta| meta.importer == ImporterKind::Sprite) {
+                    let meta = read_texture_meta(&p, &relative, true).map_err(std::io::Error::other)?;
+                    if meta.importer == ImporterKind::Sprite {
                         out.push(SourceItem::Sprite { path: p, relative });
                         continue;
                     }
-                    let is_normal = is_normal_map(&p);
-                    out.push(SourceItem::Texture { path: p, relative, is_normal });
+                    out.push(SourceItem::Texture { path: p, relative, settings: meta.texture });
                 }
-                "wav" | "ogg" if is_audio_source(audio_mount, &p) => {
+                _ if me_asset::cooker::audio::AudioSourceKind::from_path(&p).is_some() && is_audio_source(audio_mount, &p) => {
                     let relative = p.strip_prefix(project).expect("source is under project").to_string_lossy().replace('\\', "/");
                     out.push(SourceItem::Audio { path: p, relative });
                 }

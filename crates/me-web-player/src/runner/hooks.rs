@@ -5,7 +5,7 @@ use std::time::Duration;
 mod browser_gamepads;
 
 use js_sys::{Object, Promise, Reflect};
-use me_base::rect_layout::CanvasViewport;
+use super::WebCanvasView;
 use me_ecs::World;
 #[cfg(feature = "ui")]
 use me_ecs::{bevy_ecs, Mut, Resource};
@@ -27,7 +27,7 @@ use web_sys::{KeyboardEvent, MouseEvent, PointerEvent};
 use web_sys::{CustomEvent, CustomEventInit, Event, EventTarget, HtmlCanvasElement, Window};
 
 #[cfg(feature = "ui")]
-use crate::pointer_input::{DomPointerSample, PointerQueue, QueuedInput, WEB_VIEW, css_pointer_position, mouse_neutral_edges};
+use crate::pointer_input::{DomPointerSample, PointerQueue, QueuedInput, css_pointer_position, mouse_neutral_edges};
 #[cfg(not(feature = "ui"))]
 #[derive(Default)]
 pub(super) struct PointerQueue;
@@ -210,7 +210,7 @@ fn publish_failure(window: &Window, snapshot: &JsValue) {
 pub(super) fn stop_input(_input: &RefCell<PointerQueue>, _world: &mut World, _canvas: &HtmlCanvasElement) {}
 
 #[cfg(not(feature = "ui"))]
-pub(super) fn drain_pointer_queue(_input: &RefCell<PointerQueue>, _world: &mut World, _viewport: CanvasViewport, _max_texture_side: u32) {}
+pub(super) fn drain_pointer_queue(_input: &RefCell<PointerQueue>, _world: &mut World, _view: WebCanvasView, _max_texture_side: u32) {}
 
 #[cfg(feature = "ui")]
 #[derive(Resource, Default)]
@@ -242,8 +242,8 @@ pub(super) fn stop_input(input: &RefCell<PointerQueue>, world: &mut World, canva
 }
 
 #[cfg(feature = "ui")]
-pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut World, viewport: CanvasViewport, max_texture_side: u32) {
-    let pending = input.borrow_mut().take(viewport);
+pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut World, view: WebCanvasView, max_texture_side: u32) {
+    let pending = input.borrow_mut().take(view.viewport);
     if !world.contains_resource::<WebInputRuntime>() {
         let mut runtime = WebInputRuntime::default();
         route_action(&mut runtime.actions, world, CanvasEvent::FocusLost, false, |_, _| CanvasActionFeedback::default());
@@ -261,14 +261,14 @@ pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut Wor
             match entry {
                 QueuedInput::Mouse(sample, viewport, modifiers) => {
                     route_modifiers(&mut runtime, world, modifiers);
-                    route_mouse(&mut runtime, world, sample, viewport, max_texture_side);
+                    route_mouse(&mut runtime, world, sample, WebCanvasView { viewport, ..view }, max_texture_side);
                 }
                 QueuedInput::MouseCancelled(sample, viewport, buttons) => {
-                    route_mouse(&mut runtime, world, sample, viewport, max_texture_side);
+                    route_mouse(&mut runtime, world, sample, WebCanvasView { viewport, ..view }, max_texture_side);
                     for edge in mouse_neutral_edges(buttons) { route_neutral(&mut runtime.actions, world, edge); }
                 }
                 QueuedInput::Wheel(sample, viewport) if runtime.actions.is_active() => {
-                    sync_view(world, viewport, max_texture_side);
+                    sync_view(world, WebCanvasView { viewport, ..view }, max_texture_side);
                     let result = world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.route_wheel(world, sample));
                     if !result.consumed {
                         let axes = match sample.delta { me_ui_bridge::CanvasWheelDelta::Lines(axes) | me_ui_bridge::CanvasWheelDelta::PhysicalPixels(axes) => axes };
@@ -278,11 +278,11 @@ pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut Wor
                 QueuedInput::Wheel(..) => {}
                 QueuedInput::MouseLeft => { runtime.mouse_position = None; }
                 QueuedInput::Contact(event, viewport) => {
-                    let consumed = event.view_id.is_some() && route_sample(world, event.sample, viewport, max_texture_side);
+                    let consumed = event.view_id.is_some() && route_sample(world, event.sample, WebCanvasView { viewport, ..view }, max_texture_side);
                     publish_game_touch(world, event, consumed);
                 }
                 QueuedInput::Key { key, pressed, modifiers } => {
-                    sync_view(world, viewport, max_texture_side);
+                    sync_view(world, view, max_texture_side);
                     route_key(&mut runtime, world, key, pressed, modifiers);
                 }
                 QueuedInput::Modifiers(modifiers) => route_modifiers(&mut runtime, world, modifiers),
@@ -305,7 +305,7 @@ pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut Wor
                 }
             }
         }
-        sync_view(world, viewport, max_texture_side);
+        sync_view(world, view, max_texture_side);
         if runtime.actions.is_active() {
             let pointer = me_ui_bridge::ScriptPointerInput::from_state(&runtime.mouse, runtime.mouse_position, |_| true);
             let pads = runtime.gamepads.poll();
@@ -387,7 +387,7 @@ fn route_nav(world: &mut World, keys: &InputState, elapsed: f32, devices: Option
 }
 
 #[cfg(feature = "ui")]
-fn route_mouse(runtime: &mut WebInputRuntime, world: &mut World, sample: CanvasPointerSample, viewport: CanvasViewport, max_texture_side: u32) {
+fn route_mouse(runtime: &mut WebInputRuntime, world: &mut World, sample: CanvasPointerSample, view: WebCanvasView, max_texture_side: u32) {
     let WebInputRuntime { actions, mouse, mouse_position, .. } = runtime;
     if sample.action == PointerAction::Cancel {
         mouse.clear_all_holds();
@@ -395,10 +395,10 @@ fn route_mouse(runtime: &mut WebInputRuntime, world: &mut World, sample: CanvasP
     }
     let secondary = matches!(sample.action, PointerAction::Press(button) | PointerAction::Release(button) if button != MouseButton::Left);
     if !actions.is_active() {
-        if !secondary { route_sample(world, sample, viewport, max_texture_side); }
+        if !secondary { route_sample(world, sample, view, max_texture_side); }
         return;
     }
-    sync_view(world, viewport, max_texture_side);
+    sync_view(world, view, max_texture_side);
     route_action(actions, world, CanvasEvent::Pointer(sample.action, sample.position), false, |world, _| {
         world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
             let consumed = if secondary {
@@ -421,14 +421,9 @@ fn route_mouse(runtime: &mut WebInputRuntime, world: &mut World, sample: CanvasP
 }
 
 #[cfg(feature = "ui")]
-fn sync_view(world: &mut World, viewport: CanvasViewport, max_texture_side: u32) {
-    let view = input_view(world, viewport, max_texture_side);
+fn sync_view(world: &mut World, view: WebCanvasView, max_texture_side: u32) {
+    let view = view.canvas_view(world.resource::<me_render::ExtractedScene>(), max_texture_side);
     world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| sync_input_view(world, &mut canvas, view));
-}
-
-#[cfg(feature = "ui")]
-fn input_view(world: &me_ecs::World, viewport: CanvasViewport, max_texture_side: u32) -> CanvasView {
-    CanvasView::from_extracted(WEB_VIEW, viewport, world.resource::<me_render::ExtractedScene>(), max_texture_side)
 }
 
 #[cfg(feature = "ui")]
@@ -439,8 +434,8 @@ fn sync_input_view(world: &mut me_ecs::World, canvas: &mut CanvasRuntime, view: 
 }
 
 #[cfg(feature = "ui")]
-fn route_sample(world: &mut me_ecs::World, sample: CanvasPointerSample, viewport: CanvasViewport, max_texture_side: u32) -> bool {
-    let view = input_view(world, viewport, max_texture_side);
+fn route_sample(world: &mut me_ecs::World, sample: CanvasPointerSample, view: WebCanvasView, max_texture_side: u32) -> bool {
+    let view = view.canvas_view(world.resource::<me_render::ExtractedScene>(), max_texture_side);
     world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
         sync_input_view(world, &mut canvas, view);
         canvas.route_pointer(world, sample).consumed

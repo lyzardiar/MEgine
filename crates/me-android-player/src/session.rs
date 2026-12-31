@@ -44,6 +44,8 @@ pub(crate) fn begin(world: &mut World, vfs: Arc<Vfs>, paths: &[String], startup:
     SceneScriptHost::prepare_mounted_prefabs(world, &vfs, paths).map_err(scene_error)?;
     world.insert_resource(sources);
     AnimationRuntime2D::begin(world, assets);
+    // Awake can query or apply impulses before the first fixed step.
+    me_physics::sync_bodies_and_colliders_2d(world);
     scripts.install(world).map_err(|error| script_error(error.to_string()))?;
     let mut host = world.non_send_mut::<ScriptHost>();
     let init = host.initialization_fault().map(|fault| {

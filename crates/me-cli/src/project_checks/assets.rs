@@ -46,6 +46,9 @@ impl Inventory {
                 issues.push(format!("{}: expected {expected:?} metadata, found {:?}", path.display(), meta.importer));
                 continue;
             }
+            if matches!(meta.importer, ImporterKind::TextureColor | ImporterKind::TextureNormal) && meta.texture.normal_map && meta.texture.srgb {
+                issues.push(format!("{}: texture.srgb must be false when texture.normal_map is true", path.display()));
+            }
             if let Some((previous, _)) = inventory.guids.get(&meta.guid) {
                 issues.push(format!("{}: duplicate asset GUID {} also used by {}", path.display(), meta.guid, previous.display()));
             } else {
@@ -95,6 +98,9 @@ fn read_meta(root: &Path, source: &Path, sidecar: &Path, importer: ImporterKind)
         return AssetMeta::read(&root.join(source), &crate::web_manifest::slash(source), importer).map_err(|error| error.to_string());
     }
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
+    if importer == ImporterKind::TextureColor {
+        return me_asset::meta::texture_meta_from_bytes(Some(&bytes), &crate::web_manifest::slash(source), true).map_err(|error| error.to_string());
+    }
     AssetMeta::parse_bytes(&bytes).or_else(|error| {
         let Ok(text) = std::str::from_utf8(&bytes) else { return Err(error); };
         // Accept the engine's GUID-only legacy sidecars without masking a malformed current sidecar.

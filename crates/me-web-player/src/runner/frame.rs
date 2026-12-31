@@ -7,7 +7,6 @@ use me_app::{App, CorePlugin, Time};
 use me_app::Stage;
 #[cfg(feature = "font")]
 use me_asset::FontAssetIndex;
-use me_base::rect_layout::CanvasViewport;
 #[cfg(feature = "vfx")]
 use me_ecs::{Entity, With, bevy_ecs::{query::Or, system::RunSystemOnce}};
 #[cfg(all(feature = "physics-3d", feature = "script"))]
@@ -24,14 +23,14 @@ use me_render::particle_3d_frame::{ParticleDrawFrame3D, ParticleSpritePolicy};
 #[cfg(feature = "animation")]
 use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
 #[cfg(feature = "ui")]
-use me_ui_bridge::{CanvasRuntime, CanvasView, GameUiBridgePlugin};
+use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin};
 #[cfg(feature = "vfx")]
 use me_vfx::{ParticleRuntime3D, ParticleSystem2D, ParticleSystem3D};
 use wasm_bindgen::JsValue;
 
 #[cfg(feature = "script")]
 use super::input_actions;
-use super::{BootFailure, evidence};
+use super::{BootFailure, WebCanvasView, evidence};
 use crate::{bundle::WebBundle, material_budget};
 
 #[cfg(feature = "animation")]
@@ -75,7 +74,7 @@ pub(super) struct GameFrame {
 impl GameFrame {
     #[allow(clippy::too_many_arguments)]
     pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], bundle: &WebBundle, scene_path: &str,
-        script_entry: Option<String>, prelinked_scripts: JsValue, viewport: CanvasViewport, physics_read_replay: bool) -> Result<LoadedGameFrame, BootFailure> {
+        script_entry: Option<String>, prelinked_scripts: JsValue, view: WebCanvasView, physics_read_replay: bool) -> Result<LoadedGameFrame, BootFailure> {
         let manifest = bundle.manifest();
         let mut app = new_game_app();
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
@@ -165,11 +164,11 @@ impl GameFrame {
         #[cfg(not(feature = "script"))]
         let _ = (script_entry, prelinked_scripts);
         let max_texture_side = gpu.device.limits().max_texture_dimension_2d;
-        if viewport.is_valid() {
-            configure_view(&mut app, viewport.target_size, max_texture_side);
+        if view.viewport.is_valid() {
+            configure_view(&mut app, view.viewport.target_size, max_texture_side);
             app.tick_edit_only();
         }
-        prepare_script_view(&mut app, viewport, max_texture_side);
+        prepare_script_view(&mut app, view, max_texture_side);
         let replay_error = |error: String| BootFailure::new("PhysicsReadReplayFailed", "scene_restore", error);
         #[cfg(feature = "devtools-probes")]
         if physics_read_replay { me_scene::physics_read_2d_replay::prepare_startup(&mut app).map_err(replay_error)?; }
@@ -254,8 +253,8 @@ impl GameFrame {
         stop_play(&mut self.app.world);
     }
 
-    pub fn refresh(&mut self, size: [u32; 2], dpr: f32, steps: u32, mut prepare_input: impl FnMut(&mut Self)) -> Result<(), String> {
-        let max_texture_side = self.configure_view(size);
+    pub fn refresh(&mut self, view: WebCanvasView, steps: u32, mut prepare_input: impl FnMut(&mut Self)) -> Result<(), String> {
+        let max_texture_side = self.configure_view(view.viewport.target_size);
         if steps == 0 {
             prepare_input(self);
             self.app.tick_edit_only();
@@ -265,14 +264,14 @@ impl GameFrame {
             self.app.tick_fixed_once();
         }
         self.sync_models()?;
-        self.layout(size, dpr, max_texture_side)
+        self.layout(view, max_texture_side)
     }
 
-    pub fn tick(&mut self, size: [u32; 2], dpr: f32, seconds: f32) -> Result<(), String> {
-        let max_texture_side = self.configure_view(size);
+    pub fn tick(&mut self, view: WebCanvasView, seconds: f32) -> Result<(), String> {
+        let max_texture_side = self.configure_view(view.viewport.target_size);
         self.app.tick(seconds);
         self.sync_models()?;
-        self.layout(size, dpr, max_texture_side)
+        self.layout(view, max_texture_side)
     }
 
     fn sync_models(&mut self) -> Result<(), String> {
@@ -283,9 +282,8 @@ impl GameFrame {
 
     pub fn mounted_mesh_file(&mut self, path: &str) { self.mesh_textures.mounted_file(path); }
 
-    pub fn prepare_canvas_viewport(&mut self, size: [u32; 2], dpr: f32) {
-        let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
-        prepare_script_view(&mut self.app, viewport, self.gpu.device.limits().max_texture_dimension_2d);
+    pub fn prepare_canvas_viewport(&mut self, view: WebCanvasView) {
+        prepare_script_view(&mut self.app, view, self.gpu.device.limits().max_texture_dimension_2d);
     }
 
     fn configure_view(&mut self, size: [u32; 2]) -> u32 {
@@ -294,12 +292,9 @@ impl GameFrame {
         max_texture_side
     }
 
-    fn layout(&mut self, size: [u32; 2], dpr: f32, max_texture_side: u32) -> Result<(), String> {
-        let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
+    fn layout(&mut self, view: WebCanvasView, max_texture_side: u32) -> Result<(), String> {
         #[cfg(feature = "ui")]
         let frame = self.app.world.resource::<Time>().frame_count;
-        #[cfg(not(feature = "ui"))]
-        let _ = (size, dpr, max_texture_side, viewport);
         #[cfg(feature = "vfx")]
         let particle_draws = if let Some(runtime) = self.app.world.get_resource::<ParticleRuntime3D>() {
             let sprites = &self.sprites;
@@ -314,13 +309,13 @@ impl GameFrame {
             #[cfg(feature = "vfx")]
             { scene.particle_draws_3d = particle_draws; }
             self.render_textures.prepare(world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
-                |guid, path, slice| sprites.get(guid, path, slice), &self.render_texture_index, frame, true, None, viewport);
+                |guid, path, slice| sprites.get(guid, path, slice), &self.render_texture_index, frame, true, None, view.viewport);
         });
         #[cfg(all(not(feature = "ui"), feature = "vfx"))]
         { world.resource_mut::<ExtractedScene>().particle_draws_3d = particle_draws; }
         #[cfg(not(feature = "ui"))]
         let _ = (sprites, world);
-        publish_canvas_layout(&mut self.app, viewport, max_texture_side);
+        publish_canvas_layout(&mut self.app, view, max_texture_side);
         Ok(())
     }
 
@@ -461,24 +456,24 @@ fn configure_view(app: &mut App, size: [u32; 2], max_texture_side: u32) {
     app.world.resource_mut::<ExtractedScene>().aspect = size[0] as f32 / size[1] as f32;
 }
 
-fn prepare_script_view(app: &mut App, viewport: CanvasViewport, max_texture_side: u32) {
+fn prepare_script_view(app: &mut App, view: WebCanvasView, max_texture_side: u32) {
     #[cfg(feature = "ui")]
     {
-        let view = CanvasView::from_extracted(1, viewport, app.world.resource::<ExtractedScene>(), max_texture_side);
+        let view = view.canvas_view(app.world.resource::<ExtractedScene>(), max_texture_side);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, None));
     }
     #[cfg(not(feature = "ui"))]
-    let _ = (app, viewport, max_texture_side);
+    let _ = (app, view, max_texture_side);
 }
 
-fn publish_canvas_layout(app: &mut App, viewport: CanvasViewport, max_texture_side: u32) {
+fn publish_canvas_layout(app: &mut App, view: WebCanvasView, max_texture_side: u32) {
     #[cfg(feature = "ui")]
     {
-        let view = CanvasView::from_extracted(1, viewport, app.world.resource::<ExtractedScene>(), max_texture_side);
+        let view = view.canvas_view(app.world.resource::<ExtractedScene>(), max_texture_side);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
     }
     #[cfg(not(feature = "ui"))]
-    let _ = (app, viewport, max_texture_side);
+    let _ = (app, view, max_texture_side);
 }
 
 #[cfg(all(feature = "canvas-layout-replay", feature = "ui"))]

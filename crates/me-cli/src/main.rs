@@ -51,7 +51,7 @@ fn print_usage() {
     for usage in project_checks::USAGE { println!("  {usage}"); }
     println!("  {}", bake_lighting::USAGE);
     println!("  me-cli export-log <player|editor> <new-file>");
-    println!("  me-cli cook <project> [--clean]       Parallel texture, glTF and WAV/OGG cook into Library/Cache");
+    println!("  me-cli cook <project> [--clean]       Parallel texture, glTF and audio cook into Library/Cache");
     println!("  me-cli build <project> [--target windows|linux|macos|web-wasm|android-apk] --out <dir>");
     println!("  {}", windows_args::USAGE);
     println!("  {}", desktop_build::USAGE);

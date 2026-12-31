@@ -52,6 +52,22 @@ impl ProjectEnvironment {
         me_scene::apply_main_light_shadows(&mut world.resource_mut::<ExtractedScene>().pipeline, shadows);
     }
 
+    pub(crate) fn load_and_apply_quality(world: &mut World, project: &Path) -> me_project::Result<()> {
+        let settings = me_project::quality_settings::ProjectQualitySettings::load(project)?;
+        if project.join(me_project::quality_settings::QUALITY_SETTINGS_PATH).is_file() {
+            let preset = settings.active_preset();
+            if let Some(mut pipeline) = world.get_resource_mut::<RenderPipelineAsset>() {
+                me_scene::SceneScriptHost::apply_quality_preset(&mut pipeline, preset);
+            }
+            if let Some(mut extracted) = world.get_resource_mut::<ExtractedScene>() {
+                me_scene::SceneScriptHost::apply_quality_preset(&mut extracted.pipeline, preset);
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        world.insert_resource(me_script::quality_api::QualityRuntime(settings));
+        Ok(())
+    }
+
     pub(super) fn install(self, world: &mut World, renderer: &mut SceneRenderer, reset_hdr_on_fallback: bool) -> Option<SceneEnvironment> {
         self.apply_pipeline(world);
         if let Some(blob) = self.hdr {
@@ -113,5 +129,32 @@ mod tests {
         assert_eq!(prepared.scene.unwrap().ambient_intensity, 0.375);
         let (w, h, rgba) = me_render::decode_radiance_hdr_rgba32f(bytes).unwrap();
         assert!(prepared.hdr.unwrap() == me_render::prepare_environment_hdr_f16(w, h, &rgba).unwrap());
+    }
+
+    #[test]
+    fn project_quality_settings_apply_active_preset_and_reject_corrupt_ron() {
+        let dir = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = dir.path();
+        let mut app = me_app::App::new();
+        app.add_plugin(me_render::RenderPlugin);
+        let default_pipeline = *app.world.resource::<RenderPipelineAsset>();
+
+        ProjectEnvironment::load_and_apply_quality(&mut app.world, root).unwrap();
+        assert_eq!(*app.world.resource::<RenderPipelineAsset>(), default_pipeline);
+        assert_eq!(app.world.resource::<me_script::quality_api::QualityRuntime>().0.active_level, 3);
+
+        let mut custom = me_project::quality_settings::ProjectQualitySettings::default();
+        custom.active_level = 0;
+        custom.presets[0].render_scale = 0.75;
+        custom.save(root).unwrap();
+        ProjectEnvironment::load_and_apply_quality(&mut app.world, root).unwrap();
+        let applied = *app.world.resource::<RenderPipelineAsset>();
+        assert_eq!(applied.quality_tier, me_render::UrpQualityTier::Performant);
+        assert_eq!(applied.render_scale, 0.75);
+        assert_eq!(applied.main_light_shadow_resolution, me_render::ShadowResolution::Res1024);
+        assert_eq!(app.world.resource::<me_script::quality_api::QualityRuntime>().0.active_level, 0);
+
+        fs::write(root.join(me_project::quality_settings::QUALITY_SETTINGS_PATH), b"broken").unwrap();
+        assert!(ProjectEnvironment::load_and_apply_quality(&mut app.world, root).is_err());
     }
 }

@@ -1,4 +1,4 @@
-//! Precompile staged Web runtime RON configs and sidecars into `MEBIN01\0` `rkyv` binaries.
+//! Precompile staged runtime configs and sidecars into versioned rkyv binaries.
 
 use crate::{web_build::WebBuildError, web_manifest::slash};
 use me_anim::{anim2d::AnimationClip2D, controller::AnimatorController};
@@ -45,7 +45,9 @@ fn precompile_file(path: &Path, relative: &str) -> Result<(), WebBuildError> {
         return Ok(());
     };
     let bytes = fs::read(path).map_err(WebBuildError::io)?;
-    if bytes.starts_with(MEBIN_MAGIC) { return Ok(()); }
+    if bytes.starts_with(MEBIN_MAGIC) || matches!(kind, Kind::AnimController2D) && me_anim::controller::legacy::is_controller_binary(&bytes) {
+        return Ok(());
+    }
     let encoded = match kind {
         Kind::FontSettings => {
             let settings = ProjectFontSettings::from_bytes(&bytes)

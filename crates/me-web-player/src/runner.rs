@@ -18,12 +18,15 @@ mod hooks;
 #[cfg(feature = "script")]
 mod input_actions;
 mod mesh_textures;
+mod safe_area;
 #[cfg(feature = "script")]
 mod script_loader;
 mod sprites;
 
 use frame::GameFrame;
 use gpu::BrowserSurface;
+use me_base::rect_layout::CanvasViewport;
+use safe_area::WebCanvasView;
 
 thread_local! {
     static ACTIVE: RefCell<Option<Rc<RefCell<Runner>>>> = const { RefCell::new(None) };
@@ -98,6 +101,8 @@ struct Runner {
     bundle: WebBundle,
     canvas: HtmlCanvasElement,
     window: Window,
+    #[cfg(feature = "ui")]
+    safe_area: Option<safe_area::SafeAreaProbe>,
     options: BootOptions,
     report: Value,
     rendered: u64,
@@ -114,39 +119,46 @@ struct Runner {
     stopped: bool,
 }
 
-fn viewport_sizes(canvas: &HtmlCanvasElement, browser: &BrowserSurface, options: &BootOptions) -> ([u32; 2], [u32; 2]) {
+fn viewport_views(canvas: &HtmlCanvasElement, browser: &BrowserSurface, options: &BootOptions,
+    #[cfg(feature = "ui")] safe_area: Option<&safe_area::SafeAreaProbe>,
+) -> (WebCanvasView, WebCanvasView, WebCanvasView) {
     let rect = canvas.get_bounding_client_rect();
     let input_size = if rect.width() > 0.0 && rect.height() > 0.0 { browser.size } else { [0; 2] };
     let script_size = if options.size().is_some() { browser.size } else { input_size };
-    (script_size, input_size)
+    #[cfg(feature = "ui")]
+    let safe_fractions = safe_area.map_or([0.0; 4], |probe| probe.fractions(&rect));
+    let view = |[width, height]: [u32; 2]| WebCanvasView {
+        viewport: CanvasViewport::from_target(width, height, browser.dpr as f32),
+        #[cfg(feature = "ui")]
+        safe_fractions,
+    };
+    (view(input_size), view(script_size), view(browser.size))
 }
 
 impl Runner {
     fn tick(&mut self, mode: Tick) -> Result<(), BootFailure> {
         self.check_device()?;
         self.browser.configure(&self.window, &self.canvas, &self.options);
-        let (script_size, [input_width, input_height]) = viewport_sizes(&self.canvas, &self.browser, &self.options);
-        let viewport = me_base::rect_layout::CanvasViewport::from_target(input_width, input_height, self.browser.dpr as f32);
+        let (input_view, script_view, render_view) = viewport_views(&self.canvas, &self.browser, &self.options,
+            #[cfg(feature = "ui")] self.safe_area.as_ref());
         let input = &self.input;
         let max_texture_side = self.browser.gpu.device.limits().max_texture_dimension_2d;
-        let dpr = self.browser.dpr as f32;
         let prepare_input = |frame: &mut GameFrame| {
-            hooks::drain_pointer_queue(input, &mut frame.app.world, viewport, max_texture_side);
-            frame.prepare_canvas_viewport(script_size, dpr);
+            hooks::drain_pointer_queue(input, &mut frame.app.world, input_view, max_texture_side);
+            frame.prepare_canvas_viewport(script_view);
         };
-        let [width, height] = self.browser.size;
         #[cfg(feature = "audio")]
         if let Some(audio) = &mut self.audio { audio.prepare(&mut self.frame.app.world); }
         let stage = if self.rendered == 0 { "first_frame" } else { "running" };
         match mode {
             Tick::Fixed(steps) => {
-                self.frame.refresh([width, height], dpr, steps, prepare_input)
+                self.frame.refresh(render_view, steps, prepare_input)
                     .map_err(|error| BootFailure::new("SceneLoadFailed", stage, error))?;
                 self.steps += u64::from(steps);
             }
             Tick::Realtime(seconds) => {
                 prepare_input(&mut self.frame);
-                self.frame.tick([width, height], dpr, seconds)
+                self.frame.tick(render_view, seconds)
                     .map_err(|error| BootFailure::new("SceneLoadFailed", stage, error))?;
                 self.steps += u64::from(self.frame.app.world.resource::<me_app::Time>().fixed_steps_this_frame);
             }
@@ -277,8 +289,9 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     let memory_scope = gpu.device.push_error_scope(me_gpu::wgpu::ErrorFilter::OutOfMemory);
     let validation_scope = gpu.device.push_error_scope(me_gpu::wgpu::ErrorFilter::Validation);
     browser.configure(&window, &canvas, &options);
-    let ([width, height], _) = viewport_sizes(&canvas, &browser, &options);
-    let viewport = me_base::rect_layout::CanvasViewport::from_target(width, height, browser.dpr as f32);
+    #[cfg(feature = "ui")]
+    let safe_area = safe_area::SafeAreaProbe::install(&window);
+    let (_, script_view, _) = viewport_views(&canvas, &browser, &options, #[cfg(feature = "ui")] safe_area.as_ref());
     #[cfg(feature = "devtools-probes")]
     if options.physics_read_replay && (options.frames != Some(0) || startup != me_scene::physics_read_2d_replay::COOKED_SCENE) {
         return Err(BootFailure::new("InvalidReplayFixture", "scene_restore", "Physics read replay requires the cooked replay scene and frames=0"));
@@ -288,7 +301,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
         return Err(BootFailure::new("InvalidReplayFixture", "scene_restore", "Physics read replay requires devtools-probes feature"));
     }
     let frame::LoadedGameFrame { frame, #[cfg(feature = "audio")] audio } = GameFrame::load(Arc::clone(&gpu), browser.render_format, Arc::new(vfs), &mounted_paths, &bundle, startup,
-        manifest.script_entry.clone(), scripts, viewport, options.physics_read_replay)?;
+        manifest.script_entry.clone(), scripts, script_view, options.physics_read_replay)?;
     sequence += 1;
     let snapshot_seq = sequence;
     let report = json!({
@@ -303,6 +316,8 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     let initial_steps = options.frames.unwrap_or(0);
     let mut runner = Runner { browser, frame, bundle, canvas, window, options, report, rendered: 0, steps: 0,
         input: Default::default(), input_listeners: None,
+        #[cfg(feature = "ui")]
+        safe_area,
         #[cfg(feature = "audio")]
         audio,
         last_ms: None, busy: false, stopped: false };

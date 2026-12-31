@@ -36,6 +36,7 @@ mod package_abi;
 mod native_screen_reader;
 mod screen_reader_tree;
 mod presentation;
+mod window_settings;
 mod platformer_benchmark;
 mod platformer_capture;
 mod physics_joints_capture;
@@ -184,6 +185,7 @@ fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: 
 }
 
 fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: Option<String>, audio_copy: Option<&Path>, writable: &Path) -> Result<(), String> {
+    let physics_layers = me_scene::load_project_physics_layers(project).map_err(|error| error.to_string())?;
     let data = me_script::ScriptAssetSources::from_project(project)?;
     let needs_localization = script_entry.as_deref().is_some_and(|entry| !entry.is_empty())
         || app.world.contains_resource::<me_script::SceneSwitchQueue>()
@@ -197,7 +199,9 @@ fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: 
     me_render::TrailRuntime2D::begin_session(&mut app.world);
     me_render::tilemap::reset_tile_animation_clock(&mut app.world);
     me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, project, 0);
+    app.world.insert_resource(physics_layers);
     sync_bodies_and_colliders_2d(&mut app.world);
+    me_physics::sync_bodies_and_colliders_3d(&mut app.world);
     audio_session::begin(app, project, audio_copy)?;
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
     me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
@@ -221,6 +225,7 @@ fn initialize_player_session(app: &mut App, scripts: me_script::ScriptSessionOpt
     me_scene::format::start_scene_timelines(&mut app.world);
     // Commit startup script and Canvas writes to the initial physics poses.
     sync_bodies_and_colliders_2d(&mut app.world);
+    me_physics::sync_bodies_and_colliders_3d(&mut app.world);
     if app.world.query_filtered::<me_ecs::Entity, Or<(me_ecs::With<me_vfx::ParticleSystem2D>, me_ecs::With<me_vfx::ParticleSystem3D>)>>().iter(&app.world).next().is_some() {
         app.world.run_system_once(me_ecs::propagate_transforms_system).map_err(|error| error.to_string())?;
     }
@@ -350,9 +355,8 @@ struct PlayerWindowApp {
     legacy_scene: Option<PathBuf>,
     script_entry: Option<String>,
     no_gpu_timestamps: bool,
-    width: u32,
-    height: u32,
-    portrait_reference: Option<[u32; 2]>,
+    particle_2d_gpu: Option<u64>,
+    launch_window: window_settings::LaunchWindow,
     canvas: Option<PlayerCanvas>,
     canvas_input: NativeCanvasInput,
     #[cfg(windows)]
@@ -394,15 +398,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
             }
             return;
         }
-        let mut size = [self.width, self.height];
-        if let Some(reference) = self.portrait_reference {
-            let monitor = event_loop.primary_monitor().map(|m| [m.size().width, m.size().height]);
-            size = portrait_window_size(reference, monitor);
-        }
-        let attrs = Window::default_attributes()
-            .with_title("MEngine v2 Player")
-            .with_visible(!cfg!(windows))
-            .with_inner_size(winit::dpi::PhysicalSize::new(size[0], size[1]));
+        let attrs = self.launch_window.attributes(|| event_loop.primary_monitor().map(|m| [m.size().width, m.size().height]));
         let window = match event_loop.create_window(attrs) {
             Ok(window) => Arc::new(window),
             Err(err) => return self.fail_graphics(event_loop, err.to_string()),
@@ -439,11 +435,14 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
         tracing::info!(mode = ?config.present_mode, "Player surface presentation");
         self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
         native_surface::configure(&gpu, &surface, &config);
-        let presentation = match Presentation::with_startup(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref(), Some(text), environment) {
+        let mut presentation = match Presentation::with_startup(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref(), Some(text), environment) {
             Ok(presentation) => presentation,
             Err(err) => return self.fail_graphics(event_loop, err),
         };
 
+        if let Some(record_id) = self.particle_2d_gpu {
+            presentation.begin_window_particle_gpu(&mut self.app, record_id, self.window_capture.is_some());
+        }
         me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut self.app.world);
         begin_play_camera_follow_2d(&mut self.app.world);
         canvas.refresh(&mut self.app);
@@ -567,7 +566,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                     if let Some(frame) = frame_opt {
                         let view = frame.texture.create_view(&Default::default());
                         let target = FrameTarget { color: &view, depth: None, size: [cfg.width, cfg.height], format: cfg.format };
-                        if let Err(err) = presentation.render(&mut self.app, gpu, target) {
+                        if let Err(err) = presentation.render_window(&mut self.app, gpu, target) {
                             return self.fail_graphics(event_loop, err);
                         }
                         if let Some(capture) = &mut self.window_capture { capture.capture_if_requested(gpu, &frame.texture); }
@@ -814,10 +813,6 @@ fn run(process_started: Instant) -> me_project::Result<()> {
         Err(error) => return publish_failure(&mut reporter, error),
     };
     app.world.insert_resource(FramePacingRuntime(frame_pacing));
-    let event_loop = match me_platform::input::build_touch_event_loop::<PlayerUserEvent>() {
-        Ok(loop_) => loop_,
-        Err(err) => return publish_failure(&mut reporter, ProjectError::new("GraphicsInitFailed", err.to_string())),
-    };
     let portrait_reference = if canvas_project && !options.explicit_viewport {
         me_ui_bridge::first_active_overlay(&mut app.world)
             .and_then(|root| app.world.get::<me_scene::CanvasScaler>(root))
@@ -825,10 +820,19 @@ fn run(process_started: Instant) -> me_project::Result<()> {
             .map(|s| s.reference_resolution.map(|side| side.round() as u32))
             .filter(|[w, h]| *w >= 64 && *h > *w && *h <= 16384)
     } else { None };
+    let launch_window = match window_settings::LaunchWindow::load(&project, &options, portrait_reference) {
+        Ok(window) => window,
+        Err(error) => return publish_failure(&mut reporter, error),
+    };
+    let event_loop = match me_platform::input::build_touch_event_loop::<PlayerUserEvent>() {
+        Ok(loop_) => loop_,
+        Err(err) => return publish_failure(&mut reporter, ProjectError::new("GraphicsInitFailed", err.to_string())),
+    };
     let mut runner = PlayerWindowApp {
-        portrait_reference,
+        launch_window,
         no_gpu_timestamps: options.no_gpu_timestamps,
-        app, project, legacy_scene: legacy, script_entry, width: options.width, height: options.height, reporter,
+        particle_2d_gpu: options.particle_2d_gpu,
+        app, project, legacy_scene: legacy, script_entry, reporter,
         canvas: None, canvas_input: NativeCanvasInput::default(), window: None, gpu: None,
         #[cfg(windows)]
         screen_reader: None,
@@ -920,6 +924,7 @@ fn prepare_player_startup_profiled(options: &Options, reporter: &mut StartupRepo
         else if options.cooked_animator_override_layer { headless_capture::load_cooked_animator_scene(&project, scene.as_deref()) }
         else { load_app_scene_profiled(new_player_app(headless), &project, scene.as_deref(), profile) };
     let mut app = app.map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
+    presentation::ProjectEnvironment::load_and_apply_quality(&mut app.world, &project)?;
     let overrides = options.input_overrides.clone().unwrap_or_else(|| overrides_dir.unwrap_or(&project).join(me_platform::action_model::INPUT_OVERRIDES_PATH));
     app.world.insert_resource(action_input::OverridePath(overrides));
     // A catalog scene keeps its project-relative name. An explicit pack keeps
