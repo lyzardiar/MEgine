@@ -17,7 +17,7 @@ pub(super) struct UrpPacketParams<'a> {
     pub(super) geometry_evidence: bool,
     pub(super) cascade_vps: &'a [[[f32; 4]; 4]],
     pub(super) local_shadow_matrices: &'a LocalShadowMatrices,
-    pub(super) hiz_cull_active: bool,
+    pub(super) hiz_eligible: bool,
     pub(super) cpu_occlusion_active: bool,
     #[cfg(feature = "surface-shader")]
     pub(super) required_surface: Option<[u8; 32]>,
@@ -49,7 +49,7 @@ impl SceneRenderer {
             geometry_evidence,
             cascade_vps,
             local_shadow_matrices,
-            hiz_cull_active,
+            hiz_eligible,
             cpu_occlusion_active,
             #[cfg(feature = "surface-shader")]
             required_surface,
@@ -210,7 +210,7 @@ impl SceneRenderer {
                     },
                     color_visible,
                     lod_source: lod.map(|(source, _)| source),
-                    hiz_arg_index: if hiz_cull_active
+                    hiz_arg_index: if hiz_eligible
                         && color_visible
                         && cast_shadows != 3
                         && !transparent

@@ -11,7 +11,8 @@ pub(crate) use gpu::{HiZBuildPassNode, PreparedHiZBuild, PreparedHiZCull};
 use gpu::{CullBuffers, HiZPipelines, Pyramid, ReadbackSlot};
 
 use bytemuck::{Pod, Zeroable};
-use me_base::{Mat4, Vec3};
+use crate::{passes::DrawPacket, pbr_resources::GpuDrawObject, pipeline_asset::AnisotropicMode};
+use me_base::Mat4;
 use me_gpu::{GpuDevice, GraphResourceId, wgpu};
 use std::sync::{
     Arc, Weak,
@@ -19,9 +20,6 @@ use std::sync::{
 };
 
 pub(crate) const HIZ_DEPTH_BIAS: f32 = 1e-4;
-const CAMERA_CUT_DISTANCE: f32 = 1.5;
-const CAMERA_CUT_COS_ANGLE: f32 = 0.978_147_6; // cos(12 deg)
-const PROJ_CUT_EPS: f32 = 1e-3;
 const INITIAL_CANDIDATE_CAPACITY: usize = 256;
 const READBACK_SLOTS: usize = 3;
 const INDIRECT_ARGS_STRIDE: usize = size_of::<wgpu::util::DrawIndexedIndirectArgs>();
@@ -147,49 +145,53 @@ pub(crate) fn hiz_base_size(depth_size: [u32; 2]) -> [u32; 2] {
     [(depth_size[0] / 2).max(1), (depth_size[1] / 2).max(1)]
 }
 
-#[derive(Clone, Copy, Debug)]
-struct CameraSnapshot {
-    view_proj: Mat4,
-    proj: Mat4,
-    pos: Vec3,
-    forward: Vec3,
-    up: Vec3,
-}
-
-impl CameraSnapshot {
-    fn from_matrices(view: Mat4, proj: Mat4, view_proj: Mat4) -> Self {
-        let pos = view.inverse().w_axis.truncate();
-        let forward = (-view.row(2).truncate()).normalize_or_zero();
-        let up = view.row(1).truncate().normalize_or_zero();
-        Self { view_proj, proj, pos, forward, up }
-    }
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct HiZFrame {
+    pub(super) view_proj: Mat4,
+    pub(super) depth_size: [u32; 2],
+    pub(super) msaa_4x: bool,
+    pub(super) albedo_count: u32,
+    pub(super) sampler: AnisotropicMode,
+    pub(super) mip_bias: f32,
 }
 
 struct HiZHistory {
-    cam: CameraSnapshot,
-    depth_size: [u32; 2],
+    frame: HiZFrame,
     resources: Weak<()>,
-    mesh_slots: usize,
-    valid: bool,
 }
 
-fn is_camera_cut(prev: Option<&HiZHistory>, cur: &CameraSnapshot, depth_size: [u32; 2], same_resources: bool, mesh_slots: usize) -> bool {
-    let Some(prev) = prev.filter(|h| h.valid) else { return true; };
-    if prev.depth_size != depth_size || !same_resources || mesh_slots < prev.mesh_slots {
-        return true;
+impl HiZHistory {
+    fn matches_view(&self, current: &HiZFrame, resources: &Arc<()>) -> bool {
+        current.view_proj.is_finite()
+            && self.frame.view_proj == current.view_proj
+            && self.frame.depth_size == current.depth_size
+            && self.resources.ptr_eq(&Arc::downgrade(resources))
     }
-    if !prev.cam.view_proj.is_finite() || !cur.view_proj.is_finite()
-        || !prev.cam.pos.is_finite() || !cur.pos.is_finite()
-    {
-        return true;
+}
+
+#[derive(PartialEq)]
+struct DepthDraw {
+    mesh_range: [u64; 4],
+    model: [[f32; 4]; 4],
+    double_sided: bool,
+    cutout: Option<([f32; 4], f32, f32, f32)>,
+}
+
+fn collect_depth_draws(draws: &mut Vec<DepthDraw>, packets: &[DrawPacket], objects: &[GpuDrawObject]) -> bool {
+    draws.clear();
+    for packet in packets.iter().filter(|p| p.color_visible && p.cast_shadows != 3 && !p.transparent) {
+        // Pose data and custom surface shaders can change coverage without changing the mesh allocation.
+        if packet.skin_mesh.is_some() || packet.surface_pipeline.is_some() { return false; }
+        let mesh = packet.mesh;
+        let obj = &objects[packet.obj_idx as usize];
+        draws.push(DepthDraw {
+            mesh_range: [mesh.vertex_offset_bytes, u64::from(mesh.vertex_count), mesh.index_offset_bytes, u64::from(mesh.index_count)],
+            model: obj.model,
+            double_sided: packet.double_sided,
+            cutout: packet.alpha_cutout.then_some((obj.uv_st, obj.mr_model[3], obj.base_color[3], obj.tex_extra[2])),
+        });
     }
-    let proj_diff = prev.cam.proj.to_cols_array().iter().zip(cur.proj.to_cols_array())
-        .map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-    if proj_diff > PROJ_CUT_EPS || (cur.pos - prev.cam.pos).length() > CAMERA_CUT_DISTANCE {
-        return true;
-    }
-    prev.cam.forward.dot(cur.forward) < CAMERA_CUT_COS_ANGLE
-        || prev.cam.up.dot(cur.up) < CAMERA_CUT_COS_ANGLE
+    true
 }
 
 pub(crate) struct HiZOcclusion {
@@ -201,6 +203,8 @@ pub(crate) struct HiZOcclusion {
     pending_slot: Option<usize>,
     generation: u64,
     history: Option<HiZHistory>,
+    depth_draws: Vec<DepthDraw>,
+    scratch_depth_draws: Vec<DepthDraw>,
     last_gpu_culled: usize,
     last_gpu_tested: usize,
     last_stats: OcclusionFrameStats,
@@ -220,6 +224,8 @@ impl Default for HiZOcclusion {
             pending_slot: None,
             generation: 0,
             history: None,
+            depth_draws: Vec::new(),
+            scratch_depth_draws: Vec::new(),
             last_gpu_culled: 0,
             last_gpu_tested: 0,
             last_stats: OcclusionFrameStats { mode: "disabled".into(), ..Default::default() },
@@ -232,12 +238,22 @@ impl Default for HiZOcclusion {
 
 impl HiZOcclusion {
     pub(super) fn invalidate(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        self.history = None;
+        self.skip_history();
         self.pyramid = None;
         if let Some(buffers) = &mut self.buffers { buffers.bind_group = None; }
+    }
+
+    pub(super) fn skip_history(&mut self) {
+        self.history = None;
+        self.reset_counts();
+    }
+
+    fn reset_counts(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.last_gpu_culled = 0;
         self.last_gpu_tested = 0;
+        self.last_stats.occluded_meshes = 0;
+        self.last_stats.tested_meshes = 0;
     }
 
     pub(super) fn last_stats(&self) -> OcclusionFrameStats { self.last_stats.clone() }
@@ -308,8 +324,7 @@ impl HiZOcclusion {
     }
 
     pub(super) fn record_non_gpu(&mut self, backend: OcclusionBackend, fallback: Option<&'static str>, occluded: usize, tested: usize) {
-        self.generation = self.generation.wrapping_add(1);
-        self.history = None;
+        self.skip_history();
         self.last_gpu_culled = occluded;
         self.last_gpu_tested = tested;
         self.last_stats = OcclusionFrameStats {
@@ -321,23 +336,26 @@ impl HiZOcclusion {
         };
     }
 
-    pub(super) fn begin_gpu_frame(
-        &mut self, gpu: &GpuDevice, view: Mat4, proj: Mat4, view_proj: Mat4,
-        depth_size: [u32; 2], resources: &Arc<()>, mesh_slots: usize,
-    ) -> (bool, Mat4, bool) {
-        self.poll_readback(gpu);
-        let cur = CameraSnapshot::from_matrices(view, proj, view_proj);
-        let same_resources = self.history.as_ref().is_some_and(|h| h.resources.upgrade().is_some_and(|prev| Arc::ptr_eq(&prev, resources)));
-        let camera_cut = is_camera_cut(self.history.as_ref(), &cur, depth_size, same_resources, mesh_slots);
-        let prev_vp = self.history.as_ref().map_or(Mat4::IDENTITY, |h| h.cam.view_proj);
-        let can_cull = !camera_cut && self.pyramid.as_ref().is_some_and(|p| p.depth_size == depth_size);
-        if !can_cull {
-            self.generation = self.generation.wrapping_add(1);
-            self.last_gpu_culled = 0;
-            self.last_gpu_tested = 0;
-        }
+    pub(super) fn clear_candidates(&mut self) {
         self.scratch_candidates.clear();
         self.scratch_args.clear();
+    }
+
+    pub(super) fn begin_gpu_frame(
+        &mut self, gpu: &GpuDevice, frame: &HiZFrame, resources: &Arc<()>, packets: &mut [DrawPacket], objects: &[GpuDrawObject],
+    ) -> (bool, bool) {
+        self.poll_readback(gpu);
+        let trackable = frame.view_proj.is_finite() && collect_depth_draws(&mut self.scratch_depth_draws, packets, objects);
+        let camera_cut = !self.history.as_ref().is_some_and(|h| h.matches_view(frame, resources));
+        // Any removed or changed depth writer can reveal geometry previously hidden at the same pixel.
+        let can_cull = trackable && !camera_cut
+            && self.history.as_ref().is_some_and(|h| h.frame == *frame)
+            && self.pyramid.as_ref().is_some_and(|p| p.depth_size == frame.depth_size)
+            && self.depth_draws == self.scratch_depth_draws;
+        if !can_cull {
+            self.reset_counts();
+            for packet in packets { packet.hiz_arg_index = None; }
+        }
         self.last_stats = OcclusionFrameStats {
             mode: OcclusionBackend::GpuHiZ.as_str().into(),
             occluded_meshes: self.last_gpu_culled,
@@ -345,7 +363,7 @@ impl HiZOcclusion {
             camera_cut,
             fallback_reason: None,
         };
-        (can_cull, prev_vp, camera_cut)
+        (can_cull, trackable)
     }
 
     pub(super) fn push_candidate(
@@ -409,13 +427,13 @@ impl HiZOcclusion {
             if let Some(buffers) = &mut self.buffers { buffers.bind_group = None; }
         }
         let pyramid = self.pyramid.as_ref().unwrap().clone();
+        pyramid.build_encoded.store(false, Ordering::Relaxed);
         let mip0_view = pyramid.mip0_view.clone();
         PreparedHiZBuild { node: HiZBuildPassNode { pipelines, depth_id: GraphResourceId(0), pyramid }, mip0_view }
     }
 
     pub(super) fn finish_frame(
-        &mut self, view: Mat4, proj: Mat4, view_proj: Mat4, depth_size: [u32; 2],
-        resources: &Arc<()>, mesh_slots: usize, built_hiz: bool,
+        &mut self, frame: HiZFrame, resources: &Arc<()>, built_hiz: bool,
     ) {
         if let Some(idx) = self.pending_slot.take() {
             let slot = &self.readback[idx];
@@ -426,10 +444,10 @@ impl HiZOcclusion {
             });
         }
         if built_hiz {
-            self.history = Some(HiZHistory {
-                cam: CameraSnapshot::from_matrices(view, proj, view_proj),
-                depth_size, resources: Arc::downgrade(resources), mesh_slots, valid: true,
-            });
+            self.history = Some(HiZHistory { frame, resources: Arc::downgrade(resources) });
+            std::mem::swap(&mut self.depth_draws, &mut self.scratch_depth_draws);
+        } else {
+            self.skip_history();
         }
     }
 }

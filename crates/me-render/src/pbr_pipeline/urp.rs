@@ -413,21 +413,12 @@ impl SceneRenderer {
         let (occ_backend, occ_fallback) = self.hiz_cull.backend_for(&self.gpu, urp.occlusion_culling);
         let hiz_eligible = occ_backend == super::hiz_cull::OcclusionBackend::GpuHiZ
             && !individual_draws && scene.debug_mode == crate::DebugViewMode::Lit && !linear_capture;
-        let cur_proj = plan.map_or_else(|| camera.projection_for_target(width, height), |plan| plan.camera.proj);
-        let (hiz_cull_active, prev_vp) = if hiz_eligible {
-            let (can_cull, prev_vp, _) = self.hiz_cull.begin_gpu_frame(
-                &self.gpu, camera.view, cur_proj, view_proj_mat, [width, height],
-                &self.frame_debug_resources, self.meshes.len(),
-            );
-            (can_cull, prev_vp)
-        } else {
-            (false, me_base::Mat4::IDENTITY)
-        };
+        if hiz_eligible { self.hiz_cull.clear_candidates(); }
         let cpu_occlusion_active = occ_backend == super::hiz_cull::OcclusionBackend::CpuCoarse
             && !individual_draws && scene.debug_mode == crate::DebugViewMode::Lit;
         let Some(packets::PreparedUrpPackets {
             gpu_objs,
-            packets,
+            mut packets,
             surface_pipelines,
             culled_meshes,
             occluded_meshes: cpu_occluded,
@@ -447,24 +438,31 @@ impl SceneRenderer {
             geometry_evidence,
             cascade_vps: &csm.light_vps[..csm.cascade_count],
             local_shadow_matrices,
-            hiz_cull_active,
+            hiz_eligible,
             cpu_occlusion_active,
             #[cfg(feature = "surface-shader")]
             required_surface: output.required_surface,
         }) else {
+            self.hiz_cull.skip_history();
             return None;
         };
-        let prepared_hiz_cull = hiz_cull_active.then(|| self.hiz_cull.prepare_cull(&self.gpu, prev_vp, [width, height])).flatten();
-        let hiz_build = hiz_eligible.then(|| self.hiz_cull.prepare_build(&self.gpu, [width, height]));
-        let built_hiz = hiz_build.is_some();
+        let hiz_frame = super::hiz_cull::HiZFrame {
+            view_proj: view_proj_mat, depth_size: [width, height], msaa_4x,
+            albedo_count: self.textures.albedo_count(), sampler: urp.anisotropic_filtering, mip_bias: globals.urp_params[0],
+        };
+        let (can_cull, trackable) = if hiz_eligible {
+            self.hiz_cull.begin_gpu_frame(&self.gpu, &hiz_frame, &self.frame_debug_resources, &mut packets, &gpu_objs)
+        } else { (false, false) };
+        let prepared_hiz_cull = can_cull.then(|| self.hiz_cull.prepare_cull(&self.gpu, view_proj_mat, [width, height])).flatten();
+        let hiz_build = trackable.then(|| self.hiz_cull.prepare_build(&self.gpu, [width, height]));
         let hiz_indirect = prepared_hiz_cull.as_ref().map(|c| c.indirect_args.clone());
         if !hiz_eligible {
             if occ_backend == super::hiz_cull::OcclusionBackend::CpuCoarse {
                 self.hiz_cull.record_non_gpu(occ_backend, occ_fallback, cpu_occluded, draws.len());
             } else if occ_backend == super::hiz_cull::OcclusionBackend::Disabled {
                 self.hiz_cull.record_non_gpu(occ_backend, occ_fallback, 0, 0);
-            } else if !individual_draws && scene.debug_mode != crate::DebugViewMode::Lit {
-                self.hiz_cull.invalidate();
+            } else {
+                self.hiz_cull.skip_history();
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -601,12 +599,10 @@ impl SceneRenderer {
         } else { render_cpu_profile::Submission::Urp };
         render_cpu_profile::submit(&self.gpu.queue, encoder, submission);
         let _cleanup = Phase::UrpCleanup.enter();
-        if built_hiz || prepared_hiz_cull.is_some() {
+        if hiz_eligible {
             let ok = !debug.as_ref().is_some_and(|trace| trace.stopped()) && counters.forward.get().is_some();
-            self.hiz_cull.finish_frame(
-                camera.view, cur_proj, view_proj_mat, [width, height],
-                &self.frame_debug_resources, self.meshes.len(), built_hiz && ok,
-            );
+            let built_hiz = hiz_build.as_ref().is_some_and(|build| build.was_encoded());
+            self.hiz_cull.finish_frame(hiz_frame, &self.frame_debug_resources, built_hiz && ok);
         }
         if debug.as_ref().is_some_and(|trace| trace.stopped()) || counters.forward.get().is_none() || counters.shadow.get().is_none() {
             self.shadow_cache.invalidate();

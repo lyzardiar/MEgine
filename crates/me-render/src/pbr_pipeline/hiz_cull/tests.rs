@@ -1,6 +1,6 @@
 use super::gpu::{HIZ_CULL_WGSL, HIZ_DOWNSAMPLE_WGSL};
 use super::*;
-use me_base::Vec4;
+use me_base::{Vec3, Vec4};
 use wgpu::naga::{front::wgsl, valid::{Capabilities, ValidationFlags, Validator}};
 
 fn cpu_hiz_is_occluded(
@@ -186,24 +186,30 @@ fn render_pipeline_asset_occlusion_culling_defaults_true_on_legacy_ron() {
 }
 
 #[test]
-fn hiz_camera_cut_resets_on_large_motion_resize_or_projection_change() {
+fn hiz_history_rejects_small_view_changes_resize_and_resource_changes() {
     let base = crate::ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 60.0, 16.0 / 9.0, 0.1, 100.0);
-    let snap = |c: &crate::ExtractedCamera| CameraSnapshot::from_matrices(c.view, c.proj, c.proj * c.view);
-    let res = Arc::new(());
-    let prev = HiZHistory { cam: snap(&base), depth_size: [128, 72], resources: Arc::downgrade(&res), mesh_slots: 6, valid: true };
-    assert!(is_camera_cut(None, &snap(&base), [128, 72], true, 6));
-    assert!(!is_camera_cut(Some(&prev), &snap(&base), [128, 72], true, 6));
-    let tiny = crate::ExtractedCamera::from_pose_perspective(Vec3::new(0.2, 0.0, 0.0), Vec3::NEG_Z, Vec3::Y, 60.0, 16.0 / 9.0, 0.1, 100.0);
-    assert!(!is_camera_cut(Some(&prev), &snap(&tiny), [128, 72], true, 6));
-    let teleport = crate::ExtractedCamera::from_pose_perspective(Vec3::new(5.0, 0.0, 0.0), Vec3::NEG_Z, Vec3::Y, 60.0, 16.0 / 9.0, 0.1, 100.0);
-    assert!(is_camera_cut(Some(&prev), &snap(&teleport), [128, 72], true, 6));
-    let turn = crate::ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::new(0.5, 0.0, -1.0).normalize(), Vec3::Y, 60.0, 16.0 / 9.0, 0.1, 100.0);
-    assert!(is_camera_cut(Some(&prev), &snap(&turn), [128, 72], true, 6));
-    let fov = crate::ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 75.0, 16.0 / 9.0, 0.1, 100.0);
-    assert!(is_camera_cut(Some(&prev), &snap(&fov), [128, 72], true, 6));
-    assert!(is_camera_cut(Some(&prev), &snap(&base), [256, 144], true, 6));
-    assert!(is_camera_cut(Some(&prev), &snap(&base), [128, 72], false, 6));
-    assert!(is_camera_cut(Some(&prev), &snap(&base), [128, 72], true, 5));
+    let frame = HiZFrame {
+        view_proj: base.proj * base.view, depth_size: [128, 72], msaa_4x: false,
+        albedo_count: 1, sampler: AnisotropicMode::default(), mip_bias: 0.0,
+    };
+    let resources = Arc::new(());
+    let history = HiZHistory { frame, resources: Arc::downgrade(&resources) };
+    assert!(history.matches_view(&frame, &resources));
+    for (eye, direction, fov) in [
+        (Vec3::new(0.001, 0.0, 0.0), Vec3::NEG_Z, 60.0),
+        (Vec3::ZERO, Vec3::new(0.001, 0.0, -1.0).normalize(), 60.0),
+        (Vec3::ZERO, Vec3::NEG_Z, 60.001),
+    ] {
+        let camera = crate::ExtractedCamera::from_pose_perspective(eye, direction, Vec3::Y, fov, 16.0 / 9.0, 0.1, 100.0);
+        let changed_frame = HiZFrame { view_proj: camera.proj * camera.view, ..frame };
+        assert!(!history.matches_view(&changed_frame, &resources));
+    }
+    assert!(!history.matches_view(&HiZFrame { depth_size: [129, 72], ..frame }, &resources));
+    assert!(!history.matches_view(&frame, &Arc::new(())));
+    let mut hiz = HiZOcclusion { history: Some(history), last_gpu_culled: 2, ..Default::default() };
+    hiz.record_non_gpu(OcclusionBackend::Disabled, None, 0, 0);
+    assert!(hiz.history.is_none());
+    assert_eq!(hiz.last_occluded(), 0);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -252,6 +258,30 @@ fn hiz_gpu_multi_frame_pixel_identical_and_camera_cut_safe() {
     let f0 = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
     let s0 = renderer.occlusion_stats();
     if s0.mode == "hiz_gpu" {
+        use crate::pipeline_asset::AntiAliasingMode;
+
+        let render = |r: &mut SceneRenderer, scene: &ExtractedScene| r.render_urp_frame(scene, target(), None, None).unwrap().unwrap();
+        let pixels = || output.readback_rgba8(&gpu).unwrap();
+        let original_draws = scene.draws.clone();
+        let original_camera = scene.camera;
+        let warm = |r: &mut SceneRenderer, scene: &mut ExtractedScene| {
+            scene.pipeline.occlusion_culling = true;
+            render(r, scene);
+            render(r, scene);
+            let stats = r.flush_occlusion_stats();
+            assert!(stats.occluded_meshes >= 2, "expected two occluded cubes before scene change, got {stats:?}");
+        };
+        let check_changed = |r: &mut SceneRenderer, scene: &mut ExtractedScene, label: &str| {
+            render(r, scene);
+            let actual = pixels();
+            let stats = r.flush_occlusion_stats();
+            assert_eq!(stats.tested_meshes, 0, "{label}: history must be ignored on this frame");
+            assert_eq!(stats.occluded_meshes, 0, "{label}: stale counts");
+            scene.pipeline.occlusion_culling = false;
+            render(r, scene);
+            assert_eq!(actual, pixels(), "{label}: optimized frame differs from disabled baseline");
+        };
+
         assert!(s0.camera_cut, "first frame must treat history as camera cut");
         assert_eq!(f0.occluded_meshes, 0);
         let _ = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
@@ -262,17 +292,65 @@ fn hiz_gpu_multi_frame_pixel_identical_and_camera_cut_safe() {
         assert!(s1.occluded_meshes >= 2, "expected occluded cubes behind wall, got {s1:?}");
         assert_eq!(opt, baseline, "Hi-Z occluded frame must match baseline pixel-for-pixel");
 
-        // Camera cut to the back side exposes hidden_a and hidden_b.
-        scene.camera = ExtractedCamera::from_pose_perspective(Vec3::new(0.0, 0.5, -12.0), Vec3::Z, Vec3::Y, 60.0, size[0] as f32 / size[1] as f32, 0.1, 50.0);
-        let _ = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
-        let cut_opt = output.readback_rgba8(&gpu).unwrap();
-        let s_cut = renderer.flush_occlusion_stats();
-        assert!(s_cut.camera_cut, "large camera jump must trigger camera cut");
-        assert_eq!(s_cut.occluded_meshes, 0);
+        scene.draws.remove(0);
+        check_changed(&mut renderer, &mut scene, "removed wall");
+
+        scene.draws.clone_from(&original_draws);
+        warm(&mut renderer, &mut scene);
+        scene.draws[0].model = Mat4::from_translation(Vec3::new(12.0, 0.0, 0.0)) * wall.model;
+        check_changed(&mut renderer, &mut scene, "moved wall");
+
+        scene.draws.clone_from(&original_draws);
+        scene.draws[2].model = Mat4::from_translation(Vec3::new(3.7, 0.0, 0.0)) * hidden_b.model;
+        warm(&mut renderer, &mut scene);
+        scene.camera = ExtractedCamera::from_pose_perspective(Vec3::new(1.4, 0.0, 0.0), Vec3::NEG_Z, Vec3::Y, 60.0, size[0] as f32 / size[1] as f32, 0.1, 50.0);
+        check_changed(&mut renderer, &mut scene, "small camera translation");
+
+        scene.camera = original_camera;
+        scene.draws.clone_from(&original_draws);
+        warm(&mut renderer, &mut scene);
         scene.pipeline.occlusion_culling = false;
-        let _ = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
-        let cut_base = output.readback_rgba8(&gpu).unwrap();
-        assert_eq!(cut_opt, cut_base, "camera cut frame must not drop newly visible objects");
+        render(&mut renderer, &scene);
+        let disabled = pixels();
+        scene.pipeline.occlusion_culling = true;
+        render(&mut renderer, &scene);
+        let reenabled = renderer.flush_occlusion_stats();
+        assert!(reenabled.camera_cut);
+        assert_eq!(reenabled.tested_meshes, 0);
+        assert_eq!(reenabled.occluded_meshes, 0);
+        assert_eq!(pixels(), disabled);
+        render(&mut renderer, &scene);
+        assert!(renderer.flush_occlusion_stats().occluded_meshes >= 2);
+
+        scene.camera = ExtractedCamera::from_pose_perspective(Vec3::new(0.0, 0.5, -12.0), Vec3::Z, Vec3::Y, 60.0, size[0] as f32 / size[1] as f32, 0.1, 50.0);
+        check_changed(&mut renderer, &mut scene, "camera cut");
+
+        if gpu.caps.supports_msaa_4x {
+            scene.camera = original_camera;
+            scene.pipeline.anti_aliasing = AntiAliasingMode::Msaa4x;
+            let mut partial_wall = wall;
+            // A uniform alpha equal to the cutoff writes two samples of every covered pixel.
+            partial_wall.tex_extra[2] = 0.5;
+            partial_wall.base_color[3] = 0.5;
+            partial_wall.metallic_roughness_model[3] = 0.0;
+            scene.draws = vec![partial_wall];
+            render(&mut renderer, &scene);
+            let wall_only = pixels();
+            scene.draws.extend([hidden_a, hidden_b]);
+            render(&mut renderer, &scene);
+            let partial_baseline = pixels();
+            assert_ne!(wall_only, partial_baseline, "hidden cubes must be visible through uncovered samples");
+
+            scene.pipeline.occlusion_culling = true;
+            render(&mut renderer, &scene);
+            render(&mut renderer, &scene);
+            let stats = renderer.flush_occlusion_stats();
+            assert!(stats.tested_meshes >= 2, "expected GPU tests behind the partially covering wall, got {stats:?}");
+            assert_eq!(stats.occluded_meshes, 0);
+            assert_eq!(pixels(), partial_baseline, "MSAA Hi-Z must preserve geometry visible through uncovered samples");
+        }
+
+        scene.draws = original_draws;
     } else {
         assert_eq!(s0.mode, "cpu_coarse");
         assert!(s0.occluded_meshes >= 2, "expected CPU coarse fallback to cull hidden cubes, got {s0:?}");

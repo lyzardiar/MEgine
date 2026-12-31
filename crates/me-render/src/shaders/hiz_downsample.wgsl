@@ -11,6 +11,7 @@ struct DownsampleParams {
 @group(0) @binding(1) var dst_mip: texture_storage_2d<r32float, write>;
 @group(0) @binding(2) var<uniform> params: DownsampleParams;
 @group(0) @binding(3) var src_hiz: texture_2d<f32>;
+@group(0) @binding(4) var src_msaa_depth: texture_depth_multisampled_2d;
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_from_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -39,6 +40,25 @@ fn cs_from_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     if (extra_x && extra_y) {
         m = max(m, textureLoad(src_depth, vec2<i32>(i32(x2), i32(y2)), 0));
+    }
+    textureStore(dst_mip, vec2<i32>(gid.xy), vec4<f32>(m, 0.0, 0.0, 1.0));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_from_msaa_depth(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (any(gid.xy >= params.dst_size)) {
+        return;
+    }
+    let start = gid.xy * 2u;
+    let end = select(start + 2u, params.src_size, gid.xy + 1u == params.dst_size);
+    var m = 0.0;
+    for (var y = start.y; y < end.y; y++) {
+        for (var x = start.x; x < end.x; x++) {
+            let px = vec2<i32>(i32(x), i32(y));
+            let d01 = max(textureLoad(src_msaa_depth, px, 0), textureLoad(src_msaa_depth, px, 1));
+            let d23 = max(textureLoad(src_msaa_depth, px, 2), textureLoad(src_msaa_depth, px, 3));
+            m = max(m, max(d01, d23));
+        }
     }
     textureStore(dst_mip, vec2<i32>(gid.xy), vec4<f32>(m, 0.0, 0.0, 1.0));
 }

@@ -77,7 +77,7 @@ fn cs_hiz_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dh = f32(params.depth_size.y);
     let dmax_x = i32(params.depth_size.x) - 1;
     let dmax_y = i32(params.depth_size.y) - 1;
-    // Expand by one full depth pixel to stay conservative around MSAA min-depth silhouettes.
+    // Expand by one full depth pixel to stay conservative at rasterization boundaries.
     let dpx0 = u32(clamp(i32(floor(cmin.x * dw)) - 1, 0, dmax_x));
     let dpx1 = u32(clamp(i32(floor(cmax.x * dw)) + 1, 0, dmax_x));
     let dpy0 = u32(clamp(i32(floor(cmin.y * dh)) - 1, 0, dmax_y));
