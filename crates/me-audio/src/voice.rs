@@ -464,6 +464,7 @@ impl AudioEngine {
     }
 
     pub(crate) fn switch_mixer(&mut self, mixer: Mixer) {
+        self.mixer.retire_renderer();
         self.streams.stop_worker();
         let samples = self.mixer.headless().map(|backend| backend.take_capture());
         let same_graph = self.mixer.same_render_state(&mixer);
@@ -487,6 +488,7 @@ impl AudioEngine {
                 tracing::warn!(%error, voice = id.0, "failed to restore an audio voice after mixer switch");
             }
         }
+        self.mixer.activate_renderer();
     }
 
 }

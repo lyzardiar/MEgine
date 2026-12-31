@@ -1,4 +1,4 @@
-use crate::{AudioError, MixerGroupId, MixerGroupRef, mixer_graph::Mixer, headless_backend::MIX_BLOCK, mixer_snapshot::RenderControl, render_sound::RenderSound};
+use crate::{AudioError, MixerGroupId, MixerGroupRef, mixer_graph::{Mixer, RenderGate}, headless_backend::MIX_BLOCK, mixer_snapshot::RenderControl, render_sound::RenderSound};
 use kira::{Frame, info::Info, sound::{Sound, SoundData}};
 use me_project::audio_mixer::MAX_MIXER_GROUPS;
 use std::{collections::BTreeMap, convert::Infallible, sync::{Arc, Mutex, atomic::{AtomicU8, AtomicU64, Ordering::{Acquire, Relaxed, Release}}}};
@@ -58,6 +58,7 @@ impl RouteTicket {
 
 pub(crate) struct RouteSound {
     routing: Arc<VoiceRouting>,
+    gate: Arc<RenderGate>,
     slot: usize,
     ticket: Arc<RouteTicket>,
 }
@@ -69,19 +70,27 @@ impl SoundData for RouteSound {
 }
 
 impl Sound for RouteSound {
-    fn on_start_processing(&mut self) { self.routing.cache.try_lock().expect("single audio renderer").ready |= 1 << self.slot; }
+    fn on_start_processing(&mut self) {
+        let Some(_rendering) = self.gate.enter() else { return; };
+        if let Ok(mut cache) = self.routing.cache.try_lock() { cache.ready |= 1 << self.slot; }
+    }
 
     fn process(&mut self, out: &mut [Frame], dt: f64, _: &Info) {
+        let Some(_rendering) = self.gate.enter_rendering() else { out.fill(Frame::ZERO); return; };
         let channel = self.slot;
         let routing = &self.routing;
         let clock = routing.render.clock.load(Relaxed);
         let solo_mask = routing.render.latched_solo.load(Relaxed);
         let advancing = if routing.preview { out.len() } else { routing.render.active_frames(out.len(), dt) };
-        let mut cache = routing.cache.try_lock().expect("single audio renderer");
+        let Ok(mut cache) = routing.cache.try_lock() else { out.fill(Frame::ZERO); return; };
         let block = &mut *cache;
         if block.clock != Some(clock) {
-            block.clock = Some(clock);
             let request = routing.request.load(Acquire);
+            if advancing > 0 {
+                let Ok(mut pcm) = routing.pcm.try_lock() else { out.fill(Frame::ZERO); return; };
+                pcm.process(&mut block.frames[..advancing], dt);
+            }
+            block.clock = Some(clock);
             let target = (request & 63) as usize;
             if target != block.target && block.ready & (1 << target) != 0 {
                 block.from = block.mix;
@@ -90,9 +99,6 @@ impl Sound for RouteSound {
                 block.elapsed = 0.0;
             }
             block.frames[advancing..out.len()].fill(Frame::ZERO);
-            if advancing > 0 {
-                routing.pcm.try_lock().expect("single audio renderer").process(&mut block.frames[..advancing], dt);
-            }
             let step = dt * f64::from(crate::MOCK_SAMPLE_RATE);
             for (offset, phase) in block.phase[..out.len()].iter_mut().enumerate() {
                 *phase = if block.duration == 0 { 1.0 } else { (block.elapsed / block.duration as f64) as f32 };
@@ -122,8 +128,10 @@ impl Sound for RouteSound {
     }
 
     fn finished(&self) -> bool {
-        if self.routing.pcm.try_lock().expect("single audio renderer").finished() { return true; }
-        let mut cache = self.routing.cache.try_lock().expect("single audio renderer");
+        let Some(_rendering) = self.gate.enter() else { return false; };
+        let Ok(pcm) = self.routing.pcm.try_lock() else { return false; };
+        if pcm.finished() { return true; }
+        let Ok(mut cache) = self.routing.cache.try_lock() else { return false; };
         if cache.mix[self.slot] == 0.0 && self.ticket.retire() {
             cache.ready &= !(1 << self.slot);
             return true;
@@ -149,7 +157,7 @@ impl ActiveRoute {
     }
 
     fn output(&self, mixer: &Mixer, group: MixerGroupId, ticket: Arc<RouteTicket>) -> RouteSound {
-        RouteSound { routing: self.routing.clone(), slot: mixer.slot(group).unwrap(), ticket }
+        RouteSound { routing: self.routing.clone(), gate: mixer.render_gate.clone(), slot: mixer.slot(group).unwrap(), ticket }
     }
 
     pub fn attach(&self, mixer: &mut Mixer) -> Result<(), AudioError> {

@@ -6,7 +6,7 @@ use crate::{
 };
 use kira::{AudioManager, AudioManagerSettings, Capacities, backend::{Backend, cpal::CpalBackend}, command::{CommandWriter, command_writer_and_reader}, track::{MainTrackBuilder, TrackBuilder, TrackHandle}};
 use me_project::audio_mixer::{AudioMixerAsset, MAX_MIXER_GROUPS};
-use std::{collections::{BTreeMap, BTreeSet}, sync::{Arc, Mutex, atomic::Ordering::Relaxed}};
+use std::{collections::{BTreeMap, BTreeSet}, sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::Ordering::Relaxed}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioDeviceStatus { Hardware, Headless, NoDevice, DeviceLost }
@@ -33,6 +33,27 @@ enum Output {
     Headless(Box<AudioManager<HeadlessAudioBackend>>),
 }
 
+// CPAL starts the replacement immediately and retires the old stream asynchronously.
+#[derive(Default)]
+pub(crate) struct RenderGate(Mutex<RenderState>);
+
+#[derive(Default, PartialEq, Eq)]
+pub(crate) enum RenderState { #[default] Inactive, Ready, Running }
+
+impl RenderGate {
+    pub fn enter(&self) -> Option<MutexGuard<'_, RenderState>> { self.0.try_lock().ok().filter(|state| **state != RenderState::Inactive) }
+
+    pub fn enter_rendering(&self) -> Option<MutexGuard<'_, RenderState>> { self.enter().filter(|state| **state == RenderState::Running) }
+
+    pub fn start_callback(&self) -> Option<MutexGuard<'_, RenderState>> {
+        let mut state = self.enter()?;
+        *state = RenderState::Running;
+        Some(state)
+    }
+
+    fn set_state(&self, state: RenderState) { *self.0.lock().unwrap_or_else(PoisonError::into_inner) = state; }
+}
+
 pub(crate) struct Mixer {
     scene: TrackHandle,
     tracks: BTreeMap<MixerGroupId, TrackHandle>,
@@ -42,6 +63,7 @@ pub(crate) struct Mixer {
     pub snapshot: usize,
     pub snapshot_from: Option<String>,
     pub solo: BTreeSet<MixerGroupId>,
+    pub render_gate: Arc<RenderGate>,
     render: Arc<Mutex<RenderMix>>,
     control: Arc<RenderControl>,
     slots: BTreeMap<MixerGroupId, usize>,
@@ -61,7 +83,7 @@ fn settings<B: Backend>(backend_settings: B::Settings, effect: LinearGainEffect)
 }
 
 fn tracks<B: Backend>(
-    manager: &mut AudioManager<B>, asset: &AudioMixerAsset, slots: &BTreeMap<MixerGroupId, usize>, render: &Arc<Mutex<RenderMix>>, control: &Arc<RenderControl>, commands: &MixBatch,
+    manager: &mut AudioManager<B>, asset: &AudioMixerAsset, slots: &BTreeMap<MixerGroupId, usize>, gate: &Arc<RenderGate>, render: &Arc<Mutex<RenderMix>>, control: &Arc<RenderControl>, commands: &MixBatch,
 ) -> (TrackHandle, BTreeMap<MixerGroupId, TrackHandle>) {
     let mut tracks = BTreeMap::<_, TrackHandle>::new();
     let mut ordered = asset.topological_order().expect("validated mixer graph");
@@ -81,14 +103,14 @@ fn tracks<B: Backend>(
         let echo = asset.groups[slot].echo.map(|target| (target, commands[slot].echo.map_or(0, |(serial, _)| serial)));
         let compressor = asset.groups[slot].compressor.map(|target| (target, commands[slot].compressor.map_or(0, |(serial, _)| serial)));
         let builder = TrackBuilder::new().sound_capacity(128).sub_track_capacity(children)
-            .with_effect(LinearGainEffect { render: render.clone(), control: control.clone(), index: Some(slot), scene_gate: parent == MixerGroupId::MASTER, reader: None, low_pass, reverb, compressor, echo });
+            .with_effect(LinearGainEffect { gate: gate.clone(), render: render.clone(), control: control.clone(), index: Some(slot), scene_gate: parent == MixerGroupId::MASTER, reader: None, low_pass, reverb, compressor, echo });
         let track = if parent == MixerGroupId::MASTER { manager.add_sub_track(builder) } else { tracks.get_mut(&parent).unwrap().add_sub_track(builder) };
         tracks.insert(id, track.expect("validated mixer track capacity"));
     }
     // Master-direct scene voices sum after the built-in buses, as in the
     // legacy mixer. The main track also receives previews, outside the scene gate.
     let scene = manager.add_sub_track(TrackBuilder::new().sound_capacity(128).sub_track_capacity(0)
-        .with_effect(LinearGainEffect { render: render.clone(), control: control.clone(), index: None, scene_gate: true, reader: None, low_pass: None, reverb: None, compressor: None, echo: None }))
+        .with_effect(LinearGainEffect { gate: gate.clone(), render: render.clone(), control: control.clone(), index: None, scene_gate: true, reader: None, low_pass: None, reverb: None, compressor: None, echo: None }))
         .expect("Master direct scene track capacity");
     (scene, tracks)
 }
@@ -98,22 +120,23 @@ impl Mixer {
         let slots: BTreeMap<_, _> = asset.groups.iter().enumerate().map(|(index, group)| (group.id, index)).collect();
         let snapshot = resume.map_or_else(|| asset.snapshots.iter().position(|snapshot| snapshot.id == asset.default_snapshot).unwrap(), |old| old.snapshot);
         let states = snapshot_states(&asset, snapshot);
+        let render_gate = Arc::new(RenderGate::default());
         let render = resume.map_or_else(|| RenderMix::new(&states), |old| old.render.clone());
         let control = resume.map_or_else(|| RenderControl::new(&states, editor_mute), |old| old.control.clone());
         let (writer, reader) = command_writer_and_reader();
         let commands = resume.map_or([GroupCommand::default(); MAX_MIXER_GROUPS], |old| old.commands);
-        let effect = LinearGainEffect { render: render.clone(), control: control.clone(), index: Some(slots[&MixerGroupId::MASTER]), scene_gate: false, reader: Some(reader), low_pass: None, reverb: None, compressor: None, echo: None };
+        let effect = LinearGainEffect { gate: render_gate.clone(), render: render.clone(), control: control.clone(), index: Some(slots[&MixerGroupId::MASTER]), scene_gate: false, reader: Some(reader), low_pass: None, reverb: None, compressor: None, echo: None };
         let (scene, tracks, output) = if status == AudioDeviceStatus::Hardware {
             let mut manager = Box::new(AudioManager::<CpalBackend>::new(settings(Default::default(), effect)).map_err(|e| e.to_string())?);
-            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render, &control, &commands);
+            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render_gate, &render, &control, &commands);
             (scene, tracks, Output::Hardware(manager))
         } else {
             let mut manager = Box::new(AudioManager::<HeadlessAudioBackend>::new(settings((), effect)).unwrap());
-            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render, &control, &commands);
+            let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render_gate, &render, &control, &commands);
             (scene, tracks, Output::Headless(manager))
         };
         Ok(Self {
-            scene, tracks, output, asset, status, snapshot, render, control, slots, writer,
+            scene, tracks, output, asset, status, snapshot, render_gate, render, control, slots, writer,
             snapshot_from: resume.and_then(|old| old.snapshot_from.clone()),
             solo: resume.map_or_else(BTreeSet::new, |old| old.solo.clone()),
             commands,
@@ -122,6 +145,18 @@ impl Mixer {
     }
 
     pub fn same_render_state(&self, other: &Self) -> bool { Arc::ptr_eq(&self.control, &other.control) }
+
+    pub fn retire_renderer(&self) {
+        self.render_gate.set_state(RenderState::Inactive);
+        // Discard any partial block cached at the previous device's frame size.
+        self.control.clock.fetch_add(1, Relaxed);
+    }
+
+    pub fn activate_renderer(&mut self) {
+        self.flush();
+        // The master effect enables processing when it latches this command batch.
+        self.render_gate.set_state(RenderState::Ready);
+    }
 
     pub fn slot(&self, id: MixerGroupId) -> Option<usize> { self.slots.get(&id).copied() }
 
@@ -281,8 +316,19 @@ impl Mixer {
 
     pub fn poll_error(&mut self) -> Option<String> {
         match &mut self.output {
-            #[cfg(not(target_arch = "wasm32"))]
-            Output::Hardware(manager) => manager.backend_mut().pop_error().map(|e| e.to_string()),
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            Output::Hardware(manager) => manager.backend_mut().pop_error().map(|error| error.to_string()),
+            #[cfg(target_os = "android")]
+            Output::Hardware(manager) => {
+                while let Some(error) = manager.backend_mut().pop_error() {
+                    if error.kind() == kira::backend::cpal::cpal::ErrorKind::Xrun {
+                        tracing::warn!(%error, "Audio output underrun or overrun; keeping the current stream");
+                        continue;
+                    }
+                    return Some(error.to_string());
+                }
+                None
+            }
             #[cfg(target_arch = "wasm32")]
             Output::Hardware(_) => None,
             Output::Headless(_) => None,
@@ -295,5 +341,53 @@ impl Mixer {
 
     pub fn flush(&mut self) {
         if std::mem::take(&mut self.dirty) { self.writer.write(self.commands); }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    fn render_callback(backend: &mut HeadlessAudioBackend, frames: usize) {
+        backend.start_tick();
+        backend.render(frames, None);
+    }
+
+    #[test]
+    fn overlapping_device_callbacks_defer_commands_until_handoff() {
+        let mut old = Mixer::new(AudioDeviceStatus::Headless, AudioMixerAsset::builtin_default(), false, None).unwrap();
+        old.activate_renderer();
+        old.headless().unwrap().start_tick();
+        let group = MixerGroupId::SFX;
+        let slot = old.slot(group).unwrap();
+        old.set_group(group, Some(0.25), None, MIX_BLOCK as u64).unwrap();
+        old.flush();
+        let mut replacement = Mixer::new(AudioDeviceStatus::DeviceLost, old.asset.clone(), false, Some(&old)).unwrap();
+        replacement.flush();
+
+        {
+            let _old_callback = old.render_gate.enter_rendering().unwrap();
+            let _old_mix = old.render.lock().unwrap();
+            let backend = replacement.headless().unwrap();
+            std::thread::scope(|thread| thread.spawn(move || render_callback(backend, 32)).join().unwrap());
+        }
+        render_callback(replacement.headless().unwrap(), 32);
+        assert_eq!(old.control.clock.load(Relaxed), 0);
+        assert_eq!(old.control.applied(slot), 0);
+
+        old.retire_renderer();
+        replacement.activate_renderer();
+        let handoff_clock = old.control.clock.load(Relaxed);
+        render_callback(old.headless().unwrap(), MIX_BLOCK);
+        replacement.headless().unwrap().render(32, None);
+        assert_eq!(old.control.clock.load(Relaxed), handoff_clock);
+        assert_eq!(old.control.applied(slot), 0);
+
+        render_callback(replacement.headless().unwrap(), MIX_BLOCK / 2);
+        assert_eq!(old.control.applied(slot), replacement.commands[slot].serial);
+        assert_eq!(old.control.clock.load(Relaxed), handoff_clock + MIX_BLOCK as u64 / 2);
+        assert_eq!(replacement.group_state(group).unwrap().volume, 0.625);
+        render_callback(replacement.headless().unwrap(), MIX_BLOCK / 2);
+        assert_eq!(replacement.group_state(group).unwrap().volume, 0.25);
     }
 }

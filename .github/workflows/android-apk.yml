@@ -11,6 +11,10 @@ on:
       - 'Cargo.lock'
       - 'assets/physics-3d-landing/**'
       - 'crates/me-android-player/**'
+      - 'crates/me-audio/src/mixer_graph.rs'
+      - 'crates/me-audio/src/mixer_snapshot.rs'
+      - 'crates/me-audio/src/voice_routing.rs'
+      - 'crates/me-ui/src/font_loader.rs'
       - 'crates/me-cli/Cargo.toml'
       - 'crates/me-cli/src/lib.rs'
       - 'crates/me-cli/src/main.rs'
@@ -44,6 +48,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
+      RUST_MIN_STACK: '16777216'
     steps:
       - uses: actions/checkout@v5
         with:
@@ -84,6 +89,7 @@ jobs:
           cargo build --locked -p me-cli --bin me-cli
           cargo test --locked -p me-cli --bin me-cli android_payload:: -- --test-threads=1
           cargo test --locked -p me-android-player --lib -- --test-threads=1
+          cargo test --locked -p me-audio --lib mixer_graph::tests:: -- --test-threads=1
 
           # Prime the same AGP tasks and repositories before the CLI builds offline.
           templates="$GITHUB_WORKSPACE/crates/me-cli/src/android_apk/templates"

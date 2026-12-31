@@ -1,4 +1,4 @@
-use crate::{AudioEngine, AudioError, BusState, MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, MOCK_SAMPLE_RATE, mixer_compressor::GroupCompressor, mixer_echo::GroupEcho, mixer_insert::InsertBoundary, mixer_low_pass::GroupLowPass, mixer_reverb::GroupReverb, sanitize_gain};
+use crate::{AudioEngine, AudioError, BusState, MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, MOCK_SAMPLE_RATE, mixer_compressor::GroupCompressor, mixer_echo::GroupEcho, mixer_graph::RenderGate, mixer_insert::InsertBoundary, mixer_low_pass::GroupLowPass, mixer_reverb::GroupReverb, sanitize_gain};
 use kira::{Frame, command::CommandReader, effect::{Effect, EffectBuilder}, info::Info};
 use me_project::audio_mixer::{AudioMixerAsset, MAX_MIXER_GROUPS};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}}};
@@ -186,7 +186,7 @@ impl RenderControl {
 
     pub fn active_frames(&self, frames: usize, dt: f64) -> usize {
         let clock = self.clock.load(Relaxed);
-        let mut chunk = self.chunk.try_lock().expect("single audio renderer");
+        let Ok(mut chunk) = self.chunk.try_lock() else { return 0; };
         if chunk.clock != Some(clock) {
             chunk.clock = Some(clock);
             let epoch = self.pause_epoch.load(Acquire);
@@ -226,6 +226,7 @@ impl RenderMix {
 }
 
 pub(crate) struct LinearGainEffect {
+    pub gate: Arc<RenderGate>,
     pub render: Arc<Mutex<RenderMix>>,
     pub control: Arc<RenderControl>,
     pub index: Option<usize>,
@@ -268,15 +269,13 @@ impl Effect for TrackEffect {
     fn on_start_processing(&mut self) {
         let Self { gain, .. } = self;
         let Some(reader) = &mut gain.reader else { return; };
-        let LinearGainEffect { control, render, .. } = gain;
+        let LinearGainEffect { gate, control, render, .. } = gain;
+        let Some(_rendering) = gate.start_callback() else { return; };
         control.latched_editor_mute.store(control.editor_mute.load(Relaxed), Relaxed);
         control.latched_solo.store(control.solo_mask.load(Relaxed), Relaxed);
         control.latched_insert_scene.store(control.insert_scene.load(Acquire), Relaxed);
         control.latched_insert_session.store(control.insert_session.load(Acquire), Relaxed);
-        if let Some(batch) = reader.read() {
-            // Kira runs every effect serially on the owning renderer. Device
-            // handoff retires the old renderer before the replacement advances.
-            let mut render = render.try_lock().expect("single audio renderer");
+        if let Ok(mut render) = render.try_lock() && let Some(batch) = reader.read() {
             for (index, (fader, command)) in render.0.iter_mut().zip(batch).enumerate() {
                 fader.apply(command);
                 control.publish(index, *fader);
@@ -286,9 +285,10 @@ impl Effect for TrackEffect {
     }
 
     fn process(&mut self, frames: &mut [Frame], dt: f64, _: &Info) {
-        let LinearGainEffect { render, control, index, scene_gate, reader, .. } = &self.gain;
+        let LinearGainEffect { gate, render, control, index, scene_gate, reader, .. } = &self.gain;
+        let Some(_rendering) = gate.enter_rendering() else { frames.fill(Frame::ZERO); return; };
         if let Some(index) = *index {
-            let mut render = render.try_lock().expect("single audio renderer");
+            let Ok(mut render) = render.try_lock() else { frames.fill(Frame::ZERO); return; };
             let advancing = control.active_frames(frames.len(), dt);
             let step = dt * f64::from(MOCK_SAMPLE_RATE);
             let fader = &mut render.0[index];

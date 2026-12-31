@@ -47,7 +47,8 @@ impl AudioEngine {
 
     fn new_mock(status: AudioDeviceStatus) -> Self { Self::with_mixer(Mixer::new(status, AudioMixerAsset::builtin_default(), false, None).unwrap()) }
 
-    fn with_mixer(mixer: Mixer) -> Self {
+    fn with_mixer(mut mixer: Mixer) -> Self {
+        mixer.activate_renderer();
         Self {
             mixer, mixer_diagnostics: Default::default(), mixer_backup: None, editor_mute: false, residency: Default::default(), streams: Default::default(),
             voices: HashMap::new(), entities: HashMap::new(), recent: VecDeque::new(), preview_slot: None,
