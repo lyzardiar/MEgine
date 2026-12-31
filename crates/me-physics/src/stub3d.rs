@@ -120,6 +120,11 @@ impl PhysicsWorld3D {
     pub fn distance_joint_handle(&self, _: Entity) -> Option<()> { None }
     pub fn spring_joint_handle(&self, _: Entity) -> Option<()> { None }
     pub fn prismatic_joint_handle(&self, _: Entity) -> Option<()> { None }
+    pub fn configurable_joint_handle(&self, _: Entity) -> Option<()> { None }
+    pub fn configurable_linear_offset(&self, _: Entity) -> Option<[f32; 3]> { None }
+    pub fn configurable_angular_offset_deg(&self, _: Entity) -> Option<[f32; 3]> { None }
+    pub fn configurable_reaction(&self, _: Entity) -> Option<crate::JointReaction3D> { None }
+    pub fn reset_broken_joint_3d(&mut self, _: Entity, _: JointKind3D) {}
     pub fn joint_distance(&self, _: Entity, _: JointKind3D) -> Option<f32> { None }
     pub fn prismatic_position(&self, _: Entity) -> Option<f32> { None }
     pub fn prismatic_speed(&self, _: Entity) -> Option<f32> { None }

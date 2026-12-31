@@ -7,9 +7,14 @@ use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum JointKind3D { Fixed, Hinge, Distance, Spring, Prismatic }
+pub enum JointKind3D { Fixed, Hinge, Distance, Spring, Prismatic, Configurable }
 
 pub use crate::joint_binding::JointSpringModel;
+pub use crate::joints3d_configurable::{
+    ConfigurableJoint3D, JointAngularLimit3D, JointDrive3D, JointLinearLimit3D, JointMotion3D,
+    JointReaction3D, SerializedConfigurableJoint3D, orthonormal_frame_3d,
+    validate_configurable_axes,
+};
 pub use crate::joints3d_extended::{
     DistanceJoint3D, JointLinearLimits3D, JointLinearMotor3D, PrismaticJoint3D,
     SerializedDistanceJoint3D, SerializedPrismaticJoint3D, SerializedSpringJoint3D,

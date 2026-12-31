@@ -715,6 +715,7 @@ pub(crate) fn step_physics_3d_system(world: &mut World, query: &mut PhysicsQuery
         physics.step_characters(dt);
         let collector = EventCollector3D::default();
         physics.step_rapier_3d(dt, &collector);
+        physics.update_joint_reactions_3d(dt, &mut transitions);
         physics.collect_events(collector, &mut transitions);
         world.resource_mut::<PhysicsEvents3D>().append_step(&mut transitions, &physics.orders);
         transitions.clear();

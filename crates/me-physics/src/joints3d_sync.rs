@@ -2,7 +2,8 @@
 
 use crate::{EffectiveJointGizmo3D, FixedJoint3D, HingeJoint3D, JointKind3D, PhysicsWorld3D, RigidBody3D, RuntimeBodyBinding,
     compute_hinge_angle_rad_3d, events2d::order_key, events3d::{SolidEntityPair3D, Transition, solid_pair_3d},
-    joints3d::{DistanceJoint3D, JointSpringModel, PrismaticJoint3D, SpringJoint3D},
+    joints3d::{ConfigurableJoint3D, DistanceJoint3D, JointReaction3D, JointSpringModel, PrismaticJoint3D, SpringJoint3D},
+    joints3d_configurable_sync::{build_configurable_joint, joint_break_thresholds},
     joints3d_math::{JointDiagnosticKind3D, JointGeometry3D, JointOwner3D, JointSettings3D, live_frame},
     transforms3d::{TransformFrame3D, pose_changed}};
 use me_base::Vec3;
@@ -11,20 +12,21 @@ use rapier3d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const DEFAULT_VELOCITY_MOTOR_FACTOR: f32 = 1.0e6;
-const ALL_JOINT_KINDS_3D: [JointKind3D; 5] = [
+const ALL_JOINT_KINDS_3D: [JointKind3D; 6] = [
     JointKind3D::Fixed,
     JointKind3D::Hinge,
     JointKind3D::Distance,
     JointKind3D::Spring,
     JointKind3D::Prismatic,
+    JointKind3D::Configurable,
 ];
 
 pub(crate) struct PendingJoint3D {
-    owner: JointOwner3D,
-    target: Entity,
-    auto: bool,
-    collide_connected: bool,
-    geometry: JointGeometry3D,
+    pub(crate) owner: JointOwner3D,
+    pub(crate) target: Entity,
+    pub(crate) auto: bool,
+    pub(crate) collide_connected: bool,
+    pub(crate) geometry: JointGeometry3D,
 }
 
 struct JointBinding3D {
@@ -38,6 +40,37 @@ pub(crate) struct JointState3D {
     joint_to_owner: HashMap<ImpulseJointHandle, JointOwner3D>,
     diagnostics: HashSet<(JointOwner3D, JointDiagnosticKind3D)>,
     blocked_contacts: HashSet<SolidEntityPair3D>,
+    reactions: HashMap<JointOwner3D, JointReaction3D>,
+    broken_joints: HashMap<JointOwner3D, Entity>,
+}
+
+impl JointState3D {
+    pub(crate) fn reaction(&self, owner: JointOwner3D) -> Option<JointReaction3D> {
+        self.reactions.get(&owner).copied()
+    }
+
+    pub(crate) fn set_reaction(&mut self, owner: JointOwner3D, reaction: JointReaction3D) {
+        self.reactions.insert(owner, reaction);
+    }
+
+    pub(crate) fn reset_broken(&mut self, owner: JointOwner3D) {
+        self.broken_joints.remove(&owner);
+        if let Some(reaction) = self.reactions.get_mut(&owner) {
+            reaction.broken = false;
+            reaction.force = 0.0;
+            reaction.torque = 0.0;
+        }
+    }
+
+    pub(crate) fn active_reaction_candidates(
+        &self,
+    ) -> impl Iterator<Item = (JointOwner3D, ImpulseJointHandle, f32, f32)> + '_ {
+        self.entity_to_joints.iter().filter_map(|(&owner, binding)| {
+            let (break_force, break_torque) = joint_break_thresholds(&binding.joint.geometry);
+            (owner.1 == JointKind3D::Configurable || break_force > 0.0 || break_torque > 0.0)
+                .then_some((owner, binding.handle, break_force, break_torque))
+        })
+    }
 }
 
 impl PhysicsWorld3D {
@@ -101,6 +134,32 @@ impl PhysicsWorld3D {
         Some(binding.joint.geometry.gizmo(binding.joint.auto, a, Some(b), true))
     }
 
+    pub(crate) fn joint_handle_public(&self, owner: JointOwner3D) -> Option<ImpulseJointHandle> {
+        self.joint_handle(owner)
+    }
+
+    pub(crate) fn break_joint_3d(&mut self, owner: JointOwner3D) -> Option<(RigidBodyHandle, RigidBodyHandle)> {
+        let old = self.joints.entity_to_joints.remove(&owner)?;
+        self.joints.broken_joints.insert(owner, old.joint.target);
+        self.joints.joint_to_owner.remove(&old.handle);
+        self.impulse_joint_set.remove(old.handle, true).map(|joint| (joint.body1(), joint.body2()))
+    }
+
+    pub(crate) fn active_blocked_contacts_3d(&self) -> HashSet<SolidEntityPair3D> {
+        self.joints.entity_to_joints.values()
+            .filter(|binding| !binding.joint.collide_connected)
+            .map(|binding| solid_pair_3d(binding.joint.owner.0, binding.joint.target))
+            .collect()
+    }
+
+    pub(crate) fn wake_joint_bodies_pub(&mut self, handles: impl IntoIterator<Item = RigidBodyHandle>) {
+        self.wake_joint_bodies(handles);
+    }
+
+    pub(crate) fn sync_joint_contacts_3d_pub(&mut self, blocked: HashSet<SolidEntityPair3D>, stepping: bool, transitions: &mut Vec<Transition>) {
+        self.sync_joint_contacts_3d(blocked, stepping, transitions);
+    }
+
     fn joint_handle(&self, owner: JointOwner3D) -> Option<ImpulseJointHandle> {
         let handle = self.joints.entity_to_joints.get(&owner)?.handle;
         (self.joints.joint_to_owner.get(&handle) == Some(&owner) && self.impulse_joint_set.get(handle).is_some()).then_some(handle)
@@ -109,18 +168,19 @@ impl PhysicsWorld3D {
     /// Drop invalid joints before any rigid bodies are removed. Valid pairs retain their auto frames.
     pub(crate) fn cleanup_invalid_joints_3d(&mut self, world: &mut World, frames: &mut HashMap<Entity, TransformFrame3D>) -> Vec<PendingJoint3D> {
         let mut query = world.query_filtered::<(Entity, Option<&HierarchyOrder>),
-            Or<(With<FixedJoint3D>, With<HingeJoint3D>, With<DistanceJoint3D>, With<SpringJoint3D>, With<PrismaticJoint3D>)>>();
+            Or<(With<FixedJoint3D>, With<HingeJoint3D>, With<DistanceJoint3D>, With<SpringJoint3D>, With<PrismaticJoint3D>, With<ConfigurableJoint3D>)>>();
         let mut owners: Vec<_> = query.iter(world).map(|(entity, order)| (order.map_or(u32::MAX, |order| order.0), entity)).collect();
         me_base::sort::sort_unstable_by_key(&mut owners, |&(order, entity)| (order, entity.to_bits()));
         let previous_diagnostics = std::mem::take(&mut self.joints.diagnostics);
         let mut pending = Vec::new();
         let mut retained = HashSet::new();
+        let mut valid_broken = HashSet::new();
         for (_, entity) in owners {
             for kind in ALL_JOINT_KINDS_3D {
                 let owner = (entity, kind);
                 let Some(settings) = JointSettings3D::get(world, owner) else { continue; };
                 let mut wake_owner = false;
-                let next = resolve_joint(world, owner, settings, frames, self.joints.entity_to_joints.get(&owner), &mut |code| {
+                let next = resolve_joint(world, owner, &settings, frames, self.joints.entity_to_joints.get(&owner), &mut |code| {
                     if self.joints.diagnostics.insert((owner, code)) && !previous_diagnostics.contains(&(owner, code)) {
                         tracing::warn!(?entity, ?kind, "{code:?}");
                         wake_owner |= matches!(code, JointDiagnosticKind3D::JointSelfConnection3D | JointDiagnosticKind3D::JointConnectedBodyMissing3D);
@@ -128,12 +188,20 @@ impl PhysicsWorld3D {
                 });
                 if wake_owner && let Some(handle) = self.body_handle(entity) { self.wake_joint_bodies([handle]); }
                 if let Some(next) = next {
-                    if self.joints.entity_to_joints.get(&owner).is_some_and(|old| old.joint.target == next.target)
-                        && self.joint_handle(owner).is_some() { retained.insert(owner); }
-                    pending.push(next);
+                    if self.joints.broken_joints.get(&owner) == Some(&next.target) {
+                        valid_broken.insert(owner);
+                    } else {
+                        self.joints.broken_joints.remove(&owner);
+                        if self.joints.entity_to_joints.get(&owner).is_some_and(|old| old.joint.target == next.target)
+                            && self.joint_handle(owner).is_some() { retained.insert(owner); }
+                        pending.push(next);
+                    }
                 }
             }
         }
+        self.joints.broken_joints.retain(|owner, _| valid_broken.contains(owner));
+        self.joints.reactions.retain(|owner, _| valid_broken.contains(owner) || retained.contains(owner)
+            || pending.iter().any(|next| next.owner == *owner));
         let mut removed: Vec<_> = self.joints.entity_to_joints.keys().copied().filter(|owner| !retained.contains(owner)).collect();
         me_base::sort::sort_unstable_by_key(&mut removed, |&(entity, kind)| (order_key(&self.orders, entity), kind));
         for owner in removed {
@@ -178,6 +246,7 @@ impl PhysicsWorld3D {
                     || old.geometry.target_distance != next.geometry.target_distance
                     || old.geometry.max_distance_only != next.geometry.max_distance_only
                     || old.geometry.spring_params != next.geometry.spring_params
+                    || old.geometry.configurable != next.geometry.configurable
                     || pose_changed(old.geometry.local_a, next.geometry.local_a)
                     || pose_changed(old.geometry.local_b, next.geometry.local_b);
                 if input_changed {
@@ -228,7 +297,7 @@ impl PhysicsWorld3D {
     }
 }
 
-fn resolve_joint(world: &mut World, owner: JointOwner3D, settings: JointSettings3D, frames: &mut HashMap<Entity, TransformFrame3D>,
+fn resolve_joint(world: &mut World, owner: JointOwner3D, settings: &JointSettings3D, frames: &mut HashMap<Entity, TransformFrame3D>,
     previous: Option<&JointBinding3D>, warn: &mut impl FnMut(JointDiagnosticKind3D)) -> Option<PendingJoint3D> {
     use JointDiagnosticKind3D::*;
     let target = match settings.connected_body {
@@ -246,6 +315,7 @@ fn resolve_joint(world: &mut World, owner: JointOwner3D, settings: JointSettings
                     JointKind3D::Distance => world.get_mut::<DistanceJoint3D>(owner.0).unwrap().connected_body = missing,
                     JointKind3D::Spring => world.get_mut::<SpringJoint3D>(owner.0).unwrap().connected_body = missing,
                     JointKind3D::Prismatic => world.get_mut::<PrismaticJoint3D>(owner.0).unwrap().connected_body = missing,
+                    JointKind3D::Configurable => world.get_mut::<ConfigurableJoint3D>(owner.0).unwrap().connected_body = missing,
                 }
                 if settings.enabled { warn(JointConnectedBodyMissing3D); }
                 return None;
@@ -272,8 +342,9 @@ fn resolve_joint(world: &mut World, owner: JointOwner3D, settings: JointSettings
 }
 
 fn joint_data(kind: JointKind3D, next: &PendingJoint3D) -> GenericJoint {
-    let geometry = next.geometry;
+    let geometry = &next.geometry;
     match kind {
+        JointKind3D::Configurable => build_configurable_joint(next),
         JointKind3D::Fixed => FixedJointBuilder::new().local_frame1(geometry.local_b).local_frame2(geometry.local_a)
             .contacts_enabled(next.collide_connected).build().into(),
         JointKind3D::Hinge => {

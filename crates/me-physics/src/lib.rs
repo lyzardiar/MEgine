@@ -30,6 +30,9 @@ pub mod joints2d_extended;
 #[cfg(feature = "physics-2d")]
 pub mod joints2d_math;
 pub mod joints3d;
+pub mod joints3d_configurable;
+#[cfg(feature = "physics-3d")]
+mod joints3d_configurable_sync;
 pub mod joints3d_extended;
 pub mod ragdoll3d;
 mod ragdoll3d_math;
@@ -84,6 +87,8 @@ mod joints3d_tests;
 #[cfg(all(test, feature = "physics-3d"))]
 mod joints3d_extended_tests;
 #[cfg(all(test, feature = "physics-3d"))]
+mod joints3d_configurable_tests;
+#[cfg(all(test, feature = "physics-3d"))]
 mod ragdoll3d_tests;
 #[cfg(all(test, feature = "physics-2d"))]
 mod one_way2d_tests;
@@ -116,7 +121,14 @@ pub use world2d::{RelativeJointBindingIssue2D, RelativeJointBodySample2D, Relati
 pub use joints2d::{DistanceJoint2D, FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointLinearLimits2D, JointLinearMotor2D, JointMotor2D, PrismaticJoint2D, SpringJoint2D};
 #[cfg(feature = "physics-2d")]
 pub use joints2d_math::{EffectiveJointGizmo2D, effective_joint_gizmo_2d, effective_runtime_joint_gizmo_2d, joint_anchor_local_to_world_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
-pub use joints3d::{DistanceJoint3D, FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, JointLinearLimits3D, JointLinearMotor3D, JointMotor3D, PrismaticJoint3D, SerializedDistanceJoint3D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedPrismaticJoint3D, SerializedSpringJoint3D, SpringJoint3D};
+pub use joints3d::{
+    ConfigurableJoint3D, DistanceJoint3D, FixedJoint3D, HingeJoint3D, JointAngleLimits3D,
+    JointAngularLimit3D, JointDrive3D, JointKind3D, JointLinearLimit3D, JointLinearLimits3D,
+    JointLinearMotor3D, JointMotion3D, JointMotor3D, JointReaction3D, PrismaticJoint3D,
+    SerializedConfigurableJoint3D, SerializedDistanceJoint3D, SerializedFixedJoint3D,
+    SerializedHingeJoint3D, SerializedPrismaticJoint3D, SerializedSpringJoint3D, SpringJoint3D,
+    orthonormal_frame_3d, validate_configurable_axes,
+};
 pub use ragdoll3d::{
     RagdollBoneDef, RagdollBonePose, RagdollBoneShape, RagdollBoneSource, RagdollBoneVelocity,
     RagdollBuildConfig, RagdollBuildError, RagdollDefinition, RagdollHandle, RagdollJointDef,
@@ -216,6 +228,11 @@ impl Plugin for PhysicsPlugin {
                 .register_type::<DistanceJoint3D>()
                 .register_type::<SpringJoint3D>()
                 .register_type::<PrismaticJoint3D>()
+                .register_type::<ConfigurableJoint3D>()
+                .register_type::<JointMotion3D>()
+                .register_type::<JointLinearLimit3D>()
+                .register_type::<JointAngularLimit3D>()
+                .register_type::<JointDrive3D>()
                 .register_type::<JointAngleLimits3D>()
                 .register_type::<JointLinearLimits3D>()
                 .register_type::<JointMotor3D>()
