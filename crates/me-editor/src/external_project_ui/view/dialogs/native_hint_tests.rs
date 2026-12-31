@@ -101,3 +101,50 @@ fn native_folder_without_a_candidate_keeps_the_original_dialog_height() {
     assert!(state.external_projects.path_focused());
     assert_eq!(state.external_projects.path, missing);
 }
+
+#[test]
+fn native_dialog_wraps_creator_error_without_clipping_at_360_and_wide_windows() {
+    let fixture = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let creator = fixture.path().join("creator-demo");
+    fs::create_dir_all(creator.join("assets")).unwrap();
+    fs::write(creator.join("package.json"), r#"{"name":"creator-demo","creator":{"version":"3.8.5"}}"#).unwrap();
+    let file = fixture.path().join("not-a-dir.txt");
+    fs::write(&file, "x").unwrap();
+    let (mut state, mut app) = editor(fixture.path());
+
+    for (path, expected_full) in [
+        (&creator, "Cocos Creator project. Use Open External Project."),
+        (&file, "Path is not a folder"),
+    ] {
+        let display = me_project::cache_paths::display(path);
+        for size in [[360.0, 320.0], [1280.0, 720.0]] {
+            enter_missing_path(&mut state, &mut app, &display, size);
+            let tree = layout(&state, &mut app, size);
+            let dialog = rect(&tree, "ExternalDialog");
+            let submit = rect(&tree, "ExternalSubmit");
+            let prompt = tree.iter().find_map(|(_, node)| (node.name == "ExternalFolderPrompt").then_some(node)).unwrap();
+            let WidgetKind::Label { text: prompt_text, font_size } = &prompt.kind else { panic!("prompt is not label"); };
+            assert!(crate::kit::measure(prompt_text, *font_size, FontKind::Sans) <= prompt.computed_rect.width + 0.5,
+                "prompt clipped at {size:?}: {prompt_text}");
+
+            let mut joined = vec![label(&tree, "ExternalDialogError").to_owned()];
+            let first = rect(&tree, "ExternalDialogError");
+            assert!(crate::kit::measure(&joined[0], 12.0, FontKind::Sans) <= first.width - 16.0 + 0.5,
+                "first error line clipped at {size:?}: {}", joined[0]);
+            let mut last_bottom = first.y + first.height;
+            for index in 1..4 {
+                let id = format!("ExternalDialogErrorLine_{index}");
+                let Some(node) = tree.iter().find_map(|(_, node)| (node.name == id).then_some(node)) else { break; };
+                let WidgetKind::Label { text, font_size } = &node.kind else { panic!("{id} is not label"); };
+                assert!(crate::kit::measure(text, *font_size, FontKind::Sans) <= node.computed_rect.width + 0.5,
+                    "wrapped error line clipped at {size:?}: {text}");
+                last_bottom = node.computed_rect.y + node.computed_rect.height;
+                joined.push(text.clone());
+            }
+            assert_eq!(joined.join(" "), expected_full);
+            assert!(last_bottom <= submit.y + 0.5, "error overlapped submit at {size:?}");
+            assert!(dialog.x >= 0.0 && dialog.y >= 0.0 && dialog.x + dialog.width <= size[0] + 0.5 && dialog.y + dialog.height <= size[1] + 0.5);
+            assert_eq!(state.external_projects.path, display);
+        }
+    }
+}

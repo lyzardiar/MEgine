@@ -2,6 +2,10 @@ use super::*;
 
 #[cfg(test)]
 mod native_hint_tests;
+#[cfg(test)]
+mod capture_tests;
+
+const WRAPPED_ERROR_STEP: f32 = 18.0;
 
 pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
     let state = ui.state;
@@ -12,10 +16,15 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
         Dialog::CreatorColor(_) => 520.0,
         _ => 622.0,
     }.min((width - 32.0).max(0.0));
+    let native_error_lines = if matches!(dialog, Dialog::Folder(Folder::Native)) {
+        native_error_lines(ui.ui().error.as_deref(), width_modal)
+    } else { Vec::new() };
+    let extra_error_h = native_error_lines.len().saturating_sub(1) as f32 * WRAPPED_ERROR_STEP;
     let height_modal = match dialog {
         Dialog::Pending if ui.ui().opening_creator() => 230.0,
         Dialog::Settings if ui.ui().preferences.tab == preferences::Tab::Copilot => 432.0,
-        Dialog::Folder(Folder::Native) if native_hint.is_some() => 244.0,
+        Dialog::Folder(Folder::Native) if native_hint.is_some() => 244.0 + extra_error_h,
+        Dialog::Folder(Folder::Native) => 184.0 + extra_error_h,
         Dialog::Settings => 328.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
         Dialog::Rejected => 270.0, Dialog::Choice { matches, .. } => 154.0 + matches.len().min(8) as f32 * ROW,
         Dialog::ProbeReport => 560.0,
@@ -38,7 +47,7 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
             ui.label(panel, "ExternalDisablePrompt", format!("Disable {title} and close its previews?"), [13.0, 47.0, width - 26.0, ROW], pk::TEXT, 13.0);
             footer(ui, panel, width, h, &[("ExternalDisableConfirm", "Disable & Close", 136.0), ("ExternalCancel", "Cancel", 80.0)]);
         }
-        Dialog::Folder(kind) => folder(ui, panel, width, h, *kind, native_hint.as_deref()),
+        Dialog::Folder(kind) => folder(ui, panel, width, h, *kind, native_hint.as_deref(), &native_error_lines),
         Dialog::Pending if ui.ui().opening_creator() => linked_opening(ui, panel, width, h),
         Dialog::Pending => {
             heading(ui, panel, width, "Open External Project");
@@ -311,7 +320,26 @@ fn copilot_settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32) {
     }
 }
 
-fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folder, native_hint: Option<&str>) {
+fn native_error_lines(error: Option<&str>, width: f32) -> Vec<String> {
+    let Some(message) = error else { return Vec::new(); };
+    let reason = message.split_once(" · ").map_or(message, |(reason, _)| reason);
+    let max_width = (width - 58.0).max(40.0);
+    if crate::kit::measure(reason, 12.0, FontKind::Sans) <= max_width { return vec![reason.into()]; }
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in reason.split_whitespace() {
+        let candidate = if current.is_empty() { word.to_owned() } else { format!("{current} {word}") };
+        if !current.is_empty() && crate::kit::measure(&candidate, 12.0, FontKind::Sans) > max_width {
+            lines.push(std::mem::replace(&mut current, word.to_owned()));
+        } else {
+            current = candidate;
+        }
+    }
+    if !current.is_empty() { lines.push(current); }
+    lines
+}
+
+fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folder, native_hint: Option<&str>, native_error_lines: &[String]) {
     let native_prompt;
     let (title, prompt, action) = match kind {
         Folder::External => ("Select External Project Folder", "Select the folder that contains package.json and assets/.", "Select Folder"),
@@ -335,12 +363,17 @@ fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folde
     ui.button(panel, "ExternalBrowse", "Browse…", [width - 102.0, field_y + 1.0, 89.0, 28.0], false);
     let error_y = field_y + 35.0;
     if kind == Folder::Native {
+        let extra_error_h = native_error_lines.len().saturating_sub(1) as f32 * WRAPPED_ERROR_STEP;
         if let Some(message) = ui.ui().error.clone() {
-            let reason = message.split_once(" · ").map_or(message.as_str(), |(reason, _)| reason);
-            ui.copy_as(panel, "ExternalDialogError", reason, &message, [6.0, error_y, width - 12.0, ROW], false);
+            let first = native_error_lines.first().map_or(message.as_str(), String::as_str);
+            ui.copy_as(panel, "ExternalDialogError", first, &message, [6.0, error_y, width - 12.0, ROW], false);
+            for (index, line) in native_error_lines.iter().enumerate().skip(1) {
+                ui.label(panel, &format!("ExternalDialogErrorLine_{index}"), line,
+                    [14.0, error_y + 22.0 + (index - 1) as f32 * WRAPPED_ERROR_STEP, width - 26.0, WRAPPED_ERROR_STEP], pk::TEXT, 12.0);
+            }
         }
         if let Some(path) = native_hint {
-            let hint_y = error_y + 26.0;
+            let hint_y = error_y + 26.0 + extra_error_h;
             let stacked = height >= 240.0;
             let (hint_width, fill_x, fill_y) = if stacked { (width - 12.0, 13.0, hint_y + 28.0) } else { (width - 103.0, width - 90.0, hint_y) };
             let title = if stacked || width >= 392.0 { "Nearby project" } else { "" };
