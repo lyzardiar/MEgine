@@ -99,7 +99,9 @@ impl PhysicsWorld2D {
     pub(super) fn sync_colliders(&mut self, world: &World, entity: Entity, frame: TransformFrame, matrix: Mat4, parent: Option<RigidBodyHandle>,
         outline: Option<(crate::colliders2d::Geometry, Vec2)>, events: &mut PhysicsEvents2D,
     ) {
-        let group = 1u32 << world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0.min(31));
+        let layer = world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0.min(31));
+        let group = 1u32 << layer;
+        let layer_mask = world.get_resource::<crate::PhysicsLayerMatrix>().map_or(u32::MAX, |matrix| matrix.layers_2d[usize::from(layer)]);
         let body_enabled = step::body_enabled(world, entity);
         let computed = world.get::<ComputedTileColliderChunks2D>(entity);
         let collider = world.get::<Collider2D>(entity).filter(|_| !self.composites.consumes(entity));
@@ -117,7 +119,8 @@ impl PhysicsWorld2D {
         stale.clear();
         let mut current = self.entity_to_colliders.remove(&entity).unwrap_or_default();
         let mut mass_dirty = false;
-        for (slot, spec) in specs {
+        for (slot, mut spec) in specs {
+            spec.surface = spec.surface.with_layer_mask(layer_mask);
             seen.insert(slot);
             if let Some(binding) = current.get_mut(&slot)
                 && self.collider_set[binding.handle].parent() == parent
@@ -131,10 +134,11 @@ impl PhysicsWorld2D {
                 let sensor_changed = owner.is_sensor != spec.surface.sensor;
                 owner.body_enabled = body_enabled;
                 if pose_dirty || surface_dirty || body_enabled_changed {
-                    let mut material_dirty = false;
+                    let mut contact_dirty = false;
                     let collider = &mut self.collider_set[handle];
                     if surface_dirty {
-                        material_dirty = spec.surface.apply(collider);
+                        let groups_dirty = spec.surface.groups() != collider.collision_groups();
+                        contact_dirty = spec.surface.apply(collider) || groups_dirty;
                         owner.group = group;
                         if sensor_changed {
                             collider.set_sensor(spec.surface.sensor);
@@ -158,8 +162,8 @@ impl PhysicsWorld2D {
                         }
                         binding.spec.pose = spec.pose;
                     }
-                    if material_dirty {
-                        self.collect_material_wakeups(handle, &mut wake);
+                    if contact_dirty {
+                        self.collect_contact_wakeups(handle, &mut wake);
                     }
                     if body_enabled_changed { self.sync_contact_hooks(handle); }
                 }
@@ -234,7 +238,7 @@ impl PhysicsWorld2D {
         self.scratch.stale_slots = stale;
     }
 
-    fn collect_material_wakeups(&self, handle: ColliderHandle, wake: &mut Vec<RigidBodyHandle>) {
+    pub(super) fn collect_contact_wakeups(&self, handle: ColliderHandle, wake: &mut Vec<RigidBodyHandle>) {
         let mut collect = |collider| {
             if let Some(body) = self.collider_set.get(collider).and_then(|c| c.parent())
                 && let Some(entity) = self.body_entity(body)

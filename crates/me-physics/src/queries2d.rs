@@ -37,9 +37,13 @@ pub struct PhysicsRayHit2D {
 
 impl PhysicsWorld2D {
     pub fn raycast(&self, origin: Vec2, dir: Vec2, max_toi: f32, solid: bool, filter: QueryFilter2D) -> Option<PhysicsRayHit2D> {
-        let hits = self.raycast_all(origin, dir, max_toi, solid, filter);
-        let earliest = hits.first()?.toi;
-        hits.into_iter().take_while(|hit| hit.toi - earliest <= 1e-6).min_by_key(|hit| order_key(&self.orders, hit.entity))
+        self.raycast_filtered(origin, dir, max_toi, solid, filter, |_| true)
+    }
+
+    pub fn raycast_filtered(&self, origin: Vec2, dir: Vec2, max_toi: f32, solid: bool, filter: QueryFilter2D, mut accepts: impl FnMut(Entity) -> bool) -> Option<PhysicsRayHit2D> {
+        let mut hits = self.raycast_all(origin, dir, max_toi, solid, filter).into_iter().filter(|hit| accepts(hit.entity)).peekable();
+        let earliest = hits.peek()?.toi;
+        hits.take_while(|hit| hit.toi - earliest <= 1e-6).min_by_key(|hit| order_key(&self.orders, hit.entity))
     }
 
     pub fn raycast_all(&self, origin: Vec2, dir: Vec2, max_toi: f32, solid: bool, filter: QueryFilter2D) -> Vec<PhysicsRayHit2D> {

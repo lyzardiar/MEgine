@@ -17,8 +17,9 @@ mod sub_state_machine_2d;
 pub use layers_3d::{AnimatorLayer3D, AnimatorMask3D, LayerBlendMode3D, validate_layers_3d};
 pub use override_layer_2d::OverrideLayer2D;
 pub use sub_state_machine_2d::*;
+mod blend_tree_2d_cartesian;
 mod blend_tree_2d_directional;
-pub use blend_tree_2d_directional::{BlendTree2DDirectional, BlendTreeDirection2D};
+pub use self::{blend_tree_2d_cartesian::BlendTree2DFreeformCartesian, blend_tree_2d_directional::{BlendTree2DDirectional, BlendTreeDirection2D}};
 pub use blend_tree_1d::{BlendTree1D, BlendTreeChild1D, BlendTreeError1D, BlendTreeWeights1D};
 pub use blend_tree_3d::BlendTree3D;
 
@@ -98,6 +99,8 @@ pub struct AnimatorStateNode {
     pub blend_tree_1d: Option<BlendTree1D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend_tree_2d_directional: Option<BlendTree2DDirectional>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_tree_2d_cartesian: Option<BlendTree2DFreeformCartesian>,
     pub speed: f32,
     pub duration: f32,
     pub looping: bool,
@@ -112,7 +115,7 @@ pub struct AnimatorStateNode {
 
 impl AnimatorStateNode {
     pub fn empty(name: String, position: [f32; 2]) -> Self {
-        Self { name, motion: String::new(), motion_2d: None, blend_tree_1d: None, blend_tree_2d_directional: None,
+        Self { name, motion: String::new(), motion_2d: None, blend_tree_1d: None, blend_tree_2d_directional: None, blend_tree_2d_cartesian: None,
             speed: 1.0, duration: 1.0, looping: true, position, bob_amp: 0.0, spin_deg: 0.0, blend_tree_3d: None, events_3d: Vec::new() }
     }
 
@@ -120,7 +123,7 @@ impl AnimatorStateNode {
 
     pub fn validate_motion_3d(&self, parameters: &[AnimatorParam]) -> Result<(), String> {
         if !self.has_motion_3d() { return Ok(()); }
-        if self.motion_2d.is_some() || self.blend_tree_1d.is_some() || self.blend_tree_2d_directional.is_some() {
+        if self.has_motion_2d() {
             return Err("3D motion cannot share a state with 2D clips".into());
         }
         if let Some(tree) = &self.blend_tree_3d {
@@ -223,6 +226,7 @@ impl AnimatorController {
                     motion_2d: None,
                     blend_tree_1d: None,
                     blend_tree_2d_directional: None,
+                    blend_tree_2d_cartesian: None,
                     speed: 1.0,
                     duration: 2.0,
                     looping: true,
@@ -237,6 +241,7 @@ impl AnimatorController {
                     motion_2d: None,
                     blend_tree_1d: None,
                     blend_tree_2d_directional: None,
+                    blend_tree_2d_cartesian: None,
                     speed: 1.15,
                     duration: 1.2,
                     looping: true,
@@ -251,6 +256,7 @@ impl AnimatorController {
                     motion_2d: None,
                     blend_tree_1d: None,
                     blend_tree_2d_directional: None,
+                    blend_tree_2d_cartesian: None,
                     speed: 1.5,
                     duration: 0.75,
                     looping: true,
@@ -265,6 +271,7 @@ impl AnimatorController {
                     motion_2d: None,
                     blend_tree_1d: None,
                     blend_tree_2d_directional: None,
+                    blend_tree_2d_cartesian: None,
                     speed: 1.0,
                     duration: 0.90,
                     looping: false,
@@ -395,6 +402,7 @@ impl AnimatorController {
             }
             if let Some(tree) = &s.blend_tree_1d { tree.validate(&self.parameters).map_err(|err| err.to_string())?; }
             if let Some(tree) = &s.blend_tree_2d_directional { tree.validate(&self.parameters)?; }
+            s.validate_cartesian_motion(&self.parameters)?;
             if s.has_motion_3d() {
                 if let Some(field) = self.incompatible_3d_extension() { return Err(format!("3D motion cannot use {field}")); }
                 s.validate_motion_3d(&self.parameters).map_err(|error| format!("State '{}': {error}", s.name))?;

@@ -38,6 +38,20 @@ impl RagdollState3D {
 }
 
 impl PhysicsWorld3D {
+    pub(crate) fn apply_collision_layer_masks(&mut self, layer_masks: [u32; 32]) {
+        if self.collision_layer_masks == layer_masks { return; }
+        self.collision_layer_masks = layer_masks;
+        for instance in self.ragdolls.instances.values() {
+            for (bone, &handle) in instance.definition.bones.iter().zip(&instance.collider_handles) {
+                let collider = &mut self.collider_set[handle];
+                let groups = ragdoll_collision_groups(bone, &layer_masks);
+                if collider.collision_groups() == groups { continue; }
+                collider.set_collision_groups(groups);
+                if let Some(body) = collider.parent() { self.island_manager.wake_up(&mut self.rigid_body_set, body, true); }
+            }
+        }
+    }
+
     /// Register a validated ragdoll definition in `Animated` mode (no physics bodies spawned yet).
     pub fn create_ragdoll(
         &mut self,
@@ -351,7 +365,7 @@ impl PhysicsWorld3D {
             .mass(bone.mass)
             .friction(bone.friction)
             .restitution(bone.restitution)
-            .collision_groups(collision_groups(bone.collision_layer, bone.collision_mask))
+            .collision_groups(ragdoll_collision_groups(bone, &self.collision_layer_masks))
             .build();
         let col_handle =
             self.collider_set.insert_with_parent(collider, rb_handle, &mut self.rigid_body_set);
@@ -398,6 +412,11 @@ impl PhysicsWorld3D {
             );
         }
     }
+}
+
+fn ragdoll_collision_groups(bone: &RagdollBoneDef, layer_masks: &[u32; 32]) -> InteractionGroups {
+    let mask = bone.collision_mask & layer_masks[usize::from(bone.collision_layer.min(31))];
+    collision_groups(bone.collision_layer, mask)
 }
 
 fn build_ragdoll_joint(joint: &RagdollJointDef) -> GenericJoint {

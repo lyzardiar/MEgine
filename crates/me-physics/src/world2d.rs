@@ -133,6 +133,7 @@ type PhysicsEntities = Or<(With<RigidBody2D>, With<Collider2D>, With<TilemapColl
 #[derive(Resource)]
 pub struct PhysicsWorld2D {
     pub gravity: Vec2,
+    script_forces: HashMap<RigidBodyHandle, (Entity, Vec2)>,
     integration_parameters: IntegrationParameters,
     physics_pipeline: PhysicsPipeline,
     island_manager: IslandManager,
@@ -179,10 +180,13 @@ pub struct PhysicsWorld2D {
     scratch: SyncScratch2D,
 }
 
+crate::script_motion::impl_script_motion!(PhysicsWorld2D, Vec2, (|world: &PhysicsWorld2D, entity| !world.body_is_frozen(entity)));
+
 impl Default for PhysicsWorld2D {
     fn default() -> Self {
         Self {
             gravity: PhysicsSettings2D::default().effective_gravity(),
+            script_forces: HashMap::new(),
             integration_parameters: IntegrationParameters::default(),
             physics_pipeline: PhysicsPipeline::new(),
             island_manager: IslandManager::new(),

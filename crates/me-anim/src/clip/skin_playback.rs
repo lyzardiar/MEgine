@@ -1,6 +1,6 @@
 use super::{ActiveCrossFade, AnimationClip, AnimationLayers3D, AnimatorStateMachine, FadeMotion, FadePose, RootMotion3D, RootMotionDelta};
 use super::{skin_blend::SkinBlend, skin_events::{SkinAnimationEvents3D, StepEvents}};
-use crate::{AnimatorController, JointPose, Skeleton, SkinMatrices, TwoBoneIk3D};
+use crate::{AimConstraint3D, AnimatorController, JointPose, Skeleton, SkinMatrices, TwoBoneIk3D};
 use me_app::Time;
 use me_ecs::{bevy_ecs, Component, DetectChangesMut, Entity, LocalTransform, Mut, Query, Res, SceneHierarchy, With, Without};
 
@@ -169,6 +169,11 @@ impl AnimatorStateMachine {
     /// Graphs and nonuniformly scaled root motion use whole fixed steps, up to 8192.
     /// The returned displacement excludes owner scale. Exceeding the step limit leaves all inputs unchanged.
     pub fn sample_authored_rig_preview(&mut self, skeleton: &Skeleton, skin: &mut SkinMatrices, rig: &mut AuthoredRigPlayback3D, elapsed: f32, controller: Option<&mut AnimatorController>, fixed_dt: f64, owner: Option<&mut LocalTransform>) -> Option<RootMotionDelta> {
+        self.sample_rig_preview_with_aim(skeleton, skin, rig, elapsed, controller, fixed_dt, owner, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sample_rig_preview_with_aim(&mut self, skeleton: &Skeleton, skin: &mut SkinMatrices, rig: &mut AuthoredRigPlayback3D, elapsed: f32, controller: Option<&mut AnimatorController>, fixed_dt: f64, owner: Option<&mut LocalTransform>, aim: Option<&AimConstraint3D>) -> Option<RootMotionDelta> {
         const MAX_PREVIEW_STEPS: usize = 8192;
         let elapsed = finite(elapsed).max(0.0);
         let root = rig.root_motion.as_ref();
@@ -214,21 +219,14 @@ impl AnimatorStateMachine {
             (delta, elapsed)
         };
         let anim_layers = controller.as_deref().map_or(&[][..], |c| c.layers_3d.as_slice());
-        self.sample_skin_with_animator_layers(skeleton, skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), layer_dt);
+        self.sample_skin_with_aim(skeleton, skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), aim, layer_dt);
         if let (Some(owner), Some(pose)) = (owner, pose) { *owner = pose; }
         Some(delta)
     }
 
     /// Samples the base pose and its modifiers. A zero layer step preserves the layer playheads.
     pub fn sample_skin_with_modifiers(&mut self, skeleton: &Skeleton, skin: &mut SkinMatrices, layers: Option<&mut AnimationLayers3D>, root: Option<&RootMotion3D>, ik: Option<&TwoBoneIk3D>, layer_dt: f64) {
-        self.sample_poses(skeleton.joints.len(), skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks);
-        if let Some(layers) = layers { self.apply_layers(layers, if self.skin.playing { layer_dt } else { 0.0 }); }
-        if let Some((index, rest)) = root.and_then(|root| root.source(skeleton)) {
-            self.sampled_poses[index].translation = rest.translation;
-            self.sampled_poses[index].rotation = rest.rotation;
-        }
-        if let Some(ik) = ik { ik.solve(skeleton, &mut self.sampled_poses); }
-        skin.evaluate(skeleton, &self.sampled_poses);
+        self.sample_skin_with_aim(skeleton, skin, &[], layers, root, ik, None, layer_dt);
     }
 
     fn set_skin_time(&mut self, time: f64) {
@@ -424,11 +422,11 @@ fn state_motion<'a>(controller: &'a AnimatorController, cached_idx: &mut Option<
 }
 
 pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHierarchy, mut events: me_ecs::ResMut<SkinAnimationEvents3D>, mut query: Query<(
-    Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>, Option<&mut AnimationLayers3D>, Option<&mut RootMotion3D>, Option<&TwoBoneIk3D>, Option<&mut LocalTransform>, Option<&mut AuthoredRigPlayback3D>,
+    Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>, Option<&mut AnimationLayers3D>, Option<&mut RootMotion3D>, Option<&TwoBoneIk3D>, Option<&mut LocalTransform>, Option<&mut AuthoredRigPlayback3D>, Option<&AimConstraint3D>,
 ), (With<SkinPlayback3D>, Without<SkinBindPose3D>)>) {
     let dt = time.fixed_step_seconds().max(1e-4);
     events.0.clear();
-    for (entity, skeleton, mut animator, mut skin, mut controller, mut layers, root, ik, transform, rig) in &mut query {
+    for (entity, skeleton, mut animator, mut skin, mut controller, mut layers, root, ik, transform, rig, aim) in &mut query {
         if let Some(mut rig) = rig {
             let rig = &mut *rig;
             let delta = if hierarchy.is_active(entity) {
@@ -440,7 +438,7 @@ pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHiera
                 };
                 let anim_layers = controller.as_deref().map_or(&[][..], |c| c.layers_3d.as_slice());
                 animator.set_has_skin_modifiers(true);
-                animator.sample_skin_with_animator_layers(skeleton, &mut skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), dt);
+                animator.sample_skin_with_aim(skeleton, &mut skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), aim, dt);
                 delta
             } else { RootMotionDelta::default() };
             if let Some(root) = &mut rig.root_motion {
@@ -459,9 +457,9 @@ pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHiera
             animator.step_skin(dt, None, root.as_deref().and_then(|root| root.source(skeleton)), skeleton, Some(StepEvents::new(&mut events, entity)))
         };
         let anim_layers = controller.as_deref().map_or(&[][..], |c| c.layers_3d.as_slice());
-        let modifiers = animator.set_has_skin_modifiers(!anim_layers.is_empty() || layers.is_some() || root.is_some() || ik.is_some());
+        let modifiers = animator.set_has_skin_modifiers(!anim_layers.is_empty() || layers.is_some() || root.is_some() || ik.is_some() || aim.is_some());
         if updated || modifiers || skin.palette.len() != skeleton.joints.len() {
-            animator.sample_skin_with_animator_layers(skeleton, &mut skin, anim_layers, layers.as_deref_mut(), root.as_deref(), ik, dt);
+            animator.sample_skin_with_aim(skeleton, &mut skin, anim_layers, layers.as_deref_mut(), root.as_deref(), ik, aim, dt);
         }
         publish_root_motion(root, transform, delta);
     }

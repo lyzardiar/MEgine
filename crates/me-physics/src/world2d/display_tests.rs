@@ -136,7 +136,9 @@ fn ri03_ccd_crossing_keeps_both_events_in_one_step() {
     app.tick(H);
     let capture = app.world.resource_mut::<PhysicsWorld2D>().take_step_events();
     let enter = TriggerEvent2D { kind: PhysicsEventKind::Enter, sensor: gate, other: actor };
-    assert_eq!(capture[0].events.triggers, [enter, TriggerEvent2D { kind: PhysicsEventKind::Exit, ..enter }]);
+    let exit = TriggerEvent2D { kind: PhysicsEventKind::Exit, ..enter };
+    assert_eq!(capture[0].events.triggers, [enter, exit]);
+    assert_eq!(capture[0].events.ordered_since(0, 0).collect::<Vec<_>>(), [crate::PhysicsEvent2D::Trigger(enter), crate::PhysicsEvent2D::Trigger(exit)]);
 }
 
 #[test]

@@ -2,7 +2,7 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 
 use me_base::Vec3;
 
-use super::{Bounds, NavMesh3D, SurfacePoint, distance_squared};
+use super::{Bounds, NavAreaFilter3D, NavMesh3D, SurfacePoint, distance_squared, geometry::cross_xz_y};
 use crate::NavBakeSettings3D;
 
 const CORNER_CLEARANCE: f32 = 0.001;
@@ -35,6 +35,12 @@ impl NavObstacle3D {
 
 pub(super) struct Obstacles(Vec<Bounds>);
 
+pub(super) struct GroundRoute {
+    pub points: Vec<SurfacePoint>,
+    pub cost: f64,
+    pub complete: bool,
+}
+
 impl Obstacles {
     pub(super) fn new(obstacles: &[NavObstacle3D], settings: NavBakeSettings3D) -> Self {
         Self(obstacles.iter().filter_map(|obstacle| obstacle.expanded(settings)).collect())
@@ -49,15 +55,22 @@ impl Obstacles {
     }
 
     pub(super) fn route(&self, mesh: &NavMesh3D, start: SurfacePoint, end: SurfacePoint, allow_partial: bool) -> Option<Vec<SurfacePoint>> {
+        self.route_filtered(mesh, start, end, allow_partial, &NavAreaFilter3D::DEFAULT).map(|route| route.points)
+    }
+
+    pub(super) fn route_filtered(&self, mesh: &NavMesh3D, start: SurfacePoint, end: SurfacePoint, allow_partial: bool, filter: &NavAreaFilter3D) -> Option<GroundRoute> {
+        let island = mesh.polygons()[start.poly as usize].island_id;
+        let same_island = mesh.polygons()[end.poly as usize].island_id == island;
+        if !allow_partial && !same_island { return None; }
+        let weighted = *filter != NavAreaFilter3D::DEFAULT;
         let padded: Vec<_> = self.0.iter().map(|bounds| {
             let margin = (bounds.min.abs().max(bounds.max.abs()) * (4.0 * f32::EPSILON)).max(Vec3::splat(CORNER_CLEARANCE));
             Bounds { min: bounds.min - margin, max: bounds.max + margin }
         }).collect();
         let mut graph = Corridor { nodes: Vec::new(), polygons: vec![Vec::new(); mesh.polygons().len()] };
         let start_id = graph.add(start.position, start.poly, None);
-        let end_id = self.clear(end.position, end.position).then(|| graph.add(end.position, end.poly, None));
-        let island = mesh.polygons()[start.poly as usize].island_id;
-        for (id, poly) in mesh.polygons().iter().enumerate().filter(|(_, poly)| poly.island_id == island) {
+        let end_id = (same_island && mesh.allows_poly(end.poly, filter) && self.clear(end.position, end.position)).then(|| graph.add(end.position, end.poly, None));
+        for (id, poly) in mesh.polygons().iter().enumerate().filter(|(id, poly)| poly.island_id == island && mesh.allows_poly(*id as u32, filter)) {
             let id = id as u32;
             let bounds = Bounds { min: Vec3::from_array(poly.aabb_min), max: Vec3::from_array(poly.aabb_max) };
             let nearby: Vec<_> = padded.iter().copied().filter(|&obstacle| bounds.overlaps(obstacle)).collect();
@@ -68,10 +81,16 @@ impl Obstacles {
                 }
             }
             for (edge, other) in poly.neighbors.iter().enumerate() {
-                let Some(other) = other.filter(|&other| id < other) else { continue; };
+                let Some(other) = other.filter(|&other| id < other && mesh.allows_poly(other, filter)) else { continue; };
                 let a = vertices[edge];
                 let b = vertices[(edge + 1) % vertices.len()];
                 let mut cuts = vec![0.0, 1.0];
+                if weighted {
+                    let p = cross_xz_y(start.position, end.position, a);
+                    let q = cross_xz_y(start.position, end.position, b);
+                    let t = p / (p - q);
+                    if (0.0..=1.0).contains(&t) { cuts.push(t); }
+                }
                 for &obstacle in &nearby {
                     if let Some((lo, hi)) = segment_interval(obstacle, a, b) { cuts.extend([lo, hi]); }
                 }
@@ -84,40 +103,49 @@ impl Obstacles {
                 }
             }
         }
-        let mut cost = vec![u64::MAX; graph.nodes.len()];
+        let minimum = filter.minimum_cost();
+        let heuristic = |point| distance_cost(point, end.position, minimum, weighted);
+        let mut cost = vec![f64::INFINITY; graph.nodes.len()];
         let mut parents = vec![start_id; graph.nodes.len()];
-        let mut open = BinaryHeap::from([Reverse((quantize(start.position, end.position), 0u64, start_id))]);
-        cost[start_id] = 0;
-        let mut partial = (distance_squared(start.position, end.position), start_id, start);
+        let mut open = BinaryHeap::from([Reverse((heuristic(start.position).to_bits(), 0u64, start_id))]);
+        cost[start_id] = 0.0;
+        let mut partial = (distance_squared(start.position, end.position), 0.0, start_id, start);
         while let Some(Reverse((_, travelled, id))) = open.pop() {
+            let travelled = f64::from_bits(travelled);
             if travelled != cost[id] { continue; }
             let node = &graph.nodes[id];
-            if Some(id) == end_id { return Some(graph.path(&parents, id)); }
+            if Some(id) == end_id {
+                let mut points = graph.path(&parents, id);
+                if weighted && points.len() == 1 { points.push(end); }
+                return Some(GroundRoute { points, cost: travelled, complete: true });
+            }
             for poly in [Some(node.point.poly), node.other].into_iter().flatten() {
+                let multiplier = mesh.area_cost(poly, filter);
                 if allow_partial {
                     let (_, closest) = mesh.closest(end.position, poly)?;
                     let fraction = padded.iter().filter_map(|&obstacle| segment_interval(obstacle, node.point.position, closest.position))
                         .map(|(entry, _)| entry).fold(1.0, f64::min);
                     let position = lerp(node.point.position, closest.position, fraction);
                     let distance = distance_squared(position, end.position);
-                    if distance < partial.0 && self.clear(node.point.position, position) {
-                        partial = (distance, id, SurfacePoint { poly, position });
+                    let cost = travelled + distance_cost(node.point.position, position, multiplier, weighted);
+                    if (distance < partial.0 || weighted && distance == partial.0 && cost < partial.1) && self.clear(node.point.position, position) {
+                        partial = (distance, cost, id, SurfacePoint { poly, position });
                     }
                 }
                 for &next in &graph.polygons[poly as usize] {
                     let position = graph.nodes[next].point.position;
-                    let next_cost = travelled.saturating_add(quantize(node.point.position, position));
+                    let next_cost = travelled + distance_cost(node.point.position, position, multiplier, weighted);
                     if next_cost >= cost[next] || !self.clear(node.point.position, position) { continue; }
                     cost[next] = next_cost;
                     parents[next] = id;
-                    open.push(Reverse((next_cost.saturating_add(quantize(position, end.position)), next_cost, next)));
+                    open.push(Reverse(((next_cost + heuristic(position)).to_bits(), next_cost.to_bits(), next)));
                 }
             }
         }
         allow_partial.then(|| {
-            let mut path = graph.path(&parents, partial.1);
-            path.push(partial.2);
-            path
+            let mut points = graph.path(&parents, partial.2);
+            points.push(partial.3);
+            GroundRoute { points, cost: partial.1, complete: false }
         })
     }
 }
@@ -154,8 +182,9 @@ impl Corridor {
     }
 }
 
-fn quantize(a: Vec3, b: Vec3) -> u64 {
-    (distance_squared(a, b).sqrt() * 1e6).round() as u64
+fn distance_cost(a: Vec3, b: Vec3, multiplier: f64, weighted: bool) -> f64 {
+    let distance = distance_squared(a, b).sqrt();
+    if weighted { distance * multiplier } else { (distance * 1e6).round() }
 }
 
 fn lerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {

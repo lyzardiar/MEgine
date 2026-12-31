@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use me_base::Vec3;
 
-use super::{NavMesh3D, SurfacePoint, geometry::cross_xz_y};
+use super::{NavAreaFilter3D, NavMesh3D, SurfacePoint, geometry::cross_xz_y};
 
 const SURFACE_EPSILON: f32 = 1e-5;
 
@@ -48,22 +48,26 @@ pub(super) fn align_boundary_approach(mesh: &NavMesh3D, points: &mut Vec<Surface
 }
 
 fn visible(mesh: &NavMesh3D, from: SurfacePoint, to: SurfacePoint) -> bool {
-    connected_segment(mesh, from, to, true)
+    connected_segment(mesh, from, to, true, &NavAreaFilter3D::DEFAULT)
 }
 
 impl NavMesh3D {
     /// Samples an XZ displacement only when its entire segment stays on connected ground.
     pub fn sample_surface_step(&self, from: Vec3, to: Vec3, current_poly: Option<u32>) -> Option<(u32, f32)> {
-        let (start_poly, start_y) = self.sample_surface_height(from, current_poly)?;
-        let (end_poly, end_y) = self.sample_surface_height(to, Some(start_poly))?;
+        self.sample_surface_step_filtered(from, to, current_poly, &NavAreaFilter3D::DEFAULT)
+    }
+
+    pub fn sample_surface_step_filtered(&self, from: Vec3, to: Vec3, current_poly: Option<u32>, filter: &NavAreaFilter3D) -> Option<(u32, f32)> {
+        let (start_poly, start_y) = self.sample_surface_height_filtered(from, current_poly, filter)?;
+        let (end_poly, end_y) = self.sample_surface_height_filtered(to, Some(start_poly), filter)?;
         let start = SurfacePoint { poly: start_poly, position: from.with_y(start_y) };
         let end = SurfacePoint { poly: end_poly, position: to.with_y(end_y) };
-        connected_segment(self, start, end, false).then_some((end_poly, end_y))
+        connected_segment(self, start, end, false, filter).then_some((end_poly, end_y))
     }
 }
 
-fn connected_segment(mesh: &NavMesh3D, from: SurfacePoint, to: SurfacePoint, require_flat: bool) -> bool {
-    let interval = |id| clip_polygon(mesh, id, from.position, to.position, SURFACE_EPSILON, require_flat);
+fn connected_segment(mesh: &NavMesh3D, from: SurfacePoint, to: SurfacePoint, require_flat: bool, filter: &NavAreaFilter3D) -> bool {
+    let interval = |id| if mesh.allows_poly(id, filter) { clip_polygon(mesh, id, from.position, to.position, SURFACE_EPSILON, require_flat) } else { None };
     let Some((0.0, exit)) = interval(from.poly) else { return false };
     let mut pending = vec![(from.poly, 0.0_f64, exit)];
     let mut earliest = BTreeMap::from([(from.poly, 0.0)]);

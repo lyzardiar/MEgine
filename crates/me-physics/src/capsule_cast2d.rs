@@ -21,6 +21,46 @@ pub struct PhysicsCapsuleCastHit2D {
 }
 
 impl PhysicsWorld2D {
+    /// Whether this tilemap chunk currently publishes a fixed solid collider.
+    pub fn has_static_tilemap_chunk(&self, entity: Entity, chunk: [i32; 2], filter: QueryFilter2D) -> bool {
+        self.chunk_collider_handle(entity, chunk).is_some_and(|handle| {
+            self.accepts_query(handle, filter) && self.collider_set.get(handle).is_some_and(|collider| self.is_static_solid(collider))
+        })
+    }
+
+    fn is_static_solid(&self, collider: &Collider) -> bool {
+        collider.is_enabled() && !collider.is_sensor() && collider.parent().is_none_or(|parent| self.rigid_body_set.get(parent).is_some_and(|body| body.is_fixed()))
+    }
+
+    /// Check a closed segment swept by a disk against enabled, fixed, non-sensor colliders.
+    /// Returns None if the input is invalid or the caller's remaining work budget runs out.
+    pub fn static_segment_blocked(&self, start: Vec2, end: Vec2, radius: f32, filter: QueryFilter2D, budget: &mut usize, accepts: impl Fn(Entity) -> bool) -> Option<bool> {
+        if !start.is_finite() || !end.is_finite() || !radius.is_finite() || radius < 0.0 { return None; }
+        let origin = start.as_dvec2();
+        let delta = end.as_dvec2() - origin;
+        let direction = if delta == DVec2::ZERO { DVec2::X } else { delta.normalize() };
+        let to_sweep = |v: DVec2| DVec2::new(direction.dot(v), direction.perp_dot(v));
+        let sweep = Sweep { offset: DVec2::ZERO, radius: f64::from(radius), limit: delta.length() };
+        let min = start.min(end).as_dvec2() - DVec2::splat(sweep.radius);
+        let max = start.max(end).as_dvec2() + DVec2::splat(sweep.radius);
+        let (min, max) = (min.as_vec2(), max.as_vec2());
+        let bounds = Aabb::new(Vec2::new(min.x.next_down(), min.y.next_down()).max(Vec2::splat(f32::MIN)), Vec2::new(max.x.next_up(), max.y.next_up()).min(Vec2::splat(f32::MAX)));
+        let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set, &self.collider_set, QueryFilter::default());
+        for (handle, collider) in queries.intersect_aabb_conservative(bounds) {
+            spend(budget, 1)?;
+            if !self.is_static_solid(collider) || !self.accepts_query(handle, filter) || !accepts(self.collider_to_entity[&handle].entity) { continue; }
+            let pose = collider.position();
+            let target = Frame { origin: to_sweep(pose.translation.as_dvec2() - origin), x: to_sweep((pose.rotation * Vec2::X).as_dvec2()) };
+            if let Some(edge) = self.edge_colliders.get(&handle) {
+                for (a, b) in edge.local_segments() {
+                    spend(budget, 1)?;
+                    if sweep.cast_core([target.point(a), target.point(b)], 0.0).is_some() { return Some(true); }
+                }
+            } else if sweep.blocks_shape(target, collider.shape(), budget)? { return Some(true); }
+        }
+        Some(false)
+    }
+
     /// Sweep a capsule of full width and height at a fixed counterclockwise angle.
     /// The inclusive limit and the returned distance are in world units.
     pub fn capsule_cast(&self, origin: Vec2, size: Vec2, axis: CapsuleAxis2D, angle_degrees: f32, direction: Vec2, max_distance: f32, filter: QueryFilter2D) -> Option<PhysicsCapsuleCastHit2D> {
@@ -145,6 +185,25 @@ struct Sweep {
 }
 
 impl Sweep {
+    fn blocks_shape(&self, frame: Frame, shape: &dyn Shape, budget: &mut usize) -> Option<bool> {
+        spend(budget, 1)?;
+        if let Some(polyline) = shape.as_polyline() {
+            for segment in polyline.segments() {
+                spend(budget, 1)?;
+                if self.cast_core([frame.point(segment.a), frame.point(segment.b)], 0.0).is_some() { return Some(true); }
+            }
+            return Some(false);
+        }
+        if let Some(compound) = shape.as_compound() {
+            for (pose, part) in compound.shapes() {
+                if self.blocks_shape(frame.child(pose), part.as_ref(), budget)? { return Some(true); }
+            }
+            return Some(false);
+        }
+        if let Some(polygon) = shape.as_convex_polygon() { spend(budget, polygon.points().len())?; }
+        Some(self.cast_shape(frame, shape).is_some())
+    }
+
     fn cast_shape(&self, frame: Frame, shape: &dyn Shape) -> Option<Contact> {
         if let Some(ball) = shape.as_ball() {
             self.cast_core([frame.origin], f64::from(ball.radius))
@@ -203,10 +262,16 @@ impl Sweep {
             if y > radius { continue; }
             let reach = ((radius - y) * (radius + y)).sqrt();
             if vertex.x.abs() <= reach { return overlap; }
-            consider(vertex.x - reach, DVec2::new(-reach, -vertex.y) / radius);
+            let normal = if radius == 0.0 { DVec2::NEG_X } else { DVec2::new(-reach, -vertex.y) / radius };
+            consider(vertex.x - reach, normal);
         }
         best
     }
+}
+
+fn spend(budget: &mut usize, cost: usize) -> Option<()> {
+    *budget = budget.checked_sub(cost)?;
+    Some(())
 }
 
 fn convex_hull(mut points: Vec<DVec2>) -> Vec<DVec2> {

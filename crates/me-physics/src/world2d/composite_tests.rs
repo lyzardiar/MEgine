@@ -590,6 +590,39 @@ fn co_06_disabled_failed_and_deleted_groups_restore_independent_identity() {
 }
 
 #[test]
+fn layer_matrix_updates_composite_and_tilemap_filters_in_place() {
+    let mut app = app([0.0; 2]);
+    let mask = 1 << SENSOR_LAYER;
+    let group = group(&mut app, GROUP_ID, mask);
+    rect(&mut app, group, 102, [0.0, 0.0], [1.0, 1.0]);
+    let tilemap = app.world.spawn((pose(Vec2::X * 3.0), SceneLayer(GROUP_LAYER), TilemapCollider2D { collision_mask: mask, ..Default::default() },
+        ComputedTileColliderChunks2D { chunks: [([0, 0], TileColliderChunk2D { revision: 1,
+            shape: TileChunkCollisionShape2D::Rectangles(vec![([0.0; 2], [0.5; 2])]) })].into() })).id();
+    f0(&mut app);
+    let composite = physics(&app).composite_snapshot(group).unwrap().handles[0];
+    let tile = physics(&app).collider_handles(tilemap).next().unwrap();
+    for (permit, effective_mask) in [(false, 0), (true, mask)] {
+        let mut matrix = crate::PhysicsLayerMatrix::default();
+        if !permit {
+            matrix.layers_2d[usize::from(GROUP_LAYER)] &= !mask;
+            matrix.layers_2d[usize::from(SENSOR_LAYER)] &= !(1 << GROUP_LAYER);
+        }
+        app.world.insert_resource(matrix);
+        sync_bodies_and_colliders_2d(&mut app.world);
+        let world = physics(&app);
+        assert_eq!(world.composite_snapshot(group).unwrap().handles, [composite]);
+        assert_eq!(world.collider_handles(tilemap).collect::<Vec<_>>(), [tile]);
+        for handle in [composite, tile] {
+            let groups = world.collider_set[handle].collision_groups();
+            assert_eq!(groups.memberships.bits(), 1 << GROUP_LAYER);
+            assert_eq!(groups.filter.bits(), effective_mask);
+        }
+    }
+    assert_eq!(app.world.get::<CompositeCollider2D>(group).unwrap().collision_mask, mask);
+    assert_eq!(app.world.get::<TilemapCollider2D>(tilemap).unwrap().collision_mask, mask);
+}
+
+#[test]
 fn co_06_same_entity_tilemap_chunk_keeps_its_handle_query_and_trigger_identity() {
     let fixtures = [(TileColliderGeometryMode::MergedRects, TileChunkCollisionShape2D::Rectangles(vec![([4.0, 0.5], [0.5, 0.5])])),
         (TileColliderGeometryMode::OutlinePolylines, TileChunkCollisionShape2D::Polylines(vec![vec![[3.5, 0.0], [4.5, 0.0], [4.5, 1.0], [3.5, 1.0]]]))];

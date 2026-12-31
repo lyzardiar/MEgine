@@ -44,12 +44,18 @@ impl PhysicsWorld3D {
         self.raycast_all(origin, dir, max_toi, solid, filter).into_iter().next()
     }
 
+    /// Test for any accepted hit without collecting or sorting all intersections.
+    pub fn intersects_ray_filtered(&self, origin: Vec3, dir: Vec3, max_toi: f32, solid: bool, filter: QueryFilter3D, accepts: impl Fn(Entity) -> bool) -> bool {
+        let Some(ray) = checked_ray(origin, dir, max_toi) else { return false; };
+        let predicate = |handle, _: &Collider| self.collider_to_entity.get(&handle).is_some_and(|owner| filter.accepts(*owner) && accepts(owner.entity));
+        let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set,
+            &self.collider_set, QueryFilter { predicate: Some(&predicate), ..Default::default() });
+        queries.intersect_ray(ray, max_toi, solid).any(|(_, _, hit)| (0.0..=max_toi).contains(&hit.time_of_impact))
+    }
+
     pub fn raycast_all(&self, origin: Vec3, dir: Vec3, max_toi: f32, solid: bool, filter: QueryFilter3D) -> Vec<PhysicsRayHit3D> {
-        if !origin.is_finite() || !dir.is_finite() || dir == Vec3::ZERO || !max_toi.is_finite() || max_toi < 0.0 {
-            return Vec::new();
-        }
-        let dir = (dir / dir.abs().max_element()).normalize();
-        let ray = Ray::new(origin, dir);
+        let Some(ray) = checked_ray(origin, dir, max_toi) else { return Vec::new(); };
+        let dir = ray.dir;
         let predicate = |handle, _: &Collider| self.collider_to_entity.get(&handle).is_some_and(|owner| filter.accepts(*owner));
         let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set,
             &self.collider_set, QueryFilter { predicate: Some(&predicate), ..Default::default() });
@@ -87,4 +93,9 @@ impl PhysicsWorld3D {
         me_base::sort::sort_unstable_by_key(&mut hits, |&entity| order_key(&self.orders, entity));
         hits
     }
+}
+
+fn checked_ray(origin: Vec3, direction: Vec3, max_toi: f32) -> Option<Ray> {
+    if !origin.is_finite() || !direction.is_finite() || direction == Vec3::ZERO || !max_toi.is_finite() || max_toi < 0.0 { return None; }
+    Some(Ray::new(origin, (direction / direction.abs().max_element()).normalize()))
 }

@@ -4,7 +4,7 @@ pub use crate::components3d::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D
 pub use crate::queries3d::PhysicsRayHit3D;
 
 use crate::{
-    ColliderGeometry3D, PhysicsEvents3D, PhysicsSettings3D,
+    ColliderGeometry3D, PhysicsCombine3D, PhysicsCombineRule3D, PhysicsEvents3D, PhysicsLayerMatrix, PhysicsSettings3D,
     colliders3d::{collision_groups, collision_types},
     events2d::order_key,
     events3d::{EventCollector3D, Overlaps3D, Transition},
@@ -19,9 +19,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod character;
+mod friction;
 mod inputs;
 pub use character::move_character_3d;
 use character::Characters3D;
+use friction::FrictionHooks3D;
 use inputs::{PhysicsEntities, PhysicsInputs3D, PhysicsQuery3D};
 
 struct BodyBinding3D {
@@ -69,9 +71,26 @@ struct ColliderSpec {
     offset: Vec3,
     groups: InteractionGroups,
     friction: f32,
+    static_friction: Option<f32>,
     restitution: f32,
+    combine: PhysicsCombine3D,
     density: f32,
     is_sensor: bool,
+}
+
+fn solver_combine(rule: PhysicsCombineRule3D) -> CoefficientCombineRule {
+    match rule {
+        PhysicsCombineRule3D::Average => CoefficientCombineRule::Average,
+        PhysicsCombineRule3D::Min => CoefficientCombineRule::Min,
+        PhysicsCombineRule3D::Multiply => CoefficientCombineRule::Multiply,
+        PhysicsCombineRule3D::Max => CoefficientCombineRule::Max,
+    }
+}
+
+fn refresh_pair_filters(collider: &mut Collider) {
+    let groups = collider.solver_groups();
+    collider.set_solver_groups(if groups == InteractionGroups::none() { InteractionGroups::all() } else { InteractionGroups::none() });
+    collider.set_solver_groups(groups);
 }
 
 struct ColliderBinding3D {
@@ -103,6 +122,7 @@ pub(crate) struct ColliderOwner3D {
     pub entity: Entity,
     pub groups: InteractionGroups,
     pub is_sensor: bool,
+    static_friction: Option<f32>,
 }
 
 struct EntityState {
@@ -124,6 +144,7 @@ enum Diagnostic {
 #[derive(Resource)]
 pub struct PhysicsWorld3D {
     pub gravity: Vec3,
+    script_forces: HashMap<RigidBodyHandle, (Entity, Vec3)>,
     pub integration_parameters: IntegrationParameters,
     pub rigid_body_set: RigidBodySet,
     pub collider_set: ColliderSet,
@@ -145,16 +166,20 @@ pub struct PhysicsWorld3D {
     pub(crate) overlaps: Overlaps3D,
     pub(crate) joints: JointState3D,
     pub(crate) ragdolls: crate::ragdoll3d_runtime::RagdollState3D,
+    pub(crate) collision_layer_masks: [u32; 32],
     pub(crate) removed_colliders: bool,
     diagnostics: HashSet<(Entity, Diagnostic)>,
     warned_gravity: bool,
     scratch: SyncScratch3D,
 }
 
+crate::script_motion::impl_script_motion!(PhysicsWorld3D, Vec3, (|_: &PhysicsWorld3D, _| true));
+
 impl Default for PhysicsWorld3D {
     fn default() -> Self {
         Self {
             gravity: PhysicsSettings3D::default().effective_gravity(),
+            script_forces: HashMap::new(),
             integration_parameters: IntegrationParameters::default(),
             rigid_body_set: RigidBodySet::new(),
             collider_set: ColliderSet::new(),
@@ -176,6 +201,7 @@ impl Default for PhysicsWorld3D {
             overlaps: Overlaps3D::default(),
             joints: JointState3D::default(),
             ragdolls: Default::default(),
+            collision_layer_masks: [u32::MAX; 32],
             removed_colliders: false,
             diagnostics: HashSet::new(),
             warned_gravity: false,
@@ -197,6 +223,17 @@ impl PhysicsWorld3D {
             *intersects && self.collider_entity(other).is_some()
         }).count();
         (contacts, overlaps)
+    }
+
+    pub fn body_velocity(&self, entity: Entity) -> Option<Vec3> {
+        let body = self.rigid_body_set.get(self.body_handle(entity)?)?;
+        body.is_dynamic().then(|| body.linvel())
+    }
+
+    pub fn set_body_velocity(&mut self, entity: Entity, velocity: Vec3) {
+        if !velocity.is_finite() { return; }
+        let Some(body) = self.body_handle(entity).and_then(|handle| self.rigid_body_set.get_mut(handle)) else { return; };
+        if body.is_dynamic() && body.linvel() != velocity { body.set_linvel(velocity, true); }
     }
 
     pub fn rigid_body_count(&self) -> usize { self.rigid_body_set.len() }
@@ -314,8 +351,10 @@ impl PhysicsWorld3D {
                 };
                 let layer = input.layer;
                 if layer > 31 { self.warn_once(entity, Diagnostic::Layer, "InvalidPhysicsLayer3D: clamping runtime layer to 31"); }
-                Some(ColliderSpec { shape, offset, groups: collision_groups(layer, collider.collision_mask), friction: collider.friction,
-                    restitution: collider.restitution, density: collider.density, is_sensor: collider.is_sensor })
+                let static_friction = input.material.filter(|surface| !collider.is_sensor && surface.static_friction != collider.friction).map(|surface| surface.static_friction);
+                let mask = collider.collision_mask & self.collision_layer_masks[usize::from(layer.min(31))];
+                Some(ColliderSpec { shape, offset, groups: collision_groups(layer, mask), friction: collider.friction,
+                    static_friction, restitution: collider.restitution, combine: input.combine, density: collider.density, is_sensor: collider.is_sensor })
             });
             states.insert(entity, EntityState { frame, body: body.map(RigidBody3D::sanitized), collider });
         }
@@ -402,22 +441,35 @@ impl PhysicsWorld3D {
                 collider.set_active_collision_types(collision_types(spec.is_sensor));
                 if parent.is_none_or(|parent| self.rigid_body_set[parent].is_fixed()) {
                     // Rapier needs GROUPS dirty to rediscover already overlapping fixed pairs.
-                    let groups = collider.solver_groups();
-                    collider.set_solver_groups(if groups == InteractionGroups::none() { InteractionGroups::all() } else { InteractionGroups::none() });
-                    collider.set_solver_groups(groups);
+                    refresh_pair_filters(collider);
                 }
             }
-            if spec.friction != previous.friction { collider.set_friction(spec.friction); }
-            if spec.restitution != previous.restitution { collider.set_restitution(spec.restitution); }
+            let surface_dirty = spec.friction != previous.friction || spec.static_friction != previous.static_friction || spec.restitution != previous.restitution || spec.combine != previous.combine;
+            if surface_dirty {
+                collider.set_friction(spec.friction);
+                collider.set_restitution(spec.restitution);
+                collider.set_friction_combine_rule(solver_combine(spec.combine.friction));
+                collider.set_restitution_combine_rule(solver_combine(spec.combine.restitution));
+                if spec.static_friction.is_some() != previous.static_friction.is_some() {
+                    let mut hooks = collider.active_hooks();
+                    hooks.set(ActiveHooks::MODIFY_SOLVER_CONTACTS, spec.static_friction.is_some());
+                    collider.set_active_hooks(hooks);
+                }
+                // Material setters alone do not invalidate cached contact coefficients.
+                refresh_pair_filters(collider);
+            }
             if spec.density != previous.density { collider.set_density(spec.density); }
             if reparent || offset_dirty { collider.set_position_wrt_parent(relative); }
             binding.spec = spec.clone();
             binding.aabb_dirty |= reparent || shape_dirty || offset_dirty;
+            if surface_dirty { self.wake_surface_contacts(handle, parent); }
         } else {
             let pose = if parent.is_some() { relative } else { frame.with_offset(spec.offset) };
+            let hooks = if spec.static_friction.is_some() { ActiveHooks::MODIFY_SOLVER_CONTACTS } else { ActiveHooks::empty() };
             let collider = ColliderBuilder::new(spec.shape.rapier_shape()).position(pose).sensor(spec.is_sensor).density(spec.density)
-                .friction(spec.friction).restitution(spec.restitution).collision_groups(spec.groups)
-                .active_collision_types(collision_types(spec.is_sensor)).active_events(ActiveEvents::COLLISION_EVENTS).build();
+                .friction(spec.friction).friction_combine_rule(solver_combine(spec.combine.friction))
+                .restitution(spec.restitution).restitution_combine_rule(solver_combine(spec.combine.restitution)).collision_groups(spec.groups)
+                .active_collision_types(collision_types(spec.is_sensor)).active_events(ActiveEvents::COLLISION_EVENTS).active_hooks(hooks).build();
             let handle = match parent {
                 Some(parent) => self.collider_set.insert_with_parent(collider, parent, &mut self.rigid_body_set),
                 None => self.collider_set.insert(collider),
@@ -425,12 +477,26 @@ impl PhysicsWorld3D {
             self.entity_to_collider.insert(entity, ColliderBinding3D { handle, spec: spec.clone(), aabb_dirty: true });
         }
         let handle = self.entity_to_collider[&entity].handle;
-        self.collider_to_entity.insert(handle, ColliderOwner3D { entity, groups: spec.groups, is_sensor: spec.is_sensor });
+        self.collider_to_entity.insert(handle, ColliderOwner3D { entity, groups: spec.groups, is_sensor: spec.is_sensor, static_friction: spec.static_friction });
         true
+    }
+
+    fn wake_surface_contacts(&mut self, handle: ColliderHandle, parent: Option<RigidBodyHandle>) {
+        let neighbors = self.narrow_phase.contact_pairs_with(handle).filter(|pair| pair.has_any_active_contact()).filter_map(|pair| {
+            let other = if pair.collider1 == handle { pair.collider2 } else { pair.collider1 };
+            self.collider_set.get(other)?.parent()
+        });
+        for body in parent.into_iter().chain(neighbors) {
+            if self.rigid_body_set.get(body).is_some_and(|body| body.is_dynamic()) {
+                self.island_manager.wake_up(&mut self.rigid_body_set, body, true);
+            }
+        }
     }
 
     fn synchronize(&mut self, world: &mut World, query: &mut PhysicsQuery3D, dt: Option<f32>, transitions: &mut Vec<Transition>) {
         self.apply_settings(*world.resource::<PhysicsSettings3D>());
+        let layer_masks = world.get_resource::<PhysicsLayerMatrix>().map_or([u32::MAX; 32], |matrix| matrix.layers_3d);
+        self.apply_collision_layer_masks(layer_masks);
         let previous_frames = std::mem::take(&mut self.scratch.frames);
         let mut frames = std::mem::take(&mut self.scratch.previous_frames);
         let mut inputs = std::mem::take(&mut self.scratch.inputs);
@@ -554,9 +620,12 @@ impl PhysicsWorld3D {
     fn step_rapier_3d(&mut self, dt: f32, collector: &EventCollector3D) {
         if self.rigid_body_set.is_empty() && self.collider_set.is_empty() && !self.removed_colliders { return; }
         self.integration_parameters.dt = dt;
+        let script_forces = self.begin_script_forces(dt);
+        let hooks = FrictionHooks3D(&self.collider_to_entity);
         self.physics_pipeline.step(self.gravity, &self.integration_parameters, &mut self.island_manager, &mut self.broad_phase,
             &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
-            &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &(), collector);
+            &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &hooks, collector);
+        self.end_script_forces(script_forces);
         self.removed_colliders = false;
     }
 

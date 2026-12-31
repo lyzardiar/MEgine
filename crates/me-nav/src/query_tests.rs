@@ -64,6 +64,48 @@ fn portal_astar_tie_uses_northern_corridor() {
 }
 
 #[test]
+fn area_filter_prefers_a_cheaper_corridor_and_excludes_masked_ground() {
+    let mut mesh = mesh((0..2).flat_map(|z| (0..3).map(move |x| (x, z, [0.0; 2]))));
+    assert!(mesh.set_polygon_area(1, 7));
+    assert!(!mesh.set_polygon_area(1, 32));
+    assert!(!mesh.set_polygon_area(99, 7));
+    let start = Vec3::new(0.25, 0.0, 0.5);
+    let end = Vec3::new(2.75, 0.0, 0.5);
+    let options = NavQueryOptions3D { query_extents: [0.0; 3], ..Default::default() };
+    assert_eq!(mesh.find_path(start, end, options).waypoints, [start, end]);
+
+    let mut filter = NavAreaFilter3D::default();
+    assert!(filter.set_area_cost(7, 10.0));
+    assert!(!filter.set_area_cost(7, 0.0));
+    assert!(!filter.set_area_cost(7, f32::NAN));
+    assert_eq!(filter.area_cost(7), Some(10.0));
+    for mask in [u32::MAX, 1] {
+        filter.set_area_mask(mask);
+        let path = mesh.find_path_filtered(start, end, options, &filter);
+        assert_eq!(path.status, NavPathStatus3D::Complete);
+        assert!(path.waypoints.iter().any(|point| point.z >= 1.0));
+    }
+    let excluded = Vec3::new(1.5, 0.0, 0.5);
+    assert!(mesh.project_point_filtered(excluded, options.query_extents, &filter).is_none());
+    assert_eq!(mesh.find_path_filtered(start, excluded, options, &filter).status, NavPathStatus3D::InvalidTarget);
+    assert!(mesh.sample_surface_step_filtered(start, end, Some(0), &filter).is_none());
+}
+
+#[test]
+fn area_filter_partial_stays_in_reachable_ground() {
+    let mut mesh = mesh((0..3).map(|x| (x, 0, [0.0; 2])));
+    assert!(mesh.set_polygon_area(1, 31));
+    let options = NavQueryOptions3D { query_extents: [0.0; 3], allow_partial: true };
+    let start = Vec3::new(0.25, 0.0, 0.5);
+    let goal = Vec3::new(2.75, 0.0, 0.5);
+    let filter = NavAreaFilter3D::new(1);
+    let path = mesh.find_path_filtered(start, goal, options, &filter);
+    assert_eq!((path.status, path.end_poly), (NavPathStatus3D::Partial, Some(0)));
+    assert_eq!(path.waypoints.last(), Some(&Vec3::new(1.0, 0.0, 0.5)));
+    assert_eq!(mesh.find_path_filtered(start, goal, options, &NavAreaFilter3D::new(0)).status, NavPathStatus3D::InvalidStart);
+}
+
+#[test]
 fn three_dimensional_funnel_retains_slope_foot_and_crest() {
     let mesh = mesh((0u32..4).map(|x| (x, 0, [x.saturating_sub(1).min(2) as f32, x.min(2) as f32])));
     let start = Vec3::new(0.25, 0.0, 0.5);

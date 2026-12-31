@@ -72,7 +72,7 @@ fn bucket_key(v: [f32; 3]) -> [i64; 3] {
     v.map(|c| (f64::from(c) * GRID_INV).floor() as i64)
 }
 
-pub(super) fn rebuild_mesh(base: &BakedNavMesh3D, footprints: &[Footprint]) -> BakedNavMesh3D {
+pub(super) fn rebuild_mesh(base: &BakedNavMesh3D, footprints: &[Footprint]) -> (BakedNavMesh3D, Vec<usize>) {
     let mut dirty = vec![false; base.polygons.len()];
     let mut carved_faces: BTreeMap<usize, Vec<Vec<Point3>>> = BTreeMap::new();
     for (id, poly) in base.polygons.iter().enumerate() {
@@ -105,16 +105,16 @@ pub(super) fn rebuild_mesh(base: &BakedNavMesh3D, footprints: &[Footprint]) -> B
         }
     }
     if carved_faces.is_empty() {
-        return base.clone();
+        return (base.clone(), (0..base.polygons.len()).collect());
     }
 
     let mut vtable = VertexTable::from_base(&base.vertices);
-    let mut patch_polys: Vec<Vec<u32>> = Vec::new();
+    let mut patch_polys = Vec::new();
     let mut patch_verts: BTreeSet<u32> = BTreeSet::new();
-    for pieces in carved_faces.values() {
+    for (source, pieces) in carved_faces {
         for piece in pieces {
             let mut ids: Vec<u32> = Vec::with_capacity(piece.len());
-            for &pt in piece {
+            for pt in piece {
                 let id = vtable.intern(pt);
                 if ids.last() != Some(&id) {
                     ids.push(id);
@@ -126,7 +126,7 @@ pub(super) fn rebuild_mesh(base: &BakedNavMesh3D, footprints: &[Footprint]) -> B
             let pts: Vec<Point3> = ids.iter().map(|&id| vtable.point(id)).collect();
             if is_valid_piece(&pts) {
                 patch_verts.extend(&ids);
-                patch_polys.push(ids);
+                patch_polys.push((source, ids));
             }
         }
     }
@@ -160,7 +160,7 @@ pub(super) fn rebuild_mesh(base: &BakedNavMesh3D, footprints: &[Footprint]) -> B
             absorbed[id] = true;
             let verts = base.polygons[id].vertex_indices.clone();
             patch_verts.extend(&verts);
-            patch_polys.push(verts);
+            patch_polys.push((id, verts));
         }
     }
 
@@ -171,6 +171,7 @@ pub(super) fn rebuild_mesh(base: &BakedNavMesh3D, footprints: &[Footprint]) -> B
     out.bounds_max = base.bounds_max;
     out.vertices = vtable.verts;
 
+    let mut sources = Vec::new();
     let mut remap = vec![u32::MAX; base.polygons.len()];
     for (old_id, poly) in base.polygons.iter().enumerate() {
         if absorbed[old_id] {
@@ -178,10 +179,12 @@ pub(super) fn rebuild_mesh(base: &BakedNavMesh3D, footprints: &[Footprint]) -> B
         }
         remap[old_id] = out.polygons.len() as u32;
         add_face(&mut out, poly.vertex_indices.clone());
+        sources.push(old_id);
     }
     let patch_start = out.polygons.len();
-    for face in final_patch {
+    for (source, face) in final_patch {
         add_face(&mut out, face);
+        sources.push(source);
     }
 
     // Copy untouched internal adjacency directly; match boundary and patch edges via twin map.
@@ -216,7 +219,7 @@ pub(super) fn rebuild_mesh(base: &BakedNavMesh3D, footprints: &[Footprint]) -> B
         }
     }
     label_islands(&mut out);
-    out
+    (out, sources)
 }
 
 fn insert_or_pair(out: &mut BakedNavMesh3D, open: &mut BTreeMap<(u32, u32), (usize, usize)>, id: usize, edge: usize, u: u32, v: u32) {

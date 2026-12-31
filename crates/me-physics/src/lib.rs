@@ -14,10 +14,14 @@ mod collider_geometry3d;
 mod collider_geometry_view3d;
 mod components2d;
 mod components3d;
+mod layer_matrix;
+pub use layer_matrix::PhysicsLayerMatrix;
 mod composite2d;
 #[cfg(feature = "physics-2d")]
 mod composite2d_geometry;
 mod events2d;
+#[cfg(any(feature = "physics-2d", feature = "physics-3d"))]
+mod script_motion;
 mod events3d;
 pub mod joint_binding;
 pub mod relative_joint2d;
@@ -94,9 +98,9 @@ pub use character3d::{CharacterController3D, CharacterMovement3D};
 pub use collider_geometry3d::{ColliderGeometry3D, CompoundColliderPart3D};
 pub use collider_geometry_view3d::{EffectiveColliderGeometry3D, EffectiveColliderGeometryError3D, effective_collider_geometry_3d, effective_collider_geometry_3d_result};
 pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, RigidBodyInterpolation2D, SceneLayer};
-pub use components3d::{BodyKind, Collider3D, ColliderMaterial3D, PhysicsMaterial3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsSettings3D, RigidBody3D};
+pub use components3d::{BodyKind, Collider3D, ColliderMaterial3D, PhysicsCombine3D, PhysicsCombineRule3D, PhysicsMaterial3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsSettings3D, RigidBody3D};
 pub use composite2d::{CompositeCollider2D, CompositeMember2D};
-pub use events2d::{CollisionEvent2D, PhysicsEventKind, PhysicsEvents2D, TriggerEvent2D};
+pub use events2d::{CollisionEvent2D, PhysicsEvent2D, PhysicsEventKind, PhysicsEvents2D, TriggerEvent2D};
 pub use events3d::{CollisionEvent3D, PhysicsEvent3D, PhysicsEvents3D, TriggerEvent3D};
 pub use joint_binding::{RuntimeBodyBinding, SerializedBodyBinding};
 pub use relative_joint2d::{RelativeBodyBinding2D, RelativeJoint2D, RelativeJointPose2D, RelativeJointSceneFilter2D,
@@ -191,6 +195,7 @@ impl Plugin for PhysicsPlugin {
 
     fn build(&self, app: &mut App) {
         app.world.init_resource::<PhysicsMaterial2DRegistry>();
+        app.world.init_resource::<PhysicsLayerMatrix>();
         app.insert_resource(PhysicsSettings3D::default())
             .insert_resource(PhysicsEvents3D::default())
             .insert_resource(PhysicsSettings2D::default())

@@ -314,6 +314,7 @@ impl PhysicsWorld2D {
     pub fn sweep_particle_2d(&self, _: Vec2, _: Vec2, _: f32, _: QueryFilter2D) -> Option<ParticleSweepHit2D> { None }
     pub fn project_particle_overlap_2d(&self, _: &ParticleSweepHit2D, _: Vec2) -> Option<ParticleOverlapProjection2D> { None }
     pub fn raycast(&self, _: Vec2, _: Vec2, _: f32, _: bool, _: QueryFilter2D) -> Option<PhysicsRayHit2D> { None }
+    pub fn raycast_filtered(&self, _: Vec2, _: Vec2, _: f32, _: bool, _: QueryFilter2D, _: impl FnMut(Entity) -> bool) -> Option<PhysicsRayHit2D> { None }
     pub fn raycast_all(&self, _: Vec2, _: Vec2, _: f32, _: bool, _: QueryFilter2D) -> Vec<PhysicsRayHit2D> { Vec::new() }
     pub fn overlap_point(&self, _: Vec2, _: QueryFilter2D) -> Vec<Entity> { Vec::new() }
     pub fn intersect_point(&self, _: Vec2, _: QueryFilter2D) -> Vec<Entity> { Vec::new() }

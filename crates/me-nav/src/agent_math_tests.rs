@@ -10,14 +10,49 @@ fn reciprocal_avoidance_separates_head_on_agents_until_both_arrive() {
     for _ in 0..480 {
         let crowd: [_; 2] = std::array::from_fn(|i| NavAvoidanceAgent3D { id: i as u64, position: agents[i].position, velocity: agents[i].velocity,
             radius: 0.5, height: 2.0, reciprocal: agents[i].state == AgentState::Moving });
-        agents = std::array::from_fn(|i| step_nav_ground_with_avoidance_3d(settings, agents[i], &[endpoints[i], endpoints[1 - i]], 1.0 / 60.0,
-            None, Some((crowd[i], &crowd)), |_, _, _| Some((0, 0.0))));
+        let configured = crowd.map(NavAvoidanceParticipant3D::from);
+        agents = std::array::from_fn(|i| {
+            let path = [endpoints[i], endpoints[1 - i]];
+            let sample = |point, poly, _| flat_ground(point, poly);
+            let original = step_nav_ground_with_avoidance_3d(settings, agents[i], &path, 1.0 / 60.0, None, Some((crowd[i], &crowd)), sample);
+            let next = step_nav_ground_with_configured_avoidance_3d(settings, agents[i], &path, 1.0 / 60.0, None, Some((configured[i], &configured)), sample);
+            assert_eq!(next, original);
+            next
+        });
         min_separation = min_separation.min(agents[0].position.distance(agents[1].position));
         side_step = side_step.max(agents[0].position.z.abs());
     }
     assert!(min_separation >= 0.98, "minimum separation {min_separation}");
     assert!(side_step > 0.25, "lateral detour {side_step}");
     assert!(agents.iter().all(|agent| agent.state == AgentState::Arrived), "{agents:?}");
+}
+
+#[test]
+fn configured_avoidance_respects_priority_prediction_and_neighbor_order() {
+    let body = NavAvoidanceAgent3D { id: 10, position: Vec3::ZERO, velocity: Vec3::X, radius: 0.5, height: 2.0, reciprocal: true };
+    let mut agent = NavAvoidanceParticipant3D::from(body);
+    let mut opponent = NavAvoidanceParticipant3D::from(NavAvoidanceAgent3D { id: 1, position: Vec3::X * 2.0, velocity: Vec3::NEG_X, ..body });
+    opponent.settings.priority = 100;
+    let steer = |agent, neighbors: &[NavAvoidanceParticipant3D]| avoidance::velocity(agent, neighbors.iter().copied(), Vec2::X, 1.0, 1.0 / 60.0);
+    agent.settings.priority = 0;
+    assert_eq!(steer(agent, &[opponent]), Vec2::X);
+    agent.settings.priority = 100;
+    assert!(steer(agent, &[opponent]).distance_squared(Vec2::X) > 0.01);
+
+    opponent.agent.reciprocal = false;
+    agent.settings.prediction_time = 0.1;
+    assert_eq!(steer(agent, &[opponent]), Vec2::X);
+    agent.settings.prediction_time = 2.0;
+    let steer_front = steer(agent, &[opponent]);
+    assert!(steer_front.distance_squared(Vec2::X) > 0.01);
+    let mut rear = opponent;
+    rear.agent.id = 2;
+    rear.agent.position = Vec3::NEG_X * 2.0;
+    agent.settings.neighbor_limit = Some(1);
+    assert_eq!(steer(agent, &[rear, opponent]), steer_front);
+    assert_eq!(steer(agent, &[opponent, rear]), steer_front);
+    rear.agent.position = Vec3::NEG_X * 1.5;
+    assert_eq!(steer(agent, &[opponent, rear]), steer(agent, &[rear]));
 }
 
 fn moving(position: Vec3) -> NavAgentStep3D {

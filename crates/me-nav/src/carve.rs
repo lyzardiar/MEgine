@@ -113,9 +113,10 @@ impl NavCarveSettings3D {
 /// Deterministically carves all valid `carve == true` obstacles out of `base`.
 /// Input order does not affect the result; obstacles are applied in ascending `id` order.
 pub fn carve_baked_navmesh_3d(base: &BakedNavMesh3D, obstacles: &[NavCarveObstacle3D]) -> BakedNavMesh3D {
-    if base.polygons.is_empty() {
-        return base.clone();
-    }
+    carve_with_sources(base, obstacles).0
+}
+
+fn carve_with_sources(base: &BakedNavMesh3D, obstacles: &[NavCarveObstacle3D]) -> (BakedNavMesh3D, Vec<usize>) {
     let mut canonical = BTreeMap::new();
     for &obs in obstacles {
         if obs.carve && obs.shape.is_valid() {
@@ -126,7 +127,7 @@ pub fn carve_baked_navmesh_3d(base: &BakedNavMesh3D, obstacles: &[NavCarveObstac
     }
     let footprints: Vec<_> = canonical.values().filter_map(|&shape| clip::build_footprint(shape, base.settings)).collect();
     if footprints.is_empty() {
-        return base.clone();
+        return (base.clone(), (0..base.polygons.len()).collect());
     }
     mesh::rebuild_mesh(base, &footprints)
 }
@@ -140,8 +141,9 @@ struct TrackedObstacle {
 /// Maintains an immutable base mesh and a throttled, deterministically carved runtime `NavMesh3D`.
 #[derive(Debug)]
 pub struct NavMeshCarver3D {
-    base: Arc<BakedNavMesh3D>,
+    base: NavMesh3D,
     runtime: NavMesh3D,
+    sources: Vec<usize>,
     settings: NavCarveSettings3D,
     tracked: BTreeMap<u64, TrackedObstacle>,
     revision: u64,
@@ -153,16 +155,32 @@ impl NavMeshCarver3D {
     }
 
     pub fn with_settings(base: Arc<BakedNavMesh3D>, settings: NavCarveSettings3D) -> Self {
-        let runtime = NavMesh3D::from_baked((*base).clone());
-        Self { base, runtime, settings: settings.sanitized(), tracked: BTreeMap::new(), revision: 0 }
+        Self::with_runtime_mesh(NavMesh3D::from_shared_baked(base), settings)
     }
 
-    pub fn base(&self) -> &BakedNavMesh3D { &self.base }
+    pub fn with_runtime_mesh(base: NavMesh3D, settings: NavCarveSettings3D) -> Self {
+        let runtime = base.clone();
+        let sources = (0..base.polygons().len()).collect();
+        Self { base, runtime, sources, settings: settings.sanitized(), tracked: BTreeMap::new(), revision: 0 }
+    }
+
+    pub fn base(&self) -> &BakedNavMesh3D { self.base.baked() }
     pub fn mesh(&self) -> &NavMesh3D { &self.runtime }
     pub fn revision(&self) -> u64 { self.revision }
     pub fn settings(&self) -> NavCarveSettings3D { self.settings }
     pub fn set_settings(&mut self, settings: NavCarveSettings3D) { self.settings = settings.sanitized(); }
     pub fn active_count(&self) -> usize { self.tracked.len() }
+
+    /// Changes a base polygon's area and updates its current fragments without re-carving.
+    pub fn set_base_polygon_area(&mut self, poly: u32, area: u8) -> bool {
+        let changed = self.base.polygon_area(poly) != Some(area);
+        if !self.base.set_polygon_area(poly, area) { return false; }
+        if changed {
+            self.apply_areas();
+            self.revision = self.revision.checked_add(1).expect("navmesh carve revision exhausted");
+        }
+        true
+    }
 
     pub fn active_obstacles(&self) -> impl Iterator<Item = NavCarveObstacle3D> + '_ {
         self.tracked.iter().map(|(&id, state)| NavCarveObstacle3D { id, carve: true, shape: state.committed })
@@ -215,14 +233,22 @@ impl NavMeshCarver3D {
     }
 
     fn rebuild(&mut self) {
-        let baked = if self.tracked.is_empty() {
-            (*self.base).clone()
+        if self.tracked.is_empty() {
+            self.runtime = self.base.clone();
+            self.sources = (0..self.base.polygons().len()).collect();
         } else {
             let list: Vec<_> = self.active_obstacles().collect();
-            carve_baked_navmesh_3d(&self.base, &list)
-        };
-        self.runtime = NavMesh3D::from_baked(baked);
+            let (baked, sources) = carve_with_sources(self.base.baked(), &list);
+            self.runtime = NavMesh3D::from_baked(baked);
+            self.sources = sources;
+            self.apply_areas();
+        }
         self.revision = self.revision.checked_add(1).expect("navmesh carve revision exhausted");
+    }
+
+    fn apply_areas(&mut self) {
+        let areas: Vec<_> = self.sources.iter().map(|&source| self.base.polygon_areas()[source]).collect();
+        assert!(self.runtime.set_polygon_areas(&areas), "carving must preserve source polygon areas");
     }
 }
 

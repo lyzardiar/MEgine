@@ -146,7 +146,7 @@ impl AnimatorLayer3D {
             if state.duration < 0.0 || !state.position.into_iter().chain([state.speed, state.duration, state.bob_amp, state.spin_deg]).all(f32::is_finite) {
                 return Err(format!("states[{index}] {:?}: invalid timing or transform field", state.name));
             }
-            if state.motion_2d.is_some() || state.blend_tree_1d.is_some() || state.blend_tree_2d_directional.is_some() {
+            if state.has_motion_2d() {
                 return Err(format!("states[{index}] {:?}: 3D layer cannot use 2D clips or blend trees", state.name));
             }
             state.validate_motion_3d(parameters).map_err(|error| format!("states[{index}] {:?}: {error}", state.name))?;
@@ -202,7 +202,7 @@ pub fn validate_layers_3d(base: &AnimatorController, layers: &[AnimatorLayer3D])
     if let Some(field) = base.incompatible_3d_extension() {
         return Err(format!("3D animator layers cannot use {field}"));
     }
-    if let Some(state) = base.states.iter().find(|s| s.motion_2d.is_some() || s.blend_tree_1d.is_some() || s.blend_tree_2d_directional.is_some()) {
+    if let Some(state) = base.states.iter().find(|state| state.has_motion_2d()) {
         return Err(format!("Base state {:?}: 3D animator layers cannot share a controller with 2D clips", state.name));
     }
     let mut names = BTreeSet::new();

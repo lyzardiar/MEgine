@@ -17,6 +17,7 @@ pub use anim2d::{
     TrackValue2D, TransitionBlend2D, WrapMode2D, shortest_angle_delta_deg,
 };
 pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointChannel, JointTrack, SkinBindPose3D, SkinPlayback3D, TimelinePlayer};
+pub use clip::{TimelineKeyCurve, TimelineKeyCurveEntry, TimelineKeyCurves};
 pub use clip::{AnimationLayer3D, AnimationLayers3D, AuthoredRigPlayback3D, AvatarMask, RootMotion3D, RootMotionDelta, additive_blend};
 pub use clip::{SkinAnimationEvents3D, SkinEvent3D, SkinPlaybackSet3D};
 pub use controller::{
@@ -24,7 +25,7 @@ pub use controller::{
     ANIMATION_TICKS_3D, AnimationEvent3D, BlendTree3D, ConditionOp, LayerBlendMode3D, ParamCondition, validate_layers_3d,
 };
 pub use skeleton::{Joint, JointPose, Skeleton, SkinMatrices, SkinMatrixGpu};
-pub use ik3d::TwoBoneIk3D;
+pub use ik3d::{AimConstraint3D, TwoBoneIk3D};
 
 use me_app::{App, Plugin, Stage, Time};
 use me_ecs::{DetectChangesMut, Entity, LocalTransform, Query, Res, SceneHierarchy, Without};
@@ -32,19 +33,19 @@ use me_ecs::{DetectChangesMut, Entity, LocalTransform, Query, Res, SceneHierarch
 pub fn update_animators_system(
     time: Res<Time>,
     hierarchy: SceneHierarchy,
-    mut q: Query<(Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimationLayers3D>, Option<&mut RootMotion3D>, Option<&TwoBoneIk3D>, Option<&mut LocalTransform>), Without<SkinPlayback3D>>,
+    mut q: Query<(Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimationLayers3D>, Option<&mut RootMotion3D>, Option<&TwoBoneIk3D>, Option<&AimConstraint3D>, Option<&mut LocalTransform>), Without<SkinPlayback3D>>,
 ) {
     let dt = time.delta_seconds;
     let mut rest = Vec::new();
-    for (entity, skeleton, mut animator, mut skin, mut layers, root, ik, transform) in &mut q {
+    for (entity, skeleton, mut animator, mut skin, mut layers, root, ik, aim, transform) in &mut q {
         if !hierarchy.is_active(entity) {
             clip::publish_root_motion(root, None, RootMotionDelta::default());
             continue;
         }
-        if animator.set_has_skin_modifiers(layers.is_some() || root.is_some() || ik.is_some()) {
+        if animator.set_has_skin_modifiers(layers.is_some() || root.is_some() || ik.is_some() || aim.is_some()) {
             let dt = f64::from(dt).max(0.0);
             let (_, delta) = animator.update_skin_playback(dt, None, root.as_deref().and_then(|root| root.source(skeleton)), skeleton);
-            animator.sample_skin_with_modifiers(skeleton, &mut skin, layers.as_deref_mut(), root.as_deref(), ik, dt);
+            animator.sample_skin_with_aim(skeleton, &mut skin, &[], layers.as_deref_mut(), root.as_deref(), ik, aim, dt);
             clip::publish_root_motion(root, transform, delta);
             continue;
         }
@@ -288,6 +289,7 @@ mod tests {
                     rotation_keys: vec![(0.0, Quat::IDENTITY), (1.0, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2))],
                     scale_keys: vec![(0.0, Vec3::ONE), (1.0, Vec3::splat(2.0))],
                     curve_mode: CurveInterpMode::Linear,
+                    key_curves: TimelineKeyCurves::default(),
                 },
             ))
             .id();

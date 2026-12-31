@@ -1,7 +1,6 @@
 use me_base::{Vec2, Vec3};
 
 const EPSILON: f32 = 1e-6;
-const TIME_HORIZON: f32 = 2.0;
 
 /// One agent's world-space foot, velocity and clearance at the start of a fixed step.
 #[derive(Clone, Copy, Debug)]
@@ -13,6 +12,49 @@ pub struct NavAvoidanceAgent3D {
     pub height: f32,
     /// Moving agents share responsibility. A stopped agent keeps its position.
     pub reciprocal: bool,
+}
+
+/// Runtime crowd options. A lower priority value yields less to reciprocal agents.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavAvoidanceSettings3D {
+    pub priority: u8,
+    pub prediction_time: f32,
+    /// Limits the nearest eligible neighbors considered. None keeps every eligible neighbor.
+    pub neighbor_limit: Option<u16>,
+}
+
+impl Default for NavAvoidanceSettings3D {
+    fn default() -> Self { Self { priority: 50, prediction_time: 2.0, neighbor_limit: None } }
+}
+
+impl NavAvoidanceSettings3D {
+    pub const MAX_PRIORITY: u8 = 100;
+    pub const PREDICTION_TIME: std::ops::RangeInclusive<f32> = 0.1..=10.0;
+    pub const NEIGHBOR_LIMIT: std::ops::RangeInclusive<u16> = 1..=256;
+
+    pub fn is_valid(self) -> bool {
+        self.priority <= Self::MAX_PRIORITY && Self::PREDICTION_TIME.contains(&self.prediction_time)
+            && self.neighbor_limit.is_none_or(|limit| Self::NEIGHBOR_LIMIT.contains(&limit))
+    }
+
+    pub(crate) fn validated(self) -> Self { if self.is_valid() { self } else { Self::default() } }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct NavAvoidanceParticipant3D {
+    pub agent: NavAvoidanceAgent3D,
+    pub settings: NavAvoidanceSettings3D,
+}
+
+impl From<NavAvoidanceAgent3D> for NavAvoidanceParticipant3D {
+    fn from(agent: NavAvoidanceAgent3D) -> Self { Self { agent, settings: NavAvoidanceSettings3D::default() } }
+}
+
+struct Candidate {
+    id: u64,
+    distance: f32,
+    line: Line,
+    head_on_share: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -28,28 +70,28 @@ impl Line {
 }
 
 /// Projects the preferred XZ velocity into ORCA's reciprocal collision constraints.
-pub(crate) fn velocity(agent: NavAvoidanceAgent3D, neighbors: &[NavAvoidanceAgent3D], preferred: Vec2, speed: f32, dt: f32) -> Vec2 {
+pub(crate) fn velocity(participant: NavAvoidanceParticipant3D, neighbors: impl Iterator<Item = NavAvoidanceParticipant3D>, preferred: Vec2, speed: f32, dt: f32) -> Vec2 {
+    let NavAvoidanceParticipant3D { agent, settings } = participant;
     if preferred == Vec2::ZERO || speed <= 0.0 || agent.radius <= 0.0 { return preferred; }
+    let settings = settings.validated();
+    let horizon = settings.prediction_time;
     let current = xz(agent.velocity);
     let heading = preferred.normalize();
-    let mut lines = Vec::new();
-    let mut prefer_right = false;
-    for &other in neighbors {
+    let candidates = neighbors.filter_map(|participant| {
+        let other = participant.agent;
         if other.id == agent.id || other.radius <= 0.0 || agent.position.y + agent.height <= other.position.y || other.position.y + other.height <= agent.position.y {
-            continue;
+            return None;
         }
         let offset = xz(other.position - agent.position);
         let other_velocity = if other.reciprocal { xz(other.velocity) } else { Vec2::ZERO };
         let relative_velocity = current - other_velocity;
         let distance = offset.length_squared();
         let radius = agent.radius + other.radius;
-        let reach = radius + (speed + other_velocity.length()) * TIME_HORIZON;
-        if !offset.is_finite() || !relative_velocity.is_finite() || distance > reach * reach { continue; }
+        let reach = radius + (speed + other_velocity.length()) * horizon;
+        if !offset.is_finite() || !relative_velocity.is_finite() || distance > reach * reach { return None; }
         let radius_squared = radius * radius;
-        // Break exact head-on symmetry before the agents come to a standstill.
-        prefer_right |= offset.dot(heading) > 0.0 && offset.perp_dot(heading).abs() < radius * 0.25 && other_velocity.dot(heading) <= EPSILON;
         let future = distance > radius_squared;
-        let inverse_time = if future { TIME_HORIZON.recip() } else { dt.recip() };
+        let inverse_time = if future { horizon.recip() } else { dt.recip() };
         let w = relative_velocity - offset * inverse_time;
         let projection = w.dot(offset);
         let (direction, correction) = if future && !(projection < 0.0 && projection * projection > radius_squared * w.length_squared()) {
@@ -61,11 +103,34 @@ pub(crate) fn velocity(agent: NavAvoidanceAgent3D, neighbors: &[NavAvoidanceAgen
             let normal = if w.length_squared() > EPSILON * EPSILON { w.normalize() } else if agent.id < other.id { Vec2::X } else { Vec2::NEG_X };
             (-normal.perp(), normal * (radius * inverse_time - w.length()))
         };
-        let share = if other.reciprocal { 0.5 } else { 1.0 };
-        lines.push(Line { point: current + correction * share, direction });
-    }
+        let share = if other.reciprocal {
+            let delta = f32::from(settings.priority) - f32::from(participant.settings.validated().priority);
+            0.5 + delta / (2.0 * f32::from(NavAvoidanceSettings3D::MAX_PRIORITY))
+        } else { 1.0 };
+        // Break exact head-on symmetry before the agents come to a standstill.
+        let head_on = offset.dot(heading) > 0.0 && offset.perp_dot(heading).abs() < radius * 0.25 && other_velocity.dot(heading) <= EPSILON;
+        let head_on_share = if head_on { (share * 2.0).min(1.0) } else { 0.0 };
+        Some(Candidate { id: other.id, distance, line: Line { point: current + correction * share, direction }, head_on_share })
+    });
+    let mut lateral_bias = 0.0_f32;
+    let mut lines = Vec::new();
+    let mut accumulate = |candidate: Candidate| {
+        lateral_bias = lateral_bias.max(candidate.head_on_share);
+        lines.push(candidate.line);
+    };
+    if let Some(limit) = settings.neighbor_limit {
+        let mut nearest: Vec<_> = candidates.collect();
+        let key = |a: &Candidate, b: &Candidate| a.distance.total_cmp(&b.distance).then_with(|| a.id.cmp(&b.id));
+        let limit = usize::from(limit);
+        if nearest.len() > limit {
+            nearest.select_nth_unstable_by(limit, key);
+            nearest.truncate(limit);
+        }
+        nearest.sort_unstable_by(key);
+        nearest.into_iter().for_each(&mut accumulate);
+    } else { candidates.for_each(&mut accumulate); }
     if lines.is_empty() { return preferred; }
-    let preferred = if prefer_right { preferred - heading.perp() * (preferred.length() * 0.2) } else { preferred };
+    let preferred = if lateral_bias != 0.0 { preferred - heading.perp() * (preferred.length() * 0.2 * lateral_bias) } else { preferred };
     let (mut result, solved) = solve(&lines, speed, preferred, false);
     if solved == lines.len() { return result; }
 

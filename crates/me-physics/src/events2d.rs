@@ -34,26 +34,87 @@ pub struct TriggerEvent2D {
     pub other: Entity,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PhysicsEvent2D {
+    Collision(CollisionEvent2D),
+    Trigger(TriggerEvent2D),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct EventBatch {
+    collisions: usize,
+    triggers: usize,
+    reclassified_collisions: usize,
+    reclassified_triggers: usize,
+}
+
 #[derive(Resource, Clone, Default, Debug)]
 pub struct PhysicsEvents2D {
     pub collisions: Vec<CollisionEvent2D>,
     pub triggers: Vec<TriggerEvent2D>,
+    batches: Vec<EventBatch>,
+    #[cfg(feature = "physics-2d")]
+    reclassified_collisions: std::ops::Range<usize>,
+    #[cfg(feature = "physics-2d")]
+    reclassified_triggers: std::ops::Range<usize>,
 }
 
 impl PhysicsEvents2D {
     pub fn clear(&mut self) {
         self.collisions.clear();
         self.triggers.clear();
+        self.batches.clear();
+    }
+
+    /// Read fixed-substep batches in publication order, with old classifications closed first.
+    pub fn ordered_since(&self, collisions: usize, triggers: usize) -> impl Iterator<Item = PhysicsEvent2D> + '_ {
+        fn unread<T>(events: &[T], start: usize, end: usize, cursor: usize) -> &[T] {
+            let end = end.min(events.len());
+            &events[start.max(cursor).min(end)..end]
+        }
+        let end = EventBatch { collisions: self.collisions.len(), triggers: self.triggers.len(), ..Default::default() };
+        let first = self.batches.partition_point(|batch| batch.collisions <= collisions && batch.triggers <= triggers);
+        let previous = first.checked_sub(1).map(|i| self.batches[i]).unwrap_or_default();
+        self.batches[first..].iter().copied().chain(std::iter::once(end)).scan(previous, move |start, end| {
+            let collision_exits = start.collisions + end.reclassified_collisions;
+            let trigger_exits = start.triggers + end.reclassified_triggers;
+            let collision_events = |start, end| unread(&self.collisions, start, end, collisions).iter().copied().map(PhysicsEvent2D::Collision);
+            let trigger_events = |start, end| unread(&self.triggers, start, end, triggers).iter().copied().map(PhysicsEvent2D::Trigger);
+            let batch = trigger_events(start.triggers, trigger_exits).chain(collision_events(start.collisions, collision_exits))
+                .chain(trigger_events(trigger_exits, end.triggers)).chain(collision_events(collision_exits, end.collisions));
+            *start = end;
+            Some(batch)
+        }).flatten()
     }
 
     #[cfg(feature = "physics-2d")]
     pub(crate) fn sort(&mut self, orders: &HashMap<Entity, u32>) {
-        me_base::sort::sort_by_key(&mut self.collisions, |e| (e.kind, order_key(orders, e.entity_a), order_key(orders, e.entity_b)));
-        me_base::sort::sort_by_key(&mut self.triggers, |e| (e.kind, order_key(orders, e.sensor), order_key(orders, e.other)));
+        fn sort_events<T, K: Ord>(events: &mut [T], reclassified: &std::ops::Range<usize>, key: impl Fn(&T) -> K) {
+            let count = reclassified.len();
+            if count != 0 { events[..reclassified.end].rotate_right(count); }
+            let (exits, other) = events.split_at_mut(count);
+            me_base::sort::sort_by_key(exits, &key);
+            me_base::sort::sort_by_key(other, key);
+        }
+        sort_events(&mut self.collisions, &self.reclassified_collisions, |e| (e.kind, order_key(orders, e.entity_a), order_key(orders, e.entity_b)));
+        sort_events(&mut self.triggers, &self.reclassified_triggers, |e| (e.kind, order_key(orders, e.sensor), order_key(orders, e.other)));
+        if !self.collisions.is_empty() || !self.triggers.is_empty() {
+            self.batches.push(EventBatch { collisions: self.collisions.len(), triggers: self.triggers.len(),
+                reclassified_collisions: self.reclassified_collisions.len(), reclassified_triggers: self.reclassified_triggers.len() });
+        }
     }
 
     #[cfg(feature = "physics-2d")]
     pub(crate) fn append(&mut self, mut events: Self) {
+        if events.batches.is_empty() { return; }
+        let last = self.batches.last().copied().unwrap_or_default();
+        let (collisions, triggers) = (self.collisions.len(), self.triggers.len());
+        if collisions != last.collisions || triggers != last.triggers {
+            self.batches.push(EventBatch { collisions, triggers, ..Default::default() });
+        }
+        self.batches.extend(events.batches.into_iter().map(|batch| EventBatch {
+            collisions: collisions + batch.collisions, triggers: triggers + batch.triggers, ..batch
+        }));
         self.collisions.append(&mut events.collisions);
         self.triggers.append(&mut events.triggers);
     }
@@ -259,6 +320,7 @@ impl Overlaps {
         &mut self, changed: &HashSet<ColliderHandle>, owners: &HashMap<ColliderHandle, ColliderOwner>,
         orders: &HashMap<Entity, u32>, events: &mut PhysicsEvents2D,
     ) -> Vec<ColliderPair> {
+        let (collision_start, trigger_start) = (events.collisions.len(), events.triggers.len());
         let candidates: HashSet<_> = changed.iter().flat_map(|&handle| {
             self.neighbors.get(&handle).into_iter().flatten().map(move |&other| pair_key(handle, other))
         }).collect();
@@ -278,6 +340,8 @@ impl Overlaps {
                 }
             }
         }
+        events.reclassified_collisions = collision_start..events.collisions.len();
+        events.reclassified_triggers = trigger_start..events.triggers.len();
         intersections
     }
 

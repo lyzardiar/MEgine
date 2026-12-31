@@ -28,6 +28,32 @@ fn physics_mut(app: &mut App) -> me_ecs::Mut<'_, PhysicsWorld3D> {
     app.world.resource_mut()
 }
 
+#[test]
+fn layer_matrix_filters_new_and_running_ragdoll_bones() {
+    let mut app = app_with_floor();
+    let sources = humanoid_chain_sources();
+    let definition = build_ragdoll_definition(&sources, &RagdollBuildConfig { collision_layer: 31, collision_mask: 1, ..Default::default() }).unwrap();
+    let poses = initial_world_poses(&sources, &definition, Vec3::ZERO);
+    let mut matrix = PhysicsLayerMatrix::default();
+    matrix.layers_3d[31] &= !1;
+    matrix.layers_3d[0] &= !(1 << 31);
+    app.world.insert_resource(matrix);
+    sync_bodies_and_colliders_3d(&mut app.world);
+
+    let ragdoll = physics_mut(&mut app).create_ragdoll(definition).unwrap();
+    physics_mut(&mut app).enable_ragdoll(ragdoll, &poses, &[]).unwrap();
+    let body = physics(&app).ragdoll_body_handle(ragdoll, 0).unwrap();
+    let collider = physics(&app).rigid_body_set[body].colliders()[0];
+    assert_eq!(physics(&app).collider_set[collider].collision_groups().filter.bits(), 0);
+
+    app.world.insert_resource(PhysicsLayerMatrix::default());
+    sync_bodies_and_colliders_3d(&mut app.world);
+    assert_eq!(physics(&app).rigid_body_set[body].colliders(), [collider]);
+    let groups = physics(&app).collider_set[collider].collision_groups();
+    assert_eq!(groups.memberships.bits(), 1 << 31);
+    assert_eq!(groups.filter.bits(), 1);
+}
+
 fn humanoid_chain_sources() -> Vec<RagdollBoneSource> {
     let mut pelvis = RagdollBoneSource::new(
         "pelvis",

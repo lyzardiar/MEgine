@@ -4,7 +4,7 @@ use me_base::Vec3;
 
 use super::*;
 use crate::{
-    MAX_VERTS_PER_POLY, NavBakeSettings3D, NavMeshArchiveV1, NavPathStatus3D, NavQueryOptions3D,
+    MAX_VERTS_PER_POLY, NavAreaFilter3D, NavBakeSettings3D, NavMeshArchiveV1, NavPathStatus3D, NavQueryOptions3D,
     polymesh::add_face,
 };
 
@@ -82,6 +82,25 @@ fn clip_box_inside_single_polygon_preserves_area_and_adjacency() {
     assert_eq!(carved.island_count, 1);
     let mesh = NavMesh3D::from_baked(carved);
     assert!(mesh.project_point(Vec3::new(5.0, 0.0, 5.0), [0.1, 1.0, 0.1]).is_none());
+}
+
+#[test]
+fn area_filter_tracks_carved_fragments_and_updated_source_areas() {
+    let mut base = NavMesh3D::from_baked(grid_baked(2, 1, 10.0, |_, _| 0.0));
+    assert!(base.set_polygon_areas(&[7, 11]));
+    let mut carver = NavMeshCarver3D::with_runtime_mesh(base, NavCarveSettings3D::default());
+    let obstacle = box_obs(1, [9.5, 0.5, 5.0], [1.0, 0.5, 1.0], 0.0);
+    assert!(carver.update(&[obstacle], 0.0));
+    assert!(carver.mesh().polygons().len() > 2);
+    for (poly, area) in carver.mesh().polygons().iter().zip(carver.mesh().polygon_areas()) {
+        assert_eq!(*area, if poly.aabb_max[0] <= 10.0 { 7 } else { 11 });
+    }
+    assert!(carver.set_base_polygon_area(0, 31));
+    let point = Vec3::new(5.0, 0.0, 5.0);
+    assert!(carver.mesh().project_point_filtered(point, [0.01; 3], &NavAreaFilter3D::new(1 << 31)).is_some());
+    assert!(carver.mesh().project_point_filtered(point, [0.01; 3], &NavAreaFilter3D::new(1 << 7)).is_none());
+    assert!(carver.update(&[], 0.0));
+    assert_eq!(carver.mesh().polygon_areas(), [31, 11]);
 }
 
 #[test]

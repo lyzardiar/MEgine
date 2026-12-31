@@ -227,6 +227,7 @@ impl PhysicsWorld2D {
             let intersections = self.overlaps.reclassify_sensors(&self.changed_sensors, &self.collider_to_entity, &self.orders, events);
             self.changed_sensors.clear();
             let collector = EventCollector::default();
+            let script_forces = self.begin_script_forces(dt);
             let hooks = SolverHooks { one_way: OneWayHooks { state: &self.one_way, owners: &self.collider_to_entity, dt },
                 polygons: &self.polygon_colliders, composites: &self.composite_colliders, edges: &self.edge_colliders,
                 surface_effectors: &self.surface_effectors, relative_blocked: &self.relative_joints.blocked_contacts,
@@ -234,6 +235,7 @@ impl PhysicsWorld2D {
             self.physics_pipeline.step(self.gravity, &self.integration_parameters, &mut self.island_manager, &mut self.broad_phase,
                 &mut self.narrow_phase, &mut self.rigid_body_set, &mut self.collider_set, &mut self.impulse_joint_set,
                 &mut self.multibody_joint_set, &mut self.soft_body_set, &mut self.ccd_solver, &hooks, &collector);
+            self.end_script_forces(script_forces);
             self.advance_pass_through(dt);
             collector.restore_intersections(&self.narrow_phase, intersections);
             if !self.joints.suppressed_overlaps.is_empty() {

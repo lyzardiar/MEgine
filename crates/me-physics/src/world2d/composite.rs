@@ -154,9 +154,11 @@ impl PhysicsWorld2D {
             let sources = group_sources.remove(&group).unwrap_or_default();
             let mut entry = previous.remove(&group).unwrap_or_default();
             let prior_issue = entry.issue;
-            let layer = 1 << world.get::<SceneLayer>(group).map_or(0, |layer| layer.0.min(31));
-            let surface = Surface::composite(config, layer);
-            self.sync_composite_group(world, events, group, &mut entry, &sources, issue, surface, layer);
+            let layer = world.get::<SceneLayer>(group).map_or(0, |layer| layer.0.min(31));
+            let membership = 1 << layer;
+            let layer_mask = world.get_resource::<crate::PhysicsLayerMatrix>().map_or(u32::MAX, |matrix| matrix.layers_2d[usize::from(layer)]);
+            let surface = Surface::composite(config, membership).with_layer_mask(layer_mask);
+            self.sync_composite_group(world, events, group, &mut entry, &sources, issue, surface, membership);
             for source in sources {
                 statuses.insert(source.member, match entry.issue {
                     Some(issue) => fallback(Some(group), issue),
@@ -237,10 +239,16 @@ impl PhysicsWorld2D {
             }
         }
         if entry.surface != Some(surface) && let Some(snapshot) = &entry.snapshot {
+            let mut wake = Vec::new();
             for &handle in &snapshot.handles {
-                surface.apply(&mut self.collider_set[handle]);
+                let collider = &mut self.collider_set[handle];
+                let groups_dirty = surface.groups() != collider.collision_groups();
+                if surface.apply(collider) || groups_dirty { self.collect_contact_wakeups(handle, &mut wake); }
                 self.collider_to_entity.get_mut(&handle).unwrap().group = layer;
             }
+            me_base::sort::sort_unstable_by_key(&mut wake, |handle| handle.into_raw_parts());
+            wake.dedup();
+            for body in wake { self.island_manager.wake_up(&mut self.rigid_body_set, body, true); }
             entry.surface = Some(surface);
         }
     }

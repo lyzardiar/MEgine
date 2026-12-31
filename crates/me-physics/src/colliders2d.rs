@@ -49,7 +49,12 @@ impl Surface {
         }
     }
 
-    fn groups(self) -> InteractionGroups {
+    pub(crate) fn with_layer_mask(mut self, mask: u32) -> Self {
+        self.mask &= mask;
+        self
+    }
+
+    pub(crate) fn groups(self) -> InteractionGroups {
         InteractionGroups::new(Group::from_bits_retain(self.group), Group::from_bits_retain(self.mask), InteractionTestMode::And)
     }
 

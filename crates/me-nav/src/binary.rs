@@ -1,6 +1,9 @@
 use crate::{BakedNavMesh3D, NavBakeSettings3D, NavPoly3D, NavSpatialGrid3D, MAX_VERTS_PER_POLY};
 use rkyv::{rancor::Error, util::AlignedVec};
 
+mod areas;
+pub use areas::{decode_navmesh_with_areas, encode_navmesh_with_areas};
+
 pub const NAVMESH_BIN_MAGIC: &[u8; 8] = b"MENAVM01";
 pub const NAVMESH_BIN_SCHEMA_VERSION: u32 = 1;
 const HEADER_LEN: usize = 40;

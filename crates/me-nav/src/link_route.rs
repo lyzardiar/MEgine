@@ -2,7 +2,7 @@ use std::{cmp::Reverse, collections::{BinaryHeap, HashMap}};
 
 use me_base::Vec3;
 
-use super::{MAX_PATH_WAYPOINTS, NavMesh3D, NavPathResult3D, NavPathStatus3D, Obstacles, SurfacePoint, flat_path, geometry::distance_squared};
+use super::{MAX_PATH_WAYPOINTS, NavAreaFilter3D, NavMesh3D, NavPathResult3D, NavPathStatus3D, Obstacles, SurfacePoint, flat_path, geometry::distance_squared};
 
 pub use me_base::nav_types::NavLinkDirection3D;
 
@@ -36,7 +36,11 @@ pub struct NavLinkSpan3D {
 
 impl NavMesh3D {
     pub fn project_point(&self, point: Vec3, extents: [f32; 3]) -> Option<NavProjection3D> {
-        let hit = self.project(point, Self::query_extent(extents))?;
+        self.project_point_filtered(point, extents, &NavAreaFilter3D::DEFAULT)
+    }
+
+    pub fn project_point_filtered(&self, point: Vec3, extents: [f32; 3], filter: &NavAreaFilter3D) -> Option<NavProjection3D> {
+        let hit = self.project_filtered(point, Self::query_extent(extents), filter)?;
         Some(NavProjection3D { poly_id: hit.poly, island_id: self.polygons()[hit.poly as usize].island_id, position: hit.position })
     }
 }
@@ -49,18 +53,34 @@ type EdgeKey = (EdgeKind, usize, usize);
 
 #[derive(Clone, Default, Eq, Ord, PartialEq, PartialOrd)]
 struct Label {
-    cost: u128,
+    distance_units: u128,
+    weighted_cost_bits: u64,
     hops: usize,
     edges: Vec<EdgeKey>,
 }
 
-fn quantize(cost: f64) -> u64 { (cost * 1_000_000.0).round() as u64 }
+impl Label {
+    fn add_cost(&mut self, cost: f64, filtered: bool) {
+        if filtered { self.weighted_cost_bits = (f64::from_bits(self.weighted_cost_bits) + cost).to_bits(); }
+        else { self.distance_units += u128::from(cost as u64); }
+    }
+}
 
-pub(super) fn find(mesh: &NavMesh3D, start: SurfacePoint, mut end: SurfacePoint, allow_partial: bool, links: &[NavLinkEdge3D], obstacles: &Obstacles) -> NavPathResult3D {
+fn quantize(cost: f64) -> f64 { (cost * 1_000_000.0).round() }
+
+fn path_cost(path: &[SurfacePoint]) -> f64 {
+    quantize(path.windows(2).map(|p| distance_squared(p[0].position, p[1].position).sqrt()).sum())
+}
+
+pub(super) fn find(mesh: &NavMesh3D, start: SurfacePoint, mut end: SurfacePoint, allow_partial: bool, links: &[NavLinkEdge3D], obstacles: &Obstacles, filter: &NavAreaFilter3D) -> NavPathResult3D {
     use NavPathStatus3D::*;
     let start_poly = Some(start.poly);
     let island = |poly: u32| mesh.polygons()[poly as usize].island_id;
-    let mut links: Vec<_> = links.iter().copied().filter(|link| obstacles.clear(link.entry.position, link.exit.position)).collect();
+    let filtered = *filter != NavAreaFilter3D::DEFAULT;
+    let mut links: Vec<_> = links.iter().copied().filter(|link| {
+        link.cost_multiplier.is_finite() && link.cost_multiplier > 0.0 && mesh.valid_projection(link.entry, filter)
+            && mesh.valid_projection(link.exit, filter) && obstacles.clear(link.entry.position, link.exit.position)
+    }).collect();
     links.sort_unstable_by_key(|link| (link.link_id, link.direction));
     let count = links.len();
     let target = count * 2 + 1;
@@ -77,7 +97,7 @@ pub(super) fn find(mesh: &NavMesh3D, start: SurfacePoint, mut end: SurfacePoint,
     }
     let projected_goal = end.position;
     let mut status = Complete;
-    if !reachable.contains(&island(end.poly)) {
+    if !filtered && !reachable.contains(&island(end.poly)) {
         if !allow_partial { return NavPathResult3D::failure(Unreachable, start_poly); }
         let Some(hit) = mesh.nearest_on_islands(projected_goal, |id| reachable.contains(&id)) else { return NavPathResult3D::failure(Unreachable, start_poly); };
         end = hit;
@@ -93,9 +113,9 @@ pub(super) fn find(mesh: &NavMesh3D, start: SurfacePoint, mut end: SurfacePoint,
     while let Some(Reverse((label, source))) = queue.pop() {
         if labels[source].as_ref() != Some(&label) { continue; }
         if source == target { break; }
-        let mut relax = |dest: usize, kind: EdgeKind, cost: u64, path: Vec<SurfacePoint>| {
+        let mut relax = |dest: usize, kind: EdgeKind, cost: f64, path: Vec<SurfacePoint>| {
             let mut next = label.clone();
-            next.cost += u128::from(cost);
+            next.add_cost(cost, filtered);
             next.hops += 1;
             next.edges.push((kind, source, dest));
             if labels[dest].as_ref().is_none_or(|best| &next < best) {
@@ -107,28 +127,37 @@ pub(super) fn find(mesh: &NavMesh3D, start: SurfacePoint, mut end: SurfacePoint,
         if (1..=count).contains(&source) {
             let link = links[source - 1];
             let length = distance_squared(link.entry.position, link.exit.position).sqrt();
-            relax(source + count, EdgeKind::Link, quantize(length * f64::from(link.cost_multiplier)).max(1), Vec::new());
+            let cost = length * f64::from(link.cost_multiplier);
+            relax(source + count, EdgeKind::Link, if filtered { cost } else { quantize(cost).max(1.0) }, Vec::new());
             continue;
         }
         let from = if source == 0 { start } else { links[source - count - 1].exit.into() };
         for &dest in additions.get(&island(from.poly)).into_iter().flatten() {
             let to = if dest == target { end } else { links[dest - 1].entry.into() };
-            if let Some(path) = mesh.ground_path(from, to, obstacles) {
-                let cost = path.windows(2).map(|p| distance_squared(p[0].position, p[1].position).sqrt()).sum();
-                relax(dest, EdgeKind::Ground, quantize(cost), path);
+            if filtered {
+                if let Some(route) = obstacles.route_filtered(mesh, from, to, false, filter) { relax(dest, EdgeKind::Ground, route.cost, route.points); }
+            } else if let Some(path) = mesh.ground_path(from, to, obstacles) {
+                relax(dest, EdgeKind::Ground, path_cost(&path), path);
             }
         }
     }
 
-    if labels[target].is_none() && allow_partial && !obstacles.is_empty() {
+    if labels[target].is_none() && allow_partial && (filtered || !obstacles.is_empty()) {
         let mut best_distance = f64::INFINITY;
         for source in std::iter::once(0).chain(count + 1..target) {
             let Some(mut label) = labels[source].clone() else { continue; };
             let from = if source == 0 { start } else { links[source - count - 1].exit.into() };
             let goal = SurfacePoint { position: projected_goal, ..end };
-            let Some(path) = obstacles.route(mesh, from, goal, true) else { continue; };
+            let (path, cost) = if filtered {
+                let Some(route) = obstacles.route_filtered(mesh, from, goal, true, filter) else { continue; };
+                (route.points, route.cost)
+            } else {
+                let Some(path) = obstacles.route(mesh, from, goal, true) else { continue; };
+                let cost = path_cost(&path);
+                (path, cost)
+            };
             let distance = distance_squared(path.last().unwrap().position, projected_goal);
-            label.cost += u128::from(quantize(path.windows(2).map(|p| distance_squared(p[0].position, p[1].position).sqrt()).sum()));
+            label.add_cost(cost, filtered);
             label.hops += 1;
             label.edges.push((EdgeKind::Ground, source, target));
             if distance < best_distance || distance == best_distance && labels[target].as_ref().is_none_or(|best| &label < best) {
@@ -147,7 +176,7 @@ pub(super) fn find(mesh: &NavMesh3D, start: SurfacePoint, mut end: SurfacePoint,
         match kind {
             EdgeKind::Ground => {
                 let mut path = std::mem::take(&mut incoming[dest]);
-                if dest == target && status == Partial && points.len() + path.len() - 1 < MAX_PATH_WAYPOINTS
+                if !filtered && dest == target && status == Partial && points.len() + path.len() - 1 < MAX_PATH_WAYPOINTS
                     && path.first().is_some_and(|from| from.poly != end.poly) {
                     flat_path::align_boundary_approach(mesh, &mut path, projected_goal, |a, b| obstacles.clear(a, b));
                 }

@@ -1,8 +1,47 @@
-//! Analytic two-bone skin IK in skeleton model space.
+//! Skeletal constraints in model space.
 
 use crate::{JointPose, Skeleton, skeleton::{normalize_joint_rotation, slerp_joint_rotation}};
 use me_base::{Mat4, Quat, Vec3};
 use me_ecs::{Component, bevy_ecs};
+
+/// A temporary aim constraint on one joint of the entity's current skeleton.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct AimConstraint3D {
+    pub joint: usize,
+    pub local_axis: Vec3,
+    pub target: Vec3,
+    pub weight: f32,
+}
+
+impl AimConstraint3D {
+    /// Preserves the sampled translation and scale while aiming the joint's local axis at a model-space point.
+    pub fn solve(&self, skeleton: &Skeleton, poses: &mut [JointPose]) -> bool {
+        let weight = self.weight.clamp(0.0, 1.0);
+        if !self.weight.is_finite() || weight == 0.0 { return false; }
+        let Some(pose) = poses.get(self.joint).copied() else { return false; };
+        let Some(parent_model) = joint_parent_model(skeleton, poses, self.joint) else { return false; };
+        let determinant = parent_model.determinant();
+        if !determinant.is_finite() || determinant == 0.0 { return false; }
+        let rotation = normalize_joint_rotation(pose.rotation);
+        let model_offset = self.target - parent_model.transform_point3(pose.translation);
+        let target = parent_model.inverse().transform_vector3(model_offset);
+        let axis = pose.scale * self.local_axis;
+        let (Some(from), Some(to)) = (axis.try_normalize().map(|axis| rotation * axis), target.try_normalize()) else { return false; };
+        let aimed = Quat::from_rotation_arc(from, to) * rotation;
+        poses[self.joint].rotation = slerp_joint_rotation(rotation, aimed, weight);
+        true
+    }
+}
+
+fn joint_parent_model(skeleton: &Skeleton, poses: &[JointPose], mut joint: usize) -> Option<Mat4> {
+    let mut model = Mat4::IDENTITY;
+    while let Some(parent) = skeleton.joints.get(joint)?.parent {
+        if parent >= joint { return None; }
+        model = poses.get(parent)?.to_mat4() * model;
+        joint = parent;
+    }
+    Some(model)
+}
 
 /// Rotates a direct three-joint chain toward a model-space target and bend pole.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -27,13 +66,7 @@ impl TwoBoneIk3D {
         let [a, b, c] = [poses[root], poses[mid], poses[tip]];
         if !uniform_positive(a.scale) || !uniform_positive(b.scale) { return false; }
 
-        let mut parent_model = Mat4::IDENTITY;
-        let mut index = root;
-        while let Some(parent) = skeleton.joints[index].parent {
-            if parent >= index { return false; }
-            parent_model = poses[parent].to_mat4() * parent_model;
-            index = parent;
-        }
+        let Some(parent_model) = joint_parent_model(skeleton, poses, root) else { return false; };
         let determinant = parent_model.determinant();
         if !determinant.is_finite() || determinant == 0.0 { return false; }
         let inv_parent = parent_model.inverse();
@@ -63,3 +96,28 @@ impl TwoBoneIk3D {
 }
 
 fn uniform_positive(scale: Vec3) -> bool { scale.is_finite() && scale.x > 0.0 && scale.abs_diff_eq(Vec3::splat(scale.x), scale.x * 1e-5) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Joint, SkinMatrices};
+
+    #[test]
+    fn aim_3d_uses_the_scaled_joint_axis_under_a_transformed_parent() {
+        let parent = JointPose { translation: Vec3::X, rotation: Quat::from_rotation_z(0.4), scale: Vec3::new(2.0, 3.0, 4.0) };
+        let child = JointPose { translation: Vec3::Y, scale: Vec3::new(1.0, 2.0, 3.0), ..Default::default() };
+        let mut poses = [parent, child];
+        let skeleton = Skeleton { joints: poses.iter().enumerate().map(|(index, &rest_pose)| Joint {
+            name: index.to_string(), parent: index.checked_sub(1), rest_pose, inverse_bind_matrix: Mat4::IDENTITY,
+        }).collect() };
+        let origin = parent.to_mat4().transform_point3(child.translation);
+        let aim = AimConstraint3D { joint: 1, local_axis: Vec3::X + Vec3::Y, target: origin + Vec3::Z, weight: 1.0 };
+        assert!(aim.solve(&skeleton, &mut poses));
+        assert_eq!(poses[1].translation, child.translation);
+        assert_eq!(poses[1].scale, child.scale);
+        let mut skin = SkinMatrices::default();
+        skin.evaluate(&skeleton, &poses);
+        assert!(skin.model_space[1].transform_vector3(aim.local_axis).normalize().abs_diff_eq(Vec3::Z, 1e-5));
+        assert!(!AimConstraint3D { target: origin, ..aim }.solve(&skeleton, &mut poses));
+    }
+}

@@ -12,12 +12,15 @@ mod skin_blend;
 mod skin_events;
 mod skin_layers;
 mod skin_playback;
+mod timeline_curves;
+mod timeline_key_offset;
 pub use avatar_mask::{AnimationLayer3D, AnimationLayers3D, AvatarMask};
 pub use root_motion::{RootMotion3D, RootMotionDelta};
 pub use skin_events::{SkinAnimationEvents3D, SkinEvent3D, SkinPlaybackSet3D};
 pub use skin_layers::additive_blend;
 pub use skin_playback::{AuthoredRigPlayback3D, SkinBindPose3D, SkinPlayback3D};
 pub(crate) use skin_playback::{publish_root_motion, update_skin_playback_system};
+pub use timeline_curves::{TimelineKeyCurve, TimelineKeyCurveEntry, TimelineKeyCurves};
 
 /// Unity Animation Curve tangent interpolation mode (`Smooth` Hermite, `Linear`, or `Stepped` constant hold).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
@@ -368,6 +371,8 @@ pub struct TimelinePlayer {
     pub scale_keys: Vec<(f32, Vec3)>,
     #[serde(default)]
     pub curve_mode: CurveInterpMode,
+    #[serde(default, skip_serializing_if = "TimelineKeyCurves::is_empty")]
+    pub key_curves: TimelineKeyCurves,
 }
 
 impl TimelinePlayer {
@@ -386,7 +391,8 @@ impl TimelinePlayer {
         }
         track(&self.translation_keys, "Position", |v| v.is_finite())?;
         track(&self.rotation_keys, "Rotation", |q| q.is_normalized())?;
-        track(&self.scale_keys, "Scale", |v| v.is_finite())
+        track(&self.scale_keys, "Scale", |v| v.is_finite())?;
+        self.key_curves.validate(&self.translation_keys, &self.scale_keys)
     }
 
     pub fn evaluate_translation(&self) -> Option<Vec3> {
@@ -402,7 +408,7 @@ impl TimelinePlayer {
     }
 
     pub fn evaluate_translation_at(&self, time: f32) -> Option<Vec3> {
-        sample_vec3_keys(&self.translation_keys, time, self.curve_mode)
+        timeline_curves::sample(&self.translation_keys, &self.key_curves.position, time, self.curve_mode)
     }
 
     pub fn evaluate_rotation_at(&self, time: f32) -> Option<Quat> {
@@ -410,7 +416,7 @@ impl TimelinePlayer {
     }
 
     pub fn evaluate_scale_at(&self, time: f32) -> Option<Vec3> {
-        sample_vec3_keys(&self.scale_keys, time, self.curve_mode)
+        timeline_curves::sample(&self.scale_keys, &self.key_curves.scale, time, self.curve_mode)
     }
 
     pub fn apply_to_transform(&self, tr: &mut LocalTransform) {
@@ -442,20 +448,27 @@ impl TimelinePlayer {
         if !new_time.is_finite() { return None; }
         let clamped = new_time.clamp(0.0, self.duration.max(0.5));
         match track {
-            0 => relocate_key(&mut self.translation_keys, idx, clamped),
+            0 => timeline_curves::move_key(&mut self.translation_keys, &mut self.key_curves.position, idx, clamped),
             1 => relocate_key(&mut self.rotation_keys, idx, clamped),
-            2 => relocate_key(&mut self.scale_keys, idx, clamped),
+            2 => timeline_curves::move_key(&mut self.scale_keys, &mut self.key_curves.scale, idx, clamped),
             _ => None,
         }
     }
 
     pub fn delete_key(&mut self, track: u8, idx: usize) -> bool {
         match track {
-            0 if idx < self.translation_keys.len() => { self.translation_keys.remove(idx); true }
+            0 if idx < self.translation_keys.len() => { timeline_curves::remove(&mut self.key_curves.position, self.translation_keys.remove(idx).0); true }
             1 if idx < self.rotation_keys.len() => { self.rotation_keys.remove(idx); true }
-            2 if idx < self.scale_keys.len() => { self.scale_keys.remove(idx); true }
+            2 if idx < self.scale_keys.len() => { timeline_curves::remove(&mut self.key_curves.scale, self.scale_keys.remove(idx).0); true }
             _ => false,
         }
+    }
+
+    pub fn clear_keys(&mut self) {
+        self.translation_keys.clear();
+        self.rotation_keys.clear();
+        self.scale_keys.clear();
+        self.key_curves = TimelineKeyCurves::default();
     }
 
     pub fn advance(&mut self, dt: f32) {
@@ -497,24 +510,6 @@ fn relocate_key<T>(keys: &mut [(f32, T)], idx: usize, new_time: f32) -> Option<u
 
 pub(crate) fn key_at_or_before<T>(keys: &[T], is_at_or_before: impl FnMut(&T) -> bool) -> usize {
     keys.partition_point(is_at_or_before).saturating_sub(1)
-}
-
-fn sample_vec3_keys(keys: &[(f32, Vec3)], time: f32, mode: CurveInterpMode) -> Option<Vec3> {
-    if keys.is_empty() {
-        return None;
-    }
-    if keys.len() == 1 || time <= keys[0].0 {
-        return Some(keys[0].1);
-    }
-    let last = keys.len() - 1;
-    if time >= keys[last].0 {
-        return Some(keys[last].1);
-    }
-    let idx = key_at_or_before(keys, |(t, _)| *t <= time);
-    let (t0, v0) = keys[idx];
-    let (t1, v1) = keys[idx + 1];
-    let a = mode.remap_alpha((time - t0) / (t1 - t0).max(1e-6));
-    Some(v0.lerp(v1, a))
 }
 
 fn sample_quat_keys(keys: &[(f32, Quat)], time: f32, mode: CurveInterpMode) -> Option<Quat> {

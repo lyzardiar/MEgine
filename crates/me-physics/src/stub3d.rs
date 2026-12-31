@@ -93,8 +93,13 @@ pub fn compute_hinge_angle_rad_3d(_world_frame_b: Quat, _world_frame_a: Quat) ->
 pub struct PhysicsWorld3D;
 
 impl PhysicsWorld3D {
+    pub fn body_velocity(&self, _: Entity) -> Option<Vec3> { None }
+    pub fn set_body_velocity(&mut self, _: Entity, _: Vec3) {}
+    pub fn apply_impulse(&mut self, _: Entity, _: Vec3) -> bool { false }
+    pub fn apply_force(&mut self, _: Entity, _: Vec3) -> bool { false }
     pub fn raycast(&self, _: Vec3, _: Vec3, _: f32) -> Option<PhysicsRayHit3D> { None }
     pub fn raycast_filtered(&self, _: Vec3, _: Vec3, _: f32, _: bool, _: QueryFilter3D) -> Option<PhysicsRayHit3D> { None }
+    pub fn intersects_ray_filtered(&self, _: Vec3, _: Vec3, _: f32, _: bool, _: QueryFilter3D, _: impl Fn(Entity) -> bool) -> bool { false }
     pub fn raycast_all(&self, _: Vec3, _: Vec3, _: f32, _: bool, _: QueryFilter3D) -> Vec<PhysicsRayHit3D> { Vec::new() }
     pub fn shape_cast(&self, _: ColliderShape3D, _: Vec3, _: Quat, _: Vec3, _: f32, _: QueryFilter3D) -> Option<PhysicsShapeCastHit3D> { None }
     pub fn shape_cast_all(&self, _: ColliderShape3D, _: Vec3, _: Quat, _: Vec3, _: f32, _: QueryFilter3D) -> Vec<PhysicsShapeCastHit3D> { Vec::new() }

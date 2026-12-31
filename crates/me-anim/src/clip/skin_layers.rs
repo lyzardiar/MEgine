@@ -8,7 +8,7 @@ use super::{
     skin_playback::{ClipClock, clip_duration, finite},
 };
 use crate::{
-    AnimatorController, AnimatorLayer3D, AnimatorParam, JointPose, LayerBlendMode3D, Skeleton,
+    AimConstraint3D, AnimatorController, AnimatorLayer3D, AnimatorParam, JointPose, LayerBlendMode3D, Skeleton,
     SkinMatrices, TwoBoneIk3D,
     skeleton::{normalize_joint_rotation, slerp_joint_rotation},
 };
@@ -383,6 +383,21 @@ impl AnimatorStateMachine {
         ik: Option<&TwoBoneIk3D>,
         rig_layer_dt: f64,
     ) {
+        self.sample_skin_with_aim(skeleton, skin, layers, rig_layers, root, ik, None, rig_layer_dt);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sample_skin_with_aim(
+        &mut self,
+        skeleton: &Skeleton,
+        skin: &mut SkinMatrices,
+        layers: &[AnimatorLayer3D],
+        rig_layers: Option<&mut AnimationLayers3D>,
+        root: Option<&RootMotion3D>,
+        ik: Option<&TwoBoneIk3D>,
+        aim: Option<&AimConstraint3D>,
+        rig_layer_dt: f64,
+    ) {
         let joint_count = skeleton.joints.len();
         self.sample_poses(joint_count, skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks);
         if !layers.is_empty() {
@@ -422,6 +437,7 @@ impl AnimatorStateMachine {
             self.sampled_poses[index].rotation = rest.rotation;
         }
         if let Some(ik) = ik { ik.solve(skeleton, &mut self.sampled_poses); }
+        if let Some(aim) = aim { aim.solve(skeleton, &mut self.sampled_poses); }
         skin.evaluate(skeleton, &self.sampled_poses);
     }
 }

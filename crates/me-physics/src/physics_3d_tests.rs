@@ -21,6 +21,14 @@ fn solid_pair(app: &mut App, floor_mask: u32) -> (Entity, Entity) {
     (floor, actor)
 }
 
+fn contact_coefficients(app: &App, entity: Entity) -> [f32; 2] {
+    let physics = physics(app);
+    let handle = physics.collider_handle(entity).unwrap();
+    let manifold = physics.narrow_phase.contact_pairs_with(handle).flat_map(|pair| pair.manifolds())
+        .find(|manifold| !manifold.data.solver_contacts.is_empty()).expect("active contact manifold");
+    [manifold.data.friction, manifold.data.restitution]
+}
+
 #[test]
 fn physics_3d_layer_31_requires_both_masks_for_solver_and_events() {
     for floor_mask in [1 << 1, 0] {
@@ -64,6 +72,34 @@ fn physics_3d_mask_and_layer_edits_wake_sleeping_neighbor_and_exit_once() {
         app.tick_fixed_once();
         assert!(events(&app).ordered.is_empty());
     }
+}
+
+#[test]
+fn layer_matrix_opens_and_closes_solid_contacts() {
+    let mut app = app();
+    let (floor, actor) = solid_pair(&mut app, 1 << 1);
+    let mut matrix = PhysicsLayerMatrix::default();
+    matrix.layers_3d[31] &= !(1 << 1);
+    matrix.layers_3d[1] &= !(1 << 31);
+    let mut entered = 0;
+    for _ in 0..45 {
+        app.tick_fixed_once();
+        entered += events(&app).collisions.iter().filter(|event| event.kind == PhysicsEventKind::Enter && event.entity_a == floor && event.entity_b == actor).count();
+    }
+    assert_eq!(entered, 1);
+    let collider = physics(&app).collider_handle(actor).unwrap();
+    let body = physics(&app).body_handle(actor).unwrap();
+    app.world.resource_mut::<PhysicsWorld3D>().rigid_body_set[body].sleep();
+    let height = position(&app, actor).y;
+
+    app.world.insert_resource(matrix);
+    app.tick_fixed_once();
+    assert!(position(&app, actor).y < height);
+    assert!(matches!(events(&app).collisions.as_slice(), [event] if event.kind == PhysicsEventKind::Exit && event.entity_a == floor && event.entity_b == actor));
+    app.world.insert_resource(PhysicsLayerMatrix::default());
+    app.tick_fixed_once();
+    assert!(matches!(events(&app).collisions.as_slice(), [event] if event.kind == PhysicsEventKind::Enter && event.entity_a == floor && event.entity_b == actor));
+    assert_eq!(physics(&app).collider_handle(actor), Some(collider));
 }
 
 #[test]
@@ -238,6 +274,72 @@ fn physics_3d_f0_ray_filters_point_query_and_stable_ties() {
     app.world.despawn(second);
     sync_bodies_and_colliders_3d(&mut app.world);
     assert_eq!(physics(&app).intersect_point(Vec3::ZERO, all), [sensor, first]);
+}
+
+
+#[test]
+fn physics_3d_combine_updates_existing_contacts_and_restores_average() {
+    use crate::PhysicsCombineRule3D::{Average, Max, Min, Multiply};
+    let mut app = app();
+    let (floor, actor) = solid_pair(&mut app, u32::MAX);
+    app.world.entity_mut(floor).insert((
+        ColliderMaterial3D { path: "assets/floor.physmat.ron".into(), resolved: Some(PhysicsMaterial3D { dynamic_friction: 0.6, static_friction: 0.6, bounciness: 0.2 }) },
+        PhysicsCombine3D { friction: Max, restitution: Multiply },
+    ));
+    app.world.entity_mut(actor).insert((
+        ColliderMaterial3D { path: "assets/actor.physmat.ron".into(), resolved: Some(PhysicsMaterial3D { dynamic_friction: 0.4, static_friction: 0.4, bounciness: 0.5 }) },
+        PhysicsCombine3D { friction: Min, restitution: Average },
+    ));
+    for _ in 0..60 { app.tick_fixed_once(); }
+    let floor_handle = physics(&app).collider_handle(floor).unwrap();
+    let [friction, restitution] = contact_coefficients(&app, floor);
+    assert!((friction - 0.6).abs() < 1e-6 && (restitution - 0.1).abs() < 1e-6);
+
+    app.world.entity_mut(floor).remove::<PhysicsCombine3D>();
+    app.tick_fixed_once();
+    assert_eq!(physics(&app).collider_handle(floor), Some(floor_handle));
+    let [friction, restitution] = contact_coefficients(&app, floor);
+    assert!((friction - 0.4).abs() < 1e-6 && (restitution - 0.35).abs() < 1e-6);
+
+    app.world.entity_mut(actor).remove::<PhysicsCombine3D>();
+    app.tick_fixed_once();
+    let [friction, _] = contact_coefficients(&app, floor);
+    assert!((friction - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn physics_3d_static_friction_grips_resting_contacts_and_releases_sliding_contacts() {
+    let mut app = app();
+    let (floor, actor) = solid_pair(&mut app, u32::MAX);
+    app.world.get_mut::<Collider3D>(actor).unwrap().friction = 0.0;
+    app.world.get_mut::<RigidBody3D>(actor).unwrap().lock_rotation = [true; 3];
+    let surface = PhysicsMaterial3D { static_friction: 0.8, dynamic_friction: 0.0, bounciness: 0.0 };
+    app.world.entity_mut(floor).insert(ColliderMaterial3D { path: "assets/floor.physmat.ron".into(), resolved: Some(surface) });
+    for _ in 0..45 { app.tick_fixed_once(); }
+
+    let set_velocity = |app: &mut App, speed: f32| app.world.resource_mut::<PhysicsWorld3D>().set_body_velocity(actor, Vec3::X * speed);
+    set_velocity(&mut app, 0.005);
+    app.tick_fixed_once();
+    assert_eq!(contact_coefficients(&app, floor)[0], 0.4);
+    assert!(physics(&app).body_velocity(actor).unwrap().x.abs() < 0.002);
+
+    set_velocity(&mut app, 1.0);
+    app.tick_fixed_once();
+    assert_eq!(contact_coefficients(&app, floor)[0], 0.0);
+    assert!(physics(&app).body_velocity(actor).unwrap().x > 0.95);
+
+    set_velocity(&mut app, 0.0);
+    let floor_handle = physics(&app).collider_handle(floor).unwrap();
+    app.world.get_mut::<ColliderMaterial3D>(floor).unwrap().resolved = Some(PhysicsMaterial3D { static_friction: 0.2, ..surface });
+    app.world.entity_mut(floor).insert(PhysicsCombine3D { friction: PhysicsCombineRule3D::Max, ..Default::default() });
+    app.tick_fixed_once();
+    assert_eq!(contact_coefficients(&app, floor)[0], 0.2);
+
+    app.world.entity_mut(floor).remove::<ColliderMaterial3D>();
+    app.tick_fixed_once();
+    assert_eq!(physics(&app).collider_handle(floor), Some(floor_handle));
+    assert_eq!(contact_coefficients(&app, floor)[0], 0.6);
+    assert!(physics(&app).collider_set[floor_handle].active_hooks().is_empty());
 }
 
 #[test]

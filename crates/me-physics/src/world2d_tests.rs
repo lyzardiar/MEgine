@@ -297,6 +297,24 @@ fn collision_contact_and_sensor_reclassification_use_stable_entity_order() {
 }
 
 #[test]
+fn trigger_owner_change_publishes_exit_before_enter() {
+    let mut app = app([0.0; 2]);
+    let zone = app.world.spawn((Collider2D { is_sensor: true, ..Default::default() }, LocalTransform::from_translation(Vec3::X * 0.2))).id();
+    let mover = app.world.spawn((Collider2D::default(), RigidBody2D { kind: BodyKind::KinematicPosition, ..Default::default() })).id();
+    tick(&mut app);
+    let original = TriggerEvent2D { kind: PhysicsEventKind::Enter, sensor: zone, other: mover };
+    assert_eq!(events(&app).triggers, [original]);
+
+    app.world.get_mut::<Collider2D>(zone).unwrap().is_sensor = false;
+    app.world.get_mut::<Collider2D>(mover).unwrap().is_sensor = true;
+    tick(&mut app);
+    assert_eq!(events(&app).ordered_since(0, 0).collect::<Vec<_>>(), [
+        PhysicsEvent2D::Trigger(TriggerEvent2D { kind: PhysicsEventKind::Exit, ..original }),
+        PhysicsEvent2D::Trigger(TriggerEvent2D { kind: PhysicsEventKind::Enter, sensor: mover, other: zone }),
+    ]);
+}
+
+#[test]
 fn tilemap_chunks_keep_one_collision_and_only_replace_revised_handle() {
     let mut app = app([0.0, -9.81]);
     let chunk = |x| TileColliderChunk2D { revision: 1, shape: TileChunkCollisionShape2D::Rectangles(vec![([x, -0.5], [2.0, 0.5])]) };

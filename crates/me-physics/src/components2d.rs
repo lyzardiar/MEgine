@@ -6,9 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MIN_COLLIDER_SIZE_2D: f32 = 1e-4;
 
-/// Shared scene layer index. Physics uses the low 32 layers, clamping larger indices to 31.
-#[derive(Component, Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SceneLayer(pub u8);
+pub use me_ecs::SceneLayer;
 
 /// Selects the presentation pose between committed 2D physics steps.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]

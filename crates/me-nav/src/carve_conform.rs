@@ -46,10 +46,10 @@ pub(super) fn edge_split_vertices(a: u32, b: u32, candidates: &BTreeSet<u32>, vt
     hits
 }
 
-pub(super) fn conform_and_split(polys: &[Vec<u32>], verts: &BTreeSet<u32>, vtable: &VertexTable) -> Vec<Vec<u32>> {
+pub(super) fn conform_and_split(polys: &[(usize, Vec<u32>)], verts: &BTreeSet<u32>, vtable: &VertexTable) -> Vec<(usize, Vec<u32>)> {
     let mut out = Vec::new();
     let mut queue = Vec::new();
-    for poly in polys {
+    for (source, poly) in polys {
         let mut expanded = Vec::with_capacity(poly.len());
         for i in 0..poly.len() {
             let a = poly[i];
@@ -59,26 +59,26 @@ pub(super) fn conform_and_split(polys: &[Vec<u32>], verts: &BTreeSet<u32>, vtabl
                 expanded.push(w);
             }
         }
-        queue.push(expanded);
+        queue.push((*source, expanded));
     }
-    while let Some(poly) = queue.pop() {
+    while let Some((source, poly)) = queue.pop() {
         let pts: Vec<Point3> = poly.iter().map(|&id| vtable.point(id)).collect();
         if poly.len() < 3 || signed_area_xz(&pts) <= MIN_POLY_AREA {
             continue;
         }
         if let Some((i, j)) = find_non_strict_split(&pts) {
             let (left, right) = split_diagonal(&poly, i, j);
-            queue.push(right);
-            queue.push(left);
+            queue.push((source, right));
+            queue.push((source, left));
             continue;
         }
         if poly.len() > MAX_VERTS_PER_POLY {
             let (left, right) = split_diagonal(&poly, 0, MAX_VERTS_PER_POLY - 1);
-            queue.push(right);
-            queue.push(left);
+            queue.push((source, right));
+            queue.push((source, left));
             continue;
         }
-        out.push(poly);
+        out.push((source, poly));
     }
     out
 }

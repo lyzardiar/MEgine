@@ -140,7 +140,25 @@ pub struct Collider3D {
     pub collision_mask: u32,
 }
 
-/// Shared contact coefficients. Rapier has one friction coefficient, so use dynamic friction.
+/// Contact rule selected per coefficient. Rapier uses the later rule when colliders disagree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum PhysicsCombineRule3D {
+    #[default]
+    Average,
+    Min,
+    Multiply,
+    Max,
+}
+
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub struct PhysicsCombine3D {
+    #[serde(default)]
+    pub friction: PhysicsCombineRule3D,
+    #[serde(default)]
+    pub restitution: PhysicsCombineRule3D,
+}
+
+/// Shared contact coefficients for resting and sliding solver contacts.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct PhysicsMaterial3D {
     pub dynamic_friction: f32,
