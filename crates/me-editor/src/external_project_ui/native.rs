@@ -47,23 +47,74 @@ pub(super) fn prepare(state: &mut EditorState, root: &Path, headless: bool) -> O
     }
 }
 
+pub(super) fn open_checked(path: &Path) -> me_project::Result<Project> {
+    Project::open(path).and_then(|project| {
+        if let Err(error) = project.scene(None, me_project::Role::Editor, false)
+            && !crate::scene_recovery::allows_missing_startup(&project.root, &error)
+        { return Err(error); }
+        Ok(project)
+    })
+}
+
+pub(super) fn validate_selected(ui: &mut State, path: &Path) {
+    if let Err(error) = open_checked(path) {
+        reject_open(ui, path, error);
+    }
+}
+
 pub(super) fn reject_open(ui: &mut State, root: &Path, error: ProjectError) {
     if !matches!(ui.dialog, Some(Dialog::Folder(Folder::Native))) {
         ui.choose_folder(Folder::Native);
         ui.path = me_project::cache_paths::display(root);
     }
+    let dir = project_dir(root, &error);
     let reason = match error.code.as_str() {
         "ProjectMissing" => "Project folder does not exist",
-        "ProjectUnreadable" => "Could not access the project folder",
+        "ProjectUnreadable" => unreadable_reason(dir),
+        "ManifestMissing" if looks_like_creator_project(dir) => "Cocos Creator project. Use Open External Project.",
         "ManifestMissing" => "Project folder is missing meproject.ron",
         "InvalidManifest" => "meproject.ron is unreadable or invalid",
         "UnsupportedProjectSchema" => "meproject.ron uses an unsupported schema",
         "SceneCorruptOrUnsupported" => "Could not load the startup scene",
         _ => "Could not open MEgine project",
     };
-    ui.native_folder_hint = if error.code == "ProjectMissing" { error.path.as_deref().and_then(nearby_project) } else { None };
+    ui.native_folder_hint = if error.code == "ProjectMissing" { error.path.as_deref().or(Some(root)).and_then(nearby_project) } else { None };
     ui.error = Some(format!("{reason} · {error}"));
     ui.focus("ExternalPath");
+}
+
+fn project_dir<'a>(root: &'a Path, error: &'a ProjectError) -> &'a Path {
+    let path = error.path.as_deref().unwrap_or(root);
+    if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(PROJECT_FILE)) {
+        path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(path)
+    } else {
+        path
+    }
+}
+
+fn unreadable_reason(path: &Path) -> &'static str {
+    match std::fs::metadata(path) {
+        Ok(meta) if !meta.is_dir() => "Path is not a folder",
+        Err(err) => unreadable_reason_for_kind(err.kind()),
+        Ok(_) => "Could not access the project folder",
+    }
+}
+
+fn unreadable_reason_for_kind(kind: std::io::ErrorKind) -> &'static str {
+    if kind == std::io::ErrorKind::PermissionDenied { "Permission denied accessing folder" }
+    else { "Could not access the project folder" }
+}
+
+fn looks_like_creator_project(dir: &Path) -> bool {
+    const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+    if !std::fs::symlink_metadata(dir.join("assets")).is_ok_and(|meta| meta.is_dir()) { return false; }
+    let manifest = dir.join("package.json");
+    if !std::fs::symlink_metadata(&manifest).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_MANIFEST_BYTES) {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(&manifest) else { return false; };
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .is_ok_and(|value| value.get("creator").is_some_and(serde_json::Value::is_object))
 }
 
 fn nearby_project(missing: &Path) -> Option<String> {

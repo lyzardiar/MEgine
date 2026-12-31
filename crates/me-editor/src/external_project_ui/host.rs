@@ -42,7 +42,12 @@ pub(super) fn poll_effect(state: &mut EditorState, window: Option<&Window>) -> O
         Effect::Browse(kind) => {
             if let Some(window) = window {
                 match native::browse(window, kind) {
-                    Ok(Some(path)) => state.external_projects.set_folder_path(path.to_string_lossy().into_owned()),
+                    Ok(Some(path)) => {
+                        state.external_projects.set_folder_path(path.to_string_lossy().into_owned());
+                        if kind == Folder::Native {
+                            native::validate_selected(&mut state.external_projects, &path);
+                        }
+                    }
                     Ok(None) => {}
                     Err(error) => {
                         state.external_projects.clear_folder_error();
@@ -152,13 +157,7 @@ pub(crate) fn schedule_native(state: &mut EditorState, root: PathBuf) {
 }
 
 pub(super) fn native_preflight(path: &Path, state: &mut EditorState, app: &mut App) {
-    let project = me_project::Project::open(path).and_then(|project| {
-        if let Err(error) = project.scene(None, me_project::Role::Editor, false)
-            && !crate::scene_recovery::allows_missing_startup(&project.root, &error)
-        { return Err(error); }
-        Ok(project)
-    });
-    match project {
+    match native::open_checked(path) {
         Ok(project) if me_project::same_directory(&project.root, &state.project_root) => {
             state.external_projects.close();
             focus_file(state);
