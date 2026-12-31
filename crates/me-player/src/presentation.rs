@@ -1,5 +1,6 @@
 use me_app::App;
 use me_base::AssetGuid;
+use me_ecs::bevy_ecs::system::SystemState;
 use me_gpu::{wgpu, GlyphAtlas, GpuDevice, OrderedPrimitive};
 use me_render::frame_debugger::{FrameCaptureInput, FrameDebugTarget, FrozenFrameSession, PreviewOptions};
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer, SpriteRigAssets2D};
@@ -460,23 +461,22 @@ impl Presentation {
         });
     }
 
-    fn prepare_particles_3d(&mut self, app: &mut App, gpu: &Arc<GpuDevice>, target_size: [u32; 2]) -> Result<ParticleDrawFrame3D, String> {
+    fn prepare_particles_3d(&mut self, app: &mut App) -> Result<ParticleDrawFrame3D, String> {
         if !app.world.contains_resource::<ParticleRuntime3D>() { return Ok(ParticleDrawFrame3D::default()); }
-        let inputs: Vec<_> = {
-            let hierarchy = me_ecs::SceneHierarchy::new(&app.world);
-            app.world.query::<(me_ecs::Entity, &me_vfx::ParticleSystem3D, Option<&me_vfx::ParticleModules3D>, Option<&me_ecs::HierarchyOrder>, Option<&me_ecs::WorldTransform>)>()
-                .iter(&app.world)
-                .map(|(entity, config, modules, order, transform)| (
-                    entity.to_bits(), order.map_or(u32::MAX, |o| o.0), hierarchy.is_active(entity),
-                    config.clone(), modules.cloned(), transform.map_or(me_base::Mat4::ZERO, me_ecs::WorldTransform::to_mat4),
-                )).collect()
-        };
-        if inputs.is_empty() {
+        let mut emitters = app.world.query::<(me_ecs::Entity, &me_vfx::ParticleSystem3D, Option<&me_vfx::ParticleModules3D>, Option<&me_ecs::HierarchyOrder>, Option<&me_ecs::WorldTransform>)>();
+        if emitters.iter(&app.world).next().is_none() {
             if let Some(gpu_rt) = self.gpu_particles_3d.as_mut().filter(|rt| rt.has_active_emitters()) {
                 gpu_rt.reset(0);
             }
             return Ok(ParticleDrawFrame3D::default());
         }
+        let mut hierarchy = SystemState::<me_ecs::SceneHierarchy>::new(&mut app.world);
+        let hierarchy = hierarchy.get(&app.world).expect("SceneHierarchy only reads optional components");
+        let inputs: Vec<_> = emitters.iter(&app.world).map(|(entity, config, modules, order, transform)| (
+            entity.to_bits(), order.map_or(u32::MAX, |o| o.0), hierarchy.is_active(entity),
+            config.clone(), modules.cloned(), transform.map_or(me_base::Mat4::ZERO, me_ecs::WorldTransform::to_mat4),
+        )).collect();
+        let gpu = &self.gpu;
         let gpu_rt = self.gpu_particles_3d.get_or_insert_with(|| {
             me_render::particle_3d_frame::GpuParticleRuntime3D::new(Arc::clone(gpu), 0, Default::default())
         });
@@ -506,6 +506,11 @@ impl Presentation {
             ParticleDrawFrame3D::default()
         };
         if gpu_rt.has_active_emitters() {
+            let target_size = app.world.get_resource::<PlayerScreenPlan>()
+                .and_then(|plan| plan.0.as_ref())
+                .map(|screen| screen.plan.target().size)
+                .or_else(|| app.world.get_resource::<CanvasRuntime>().and_then(|c| c.frame().view()).map(|v| [v.viewport.target_size[0].max(1), v.viewport.target_size[1].max(1)]))
+                .unwrap_or([1280, 720]);
             let scene = app.world.resource::<ExtractedScene>();
             if let Some(cam) = self.renderer.frame_camera(scene, target_size) {
                 let draws = gpu_rt.build_draws(gpu, cam.view, cam.view_proj);
@@ -559,13 +564,7 @@ impl Presentation {
         self.surface_shaders.sync(&mut app.world, &self.project, 0);
         drop(asset_sync);
         let particle_prep = profile.enter_detail(Phase::PresentationParticles);
-        let gpu_arc = Arc::clone(&self.gpu);
-        let target_size = app.world.get_resource::<PlayerScreenPlan>()
-            .and_then(|plan| plan.0.as_ref())
-            .map(|screen| screen.plan.target())
-            .or_else(|| app.world.get_resource::<CanvasRuntime>().and_then(|c| c.frame().view()).map(|v| [v.viewport.target_size[0].max(1), v.viewport.target_size[1].max(1)]))
-            .unwrap_or([1280, 720]);
-        let particles_3d = self.prepare_particles_3d(app, &gpu_arc, target_size)?;
+        let particles_3d = self.prepare_particles_3d(app)?;
         let replanned = Self::replan_particle_screen(app, &particles_3d);
         let screen_changed = replanned.is_some();
         if let Some(screen) = replanned {

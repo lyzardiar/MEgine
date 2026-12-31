@@ -4,6 +4,8 @@ use super::{
     CanvasPreview, CanvasResources, EditorCompositor, ExtractedScene, GameParticleCameraStats3D,
     PaintOutput, project_maps,
 };
+use me_ecs::bevy_ecs::system::SystemState;
+use std::sync::Arc;
 
 impl EditorCompositor {
     fn prepare_virtual_camera_preview(&mut self, app: &me_app::App, state: &crate::state::EditorState, paint: &PaintOutput) {
@@ -61,11 +63,15 @@ impl EditorCompositor {
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
         self.animation_preview_active = preview;
+        if !preview { self.sync_gpu_particles_3d(app, state); }
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { &mut *app };
         if preview { self.preview_maps.sync(&mut presented.world, state, &mut self.scene_renderer, false); }
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
         let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks);
-        if !preview { self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2); }
+        if !preview {
+            self.attach_gpu_particles_3d(app, state, &mut views.2);
+            self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2);
+        }
         self.canvas.prepare_swap_thumbnails(app, state, paint);
         views
     }
@@ -124,25 +130,23 @@ impl EditorCompositor {
             }
             return;
         }
-        let inputs: Vec<_> = {
-            let hierarchy = me_ecs::SceneHierarchy::new(&app.world);
-            app.world.query::<(me_ecs::Entity, &me_vfx::ParticleSystem3D, Option<&me_vfx::ParticleModules3D>, Option<&me_ecs::HierarchyOrder>, Option<&me_ecs::WorldTransform>)>()
-                .iter(&app.world)
-                .map(|(entity, config, modules, order, transform)| (
-                    entity.to_bits(),
-                    order.map_or(u32::MAX, |o| o.0),
-                    hierarchy.is_active(entity),
-                    config.clone(),
-                    modules.cloned(),
-                    transform.map_or(me_base::Mat4::ZERO, me_ecs::WorldTransform::to_mat4),
-                )).collect()
-        };
-        if inputs.is_empty() {
+        let mut emitters = app.world.query::<(me_ecs::Entity, &me_vfx::ParticleSystem3D, Option<&me_vfx::ParticleModules3D>, Option<&me_ecs::HierarchyOrder>, Option<&me_ecs::WorldTransform>)>();
+        if emitters.iter(&app.world).next().is_none() {
             if let Some(gpu_rt) = self.gpu_particles_3d.as_mut().filter(|rt| rt.has_active_emitters()) {
                 gpu_rt.reset(self.gpu_generation);
             }
             return;
         }
+        let mut hierarchy = SystemState::<me_ecs::SceneHierarchy>::new(&mut app.world);
+        let hierarchy = hierarchy.get(&app.world).expect("SceneHierarchy only reads optional components");
+        let inputs: Vec<_> = emitters.iter(&app.world).map(|(entity, config, modules, order, transform)| (
+            entity.to_bits(),
+            order.map_or(u32::MAX, |o| o.0),
+            hierarchy.is_active(entity),
+            config.clone(),
+            modules.cloned(),
+            transform.map_or(me_base::Mat4::ZERO, me_ecs::WorldTransform::to_mat4),
+        )).collect();
         let gpu_rt = self.gpu_particles_3d.get_or_insert_with(|| {
             me_render::particle_3d_frame::GpuParticleRuntime3D::new(Arc::clone(&self.gpu), self.gpu_generation, Default::default())
         });
