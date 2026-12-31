@@ -106,6 +106,7 @@ pub enum CanvasComponentEdit {
     DirectionalLight(Option<me_render::DirectionalLight>),
     PointLight(Option<me_render::PointLight>),
     SpotLight(Option<me_render::SpotLight>),
+    RenderTargetLayers3D(Option<me_render::RenderTargetLayers3D>),
     Timeline(Option<Box<me_anim::TimelinePlayer>>),
     Animator(Option<Box<me_anim::AnimatorController>>),
     CameraTargetTexture(Option<crate::CameraTargetTexture>),
@@ -160,6 +161,8 @@ pub enum CanvasComponentEdit {
     Scrollbar(Option<UiScrollbar>),
     Toggle(Option<UiToggle>),
     ToggleGroup(Option<UiToggleGroup>),
+    SafeArea(Option<crate::UiSafeArea>),
+    Tooltip(Option<crate::UiTooltipTrigger>),
     DragSource(Option<UiDragSource>),
     DropZone(Option<UiDropZone>),
     EventTrigger(Option<crate::UiEventTrigger>),
@@ -217,6 +220,11 @@ impl CanvasComponentEdit {
                 let mut value = value.clone();
                 value.normalize_values();
                 Cow::Owned(Self::VirtualList(Some(value)))
+            }
+            Self::Tooltip(Some(value)) => {
+                let mut normalized = value.clone();
+                normalized.normalize();
+                Cow::Owned(Self::Tooltip(Some(normalized)))
             }
             Self::DragSource(Some(value)) => {
                 let mut normalized = value.clone();
@@ -357,6 +365,7 @@ impl CanvasComponentEdit {
             Self::DirectionalLight(value) => Self::DirectionalLight(swap(&mut entity, value)),
             Self::PointLight(value) => Self::PointLight(swap(&mut entity, value)),
             Self::SpotLight(value) => Self::SpotLight(swap(&mut entity, &value.map(me_render::SpotLight::normalized))),
+            Self::RenderTargetLayers3D(value) => Self::RenderTargetLayers3D(swap(&mut entity, value)),
             Self::Timeline(value) => Self::Timeline(swap_ref(&mut entity, value.as_deref()).map(Box::new)),
             Self::Animator(value) => {
                 let before = swap_ref(&mut entity, value.as_deref());
@@ -420,6 +429,8 @@ impl CanvasComponentEdit {
             Self::Scrollbar(value) => Self::Scrollbar(swap(&mut entity, value)),
             Self::Toggle(value) => Self::Toggle(swap(&mut entity, value)),
             Self::ToggleGroup(value) => Self::ToggleGroup(swap(&mut entity, value)),
+            Self::SafeArea(value) => Self::SafeArea(swap(&mut entity, value)),
+            Self::Tooltip(value) => Self::Tooltip(swap(&mut entity, value)),
             Self::DragSource(value) => Self::DragSource(swap(&mut entity, value)),
             Self::DropZone(value) => Self::DropZone(swap(&mut entity, value)),
             Self::EventTrigger(value) => Self::EventTrigger(swap(&mut entity, value)),
@@ -432,7 +443,7 @@ impl CanvasComponentEdit {
     fn attaches_control(&self) -> bool {
         matches!(self, Self::RawImage(Some(_)) | Self::ContentSizeFitter(Some(_)) | Self::AspectRatioFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::UiMask(Some(_)) | Self::ScrollRect(Some(_)) | Self::VirtualList(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
             | Self::Slider(Some(_)) | Self::Scrollbar(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_))
-            | Self::DragSource(Some(_)) | Self::DropZone(Some(_)) | Self::EventTrigger(Some(_)))
+            | Self::SafeArea(Some(_)) | Self::Tooltip(Some(_)) | Self::DragSource(Some(_)) | Self::DropZone(Some(_)) | Self::EventTrigger(Some(_)))
     }
 
     fn joint_binding(&mut self) -> Option<&mut RuntimeBodyBinding> {

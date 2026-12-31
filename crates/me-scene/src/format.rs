@@ -56,6 +56,7 @@ pub use restore::{
     restore_scene_snapshot, try_restore_scene_snapshot, validate_scene_for_restore,
 };
 mod legacy_animation;
+pub(crate) use legacy_animation::validate_timeline_curves;
 pub use legacy_animation::{SerializedAnimatorController, SerializedTimelinePlayer, start_scene_timelines};
 #[cfg(feature = "ron-format")]
 mod ron_io;
@@ -136,7 +137,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 102;
+pub const SCENE_SCHEMA_VERSION: u32 = 104;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -357,6 +358,8 @@ pub struct EntityRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collider_material_3d: Option<me_physics::ColliderMaterial3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physics_combine_3d: Option<me_physics::PhysicsCombine3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
     /// Pre-88 instances could have local audio edits without override keys.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -385,6 +388,12 @@ pub struct EntityRecord {
     pub navmesh_obstacle_3d: Option<crate::NavMeshObstacle3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decal_projector: Option<me_render::DecalProjector>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_safe_area: Option<crate::UiSafeArea>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_tooltip: Option<crate::UiTooltipTrigger>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render_target_layers_3d: Option<me_render::RenderTargetLayers3D>,
 }
 
 #[derive(

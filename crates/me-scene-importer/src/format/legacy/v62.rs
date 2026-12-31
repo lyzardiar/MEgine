@@ -19,6 +19,7 @@ archived_scene!(NavEntityV62, NavSceneV62, UiImageBeforeGradient, SerializedAudi
     nav_agent_3d: Option<crate::SerializedNavAgent3D>);
 
 macro_rules! take_legacy_entity_field {
+    ($entity:ident, timeline_player) => { $entity.timeline_player.take().map(Into::into) };
     ($entity:ident, animator_controller) => { $entity.animator_controller.take().map(Into::into) };
     ($entity:ident, navmesh_obstacle_3d) => { $entity.navmesh_obstacle_3d.take().map(Into::into) };
     ($entity:ident, $field:ident) => { std::mem::take(&mut $entity.$field) };

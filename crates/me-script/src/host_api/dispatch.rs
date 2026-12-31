@@ -2,8 +2,8 @@
 
 use super::{Invocation, LOGS_PER_FRAME, MAX_TEXT_BYTES, Snapshot, StagedOp, array, entity_object, truncate_utf8};
 use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, canvas_controls::parse_canvas_write, sorting_group::SortingGroupField, canvas_group::GroupField, image_fill::ImageFillApi, physics_3d::unsigned_mask};
-use crate::runtime_api::{ScriptRuntimeCommand, parse_runtime_write};
-use crate::joints_3d_host;
+use crate::runtime_api::{ScriptRuntimeCommand, is_body_motion_write, parse_runtime_write};
+use crate::{joints_2d_host, joints_3d_host};
 use crate::canvas_coordinates::{CONTAINS_POINT, LAYOUT_RECT, LOCAL_POINT, RAYCAST_ALL};
 use me_ecs::{Entity, LocalTransform};
 use rquickjs::{Array, Ctx, Exception, FromJs, IntoJs, Object, Value};
@@ -13,6 +13,7 @@ mod localization;
 mod drag_drop;
 mod android_permissions;
 mod frame_pacing;
+mod quality;
 
 pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, scope: &crate::physics_3d::RaycastScope, token: u32, op: &str, [a, b, notify]: [Option<Value<'js>>; 3]) -> rquickjs::Result<Value<'js>> {
     if let Some(local) = super::point_velocity_space(op) {
@@ -40,13 +41,16 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     if let Some(op) = op.strip_prefix("framePacing.") {
         return frame_pacing::dispatch(ctx, current, &snapshot, op, a);
     }
+    if let Some(op) = op.strip_prefix("quality.") {
+        return quality::dispatch(ctx, current, &snapshot, op, a);
+    }
     if op == "getTimeScale" {
         return super::time::get_scale(current.borrow().as_ref().unwrap(), scope).into_js(ctx);
     }
     if op == "setTimeScale" {
         return super::time::set_scale(current.borrow_mut().as_mut().unwrap(), a.as_number()).into_js(ctx);
     }
-    if matches!(op, "instantiatePrefab" | "getPrefabSpawnResult" | "destroyEntity") {
+    if super::runtime_entities::handles(op) {
         return super::runtime_entities::dispatch(ctx, current, scope, op, a, b, entity);
     }
     if matches!(op, "allowOneWayPassThrough" | "clearOneWayPassThrough") {
@@ -68,6 +72,17 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         if !owner.is_undefined() && !owner.as_string().and_then(|tag| tag.to_string().ok()).is_some_and(|tag| snapshot.matches_world(&tag)) { return false.into_js(ctx); }
         let entity = canvas_target(ctx, a, None, false, false, "native component")?;
         return entity.is_some_and(|entity| snapshot.has_native_component(scope, entity, component)).into_js(ctx);
+    }
+    if op == "getGravity2D" {
+        return scope.read(|world, adapter| adapter.get_gravity_2d(world)).flatten()
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| array(ctx, value).map(Array::into_value));
+    }
+    if matches!(op, "getGravity3D" | "getBodyVelocity3D") {
+        let value = if op == "getGravity3D" { scope.read(|world, adapter| adapter.get_gravity_3d(world)).flatten() } else {
+            let target = if crate::physics_3d::entity_world_matches(&a)? { canvas_target(ctx, a, entity, false, false, "body velocity")? } else { None };
+            target.and_then(|target| scope.read(|world, adapter| adapter.get_body_velocity_3d(world, target)).flatten())
+        };
+        return value.map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| array(ctx, value).map(Array::into_value));
     }
     if op == "getBodyMassProperties2D" {
         let target = match parse_target(ctx, a, entity) {
@@ -280,15 +295,35 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
                 Ok(camera.filter(|entity| snapshot.entities.contains_key(entity))
                     .zip(command).map(|(entity, command)| StagedOp::Runtime(entity, ScriptRuntimeCommand::CameraFollow(command))))
             })
+        } else if joints_2d_host::is_write(op) {
+            joints_2d_host::target(ctx, a, entity).and_then(|owner| {
+                let command = joints_2d_host::parse_write(ctx, op, value, owner, |body| {
+                    let id = snapshot.entities.get(&body)?.stable_id?;
+                    let eligible = scope.read(|world, adapter| {
+                        adapter.is_runtime_scene_entity(world, body)
+                            && owner.is_none_or(|owner| adapter.runtime_scene_owner(world, Some(owner)) == adapter.runtime_scene_owner(world, Some(body)))
+                            && current.borrow().as_ref().is_some_and(|invocation| !super::runtime_entities::pending_destruction(world, &invocation.ops, body))
+                    }).unwrap_or(false);
+                    eligible.then_some(id)
+                })?;
+                Ok(owner.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::Runtime(entity, command)))
+            })
         } else if joints_3d_host::is_write(op) {
             (if a.is_null() { Ok(None) } else if a.is_undefined() { Ok(entity) } else { joints_3d_host::entity_ref(ctx, a).map(Some) }).and_then(|owner| {
                 let command = joints_3d_host::parse_write(ctx, op, value, owner, |body| snapshot.entities.get(&body)?.stable_id)?;
                 Ok(owner.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::Joint3D(command))))
             })
-        } else {
-            parse_target(ctx, a, entity).and_then(|target| {
-                parse_write(ctx, op, target.filter(|entity| snapshot.entities.contains_key(entity)), value, notify, &snapshot, overlay.is_some())
+        } else if matches!(op, "setGravity2D" | "setGravity3D") {
+            parse_runtime_write(ctx, op, value).map(|command| Some(StagedOp::Runtime(Entity::PLACEHOLDER, command)))
+        } else if is_body_motion_write(op) {
+            crate::physics_3d::entity_world_matches(&a).and_then(|matches| {
+                if !matches { return Err(Exception::throw_type(ctx, "entity belongs to another world")); }
+                let target = canvas_target(ctx, a, entity, false, true, "rigid body")?.filter(|entity| snapshot.entities.contains_key(entity));
+                let command = parse_runtime_write(ctx, op, value)?;
+                Ok(target.map(|entity| StagedOp::Runtime(entity, command)))
             })
+        } else {
+            parse_target(ctx, a, entity).and_then(|target| parse_write(ctx, op, target.filter(|entity| snapshot.entities.contains_key(entity)), value, notify, &snapshot, overlay.is_some()))
         };
         let mut active = current.borrow_mut();
         let invocation = active.as_mut().unwrap();
@@ -322,6 +357,10 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
             let text = pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.text.clone());
             or_null(ctx, text.as_deref().or_else(|| state.and_then(|entry| entry.text.as_deref())))
         }
+        "getButtonInteractable" => or_null(ctx, state.and_then(|entry| entry.button_interactable)),
+        "getMeshRendererEnabled" => or_null(ctx, state.and_then(|entry| entry.mesh_renderer_enabled)),
+        "getImageColor" => state.and_then(|entry| entry.image_color)
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |color| array(ctx, color).map(Array::into_value)),
         "getSpriteOrder" => or_null(ctx, pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.order).or_else(|| state.and_then(|entry| entry.sprite_order))),
         "getSpriteColor" => pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.color).or_else(|| state.and_then(|entry| entry.sprite_color))
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |color| array(ctx, color).map(Array::into_value)),
@@ -350,13 +389,17 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 }
 
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
+    if super::runtime_entities::handles(op) { return super::runtime_entities::is_write(op); }
     if op == "hasNativeComponent" { return false; }
     if let Some(op) = op.strip_prefix("audio.") {
         return !op.starts_with("get") && !op.starts_with("is");
     }
+    if let Some(op) = op.strip_prefix("quality.") {
+        return op == "setLevel";
+    }
     if op.starts_with("localization.") { return op == "localization.setLocale"; }
     value_supplied || op.starts_with("uiText.") || op.starts_with("set") || super::particle_emit::playback_command(op).is_some()
-        || matches!(op, "moveCharacter3D" | "enableRagdoll" | "disableRagdoll" | "applyRagdollImpulse" | "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "replayAnimationTracked" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex" | "scene.setSessionValue" | "scene.storageSet" | "scene.storageClear")
+        || is_body_motion_write(op) || matches!(op, "moveCharacter3D" | "enableRagdoll" | "disableRagdoll" | "applyRagdollImpulse" | "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "replayAnimationTracked" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex" | "scene.setSessionValue" | "scene.storageSet" | "scene.storageClear")
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, session_value: Option<Value<'js>>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {
@@ -409,7 +452,7 @@ fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &st
             invocation.request_scene_switch(|| match op {
                 "scene.load" | "scene.loadAdditive" => SceneSwitchTarget::script_path(String::from_js(ctx, value).ok()?, op == "scene.loadAdditive"),
                 "scene.loadByIndex" | "scene.loadAdditiveByIndex" => SceneSwitchTarget::script_index(value.as_number()?, op == "scene.loadAdditiveByIndex"),
-                _ => Some(SceneSwitchTarget::UnloadAdditive),
+                _ => SceneSwitchTarget::script_unload_additive(if value.is_undefined() { None } else { Some(value.as_string()?.to_string().ok()?) }),
             }).into_js(ctx)
         }
         _ => Err(Exception::throw_type(ctx, "unknown scene operation")),
@@ -616,9 +659,10 @@ fn transform_object<'js>(ctx: &Ctx<'js>, transform: LocalTransform) -> rquickjs:
 
 #[cfg(test)]
 #[test]
-fn controlled_2d_debugger_allows_queries_but_never_mutates_playback() {
+fn controlled_voice_debugger_classifies_audio_queries_and_writes() {
     assert!(!is_write("audio.getVoiceState2D", true));
-    for op in ["playVoice2D", "loopVoice2D", "updateVoice2D", "pauseVoice2D", "resumeVoice2D", "stopVoice2D"] {
+    assert!(!is_write("audio.getVoicePosition", true));
+    for op in ["playVoice2D", "loopVoice2D", "updateVoice2D", "pauseVoice2D", "resumeVoice2D", "stopVoice2D", "playVoice3D", "setVoicePitch", "fadeVoice", "seekVoice", "setVoiceSpatial"] {
         assert!(is_write(&format!("audio.{op}"), false), "{op}");
     }
 }

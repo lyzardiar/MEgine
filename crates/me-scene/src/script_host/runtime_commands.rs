@@ -2,13 +2,52 @@
 
 use crate::{UiButton, UiCanvas, UiImage, UiText, animation_2d::AnimationRuntime2D};
 use me_anim::AnimatorParamValue;
-use me_base::Vec2;
+use me_base::{Vec2, Vec3};
 use me_ecs::{DetectChangesMut, Entity, ParentEntity, World};
 use me_physics::{FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsWorld2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
 use me_render::{Light2D, Light2DKind};
 use me_script::{ScriptCanvasState, ScriptGameInput, ScriptRuntimeCommand};
 
 use super::{ScriptImageSpriteChanges, joints_3d, live_joint_body, physics_3d};
+
+#[cfg(all(feature = "navigation", not(target_arch = "wasm32")))]
+fn update_agent_area_filter(world: &mut World, entity: Entity, update: impl FnOnce(&mut crate::NavAreaFilter3D)) {
+    if let Some(mut filter) = crate::nav_agent_area_filter_3d(world, entity) {
+        update(&mut filter);
+        crate::set_nav_agent_area_filter_3d(world, entity, filter);
+    }
+}
+
+fn joint_binding(world: &World, entity: Entity, body: Option<(Entity, u64)>) -> Option<RuntimeBodyBinding> {
+    let Some((body, stable_id)) = body else { return Some(RuntimeBodyBinding::Unassigned); };
+    let binding = RuntimeBodyBinding::Entity { entity: body, stable_id };
+    (body != entity && live_joint_body(world, binding).is_some()).then_some(binding)
+}
+
+fn set_fixed_joint_body(world: &mut World, entity: Entity, binding: RuntimeBodyBinding) {
+    let Some(mut joint) = world.get_mut::<FixedJoint2D>(entity).filter(|joint| joint.connected_body != binding) else { return; };
+    joint.connected_body = binding;
+    if joint.auto_configure_connected_anchor && matches!(binding, RuntimeBodyBinding::Entity { .. })
+        && let Some(geometry) = effective_joint_gizmo_2d(world, entity, JointKind2D::Fixed)
+        && geometry.world_anchor_b.is_some()
+    {
+        let mut joint = world.get_mut::<FixedJoint2D>(entity).unwrap();
+        joint.local_anchor_b = geometry.local_anchor_b;
+        joint.reference_angle_deg = geometry.reference_angle_deg;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn set_hinge_joint_body(world: &mut World, entity: Entity, binding: RuntimeBodyBinding) {
+    let Some(mut joint) = world.get_mut::<HingeJoint2D>(entity).filter(|joint| joint.connected_body != binding) else { return; };
+    joint.connected_body = binding;
+    if joint.auto_configure_connected_anchor && matches!(binding, RuntimeBodyBinding::Entity { .. })
+        && let Some(geometry) = effective_joint_gizmo_2d(world, entity, JointKind2D::Hinge)
+        && geometry.world_anchor_b.is_some()
+    {
+        world.get_mut::<HingeJoint2D>(entity).unwrap().local_anchor_b = geometry.local_anchor_b;
+    }
+}
 
 pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
     use ScriptRuntimeCommand::*;
@@ -21,6 +60,12 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
                 obstacle.carve = carve;
             }
         }
+        #[cfg(feature = "navigation")]
+        SetAgentAvoidance3D(settings) => { crate::set_nav_agent_avoidance_3d(world, entity, settings); }
+        #[cfg(all(feature = "navigation", not(target_arch = "wasm32")))]
+        SetAgentAreaMask3D(mask) => update_agent_area_filter(world, entity, |filter| filter.set_area_mask(mask)),
+        #[cfg(all(feature = "navigation", not(target_arch = "wasm32")))]
+        SetAgentAreaCost3D { area, cost } => update_agent_area_filter(world, entity, |filter| { filter.set_area_cost(area, cost); }),
         StopAgent3D => crate::stop_nav_agent_3d(world, entity),
         CameraFollow(command) => crate::camera_follow_2d::apply_script_command(world, entity, command),
         SpotLight { inner, outer, color } => {
@@ -37,6 +82,23 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
         BodyVelocity2D(velocity) => {
             if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_velocity(entity, Vec2::from_array(velocity)); }
         }
+        BodyVelocity3D(velocity) => {
+            if let Some(mut physics) = world.get_resource_mut::<me_physics::PhysicsWorld3D>() { physics.set_body_velocity(entity, velocity.into()); }
+        }
+        AddForce2D(force) => {
+            if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.apply_force(entity, force.into()); }
+        }
+        AddForce3D(force) => {
+            if let Some(mut physics) = world.get_resource_mut::<me_physics::PhysicsWorld3D>() { physics.apply_force(entity, force.into()); }
+        }
+        AddImpulse2D(impulse) => {
+            if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.apply_impulse(entity, impulse.into()); }
+        }
+        AddImpulse3D(impulse) => {
+            if let Some(mut physics) = world.get_resource_mut::<me_physics::PhysicsWorld3D>() { physics.apply_impulse(entity, impulse.into()); }
+        }
+        Gravity2D(gravity) => me_physics::set_physics_settings_2d(world, me_physics::PhysicsSettings2D { gravity }),
+        Gravity3D(gravity) => me_physics::set_physics_settings_3d(world, me_physics::PhysicsSettings3D { gravity }),
         BodyFrozen2D(frozen) => {
             if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_frozen(entity, frozen); }
         }
@@ -56,25 +118,25 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
             if let Some(mut joint) = world.get_mut::<FixedJoint2D>(entity) { joint.enabled = enabled; }
         }
         FixedJointConnectedBody(body) => {
-            let binding = match body {
-                None => RuntimeBodyBinding::Unassigned,
-                Some((body, stable_id)) => {
-                    let binding = RuntimeBodyBinding::Entity { entity: body, stable_id };
-                    if body == entity || live_joint_body(world, binding).is_none() { return; }
-                    binding
-                }
-            };
-            let Some(mut joint) = world.get_mut::<FixedJoint2D>(entity) else { return; };
-            if joint.connected_body == binding { return; }
-            joint.connected_body = binding;
-            if joint.auto_configure_connected_anchor && matches!(binding, RuntimeBodyBinding::Entity { .. })
-                && let Some(geometry) = effective_joint_gizmo_2d(world, entity, JointKind2D::Fixed)
-                && geometry.world_anchor_b.is_some()
-            {
-                let mut joint = world.get_mut::<FixedJoint2D>(entity).unwrap();
-                joint.local_anchor_b = geometry.local_anchor_b;
-                joint.reference_angle_deg = geometry.reference_angle_deg;
+            if let Some(binding) = joint_binding(world, entity, body) { set_fixed_joint_body(world, entity, binding); }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        JointBody2D { fixed, body } => {
+            use super::entity_edits::owner;
+            if let Some((body, _)) = body
+                && (!crate::format::authored_scene_entity(world, body) || owner(world, Some(entity)) != owner(world, Some(body)))
+            { return; }
+            if let Some(binding) = joint_binding(world, entity, body) {
+                if fixed { set_fixed_joint_body(world, entity, binding); } else { set_hinge_joint_body(world, entity, binding); }
             }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        JointCollision2D { fixed: true, collide } => {
+            if let Some(mut joint) = world.get_mut::<FixedJoint2D>(entity).filter(|joint| joint.collide_connected != collide) { joint.collide_connected = collide; }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        JointCollision2D { fixed: false, collide } => {
+            if let Some(mut joint) = world.get_mut::<HingeJoint2D>(entity).filter(|joint| joint.collide_connected != collide) { joint.collide_connected = collide; }
         }
         HingeJointEnabled(enabled) => {
             if let Some(mut joint) = world.get_mut::<HingeJoint2D>(entity) { joint.enabled = enabled; }
@@ -104,6 +166,11 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
         }
         AnimatorLayerWeight3D { layer_index, weight } => crate::skinning_3d::set_runtime_layer_weight(world, entity, layer_index, weight),
         AnimatorControllerLayerWeight { layer_index, weight } => crate::skinning_3d::set_animator_controller_layer_weight(world, entity, layer_index, weight),
+        SetAimConstraint3D { joint_path, local_axis, model_target, weight } => {
+            let aim = crate::skinning_3d::RigAim3D { joint: crate::RigJointRef3D { path: joint_path }, local_axis: Vec3::from_array(local_axis), target: Vec3::from_array(model_target), weight };
+            if let Err(error) = crate::skinning_3d::set_runtime_aim_3d(world, entity, Some(&aim)) { tracing::warn!(?entity, %error, "3D Aim command ignored"); }
+        }
+        ClearAimConstraint3D => { let _ = crate::skinning_3d::set_runtime_aim_3d(world, entity, None); }
         AnimationPaused(true) => {
             if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() { runtime.pause_player(entity); }
         }
@@ -125,6 +192,9 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
         }
         ButtonInteractable(interactable) => {
             if let Some(mut button) = world.get_mut::<UiButton>(entity) { button.interactable = interactable; }
+        }
+        MeshRendererEnabled(enabled) => {
+            if let Some(mut renderer) = world.get_mut::<me_render::MeshRenderer>(entity) && renderer.enabled != enabled { renderer.enabled = enabled; }
         }
         TextColor(color) => {
             if let Some(mut text) = world.get_mut::<UiText>(entity) { text.color = color; }

@@ -5,6 +5,33 @@ export type ScriptCameraFollowBounds =
 export type ScriptVec2 = [number, number];
 export type ScriptFixedRect = readonly [width: number, height: number, pivotX: number, pivotY: number];
 export type ScriptVec3 = [number, number, number];
+export interface ScriptAimConstraint3D {
+  /** Imported bone names from the skeleton root through the joint. */
+  readonly jointPath: readonly string[];
+  /** Nonzero direction in the joint's local space. */
+  readonly localAxis: Readonly<ScriptVec3>;
+  /** Target point in the skinned model's space. */
+  readonly modelTarget: Readonly<ScriptVec3>;
+  /** Influence from 0 to 1. */
+  readonly weight: number;
+}
+export type ScriptNavPathStatus2D = "found" | "unreachable" | "invalidTilemap" | "invalidStart" | "invalidGoal" | "invalidOptions" | "budgetExceeded" | "unavailable";
+export interface ScriptNavQueryOptions2D {
+  /** Inclusive cell bounds. Each side can contain up to 128 cells. */
+  minCell: Readonly<ScriptVec2>;
+  maxCell: Readonly<ScriptVec2>;
+  /** Swept circle radius in world units. Defaults to zero. */
+  radius?: number;
+  /** Static obstacle scene-layer bits. Defaults to all layers. */
+  obstacleLayerMask?: number;
+  /** Whole number from 1 to 4096. Defaults to 1024. */
+  maxExpansions?: number;
+}
+export interface ScriptNavPathResult2D {
+  readonly status: ScriptNavPathStatus2D;
+  readonly cells: readonly Readonly<ScriptVec2>[];
+  readonly waypoints: readonly Readonly<ScriptVec2>[];
+}
 export type ScriptNavPathStatus3D = "Complete" | "Partial" | "Unreachable" | "InvalidStart" | "InvalidTarget" | "NavMeshUnavailable";
 export type ScriptAgentState3D = "Stopped" | "Moving" | "Arrived";
 export interface ScriptNavQueryOptions3D {
@@ -22,6 +49,14 @@ export interface ScriptNavLinkSpan3D {
   readonly entryIndex: number;
   readonly exitIndex: number;
 }
+export interface ScriptNavAvoidanceSettings3D {
+  /** Integer 0–100. Lower values yield less. Defaults to 50. */
+  priority?: number;
+  /** Prediction time in seconds, 0.1–10. Defaults to 2. */
+  predictionTime?: number;
+  /** Limit of 1–256 nearest neighbors. Null or omitted leaves it unlimited. */
+  neighborLimit?: number | null;
+}
 export interface ScriptAgentStatus3D {
   readonly enabled: boolean;
   readonly state: ScriptAgentState3D;
@@ -33,6 +68,7 @@ export interface ScriptAgentStatus3D {
   readonly destination: Readonly<ScriptVec3> | null;
   readonly waypointCount: number;
   readonly currentWaypointIndex: number;
+  readonly avoidance: Readonly<Required<ScriptNavAvoidanceSettings3D>>;
 }
 export type ScriptRgba = [number, number, number, number];
 export interface ScriptTransform {
@@ -180,6 +216,14 @@ export interface ScriptBoxCastOptions2D {
   excludeEntity?: EntityId | null;
 }
 
+export type ScriptRayHit2D = Readonly<{
+  entity: Readonly<EntityId>;
+  toi: number;
+  point: Readonly<ScriptVec2>;
+  normal: Readonly<ScriptVec2>;
+  isSensor: boolean;
+}>;
+
 export type ScriptBoxCastHit2D = Readonly<{
   entity: Readonly<EntityId>;
   distance: number;
@@ -258,6 +302,14 @@ export type ScriptCharacterMovement3D = Readonly<{
   slidingDownSlope: boolean;
 }>;
 /** A copied event ID can outlive its entity. Host reads return null and writes ignore an absent target. */
+export type ScriptCollisionEvent2D = Readonly<{
+  kind: "enter" | "exit";
+  entityA: Readonly<EntityId>;
+  entityB: Readonly<EntityId>;
+  point: Readonly<ScriptVec2>;
+  normalAToB: Readonly<ScriptVec2>;
+}>;
+
 export type ScriptCollisionEvent3D = Readonly<{
   kind: "enter" | "exit";
   sequence: number;
@@ -275,10 +327,48 @@ export type ScriptTriggerEvent3D = Readonly<{
 
 export type ScriptAudioCurve = "linear" | "smoothstep" | "equalpower";
 
+export interface ScriptMixerEffects {
+  /** Cutoff is in [20, 20000] Hz. */
+  lowPass: { cutoffHz: number; bypass: boolean };
+  /** Wet is in [0, 1] and decay is in [0.2, 5] seconds. */
+  reverb: { wet: number; decaySeconds: number; bypass: boolean };
+  /** Threshold is in [-80, 0] dB, ratio in [1, 20], attack in [0.1, 200] ms, release in [1, 2000] ms. */
+  compressor: { thresholdDb: number; ratio: number; attackMs: number; releaseMs: number; bypass: boolean };
+  /** Delay is in [1, 2000] ms, feedback in [0, 0.95] and wet in [0, 1]. */
+  echo: { delayMs: number; feedback: number; wet: number; bypass: boolean };
+}
+
+export interface ScriptVoiceOcclusionOptions {
+  /** Unsigned 32-bit layer mask for solid 3D colliders. Defaults to all layers. */
+  layerMask?: number;
+  /** Voice gain multiplier in [0, 1] while blocked. Defaults to 0.35. */
+  blockedGain?: number;
+  /** Low-pass cutoff in [20, 20000] Hz while blocked. Defaults to 1200. */
+  cutoffHz?: number;
+}
+
+export interface ScriptVoice3DOptions {
+  /** Source volume multiplier in [0, 1]. Defaults to 1. */
+  volume?: number;
+  loop?: boolean;
+  /** Distance at full volume. Defaults to 1. */
+  minDistance?: number;
+  /** Distance at silence. Defaults to 40. Must exceed minDistance. */
+  maxDistance?: number;
+  /** Applies the Doppler shift from source and listener motion. One world unit is one meter. Defaults to false. */
+  doppler?: boolean;
+  /** Enables occlusion by solid 3D colliders between the voice and the active listener. Use {} for defaults. */
+  occlusion?: ScriptVoiceOcclusionOptions;
+}
+
 /** QuickJS mixer API. Getters read committed state. Writes commit in call order after a successful callback. */
 export interface ScriptAudioApi {
   getGroupVolume(group: string): number | null;
   isGroupMuted(group: string): boolean | null;
+  /** Native only. Returns the committed parameters of an existing insert, or null. */
+  getGroupEffect<K extends keyof ScriptMixerEffects>(group: string, effect: K): Readonly<ScriptMixerEffects[K]> | null;
+  /** Native only. Stages a nonempty update to an existing insert. Returns false for invalid input or a missing insert. */
+  setGroupEffect<K extends keyof ScriptMixerEffects>(group: string, effect: K, patch: Partial<ScriptMixerEffects[K]>): boolean;
   /** Volume is in [0, 2]. The default fade is 0.005 seconds. */
   setGroupVolume(group: string, volume: number, fadeSeconds?: number): boolean;
   /** The default fade is 0.005 seconds. */
@@ -304,6 +394,27 @@ export interface ScriptAudioApi {
   resumeVoice2D(slot: number): boolean;
   stopVoice2D(slot: number): boolean;
   getVoiceState2D(slot: number): "playing" | "paused" | "stopped" | null;
+  /** Native-only spatial playback of an active AudioSource at a world position. Shares VM-local slots with playVoice2D. */
+  playVoice3D(target: EntityId, slot: number, position: Readonly<ScriptVec3>, options?: ScriptVoice3DOptions): boolean;
+  /** Native-only controls for a slot started with playVoice2D or playVoice3D. */
+  updateVoice(slot: number, volume: number, loop: boolean): boolean;
+  pauseVoice(slot: number): boolean;
+  resumeVoice(slot: number): boolean;
+  stopVoice(slot: number): boolean;
+  getVoiceState(slot: number): "playing" | "paused" | "stopped" | null;
+  /** Base playback speed and pitch multiplier in [0.05, 4]. A Doppler-enabled voice also applies its motion multiplier. */
+  setVoicePitch(slot: number, pitch: number): boolean;
+  /** Fades a gain multiplier in [0, 1]. Omit fromGain to continue from the current fade gain. */
+  fadeVoice(slot: number, gain: number, seconds: number, fromGain?: number): boolean;
+  fadeInVoice(slot: number, seconds: number): boolean;
+  /** Fades to silence while the voice keeps playing. */
+  fadeOutVoice(slot: number, seconds: number): boolean;
+  /** Seeks in clip seconds. Looping voices wrap. Seeking to the end stops a non-looping voice. */
+  seekVoice(slot: number, seconds: number): boolean;
+  /** Committed playback position in clip seconds, or null when the slot is inactive or invalid. */
+  getVoicePosition(slot: number): number | null;
+  /** Updates world position and distance range. Use resetMotion for a teleport. Passing null restores 2D playback and suspends occlusion until a new position is set. */
+  setVoiceSpatial(slot: number, position: Readonly<ScriptVec3> | null, minDistance?: number, maxDistance?: number, resetMotion?: boolean): boolean;
   /** A null group clears the explicit route. The one-argument form targets the callback entity. */
   setSourceOutputGroup(group: string | null): boolean;
   setSourceOutputGroup(target: EntityId | null, group: string | null): boolean;
@@ -331,6 +442,19 @@ export interface ScriptFramePacing {
   /** The requested VSync setting, or null when unsupported. */
   getVSync(): boolean | null;
   setVSync(enabled: boolean): boolean;
+}
+
+export interface ScriptQuality {
+  /** Active quality preset index, or null when unavailable. */
+  getLevel(): number | null;
+  /** Total number of configured quality presets. */
+  getLevelCount(): number;
+  /** Preset name at the given index, or the active preset name when omitted. */
+  getLevelName(index?: number): string | null;
+  /** Ordered list of all configured quality preset names. */
+  getLevelNames(): readonly string[];
+  /** Stage a quality preset switch by index or case-insensitive name. Throws TypeError on invalid argument type. */
+  setLevel(indexOrName: number | string): boolean;
 }
 
 export interface ScriptLocalization {
@@ -402,14 +526,31 @@ export interface ScriptHostApi {
   instantiatePrefab(path: string, options?: ScriptPrefabSpawnOptions): ScriptPrefabSpawnRequest;
   /** Read a recent prefab spawn result after a lifecycle synchronization. Pending and expired requests return null. */
   getPrefabSpawnResult(requestId: number): ScriptPrefabSpawnResult | null;
+  /** Queue an active entity with an identity local transform. Native Play applies it after the callback succeeds. */
+  createEntity(options?: ScriptEntityCreateOptions): ScriptEntityCreateRequest;
+  /** Clone the source subtree and remap its internal entity references. Omit parent to create a root in the source scene. */
+  cloneEntity(source: ScriptEntityTarget, options?: ScriptEntityCloneOptions): ScriptEntityCreateRequest;
+  /** Read a recent result after synchronization. Pending, rolled-back and expired requests return null. */
+  getEntityCreateResult(requestId: number): ScriptEntityCreateResult | null;
   /** Queue removal of an entity and its descendants in native Play. In a component callback, an omitted target means self. */
-  destroyEntity(target?: EntityId): ScriptEntityCommandResult;
+  destroyEntity(target?: ScriptEntityTarget): ScriptEntityCommandResult;
+  /** Append the target to a parent in its scene, or to the scene root with null. Preserves its local transform. */
+  setEntityParent(target: ScriptEntityTarget, parent: ScriptEntityTarget | null): ScriptEntityCommandResult;
+  /** Queue a default component. Components that are already attached keep their settings. */
+  addComponent(target: ScriptEntityTarget, kind: ScriptRuntimeComponent): ScriptEntityCommandResult;
+  /** Queue removal of a controlled component. A missing component has no effect. */
+  removeComponent(target: ScriptEntityTarget, kind: ScriptRuntimeComponent): ScriptEntityCommandResult;
+  /** Find the first live scene entity with an exact, case-sensitive tag. Includes inactive entities. */
+  findEntityWithTag(tag: string): EntityId | null;
+  /** Find live scene entities with an exact, case-sensitive tag in deterministic order. Includes inactive entities. */
+  findEntitiesWithTag(tag: string): readonly EntityId[];
   readonly physics2d: ScriptPhysics2D;
   resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
   getRenderTextureSize(rt?: string | ScriptAssetRef | EntityId): readonly [number, number] | null;
   readonly localization: ScriptLocalization;
   readonly androidPermissions: ScriptAndroidPermissions;
   readonly framePacing: ScriptFramePacing;
+  readonly quality: ScriptQuality;
   readonly uiText: ScriptUiTextLocalization;
   /** Action mapping for the QuickJS runtime. */
   readonly input: ScriptActionInput;
@@ -436,8 +577,10 @@ export interface ScriptHostApi {
     loadAsync(pathOrIndex: string | number, options?: ScriptSceneLoadAsyncOptions): ScriptAsyncLoadHandle<ActiveRuntimeScene>;
     loadAdditive(pathOrUniqueName: string): boolean;
     loadAdditiveByIndex(buildIndex: number): boolean;
-    unloadAdditive(): boolean;
+    /** Queue an unload of the last loaded additive scene, or select a loaded scene by path or unique name on desktop. */
+    unloadAdditive(pathOrUniqueName?: string): boolean;
     current(): ActiveRuntimeScene | null;
+    /** The last loaded additive scene still present. */
     additive(): ActiveRuntimeScene | null;
     lastError(): { readonly code: string; readonly message: string } | null;
   };
@@ -459,17 +602,21 @@ export interface ScriptHostApi {
   screenPointToLocalPointInRectangle(target: EntityId, screenPoint: readonly [number, number]): readonly [number, number] | null;
   /** Test the target's layout rectangle at a physical Game-view point. */
   rectangleContainsScreenPoint(target: EntityId, screenPoint: readonly [number, number]): boolean;
+  /** Return the closest 2D ray hit. Distance uses world units. */
+  raycast2D(origin: Readonly<ScriptVec2>, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D & { solid?: boolean }): ScriptRayHit2D | null;
   boxCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
   /** Full width and height, counterclockwise degrees. Returns ordered hits from the current physics snapshot. */
   overlapCapsule2D(center: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, options?: ScriptCapsuleOverlapOptions2D): readonly ScriptCapsuleOverlapHit2D[];
   /** Read solid contact points from the latest completed fixed step. */
   getContacts2D(entity: EntityId, options?: ScriptContactQuery2D): readonly ScriptContactPoint2D[];
   capsuleCast2D(origin: Readonly<ScriptVec2>, size: Readonly<ScriptVec2>, axis: CapsuleAxis2D, angleDegrees: number, direction: Readonly<ScriptVec2>, maxDistance: number, options?: ScriptBoxCastOptions2D): ScriptBoxCastHit2D | null;
+  /** Desktop only. Finds a face-connected route over painted Tilemap cells through static obstacles. */
+  findPath2D(tilemap: EntityId, start: Readonly<ScriptVec2>, goal: Readonly<ScriptVec2>, options: ScriptNavQueryOptions2D): ScriptNavPathResult2D;
   /** Native host. Returns a reference to the entity's published Single collider. */
   colliderDistanceRef2D(entity: EntityId): ScriptColliderDistanceRef2D | null;
   /** Native host. A positive distance is separation and a negative distance is penetration. */
   colliderDistance2D(a: ScriptColliderDistanceRef2D | null, b: ScriptColliderDistanceRef2D | null): ScriptColliderDistance2D;
-  /** Native runtime. Returns entities in published physics hierarchy order. */
+  /** Returns entities in published physics hierarchy order. */
   overlapPoint2D(point: Readonly<ScriptVec2>, options?: ScriptBoxCastOptions2D): ReadonlyArray<Readonly<EntityId>>;
   getColliderRef2D(entity: Readonly<EntityId>): ScriptColliderRef2D | null;
   ignoreCollision2D(a: ScriptColliderRef2D, b: ScriptColliderRef2D, ignore?: boolean): boolean;
@@ -478,6 +625,16 @@ export interface ScriptHostApi {
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   /** Switch an existing obstacle between footprint carving and bounds blocking at the next navigation sync. */
   setNavObstacleCarving(target: EntityId | null, carve: boolean): void;
+  /** Apply runtime avoidance settings after a successful callback. Omitted fields use defaults. */
+  setAgentAvoidance(target: EntityId | null, settings: ScriptNavAvoidanceSettings3D): void;
+  /** Native navigation. Read the committed unsigned area mask. Bit N allows area N. Returns null when the target has no agent. */
+  getAgentAreaMask(target?: EntityId | null): number | null;
+  /** Native navigation. Stage a Play mask from 0 to 0xffffffff inclusive. A successful change replans an active destination at the next fixed step. */
+  setAgentAreaMask(target: EntityId | null, mask: number): void;
+  /** Native navigation. Read the committed cost multiplier for an integer area ID from 0 to 31. The default cost is 1. Returns null when the target has no agent. */
+  getAgentAreaCost(target: EntityId | null, area: number): number | null;
+  /** Native navigation. Stage a Play cost for an integer area ID from 0 to 31. The cost must remain positive and finite as a 32-bit float. A successful change replans an active destination at the next fixed step. */
+  setAgentAreaCost(target: EntityId | null, area: number, cost: number): void;
   stopAgent(target?: EntityId | null): void;
   getCollisionMask3D(target?: EntityId | null): number | null;
   /** Stage an unsigned integer 0..0xffffffff. Published on callback success, and used by physics at the next sync. */
@@ -500,14 +657,55 @@ export interface ScriptHostApi {
   /** Queue dual-motor vibration. Each strength is 0–1 and durationMs is 0–5000. Returns false for unavailable controllers. */
   setGamepadVibration(id: number, low: number, high: number, durationMs: number): boolean;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
+  getBodyVelocity3D(target?: EntityId | null): ScriptVec3 | null;
+  getGravity2D(): ScriptVec2 | null;
+  getGravity3D(): ScriptVec3 | null;
+  setGravity2D(gravity: Readonly<ScriptVec2>): void;
+  setGravity3D(gravity: Readonly<ScriptVec3>): void;
+
+  /** Apply a world-space force for the next fixed step. */
+  addForce2D(target: EntityId | null, force: Readonly<ScriptVec2>): void;
+  addForce2D(force: Readonly<ScriptVec2>): void;
+  addForce3D(target: EntityId | null, force: Readonly<ScriptVec3>): void;
+  addForce3D(force: Readonly<ScriptVec3>): void;
+  addImpulse2D(target: EntityId | null, impulse: Readonly<ScriptVec2>): void;
+  addImpulse2D(impulse: Readonly<ScriptVec2>): void;
+  addImpulse3D(target: EntityId | null, impulse: Readonly<ScriptVec3>): void;
+  addImpulse3D(impulse: Readonly<ScriptVec3>): void;
   /** Read the last published solver mass, centers of mass and inertia about the center of mass. */
   getBodyMassProperties2D(target?: EntityId | null): ScriptBodyMassProperties2D | null;
   getBodyPointVelocity2D(worldPoint: readonly [number, number]): ScriptVec2 | null;
   getBodyPointVelocity2D(target: EntityId | null, worldPoint: readonly [number, number]): ScriptVec2 | null;
   getBodyRelativePointVelocity2D(localPoint: readonly [number, number]): ScriptVec2 | null;
   getBodyRelativePointVelocity2D(target: EntityId | null, localPoint: readonly [number, number]): ScriptVec2 | null;
+  /** Read the committed fixed joint snapshot. */
   getFixedJoint2D(target?: EntityId | null): ScriptFixedJoint2D | null;
+  /** Read the committed hinge joint snapshot. */
   getHingeJoint2D(target?: EntityId | null): ScriptHingeJoint2D | null;
+  /** Native only. This write commits after a successful callback. */
+  setFixedJoint2DEnabled(target: EntityId | null, enabled: boolean): void;
+  setFixedJoint2DEnabled(enabled: boolean): void;
+  /** Native only. Connect to a live entity in the same scene, or pass null to disconnect. */
+  setFixedJoint2DConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setFixedJoint2DConnectedBody(body: EntityId | null): void;
+  /** Native only. This write commits after a successful callback. */
+  setFixedJoint2DCollideConnected(target: EntityId | null, collide: boolean): void;
+  setFixedJoint2DCollideConnected(collide: boolean): void;
+  /** Native only. This write commits after a successful callback. */
+  setHingeJoint2DEnabled(target: EntityId | null, enabled: boolean): void;
+  setHingeJoint2DEnabled(enabled: boolean): void;
+  /** Native only. Connect to a live entity in the same scene, or pass null to disconnect. */
+  setHingeJoint2DConnectedBody(target: EntityId | null, body: EntityId | null): void;
+  setHingeJoint2DConnectedBody(body: EntityId | null): void;
+  /** Native only. This write commits after a successful callback. */
+  setHingeJoint2DCollideConnected(target: EntityId | null, collide: boolean): void;
+  setHingeJoint2DCollideConnected(collide: boolean): void;
+  /** Native only. Angles are finite 32-bit floats in degrees, with minDeg <= maxDeg. */
+  setHingeJoint2DLimits(target: EntityId | null, limits: ScriptHingeJointLimits2D): void;
+  setHingeJoint2DLimits(limits: ScriptHingeJointLimits2D): void;
+  /** Native only. Speed in degrees per second and nonnegative torque must be finite 32-bit floats. */
+  setHingeJoint2DMotor(target: EntityId | null, motor: ScriptHingeJointMotor2D): void;
+  setHingeJoint2DMotor(motor: ScriptHingeJointMotor2D): void;
   getFixedJoint3D(target?: EntityId | null): ScriptFixedJoint3D | null;
   getHingeJoint3D(target?: EntityId | null): ScriptHingeJoint3D | null;
   setFixedJoint3DEnabled(target: EntityId | null, enabled: boolean): void;
@@ -543,6 +741,8 @@ export interface ScriptHostApi {
   isGrounded2D(target?: EntityId | null): boolean;
   setBodyVelocity2D(target: EntityId | null, velocity: ScriptVec2): void;
   setBodyVelocity2D(velocity: ScriptVec2): void;
+  setBodyVelocity3D(target: EntityId | null, velocity: Readonly<ScriptVec3>): void;
+  setBodyVelocity3D(velocity: Readonly<ScriptVec3>): void;
   setBodyFrozen2D(target: EntityId | null, frozen: boolean): void;
   setBodyFrozen2D(frozen: boolean): void;
   setAnimatorFloat(target: EntityId | null, name: string, value: number): void;
@@ -559,6 +759,9 @@ export interface ScriptHostApi {
   setAnimatorLayerWeight3D(target: EntityId | null, layerIndex: number, weight: number): void;
   /** Set the live 3D AnimatorController layer weight from the next fixed step. Layer 0 is the fixed base layer; indices 1..N target `layers_3d`. Finite weights are clamped to [0, 1]. */
   setLayerWeight(target: EntityId | null, layerIndex: number, weight: number): void;
+  /** Set the temporary Aim on an assembled Skinned Mesh 3D, or clear it with null. */
+  setAimConstraint3D(target: EntityId | null, constraint: ScriptAimConstraint3D | null): void;
+  setAimConstraint3D(constraint: ScriptAimConstraint3D | null): void;
   setAnimationPaused(target: EntityId | null, paused: boolean): void;
   /** Restart the target's current animation driver when this callback commits. */
   replayAnimation(target?: EntityId | null): void;
@@ -567,8 +770,16 @@ export interface ScriptHostApi {
   setLightIntensity2D(target: EntityId | null, intensity: number): void;
   setLightOuterRadius2D(target: EntityId | null, radius: number): void;
   setLightShadows2D(target: EntityId | null, enabled: boolean): void;
+  /** Local Button flag. Null means the target has no Button. */
+  getButtonInteractable(target: EntityId | null): boolean | null;
   setButtonInteractable(target: EntityId | null, interactable: boolean): void;
+  /** Read the local MeshRenderer flag, or null when the target has no renderer. */
+  getMeshRendererEnabled(target?: EntityId | null): boolean | null;
+  /** Stage the local flag for the attached renderer. */
+  setMeshRendererEnabled(target: EntityId | null, enabled: boolean): void;
   setTextColor(target: EntityId | null, color: ScriptRgba): void;
+  /** Frozen local Image tint before inherited opacity. Null means the target has no Image. */
+  getImageColor(target: EntityId | null): Readonly<ScriptRgba> | null;
   setImageColor(target: EntityId | null, color: ScriptRgba): void;
   /** Native only. Null clears the Sprite reference and leaves tint and RenderTexture intact. */
   setImageSprite(target: EntityId | null, sprite: ScriptImageSprite | null): void;
@@ -670,6 +881,13 @@ export interface ScriptHostApi {
   }>;
 }
 export interface ScriptContext extends ScriptHostApi {
+  /** World-space lines for the Editor Scene view. Draw each frame during Play. */
+  readonly gizmos: {
+    line(from: ScriptVec3, to: ScriptVec3, color?: [number, number, number, number]): void;
+    /** The rectangle is parallel to XY and uses min[2] as its depth. */
+    rect2D(min: ScriptVec3, max: ScriptVec3, color?: [number, number, number, number]): void;
+    circle2D(center: ScriptVec3, radius: number, color?: [number, number, number, number]): void;
+  };
   /** Schedule reads after this callback commits. Completion handlers run synchronously in a later Update with a fresh context. */
   readonly assets: ScriptAssetReader;
   /** Stage an event for a registered slot in this Play session. A successful callback publishes it for the next Update. Both slots must still be enabled at delivery. Names use 1–64 ASCII letters, digits, dots, underscores or hyphens. */
@@ -688,10 +906,23 @@ export interface ScriptContext extends ScriptHostApi {
   setSiblingIndex(target: EntityId | null, index: number): boolean;
   setNavObstacleCarving(carve: boolean): void;
   setNavObstacleCarving(target: EntityId | null, carve: boolean): void;
+  setAgentAvoidance(settings: ScriptNavAvoidanceSettings3D): void;
+  setAgentAvoidance(target: EntityId | null, settings: ScriptNavAvoidanceSettings3D): void;
+  /** Native navigation. Stage the callback agent's unsigned Play area mask. */
+  setAgentAreaMask(mask: number): void;
+  setAgentAreaMask(target: EntityId | null, mask: number): void;
+  /** Native navigation. Read the callback agent's committed cost for the given area ID. */
+  getAgentAreaCost(area: number): number | null;
+  getAgentAreaCost(target: EntityId | null, area: number): number | null;
+  /** Native navigation. Stage the callback agent's Play cost for the given area ID. */
+  setAgentAreaCost(area: number, cost: number): void;
+  setAgentAreaCost(target: EntityId | null, area: number, cost: number): void;
   setDestination(goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   getImageFill(target?: EntityId | null): ScriptImageFill | null;
   getImageFillAmount(target?: EntityId | null): number | null;
+  getImageColor(target?: EntityId | null): Readonly<ScriptRgba> | null;
+  getButtonInteractable(target?: EntityId | null): boolean | null;
   setCameraFollowTarget(target: EntityId | null, mode?: "smooth" | "snap"): void;
   setCameraFollowTarget(camera: EntityId, target: EntityId | null, mode?: "smooth" | "snap"): void;
   snapCameraFollow(camera?: EntityId): void;
@@ -773,12 +1004,24 @@ type ScriptFieldDefaults = Omit<ScriptFieldTypes, "entity" | "asset" | "entity[]
   "asset[]": readonly (Partial<ScriptAssetRef> | null)[];
 };
 type TypedAssetFieldDefault = {guid: string; path?: string} | {guid?: null; path?: ""} | null;
+/** Optional presentation and editing rules for the desktop Inspector. */
+export interface ScriptFieldInspector {
+  label?: string;
+  group?: string;
+  tooltip?: string;
+  readOnly?: boolean;
+}
+type NumericFieldInspector = ScriptFieldInspector & {
+  /** Inclusive bounds. The declared default must be within the range. */
+  min?: number;
+  max?: number;
+};
 type ValueFieldSchema =
-  | {[K in keyof ScriptFieldDefaults]: {type: K; default?: ScriptFieldDefaults[K]; dataSchema?: never; componentType?: never}}[keyof ScriptFieldDefaults]
-  | {type: "asset"; default?: Partial<ScriptAssetRef> | null; dataSchema?: never; componentType?: never}
-  | {type: "asset"; dataSchema: string; default?: TypedAssetFieldDefault; componentType?: never};
+  | {[K in keyof ScriptFieldDefaults]: {type: K; default?: ScriptFieldDefaults[K]; dataSchema?: never; componentType?: never; inspector?: K extends "i32" | "f32" ? NumericFieldInspector : ScriptFieldInspector}}[keyof ScriptFieldDefaults]
+  | {type: "asset"; default?: Partial<ScriptAssetRef> | null; dataSchema?: never; componentType?: never; inspector?: ScriptFieldInspector}
+  | {type: "asset"; dataSchema: string; default?: TypedAssetFieldDefault; componentType?: never; inspector?: ScriptFieldInspector};
 export type ScriptFieldSchema = ValueFieldSchema
-  | {type: "entity"; componentType: ScriptNativeComponentType; default?: null; dataSchema?: never};
+  | {type: "entity"; componentType: ScriptNativeComponentType; default?: null; dataSchema?: never; inspector?: ScriptFieldInspector};
 interface BehaviourHooks {
   onAwake?(ctx: ScriptContext): void;
   onEnable?(ctx: ScriptContext): void;
@@ -790,6 +1033,9 @@ interface BehaviourHooks {
   onCanvasClick?(ctx: ScriptContext, count: number): void;
   onCanvasLinkClick?(ctx: ScriptContext, linkId: string, spanIndex: number, count: number): void;
   onTriggerEnter2D?(ctx: ScriptContext, sensor: EntityId, other: EntityId): void;
+  onTriggerExit2D?(ctx: ScriptContext, sensor: EntityId, other: EntityId): void;
+  onCollisionEnter2D?(ctx: ScriptContext, event: ScriptCollisionEvent2D): void;
+  onCollisionExit2D?(ctx: ScriptContext, event: ScriptCollisionEvent2D): void;
   /** 3D hooks run after each fixed physics substep, in runtime pair order. Both live endpoints receive the same frame-local sequence number. */
   onCollisionEnter3D?(ctx: ScriptContext, event: ScriptCollisionEvent3D): void;
   onCollisionExit3D?(ctx: ScriptContext, event: ScriptCollisionEvent3D): void;

@@ -36,24 +36,87 @@ export class CharacterController3D extends NativeComponent {
     move(displacement) { this.gameObject.ctx.moveCharacter3D(this.gameObject.entity, displacement); }
     getMovement() { return this.gameObject.ctx.getCharacterMovement3D(this.gameObject.entity); }
 }
+function readNativeComponent(component, getter) {
+    const { gameObject } = component;
+    const ctx = gameObject.ctx;
+    const value = ctx[getter](gameObject.entity);
+    if (value === null) throw new ReferenceError(`${component.constructor.name} no longer exists`);
+    return value;
+}
+
 export class Text extends NativeComponent {
+    get text() { return readNativeComponent(this, "getText"); }
     set text(value) { this.gameObject.ctx.setText(this.gameObject.entity, value); }
 }
 export class Image extends NativeComponent {
+    get fillAmount() { return readNativeComponent(this, "getImageFillAmount"); }
     set fillAmount(value) { this.gameObject.ctx.setImageFillAmount(this.gameObject.entity, value); }
+    get color() { return readNativeComponent(this, "getImageColor"); }
     set color(value) { this.gameObject.ctx.setImageColor(this.gameObject.entity, value); }
 }
 export class Button extends NativeComponent {
+    get interactable() { return readNativeComponent(this, "getButtonInteractable"); }
     set interactable(value) { this.gameObject.ctx.setButtonInteractable(this.gameObject.entity, value); }
 }
-export class AudioSource extends NativeComponent {}
-export class Animator extends NativeComponent {}
-export class Camera extends NativeComponent {}
-export class Rigidbody3D extends NativeComponent {}
-export class Light extends NativeComponent {}
-export class ParticleSystem3D extends NativeComponent {}
-export class MeshRenderer extends NativeComponent {}
-export class Canvas extends NativeComponent {}
+function requireNativeComponent(component) {
+    const { ctx, entity } = component.gameObject;
+    const kind = nativeKinds.get(component.constructor);
+    if (!ctx.hasNativeComponent(entity, kind)) throw new ReferenceError(`${kind} no longer exists`);
+    return ctx;
+}
+
+function callNativeComponent(component, method, ...args) {
+    return requireNativeComponent(component)[method](component.gameObject.entity, ...args);
+}
+
+export class AudioSource extends NativeComponent {
+    get outputGroup() { return requireNativeComponent(this).audio.getSourceOutputGroup(this.gameObject.entity); }
+    setOutputGroup(group) { return requireNativeComponent(this).audio.setSourceOutputGroup(this.gameObject.entity, group); }
+    get clipDuration2D() { return requireNativeComponent(this).audio.getClipDuration2D?.(this.gameObject.entity) ?? null; }
+    playOneShot2D(volumeScale) { return requireNativeComponent(this).audio.playOneShot2D(this.gameObject.entity, volumeScale); }
+}
+export class Animator extends NativeComponent {
+    setFloat(name, value) { callNativeComponent(this, "setAnimatorFloat", name, value); }
+    setInteger(name, value) { callNativeComponent(this, "setAnimatorInt", name, value); }
+    setBool(name, value) { callNativeComponent(this, "setAnimatorBool", name, value); }
+    setTrigger(name) { callNativeComponent(this, "fireAnimatorTrigger", name); }
+    resetTrigger(name) { callNativeComponent(this, "resetAnimatorTrigger", name); }
+    setOverrideWeight2D(weight) { callNativeComponent(this, "setAnimatorOverrideWeight", weight); }
+    setLayerWeight3D(layerIndex, weight) { callNativeComponent(this, "setAnimatorLayerWeight3D", layerIndex, weight); }
+    setControllerLayerWeight(layerIndex, weight) { callNativeComponent(this, "setLayerWeight", layerIndex, weight); }
+}
+export class Camera extends NativeComponent {
+    setFollowTarget(target, mode) { callNativeComponent(this, "setCameraFollowTarget", target, mode); }
+    snapFollow() { callNativeComponent(this, "snapCameraFollow"); }
+    setFollowOffset(offset) { callNativeComponent(this, "setCameraFollowOffset", offset); }
+    setFollowBounds(bounds) { callNativeComponent(this, "setCameraFollowBounds", bounds); }
+}
+export class Rigidbody3D extends NativeComponent {
+    get velocity() { return Object.freeze(callNativeComponent(this, "getBodyVelocity3D")); }
+    set velocity(value) { callNativeComponent(this, "setBodyVelocity3D", value); }
+    addForce(force) { callNativeComponent(this, "addForce3D", force); }
+    addImpulse(impulse) { callNativeComponent(this, "addImpulse3D", impulse); }
+}
+export class Light extends NativeComponent {
+    setSpot(settings) { callNativeComponent(this, "setSpotLight", settings); }
+    setIntensity2D(intensity) { callNativeComponent(this, "setLightIntensity2D", intensity); }
+    setOuterRadius2D(radius) { callNativeComponent(this, "setLightOuterRadius2D", radius); }
+    setShadows2D(enabled) { callNativeComponent(this, "setLightShadows2D", enabled); }
+}
+export class ParticleSystem3D extends NativeComponent {
+    play() { return this.gameObject.ctx.playParticles3D(this.gameObject.entity); }
+    stop() { return this.gameObject.ctx.stopParticles3D(this.gameObject.entity); }
+}
+export class MeshRenderer extends NativeComponent {
+    get enabled() { return readNativeComponent(this, "getMeshRendererEnabled"); }
+    set enabled(value) { callNativeComponent(this, "setMeshRendererEnabled", value); }
+}
+export class Canvas extends NativeComponent {
+    get size() { return Object.freeze(callNativeComponent(this, "getCanvasSize")); }
+    setInputEnabled(enabled) { callNativeComponent(this, "setCanvasInputEnabled", enabled); }
+    setModal(panel) { callNativeComponent(this, "setCanvasModal", panel); }
+    setFocus(target) { callNativeComponent(this, "setCanvasFocus", target); }
+}
 
 const nativeComponents = new Map(Object.entries({ CharacterController3D, Text, Image, Button, AudioSource, Animator, Camera, Rigidbody3D, Light, ParticleSystem3D, MeshRenderer, Canvas }));
 const nativeKinds = new Map(Array.from(nativeComponents, ([kind, type]) => [type, kind]));

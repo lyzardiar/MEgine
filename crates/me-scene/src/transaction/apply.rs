@@ -176,7 +176,7 @@ pub(super) fn apply_single_op(
         SceneOp::EditJoint3D { entity_bits, edit } => joint_3d_transaction::apply(world, Entity::from_bits(*entity_bits), *edit),
         SceneOp::SetCompositeCollider2D { entity_bits, value } => composite_2d_transaction::set_group(world, *entity_bits, *value),
         SceneOp::SetCompositeMembers2D { group_bits, members } => composite_2d_transaction::set_members(world, *group_bits, members),
-        SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. }
+        SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. } | SceneOp::SetPhysicsCombine3D { .. }
         | SceneOp::SetColliderGeometry3D { .. } | SceneOp::SetCharacterController3D { .. }
         | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => physics_3d_transaction::apply(world, op),
         SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
@@ -227,6 +227,7 @@ pub(super) fn apply_single_op(
             if previous.map(SerializedTimelinePlayer::from).as_ref() == player.as_deref() {
                 return Ok(InverseOp::Noop);
             }
+            if let Some(player) = player { player.validate_key_curves().map_err(|reason| TxError::InvalidTimelineCurves(*entity_bits, reason))?; }
             let mut next = player.as_deref().map(SerializedTimelinePlayer::resolve);
             if let Some(next) = &mut next && let Some(previous) = previous {
                 next.time = previous.time.clamp(0.0, next.duration.max(0.5));

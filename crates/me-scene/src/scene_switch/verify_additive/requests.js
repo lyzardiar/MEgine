@@ -4,6 +4,7 @@ globalThis.probeLoadPath = (...args) => accepted(me.scene.loadAdditive(args[args
 globalThis.probeLoadMain = () => accepted(me.scene.loadAdditive("Outpost"));
 globalThis.probeLoadOther = () => accepted(me.scene.loadAdditive("Sanctum"));
 globalThis.probeUnload = () => accepted(me.scene.unloadAdditive());
+globalThis.probeUnloadNamed = () => accepted(me.scene.unloadAdditive("Additive"));
 globalThis.probeMissingFile = () => accepted(me.scene.loadAdditive("MissingFile"));
 globalThis.probeMissingDependency = () => accepted(me.scene.loadAdditive("MissingDependency"));
 globalThis.probeCorruptAsset = () => accepted(me.scene.loadAdditive("CorruptAsset"));

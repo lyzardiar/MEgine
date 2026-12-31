@@ -164,7 +164,7 @@ fn navigation_script_fixed_step_and_asset_recovery() {
             NavMeshAssetStatus3D::CorruptNavMesh => fs::write(&binary, b"bad").unwrap(),
             NavMeshAssetStatus3D::UnsupportedVersion => {
                 let mut bytes = original.clone();
-                bytes[..8].copy_from_slice(b"MENAVM02");
+                bytes[..8].copy_from_slice(b"MENAVM99");
                 fs::write(&binary, bytes).unwrap();
             }
             _ => unreachable!(),
@@ -282,4 +282,106 @@ fn navigation_script_carving_validates_boolean_and_rolls_back() {
     let logs = app.world.non_send_mut::<ScriptHost>().drain_logs();
     assert!(logs.iter().any(|log| log.fault_kind.is_some()), "{logs:?}");
     me_script::end_play_session(&mut app.world);
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn navigation_script_avoidance_commits_rolls_back_and_clears_on_stop() {
+    use me_nav::NavAvoidanceSettings3D;
+    use me_script::{LoadedScriptModule, ScriptComponents, ScriptHost, ScriptPlugin, ScriptSessionOptions, ScriptSlot, ScriptSourceLoader};
+
+    struct Source;
+    impl ScriptSourceLoader for Source {
+        fn load(&self, _: Option<me_base::AssetGuid>, path: &str) -> Result<LoadedScriptModule, me_script::ScriptError> {
+            Ok(LoadedScriptModule { module_specifier: path.into(), source_map_v3: None, content_blake3: [3; 32], executable_js: r#"
+                export default {
+                    onAwake(ctx) {
+                        const settings = ME.getAgentStatus(ctx.entity)?.avoidance;
+                        if (settings.priority !== 50 || settings.predictionTime !== 2 || settings.neighborLimit !== null || !Object.isFrozen(settings)) throw Error("default avoidance");
+                        ctx.setAgentAvoidance({ priority: 10, predictionTime: 1.5, neighborLimit: 8 });
+                    },
+                    onFixedUpdate(ctx) {
+                        if (ctx.time.frame === 1) {
+                            const settings = ctx.getAgentStatus()?.avoidance;
+                            if (settings.priority !== 10 || settings.predictionTime !== 1.5 || settings.neighborLimit !== 8) throw Error("published avoidance");
+                            ME.setAgentAvoidance(ctx.entity, { priority: 25, neighborLimit: null });
+                        }
+                        if (ctx.time.frame === 2) {
+                            ctx.setAgentAvoidance(ctx.entity, { priority: 90 });
+                            try { ctx.setAgentAvoidance({ neighborLimit: 1.5 }); }
+                            catch (error) { if (!(error instanceof RangeError)) throw error; }
+                        }
+                    }
+                };
+            "#.into() })
+        }
+    }
+
+    let mut app = App::new();
+    app.add_plugin(crate::ScenePlugin).add_plugin(ScriptPlugin);
+    let script = ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: "assets/avoidance.js".into(), ..Default::default() }], 2);
+    let agent = app.world.spawn((SceneRecordId(1), NavAgent3D::default(), script)).id();
+    let mut options = ScriptSessionOptions::editor(std::path::Path::new(""), None).with_adapter(crate::SceneScriptHost);
+    options.loader = Some(Arc::new(Source));
+    me_script::begin_play_session(&mut app.world, options).unwrap();
+    assert_eq!(nav_agent_avoidance_3d(&app.world, agent), Some(NavAvoidanceSettings3D { priority: 10, prediction_time: 1.5, neighbor_limit: Some(8) }));
+    app.tick_fixed_once();
+    let committed = Some(NavAvoidanceSettings3D { priority: 25, ..Default::default() });
+    assert_eq!(nav_agent_avoidance_3d(&app.world, agent), committed);
+    let logs = app.world.non_send_mut::<ScriptHost>().drain_logs();
+    assert!(logs.iter().all(|log| log.fault_kind.is_none()), "{logs:?}");
+    app.tick_fixed_once();
+    assert_eq!(nav_agent_avoidance_3d(&app.world, agent), committed);
+    let logs = app.world.non_send_mut::<ScriptHost>().drain_logs();
+    assert!(logs.iter().any(|log| log.fault_kind.is_some()), "{logs:?}");
+    me_script::end_play_session(&mut app.world);
+    assert!(app.world.get::<NavAgentAvoidance3D>(agent).is_none());
+    assert_eq!(nav_agent_avoidance_3d(&app.world, agent), Some(NavAvoidanceSettings3D::default()));
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn navigation_area_script_filter_applies_to_destination_and_replans_on_fixed_step() {
+    use me_script::{LoadedScriptModule, ScriptComponents, ScriptHost, ScriptPlugin, ScriptSessionOptions, ScriptSlot, ScriptSourceLoader};
+
+    struct Source;
+    impl ScriptSourceLoader for Source {
+        fn load(&self, _: Option<me_base::AssetGuid>, path: &str) -> Result<LoadedScriptModule, me_script::ScriptError> {
+            Ok(LoadedScriptModule { module_specifier: path.into(), source_map_v3: None, content_blake3: [4; 32], executable_js: r#"
+                export default {
+                    onAwake(ctx) {
+                        ctx.setAgentAreaMask(0x80000000);
+                        ctx.setAgentAreaCost(31, 2.5);
+                        ctx.setDestination([3.5, 0, 0], { queryExtents: [0.01, 0.01, 0.01] });
+                    },
+                    onFixedUpdate(ctx) {
+                        if (ctx.time.frame !== 1) return;
+                        if (ctx.getAgentAreaMask() !== 0x80000000 || ME.getAgentAreaCost(ctx.entity, 31) !== 2.5) throw Error("published area filter");
+                        ME.setAgentAreaMask(ctx.entity, 1);
+                        ME.setAgentAreaCost(ctx.entity, 31, 7);
+                    }
+                };
+            "#.into() })
+        }
+    }
+
+    let mut app = super::link_tests::scene(super::link_tests::mesh([(0.0, 0.0)]));
+    app.add_plugin(ScriptPlugin);
+    assert!(set_navmesh_polygon_area_3d(&mut app.world, 0, 31));
+    let script = ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: "assets/areas.js".into(), ..Default::default() }], 2);
+    let agent = app.world.spawn((SceneRecordId(2), LocalTransform { translation: [0.5, 0.0, 0.0], ..Default::default() }, NavAgent3D::default(), script)).id();
+    let mut options = ScriptSessionOptions::editor(std::path::Path::new(""), None).with_adapter(crate::SceneScriptHost);
+    options.loader = Some(Arc::new(Source));
+    me_script::begin_play_session(&mut app.world, options).unwrap();
+    assert_eq!(app.world.get::<NavAgentRuntime3D>(agent).unwrap().last_path_status, Some(NavPathStatus3D::Complete));
+    app.tick_fixed_once();
+    let filter = nav_agent_area_filter_3d(&app.world, agent).unwrap();
+    assert_eq!((filter.area_mask(), filter.area_cost(31)), (1, Some(7.0)));
+    let runtime = app.world.get::<NavAgentRuntime3D>(agent).unwrap();
+    assert_eq!(runtime.last_path_status, Some(NavPathStatus3D::InvalidStart));
+    assert_eq!(runtime.destination, Some(Vec3::new(3.5, 0.0, 0.0)));
+    let logs = app.world.non_send_mut::<ScriptHost>().drain_logs();
+    assert!(logs.iter().all(|log| log.fault_kind.is_none()), "{logs:?}");
+    me_script::end_play_session(&mut app.world);
+    assert_eq!(nav_agent_area_filter_3d(&app.world, agent), Some(NavAreaFilter3D::DEFAULT));
 }

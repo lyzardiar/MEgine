@@ -22,24 +22,90 @@ export declare abstract class CharacterController3D extends NativeComponent<"Cha
   /** Read the most recently completed fixed step, or null before a result is available. */
   getMovement(): ScriptCharacterMovement3D | null;
 }
+/** UI component properties read the current callback snapshot. Getters throw if the component is missing. */
 export declare abstract class Text extends NativeComponent<"Text"> {
+  get text(): string;
   set text(value: string);
 }
 export declare abstract class Image extends NativeComponent<"Image"> {
+  get fillAmount(): number;
   set fillAmount(value: number);
-  set color(value: ScriptRgba);
+  /** Frozen local tint before inherited opacity. */
+  get color(): Readonly<ScriptRgba>;
+  set color(value: Readonly<ScriptRgba>);
 }
 export declare abstract class Button extends NativeComponent<"Button"> {
+  /** Local flag before inherited CanvasGroup interactability. */
+  get interactable(): boolean;
   set interactable(value: boolean);
 }
-export declare abstract class AudioSource extends NativeComponent<"AudioSource"> {}
-export declare abstract class Animator extends NativeComponent<"Animator"> {}
-export declare abstract class Camera extends NativeComponent<"Camera"> {}
-export declare abstract class Rigidbody3D extends NativeComponent<"Rigidbody3D"> {}
-export declare abstract class Light extends NativeComponent<"Light"> {}
-export declare abstract class ParticleSystem3D extends NativeComponent<"ParticleSystem3D"> {}
-export declare abstract class MeshRenderer extends NativeComponent<"MeshRenderer"> {}
-export declare abstract class Canvas extends NativeComponent<"Canvas"> {}
+/** Component operations use the active callback. A detached component throws ReferenceError unless a status result is documented. */
+export declare abstract class AudioSource extends NativeComponent<"AudioSource"> {
+  /** Stable ID of the committed explicit output group, or null if no group is bound. */
+  readonly outputGroup: string | null;
+  /** Queue an output group change or clear the binding with null. Returns false if the host rejects it. */
+  setOutputGroup(group: string | null): boolean;
+  /** Native 2D clip length in seconds, or null for unavailable, inactive or spatial sources. */
+  readonly clipDuration2D: number | null;
+  /** Queue an independent non-spatial voice at a volume scale of 0 to 1. */
+  playOneShot2D(volumeScale?: number): boolean;
+}
+export declare abstract class Animator extends NativeComponent<"Animator"> {
+  /** Set a declared Float parameter on the Animator runtime. */
+  setFloat(name: string, value: number): void;
+  /** Set a declared Int parameter to a signed 32-bit integer. */
+  setInteger(name: string, value: number): void;
+  setBool(name: string, value: boolean): void;
+  setTrigger(name: string): void;
+  resetTrigger(name: string): void;
+  setOverrideWeight2D(weight: number): void;
+  /** Index in the 3D Animator's authored Layers list. */
+  setLayerWeight3D(layerIndex: number, weight: number): void;
+  /** Index 1 or higher in the 3D AnimatorController. Its base layer has fixed weight. */
+  setControllerLayerWeight(layerIndex: number, weight: number): void;
+}
+export declare abstract class Camera extends NativeComponent<"Camera"> {
+  /** Control the attached CameraFollow2D. The host ignores requests when follow is absent. */
+  setFollowTarget(target: EntityId | null, mode?: "smooth" | "snap"): void;
+  snapFollow(): void;
+  setFollowOffset(offset: Readonly<ScriptVec2>): void;
+  setFollowBounds(bounds: ScriptCameraFollowBounds | null): void;
+}
+export declare abstract class Rigidbody3D extends NativeComponent<"Rigidbody3D"> {
+  /** Read world-space solver velocity, or null before an active body exists. */
+  get velocity(): Readonly<ScriptVec3> | null;
+  set velocity(value: Readonly<ScriptVec3>);
+  /** Queue a world-space force for the next fixed step. */
+  addForce(force: Readonly<ScriptVec3>): void;
+  addImpulse(impulse: Readonly<ScriptVec3>): void;
+}
+export declare abstract class Light extends NativeComponent<"Light"> {
+  /** Applies to a SpotLight. Other light kinds ignore this operation. */
+  setSpot(settings: { innerAngleDeg: number; outerAngleDeg: number; color: ScriptVec3 }): void;
+  /** Applies to a Light2D. */
+  setIntensity2D(intensity: number): void;
+  /** Applies to a point Light2D. */
+  setOuterRadius2D(radius: number): void;
+  setShadows2D(enabled: boolean): void;
+}
+export declare abstract class ParticleSystem3D extends NativeComponent<"ParticleSystem3D"> {
+  /** Queue a restart. An emitter that was removed reports TargetMissing. */
+  play(): ParticlePlaybackResult3D;
+  /** Queue a stop and clear particles on the next fixed step. */
+  stop(): ParticlePlaybackResult3D;
+}
+export declare abstract class MeshRenderer extends NativeComponent<"MeshRenderer"> {
+  /** Local rendering flag. A write takes effect after a successful callback. */
+  enabled: boolean;
+}
+export declare abstract class Canvas extends NativeComponent<"Canvas"> {
+  /** The logical Game view size, or null until layout or a fixed design size is available. */
+  readonly size: Readonly<ScriptVec2> | null;
+  setInputEnabled(enabled: boolean): void;
+  /** The modal panel or focus target must be a descendant of this Canvas. Null clears it. */
+  setModal(panel: EntityId | null): void;
+  setFocus(target: EntityId | null): void;
+}
 
 export declare class GameObject {
   private constructor();

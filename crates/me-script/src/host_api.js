@@ -1,4 +1,4 @@
-((call, checkAsync, nativeHost, colliderRefs = new WeakMap()) => {
+((call, checkAsync, nativeHost, colliderRefs = new WeakMap(), nativeNavigation = false) => {
     const freeze = Object.freeze;
     const hasOwn = Object.hasOwn;
     const isArray = Array.isArray;
@@ -12,8 +12,55 @@
     const charCodeAt = Function.call.bind(String.prototype.charCodeAt);
     const keys = Object.keys;
     const getOwn = Object.getOwnPropertyDescriptor;
+    const ownKeys = Reflect.ownKeys;
     const getProto = Object.getPrototypeOf;
     const plainObject = Object.prototype;
+    const dataObject = (patch, minFields, maxFields) => {
+        if (patch === null || typeof patch !== "object" || isArray(patch)) return null;
+        try {
+            const prototype = getProto(patch);
+            if (prototype !== plainObject && prototype !== null) return null;
+            const fields = ownKeys(patch);
+            if (fields.length < minFields || fields.length > maxFields) return null;
+            const data = { __proto__: null };
+            for (let i = 0; i < fields.length; ++i) {
+                const field = fields[i];
+                if (typeof field !== "string") return null;
+                const descriptor = getOwn(patch, field);
+                if (!descriptor || !hasOwn(descriptor, "value")) return null;
+                data[field] = descriptor.value;
+            }
+            return data;
+        } catch { return null; }
+    };
+    const pendingEntities = new WeakMap();
+    const pendingToken = Function.call.bind(WeakMap.prototype.get, pendingEntities);
+    const savePending = Function.call.bind(WeakMap.prototype.set, pendingEntities);
+    const runtimeTarget = target => {
+        if (target === null || typeof target !== "object") return target;
+        const token = pendingToken(target);
+        if (token !== undefined) return token;
+        try { return { __proto__: null, lo: target.lo, hi: target.hi, __meWorld: target.__meWorld }; }
+        catch { return {}; }
+    };
+    const runtimeOptions = (options, create) => {
+        if (options === null || typeof options !== "object" || isArray(options)) return options;
+        try { return { __proto__: null, name: options.name, parent: runtimeTarget(options.parent), tag: create ? options.tag : undefined }; }
+        catch { return null; }
+    };
+    const runtimeRequest = result => {
+        if (result.ok) {
+            const pending = freeze({});
+            savePending(pending, result.pending);
+            result.pending = pending;
+        }
+        return freeze(result);
+    };
+    const entityResult = result => {
+        if (result === null) return null;
+        if (result.ok) freeze(result.entity);
+        return freeze(result);
+    };
     const asyncHandlerPrototype = getProto(async () => {});
     const asyncGeneratorPrototype = getProto(async function* () {});
     const encodeMessage = (data = null) => {
@@ -478,13 +525,23 @@
         };
         return {
             instantiatePrefab: (path, options) => freeze(call(token, "instantiatePrefab", path, options)),
-            getPrefabSpawnResult(requestId) {
-                const result = call(token, "getPrefabSpawnResult", requestId);
-                if (result === null) return null;
-                if (result.ok) freeze(result.entity);
+            getPrefabSpawnResult: requestId => entityResult(call(token, "getPrefabSpawnResult", requestId)),
+            createEntity: options => runtimeRequest(call(token, "createEntity", runtimeOptions(options, true))),
+            cloneEntity: (source, options) => runtimeRequest(call(token, "cloneEntity", runtimeTarget(source), runtimeOptions(options, false))),
+            getEntityCreateResult: requestId => entityResult(call(token, "getEntityCreateResult", requestId)),
+            destroyEntity: (target = entity) => freeze(call(token, "destroyEntity", runtimeTarget(target))),
+            setEntityParent: (target, parent) => freeze(call(token, "setEntityParent", runtimeTarget(target), runtimeTarget(parent))),
+            addComponent: (target, kind) => freeze(call(token, "addComponent", runtimeTarget(target), kind)),
+            removeComponent: (target, kind) => freeze(call(token, "removeComponent", runtimeTarget(target), kind)),
+            findEntityWithTag(tag) {
+                const result = call(token, "findEntityWithTag", tag);
+                return result === null ? null : freeze(result);
+            },
+            findEntitiesWithTag(tag) {
+                const result = call(token, "findEntitiesWithTag", tag);
+                for (let i = 0; i < result.length; ++i) freeze(result[i]);
                 return freeze(result);
             },
-            destroyEntity: (target = entity) => freeze(call(token, "destroyEntity", target)),
             getColliderRef2D(target) {
                 const [lo, hi] = entityParts(target);
                 const id = call(token, "getColliderRef2D", lo, hi);
@@ -521,6 +578,13 @@
                 getVSync: () => call(token, "framePacing.getVSync"),
                 setVSync: (enabled) => call(token, "framePacing.setVSync", enabled),
             }),
+            quality: freeze({
+                getLevel: () => call(token, "quality.getLevel"),
+                getLevelCount: () => call(token, "quality.getLevelCount"),
+                getLevelName: (index) => call(token, "quality.getLevelName", index),
+                getLevelNames: () => freeze(call(token, "quality.getLevelNames")),
+                setLevel: (level) => call(token, "quality.setLevel", level),
+            }),
             uiText: freeze({
                 setLocalizationKey: write("uiText.setLocalizationKey"),
                 setLocalizationParam: (...args) => args.length === 2
@@ -541,13 +605,35 @@
                 ...(nativeHost ? { getClipDuration2D: (target) => call(token, "audio.getClipDuration2D", target) } : {}),
                 playOneShot2D: (target, volumeScale) => call(token, "audio.playOneShot2D", target, volumeScale),
                 ...(nativeHost ? {
+                    getGroupEffect: (group, effect) => freeze(call(token, "audio.getGroupEffect", group, effect)),
+                    setGroupEffect: (group, effect, patch) => call(token, "audio.setGroupEffect", group, effect, dataObject(patch, 1, 5)),
                     playVoice2D: (target, slot, volume = 1, loop = false) => typeof loop === "boolean" &&
                         call(token, loop ? "audio.loopVoice2D" : "audio.playVoice2D", target, slot, volume),
+                    playVoice3D(target, slot, position, options = {}) {
+                        if (options === null || typeof options !== "object" || isArray(options)) return false;
+                        const { volume = 1, loop = false, minDistance = 1, maxDistance = 40, doppler = false, occlusion } = options;
+                        const occlusionData = occlusion === undefined ? undefined : dataObject(occlusion, 0, 3);
+                        if (occlusionData === null) return false;
+                        return call(token, "audio.playVoice3D", target, slot, [position, volume, loop, minDistance, maxDistance, doppler, occlusionData]);
+                    },
                     updateVoice2D: (slot, volume, loop) => call(token, "audio.updateVoice2D", slot, volume, loop),
                     pauseVoice2D: (slot) => call(token, "audio.pauseVoice2D", slot),
                     resumeVoice2D: (slot) => call(token, "audio.resumeVoice2D", slot),
                     stopVoice2D: (slot) => call(token, "audio.stopVoice2D", slot),
                     getVoiceState2D: (slot) => call(token, "audio.getVoiceState2D", slot),
+                    updateVoice: (slot, volume, loop) => call(token, "audio.updateVoice2D", slot, volume, loop),
+                    pauseVoice: (slot) => call(token, "audio.pauseVoice2D", slot),
+                    resumeVoice: (slot) => call(token, "audio.resumeVoice2D", slot),
+                    stopVoice: (slot) => call(token, "audio.stopVoice2D", slot),
+                    getVoiceState: (slot) => call(token, "audio.getVoiceState2D", slot),
+                    setVoicePitch: (slot, pitch) => call(token, "audio.setVoicePitch", slot, pitch),
+                    fadeVoice: (slot, gain, seconds, fromGain) => call(token, "audio.fadeVoice", slot, gain, [seconds, fromGain]),
+                    fadeInVoice: (slot, seconds) => call(token, "audio.fadeVoice", slot, 1, [seconds, 0]),
+                    fadeOutVoice: (slot, seconds) => call(token, "audio.fadeVoice", slot, 0, [seconds, undefined]),
+                    seekVoice: (slot, seconds) => call(token, "audio.seekVoice", slot, seconds),
+                    getVoicePosition: (slot) => call(token, "audio.getVoicePosition", slot),
+                    setVoiceSpatial: (slot, position, minDistance = 1, maxDistance = 40, resetMotion = false) => typeof resetMotion === "boolean" &&
+                        call(token, "audio.setVoiceSpatial", slot, position, [minDistance, maxDistance, resetMotion]),
                 } : {}),
                 getSourceOutputGroup: (target) => call(token, "audio.getSourceOutputGroup", target),
                 setSourceOutputGroup(...args) {
@@ -575,7 +661,7 @@
                 }),
                 loadAdditive: (path) => call(token, "scene.loadAdditive", path),
                 loadAdditiveByIndex: (index) => call(token, "scene.loadAdditiveByIndex", index),
-                unloadAdditive: () => call(token, "scene.unloadAdditive"),
+                unloadAdditive: (path) => call(token, "scene.unloadAdditive", path),
                 current: () => freeze(call(token, "scene.current")),
                 additive: () => freeze(call(token, "scene.additive")),
                 lastError: () => freeze(call(token, "scene.lastError")),
@@ -647,6 +733,9 @@
             getDropdownValue: read("getDropdownValue"),
             getImageFill: frozenRead("getImageFill"),
             getImageFillAmount: read("getImageFillAmount"),
+            getImageColor: frozenRead("getImageColor"),
+            getButtonInteractable: read("getButtonInteractable"),
+            getMeshRendererEnabled: read("getMeshRendererEnabled"),
             setImageFill: scopedWrite("setImageFill"),
             setImageFillAmount: scopedWrite("setImageFillAmount"),
             getDragSource: frozenRead("getDragSource"),
@@ -685,6 +774,15 @@
                 clearOneWayPassThrough: (actor) => call(token, "clearOneWayPassThrough", actor, true),
             }),
             getBodyVelocity2D: read("getBodyVelocity2D"),
+            getBodyVelocity3D: read("getBodyVelocity3D"),
+            getGravity2D: () => call(token, "getGravity2D"),
+            getGravity3D: () => call(token, "getGravity3D"),
+            setGravity2D: (gravity) => call(token, "setGravity2D", entity, gravity),
+            setGravity3D: (gravity) => call(token, "setGravity3D", entity, gravity),
+            addForce2D: write("addForce2D"),
+            addForce3D: write("addForce3D"),
+            addImpulse2D: write("addImpulse2D"),
+            addImpulse3D: write("addImpulse3D"),
             getBodyMassProperties2D(...args) {
                 return args.length <= 1 ? call(token, "getBodyMassProperties2D", args[0]) : null;
             },
@@ -703,6 +801,19 @@
             },
             getBodyPointVelocity2D: pointVelocity("getBodyPointVelocity2D"),
             getBodyRelativePointVelocity2D: pointVelocity("getBodyRelativePointVelocity2D"),
+            raycast2D(origin, direction, maxDistance, options) {
+                const hit = call(token, "raycast2D", { origin, direction, maxDistance, options });
+                if (hit === null) return null;
+                freeze(hit.entity);
+                freeze(hit.point);
+                freeze(hit.normal);
+                return freeze(hit);
+            },
+            overlapPoint2D(point, options) {
+                const hits = call(token, "overlapPoint2D", { point: coordinatePair(point), options });
+                for (const hit of hits) freeze(hit);
+                return freeze(hits);
+            },
             boxCast2D(origin, size, angleDegrees, direction, maxDistance, options) {
                 return freezeSweepHit(call(token, "boxCast2D", { origin, size, angleDegrees, direction, maxDistance, options }));
             },
@@ -719,6 +830,14 @@
                 return freezeSweepHit(call(token, "capsuleCast2D", { origin, size, axis, angleDegrees, direction, maxDistance, options }));
             },
             ...(nativeHost ? {
+                findPath2D(tilemap, start, goal, options) {
+                    const result = call(token, "findPath2D", { tilemap, start, goal, options });
+                    for (const cell of result.cells) freeze(cell);
+                    for (const point of result.waypoints) freeze(point);
+                    freeze(result.cells);
+                    freeze(result.waypoints);
+                    return freeze(result);
+                },
                 colliderDistanceRef2D(target = entity) {
                     const reference = call(token, "colliderDistanceRef2D", target);
                     return reference === null ? null : freeze(reference);
@@ -731,11 +850,6 @@
                     return freeze(result);
                 },
 
-                overlapPoint2D(point, options) {
-                    const hits = call(token, "overlapPoint2D", { point: coordinatePair(point), options });
-                    for (let i = 0; i < hits.length; i++) freeze(hits[i]);
-                    return freeze(hits);
-                },
             } : {}),
             findPath3D(start, goal, options) {
                 const result = call(token, "findPath3D", start, goal, options);
@@ -752,6 +866,7 @@
                 if (result === null) return null;
                 freeze(result.velocity);
                 if (result.destination !== null) freeze(result.destination);
+                freeze(result.avoidance);
                 return freeze(result);
             },
             setDestination(...args) {
@@ -760,6 +875,19 @@
                 call(token, "setDestination", target, goal, options);
             },
             setNavObstacleCarving: scopedWrite("setNavObstacleCarving"),
+            setAgentAvoidance: scopedWrite("setAgentAvoidance"),
+            ...(nativeNavigation ? {
+                getAgentAreaMask: read("getAgentAreaMask"),
+                setAgentAreaMask: scopedWrite("setAgentAreaMask"),
+                getAgentAreaCost(...args) {
+                    const [target, area] = entity !== undefined && args.length === 1 ? [entity, ...args] : args;
+                    return call(token, "getAgentAreaCost", target, area);
+                },
+                setAgentAreaCost(...args) {
+                    const [target, area, cost] = entity !== undefined && args.length === 2 ? [entity, ...args] : args;
+                    call(token, "setAgentAreaCost", target, area, cost);
+                },
+            } : {}),
             stopAgent: (target = entity) => call(token, "stopAgent", target),
             getCollisionMask3D: read("getCollisionMask3D"),
             setSpotLight: write("setSpotLight"),
@@ -811,6 +939,16 @@
             },
             getFixedJoint2D: jointRead("getFixedJoint2D"),
             getHingeJoint2D: jointRead("getHingeJoint2D"),
+            ...(nativeHost ? {
+                setFixedJoint2DEnabled: write("setFixedJoint2DEnabled"),
+                setFixedJoint2DConnectedBody: write("setFixedJoint2DConnectedBody"),
+                setFixedJoint2DCollideConnected: write("setFixedJoint2DCollideConnected"),
+                setHingeJoint2DEnabled: write("setHingeJoint2DEnabled"),
+                setHingeJoint2DConnectedBody: write("setHingeJoint2DConnectedBody"),
+                setHingeJoint2DCollideConnected: write("setHingeJoint2DCollideConnected"),
+                setHingeJoint2DLimits: write("setHingeJoint2DLimits"),
+                setHingeJoint2DMotor: write("setHingeJoint2DMotor"),
+            } : {}),
             getFixedJoint3D: jointRead("getFixedJoint3D"),
             getHingeJoint3D: jointRead("getHingeJoint3D"),
             setFixedJoint3DEnabled: write("setFixedJoint3DEnabled"),
@@ -829,6 +967,7 @@
             isGrounded2D: read("isGrounded2D"),
             getCanvasSize: read("getCanvasSize"),
             setBodyVelocity2D: write("setBodyVelocity2D"),
+            setBodyVelocity3D: write("setBodyVelocity3D"),
             setBodyFrozen2D: write("setBodyFrozen2D"),
             setAnimatorFloat: (target, name, value) => call(token, "setAnimatorFloat", target, { name, value }),
             setAnimatorInt: (target, name, value) => call(token, "setAnimatorInt", target, { name, value }),
@@ -838,6 +977,7 @@
             setAnimatorOverrideWeight: write("setAnimatorOverrideWeight"),
             setAnimatorLayerWeight3D: (target, layerIndex, weight) => call(token, "setAnimatorLayerWeight3D", target, { layerIndex, weight }),
             setLayerWeight: (target, layerIndex, weight) => call(token, "setLayerWeight", target, { layerIndex, weight }),
+            setAimConstraint3D: write("setAimConstraint3D"),
             setAnimationPaused: write("setAnimationPaused"),
             replayAnimation: (target = entity) => call(token, "replayAnimation", target, true),
             replayAnimationTracked: (target = entity) => call(token, "replayAnimationTracked", target, true),
@@ -847,6 +987,7 @@
             setLightOuterRadius2D: write("setLightOuterRadius2D"),
             setLightShadows2D: write("setLightShadows2D"),
             setButtonInteractable: write("setButtonInteractable"),
+            setMeshRendererEnabled: write("setMeshRendererEnabled"),
             setTextColor: write("setTextColor"),
             setImageColor: write("setImageColor"),
             ...(nativeHost ? { setImageSprite: scopedWrite("setImageSprite") } : {}),
@@ -898,9 +1039,30 @@
         global: freeze({ ...methods(0, undefined), emitParticles2D: (target, count) => call(0, "emitParticles2D", target, count),
             getParticleState2D: (target) => call(0, "getParticleState2D", target) }),
         context(token, entity, slotId, time) {
+            const gizmoLine = (from, to, color = [1, 1, 1, 1]) => call(token, "setGizmoLine", entity, { from, to, color });
             // Add the per-call fields to the method table without copying the entire host API.
             return freeze(methods(token, freeze(entity), {
                 entity, slotId, time: freeze(time),
+                gizmos: freeze({
+                    line: gizmoLine,
+                    rect2D: (min, max, color = [1, 1, 1, 1]) => {
+                        const points = [min, [max[0], min[1], min[2]], [max[0], max[1], min[2]], [min[0], max[1], min[2]]];
+                        for (let i = 0; i < 4; ++i) gizmoLine(points[i], points[(i + 1) % 4], color);
+                    },
+                    circle2D: (center, radius, color = [1, 1, 1, 1]) => {
+                        if (!Number.isFinite(radius) || radius <= 0) throw RangeError("Gizmo circle radius must be finite and positive");
+                        const point = (i) => {
+                            const angle = i * Math.PI / 12;
+                            return [center[0] + Math.cos(angle) * radius, center[1] + Math.sin(angle) * radius, center[2]];
+                        };
+                        let from = point(0);
+                        for (let i = 1; i <= 24; ++i) {
+                            const to = point(i % 24);
+                            gizmoLine(from, to, color);
+                            from = to;
+                        }
+                    },
+                }),
                 assets: freeze({
                     readJson: assetReader(token, "readJson"),
                     readText: assetReader(token, "readText"),

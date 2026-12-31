@@ -1,14 +1,10 @@
 use super::{Invocation, StagedOp};
-use crate::{mailbox::{Callback, CallbackChange, CallbackScope, Command, Event, Mailbox, Timer, MAX_CALLBACK_OPS, MAX_DATA_BYTES}, physics_3d::{RaycastScope, SCRIPT_ENTITY_WORLD}};
+use crate::{mailbox::{Callback, CallbackChange, CallbackScope, Command, Event, Mailbox, Timer, MAX_CALLBACK_OPS, MAX_DATA_BYTES}, physics_3d::{RaycastScope, valid_entity_world}};
 use me_ecs::Entity;
 
 pub(super) fn handles(op: &str) -> bool { matches!(op, "sendEvent" | "setTimer" | "cancelTimer" | "setCallbackTimer") }
 
 enum Request { Send(Entity, u32, String, String), Set(f64, bool, bool, Option<String>, Option<Callback>), Cancel(u32) }
-
-fn valid_world(stamp: Option<&str>) -> bool {
-    stamp.is_none_or(|stamp| stamp.parse::<usize>().ok().is_some_and(|id| SCRIPT_ENTITY_WORLD.get() == Some(id)))
-}
 
 fn id(number: f64) -> Option<u32> {
     ((0.0..=f64::from(u32::MAX)).contains(&number) && number.fract() == 0.0).then_some(number as u32)
@@ -59,7 +55,7 @@ pub(super) fn native<'js>(ctx: &rquickjs::Ctx<'js>, current: &std::cell::RefCell
             "sendEvent" => {
                 let Some(target) = a.as_object() else { return Ok(None); };
                 let stamp = target.get::<_, Value>("__meWorld")?;
-                if !stamp.is_undefined() && !valid_world(Some(&String::from_js(ctx, stamp)?)) { return Ok(None); }
+                if !stamp.is_undefined() && !valid_entity_world(Some(&String::from_js(ctx, stamp)?)) { return Ok(None); }
                 let Some(target) = super::parse_target(ctx, a, None)? else { return Ok(None); };
                 let Some(slot) = b.as_number().and_then(id) else { return Ok(None); };
                 let Some(parts) = c.as_array() else { return Ok(None); };
@@ -98,7 +94,7 @@ pub(super) fn web(current: &std::cell::RefCell<Option<Invocation>>, scope: &Rayc
         Some(match op {
             "sendEvent" => {
                 let stamp = get(&a, "__meWorld").ok()?;
-                if !stamp.is_undefined() && !valid_world(Some(&stamp.as_string()?)) { return None; }
+                if !stamp.is_undefined() && !valid_entity_world(Some(&stamp.as_string()?)) { return None; }
                 Request::Send(parse_entity(&a, None).ok()??, id(b.as_f64()?)?, get(&c, "0").ok()?.as_string()?, get(&c, "1").ok()?.as_string()?)
             }
             "setTimer" => Request::Set(a.as_f64()?, b.as_bool()?, false, Some(c.as_string()?), None),

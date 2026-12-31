@@ -8,7 +8,7 @@ use me_nav::{NavCarveObstacle3D, NavCarveSettings3D, NavCarveShape3D, NavMeshCar
 
 use crate::{NavMeshObstacle3D, NavObstacleShape3D};
 
-use super::{NavMesh3D, NavMeshRegistry3D, NavObstacle3D, registry::PublishedNavigation3D};
+use super::{NavMesh3D, NavMeshRegistry3D, NavObstacle3D, registry::{PublishedNavigation3D, publish_navigation}};
 
 #[derive(Clone, Default)]
 pub(super) struct ObstacleSnapshot {
@@ -47,7 +47,7 @@ impl RuntimeObstacles {
 }
 
 #[derive(Resource)]
-struct NavMeshCarverState {
+pub(super) struct NavMeshCarverState {
     base: Arc<NavMesh3D>,
     carver: NavMeshCarver3D,
 }
@@ -131,7 +131,7 @@ pub(super) fn sync_carve_mesh(world: &mut World, dt_secs: f32) {
             clear_carved_snapshot(world);
             return;
         }
-        let carver = NavMeshCarver3D::with_settings(Arc::new(base.baked().clone()), NavCarveSettings3D::default());
+        let carver = NavMeshCarver3D::with_runtime_mesh((*base).clone(), NavCarveSettings3D::default());
         world.insert_resource(NavMeshCarverState { base: base.clone(), carver });
     }
     let (changed, next_mesh) = {
@@ -142,7 +142,7 @@ pub(super) fn sync_carve_mesh(world: &mut World, dt_secs: f32) {
         } else if state.carver.active_count() == 0 {
             Some(None)
         } else {
-            Some(Some(Arc::new(NavMesh3D::from_baked(state.carver.mesh().baked().clone()))))
+            Some(Some(Arc::new(state.carver.mesh().clone())))
         };
         (updated, mesh)
     };
@@ -154,13 +154,17 @@ pub(super) fn sync_carve_mesh(world: &mut World, dt_secs: f32) {
         let mut registry = world.resource_mut::<NavMeshRegistry3D>();
         registry.obstacles.snapshot.revision = registry.obstacles.snapshot.revision.checked_add(1).expect("navigation obstacle revision exhausted");
         registry.obstacles.snapshot.carved_mesh = carved;
-        let snapshot = registry.obstacles.snapshot.clone();
-        let effective = registry.obstacles.effective_mesh(registry.loaded_mesh.as_ref()).cloned();
-        if let Some(mut published) = world.get_resource_mut::<PublishedNavigation3D>() {
-            published.obstacles = snapshot;
-            published.mesh = effective;
-        }
+        if world.contains_resource::<PublishedNavigation3D>() { publish_navigation(world); }
     }
+}
+
+pub(super) fn update_carver_polygon_area(world: &mut World, previous: &Arc<NavMesh3D>, base: Arc<NavMesh3D>, poly: u32, area: u8) {
+    let Some(mut state) = world.get_resource_mut::<NavMeshCarverState>() else { return; };
+    if !Arc::ptr_eq(&state.base, previous) { return; }
+    state.base = base;
+    state.carver.set_base_polygon_area(poly, area);
+    let carved = (state.carver.active_count() > 0).then(|| Arc::new(state.carver.mesh().clone()));
+    world.resource_mut::<NavMeshRegistry3D>().obstacles.snapshot.carved_mesh = carved;
 }
 
 pub(super) fn drop_carver_state(world: &mut World) {
@@ -171,12 +175,7 @@ fn clear_carved_snapshot(world: &mut World) {
     let Some(mut registry) = world.get_resource_mut::<NavMeshRegistry3D>() else { return; };
     if registry.obstacles.snapshot.carved_mesh.take().is_none() { return; }
     registry.obstacles.snapshot.revision = registry.obstacles.snapshot.revision.checked_add(1).expect("navigation obstacle revision exhausted");
-    let snapshot = registry.obstacles.snapshot.clone();
-    let effective = registry.loaded_mesh.clone();
-    if let Some(mut published) = world.get_resource_mut::<PublishedNavigation3D>() {
-        published.obstacles = snapshot;
-        published.mesh = effective;
-    }
+    if world.contains_resource::<PublishedNavigation3D>() { publish_navigation(world); }
 }
 
 pub(super) fn clear_authored_obstacles(world: &mut World) {

@@ -15,6 +15,7 @@ impl TransactionLog {
     pub(crate) fn clear_scene_history(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.retired_scene_id = None;
         self.pending_prefab_source_edits.clear();
     }
 
@@ -59,6 +60,7 @@ impl TransactionLog {
         clipboard: Option<&mut SceneSubtree>,
     ) -> Result<HistoryChange, TxError> {
         let tx = self.undo_stack.last().ok_or(TxError::NothingToUndo)?;
+        if tx.editor_history.is_some() { return Err(TxError::EditorHistory); }
         let id = tx.id;
         if let Some(edit) = &tx.prefab_source_edit {
             if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
@@ -124,6 +126,7 @@ impl TransactionLog {
         mut clipboard: Option<&mut SceneSubtree>,
     ) -> Result<HistoryChange, TxError> {
         let tx = self.redo_stack.last().ok_or(TxError::NothingToRedo)?;
+        if tx.editor_history.is_some() { return Err(TxError::EditorHistory); }
         let id = tx.id;
         let mut remapped = HashMap::new();
         if let Some(edit) = &tx.prefab_source_edit {
@@ -194,6 +197,7 @@ impl TransactionLog {
             prefab_replay: tx.prefab_replay,
             inverse_ops,
             prefab_source_edit: None,
+            editor_history: None,
         });
         effects.publish(world);
         crate::hierarchy::refresh_group_order(world, hierarchy_changed);

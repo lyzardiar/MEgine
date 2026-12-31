@@ -134,6 +134,19 @@ impl HostBridge {
                 continue;
             }
             #[cfg(not(target_arch = "wasm32"))]
+            if let StagedOp::QualityLevel(level) = op {
+                let updated = world
+                    .get_resource_mut::<crate::quality_api::QualityRuntime>()
+                    .and_then(|mut runtime| runtime.0.set_active_level(level).then(|| runtime.0.clone()));
+                if let Some(settings) = updated {
+                    if let Some(snapshot) = cached.as_deref_mut() {
+                        snapshot.quality = Some(settings.clone());
+                    }
+                    adapter.apply_quality_level(world, &settings);
+                }
+                continue;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             if let StagedOp::VirtualList(list, command) = op {
                 use crate::virtual_list_api::{VirtualListCallbackCause, VirtualListCommand, VirtualListScriptQueue, VirtualListScrollRequest};
                 let cause = VirtualListCallbackCause(dispatch.clone().unwrap_or_default());

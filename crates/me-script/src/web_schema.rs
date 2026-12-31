@@ -29,7 +29,7 @@ pub(crate) fn extract(template: &JsValue, source: LoadedScriptModule) -> JsResul
                 let component = component.as_string().ok_or_else(|| type_error("componentType must be a string"))?;
                 Some(parse_component_type(&component, template.is_function(), field_type, &default).map_err(type_error)?)
             };
-            fields.push(ScriptFieldSchema { name, field_type, default, data_schema, component_type });
+            fields.push(ScriptFieldSchema { name, field_type, default, data_schema, component_type, inspector: Default::default() });
         }
     }
     Ok(ScriptSchema { module_specifier: source.module_specifier, content_blake3: source.content_blake3, fields })

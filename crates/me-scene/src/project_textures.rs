@@ -1,10 +1,10 @@
 //! Resolve authored project maps once per asset refresh. Only GPU layers depend on the renderer.
 use crate::{MaterialMap, MaterialMaps, SceneAsset, TextureReference};
-use me_asset::{AssetMeta, ImporterKind};
+use me_asset::{AssetMeta, CookKey, ImporterKind, mesh_texture::{material_settings, prepare_material_pixels, read_selected}};
 use me_base::AssetGuid;
 use me_ecs::{QueryState, World, bevy_ecs::{archetype::ArchetypeGeneration, entity_disabling::{DefaultQueryFilters, Disabled}, world::WorldId}};
 use me_render::{MeshRenderer, SceneRenderer};
-use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::Weak, time::SystemTime};
+use std::{collections::HashMap, fs, io::Read, path::{Path, PathBuf}, sync::Weak, time::SystemTime};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 mod cold;
@@ -13,7 +13,7 @@ type GuidIndex = HashMap<AssetGuid, Option<PathBuf>>;
 type MaterialQuery = QueryState<(&'static MaterialMaps, &'static mut MeshRenderer)>;
 
 #[derive(PartialEq, Eq, Clone, Copy, Hash)]
-struct Stamp { guid: Option<AssetGuid>, bytes: u64, modified: Option<SystemTime> }
+struct Stamp { guid: Option<AssetGuid>, bytes: u64, modified: Option<SystemTime>, sidecar: Option<CookKey> }
 
 struct Source {
     file: PathBuf,
@@ -43,6 +43,16 @@ fn guid(file: &Path) -> Option<AssetGuid> {
     if meta.canonicalize().ok()? != meta { return None; }
     let guid = AssetMeta::read(file, "", ImporterKind::TextureColor).ok()?.guid;
     (!guid.is_zero()).then_some(guid)
+}
+
+fn sidecar_bytes(file: &Path) -> Option<Vec<u8>> {
+    const MAX_BYTES: u64 = 2 << 20;
+    let sidecar = AssetMeta::sidecar_path(file);
+    if sidecar.canonicalize().ok()? != sidecar { return None; }
+    let file = fs::File::open(sidecar).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_BYTES).then_some(bytes)
 }
 
 // A lost hint may follow exactly one project texture with the recorded sidecar identity.
@@ -83,7 +93,8 @@ fn locate(project: &Path, reference: &TextureReference, by_guid: &mut Option<Gui
     };
     let path = file.strip_prefix(&root).ok()?.to_str()?.replace('\\', "/");
     let meta = file.metadata().ok()?;
-    let stamp = Stamp { guid: id, bytes: meta.len(), modified: meta.modified().ok() };
+    let sidecar = sidecar_bytes(&file).map(|bytes| CookKey::compute(&bytes, &[], b"project-material-sidecar-v1"));
+    let stamp = Stamp { guid: id, bytes: meta.len(), modified: meta.modified().ok(), sidecar };
     Some(Source { file, reference: TextureReference { path, guid: id }, stamp })
 }
 
@@ -95,10 +106,12 @@ fn upload(renderer: Option<&mut SceneRenderer>, project: &Path, source: &Source,
     let renderer = renderer.ok_or("Texture upload requires a renderer")?;
     let path = &source.file;
     if matches!(map, MaterialMap::Base | MaterialMap::Normal) && !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tga")) {
-        let encoded = me_asset::mesh_texture::read_selected(project, source.reference.guid, &source.reference.path)?;
+        let encoded = read_selected(project, source.reference.guid, &source.reference.path)?;
         return crate::mesh_textures::runtime::upload_slot(renderer, &encoded, map);
     }
     let rgba = image::open(path).map_err(|err| format!("{}: {err}", path.display()))?.into_rgba8();
+    let settings = material_settings(&source.reference.path, sidecar_bytes(path).as_deref())?;
+    let rgba = prepare_material_pixels(rgba, settings, matches!(map, MaterialMap::Base | MaterialMap::Emission));
     let (w, h) = rgba.dimensions();
     let write = match map {
         MaterialMap::Base => SceneRenderer::upload_albedo_rgba, MaterialMap::Normal => SceneRenderer::upload_normal_rgba,

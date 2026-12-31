@@ -145,12 +145,13 @@ pub(super) struct LinkRegistry {
     pub diagnostics: Arc<HashMap<Entity, NavMeshLinkDiagnostic3D>>,
     pub edges: Arc<[NavLinkEdge3D]>,
     pub surface: Option<SurfaceIdentity>,
-    mesh: Option<Arc<NavMesh3D>>,
+    geometry: Option<Arc<me_nav::BakedNavMesh3D>>,
 }
 
 impl LinkRegistry {
+    // Links project onto all areas. Caching the mesh would force a copy on every area edit.
     fn uses_mesh(&self, mesh: Option<&Arc<NavMesh3D>>) -> bool {
-        match (&self.mesh, mesh) { (Some(a), Some(b)) => Arc::ptr_eq(a, b), (a, b) => a.is_none() && b.is_none() }
+        match (&self.geometry, mesh) { (Some(a), Some(b)) => Arc::ptr_eq(a, b.shared_baked()), (a, b) => a.is_none() && b.is_none() }
     }
 
     pub fn refresh(&mut self, world: &mut World, mesh: Option<&Arc<NavMesh3D>>, active_surface: Option<Entity>) -> bool {
@@ -169,7 +170,7 @@ impl LinkRegistry {
             self.cache.insert(entity, (input, input.resolve(mesh.map(Arc::as_ref))));
         }
         self.surface = surface;
-        self.mesh = mesh.cloned();
+        if mesh_changed { self.geometry = mesh.map(|mesh| mesh.shared_baked().clone()); }
         if !changed { return false; }
         self.diagnostics = Arc::new(self.cache.iter().map(|(&entity, &(_, diagnostic))| (entity, diagnostic)).collect());
         let mut edges = Vec::new();

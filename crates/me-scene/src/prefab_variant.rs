@@ -123,6 +123,14 @@ impl PrefabVariantDocument {
         }) {
             self.schema_version = 102;
         }
+        if self.schema_version < 103 && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| {
+            matches!(field.key.split('.').next(), Some("physics_combine_3d" | "render_target_layers_3d" | "ui_safe_area" | "ui_tooltip"))
+        }) {
+            self.schema_version = 103;
+        }
+        if self.schema_version < 104 && self.patches.iter().flat_map(|patch| &patch.fields).any(has_v104_animation_override) {
+            self.schema_version = 104;
+        }
         Ok(ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?)
     }
 
@@ -219,6 +227,19 @@ impl PrefabVariantDocument {
             me_base::sort::sort_unstable_by(&mut patch.fields, |left, right| left.key.cmp(&right.key));
         }
         Ok(())
+    }
+}
+
+#[cfg(feature = "ron-format")]
+fn has_v104_animation_override(field: &PrefabVariantField) -> bool {
+    let PrefabVariantOp::Set(raw) = &field.op else { return false; };
+    let has_tree = |states: &[me_anim::AnimatorStateNode]| states.iter().any(|state| state.blend_tree_2d_cartesian.is_some());
+    match field.key.as_str() {
+        "timeline_player.key_curves" => true,
+        "timeline_player" => ron::from_str::<crate::format::SerializedTimelinePlayer>(raw.get_ron()).is_ok_and(|player| !player.key_curves.is_empty()),
+        "animator_controller.states" => ron::from_str::<Vec<me_anim::AnimatorStateNode>>(raw.get_ron()).is_ok_and(|states| has_tree(&states)),
+        "animator_controller" => ron::from_str::<crate::format::SerializedAnimatorController>(raw.get_ron()).is_ok_and(|graph| has_tree(&graph.states)),
+        _ => false,
     }
 }
 

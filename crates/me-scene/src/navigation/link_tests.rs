@@ -96,6 +96,31 @@ fn nl3_02_bidirectional_and_chained() {
 }
 
 #[test]
+fn area_filter_uses_ground_costs_for_links_after_carving() {
+    let mut app = flat();
+    l30(&mut app.world, false);
+    link(&mut app.world, 20, point(2.0, 1.0), point(8.0, 1.0), false);
+    begin(&mut app);
+    assert!(set_navmesh_polygon_area_3d(&mut app.world, 0, 7));
+    assert_eq!(query(&app, S, T, false).link_spans[0].link_id, 30);
+
+    let mut filter = NavAreaFilter3D::default();
+    assert!(filter.set_area_cost(7, 4.0));
+    let shape = NavCarveShape3D::Box { center: [0.6, 0.5, -1.2], half_extents: [0.1, 0.5, 0.1], yaw_radians: 0.0 };
+    assert!(set_nav_carve_obstacle_3d(&mut app.world, 99, shape));
+    let registry = app.world.resource::<NavMeshRegistry3D>();
+    assert!(registry.obstacles.snapshot.carved_mesh.is_some());
+    let options = NavQueryOptions3D { query_extents: [0.01; 3], ..Default::default() };
+    let path = registry.find_path_filtered(S, T, options, &filter);
+    assert_eq!(path.status, Complete);
+    assert_eq!(path.link_spans[0].link_id, 20);
+    assert_eq!(registry.find_path_filtered(S, T, options, &NavAreaFilter3D::new(1)).status, InvalidStart);
+
+    assert!(set_navmesh_polygon_area_3d(&mut app.world, 0, 0));
+    assert_eq!(query(&app, S, T, false).link_spans[0].link_id, 30);
+}
+
+#[test]
 fn nl3_03_stable_keys_cost_and_same_island_shortcut() {
     for reverse in [false, true] {
         let mut app = flat();

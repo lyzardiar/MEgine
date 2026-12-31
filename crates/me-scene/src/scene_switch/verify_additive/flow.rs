@@ -33,7 +33,36 @@ pub(super) fn run<H: Host>(report: &mut Report<'_, H>, role: &str, project: &Pro
     load(report, "A1", "load-by-index", load_index, additive, None)?;
     report.step("A2", "duplicate-load", |host| load_path.advance(host, false), |before, after, events| preserved(before, after, events, None))?;
     request(report, "A2", "load-main-as-additive", "probeLoadMain", Some("AdditiveTargetIsMain"))?;
-    request(report, "A2", "occupied-slot", "probeLoadOther", Some("AdditiveSlotOccupied"))?;
+    report.step("A2", "load-second-additive", |host| Request::Named("probeLoadOther").advance(host, false), |before, after, events| {
+        let before = previous(before)?;
+        check(after.main == before.main && fixture::matches_scene(&after.additive, next)
+            && after.runtime_error.is_none(), "Sanctum did not attach to the existing scene set")?;
+        layout(after, &["Outpost", "Additive", "Sanctum"])?;
+        check(after.entity_count == before.entity_count + SCENE_ENTITIES as u32 && after.main_script_count == before.main_script_count
+            && before.entities.iter().all(|(name, entity)| after.entities.get(name) == Some(entity)), "loading Sanctum changed the existing scene set")?;
+        check(after.residency.len() == 4 && before.residency.is_subset(&after.residency), "Sanctum did not add its exclusive texture")?;
+        trace(events, &["awake:Sanctum", "enable:Sanctum", "start:Sanctum", "firstTick:Sanctum"])
+    })?;
+    report.step("A2", "unload-older-by-name", |host| Request::Named("probeUnloadNamed").advance(host, false), |before, after, events| {
+        let before = previous(before)?;
+        check(after.main == before.main && after.additive == before.additive && after.runtime_error.is_none(), "named unload changed the active scene metadata")?;
+        layout(after, &["Outpost", "Sanctum"])?;
+        check(after.entity_count + SCENE_ENTITIES as u32 == before.entity_count && after.main_script_count == before.main_script_count
+            && after.entities.iter().all(|(name, entity)| before.entities.get(name) == Some(entity)), "named unload changed a surviving scene")?;
+        check(after.residency.len() == 3 && main_residency.is_subset(&after.residency)
+            && after.residency.is_subset(&before.residency), "named unload did not release one exclusive texture")?;
+        trace(events, UNLOAD)
+    })?;
+    report.step("A2", "unload-latest", |host| Request::Named("probeUnload").advance(host, false), |before, after, events| {
+        let before = previous(before)?;
+        check(after.main == before.main && after.additive.is_null() && after.runtime_error.is_none(), "latest scene was not unloaded")?;
+        layout(after, &["Outpost"])?;
+        check(after.entity_count + SCENE_ENTITIES as u32 == before.entity_count && after.main_script_count == before.main_script_count
+            && after.entities.iter().all(|(name, entity)| before.entities.get(name) == Some(entity)), "latest unload changed Outpost")?;
+        check(after.residency == main_residency, "latest unload did not restore Outpost texture residency")?;
+        trace(events, &["disable:Sanctum", "destroy:Sanctum"])
+    })?;
+    load(report, "A2", "reload-for-unload-and-reentry", load_index, additive, None)?;
     let mut retired = unload(report, "A2", "unload-and-reentry", &main_residency)?;
     request(report, "A2", "unload-empty-slot", "probeUnload", None)?;
     for (load_step, unload_step) in [("reload-by-path", "unload-again"), ("load-third-cycle", "unload-third-cycle")] {
@@ -185,10 +214,11 @@ fn layout(state: &State, names: &[&str]) -> Result<()> {
         let root = state.entities.get(*name).ok_or("missing probe root")?;
         let generation = root.instance_generation.ok_or("probe root has no scene instance")?;
         check(generations.insert(generation) && root.local_id == Some(PROBE_ID), "scene roots must have distinct generations and the same authored ID")?;
-        if *name != "Additive" { check(root.record_id == Some(PROBE_ID), "main probe lost its local record ID")?; }
+        let is_main = state.main["name"] == *name;
+        if is_main { check(root.record_id == Some(PROBE_ID), "main probe lost its local record ID")?; }
         let child = state.entities.get(&format!("{name} Child")).ok_or("missing probe child")?;
         check(child.local_id == Some(CHILD_ID), "probe child lost its authored ID")?;
-        if *name != "Additive" { check(child.record_id == Some(CHILD_ID), "main child lost its local record ID")?; }
+        if is_main { check(child.record_id == Some(CHILD_ID), "main child lost its local record ID")?; }
         for suffix in ["Child", "Texture 103", "Texture 104"] {
             let member = state.entities.get(&format!("{name} {suffix}")).ok_or("missing internal reference target")?;
             check(member.instance_generation == Some(generation) && member.parent_handle.as_ref() == Some(&root.handle), "internal parent reference crossed scene ownership")?;

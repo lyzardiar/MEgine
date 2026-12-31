@@ -27,6 +27,7 @@ pub(crate) fn prepare_spawn_records(records: &[EntityRecord]) -> Result<Vec<Opti
     validate_record_ids(records)?;
     if let Some(err) = records.iter().flat_map(particle_record_errors).next() { return Err(err); }
     super::validate_line_renderers(records)?;
+    super::legacy_animation::validate_timeline_curves(records)?;
     tilemap::prepare_records(records)
 }
 
@@ -172,6 +173,8 @@ pub(crate) fn resolve_record_bindings<'a>(
         let mut owner = world.entity_mut(entity);
         canvas.insert(&mut owner);
         drag_drop.insert(&mut owner);
+        if let Some(value) = rec.ui_safe_area { owner.insert(value); }
+        if let Some(value) = &rec.ui_tooltip { owner.insert(value.clone()); }
         joints.insert(&mut owner);
         joints_3d.insert(&mut owner);
         if let Some(follow) = follow { owner.insert(follow); }
@@ -298,11 +301,13 @@ pub(crate) fn spawn_record_with_id(
     if let Some(link) = rec.navmesh_link_3d { cmd.insert(link); }
     if let Some(obstacle) = rec.navmesh_obstacle_3d { cmd.insert(obstacle); }
     if let Some(decal) = &rec.decal_projector { cmd.insert(super::decals::normalized(decal)); }
+    if let Some(mask) = rec.render_target_layers_3d { cmd.insert(mask); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }
     if let Some(body) = rec.rigid_body_3d { cmd.insert(body); }
     if let Some(collider) = rec.collider_3d {
         cmd.insert(collider);
         if let Some(material) = &rec.collider_material_3d { cmd.insert(material.clone()); }
+        if let Some(combine) = rec.physics_combine_3d { cmd.insert(combine); }
     }
     if let Some(geometry) = &rec.collider_geometry_3d { cmd.insert(geometry.clone()); }
     if let Some(controller) = rec.character_controller_3d { cmd.insert(controller); }

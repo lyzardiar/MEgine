@@ -9,6 +9,97 @@ fn joint_ref(path: &[&str]) -> RigJointRef3D {
 fn runtime(world: &World, entity: Entity) -> &AuthoredRigPlayback3D { world.get::<AuthoredRigPlayback3D>(entity).unwrap() }
 
 #[test]
+fn aim_3d_deforms_an_imported_skin_and_clears_when_paused_or_rebound() {
+    let fixture = Fixture::new();
+    let source = fixture.model("Aim", 1.0);
+    let other = fixture.model("AimOtherSkin", 1.0);
+    let skin = SkinnedMesh3D { playing: false, ..binding(&source, 0.5) };
+    let mut app = App::new();
+    app.add_plugin(me_anim::AnimPlugin);
+    let plain = app.world.spawn((LocalTransform::IDENTITY, skin.clone())).id();
+    let joint = joint_ref(&["Root"]);
+    let config = SerializedRig3D { root_motion: Some(RigRootMotion3D { enabled: true, joint: joint.clone(), apply_to_transform: false }), ..Default::default() };
+    let authored = app.world.spawn((LocalTransform::IDENTITY, skin, config.clone())).id();
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    let vertex = |world: &World, entity| Mat4::from_cols_array_2d(&world.get::<SkinMatrices>(entity).unwrap().palette[0].cols).transform_point3(Vec3::X);
+    let at = |actual: Vec3, expected: Vec3| assert!(actual.abs_diff_eq(expected, 1e-5), "{actual:?} != {expected:?}");
+    let origin = Vec3::X * 0.5;
+    at(vertex(&app.world, plain), origin + Vec3::X);
+    at(vertex(&app.world, authored), Vec3::X);
+    let mut aim = RigAim3D { joint, target: origin + Vec3::Y, local_axis: Vec3::X, weight: 0.5 };
+    set_runtime_aim_3d(&mut app.world, plain, Some(&aim)).unwrap();
+    at(vertex(&app.world, plain), origin + (Vec3::X + Vec3::Y).normalize());
+    aim.target = Vec3::Y;
+    aim.weight = 1.0;
+    set_runtime_aim_3d(&mut app.world, authored, Some(&aim)).unwrap();
+    app.tick_fixed_once();
+    at(vertex(&app.world, authored), Vec3::Y);
+    let mut cache = RigPreviewCache3D::default();
+    let preview = cache.sample_with_aim(&app.world, authored, &config, Some(&aim), 0.0).unwrap();
+    let actual = Mat4::from_cols_array_2d(&preview.matrices.palette[0].cols).transform_point3(Vec3::X);
+    at(actual, vertex(&app.world, authored));
+
+    aim.target = Vec3::ZERO;
+    let degenerate = cache.sample_with_aim(&app.world, authored, &config, Some(&aim), 0.0).unwrap();
+    at(Mat4::from_cols_array_2d(&degenerate.matrices.palette[0].cols).transform_point3(Vec3::X), Vec3::X);
+    aim.joint = joint_ref(&["Missing"]);
+    assert!(set_runtime_aim_3d(&mut app.world, authored, Some(&aim)).is_err());
+    at(vertex(&app.world, authored), Vec3::Y);
+    app.world.entity_mut(plain).remove::<AimConstraint3D>();
+    app.tick_fixed_once();
+    at(vertex(&app.world, plain), origin + Vec3::X);
+    app.world.entity_mut(authored).insert(binding(&other, 0.5));
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    assert!(app.world.get::<AimConstraint3D>(authored).is_none());
+    at(vertex(&app.world, authored), Vec3::X);
+}
+
+#[cfg(all(feature = "script", feature = "animation", not(target_arch = "wasm32")))]
+#[test]
+fn aim_3d_scene_script_sets_and_clears_the_imported_skin_in_fixed_update() {
+    use me_script::{LoadedScriptModule, ScriptComponents, ScriptError, ScriptPlugin, ScriptSessionOptions, ScriptSlot, ScriptSourceLoader, begin_play_session};
+
+    struct AimScript;
+    impl ScriptSourceLoader for AimScript {
+        fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
+            let source = r#"
+                export default {
+                    onStart(ctx) {
+                        ctx.setAimConstraint3D({ jointPath: ["Root"], localAxis: [1, 0, 0], modelTarget: [0.5, 1, 0], weight: 1 });
+                    },
+                    onFixedUpdate(ctx) {
+                        this.steps = (this.steps ?? 0) + 1;
+                        if (this.steps === 2) ctx.setAimConstraint3D(null);
+                    }
+                };
+            "#;
+            Ok(LoadedScriptModule { module_specifier: path.into(), executable_js: source.into(), source_map_v3: None, content_blake3: *blake3::hash(source.as_bytes()).as_bytes() })
+        }
+    }
+
+    let fixture = Fixture::new();
+    let source = fixture.model("ScriptAim", 1.0);
+    let skin = SkinnedMesh3D { playing: false, ..binding(&source, 0.5) };
+    let mut app = App::new();
+    app.add_plugin(me_anim::AnimPlugin);
+    app.add_plugin(ScriptPlugin);
+    crate::skinning_3d::events::install(&mut app);
+    let slot = ScriptSlot { slot_id: 1, script_path: "assets/aim.js".into(), ..Default::default() };
+    let owner = app.world.spawn((LocalTransform::IDENTITY, skin, ScriptComponents::from_slots(vec![slot], 2))).id();
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    let mut options = ScriptSessionOptions::editor(".", None).with_adapter(crate::SceneScriptHost);
+    options.loader = Some(Arc::new(AimScript));
+    begin_play_session(&mut app.world, options).unwrap();
+
+    let vertex = |world: &World| Mat4::from_cols_array_2d(&world.get::<SkinMatrices>(owner).unwrap().palette[0].cols).transform_point3(Vec3::X);
+    app.tick_fixed_once();
+    assert!(vertex(&app.world).abs_diff_eq(Vec3::new(0.5, 1.0, 0.0), 1e-5));
+    app.tick_fixed_once();
+    assert!(vertex(&app.world).abs_diff_eq(Vec3::new(1.5, 0.0, 0.0), 1e-5));
+    assert!(app.world.get::<AimConstraint3D>(owner).is_none());
+}
+
+#[test]
 fn authored_rig_layer_keys_use_the_right_clip_and_invalid_masks_do_not_expand() {
     let fixture = Fixture::new();
     let source = fixture.model("Layers", 1.0);

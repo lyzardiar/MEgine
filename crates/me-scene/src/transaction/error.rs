@@ -112,6 +112,8 @@ pub enum TxError {
     MissingAnimatorState(u64, String),
     #[error("entity {0}: invalid 3D animator motion: {1}")]
     InvalidAnimatorMotion(u64, String),
+    #[error("entity {0}: invalid Timeline key curves: {1}")]
+    InvalidTimelineCurves(u64, String),
     #[error("invalid Canvas Animator motion: {0}")]
     InvalidCanvasAnimatorMotion(String),
     #[error("Mesh Filter source conflicts with the renderer or skin")]
@@ -162,6 +164,8 @@ pub enum TxError {
     NothingToUndo,
     #[error("redo stack is empty")]
     NothingToRedo,
+    #[error("This history entry requires the editor to replay it")]
+    EditorHistory,
     #[error("entity {entity}: {reason}")]
     InvalidTileLayer { entity: u64, reason: String },
     #[error(transparent)]

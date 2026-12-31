@@ -159,6 +159,13 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
             ApplyRagdollImpulse3D { bone, impulse, world_point }
         }
         "setBodyVelocity2D" => BodyVelocity2D(vector(value)?),
+        "addForce2D" => AddForce2D(vector(value)?),
+        "addForce3D" => AddForce3D(vector(value)?),
+        "addImpulse2D" => AddImpulse2D(vector(value)?),
+        "addImpulse3D" => AddImpulse3D(vector(value)?),
+        "setGravity2D" => Gravity2D(vector(value)?),
+        "setGravity3D" => Gravity3D(vector(value)?),
+        "setBodyVelocity3D" => BodyVelocity3D(vector(value)?),
         "setBodyFrozen2D" => BodyFrozen2D(boolean(value)?),
         "setFixedJointEnabled" => FixedJointEnabled(value.is_truthy()),
         "setHingeJointEnabled" => HingeJointEnabled(value.is_truthy()),
@@ -188,12 +195,26 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
         "setAnimatorOverrideWeight" => AnimatorOverrideWeight(value.as_f64().ok_or_else(|| type_error("expected a number"))?),
         "setAnimatorLayerWeight3D" => AnimatorLayerWeight3D { layer_index: u32_value(&get(value, "layerIndex")?)?, weight: number(&get(value, "weight")?)? },
         "setLayerWeight" => AnimatorControllerLayerWeight { layer_index: u32_value(&get(value, "layerIndex")?)?, weight: number(&get(value, "weight")?)? },
+        "setAimConstraint3D" if value.is_null() => ClearAimConstraint3D,
+        "setAimConstraint3D" => {
+            let joint_path = get(value, "jointPath")?;
+            if !Array::is_array(&joint_path) { return Err(type_error("aim jointPath must be an array")); }
+            let joint_path = Array::from(&joint_path).iter().map(|name| string(&name)).collect::<JsResult<Vec<_>>>()?;
+            if joint_path.is_empty() { return Err(range_error("aim jointPath must contain at least one name")); }
+            let local_axis = vector(&get(value, "localAxis")?)?;
+            let model_target = vector(&get(value, "modelTarget")?)?;
+            if me_base::Vec3::from_array(local_axis).try_normalize().is_none() { return Err(range_error("aim localAxis must be nonzero")); }
+            let weight = scalar(&get(value, "weight")?)?;
+            if !(0.0..=1.0).contains(&weight) { return Err(range_error("runtime number out of range")); }
+            SetAimConstraint3D { joint_path, local_axis, model_target, weight }
+        }
         "setAnimationPaused" => AnimationPaused(boolean(value)?),
         "replayAnimation" => ReplayAnimation,
         "setLightIntensity2D" => LightIntensity2D(interval(0.0, 64.0)?),
         "setLightOuterRadius2D" => LightOuterRadius2D(interval(0.0, 1024.0)?),
         "setLightShadows2D" => LightShadows2D(boolean(value)?),
         "setButtonInteractable" => ButtonInteractable(boolean(value)?),
+        "setMeshRendererEnabled" => MeshRendererEnabled(boolean(value)?),
         "setTextColor" => TextColor(vector(value)?.map(|component| component.clamp(0.0, 1.0))),
         "setImageColor" => ImageColor(vector(value)?.map(|component| component.clamp(0.0, 1.0))),
         "setGridColumns" => GridColumns(u32_value(value)?),
@@ -208,6 +229,11 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
             let values = [number(&values.get(0))?, number(&values.get(1))?, number(&values.get(2))?, number(&values.get(3))?];
             GamepadVibration(crate::GamepadVibration::from_values(values).ok_or_else(|| range_error("invalid gamepad vibration"))?)
         }
+        "setGizmoLine" => GizmoLine(crate::ScriptGizmoLine {
+            from: vector(&get(value, "from")?)?,
+            to: vector(&get(value, "to")?)?,
+            color: vector::<4>(&get(value, "color")?)?.map(|channel| channel.clamp(0.0, 1.0)),
+        }),
         _ => return Err(type_error("unknown script host operation")),
     })
 }

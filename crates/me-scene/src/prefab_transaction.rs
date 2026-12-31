@@ -248,7 +248,10 @@ pub(super) fn staged_revert_node(world: &World, bits: u64, key: &PrefabFieldId, 
     } else {
         copy_prefab_field(&mut after, upstream, &map, key)?;
     }
-    if component && key.as_str() == "collider_3d" { after.collider_material_3d.clone_from(&upstream.collider_material_3d); }
+    if component && key.as_str() == "collider_3d" {
+        after.collider_material_3d.clone_from(&upstream.collider_material_3d);
+        after.physics_combine_3d = upstream.physics_combine_3d;
+    }
     clear_keys(&mut after, key.as_str(), component);
     Ok(after)
 }
@@ -535,7 +538,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::SetPhysicsMaterial2D { entity_bits, .. }
         | SceneOp::EditJoint3D { entity_bits, .. } | SceneOp::SetRigidBody3D { entity_bits, .. } | SceneOp::SetCollider3D { entity_bits, .. }
         | SceneOp::SetColliderGeometry3D { entity_bits, .. } | SceneOp::SetCharacterController3D { entity_bits, .. }
-        | SceneOp::SetColliderMaterial3D { entity_bits, .. } | SceneOp::SetSceneLayer { entity_bits, .. }
+        | SceneOp::SetColliderMaterial3D { entity_bits, .. } | SceneOp::SetPhysicsCombine3D { entity_bits, .. } | SceneOp::SetSceneLayer { entity_bits, .. }
         | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
         | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::RemoveLodGroup { entity_bits } | SceneOp::SetCompositeCollider2D { entity_bits, .. } => *entity_bits,
         SceneOp::SetCanvasComponent { entity_bits, component } => {
@@ -562,7 +565,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         return Ok(None);
     }
     if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::RemoveLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. } | SceneOp::SetNavMeshObstacle3D { .. } | SceneOp::SetNavMeshSurface3D { .. } | SceneOp::SetNavAgent3D { .. } | SceneOp::SetRagdoll3D { .. } | SceneOp::SetDecalProjector { .. }
-        | SceneOp::SetPhysicsMaterial2D { .. } | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. }
+        | SceneOp::SetPhysicsMaterial2D { .. } | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. } | SceneOp::SetPhysicsCombine3D { .. }
         | SceneOp::SetColliderGeometry3D { .. } | SceneOp::SetCharacterController3D { .. } | SceneOp::SetSceneLayer { .. }) { assign_document_ids(world); }
     validate_edit_input(op)?;
     let mut before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;

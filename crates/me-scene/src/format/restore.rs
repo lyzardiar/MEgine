@@ -92,6 +92,7 @@ pub(crate) fn restore_prepared_scene(world: &mut World, scene: &SceneAsset, tile
 pub(crate) fn prepare_scene_records(scene: &SceneAsset) -> Result<Vec<Option<me_ecs::tilemap::Tilemap>>, SceneFormatError> {
     spawn::validate_record_ids(&scene.entities)?;
     validate_line_renderers(&scene.entities)?;
+    super::legacy_animation::validate_timeline_curves(&scene.entities)?;
     tilemap::prepare_records(&scene.entities)
 }
 

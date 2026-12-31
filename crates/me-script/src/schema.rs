@@ -21,6 +21,33 @@ pub struct ScriptFieldSchema {
     pub data_schema: Option<String>,
     /// Native component resolved from the saved entity reference.
     pub component_type: Option<ScriptComponentType>,
+    pub inspector: ScriptFieldInspector,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScriptFieldInspector {
+    pub label: Option<String>,
+    pub group: Option<String>,
+    pub tooltip: Option<String>,
+    pub read_only: bool,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+impl ScriptFieldSchema {
+    pub fn inspector_label(&self) -> &str { self.inspector.label.as_deref().unwrap_or(&self.name) }
+}
+
+impl ScriptFieldInspector {
+    pub fn accepts(&self, value: &ScriptFieldValue) -> bool {
+        if self.min.is_none() && self.max.is_none() { return true; }
+        let number = match value {
+            ScriptFieldValue::I32(value) => f64::from(*value),
+            ScriptFieldValue::F32(value) => f64::from(*value),
+            _ => return false,
+        };
+        number.is_finite() && self.min.is_none_or(|min| number >= min) && self.max.is_none_or(|max| number <= max)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -184,10 +211,43 @@ pub(crate) fn extract<'js>(ctx: &Ctx<'js>, behavior: &Object<'js>, source: &Load
                 Some(parse_component_type(&component, behavior.is_function(), field_type, &default)
                     .map_err(|message| Exception::throw_type(ctx, message))?)
             };
-            fields.push(ScriptFieldSchema { name, field_type, default, data_schema, component_type });
+            let inspector = parse_inspector(ctx, definition.get("inspector")?, &default)?;
+            fields.push(ScriptFieldSchema { name, field_type, default, data_schema, component_type, inspector });
         }
     }
     Ok(ScriptSchema { module_specifier: source.module_specifier.clone(), content_blake3: source.content_blake3, fields })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_inspector<'js>(ctx: &Ctx<'js>, value: Value<'js>, default: &ScriptFieldValue) -> rquickjs::Result<ScriptFieldInspector> {
+    if value.is_undefined() { return Ok(ScriptFieldInspector::default()); }
+    let object = value.as_object().filter(|object| !object.is_array() && !object.is_function())
+        .ok_or_else(|| Exception::throw_type(ctx, "inspector must be an object"))?;
+    let text = |key: &str| -> rquickjs::Result<Option<String>> {
+        let value: Value = object.get(key)?;
+        if value.is_undefined() { return Ok(None); }
+        let text = value.as_string().ok_or_else(|| Exception::throw_type(ctx, &format!("inspector.{key} must be a string")))?.to_string()?;
+        Ok((!text.trim().is_empty()).then_some(text))
+    };
+    let number = |key: &str| -> rquickjs::Result<Option<f64>> {
+        let value: Value = object.get(key)?;
+        if value.is_undefined() { return Ok(None); }
+        let number = value.as_number().filter(|number| number.is_finite()).ok_or_else(|| Exception::throw_type(ctx, &format!("inspector.{key} must be a finite number")))?;
+        match default {
+            ScriptFieldValue::I32(_) if number.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&number) => Ok(Some(number)),
+            ScriptFieldValue::F32(_) if (number as f32).is_finite() => Ok(Some(number)),
+            _ => Err(Exception::throw_range(ctx, &format!("inspector.{key} requires a bound representable by the field's i32 or f32 type"))),
+        }
+    };
+    let read_only: Value = object.get("readOnly")?;
+    let read_only = if read_only.is_undefined() { false } else { read_only.as_bool().ok_or_else(|| Exception::throw_type(ctx, "inspector.readOnly must be a boolean"))? };
+    let min = number("min")?;
+    let max = number("max")?;
+    if min.zip(max).is_some_and(|(min, max)| min > max) { return Err(Exception::throw_range(ctx, "inspector.min must be less than or equal to inspector.max")); }
+    let normalize = |bound: f64| if matches!(default, ScriptFieldValue::F32(_)) { f64::from(bound as f32) } else { bound };
+    let inspector = ScriptFieldInspector { label: text("label")?, group: text("group")?, tooltip: text("tooltip")?, read_only, min: min.map(normalize), max: max.map(normalize) };
+    if !inspector.accepts(default) { return Err(Exception::throw_range(ctx, "field default must be within the inspector range")); }
+    Ok(inspector)
 }
 
 pub(crate) fn validate_data_schema(field_type: ScriptFieldType, schema: Option<&str>, default: &ScriptFieldValue) -> Result<(), &'static str> {

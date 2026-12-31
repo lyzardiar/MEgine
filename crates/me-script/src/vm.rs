@@ -9,6 +9,7 @@ use rquickjs::{ArrayBuffer, Context, Function, Runtime, Value, context::EvalOpti
 use std::time::Instant;
 
 pub use crate::vm_contract::{ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
+use crate::QuickJsMemorySample;
 
 pub(crate) struct QuickJsCore {
     pub(crate) context: Context,
@@ -111,6 +112,14 @@ impl QuickJsVm {
 
     pub(crate) fn run_gc(&self) {
         if let Some(core) = &self.core { core.runtime.run_gc(); }
+    }
+
+    pub(crate) fn accumulate_memory_sample(&self, sample: &mut QuickJsMemorySample) {
+        let Some(core) = &self.core else { return; };
+        let usage = core.runtime.memory_usage();
+        sample.runtime_count += 1;
+        sample.allocated_bytes = sample.allocated_bytes.saturating_add(usage.malloc_size.max(0) as u64);
+        sample.object_count = sample.object_count.saturating_add(usage.obj_count.max(0) as u64);
     }
 
     pub(crate) fn reset_idle(&mut self) {

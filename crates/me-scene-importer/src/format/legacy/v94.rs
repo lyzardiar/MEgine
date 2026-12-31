@@ -1,6 +1,7 @@
-//! Frozen scene layouts for v94 through v101.
+//! Frozen scene layouts for v94 through v103.
 
 use super::animator::{SerializedAnimatorControllerV98, SerializedAnimatorControllerV99, SerializedAnimatorControllerV101};
+use super::timeline::SerializedTimelinePlayerV103;
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use super::v73::archive_scene;
@@ -197,6 +198,7 @@ impl From<NavMeshObstacle3DV100> for me_scene::NavMeshObstacle3D {
 
 macro_rules! archive_v94_layout {
     ($version:literal, $entity:ident, $scene:ident, $archive:ty, $decode:ident, $preview:ident, $animator:ty $(, $particle_3d:ty, $skipped:ident: $skipped_ty:ty $(, $dir_light:ty)?)?
+        $(=> [$material_extra:ident: $material_extra_ty:ty])?
         $(; [$($extra:ident: $extra_ty:ty),+] $row:ident, $visible:ident => $extra_mesh:expr)?) => {
         archive_scene!(@controls @material [physics_material::WithMaterial] $(@particle_3d [$particle_3d $(, $dir_light)?])?
             [SerializedUiInputField] [UiImage] [UiText]
@@ -207,9 +209,10 @@ macro_rules! archive_v94_layout {
             navmesh_link_3d: Option<crate::NavMeshLink3D>,
             one_way_platform_2d: Option<OneWayPlatform2D>,
             $(#[rkyv(with = rkyv::with::Skip)] $skipped: $skipped_ty,)?
-            timeline_player: Option<SerializedTimelinePlayer>,
+            timeline_player: Option<SerializedTimelinePlayerV103>,
             animator_controller: Option<$animator>,
             collider_material_3d: Option<me_physics::ColliderMaterial3D>,
+            $($material_extra: $material_extra_ty,)?
             static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
             prefab_audio_tracked: bool,
             mesh_textures: Option<MeshTextureRefs>,
@@ -240,6 +243,7 @@ macro_rules! archive_v94_layout {
                 timeline_player,
                 animator_controller,
                 collider_material_3d,
+                $($material_extra,)?
                 static_mesh_3d,
                 prefab_audio_tracked,
                 mesh_textures,
@@ -299,6 +303,54 @@ archive_v94_layout!(101, EntityV101, SceneV101, ArchivedSceneV101, decode_bin_v1
         rig_3d: Option<me_scene::SerializedRig3D>, navmesh_obstacle_3d: Option<NavMeshObstacle3DV100>]
     row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
 
+archive_v94_layout!(102, EntityV102, SceneV102, ArchivedSceneV102, decode_bin_v102, preview_v102, SerializedAnimatorControllerV101,
+    SerializedParticleSystem3D, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
+    [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
+        mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
+        rig_3d: Option<me_scene::SerializedRig3D>, ragdoll_3d: Option<me_scene::Ragdoll3D>,
+        navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>, decal_projector: Option<me_render::DecalProjector>]
+    row, visible_mesh => row.rig_3d.is_some() || row.ragdoll_3d.is_some() || row.decal_projector.is_some()
+        || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
+
+archive_v94_layout!(103, EntityV103, SceneV103, ArchivedSceneV103, decode_bin_v103, preview_v103, SerializedAnimatorControllerV101,
+    SerializedParticleSystem3D, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight
+    => [physics_combine_3d: Option<me_physics::PhysicsCombine3D>];
+    [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
+        mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
+        rig_3d: Option<me_scene::SerializedRig3D>, ragdoll_3d: Option<me_scene::Ragdoll3D>,
+        navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>, decal_projector: Option<me_render::DecalProjector>,
+        ui_safe_area: Option<me_scene::UiSafeArea>, ui_tooltip: Option<me_scene::UiTooltipTrigger>,
+        render_target_layers_3d: Option<me_render::RenderTargetLayers3D>]
+    row, visible_mesh => row.rig_3d.is_some() || row.ragdoll_3d.is_some() || row.render_target_layers_3d.is_some()
+        || row.decal_projector.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
+
+#[cfg(test)]
+#[test]
+fn mscene102_preserves_decal_and_defaults_new_components() {
+    let decal = me_render::DecalProjector { opacity: 0.5, ..Default::default() };
+    let old = SceneV102 {
+        schema_version: 102,
+        entities: vec![EntityV102 { stable_id: 1, decal_projector: Some(decal.clone()), ..Default::default() }],
+        ..Default::default()
+    };
+    let payload = rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap();
+    let bytes = [binary::SCENE_BIN_MAGIC_V102.as_slice(), payload.as_slice()].concat();
+    let scene = decode_scene_bin(&bytes).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(scene.entities[0].decal_projector.as_ref(), Some(&decal));
+    assert!(scene.entities[0].ui_safe_area.is_none());
+    assert!(scene.entities[0].ui_tooltip.is_none());
+    assert!(scene.entities[0].physics_combine_3d.is_none());
+    assert!(scene.entities[0].render_target_layers_3d.is_none());
+    let preview = read_binary_scene_preview(&bytes, 1, || false).unwrap();
+    assert_eq!(preview[0].stable_id, 1);
+    assert!(preview[0].unsupported_mesh_components);
+}
+
+#[cfg(test)]
+#[path = "v103_tests.rs"]
+mod v103_tests;
+
 #[cfg(test)]
 #[path = "v98_tests.rs"]
 mod v98_tests;
@@ -310,6 +362,10 @@ mod v99_tests;
 #[cfg(test)]
 #[path = "v100_v101_tests.rs"]
 mod v100_v101_tests;
+
+#[cfg(test)]
+#[path = "animator_v103_tests.rs"]
+mod animator_v103_tests;
 
 #[test]
 fn mscene97_preview_applies_legacy_fallback_and_checks_inner_version() {

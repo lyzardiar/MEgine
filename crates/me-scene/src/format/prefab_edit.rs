@@ -135,6 +135,7 @@ pub fn apply_record_patch(
     }
     component!(navmesh_surface_3d);
     component!(decal_projector);
+    component!(render_target_layers_3d);
     if before.navmesh_obstacle_3d.map(crate::prefab_diff::nav_obstacle::bits) != after.navmesh_obstacle_3d.map(crate::prefab_diff::nav_obstacle::bits) {
         put(&mut owner, after.navmesh_obstacle_3d);
     }
@@ -204,6 +205,7 @@ pub fn apply_record_patch(
     component!(rigid_body_2d);
     component!(rigid_body_3d);
     component!(collider_3d);
+    component!(physics_combine_3d);
     component!(collider_geometry_3d);
     component!(character_controller_3d);
     if let Some(material) = material { put(&mut owner, material); }
@@ -282,6 +284,8 @@ pub fn apply_record_patch(
     component!(ragdoll_3d);
     canvas.apply_changes(&mut owner, before, after);
     drag_drop.apply_changes(&mut owner, before, after);
+    if before.ui_safe_area != after.ui_safe_area { put(&mut owner, after.ui_safe_area); }
+    if before.ui_tooltip != after.ui_tooltip { put(&mut owner, after.ui_tooltip.clone()); }
     if before.timeline_player != after.timeline_player {
         put(&mut owner, after.timeline_player.as_ref().map(|timeline| timeline.resolve()));
     }

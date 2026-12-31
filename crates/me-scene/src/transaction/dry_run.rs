@@ -8,7 +8,7 @@ use super::lighting_transaction::LightingDryRun;
 use super::physics_3d_transaction::Physics3DDryRun;
 use super::sprite_shape_transaction::{Edit as SpriteShapeEdit, Preview as SpriteShapePreview};
 use crate::prefab_diff::{self, authoring_2d};
-use crate::format::SerializedAnimatorController;
+use crate::format::{SerializedAnimatorController, SerializedTimelinePlayer};
 use me_physics::OneWayPlatform2D;
 use std::borrow::Cow;
 
@@ -41,6 +41,7 @@ impl TransactionLog {
         let mut staged_ik = HashMap::<Entity, Option<crate::SerializedSpriteIk2D>>::new();
         let mut staged_rigs = HashMap::<Entity, Option<std::borrow::Cow<'_, crate::SerializedRig3D>>>::new();
         let mut staged_animators = HashMap::<Entity, Option<Cow<'_, SerializedAnimatorController>>>::new();
+        let mut staged_timelines = HashMap::<Entity, Option<Cow<'_, SerializedTimelinePlayer>>>::new();
         let mut staged_skin_bindings = HashMap::<Entity, me_render::SkinnedMesh3D>::new();
         let mut staged_skins = HashMap::<Entity, Option<crate::SerializedSpriteSkin2D>>::new();
         let mut staged_libraries = HashMap::<Entity, Option<me_render::SharedSpriteSkeleton2D>>::new();
@@ -209,9 +210,17 @@ impl TransactionLog {
                     if let Err(error) = result { errors.push(error.to_string()); }
                 }
                 SceneOp::SetTimelinePlayer { entity_bits, player } => {
-                    use crate::format::SerializedTimelinePlayer;
                     match Entity::try_from_bits(*entity_bits).filter(|entity| !despawned.contains(entity) && world.get_entity(*entity).is_ok()) {
-                        Some(entity) => mutations += usize::from(world.get::<me_anim::TimelinePlayer>(entity).map(SerializedTimelinePlayer::from).as_ref() != player.as_deref()),
+                        Some(entity) => {
+                            let previous = staged_timelines.entry(entity).or_insert_with(|| world.get::<me_anim::TimelinePlayer>(entity).map(|timeline| Cow::Owned(timeline.into())));
+                            if previous.as_deref() == player.as_deref() { continue; }
+                            if let Some(player) = player && let Err(reason) = player.validate_key_curves() {
+                                errors.push(TxError::InvalidTimelineCurves(*entity_bits, reason).to_string());
+                            } else {
+                                *previous = player.as_deref().map(Cow::Borrowed);
+                                mutations += 1;
+                            }
+                        }
                         None => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),
                     }
                 }
@@ -398,13 +407,14 @@ impl TransactionLog {
                     if let Err(err) = crate::prefab_instance::validate_live_links(world, links) { errors.push(err.to_string()); }
                 }
                 SceneOp::SetPrefabField { entity_bits, field_key, .. } | SceneOp::RevertPrefabField { entity_bits, field_key }
-                | SceneOp::RevertPrefabComponent { entity_bits, component_key: field_key } if prefab_diff::in_component_scope(field_key, "rig_3d") || prefab_diff::in_component_scope(field_key, "animator_controller") => {
+                | SceneOp::RevertPrefabComponent { entity_bits, component_key: field_key } if matches!(field_key.split('.').next(), Some("rig_3d" | "animator_controller" | "timeline_player")) => {
                     let result = prefab_transaction::validate_command(world, op).and_then(|()| {
                         let entity = entity_from_bits(*entity_bits)?;
                         if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
                         let mut before = crate::format::capture_document_record(world, entity).ok_or(TxError::UnknownEntity(*entity_bits))?;
                         if let Some(rig) = staged_rigs.get(&entity) { before.rig_3d = rig.as_deref().cloned(); }
                         if let Some(graph) = staged_animators.get(&entity) { before.animator_controller = graph.as_deref().cloned(); }
+                        if let Some(timeline) = staged_timelines.get(&entity) { before.timeline_player = timeline.as_deref().cloned(); }
                         let skin = staged_skin_bindings.get(&entity).or_else(|| world.get::<me_render::SkinnedMesh3D>(entity));
                         let key = field_key.parse::<prefab_diff::PrefabFieldId>()?;
                         let after = if let SceneOp::SetPrefabField { value, .. } = op {
@@ -414,10 +424,12 @@ impl TransactionLog {
                         } else {
                             prefab_transaction::staged_revert_node(world, *entity_bits, &key, matches!(op, SceneOp::RevertPrefabComponent { .. }), &before)?
                         };
-                        mutations += usize::from(before.rig_3d != after.rig_3d || before.animator_controller != after.animator_controller || before.prefab_link != after.prefab_link);
-                        if key.component_key() == Some("animator_controller") {
-                            staged_animators.insert(entity, after.animator_controller.map(Cow::Owned));
-                        } else { staged_rigs.insert(entity, after.rig_3d.map(Cow::Owned)); }
+                        mutations += usize::from(before.rig_3d != after.rig_3d || before.animator_controller != after.animator_controller || before.timeline_player != after.timeline_player || before.prefab_link != after.prefab_link);
+                        match key.component_key() {
+                            Some("animator_controller") => { staged_animators.insert(entity, after.animator_controller.map(Cow::Owned)); }
+                            Some("timeline_player") => { staged_timelines.insert(entity, after.timeline_player.map(Cow::Owned)); }
+                            _ => { staged_rigs.insert(entity, after.rig_3d.map(Cow::Owned)); }
+                        }
                         Ok(())
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
@@ -634,7 +646,7 @@ impl TransactionLog {
                     });
                     if let Err(err) = validate { errors.push(err.to_string()); }
                 }
-                SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. }
+                SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. } | SceneOp::SetPhysicsCombine3D { .. }
                 | SceneOp::SetColliderGeometry3D { .. } | SceneOp::SetCharacterController3D { .. }
                 | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => {
                     match physics_3d.check(world, op) {

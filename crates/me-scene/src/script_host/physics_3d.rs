@@ -205,6 +205,205 @@ mod tests {
         assert!(logs(&mut app.world).is_empty());
     }
 
+
+    struct PhysicsMotionModule;
+
+    impl ScriptSourceLoader for PhysicsMotionModule {
+        fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
+            let executable_js = if path.ends_with("motion2.js") { r#"
+                export default { onAwake(ctx) {
+                    const options = { layerMask: 0x80000000, includeSensors: true, includeSolids: false };
+                    const hit = ctx.raycast2D([-2, 6], [10, 0], 5, options);
+                    if (!hit?.isSensor || hit.toi !== 3.5 || !Object.isFrozen(hit.normal)) throw Error("filtered 2D ray");
+                    if (ctx.raycast2D([-2, 6], [1, 0], 5) !== null) throw Error("default ray included sensor");
+                    if (ctx.raycast2D([-2, 6], [1, 0], 5, {...options, excludeEntity: hit.entity}) !== null) throw Error("ray exclusion");
+                    ctx.setGravity2D([0, 2]);
+                    ctx.setBodyVelocity2D([1, 0]);
+                    ctx.addImpulse2D([1, 0]);
+                    ctx.addForce2D([60, 0]);
+                } };
+            "# } else if path.ends_with("motion3.js") { r#"
+                export default { onAwake(ctx) {
+                    const velocity = ctx.getBodyVelocity3D();
+                    const gravity = ctx.getGravity3D();
+                    ctx.setGravity3D([0, 3, 0]);
+                    ctx.setBodyVelocity3D([2, 0, 0]);
+                    ctx.addImpulse3D([1, 0, 0]);
+                    ctx.addForce3D([60, 0, 0]);
+                    if (ctx.getBodyVelocity3D().join() !== velocity.join() || ctx.getGravity3D().join() !== gravity.join()) throw Error("uncommitted write visible");
+                } };
+            "# } else { r#"
+                export default { onAwake(ctx) {
+                    ctx.setGravity2D([99, 0]);
+                    ctx.setGravity3D([99, 0, 0]);
+                    ctx.addImpulse3D([99, 0, 0]);
+                    try { ctx.addForce2D(null, [NaN, 0]); } catch (_) { return; }
+                    throw Error("invalid vector accepted");
+                } };
+            "# };
+            Ok(LoadedScriptModule { module_specifier: path.into(), source_map_v3: None, content_blake3: [0; 32], executable_js: executable_js.into() })
+        }
+    }
+
+    #[test]
+    fn physics_3d_quickjs_motion_and_2d_ray_commit_as_a_callback_batch() {
+        use me_physics::{Collider2D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, sync_bodies_and_colliders_2d};
+        let mut app = App::new();
+        app.add_plugin(PhysicsPlugin);
+        app.add_plugin(ScriptPlugin);
+        let scripts = |path| ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: path, ..Default::default() }], 2);
+        let cube = Collider3D { shape: ColliderShape3D::Cuboid { half_extents: Vec3::splat(0.5) }, ..Default::default() };
+        let square = Collider2D::default();
+        let actor2 = app.world.spawn((square, RigidBody2D::default(), HierarchyOrder(1), scripts("assets/motion2.js".into()))).id();
+        let actor3 = app.world.spawn((cube, RigidBody3D::default(), HierarchyOrder(2), scripts("assets/motion3.js".into()))).id();
+        let invalid = app.world.spawn((cube, RigidBody3D::default(), HierarchyOrder(3), scripts("assets/invalid.js".into()), LocalTransform::from_translation(Vec3::X * 8.0))).id();
+        app.world.spawn((Collider2D { is_sensor: true, ..Default::default() }, SceneLayer(31), LocalTransform::from_translation(Vec3::new(2.0, 6.0, 0.0))));
+        // The editor publishes 2D bodies and queries before invoking startup scripts.
+        sync_bodies_and_colliders_2d(&mut app.world);
+        let mut options = ScriptSessionOptions::editor(".", None).with_adapter(SceneScriptHost);
+        options.loader = Some(Arc::new(PhysicsMotionModule));
+        begin_play_session(&mut app.world, options).unwrap();
+
+        let host = app.world.non_send::<ScriptHost>();
+        for actor in [actor2, actor3] {
+            let status = host.slot_status(actor, 1).unwrap();
+            assert!(status.awake_called && status.fault.is_none(), "{status:?}");
+        }
+        assert!(host.slot_status(invalid, 1).unwrap().fault.is_some());
+        let speeds = |world: &World| [
+            world.resource::<PhysicsWorld2D>().body_velocity(actor2).unwrap().x,
+            world.resource::<PhysicsWorld3D>().body_velocity(actor3).unwrap().x,
+        ];
+        assert_eq!(speeds(&app.world), [2.0, 3.0]);
+        assert_eq!(app.world.resource::<PhysicsWorld3D>().body_velocity(invalid), Some(Vec3::ZERO));
+        assert_eq!(SceneScriptHost.get_gravity_2d(&app.world), Some([0.0, 2.0]));
+        assert_eq!(SceneScriptHost.get_gravity_3d(&app.world), Some([0.0, 3.0, 0.0]));
+        let dt = app.world.resource::<Time>().fixed_dt;
+        app.tick(dt.next_up());
+        let first = speeds(&app.world);
+        for (actual, initial) in first.into_iter().zip([2.0, 3.0]) { assert!((actual - initial - 60.0 * dt).abs() < 1e-4); }
+        app.tick_fixed_once();
+        for (actual, first) in speeds(&app.world).into_iter().zip(first) { assert!((actual - first).abs() < 1e-4); }
+    }
+
+    struct PhysicsEventModule2D;
+
+    impl ScriptSourceLoader for PhysicsEventModule2D {
+        fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
+            Ok(LoadedScriptModule { module_specifier: path.into(), source_map_v3: None, content_blake3: [0; 32], executable_js: r#"
+                export default {
+                    onCollisionEnter2D(ctx, event) {
+                        if (event.kind !== "enter" || !Object.isFrozen(event.point) || !Object.isFrozen(event.entityA)) throw Error("invalid collision event");
+                        ctx.log.info("collision+");
+                    },
+                    onCollisionExit2D(ctx, event) {
+                        if (event.kind !== "exit") throw Error("invalid exit");
+                        ctx.log.info("collision-");
+                    },
+                    onTriggerEnter2D(ctx, sensor, other) {
+                        if (!sensor || other.lo !== ctx.entity.lo || other.hi !== ctx.entity.hi) throw Error("legacy trigger arguments");
+                        ctx.log.info("trigger+");
+                    },
+                    onTriggerExit2D(ctx, sensor, other) {
+                        if (!sensor || other.lo !== ctx.entity.lo || other.hi !== ctx.entity.hi) throw Error("trigger exit arguments");
+                        ctx.log.info("trigger-");
+                    },
+                };
+            "#.into() })
+        }
+    }
+
+    #[test]
+    fn physics_2d_contact_and_trigger_callbacks_are_dispatched_once_per_substep() {
+        use me_physics::{Collider2D, RigidBody2D};
+        #[derive(Resource)]
+        struct Contacts2D { solid: Entity, sensor: Entity, step: u32 }
+        fn disable_pair(world: &mut World) {
+            let mut contacts = world.resource_mut::<Contacts2D>();
+            contacts.step += 1;
+            let target = match contacts.step { 2 => contacts.solid, 3 => contacts.sensor, _ => return };
+            world.get_mut::<Collider2D>(target).unwrap().enabled = false;
+        }
+        let mut app = App::new();
+        app.add_plugin(PhysicsPlugin);
+        app.add_plugin(ScriptPlugin);
+        let offset = LocalTransform::from_translation(Vec3::X * 0.2);
+        let solid = app.world.spawn((Collider2D::default(), offset)).id();
+        let sensor = app.world.spawn((Collider2D { is_sensor: true, ..Default::default() }, offset)).id();
+        app.world.spawn((Collider2D::default(), RigidBody2D { kind: BodyKind::KinematicPosition, ..Default::default() },
+            ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: "assets/physics2.js".into(), ..Default::default() }], 2)));
+        app.insert_resource(Contacts2D { solid, sensor, step: 0 });
+        app.add_systems(Stage::FixedUpdate, disable_pair.after(ScriptFixedUpdate).before(PhysicsFixedUpdate));
+        let mut options = ScriptSessionOptions::editor(".", None).with_adapter(SceneScriptHost);
+        options.loader = Some(Arc::new(PhysicsEventModule2D));
+        begin_play_session(&mut app.world, options).unwrap();
+        let dt = app.world.resource::<Time>().fixed_dt;
+        app.tick((3.0 * dt).next_up());
+        assert_eq!(app.world.resource::<Time>().fixed_steps_this_frame, 3);
+        assert_eq!(logs(&mut app.world), ["trigger+", "collision+", "collision-", "trigger-"]);
+    }
+
+    #[test]
+    fn physics_2d_reclassification_closes_the_old_callback_before_the_new_one() {
+        use me_physics::{Collider2D, RigidBody2D};
+        use me_script::{ScriptPhysicsEvent2D, ScriptPhysicsEventCursor2D};
+        let mut app = App::new();
+        app.add_plugin(PhysicsPlugin);
+        app.add_plugin(ScriptPlugin);
+        let zone = app.world.spawn((Collider2D::default(), LocalTransform::from_translation(Vec3::X * 0.2))).id();
+        let actor = app.world.spawn((Collider2D::default(), RigidBody2D { kind: BodyKind::KinematicPosition, ..Default::default() },
+            ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: "assets/physics2.js".into(), ..Default::default() }], 2))).id();
+        app.insert_resource(PairEdit { zone, step: 0 });
+        app.add_systems(Stage::FixedUpdate, (|world: &mut World| {
+            let mut edit = world.resource_mut::<PairEdit>();
+            edit.step += 1;
+            let (zone, step) = (edit.zone, edit.step);
+            if step == 2 { world.get_mut::<Collider2D>(zone).unwrap().is_sensor = true; }
+            if step == 3 { world.get_mut::<Collider2D>(zone).unwrap().enabled = false; }
+        }).after(ScriptFixedUpdate).before(PhysicsFixedUpdate));
+        let mut options = ScriptSessionOptions::editor(".", None).with_adapter(SceneScriptHost);
+        options.loader = Some(Arc::new(PhysicsEventModule2D));
+        begin_play_session(&mut app.world, options).unwrap();
+        let dt = app.world.resource::<Time>().fixed_dt;
+        app.tick((3.0 * dt).next_up());
+        assert_eq!(app.world.resource::<Time>().fixed_steps_this_frame, 3);
+        assert_eq!(logs(&mut app.world), ["collision+", "collision-", "trigger+", "trigger-"]);
+
+        let mut cursor = ScriptPhysicsEventCursor2D::default();
+        let events = SceneScriptHost.physics_events_2d(&app.world, &mut cursor);
+        assert!(matches!(events.as_slice(), [
+            ScriptPhysicsEvent2D::Collision { entered: true, .. },
+            ScriptPhysicsEvent2D::Collision { entered: false, .. },
+            ScriptPhysicsEvent2D::Trigger { entered: true, sensor, other },
+            ScriptPhysicsEvent2D::Trigger { entered: false, .. },
+        ] if (*sensor, *other) == (zone, actor)));
+        assert!(SceneScriptHost.physics_events_2d(&app.world, &mut cursor).is_empty());
+    }
+
+    #[test]
+    fn physics_2d_script_queries_skip_despawned_colliders_in_the_snapshot() {
+        use me_physics::{Collider2D, sync_bodies_and_colliders_2d};
+        use me_script::{ScriptOverlapPointQuery2D, ScriptQueryFilter2D, ScriptRayQuery2D};
+        let mut app = App::new();
+        app.add_plugin(PhysicsPlugin);
+        let near = app.world.spawn((Collider2D::default(), LocalTransform::default())).id();
+        let rear = app.world.spawn((Collider2D::default(), LocalTransform::from_translation(Vec3::X * 0.8))).id();
+        sync_bodies_and_colliders_2d(&mut app.world);
+        let filter = ScriptQueryFilter2D { layer_mask: u32::MAX, include_sensors: false, include_solids: true, exclude_entity: None };
+        let ray = ScriptRayQuery2D { origin: [-2.0, 0.0], direction: [1.0, 0.0], max_distance: 5.0, solid: true, filter };
+        let overlap = ScriptOverlapPointQuery2D { point: [0.4, 0.0], layer_mask: u32::MAX, include_sensors: false, include_solids: true, exclude_entity: None };
+        assert_eq!(SceneScriptHost.raycast_2d(&app.world, ray).unwrap().entity, near);
+        let hits = SceneScriptHost.overlap_point_2d(&app.world, overlap);
+        assert_eq!(hits.len(), 2);
+        assert!(hits.contains(&near) && hits.contains(&rear));
+        assert!(app.world.despawn(near));
+        assert_eq!(SceneScriptHost.raycast_2d(&app.world, ray).unwrap().entity, rear);
+        assert_eq!(SceneScriptHost.overlap_point_2d(&app.world, overlap), [rear]);
+        assert!(app.world.despawn(rear));
+        assert!(SceneScriptHost.raycast_2d(&app.world, ray).is_none());
+        assert!(SceneScriptHost.overlap_point_2d(&app.world, overlap).is_empty());
+    }
+
     struct CharacterModule;
 
     impl ScriptSourceLoader for CharacterModule {

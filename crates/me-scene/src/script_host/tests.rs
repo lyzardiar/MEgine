@@ -93,7 +93,7 @@ fn controlled_2d_binds_source_only_at_play_and_tracks_native_completion() {
     let vm = std::sync::Arc::new(());
     let key = ScriptVoice { owner: std::sync::Arc::downgrade(&vm), slot: 1 };
     let send = |world: &mut World, action| host.apply_audio_command(world, ScriptAudioCommand::Voice2D(key.clone(), action));
-    use ScriptVoiceAction::*;
+    use me_script::ScriptVoiceAction::*;
     send(&mut world, Play(source, 0.9, true));
     assert_eq!(host.audio_voice_state(&world, &key), ScriptVoiceState::Stopped);
     world.get_mut::<SceneActive>(parent).unwrap().0 = true;

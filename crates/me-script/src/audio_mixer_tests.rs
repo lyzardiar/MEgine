@@ -38,6 +38,7 @@ impl ScriptHostAdapter for Adapter {
     }
     fn audio_source_group(&self, world: &World, entity: Entity) -> Option<Option<AssetGuid>> { Some(world.get::<Source>(entity)?.0) }
     fn audio_clip_duration_2d(&self, world: &World, entity: Entity) -> Option<f64> { world.get::<Source>(entity).map(|_| 0.75) }
+    fn can_play_audio_voice_3d(&self, world: &World, entity: Entity) -> bool { world.get::<Source>(entity).is_some() }
     fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) {
         if let ScriptAudioCommand::SetSourceGroup(entity, ref group) = command {
             world.get_mut::<Source>(entity).unwrap().0 = group.as_ref().map(|group| group.id);
@@ -47,7 +48,7 @@ impl ScriptHostAdapter for Adapter {
             ScriptAudioCommand::SetVolume(_, volume, _) => mixer.volume = volume,
             ScriptAudioCommand::SetMute(_, muted, _) => mixer.muted = muted,
             ScriptAudioCommand::Transition(id, duration, _) => { mixer.snapshot = id; mixer.transitioning = duration > 0.0; }
-            ScriptAudioCommand::SetSourceGroup(..) | ScriptAudioCommand::PlayOneShot2D(..) | ScriptAudioCommand::Voice2D(..) => {}
+            ScriptAudioCommand::SetSourceGroup(..) | ScriptAudioCommand::SetGroupEffect(..) | ScriptAudioCommand::PlayOneShot2D(..) | ScriptAudioCommand::Voice2D(..) | ScriptAudioCommand::Voice(..) => {}
         }
         mixer.commands.push(command);
     }
@@ -171,6 +172,60 @@ fn audio_api_validates_local_slots_and_reads_staged_voice_state() {
 }
 
 #[test]
+fn audio_api_spatial_voice_validates_and_stages_controls_in_order() {
+    let project = Project::new();
+    project.write("assets/spatial_voice.js", r#"
+        export default {
+            onCanvasClick(ctx) {
+                const a = ctx.audio, peer = ME.findEntityByName("peer");
+                function check(value) { if (!value) throw Error("invalid spatial voice behavior"); }
+                check(!a.playVoice3D(peer, 0, [5, 0, 0]) && !a.playVoice3D(peer, 2, [5, 0]));
+                check(!a.playVoice3D(peer, 2, [5, NaN, 0]) && !a.playVoice3D(peer, 2, [5, 0, 0], null));
+                check(!a.playVoice3D(peer, 2, [5, 0, 0], {minDistance: 3, maxDistance: 2}));
+                check(!a.playVoice3D(peer, 2, [5, 0, 0], {volume: 2}) && !a.playVoice3D(peer, 2, [5, 0, 0], {loop: 1}));
+                check(!a.playVoice3D(peer, 2, [5, 0, 0], {doppler: 1}));
+                for (const occlusion of [true, null, [], {layerMask: -1}, {layerMask: 0x100000000},
+                    {layerMask: 1.5}, {blockedGain: 1.00000001}, {cutoffHz: 20000.00000001},
+                    {cutoffHz: '1200'}, {typo: 0}, Object.create({layerMask: 1}), {get layerMask() { throw Error("getter ran"); }}]) {
+                    check(!a.playVoice3D(peer, 2, [5, 0, 0], {occlusion}));
+                }
+                check(!a.seekVoice(2, 0.5) && a.getVoicePosition(2) === null);
+                check(a.playVoice3D(peer, 2, [5, 0, 0], {volume: 0.25, loop: true, minDistance: 1, maxDistance: 10, doppler: true,
+                    occlusion: {layerMask: 0x80000000, blockedGain: 0.25, cutoffHz: 800}}));
+                check(ME.audio.getVoiceState(2) === "playing" && a.getVoicePosition(2) === null);
+                check(!a.setVoicePitch(2, NaN) && !a.setVoicePitch(2, 0) && !a.setVoicePitch(2, 4.1));
+                check(!a.fadeVoice(2, 2, 0.1) && !a.fadeVoice(2, 0.5, -1) && !a.fadeVoice(2, 0.5, 0.1, null));
+                check(!a.seekVoice(2, Infinity) && !a.seekVoice(2, -1) && !a.setVoiceSpatial(2, [0, 1e100, 0]));
+                check(a.setVoicePitch(2, 2) && a.fadeVoice(2, 0.5, 0.25, 0.25) && a.fadeInVoice(2, 0.5) && a.fadeOutVoice(2, 0.75));
+                check(!a.setVoiceSpatial(2, [-2, 0, 0], 2, 8, 1));
+                check(a.seekVoice(2, 0.5) && a.setVoiceSpatial(2, [-2, 0, 0], 2, 8) && a.setVoiceSpatial(2, null, undefined, undefined, true));
+                check(a.pauseVoice(2) && a.getVoiceState(2) === "paused");
+                check(a.resumeVoice(2) && a.stopVoice(2) && a.getVoiceState(2) === "stopped" && !a.fadeOutVoice(2, 0.5));
+            }
+        };
+    "#);
+    let mut app = app();
+    let actor = app.world.spawn((TestScene::new("actor", 1), ScriptComponents::from_slots(vec![slot(1, "assets/spatial_voice.js")], 2))).id();
+    let peer = app.world.spawn((TestScene::new("peer", 2), Source(None))).id();
+    start(&mut app.world, &project, None);
+    dispatch_canvas_click(&mut app.world, actor, 1, None).unwrap();
+    let commands = &app.world.resource::<Mixer>().commands;
+    use crate::ScriptVoiceAction::*;
+    let expected = [Play3D(peer, 0.25, true, crate::ScriptVoiceSpatial { position: [5.0, 0.0, 0.0], min_distance: 1.0, max_distance: 10.0 }, true,
+            Some(crate::ScriptVoiceOcclusion { layer_mask: 1 << 31, blocked_gain: 0.25, cutoff_hz: 800.0 })),
+        Pitch(2.0), Fade(Some(0.25), 0.5, 0.25), Fade(Some(0.0), 1.0, 0.5), Fade(None, 0.0, 0.75), Seek(0.5),
+        Spatial(Some(crate::ScriptVoiceSpatial { position: [-2.0, 0.0, 0.0], min_distance: 2.0, max_distance: 8.0 }), false), Spatial(None, true), Pause, Resume, Stop];
+    assert_eq!(commands.len(), expected.len());
+    let mut vm_key = None;
+    for (command, expected) in commands.iter().zip(expected) {
+        let (ScriptAudioCommand::Voice(key, action) | ScriptAudioCommand::Voice2D(key, action)) = command else { panic!("missing controlled voice"); };
+        assert_eq!(key.slot, 2);
+        assert_eq!(*action, expected);
+        assert_eq!(*vm_key.get_or_insert(key), key);
+    }
+}
+
+#[test]
 fn audio_api_exception_rolls_back_mixer_and_sources_then_next_call_commits() {
     let project = Project::new();
     project.write("assets/main.js", r#"
@@ -180,6 +235,9 @@ fn audio_api_exception_rolls_back_mixer_and_sources_then_next_call_commits() {
             ME.setText(ME.findEntityByName('actor'), 'must roll back');
             if (!ME.audio.playOneShot2D()) throw Error('sound not staged');
             if (!ME.audio.playVoice2D(ME.findEntityByName('actor'), 7, 0.7, true)) throw Error('loop not staged');
+            if (!ME.audio.playVoice3D(ME.findEntityByName('actor'), 8, [4, 0, 0], {doppler: true, occlusion: {}}) || !ME.audio.setVoicePitch(8, 1.5)
+                || !ME.audio.fadeOutVoice(8, 0.2) || !ME.audio.seekVoice(8, 0.25)
+                || !ME.audio.setVoiceSpatial(8, [5, 0, 0], 1, 10, true)) throw Error('spatial loop not staged');
             throw Error('audio rollback marker');
         };
         globalThis.recoverAudio = () => {

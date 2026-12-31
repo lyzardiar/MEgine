@@ -65,6 +65,8 @@ pub(crate) struct Snapshot {
     pub(super) android_permissions: Option<crate::android_permission_api::AndroidPermissionRuntime>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) frame_pacing: Option<me_project::frame_pacing::ProjectFramePacing>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) quality: Option<me_project::quality_settings::ProjectQualitySettings>,
     names: HashMap<Rc<str>, Cell<NamedEntity>>,
     hierarchy: hierarchy::Hierarchy,
     pub(super) input: ScriptInputSample,
@@ -88,13 +90,17 @@ pub(crate) struct EntitySnapshot {
     pub(super) fixed_rect: Option<crate::ScriptFixedRect>,
     pub(super) rect_rotation: Option<f32>,
     pub(crate) nav_agent: Option<crate::ScriptAgentStatus3D>,
+    #[cfg(all(feature = "navigation", not(target_arch = "wasm32")))]
+    pub(crate) nav_agent_area_filter: Option<Box<me_nav::NavAreaFilter3D>>,
     pub(super) stable_id: Option<u64>,
     pub(super) drag_source: Option<crate::ScriptDragSourceState>,
     pub(super) drop_zone: Option<crate::ScriptDropZoneState>,
     pub(super) sorting_group: Option<SortingGroupState>,
     pub(super) canvas_group: Option<CanvasGroupState>,
     pub(super) image_fill: Option<ScriptImageFillState>,
-    image_color: Option<[f32; 4]>,
+    pub(super) image_color: Option<[f32; 4]>,
+    pub(super) button_interactable: Option<bool>,
+    pub(super) mesh_renderer_enabled: Option<bool>,
     text_color: Option<[f32; 4]>,
     animation: Option<crate::ScriptAnimationRun>,
     pub(super) transform: Option<LocalTransform>,
@@ -197,6 +203,7 @@ impl Snapshot {
         {
             self.android_permissions = None;
             self.frame_pacing = None;
+            self.quality = None;
         }
         self.hierarchy.clear();
         self.input = Default::default();
@@ -259,6 +266,7 @@ impl Snapshot {
         {
             self.android_permissions = world.get_resource::<crate::android_permission_api::AndroidPermissionRuntime>().cloned();
             self.frame_pacing = world.get_resource::<crate::frame_pacing_api::FramePacingRuntime>().map(|runtime| runtime.0);
+            self.quality = world.get_resource::<crate::quality_api::QualityRuntime>().map(|runtime| runtime.0.clone());
         }
         if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
             self.language = runtime.snapshot();
@@ -325,6 +333,8 @@ impl Snapshot {
                 fixed_rect,
                 rect_rotation: if fields.rect { adapter.get_rect_rotation(world, entity) } else { None },
                 nav_agent: if fields.navigation { adapter.navigation_agent(world, entity) } else { None },
+                #[cfg(all(feature = "navigation", not(target_arch = "wasm32")))]
+                nav_agent_area_filter: (if fields.navigation { adapter.navigation_agent_area_filter(world, entity) } else { None }).map(Box::new),
                 stable_id: adapter.snapshot_entity_stable_id(world, row),
                 drag_source: if fields.drag_source { adapter.get_drag_source(world, entity) } else { None },
                 drop_zone: if fields.drop_zone { adapter.get_drop_zone(world, entity) } else { None },
@@ -332,6 +342,8 @@ impl Snapshot {
                 canvas_group: if fields.canvas_group { adapter.get_canvas_group(world, entity) } else { None },
                 image_fill,
                 image_color: image_fill.and_then(|_| adapter.get_image_color(world, entity)),
+                button_interactable: if fields.button { adapter.get_button_interactable(world, entity) } else { None },
+                mesh_renderer_enabled: if fields.mesh_renderer { adapter.get_mesh_renderer_enabled(world, entity) } else { None },
                 animation: if fields.animation { adapter.get_animation_run(world, entity) } else { None },
                 transform: transform.copied(),
                 text: text.map(str::to_owned),

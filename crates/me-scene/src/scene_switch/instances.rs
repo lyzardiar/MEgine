@@ -34,9 +34,9 @@ pub fn target_entities(world: &mut World) -> HashSet<Entity> {
     world.query_filtered::<Entity, With<LocalTransform>>().iter(world).collect()
 }
 
-pub(super) fn owned_entities(world: &mut World, generation: u64) -> HashSet<Entity> {
+pub(super) fn owned_entities(world: &mut World, owns: impl Fn(u64) -> bool) -> HashSet<Entity> {
     world.query::<(Entity, &SceneInstance)>().iter(world)
-        .filter_map(|(entity, instance)| (instance.generation == generation).then_some(entity)).collect()
+        .filter_map(|(entity, instance)| owns(instance.generation).then_some(entity)).collect()
 }
 
 pub(super) struct PreparedScene {

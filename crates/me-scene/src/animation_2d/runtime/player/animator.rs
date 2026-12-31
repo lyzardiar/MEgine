@@ -20,7 +20,8 @@ pub(super) struct AnimatorPlayback {
 impl AnimatorPlayback {
     pub fn new(authored: &AnimatorController, guid: AssetGuid, assets: &AnimationAssets2D, fixed_dt: f64) -> Self {
         let trees = authored.states.iter().filter_map(|state| {
-            let validated = if state.blend_tree_2d_directional.is_some() { assets.directional_defaults(guid, authored, state) }
+            let validated = if state.blend_tree_2d_cartesian.is_some() { assets.cartesian_defaults(guid, authored, state) }
+                else if state.blend_tree_2d_directional.is_some() { assets.directional_defaults(guid, authored, state) }
                 else { assets.blend_tree_default(guid, authored, state, state.blend_tree_1d.as_ref()?).map(|value| [value, 0.0]) };
             Some((state.name.clone(), validated))
         }).collect();
@@ -146,6 +147,7 @@ impl<'a> StateMotions<'a, '_> {
     fn motion_ref<'b>(&'b self, state: &'b AnimatorStateNode) -> Option<&'b ClipRef> {
         if self.trees.get(&state.name).is_some_and(Result::is_ok) {
             let authored = self.authored_state(state);
+            if let Some(tree) = &authored.blend_tree_2d_cartesian { return Some(&tree.points[0].clip); }
             if let Some(tree) = &authored.blend_tree_2d_directional { return Some(&tree.directions[0].clip); }
             if let Some(tree) = &authored.blend_tree_1d { return Some(&tree.children[0].clip); }
         }
@@ -167,33 +169,19 @@ impl<'a> StateMotions<'a, '_> {
         if let Some(validated) = self.trees.get(&state.name) {
             let authored = self.authored_state(state);
             match validated {
+                Ok(defaults) if let Some(tree) = &authored.blend_tree_2d_cartesian => {
+                    let parameters = self.planar_parameters(state, [&tree.parameter_x, &tree.parameter_y], *defaults, &mut fault);
+                    let [x, y] = parameters.effective;
+                    let weights = tree.weights(x, y);
+                    let dominant = (1..weights.len()).fold(0, |best, index| if weights[index] > weights[best] { index } else { best });
+                    let references = tree.points.iter().map(|point| (Some([point.x + 0.0, point.y + 0.0]), &point.clip));
+                    return self.sample_planar(state, seconds, role, parameters, weights, dominant, references);
+                }
                 Ok(defaults) if let Some(tree) = &authored.blend_tree_2d_directional => {
-                    let names = [tree.parameter_x.clone(), tree.parameter_y.clone()];
-                    let input = names.each_ref().map(|name| self.parameters.iter().find(|param| param.name == *name).map(|param| param.value.clone()));
-                    let valid = input.each_ref().map(|value| match value {
-                        Some(AnimatorParamValue::Float(value)) if value.is_finite() => Some(*value),
-                        _ => None,
-                    });
-                    let fallback = valid.map(|value| value.is_none());
-                    let effective = std::array::from_fn(|axis| valid[axis].unwrap_or(defaults[axis]));
-                    if fallback.contains(&true) {
-                        let axes: Vec<_> = ["X", "Y"].into_iter().zip(fallback).filter_map(|(axis, invalid)| invalid.then_some(axis)).collect();
-                        fault(BlendTreeFault2D::InvalidRuntimeParameter, format!("Animator {} ({:?}) state {:?} invalid runtime axis {}; effective XY {effective:?}",
-                            self.guid, self.authored.controller_name, state.name, axes.join("/")));
-                    }
-                    let (weights, dominant) = tree.weights(effective);
+                    let parameters = self.planar_parameters(state, [&tree.parameter_x, &tree.parameter_y], *defaults, &mut fault);
+                    let (weights, dominant) = tree.weights(parameters.effective);
                     let references = tree.center.iter().map(|clip| (None, clip)).chain(tree.directions.iter().map(|child| (Some([child.x + 0.0, child.y + 0.0]), &child.clip)));
-                    let (children, readout): (Vec<_>, Vec<_>) = references.enumerate().map(|(index, (direction, reference))| {
-                        let clip = self.assets.clip(reference).expect("directional clip resolved at session start");
-                        let timing = state_timing(clip, state);
-                        let tick = timing.playback_tick(seconds);
-                        ((clip, reference.guid, tick), BlendTreeChildFrame2D { index, threshold: 0.0, direction, clip: reference.guid,
-                            raw_tick: timing.raw_tick(seconds), local_tick: tick, weight: weights[index], dominant: dominant == index })
-                    }).unzip();
-                    return (Some(StateMotion { primary: children[dominant], tree: Some(TreeMotion { children, weights: TreeWeights::Directional { weights, dominant } }) }),
-                        Some(BlendTreeFrame2D { role, state: state.name.clone(), state_time: seconds, parameter: String::new(),
-                            parameter_input: None, parameter_effective: 0.0, children: readout,
-                            directional: Some(DirectionalParameters2D { names, input, effective, fallback }) }));
+                    return self.sample_planar(state, seconds, role, parameters, weights, dominant, references);
                 }
                 Ok(defaults) => {
                     let tree = authored.blend_tree_1d.as_ref().expect("linear state");
@@ -228,5 +216,36 @@ impl<'a> StateMotions<'a, '_> {
             Some(StateMotion { primary: (clip, reference.guid, state_timing(clip, state).playback_tick(seconds)), tree: None })
         });
         (motion, None)
+    }
+
+    fn planar_parameters(&self, state: &AnimatorStateNode, names: [&str; 2], defaults: [f32; 2], fault: &mut impl FnMut(BlendTreeFault2D, String)) -> DirectionalParameters2D {
+        let input = names.map(|name| self.parameters.iter().find(|param| param.name == name).map(|param| param.value.clone()));
+        let valid = input.each_ref().map(|value| match value {
+            Some(AnimatorParamValue::Float(value)) if value.is_finite() => Some(*value),
+            _ => None,
+        });
+        let fallback = valid.map(|value| value.is_none());
+        let effective = std::array::from_fn(|axis| valid[axis].unwrap_or(defaults[axis]));
+        if fallback.contains(&true) {
+            let axes: Vec<_> = ["X", "Y"].into_iter().zip(fallback).filter_map(|(axis, invalid)| invalid.then_some(axis)).collect();
+            fault(BlendTreeFault2D::InvalidRuntimeParameter, format!("Animator {} ({:?}) state {:?} invalid runtime axis {}; effective XY {effective:?}",
+                self.guid, self.authored.controller_name, state.name, axes.join("/")));
+        }
+        DirectionalParameters2D { names: names.map(str::to_owned), input, effective, fallback }
+    }
+
+    fn sample_planar<'r>(&self, state: &AnimatorStateNode, seconds: f64, role: BlendTreeRole2D, parameters: DirectionalParameters2D,
+        weights: Vec<f64>, dominant: usize, references: impl Iterator<Item = (Option<[f32; 2]>, &'r ClipRef)>)
+        -> (Option<StateMotion<'a>>, Option<BlendTreeFrame2D>) {
+        let (children, readout): (Vec<_>, Vec<_>) = references.enumerate().map(|(index, (direction, reference))| {
+            let clip = self.assets.clip(reference).expect("2D blend tree clip resolved at session start");
+            let timing = state_timing(clip, state);
+            let tick = timing.playback_tick(seconds);
+            ((clip, reference.guid, tick), BlendTreeChildFrame2D { index, threshold: 0.0, direction, clip: reference.guid,
+                raw_tick: timing.raw_tick(seconds), local_tick: tick, weight: weights[index], dominant: dominant == index })
+        }).unzip();
+        (Some(StateMotion { primary: children[dominant], tree: Some(TreeMotion { children, weights: TreeWeights::Directional { weights, dominant } }) }),
+            Some(BlendTreeFrame2D { role, state: state.name.clone(), state_time: seconds, parameter: String::new(),
+                parameter_input: None, parameter_effective: 0.0, children: readout, directional: Some(parameters) }))
     }
 }

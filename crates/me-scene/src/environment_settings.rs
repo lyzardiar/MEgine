@@ -16,6 +16,23 @@ pub fn project_scene_environment(cfg: &ProjectEnvironmentSettings) -> SceneEnvir
         sample_count: m.sample_count,
         max_uv_step: m.max_uv_step,
     }.validated());
+    let color_grading = cfg.color_grading.map_or_else(me_render::ColorGradingSettings::default, |c| me_render::ColorGradingSettings {
+        enabled: c.enabled,
+        temperature: c.temperature,
+        tint: c.tint,
+        contrast: c.contrast,
+        saturation: c.saturation,
+        lift: c.lift,
+        gamma: c.gamma,
+        gain: c.gain,
+    }.validated());
+    let vignette = cfg.vignette.map_or_else(me_render::VignetteSettings::default, |v| me_render::VignetteSettings {
+        enabled: v.enabled,
+        intensity: v.intensity,
+        smoothness: v.smoothness,
+        roundness: v.roundness,
+        color: v.color,
+    }.validated());
     SceneEnvironment {
         ambient_intensity: cfg.ambient_intensity,
         ibl_intensity: cfg.ibl_intensity,
@@ -33,6 +50,8 @@ pub fn project_scene_environment(cfg: &ProjectEnvironmentSettings) -> SceneEnvir
         tone_mapping: cfg.tone_mapping,
         dof,
         motion_blur,
+        color_grading,
+        vignette,
         ..Default::default()
     }
 }
@@ -96,5 +115,49 @@ mod tests {
             cfg.background_intensity = Some(value);
             assert_eq!(project_scene_environment(&cfg).background_intensity, Some(expected));
         }
+    }
+
+    #[test]
+    fn project_environment_converts_color_grading_and_vignette() {
+        let cfg: ProjectEnvironmentSettings = ron::from_str(
+            r#"(
+                color_grading: Some((
+                    enabled: true,
+                    temperature: 0.4,
+                    tint: -0.2,
+                    contrast: 0.15,
+                    saturation: -0.5,
+                    lift: (0.05, 0.0, -0.05),
+                    gamma: (0.1, 0.2, 0.3),
+                    gain: (1.2, 1.0, 0.8),
+                )),
+                vignette: Some((
+                    enabled: true,
+                    intensity: 0.55,
+                    smoothness: 0.65,
+                    roundness: 0.75,
+                    color: (0.1, 0.0, 0.2),
+                )),
+            )"#,
+        ).unwrap();
+        let env = project_scene_environment(&cfg);
+        assert!(env.color_grading.enabled);
+        assert_eq!(env.color_grading.temperature, 0.4);
+        assert_eq!(env.color_grading.tint, -0.2);
+        assert_eq!(env.color_grading.contrast, 0.15);
+        assert_eq!(env.color_grading.saturation, -0.5);
+        assert_eq!(env.color_grading.lift, [0.05, 0.0, -0.05]);
+        assert_eq!(env.color_grading.gamma, [0.1, 0.2, 0.3]);
+        assert_eq!(env.color_grading.gain, [1.2, 1.0, 0.8]);
+        assert!(env.vignette.enabled);
+        assert_eq!(env.vignette.intensity, 0.55);
+        assert_eq!(env.vignette.smoothness, 0.65);
+        assert_eq!(env.vignette.roundness, 0.75);
+        assert_eq!(env.vignette.color, [0.1, 0.0, 0.2]);
+
+        let omitted: ProjectEnvironmentSettings = ron::from_str("()").unwrap();
+        let default_env = project_scene_environment(&omitted);
+        assert_eq!(default_env.color_grading, me_render::ColorGradingSettings::default());
+        assert_eq!(default_env.vignette, me_render::VignetteSettings::default());
     }
 }

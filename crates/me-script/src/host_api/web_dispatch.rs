@@ -112,16 +112,31 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         if matches!(op.as_str(), "framePacing.getTargetFrameRate" | "framePacing.getVSync") { return Ok(JsValue::NULL); }
         if matches!(op.as_str(), "framePacing.setTargetFrameRate" | "framePacing.setVSync") { return Ok(false.into()); }
+        if let Some(op) = op.strip_prefix("quality.") {
+            return match op {
+                "getLevel" | "getLevelName" => Ok(JsValue::NULL),
+                "getLevelCount" => Ok(JsValue::from_f64(0.0)),
+                "getLevelNames" => Ok(js_sys::Array::new().into()),
+                "setLevel" => {
+                    if target.as_f64().is_none() && !target.is_string() {
+                        return Err(type_error("quality.setLevel expects a preset index number or name string"));
+                    }
+                    Ok(false.into())
+                }
+                _ => Ok(false.into()),
+            };
+        }
         if op == "getTimeScale" {
             return Ok(super::time::get_scale(current.borrow().as_ref().unwrap(), &raycast_scope).into());
         }
         if op == "setTimeScale" {
             return Ok(super::time::set_scale(current.borrow_mut().as_mut().unwrap(), target.as_f64()).into());
         }
-        if matches!(op.as_str(), "instantiatePrefab" | "destroyEntity") {
+        if super::runtime_entities::handles(&op) && super::runtime_entities::is_write(&op) {
             return object([("ok", false.into()), ("reason", JsValue::from_str("UnsupportedHost"))]);
         }
-        if op == "getPrefabSpawnResult" { return Ok(JsValue::NULL); }
+        if op == "findEntitiesWithTag" { return Ok(js_sys::Array::new().into()); }
+        if super::runtime_entities::handles(&op) { return Ok(JsValue::NULL); }
         if op == "audio.playOneShot2D" {
             let source = (|| {
                 if target.is_object() {
@@ -151,6 +166,17 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             let accepted = super::physics2d::stage(current.borrow_mut().as_mut().unwrap(), allow, actor, platform, notify.as_f64());
             return Ok(if allow { accepted.into() } else { JsValue::UNDEFINED });
         }
+        if op == "getGravity2D" {
+            return Ok(or_null(raycast_scope.read(|world, adapter| adapter.get_gravity_2d(world)).flatten().map(array)));
+        }
+        if op == "getGravity3D" {
+            return Ok(or_null(raycast_scope.read(|world, adapter| adapter.get_gravity_3d(world)).flatten().map(array)));
+        }
+        if op == "getBodyVelocity3D" {
+            let target = if crate::physics_3d::web::entity_world_matches(&target)? { parse_entity(&target, entity).ok().flatten() } else { None };
+            let target = target.filter(|e| snapshot.entities.contains_key(e));
+            return Ok(or_null(target.and_then(|e| raycast_scope.read(|world, adapter| adapter.get_body_velocity_3d(world, e)).flatten()).map(array)));
+        }
         if op == "getBodyMassProperties2D" {
             let properties = parse_entity(&target, entity).ok().flatten().and_then(|entity| snapshot.entities.get(&entity)?.body_mass_properties);
             return properties.map_or(Ok(JsValue::NULL), |properties| object([
@@ -164,6 +190,9 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 hits.push(&object([("entity", entity_value(hit.entity)), ("canvas", entity_value(hit.canvas)), ("interactable", hit.interactable.into())])?);
             }
             return Ok(hits.into());
+        }
+        if matches!(op.as_str(), "raycast2D" | "boxCast2D" | "capsuleCast2D" | "overlapPoint2D" | "overlapCapsule2D") {
+            return crate::physics_2d::web::dispatch(&raycast_scope, &op, &target, entity);
         }
         if op == "raycast3D" { return raycast_scope.dispatch_web(&target, entity); }
         if matches!(op.as_str(), "shapeCast3D" | "overlapShape3D") {
@@ -292,7 +321,8 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 ("animation", or_null(animation)),
             ]);
         }
-        let writing = op.starts_with("set") || matches!(op.as_str(), "moveCharacter3D" | "enableRagdoll" | "disableRagdoll" | "applyRagdollImpulse" | "replayAnimation" | "replayAnimationTracked" | "snapCameraFollow" | "consumeCanvasInput");
+        let body_motion = crate::runtime_api::is_body_motion_write(&op);
+        let writing = op.starts_with("set") || body_motion || matches!(op.as_str(), "moveCharacter3D" | "enableRagdoll" | "disableRagdoll" | "applyRagdollImpulse" | "replayAnimation" | "replayAnimationTracked" | "snapCameraFollow" | "consumeCanvasInput");
         let scoped = crate::drag_drop::is_write(&op) || matches!(op.as_str(), "getDragSource" | "getDropZone") || op.contains("CanvasGroup") || op.contains("ImageFill") || op.contains("CameraFollow") || matches!(op.as_str(), "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions");
         let parsed = if scoped && token == 0 && target.is_undefined() {
             Err(type_error("ME API requires an explicit entity target"))
@@ -313,6 +343,15 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         let result = if let Some(run) = run {
             parsed.map(|target| target.filter(|e| snapshot.entities.contains_key(e))
                 .map(|e| StagedOp::Runtime(e, crate::ScriptRuntimeCommand::ReplayAnimationTracked(run))))
+        } else if matches!(op.as_str(), "setGravity2D" | "setGravity3D") {
+            components::runtime(&op, &value).map(|command| Some(StagedOp::Runtime(Entity::PLACEHOLDER, command)))
+        } else if body_motion {
+            crate::physics_3d::web::entity_world_matches(&target).and_then(|matches| {
+                if !matches { return Err(type_error("entity belongs to another world")); }
+                let target = parsed?.filter(|e| snapshot.entities.contains_key(e));
+                let command = components::runtime(&op, &value)?;
+                Ok(target.map(|e| StagedOp::Runtime(e, command)))
+            })
         } else { parsed.and_then(|target| write(&op, target, &value, &notify, &snapshot)) };
         let mut active = current.borrow_mut();
         let invocation = active.as_mut().expect("active script invocation");
@@ -366,7 +405,7 @@ fn scene_api(op: &str, value: &JsValue, session_value: &JsValue, snapshot: &Snap
             Ok(invocation.request_scene_switch(|| match op {
                 "scene.load" | "scene.loadAdditive" => SceneSwitchTarget::script_path(value.as_string()?, op == "scene.loadAdditive"),
                 "scene.loadByIndex" | "scene.loadAdditiveByIndex" => SceneSwitchTarget::script_index(value.as_f64()?, op == "scene.loadAdditiveByIndex"),
-                _ => Some(SceneSwitchTarget::UnloadAdditive),
+                _ => value.is_undefined().then_some(SceneSwitchTarget::UnloadAdditive),
             }).into()),
         _ => Err(type_error("unknown scene operation")),
     }
@@ -385,6 +424,9 @@ fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
             None => JsValue::NULL,
         },
         "getText" => or_null(state.and_then(|entry| entry.text.as_deref())),
+        "getButtonInteractable" => or_null(state.and_then(|entry| entry.button_interactable)),
+        "getMeshRendererEnabled" => or_null(state.and_then(|entry| entry.mesh_renderer_enabled)),
+        "getImageColor" => or_null(state.and_then(|entry| entry.image_color).map(array)),
         "getSpriteOrder" => or_null(state.and_then(|entry| entry.sprite_order)),
         "getSpriteColor" => or_null(state.and_then(|entry| entry.sprite_color).map(array)),
         "getSliderValue" => or_null(state.and_then(|entry| entry.slider_value)),

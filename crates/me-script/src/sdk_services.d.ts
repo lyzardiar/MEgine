@@ -64,6 +64,14 @@ export interface ScriptPrefabSpawnOptions {
 export type ScriptEntityCommandResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 export type ScriptPrefabSpawnRequest = { readonly ok: true; readonly requestId: number } | Extract<ScriptEntityCommandResult, { readonly ok: false }>;
 export type ScriptPrefabSpawnResult = { readonly ok: true; readonly entity: EntityId } | Extract<ScriptEntityCommandResult, { readonly ok: false }>;
+declare const pendingScriptEntity: unique symbol;
+export interface ScriptPendingEntity { readonly [pendingScriptEntity]: true; }
+export type ScriptEntityTarget = EntityId | ScriptPendingEntity;
+export interface ScriptEntityCloneOptions { readonly name?: string; readonly parent?: ScriptEntityTarget | null; }
+export interface ScriptEntityCreateOptions extends ScriptEntityCloneOptions { readonly tag?: string; }
+export type ScriptEntityCreateRequest = { readonly ok: true; readonly requestId: number; readonly pending: ScriptPendingEntity } | Extract<ScriptEntityCommandResult, { readonly ok: false }>;
+export type ScriptEntityCreateResult = ScriptPrefabSpawnResult;
+export type ScriptRuntimeComponent = "SpriteRenderer" | "AudioSource" | "NavAgent3D" | "Rigidbody2D" | "Rigidbody3D";
 
 export type AnimationEventParam = number | boolean | string | undefined;
 export interface AnimationEventContext {

@@ -1,6 +1,9 @@
 use super::*;
 use me_anim::controller::{AnimatorParamValue, BlendTree1D, BlendTreeChild1D};
 
+#[path = "blend_tree_tests/cartesian.rs"]
+mod cartesian;
+
 struct Fixture {
     _project: Project,
     app: App,

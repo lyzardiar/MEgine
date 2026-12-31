@@ -1,7 +1,7 @@
 use me_base::{Quat, Vec3};
 use me_nav::{NavAgentMotionSettings3D, steer_nav_agent_link_3d};
 
-use super::{AgentState, NavAgentRuntime3D, NavLinkEdge3D, NavPathStatus3D, NavProjection3D,
+use super::{AgentState, NavAgentRuntime3D, NavAreaFilter3D, NavLinkEdge3D, NavPathStatus3D, NavProjection3D,
     agent::{WorldPose, path_distance}, links::{LINK_POSITION_EPSILON, SurfaceIdentity}, registry::PublishedNavigation3D};
 
 #[derive(Clone, Copy, Debug)]
@@ -35,21 +35,22 @@ impl LinkTraversal {
         if let LinkPhase::Returning { entry: None, recheck } = &mut self.phase { *recheck = true; }
     }
 
-    fn exit_in(&self, snapshot: &PublishedNavigation3D, foot: Vec3) -> Option<NavProjection3D> {
+    fn exit_in(&self, snapshot: &PublishedNavigation3D, foot: Vec3, filter: &NavAreaFilter3D) -> Option<NavProjection3D> {
         let mesh = snapshot.mesh.as_deref().filter(|mesh| !mesh.is_empty())?;
         if self.surface != snapshot.surface { return None; }
         let key = (self.edge.link_id, self.edge.direction);
         let index = snapshot.edges.binary_search_by_key(&key, |edge| (edge.link_id, edge.direction)).ok()?;
         let edge = snapshot.edges[index];
         (near(edge.entry.position, self.edge.entry.position) && near(edge.exit.position, self.edge.exit.position)
+            && mesh.polygon_area(edge.exit.poly_id).is_some_and(|area| filter.allows_area(area))
             && snapshot.obstacles.clear(mesh, foot, edge.exit.position)).then_some(edge.exit)
     }
 
-    fn entry_in(&self, snapshot: &PublishedNavigation3D) -> Result<NavProjection3D, NavPathStatus3D> {
+    fn entry_in(&self, snapshot: &PublishedNavigation3D, filter: &NavAreaFilter3D) -> Result<NavProjection3D, NavPathStatus3D> {
         let Some(mesh) = snapshot.mesh.as_ref().filter(|mesh| !mesh.is_empty()) else { return Err(NavPathStatus3D::NavMeshUnavailable); };
         if snapshot.surface != self.surface { return Err(NavPathStatus3D::InvalidStart); }
         let original = self.edge.entry.position;
-        let hit = mesh.project_point(original, [LINK_POSITION_EPSILON; 3]).filter(|hit| near(original, hit.position)).ok_or(NavPathStatus3D::InvalidStart)?;
+        let hit = mesh.project_point_filtered(original, [LINK_POSITION_EPSILON; 3], filter).filter(|hit| near(original, hit.position)).ok_or(NavPathStatus3D::InvalidStart)?;
         snapshot.obstacles.clear(mesh, hit.position, hit.position).then_some(hit).ok_or(NavPathStatus3D::Unreachable)
     }
 }
@@ -61,7 +62,7 @@ pub(super) fn step_link(runtime: &mut NavAgentRuntime3D, mut link: LinkTraversal
     let previous_foot = pose.position - Vec3::Y * settings.base_offset;
     if matches!(link.phase, LinkPhase::Crossing(_)) && revision_changed {
         link.replan = true;
-        if let Some(exit) = link.exit_in(snapshot, previous_foot) {
+        if let Some(exit) = link.exit_in(snapshot, previous_foot, &runtime.area_filter) {
             link.phase = LinkPhase::Crossing(exit);
         } else {
             runtime.halt(AgentState::Stopped);
@@ -72,7 +73,7 @@ pub(super) fn step_link(runtime: &mut NavAgentRuntime3D, mut link: LinkTraversal
         if revision_changed || recheck {
             runtime.velocity = Vec3::ZERO;
             runtime.current_speed = 0.0;
-            match link.entry_in(snapshot) {
+            match link.entry_in(snapshot, &runtime.area_filter) {
                 Ok(hit) => {
                     link.phase = LinkPhase::Returning { entry: Some(hit), recheck: false };
                     runtime.state = AgentState::Moving;

@@ -90,6 +90,41 @@ fn prefab_material_revert_resolves_source_and_falls_back_to_inline() {
     assert_material(&world, owner, BASE, None);
 }
 
+
+#[test]
+fn prefab_physics_combine_tracks_overrides_and_collider_undo() {
+    use me_physics::{PhysicsCombine3D, PhysicsCombineRule3D::{Min, Multiply}};
+    let project = Project::new("combine");
+    let (mut world, owner, peer) = project.instantiate_pair();
+    let mut log = TransactionLog::default();
+    let combine = PhysicsCombine3D { friction: Min, restitution: Multiply };
+    let entity_bits = owner.to_bits();
+    log.apply(&mut world, TransactionBatch { label: "Set combine rules".into(), ops: vec![
+        SceneOp::SetPhysicsCombine3D { entity_bits, combine: Some(combine) },
+    ] }).unwrap();
+    assert_eq!(world.get::<PhysicsCombine3D>(owner), Some(&combine));
+    assert!(world.get::<PhysicsCombine3D>(peer).is_none());
+    assert!(world.get::<PrefabInstanceNode>(owner).unwrap().overridden_fields.contains("physics_combine_3d"));
+
+    let captured = me_scene::format::capture_document_record(&world, owner).unwrap();
+    let decoded: EntityRecord = ron::from_str(&ron::to_string(&captured).unwrap()).unwrap();
+    assert_eq!(decoded.physics_combine_3d, Some(combine));
+
+    log.apply(&mut world, TransactionBatch { label: "Remove collider".into(), ops: vec![
+        SceneOp::SetCollider3D { entity_bits, collider: None },
+    ] }).unwrap();
+    assert!(world.get::<PhysicsCombine3D>(owner).is_none());
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<PhysicsCombine3D>(owner), Some(&combine));
+
+    log.apply(&mut world, TransactionBatch { label: "Revert combine rules".into(), ops: vec![
+        SceneOp::RevertPrefabComponent { entity_bits, component_key: "physics_combine_3d".into() },
+    ] }).unwrap();
+    assert!(world.get::<PhysicsCombine3D>(owner).is_none());
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<PhysicsCombine3D>(owner), Some(&combine));
+}
+
 #[test]
 fn prefab_material_apply_replays_after_coefficient_refresh() {
     let project = Project::new("apply-history");

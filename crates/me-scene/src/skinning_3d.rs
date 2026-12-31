@@ -1,7 +1,7 @@
 //! Scene-owned glTF resolution, rig assembly and per-instance playback.
 
 use bevy_ecs::{prelude::*, system::SystemState};
-use me_anim::{AnimationClip, AnimationLayers3D, AnimatorController, AnimatorStateMachine, CurveInterpMode, Joint, JointChannel, JointPose, JointTrack, RootMotion3D, Skeleton, SkinBindPose3D, SkinMatrices, SkinMatrixGpu, SkinPlayback3D, TwoBoneIk3D};
+use me_anim::{AimConstraint3D, AnimationClip, AnimationLayers3D, AnimatorController, AnimatorStateMachine, CurveInterpMode, Joint, JointChannel, JointPose, JointTrack, RootMotion3D, Skeleton, SkinBindPose3D, SkinMatrices, SkinMatrixGpu, SkinPlayback3D, TwoBoneIk3D};
 use me_asset::gltf_skin::{CookedAnimChannel, CookedAnimClip, CookedAnimInterpolation, CookedGltfModel, CookedSkin};
 #[cfg(feature = "gltf-import")]
 use me_asset::gltf_skin::{cached_cook_gltf_model, reimport_gltf_model};
@@ -19,7 +19,7 @@ pub(crate) mod events;
 mod rig;
 mod sync;
 
-pub use rig::{RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewCache3D, RigPreviewError3D, preview_rig_3d, rig_choices_3d, validate_rig_bindings_3d};
+pub use rig::{RigAim3D, RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewCache3D, RigPreviewError3D, preview_rig_3d, rig_choices_3d, set_runtime_aim_3d, validate_rig_bindings_3d};
 pub(crate) use rig::{set_animator_controller_layer_weight, set_runtime_layer_weight, validate_rig_bindings_for_skin_3d};
 
 pub const UNRESOLVED_MESH: u32 = u32::MAX;
@@ -228,6 +228,10 @@ pub fn take_skinning_issues(world: &mut World) -> Vec<SkinningIssue> {
 
 /// After editing the optional controller graph, resample its authored state without ticking.
 pub fn invalidate_skinning_instance(world: &mut World, entity: Entity) {
+    if world.get::<AimConstraint3D>(entity).is_some() {
+        world.entity_mut(entity).remove::<AimConstraint3D>();
+        rig::resample_modifiers(world, entity);
+    }
     if let Ok(mut entity) = world.get_entity_mut(entity) {
         entity.remove::<Assembly>();
         rig::clear_authored_rig(&mut entity);
@@ -428,6 +432,9 @@ impl Assets {
             Err(error) => assembly.issue(stable_id, "ModelMissing", error, true),
         }
         let mut row = world.entity_mut(entity);
+        let keep_aim = runtime.as_ref().is_some_and(|(_, _, _, missing)| !missing)
+            && row.get::<Assembly>().is_some_and(|previous| previous.key.is_some() && previous.key == assembly.key);
+        if !keep_aim { row.remove::<AimConstraint3D>(); }
         row.insert((binding, mesh, assembly, SkinPlayback3D));
         row.remove::<(Skeleton, SkinMatrices, AnimatorStateMachine, SkinBindPose3D)>();
         rig::clear_authored_rig(&mut row);
@@ -435,7 +442,7 @@ impl Assets {
             row.insert((skeleton, matrices, animator));
             if missing { row.insert(SkinBindPose3D); }
         }
-        let legacy_modifiers = row.contains::<RootMotion3D>() || row.contains::<TwoBoneIk3D>() || row.contains::<AnimationLayers3D>();
+        let legacy_modifiers = row.contains::<RootMotion3D>() || row.contains::<TwoBoneIk3D>() || row.contains::<AnimationLayers3D>() || row.contains::<AimConstraint3D>();
         if !self.sync_authored_rig(world, entity) && legacy_modifiers {
             rig::resample_modifiers(world, entity);
         }

@@ -1,5 +1,5 @@
 use super::{TxError, rebind_entity};
-use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, SceneFormatError, capture_selection_records, spawn_records, validate_line_renderers};
+use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, SceneFormatError, capture_selection_records, spawn_records, validate_line_renderers, validate_timeline_curves};
 use crate::sprite_parts_2d::references as groups;
 use crate::{AnimationTarget2D, CanvasEntityBinding, prefab_instance::{allocate_instance_ids, copy_prefab_links, is_linked_root}, record_keys::{assign_document_ids, record_id}};
 use bevy_ecs::{prelude::*, world::WorldId};
@@ -195,6 +195,14 @@ pub(crate) fn prefab_subtree_order(records: &[EntityRecord], root: u64) -> Vec<u
 }
 
 impl SceneSubtree {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn spawn_runtime_copy(mut self, world: &mut World, parent: Option<Entity>, name: Option<String>, sibling: u32) -> Result<Vec<Entity>, TxError> {
+        if let Some(name) = name { self.rename_root(name); }
+        self.place_hierarchy_root(sibling, false);
+        self.prepare_paste(world, parent, 0)?;
+        self.spawn(world, parent, [0.0; 3])
+    }
+
     /// Preserve original parents for Duplicate. An explicit paste parent overrides every root.
     pub fn capture_selection(world: &mut World, selection: &[Entity]) -> Option<Self> {
         let order = crate::selected_subtrees(world, selection);
@@ -318,6 +326,7 @@ impl SceneSubtree {
 
     pub(super) fn validate_paste(&self, world: &World, parent: Option<Entity>) -> Result<(), TxError> {
         validate_line_renderers(&self.records)?;
+        validate_timeline_curves(&self.records)?;
         let same_world = self.source_world == Some(world.id());
         for target in parent.into_iter().chain(self.root_parents().filter(|_| parent.is_none() && same_world)) {
             if world.get::<me_ecs::LocalTransform>(target).is_none() { return Err(TxError::UnknownEntity(target.to_bits())); }

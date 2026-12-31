@@ -66,9 +66,10 @@ pub fn upload(renderer: &mut SceneRenderer, source: &Source, normal: bool) -> Re
 
 pub fn upload_slot(renderer: &mut SceneRenderer, source: &Source, map: MaterialMap) -> Result<u32, String> {
     let slot = map.slot();
-    if let Some(layer) = renderer.project_texture_layer_slot(slot, source.digest) { return Ok(layer); }
-    let pixels = source.decode()?;
-    renderer.upload_project_texture_slot(slot, source.digest, pixels.width(), pixels.height(), pixels.as_raw())
+    let digest = source.material_digest();
+    if let Some(layer) = renderer.project_texture_layer_slot(slot, digest) { return Ok(layer); }
+    let pixels = source.decode_material_pixels(matches!(map, MaterialMap::Base | MaterialMap::Emission))?;
+    renderer.upload_project_texture_slot(slot, digest, pixels.width(), pixels.height(), pixels.as_raw())
 }
 
 type Layers = HashMap<MeshTextureRef, [u32; 4]>;

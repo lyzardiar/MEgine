@@ -346,7 +346,13 @@ impl QuickJsVm {
                         let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
                         crate::virtual_list_api::quickjs::call(&ctx, &bridge, &function, instance, arg, identity, event)?
                     }
-                    SlotArgs::TriggerEnter2D(sensor, other) => function.call((This(instance), arg, entity_object(&ctx, sensor)?, entity_object(&ctx, other)?))?,
+                    SlotArgs::Physics2D(crate::ScriptPhysicsEvent2D::Trigger { sensor, other, .. }) => {
+                        function.call((This(instance), arg, entity_object(&ctx, sensor)?, entity_object(&ctx, other)?))?
+                    }
+                    SlotArgs::Physics2D(event) => {
+                        let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;
+                        function.call((This(instance), arg, event.collision_js(&ctx, &freeze)?))?
+                    }
                     SlotArgs::Physics3D(event, sequence) => {
                         let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;
                         function.call((This(instance), arg, event.to_js(&ctx, &freeze, sequence)?))?

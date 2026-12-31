@@ -7,6 +7,11 @@ use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode};
 #[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Coerced, Ctx, Exception, FromJs, Object, Value};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod audio;
+#[cfg(not(target_arch = "wasm32"))]
+pub use audio::{ScriptMixerEffect, ScriptVoice, ScriptVoiceAction, ScriptVoiceOcclusion, ScriptVoiceSpatial, ScriptVoiceState};
+
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct ScriptBodyMotion2D {
     pub velocity: [f32; 2],
@@ -101,14 +106,31 @@ pub enum ScriptRagdollBone {
     Name(String),
 }
 
+pub(crate) fn is_body_motion_write(op: &str) -> bool {
+    matches!(op, "addForce2D" | "addForce3D" | "addImpulse2D" | "addImpulse3D" | "setBodyVelocity3D")
+}
+
 pub enum ScriptRuntimeCommand {
     #[cfg(feature = "navigation")]
     SetAgentDestination3D { goal: [f32; 3], options: me_nav::NavQueryOptions3D },
     #[cfg(feature = "navigation")]
     SetNavObstacleCarving(bool),
+    #[cfg(feature = "navigation")]
+    SetAgentAvoidance3D(me_nav::NavAvoidanceSettings3D),
+    #[cfg(all(feature = "navigation", not(target_arch = "wasm32")))]
+    SetAgentAreaMask3D(u32),
+    #[cfg(all(feature = "navigation", not(target_arch = "wasm32")))]
+    SetAgentAreaCost3D { area: u8, cost: f32 },
     StopAgent3D,
     CameraFollow(crate::ScriptCameraFollowCommand),
     BodyVelocity2D([f32; 2]),
+    BodyVelocity3D([f32; 3]),
+    AddForce2D([f32; 2]),
+    AddForce3D([f32; 3]),
+    AddImpulse2D([f32; 2]),
+    AddImpulse3D([f32; 3]),
+    Gravity2D([f32; 2]),
+    Gravity3D([f32; 3]),
     BodyFrozen2D(bool),
     AllowOneWayPassThrough2D { platform: Option<Entity>, duration_sec: f32 },
     ClearOneWayPassThrough2D,
@@ -120,6 +142,10 @@ pub enum ScriptRuntimeCommand {
     SpotLight { inner: f32, outer: f32, color: [f32; 3] },
     FixedJointEnabled(bool),
     FixedJointConnectedBody(Option<(Entity, u64)>),
+    #[cfg(not(target_arch = "wasm32"))]
+    JointBody2D { fixed: bool, body: Option<(Entity, u64)> },
+    #[cfg(not(target_arch = "wasm32"))]
+    JointCollision2D { fixed: bool, collide: bool },
     Joint3D(crate::ScriptJoint3DCommand),
     HingeJointEnabled(bool),
     HingeJointLimits { enabled: bool, min_deg: f32, max_deg: f32 },
@@ -131,6 +157,8 @@ pub enum ScriptRuntimeCommand {
     AnimatorOverrideWeight(f64),
     AnimatorLayerWeight3D { layer_index: u32, weight: f64 },
     AnimatorControllerLayerWeight { layer_index: u32, weight: f64 },
+    SetAimConstraint3D { joint_path: Vec<String>, local_axis: [f32; 3], model_target: [f32; 3], weight: f32 },
+    ClearAimConstraint3D,
     AnimationPaused(bool),
     ReplayAnimation,
     ReplayAnimationTracked(u64),
@@ -138,6 +166,7 @@ pub enum ScriptRuntimeCommand {
     LightOuterRadius2D(f32),
     LightShadows2D(bool),
     ButtonInteractable(bool),
+    MeshRendererEnabled(bool),
     TextColor([f32; 4]),
     ImageColor([f32; 4]),
     ImageSprite(Option<(me_asset::SpriteKey, String)>),
@@ -149,6 +178,7 @@ pub enum ScriptRuntimeCommand {
     ConsumeCanvasInput,
     PointerLock(bool),
     GamepadVibration(crate::GamepadVibration),
+    GizmoLine(crate::ScriptGizmoLine),
 }
 
 /// Opt-in script navigation policy, attached to a live canvas for the Play session.
@@ -404,6 +434,13 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
     };
     Ok(match op {
         "setBodyVelocity2D" => BodyVelocity2D(finite_vector(ctx, value, "non-finite body velocity")?),
+        "addForce2D" => AddForce2D(finite_vector(ctx, value, "non-finite physics vector")?),
+        "addForce3D" => AddForce3D(finite_vector(ctx, value, "non-finite physics vector")?),
+        "addImpulse2D" => AddImpulse2D(finite_vector(ctx, value, "non-finite physics vector")?),
+        "addImpulse3D" => AddImpulse3D(finite_vector(ctx, value, "non-finite physics vector")?),
+        "setGravity2D" => Gravity2D(finite_vector(ctx, value, "non-finite physics vector")?),
+        "setGravity3D" => Gravity3D(finite_vector(ctx, value, "non-finite physics vector")?),
+        "setBodyVelocity3D" => BodyVelocity3D(finite_vector(ctx, value, "non-finite physics vector")?),
         "setBodyFrozen2D" => BodyFrozen2D(boolean(&value)?),
         "setFixedJointEnabled" => FixedJointEnabled(Coerced::<bool>::from_js(ctx, value)?.0),
         "setHingeJointEnabled" => HingeJointEnabled(Coerced::<bool>::from_js(ctx, value)?.0),
@@ -447,12 +484,24 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
                 AnimatorLayerWeight3D { layer_index, weight }
             }
         }
+        "setAimConstraint3D" if value.is_null() => ClearAimConstraint3D,
+        "setAimConstraint3D" => {
+            let settings = Object::from_js(ctx, value)?;
+            let joint_path: Vec<String> = settings.get("jointPath")?;
+            if joint_path.is_empty() { return Err(Exception::throw_range(ctx, "aim jointPath must contain at least one name")); }
+            let local_axis = finite_vector(ctx, settings.get("localAxis")?, "aim localAxis must be finite")?;
+            let model_target = finite_vector(ctx, settings.get("modelTarget")?, "aim modelTarget must be finite")?;
+            if me_base::Vec3::from_array(local_axis).try_normalize().is_none() { return Err(Exception::throw_range(ctx, "aim localAxis must be nonzero")); }
+            let weight = number(&settings.get("weight")?, 0.0, 1.0)?;
+            SetAimConstraint3D { joint_path, local_axis, model_target, weight }
+        }
         "setAnimationPaused" => AnimationPaused(boolean(&value)?),
         "replayAnimation" => ReplayAnimation,
         "setLightIntensity2D" => LightIntensity2D(number(&value, 0.0, 64.0)?),
         "setLightOuterRadius2D" => LightOuterRadius2D(number(&value, 0.0, 1024.0)?),
         "setLightShadows2D" => LightShadows2D(boolean(&value)?),
         "setButtonInteractable" => ButtonInteractable(boolean(&value)?),
+        "setMeshRendererEnabled" => MeshRendererEnabled(boolean(&value)?),
         "setTextColor" => TextColor(finite_vector::<4>(ctx, value, "non-finite text color")?.map(|component| component.clamp(0.0, 1.0))),
         "setImageColor" => ImageColor(finite_vector::<4>(ctx, value, "non-finite image color")?.map(|component| component.clamp(0.0, 1.0))),
         "setGridColumns" => GridColumns(u32::from_js(ctx, value)?),
@@ -467,12 +516,20 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
             let values = [data.get(0)?, data.get(1)?, data.get(2)?, data.get(3)?];
             GamepadVibration(crate::GamepadVibration::from_values(values).ok_or_else(|| Exception::throw_range(ctx, "invalid gamepad vibration"))?)
         }
+        "setGizmoLine" => {
+            let line = Object::from_js(ctx, value)?;
+            GizmoLine(crate::ScriptGizmoLine {
+                from: finite_vector(ctx, line.get("from")?, "invalid Gizmo start")?,
+                to: finite_vector(ctx, line.get("to")?, "invalid Gizmo end")?,
+                color: finite_vector::<4>(ctx, line.get("color")?, "invalid Gizmo color")?.map(|channel| channel.clamp(0.0, 1.0)),
+            })
+        }
         _ => return Err(Exception::throw_type(ctx, "unknown script host operation")),
     })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn joint_number<'js>(ctx: &Ctx<'js>, value: &Object<'js>, key: &str, message: &str) -> rquickjs::Result<f64> {
+pub(crate) fn joint_number<'js>(ctx: &Ctx<'js>, value: &Object<'js>, key: &str, message: &str) -> rquickjs::Result<f64> {
     value.get::<_, Value>(key)?.as_number().filter(|number| (*number as f32).is_finite())
         .ok_or_else(|| Exception::throw_range(ctx, message))
 }
@@ -485,36 +542,6 @@ pub struct ScriptAudioGroup {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScriptAudioCurve { Linear, SmoothStep, EqualPower }
 
-/// The namespace is owned by exactly one script VM. A slot number supplied
-/// by JavaScript cannot address an identically numbered slot in another VM.
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Debug)]
-pub struct ScriptVoice {
-    pub owner: std::sync::Weak<()>,
-    pub slot: u32,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl PartialEq for ScriptVoice {
-    fn eq(&self, other: &Self) -> bool {
-        self.slot == other.slot && self.owner.ptr_eq(&other.owner)
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum ScriptVoiceState { #[default] Stopped, Playing, Paused }
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ScriptVoiceAction {
-    Play(Entity, f32, bool),
-    Update(f32, bool),
-    Pause,
-    Resume,
-    Stop,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScriptAudioCommand {
     SetVolume(me_base::AssetGuid, f32, f64),
@@ -522,7 +549,11 @@ pub enum ScriptAudioCommand {
     Transition(me_base::AssetGuid, f64, ScriptAudioCurve),
     SetSourceGroup(Entity, Option<ScriptAudioGroup>),
     #[cfg(not(target_arch = "wasm32"))]
+    SetGroupEffect(me_base::AssetGuid, ScriptMixerEffect),
+    #[cfg(not(target_arch = "wasm32"))]
     PlayOneShot2D(Entity, f32),
     #[cfg(not(target_arch = "wasm32"))]
     Voice2D(ScriptVoice, ScriptVoiceAction),
+    #[cfg(not(target_arch = "wasm32"))]
+    Voice(ScriptVoice, ScriptVoiceAction),
 }

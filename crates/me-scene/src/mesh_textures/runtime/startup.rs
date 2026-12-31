@@ -1,6 +1,7 @@
 //! Bounded desktop texture preparation. Only the caller publishes GPU layers.
 use super::{Index, Layers, LoadedRequest, MaterialMap, Missing, Pending, SceneRenderer, upload_slot};
 use image::{ImageFormat, ImageReader};
+use me_asset::mesh_texture::prepare_material_pixels;
 use me_render::prepare_texture_mips_rgba;
 use std::{collections::HashSet, io::Cursor, thread};
 
@@ -59,20 +60,29 @@ impl Job {
     }
 
     fn prepare(&mut self, sizes: [u32; 4]) {
-        self.mips = self.request.source.decode().map(|rgba| MaterialMap::ALL.map(|map| {
-            let slot = map.slot();
-            self.prepare[slot].then(|| {
-                let srgb = matches!(map, MaterialMap::Base | MaterialMap::Emission);
-                prepare_texture_mips_rgba(rgba.width(), rgba.height(), rgba.as_raw(), sizes[slot], srgb, map == MaterialMap::Normal)
-            })
-        }));
+        self.mips = (|| {
+            let settings = self.request.source.material_settings()?;
+            let decoded = self.request.source.decode()?;
+            let data = prepare_material_pixels(decoded, settings, false);
+            let wants_color = self.prepare[MaterialMap::Base.slot()] || self.prepare[MaterialMap::Emission.slot()];
+            let color = settings.filter(|settings| wants_color && !settings.normal_map && !settings.srgb)
+                .map(|settings| prepare_material_pixels(data.clone(), Some(settings), true));
+            Ok(MaterialMap::ALL.map(|map| {
+                let slot = map.slot();
+                self.prepare[slot].then(|| {
+                    let srgb = matches!(map, MaterialMap::Base | MaterialMap::Emission);
+                    let pixels = if srgb { color.as_ref().unwrap_or(&data) } else { &data };
+                    prepare_texture_mips_rgba(pixels.width(), pixels.height(), pixels.as_raw(), sizes[slot], srgb, map == MaterialMap::Normal)
+                })
+            }))
+        })();
     }
 }
 
 fn plan(jobs: &mut [Job], sizes: [u32; 4], mut remaining: [u32; 4], resident: impl Fn(usize, [u8; 32]) -> bool) {
     let mut seen = HashSet::new();
     for job in jobs {
-        let digest = job.request.source.digest;
+        let digest = job.request.source.material_digest();
         for slot in 0..4 {
             if !job.request.requested[slot] || resident(slot, digest) || !seen.insert((slot, digest)) { continue; }
             // A preceding serial fallback can also allocate a layer.
@@ -92,9 +102,10 @@ fn publish(batch: &mut Vec<Job>, pending: &mut Pending, renderer: &mut SceneRend
     for Job { request, mut mips, .. } in batch.drain(..) {
         pending.push(request.upload(|source, map| {
             let slot = map.slot();
-            if let Some(layer) = renderer.project_texture_layer_slot(slot, source.digest) { return Ok(layer); }
+            let digest = source.material_digest();
+            if let Some(layer) = renderer.project_texture_layer_slot(slot, digest) { return Ok(layer); }
             match mips.as_mut().map_err(|e| e.clone())?[slot].take() {
-                Some(bytes) => renderer.upload_project_texture_prepared_slot(slot, source.digest, &bytes),
+                Some(bytes) => renderer.upload_project_texture_prepared_slot(slot, digest, &bytes),
                 None => upload_slot(renderer, source, map),
             }
         })?);

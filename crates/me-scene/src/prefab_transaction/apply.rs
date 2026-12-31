@@ -28,6 +28,7 @@ pub enum PrefabApplyScope {
 pub struct PrefabApplyItem {
     pub source_entity_id: u64,
     pub member_name: String,
+    pub nested_position: Option<u64>,
     pub field: PrefabFieldId,
     pub kind: PrefabDifferenceKind,
     pub base_value: Option<PrefabFieldValue>,
@@ -51,7 +52,7 @@ pub struct PrefabApplyPreview {
     scope: PrefabApplyScope,
     source: PrefabSourceRef,
     base: Option<PrefabSourceRef>,
-    nested_position: Option<(u64, PrefabSourceRef)>,
+    nested_positions: Vec<(u64, PrefabSourceRef)>,
     source_version: u32,
     instance_name: String,
     items: Vec<PrefabApplyItem>,
@@ -72,9 +73,13 @@ impl PrefabApplyPreview {
     /// The resolved direct source and actual write target.
     pub fn source(&self) -> &PrefabSourceRef { &self.source }
     pub fn base_source(&self) -> &PrefabSourceRef {
-        self.base.as_ref().or(self.nested_position.as_ref().map(|(_, child)| child)).unwrap_or(&self.source)
+        self.base.as_ref().or_else(|| self.single_nested_position().map(|(_, child)| child)).unwrap_or(&self.source)
     }
-    pub fn nested_position(&self) -> Option<u64> { self.nested_position.as_ref().map(|(position, _)| *position) }
+    fn single_nested_position(&self) -> Option<&(u64, PrefabSourceRef)> {
+        (self.scope != PrefabApplyScope::Instance && self.base.is_none()).then(|| self.nested_positions.first()).flatten()
+    }
+    pub fn nested_position(&self) -> Option<u64> { self.single_nested_position().map(|(position, _)| *position) }
+    pub fn nested_positions(&self) -> &[(u64, PrefabSourceRef)] { &self.nested_positions }
     pub fn is_variant(&self) -> bool { self.base.is_some() }
     pub fn is_variant_revert(&self) -> bool { self.entity.is_none() }
     pub fn affected_instances(&self) -> &[(u64, String)] { &self.affected_instances }
@@ -258,18 +263,23 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
         return Err(PrefabApplyError::Unsupported("Scene record IDs are ambiguous; save the scene before applying".into()));
     }
 
-    let mut nested_position = None;
+    let mut nested_positions = BTreeMap::new();
     let (mut items, kept, replacement, next) = if entity.is_some() {
-        if scope == PrefabApplyScope::Instance && let Some(nested) = &loaded.nested {
-            let blocked = before.entities.iter().any(|record| record.prefab_link.as_ref().is_some_and(|link| {
-                link.instance_root_id == root_id && nested.position_of(link.source_entity_id).is_some()
-                    && link.overridden_fields.iter().any(|key| in_scope(&scope, key))
-            }));
-            if blocked {
-                return Err(PrefabApplyError::Unsupported("Apply nested Prefab overrides on a single member by component or field".into()));
+        let (mut items, kept, template) = project_instance_apply(&before, root_id, selected_id, &scope, original)?;
+        if let Some(parent) = &loaded.nested {
+            for item in &mut items {
+                let Some(position) = parent.position_of(item.source_entity_id) else { continue; };
+                if position.root_id == item.source_entity_id && (item.field.is_root_placement(true) || item.field.as_str() == "rect_transform") {
+                    return Err(PrefabApplyError::Unsupported(format!("{}: nested position #{} placement is locked in the scene", item.member_name, position.root_id)));
+                }
+                item.nested_position = Some(position.root_id);
+                nested_positions.entry(position.root_id).or_insert_with(|| position.child.clone());
+                if variant.is_none() {
+                    let inherited = parent.inherited_member(item.source_entity_id).expect("resolved nested member");
+                    item.base_value = read_prefab_field(inherited, &item.field)?;
+                }
             }
         }
-        let (items, kept, template) = project_instance_apply(&before, root_id, selected_id, &scope, original)?;
         let (replacement, next) = if let Some(variant) = variant {
             let mut document = write_variant_fields(&variant.document, &variant.base_template, &items)?;
             let replacement = document.to_ron_for_save()?.into_bytes();
@@ -278,23 +288,18 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
             (replacement, next)
         } else if let Some(parent) = &loaded.nested {
             let mut authored = parent.authored.clone();
-            let mut initialized = HashSet::new();
             let ids = original.entities.iter().map(|record| (record.stable_id, record.stable_id)).collect();
-            for item in &items {
-                let member = authored.entities.iter_mut().find(|record| record.stable_id == item.source_entity_id).expect("source member");
-                if let Some(position) = parent.position_of(item.source_entity_id) {
-                    let inherited = parent.inherited_member(item.source_entity_id).expect("resolved nested member");
-                    let original_member = original.entities.iter().find(|record| record.stable_id == item.source_entity_id).expect("source member");
-                    if item.field.is_root_placement(position.root_id == item.source_entity_id) {
-                        return Err(PrefabApplyError::Unsupported("Nested position is locked in the scene".into()));
-                    }
-                    if initialized.insert(item.source_entity_id) { member.clone_from(original_member); }
-                    nested::edit_member(member, inherited, &ids, &item.field, item.after.as_ref())?;
-                    nested_position = Some((position.root_id, position.child.clone()));
-                } else if initialized.insert(item.source_entity_id) {
-                    member.clone_from(template.entities.iter().find(|record| record.stable_id == item.source_entity_id).expect("source member"));
+            let mut fields = HashMap::<_, Vec<_>>::new();
+            for item in &items { fields.entry(item.source_entity_id).or_default().push(&item.field); }
+            for ((before, after), member) in original.entities.iter().zip(&template.entities).zip(&mut authored.entities) {
+                if member.stable_id != before.stable_id { return Err(PrefabApplyError::Changed); }
+                let Some(fields) = fields.remove(&member.stable_id) else { continue; };
+                member.clone_from(after);
+                if let Some(inherited) = parent.inherited_member(member.stable_id) {
+                    nested::track_member_edit(before, member, inherited, &ids, fields)?;
                 }
             }
+            if !fields.is_empty() { return Err(PrefabApplyError::Changed); }
             let (info, template) = nested::materialize(&index, &parent.parent, authored, None)
                 .map_err(|issue| PrefabApplyError::Unsupported(issue.to_string()))?;
             if info.dependencies != parent.dependencies { return Err(PrefabApplyError::Changed); }
@@ -318,13 +323,6 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
         for item in &mut items {
             item.base_value = variant.base_template.entities.iter().find(|record| record.stable_id == item.source_entity_id)
                 .map(|record| read_prefab_field(record, &item.field)).transpose()?.flatten();
-        }
-    }
-
-    if nested_position.is_some() {
-        for item in &mut items {
-            let inherited = loaded.nested.as_ref().and_then(|nested| nested.inherited_member(item.source_entity_id)).expect("nested field baseline");
-            item.base_value = read_prefab_field(inherited, &item.field)?;
         }
     }
 
@@ -388,14 +386,15 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
     // A sibling may have explicitly overridden a field to the value now being published.
     // Keep that local intent even if the new template happens to match it.
     let involves_nested_sources = new_entries.iter().any(|(_, entry)| entry.nested.is_some());
-    let preserve_sibling_keys = involves_nested_sources || matches!(scope, PrefabApplyScope::MeshSection(_))
-        || new_entries.iter().any(|(_, entry)| entry.variant.as_ref().is_some_and(|variant| variant.base_chain.len() > 1));
-    let (after, impact) = reconcile_plan(&before, &roots, root_id, &items, &new_entries, &target_source, preserve_sibling_keys)?;
+    let sibling_overrides = if entity.is_some() && scope == PrefabApplyScope::Instance && loaded.nested.is_some() { SiblingOverrides::PreserveAll }
+        else if involves_nested_sources || matches!(scope, PrefabApplyScope::MeshSection(_)) || new_entries.iter().any(|(_, entry)| entry.variant.as_ref().is_some_and(|variant| variant.base_chain.len() > 1)) { SiblingOverrides::PreserveMatching }
+        else { SiblingOverrides::Reconcile };
+    let (after, impact) = reconcile_plan(&before, &roots, root_id, &items, &new_entries, &target_source, sibling_overrides)?;
     let records = affected_records(&before, &roots);
     let affected_instances = records.iter().filter(|record| roots.contains(&record.stable_id)).map(|record| (record.stable_id, record.name.clone())).collect();
     let instance_name = records.iter().find(|record| record.stable_id == root_id).map_or_else(|| original.name.clone(), |record| record.name.clone());
     let preview = PrefabApplyPreview { entity, revert_member, instance_root_id: root_id, scope, source: target_source,
-        base: variant.map(|info| PrefabSourceRef::from(&info.base)), nested_position, source_version, instance_name, items, kept, impact, affected_instances,
+        base: variant.map(|info| PrefabSourceRef::from(&info.base)), nested_positions: nested_positions.into_iter().collect(), source_version, instance_name, items, kept, impact, affected_instances,
         affected_sources: locations.iter().map(PrefabSourceRef::from).collect(), involves_nested_sources,
         side: revision.clone(), dependencies: dependencies.clone(), records: records.clone(), replacement: replacement.clone(), scene_file: None };
     let edit = PrefabSourceEdit { project: project.to_owned(), dependencies, scene_file: None, locations,
@@ -437,6 +436,7 @@ fn project_instance_apply(before: &SceneAsset, root_id: u64, selected_id: u64, s
         let link = record.prefab_link.as_ref().filter(|link| link.instance_root_id == root_id)?;
         Some((link.source_entity_id, record))
     }).collect();
+    if members.len() != original.entities.len() { return Err(PrefabApplyError::Changed); }
     let source_to_live: HashMap<_, _> = members.iter().map(|(&source, record)| (source, record.stable_id)).collect();
     let live_to_source: HashMap<_, _> = source_to_live.iter().map(|(&source, &live)| (live, source)).collect();
     members.get(&original.entities[0].stable_id).filter(|record| record.stable_id == root_id).ok_or(PrefabApplyError::Changed)?;
@@ -472,7 +472,7 @@ fn project_instance_apply(before: &SceneAsset, root_id: u64, selected_id: u64, s
             let value = read_prefab_field(&authored, &diff.field)?;
             write_raw(next, key, value.as_ref())?;
             let before = read_prefab_field(source, &diff.field)?;
-            items.push(PrefabApplyItem { source_entity_id: source.stable_id, member_name: local.name.clone(), base_value: before.clone(), before, after: value, field: diff.field, kind: diff.kind });
+            items.push(PrefabApplyItem { source_entity_id: source.stable_id, member_name: local.name.clone(), nested_position: None, base_value: before.clone(), before, after: value, field: diff.field, kind: diff.kind });
         }
     }
     if items.is_empty() { return Err(PrefabApplyError::NoOverrides); }
@@ -487,7 +487,10 @@ fn project_instance_apply(before: &SceneAsset, root_id: u64, selected_id: u64, s
     Ok((items, kept, template))
 }
 
-fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items: &[PrefabApplyItem], entries: &[(PrefabSourceRef, RegisteredPrefabSource)], target: &PrefabSourceRef, preserve_sibling_keys: bool) -> Result<(SceneAsset, PrefabApplyImpact), PrefabApplyError> {
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum SiblingOverrides { Reconcile, PreserveMatching, PreserveAll }
+
+fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items: &[PrefabApplyItem], entries: &[(PrefabSourceRef, RegisteredPrefabSource)], target: &PrefabSourceRef, sibling_overrides: SiblingOverrides) -> Result<(SceneAsset, PrefabApplyImpact), PrefabApplyError> {
     let mut after = before.clone();
     let chosen: HashSet<_> = items.iter().map(|item| (item.source_entity_id, item.field.as_str())).collect();
     for record in &mut after.entities {
@@ -510,11 +513,12 @@ fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items
     if (report.added_entities, report.removed_entities, report.rescued_entities, report.unresolved_instances) != (0, 0, 0, 0) {
         return Err(PrefabApplyError::Unsupported("Prefab membership changed; re-scan the source before applying".into()));
     }
-    if preserve_sibling_keys {
-        let previous: HashMap<_, _> = before.entities.iter().filter_map(|record| record.prefab_link.as_ref().map(|link| (record.stable_id, link))).collect();
-        for record in &mut after.entities {
-            if let Some(link) = &mut record.prefab_link && link.instance_root_id != root_id
-                && roots.contains(&link.instance_root_id) && let Some(old) = previous.get(&record.stable_id) && let Some(&member) = item_members.get(&record.stable_id)
+    if sibling_overrides == SiblingOverrides::PreserveAll {
+        preserve_local_overrides(before, &mut after, roots, root_id, &chosen)?;
+    } else if sibling_overrides == SiblingOverrides::PreserveMatching {
+        for (old, record) in before.entities.iter().zip(&mut after.entities) {
+            if let (Some(old), Some(link)) = (&old.prefab_link, &mut record.prefab_link) && link.instance_root_id != root_id
+                && roots.contains(&link.instance_root_id) && let Some(&member) = item_members.get(&record.stable_id)
             {
                 link.overridden_fields.extend(old.overridden_fields.iter().filter(|key| chosen.contains(&(member, key.as_str()))).cloned());
             }
@@ -522,6 +526,24 @@ fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items
     }
     let impact = sibling_impact(before, &after, roots, root_id, items, &item_members);
     Ok((after, impact))
+}
+
+fn preserve_local_overrides(before: &SceneAsset, after: &mut SceneAsset, roots: &HashSet<u64>, root_id: u64, chosen: &HashSet<(u64, &str)>) -> Result<(), PrefabApplyError> {
+    for (old, record) in before.entities.iter().zip(&mut after.entities) {
+        let Some(link) = old.prefab_link.as_ref().filter(|link| roots.contains(&link.instance_root_id)) else { continue; };
+        let mut keys = Vec::new();
+        for key in &link.overridden_fields {
+            if crate::prefab_diff::is_override_metadata(key) || link.instance_root_id == root_id && chosen.contains(&(link.source_entity_id, key.as_str())) { continue; }
+            let Ok(field) = key.parse::<PrefabFieldId>() else { continue; };
+            if field.is_root_placement(old.stable_id == link.instance_root_id) { continue; }
+            if read_prefab_field(old, &field)? != read_prefab_field(record, &field)? {
+                return Err(PrefabApplyError::Unsupported(format!("{} · #{}: applying would overwrite local override {field}", old.name, old.stable_id)));
+            }
+            keys.push(key.clone());
+        }
+        record.prefab_link.as_mut().ok_or(PrefabApplyError::Changed)?.overridden_fields.extend(keys);
+    }
+    Ok(())
 }
 
 fn materialized_entry(previous: &RegisteredPrefabVariant, document: PrefabVariantDocument, mut nested: Option<nested::RegisteredNestedPrefab>, bytes: &[u8]) -> Result<RegisteredPrefabSource, PrefabApplyError> {
@@ -599,7 +621,7 @@ fn revert_variant_fields(variant: &RegisteredPrefabVariant, original: &PrefabAss
                 _ => PrefabDifferenceKind::Field,
             };
             let member_name = old.map_or_else(|| format!("Member {}", patch.source_entity_id), |record| record.name.clone());
-            items.push(PrefabApplyItem { source_entity_id: patch.source_entity_id, member_name, field: key, kind, base_value: None, before, after });
+            items.push(PrefabApplyItem { source_entity_id: patch.source_entity_id, member_name, nested_position: None, field: key, kind, base_value: None, before, after });
         }
     }
     if items.is_empty() { return Err(PrefabApplyError::NoOverrides); }
@@ -635,7 +657,9 @@ fn remap_selected_references(record: &mut EntityRecord, ids: &HashMap<u64, u64>,
 
 fn validate_scope(before: &PrefabAsset, after: &PrefabAsset, items: &[PrefabApplyItem]) -> Result<(), PrefabApplyError> {
     let identity = before.entities.iter().map(|record| (record.stable_id, record.stable_id)).collect();
+    if before.entities.len() != after.entities.len() { return Err(PrefabApplyError::Changed); }
     for (old, new) in before.entities.iter().zip(&after.entities) {
+        if old.stable_id != new.stable_id { return Err(PrefabApplyError::Changed); }
         crate::prefab_diff::validate_physics(old, new)?;
         crate::prefab_diff::validate_authored_changes(old, new)?;
         crate::prefab_diff::nav_agent::validate(old.nav_agent_3d, new.nav_agent_3d)?;

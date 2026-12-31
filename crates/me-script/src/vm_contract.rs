@@ -30,6 +30,19 @@ pub struct ScriptTickMetrics {
     pub commands_applied: usize,
 }
 
+/// Observed QuickJS allocator and object counts for the running script host.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct QuickJsMemorySample {
+    /// Initialized root and published reload runtimes.
+    pub runtime_count: usize,
+    /// Bytes currently tracked by the QuickJS allocators.
+    pub allocated_bytes: u64,
+    /// Largest sampled total since Play started or a reload committed.
+    pub peak_allocated_bytes: u64,
+    /// JavaScript objects counted by QuickJS.
+    pub object_count: u64,
+}
+
 /// Shared contract for desktop and browser script runtimes.
 pub trait ScriptVm {
     fn backend_name(&self) -> &'static str;

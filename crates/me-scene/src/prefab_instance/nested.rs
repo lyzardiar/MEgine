@@ -330,11 +330,15 @@ fn project(index: &PrefabAssetIndex, parent: &PrefabSourceRef, authored: PrefabA
 pub(crate) fn edit_member(record: &mut EntityRecord, inherit: &EntityRecord, ids: &HashMap<u64, u64>, field: &PrefabFieldId, value: Option<&PrefabFieldValue>) -> Result<(), crate::prefab_diff::PrefabDiffError> {
     let before = record.clone();
     write_raw(record, field.as_str(), value)?;
-    let result = track_prefab_edits(&before, record, Some(inherit), ids)?;
-    record.prefab_link.as_mut().expect("nested member").overridden_fields = result.overridden_fields;
-    if read_prefab_field(record, field)? == read_prefab_field(inherit, field)? {
-        record.prefab_link.as_mut().expect("nested member").overridden_fields.remove(field.as_str());
+    track_member_edit(&before, record, inherit, ids, [field])
+}
+
+pub(crate) fn track_member_edit<'a>(before: &EntityRecord, record: &mut EntityRecord, inherit: &EntityRecord, ids: &HashMap<u64, u64>, fields: impl IntoIterator<Item = &'a PrefabFieldId>) -> Result<(), crate::prefab_diff::PrefabDiffError> {
+    let mut keys = track_prefab_edits(before, record, Some(inherit), ids)?.overridden_fields;
+    for field in fields {
+        if read_prefab_field(record, field)? == read_prefab_field(inherit, field)? { keys.remove(field.as_str()); }
     }
+    record.prefab_link.as_mut().expect("nested member").overridden_fields = keys;
     Ok(())
 }
 

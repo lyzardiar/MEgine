@@ -37,7 +37,8 @@ pub(crate) const EMBEDDED_SCALER_FIELDS: &[&str] = &["ui_canvas.scale_mode", "ui
 
 pub fn in_component_scope(key: &str, component: &str) -> bool {
     if EMBEDDED_SCALER_FIELDS.contains(&key) { return component == "canvas_scaler"; }
-    if component == "collider_3d" && matches!(key, "collider_material_3d" | "collider_material_3d.path") { return true; }
+    if component == "collider_3d" && matches!(key, "collider_material_3d" | "collider_material_3d.path"
+        | "physics_combine_3d" | "physics_combine_3d.friction" | "physics_combine_3d.restitution") { return true; }
     key == component || key.strip_prefix(component).is_some_and(|tail| tail.starts_with('.'))
 }
 
@@ -314,6 +315,7 @@ pub(crate) fn staged_field(record: &EntityRecord, key: &PrefabFieldId, value: Op
     let mut edited = record.clone();
     write_raw(&mut edited, key.as_str(), value)?;
     if key.component_key() == Some("animator_controller") { validate_animator(&edited)?; }
+    if key.component_key() == Some("timeline_player") { validate_timeline(&edited)?; }
     if authored {
         validate_authored_changes(record, &edited)?;
         nav_agent::validate(record.nav_agent_3d, edited.nav_agent_3d)?;
@@ -339,7 +341,10 @@ fn read_raw(record: &EntityRecord, key: &str) -> Result<Option<PrefabFieldValue>
 }
 
 pub(crate) fn write_raw(record: &mut EntityRecord, key: &str, value: Option<&PrefabFieldValue>) -> Result<(), PrefabDiffError> {
-    if key == "collider_3d" && value.is_none() { record.collider_material_3d = None; }
+    if key == "collider_3d" && value.is_none() {
+        record.collider_material_3d = None;
+        record.physics_combine_3d = None;
+    }
     if let Some(field) = fields::field(key) { return (field.write)(record, value); }
     if let Some(slot) = animation_slot(key) { return slots::write_binding(record, slot, value); }
     let (id, field) = slots::script_path(key).ok_or_else(|| PrefabDiffError::UnknownField(key.into()))?;
@@ -360,6 +365,7 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
         Some("ui_virtual_list") => { if let Some(list) = &mut record.ui_virtual_list { list.normalize_values(); } }
         Some("ui_scrollbar") => { if let Some(bar) = &mut record.ui_scrollbar { bar.normalize_values(); } }
         Some("ui_slider") => { if let Some(slider) = &mut record.ui_slider { slider.normalize_values(); } }
+        Some("ui_tooltip") => { if let Some(tooltip) = &mut record.ui_tooltip { tooltip.normalize(); } }
         Some("ui_drag_source") => { if let Some(source) = &mut record.ui_drag_source { source.normalize_values(); } }
         Some("ui_drop_zone") => { if let Some(zone) = &mut record.ui_drop_zone { zone.normalize_values(); } }
         Some("ui_dropdown") => { if let Some(dropdown) = &mut record.ui_dropdown { dropdown.normalize_values(); } }
@@ -375,7 +381,7 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
 }
 
 pub(crate) fn normalize(record: &mut EntityRecord) {
-    for component in ["dir_light", "mesh", "rect_transform", "ui_image", "ui_text", "ui_shadow", "ui_outline", "ui_virtual_list", "ui_scrollbar", "ui_slider", "ui_dropdown", "ui_drag_source", "ui_drop_zone", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d", "constant_force_2d", "relative_joint_2d", "buoyancy_effector_2d"] {
+    for component in ["dir_light", "mesh", "rect_transform", "ui_image", "ui_text", "ui_shadow", "ui_outline", "ui_virtual_list", "ui_scrollbar", "ui_slider", "ui_dropdown", "ui_safe_area", "ui_tooltip", "ui_drag_source", "ui_drop_zone", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d", "constant_force_2d", "relative_joint_2d", "buoyancy_effector_2d"] {
         normalize_component(record, Some(component));
     }
 }
@@ -415,9 +421,17 @@ fn validate_animator(record: &EntityRecord) -> Result<(), PrefabDiffError> {
     Ok(())
 }
 
+fn validate_timeline(record: &EntityRecord) -> Result<(), PrefabDiffError> {
+    if let Some(timeline) = &record.timeline_player {
+        timeline.validate_key_curves().map_err(PrefabDiffError::InvalidValue)?;
+    }
+    Ok(())
+}
+
 /// Validate the incoming author values before any normalization clamps them.
 pub fn validate_prefab_fields(record: &EntityRecord) -> Result<(), PrefabDiffError> {
     validate_animator(record)?;
+    validate_timeline(record)?;
     for field in fields::HEADER { (field.read)(record)?; }
     for component in fields::components() { (component.whole.read)(record)?; }
     canonical::encode(&record.scripts)?;

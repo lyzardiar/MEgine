@@ -20,7 +20,7 @@ fn mscene100_and_101_preserve_obstacle_emitter_and_animator_through_upgrade() {
         entities: vec![
             EntityV100 {
                 stable_id: 20, name: "Root".into(), active: true, translation: [1.0, 2.0, 3.0],
-                animator_controller: Some(controller.clone().into()), navmesh_obstacle_3d: Some(obstacle),
+                animator_controller: Some(controller.clone().try_into().unwrap()), navmesh_obstacle_3d: Some(obstacle),
                 particle_system_3d: Some(particle.clone()), ..Default::default()
             },
             EntityV100 { stable_id: 21, name: "Child".into(), active: true, parent_id: Some(20), sibling_index: 2, ..Default::default() },
@@ -32,7 +32,7 @@ fn mscene100_and_101_preserve_obstacle_emitter_and_animator_through_upgrade() {
         entities: vec![
             EntityV101 {
                 stable_id: 20, name: "Root".into(), active: true, translation: [1.0, 2.0, 3.0],
-                animator_controller: Some(layered.clone().into()), navmesh_obstacle_3d: Some(obstacle),
+                animator_controller: Some(layered.clone().try_into().unwrap()), navmesh_obstacle_3d: Some(obstacle),
                 particle_system_3d: Some(particle), ..Default::default()
             },
             EntityV101 { stable_id: 21, name: "Child".into(), active: true, parent_id: Some(20), sibling_index: 2, ..Default::default() },

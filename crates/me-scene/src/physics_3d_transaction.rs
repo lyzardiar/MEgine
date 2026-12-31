@@ -4,7 +4,7 @@ use super::{CanvasSpawn, InverseOp, SceneOp, TxError, entity_from_bits, rebind_e
 use bevy_ecs::prelude::*;
 use me_base::Vec3;
 use me_ecs::LocalTransform;
-use me_physics::{BodyKind, CharacterController3D, Collider3D, ColliderGeometry3D, ColliderMaterial3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsSettings3D, RigidBody3D, SceneLayer, set_physics_settings_3d};
+use me_physics::{BodyKind, CharacterController3D, Collider3D, ColliderGeometry3D, ColliderMaterial3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsCombine3D, PhysicsSettings3D, RigidBody3D, SceneLayer, set_physics_settings_3d};
 use me_render::MeshRenderer;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -85,10 +85,11 @@ fn spawn_hinge_pendulum(world: &mut World, local: LocalTransform, sibling_index:
 #[derive(Clone, Debug)]
 pub(super) enum Physics3DBefore {
     Body(Entity, Option<RigidBody3D>),
-    Collider(Entity, Option<Collider3D>, Option<ColliderMaterial3D>),
+    Collider(Entity, Option<Collider3D>, Option<ColliderMaterial3D>, Option<PhysicsCombine3D>),
     Geometry(Entity, Option<Box<ColliderGeometry3D>>),
     Character(Entity, Option<CharacterController3D>),
     Material(Entity, Option<ColliderMaterial3D>),
+    Combine(Entity, Option<PhysicsCombine3D>),
     Layer(Entity, Option<SceneLayer>),
     Masks(Vec<(Entity, u32)>),
     Settings(Option<PhysicsSettings3D>),
@@ -98,13 +99,15 @@ impl Physics3DBefore {
     pub(super) fn restore(self, world: &mut World) {
         match self {
             Self::Body(entity, before) => { exchange(world, entity, before); }
-            Self::Collider(entity, before, material) => {
+            Self::Collider(entity, before, material, combine) => {
                 exchange(world, entity, before);
                 if material.is_some() || before.is_none() { exchange(world, entity, material); }
+                if combine.is_some() || before.is_none() { exchange(world, entity, combine); }
             }
             Self::Geometry(entity, before) => { exchange(world, entity, before.map(|geometry| *geometry)); }
             Self::Character(entity, before) => { exchange(world, entity, before); }
             Self::Material(entity, before) => { exchange(world, entity, before); }
+            Self::Combine(entity, before) => { exchange(world, entity, before); }
             Self::Layer(entity, before) => { exchange(world, entity, before); }
             Self::Masks(before) => {
                 for (entity, mask) in before {
@@ -121,7 +124,7 @@ impl Physics3DBefore {
     pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
         match self {
             Self::Body(entity, _) | Self::Collider(entity, ..) | Self::Geometry(entity, _) | Self::Character(entity, _)
-            | Self::Material(entity, _) | Self::Layer(entity, _) => rebind_entity(entities, entity),
+            | Self::Material(entity, _) | Self::Combine(entity, _) | Self::Layer(entity, _) => rebind_entity(entities, entity),
             Self::Masks(before) => before.iter_mut().for_each(|(entity, _)| rebind_entity(entities, entity)),
             Self::Settings(_) => {}
         }
@@ -144,10 +147,11 @@ pub(super) fn apply(world: &mut World, op: &SceneOp) -> Result<InverseOp, TxErro
             before.validate_change(Physics3DAuthoring { collider: *collider, ..before }, *entity_bits)?;
             let previous = before.collider;
             if !exchange(world, entity, *collider) { return Ok(InverseOp::Noop); }
-            let material = if collider.is_none() {
-                world.entity_mut(entity).take::<ColliderMaterial3D>()
-            } else { None };
-            Physics3DBefore::Collider(entity, previous, material)
+            let (material, combine) = if collider.is_none() {
+                let mut target = world.entity_mut(entity);
+                (target.take::<ColliderMaterial3D>(), target.take::<PhysicsCombine3D>())
+            } else { (None, None) };
+            Physics3DBefore::Collider(entity, previous, material, combine)
         }
         SceneOp::SetColliderGeometry3D { entity_bits, geometry } => {
             let entity = scene_entity(world, *entity_bits)?;
@@ -175,6 +179,13 @@ pub(super) fn apply(world: &mut World, op: &SceneOp) -> Result<InverseOp, TxErro
             let next = material.as_ref().map(|(path, value)| ColliderMaterial3D { path: path.clone(), resolved: Some(*value) });
             if !exchange(world, entity, next) { return Ok(InverseOp::Noop); }
             Physics3DBefore::Material(entity, previous)
+        }
+        SceneOp::SetPhysicsCombine3D { entity_bits, combine } => {
+            let entity = scene_entity(world, *entity_bits)?;
+            collider_at(world, entity)?;
+            let previous = world.get::<PhysicsCombine3D>(entity).copied();
+            if !exchange(world, entity, *combine) { return Ok(InverseOp::Noop); }
+            Physics3DBefore::Combine(entity, previous)
         }
         SceneOp::SetSceneLayer { entity_bits, layer } => {
             validate_layer(*layer)?;
@@ -324,6 +335,10 @@ impl<'a> Physics3DDryRun<'a> {
                 self.collider(world, entity).ok_or(TxError::MissingCollider3D(*entity_bits))?;
                 validate_material(material.as_ref())?;
             }
+            SceneOp::SetPhysicsCombine3D { entity_bits, .. } => {
+                let entity = self.entity(world, *entity_bits)?;
+                self.collider(world, entity).ok_or(TxError::MissingCollider3D(*entity_bits))?;
+            }
             SceneOp::SetSceneLayer { entity_bits, layer } => {
                 self.entity(world, *entity_bits)?;
                 validate_layer(*layer)?;
@@ -357,6 +372,11 @@ pub(crate) fn validate_prefab_physics(before: &crate::EntityRecord, after: &crat
     use me_physics::SerializedBodyBinding;
     if before.layer != after.layer { validate_layer(after.layer)?; }
     Physics3DAuthoring::from_record(before).validate_change(Physics3DAuthoring::from_record(after), after.stable_id)?;
+    if after.physics_combine_3d.is_some() && after.collider_3d.is_none()
+        && (before.collider_3d.is_some() || before.physics_combine_3d != after.physics_combine_3d)
+    {
+        return Err(TxError::MissingCollider3D(after.stable_id));
+    }
     if let Some(material) = &after.collider_material_3d {
         if after.collider_3d.is_none() && (before.collider_3d.is_some() || before.collider_material_3d.is_none()) {
             return Err(TxError::MissingCollider3D(after.stable_id));

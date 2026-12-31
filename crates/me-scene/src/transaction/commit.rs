@@ -16,6 +16,7 @@ impl TransactionLog {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             max_history: max_history.max(16),
+            retired_scene_id: None,
             pending_prefab_source_edits: Vec::new(),
         }
     }
@@ -113,6 +114,7 @@ impl TransactionLog {
             prefab_replay,
             inverse_ops,
             prefab_source_edit: None,
+            editor_history: None,
         });
         effects.publish(world);
         crate::hierarchy::refresh_group_order(world, hierarchy_changed);
@@ -129,15 +131,19 @@ impl TransactionLog {
             prefab_replay: Vec::new(),
             inverse_ops: Vec::new(),
             prefab_source_edit: Some(Box::new(edit)),
+            editor_history: None,
         })
     }
 
-    fn record(&mut self, mut transaction: CommittedTransaction) -> u64 {
+    pub(super) fn record(&mut self, mut transaction: CommittedTransaction) -> u64 {
         let id = self.next_id.max(1);
         self.next_id = id + 1;
         transaction.id = id;
         let max_hist = if self.max_history == 0 { 128 } else { self.max_history };
-        if self.undo_stack.len() >= max_hist { self.undo_stack.remove(0); }
+        if self.undo_stack.len() >= max_hist {
+            let retired = self.undo_stack.remove(0);
+            if retired.affects_scene() { self.retired_scene_id = Some(retired.id); }
+        }
         self.undo_stack.push(transaction);
         self.redo_stack.clear();
         id

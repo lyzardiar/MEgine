@@ -211,6 +211,11 @@ impl HostBridge {
                     }
                     crate::contacts_2d::quickjs(&raycast_scope, &ctx, a.0, b.0, notify.0)
                 }
+                "findPath2D" => {
+                    let owner = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity)
+                        .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?;
+                    crate::navigation_2d::quickjs::dispatch(&raycast_scope, &ctx, a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone())), owner)
+                }
                 "overlapCapsule2D" => {
                     let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity)
                         else { return Ok(rquickjs::Array::new(ctx.clone())?.into_value()); };
@@ -240,7 +245,7 @@ impl HostBridge {
                     let ignore = notify.0.and_then(|value| value.as_bool()).ok_or_else(|| Exception::throw_type(&ctx, "ignore must be a boolean"))?;
                     raycast_scope.read(|world, adapter| adapter.ignore_collision_2d(world, &a, &b, ignore)).unwrap_or(false).into_js(&ctx)
                 }
-                "raycast3D" | "shapeCast3D" | "overlapShape3D" | "boxCast2D" | "capsuleCast2D" | "overlapPoint2D" => {
+                "raycast2D" | "raycast3D" | "shapeCast3D" | "overlapShape3D" | "boxCast2D" | "capsuleCast2D" | "overlapPoint2D" => {
                     let capsule = op_str == "capsuleCast2D";
                     let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity) else {
                         if capsule { return Ok(Value::new_null(ctx.clone())); }
@@ -249,6 +254,7 @@ impl HostBridge {
                     let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
                     if op_str == "raycast3D" { raycast_scope.dispatch(&ctx, request, entity) }
                     else if matches!(op_str, "shapeCast3D" | "overlapShape3D") { raycast_scope.dispatch_shape(&ctx, request, entity, op_str == "shapeCast3D") }
+                    else if op_str == "raycast2D" { crate::physics_2d::dispatch_ray(&raycast_scope, &ctx, request, entity) }
                     else if op_str == "overlapPoint2D" { crate::physics_2d::dispatch_overlap(&raycast_scope, &ctx, request, entity) }
                     else { crate::physics_2d::dispatch(&raycast_scope, &ctx, request, entity, capsule) }
                 }
@@ -274,7 +280,7 @@ impl HostBridge {
             Ok(())
         })?;
         let factory: Function = ctx.eval(include_str!("../host_api.js"))?;
-        let bridge: Object = factory.call((call, check_async, true))?;
+        let bridge: Object = factory.call((call, check_async, true, Value::new_undefined(ctx.clone()), cfg!(feature = "navigation")))?;
         let global = bridge.get::<_, Object>("global")?;
         ctx.globals().prop("Localization", Property::from(global.get::<_, Object>("localization")?))?;
         ctx.globals().prop("ME", Property::from(global.clone()))?;

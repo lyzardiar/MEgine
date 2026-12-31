@@ -134,7 +134,10 @@ impl WebJsVm {
                 SlotArgs::Click(count) => { args.push(&count.into()); }
                 SlotArgs::LinkClick { link_id, span_index, count, .. } => { args.push(&link_id.into()); args.push(&span_index.into()); args.push(&count.into()); }
                 SlotArgs::Canvas(value) => push_canvas(&args, value),
-                SlotArgs::TriggerEnter2D(sensor, other) => { args.push(&entity(sensor)); args.push(&entity(other)); }
+                SlotArgs::Physics2D(crate::ScriptPhysicsEvent2D::Trigger { sensor, other, .. }) => {
+                    args.push(&entity(sensor)); args.push(&entity(other));
+                }
+                SlotArgs::Physics2D(event) => { args.push(&event.collision_web()?); }
                 SlotArgs::Physics3D(event, sequence) => { args.push(&physics_event(event, sequence)?); }
                 SlotArgs::CanvasAction(action, source, count) => { args.push(&action.into()); args.push(&entity(source)); args.push(&count.into()); }
                 SlotArgs::CanvasTrigger { event, entered, .. } => {
@@ -297,7 +300,7 @@ fn push_canvas(args: &Array, value: &CanvasControlValue) {
     }
 }
 
-fn frozen(value: JsValue) -> JsValue {
+pub(crate) fn frozen(value: JsValue) -> JsValue {
     Object::freeze(value.unchecked_ref::<Object>());
     value
 }

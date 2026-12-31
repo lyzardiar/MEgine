@@ -4,7 +4,7 @@ use crate::{
     host_api::ScriptTime,
     asset_reads::{COMPLETIONS_PER_UPDATE, CompletionPlan},
     mailbox::{Delivery, Mailbox},
-    session::{ScriptDiagnostics, fault_origin, finish_callback, is_unassigned, origin, slot_origin, to_fault},
+    session::{ExecutionOrder, ScriptDiagnostics, fault_origin, finish_callback, is_unassigned, origin, slot_origin, to_fault},
     vm_runtime::{Behavior, Instance},
     callback::{FieldResolver, Hook, ResolvedField, SlotArgs, SlotCallback},
 };
@@ -83,6 +83,7 @@ pub(crate) struct PlaySession {
     pub adapter: Rc<dyn ScriptHostAdapter>,
     pub loader: Arc<dyn ScriptSourceLoader>,
     pub global_path: String,
+    execution_order: ExecutionOrder,
     asset_sources: Option<crate::ScriptAssetSources>,
     asset_update: u64,
     asset_cursor: Option<SlotKey>,
@@ -93,22 +94,22 @@ pub(crate) struct PlaySession {
     order: Vec<SlotKey>,
     reported_module_faults: HashSet<String>,
     physics_event_frame: u64,
-    physics_event_cursor: usize,
+    physics_event_cursor: crate::ScriptPhysicsEventCursor2D,
     physics_3d_cursor: ScriptPhysicsEventCursor3D,
     physics_3d_sequence: usize,
 }
 
 impl PlaySession {
-    pub fn new(adapter: Rc<dyn ScriptHostAdapter>, loader: Arc<dyn ScriptSourceLoader>, world: &World) -> Self {
+    pub fn new(adapter: Rc<dyn ScriptHostAdapter>, loader: Arc<dyn ScriptSourceLoader>, execution_order: ExecutionOrder, world: &World) -> Self {
         let mut physics_3d_cursor = ScriptPhysicsEventCursor3D::default();
         adapter.physics_events_3d(world, &mut physics_3d_cursor);
         Self {
-            adapter, loader, global_path: "mengine:legacy".into(),
+            adapter, loader, execution_order, global_path: "mengine:legacy".into(),
             asset_sources: world.get_resource::<crate::ScriptAssetSources>().cloned(), asset_update: 0, asset_cursor: None,
             slots: HashMap::new(), order: Vec::new(), reported_module_faults: HashSet::new(),
             #[cfg(not(target_arch = "wasm32"))]
             domains: HashMap::new(),
-            physics_event_frame: ScriptTime::read(world).frame, physics_event_cursor: 0, physics_3d_cursor, physics_3d_sequence: 0,
+            physics_event_frame: ScriptTime::read(world).frame, physics_event_cursor: crate::ScriptPhysicsEventCursor2D::default(), physics_3d_cursor, physics_3d_sequence: 0,
         }
     }
 
@@ -120,6 +121,11 @@ impl PlaySession {
         self.slots.values().filter(|slot| slot.instance.is_some()).fold((0, 0), |(instances, running), slot| {
             (instances + 1, running + usize::from(slot.status.start_called && slot.status.currently_enabled && slot.status.fault.is_none()))
         })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn accumulate_memory_sample(&self, sample: &mut crate::QuickJsMemorySample) {
+        for domain in self.domains.values() { domain.vm.accumulate_memory_sample(sample); }
     }
 
     fn asset_vm<'a>(&'a self, vm: &'a PlatformScriptVm, _generation: u64) -> &'a PlatformScriptVm {
@@ -191,7 +197,7 @@ impl PlaySession {
             order.push(key);
             let running = self.slots.get_mut(&key).unwrap();
             running.enabled = slot.enabled;
-            running.execution_priority = slot.execution_priority;
+            running.execution_priority = self.execution_order.priority(&slot, &running.origin.script_path);
             if running.status.fault.is_some() { continue; }
             let Some((behavior, instance)) = &running.instance else { continue; };
             let (mut fields, warnings) = behavior.schema.merged(&slot.fields);
@@ -547,14 +553,15 @@ impl PlaySession {
         let frame = ScriptTime::read(world).frame;
         if frame != self.physics_event_frame {
             self.physics_event_frame = frame;
-            self.physics_event_cursor = 0;
+            self.physics_event_cursor = crate::ScriptPhysicsEventCursor2D::default();
             self.physics_3d_cursor = ScriptPhysicsEventCursor3D::default();
             self.physics_3d_sequence = 0;
         }
-        for (sensor, other) in self.adapter.trigger_enters_2d(world, &mut self.physics_event_cursor) {
-            let args = SlotArgs::TriggerEnter2D(sensor, other);
-            self.canvas_callback(world, vm, diagnostics, sensor, args);
-            self.canvas_callback(world, vm, diagnostics, other, args);
+        for event in self.adapter.physics_events_2d(world, &mut self.physics_event_cursor) {
+            let (first, second) = event.endpoints();
+            if first == second { continue; }
+            let args = SlotArgs::Physics2D(event);
+            for entity in [first, second] { self.canvas_callback(world, vm, diagnostics, entity, args); }
         }
         let events = self.adapter.physics_events_3d(world, &mut self.physics_3d_cursor);
         if events.is_empty() { return; }

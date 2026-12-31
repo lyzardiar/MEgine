@@ -65,6 +65,101 @@ mod tests {
         assert!(!has_script_component(&world, button, Button));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_ui_component_and_mesh_getters_follow_commit_and_event_rollback() {
+        use me_base::{AssetGuid, ImageFillConfig};
+        use me_script::{LoadedScriptModule, ScriptComponents, ScriptError, ScriptHost, ScriptPlugin, ScriptSessionOptions,
+            ScriptSlot, ScriptSourceLoader, begin_play_session, call_canvas_entity_click};
+        use std::sync::Arc;
+
+        struct Source;
+
+        impl ScriptSourceLoader for Source {
+            fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
+                let source = r#"
+                    import { Behaviour, Text, Image, Button, MeshRenderer } from '@mengine/sdk';
+
+                    export default class Probe extends Behaviour {
+                        static __mengine_component = true;
+                        onCanvasClick(ctx, count) {
+                            if (count === 2) {
+                                if (this.getComponent(Button) !== null || ctx.getButtonInteractable() !== null ||
+                                    this.getComponent(MeshRenderer) !== null || ctx.getMeshRendererEnabled() !== null)
+                                    throw Error('detached component still visible');
+                                for (const read of [() => this.button.interactable, () => this.mesh.enabled]) {
+                                    try { read(); }
+                                    catch (error) { if (error instanceof ReferenceError) continue; throw error; }
+                                    throw Error('detached wrapper read succeeded');
+                                }
+                                return;
+                            }
+                            const text = this.getComponent(Text), image = this.getComponent(Image);
+                            const button = this.button = this.getComponent(Button), mesh = this.mesh = this.getComponent(MeshRenderer);
+                            if (this.getComponents(Button)[0] !== button || !Object.isFrozen(image.color) ||
+                                ctx.getImageColor().join() !== image.color.join() || ctx.getButtonInteractable() !== button.interactable ||
+                                ctx.getMeshRendererEnabled() !== mesh.enabled || ctx.getMeshRendererEnabled(null) !== null ||
+                                ctx.getImageColor(null) !== null || ctx.getButtonInteractable(null) !== null) throw Error('SDK lookup or getter contract');
+                            const check = (label, fill, color, enabled) => {
+                                if (text.text !== label || image.fillAmount !== fill || image.color[0] !== color ||
+                                    button.interactable !== enabled || mesh.enabled !== enabled) throw Error('unexpected callback snapshot');
+                            };
+                            if (ctx.slotId === 1) {
+                                check('', 0, 0.25, false);
+                                text.text = 'ready';
+                                image.fillAmount = 0.5;
+                                image.color = [0.75, 0.5, 0.25, 1];
+                                button.interactable = true;
+                                mesh.enabled = true;
+                                check('', 0, 0.25, false);
+                            } else if (ctx.slotId === 2) {
+                                check('ready', 0.5, 0.75, true);
+                                text.text = 'dirty';
+                                image.fillAmount = 0;
+                                image.color = [0, 0, 0, 0];
+                                button.interactable = false;
+                                mesh.enabled = false;
+                                throw Error('discard component writes');
+                            } else {
+                                check('ready', 0.5, 0.75, true);
+                            }
+                        }
+                    }
+                "#;
+                Ok(LoadedScriptModule { module_specifier: path.into(), executable_js: source.into(), source_map_v3: None, content_blake3: [1; 32] })
+            }
+        }
+
+        let mut app = me_app::App::new();
+        app.add_plugin(ScriptPlugin);
+        let actor = app.world.spawn((UiText { text: String::new(), ..Default::default() }, UiImage {
+            fill: ImageFillConfig { amount: 0.0, ..ImageFillConfig::DEFAULT }, color: [0.25; 4], ..Default::default()
+        }, UiButton { interactable: false, ..Default::default() }, me_render::MeshRenderer { enabled: false, mesh_id: 37, ..Default::default() },
+            ScriptComponents::from_slots((1..=3).map(|slot_id| ScriptSlot {
+            slot_id, script_path: "assets/ui.js".into(), ..Default::default()
+        }).collect(), 4))).id();
+        let mut options = ScriptSessionOptions::player(env!("CARGO_MANIFEST_DIR"), None).with_adapter(SceneScriptHost);
+        options.loader = Some(Arc::new(Source));
+        begin_play_session(&mut app.world, options).unwrap();
+
+        call_canvas_entity_click(&mut app.world, actor, 1);
+        assert_eq!(app.world.get::<UiText>(actor).unwrap().text, "ready");
+        let image = app.world.get::<UiImage>(actor).unwrap();
+        assert_eq!(image.fill.amount, 0.5);
+        assert_eq!(image.color, [0.75, 0.5, 0.25, 1.0]);
+        assert!(app.world.get::<UiButton>(actor).unwrap().interactable);
+        let mesh = app.world.get::<me_render::MeshRenderer>(actor).unwrap();
+        assert!(mesh.enabled);
+        assert_eq!(mesh.mesh_id, 37);
+        let host = app.world.non_send::<ScriptHost>();
+        assert!(host.slot_status(actor, 2).unwrap().fault.as_ref().unwrap().message.contains("discard component writes"));
+
+        app.world.entity_mut(actor).remove::<(UiButton, me_render::MeshRenderer)>();
+        call_canvas_entity_click(&mut app.world, actor, 2);
+        let host = app.world.non_send::<ScriptHost>();
+        for slot in [1, 3] { assert!(host.slot_status(actor, slot).unwrap().fault.is_none()); }
+    }
+
     #[test]
     fn animator_and_light_match_their_native_variants() {
         use me_anim::anim2d::{ClipRef, ControllerRef};

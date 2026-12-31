@@ -33,6 +33,7 @@ pub fn normalize_current_scene_with_diagnostics(
     }
     super::validate_line_renderers(&scene.entities)?;
     super::legacy_animation::validate_motions(&scene.entities)?;
+    super::legacy_animation::validate_timeline_curves(&scene.entities)?;
     for record in &mut scene.entities {
         if let (Some(mesh), Some(refs)) = (&mut record.mesh, &record.mesh_textures) {
             refs.clear_serialized_layers(mesh);
@@ -48,6 +49,7 @@ pub fn normalize_current_scene_with_diagnostics(
         record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized);
         record.ui_outline = record.ui_outline.map(crate::UiOutline::normalized);
         super::drag_drop::normalize(record);
+        if let Some(tooltip) = &mut record.ui_tooltip { tooltip.normalize(); }
         record.area_directional_force_2d = record.area_directional_force_2d.map(me_physics::AreaDirectionalForce2D::normalized);
         record.surface_effector_2d = record.surface_effector_2d.map(me_physics::SurfaceEffector2D::normalized);
         record.buoyancy_effector_2d = record.buoyancy_effector_2d.map(me_physics::BuoyancyEffector2D::normalized);
@@ -72,6 +74,7 @@ pub fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFo
     }
     super::validate_line_renderers(&scene.entities)?;
     super::legacy_animation::validate_motions(&scene.entities)?;
+    super::legacy_animation::validate_timeline_curves(&scene.entities)?;
     tilemap::validate_grid_sizes_for_save(&scene.entities)?;
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
         || record.sprite.as_ref().is_some_and(|sprite| sprite.adaptive_threshold.to_bits() != sprite.effective_adaptive_threshold().to_bits())
@@ -88,6 +91,7 @@ pub fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFo
         || record.ui_outline.is_some_and(|value| value != value.normalized())
         || record.ui_text.as_ref().is_some_and(font::needs_normalization)
         || super::drag_drop::has_components(record)
+        || record.ui_tooltip.is_some()
         || record.ui_text_overflow == Some(UiTextOverflow::Legacy)
         || record.camera_target_texture.as_ref().is_some_and(|camera| {
             camera.target_guid.is_some_and(|guid| guid.is_zero()) || camera.target_path != camera.target_path.trim()

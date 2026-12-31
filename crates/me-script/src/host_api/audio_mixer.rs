@@ -27,15 +27,18 @@ enum MixerOutcome {
     Command(ScriptAudioCommand),
 }
 
+fn resolve_group<V: MixerValue>(scope: &RaycastScope, value: &V) -> Result<Option<crate::ScriptAudioGroup>, V::Error> {
+    Ok(value.string()?.and_then(|key| scope.read(|world, adapter| adapter.resolve_audio_group(world, &key)).flatten()))
+}
+
 fn dispatch_mixer<V: MixerValue>(scope: &RaycastScope, op: &str, [a, b, c]: [&V; 3], target: impl Fn(&V) -> Result<Option<Entity>, V::Error>) -> Result<Option<MixerOutcome>, V::Error> {
     use MixerOutcome::*;
-    let resolve_group = |value: &V| Ok::<_, V::Error>(value.string()?.and_then(|key| scope.read(|world, adapter| adapter.resolve_audio_group(world, &key)).flatten()));
     let source_group = |entity| scope.read(|world, adapter| adapter.audio_source_group(world, entity)).flatten();
     let rejected = Ok(Some(Boolean(false)));
 
     let command = match op {
         "getGroupVolume" | "isGroupMuted" => {
-            let state = resolve_group(a)?.and_then(|group| scope.read(|world, adapter| adapter.audio_group_state(world, group.id)).flatten());
+            let state = resolve_group(scope, a)?.and_then(|group| scope.read(|world, adapter| adapter.audio_group_state(world, group.id)).flatten());
             let Some((volume, muted)) = state else { return Ok(Some(Null)); };
             return Ok(Some(if op == "getGroupVolume" { Number(volume) } else { Boolean(muted) }));
         }
@@ -54,14 +57,14 @@ fn dispatch_mixer<V: MixerValue>(scope: &RaycastScope, op: &str, [a, b, c]: [&V;
         "setSourceOutputGroup" => {
             let Some(entity) = target(a)?.filter(|entity| source_group(*entity).is_some()) else { return rejected; };
             let group = if b.is_null() { None } else {
-                let Some(group) = resolve_group(b)? else { return rejected; };
+                let Some(group) = resolve_group(scope, b)? else { return rejected; };
                 Some(group)
             };
             ScriptAudioCommand::SetSourceGroup(entity, group)
         }
         "setGroupVolume" | "setGroupMuted" => {
             let Some(seconds) = seconds(c, 0.005) else { return rejected; };
-            let Some(group) = resolve_group(a)? else { return rejected; };
+            let Some(group) = resolve_group(scope, a)? else { return rejected; };
             if op == "setGroupVolume" {
                 let Some(volume) = b.as_number().filter(|value| (0.0..=2.0).contains(value)) else { return rejected; };
                 ScriptAudioCommand::SetVolume(group.id, volume as f32, seconds)

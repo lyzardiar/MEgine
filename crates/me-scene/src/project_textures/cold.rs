@@ -1,7 +1,7 @@
 //! Prepare small PNG maps in bounded batches, then publish in world traversal order.
-use super::{MaterialMap, MaterialMaps, MeshRenderer, ProjectTextures, SceneRenderer, Source, TextureReference, World, locate_source, upload};
+use super::{MaterialMap, MaterialMaps, MeshRenderer, ProjectTextures, SceneRenderer, Source, TextureReference, World, locate_source, sidecar_bytes, upload};
 use crate::mesh_textures::runtime::startup::{BATCH, MAX_BYTES, MAX_MIP_SIZE, for_each_job, png_reader, small_png, workers};
-use me_asset::mesh_texture::{Source as Selected, read_selected};
+use me_asset::{TextureImportSettings, mesh_texture::{Source as Selected, material_settings, prepare_material_pixels, read_selected}};
 use me_render::prepare_texture_mips_rgba;
 use std::{collections::HashSet, fs::File, io::Read, path::Path};
 
@@ -10,7 +10,7 @@ type Request<'a> = (MaterialMap, &'a TextureReference);
 
 enum Encoded {
     Selected(Selected),
-    Png(Vec<u8>),
+    Png(Vec<u8>, Option<TextureImportSettings>),
 }
 
 enum Prepared {
@@ -49,7 +49,7 @@ fn stage_job(project: &Path, source: &Source, map: MaterialMap, size: u32, rende
     let encoded = match map {
         MaterialMap::Base | MaterialMap::Normal => {
             let selected = read_selected(project, source.reference.guid, &source.reference.path).ok()?;
-            let digest = selected.digest;
+            let digest = selected.material_digest();
             if renderer.project_texture_layer_slot(map.slot(), digest).is_some() || !digests.insert((map, digest)) {
                 return Some(Job { map, encoded: None, output: Some(Prepared::Resident(digest)) });
             }
@@ -60,23 +60,27 @@ fn stage_job(project: &Path, source: &Source, map: MaterialMap, size: u32, rende
             let mut bytes = Vec::new();
             File::open(&source.file).ok()?.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
             if bytes.len() as u64 > MAX_BYTES { return None; }
-            Encoded::Png(bytes)
+            let settings = material_settings(&source.reference.path, sidecar_bytes(&source.file).as_deref()).ok()?;
+            Encoded::Png(bytes, settings)
         }
     };
     Some(Job { map, encoded: Some(encoded), output: None })
 }
 
 fn prepare_mips(encoded: Encoded, map: MaterialMap, size: u32) -> Option<Prepared> {
-    let bytes = match &encoded { Encoded::Selected(source) => source.bytes.as_slice(), Encoded::Png(bytes) => bytes.as_slice() };
+    let bytes = match &encoded { Encoded::Selected(source) => source.bytes.as_slice(), Encoded::Png(bytes, _) => bytes.as_slice() };
     if !small_png(bytes) { return None; }
-    let (digest, rgba) = match &encoded {
-        Encoded::Selected(source) => match source.decode() {
-            Ok(rgba) => (Some(source.digest), rgba),
-            Err(error) => return Some(Prepared::DecodeError(source.digest, error)),
-        },
-        Encoded::Png(_) => (None, png_reader(bytes).decode().ok()?.into_rgba8()),
-    };
     let srgb = matches!(map, MaterialMap::Base | MaterialMap::Emission);
+    let (digest, rgba) = match &encoded {
+        Encoded::Selected(source) => {
+            let digest = source.material_digest();
+            match source.decode_material_pixels(srgb) {
+                Ok(rgba) => (Some(digest), rgba),
+                Err(error) => return Some(Prepared::DecodeError(digest, error)),
+            }
+        }
+        Encoded::Png(bytes, settings) => (None, prepare_material_pixels(png_reader(bytes).decode().ok()?.into_rgba8(), *settings, srgb)),
+    };
     let mips = prepare_texture_mips_rgba(rgba.width(), rgba.height(), rgba.as_raw(), size, srgb, map == MaterialMap::Normal);
     Some(Prepared::Mips(digest, mips))
 }

@@ -5,12 +5,17 @@ use me_base::AssetGuid;
 use me_ecs::{Component, HierarchyOrder, LocalTransform, ParentEntity, SceneActive};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
+#[path = "scene_gizmos/tests.rs"]
+mod scene_gizmo_tests;
+
 #[path = "scene_switch_tests.rs"]
 mod scene_switch_tests;
 #[path = "android_permission_api/tests.rs"]
 mod android_permission_tests;
 #[path = "frame_pacing_api/tests.rs"]
 mod frame_pacing_tests;
+#[path = "quality_api/tests.rs"]
+mod quality_tests;
 #[path = "scene_node_api_tests.rs"]
 mod scene_node_api_tests;
 
@@ -24,6 +29,10 @@ mod anim_events_tests;
 
 #[path = "hot_reload_tests.rs"]
 mod hot_reload_tests;
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[path = "lifecycle_tests/project_script_order.rs"]
+mod project_script_order;
 
 #[path = "canvas_control_tests.rs"]
 mod canvas_control_tests;
@@ -62,6 +71,10 @@ mod joints_3d_tests;
 
 #[path = "physics_3d_tests.rs"]
 mod physics_3d_tests;
+
+#[cfg(feature = "navigation")]
+#[path = "navigation_area_tests.rs"]
+mod navigation_area_tests;
 
 #[path = "physics_2d_tests.rs"]
 mod physics_2d_tests;
@@ -239,6 +252,12 @@ fn additive_scene_requests_follow_callback_transactions() {
                 || info.buildIndex !== 1 || info.enabledCount !== 2 || !Object.isFrozen(info)) throw Error("active scene metadata");
             if (!scene.unloadAdditive()) throw Error("unload request");
         };
+        globalThis.unloadNamed = () => {
+            const scene = ME.scene;
+            if (!scene.unloadAdditive("assets/Overlay") || scene.unloadAdditive("../escape") || scene.unloadAdditive(1)) {
+                throw Error("named unload request");
+            }
+        };
     "#);
     let mut app = app();
     let entity = app.world.spawn_empty().id();
@@ -260,6 +279,12 @@ fn additive_scene_requests_follow_callback_transactions() {
     call_canvas_global_callback(&mut app.world, entity, "unload", 1).unwrap();
     let mut queue = app.world.resource_mut::<SceneSwitchQueue>();
     assert_eq!(queue.take_request(), Some(SceneSwitchTarget::UnloadAdditive));
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        call_canvas_global_callback(&mut app.world, entity, "unloadNamed", 1).unwrap();
+        assert_eq!(app.world.resource_mut::<SceneSwitchQueue>().take_request(), Some(SceneSwitchTarget::UnloadAdditivePathOrName("assets/Overlay".into())));
+    }
+    let mut queue = app.world.resource_mut::<SceneSwitchQueue>();
     queue.set_additive(None);
     assert_eq!(queue.current, main);
     assert!(queue.additive.is_none());

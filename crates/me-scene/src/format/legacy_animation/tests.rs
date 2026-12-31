@@ -153,6 +153,81 @@ fn prefab_animator_validates_combined_fields_and_rolls_back_invalid_reverts() {
     assert_eq!(world.get::<AnimatorController>(entity), Some(&single));
 }
 
+fn cartesian_graph() -> AnimatorController {
+    use me_anim::{anim2d::ClipRef, controller::{BlendTree2DFreeformCartesian, BlendTreeDirection2D}};
+    let mut graph = AnimatorController::idle();
+    graph.parameters = ["X", "Y"].map(|name| AnimatorParam { name: name.into(), value: AnimatorParamValue::Float(0.0) }).to_vec();
+    let points = [[-1.0, 1.0], [1.0, -1.0], [-1.0, -1.0], [1.0, 1.0]].into_iter().enumerate().map(|(i, [x, y])| {
+        let path = format!("assets/Walk{i}.anim2d.ron");
+        BlendTreeDirection2D { x, y, clip: ClipRef { guid: AssetGuid::from_hash(path.as_bytes()), path } }
+    }).collect();
+    graph.states[0].blend_tree_2d_cartesian = Some(BlendTree2DFreeformCartesian { parameter_x: "X".into(), parameter_y: "Y".into(), points });
+    graph
+}
+
+#[test]
+fn cartesian_scene_and_history_preserve_points_and_reject_bad_edits() {
+    let mut world = World::new();
+    let initial = AnimatorController::idle();
+    let entity = world.spawn((LocalTransform::IDENTITY, initial.clone())).id();
+    let graph = cartesian_graph();
+    let change = |value: &AnimatorController| TransactionBatch { label: "Change motion".into(), ops: vec![SceneOp::SetAnimatorController {
+        entity_bits: entity.to_bits(), controller: Some(Box::new(SerializedAnimatorController::from(value))),
+    }] };
+    let mut log = TransactionLog::default();
+    log.apply(&mut world, change(&graph)).unwrap();
+    let mut scene = capture_scene_document(&mut world, "Cartesian");
+    let bytes = encode_scene_bin(&scene).unwrap();
+    assert!(bytes.starts_with(b"MSCEN104"));
+    for loaded in [decode_scene_bin(&bytes).unwrap(), decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap()] {
+        assert_eq!(loaded, scene);
+        let mut restored = World::new();
+        let ids = try_restore_scene_snapshot(&mut restored, &loaded).unwrap();
+        assert_eq!(restored.get::<AnimatorController>(ids[&scene.entities[0].stable_id]), Some(&graph));
+    }
+    for case in 0..3 {
+        let mut bad = graph.clone();
+        let tree = bad.states[0].blend_tree_2d_cartesian.as_mut().unwrap();
+        match case {
+            0 => tree.points[1] = tree.points[0].clone(),
+            1 => tree.parameter_y = "Missing".into(),
+            _ => bad.parameters[1].value = AnimatorParamValue::Int(0),
+        }
+        assert!(!log.dry_run(&world, &change(&bad)).valid);
+        assert!(log.apply(&mut world, change(&bad)).is_err());
+        assert_eq!(world.get::<AnimatorController>(entity), Some(&graph));
+        scene.entities[0].animator_controller = Some(SerializedAnimatorController::from(&bad));
+        assert!(encode_scene_bin(&scene).is_err());
+        assert!(decode_scene_ron(&ron::to_string(&scene).unwrap()).is_err());
+    }
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<AnimatorController>(entity), Some(&initial));
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<AnimatorController>(entity), Some(&graph));
+}
+
+#[test]
+fn cartesian_and_timeline_variants_only_upgrade_for_new_animation_data() {
+    use crate::{PrefabSourceRef, prefab_diff::PrefabFieldValue, prefab_variant::{PrefabVariantDocument, PrefabVariantOp}};
+    fn version(key: &str, value: &impl serde::Serialize) -> u32 {
+        let base = PrefabSourceRef { guid: None, path: "assets/Motion.prefab.ron".into() };
+        let mut doc = PrefabVariantDocument { schema_version: 103, name: "Walk".into(), base, patches: vec![] };
+        let op = PrefabVariantOp::set(&PrefabFieldValue::new(value).unwrap()).unwrap();
+        doc.set_patch(1, &key.parse().unwrap(), Some(op)).unwrap();
+        PrefabVariantDocument::from_ron(&doc.to_ron().unwrap()).unwrap().schema_version
+    }
+    let mut old = SerializedAnimatorController::from(&AnimatorController::idle());
+    old.states[0].name = "blend_tree_2d_cartesian".into();
+    let new = SerializedAnimatorController::from(&cartesian_graph());
+    for (graph, expected) in [(&old, 103), (&new, 104)] {
+        assert_eq!(version("animator_controller", graph), expected);
+        assert_eq!(version("animator_controller.states", &graph.states), expected);
+    }
+    assert_eq!(version("timeline_player", &SerializedTimelinePlayer::from(&timeline())), 103);
+    assert_eq!(version("timeline_player", &SerializedTimelinePlayer::from(&curved_timeline())), 104);
+    assert_eq!(version("timeline_player.key_curves", &me_anim::TimelineKeyCurves::default()), 104);
+}
+
 fn timeline() -> TimelinePlayer {
     TimelinePlayer {
         duration: 2.0,
@@ -163,7 +238,130 @@ fn timeline() -> TimelinePlayer {
         translation_keys: vec![(0.0, Vec3::ZERO), (2.0, Vec3::X * 4.0)],
         rotation_keys: vec![(1.0, Quat::from_rotation_z(0.5))],
         scale_keys: vec![(0.0, Vec3::splat(2.0))],
+        key_curves: Default::default(),
     }
+}
+
+fn curved_timeline() -> TimelinePlayer {
+    use me_anim::TimelineKeyCurve;
+    let mut player = timeline();
+    player.scale_keys.push((2.0, Vec3::splat(4.0)));
+    assert!(player.set_key_curve(0, 0, TimelineKeyCurve { mode: Some(CurveInterpMode::Smooth), out_tangent: [Some(4.0), None, None], ..Default::default() }));
+    assert!(player.set_key_curve(0, 1, TimelineKeyCurve { in_tangent: [None, Some(-2.0), None], ..Default::default() }));
+    assert!(player.set_key_curve(2, 0, TimelineKeyCurve { mode: Some(CurveInterpMode::Smooth), out_tangent: [None, None, Some(2.0)], ..Default::default() }));
+    assert!(player.set_key_curve(2, 1, TimelineKeyCurve { in_tangent: [Some(2.0), None, None], ..Default::default() }));
+    player
+}
+
+#[test]
+fn timeline_curve_scene_ron_and_binary_roundtrip_preserves_samples() {
+    let player = curved_timeline();
+    let mut world = World::new();
+    world.spawn((LocalTransform::IDENTITY, player.clone()));
+    let scene = capture_scene_document(&mut world, "Curved motion");
+    let ron = ron::to_string(&scene).unwrap();
+    let binary = encode_scene_bin(&scene).unwrap();
+    for loaded in [decode_scene_ron(&ron).unwrap(), decode_scene_bin(&binary).unwrap()] {
+        assert_eq!(loaded, scene);
+        let mut restored = World::new();
+        let entity = try_restore_scene_snapshot(&mut restored, &loaded).unwrap()[&loaded.entities[0].stable_id];
+        let timeline = restored.get::<TimelinePlayer>(entity).unwrap();
+        assert_eq!(timeline.key_curves, player.key_curves);
+        assert_eq!(timeline.evaluate_translation_at(1.0), Some(Vec3::new(3.0, 0.5, 0.0)));
+        assert_eq!(timeline.evaluate_scale_at(1.0), Some(Vec3::new(2.5, 3.0, 3.5)));
+        assert_eq!(timeline.evaluate_rotation_at(1.0), player.evaluate_rotation_at(1.0));
+        assert_eq!(timeline.time, 0.0);
+        assert!(!timeline.playing);
+    }
+}
+
+#[test]
+fn timeline_curve_invalid_metadata_is_rejected_before_io_or_mutation() {
+    let player = curved_timeline();
+    let mut world = World::new();
+    let entity = world.spawn((LocalTransform::IDENTITY, player.clone())).id();
+    let mut scene = capture_scene_document(&mut world, "Curved motion");
+    let original = scene.clone();
+    let mut log = TransactionLog::default();
+    for case in 0..3 {
+        let mut invalid = SerializedTimelinePlayer::from(&player);
+        match case {
+            0 => invalid.key_curves.position[1].time = 1.0,
+            1 => invalid.key_curves.position[1].time = 0.0,
+            _ => invalid.key_curves.scale[1].curve.in_tangent[0] = Some(f32::INFINITY),
+        }
+        let op = SceneOp::SetTimelinePlayer { entity_bits: entity.to_bits(), player: Some(Box::new(invalid.clone())) };
+        let batch = TransactionBatch { label: "Invalid Timeline".into(), ops: vec![op] };
+        assert!(!log.dry_run(&world, &batch).valid, "case {case}");
+        assert!(log.apply(&mut world, batch).is_err(), "case {case}");
+        scene.entities[0].timeline_player = Some(invalid);
+        assert!(encode_scene_bin(&scene).is_err(), "case {case}");
+        assert!(decode_scene_ron(&ron::to_string(&scene).unwrap()).is_err(), "case {case}");
+        assert!(try_restore_scene_snapshot(&mut world, &scene).is_err(), "case {case}");
+        assert_eq!(capture_scene_document(&mut world, "Curved motion"), original);
+        assert_eq!(world.get::<TimelinePlayer>(entity), Some(&player));
+    }
+}
+
+#[test]
+fn timeline_curve_prefab_field_diff_tracks_undo_redo_and_rejects_orphans() {
+    use crate::PrefabSourceRegistry;
+    use crate::prefab_diff::{PrefabFieldValue, diff_prefab_instance, reconcile_scene_prefabs, write_prefab_field};
+    let player = curved_timeline();
+    let mut author = World::new();
+    author.spawn((LocalTransform::IDENTITY, player.clone()));
+    let scene = capture_scene_document(&mut author, "Curved motion");
+    let mut prefab = crate::PrefabAsset { schema_version: scene.schema_version, name: scene.name, entities: scene.entities };
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/CurvedMotion.prefab.ron".into() };
+    let mut world = World::new();
+    let entity = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::ZERO).unwrap()[0];
+    let mut expected = SerializedTimelinePlayer::from(&player);
+    assert_eq!(SerializedTimelinePlayer::from(world.get::<TimelinePlayer>(entity).unwrap()), expected);
+    expected.key_curves.position[0].curve.out_tangent[0] = Some(8.0);
+    let field = "timeline_player.key_curves";
+    let op = SceneOp::SetPrefabField { entity_bits: entity.to_bits(), field_key: field.into(), value: Some(PrefabFieldValue::new(&expected.key_curves).unwrap()) };
+    let batch = TransactionBatch { label: "Adjust curve tangent".into(), ops: vec![op] };
+    let mut log = TransactionLog::default();
+    assert!(log.dry_run(&world, &batch).valid);
+    log.apply(&mut world, batch).unwrap();
+    let edited = capture_scene_document(&mut world, "Adjusted motion");
+    let diff = diff_prefab_instance(&edited.entities[0], Some(&prefab.entities[0]), &Default::default()).unwrap();
+    assert_eq!(diff.iter().map(|diff| diff.field.as_str()).collect::<Vec<_>>(), [field]);
+    assert_eq!(edited.entities[0].timeline_player.as_ref(), Some(&expected));
+    assert_eq!(world.get::<TimelinePlayer>(entity).unwrap().evaluate_translation_at(1.0), Some(Vec3::new(4.0, 0.5, 0.0)));
+
+    let mut record = edited.entities[0].clone();
+    let mut orphan = expected.key_curves.clone();
+    orphan.position[1].time = 1.0;
+    let invalid = PrefabFieldValue::new(&orphan).unwrap();
+    assert!(write_prefab_field(&mut record, &field.parse().unwrap(), Some(&invalid)).is_err());
+    assert_eq!(record, edited.entities[0]);
+    let batch = TransactionBatch { label: "Detach curve key".into(), ops: vec![SceneOp::SetPrefabField { entity_bits: entity.to_bits(), field_key: field.into(), value: Some(invalid) }] };
+    assert!(!log.dry_run(&world, &batch).valid);
+    assert!(log.apply(&mut world, batch).is_err());
+    assert_eq!(SerializedTimelinePlayer::from(world.get::<TimelinePlayer>(entity).unwrap()), expected);
+
+    log.undo(&mut world).unwrap();
+    assert_eq!(SerializedTimelinePlayer::from(world.get::<TimelinePlayer>(entity).unwrap()), SerializedTimelinePlayer::from(&player));
+    log.redo(&mut world).unwrap();
+    assert_eq!(SerializedTimelinePlayer::from(world.get::<TimelinePlayer>(entity).unwrap()), expected);
+
+    let mut document = capture_scene_document(&mut world, "Adjusted motion");
+    let mut registry = world.resource_mut::<PrefabSourceRegistry>();
+    let state = registry.get(&source).unwrap().state.clone();
+    prefab.entities[0].timeline_player.as_mut().unwrap().duration = 4.0;
+    registry.remember(source.clone(), state.clone(), prefab.clone());
+    reconcile_scene_prefabs(&mut document, &mut registry).unwrap();
+    expected.duration = 4.0;
+    assert_eq!(document.entities[0].timeline_player.as_ref(), Some(&expected));
+
+    let upstream = prefab.entities[0].timeline_player.as_mut().unwrap();
+    upstream.translation_keys.pop();
+    upstream.key_curves.position.pop();
+    registry.remember(source, state, prefab);
+    let before = document.clone();
+    assert!(reconcile_scene_prefabs(&mut document, &mut registry).is_err());
+    assert_eq!(document, before);
 }
 
 #[test]

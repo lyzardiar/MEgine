@@ -14,7 +14,7 @@ fn mscene98_original_preserves_controller_and_rig() {
     let graph = record.animator_controller.as_ref().unwrap();
     assert_eq!(graph.controller_name, "Baseline3DController");
     assert_eq!(graph.states.iter().map(|state| state.motion.as_str()).collect::<Vec<_>>(), ["LegacyIdle", "LegacyRun"]);
-    assert!(graph.states.iter().all(|state| state.blend_tree_3d.is_none() && state.events_3d.is_empty()));
+    assert!(graph.states.iter().all(|state| state.blend_tree_2d_cartesian.is_none() && state.blend_tree_3d.is_none() && state.events_3d.is_empty()));
     assert_eq!(graph.parameters[0].value, AnimatorParamValue::Float(0.25));
     assert_eq!(graph.parameters[1].value, AnimatorParamValue::Bool(true));
     assert_eq!(graph.transitions.iter().map(|edge| (edge.from_state.as_str(), edge.to_state.as_str())).collect::<Vec<_>>(), [("Idle", "Run"), ("Run", "Idle")]);

@@ -14,6 +14,8 @@ mod tests;
 mod link_tests;
 #[cfg(test)]
 mod dynamic_tests;
+#[cfg(all(test, feature = "ron-format", not(target_arch = "wasm32")))]
+mod area_asset_tests;
 
 pub use agent::*;
 pub use bake::{BakeSceneNavMeshError, bake_scene_navmesh_3d, bake_scene_navmesh_revision_3d, repair_scene_navmesh_3d};
@@ -22,7 +24,7 @@ pub use links::{NAV_LINK_QUERY_EXTENTS_3D, NavMeshLink3D, NavMeshLinkDiagnostic3
     published_navmesh_link_diagnostic_3d, resolve_navmesh_link_3d};
 pub use obstacles::{remove_nav_carve_obstacle_3d, remove_nav_obstacle_3d, set_nav_carve_obstacle_3d, set_nav_obstacle_3d};
 pub use registry::*;
-pub use me_nav::{NavBakeSettings3D, NavCarveObstacle3D, NavCarveSettings3D, NavCarveShape3D, NavLinkDirection3D, NavLinkEdge3D, NavLinkSpan3D, NavMesh3D, NavObstacle3D, NavPathResult3D, NavPathStatus3D, NavProjection3D, NavQueryOptions3D};
+pub use me_nav::{NAV_AREA_COUNT_3D, NavAreaFilter3D, NavAvoidanceSettings3D, NavBakeSettings3D, NavCarveObstacle3D, NavCarveSettings3D, NavCarveShape3D, NavLinkDirection3D, NavLinkEdge3D, NavLinkSpan3D, NavMesh3D, NavObstacle3D, NavPathResult3D, NavPathStatus3D, NavProjection3D, NavQueryOptions3D};
 
 use bevy_ecs::{prelude::Component, schedule::{IntoScheduleConfigs, common_conditions::any_with_component}};
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};
@@ -57,6 +59,7 @@ impl Plugin for NavigationPlugin3D {
         app.world.register_component::<NavMeshLink3D>();
         app.world.register_component::<crate::NavMeshObstacle3D>();
         app.world.register_component::<NavAgent3D>();
+        app.world.register_component::<NavAgentAvoidance3D>();
         app.register_type::<NavAgent3D>();
         app.add_systems(Stage::FixedUpdate, registry::refresh_play_navmesh.before(me_script::ScriptFixedUpdate).before(NavAgentFixedUpdate));
         app.add_systems(Stage::FixedUpdate, obstacles::refresh_authored_obstacles.after(me_script::ScriptFixedUpdate).before(NavAgentFixedUpdate).before(PhysicsFixedUpdate));

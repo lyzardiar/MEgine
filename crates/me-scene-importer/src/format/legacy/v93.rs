@@ -3,6 +3,7 @@
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v73::archive_scene;
 use super::animator::SerializedAnimatorControllerV98;
+use super::timeline::SerializedTimelinePlayerV103;
 use crate::format::*;
 use crate::mesh_textures::MeshTextureRefsV93;
 
@@ -34,7 +35,7 @@ archive_scene!(@controls @material [physics_material::WithMaterial]
     buoyancy_effector_2d: Option<BuoyancyEffector2D>,
     navmesh_link_3d: Option<crate::NavMeshLink3D>,
     one_way_platform_2d: Option<OneWayPlatform2D>,
-    timeline_player: Option<SerializedTimelinePlayer>,
+    timeline_player: Option<SerializedTimelinePlayerV103>,
     animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>,
     static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,

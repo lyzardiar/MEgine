@@ -244,6 +244,8 @@ impl PlayHotReload {
             fixed_step: 0, generation: 0, last_commit_frame: None, completions: 0 }
     }
 
+    pub(crate) fn generation(&self) -> u64 { self.generation }
+
     fn affected(&self, revision: &ScriptSourceSnapshot, entries: &[ScriptReloadEntry]) -> Vec<ScriptReloadGroup> {
         let mut baselines: Vec<(&Arc<ScriptSourceSnapshot>, BTreeSet<ScriptReloadEntry>)> = Vec::new();
         for entry in entries {

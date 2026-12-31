@@ -119,7 +119,12 @@ fn boolean(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<bool> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn entity_ref(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<Entity> {
-    let invalid = || Exception::throw_range(ctx, "invalid 3D joint entity reference");
+    entity_ref_with_message(ctx, value, "invalid 3D joint entity reference")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn entity_ref_with_message(ctx: &Ctx<'_>, value: Value<'_>, message: &str) -> rquickjs::Result<Entity> {
+    let invalid = || Exception::throw_range(ctx, message);
     let object = value.as_object().ok_or_else(invalid)?;
     let half = |key| -> rquickjs::Result<u32> {
         let part: Value = object.get(key)?;

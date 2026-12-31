@@ -1,5 +1,79 @@
 use me_ecs::Entity;
 
+mod events;
+pub use events::{ScriptPhysicsEvent2D, ScriptPhysicsEventCursor2D};
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod web;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScriptRayQuery2D {
+    pub origin: [f32; 2],
+    pub direction: [f32; 2],
+    pub max_distance: f32,
+    pub solid: bool,
+    pub filter: ScriptQueryFilter2D,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptQueryFilter2D {
+    pub layer_mask: u32,
+    pub include_sensors: bool,
+    pub include_solids: bool,
+    pub exclude_entity: Option<Entity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScriptRayHit2D {
+    pub entity: Entity,
+    pub toi: f32,
+    pub point: [f32; 2],
+    pub normal: [f32; 2],
+    pub is_sensor: bool,
+}
+
+fn ray_direction(direction: [f32; 2]) -> Option<[f32; 2]> {
+    let [x, y] = direction.map(f64::from);
+    let length = x.hypot(y);
+    (length > 0.0).then(|| [(x / length) as f32, (y / length) as f32])
+}
+
+fn read_ray(scope: &crate::physics_3d::RaycastScope, query: ScriptRayQuery2D) -> Option<ScriptRayHit2D> {
+    scope.query(|world, adapter| adapter.raycast_2d(world, query).map(|hit| (hit.entity, hit)))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn dispatch_ray<'js>(scope: &crate::physics_3d::RaycastScope, ctx: &rquickjs::Ctx<'js>, request: rquickjs::Value<'js>, owner: Option<Entity>) -> rquickjs::Result<rquickjs::Value<'js>> {
+    use crate::host_api::{array, entity_object, finite_vector};
+    use rquickjs::{Exception, FromJs, Object, Value};
+    let request = Object::from_js(ctx, request)?;
+    let origin = finite_vector(ctx, request.get("origin")?, "non-finite ray origin")?;
+    let direction = ray_direction(finite_vector(ctx, request.get("direction")?, "non-finite ray direction")?)
+        .ok_or_else(|| Exception::throw_range(ctx, "ray direction must be nonzero"))?;
+    let distance = request.get::<_, f64>("maxDistance")?;
+    let max_distance = distance as f32;
+    if !max_distance.is_finite() || distance < 0.0 {
+        return Err(Exception::throw_range(ctx, "ray distance must be finite and nonnegative"));
+    }
+    let (include_sensors, include_solids, layer_mask, exclude_entity) = options(ctx, &request, owner, true)?
+        .ok_or_else(|| Exception::throw_type(ctx, "expected ray options"))?;
+    let raw_options: Value = request.get("options")?;
+    let solid = if raw_options.is_undefined() { true } else {
+        let value: Value = Object::from_js(ctx, raw_options)?.get("solid")?;
+        if value.is_undefined() { true } else { value.as_bool().ok_or_else(|| Exception::throw_type(ctx, "solid must be boolean"))? }
+    };
+    let filter = ScriptQueryFilter2D { layer_mask, include_sensors, include_solids, exclude_entity };
+    let query = ScriptRayQuery2D { origin, direction, max_distance, solid, filter };
+    let Some(hit) = read_ray(scope, query) else { return Ok(Value::new_null(ctx.clone())); };
+    let result = Object::new(ctx.clone())?;
+    result.set("entity", entity_object(ctx, hit.entity)?)?;
+    result.set("toi", hit.toi)?;
+    result.set("point", array(ctx, hit.point)?)?;
+    result.set("normal", array(ctx, hit.normal)?)?;
+    result.set("isSensor", hit.is_sensor)?;
+    Ok(result.into_value())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScriptOverlapPointQuery2D {
     pub point: [f32; 2],
@@ -261,7 +335,7 @@ fn parse_cast<'js>(ctx: &rquickjs::Ctx<'js>, value: rquickjs::Value<'js>, owner:
     let distance = request.get::<_, f64>("maxDistance")?;
     let max_distance = distance as f32;
     if distance < 0.0 { return Ok(None); }
-    if capsule && !origin.into_iter().chain(size).chain(direction).chain([angle_degrees, max_distance]).all(f32::is_finite) { return Ok(None); }
+    if !origin.into_iter().chain(size).chain(direction).chain([angle_degrees, max_distance]).all(f32::is_finite) { return Ok(None); }
     let Some((include_sensors, include_solids, layer_mask, exclude_entity)) = options(ctx, &request, owner, capsule)? else { return Ok(None); };
     let query = ScriptBoxCastQuery2D { origin, size, angle_degrees, direction, max_distance, layer_mask, include_sensors, include_solids, exclude_entity };
     Ok(Some((query, axis)))

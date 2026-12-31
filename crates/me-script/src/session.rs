@@ -14,6 +14,9 @@ use std::cell::RefCell;
 use std::{collections::{HashMap, HashSet, VecDeque}, fmt, path::PathBuf, rc::Rc, sync::Arc};
 use crate::canvas_group::missing_group_message;
 
+mod execution_order;
+pub(crate) use execution_order::ExecutionOrder;
+
 const LEGACY_PATH: &str = "mengine:legacy";
 const MAX_BUFFERED_LOGS: usize = 8192;
 
@@ -95,8 +98,9 @@ pub enum ScriptSessionStartError {
     Host(#[from] ScriptError),
 }
 
-/// Check assigned assets and the explicitly resolved entry. This does not evaluate JavaScript.
+/// Check project execution order, assigned assets and the resolved entry without evaluating JavaScript.
 pub fn preflight(world: &mut World, options: &ScriptSessionOptions) -> Result<(), ScriptPreflightError> {
+    ExecutionOrder::load(&options.project_root)?;
     let loader = options.source_loader().map_err(|error| ScriptPreflightError {
         failures: vec![fault_log(ScriptLogOrigin { script_path: options.project_root.display().to_string(), hook: "preflight".into(), ..Default::default() }, &to_fault(error, "project"))],
     })?;
@@ -132,6 +136,7 @@ pub fn begin_play_session(world: &mut World, options: ScriptSessionOptions) -> R
 pub struct PreparedPlaySession {
     options: ScriptSessionOptions,
     loader: Arc<dyn ScriptSourceLoader>,
+    execution_order: ExecutionOrder,
     #[cfg(not(target_arch = "wasm32"))]
     editor_loader: Option<Arc<crate::CachedTsTranspileLoader>>,
     mapper: Option<Rc<dyn StackFrameMapper>>,
@@ -139,6 +144,7 @@ pub struct PreparedPlaySession {
 }
 
 pub fn prepare_play_session(world: &mut World, options: ScriptSessionOptions, strict: bool) -> Result<PreparedPlaySession, ScriptSessionStartError> {
+    let execution_order = ExecutionOrder::load(&options.project_root)?;
     #[cfg(not(target_arch = "wasm32"))]
     let (loader, editor_loader) = if options.mode == ScriptSessionMode::Editor && options.loader.is_none() {
         let project = Arc::new(crate::CachedTsTranspileLoader::new(&options.project_root)?);
@@ -155,7 +161,7 @@ pub fn prepare_play_session(world: &mut World, options: ScriptSessionOptions, st
     if options.mode == ScriptSessionMode::Editor {
         if let Some(hook) = options.debug_hook.clone() { next.vm.enable_debugger(hook, mapper.clone())?; }
     }
-    Ok(PreparedPlaySession { options, loader, mapper, host: next,
+    Ok(PreparedPlaySession { options, loader, execution_order, mapper, host: next,
         #[cfg(not(target_arch = "wasm32"))]
         editor_loader,
     })
@@ -163,7 +169,7 @@ pub fn prepare_play_session(world: &mut World, options: ScriptSessionOptions, st
 
 impl PreparedPlaySession {
 pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
-    let Self { options, loader, mapper, host: mut next,
+    let Self { options, loader, execution_order, mapper, host: mut next,
         #[cfg(not(target_arch = "wasm32"))]
         editor_loader,
     } = self;
@@ -191,12 +197,13 @@ pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
     {
         world.init_resource::<crate::host_api::runtime_entities::RuntimeEntityQueue>();
         options.adapter.prepare_runtime_prefabs(world, &options.project_root);
+        options.adapter.prepare_quality(world, &options.project_root);
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(project) = &editor_loader {
         next.hot_reload = Some(crate::hot_reload::PlayHotReload::new(options.project_root, options.script_entry.clone(), world, project));
     }
-    let mut session = PlaySession::new(options.adapter, loader, world);
+    let mut session = PlaySession::new(options.adapter, loader, execution_order, world);
     next.mode = options.mode;
     next.diagnostics.begin_frame(ScriptTime::read(world).frame);
     if let Some(entry) = options.script_entry.as_deref().filter(|entry| !entry.is_empty()) {
@@ -236,6 +243,7 @@ pub fn end_play_session(world: &mut World) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         host.vm.reset_idle();
+        host.quickjs_memory.set(None);
         host.enabled = false;
         host.last_metrics = Default::default();
         host.diagnostics.mapper = None;
@@ -269,6 +277,7 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     world.remove_resource::<crate::host_api::runtime_entities::RuntimeEntityQueue>();
+    crate::ScriptSceneGizmos::begin_frame(world);
     host.diagnostics.pause_requested = false;
     world.remove_resource::<ScriptGameInput>();
     world.remove_resource::<crate::mailbox::Mailbox>();

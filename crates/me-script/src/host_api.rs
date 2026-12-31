@@ -22,7 +22,7 @@ mod actions;
 mod mail;
 mod time;
 pub(crate) mod runtime_entities;
-pub use runtime_entities::PreparedScriptPrefab;
+pub use runtime_entities::{PreparedScriptPrefab, ScriptEntityCreate, ScriptRuntimeComponent};
 pub(crate) use staging::{CommitOutcome, HostBridge, Invocation, ScriptTime};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod reload;
@@ -81,10 +81,24 @@ impl ScriptFixedRect {
 pub trait ScriptHostAdapter {
     fn prepare_runtime_prefabs(&self, _world: &mut World, _project: &std::path::Path) {}
     fn teardown_runtime_prefabs(&self, _world: &mut World) {}
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_quality(&self, _world: &mut World, _project: &std::path::Path) {}
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_quality_level(&self, _world: &mut World, _settings: &me_project::quality_settings::ProjectQualitySettings) {}
     fn prepare_prefab_spawn(&self, _world: &World, _path: &str, _parent: Option<Entity>, _offset: [f32; 3], _caller: Option<Entity>) -> Result<PreparedScriptPrefab, String> {
         Err("UnsupportedHost".into())
     }
     fn is_runtime_scene_entity(&self, world: &World, entity: Entity) -> bool { world.get::<me_ecs::LocalTransform>(entity).is_some() }
+    fn supports_runtime_entity_edits(&self) -> bool { false }
+    fn runtime_scene_owner(&self, _world: &World, _entity: Option<Entity>) -> Option<u64> { None }
+    fn runtime_entity_tag<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
+    fn create_runtime_entity(&self, _world: &mut World, _owner: Option<u64>, _parent: Option<Entity>, _options: ScriptEntityCreate) -> Result<Entity, String> { Err("UnsupportedHost".into()) }
+    fn clone_runtime_entity(&self, _world: &mut World, _owner: Option<u64>, _source: Entity, _parent: Option<Entity>, _name: Option<String>) -> Result<Entity, String> { Err("UnsupportedHost".into()) }
+    fn validate_runtime_reparent(&self, _world: &World, _target: Entity, _parent: Option<Entity>) -> Result<(), &'static str> { Ok(()) }
+    fn reparent_runtime_entity(&self, _world: &mut World, _target: Entity, _parent: Option<Entity>) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn supports_runtime_component(&self, _component: ScriptRuntimeComponent) -> bool { true }
+    fn has_runtime_component(&self, _world: &World, _target: Entity, _component: ScriptRuntimeComponent) -> bool { false }
+    fn edit_runtime_component(&self, _world: &mut World, _target: Entity, _component: ScriptRuntimeComponent, _add: bool) -> Result<(), String> { Err("UnsupportedHost".into()) }
     fn remove_runtime_entities(&self, world: &mut World, entities: &std::collections::HashSet<Entity>) {
         for &entity in entities { world.despawn(entity); }
     }
@@ -109,6 +123,8 @@ pub trait ScriptHostAdapter {
 
     fn resolve_audio_group(&self, _world: &World, _key: &str) -> Option<ScriptAudioGroup> { None }
     fn audio_group_state(&self, _world: &World, _id: AssetGuid) -> Option<(f32, bool)> { None }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn audio_group_effect(&self, _world: &World, _id: AssetGuid, _effect: me_project::audio_mixer::MixerInsert) -> Option<crate::ScriptMixerEffect> { None }
     fn resolve_audio_snapshot(&self, _world: &World, _key: &str) -> Option<AssetGuid> { None }
     fn active_audio_snapshot(&self, _world: &World) -> Option<(String, AssetGuid, bool)> { None }
     /// `None` means no AudioSource; `Some(None)` means its explicit route is clear.
@@ -118,9 +134,13 @@ pub trait ScriptHostAdapter {
     fn audio_voice_state(&self, _world: &World, _voice: &crate::ScriptVoice) -> crate::ScriptVoiceState {
         crate::ScriptVoiceState::Stopped
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn audio_voice_position_seconds(&self, _world: &World, _voice: &crate::ScriptVoice) -> Option<f64> { None }
     /// Validate the active 2D source before staging an independent voice.
     #[cfg(not(target_arch = "wasm32"))]
     fn audio_clip_duration_2d(&self, _world: &World, _entity: Entity) -> Option<f64> { None }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn can_play_audio_voice_3d(&self, _world: &World, _entity: Entity) -> bool { false }
     #[cfg(target_arch = "wasm32")]
     fn can_stage_web_one_shot_2d(&self, _world: &World, _entity: Entity, _staged: usize) -> bool { false }
     #[cfg(target_arch = "wasm32")]
@@ -153,6 +173,9 @@ pub trait ScriptHostAdapter {
 
     fn get_canvas_group(&self, _world: &World, _entity: Entity) -> Option<CanvasGroupState> { None }
     fn get_image_fill(&self, _world: &World, _entity: Entity) -> Option<ScriptImageFillState> { None }
+    /// Local UiButton flag before inherited CanvasGroup interactability.
+    fn get_button_interactable(&self, _world: &World, _entity: Entity) -> Option<bool> { None }
+    fn get_mesh_renderer_enabled(&self, _world: &World, _entity: Entity) -> Option<bool> { None }
     /// Local UiText tint before inherited opacity or rich-text styles, in normalized RGBA.
     fn get_text_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
     /// Local UiImage tint in normalized RGBA, before any inherited CanvasGroup opacity.
@@ -172,16 +195,21 @@ pub trait ScriptHostAdapter {
     fn set_sprite_order(&self, _world: &mut World, _entity: Entity, _order: i32) {}
     fn set_sprite_color(&self, _world: &mut World, _entity: Entity, _rgba: [f32; 4]) {}
 
+    fn get_gravity_2d(&self, _world: &World) -> Option<[f32; 2]> { None }
+    fn get_gravity_3d(&self, _world: &World) -> Option<[f32; 3]> { None }
+    fn get_body_velocity_3d(&self, _world: &World, _entity: Entity) -> Option<[f32; 3]> { None }
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
     fn one_way_support_2d(&self, _world: &World, _entity: Entity) -> ScriptOneWaySupport2D { ScriptOneWaySupport2D::Unsupported }
     /// Return false only if every mass properties read would return None in this capture.
     fn snapshot_may_have_body_mass_properties_2d(&self, _world: &World) -> bool { true }
     fn get_body_mass_properties_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMassProperties2D> { None }
     fn get_body_point_velocity_2d(&self, _world: &World, _entity: Entity, _point: [f32; 2], _local: bool) -> Option<[f32; 2]> { None }
+    fn raycast_2d(&self, _world: &World, _query: crate::ScriptRayQuery2D) -> Option<crate::ScriptRayHit2D> { None }
     fn box_cast_2d(&self, _world: &World, _query: crate::ScriptBoxCastQuery2D) -> Option<crate::ScriptBoxCastHit2D> { None }
     fn overlap_capsule_2d(&self, _world: &World, _query: crate::ScriptCapsuleOverlapQuery2D) -> Vec<crate::ScriptCapsuleOverlapHit2D> { Vec::new() }
     fn get_contacts_2d(&self, _world: &World, _entity: Entity, _query: crate::ScriptContactQuery2D) -> Vec<crate::ScriptContactPoint2D> { Vec::new() }
     fn capsule_cast_2d(&self, _world: &World, _query: crate::ScriptCapsuleCastQuery2D) -> Option<crate::ScriptCapsuleCastHit2D> { None }
+    fn find_path_2d(&self, _world: &World, _query: crate::ScriptNavPathQuery2D) -> crate::ScriptNavPathResult2D { Default::default() }
     fn collider_distance_ref_2d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptColliderDistanceRef2D> { None }
     fn collider_distance_2d(&self, _world: &World, _a: &crate::ScriptColliderDistanceRef2D, _b: &crate::ScriptColliderDistanceRef2D) -> crate::ScriptColliderDistance2D { Default::default() }
     fn overlap_point_2d(&self, _world: &World, _query: crate::ScriptOverlapPointQuery2D) -> Vec<Entity> { Vec::new() }
@@ -196,6 +224,8 @@ pub trait ScriptHostAdapter {
     #[cfg(feature = "navigation")]
     fn navigation_links(&self, _world: &World) -> std::sync::Arc<[me_nav::NavLinkEdge3D]> { Default::default() }
     fn navigation_agent(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptAgentStatus3D> { None }
+    #[cfg(all(feature = "navigation", not(target_arch = "wasm32")))]
+    fn navigation_agent_area_filter(&self, _world: &World, _entity: Entity) -> Option<me_nav::NavAreaFilter3D> { None }
     fn prepare_navigation_3d(&self, _world: &mut World, _project: &std::path::Path, _editor: bool) {}
     fn teardown_navigation_3d(&self, _world: &mut World) {}
     fn apply_runtime_command(&self, _world: &mut World, _entity: Entity, _command: ScriptRuntimeCommand) {}
@@ -213,6 +243,10 @@ pub trait ScriptHostAdapter {
     fn get_collision_mask_3d(&self, _world: &World, _entity: Entity) -> Option<u32> { None }
     /// Advance the frame-local cursor and return newly appended events in dispatch order.
     fn physics_events_3d(&self, _world: &World, _cursor: &mut ScriptPhysicsEventCursor3D) -> Vec<ScriptPhysicsEvent3D> { Vec::new() }
+    fn physics_events_2d(&self, world: &World, cursor: &mut crate::ScriptPhysicsEventCursor2D) -> Vec<crate::ScriptPhysicsEvent2D> {
+        self.trigger_enters_2d(world, &mut cursor.triggers).into_iter()
+            .map(|(sensor, other)| crate::ScriptPhysicsEvent2D::Trigger { entered: true, sensor, other }).collect()
+    }
     fn trigger_enters_2d(&self, _world: &World, _cursor: &mut usize) -> Vec<(Entity, Entity)> { Vec::new() }
 
     /// Normalize and commit the control value and any group peers atomically. Return only

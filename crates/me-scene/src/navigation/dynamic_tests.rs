@@ -4,8 +4,8 @@ use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive};
 
 use crate::NavMeshObstacle3D;
 
-use super::{AgentState, NavAgent3D, NavAgentRuntime3D, NavMeshRegistry3D, NavObstacle3D, NavPathStatus3D, link_tests::{begin, mesh, scene},
-    remove_nav_obstacle_3d, set_agent_destination_3d, set_nav_obstacle_3d};
+use super::{AgentState, NavAgent3D, NavAgentRuntime3D, NavAreaFilter3D, NavMeshRegistry3D, NavObstacle3D, NavPathStatus3D, NavQueryOptions3D, link_tests::{begin, mesh, scene},
+    end_navigation_play, nav_agent_area_filter_3d, remove_nav_obstacle_3d, set_agent_destination_3d, set_nav_agent_area_filter_3d, set_nav_obstacle_3d, set_navmesh_polygon_area_3d};
 
 fn agent(app: &mut App, position: Vec3) -> Entity {
     app.world.spawn((NavAgent3D { speed: 2.0, ..Default::default() }, LocalTransform { translation: position.to_array(), ..Default::default() })).id()
@@ -60,6 +60,32 @@ fn obstacle_add_move_and_remove_replan_the_same_destination() {
     assert!(remove_nav_obstacle_3d(&mut app.world, 17));
     assert!(!remove_nav_obstacle_3d(&mut app.world, 17));
     assert_eq!(app.world.resource::<NavMeshRegistry3D>().find_path(start, goal, Default::default()).waypoints, [start, goal]);
+}
+
+#[test]
+fn area_filter_and_polygon_changes_replan_an_existing_destination() {
+    let mut app = scene(mesh([(0.0, 0.0)]));
+    let start = Vec3::new(0.5, 0.0, 0.0);
+    let goal = Vec3::new(3.5, 0.0, 0.0);
+    let entity = agent(&mut app, start);
+    let filter = NavAreaFilter3D::new(1);
+    assert!(!set_nav_agent_area_filter_3d(&mut app.world, entity, filter));
+    begin(&mut app);
+    let options = NavQueryOptions3D { query_extents: [0.01; 3], ..Default::default() };
+    assert!(set_navmesh_polygon_area_3d(&mut app.world, 0, 7));
+    set_agent_destination_3d(&mut app.world, entity, goal, options);
+    assert_eq!(runtime(&app, entity).last_path_status, Some(NavPathStatus3D::Complete));
+    assert!(set_nav_agent_area_filter_3d(&mut app.world, entity, filter));
+    app.tick_fixed_once();
+    assert_eq!(runtime(&app, entity).last_path_status, Some(NavPathStatus3D::InvalidStart));
+    assert_eq!(runtime(&app, entity).destination, Some(goal));
+    assert_eq!(position(&app, entity), start);
+    assert!(set_navmesh_polygon_area_3d(&mut app.world, 0, 0));
+    app.tick_fixed_once();
+    assert_eq!(runtime(&app, entity).last_path_status, Some(NavPathStatus3D::Complete));
+    assert_eq!(nav_agent_area_filter_3d(&app.world, entity), Some(filter));
+    end_navigation_play(&mut app.world);
+    assert_eq!(nav_agent_area_filter_3d(&app.world, entity), Some(NavAreaFilter3D::DEFAULT));
 }
 
 #[test]

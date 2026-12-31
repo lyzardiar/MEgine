@@ -34,6 +34,21 @@ pub(crate) fn collect_audio_listener_frame_system(world: &mut World) {
     world.resource_mut::<ListenerFrame>().0 = listener;
 }
 
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-audio", feature = "physics-3d"))]
+pub(crate) fn sync_scene_voice_occlusion(
+    audio: Option<me_ecs::NonSendMut<me_audio::AudioEngine>>, listener: me_ecs::Res<ListenerFrame>,
+    physics: Option<me_ecs::Res<me_physics::PhysicsWorld3D>>, hierarchy: me_ecs::SceneHierarchy,
+) {
+    let Some(mut audio) = audio else { return; };
+    audio.update_voice_occlusion(&listener.0, |settings, listener_id, direction, distance| {
+        physics.as_ref().is_some_and(|physics| {
+            let filter = me_physics::QueryFilter3D { layer_mask: settings.layer_mask, exclude_entity: Some(settings.source), ..Default::default() };
+            physics.intersects_ray_filtered(listener.0.position, direction, distance, true, filter,
+                |entity| entity != listener_id && hierarchy.is_active(entity))
+        })
+    });
+}
+
 #[cfg(all(test, feature = "native-audio", feature = "audio"))]
 #[path = "audio_listener_tests.rs"]
 mod tests;

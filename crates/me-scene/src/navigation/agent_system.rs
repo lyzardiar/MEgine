@@ -1,10 +1,10 @@
-use super::{AgentState, LinkTraversal, NavAgent3D, NavAgentRuntime3D, NavPathStatus3D, WorldPose, is_navigation_play, published_navigation, world_pose};
+use super::{AgentState, LinkTraversal, NavAgent3D, NavAgentRuntime3D, NavPathStatus3D, WorldPose, is_navigation_play, nav_agent_avoidance_3d, published_navigation, world_pose};
 use crate::navigation::agent_link::step_link;
 use bevy_ecs::system::SystemState;
 use me_app::Time;
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, HierarchyOrder, LocalTransform, Query, SceneHierarchy, World};
-use me_nav::{NavAgentStep3D, NavAvoidanceAgent3D, step_nav_ground_with_avoidance_3d};
+use me_nav::{NavAgentStep3D, NavAvoidanceAgent3D, NavAvoidanceParticipant3D, step_nav_ground_with_configured_avoidance_3d};
 
 pub fn step_nav_agents_3d_system(world: &mut World) {
     if !is_navigation_play(world) { return; }
@@ -24,9 +24,10 @@ pub fn step_nav_agents_3d_system(world: &mut World) {
             if runtime.is_some_and(|runtime| runtime.traversal.is_some()) { return None; }
             let settings = agent.motion_settings();
             let bake = mesh.baked().settings;
-            let visitor = NavAvoidanceAgent3D { id: entity.to_bits(), position: pose.position - Vec3::Y * settings.base_offset,
+            let body = NavAvoidanceAgent3D { id: entity.to_bits(), position: pose.position - Vec3::Y * settings.base_offset,
                 velocity: runtime.map_or(Vec3::ZERO, |runtime| runtime.velocity), radius: bake.agent_radius, height: bake.agent_height,
                 reciprocal: settings.speed > 0.0 && runtime.is_some_and(|runtime| runtime.state == AgentState::Moving) };
+            let visitor = NavAvoidanceParticipant3D { agent: body, settings: nav_agent_avoidance_3d(world, entity).unwrap_or_default() };
             crowd.push(visitor);
             Some(visitor)
         });
@@ -48,7 +49,8 @@ pub fn step_nav_agents_3d_system(world: &mut World) {
         };
         let settings = agent.motion_settings();
         let foot = pose.position - Vec3::Y * settings.base_offset;
-        let revision_changed = runtime.observed_revision != snapshot.revision;
+        let filter_changed = std::mem::take(&mut runtime.area_filter_changed);
+        let revision_changed = runtime.observed_revision != snapshot.revision || filter_changed;
         let obstacles_changed = runtime.observed_obstacle_revision != snapshot.obstacles.revision;
         runtime.observed_revision = snapshot.revision;
         runtime.observed_obstacle_revision = snapshot.obstacles.revision;
@@ -89,9 +91,9 @@ pub fn step_nav_agents_3d_system(world: &mut World) {
             continue;
         }
         let avoidance = visitor.filter(|_| crowd.len() > 1).map(|visitor| (visitor, crowd.as_slice()));
-        let next = step_nav_ground_with_avoidance_3d(settings, step, &runtime.waypoints, dt, boundary.map(|(span, _)| span.entry_index), avoidance, |point, poly, adjusted| {
+        let next = step_nav_ground_with_configured_avoidance_3d(settings, step, &runtime.waypoints, dt, boundary.map(|(span, _)| span.entry_index), avoidance, |point, poly, adjusted| {
             let hit = if let Some((_, edge)) = boundary.filter(|(_, edge)| point == edge.entry.position) { Some((edge.entry.poly_id, edge.entry.position.y)) }
-                else if adjusted { mesh.sample_surface_step(foot, point, poly) }
+                else if adjusted || runtime.area_filter.area_mask() != u32::MAX { mesh.sample_surface_step_filtered(foot, point, poly, &runtime.area_filter) }
                 else { mesh.sample_surface_height(point, poly) };
             hit.filter(|&(_, height)| snapshot.obstacles.clear(mesh, foot, point.with_y(height)))
         });

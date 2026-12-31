@@ -1,5 +1,11 @@
 use super::*;
 
+#[path = "joints_2d_write_tests.rs"]
+mod native_writes;
+
+#[derive(Component)]
+struct JointScene(u64);
+
 #[derive(Component)]
 struct Joints(ScriptFixedJoint2D, ScriptHingeJoint2D);
 
@@ -25,6 +31,7 @@ impl ScriptHostAdapter for JointAdapter {
     fn entity_stable_id(&self, world: &World, entity: Entity) -> Option<u64> { TestAdapter.entity_stable_id(world, entity) }
     fn get_text<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> { TestAdapter.get_text(world, entity) }
     fn set_text(&self, world: &mut World, entity: Entity, value: String) { TestAdapter.set_text(world, entity, value); }
+    fn runtime_scene_owner(&self, world: &World, entity: Option<Entity>) -> Option<u64> { Some(world.get::<JointScene>(entity?).map_or(1, |scene| scene.0)) }
     fn get_fixed_joint_2d(&self, world: &World, entity: Entity) -> Option<ScriptFixedJoint2D> { Some(world.get::<Joints>(entity)?.0) }
     fn get_hinge_joint_2d(&self, world: &World, entity: Entity) -> Option<ScriptHingeJoint2D> { Some(world.get::<Joints>(entity)?.1) }
 
@@ -39,6 +46,17 @@ impl ScriptHostAdapter for JointAdapter {
                 });
             }
             ScriptRuntimeCommand::HingeJointEnabled(enabled) => joints.1.joint.enabled = enabled,
+            ScriptRuntimeCommand::JointBody2D { fixed, body } => {
+                let joint = if fixed { &mut joints.0 } else { &mut joints.1.joint };
+                joint.connected_entity = body.map(|(body, id)| {
+                    assert_eq!(id, 42);
+                    body
+                });
+            }
+            ScriptRuntimeCommand::JointCollision2D { fixed, collide } => {
+                let joint = if fixed { &mut joints.0 } else { &mut joints.1.joint };
+                joint.collide_connected = collide;
+            }
             ScriptRuntimeCommand::HingeJointLimits { enabled, min_deg, max_deg } => {
                 joints.1.use_limits = enabled;
                 joints.1.min_angle_deg = min_deg;

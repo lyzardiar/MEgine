@@ -206,7 +206,7 @@ fn additive_transaction_isolates_instances_and_preserves_single_atomicity() {
     assert_eq!(advance(&mut world, SceneSwitchTarget::AdditiveIndex(0), 0, false, &seen), None);
     assert_error(&world, "AdditiveTargetIsMain");
     assert_eq!(advance(&mut world, SceneSwitchTarget::AdditiveIndex(2), 0, false, &seen), None);
-    assert_error(&world, "AdditiveSlotOccupied");
+    assert_error(&world, if MULTIPLE_ADDITIVE_SCENES { "SceneCorruptOrUnsupported" } else { "AdditiveSlotOccupied" });
     assert_eq!(advance(&mut world, SceneSwitchTarget::Index(2), 0, false, &seen), None);
     assert_eq!(advance(&mut world, SceneSwitchTarget::Index(1), 2, true, &seen), None);
     assert_eq!(advance(&mut world, SceneSwitchTarget::UnloadAdditive, 2, true, &seen), None);
@@ -237,4 +237,97 @@ fn additive_transaction_isolates_instances_and_preserves_single_atomicity() {
     assert_eq!(target_entities(&mut world).len(), 2);
     assert!(world.resource::<SceneSwitchQueue>().additive.is_none());
     assert!(!world.resource_mut::<SceneSwitchQueue>().request(SceneSwitchTarget::Index(0)));
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[test]
+fn multiple_additive_scenes_unload_by_address_and_isolate_survivors() {
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = verify::prepare(stage.path()).unwrap().canonicalize().unwrap();
+    let mut project = Project::open(&root).unwrap();
+    let first_path = "assets/scenes/Sanctum.mscene.ron";
+    let second_path = "assets/alternate/Sanctum.mscene.ron";
+    fs::create_dir_all(root.join("assets/alternate")).unwrap();
+    let meta = me_asset::AssetMeta::for_path(second_path, me_asset::ImporterKind::Scene);
+    meta.write(&root.join(second_path)).unwrap();
+    project.manifest.scenes.as_mut().unwrap().push(me_project::ProjectSceneEntry { guid: meta.guid, path: second_path.into(), enabled: true });
+    save_scene_ron(&root.join(first_path), &scene(&root, "first", [0.0; 2])).unwrap();
+    save_scene_ron(&root.join(second_path), &scene(&root, "second", [0.0; 2])).unwrap();
+    let catalog = project.scene_list().unwrap().catalog;
+    let options = ScriptSessionOptions::player(&root, None);
+    let mut world = me_app::App::new().world;
+    let main_scene = scene(&root, "main", [0.0; 2]);
+    save_scene_ron(&root.join(verify::OUTPOST), &main_scene).unwrap();
+    let main = restore_scene_snapshot(&mut world, &main_scene)[&1];
+    begin(&mut world, catalog, verify::OUTPOST, options.clone(), 0);
+    me_script::begin_play_session(&mut world, options).unwrap();
+    let step = |world: &mut World, target, count, fail| advance(world, target, count, fail, &Cell::new(0));
+    let load = |path: &str| SceneSwitchTarget::AdditivePathOrName(path.into());
+    let unload = |path: &str| SceneSwitchTarget::UnloadAdditivePathOrName(path.into());
+    let latest_path = |world: &World| world.resource::<SceneSwitchQueue>().additive.as_ref().map(|scene| scene.path.clone());
+
+    let mut queue = world.resource::<me_script::AsyncSceneLoadQueue>().clone();
+    let deferred = queue.enqueue(load(first_path), true, false).unwrap();
+    let poll_async = |world: &mut World, queue: &mut me_script::AsyncSceneLoadQueue| {
+        assert_eq!(apply_pending_with(world, |_, _, _, _| panic!("unexpected preflight"),
+            |_, _, _, _| panic!("unexpected teardown"), |_, _, _| panic!("unexpected publication")), None);
+        queue.drain_events()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let events = poll_async(&mut world, &mut queue);
+        assert!(events.iter().all(|event| event.error.is_none()), "{events:?}");
+        if events.iter().any(|event| event.id == deferred && event.phase == "ready") { break; }
+        assert!(std::time::Instant::now() < deadline, "additive scene did not finish reading");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(step(&mut world, load(first_path), 4, false), Some(SceneChangeKind::AdditiveLoad));
+    assert_eq!(step(&mut world, load(second_path), 6, false), Some(SceneChangeKind::AdditiveLoad));
+    assert!(queue.activate(deferred));
+    let duplicate = queue.enqueue(load(first_path), true, true).unwrap();
+    for id in [deferred, duplicate] {
+        let events = poll_async(&mut world, &mut queue);
+        assert!(events.iter().all(|event| event.error.is_none()), "{events:?}");
+        assert!(events.iter().any(|event| event.id == id && event.phase == "complete"), "{events:?}");
+    }
+    assert_eq!(target_entities(&mut world).len(), 6);
+    let mut entities = world.query::<(Entity, &SceneName)>();
+    let first = entities.iter(&world).find(|(_, name)| name.0 == "first").unwrap().0;
+    let second = entities.iter(&world).find(|(_, name)| name.0 == "second").unwrap().0;
+    assert_eq!(latest_path(&world).as_deref(), Some(second_path));
+    assert_eq!(step(&mut world, load(first_path), 0, false), None);
+    for (address, code) in [("Sanctum", "AmbiguousSceneName"), ("Outpost", "UnloadTargetIsMain"), ("Ghost", "AdditiveSceneNotLoaded")] {
+        assert_eq!(step(&mut world, unload(address), 0, false), None);
+        assert_error(&world, code);
+    }
+    assert_eq!(step(&mut world, unload(first_path), 4, true), None);
+    assert_error(&world, "SceneCorruptOrUnsupported");
+    assert_eq!(target_entities(&mut world).len(), 6);
+    assert!(destroy_log(&mut world).is_empty());
+
+    assert_eq!(step(&mut world, unload("assets/scenes/Sanctum"), 4, false), Some(SceneChangeKind::AdditiveUnload));
+    assert!(world.get_entity(first).is_err());
+    assert!(world.get_entity(main).is_ok() && world.get_entity(second).is_ok());
+    assert_eq!(latest_path(&world).as_deref(), Some(second_path));
+    assert_eq!(destroy_log(&mut world), ["first"]);
+    assert_eq!(step(&mut world, load(first_path), 6, false), Some(SceneChangeKind::AdditiveLoad));
+    assert_eq!(step(&mut world, SceneSwitchTarget::UnloadAdditive, 4, false), Some(SceneChangeKind::AdditiveUnload));
+    assert_eq!(latest_path(&world).as_deref(), Some(second_path));
+    assert_eq!(destroy_log(&mut world), ["first"]);
+    assert_eq!(step(&mut world, unload("Sanctum"), 2, false), Some(SceneChangeKind::AdditiveUnload));
+    assert_eq!(destroy_log(&mut world), ["second"]);
+    assert!(latest_path(&world).is_none());
+
+    for stop in [false, true] {
+        assert_eq!(step(&mut world, load(first_path), 4, false), Some(SceneChangeKind::AdditiveLoad));
+        assert_eq!(step(&mut world, load(second_path), 6, false), Some(SceneChangeKind::AdditiveLoad));
+        if stop {
+            unload_additive_for_stop(&mut world);
+            assert_eq!(target_entities(&mut world).len(), 2);
+        } else {
+            assert_eq!(step(&mut world, SceneSwitchTarget::Index(0), 2, false), Some(SceneChangeKind::Single));
+            assert!(world.get_entity(main).is_err());
+        }
+        assert!(latest_path(&world).is_none());
+    }
 }

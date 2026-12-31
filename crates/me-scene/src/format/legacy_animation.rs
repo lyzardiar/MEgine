@@ -23,6 +23,8 @@ pub struct SerializedTimelinePlayer {
     pub rotation_keys: Vec<(f32, [f32; 4])>,
     #[serde(default)]
     pub scale_keys: Vec<(f32, [f32; 3])>,
+    #[serde(default, skip_serializing_if = "me_anim::TimelineKeyCurves::is_empty")]
+    pub key_curves: me_anim::TimelineKeyCurves,
 }
 
 impl From<&TimelinePlayer> for SerializedTimelinePlayer {
@@ -34,11 +36,16 @@ impl From<&TimelinePlayer> for SerializedTimelinePlayer {
             translation_keys: player.translation_keys.iter().map(|(time, value)| (*time, value.to_array())).collect(),
             rotation_keys: player.rotation_keys.iter().map(|(time, value)| (*time, value.to_array())).collect(),
             scale_keys: player.scale_keys.iter().map(|(time, value)| (*time, value.to_array())).collect(),
+            key_curves: player.key_curves.clone(),
         }
     }
 }
 
 impl SerializedTimelinePlayer {
+    pub(crate) fn validate_key_curves(&self) -> Result<(), String> {
+        self.key_curves.validate(&self.translation_keys, &self.scale_keys)
+    }
+
     /// Opening an editable scene always starts with a stopped preview.
     pub fn resolve(&self) -> TimelinePlayer {
         TimelinePlayer {
@@ -48,10 +55,20 @@ impl SerializedTimelinePlayer {
             translation_keys: self.translation_keys.iter().map(|&(time, value)| (time, Vec3::from_array(value))).collect(),
             rotation_keys: self.rotation_keys.iter().map(|&(time, value)| (time, Quat::from_array(value))).collect(),
             scale_keys: self.scale_keys.iter().map(|&(time, value)| (time, Vec3::from_array(value))).collect(),
+            key_curves: self.key_curves.clone(),
             time: 0.0,
             playing: false,
         }
     }
+}
+
+pub(crate) fn validate_timeline_curves(records: &[super::EntityRecord]) -> Result<(), super::SceneFormatError> {
+    for record in records {
+        if let Some(timeline) = &record.timeline_player {
+            timeline.validate_key_curves().map_err(|reason| super::SceneFormatError::InvalidTimelineCurves { entity: record.stable_id, reason })?;
+        }
+    }
+    Ok(())
 }
 
 /// Match editor Play on standalone hosts. Do not restart existing timelines on additive loads.
@@ -117,6 +134,10 @@ impl SerializedAnimatorController {
     }
 
     fn validate_graph(states: &[AnimatorStateNode], parameters: &[AnimatorParam], subgraph: bool, layer: Option<&OverrideLayer2D>, layers_3d: &[AnimatorLayer3D]) -> Result<(), String> {
+        for state in states { state.validate_cartesian_motion(parameters)?; }
+        if layer.is_some_and(|layer| layer.states.iter().any(|state| state.blend_tree_2d_cartesian.is_some())) {
+            return Err("A 2D override layer only supports clips and empty motions".into());
+        }
         if layer.is_some_and(|layer| layer.states.iter().any(AnimatorStateNode::has_motion_3d)) {
             return Err("3D motion cannot be used in a 2D override layer".into());
         }
@@ -124,7 +145,7 @@ impl SerializedAnimatorController {
             if layer.is_some() || subgraph {
                 return Err("3D animator layers cannot use 2D subgraphs or override layers".into());
             }
-            if let Some(state) = states.iter().find(|s| s.motion_2d.is_some() || s.blend_tree_1d.is_some() || s.blend_tree_2d_directional.is_some()) {
+            if let Some(state) = states.iter().find(|s| s.has_motion_2d()) {
                 return Err(format!("Base state {:?}: 3D animator layers cannot share a controller with 2D clips", state.name));
             }
             let mut names = std::collections::BTreeSet::new();

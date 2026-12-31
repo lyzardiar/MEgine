@@ -91,7 +91,7 @@ test("retained controller uses the current callback and its bound external entit
     assert.deepEqual(calls, [[1, "has", external], [1, "movement", external], [2, "move", external], [2, "displacement", displacement], [2, "movement", external]]);
 });
 
-test("native UI and scene components bind fields, track attachment and use the active callback", () => {
+test("native_ui_component_wrappers_bind_fields_read_snapshots_and_use_the_active_callback", () => {
     const owner = Object.freeze({ lo: 1, hi: 0 });
     const target = Object.freeze({ lo: 2, hi: 0 });
     const types = [Text, Image, Button, AudioSource, Animator, Camera, Rigidbody3D, Light, ParticleSystem3D, MeshRenderer, Canvas];
@@ -109,10 +109,15 @@ test("native UI and scene components bind fields, track attachment and use the a
     const wrappers = types.map(type => resolveField(target, type.name));
     assert.throws(() => resolveField(target, "constructor"), /Unsupported component field type/);
     assert.throws(() => { wrappers[0].text = "inactive"; }, /No active callback/);
+    assert.throws(() => wrappers[0].text, /No active callback/);
     assert.throws(() => new Text(object), /through getComponent/);
     function enter(callback) {
         active = {
             hasNativeComponent(entity, kind) { return entity === target && attached.has(kind); },
+            getText(entity) { return entity === target && attached.has("Text") ? "" : null; },
+            getImageFillAmount(entity) { return entity === target && attached.has("Image") ? 0 : null; },
+            getImageColor(entity) { return entity === target && attached.has("Image") ? Object.freeze([1, 0, 0, 0.5]) : null; },
+            getButtonInteractable(entity) { return entity === target && attached.has("Button") ? false : null; },
             setText(...args) { writes.push([callback, "text", ...args]); },
             setImageFillAmount(...args) { writes.push([callback, "fillAmount", ...args]); },
             setImageColor(...args) { writes.push([callback, "color", ...args]); },
@@ -129,6 +134,11 @@ test("native UI and scene components bind fields, track attachment and use the a
         assert.equal(wrapper.gameObject.getComponent(type, 0), null);
         assert.equal(object.getComponent(type), null);
     }
+    assert.equal(wrappers[0].text, "");
+    assert.equal(wrappers[1].fillAmount, 0);
+    assert.deepEqual(wrappers[1].color, [1, 0, 0, 0.5]);
+    assert(Object.isFrozen(wrappers[1].color));
+    assert.equal(wrappers[2].interactable, false);
     wrappers[0].text = "Ready";
     enter(2);
     wrappers[1].fillAmount = 0.5;
@@ -138,4 +148,124 @@ test("native UI and scene components bind fields, track attachment and use the a
     attached.delete("Text");
     assert.equal(wrappers[0].gameObject.getComponent(Text), null);
     assert.deepEqual(wrappers[0].gameObject.getComponents(Text), []);
+    assert.throws(() => wrappers[0].text, { name: "ReferenceError", message: "Text no longer exists" });
+});
+
+test("native component operations use the bound entity and the current callback", () => {
+    const owner = Object.freeze({ lo: 1, hi: 0 });
+    const target = Object.freeze({ lo: 2, hi: 0 });
+    const types = [AudioSource, Animator, Camera, Rigidbody3D, Light, ParticleSystem3D, MeshRenderer, Canvas];
+    const attached = new Set(types.map(type => type.name));
+    const calls = [];
+    let active;
+    let resolveField;
+    Behaviour.__mengine_object(owner, {
+        context() {
+            if (!active) throw new ReferenceError("No active callback");
+            return active;
+        },
+        components() { return []; },
+    }, bind => { resolveField = bind; });
+    const [audio, animator, camera, body, light, particles, mesh, canvas] = types.map(type => resolveField(target, type.name));
+    assert.throws(() => animator.setTrigger("jump"), /No active callback/);
+
+    function enter(callback) {
+        const operation = (name, result) => (entity, ...args) => {
+            assert.equal(entity, target);
+            calls.push([callback, name, ...args]);
+            return result;
+        };
+        const writes = [
+            "setAnimatorFloat", "setAnimatorInt", "setAnimatorBool", "fireAnimatorTrigger", "resetAnimatorTrigger", "setAnimatorOverrideWeight",
+            "setAnimatorLayerWeight3D", "setLayerWeight", "setCameraFollowTarget", "snapCameraFollow", "setCameraFollowOffset", "setCameraFollowBounds",
+            "setBodyVelocity3D", "addForce3D", "addImpulse3D", "setSpotLight", "setLightIntensity2D", "setLightOuterRadius2D", "setLightShadows2D",
+            "setMeshRendererEnabled", "setCanvasInputEnabled", "setCanvasModal", "setCanvasFocus",
+        ];
+        active = {
+            hasNativeComponent(entity, name) { return entity === target && attached.has(name); },
+            audio: {
+                getSourceOutputGroup: operation("getSourceOutputGroup", callback === 1 ? null : "music-id"),
+                setSourceOutputGroup: operation("setSourceOutputGroup", callback === 2),
+                playOneShot2D: operation("playOneShot2D", true),
+                ...(callback === 2 ? { getClipDuration2D: operation("getClipDuration2D", 2.5) } : {}),
+            },
+            getBodyVelocity3D: operation("getBodyVelocity3D", callback === 1 ? null : [1, 2, 3]),
+            getCanvasSize: operation("getCanvasSize", callback === 1 ? null : [1280, 720]),
+            getMeshRendererEnabled: entity => entity === target && attached.has("MeshRenderer") ? false : null,
+            playParticles3D: operation("playParticles3D", callback === 1 ? "Queued" : "TargetMissing"),
+            stopParticles3D: operation("stopParticles3D", "Inactive"),
+            ...Object.fromEntries(writes.map(name => [name, operation(name)])),
+        };
+    }
+
+    enter(1);
+    assert.equal(audio.outputGroup, null);
+    assert.equal(audio.clipDuration2D, null);
+    assert.equal(audio.setOutputGroup("Music"), false);
+    assert.equal(body.velocity, null);
+    assert.equal(canvas.size, null);
+    assert.equal(mesh.enabled, false);
+    assert.equal(particles.play(), "Queued");
+    assert.equal(particles.stop(), "Inactive");
+    assert.deepEqual(calls.splice(0), [
+        [1, "getSourceOutputGroup"], [1, "setSourceOutputGroup", "Music"], [1, "getBodyVelocity3D"], [1, "getCanvasSize"],
+        [1, "playParticles3D"], [1, "stopParticles3D"],
+    ]);
+
+    enter(2);
+    assert.equal(audio.outputGroup, "music-id");
+    assert.equal(audio.clipDuration2D, 2.5);
+    assert.equal(audio.setOutputGroup(null), true);
+    assert.equal(audio.playOneShot2D(0.25), true);
+    animator.setFloat("speed", 0.75);
+    animator.setInteger("state", 3);
+    animator.setBool("ready", true);
+    animator.setTrigger("jump");
+    animator.resetTrigger("jump");
+    animator.setOverrideWeight2D(0.5);
+    animator.setLayerWeight3D(0, 0.25);
+    animator.setControllerLayerWeight(1, 0.75);
+    camera.setFollowTarget(owner, "snap");
+    camera.setFollowTarget(null);
+    camera.snapFollow();
+    camera.setFollowOffset([1, 2]);
+    camera.setFollowBounds(null);
+    const velocity = body.velocity, size = canvas.size;
+    assert.deepEqual(velocity, [1, 2, 3]);
+    assert.deepEqual(size, [1280, 720]);
+    assert(Object.isFrozen(velocity) && Object.isFrozen(size));
+    body.velocity = [2, 4, 6];
+    body.addForce([0, 1, 0]);
+    body.addImpulse([0, 0, 1]);
+    const spot = { innerAngleDeg: 10, outerAngleDeg: 20, color: [1, 0.5, 0] };
+    light.setSpot(spot);
+    light.setIntensity2D(5);
+    light.setOuterRadius2D(15);
+    light.setShadows2D(true);
+    mesh.enabled = true;
+    canvas.setInputEnabled(true);
+    canvas.setModal(owner);
+    canvas.setFocus(null);
+    attached.delete("ParticleSystem3D");
+    assert.equal(particles.play(), "TargetMissing");
+    assert.deepEqual(calls, [
+        [2, "getSourceOutputGroup"], [2, "getClipDuration2D"], [2, "setSourceOutputGroup", null], [2, "playOneShot2D", 0.25],
+        [2, "setAnimatorFloat", "speed", 0.75], [2, "setAnimatorInt", "state", 3], [2, "setAnimatorBool", "ready", true],
+        [2, "fireAnimatorTrigger", "jump"], [2, "resetAnimatorTrigger", "jump"], [2, "setAnimatorOverrideWeight", 0.5],
+        [2, "setAnimatorLayerWeight3D", 0, 0.25], [2, "setLayerWeight", 1, 0.75], [2, "setCameraFollowTarget", owner, "snap"],
+        [2, "setCameraFollowTarget", null, undefined], [2, "snapCameraFollow"], [2, "setCameraFollowOffset", [1, 2]], [2, "setCameraFollowBounds", null],
+        [2, "getBodyVelocity3D"], [2, "getCanvasSize"], [2, "setBodyVelocity3D", [2, 4, 6]], [2, "addForce3D", [0, 1, 0]],
+        [2, "addImpulse3D", [0, 0, 1]], [2, "setSpotLight", spot], [2, "setLightIntensity2D", 5], [2, "setLightOuterRadius2D", 15],
+        [2, "setLightShadows2D", true], [2, "setMeshRendererEnabled", true], [2, "setCanvasInputEnabled", true],
+        [2, "setCanvasModal", owner], [2, "setCanvasFocus", null], [2, "playParticles3D"],
+    ]);
+
+    attached.delete("Rigidbody3D");
+    attached.delete("MeshRenderer");
+    assert.throws(() => body.velocity, /Rigidbody3D no longer exists/);
+    assert.throws(() => body.addForce([1, 0, 0]), /Rigidbody3D no longer exists/);
+    assert.throws(() => mesh.enabled, /MeshRenderer no longer exists/);
+    assert.throws(() => { mesh.enabled = true; }, /MeshRenderer no longer exists/);
+    active = null;
+    assert.throws(() => audio.playOneShot2D(), /No active callback/);
 });

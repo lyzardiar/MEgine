@@ -3,7 +3,7 @@
 use super::{AnimationDriver2D, AnimationPlayer2D};
 use bevy_ecs::prelude::*;
 use me_anim::{anim2d::{AnimationClip2D, ClipRef, ControllerRef, SpriteFrameRef}, controller::{AnimatorController, AnimatorStateNode, AnimatorTransition, BlendTree1D, OverrideLayer2D}};
-use me_anim::controller::legacy::decode_controller_bin;
+use me_anim::controller::legacy::{decode_controller_bin, is_controller_binary};
 pub use me_anim::controller::legacy::encode_controller_bin;
 use me_asset::{AnimationAssetIndex, ImporterKind};
 use me_base::AssetGuid;
@@ -65,7 +65,7 @@ pub fn encode_motion_bin(clip: &AnimationClip2D) -> Result<Vec<u8>, String> {
 
 impl LoadedController2D {
     fn parse_bytes(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.starts_with(me_base::MEBIN_MAGIC) {
+        if is_controller_binary(bytes) {
             return decode_controller_bin(bytes).map(|value| Self { value, override_error: None });
         }
         #[cfg(feature = "ron-format")]
@@ -75,7 +75,7 @@ impl LoadedController2D {
         }
         #[cfg(not(feature = "ron-format"))]
         {
-            Err("RON format support is disabled; expected MEBIN01 binary controller".into())
+            Err("RON format support is disabled; expected a MEBIN01 or MEBIN02 binary controller".into())
         }
     }
 
@@ -261,7 +261,7 @@ impl AnimationAssets2D {
         for (&guid, controller) in &self.controllers.by_guid {
             let Ok(LoadedController2D { value: controller, .. }) = controller else { continue };
             for state in reachable_states(controller) {
-                if state.blend_tree_1d.is_none() && state.blend_tree_2d_directional.is_none() { continue; }
+                if !has_blend_tree(state) { continue; }
                 for (field, clip) in tree_references(state).chain(state.motion_2d.iter().map(|clip| ("motion_2d fallback".into(), clip))) {
                     let Ok(loaded) = self.clips.get(clip.guid, &clip.path) else { continue };
                     for frame in loaded.sprite_frames().map(sprite_reference_2d) {
@@ -310,9 +310,10 @@ impl AnimationAssets2D {
             graph.validate(controller).map_err(|error| format!("Animator {guid} ({:?}): {error}", controller.controller_name))?;
         }
         for state in reachable_states(controller) {
-            if state.blend_tree_1d.is_none() && state.blend_tree_2d_directional.is_none() { continue; }
+            if !has_blend_tree(state) { continue; }
             if let Some(tree) = &state.blend_tree_1d { self.blend_tree_default(guid, controller, state, tree)?; }
             if state.blend_tree_2d_directional.is_some() { self.directional_defaults(guid, controller, state)?; }
+            if state.blend_tree_2d_cartesian.is_some() { self.cartesian_defaults(guid, controller, state)?; }
             if let Some(fallback) = &state.motion_2d {
                 self.clip(fallback).map_err(|error| format!("Animator {guid} ({:?}) state {:?} motion_2d {} ({}): {error}",
                     controller.controller_name, state.name, fallback.guid, fallback.path))?;
@@ -365,6 +366,7 @@ impl AnimationAssets2D {
     pub(super) fn blend_tree_default(&self, guid: AssetGuid, controller: &AnimatorController, state: &AnimatorStateNode, tree: &BlendTree1D) -> Result<f32, String> {
         let context = |detail| format!("Animator {guid} ({:?}) state {:?} blend_tree_1d: {detail}", controller.controller_name, state.name);
         if state.blend_tree_2d_directional.is_some() { return Err(context("conflicts with blend_tree_2d_directional".into())); }
+        if state.blend_tree_2d_cartesian.is_some() { return Err(context("conflicts with blend_tree_2d_cartesian".into())); }
         let default = tree.validate(&controller.parameters).map_err(|error| context(error.to_string()))?;
         for (row, child) in tree.children.iter().enumerate() {
             self.clip(&child.clip).map_err(|error| context(format!("children[{row}].clip {} ({}): {error}", child.clip.guid, child.clip.path)))?;
@@ -376,6 +378,20 @@ impl AnimationAssets2D {
         let context = |detail| format!("Animator {guid} ({:?}) state {:?} blend_tree_2d_directional: {detail}", controller.controller_name, state.name);
         let tree = state.blend_tree_2d_directional.as_ref().expect("directional state");
         if state.blend_tree_1d.is_some() { return Err(context("conflicts with blend_tree_1d".into())); }
+        if state.blend_tree_2d_cartesian.is_some() { return Err(context("conflicts with blend_tree_2d_cartesian".into())); }
+        let defaults = tree.validate(&controller.parameters).map_err(context)?;
+        for (field, clip) in tree.references() {
+            self.clip(clip).map_err(|error| context(format!("{field} {} ({}): {error}", clip.guid, clip.path)))?;
+        }
+        Ok(defaults)
+    }
+
+    pub(super) fn cartesian_defaults(&self, guid: AssetGuid, controller: &AnimatorController, state: &AnimatorStateNode) -> Result<[f32; 2], String> {
+        let context = |detail| format!("Animator {guid} ({:?}) state {:?} blend_tree_2d_cartesian: {detail}", controller.controller_name, state.name);
+        let tree = state.blend_tree_2d_cartesian.as_ref().expect("Cartesian state");
+        if state.blend_tree_1d.is_some() { return Err(context("conflicts with blend_tree_1d".into())); }
+        if state.blend_tree_2d_directional.is_some() { return Err(context("conflicts with blend_tree_2d_directional".into())); }
+        if state.has_motion_3d() { return Err(context("conflicts with 3D motion".into())); }
         let defaults = tree.validate(&controller.parameters).map_err(context)?;
         for (field, clip) in tree.references() {
             self.clip(clip).map_err(|error| context(format!("{field} {} ({}): {error}", clip.guid, clip.path)))?;
@@ -418,9 +434,14 @@ fn override_clip_origin(guid: AssetGuid, controller: &AnimatorController, state:
     format!("{}.states[{:?}].motion_2d {} ({})", override_origin(guid, controller), state.name, clip.guid, clip.path)
 }
 
+fn has_blend_tree(state: &AnimatorStateNode) -> bool {
+    state.blend_tree_1d.is_some() || state.blend_tree_2d_directional.is_some() || state.blend_tree_2d_cartesian.is_some()
+}
+
 fn tree_references(state: &AnimatorStateNode) -> impl Iterator<Item = (String, &ClipRef)> {
     state.blend_tree_1d.iter().flat_map(|tree| tree.children.iter().enumerate().map(|(row, child)| (format!("blend_tree_1d.children[{row}].clip"), &child.clip)))
         .chain(state.blend_tree_2d_directional.iter().flat_map(|tree| tree.references().map(|(field, clip)| (format!("blend_tree_2d_directional.{field}"), clip))))
+        .chain(state.blend_tree_2d_cartesian.iter().flat_map(|tree| tree.references().map(|(field, clip)| (format!("blend_tree_2d_cartesian.{field}"), clip))))
 }
 
 pub fn validate_sprite_references_2d(sprites: &mut SpriteAssets, references: impl IntoIterator<Item = SpriteReference>) -> SpriteFaults2D {

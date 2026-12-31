@@ -1,9 +1,11 @@
 mod cache;
 mod creator_map;
 pub mod revision;
+mod static_imports;
 mod vfs;
 
 pub use cache::CachedTsTranspileLoader;
+pub use static_imports::visit_script_imports;
 pub use vfs::VfsScriptSourceLoader;
 use revision::ScriptDependencyGraph;
 use crate::{ScriptError, ScriptFault, ScriptFaultKind, SourceLocation, StackFrameMapper, sourcemap::{SourceMapError, SourceMapV3}, ts_strip::StripError};
@@ -244,21 +246,7 @@ impl Resolver for ProjectResolver {
         }
         if name == crate::BEHAVIOUR_SDK_MODULE { return Ok(name.to_owned()); }
         self.imported.set(true);
-        if !name.starts_with("./") && !name.starts_with("../") {
-            return Err(Error::new_resolving_message(base, name, "only project-relative script module imports are supported"));
-        }
-        let parent = base.rsplit_once('/').map_or("", |(parent, _)| parent);
-        let mut parts: Vec<_> = parent.split('/').filter(|part| !part.is_empty()).collect();
-        for part in name.split('/') {
-            match part {
-                "." => {}
-                ".." if parts.pop().is_some() => {}
-                ".." => return Err(Error::new_resolving_message(base, name, "import escapes project root")),
-                _ => parts.push(part),
-            }
-        }
-        let requested = parts.join("/");
-        let relative = validate_project_path(&requested).map_err(|fault| Error::new_resolving_message(base, name, fault.to_string()))?;
+        let relative = static_imports::relative_path(base, name).map_err(|reason| Error::new_resolving_message(base, name, reason))?;
         if !self.loader.permits_import(base, &relative) {
             return Err(Error::new_resolving_message(base, name, "import is outside the frozen dependency graph"));
         }

@@ -17,6 +17,8 @@ pub(super) fn fields(world: &World, arch: &Archetype) -> ScriptSnapshotAccess {
         rect: has::<crate::RectTransform>(world, arch),
         canvas: has::<crate::UiCanvas>(world, arch),
         image: has::<crate::UiImage>(world, arch),
+        button: has::<crate::UiButton>(world, arch),
+        mesh_renderer: has::<me_render::MeshRenderer>(world, arch),
         text: has::<crate::UiText>(world, arch),
         sprite: has::<me_render::SpriteRenderer>(world, arch),
         drag_source: has::<crate::UiDragSource>(world, arch),

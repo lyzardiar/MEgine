@@ -14,7 +14,7 @@ fn mebin01_preserves_existing_2d_controller_bytes_and_override() {
     assert_eq!(controller.transitions[0].condition.as_ref().unwrap().param, "LegacySpeed");
     assert_eq!(controller.states.iter().map(|state| state.motion_2d.as_ref().unwrap().path.as_str()).collect::<Vec<_>>(),
         ["assets/LegacyIdle.anim2d.ron", "assets/LegacyRun.anim2d.ron"]);
-    assert!(controller.states.iter().all(|state| state.blend_tree_3d.is_none() && state.events_3d.is_empty()));
+    assert!(controller.states.iter().all(|state| state.blend_tree_2d_cartesian.is_none() && state.blend_tree_3d.is_none() && state.events_3d.is_empty()));
     assert_eq!(encode_controller_bin(&controller).unwrap().as_slice(), LEGACY);
     assert!(LoadedController2D::parse_bytes(&LEGACY[..LEGACY.len() / 2]).is_err());
 
@@ -26,6 +26,26 @@ fn mebin01_preserves_existing_2d_controller_bytes_and_override() {
     controller.active_transition = Some((0, 0.75));
     let bytes = encode_controller_bin(&controller).unwrap();
     assert_eq!(LoadedController2D::parse_bytes(&bytes).unwrap().value, controller);
+}
+
+#[test]
+fn cartesian_mebin02_controller_loads_through_packaged_path() {
+    use me_anim::controller::{AnimatorParam, BlendTree2DFreeformCartesian, BlendTreeDirection2D};
+    let mut controller = LoadedController2D::parse_bytes(LEGACY).unwrap().value;
+    controller.parameters.push(AnimatorParam { name: "LegacyY".into(), value: AnimatorParamValue::Float(0.0) });
+    let points = controller.states.iter().enumerate().map(|(index, state)| BlendTreeDirection2D {
+        x: index as f32, y: 0.0, clip: state.motion_2d.clone().unwrap(),
+    }).collect();
+    controller.states[0].blend_tree_2d_cartesian = Some(BlendTree2DFreeformCartesian {
+        parameter_x: "LegacySpeed".into(), parameter_y: "LegacyY".into(), points,
+    });
+    let bytes = encode_controller_bin(&controller).unwrap();
+    assert!(bytes.starts_with(b"MEBIN02\0"));
+    assert_eq!(LoadedController2D::parse_bytes(&bytes).unwrap().value, controller);
+    assert!(LoadedController2D::parse_bytes(&bytes[..bytes.len() / 2]).is_err());
+    controller.states[0].blend_tree_2d_cartesian = None;
+    controller.parameters.pop();
+    assert_eq!(encode_controller_bin(&controller).unwrap(), LEGACY);
 }
 
 #[test]

@@ -16,7 +16,7 @@ impl Assets {
     pub(super) fn sync(&mut self, world: &mut World, mut renderer: Option<&mut SceneRenderer>) -> bool {
         #[cfg(all(feature = "gltf-import", not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
         let first_local_cpu_pass = self.static_pass == 0 && self.mounted.is_none() && self.models.is_empty() && self.index.is_none() && renderer.is_none();
-        let detached = super::rig::clear_detached_rigs(world);
+        let detached = super::rig::clear_detached_skins(world);
         self.advance_static_pass();
         if let Some(renderer) = renderer.as_deref_mut() && std::mem::take(&mut self.clear_renderer) {
             renderer.clear_custom_assets();

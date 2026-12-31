@@ -28,6 +28,8 @@ pub use web_audio::{BuiltInAudioClip, WebClipId, WebOneShot, WebOneShotAudio};
 #[cfg(all(target_arch = "wasm32", feature = "audio"))]
 pub use web_audio::{WebGainRamp, WebMixer};
 mod canvas;
+mod canvas_overlays;
+pub use canvas_overlays::{DEFAULT_TOOLTIP_DELAY_MS, DEFAULT_TOOLTIP_MAX_WIDTH, MAX_TOOLTIP_DELAY_MS, MAX_TOOLTIP_TEXT_BYTES, SerializedUiSafeArea, TooltipAnchorMode, TooltipPlacementSide, UiSafeArea, UiTooltipTrigger};
 mod canvas_image_gradient;
 mod canvas_group;
 mod canvas_event_trigger;
@@ -111,6 +113,16 @@ pub mod physics_material_2d;
 pub mod physics_material_3d;
 pub mod physics_3d_inspector;
 pub mod tilemap_physics;
+pub mod tilemap_navigation;
+
+/// Resolve the project policy before either desktop host synchronizes its first colliders.
+#[cfg(feature = "ron-format")]
+pub fn load_project_physics_layers(root: &std::path::Path) -> me_project::Result<me_physics::PhysicsLayerMatrix> {
+    if root.as_os_str().is_empty() { return Ok(Default::default()); }
+    let settings = me_project::physics_layers::ProjectPhysicsLayers::load(root)?;
+    Ok(me_physics::PhysicsLayerMatrix { layers_2d: settings.layers_2d, layers_3d: settings.layers_3d })
+}
+
 #[cfg(feature = "devtools-probes")]
 pub mod rigidbody_2d_interpolation_probe;
 #[cfg(feature = "devtools-probes")]
@@ -226,6 +238,8 @@ impl Plugin for ScenePlugin {
                 hierarchy::sync_hierarchy_order,
                 audio_listener::collect_audio_listener_frame_system.after(me_ecs::propagate_transforms_system),
             ).chain().before(me_audio::sync_audio_sources_system));
+            #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio", feature = "physics-3d"))]
+            app.add_systems(Stage::PostUpdate, audio_listener::sync_scene_voice_occlusion.after(audio_listener::collect_audio_listener_frame_system).before(me_audio::sync_audio_sources_system));
         }
         #[cfg(not(feature = "audio"))]
         app.add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order);

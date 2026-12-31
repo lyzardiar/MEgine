@@ -25,6 +25,8 @@ pub enum SceneFormatError {
     InvalidLineRenderer2D { entity: u64, name: String, reason: String },
     #[error("entity {entity}: invalid 3D animator motion: {reason}")]
     InvalidAnimatorMotion { entity: u64, reason: String },
+    #[error("entity {entity}: invalid Timeline key curves: {reason}")]
+    InvalidTimelineCurves { entity: u64, reason: String },
     #[error("invalid world, owner or content for a transient virtual-list row")]
     InvalidVirtualListRowTarget,
     #[error("entity {entity}: {reason}")]

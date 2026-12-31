@@ -74,11 +74,14 @@ pub(crate) fn inherit_with_keys(instance: &mut EntityRecord, source: &EntityReco
     merge_scripts(instance, source, &mut keys)?;
     if instance.collider_3d.is_none() {
         instance.collider_material_3d = None;
-        clear_component_fields(&mut keys, "collider_material_3d");
-        if source.collider_material_3d.is_some() { keys.insert("collider_material_3d".into()); }
-        else { keys.remove("collider_material_3d"); }
+        instance.physics_combine_3d = None;
+        for (component, inherited) in [("collider_material_3d", source.collider_material_3d.is_some()), ("physics_combine_3d", source.physics_combine_3d.is_some())] {
+            clear_component_fields(&mut keys, component);
+            if inherited { keys.insert(component.into()); } else { keys.remove(component); }
+        }
     }
     normalize(instance);
+    super::validate_timeline(instance)?;
     let coupled_keys: Vec<_> = keys.iter().filter(|key| key.starts_with("ui_slider.") || key.starts_with("ui_dropdown."))
         .filter(|key| fields::field(key).is_some()).cloned().collect();
     for key in coupled_keys {

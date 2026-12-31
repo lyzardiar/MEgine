@@ -1,8 +1,15 @@
 //! 2D physics spatial queries and one-way support checks exposed to script sessions.
 
 use me_ecs::{Entity, World};
-use me_physics::{CapsuleAxis2D, Collider2D, ColliderSlot, ContactQuery2D, OneWayPlatform2D, PhysicsCapsuleCastHit2D, PhysicsWorld2D, QueryFilter2D, TilemapCollider2D};
+use me_physics::{CapsuleAxis2D, Collider2D, ColliderSlot, ContactQuery2D, OneWayPlatform2D, PhysicsCapsuleCastHit2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, QueryFilter2D, TilemapCollider2D};
 use me_script::{ScriptBoxCastHit2D, ScriptBoxCastQuery2D, ScriptCapsuleAxis2D, ScriptCapsuleCastHit2D, ScriptCapsuleCastQuery2D, ScriptCapsuleOverlapHit2D, ScriptCapsuleOverlapQuery2D, ScriptColliderDistance2D, ScriptColliderDistanceRef2D, ScriptColliderSlot2D, ScriptContactPoint2D, ScriptContactQuery2D, ScriptOneWaySupport2D, ScriptOverlapPointQuery2D};
+
+pub(super) fn raycast(world: &World, query: me_script::ScriptRayQuery2D) -> Option<me_script::ScriptRayHit2D> {
+    let me_script::ScriptQueryFilter2D { layer_mask, include_sensors, include_solids, exclude_entity } = query.filter;
+    let filter = QueryFilter2D { layer_mask, include_sensors, include_solids, exclude_entity };
+    let hit = world.get_resource::<PhysicsWorld2D>()?.raycast_filtered(query.origin.into(), query.direction.into(), query.max_distance, query.solid, filter, |entity| world.get_entity(entity).is_ok())?;
+    Some(me_script::ScriptRayHit2D { entity: hit.entity, toi: hit.toi, point: hit.point.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
+}
 
 pub(super) fn box_cast(world: &World, query: ScriptBoxCastQuery2D) -> Option<ScriptBoxCastHit2D> {
     let filter = QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
@@ -67,7 +74,10 @@ pub(super) fn collider_distance(world: &World, a: &ScriptColliderDistanceRef2D, 
 pub(super) fn overlap_point(world: &World, query: ScriptOverlapPointQuery2D) -> Vec<Entity> {
     let filter = QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
         include_solids: query.include_solids, exclude_entity: query.exclude_entity };
-    world.get_resource::<PhysicsWorld2D>().map(|physics| physics.intersect_point(query.point.into(), filter)).unwrap_or_default()
+    let Some(physics) = world.get_resource::<PhysicsWorld2D>() else { return Vec::new(); };
+    let mut hits = physics.intersect_point(query.point.into(), filter);
+    hits.retain(|&entity| world.get_entity(entity).is_ok());
+    hits
 }
 
 pub(super) fn one_way_support(world: &World, entity: Entity) -> ScriptOneWaySupport2D {
@@ -81,6 +91,24 @@ pub(super) fn one_way_support(world: &World, entity: Entity) -> ScriptOneWaySupp
     } else {
         ScriptOneWaySupport2D::Actor
     }
+}
+
+pub(super) fn events(world: &World, cursor: &mut me_script::ScriptPhysicsEventCursor2D) -> Vec<me_script::ScriptPhysicsEvent2D> {
+    use me_physics::PhysicsEvent2D;
+    use me_script::ScriptPhysicsEvent2D;
+    let Some(events) = world.get_resource::<PhysicsEvents2D>() else { return Vec::new(); };
+    let unread = events.ordered_since(cursor.collisions, cursor.triggers);
+    cursor.collisions = events.collisions.len();
+    cursor.triggers = events.triggers.len();
+    unread.map(|event| match event {
+        PhysicsEvent2D::Trigger(event) => ScriptPhysicsEvent2D::Trigger {
+            entered: event.kind == PhysicsEventKind::Enter, sensor: event.sensor, other: event.other,
+        },
+        PhysicsEvent2D::Collision(event) => ScriptPhysicsEvent2D::Collision {
+            entered: event.kind == PhysicsEventKind::Enter, entity_a: event.entity_a, entity_b: event.entity_b,
+            point: event.point.to_array(), normal_a_to_b: event.normal_a_to_b.to_array(),
+        },
+    }).collect()
 }
 
 fn capsule_axis(axis: ScriptCapsuleAxis2D) -> CapsuleAxis2D {

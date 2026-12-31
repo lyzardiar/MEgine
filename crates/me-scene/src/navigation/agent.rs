@@ -1,8 +1,8 @@
-use super::{NavLinkSpan3D, NavPathStatus3D, NavProjection3D, NavQueryOptions3D, agent_link::LinkTraversal, registry::{PublishedNavigation3D, published_navigation}};
+use super::{NavAreaFilter3D, NavLinkSpan3D, NavPathStatus3D, NavProjection3D, NavQueryOptions3D, agent_link::LinkTraversal, registry::{PublishedNavigation3D, published_navigation}};
 use bevy_ecs::{prelude::{Component, Resource}, schedule::SystemSet, system::SystemState};
 use me_base::{Affine3A, FieldConstraints, FieldKind, FieldMeta, Quat, ReflectedType, SchemaVersion, TypeMeta, TypeUuid, Vec3};
-use me_ecs::{Entity, LocalTransform, ParentEntity, SceneHierarchy, With, World, WorldTransform};
-use me_nav::NavAgentMotionSettings3D;
+use me_ecs::{Entity, LocalTransform, Or, ParentEntity, SceneHierarchy, With, World, WorldTransform};
+use me_nav::{NavAgentMotionSettings3D, NavAvoidanceSettings3D};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,40 @@ pub struct NavAgent3D {
 }
 
 pub type SerializedNavAgent3D = NavAgent3D;
+
+/// Per-agent crowd settings scoped to the current navigation Play session.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct NavAgentAvoidance3D(pub NavAvoidanceSettings3D);
+
+pub fn nav_agent_avoidance_3d(world: &World, entity: Entity) -> Option<NavAvoidanceSettings3D> {
+    world.get::<NavAgent3D>(entity)?;
+    Some(world.get::<NavAgentAvoidance3D>(entity).map(|settings| settings.0).filter(|settings| settings.is_valid()).unwrap_or_default())
+}
+
+pub fn set_nav_agent_avoidance_3d(world: &mut World, entity: Entity, settings: NavAvoidanceSettings3D) -> bool {
+    if !is_navigation_play(world) || !settings.is_valid() || world.get::<NavAgent3D>(entity).is_none() { return false; }
+    if settings == NavAvoidanceSettings3D::default() { world.entity_mut(entity).remove::<NavAgentAvoidance3D>(); }
+    else if world.get::<NavAgentAvoidance3D>(entity) != Some(&NavAgentAvoidance3D(settings)) { world.entity_mut(entity).insert(NavAgentAvoidance3D(settings)); }
+    true
+}
+
+/// Returns the current Play filter, or the default filter for an agent without runtime state.
+pub fn nav_agent_area_filter_3d(world: &World, entity: Entity) -> Option<NavAreaFilter3D> {
+    world.get::<NavAgent3D>(entity)?;
+    Some(world.get::<NavAgentRuntime3D>(entity).map_or(NavAreaFilter3D::DEFAULT, |runtime| runtime.area_filter))
+}
+
+/// Sets the agent's Play filter. An active destination is replanned at the next fixed step.
+pub fn set_nav_agent_area_filter_3d(world: &mut World, entity: Entity, filter: NavAreaFilter3D) -> bool {
+    if !is_navigation_play(world) || world.get::<NavAgent3D>(entity).is_none() { return false; }
+    if world.get::<NavAgentRuntime3D>(entity).is_none() { world.entity_mut(entity).insert(NavAgentRuntime3D::default()); }
+    let mut runtime = world.get_mut::<NavAgentRuntime3D>(entity).expect("initialized agent runtime");
+    if runtime.area_filter != filter {
+        runtime.area_filter = filter;
+        runtime.area_filter_changed = true;
+    }
+    true
+}
 
 impl Default for NavAgent3D {
     fn default() -> Self {
@@ -75,6 +109,8 @@ pub struct NavAgentRuntime3D {
     pub last_query_options: NavQueryOptions3D,
     pub observed_revision: u64,
     observed_obstacle_revision: u64,
+    pub(super) area_filter: NavAreaFilter3D,
+    area_filter_changed: bool,
     pub destination: Option<Vec3>,
     pub waypoints: Vec<Vec3>,
     pub link_spans: Vec<NavLinkSpan3D>,
@@ -101,9 +137,10 @@ impl NavAgentRuntime3D {
     pub(super) fn query(&mut self, snapshot: &PublishedNavigation3D, foot: Vec3, projection: Option<NavProjection3D>) {
         let Some(goal) = self.destination else { return; };
         self.observed_obstacle_revision = snapshot.obstacles.revision;
+        self.area_filter_changed = false;
         let result = snapshot.mesh.as_ref().map_or_else(super::unavailable_path, |mesh| match projection {
-            Some(hit) => mesh.find_path_from_projection_with_obstacles(hit, goal, self.last_query_options, &snapshot.edges, &snapshot.obstacles.bounds),
-            None => mesh.find_path_with_obstacles(foot, goal, self.last_query_options, &snapshot.edges, &snapshot.obstacles.bounds),
+            Some(hit) => mesh.find_path_from_projection_with_obstacles_filtered(hit, goal, self.last_query_options, &snapshot.edges, &snapshot.obstacles.bounds, &self.area_filter),
+            None => mesh.find_path_with_obstacles_filtered(foot, goal, self.last_query_options, &snapshot.edges, &snapshot.obstacles.bounds, &self.area_filter),
         });
         self.last_path_status = Some(result.status);
         self.last_path_polys = [result.start_poly, result.end_poly];
@@ -145,8 +182,8 @@ pub(super) fn begin_nav_agents(world: &mut World) {
 
 pub(super) fn end_nav_agents(world: &mut World) {
     world.remove_resource::<NavigationPlay>();
-    let agents: Vec<_> = world.query_filtered::<Entity, With<NavAgentRuntime3D>>().iter(world).collect();
-    for agent in agents { world.entity_mut(agent).remove::<NavAgentRuntime3D>(); }
+    let agents: Vec<_> = world.query_filtered::<Entity, Or<(With<NavAgentRuntime3D>, With<NavAgentAvoidance3D>)>>().iter(world).collect();
+    for agent in agents { world.entity_mut(agent).remove::<(NavAgentRuntime3D, NavAgentAvoidance3D)>(); }
 }
 
 pub(crate) fn is_navigation_play(world: &World) -> bool { world.contains_resource::<NavigationPlay>() }

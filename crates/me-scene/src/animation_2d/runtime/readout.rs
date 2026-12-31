@@ -48,6 +48,7 @@ pub struct BlendTreeFrame2D {
     pub parameter_input: Option<AnimatorParamValue>,
     pub parameter_effective: f32,
     pub children: Vec<BlendTreeChildFrame2D>,
+    /// XY inputs for directional and freeform Cartesian trees.
     pub directional: Option<DirectionalParameters2D>,
 }
 

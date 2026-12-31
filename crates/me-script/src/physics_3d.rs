@@ -7,7 +7,7 @@ use rquickjs::{Ctx, Exception, FromJs, Function, Object, Value};
 use std::{cell::Cell, ptr::NonNull};
 
 #[cfg(target_arch = "wasm32")]
-mod web;
+pub(crate) mod web;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web::{character_displacement, finite_vector};
 
@@ -144,6 +144,19 @@ pub(crate) struct RaycastScope(Cell<Option<NonNull<()>>>);
 
 thread_local! {
     pub(crate) static SCRIPT_ENTITY_WORLD: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+pub(crate) fn valid_entity_world(stamp: Option<&str>) -> bool {
+    stamp.is_none_or(|stamp| stamp.parse::<usize>().ok().is_some_and(|id| SCRIPT_ENTITY_WORLD.get() == Some(id)))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn entity_world_matches(target: &Value<'_>) -> rquickjs::Result<bool> {
+    let Some(target) = target.as_object() else { return Ok(true); };
+    let stamp: Value = target.get("__meWorld")?;
+    if stamp.is_undefined() { return Ok(valid_entity_world(None)); }
+    let Some(stamp) = stamp.as_string() else { return Ok(false); };
+    Ok(valid_entity_world(Some(&stamp.to_string()?)))
 }
 
 impl RaycastScope {
@@ -312,6 +325,7 @@ pub(crate) fn parse_query_filter<'js>(ctx: &Ctx<'js>, options: &Object<'js>, own
     let layer_mask = if mask.is_undefined() { u32::MAX } else { unsigned_mask(ctx, mask)? };
     let exclude_entity: Value = options.get("excludeEntity")?;
     let has_entity = !exclude_entity.is_undefined() && !exclude_entity.is_null();
+    if strict_entity && !entity_world_matches(&exclude_entity)? { return Err(Exception::throw_type(ctx, "entity belongs to another world")); }
     let requested = parse_target(ctx, exclude_entity, None)?;
     if strict_entity && has_entity && requested.is_none() { return Err(Exception::throw_type(ctx, "invalid entity reference")); }
     let exclude_self = if get_bool("excludeSelf", false)? { owner } else { None };

@@ -1,4 +1,4 @@
-use me_nav::{AgentState, NavLinkDirection3D, NavLinkEdge3D, NavMesh3D, NavPathResult3D, NavPathStatus3D, NavQueryOptions3D};
+use me_nav::{AgentState, NavAvoidanceSettings3D, NavLinkDirection3D, NavLinkEdge3D, NavMesh3D, NavPathResult3D, NavPathStatus3D, NavQueryOptions3D};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -13,6 +13,7 @@ pub struct ScriptAgentStatus3D {
     pub destination: Option<[f32; 3]>,
     pub waypoint_count: u32,
     pub current_waypoint_index: u32,
+    pub avoidance: NavAvoidanceSettings3D,
 }
 
 #[derive(Default)]
@@ -60,15 +61,50 @@ fn state_name(state: AgentState) -> &'static str {
     }
 }
 
-pub(crate) fn handles(op: &str) -> bool { matches!(op, "findPath3D" | "getAgentStatus" | "setDestination" | "stopAgent" | "setNavObstacleCarving") }
+fn avoidance_settings(priority: Option<f64>, prediction_time: Option<f64>, neighbor_limit: Option<f64>) -> Result<NavAvoidanceSettings3D, &'static str> {
+    let mut settings = NavAvoidanceSettings3D::default();
+    if let Some(value) = priority {
+        if value.fract() != 0.0 || !(0.0..=f64::from(NavAvoidanceSettings3D::MAX_PRIORITY)).contains(&value) { return Err("priority must be an integer from 0 to 100"); }
+        settings.priority = value as u8;
+    }
+    if let Some(value) = prediction_time {
+        if !(0.1..=10.0).contains(&value) { return Err("predictionTime must be from 0.1 to 10 seconds"); }
+        settings.prediction_time = value as f32;
+    }
+    if let Some(value) = neighbor_limit {
+        let limits = NavAvoidanceSettings3D::NEIGHBOR_LIMIT;
+        if value.fract() != 0.0 || !(f64::from(*limits.start())..=f64::from(*limits.end())).contains(&value) { return Err("neighborLimit must be an integer from 1 to 256 or null"); }
+        settings.neighbor_limit = Some(value as u16);
+    }
+    Ok(settings)
+}
+
+pub(crate) fn handles(op: &str) -> bool {
+    matches!(op, "findPath3D" | "getAgentStatus" | "setDestination" | "stopAgent" | "setNavObstacleCarving" | "setAgentAvoidance")
+        || (cfg!(not(target_arch = "wasm32")) && matches!(op, "getAgentAreaMask" | "getAgentAreaCost" | "setAgentAreaMask" | "setAgentAreaCost"))
+}
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn is_write(op: &str) -> bool { matches!(op, "setDestination" | "stopAgent" | "setNavObstacleCarving") }
+pub(crate) fn is_write(op: &str) -> bool { matches!(op, "setDestination" | "stopAgent" | "setNavObstacleCarving" | "setAgentAvoidance" | "setAgentAreaMask" | "setAgentAreaCost") }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod native {
     use super::*;
     use crate::{ScriptRuntimeCommand, host_api::{Invocation, StagedOp, array, finite_vector, parse_target}};
-    use rquickjs::{Array, Ctx, Exception, Object, Value};
+    use rquickjs::{Array, Ctx, Exception, IntoJs, Object, Value};
+
+    fn area_id<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<u8> {
+        let value = value.as_number().ok_or_else(|| Exception::throw_type(ctx, "expected a numeric navigation area ID"))?;
+        if value.fract() != 0.0 || !(0.0..me_nav::NAV_AREA_COUNT_3D as f64).contains(&value) {
+            return Err(Exception::throw_range(ctx, "navigation area ID must be an integer from 0 to 31"));
+        }
+        Ok(value as u8)
+    }
+
+    fn area_cost<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<f32> {
+        let cost = value.as_number().ok_or_else(|| Exception::throw_type(ctx, "expected a numeric navigation area cost"))? as f32;
+        if !cost.is_finite() || cost <= 0.0 { return Err(Exception::throw_range(ctx, "navigation area cost must be a positive finite float")); }
+        Ok(cost)
+    }
 
     fn options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<NavQueryOptions3D> {
         let mut options = NavQueryOptions3D::default();
@@ -86,6 +122,17 @@ pub(super) mod native {
         Ok(options)
     }
 
+    fn avoidance<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<NavAvoidanceSettings3D> {
+        let object = value.into_object().filter(|obj| !obj.as_value().is_array()).ok_or_else(|| Exception::throw_type(ctx, "expected agent avoidance settings"))?;
+        let number = |key, nullable| {
+            let value: Value = object.get(key)?;
+            if value.is_undefined() || (nullable && value.is_null()) { return Ok(None); }
+            value.as_number().map(Some).ok_or_else(|| Exception::throw_type(ctx, "expected a numeric avoidance setting"))
+        };
+        avoidance_settings(number("priority", false)?, number("predictionTime", false)?, number("neighborLimit", true)?)
+            .map_err(|message| Exception::throw_range(ctx, message))
+    }
+
     fn status_value<'js>(ctx: &Ctx<'js>, status: ScriptAgentStatus3D) -> rquickjs::Result<Value<'js>> {
         let object = Object::new(ctx.clone())?;
         object.set("enabled", status.enabled)?;
@@ -98,6 +145,11 @@ pub(super) mod native {
         object.set("destination", status.destination.map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| array(ctx, value).map(Array::into_value))?)?;
         object.set("waypointCount", status.waypoint_count)?;
         object.set("currentWaypointIndex", status.current_waypoint_index)?;
+        let avoidance = Object::new(ctx.clone())?;
+        avoidance.set("priority", status.avoidance.priority)?;
+        avoidance.set("predictionTime", status.avoidance.prediction_time)?;
+        avoidance.set("neighborLimit", status.avoidance.neighbor_limit.map_or_else(|| Ok(Value::new_null(ctx.clone())), |limit| rquickjs::IntoJs::into_js(limit, ctx))?)?;
+        object.set("avoidance", avoidance)?;
         Ok(object.into_value())
     }
 
@@ -136,6 +188,12 @@ pub(super) mod native {
         if op == "getAgentStatus" {
             return target?.and_then(|target| snapshot.entities.get(&target)?.nav_agent).map_or_else(|| Ok(Value::new_null(ctx.clone())), |status| status_value(ctx, status));
         }
+        if matches!(op, "getAgentAreaMask" | "getAgentAreaCost") {
+            let filter = target?.and_then(|target| snapshot.entities.get(&target)?.nav_agent_area_filter.as_deref());
+            if op == "getAgentAreaMask" { return filter.map_or_else(|| Ok(Value::new_null(ctx.clone())), |filter| f64::from(filter.area_mask()).into_js(ctx)); }
+            let area = area_id(ctx, b)?;
+            return filter.and_then(|filter| filter.area_cost(area)).map_or_else(|| Ok(Value::new_null(ctx.clone())), |cost| cost.into_js(ctx));
+        }
         // Decode JS values before borrowing the invocation. Accessors may call the host again.
         let parsed = (|| {
             let target = target?;
@@ -143,6 +201,12 @@ pub(super) mod native {
                 ScriptRuntimeCommand::SetAgentDestination3D { goal: finite_vector(ctx, b, "expected a finite goal vector")?, options: options(ctx, extra)? }
             } else if op == "setNavObstacleCarving" {
                 ScriptRuntimeCommand::SetNavObstacleCarving(b.as_bool().ok_or_else(|| Exception::throw_type(ctx, "carving must be boolean"))?)
+            } else if op == "setAgentAvoidance" {
+                ScriptRuntimeCommand::SetAgentAvoidance3D(avoidance(ctx, b)?)
+            } else if op == "setAgentAreaMask" {
+                ScriptRuntimeCommand::SetAgentAreaMask3D(crate::physics_3d::unsigned_mask(ctx, b)?)
+            } else if op == "setAgentAreaCost" {
+                ScriptRuntimeCommand::SetAgentAreaCost3D { area: area_id(ctx, b)?, cost: area_cost(ctx, extra)? }
             } else { ScriptRuntimeCommand::StopAgent3D };
             Ok::<_, rquickjs::Error>(target.map(|entity| StagedOp::Runtime(entity, command)))
         })();
@@ -176,6 +240,16 @@ pub(crate) mod web {
         Ok(options)
     }
 
+    fn avoidance(value: &JsValue) -> JsResult<NavAvoidanceSettings3D> {
+        if value.is_null() || !value.is_object() || Array::is_array(value) { return Err(type_error("expected agent avoidance settings")); }
+        let field = |key, nullable| {
+            let value = get(value, key)?;
+            if value.is_undefined() || (nullable && value.is_null()) { return Ok(None); }
+            value.as_f64().map(Some).ok_or_else(|| type_error("expected a numeric avoidance setting"))
+        };
+        avoidance_settings(field("priority", false)?, field("predictionTime", false)?, field("neighborLimit", true)?).map_err(range_error)
+    }
+
     pub(crate) fn dispatch(current: &std::cell::RefCell<Option<Invocation>>, snapshot: &NavigationSnapshot, default: Option<Entity>,
         op: &str, [a, b, extra]: [&JsValue; 3]) -> JsResult<JsValue> {
         if op == "findPath3D" {
@@ -200,7 +274,10 @@ pub(crate) mod web {
                 ("pathStatus", agent.path_status.map_or(JsValue::NULL, |status| status_name(status).into())), ("hasPath", agent.has_path.into()),
                 ("velocity", array(agent.velocity)), ("speed", agent.speed.into()), ("remainingDistance", agent.remaining_distance.into()),
                 ("destination", agent.destination.map_or(JsValue::NULL, array)), ("waypointCount", agent.waypoint_count.into()),
-                ("currentWaypointIndex", agent.current_waypoint_index.into()),
+                ("currentWaypointIndex", agent.current_waypoint_index.into()), ("avoidance", object([
+                    ("priority", agent.avoidance.priority.into()), ("predictionTime", agent.avoidance.prediction_time.into()),
+                    ("neighborLimit", agent.avoidance.neighbor_limit.map_or(JsValue::NULL, JsValue::from)),
+                ])?),
             ]);
         }
         let parsed = (|| {
@@ -209,6 +286,8 @@ pub(crate) mod web {
                 ScriptRuntimeCommand::SetAgentDestination3D { goal: vector(b)?, options: options(extra)? }
             } else if op == "setNavObstacleCarving" {
                 ScriptRuntimeCommand::SetNavObstacleCarving(boolean(b)?)
+            } else if op == "setAgentAvoidance" {
+                ScriptRuntimeCommand::SetAgentAvoidance3D(avoidance(b)?)
             } else { ScriptRuntimeCommand::StopAgent3D };
             Ok::<_, JsValue>(target.map(|entity| StagedOp::Runtime(entity, command)))
         })();

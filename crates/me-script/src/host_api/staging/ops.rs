@@ -16,6 +16,8 @@ pub(crate) enum StagedOp {
     AndroidPermissionRequest(String),
     #[cfg(not(target_arch = "wasm32"))]
     FramePacing(me_project::frame_pacing::ProjectFramePacing),
+    #[cfg(not(target_arch = "wasm32"))]
+    QualityLevel(usize),
     Mail(crate::mailbox::Command, crate::mailbox::CallbackScope, Option<crate::mailbox::CallbackChange>),
     TimeScale(f32),
     EmitParticles2D(Entity, me_vfx::ParticleScriptEmitTarget2D, u32),
@@ -56,7 +58,7 @@ impl StagedOp {
     pub(in crate::host_api) fn target(&self) -> Option<Entity> {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
-            Self::AndroidPermissionRequest(_) | Self::FramePacing(_) => None,
+            Self::AndroidPermissionRequest(_) | Self::FramePacing(_) | Self::QualityLevel(_) => None,
             Self::MoveSibling(command) => Some(command.target),
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(entity, _) => Some(*entity),
@@ -82,6 +84,8 @@ impl StagedOp {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Self::FramePacing(_) => unreachable!("frame pacing writes update the callback snapshot"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::QualityLevel(_) => unreachable!("quality level writes update the callback snapshot"),
             Self::Mail(command, scope, change) => {
                 use crate::mailbox::{CallbackChange, Mailbox};
                 if world.get_resource_mut::<Mailbox>().is_some_and(|mut mailbox| mailbox.commit(command))
@@ -193,6 +197,9 @@ impl StagedOp {
                 ScriptRuntimeCommand::GamepadVibration(command) => {
                     if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.queue_gamepad_vibration(command); }
                 }
+                ScriptRuntimeCommand::GizmoLine(line) => {
+                    if let Some(mut gizmos) = world.get_resource_mut::<crate::ScriptSceneGizmos>() { gizmos.push(line); }
+                }
                 ScriptRuntimeCommand::ConsumeCanvasInput => {
                     if let Some(mut claim) = world.get_resource_mut::<ScriptCanvasInputClaim>() { claim.0 = true; }
                 }
@@ -203,10 +210,23 @@ impl StagedOp {
                         else { snapshot.hinge_joint_3d = adapter.get_hinge_joint_3d(world, entity).map(Box::new); }
                     }
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                command @ (ScriptRuntimeCommand::JointBody2D { fixed, .. } | ScriptRuntimeCommand::JointCollision2D { fixed, .. }) => {
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot {
+                        if fixed { snapshot.fixed_joint = adapter.get_fixed_joint_2d(world, entity).map(Box::new); }
+                        else { snapshot.hinge_joint = adapter.get_hinge_joint_2d(world, entity).map(Box::new); }
+                    }
+                }
                 #[cfg(feature = "navigation")]
-                command @ (ScriptRuntimeCommand::SetAgentDestination3D { .. } | ScriptRuntimeCommand::StopAgent3D) => {
+                command @ (ScriptRuntimeCommand::SetAgentDestination3D { .. } | ScriptRuntimeCommand::SetAgentAvoidance3D(_) | ScriptRuntimeCommand::StopAgent3D) => {
                     adapter.apply_runtime_command(world, entity, command);
                     if let Some(snapshot) = snapshot { snapshot.nav_agent = adapter.navigation_agent(world, entity); }
+                }
+                #[cfg(all(feature = "navigation", not(target_arch = "wasm32")))]
+                command @ (ScriptRuntimeCommand::SetAgentAreaMask3D(_) | ScriptRuntimeCommand::SetAgentAreaCost3D { .. }) => {
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot { snapshot.nav_agent_area_filter = adapter.navigation_agent_area_filter(world, entity).map(Box::new); }
                 }
                 #[cfg(not(feature = "navigation"))]
                 command @ ScriptRuntimeCommand::StopAgent3D => {
@@ -215,10 +235,12 @@ impl StagedOp {
                 }
                 command => {
                     use ScriptRuntimeCommand::*;
-                    let refresh_motion = matches!(command, BodyVelocity2D(_) | BodyFrozen2D(_));
+                    let refresh_motion = matches!(command, BodyVelocity2D(_) | BodyFrozen2D(_) | AddImpulse2D(_));
                     let refresh_fixed = matches!(command, FixedJointEnabled(_) | FixedJointConnectedBody(_));
                     let refresh_mask = matches!(command, CollisionMask3D(_));
                     let refresh_image_color = matches!(command, ImageColor(_));
+                    let refresh_button = matches!(command, ButtonInteractable(_));
+                    let refresh_mesh_renderer = matches!(command, MeshRendererEnabled(_));
                     let refresh_text_color = matches!(command, TextColor(_));
                     let refresh_animation = matches!(command, ReplayAnimation | ReplayAnimationTracked(_));
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
@@ -230,6 +252,8 @@ impl StagedOp {
                     if let Some(snapshot) = snapshot {
                         if refresh_mask { snapshot.collision_mask_3d = adapter.get_collision_mask_3d(world, entity); }
                         if refresh_image_color { snapshot.image_color = adapter.get_image_color(world, entity); }
+                        if refresh_button { snapshot.button_interactable = adapter.get_button_interactable(world, entity); }
+                        if refresh_mesh_renderer { snapshot.mesh_renderer_enabled = adapter.get_mesh_renderer_enabled(world, entity); }
                         if refresh_text_color { snapshot.text_color = adapter.get_text_color(world, entity); }
                         if refresh_animation { snapshot.animation = adapter.get_animation_run(world, entity); }
                         if refresh_motion { snapshot.body_motion = adapter.get_body_motion_2d(world, entity); }

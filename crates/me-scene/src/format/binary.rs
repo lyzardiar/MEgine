@@ -9,9 +9,11 @@ use std::path::Path;
 pub mod preview;
 #[cfg(test)]
 mod mesh_textures_tests;
+#[cfg(all(test, feature = "ron-format"))]
+mod render_target_layers_3d_tests;
 pub use preview::{BinaryPreviewNode, read_binary_scene_preview};
 
-pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCEN102";
+pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCEN104";
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
     let output = encode_scene_bin(scene)?;
@@ -119,6 +121,8 @@ fn binary_decoder_rejects_legacy_versions() {
         (b"MSCENE99".as_slice(), 99),
         (b"MSCEN100".as_slice(), 100),
         (b"MSCEN101".as_slice(), 101),
+        (b"MSCEN102".as_slice(), 102),
+        (b"MSCEN103".as_slice(), 103),
     ] {
         assert!(matches!(
             decode_scene_bin(bytes),

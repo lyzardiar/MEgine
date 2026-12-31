@@ -5,19 +5,20 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug)]
 #[repr(usize)]
-pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy, SliderChanged, ToggleChanged, DropdownChanged, TriggerEnter2D, CanvasAction, CanvasInput, CollisionEnter3D, CollisionExit3D, TriggerEnter3D, TriggerExit3D, CanvasLinkClick, BeginDrag, Drag, EndDrag, DragCancel, DropEnter, DropOver, DropExit, Drop, CanvasDragAction, VirtualRowBind, VirtualRowRecycle, VirtualRowClick, VirtualRowValueChanged, Event, Timer }
+pub(crate) enum Hook { Awake, Enable, Start, FixedUpdate, Update, Click, Disable, Destroy, SliderChanged, ToggleChanged, DropdownChanged, TriggerEnter2D, CanvasAction, CanvasInput, CollisionEnter3D, CollisionExit3D, TriggerEnter3D, TriggerExit3D, CanvasLinkClick, BeginDrag, Drag, EndDrag, DragCancel, DropEnter, DropOver, DropExit, Drop, CanvasDragAction, VirtualRowBind, VirtualRowRecycle, VirtualRowClick, VirtualRowValueChanged, Event, Timer, CollisionEnter2D, CollisionExit2D, TriggerExit2D }
 
 impl Hook {
-    pub const ALL: [Self; 34] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy,
+    pub const ALL: [Self; 37] = [Self::Awake, Self::Enable, Self::Start, Self::FixedUpdate, Self::Update, Self::Click, Self::Disable, Self::Destroy,
         Self::SliderChanged, Self::ToggleChanged, Self::DropdownChanged, Self::TriggerEnter2D, Self::CanvasAction, Self::CanvasInput, Self::CollisionEnter3D, Self::CollisionExit3D, Self::TriggerEnter3D, Self::TriggerExit3D, Self::CanvasLinkClick,
         Self::BeginDrag, Self::Drag, Self::EndDrag, Self::DragCancel, Self::DropEnter, Self::DropOver, Self::DropExit, Self::Drop, Self::CanvasDragAction,
-        Self::VirtualRowBind, Self::VirtualRowRecycle, Self::VirtualRowClick, Self::VirtualRowValueChanged, Self::Event, Self::Timer];
+        Self::VirtualRowBind, Self::VirtualRowRecycle, Self::VirtualRowClick, Self::VirtualRowValueChanged, Self::Event, Self::Timer, Self::CollisionEnter2D, Self::CollisionExit2D, Self::TriggerExit2D];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Awake => "onAwake", Self::Enable => "onEnable", Self::Start => "onStart", Self::FixedUpdate => "onFixedUpdate",
             Self::Update => "onUpdate", Self::Click => "onCanvasClick", Self::Disable => "onDisable", Self::Destroy => "onDestroy",
             Self::SliderChanged => "onSliderChanged", Self::ToggleChanged => "onToggleChanged", Self::DropdownChanged => "onDropdownChanged",
+            Self::CollisionEnter2D => "onCollisionEnter2D", Self::CollisionExit2D => "onCollisionExit2D", Self::TriggerExit2D => "onTriggerExit2D",
             Self::TriggerEnter2D => "onTriggerEnter2D", Self::CanvasAction => "onCanvasAction", Self::CanvasInput => "onCanvasInput",
             Self::CollisionEnter3D => "onCollisionEnter3D", Self::CollisionExit3D => "onCollisionExit3D",
             Self::TriggerEnter3D => "onTriggerEnter3D", Self::TriggerExit3D => "onTriggerExit3D",
@@ -115,7 +116,7 @@ pub(crate) enum SlotArgs<'a> {
     Canvas(&'a CanvasControlValue),
     #[cfg(not(target_arch = "wasm32"))]
     VirtualRow(&'a crate::virtual_list_api::ScriptVirtualRowIdentity, crate::virtual_list_api::VirtualListRowEvent<'a>),
-    TriggerEnter2D(Entity, Entity),
+    Physics2D(crate::ScriptPhysicsEvent2D),
     Physics3D(ScriptPhysicsEvent3D, usize),
     CanvasAction(&'a str, Entity, u32),
     CanvasTrigger { function: &'a str, event: &'a crate::CanvasTriggerEvent, entered: &'a std::cell::Cell<bool> },
@@ -147,7 +148,12 @@ impl<'a> SlotArgs<'a> {
             Self::Timer(..) => Hook::Timer,
             Self::Asset(_) | Self::TimerCallback(_) => return None,
             Self::LinkClick { function: None, .. } => Hook::CanvasLinkClick,
-            Self::TriggerEnter2D(..) => Hook::TriggerEnter2D,
+            Self::Physics2D(event) => match event {
+                crate::ScriptPhysicsEvent2D::Collision { entered: true, .. } => Hook::CollisionEnter2D,
+                crate::ScriptPhysicsEvent2D::Collision { entered: false, .. } => Hook::CollisionExit2D,
+                crate::ScriptPhysicsEvent2D::Trigger { entered: true, .. } => Hook::TriggerEnter2D,
+                crate::ScriptPhysicsEvent2D::Trigger { entered: false, .. } => Hook::TriggerExit2D,
+            },
             Self::Physics3D(event, _) => match (event, event.kind()) {
                 (ScriptPhysicsEvent3D::Collision { .. }, ScriptPhysicsEventKind3D::Enter) => Hook::CollisionEnter3D,
                 (ScriptPhysicsEvent3D::Collision { .. }, ScriptPhysicsEventKind3D::Exit) => Hook::CollisionExit3D,

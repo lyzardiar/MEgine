@@ -105,7 +105,14 @@ fn bool_option(options: &JsValue, key: &str, default: bool) -> JsResult<bool> {
     if value.is_undefined() { Ok(default) } else { boolean(&value) }
 }
 
-fn query_filter(options: &JsValue, owner: Option<Entity>, strict_entity: bool) -> JsResult<(bool, bool, u32, Option<Entity>)> {
+pub(crate) fn entity_world_matches(target: &JsValue) -> JsResult<bool> {
+    if !target.is_object() { return Ok(true); }
+    let stamp = get(target, "__meWorld")?;
+    if stamp.is_undefined() { return Ok(valid_entity_world(None)); }
+    Ok(stamp.as_string().is_some_and(|stamp| valid_entity_world(Some(&stamp))))
+}
+
+pub(crate) fn query_filter(options: &JsValue, owner: Option<Entity>, strict_entity: bool) -> JsResult<(bool, bool, u32, Option<Entity>)> {
     if options.is_undefined() { return Ok((false, true, u32::MAX, None)); }
     if !options.is_object() { return Err(type_error("expected query options")); }
     let include_sensors = bool_option(options, "includeSensors", false)?;
@@ -116,6 +123,7 @@ fn query_filter(options: &JsValue, owner: Option<Entity>, strict_entity: bool) -
         checked_mask(mask).ok_or_else(|| range_error("mask must be an integer from 0 to 4294967295"))?
     };
     let exclude_entity = get(options, "excludeEntity")?;
+    if strict_entity && !entity_world_matches(&exclude_entity)? { return Err(type_error("entity belongs to another world")); }
     let requested = parse_entity(&exclude_entity, None)?;
     if strict_entity && !exclude_entity.is_undefined() && !exclude_entity.is_null() && requested.is_none() {
         return Err(type_error("invalid entity reference"));

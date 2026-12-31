@@ -153,7 +153,7 @@ impl PlaySession {
             let origin = slot_origin(world, adapter.as_ref(), slot.key, path);
             (slot.key, TrackedSlot {
                 assignment: (slot.slot.script_guid, slot.slot.script_path.clone()), enabled: slot.slot.enabled, origin,
-                execution_priority: slot.slot.execution_priority,
+                execution_priority: self.execution_order.priority(&slot.slot, path),
                 status: super::ScriptSlotStatus { generation, awake_called: slot.active, currently_enabled: slot.active, start_called: slot.active, ..Default::default() },
                 instance: Some((staged.behavior, staged.instance)), fields: staged.fields, warnings: Vec::new(),
             })

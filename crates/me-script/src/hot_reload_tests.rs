@@ -107,6 +107,39 @@ fn hr_character_controller_lookup_uses_only_live_callbacks() {
 }
 
 #[test]
+fn quickjs_memory_limits_sampling_and_resets_on_replay() {
+    use std::time::{Duration, Instant};
+
+    let project = Project::new();
+    let options = || ScriptSessionOptions::editor(project.root(), None).with_adapter(TestAdapter);
+    let mut app = app();
+    begin_play_session(&mut app.world, options()).unwrap();
+    let start = Instant::now();
+    let sample = |app: &App, ms| app.world.non_send::<ScriptHost>().sample_quickjs_memory(start + Duration::from_millis(ms));
+    assert_eq!(sample(&app, 0), QuickJsMemorySample::default());
+    assert!(!app.world.non_send::<ScriptHost>().vm.is_initialized());
+
+    app.world.non_send_mut::<ScriptHost>().load_module("globalThis.memoryProbe = new ArrayBuffer(4 * 1024 * 1024);").unwrap();
+    assert_eq!(sample(&app, 249), QuickJsMemorySample::default());
+    let allocated = sample(&app, 250);
+    assert_eq!(allocated.runtime_count, 1);
+    assert!(allocated.allocated_bytes >= 4 * 1024 * 1024 && allocated.object_count > 0);
+    assert_eq!(allocated.peak_allocated_bytes, allocated.allocated_bytes);
+
+    app.world.non_send::<ScriptHost>().vm.eval_named("delete globalThis.memoryProbe;", "mengine:memory-probe").unwrap();
+    assert_eq!(sample(&app, 499), allocated);
+    let released = sample(&app, 500);
+    assert!(released.allocated_bytes < allocated.allocated_bytes);
+    assert_eq!(released.peak_allocated_bytes, allocated.peak_allocated_bytes);
+
+    end_play_session(&mut app.world);
+    assert_eq!(sample(&app, 500), QuickJsMemorySample::default());
+    assert!(app.world.non_send::<ScriptHost>().quickjs_memory.get().is_none());
+    begin_play_session(&mut app.world, options()).unwrap();
+    assert_eq!(sample(&app, 500), QuickJsMemorySample::default());
+}
+
+#[test]
 fn hr_fixed_boundary_transaction_and_event_dispatch() {
     let project = Project::new();
     project.write("A.js", A);
@@ -128,10 +161,18 @@ fn hr_fixed_boundary_transaction_and_event_dispatch() {
     assert_eq!(x(&app.world, a), 2.0);
     assert!(!project.root().join("Library/Cache/scripts").exists(), "initial TypeScript graph compiled twice");
     assert!(trace(&mut app.world).iter().any(|line| line == "A:fixed:1:2:2:2:7"));
+    let now = std::time::Instant::now();
+    let memory = |app: &App| app.world.non_send::<ScriptHost>().sample_quickjs_memory(now);
+    let vm = &app.world.non_send::<ScriptHost>().vm;
+    vm.eval_named("globalThis.memoryProbe = new ArrayBuffer(4 * 1024 * 1024);", "mengine:memory-probe").unwrap();
+    let initial_memory = memory(&app);
+    assert_eq!(initial_memory.runtime_count, 1);
+    vm.eval_named("delete globalThis.memoryProbe;", "mengine:memory-probe").unwrap();
 
     project.write("step.ts", "export const step: number = 10;");
     observe(&mut app, false);
     assert!(matches!(script_reload_status(&app.world)[0].state, ScriptReloadState::Pending(ScriptReloadPendingReason::FixedStep)));
+    assert_eq!(memory(&app), initial_memory);
     app.tick_fixed_once();
     event(&mut app.world, a, 3, 1);
     assert_eq!(x(&app.world, a), 12.0);
@@ -139,6 +180,10 @@ fn hr_fixed_boundary_transaction_and_event_dispatch() {
     let receipt = &script_reload_status(&app.world)[0];
     assert_eq!(receipt.slots.iter().map(|slot| (slot.slot.entity, slot.generation, slot.active)).collect::<Vec<_>>(), [(a, 1, true), (b, 1, true), (inactive, 1, false)]);
     let ScriptReloadState::Applied { generation: 1, recovered: false, retirement_faults } = &receipt.state else { panic!("{:?}", receipt.state); };
+    let reloaded_memory = memory(&app);
+    assert_eq!(reloaded_memory.runtime_count, 2);
+    assert!(reloaded_memory.allocated_bytes < initial_memory.allocated_bytes);
+    assert_eq!(reloaded_memory.peak_allocated_bytes, reloaded_memory.allocated_bytes);
     assert_eq!(retirement_faults.iter().map(|fault| (fault.slot.unwrap().entity, fault.stage)).collect::<Vec<_>>(), [
         (b, ScriptReloadStage::RetireDisable), (b, ScriptReloadStage::RetireDestroy), (a, ScriptReloadStage::RetireDisable), (a, ScriptReloadStage::RetireDestroy),
     ]);
@@ -153,6 +198,7 @@ fn hr_fixed_boundary_transaction_and_event_dispatch() {
     app.tick_fixed_once();
     let syntax = stage(&mut app, ScriptReloadStage::Source, b);
     let ScriptReloadState::Rejected(failure) = syntax.state else { unreachable!() };
+    assert_eq!(memory(&app), reloaded_memory);
     assert_eq!(failure.fault.location.as_ref().map(|loc| (loc.script_path.as_str(), loc.line)), Some(("B.ts", 1)));
     assert_eq!(x(&app.world, a), 22.0);
     assert!(trace(&mut app.world).iter().any(|line| line == "A:fixed:10:4:2:2:7"));

@@ -23,6 +23,8 @@ pub mod localization_api;
 pub mod android_permission_api;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod frame_pacing_api;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod quality_api;
 pub mod codegen;
 pub const BEHAVIOUR_SDK_MODULE: &str = "@mengine/sdk";
 #[cfg(not(target_arch = "wasm32"))]
@@ -54,6 +56,8 @@ mod image_fill;
 mod image_sprite;
 mod physics_2d;
 mod physics_3d;
+#[cfg(not(target_arch = "wasm32"))]
+mod joints_2d_host;
 mod lifecycle;
 mod mailbox;
 #[cfg(not(target_arch = "wasm32"))]
@@ -103,11 +107,12 @@ pub use diagnostics::{ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, S
 #[cfg(not(target_arch = "wasm32"))]
 pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook};
 pub use host_api::{NoScriptHostAdapter, ScriptFixedRect, ScriptHostAdapter, ScriptOneWaySupport2D, ScriptSnapshotAccess};
-pub use host_api::PreparedScriptPrefab;
+pub use host_api::{PreparedScriptPrefab, ScriptEntityCreate, ScriptRuntimeComponent};
 pub use camera_follow::ScriptCameraFollowCommand;
 pub use image_fill::{ScriptImageFillPatch, ScriptImageFillState};
 pub use image_sprite::ScriptImageSprite;
 pub use physics_2d::{ScriptBoxCastHit2D, ScriptBoxCastQuery2D, ScriptCapsuleAxis2D, ScriptCapsuleCastHit2D, ScriptCapsuleCastQuery2D, ScriptColliderDistance2D, ScriptColliderDistanceRef2D, ScriptCapsuleOverlapHit2D, ScriptCapsuleOverlapQuery2D, ScriptColliderSlot2D, ScriptOverlapPointQuery2D};
+pub use physics_2d::{ScriptPhysicsEvent2D, ScriptPhysicsEventCursor2D, ScriptQueryFilter2D, ScriptRayHit2D, ScriptRayQuery2D};
 mod contacts_2d;
 pub use contacts_2d::{ScriptContactPoint2D, ScriptContactQuery2D};
 pub use physics_3d::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptPhysicsEventKind3D, ScriptRayHit3D, ScriptRayQuery3D};
@@ -115,7 +120,7 @@ pub use physics_3d::{ScriptCapsuleAxis3D, ScriptCharacterMovement3D, ScriptOverl
 pub use lifecycle::ScriptSlotStatus;
 pub use loader::{LoadedScriptModule, ScriptSourceLoader};
 #[cfg(not(target_arch = "wasm32"))]
-pub use loader::{CachedTsTranspileLoader, RawJsSourceLoader};
+pub use loader::{CachedTsTranspileLoader, RawJsSourceLoader, visit_script_imports};
 #[cfg(not(target_arch = "wasm32"))]
 pub use loader::revision as source_revision;
 pub use model::{MAX_SCRIPT_LIST_LEN, ScriptAssetItem, ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
@@ -125,15 +130,19 @@ mod navigation_api;
 #[path = "navigation_api_stub.rs"]
 mod navigation_api;
 pub use navigation_api::ScriptAgentStatus3D;
+mod navigation_2d;
+pub use navigation_2d::{ScriptNavPathQuery2D, ScriptNavPathResult2D, ScriptNavPathStatus2D};
 mod device_input;
 pub use device_input::{GamepadVibration, ScriptPointerInput, ScriptTouch, ScriptTouchGesture, ScriptTouchInput, ScriptTouchPhase};
 pub use runtime_api::{ScriptAnimationRun, ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRagdollBone, ScriptRuntimeCommand};
+mod scene_gizmos;
+pub use scene_gizmos::{ScriptGizmoLine, ScriptSceneGizmos};
 pub use runtime_api::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 #[cfg(not(target_arch = "wasm32"))]
-pub use runtime_api::{ScriptVoice, ScriptVoiceAction, ScriptVoiceState};
+pub use runtime_api::{ScriptMixerEffect, ScriptVoice, ScriptVoiceAction, ScriptVoiceOcclusion, ScriptVoiceSpatial, ScriptVoiceState};
 mod joints_3d_host;
 pub use joints_3d_host::{ScriptFixedJoint3D, ScriptHingeJoint3D, ScriptJoint3DCommand, ScriptJoint3DState};
-pub use schema::{ScriptComponentType, ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};
+pub use schema::{ScriptComponentType, ScriptFieldInspector, ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};
 #[cfg(not(target_arch = "wasm32"))]
 pub use schema::{ScriptSchemaCache, query_script_schema};
 mod drag_drop;
@@ -145,7 +154,7 @@ pub use session::{activate_scene_entities, destroy_scene_entities};
 pub use sourcemap::{SourceMapError, SourceMapV3};
 #[cfg(not(target_arch = "wasm32"))]
 pub use vm::QuickJsVm;
-pub use vm_contract::{ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
+pub use vm_contract::{QuickJsMemorySample, ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
 #[cfg(not(target_arch = "wasm32"))]
 pub type PlatformScriptVm = QuickJsVm;
 #[cfg(target_arch = "wasm32")]
@@ -156,6 +165,16 @@ pub use watcher::ScriptWatcher;
 use me_app::{App, Plugin, Stage, Time};
 use me_ecs::{Entity, IntoScheduleConfigs, World, bevy_ecs::schedule::SystemSet};
 use session::{ScriptDiagnostics, with_host};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{cell::Cell, time::{Duration, Instant}};
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+struct CachedQuickJsMemory {
+    sampled_at: Instant,
+    generations: (u64, u64),
+    sample: QuickJsMemorySample,
+}
 
 /// Non-Send script runtime host stored on the main simulation thread.
 pub struct ScriptHost {
@@ -163,6 +182,8 @@ pub struct ScriptHost {
     pub(crate) session: Option<lifecycle::PlaySession>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) hot_reload: Option<hot_reload::PlayHotReload>,
+    #[cfg(not(target_arch = "wasm32"))]
+    quickjs_memory: Cell<Option<CachedQuickJsMemory>>,
     pub vm: PlatformScriptVm,
     pub last_metrics: ScriptTickMetrics,
     pub enabled: bool,
@@ -180,6 +201,8 @@ impl ScriptHost {
             session: None, vm, last_metrics: ScriptTickMetrics::default(),
             #[cfg(not(target_arch = "wasm32"))]
             hot_reload: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            quickjs_memory: Cell::new(None),
             enabled: false, diagnostics: ScriptDiagnostics::default(), mode: ScriptSessionMode::Editor,
         })
     }
@@ -194,6 +217,23 @@ impl ScriptHost {
         self.vm.reload_module(source)?;
         self.enabled = true;
         Ok(())
+    }
+
+    /// Sample outside JS callbacks. Changes to a published generation start a new observed peak.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn sample_quickjs_memory(&self, now: Instant) -> QuickJsMemorySample {
+        if !self.enabled { return QuickJsMemorySample::default(); }
+        let generations = (self.vm.reload_generation(), self.hot_reload.as_ref().map_or(0, hot_reload::PlayHotReload::generation));
+        let previous = self.quickjs_memory.get().filter(|entry| entry.generations == generations);
+        if let Some(entry) = previous && now.saturating_duration_since(entry.sampled_at) < Duration::from_millis(250) {
+            return entry.sample;
+        }
+        let mut sample = QuickJsMemorySample::default();
+        self.vm.accumulate_memory_sample(&mut sample);
+        if let Some(session) = &self.session { session.accumulate_memory_sample(&mut sample); }
+        sample.peak_allocated_bytes = previous.map_or(0, |entry| entry.sample.peak_allocated_bytes).max(sample.allocated_bytes);
+        self.quickjs_memory.set(Some(CachedQuickJsMemory { sampled_at: now, generations, sample }));
+        sample
     }
 
     pub fn slot_status(&self, entity: Entity, slot_id: u32) -> Option<&ScriptSlotStatus> {

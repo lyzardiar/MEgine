@@ -131,6 +131,40 @@ struct TileCollisionCache {
     outlines: Option<Outlines>,
 }
 
+#[cfg(feature = "physics-2d")]
+pub(crate) struct NavigationSolidLayer<'a> {
+    geometry: me_ecs::tilemap::GridGeometry2D,
+    offset: me_base::Vec2,
+    chunks: &'a HashMap<ChunkCoord, SourceChunk>,
+}
+
+#[cfg(feature = "physics-2d")]
+impl NavigationSolidLayer<'_> {
+    pub(crate) fn contains(&self, point: me_base::Vec2) -> bool {
+        let point = (point - self.offset).extend(self.geometry.world_z());
+        self.geometry.world_to_cell(point).and_then(CellCoord::split).is_some_and(|(chunk, index)| {
+            self.chunks.get(&chunk).is_some_and(|source| source.representable && source.solid[usize::from(index)])
+        })
+    }
+}
+
+#[cfg(feature = "physics-2d")]
+pub(crate) fn navigation_solid_layers<'a>(world: &'a World, grid: Entity, accepts: impl Fn(Entity, ChunkCoord) -> bool, budget: &mut usize) -> Option<Vec<NavigationSolidLayer<'a>>> {
+    let Some(assets) = world.get_resource::<TilePhysicsAssets>() else { return Some(Vec::new()); };
+    *budget = budget.checked_sub(assets.layers.len())?;
+    Some(assets.layers.iter().filter_map(|(&entity, layer)| {
+        if layer.mode.is_none() || world.get::<ParentEntity>(entity)?.0 != grid { return None; }
+        let (&chunk, _) = world.get::<ComputedTileColliderChunks2D>(entity)?.chunks.first_key_value()?;
+        if !accepts(entity, chunk) { return None; }
+        let config = world.get::<TilemapCollider2D>(entity)?;
+        if !config.enabled || config.is_sensor || !world.get::<Tilemap>(entity)?.enabled { return None; }
+        let geometry = layer.grid.geometry(layer.grid_world).ok()?;
+        let [x, y] = config.offset.map(|value| if value.is_finite() { value } else { 0.0 });
+        let offset = layer.grid_world.transform_vector3(Vec3::new(x, y, 0.0)).truncate();
+        Some(NavigationSolidLayer { geometry, offset, chunks: &layer.chunks })
+    }).collect())
+}
+
 fn candidates(world: &mut World) -> Vec<(Entity, Option<TileColliderGeometryMode>, bool)> {
     world.query::<(Entity, &Tilemap, Option<&TilemapCollider2D>, Option<&TrackSolidCellOutlines2D>, Option<&ShadowCaster2D>)>()
         .iter(world).filter_map(|(entity, map, config, tracking, caster)| {

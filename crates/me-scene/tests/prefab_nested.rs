@@ -441,7 +441,14 @@ fn nested_prefab_capture_projection_revert_apply_and_recovery() {
     assert_eq!(read_colors(&scene, images), [GREEN, BLUE, YELLOW, BLUE]);
 
     let scope = PrefabApplyScope::Field(COLOR.parse().unwrap());
-    assert!(preview_prefab_apply(&mut scene, project, images[2], PrefabApplyScope::Instance).is_err());
+    let instance = preview_prefab_apply(&mut scene, project, images[2], PrefabApplyScope::Instance).unwrap();
+    assert_eq!(instance.source(), &parent);
+    assert_eq!(instance.nested_positions(), &[(left_id, child.clone())]);
+    assert_eq!(instance.items().len(), 1);
+    assert_eq!(instance.items()[0].nested_position, Some(left_id));
+    assert_eq!(instance.items()[0].field, COLOR.parse().unwrap());
+    assert_eq!(fs::read(&parent_path).unwrap(), saved);
+    assert_eq!(fs::read(&child_path).unwrap(), child_blue);
     let preview = preview_prefab_apply(&mut scene, project, images[2], scope.clone()).unwrap();
     assert_eq!(preview.nested_position(), Some(left_id));
     assert_eq!(preview.source(), &parent);

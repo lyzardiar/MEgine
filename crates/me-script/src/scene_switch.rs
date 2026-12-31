@@ -44,13 +44,24 @@ pub enum SceneSwitchTarget {
     AdditivePathOrName(String),
     AdditiveIndex(u32),
     UnloadAdditive,
+    UnloadAdditivePathOrName(String),
 }
 
 impl SceneSwitchTarget {
     pub(crate) fn script_path(path: String, additive: bool) -> Option<Self> {
-        if path.trim().is_empty() || path.len() > crate::host_api::MAX_TEXT_BYTES || me_project::relative_path(std::path::Path::new(&path)).is_err() { return None; }
-        let path = crate::loader::validate_project_path(&path).ok()?;
+        let path = Self::validated_script_path(path)?;
         Some(if additive { Self::AdditivePathOrName(path) } else { Self::PathOrName(path) })
+    }
+
+    pub(crate) fn script_unload_additive(path: Option<String>) -> Option<Self> {
+        let Some(path) = path else { return Some(Self::UnloadAdditive); };
+        if !cfg!(any(target_os = "windows", target_os = "macos", target_os = "linux")) { return None; }
+        Some(Self::UnloadAdditivePathOrName(Self::validated_script_path(path)?))
+    }
+
+    fn validated_script_path(path: String) -> Option<String> {
+        if path.trim().is_empty() || path.len() > crate::host_api::MAX_TEXT_BYTES || me_project::relative_path(std::path::Path::new(&path)).is_err() { return None; }
+        crate::loader::validate_project_path(&path).ok()
     }
 
     pub(crate) fn script_index(index: f64, additive: bool) -> Option<Self> {

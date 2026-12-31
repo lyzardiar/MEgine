@@ -18,6 +18,8 @@ mod commit;
 #[path = "canvas_transaction.rs"]
 mod canvas_transaction;
 mod error;
+mod editor_history;
+use editor_history::EditorHistory;
 mod history;
 pub use error::TxError;
 mod dry_run;
@@ -290,6 +292,7 @@ pub enum SceneOp {
     SetCharacterController3D { entity_bits: u64, controller: Option<CharacterController3D> },
     /// Keep resolved values in transaction payloads for deterministic replay without file I/O.
     SetColliderMaterial3D { entity_bits: u64, material: Option<(String, me_physics::PhysicsMaterial3D)> },
+    SetPhysicsCombine3D { entity_bits: u64, combine: Option<me_physics::PhysicsCombine3D> },
     SetSceneLayer { entity_bits: u64, layer: u8 },
     /// Set complete masks on distinct colliders as a single atomic edit.
     SetCollisionMasks3D { updates: Vec<(u64, u32)> },
@@ -401,6 +404,7 @@ pub struct CommittedTransaction {
     prefab_replay: Vec<Option<prefab_transaction::PrefabReplay>>,
     inverse_ops: Vec<InverseOp>,
     prefab_source_edit: Option<Box<prefab_transaction::apply::PrefabSourceEdit>>,
+    editor_history: Option<EditorHistory>,
 }
 
 #[derive(Resource, Default)]
@@ -409,6 +413,7 @@ pub struct TransactionLog {
     undo_stack: Vec<CommittedTransaction>,
     redo_stack: Vec<CommittedTransaction>,
     max_history: usize,
+    retired_scene_id: Option<u64>,
     pending_prefab_source_edits: Vec<prefab_transaction::apply::PendingPrefabSourceEdit>,
 }
 

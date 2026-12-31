@@ -161,6 +161,7 @@ impl BaseEntityRecord {
             timeline_player: None,
             animator_controller: None,
             collider_material_3d: None,
+            physics_combine_3d: None,
             static_mesh_3d: None,
             prefab_audio_tracked: false,
             mesh_textures: None,
@@ -168,7 +169,8 @@ impl BaseEntityRecord {
             collider_2d_material_path: String::new(),
             tilemap_collider_2d_material_path: String::new(),
             canvas_renderer: None,
-            rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None,
+            rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None, render_target_layers_3d: None,
+            ui_safe_area: None, ui_tooltip: None,
         }
     }
 }

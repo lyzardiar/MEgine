@@ -1,6 +1,7 @@
 //! Final layout before per-entity CanvasRenderer settings (MSCENE90).
 
 use super::animator::SerializedAnimatorControllerV98;
+use super::timeline::SerializedTimelinePlayerV103;
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v93::decode_scene_layout_v93;
 use super::v73::archive_scene;
@@ -18,7 +19,7 @@ archive_scene!(@controls @material [physics_material::WithMaterial]
     buoyancy_effector_2d: Option<BuoyancyEffector2D>,
     navmesh_link_3d: Option<crate::NavMeshLink3D>,
     one_way_platform_2d: Option<OneWayPlatform2D>,
-    timeline_player: Option<SerializedTimelinePlayer>,
+    timeline_player: Option<SerializedTimelinePlayerV103>,
     animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>,
     static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
@@ -134,21 +135,38 @@ fn canvas_renderer_mscene90_preserves_materials_and_omits_implicit_settings() {
 }
 
 #[test]
+fn mscene90_original_upgrades_canvas() {
+    // Written by the scene writer at 054c05d767a0faaa922ab6b54b3f7c8d2583b413.
+    let scene = assert_original_mscene90(include_bytes!("fixtures/mscene90-original.bin"));
+    assert_eq!(scene.entities.len(), 3);
+    assert!(scene.entities.iter().any(|row| row.ui_canvas.is_some()));
+    assert!(scene.entities.iter().any(|row| row.ui_image.is_some()));
+    assert!(scene.entities.iter().any(|row| row.ui_text.as_ref().is_some_and(|text| text.text == "Historical Canvas label")));
+}
+
+#[test]
 #[ignore = "set ME_MSCENE90_PROBE to a scene saved by the v90 writer"]
 fn canvas_renderer_load_original_mscene90_probe() {
     let path = std::env::var_os("ME_MSCENE90_PROBE").expect("a v90 scene path");
     let bytes = std::fs::read(path).unwrap();
+    assert_original_mscene90(&bytes);
+}
+
+#[cfg(test)]
+fn assert_original_mscene90(bytes: &[u8]) -> SceneAsset {
     assert!(bytes.starts_with(b"MSCENE90"));
-    let loaded = decode_scene_bin(&bytes).unwrap();
-    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
+    let mut diagnostics = SceneLoadDiagnostics::default();
+    let loaded = decode_scene_bin_with_diagnostics(bytes, &mut diagnostics).unwrap();
+    assert_eq!((diagnostics.source_schema_version, loaded.schema_version), (90, SCENE_SCHEMA_VERSION));
+    assert!(diagnostics.upgraded_from_legacy());
     assert!(
         loaded
             .entities
             .iter()
             .all(|row| row.canvas_renderer.is_none())
     );
-    assert_eq!(
-        decode_scene_bin(&encode_scene_bin(&loaded).unwrap()).unwrap(),
-        loaded
-    );
+    let upgraded = encode_scene_bin(&loaded).unwrap();
+    assert!(upgraded.starts_with(SCENE_BIN_MAGIC));
+    assert_eq!(me_scene::format::decode_scene_bin(&upgraded).unwrap(), loaded);
+    loaded
 }
