@@ -6,7 +6,7 @@ use me_anim::anim2d::{TrackProperty2D, TrackValue2D};
 use me_base::JointPose2D;
 use me_ecs::LocalTransform;
 use me_render::{SpriteRenderer, sprite_assets::SpriteReference};
-use super::sprite_reference_2d;
+use super::{property_generic, sprite_reference_2d};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AnimationValue2D {
@@ -17,6 +17,9 @@ pub enum AnimationValue2D {
     Translation([f32; 3]),
     BonePose2D(JointPose2D),
     FillAmount(f32),
+    Scalar(f32),
+    Vec2([f32; 2]),
+    Vec3([f32; 3]),
 }
 
 impl From<TrackValue2D> for AnimationValue2D {
@@ -29,6 +32,9 @@ impl From<TrackValue2D> for AnimationValue2D {
             TrackValue2D::AnchoredPosition(position) => Self::Position(position),
             TrackValue2D::LocalTranslation(translation) => Self::Translation(translation),
             TrackValue2D::BonePose2D(pose) => Self::BonePose2D(pose),
+            TrackValue2D::Scalar(scalar) => Self::Scalar(scalar),
+            TrackValue2D::Vec2(vec) => Self::Vec2(vec),
+            TrackValue2D::Vec3(vec) => Self::Vec3(vec),
         }
     }
 }
@@ -62,6 +68,7 @@ impl AnimationChannel2D {
             TextOpacity => AnimationValue2D::Opacity(world.get::<UiText>(self.target)?.color[3]),
             AnchoredPosition => AnimationValue2D::Position(world.get::<RectTransform>(self.target)?.anchored_position),
             LocalTranslation => AnimationValue2D::Translation(world.get::<LocalTransform>(self.target)?.translation),
+            Generic(prop) => return property_generic::read(world, self.target, prop),
             BonePose2D(_) => return None,
         })
     }
@@ -91,6 +98,7 @@ impl AnimationChannel2D {
                 if let Some(rect) = &mut record.rect_transform { rect.anchored_position = *position; }
             }
             (LocalTranslation, Translation(translation)) => record.translation = *translation,
+            (Generic(prop), value) => property_generic::write_record(record, prop, value),
             (property, value) => {
                 let color = match property {
                     SpriteRgb | SpriteOpacity => record.sprite.as_mut().map(|sprite| &mut sprite.color),
@@ -112,6 +120,10 @@ impl AnimationChannel2D {
     pub(super) fn write(self, world: &mut World, value: &AnimationValue2D) {
         use AnimationValue2D::*;
         use TrackProperty2D::*;
+        if let Generic(prop) = self.property {
+            property_generic::write(world, self.target, prop, value);
+            return;
+        }
         let Some(current) = self.read(world) else { return };
         let unchanged = match (&current, value) {
             (FillAmount(before), FillAmount(after)) => before.to_bits() == after.to_bits(),

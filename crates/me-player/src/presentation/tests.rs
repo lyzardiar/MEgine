@@ -238,7 +238,7 @@ fn player_sprite_normal_preflight_covers_world_animation_and_tiles() {
     layer.set_tile(CellCoord::new(320, -3), Some(TileRef { tile_guid: tile_asset.meta.guid, tile_path: tile_asset.relative })).unwrap();
     let mut track = TrackProperty2D::SpriteFrame.empty_kind();
     assert!(track.upsert_key(30, TrackValue2D::SpriteFrame(SpriteFrameRef { sprite_guid: frame.guid, sprite_path: frame_path.into(), sprite_slice_id: 0 })));
-    let clip = AnimationClip2D { tracks: vec![Track2D { slot: 0, kind: track }], ..Default::default() };
+    let clip = AnimationClip2D { tracks: vec![Track2D::new(0, track)], ..Default::default() };
     let clip_path = "assets/Future.anim2d.ron";
     fs::write(project.join(clip_path), clip.to_ron().unwrap()).unwrap();
     let clip_meta = AssetMeta::for_path(clip_path, ImporterKind::Animation2DClip);

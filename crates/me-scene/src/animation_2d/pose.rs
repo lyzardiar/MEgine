@@ -3,7 +3,7 @@
 use super::{AnimationChannel2D, AnimationPlayer2D, AnimationValue2D, SpriteFaults2D};
 use crate::{SceneActive, UiCanvas, sprite_parts_2d::SpritePartRuntime2D};
 use bevy_ecs::prelude::*;
-use me_anim::anim2d::{AnimationClip2D, TrackProperty2D, TrackSample2D};
+use me_anim::anim2d::{AnimationClip2D, GenericProperty, TrackProperty2D, TrackSample2D};
 use me_base::AssetGuid;
 use me_ecs::ParentEntity;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D, sprite_assets::SpriteReference};
@@ -272,8 +272,13 @@ pub(super) fn resolve_channel(world: &World, target: Option<Entity>, target_id: 
         return Ok(Some(channel));
     }
     if channel.read(world).is_none() { return Err(ComponentMissing); }
-    let is_canvas_property = !matches!(property, SpriteFrame | SpriteRgb | SpriteOpacity | LocalTranslation);
-    if is_canvas_property && (canvas.is_none() || (property == AnchoredPosition && canvas == Some(target))) {
+    let is_canvas_property = match property {
+        SpriteFrame | SpriteRgb | SpriteOpacity | LocalTranslation => false,
+        Generic(prop) => prop.is_canvas(),
+        _ => true,
+    };
+    let is_child_only_rect = matches!(property, AnchoredPosition | Generic(GenericProperty::RectSizeDelta));
+    if is_canvas_property && (canvas.is_none() || (is_child_only_rect && canvas == Some(target))) {
         return Err(UnsupportedTargetProperty);
     }
     Ok(Some(channel))

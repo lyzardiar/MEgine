@@ -471,7 +471,9 @@ fn channel(slot: u32, property: TrackProperty2D, value: &AnimationValue2D) -> Va
         AnimationValue2D::Rgb(value) => json!(value),
         AnimationValue2D::Position(value) => json!(value),
         AnimationValue2D::Translation(value) => json!(value),
-        AnimationValue2D::Opacity(value) | AnimationValue2D::FillAmount(value) => json!(value),
+        AnimationValue2D::Opacity(value) | AnimationValue2D::FillAmount(value) | AnimationValue2D::Scalar(value) => json!(value),
+        AnimationValue2D::Vec2(value) => json!(value),
+        AnimationValue2D::Vec3(value) => json!(value),
         AnimationValue2D::BonePose2D(value) => json!(value),
     };
     json!({"slot": slot, "property": format!("{property:?}"), "value": sample})

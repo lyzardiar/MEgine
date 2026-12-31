@@ -4,7 +4,7 @@ use super::{AnimationAssets2D, AnimationChannel2D, AnimationDiagnostic2D, Animat
     events::{self, EventTrace, PendingAnimationEvents2D}, pose::ancestry, valid_speed};
 use crate::{EntityRecord, sprite_parts_2d::{PreparedSpriteParts2D, SpritePartRuntime2D}};
 use bevy_ecs::prelude::*;
-use me_anim::{AnimatorParamValue, anim2d::{ControllerRef, FixedClock2D, TrackProperty2D}, controller::AnimatorController};
+use me_anim::{AnimatorParamValue, anim2d::{ControllerRef, FixedClock2D, GenericProperty, TrackProperty2D}, controller::AnimatorController};
 use me_app::{App, Plugin, Stage, Time};
 use me_base::AssetGuid;
 use me_render::QuadVisualOverrides2D;
@@ -64,6 +64,8 @@ pub struct AnimationRuntime2D {
     players: HashMap<Entity, PlayerState>,
     pending_restarts: HashMap<Entity, PlayerState>,
     baselines: HashMap<AnimationChannel2D, AnimationValue2D>,
+    light2d_inner_baselines: HashMap<Entity, f32>,
+    rotation_baselines: HashMap<Entity, [f32; 4]>,
     diagnostics: Vec<AnimationDiagnostic2D>,
     tree_diagnostics: Vec<BlendTreeDiagnostic2D>,
     pose: AnimationPose2D,
@@ -115,7 +117,8 @@ impl AnimationRuntime2D {
         SpritePartRuntime2D::begin(world);
         let fixed_dt = world.get_resource::<Time>().map_or(FixedClock2D::DEFAULT_DT, |time| FixedClock2D::host_fixed_dt(time.fixed_dt));
         let has_event_clips = assets.has_events();
-        world.insert_resource(Self { fixed_dt, steps: 0, assets, players: HashMap::new(), pending_restarts: HashMap::new(), baselines: HashMap::new(), diagnostics: Vec::new(),
+        world.insert_resource(Self { fixed_dt, steps: 0, assets, players: HashMap::new(), pending_restarts: HashMap::new(), baselines: HashMap::new(),
+            light2d_inner_baselines: HashMap::new(), rotation_baselines: HashMap::new(), diagnostics: Vec::new(),
             pose: AnimationPose2D::default(), events: EventTrace::default(), tree_diagnostics: Vec::new(), has_event_clips, prepared_parts: Default::default(),
             initial_events_dispatched: false, ignored_shared_tracks: Default::default() });
         Self::refresh(world);
@@ -131,6 +134,12 @@ impl AnimationRuntime2D {
         world.remove_resource::<QuadVisualOverrides2D>();
         if let Some(session) = world.remove_resource::<Self>() {
             for (channel, value) in session.baselines { channel.write(world, &value); }
+            for (target, inner) in session.light2d_inner_baselines {
+                if let Some(mut light) = world.get_mut::<me_render::Light2D>(target) { light.inner_radius = inner; }
+            }
+            for (target, rotation) in session.rotation_baselines {
+                if let Some(mut tr) = world.get_mut::<me_ecs::LocalTransform>(target) { tr.rotation = rotation; }
+            }
             AnimationPose2D::default().publish_bone_poses(world, Some);
         }
         SpritePartRuntime2D::stop(world);
@@ -329,9 +338,18 @@ impl AnimationRuntime2D {
     }
 
     pub(crate) fn capture_authored_channels(&self, target: Entity, record: &mut EntityRecord) {
-        for property in TrackProperty2D::ALL {
+        let generic = GenericProperty::ALL.into_iter().map(TrackProperty2D::Generic);
+        for property in TrackProperty2D::ALL.into_iter().chain(generic) {
             let channel = AnimationChannel2D { target, property };
             if let Some(baseline) = self.baselines.get(&channel) { channel.write_record(record, baseline); }
+        }
+        if let Some(&inner) = self.light2d_inner_baselines.get(&target)
+            && let Some(light) = &mut record.light_2d
+        {
+            light.inner_radius = inner;
+        }
+        if let Some(&rotation) = self.rotation_baselines.get(&target) {
+            record.rotation = rotation;
         }
     }
 
@@ -402,11 +420,43 @@ impl AnimationRuntime2D {
         self.baselines.retain(|channel, baseline| {
             if pose.drives(channel) { return true; }
             channel.write(world, baseline);
+            match channel.property {
+                TrackProperty2D::Generic(GenericProperty::Light2DRadius) => {
+                    if let Some(inner) = self.light2d_inner_baselines.remove(&channel.target)
+                        && let Some(mut light) = world.get_mut::<me_render::Light2D>(channel.target)
+                    {
+                        light.inner_radius = inner;
+                    }
+                }
+                TrackProperty2D::Generic(GenericProperty::LocalRotationZ) => {
+                    if let Some(rotation) = self.rotation_baselines.remove(&channel.target)
+                        && let Some(mut tr) = world.get_mut::<me_ecs::LocalTransform>(channel.target)
+                    {
+                        tr.rotation = rotation;
+                    }
+                }
+                _ => {}
+            }
             false
         });
         for write in pose.writes() {
             if let Some(baseline) = write.channel.read(world) {
-                self.baselines.entry(write.channel).or_insert(baseline);
+                if !self.baselines.contains_key(&write.channel) {
+                    match write.channel.property {
+                        TrackProperty2D::Generic(GenericProperty::Light2DRadius) => {
+                            if let Some(light) = world.get::<me_render::Light2D>(write.channel.target) {
+                                self.light2d_inner_baselines.entry(write.channel.target).or_insert(light.inner_radius);
+                            }
+                        }
+                        TrackProperty2D::Generic(GenericProperty::LocalRotationZ) => {
+                            if let Some(tr) = world.get::<me_ecs::LocalTransform>(write.channel.target) {
+                                self.rotation_baselines.entry(write.channel.target).or_insert(tr.rotation);
+                            }
+                        }
+                        _ => {}
+                    }
+                    self.baselines.insert(write.channel, baseline);
+                }
                 write.channel.write(world, &write.value);
             }
         }

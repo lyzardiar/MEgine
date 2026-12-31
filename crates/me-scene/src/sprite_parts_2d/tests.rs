@@ -164,9 +164,9 @@ fn sprite_part_tracks_keep_color_and_deduplicate_ignored_member_drivers() {
         clip.tracks.push(track);
     }
     let missing = SpriteFrameRef { sprite_guid: AssetGuid::from_hash(b"ignored source"), sprite_path: String::new(), sprite_slice_id: 9 };
-    clip.tracks.push(Track2D { slot: 2, kind: TrackKind2D::SpriteFrame { keys: vec![Key2D { tick: 0, value: missing }] } });
-    clip.tracks.push(Track2D { slot: 2, kind: TrackKind2D::SpriteRgb { interpolation: me_anim::CurveInterpMode::Linear,
-        keys: vec![Key2D { tick: 0, value: [0.25, 0.5, 0.75] }] } });
+    clip.tracks.push(Track2D::new(2, TrackKind2D::SpriteFrame { keys: vec![Key2D { tick: 0, value: missing }] }));
+    clip.tracks.push(Track2D::new(2, TrackKind2D::SpriteRgb { interpolation: me_anim::CurveInterpMode::Linear,
+        keys: vec![Key2D { tick: 0, value: [0.25, 0.5, 0.75] }] }));
     let mut player = AnimationPlayer2D::default();
     player.set_binding(1, Some(RuntimeAnimationTarget2D::bind(root)));
     player.set_binding(2, Some(RuntimeAnimationTarget2D::bind(sleeve)));

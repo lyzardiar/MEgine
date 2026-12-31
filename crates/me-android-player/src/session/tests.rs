@@ -20,7 +20,7 @@ fn fixture(script: &str, with_markers: bool) -> (Arc<Vfs>, Vec<String>) {
     let mut kind = TrackProperty2D::ImageFillAmount.empty_kind();
     assert!(kind.upsert_key(0, TrackValue2D::ImageFillAmount(0.25)));
     assert!(kind.upsert_key(1, TrackValue2D::ImageFillAmount(0.75)));
-    let clip = AnimationClip2D { name: "Boot".into(), duration_ticks: 1, tracks: vec![Track2D { slot: 1, kind }], ..Default::default() };
+    let clip = AnimationClip2D { name: "Boot".into(), duration_ticks: 1, tracks: vec![Track2D::new(1, kind)], ..Default::default() };
     let mut world = World::new();
     let entity = world.spawn((SceneName("Receiver".into()), LocalTransform::IDENTITY, UiCanvas::default(), UiText::default(), UiImage::default(),
         ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_guid: Some(receiver.guid), script_path: "scripts/old.ts".into(), ..Default::default() }], 2))).id();
@@ -365,7 +365,7 @@ fn mounted_prefab_spawns_from_awake_and_returns_its_linked_animated_tree() {
     let clip_meta = AssetMeta::for_path(PREFAB_CLIP, ImporterKind::Animation2DClip);
     let mut kind = TrackProperty2D::ImageFillAmount.empty_kind();
     assert!(kind.upsert_key(0, TrackValue2D::ImageFillAmount(0.375)));
-    let clip = AnimationClip2D { name: "Drone".into(), duration_ticks: 1, tracks: vec![Track2D { slot: 1, kind }], ..Default::default() };
+    let clip = AnimationClip2D { name: "Drone".into(), duration_ticks: 1, tracks: vec![Track2D::new(1, kind)], ..Default::default() };
     mount.insert(PREFAB, ron::to_string(&mounted_prefab_asset(&clip_meta)).unwrap().into_bytes()).unwrap();
     mount.insert(&format!("{PREFAB}.meta"), ron::to_string(&meta).unwrap().into_bytes()).unwrap();
     mount.insert(PREFAB_CLIP, clip.to_ron().unwrap().into_bytes()).unwrap();

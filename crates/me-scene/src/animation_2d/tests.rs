@@ -44,7 +44,7 @@ impl Drop for Project {
 fn track(slot: u32, property: TrackProperty2D, keys: impl IntoIterator<Item = (u32, TrackValue2D)>) -> Track2D {
     let mut kind = property.empty_kind();
     for (tick, value) in keys { assert!(kind.upsert_key(tick, value)); }
-    Track2D { slot, kind }
+    Track2D::new(slot, kind)
 }
 
 fn sprite(id: u32) -> TrackValue2D {

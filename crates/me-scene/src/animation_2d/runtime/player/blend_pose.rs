@@ -135,7 +135,7 @@ pub(super) fn blend_value(channel: AnimationChannel2D, left: &AnimationValue2D, 
     if is_discrete(channel) { return (if weight >= threshold { right } else { left }).clone(); }
     if weight == 0.0 { return left.clone(); }
     if weight == 1.0 { return right.clone(); }
-    interpolate(left, right, [1.0 - f64::from(weight), f64::from(weight)], weight >= threshold)
+    interpolate(channel.property, left, right, [1.0 - f64::from(weight), f64::from(weight)], weight >= threshold)
 }
 
 fn blend_writes(world: &World, player: Entity, from: &[AnimationWrite2D], to: &[AnimationWrite2D],
@@ -149,27 +149,42 @@ fn blend_writes(world: &World, player: Entity, from: &[AnimationWrite2D], to: &[
         let left = from_by_channel.get(&channel).copied();
         let right = to_by_channel.get(&channel).copied();
         let baseline = if left.is_none() || right.is_none() { baseline() } else { None };
-        let value = interpolate(left.or(baseline.as_ref())?, right.or(baseline.as_ref())?, weights, right_dominant);
+        let value = interpolate(channel.property, left.or(baseline.as_ref())?, right.or(baseline.as_ref())?, weights, right_dominant);
         Some(AnimationWrite2D { channel, player, slot, value })
     }).collect()
 }
 
-fn interpolate(a: &AnimationValue2D, b: &AnimationValue2D, weights: [f64; 2], right_dominant: bool) -> AnimationValue2D {
+fn clamp_generic(property: TrackProperty2D, value: AnimationValue2D) -> AnimationValue2D {
+    use AnimationValue2D::*;
+    let TrackProperty2D::Generic(prop) = property else { return value };
+    match value {
+        Scalar(v) => Scalar(prop.clamp_scalar(v)),
+        Vec2(v) => Vec2(v.map(|x| prop.clamp_scalar(x))),
+        Vec3(v) => Vec3(v.map(|x| prop.clamp_scalar(x))),
+        other => other,
+    }
+}
+
+fn interpolate(property: TrackProperty2D, a: &AnimationValue2D, b: &AnimationValue2D, weights: [f64; 2], right_dominant: bool) -> AnimationValue2D {
     use AnimationValue2D::*;
     let lerp = |a, b| (f64::from(a) * weights[0] + f64::from(b) * weights[1]) as f32;
-    match (a, b) {
+    let value = match (a, b) {
         (Rgb(a), Rgb(b)) => Rgb(std::array::from_fn(|i| lerp(a[i], b[i]))),
         (Position(a), Position(b)) => Position(std::array::from_fn(|i| lerp(a[i], b[i]))),
         (Translation(a), Translation(b)) => Translation(std::array::from_fn(|i| lerp(a[i], b[i]))),
         (Opacity(a), Opacity(b)) => Opacity(lerp(*a, *b)),
         (FillAmount(a), FillAmount(b)) => FillAmount(lerp(*a, *b)),
+        (Scalar(a), Scalar(b)) => Scalar(lerp(*a, *b)),
+        (Vec2(a), Vec2(b)) => Vec2(std::array::from_fn(|i| lerp(a[i], b[i]))),
+        (Vec3(a), Vec3(b)) => Vec3(std::array::from_fn(|i| lerp(a[i], b[i]))),
         (BonePose2D(a), BonePose2D(b)) => BonePose2D(JointPose2D {
             translation: std::array::from_fn(|i| lerp(a.translation[i], b.translation[i])),
             scale: std::array::from_fn(|i| lerp(a.scale[i], b.scale[i])),
             rotation_deg: a.rotation_deg + shortest_angle_delta_deg(a.rotation_deg, b.rotation_deg) * weights[1] as f32,
         }),
         _ => if right_dominant { b.clone() } else { a.clone() },
-    }
+    };
+    clamp_generic(property, value)
 }
 
 
@@ -197,22 +212,25 @@ fn directional_writes(world: &World, player: Entity, samples: &[(usize, f64, Ani
             let values: Vec<_> = maps.iter().zip(samples).map(|(sample, (_, weight, _))| {
                 Some((sample.get(&channel).copied().or(baseline.as_ref())?, *weight))
             }).collect::<Option<_>>()?;
-            let value = directional_value(&values, dominant);
+            let value = directional_value(channel.property, &values, dominant);
             Some(AnimationWrite2D { channel, player, slot, value })
         }).collect()
 }
 
-fn directional_value(values: &[(&AnimationValue2D, f64)], dominant: usize) -> AnimationValue2D {
+fn directional_value(property: TrackProperty2D, values: &[(&AnimationValue2D, f64)], dominant: usize) -> AnimationValue2D {
     use AnimationValue2D::*;
     let sum = |component: fn(&AnimationValue2D, usize) -> f32, index| {
         values.iter().map(|(value, weight)| f64::from(component(value, index)) * weight).sum::<f64>() as f32
     };
-    match values[dominant].0 {
+    let value = match values[dominant].0 {
         Rgb(_) => Rgb(std::array::from_fn(|i| sum(|v, i| if let Rgb(v) = v { v[i] } else { unreachable!() }, i))),
         Position(_) => Position(std::array::from_fn(|i| sum(|v, i| if let Position(v) = v { v[i] } else { unreachable!() }, i))),
         Translation(_) => Translation(std::array::from_fn(|i| sum(|v, i| if let Translation(v) = v { v[i] } else { unreachable!() }, i))),
         Opacity(_) => Opacity(sum(|v, _| if let Opacity(v) = v { *v } else { unreachable!() }, 0)),
         FillAmount(_) => FillAmount(sum(|v, _| if let FillAmount(v) = v { *v } else { unreachable!() }, 0)),
+        Scalar(_) => Scalar(sum(|v, _| if let Scalar(v) = v { *v } else { unreachable!() }, 0)),
+        Vec2(_) => Vec2(std::array::from_fn(|i| sum(|v, i| if let Vec2(v) = v { v[i] } else { unreachable!() }, i))),
+        Vec3(_) => Vec3(std::array::from_fn(|i| sum(|v, i| if let Vec3(v) = v { v[i] } else { unreachable!() }, i))),
         BonePose2D(reference) => {
             let angle = reference.rotation_deg;
             let delta = values.iter().map(|(value, weight)| {
@@ -226,16 +244,35 @@ fn directional_value(values: &[(&AnimationValue2D, f64)], dominant: usize) -> An
             })
         }
         discrete => discrete.clone(),
-    }
+    };
+    clamp_generic(property, value)
 }
 
 #[cfg(test)]
-#[test]
-fn override_layer_rotation_takes_short_path_and_preserves_endpoints() {
-    let channel = AnimationChannel2D { target: Entity::PLACEHOLDER, property: TrackProperty2D::BonePose2D(7) };
-    let left = AnimationValue2D::BonePose2D(JointPose2D { rotation_deg: 170.0, ..Default::default() });
-    let right = AnimationValue2D::BonePose2D(JointPose2D { rotation_deg: -170.0, ..Default::default() });
-    for (weight, rotation_deg) in [(0.0, 170.0), (0.25, 175.0), (0.5, 180.0), (1.0, -170.0)] {
-        assert_eq!(blend_value(channel, &left, &right, weight, 0.5), AnimationValue2D::BonePose2D(JointPose2D { rotation_deg, ..Default::default() }));
+mod tests {
+    use super::*;
+    use me_anim::anim2d::GenericProperty;
+
+    #[test]
+    fn override_layer_rotation_takes_short_path_and_preserves_endpoints() {
+        let channel = AnimationChannel2D { target: Entity::PLACEHOLDER, property: TrackProperty2D::BonePose2D(7) };
+        let left = AnimationValue2D::BonePose2D(JointPose2D { rotation_deg: 170.0, ..Default::default() });
+        let right = AnimationValue2D::BonePose2D(JointPose2D { rotation_deg: -170.0, ..Default::default() });
+        for (weight, rotation_deg) in [(0.0, 170.0), (0.25, 175.0), (0.5, 180.0), (1.0, -170.0)] {
+            assert_eq!(blend_value(channel, &left, &right, weight, 0.5), AnimationValue2D::BonePose2D(JointPose2D { rotation_deg, ..Default::default() }));
+        }
+    }
+
+    #[test]
+    fn generic_blend_and_directional_values_clamp_to_property_domain() {
+        let color_ch = AnimationChannel2D { target: Entity::PLACEHOLDER, property: TrackProperty2D::Generic(GenericProperty::MeshBaseColor) };
+        assert_eq!(
+            blend_value(color_ch, &AnimationValue2D::Vec3([-1.0, 0.5, 2.0]), &AnimationValue2D::Vec3([0.0, 0.5, 3.0]), 0.5, 0.5),
+            AnimationValue2D::Vec3([0.0, 0.5, 1.0])
+        );
+        let fov_ch = AnimationChannel2D { target: Entity::PLACEHOLDER, property: TrackProperty2D::Generic(GenericProperty::CameraFov) };
+        let a = AnimationValue2D::Scalar(150.0);
+        let b = AnimationValue2D::Scalar(220.0);
+        assert_eq!(directional_value(fov_ch.property, &[(&a, 0.5), (&b, 0.5)], 0), AnimationValue2D::Scalar(179.0));
     }
 }

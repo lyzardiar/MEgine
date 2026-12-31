@@ -6,6 +6,7 @@ pub mod blend_tree_evidence;
 mod events;
 mod pose;
 mod property;
+mod property_generic;
 mod runtime;
 
 pub use assets::*;
@@ -16,5 +17,7 @@ pub use pose::*;
 pub use property::{AnimationChannel2D, AnimationValue2D};
 pub use runtime::*;
 
+#[cfg(test)]
+mod generic_curves_tests;
 #[cfg(test)]
 mod tests;
