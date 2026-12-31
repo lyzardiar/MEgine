@@ -5,7 +5,7 @@ use me_ecs::LocalTransform;
 use me_physics::{FixedJoint3D, HingeJoint3D, PhysicsWorld3D, RuntimeBodyBinding};
 use me_script::{ScriptFixedJoint3D, ScriptHingeJoint3D, ScriptJoint3DCommand, ScriptJoint3DState};
 
-fn connected_entity(world: &World, binding: RuntimeBodyBinding) -> Option<Entity> {
+pub(super) fn connected_entity(world: &World, binding: RuntimeBodyBinding) -> Option<Entity> {
     match binding {
         RuntimeBodyBinding::Entity { entity, .. } if world.get_entity(entity).is_ok() => Some(entity),
         _ => None,
@@ -39,9 +39,15 @@ pub(super) fn hinge(world: &World, entity: Entity) -> Option<ScriptHingeJoint3D>
     })
 }
 
-fn binding(world: &mut World, owner: Entity, target: Option<(Entity, u64)>) -> Option<RuntimeBodyBinding> {
+pub(super) fn binding(world: &mut World, owner: Entity, target: Option<(Entity, u64)>) -> Option<RuntimeBodyBinding> {
     let Some((entity, _)) = target else { return Some(RuntimeBodyBinding::Unassigned); };
-    if entity == owner || world.get::<LocalTransform>(entity).is_none() { return None; }
+    if entity == owner || world.get::<LocalTransform>(entity).is_none() || !crate::format::authored_scene_entity(world, entity) {
+        return None;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if super::entity_edits::owner(world, Some(owner)) != super::entity_edits::owner(world, Some(entity)) {
+        return None;
+    }
     if crate::scene_record_id(world, entity).is_none() { crate::record_keys::assign_document_ids(world); }
     Some(RuntimeBodyBinding::Entity { entity, stable_id: crate::record_keys::record_id(world, entity) })
 }
@@ -85,5 +91,6 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptJoint3DCom
                 joint.motor.max_torque = max_torque;
             }
         }
+        other => super::joints_extended::apply_3d_extended(world, entity, other),
     }
 }

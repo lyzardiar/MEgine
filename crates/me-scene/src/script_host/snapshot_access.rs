@@ -36,7 +36,15 @@ pub(super) fn fields(world: &World, arch: &Archetype) -> ScriptSnapshotAccess {
         collision_mask: has::<me_physics::Collider3D>(world, arch),
         fixed_joint: has::<me_physics::FixedJoint2D>(world, arch),
         hinge_joint: has::<me_physics::HingeJoint2D>(world, arch),
+        distance_joint_2d: has::<me_physics::DistanceJoint2D>(world, arch),
+        spring_joint_2d: has::<me_physics::SpringJoint2D>(world, arch),
+        prismatic_joint_2d: has::<me_physics::PrismaticJoint2D>(world, arch),
         fixed_joint_3d: has::<me_physics::FixedJoint3D>(world, arch),
         hinge_joint_3d: has::<me_physics::HingeJoint3D>(world, arch),
+        distance_joint_3d: has::<me_physics::DistanceJoint3D>(world, arch),
+        spring_joint_3d: has::<me_physics::SpringJoint3D>(world, arch),
+        prismatic_joint_3d: has::<me_physics::PrismaticJoint3D>(world, arch),
+        configurable_joint_3d: has::<me_physics::ConfigurableJoint3D>(world, arch),
+        animator_state_3d: has::<me_anim::AnimatorController>(world, arch),
     }
 }

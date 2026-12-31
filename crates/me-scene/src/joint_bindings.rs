@@ -4,9 +4,9 @@ use crate::record_keys::{SceneRecordId, assign_document_ids, record_id};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
 use me_physics::{
-    DistanceJoint2D, DistanceJoint3D, FixedJoint2D, FixedJoint3D, HingeJoint2D, HingeJoint3D,
-    PhysicsWorld3D, PrismaticJoint2D, PrismaticJoint3D, RelativeBodyBinding2D, RelativeJoint2D,
-    RuntimeBodyBinding, SpringJoint2D, SpringJoint3D,
+    ConfigurableJoint3D, DistanceJoint2D, DistanceJoint3D, FixedJoint2D, FixedJoint3D,
+    HingeJoint2D, HingeJoint3D, PhysicsWorld3D, PrismaticJoint2D, PrismaticJoint3D,
+    RelativeBodyBinding2D, RelativeJoint2D, RuntimeBodyBinding, SpringJoint2D, SpringJoint3D,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -34,6 +34,7 @@ pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>
     let mut distance_3d = world.query_filtered::<&DistanceJoint3D, Without<crate::TransientSceneEntity>>();
     let mut spring_3d = world.query_filtered::<&SpringJoint3D, Without<crate::TransientSceneEntity>>();
     let mut prismatic_3d = world.query_filtered::<&PrismaticJoint3D, Without<crate::TransientSceneEntity>>();
+    let mut configurable_3d = world.query_filtered::<&ConfigurableJoint3D, Without<crate::TransientSceneEntity>>();
     let missing = |binding| match binding {
         RuntimeBodyBinding::Missing(id) => Some(id),
         RuntimeBodyBinding::Entity { entity, stable_id } if world.get::<LocalTransform>(entity).is_none() => Some(stable_id),
@@ -50,6 +51,7 @@ pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>
             .chain(distance_3d.iter(world).map(|joint| joint.connected_body))
             .chain(spring_3d.iter(world).map(|joint| joint.connected_body))
             .chain(prismatic_3d.iter(world).map(|joint| joint.connected_body))
+            .chain(configurable_3d.iter(world).map(|joint| joint.connected_body))
             .chain(relative.iter(world).map(|joint| relative_as_body(joint.connected_body)))
             .filter_map(missing),
     );
@@ -76,6 +78,7 @@ pub(crate) fn assign_joint_target_ids(world: &mut World, targets: &[Entity]) {
     let mut distance_3d = world.query::<(Entity, &DistanceJoint3D)>();
     let mut spring_3d = world.query::<(Entity, &SpringJoint3D)>();
     let mut prismatic_3d = world.query::<(Entity, &PrismaticJoint3D)>();
+    let mut configurable_3d = world.query::<(Entity, &ConfigurableJoint3D)>();
     let needs_id = |(owner, binding)| matches!(binding, RuntimeBodyBinding::Entity { entity, .. }
         if world.get::<LocalTransform>(entity).is_some() && world.get::<SceneRecordId>(entity).is_none()
             && (targets.contains(&entity) || targets.contains(&owner)));
@@ -90,6 +93,7 @@ pub(crate) fn assign_joint_target_ids(world: &mut World, targets: &[Entity]) {
         .chain(distance_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
         .chain(spring_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
         .chain(prismatic_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
+        .chain(configurable_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
         .any(needs_id)
     {
         assign_document_ids(world);
@@ -104,6 +108,7 @@ pub(crate) fn mark_targets_removed(world: &mut World, removed: &[Entity]) -> boo
             || world.get::<DistanceJoint3D>(entity).is_some()
             || world.get::<SpringJoint3D>(entity).is_some()
             || world.get::<PrismaticJoint3D>(entity).is_some()
+            || world.get::<ConfigurableJoint3D>(entity).is_some()
     });
     let ids: HashMap<_, _> = removed.iter().map(|&entity| (entity, record_id(world, entity))).collect();
     let changed = update_bindings(world, |binding| match binding {
@@ -201,6 +206,10 @@ fn update_bindings(world: &mut World, update: impl Fn(RuntimeBodyBinding) -> Run
         if binding != joint.connected_body { joint.connected_body = binding; changed = true; }
     }
     for mut joint in world.query::<&mut PrismaticJoint3D>().iter_mut(world) {
+        let binding = update(joint.connected_body);
+        if binding != joint.connected_body { joint.connected_body = binding; changed = true; }
+    }
+    for mut joint in world.query::<&mut ConfigurableJoint3D>().iter_mut(world) {
         let binding = update(joint.connected_body);
         if binding != joint.connected_body { joint.connected_body = binding; changed = true; }
     }

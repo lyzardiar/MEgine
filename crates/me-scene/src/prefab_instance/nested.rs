@@ -311,6 +311,7 @@ fn project(index: &PrefabAssetIndex, parent: &PrefabSourceRef, authored: PrefabA
             merged.distance_joint_3d = stored.distance_joint_3d;
             merged.spring_joint_3d = stored.spring_joint_3d;
             merged.prismatic_joint_3d = stored.prismatic_joint_3d;
+            merged.configurable_joint_3d = stored.configurable_joint_3d;
             merged.sprite_skin_2d.clone_from(&stored.sprite_skin_2d);
             inherit_with_keys(merged, &upstream, true).map_err(|error| issue(Corrupt(error.to_string())))?;
             crate::prefab_diff::validate_physics(member, merged).map_err(|error| issue(Corrupt(error.to_string())))?;

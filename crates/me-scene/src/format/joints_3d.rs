@@ -3,14 +3,14 @@
 use super::{EntityRecord, joints_2d::capture_binding};
 use bevy_ecs::prelude::*;
 use me_physics::{
-    DistanceJoint3D, FixedJoint3D, HingeJoint3D, PrismaticJoint3D, RigidBody3D,
+    ConfigurableJoint3D, DistanceJoint3D, FixedJoint3D, HingeJoint3D, PrismaticJoint3D, RigidBody3D,
     RuntimeBodyBinding, SerializedBodyBinding, SpringJoint3D,
 };
 use std::collections::{HashMap, HashSet};
 
 pub use me_physics::{
-    SerializedDistanceJoint3D, SerializedFixedJoint3D, SerializedHingeJoint3D,
-    SerializedPrismaticJoint3D, SerializedSpringJoint3D,
+    SerializedConfigurableJoint3D, SerializedDistanceJoint3D, SerializedFixedJoint3D,
+    SerializedHingeJoint3D, SerializedPrismaticJoint3D, SerializedSpringJoint3D,
 };
 
 pub(super) fn capture_fixed(joint: FixedJoint3D, target_id: impl Fn(Entity) -> Option<u64>) -> SerializedFixedJoint3D {
@@ -33,12 +33,17 @@ pub(super) fn capture_prismatic(joint: PrismaticJoint3D, target_id: impl Fn(Enti
     SerializedPrismaticJoint3D { connected_body: capture_binding(joint.connected_body, target_id), ..joint.into() }
 }
 
+pub(super) fn capture_configurable(joint: ConfigurableJoint3D, target_id: impl Fn(Entity) -> Option<u64>) -> SerializedConfigurableJoint3D {
+    SerializedConfigurableJoint3D { connected_body: capture_binding(joint.connected_body, target_id), ..joint.into() }
+}
+
 pub(super) fn has_joint(record: &EntityRecord) -> bool {
     record.fixed_joint_3d.is_some()
         || record.hinge_joint_3d.is_some()
         || record.distance_joint_3d.is_some()
         || record.spring_joint_3d.is_some()
         || record.prismatic_joint_3d.is_some()
+        || record.configurable_joint_3d.is_some()
 }
 
 pub(super) fn normalize_bindings(records: &mut [EntityRecord]) {
@@ -51,6 +56,7 @@ pub(super) fn normalize_bindings(records: &mut [EntityRecord]) {
             record.distance_joint_3d.as_mut().map(|joint| &mut joint.connected_body),
             record.spring_joint_3d.as_mut().map(|joint| &mut joint.connected_body),
             record.prismatic_joint_3d.as_mut().map(|joint| &mut joint.connected_body),
+            record.configurable_joint_3d.as_mut().map(|joint| &mut joint.connected_body),
         ].into_iter().flatten() {
             if let SerializedBodyBinding::Entity(id) = *binding && !ids.contains(&id) {
                 *binding = SerializedBodyBinding::Missing(id);
@@ -66,6 +72,7 @@ pub(crate) struct JointComponents3D {
     pub(crate) distance: Option<DistanceJoint3D>,
     pub(crate) spring: Option<SpringJoint3D>,
     pub(crate) prismatic: Option<PrismaticJoint3D>,
+    pub(crate) configurable: Option<ConfigurableJoint3D>,
 }
 
 impl JointComponents3D {
@@ -76,6 +83,7 @@ impl JointComponents3D {
             distance: world.get::<DistanceJoint3D>(entity).copied(),
             spring: world.get::<SpringJoint3D>(entity).copied(),
             prismatic: world.get::<PrismaticJoint3D>(entity).copied(),
+            configurable: world.get::<ConfigurableJoint3D>(entity).copied(),
         }
     }
 
@@ -86,6 +94,7 @@ impl JointComponents3D {
             distance: record.distance_joint_3d.map(|joint| joint.with_resolved_body(binding(joint.connected_body))),
             spring: record.spring_joint_3d.map(|joint| joint.with_resolved_body(binding(joint.connected_body))),
             prismatic: record.prismatic_joint_3d.map(|joint| joint.with_resolved_body(binding(joint.connected_body))),
+            configurable: record.configurable_joint_3d.map(|joint| joint.with_resolved_body(binding(joint.connected_body))),
         }
     }
 
@@ -103,6 +112,7 @@ impl JointComponents3D {
             .chain(self.distance.iter_mut().map(|joint| &mut joint.connected_body))
             .chain(self.spring.iter_mut().map(|joint| &mut joint.connected_body))
             .chain(self.prismatic.iter_mut().map(|joint| &mut joint.connected_body))
+            .chain(self.configurable.iter_mut().map(|joint| &mut joint.connected_body))
     }
 
     pub(crate) fn insert(self, owner: &mut EntityWorldMut<'_>) {
@@ -111,6 +121,7 @@ impl JointComponents3D {
             && self.distance.is_none()
             && self.spring.is_none()
             && self.prismatic.is_none()
+            && self.configurable.is_none()
         {
             return;
         }
@@ -120,6 +131,7 @@ impl JointComponents3D {
         if let Some(joint) = self.distance { owner.insert(joint); }
         if let Some(joint) = self.spring { owner.insert(joint); }
         if let Some(joint) = self.prismatic { owner.insert(joint); }
+        if let Some(joint) = self.configurable { owner.insert(joint); }
         if !had_body { owner.remove::<RigidBody3D>(); }
     }
 }

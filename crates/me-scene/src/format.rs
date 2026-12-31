@@ -95,7 +95,7 @@ pub use joints_2d::{SerializedDistanceJoint2D, SerializedFixedJoint2D, Serialize
 pub(crate) mod relative_joint_2d;
 pub use relative_joint_2d::{RelativeJointNumericField, SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D};
 pub(crate) use joints_2d::JointComponents;
-pub use joints_3d::{SerializedDistanceJoint3D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedPrismaticJoint3D, SerializedSpringJoint3D};
+pub use joints_3d::{SerializedConfigurableJoint3D, SerializedDistanceJoint3D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedPrismaticJoint3D, SerializedSpringJoint3D};
 pub(crate) use joints_3d::JointComponents3D;
 mod tilemap;
 mod canvas_group;
@@ -142,7 +142,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 106;
+pub const SCENE_SCHEMA_VERSION: u32 = 107;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -413,6 +413,8 @@ pub struct EntityRecord {
     pub spring_joint_3d: Option<SerializedSpringJoint3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prismatic_joint_3d: Option<SerializedPrismaticJoint3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configurable_joint_3d: Option<SerializedConfigurableJoint3D>,
 }
 
 #[derive(

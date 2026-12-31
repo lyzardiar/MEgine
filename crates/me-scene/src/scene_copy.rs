@@ -120,7 +120,8 @@ fn capture(world: &mut World, order: &[Entity]) -> Option<SceneSubtree> {
             .chain(record.hinge_joint_3d.as_ref().map(|joint| joint.connected_body))
             .chain(record.distance_joint_3d.as_ref().map(|joint| joint.connected_body))
             .chain(record.spring_joint_3d.as_ref().map(|joint| joint.connected_body))
-            .chain(record.prismatic_joint_3d.as_ref().map(|joint| joint.connected_body));
+            .chain(record.prismatic_joint_3d.as_ref().map(|joint| joint.connected_body))
+            .chain(record.configurable_joint_3d.as_ref().map(|joint| joint.connected_body));
         for binding in joints {
             if let SerializedBodyBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);

@@ -8,7 +8,7 @@ fn mscene100_and_101_preserve_obstacle_emitter_and_animator_through_upgrade() {
     let controller = SerializedAnimatorController {
         controller_name: "Character locomotion".into(), entry_pos: [5.0, 9.0], any_state_pos: [10.0, 7.0], exit_pos: [30.0, 12.0],
         default_state: "Idle".into(), states: vec![AnimatorStateNode::empty("Idle".into(), [15.0, 3.0])],
-        transitions: Vec::new(), parameters: Vec::new(), sub_state_machine_2d: None, override_layer_2d: None, layers_3d: Vec::new(),
+        transitions: Vec::new(), parameters: Vec::new(), sub_state_machine_2d: None, override_layer_2d: None, layers_3d: Vec::new(), sub_state_machine_3d: None,
     };
     let mut layered = controller.clone();
     layered.layers_3d.push(AnimatorLayer3D {

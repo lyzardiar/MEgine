@@ -98,9 +98,9 @@ fn sample_prismatic_3d(connected_body: RuntimeBodyBinding) -> PrismaticJoint3D {
 
 #[test]
 fn v106_ron_and_binary_roundtrip_for_all_six_joints() {
-    assert_eq!(SCENE_SCHEMA_VERSION, 106);
-    assert_eq!(ROOT_SCHEMA_VERSION, 106);
-    assert_eq!(SCENE_BIN_MAGIC, b"MSCEN106");
+    assert_eq!(SCENE_SCHEMA_VERSION, crate::SCENE_SCHEMA_VERSION);
+    assert_eq!(ROOT_SCHEMA_VERSION, SCENE_SCHEMA_VERSION);
+    assert_eq!(SCENE_BIN_MAGIC, format!("MSCEN{SCENE_SCHEMA_VERSION}").as_bytes());
 
     let mut world = World::new();
     let owner = spawn_entity(&mut world, "Owner", 0, None);
@@ -116,11 +116,11 @@ fn v106_ron_and_binary_roundtrip_for_all_six_joints() {
     world.entity_mut(owner).insert((d2, s2, p2, d3, s3, p3));
 
     let doc = capture_scene_document(&mut world, "JointsV106");
-    assert_eq!(doc.schema_version, 106);
+    assert_eq!(doc.schema_version, SCENE_SCHEMA_VERSION);
 
-    let bin_bytes = encode_scene_bin(&doc).expect("encode MSCEN106");
-    assert!(bin_bytes.starts_with(b"MSCEN106"));
-    let from_bin = decode_scene_bin(&bin_bytes).expect("decode MSCEN106");
+    let bin_bytes = encode_scene_bin(&doc).expect("encode current scene binary");
+    assert!(bin_bytes.starts_with(SCENE_BIN_MAGIC));
+    let from_bin = decode_scene_bin(&bin_bytes).expect("decode current scene binary");
     assert_eq!(from_bin, doc);
 
     #[cfg(feature = "ron-format")]

@@ -282,32 +282,32 @@ archive_v94_layout!(98, EntityV98, SceneV98, ArchivedSceneV98, decode_bin_v98, p
     ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
-        rig_3d: Option<me_scene::SerializedRig3D>]
+        rig_3d: Option<super::rig::SerializedRig3DV106>]
     row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
 archive_v94_layout!(99, EntityV99, SceneV99, ArchivedSceneV99, decode_bin_v99, preview_v99, SerializedAnimatorControllerV99,
     ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
-        rig_3d: Option<me_scene::SerializedRig3D>]
+        rig_3d: Option<super::rig::SerializedRig3DV106>]
     row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
 archive_v94_layout!(100, EntityV100, SceneV100, ArchivedSceneV100, decode_bin_v100, preview_v100, SerializedAnimatorControllerV99,
     ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
-        rig_3d: Option<me_scene::SerializedRig3D>, navmesh_obstacle_3d: Option<NavMeshObstacle3DV100>]
+        rig_3d: Option<super::rig::SerializedRig3DV106>, navmesh_obstacle_3d: Option<NavMeshObstacle3DV100>]
     row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
 archive_v94_layout!(101, EntityV101, SceneV101, ArchivedSceneV101, decode_bin_v101, preview_v101, SerializedAnimatorControllerV101,
     ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
-        rig_3d: Option<me_scene::SerializedRig3D>, navmesh_obstacle_3d: Option<NavMeshObstacle3DV100>]
+        rig_3d: Option<super::rig::SerializedRig3DV106>, navmesh_obstacle_3d: Option<NavMeshObstacle3DV100>]
     row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
 
 archive_v94_layout!(102, EntityV102, SceneV102, ArchivedSceneV102, decode_bin_v102, preview_v102, SerializedAnimatorControllerV101,
     SerializedParticleSystem3D, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
-        rig_3d: Option<me_scene::SerializedRig3D>, ragdoll_3d: Option<me_scene::Ragdoll3D>,
+        rig_3d: Option<super::rig::SerializedRig3DV106>, ragdoll_3d: Option<me_scene::Ragdoll3D>,
         navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>, decal_projector: Option<me_render::DecalProjector>]
     row, visible_mesh => row.rig_3d.is_some() || row.ragdoll_3d.is_some() || row.decal_projector.is_some()
         || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
@@ -317,7 +317,7 @@ archive_v94_layout!(103, EntityV103, SceneV103, ArchivedSceneV103, decode_bin_v1
     => [physics_combine_3d: Option<me_physics::PhysicsCombine3D>];
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
-        rig_3d: Option<me_scene::SerializedRig3D>, ragdoll_3d: Option<me_scene::Ragdoll3D>,
+        rig_3d: Option<super::rig::SerializedRig3DV106>, ragdoll_3d: Option<me_scene::Ragdoll3D>,
         navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>, decal_projector: Option<me_render::DecalProjector>,
         ui_safe_area: Option<me_scene::UiSafeArea>, ui_tooltip: Option<me_scene::UiTooltipTrigger>,
         render_target_layers_3d: Option<me_render::RenderTargetLayers3D>]

@@ -54,6 +54,8 @@ mod control_bindings;
 mod scrollbar_tests;
 #[cfg(test)]
 mod joints_v106_tests;
+#[cfg(test)]
+mod v107_tests;
 mod environment_settings;
 pub use environment_settings::{apply_main_light_shadows, normalized_background_intensity, project_scene_environment};
 pub mod format;
@@ -92,8 +94,14 @@ pub use ragdoll_3d::{
     register_ragdoll_3d_systems, sync_ragdoll_3d_after_physics, sync_ragdoll_3d_before_physics,
 };
 pub mod skinning_3d;
-pub use rig_3d::{RIG_LAYERS_FIELD, RIG_ROOT_MOTION_FIELD, RIG_TWO_BONE_IK_FIELD, RigAvatarMask3D, RigEditError3D, RigJointRef3D, RigLayer3D, RigRootMotion3D, RigTwoBoneIk3D, SerializedRig3D, validate_rig_edit_3d};
-pub use skinning_3d::{RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewCache3D, RigPreviewError3D, SerializedSkinnedMesh3D, preview_rig_3d, rig_choices_3d, validate_rig_bindings_3d};
+pub use rig_3d::{
+    RIG_CONSTRAINTS_FIELD, RIG_FOOT_IK_FIELD, RIG_LAYERS_FIELD, RIG_ROOT_MOTION_FIELD,
+    RIG_TWO_BONE_IK_FIELD, RigAimConstraint3D, RigAvatarMask3D, RigConstraint3D, RigEditError3D,
+    RigFootChain3D, RigFootGroundingIk3D, RigJointRef3D, RigLayer3D, RigParentConstraint3D,
+    RigPositionConstraint3D, RigRootMotion3D, RigRotationConstraint3D, RigTwoBoneIk3D,
+    SerializedRig3D, validate_rig_edit_3d,
+};
+pub use skinning_3d::{RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewCache3D, RigPreviewError3D, SerializedSkinnedMesh3D, preview_rig_3d, rig_choices_3d, set_runtime_foot_ik_weight_3d, set_runtime_rig_constraint_weight_3d, validate_rig_bindings_3d};
 mod hierarchy;
 mod joint_bindings;
 mod prefab_particle_fields;
@@ -186,7 +194,7 @@ pub use format::{
     CanvasRendererSettings, PhysicsMaterial2DPaths, PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
     SerializedDistanceJoint2D, SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedPrismaticJoint2D, SerializedSpringJoint2D,
     SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
-    SerializedCompositeMember2D, SerializedDistanceJoint3D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedPrismaticJoint3D, SerializedSpringJoint3D,
+    SerializedCompositeMember2D, SerializedConfigurableJoint3D, SerializedDistanceJoint3D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedPrismaticJoint3D, SerializedSpringJoint3D,
     SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef,
     SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedCameraFollow2D, SerializedCameraStack2D, SerializedCameraStackOverlay2D,
     SerializedRectTransform, SerializedSpriteMask2D, SerializedSpriteRenderer, SerializedUiButton,
@@ -221,6 +229,8 @@ impl Plugin for ScenePlugin {
         app.add_plugin(NavigationPlugin3D);
         #[cfg(all(feature = "script", feature = "animation"))]
         skinning_3d::events::install(app);
+        #[cfg(all(not(feature = "script"), feature = "physics-3d", feature = "animation"))]
+        app.add_systems(Stage::FixedUpdate, skinning_3d::foot_ik::update_foot_grounding_3d_system.after(PhysicsFixedUpdate).before(me_anim::SkinPlaybackSet3D));
         app.world.register_component::<UiDragSource>();
         app.world.register_component::<UiDropZone>();
         app.world.register_component::<me_render::CameraFollow2D>();

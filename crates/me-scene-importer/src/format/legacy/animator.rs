@@ -63,7 +63,53 @@ struct AnimatorLayer3DV101 {
 impl From<AnimatorLayer3DV101> for AnimatorLayer3D {
     fn from(layer: AnimatorLayer3DV101) -> Self {
         Self { name: layer.name, weight: layer.weight, blend_mode: layer.blend_mode, mask: layer.mask, default_state: layer.default_state,
-            states: layer.states.into_iter().map(Into::into).collect(), transitions: layer.transitions }
+            states: layer.states.into_iter().map(Into::into).collect(), transitions: layer.transitions, sub_state_machine_3d: None }
+    }
+}
+
+/// 3D Animator layer layout stored in MSCEN104 through MSCEN106 archives.
+#[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(rkyv::Serialize))]
+pub(in crate::format) struct AnimatorLayer3DV106 {
+    name: String,
+    weight: f32,
+    blend_mode: LayerBlendMode3D,
+    mask: Option<AnimatorMask3D>,
+    default_state: String,
+    states: Vec<AnimatorStateNode>,
+    transitions: Vec<AnimatorTransition>,
+}
+
+impl From<AnimatorLayer3DV106> for AnimatorLayer3D {
+    fn from(layer: AnimatorLayer3DV106) -> Self {
+        Self { name: layer.name, weight: layer.weight, blend_mode: layer.blend_mode, mask: layer.mask, default_state: layer.default_state,
+            states: layer.states, transitions: layer.transitions, sub_state_machine_3d: None }
+    }
+}
+
+/// Inline Animator Controller stored in MSCEN104 through MSCEN106 archives.
+#[derive(Archive, Deserialize)]
+#[cfg_attr(test, derive(rkyv::Serialize))]
+pub(in crate::format) struct SerializedAnimatorControllerV106 {
+    controller_name: String,
+    entry_pos: [f32; 2],
+    any_state_pos: [f32; 2],
+    exit_pos: [f32; 2],
+    default_state: String,
+    states: Vec<AnimatorStateNode>,
+    transitions: Vec<AnimatorTransition>,
+    parameters: Vec<AnimatorParam>,
+    sub_state_machine_2d: Option<SubStateMachine2D>,
+    override_layer_2d: Option<OverrideLayer2D>,
+    layers_3d: Vec<AnimatorLayer3DV106>,
+}
+
+impl From<SerializedAnimatorControllerV106> for SerializedAnimatorController {
+    fn from(graph: SerializedAnimatorControllerV106) -> Self {
+        Self { controller_name: graph.controller_name, entry_pos: graph.entry_pos, any_state_pos: graph.any_state_pos, exit_pos: graph.exit_pos,
+            default_state: graph.default_state, states: graph.states, transitions: graph.transitions, parameters: graph.parameters,
+            sub_state_machine_2d: graph.sub_state_machine_2d, override_layer_2d: graph.override_layer_2d,
+            layers_3d: graph.layers_3d.into_iter().map(Into::into).collect(), sub_state_machine_3d: None }
     }
 }
 
@@ -88,7 +134,7 @@ impl From<SerializedAnimatorControllerV99> for SerializedAnimatorController {
         Self { controller_name: graph.controller_name, entry_pos: graph.entry_pos, any_state_pos: graph.any_state_pos, exit_pos: graph.exit_pos,
             default_state: graph.default_state, states: graph.states.into_iter().map(Into::into).collect(), transitions: graph.transitions,
             parameters: graph.parameters, sub_state_machine_2d: graph.sub_state_machine_2d, override_layer_2d: graph.override_layer_2d.map(Into::into),
-            layers_3d: Vec::new() }
+            layers_3d: Vec::new(), sub_state_machine_3d: None }
     }
 }
 
@@ -114,7 +160,7 @@ impl From<SerializedAnimatorControllerV101> for SerializedAnimatorController {
         Self { controller_name: graph.controller_name, entry_pos: graph.entry_pos, any_state_pos: graph.any_state_pos, exit_pos: graph.exit_pos,
             default_state: graph.default_state, states: graph.states.into_iter().map(Into::into).collect(), transitions: graph.transitions,
             parameters: graph.parameters, sub_state_machine_2d: graph.sub_state_machine_2d, override_layer_2d: graph.override_layer_2d.map(Into::into),
-            layers_3d: graph.layers_3d.into_iter().map(Into::into).collect() }
+            layers_3d: graph.layers_3d.into_iter().map(Into::into).collect(), sub_state_machine_3d: None }
     }
 }
 
@@ -138,7 +184,7 @@ impl From<SerializedAnimatorControllerV98> for SerializedAnimatorController {
         Self { controller_name: graph.controller_name, entry_pos: graph.entry_pos, any_state_pos: graph.any_state_pos, exit_pos: graph.exit_pos,
             default_state: graph.default_state, states: graph.states.into_iter().map(Into::into).collect(), transitions: graph.transitions,
             parameters: graph.parameters, sub_state_machine_2d: graph.sub_state_machine_2d, override_layer_2d: graph.override_layer_2d.map(Into::into),
-            layers_3d: Vec::new() }
+            layers_3d: Vec::new(), sub_state_machine_3d: None }
     }
 }
 
@@ -147,6 +193,7 @@ impl TryFrom<SerializedAnimatorController> for SerializedAnimatorControllerV98 {
     type Error = String;
 
     fn try_from(graph: SerializedAnimatorController) -> Result<Self, Self::Error> {
+        if graph.sub_state_machine_3d.is_some() { return Err("sub_state_machine_3d cannot be saved to scenes through v106".into()); }
         if !graph.layers_3d.is_empty() { return Err("layers_3d cannot be saved to scenes through v98".into()); }
         Ok(Self { controller_name: graph.controller_name, entry_pos: graph.entry_pos, any_state_pos: graph.any_state_pos, exit_pos: graph.exit_pos,
             default_state: graph.default_state, states: graph.states.iter().map(TryInto::try_into).collect::<Result<_, _>>()?, transitions: graph.transitions,
@@ -185,8 +232,20 @@ impl TryFrom<AnimatorLayer3D> for AnimatorLayer3DV101 {
     type Error = String;
 
     fn try_from(layer: AnimatorLayer3D) -> Result<Self, Self::Error> {
+        if layer.sub_state_machine_3d.is_some() { return Err("sub_state_machine_3d cannot be saved to scenes through v106".into()); }
         Ok(Self { name: layer.name, weight: layer.weight, blend_mode: layer.blend_mode, mask: layer.mask, default_state: layer.default_state,
             states: layer.states.into_iter().map(TryInto::try_into).collect::<Result<_, _>>()?, transitions: layer.transitions })
+    }
+}
+
+#[cfg(test)]
+impl TryFrom<AnimatorLayer3D> for AnimatorLayer3DV106 {
+    type Error = String;
+
+    fn try_from(layer: AnimatorLayer3D) -> Result<Self, Self::Error> {
+        if layer.sub_state_machine_3d.is_some() { return Err("sub_state_machine_3d cannot be saved to scenes through v106".into()); }
+        Ok(Self { name: layer.name, weight: layer.weight, blend_mode: layer.blend_mode, mask: layer.mask, default_state: layer.default_state,
+            states: layer.states, transitions: layer.transitions })
     }
 }
 
@@ -195,6 +254,7 @@ impl TryFrom<SerializedAnimatorController> for SerializedAnimatorControllerV99 {
     type Error = String;
 
     fn try_from(graph: SerializedAnimatorController) -> Result<Self, Self::Error> {
+        if graph.sub_state_machine_3d.is_some() { return Err("sub_state_machine_3d cannot be saved to scenes through v106".into()); }
         if !graph.layers_3d.is_empty() { return Err("layers_3d cannot be saved to scenes through v100".into()); }
         Ok(Self { controller_name: graph.controller_name, entry_pos: graph.entry_pos, any_state_pos: graph.any_state_pos, exit_pos: graph.exit_pos,
             default_state: graph.default_state, states: graph.states.into_iter().map(TryInto::try_into).collect::<Result<_, _>>()?,
@@ -208,10 +268,24 @@ impl TryFrom<SerializedAnimatorController> for SerializedAnimatorControllerV101 
     type Error = String;
 
     fn try_from(graph: SerializedAnimatorController) -> Result<Self, Self::Error> {
+        if graph.sub_state_machine_3d.is_some() { return Err("sub_state_machine_3d cannot be saved to scenes through v106".into()); }
         Ok(Self { controller_name: graph.controller_name, entry_pos: graph.entry_pos, any_state_pos: graph.any_state_pos, exit_pos: graph.exit_pos,
             default_state: graph.default_state, states: graph.states.into_iter().map(TryInto::try_into).collect::<Result<_, _>>()?,
             transitions: graph.transitions, parameters: graph.parameters, sub_state_machine_2d: graph.sub_state_machine_2d,
             override_layer_2d: graph.override_layer_2d.map(TryInto::try_into).transpose()?,
+            layers_3d: graph.layers_3d.into_iter().map(TryInto::try_into).collect::<Result<_, _>>()? })
+    }
+}
+
+#[cfg(test)]
+impl TryFrom<SerializedAnimatorController> for SerializedAnimatorControllerV106 {
+    type Error = String;
+
+    fn try_from(graph: SerializedAnimatorController) -> Result<Self, Self::Error> {
+        if graph.sub_state_machine_3d.is_some() { return Err("sub_state_machine_3d cannot be saved to scenes through v106".into()); }
+        Ok(Self { controller_name: graph.controller_name, entry_pos: graph.entry_pos, any_state_pos: graph.any_state_pos, exit_pos: graph.exit_pos,
+            default_state: graph.default_state, states: graph.states, transitions: graph.transitions, parameters: graph.parameters,
+            sub_state_machine_2d: graph.sub_state_machine_2d, override_layer_2d: graph.override_layer_2d,
             layers_3d: graph.layers_3d.into_iter().map(TryInto::try_into).collect::<Result<_, _>>()? })
     }
 }

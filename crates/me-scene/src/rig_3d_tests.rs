@@ -20,6 +20,7 @@ fn authored_rig() -> SerializedRig3D {
         root_motion: Some(RigRootMotion3D { enabled: true, joint: joint(&["Root"]), apply_to_transform: true }),
         two_bone_ik: Some(RigTwoBoneIk3D { enabled: true, root: joint(&["Root"]), mid: joint(&["Root", "Mid"]), tip: joint(&["Root", "Mid", "Tip"]),
             target: [1.0, 2.0, 3.0], pole: [0.0, 0.0, 1.0], weight: 0.75 }),
+        ..Default::default()
     }
 }
 

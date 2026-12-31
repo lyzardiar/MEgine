@@ -79,6 +79,7 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
         DisableRagdoll3D { blend_duration } => super::ragdoll_3d::disable(world, entity, blend_duration),
         ApplyRagdollImpulse3D { bone, impulse, world_point } => super::ragdoll_3d::apply_impulse(world, entity, bone, impulse, world_point),
         Joint3D(command) => joints_3d::apply(world, entity, command),
+        Joint2DExtended(command) => super::joints_extended::apply_2d(world, entity, command),
         BodyVelocity2D(velocity) => {
             if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_velocity(entity, Vec2::from_array(velocity)); }
         }
@@ -171,6 +172,8 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
             if let Err(error) = crate::skinning_3d::set_runtime_aim_3d(world, entity, Some(&aim)) { tracing::warn!(?entity, %error, "3D Aim command ignored"); }
         }
         ClearAimConstraint3D => { let _ = crate::skinning_3d::set_runtime_aim_3d(world, entity, None); }
+        SetFootIkWeight3D(weight) => crate::skinning_3d::set_runtime_foot_ik_weight_3d(world, entity, weight),
+        SetRigConstraintWeight3D { index, weight } => crate::skinning_3d::set_runtime_rig_constraint_weight_3d(world, entity, index, weight),
         AnimationPaused(true) => {
             if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() { runtime.pause_player(entity); }
         }

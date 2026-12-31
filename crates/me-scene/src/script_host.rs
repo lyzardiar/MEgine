@@ -9,10 +9,12 @@ use me_audio::{AudioSource, MixerGroupId, MixerGroupRef};
 #[cfg(any(not(target_arch = "wasm32"), feature = "audio"))]
 use me_base::AssetGuid;
 use me_ecs::{Entity, SceneRecordId, World, bevy_ecs::world::EntityRef};
-use me_physics::{FixedJoint2D, HingeJoint2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding};
+#[cfg(test)]
+use me_physics::{FixedJoint2D, HingeJoint2D};
+use me_physics::{PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding};
 use me_render::SpriteRenderer;
 use me_script::localization_api::{BindingWrite, Param};
-use me_script::{ScriptFixedRect, CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptOneWaySupport2D, ScriptRuntimeCommand};
+use me_script::{ScriptFixedRect, CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptOneWaySupport2D, ScriptRuntimeCommand};
 #[cfg(any(not(target_arch = "wasm32"), feature = "audio"))]
 use me_script::{ScriptAudioCommand, ScriptAudioGroup};
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
@@ -30,6 +32,7 @@ mod entity_edits;
 mod physics_2d_queries;
 mod physics_3d;
 mod joints_3d;
+mod joints_extended;
 mod ragdoll_3d;
 mod quality;
 mod native_components;
@@ -43,6 +46,8 @@ mod runtime_entities;
 mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod joints_2d_write_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod joints_v107_tests;
 #[cfg(all(test, not(target_arch = "wasm32"), feature = "native-audio"))]
 mod audio_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -64,14 +69,12 @@ impl SceneScriptHost {
     pub fn prepare_mounted_prefabs(world: &mut World, vfs: &me_platform::Vfs, paths: &[String]) -> Result<(), String> {
         runtime_entities::prepare_mounted(world, vfs, paths)
     }
-
     pub fn invalidate_deactivated_particle_targets(world: &mut World, entity: Entity) {
         for emitter in crate::transaction::particle_2d_transaction::emitters_under(world, entity) {
             me_vfx::invalidate_particle_script_emit_target_2d(world, emitter);
         }
     }
     pub fn reset_canvas_drop_counts(world: &mut World) { world.remove_resource::<drag_drop::CanvasDropRuntimeCounts>(); }
-
     pub fn publish_canvas_drop_count(world: &mut World, zone: Entity, count: u32) {
         world.get_resource_or_insert_with(drag_drop::CanvasDropRuntimeCounts::default).0.insert(zone, count);
     }
@@ -91,9 +94,7 @@ impl ScriptHostAdapter for SceneScriptHost {
     #[cfg(not(target_arch = "wasm32"))]
     fn prepare_quality(&self, world: &mut World, project: &std::path::Path) { quality::prepare(world, project); }
     #[cfg(not(target_arch = "wasm32"))]
-    fn apply_quality_level(&self, world: &mut World, settings: &me_project::quality_settings::ProjectQualitySettings) {
-        quality::apply_level(world, settings);
-    }
+    fn apply_quality_level(&self, world: &mut World, settings: &me_project::quality_settings::ProjectQualitySettings) { quality::apply_level(world, settings); }
     #[cfg(all(feature = "ron-format", not(target_arch = "wasm32")))]
     fn prepare_prefab_spawn(&self, world: &World, path: &str, parent: Option<Entity>, offset: [f32; 3], caller: Option<Entity>) -> Result<me_script::PreparedScriptPrefab, String> {
         runtime_entities::prepare_spawn(world, path, parent, offset, caller)
@@ -134,10 +135,7 @@ impl ScriptHostAdapter for SceneScriptHost {
         me_script::ScriptCanvasLayoutSource::invalidate(world);
         me_script::ScriptCanvasCoordinates::invalidate(world);
     }
-    fn snapshot_access(&self, world: &World, archetype: &bevy_ecs::archetype::Archetype) -> me_script::ScriptSnapshotAccess {
-        snapshot_access::fields(world, archetype)
-    }
-
+    fn snapshot_access(&self, world: &World, archetype: &bevy_ecs::archetype::Archetype) -> me_script::ScriptSnapshotAccess { snapshot_access::fields(world, archetype) }
     fn get_animation_run(&self, world: &World, entity: Entity) -> Option<me_script::ScriptAnimationRun> {
         let player = world.get::<crate::AnimationPlayer2D>(entity)?;
         world.get_resource::<AnimationRuntime2D>()?.tracked_run(entity, player)
@@ -145,54 +143,30 @@ impl ScriptHostAdapter for SceneScriptHost {
     fn get_collider_ref_2d(&self, world: &World, entity: Entity) -> Option<String> {
         Some(world.get_resource::<PhysicsWorld2D>()?.get_collider_ref_2d(world, entity)?.to_token())
     }
-
     fn ignore_collision_2d(&self, world: &World, a: &str, b: &str, ignore: bool) -> bool {
         let (Some(a), Some(b)) = (me_physics::ColliderRef2D::from_token(a), me_physics::ColliderRef2D::from_token(b)) else { return false; };
         world.get_resource::<PhysicsWorld2D>().is_some_and(|physics| physics.ignore_collision_2d(world, a, b, ignore))
     }
-
     fn check_particle_emit_2d(&self, world: &World, target: Entity, staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
         me_vfx::check_particle_script_emit_2d(world, target, staged)
     }
-
     fn commit_particle_emit_2d(&self, world: &mut World, entity: Entity, target: me_vfx::ParticleScriptEmitTarget2D, count: u32) {
         me_vfx::commit_particle_script_emit_2d(world, entity, target, count);
     }
-
-    fn entity_deactivated(&self, world: &mut World, entity: Entity) {
-        Self::invalidate_deactivated_particle_targets(world, entity);
-    }
+    fn entity_deactivated(&self, world: &mut World, entity: Entity) { Self::invalidate_deactivated_particle_targets(world, entity); }
     fn is_canvas(&self, world: &World, entity: Entity) -> bool { world.get::<UiCanvas>(entity).is_some() }
-
     #[cfg(feature = "navigation")]
-    fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> {
-        crate::navigation::registry::published_navigation(world).mesh
-    }
-
+    fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> { crate::navigation::registry::published_navigation(world).mesh }
     #[cfg(feature = "navigation")]
-    fn navigation_links(&self, world: &World) -> std::sync::Arc<[me_nav::NavLinkEdge3D]> {
-        crate::navigation::registry::published_navigation(world).edges
-    }
-
+    fn navigation_links(&self, world: &World) -> std::sync::Arc<[me_nav::NavLinkEdge3D]> { crate::navigation::registry::published_navigation(world).edges }
     #[cfg(feature = "navigation")]
     fn navigation_meshes(&self, world: &World) -> std::collections::BTreeMap<u32, std::sync::Arc<me_nav::NavMesh3D>> {
-        crate::navigation::registry::published_navigation(world)
-            .slots
-            .into_iter()
-            .filter_map(|(id, slot)| Some((id, slot.mesh?)))
-            .collect()
+        crate::navigation::registry::published_navigation(world).slots.into_iter().filter_map(|(id, slot)| Some((id, slot.mesh?))).collect()
     }
-
     #[cfg(feature = "navigation")]
     fn navigation_links_by_type(&self, world: &World) -> std::collections::BTreeMap<u32, std::sync::Arc<[me_nav::NavLinkEdge3D]>> {
-        crate::navigation::registry::published_navigation(world)
-            .slots
-            .into_iter()
-            .filter(|(_, slot)| !slot.edges.is_empty())
-            .map(|(id, slot)| (id, slot.edges))
-            .collect()
+        crate::navigation::registry::published_navigation(world).slots.into_iter().filter(|(_, slot)| !slot.edges.is_empty()).map(|(id, slot)| (id, slot.edges)).collect()
     }
-
     #[cfg(feature = "navigation")]
     fn navigation_agent(&self, world: &World, entity: Entity) -> Option<me_script::ScriptAgentStatus3D> {
         let agent = world.get::<crate::NavAgent3D>(entity)?;
@@ -214,18 +188,10 @@ impl ScriptHostAdapter for SceneScriptHost {
         }
         Some(status)
     }
-
     #[cfg(all(feature = "navigation", not(target_arch = "wasm32")))]
-    fn navigation_agent_area_filter(&self, world: &World, entity: Entity) -> Option<me_nav::NavAreaFilter3D> {
-        crate::nav_agent_area_filter_3d(world, entity)
-    }
-
-    fn prepare_navigation_3d(&self, world: &mut World, project: &std::path::Path, editor: bool) {
-        crate::navigation::begin_navigation_play(world, project, editor);
-    }
-
+    fn navigation_agent_area_filter(&self, world: &World, entity: Entity) -> Option<me_nav::NavAreaFilter3D> { crate::nav_agent_area_filter_3d(world, entity) }
+    fn prepare_navigation_3d(&self, world: &mut World, project: &std::path::Path, editor: bool) { crate::navigation::begin_navigation_play(world, project, editor); }
     fn teardown_navigation_3d(&self, world: &mut World) { crate::navigation::end_navigation_play(world); }
-
     fn virtual_list_count(&self, world: &World, list: Entity) -> Option<usize> { virtual_list::count(world, list) }
     fn virtual_list_keys(&self, world: &World, list: Entity) -> Option<std::collections::HashSet<String>> { virtual_list::keys(world, list) }
     fn virtual_row_identity(&self, world: &World, target: Entity) -> Option<me_script::virtual_list_api::ScriptVirtualRowIdentity> { virtual_list::identity(world, target) }
@@ -235,103 +201,64 @@ impl ScriptHostAdapter for SceneScriptHost {
     fn get_drag_source(&self, world: &World, entity: Entity) -> Option<me_script::ScriptDragSourceState> { drag_drop::source(world, entity) }
     fn get_drop_zone(&self, world: &World, entity: Entity) -> Option<me_script::ScriptDropZoneState> { drag_drop::zone(world, entity) }
     fn apply_canvas_drag(&self, world: &mut World, entity: Entity, write: me_script::ScriptCanvasDragWrite) -> bool { drag_drop::write(world, entity, write) }
-
     #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
     fn resolve_audio_group(&self, world: &World, key: &str) -> Option<ScriptAudioGroup> {
         let group = world.get_non_send::<AudioEngine>()?.mixer_group(key)?;
         Some(ScriptAudioGroup { id: group.id.0, name: group.name_hint })
     }
-
     #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
     fn audio_group_state(&self, world: &World, id: AssetGuid) -> Option<(f32, bool)> {
         let engine = world.get_non_send::<AudioEngine>()?;
         let id = MixerGroupId(id);
         Some((engine.mixer_group_volume(id)?, engine.mixer_group_muted(id)?))
     }
-
     #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
     fn audio_group_effect(&self, world: &World, id: AssetGuid, effect: me_project::audio_mixer::MixerInsert) -> Option<me_script::ScriptMixerEffect> {
         audio_dsp::get(world.get_non_send::<AudioEngine>()?, MixerGroupId(id), effect)
     }
-
     #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
-    fn resolve_audio_snapshot(&self, world: &World, key: &str) -> Option<AssetGuid> {
-        let (id, _) = world.get_non_send::<AudioEngine>()?.mixer_snapshot(key)?;
-        Some(id.0)
-    }
-
+    fn resolve_audio_snapshot(&self, world: &World, key: &str) -> Option<AssetGuid> { Some(world.get_non_send::<AudioEngine>()?.mixer_snapshot(key)?.0.0) }
     #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
     fn active_audio_snapshot(&self, world: &World) -> Option<(String, AssetGuid, bool)> {
         let engine = world.get_non_send::<AudioEngine>()?;
         let (id, name) = engine.active_mixer_snapshot();
         Some((name.into(), id.0, engine.is_snapshot_transitioning()))
     }
-
     #[cfg(all(target_arch = "wasm32", feature = "audio"))]
     fn resolve_audio_group(&self, world: &World, key: &str) -> Option<ScriptAudioGroup> {
         let (id, name) = world.get_resource::<crate::WebMixer>()?.resolve_group(key)?;
         Some(ScriptAudioGroup { id: id.0, name: name.to_owned() })
     }
-
     #[cfg(all(target_arch = "wasm32", feature = "audio"))]
-    fn audio_group_state(&self, world: &World, id: AssetGuid) -> Option<(f32, bool)> {
-        world.get_resource::<crate::WebMixer>()?.group_state(MixerGroupId(id))
-    }
-
+    fn audio_group_state(&self, world: &World, id: AssetGuid) -> Option<(f32, bool)> { world.get_resource::<crate::WebMixer>()?.group_state(MixerGroupId(id)) }
     #[cfg(all(target_arch = "wasm32", feature = "audio"))]
-    fn resolve_audio_snapshot(&self, world: &World, key: &str) -> Option<AssetGuid> {
-        Some(world.get_resource::<crate::WebMixer>()?.resolve_snapshot(key)?.0)
-    }
-
+    fn resolve_audio_snapshot(&self, world: &World, key: &str) -> Option<AssetGuid> { Some(world.get_resource::<crate::WebMixer>()?.resolve_snapshot(key)?.0) }
     #[cfg(all(target_arch = "wasm32", feature = "audio"))]
     fn active_audio_snapshot(&self, world: &World) -> Option<(String, AssetGuid, bool)> {
         let (id, name, transitioning) = world.get_resource::<crate::WebMixer>()?.active_snapshot();
         Some((name.to_owned(), id.0, transitioning))
     }
-
     #[cfg(any(not(target_arch = "wasm32"), feature = "audio"))]
     fn audio_source_group(&self, world: &World, entity: Entity) -> Option<Option<AssetGuid>> {
         #[cfg(target_arch = "wasm32")]
         world.get_resource::<crate::WebMixer>()?;
         Some(world.get::<AudioSource>(entity)?.output_group.as_ref().map(|group| group.id.0))
     }
-
     #[cfg(target_arch = "wasm32")]
-    fn can_stage_web_one_shot_2d(&self, world: &World, entity: Entity, staged: usize) -> bool {
-        crate::web_audio::can_stage(world, entity, staged)
-    }
-
+    fn can_stage_web_one_shot_2d(&self, world: &World, entity: Entity, staged: usize) -> bool { crate::web_audio::can_stage(world, entity, staged) }
     #[cfg(target_arch = "wasm32")]
-    fn apply_web_one_shot_2d(&self, world: &mut World, entity: Entity, volume_scale: f32) {
-        crate::web_audio::enqueue(world, entity, volume_scale);
-    }
-
+    fn apply_web_one_shot_2d(&self, world: &mut World, entity: Entity, volume_scale: f32) { crate::web_audio::enqueue(world, entity, volume_scale); }
     #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
-    fn audio_clip_duration_2d(&self, world: &World, entity: Entity) -> Option<f64> {
-        audio_voice::clip_duration_2d(world, entity)
-    }
-
+    fn audio_clip_duration_2d(&self, world: &World, entity: Entity) -> Option<f64> { audio_voice::clip_duration_2d(world, entity) }
     #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
-    fn can_play_audio_voice_3d(&self, world: &World, entity: Entity) -> bool {
-        audio_voice::can_play_3d(world, entity)
-    }
-
+    fn can_play_audio_voice_3d(&self, world: &World, entity: Entity) -> bool { audio_voice::can_play_3d(world, entity) }
     #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
-    fn audio_voice_state(&self, world: &World, key: &ScriptVoice) -> ScriptVoiceState {
-        audio_voice::state(world, key)
-    }
-
+    fn audio_voice_state(&self, world: &World, key: &ScriptVoice) -> ScriptVoiceState { audio_voice::state(world, key) }
     #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
-    fn audio_voice_position_seconds(&self, world: &World, key: &ScriptVoice) -> Option<f64> {
-        audio_voice::position_seconds(world, key)
-    }
-
+    fn audio_voice_position_seconds(&self, world: &World, key: &ScriptVoice) -> Option<f64> { audio_voice::position_seconds(world, key) }
     #[cfg(all(target_arch = "wasm32", feature = "audio"))]
     fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) {
-        if let ScriptAudioCommand::SetSourceGroup(entity, group) = command {
-            set_source_output_group(world, entity, group);
-            return;
-        }
+        if let ScriptAudioCommand::SetSourceGroup(entity, group) = command { set_source_output_group(world, entity, group); return; }
         let Some(mut mixer) = world.get_resource_mut::<crate::WebMixer>() else { return; };
         match command {
             ScriptAudioCommand::SetVolume(id, volume, fade) => mixer.set_volume(MixerGroupId(id), volume, fade),
@@ -340,29 +267,15 @@ impl ScriptHostAdapter for SceneScriptHost {
             ScriptAudioCommand::SetSourceGroup(..) => unreachable!("source group handled before borrowing WebMixer"),
         }
     }
-
     #[cfg(all(not(target_arch = "wasm32"), not(feature = "native-audio")))]
     fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) {
         if let ScriptAudioCommand::SetSourceGroup(entity, group) = command { set_source_output_group(world, entity, group); }
     }
-
     #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
-    fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) {
-        native_audio::apply(world, command);
-    }
-
-    fn snapshot_entity_name<'w>(&self, _world: &'w World, row: EntityRef<'w>) -> Option<&'w str> {
-        row.get::<SceneName>().map(|name| name.0.as_str())
-    }
-
-    fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> {
-        world.get::<SceneName>(entity).map(|name| name.0.as_str())
-    }
-
-    fn get_anchored_position(&self, world: &World, entity: Entity) -> Option<[f32; 2]> {
-        Some(world.get::<crate::RectTransform>(entity)?.anchored_position)
-    }
-
+    fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) { native_audio::apply(world, command); }
+    fn snapshot_entity_name<'w>(&self, _world: &'w World, row: EntityRef<'w>) -> Option<&'w str> { row.get::<SceneName>().map(|name| name.0.as_str()) }
+    fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> { world.get::<SceneName>(entity).map(|name| name.0.as_str()) }
+    fn get_anchored_position(&self, world: &World, entity: Entity) -> Option<[f32; 2]> { Some(world.get::<crate::RectTransform>(entity)?.anchored_position) }
     fn get_fixed_rect(&self, world: &World, entity: Entity) -> Option<ScriptFixedRect> {
         let rect = world.get::<crate::RectTransform>(entity)?;
         if rect.anchor_min != rect.anchor_max { return None; }
@@ -370,62 +283,34 @@ impl ScriptHostAdapter for SceneScriptHost {
         let [x, y] = rect.pivot;
         ScriptFixedRect::new([width, height, x, y].map(f64::from))
     }
-
     fn set_fixed_rect(&self, world: &mut World, entity: Entity, value: ScriptFixedRect) -> bool {
         let Some(mut rect) = world.get_mut::<crate::RectTransform>(entity) else { return false; };
         let [width, height, x, y] = value.components();
-        if rect.anchor_min != rect.anchor_max || (rect.size_delta == [width, height] && rect.pivot == [x, y]) {
-            return false;
-        }
+        if rect.anchor_min != rect.anchor_max || (rect.size_delta == [width, height] && rect.pivot == [x, y]) { return false; }
         rect.size_delta = [width, height];
         rect.pivot = [x, y];
         true
     }
-
-    fn get_rect_rotation(&self, world: &World, entity: Entity) -> Option<f32> {
-        Some(world.get::<crate::RectTransform>(entity)?.rotation_degrees)
-    }
-
+    fn get_rect_rotation(&self, world: &World, entity: Entity) -> Option<f32> { Some(world.get::<crate::RectTransform>(entity)?.rotation_degrees) }
     fn set_rect_rotation(&self, world: &mut World, entity: Entity, degrees: f32) -> bool {
         let Some(mut rect) = world.get_mut::<crate::RectTransform>(entity) else { return false; };
         if !degrees.is_finite() || rect.rotation_degrees == degrees { return false; }
         rect.rotation_degrees = degrees;
         true
     }
-
     fn set_anchored_position(&self, world: &mut World, entity: Entity, position: [f32; 2]) -> bool {
         let Some(mut rect) = world.get_mut::<crate::RectTransform>(entity) else { return false; };
         if rect.anchored_position == position { return false; }
         rect.anchored_position = position;
         true
     }
-
-    fn snapshot_entity_stable_id(&self, _world: &World, row: EntityRef<'_>) -> Option<u64> {
-        Some(row.get::<SceneRecordId>().map_or_else(|| row.id().to_bits(), |id| id.0))
-    }
-
-    fn entity_stable_id(&self, world: &World, entity: Entity) -> Option<u64> {
-        world.get_entity(entity).ok().map(|_| record_id(world, entity))
-    }
-
-    fn get_text<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> {
-        world.get::<UiText>(entity).map(|text| text.text.as_str())
-    }
-
-    fn get_sprite_order(&self, world: &World, entity: Entity) -> Option<i32> {
-        world.get::<SpriteRenderer>(entity).map(|sprite| sprite.order_in_layer)
-    }
-
-    fn get_sprite_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> {
-        world.get::<SpriteRenderer>(entity).map(|sprite| sprite.color)
-    }
-
+    fn snapshot_entity_stable_id(&self, _world: &World, row: EntityRef<'_>) -> Option<u64> { Some(row.get::<SceneRecordId>().map_or_else(|| row.id().to_bits(), |id| id.0)) }
+    fn entity_stable_id(&self, world: &World, entity: Entity) -> Option<u64> { world.get_entity(entity).ok().map(|_| record_id(world, entity)) }
+    fn get_text<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> { world.get::<UiText>(entity).map(|text| text.text.as_str()) }
+    fn get_sprite_order(&self, world: &World, entity: Entity) -> Option<i32> { world.get::<SpriteRenderer>(entity).map(|sprite| sprite.order_in_layer) }
+    fn get_sprite_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> { world.get::<SpriteRenderer>(entity).map(|sprite| sprite.color) }
     fn supports_localization(&self, world: &World, entity: Entity) -> bool { world.get::<UiText>(entity).is_some() }
-
-    fn localization_enabled(&self, world: &World, entity: Entity) -> bool {
-        world.get::<crate::LocalizedTextBinding>(entity).is_some_and(|binding| binding.enabled)
-    }
-
+    fn localization_enabled(&self, world: &World, entity: Entity) -> bool { world.get::<crate::LocalizedTextBinding>(entity).is_some_and(|binding| binding.enabled) }
     fn apply_localized_text(&self, world: &mut World, entity: Entity, write: BindingWrite) -> bool {
         use crate::{LocalizedParamValue, LocalizedTextBinding};
         if !self.supports_localization(world, entity) { return false; }
@@ -454,38 +339,21 @@ impl ScriptHostAdapter for SceneScriptHost {
         world.entity_mut(entity).insert(binding);
         true
     }
-
     fn set_text(&self, world: &mut World, entity: Entity, value: String) { crate::localization::set_literal_text(world, entity, value); }
-
     fn set_sprite_order(&self, world: &mut World, entity: Entity, order: i32) {
         if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.order_in_layer = order; }
     }
-
     fn set_sprite_color(&self, world: &mut World, entity: Entity, rgba: [f32; 4]) {
         if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.color = rgba; }
     }
-
-    fn get_button_interactable(&self, world: &World, entity: Entity) -> Option<bool> {
-        Some(world.get::<crate::UiButton>(entity)?.interactable)
-    }
-
-    fn get_mesh_renderer_enabled(&self, world: &World, entity: Entity) -> Option<bool> {
-        Some(world.get::<me_render::MeshRenderer>(entity)?.enabled)
-    }
-
-    fn get_image_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> {
-        Some(crate::normalize_state_color(world.get::<UiImage>(entity)?.color, [1.0; 4]))
-    }
-
-    fn get_text_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> {
-        Some(crate::normalize_state_color(world.get::<UiText>(entity)?.color, [1.0; 4]))
-    }
-
+    fn get_button_interactable(&self, world: &World, entity: Entity) -> Option<bool> { Some(world.get::<crate::UiButton>(entity)?.interactable) }
+    fn get_mesh_renderer_enabled(&self, world: &World, entity: Entity) -> Option<bool> { Some(world.get::<me_render::MeshRenderer>(entity)?.enabled) }
+    fn get_image_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> { Some(crate::normalize_state_color(world.get::<UiImage>(entity)?.color, [1.0; 4])) }
+    fn get_text_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> { Some(crate::normalize_state_color(world.get::<UiText>(entity)?.color, [1.0; 4])) }
     fn get_image_fill(&self, world: &World, entity: Entity) -> Option<ScriptImageFillState> {
         let image = world.get::<UiImage>(entity)?;
         Some(ScriptImageFillState { draw_mode: image.draw_mode, fill: image.fill.normalized() })
     }
-
     fn apply_image_fill(&self, world: &mut World, entity: Entity, patch: ScriptImageFillPatch) -> Option<bool> {
         let image = world.get::<UiImage>(entity)?;
         let before = ScriptImageFillState { draw_mode: image.draw_mode, fill: image.fill };
@@ -496,12 +364,10 @@ impl ScriptHostAdapter for SceneScriptHost {
         image.fill = next.fill;
         Some(true)
     }
-
     fn get_canvas_group(&self, world: &World, entity: Entity) -> Option<me_script::CanvasGroupState> {
         let group = world.get::<crate::CanvasGroup>(entity)?;
         Some(me_script::CanvasGroupState { alpha: group.alpha, interactable: group.interactable, blocks_raycasts: group.blocks_raycasts, ignore_parent_groups: group.ignore_parent_groups })
     }
-
     fn apply_canvas_group(&self, world: &mut World, entity: Entity, write: me_script::CanvasGroupWrite) -> Option<bool> {
         let mut group = world.get_mut::<crate::CanvasGroup>(entity)?;
         let mut next = *group;
@@ -517,12 +383,10 @@ impl ScriptHostAdapter for SceneScriptHost {
         *group = next;
         Some(true)
     }
-
     fn get_sorting_group(&self, world: &World, entity: Entity) -> Option<me_script::SortingGroupState> {
         let group = world.get::<me_render::SortingGroup>(entity)?;
         Some(me_script::SortingGroupState { enabled: group.enabled, sorting_layer: group.sorting_layer.clone(), order_in_layer: group.order_in_layer, sort_at_root: group.sort_at_root })
     }
-
     fn apply_sorting_group(&self, world: &mut World, entity: Entity, write: me_script::SortingGroupWrite) -> Option<bool> {
         use me_script::SortingGroupWrite;
         let mut group = world.get_mut::<me_render::SortingGroup>(entity)?;
@@ -535,13 +399,9 @@ impl ScriptHostAdapter for SceneScriptHost {
         }
         Some(true)
     }
-
     fn get_slider_value(&self, world: &World, entity: Entity) -> Option<f32> { Some(world.get::<UiSlider>(entity)?.effective_values().effective_value) }
-
     fn get_toggle_on(&self, world: &World, entity: Entity) -> Option<bool> { Some(world.get::<UiToggle>(entity)?.is_on) }
-
     fn get_dropdown_value(&self, world: &World, entity: Entity) -> Option<i32> { Some(world.get::<UiDropdown>(entity)?.effective_value()) }
-
     fn get_body_motion_2d(&self, world: &World, entity: Entity) -> Option<ScriptBodyMotion2D> {
         let body = world.get::<RigidBody2D>(entity)?;
         if !body.enabled || body.kind != me_physics::BodyKind::Dynamic { return None; }
@@ -549,156 +409,59 @@ impl ScriptHostAdapter for SceneScriptHost {
         let velocity = physics.body_velocity(entity).map_or(body.linear_velocity, |velocity| velocity.to_array());
         Some(ScriptBodyMotion2D { velocity, grounded: physics.body_grounded(entity) })
     }
-
-    fn snapshot_may_have_body_mass_properties_2d(&self, world: &World) -> bool {
-        world.get_resource::<PhysicsWorld2D>().is_some_and(PhysicsWorld2D::has_published_body_mass_properties)
-    }
-
+    fn snapshot_may_have_body_mass_properties_2d(&self, world: &World) -> bool { world.get_resource::<PhysicsWorld2D>().is_some_and(PhysicsWorld2D::has_published_body_mass_properties) }
     fn get_body_mass_properties_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptBodyMassProperties2D> {
         world.get_entity(entity).ok()?;
         let properties = world.get_resource::<PhysicsWorld2D>()?.body_mass_properties(entity)?;
         Some(me_script::ScriptBodyMassProperties2D { mass: properties.mass, local_center_of_mass: properties.local_center_of_mass.to_array(),
             world_center_of_mass: properties.world_center_of_mass.to_array(), inertia: properties.inertia })
     }
-
     fn get_body_point_velocity_2d(&self, world: &World, entity: Entity, point: [f32; 2], local: bool) -> Option<[f32; 2]> {
         world.get_entity(entity).ok()?;
-        let physics = world.get_resource::<PhysicsWorld2D>()?;
-        Some(physics.body_point_velocity(entity, Vec2::from_array(point), local)?.to_array())
+        Some(world.get_resource::<PhysicsWorld2D>()?.body_point_velocity(entity, Vec2::from_array(point), local)?.to_array())
     }
-
-    fn get_fixed_joint_2d(&self, world: &World, entity: Entity) -> Option<ScriptFixedJoint2D> {
-        let joint = world.get::<FixedJoint2D>(entity)?;
-        Some(ScriptFixedJoint2D {
-            enabled: joint.enabled,
-            connected_entity: live_joint_body(world, joint.connected_body),
-            collide_connected: joint.collide_connected,
-            auto_configure: joint.auto_configure_connected_anchor,
-            local_anchor_a: joint.local_anchor_a,
-            local_anchor_b: joint.local_anchor_b,
-            reference_angle_deg: joint.reference_angle_deg,
-            is_active: world.get_resource::<PhysicsWorld2D>().is_some_and(|physics| physics.fixed_joint_handle(entity).is_some()),
-        })
-    }
-
-    fn get_hinge_joint_2d(&self, world: &World, entity: Entity) -> Option<ScriptHingeJoint2D> {
-        let joint = world.get::<HingeJoint2D>(entity)?;
-        let physics = world.get_resource::<PhysicsWorld2D>();
-        Some(ScriptHingeJoint2D {
-            joint: ScriptFixedJoint2D {
-                enabled: joint.enabled,
-                connected_entity: live_joint_body(world, joint.connected_body),
-                collide_connected: joint.collide_connected,
-                auto_configure: joint.auto_configure_connected_anchor,
-                local_anchor_a: joint.local_anchor_a,
-                local_anchor_b: joint.local_anchor_b,
-                reference_angle_deg: joint.reference_angle_deg,
-                is_active: physics.is_some_and(|physics| physics.hinge_joint_handle(entity).is_some()),
-            },
-            use_limits: joint.use_limits,
-            min_angle_deg: joint.limits.min_angle_deg,
-            max_angle_deg: joint.limits.max_angle_deg,
-            use_motor: joint.use_motor,
-            motor_speed_deg: joint.motor.target_speed_deg,
-            max_torque: joint.motor.max_torque,
-            current_angle_deg: physics.and_then(|physics| physics.hinge_angle_deg(entity)),
-            current_speed_deg: physics.and_then(|physics| physics.hinge_angular_speed_deg(entity)),
-        })
-    }
-
+    fn get_fixed_joint_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptFixedJoint2D> { joints_extended::fixed_2d(world, entity) }
+    fn get_hinge_joint_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptHingeJoint2D> { joints_extended::hinge_2d(world, entity) }
+    fn get_distance_joint_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptDistanceJoint2D> { joints_extended::distance_2d(world, entity) }
+    fn get_spring_joint_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptSpringJoint2D> { joints_extended::spring_2d(world, entity) }
+    fn get_prismatic_joint_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptPrismaticJoint2D> { joints_extended::prismatic_2d(world, entity) }
     fn get_fixed_joint_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptFixedJoint3D> { joints_3d::fixed(world, entity) }
-
     fn get_hinge_joint_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptHingeJoint3D> { joints_3d::hinge(world, entity) }
-
+    fn get_distance_joint_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptDistanceJoint3D> { joints_extended::distance_3d(world, entity) }
+    fn get_spring_joint_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptSpringJoint3D> { joints_extended::spring_3d(world, entity) }
+    fn get_prismatic_joint_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptPrismaticJoint3D> { joints_extended::prismatic_3d(world, entity) }
+    fn get_configurable_joint_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptConfigurableJoint3D> { joints_extended::configurable_3d(world, entity) }
+    fn get_animator_state_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptAnimatorState3D> { joints_extended::animator_state_3d(world, entity) }
     fn prepare_physics_3d(&self, world: &mut World) { crate::joint_bindings::sync_runtime_3d(world); }
-
-    fn get_gravity_2d(&self, world: &World) -> Option<[f32; 2]> {
-        world.get_resource::<me_physics::PhysicsSettings2D>().map(|settings| settings.effective_gravity().to_array())
-    }
-
-    fn get_gravity_3d(&self, world: &World) -> Option<[f32; 3]> {
-        world.get_resource::<me_physics::PhysicsSettings3D>().map(|settings| settings.effective_gravity().to_array())
-    }
-
-    fn get_body_velocity_3d(&self, world: &World, entity: Entity) -> Option<[f32; 3]> {
-        world.get_resource::<me_physics::PhysicsWorld3D>()?.body_velocity(entity).map(|velocity| velocity.to_array())
-    }
-
-    fn raycast_2d(&self, world: &World, query: me_script::ScriptRayQuery2D) -> Option<me_script::ScriptRayHit2D> {
-        physics_2d_queries::raycast(world, query)
-    }
-
-    fn box_cast_2d(&self, world: &World, query: me_script::ScriptBoxCastQuery2D) -> Option<me_script::ScriptBoxCastHit2D> {
-        physics_2d_queries::box_cast(world, query)
-    }
-
-    fn get_contacts_2d(&self, world: &World, entity: Entity, query: me_script::ScriptContactQuery2D) -> Vec<me_script::ScriptContactPoint2D> {
-        physics_2d_queries::contacts(world, entity, query)
-    }
-
-    fn overlap_capsule_2d(&self, world: &World, query: me_script::ScriptCapsuleOverlapQuery2D) -> Vec<me_script::ScriptCapsuleOverlapHit2D> {
-        physics_2d_queries::overlap_capsule(world, query)
-    }
-
-    fn capsule_cast_2d(&self, world: &World, query: me_script::ScriptCapsuleCastQuery2D) -> Option<me_script::ScriptCapsuleCastHit2D> {
-        physics_2d_queries::capsule_cast(world, query)
-    }
-
-    fn find_path_2d(&self, world: &World, query: me_script::ScriptNavPathQuery2D) -> me_script::ScriptNavPathResult2D {
-        crate::tilemap_navigation::find_path_2d(world, query)
-    }
-
-    fn collider_distance_ref_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptColliderDistanceRef2D> {
-        physics_2d_queries::collider_distance_ref(world, entity)
-    }
-
-    fn collider_distance_2d(&self, world: &World, a: &me_script::ScriptColliderDistanceRef2D, b: &me_script::ScriptColliderDistanceRef2D) -> me_script::ScriptColliderDistance2D {
-        physics_2d_queries::collider_distance(world, a, b)
-    }
-
-    fn overlap_point_2d(&self, world: &World, query: me_script::ScriptOverlapPointQuery2D) -> Vec<Entity> {
-        physics_2d_queries::overlap_point(world, query)
-    }
-
+    fn get_gravity_2d(&self, world: &World) -> Option<[f32; 2]> { world.get_resource::<me_physics::PhysicsSettings2D>().map(|settings| settings.effective_gravity().to_array()) }
+    fn get_gravity_3d(&self, world: &World) -> Option<[f32; 3]> { world.get_resource::<me_physics::PhysicsSettings3D>().map(|settings| settings.effective_gravity().to_array()) }
+    fn get_body_velocity_3d(&self, world: &World, entity: Entity) -> Option<[f32; 3]> { world.get_resource::<me_physics::PhysicsWorld3D>()?.body_velocity(entity).map(|velocity| velocity.to_array()) }
+    fn raycast_2d(&self, world: &World, query: me_script::ScriptRayQuery2D) -> Option<me_script::ScriptRayHit2D> { physics_2d_queries::raycast(world, query) }
+    fn box_cast_2d(&self, world: &World, query: me_script::ScriptBoxCastQuery2D) -> Option<me_script::ScriptBoxCastHit2D> { physics_2d_queries::box_cast(world, query) }
+    fn get_contacts_2d(&self, world: &World, entity: Entity, query: me_script::ScriptContactQuery2D) -> Vec<me_script::ScriptContactPoint2D> { physics_2d_queries::contacts(world, entity, query) }
+    fn overlap_capsule_2d(&self, world: &World, query: me_script::ScriptCapsuleOverlapQuery2D) -> Vec<me_script::ScriptCapsuleOverlapHit2D> { physics_2d_queries::overlap_capsule(world, query) }
+    fn capsule_cast_2d(&self, world: &World, query: me_script::ScriptCapsuleCastQuery2D) -> Option<me_script::ScriptCapsuleCastHit2D> { physics_2d_queries::capsule_cast(world, query) }
+    fn find_path_2d(&self, world: &World, query: me_script::ScriptNavPathQuery2D) -> me_script::ScriptNavPathResult2D { crate::tilemap_navigation::find_path_2d(world, query) }
+    fn collider_distance_ref_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptColliderDistanceRef2D> { physics_2d_queries::collider_distance_ref(world, entity) }
+    fn collider_distance_2d(&self, world: &World, a: &me_script::ScriptColliderDistanceRef2D, b: &me_script::ScriptColliderDistanceRef2D) -> me_script::ScriptColliderDistance2D { physics_2d_queries::collider_distance(world, a, b) }
+    fn overlap_point_2d(&self, world: &World, query: me_script::ScriptOverlapPointQuery2D) -> Vec<Entity> { physics_2d_queries::overlap_point(world, query) }
     fn raycast_3d(&self, world: &World, query: me_script::ScriptRayQuery3D) -> Option<me_script::ScriptRayHit3D> { physics_3d::raycast(world, query) }
-
-    fn shape_cast_3d(&self, world: &World, query: me_script::ScriptShapeQuery3D, direction: [f32; 3], max_distance: f32) -> Option<me_script::ScriptShapeCastHit3D> {
-        physics_3d::shape_cast(world, query, direction, max_distance)
-    }
-
+    fn shape_cast_3d(&self, world: &World, query: me_script::ScriptShapeQuery3D, direction: [f32; 3], max_distance: f32) -> Option<me_script::ScriptShapeCastHit3D> { physics_3d::shape_cast(world, query, direction, max_distance) }
     fn overlap_shape_3d(&self, world: &World, query: me_script::ScriptShapeQuery3D) -> Vec<me_script::ScriptOverlapHit3D> { physics_3d::overlap_shape(world, query) }
-
     fn has_character_controller_3d(&self, world: &World, entity: Entity) -> bool { has_script_component(world, entity, me_script::ScriptComponentType::CharacterController3D) }
-
     fn has_native_component(&self, world: &World, entity: Entity, component: me_script::ScriptComponentType) -> bool { has_script_component(world, entity, component) }
-
     fn get_character_movement_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptCharacterMovement3D> { physics_3d::character_movement(world, entity) }
-
     fn get_collision_mask_3d(&self, world: &World, entity: Entity) -> Option<u32> { physics_3d::mask(world, entity) }
-
-    fn physics_events_3d(&self, world: &World, cursor: &mut me_script::ScriptPhysicsEventCursor3D) -> Vec<me_script::ScriptPhysicsEvent3D> {
-        physics_3d::events(world, cursor)
-    }
-
-    fn one_way_support_2d(&self, world: &World, entity: Entity) -> ScriptOneWaySupport2D {
-        physics_2d_queries::one_way_support(world, entity)
-    }
-
+    fn physics_events_3d(&self, world: &World, cursor: &mut me_script::ScriptPhysicsEventCursor3D) -> Vec<me_script::ScriptPhysicsEvent3D> { physics_3d::events(world, cursor) }
+    fn one_way_support_2d(&self, world: &World, entity: Entity) -> ScriptOneWaySupport2D { physics_2d_queries::one_way_support(world, entity) }
     fn trigger_enters_2d(&self, world: &World, cursor: &mut usize) -> Vec<(Entity, Entity)> {
         let Some(events) = world.get_resource::<PhysicsEvents2D>() else { return Vec::new(); };
         let triggers = &events.triggers[(*cursor).min(events.triggers.len())..];
         *cursor = events.triggers.len();
         triggers.iter().filter(|event| event.kind == PhysicsEventKind::Enter).map(|event| (event.sensor, event.other)).collect()
     }
-
-    fn physics_events_2d(&self, world: &World, cursor: &mut me_script::ScriptPhysicsEventCursor2D) -> Vec<me_script::ScriptPhysicsEvent2D> {
-        physics_2d_queries::events(world, cursor)
-    }
-
-    fn apply_runtime_command(&self, world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
-        runtime_commands::apply(world, entity, command);
-    }
-
+    fn physics_events_2d(&self, world: &World, cursor: &mut me_script::ScriptPhysicsEventCursor2D) -> Vec<me_script::ScriptPhysicsEvent2D> { physics_2d_queries::events(world, cursor) }
+    fn apply_runtime_command(&self, world: &mut World, entity: Entity, command: ScriptRuntimeCommand) { runtime_commands::apply(world, entity, command); }
     fn apply_canvas_control(&self, world: &mut World, entity: Entity, command: CanvasControlCommand) -> Vec<CanvasValueChange> {
         let value = match command {
             CanvasControlCommand::SetSliderValue(raw) => {

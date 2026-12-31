@@ -16,10 +16,13 @@ use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Arc};
 
 #[cfg(all(feature = "script", feature = "animation"))]
 pub(crate) mod events;
+#[cfg(all(feature = "physics-3d", feature = "animation"))]
+pub(crate) mod foot_ik;
 mod rig;
+mod rig_compile;
 mod sync;
 
-pub use rig::{RigAim3D, RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewCache3D, RigPreviewError3D, preview_rig_3d, rig_choices_3d, set_runtime_aim_3d, validate_rig_bindings_3d};
+pub use rig::{RigAim3D, RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewCache3D, RigPreviewError3D, preview_rig_3d, rig_choices_3d, set_runtime_aim_3d, set_runtime_foot_ik_weight_3d, set_runtime_rig_constraint_weight_3d, validate_rig_bindings_3d};
 pub(crate) use rig::{set_animator_controller_layer_weight, set_runtime_layer_weight, validate_rig_bindings_for_skin_3d};
 
 pub const UNRESOLVED_MESH: u32 = u32::MAX;

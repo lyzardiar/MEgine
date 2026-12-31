@@ -177,6 +177,7 @@ impl BaseEntityRecord {
             distance_joint_3d: None,
             spring_joint_3d: None,
             prismatic_joint_3d: None,
+            configurable_joint_3d: None,
             ui_safe_area: None, ui_tooltip: None,
         }
     }

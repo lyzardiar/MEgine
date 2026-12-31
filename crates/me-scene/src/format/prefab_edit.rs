@@ -237,6 +237,7 @@ pub fn apply_record_patch(
         || before.distance_joint_3d != after.distance_joint_3d
         || before.spring_joint_3d != after.spring_joint_3d
         || before.prismatic_joint_3d != after.prismatic_joint_3d
+        || before.configurable_joint_3d != after.configurable_joint_3d
     {
         let joints = super::JointComponents3D::resolve(after, resolve_body);
         if before.fixed_joint_3d != after.fixed_joint_3d { put(&mut owner, joints.fixed); }
@@ -244,6 +245,7 @@ pub fn apply_record_patch(
         if before.distance_joint_3d != after.distance_joint_3d { put(&mut owner, joints.distance); }
         if before.spring_joint_3d != after.spring_joint_3d { put(&mut owner, joints.spring); }
         if before.prismatic_joint_3d != after.prismatic_joint_3d { put(&mut owner, joints.prismatic); }
+        if before.configurable_joint_3d != after.configurable_joint_3d { put(&mut owner, joints.configurable); }
         if after.rigid_body_3d.is_none() { owner.remove::<RigidBody3D>(); }
     }
     component!(sprite_shape_2d);

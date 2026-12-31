@@ -71,6 +71,7 @@ fn multi_layer_controller(override_weight: f32, additive_weight: f32) -> Animato
             default_state: "WaveState".into(),
             states: vec![wave],
             transitions: Vec::new(),
+            sub_state_machine_3d: None,
         },
         AnimatorLayer3D {
             name: "AdditivePulse".into(),
@@ -80,6 +81,7 @@ fn multi_layer_controller(override_weight: f32, additive_weight: f32) -> Animato
             default_state: "PulseState".into(),
             states: vec![pulse],
             transitions: Vec::new(),
+            sub_state_machine_3d: None,
         },
     ];
     ctrl

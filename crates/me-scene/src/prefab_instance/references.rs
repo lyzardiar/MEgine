@@ -203,6 +203,7 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
     if let Some(value) = &mut record.distance_joint_3d { body("distance_joint_3d.connected_body", &mut value.connected_body); }
     if let Some(value) = &mut record.spring_joint_3d { body("spring_joint_3d.connected_body", &mut value.connected_body); }
     if let Some(value) = &mut record.prismatic_joint_3d { body("prismatic_joint_3d.connected_body", &mut value.connected_body); }
+    if let Some(value) = &mut record.configurable_joint_3d { body("configurable_joint_3d.connected_body", &mut value.connected_body); }
     if let Some(value) = &mut record.relative_joint_2d {
         use crate::format::SerializedRelativeBodyBinding2D::*;
         let (id, missing) = match value.connected_body {

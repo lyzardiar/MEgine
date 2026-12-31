@@ -269,6 +269,7 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         distance_joint_3d: joints_3d.distance.map(|joint| joints_3d::capture_distance(joint, target_id)),
         spring_joint_3d: joints_3d.spring.map(|joint| joints_3d::capture_spring(joint, target_id)),
         prismatic_joint_3d: joints_3d.prismatic.map(|joint| joints_3d::capture_prismatic(joint, target_id)),
+        configurable_joint_3d: joints_3d.configurable.map(|joint| joints_3d::capture_configurable(joint, target_id)),
         sprite_shape_2d: world.get::<SerializedSpriteShape2D>(e).cloned(),
         snapshot_record_id: None,
         prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),

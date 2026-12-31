@@ -145,6 +145,13 @@ impl PrefabVariantDocument {
         }) {
             self.schema_version = 106;
         }
+        if self.schema_version < 107 && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| {
+            matches!(field.key.split('.').next(), Some("configurable_joint_3d"))
+                || matches!(field.key.as_str(), "rig_3d.constraints" | "rig_3d.foot_ik" | "animator_controller.sub_state_machine_3d")
+                || has_v107_override(field)
+        }) {
+            self.schema_version = 107;
+        }
         Ok(ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?)
     }
 
@@ -258,6 +265,20 @@ fn has_v104_animation_override(field: &PrefabVariantField) -> bool {
 }
 
 #[cfg(feature = "ron-format")]
+fn has_v107_override(field: &PrefabVariantField) -> bool {
+    let PrefabVariantOp::Set(raw) = &field.op else { return false; };
+    match field.key.as_str() {
+        "rig_3d" => ron::from_str::<crate::SerializedRig3D>(raw.get_ron())
+            .is_ok_and(|rig| !rig.constraints.is_empty() || rig.foot_ik.is_some()),
+        "animator_controller" => ron::from_str::<crate::format::SerializedAnimatorController>(raw.get_ron())
+            .is_ok_and(|graph| graph.sub_state_machine_3d.is_some() || graph.layers_3d.iter().any(|l| l.sub_state_machine_3d.is_some())),
+        "animator_controller.layers_3d" => ron::from_str::<Vec<me_anim::AnimatorLayer3D>>(raw.get_ron())
+            .is_ok_and(|layers| layers.iter().any(|l| l.sub_state_machine_3d.is_some())),
+        _ => false,
+    }
+}
+
+#[cfg(feature = "ron-format")]
 fn has_directional_shadow_override(field: &PrefabVariantField) -> bool {
     let PrefabVariantOp::Set(raw) = &field.op else { return false; };
     field.key.starts_with("dir_light.shadow_") || field.key == "dir_light"
@@ -344,7 +365,8 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
         crate::format::composite_2d::GROUP_FIELD | "fixed_joint_2d.connected_body" | "hinge_joint_2d.connected_body"
         | "distance_joint_2d.connected_body" | "spring_joint_2d.connected_body" | "prismatic_joint_2d.connected_body"
         | "fixed_joint_3d.connected_body" | "hinge_joint_3d.connected_body"
-        | "distance_joint_3d.connected_body" | "spring_joint_3d.connected_body" | "prismatic_joint_3d.connected_body" => match value.decode()? {
+        | "distance_joint_3d.connected_body" | "spring_joint_3d.connected_body" | "prismatic_joint_3d.connected_body"
+        | "configurable_joint_3d.connected_body" => match value.decode()? {
             me_physics::SerializedBodyBinding::Entity(id) => Some((id, false)), _ => None,
         },
         crate::format::lod_group::LEVELS => {

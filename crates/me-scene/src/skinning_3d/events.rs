@@ -7,6 +7,8 @@ use std::collections::HashMap;
 
 pub(crate) fn install(app: &mut App) {
     app.configure_sets(Stage::FixedUpdate, SkinPlaybackSet3D.after(ScriptFixedUpdate).after(ScriptPhysicsEvents).after(PhysicsFixedUpdate));
+    #[cfg(feature = "physics-3d")]
+    app.add_systems(Stage::FixedUpdate, super::foot_ik::update_foot_grounding_3d_system.after(PhysicsFixedUpdate).before(SkinPlaybackSet3D));
     app.add_systems(Stage::FixedUpdate, dispatch.after(SkinPlaybackSet3D)
         .run_if(|events: Option<Res<SkinAnimationEvents3D>>| events.is_some_and(|events| !events.0.is_empty())));
 }

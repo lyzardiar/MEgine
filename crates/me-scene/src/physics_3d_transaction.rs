@@ -399,6 +399,7 @@ pub(crate) fn validate_prefab_physics(before: &crate::EntityRecord, after: &crat
         r.distance_joint_3d.map(|joint| joint.connected_body),
         r.spring_joint_3d.map(|joint| joint.connected_body),
         r.prismatic_joint_3d.map(|joint| joint.connected_body),
+        r.configurable_joint_3d.map(|joint| joint.connected_body),
     ];
     if bindings(before).into_iter().zip(bindings(after)).any(|(old, new)| old != new && new == Some(SerializedBodyBinding::Entity(after.stable_id))) {
         return Err(TxError::InvalidJointSelfConnection);
@@ -489,6 +490,11 @@ pub(crate) fn validate_prefab_physics(before: &crate::EntityRecord, after: &crat
         if old.is_none_or(|j| j.motor != joint.motor) && !non_negative(joint.motor.max_force) {
             return Err(TxError::InvalidPhysics3DField("prismatic motor force"));
         }
+    }
+    if let Some(joint) = &after.configurable_joint_3d
+        && before.configurable_joint_3d.as_ref() != Some(joint)
+    {
+        super::joint_3d_transaction::validate_configurable_joint_3d(joint)?;
     }
     Ok(())
 }

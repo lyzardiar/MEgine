@@ -1,6 +1,8 @@
+use super::rig_compile::{RigBindings, compile_rig};
+pub(crate) use super::rig_compile::validate_rig_bindings_for_skin_3d;
 use super::*;
-use crate::rig_3d::{RigEditError3D, RigJointRef3D, RigTwoBoneIk3D, SerializedRig3D};
-use me_anim::{AnimationLayer3D, AuthoredRigPlayback3D, AvatarMask, RootMotionDelta};
+use crate::rig_3d::{RigEditError3D, RigJointRef3D, SerializedRig3D};
+use me_anim::{AuthoredRigPlayback3D, BoneConstraint3D, FootGroundingHits3D, RootMotionDelta};
 use me_ecs::LocalTransform;
 use std::sync::Weak;
 
@@ -67,66 +69,6 @@ pub enum RigPreviewError3D {
     StepLimit,
 }
 
-struct RigBindings<'a> {
-    paths: Vec<Option<RigJointRef3D>>,
-    joints: HashMap<RigJointRef3D, Option<usize>>,
-    clips: HashMap<String, Option<&'a CookedAnimClip>>,
-}
-
-impl<'a> RigBindings<'a> {
-    fn new(skeleton: &Skeleton, skin: &'a CookedSkin) -> Self {
-        let mut paths: Vec<Option<RigJointRef3D>> = Vec::with_capacity(skeleton.joints.len());
-        let mut joints = HashMap::new();
-        for (index, joint) in skeleton.joints.iter().enumerate() {
-            let path = match joint.parent {
-                None => Some(RigJointRef3D { path: vec![joint.name.clone()] }),
-                Some(parent) => paths.get(parent).and_then(Option::as_ref).map(|parent| {
-                    let mut reference = parent.clone();
-                    reference.path.push(joint.name.clone());
-                    reference
-                }),
-            };
-            if let Some(path) = &path {
-                joints.entry(path.clone()).and_modify(|value| *value = None).or_insert(Some(index));
-            }
-            paths.push(path);
-        }
-        let mut clips = HashMap::new();
-        for clip in &skin.clips {
-            clips.entry(preview_clip_key(clip)).and_modify(|value| *value = None).or_insert(Some(clip));
-        }
-        Self { paths, joints, clips }
-    }
-
-    fn joint(&self, path: &RigJointRef3D) -> Result<usize, String> {
-        let label = || path.path.join("/");
-        match self.joints.get(path) {
-            Some(Some(index)) => Ok(*index),
-            Some(None) => Err(format!("Joint '{}' is ambiguous", label())),
-            None => Err(format!("Joint '{}' is missing", label())),
-        }
-    }
-
-    fn clip(&self, key: &str) -> Result<&'a CookedAnimClip, String> {
-        match self.clips.get(key) {
-            Some(Some(clip)) => Ok(*clip),
-            Some(None) => Err(format!("Animation '{key}' is ambiguous")),
-            None => Err(format!("Animation '{key}' is missing")),
-        }
-    }
-
-    fn root(&self, skeleton: &Skeleton, reference: &RigJointRef3D) -> Result<usize, String> {
-        let index = self.joint(reference)?;
-        skeleton.joints[index].parent.is_none().then_some(index).ok_or_else(|| "Root Motion requires a top-level joint".into())
-    }
-
-    fn chain(&self, skeleton: &Skeleton, ik: &RigTwoBoneIk3D) -> Result<[usize; 3], String> {
-        let [root, mid, tip] = [self.joint(&ik.root)?, self.joint(&ik.mid)?, self.joint(&ik.tip)?];
-        (skeleton.joints[mid].parent == Some(root) && skeleton.joints[tip].parent == Some(mid))
-            .then_some([root, mid, tip]).ok_or_else(|| "Two-Bone IK requires a direct parent-child chain".into())
-    }
-}
-
 fn assembled_model<'a>(assets: &'a Assets, assembly: &Assembly, binding: &SkinnedMesh3D) -> Option<&'a Arc<CookedGltfModel>> {
     let current = &assembly.binding;
     if assembly.static_model || (current.model_guid, &current.model_path, current.skin_index) != (binding.model_guid, &binding.model_path, binding.skin_index) { return None; }
@@ -137,7 +79,7 @@ fn assembled_skin<'a>(assets: &'a Assets, assembly: &Assembly, binding: &Skinned
     assembled_model(assets, assembly, binding)?.skin.as_ref()?.as_ref().ok()
 }
 
-fn rig_source<'a>(world: &'a World, entity: Entity, binding: &SkinnedMesh3D) -> Option<(&'a Skeleton, &'a CookedSkin)> {
+pub(super) fn rig_source<'a>(world: &'a World, entity: Entity, binding: &SkinnedMesh3D) -> Option<(&'a Skeleton, &'a CookedSkin)> {
     let skin = assembled_skin(world.get_resource::<Assets>()?, world.get::<Assembly>(entity)?, binding)?;
     Some((world.get::<Skeleton>(entity)?, skin))
 }
@@ -182,36 +124,11 @@ pub fn validate_rig_bindings_3d(world: &World, entity: Entity, before: Option<&S
     validate_rig_bindings_for_skin_3d(world, entity, binding, before, next)
 }
 
-pub(crate) fn validate_rig_bindings_for_skin_3d(world: &World, entity: Entity, binding: &SkinnedMesh3D, before: Option<&SerializedRig3D>, next: &SerializedRig3D) -> Result<(), RigEditError3D> {
-    let Some((skeleton, skin)) = rig_source(world, entity, binding) else { return Ok(()); };
-    let bindings = RigBindings::new(skeleton, skin);
-    for (index, layer) in next.layers.iter().enumerate() {
-        let previous = before.and_then(|before| before.layers.get(index).filter(|prior| *prior == layer)
-            .or_else(|| before.layers.iter().find(|prior| *prior == layer)).or_else(|| before.layers.get(index)));
-        if previous.is_none_or(|prior| prior.clip_key != layer.clip_key) {
-            bindings.clip(&layer.clip_key).map_err(RigEditError3D::InvalidBinding)?;
-        }
-        for root in &layer.mask.roots {
-            if previous.is_none_or(|prior| !prior.mask.roots.contains(root)) {
-                bindings.joint(root).map_err(RigEditError3D::InvalidBinding)?;
-            }
-        }
-    }
-    if let Some(root) = &next.root_motion
-        && before.and_then(|before| before.root_motion.as_ref()).is_none_or(|prior| prior.joint != root.joint) {
-        bindings.root(skeleton, &root.joint).map_err(RigEditError3D::InvalidBinding)?;
-    }
-    if let Some(ik) = &next.two_bone_ik
-        && before.and_then(|before| before.two_bone_ik.as_ref()).is_none_or(|prior| (&prior.root, &prior.mid, &prior.tip) != (&ik.root, &ik.mid, &ik.tip)) {
-        bindings.chain(skeleton, ik).map_err(RigEditError3D::InvalidBinding)?;
-    }
-    Ok(())
-}
-
 #[derive(Component)]
 pub(super) struct RigSnapshot {
-    authored: SerializedRig3D,
-    layer_indices: Vec<usize>,
+    pub(super) authored: SerializedRig3D,
+    pub(super) layer_indices: Vec<usize>,
+    pub(super) constraint_indices: Vec<usize>,
 }
 
 pub(crate) fn set_animator_controller_layer_weight(world: &mut World, entity: Entity, layer_index: u32, weight: f64) {
@@ -235,83 +152,47 @@ pub(crate) fn set_runtime_layer_weight(world: &mut World, entity: Entity, layer_
     }
 }
 
-// Reserve unchanged layers before inheriting a clock from an edited slot. In particular,
-// removing layer 0 must not copy its time to a different layer using the same clip.
-fn previous_layers(before: &SerializedRig3D, next: &SerializedRig3D) -> Vec<Option<usize>> {
-    let mut matched = vec![None; next.layers.len()];
-    let mut taken = vec![false; before.layers.len()];
-    for (i, layer) in next.layers.iter().enumerate() {
-        if before.layers.get(i) == Some(layer) { matched[i] = Some(i); taken[i] = true; }
-    }
-    for (i, layer) in next.layers.iter().enumerate() {
-        if matched[i].is_some() { continue; }
-        if let Some((j, _)) = before.layers.iter().enumerate().find(|(j, previous)| !taken[*j] && *previous == layer) {
-            matched[i] = Some(j);
-            taken[j] = true;
-        }
-    }
-    for (i, old) in matched.iter_mut().enumerate() {
-        if old.is_none() && taken.get(i) == Some(&false) && before.layers[i].clip_key == next.layers[i].clip_key { *old = Some(i); }
-    }
-    matched
+/// Set the runtime weight (clamped to `0..=1`) of an entity's 3D foot grounding IK solver and resample.
+pub fn set_runtime_foot_ik_weight_3d(world: &mut World, entity: Entity, weight: f32) {
+    if !weight.is_finite() { return; }
+    let clamped = weight.clamp(0.0, 1.0);
+    let changed = if let Some(mut rig) = world.get_mut::<AuthoredRigPlayback3D>(entity)
+        && let Some(foot_ik) = rig.foot_grounding.as_mut()
+    {
+        foot_ik.weight = clamped;
+        true
+    } else {
+        false
+    };
+    if changed { resample_modifiers(world, entity); }
 }
 
-fn compile_rig(skeleton: &Skeleton, skin: &CookedSkin, authored: &SerializedRig3D, looping: bool, previous: Option<(&RigSnapshot, &AuthoredRigPlayback3D)>, clip_cache: &mut HashMap<String, Arc<AnimationClip>>)
-    -> (AuthoredRigPlayback3D, Vec<usize>, Vec<RigBindingDiagnostic3D>) {
-    let bindings = RigBindings::new(skeleton, skin);
-    let mut rig = AuthoredRigPlayback3D::default();
-    let mut layer_indices = Vec::new();
-    let mut diagnostics = Vec::new();
-    let mut report = |field: String, message: String| diagnostics.push(RigBindingDiagnostic3D { field, message });
-    let prior_layers = previous.map(|(snapshot, _)| previous_layers(&snapshot.authored, authored));
-    if let Some((_, previous)) = previous {
-        for layer in &previous.layers.layers {
-            if let Some(clip) = layer.bound_clip() { clip_cache.insert(layer.clip.clone(), clip.clone()); }
+/// Set the runtime weight (clamped to `0..=1`) of an entity's authored rig constraint by index and resample.
+pub fn set_runtime_rig_constraint_weight_3d(world: &mut World, entity: Entity, index: usize, weight: f32) {
+    if !weight.is_finite() { return; }
+    let clamped = weight.clamp(0.0, 1.0);
+    let target_idx = match world.get::<RigSnapshot>(entity) {
+        Some(snapshot) => match snapshot.constraint_indices.binary_search(&index) {
+            Ok(compiled) => compiled,
+            Err(_) => return,
+        },
+        None => index,
+    };
+    let changed = if let Some(mut rig) = world.get_mut::<AuthoredRigPlayback3D>(entity)
+        && let Some(constraint) = rig.constraints.get_mut(target_idx)
+    {
+        match constraint {
+            BoneConstraint3D::TwoBoneIk(c) => c.weight = clamped,
+            BoneConstraint3D::Aim(c) => c.weight = clamped,
+            BoneConstraint3D::Parent(c) => c.weight = clamped,
+            BoneConstraint3D::Rotation(c) => c.weight = clamped,
+            BoneConstraint3D::Position(c) => c.weight = clamped,
         }
-    }
-    for (index, layer) in authored.layers.iter().enumerate() {
-        let clip = match bindings.clip(&layer.clip_key) {
-            Ok(clip) => clip,
-            Err(error) => { report(format!("rig_3d.layers[{index}].clip_key"), error); continue; }
-        };
-        let roots = match layer.mask.roots.iter().map(|root| bindings.joint(root)).collect::<Result<Vec<_>, _>>() {
-            Ok(roots) => roots,
-            Err(error) => { report(format!("rig_3d.layers[{index}].mask"), error); continue; }
-        };
-        let mask = AvatarMask::from_subtrees(skeleton, &roots);
-        let mask = if layer.mask.inverted { mask.inverted(skeleton) } else { mask };
-        let clip = clip_cache.entry(layer.clip_key.clone()).or_insert_with(|| Arc::new(convert_clip(clip, layer.clip_key.clone(), looping)));
-        let mut runtime = AnimationLayer3D::bound(clip.clone(), mask);
-        runtime.weight = layer.weight;
-        runtime.speed = layer.speed;
-        runtime.playing = layer.playing;
-        runtime.looping = layer.looping;
-        if let Some((snapshot, previous)) = previous
-            && let Some(old_slot) = prior_layers.as_ref().and_then(|indices| indices[index])
-            && let Ok(old_index) = snapshot.layer_indices.binary_search(&old_slot)
-            && let Some(old) = previous.layers.layers.get(old_index).filter(|old| old.clip == runtime.clip) {
-            runtime.preserve_playhead(old);
-        }
-        rig.layers.layers.push(runtime);
-        layer_indices.push(index);
-    }
-    if let Some(root) = &authored.root_motion {
-        match bindings.root(skeleton, &root.joint) {
-            Ok(joint) if root.enabled => rig.root_motion = Some(RootMotion3D { apply_to_transform: root.apply_to_transform, ..RootMotion3D::new(joint) }),
-            Ok(_) => {}
-            Err(error) => report("rig_3d.root_motion".into(), error),
-        }
-    }
-    if let Some(ik) = &authored.two_bone_ik {
-        match bindings.chain(skeleton, ik) {
-            Ok([root, mid, tip]) if ik.enabled => rig.two_bone_ik = Some(TwoBoneIk3D {
-                root, mid, tip, target: Vec3::from_array(ik.target), pole: Vec3::from_array(ik.pole), weight: ik.weight,
-            }),
-            Ok(_) => {}
-            Err(error) => report("rig_3d.two_bone_ik".into(), error),
-        }
-    }
-    (rig, layer_indices, diagnostics)
+        true
+    } else {
+        false
+    };
+    if changed { resample_modifiers(world, entity); }
 }
 
 /// A single selected instance. Hold no reference to the old asset after reimport.
@@ -369,7 +250,8 @@ impl RigPreviewCache3D {
         let mut animator = AnimatorStateMachine::new(&binding.clip_name);
         animator.clips = std::mem::take(&mut self.clips);
         configure_animator(&mut animator, binding, missing, graph.as_mut());
-        let (mut rig, _, mut diagnostics) = compile_rig(skeleton, skin, authored, binding.looping, None, &mut self.layers);
+        let compiled_rig = compile_rig(skeleton, skin, authored, binding.looping, None, &mut self.layers);
+        let (mut rig, mut diagnostics) = (compiled_rig.rig, compiled_rig.diagnostics);
         let compiled_aim = aim.and_then(|aim| match aim.bind(&RigBindings::new(skeleton, skin)) {
             Ok(aim) => Some(aim),
             Err(error) => { diagnostics.push(RigBindingDiagnostic3D { field: "aim_3d".into(), message: error.to_string() }); None }
@@ -409,8 +291,8 @@ impl Assets {
         let compiled = authored.zip(row.get::<Skeleton>()).and_then(|(authored, skeleton)| {
             let binding = row.get::<SkinnedMesh3D>()?;
             let skin = assembled_skin(self, assembly, binding)?;
-            let (rig, layer_indices, diagnostics) = compile_rig(skeleton, skin, authored, binding.looping, previous, &mut HashMap::new());
-            Some((RigSnapshot { authored: authored.clone(), layer_indices }, rig, diagnostics))
+            let compiled_rig = compile_rig(skeleton, skin, authored, binding.looping, previous, &mut HashMap::new());
+            Some((RigSnapshot { authored: authored.clone(), layer_indices: compiled_rig.layer_indices, constraint_indices: compiled_rig.constraint_indices }, compiled_rig.rig, compiled_rig.diagnostics))
         });
         let stable_id = crate::record_keys::record_id(world, entity);
         let mut row = world.entity_mut(entity);
@@ -450,12 +332,17 @@ pub(super) fn clear_detached_skins(world: &mut World) -> bool {
 
 pub(super) fn resample_modifiers(world: &mut World, entity: Entity) {
     if world.get::<SkinBindPose3D>(entity).is_some() { return; }
-    let Ok((skeleton, mut matrices, mut animator, controller, mut rig, mut layers, root, ik, aim)) = world.query::<(
-        &Skeleton, &mut SkinMatrices, &mut AnimatorStateMachine, Option<&AnimatorController>, Option<&mut AuthoredRigPlayback3D>, Option<&mut AnimationLayers3D>, Option<&RootMotion3D>, Option<&TwoBoneIk3D>, Option<&AimConstraint3D>,
+    let Ok((skeleton, mut matrices, mut animator, controller, mut rig, mut layers, root, ik, aim, mut foot_hits)) = world.query::<(
+        &Skeleton, &mut SkinMatrices, &mut AnimatorStateMachine, Option<&AnimatorController>, Option<&mut AuthoredRigPlayback3D>, Option<&mut AnimationLayers3D>, Option<&RootMotion3D>, Option<&TwoBoneIk3D>, Option<&AimConstraint3D>, Option<&mut FootGroundingHits3D>,
     )>().get_mut(world, entity) else { return; };
     let anim_layers = controller.map_or(&[][..], |c| c.layers_3d.as_slice());
     if let Some(rig) = rig.as_deref_mut() {
-        animator.sample_skin_with_aim(skeleton, &mut matrices, anim_layers, Some(&mut rig.layers), rig.root_motion.as_ref(), rig.two_bone_ik.as_ref(), aim, 0.0);
+        animator.sample_skin_with_rig_and_aim(
+            skeleton, &mut matrices, anim_layers, Some(&mut rig.layers),
+            rig.root_motion.as_ref(), rig.two_bone_ik.as_ref(),
+            &rig.constraints, rig.foot_grounding.as_ref(), foot_hits.as_deref_mut(),
+            aim, 0.0,
+        );
     } else {
         animator.sample_skin_with_aim(skeleton, &mut matrices, anim_layers, layers.as_deref_mut(), root, ik, aim, 0.0);
     }

@@ -5,8 +5,9 @@ use crate::{joint_bindings, record_keys::scene_record_id};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
 use me_physics::{
-    DistanceJoint3D, FixedJoint3D, HingeJoint3D, PrismaticJoint3D, RigidBody3D,
-    RuntimeBodyBinding, SpringJoint3D,
+    ConfigurableJoint3D, DistanceJoint3D, FixedJoint3D, HingeJoint3D, JointAngularLimit3D,
+    JointDrive3D, JointLinearLimit3D, PrismaticJoint3D, RigidBody3D, RuntimeBodyBinding,
+    SerializedConfigurableJoint3D, SpringJoint3D, validate_configurable_axes,
 };
 use std::collections::HashMap;
 
@@ -18,6 +19,58 @@ pub enum Joint3DEdit {
     Distance(Option<DistanceJoint3D>),
     Spring(Option<SpringJoint3D>),
     Prismatic(Option<PrismaticJoint3D>),
+    Configurable(Option<ConfigurableJoint3D>),
+}
+
+pub(crate) fn validate_configurable_joint_3d(j: &SerializedConfigurableJoint3D) -> Result<(), TxError> {
+    let finite3 = |v: [f32; 3]| v.into_iter().all(f32::is_finite);
+    let non_neg = |v: f32| v.is_finite() && v >= 0.0;
+    let valid_lin = |l: JointLinearLimit3D| l.min.is_finite() && l.max.is_finite() && l.min <= l.max;
+    let valid_ang = |l: JointAngularLimit3D| {
+        l.min_deg.is_finite()
+            && l.max_deg.is_finite()
+            && (-180.0..=180.0).contains(&l.min_deg)
+            && (-180.0..=180.0).contains(&l.max_deg)
+            && l.min_deg <= l.max_deg
+    };
+    let valid_drive = |d: JointDrive3D| non_neg(d.stiffness) && non_neg(d.damping) && non_neg(d.max_force);
+    if !finite3(j.local_anchor_a) || !finite3(j.local_anchor_b) {
+        return Err(TxError::InvalidPhysics3DField("configurable joint anchor"));
+    }
+    if !validate_configurable_axes(j.local_axis_a, j.local_secondary_axis_a)
+        || !validate_configurable_axes(j.local_axis_b, j.local_secondary_axis_b)
+    {
+        return Err(TxError::InvalidPhysics3DField("configurable joint axes"));
+    }
+    if !valid_lin(j.linear_limit_x) || !valid_lin(j.linear_limit_y) || !valid_lin(j.linear_limit_z) {
+        return Err(TxError::InvalidPhysics3DField("configurable linear limits"));
+    }
+    if !valid_ang(j.angular_limit_x) || !valid_ang(j.angular_limit_y) || !valid_ang(j.angular_limit_z) {
+        return Err(TxError::InvalidPhysics3DField("configurable angular limits"));
+    }
+    if !finite3(j.target_position)
+        || !finite3(j.target_velocity)
+        || !finite3(j.target_rotation_deg)
+        || !finite3(j.target_angular_velocity_deg)
+    {
+        return Err(TxError::InvalidPhysics3DField("configurable target"));
+    }
+    if !valid_drive(j.x_drive)
+        || !valid_drive(j.y_drive)
+        || !valid_drive(j.z_drive)
+        || !valid_drive(j.angular_x_drive)
+        || !valid_drive(j.angular_y_drive)
+        || !valid_drive(j.angular_z_drive)
+    {
+        return Err(TxError::InvalidPhysics3DField("configurable drive"));
+    }
+    if !non_neg(j.limit_stiffness) || !non_neg(j.limit_damping) {
+        return Err(TxError::InvalidPhysics3DField("configurable limit softness"));
+    }
+    if !non_neg(j.break_force) || !non_neg(j.break_torque) {
+        return Err(TxError::InvalidPhysics3DField("configurable break threshold"));
+    }
+    Ok(())
 }
 
 impl Joint3DEdit {
@@ -28,6 +81,7 @@ impl Joint3DEdit {
             Self::Distance(Some(joint)) => Some(&mut joint.connected_body),
             Self::Spring(Some(joint)) => Some(&mut joint.connected_body),
             Self::Prismatic(Some(joint)) => Some(&mut joint.connected_body),
+            Self::Configurable(Some(joint)) => Some(&mut joint.connected_body),
             _ => None,
         }
     }
@@ -40,6 +94,7 @@ impl Joint3DEdit {
                 | Self::Distance(Some(_))
                 | Self::Spring(Some(_))
                 | Self::Prismatic(Some(_))
+                | Self::Configurable(Some(_))
         )
     }
 
@@ -49,6 +104,9 @@ impl Joint3DEdit {
             && (entity == owner || world.get::<LocalTransform>(entity).is_none() && scene_record_id(world, owner) == Some(stable_id))
         {
             return Err(TxError::InvalidJointSelfConnection);
+        }
+        if let Self::Configurable(Some(joint)) = self {
+            validate_configurable_joint_3d(&SerializedConfigurableJoint3D::from(joint))?;
         }
         Ok(())
     }
@@ -73,6 +131,8 @@ impl Joint3DEdit {
             Self::Spring(None) => { owner.remove::<SpringJoint3D>(); }
             Self::Prismatic(Some(value)) => { owner.insert(value); }
             Self::Prismatic(None) => { owner.remove::<PrismaticJoint3D>(); }
+            Self::Configurable(Some(value)) => { owner.insert(value); }
+            Self::Configurable(None) => { owner.remove::<ConfigurableJoint3D>(); }
         }
     }
 }
@@ -108,6 +168,7 @@ pub(super) fn apply(world: &mut World, owner: Entity, mut edit: Joint3DEdit) -> 
         Joint3DEdit::Distance(_) => Joint3DEdit::Distance(world.get::<DistanceJoint3D>(owner).copied()),
         Joint3DEdit::Spring(_) => Joint3DEdit::Spring(world.get::<SpringJoint3D>(owner).copied()),
         Joint3DEdit::Prismatic(_) => Joint3DEdit::Prismatic(world.get::<PrismaticJoint3D>(owner).copied()),
+        Joint3DEdit::Configurable(_) => Joint3DEdit::Configurable(world.get::<ConfigurableJoint3D>(owner).copied()),
     };
     let had_body = world.get::<RigidBody3D>(owner).is_some();
     if previous == edit && (!edit.present() || had_body) { return Ok(InverseOp::Noop); }

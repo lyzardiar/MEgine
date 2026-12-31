@@ -111,7 +111,7 @@ struct EntityV105 {
     #[rkyv(with = rkyv::with::Skip)]
     one_way_platform_2d_source: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayer>,
-    animator_controller: Option<SerializedAnimatorController>,
+    animator_controller: Option<super::animator::SerializedAnimatorControllerV106>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>,
     physics_combine_3d: Option<me_physics::PhysicsCombine3D>,
     static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
@@ -124,7 +124,7 @@ struct EntityV105 {
     character_controller_3d: Option<me_physics::CharacterController3D>,
     mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>,
     particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
-    rig_3d: Option<me_scene::SerializedRig3D>,
+    rig_3d: Option<super::rig::SerializedRig3DV106>,
     ragdoll_3d: Option<me_scene::Ragdoll3D>,
     navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>,
     decal_projector: Option<me_render::DecalProjector>,
@@ -246,7 +246,7 @@ impl From<EntityV105> for EntityRecord {
             one_way_platform_2d: row.one_way_platform_2d,
             one_way_platform_2d_source: row.one_way_platform_2d_source,
             timeline_player: row.timeline_player,
-            animator_controller: row.animator_controller,
+            animator_controller: row.animator_controller.map(Into::into),
             collider_material_3d: row.collider_material_3d,
             physics_combine_3d: row.physics_combine_3d,
             static_mesh_3d: row.static_mesh_3d,
@@ -259,7 +259,7 @@ impl From<EntityV105> for EntityRecord {
             character_controller_3d: row.character_controller_3d,
             mesh_surface_shader: row.mesh_surface_shader,
             particle_modules_3d: row.particle_modules_3d,
-            rig_3d: row.rig_3d,
+            rig_3d: row.rig_3d.map(Into::into),
             ragdoll_3d: row.ragdoll_3d,
             navmesh_obstacle_3d: row.navmesh_obstacle_3d,
             decal_projector: row.decal_projector,
@@ -269,6 +269,7 @@ impl From<EntityV105> for EntityRecord {
             post_process_volume_3d: row.post_process_volume_3d,
             distance_joint_2d: None, spring_joint_2d: None, prismatic_joint_2d: None,
             distance_joint_3d: None, spring_joint_3d: None, prismatic_joint_3d: None,
+            configurable_joint_3d: None,
         }
     }
 }
@@ -336,7 +337,6 @@ mod tests {
         let mut diagnostics = SceneLoadDiagnostics::default();
         let scene = decode_scene_bin_with_diagnostics(&bytes, &mut diagnostics).unwrap();
         assert_eq!((diagnostics.source_schema_version, scene.schema_version), (105, SCENE_SCHEMA_VERSION));
-        assert_eq!(SCENE_SCHEMA_VERSION, 106);
         assert!(diagnostics.upgraded_from_legacy());
         let root = &scene.entities[0];
         assert_eq!((root.lod_group.as_ref(), root.navmesh_surface_3d.as_ref(), root.nav_agent_3d.as_ref(), root.post_process_volume_3d.as_ref()), (Some(&lod), Some(&surface), Some(&agent), Some(&volume)));
@@ -349,13 +349,13 @@ mod tests {
 
     #[test]
     fn v106_round_trips_all_six_extended_joints() {
-        let mut scene = decode_scene_ron(r#"(
-            schema_version: 106, name: "Current v106",
+        let mut scene = decode_scene_ron(&format!(r#"(
+            schema_version: {SCENE_SCHEMA_VERSION}, name: "Current schema",
             entities: [
                 (stable_id: 1, name: "Host", tag: "", parent_id: None, translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
                 (stable_id: 2, name: "Target", tag: "", parent_id: None, translation: (2.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
             ],
-        )"#).unwrap();
+        )"#)).unwrap();
         let row = &mut scene.entities[0];
         row.distance_joint_2d = Some(SerializedDistanceJoint2D {
             enabled: false, connected_body: SerializedBodyBinding::Entity(2), collide_connected: true,
@@ -394,7 +394,7 @@ mod tests {
             use_motor: true, motor: JointLinearMotor3D { target_speed: -2.5, max_force: 400.0 },
         });
         let bin = encode_scene_bin(&scene).unwrap();
-        assert!(bin.starts_with(b"MSCEN106") && bin.starts_with(SCENE_BIN_MAGIC));
+        assert!(bin.starts_with(SCENE_BIN_MAGIC));
         assert_eq!(decode_scene_bin(&bin).unwrap(), scene);
         let dir = std::env::temp_dir().join(format!("mengine-v106-roundtrip-{}", std::process::id()));
         let path = dir.join("scene.mscene.ron");
