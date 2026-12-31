@@ -10,6 +10,7 @@ use winit::keyboard::KeyCode;
 pub(crate) struct Selection {
     committed: RefCell<SelectionState>,
     pub(super) marquee: RefCell<Option<super::marquee::Marquee>>,
+    pub(super) batch: super::batch::State,
 }
 
 #[derive(Default)]
@@ -25,9 +26,15 @@ fn sync(state: &EditorState) -> std::cell::RefMut<'_, SelectionState> {
     let generation = state.project_display_revision.generation(state);
     let mut selected = state.project_selection.committed.borrow_mut();
     if selected.generation != Some(generation) {
+        state.project_selection.batch.cancel();
         *selected = SelectionState { generation: Some(generation), ..Default::default() };
     }
     selected
+}
+
+fn edit(state: &EditorState) -> std::cell::RefMut<'_, SelectionState> {
+    state.project_selection.batch.cancel();
+    sync(state)
 }
 
 pub(crate) fn count(state: &EditorState) -> usize {
@@ -67,7 +74,7 @@ pub(crate) fn highlighted(state: &EditorState, cursor: &Cursor) -> bool {
 
 pub(crate) fn clear(state: &EditorState) {
     super::marquee::cancel(state);
-    let mut selected = sync(state);
+    let mut selected = edit(state);
     selected.items.clear();
     selected.repeating = None;
     selected.anchor = None;
@@ -76,7 +83,7 @@ pub(crate) fn clear(state: &EditorState) {
 }
 
 pub(crate) fn single(state: &EditorState, cursor: Cursor) {
-    let mut selected = sync(state);
+    let mut selected = edit(state);
     selected.repeating = None;
     selected.items.clear();
     selected.items.insert(cursor.clone());
@@ -164,7 +171,7 @@ pub(super) fn commit_marquee(
 ) {
     use super::marquee::Mode;
     if mode != Mode::Replace { seed(state); }
-    let mut selected = sync(state);
+    let mut selected = edit(state);
     match mode {
         Mode::Replace => selected.items = items,
         Mode::Add => selected.items.extend(items),
@@ -187,11 +194,11 @@ pub(crate) fn modified_click(state: &mut EditorState, target: Cursor, ctrl: bool
     seed(state);
     if shift {
         let order = super::rows::displayed(state);
-        let mut selected = sync(state);
+        let mut selected = edit(state);
         set_range(&mut selected, &order, &target, ctrl);
         drop(selected);
     } else if ctrl {
-        let mut selected = sync(state);
+        let mut selected = edit(state);
         if !selected.items.remove(&target) {
             if selected.anchor.is_none() {
                 selected.anchor = Some(target.clone());
@@ -209,7 +216,7 @@ pub(crate) fn keyboard_extend(state: &mut EditorState, target: Cursor, extend: b
     if extend {
         seed(state);
         let order = super::rows::displayed(state);
-        let mut selected = sync(state);
+        let mut selected = edit(state);
         set_range(&mut selected, &order, &target, false);
         selected.focus = Some(target.clone());
         drop(selected);
@@ -225,7 +232,7 @@ pub(crate) fn select_all(state: &mut EditorState) -> bool {
     if order.is_empty() {
         return false;
     }
-    let mut selected = sync(state);
+    let mut selected = edit(state);
     let anchor = order.first().cloned();
     let focus = order.last().cloned();
     selected.items = order.into_iter().collect();
@@ -237,6 +244,18 @@ pub(crate) fn select_all(state: &mut EditorState) -> bool {
     }
     state.focus_panel = FocusPanel::Project;
     true
+}
+
+pub(super) fn batch_paths(state: &EditorState) -> Result<Vec<PathBuf>, &'static str> {
+    let selected = sync(state);
+    if selected.items.len() < 2 || selected.items.iter().any(|item| matches!(item, Cursor::Slice { .. })) {
+        return Err("Select two or more whole files without sprite slices");
+    }
+    let count = selected.items.len();
+    drop(selected);
+    let paths = ordered_paths(state);
+    if paths.len() != count { return Err("Project selection changed. Select the files again."); }
+    Ok(paths)
 }
 
 pub(crate) fn ordered_paths(state: &EditorState) -> Vec<PathBuf> {

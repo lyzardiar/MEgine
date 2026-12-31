@@ -225,6 +225,7 @@ pub(super) fn prepare_context(state: &mut EditorState) {
 
 pub(crate) fn context_entry(state: &EditorState) -> Option<MenuEntry> {
     if state.open_menu != OpenMenu::ProjectContext { return None; }
+    if super::selection::is_multi(state) { return Some(super::batch::menu(state)); }
     let available = state.project_bookmarks.folder_context.as_ref()?.folder.is_some();
     let reason = if available { "" } else { "Folder identity unavailable" };
     Some(item_ex(ADD_SELECTED, Some(ic::STAR), "Favorite Folder", reason, available, false))
@@ -298,6 +299,7 @@ pub(crate) fn activate(id: &str, state: &mut EditorState, _app: &mut App) {
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if super::batch::command(id, state, app) { return true; }
     if is_activation(id) {
         crate::control_actions::route_dynamic_click(id, false, state, app, None);
         return true;

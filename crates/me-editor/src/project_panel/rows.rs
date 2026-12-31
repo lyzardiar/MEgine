@@ -686,6 +686,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
         return crate::control_actions::handle_unity_command("AssetCopyPathBtn", state, app, None);
     }
     if ctrl || alt { return false; }
+    if !shift && super::batch::key(state, app, code, repeat) { return true; }
     if !matches!(code, K::Home | K::End | K::PageDown | K::PageUp | K::ArrowLeft | K::ArrowRight
         | K::ArrowUp | K::ArrowDown | K::Enter | K::NumpadEnter) { return false; }
     let mut cache = state.project_rows.0.borrow_mut();
