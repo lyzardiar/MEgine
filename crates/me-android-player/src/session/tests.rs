@@ -328,7 +328,7 @@ fn mounted_prefab_spawns_from_awake_and_returns_its_linked_animated_tree() {
     let [root, child] = render_changes[0].0.as_slice() else { panic!("expected Prefab root and child"); };
     assert_eq!(app.world.get::<me_ecs::ParentEntity>(*root).unwrap().0, receiver);
     assert_eq!(app.world.get::<me_ecs::ParentEntity>(*child).unwrap().0, *root);
-    assert_eq!(app.world.get::<LocalTransform>(*root).unwrap().translation, Vec3::new(5.0, 5.0, 6.0));
+    assert_eq!(app.world.get::<LocalTransform>(*root).unwrap().translation, [5.0, 5.0, 6.0]);
     assert_eq!(app.world.get::<UiImage>(*root).unwrap().fill.amount, 0.375);
     assert!(app.world.get::<Collider3D>(*child).is_some());
     for &entity in [root, child] {
