@@ -279,7 +279,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 ("animation", or_null(animation)),
             ]);
         }
-        let writing = op.starts_with("set") || matches!(op.as_str(), "moveCharacter3D" | "replayAnimation" | "replayAnimationTracked" | "snapCameraFollow" | "consumeCanvasInput");
+        let writing = op.starts_with("set") || matches!(op.as_str(), "moveCharacter3D" | "enableRagdoll" | "disableRagdoll" | "applyRagdollImpulse" | "replayAnimation" | "replayAnimationTracked" | "snapCameraFollow" | "consumeCanvasInput");
         let scoped = crate::drag_drop::is_write(&op) || matches!(op.as_str(), "getDragSource" | "getDropZone") || op.contains("CanvasGroup") || op.contains("ImageFill") || op.contains("CameraFollow") || matches!(op.as_str(), "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions");
         let parsed = if scoped && token == 0 && target.is_undefined() {
             Err(type_error("ME API requires an explicit entity target"))
@@ -411,6 +411,10 @@ fn write(op: &str, target: Option<Entity>, value: &JsValue, notify: &JsValue, sn
         "moveCharacter3D" => {
             let displacement = crate::physics_3d::character_displacement(value)?;
             present.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::MoveCharacter3D(displacement)))
+        }
+        "enableRagdoll" | "disableRagdoll" | "applyRagdollImpulse" => {
+            let command = components::runtime(op, value)?;
+            present.map(|entity| StagedOp::Runtime(entity, command))
         }
         op if crate::drag_drop::is_write(op) => {
             use crate::ScriptCanvasDragWrite::*;

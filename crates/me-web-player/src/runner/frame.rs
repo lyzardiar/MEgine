@@ -390,6 +390,8 @@ fn new_game_app() -> App {
     app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
     #[cfg(any(feature = "physics-2d", feature = "physics-3d"))]
     app.add_plugin(me_physics::PhysicsPlugin);
+    #[cfg(all(feature = "physics-3d", feature = "animation"))]
+    me_scene::register_ragdoll_3d_systems(&mut app);
     #[cfg(feature = "script")]
     app.add_plugin(me_script::ScriptPlugin);
     #[cfg(feature = "ui")]

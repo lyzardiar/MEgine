@@ -43,7 +43,7 @@ impl ScriptCharacterMovement3D {
 
 fn js_number(value: &JsValue) -> JsResult<f64> { value.as_f64().ok_or_else(|| type_error("expected a number")) }
 
-fn finite_vector<const N: usize>(value: &JsValue, message: &str) -> JsResult<[f32; N]> {
+pub(crate) fn finite_vector<const N: usize>(value: &JsValue, message: &str) -> JsResult<[f32; N]> {
     if !Array::is_array(value) { return Err(type_error("expected an array")); }
     if get(value, "length")?.as_f64() != Some(N as f64) { return Err(range_error("incorrect vector length")); }
     let mut result = [0.0; N];

@@ -1,13 +1,18 @@
 use crate::{NoScriptHostAdapter, ScriptCapsuleAxis3D, ScriptCharacterMovement3D, ScriptHostAdapter, ScriptOverlapHit3D, ScriptQueryShape3D,
-    ScriptRuntimeCommand, ScriptShapeCastHit3D, ScriptShapeQuery3D, web_value, web_vm::WebJsVm};
+    ScriptRagdollBone, ScriptRuntimeCommand, ScriptShapeCastHit3D, ScriptShapeQuery3D, web_value, web_vm::WebJsVm};
 use js_sys::Function;
 use me_ecs::{Component, Entity, LocalTransform, World};
+use std::cell::RefCell;
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 
 #[derive(Component)]
 struct Movement([f32; 3]);
 
-struct Adapter { sensor: Entity, stale: Entity }
+struct Adapter {
+    sensor: Entity,
+    stale: Entity,
+    ragdoll: RefCell<Vec<(Entity, ScriptRuntimeCommand)>>,
+}
 
 impl ScriptHostAdapter for Adapter {
     fn shape_cast_3d(&self, _: &World, query: ScriptShapeQuery3D, direction: [f32; 3], max_distance: f32) -> Option<ScriptShapeCastHit3D> {
@@ -34,8 +39,12 @@ impl ScriptHostAdapter for Adapter {
     }
 
     fn apply_runtime_command(&self, world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
-        let ScriptRuntimeCommand::MoveCharacter3D(displacement) = command else { panic!("unexpected command"); };
-        world.entity_mut(entity).insert(Movement(displacement));
+        use ScriptRuntimeCommand::*;
+        match command {
+            MoveCharacter3D(displacement) => { world.entity_mut(entity).insert(Movement(displacement)); }
+            EnableRagdoll3D | DisableRagdoll3D { .. } | ApplyRagdollImpulse3D { .. } => self.ragdoll.borrow_mut().push((entity, command)),
+            _ => panic!("unexpected command"),
+        }
     }
 }
 
@@ -46,7 +55,7 @@ pub fn run_physics_3d_web_bridge() -> Result<(), JsValue> {
     let sensor = world.spawn_empty().id();
     let stale = world.spawn_empty().id();
     assert!(world.despawn(stale));
-    let adapter = Adapter { sensor, stale };
+    let adapter = Adapter { sensor, stale, ragdoll: RefCell::default() };
     let mut vm = WebJsVm::new().map_err(|error| JsValue::from_str(&error.to_string()))?;
     let invoke = |vm: &mut WebJsVm, world: &mut World, adapter: &dyn ScriptHostAdapter, source: &str| {
         let host = &mut vm.script.host;
@@ -115,5 +124,45 @@ pub fn run_physics_3d_web_bridge() -> Result<(), JsValue> {
     })"#)?;
     assert_eq!(invalid.invalid(), Some("invalid host write in moveCharacter3D"));
     assert_eq!(invalid.operation_count(), 0);
+
+    let ragdoll = invoke(&mut vm, &mut world, &adapter, r#"((ctx, ME, sensor) => {
+        ctx.enableRagdoll();
+        ME.enableRagdoll(sensor);
+        const impulse = [1,2,3];
+        impulse[Symbol.iterator] = function* () { yield Infinity; };
+        ctx.applyRagdollImpulse('hip', impulse);
+        ME.applyRagdollImpulse(sensor, 2, [3,2,1], [4,5,6]);
+        ctx.disableRagdoll();
+        ME.disableRagdoll(sensor, .25);
+    })"#)?;
+    assert_eq!(ragdoll.invalid(), None);
+    assert_eq!(ragdoll.operation_count(), 6);
+    assert!(adapter.ragdoll.borrow().is_empty());
+    vm.script.host.commit(ragdoll, &mut world, &adapter, None);
+    use ScriptRuntimeCommand::*;
+    let applied = adapter.ragdoll.borrow();
+    assert_eq!(applied.len(), 6);
+    assert!(matches!(&applied[0], (target, EnableRagdoll3D) if *target == owner));
+    assert!(matches!(&applied[1], (target, EnableRagdoll3D) if *target == sensor));
+    assert!(matches!(&applied[2], (target, ApplyRagdollImpulse3D { bone: ScriptRagdollBone::Name(name), impulse, world_point: None })
+        if *target == owner && name == "hip" && *impulse == [1.0, 2.0, 3.0]));
+    assert!(matches!(&applied[3], (target, ApplyRagdollImpulse3D { bone: ScriptRagdollBone::Index(2), impulse, world_point: Some(point) })
+        if *target == sensor && *impulse == [3.0, 2.0, 1.0] && *point == [4.0, 5.0, 6.0]));
+    assert!(matches!(&applied[4], (target, DisableRagdoll3D { blend_duration: None }) if *target == owner));
+    assert!(matches!(&applied[5], (target, DisableRagdoll3D { blend_duration: Some(0.25) }) if *target == sensor));
+
+    for (operation, args) in [
+        ("disableRagdoll", "-1e-80"),
+        ("disableRagdoll", "1e40"),
+        ("applyRagdollImpulse", "2.5, [1,2,3]"),
+        ("applyRagdollImpulse", "4294967296, [1,2,3]"),
+        ("applyRagdollImpulse", "'hip', [1,2,Infinity]"),
+        ("applyRagdollImpulse", "'hip', [1,2,3], [1,2]"),
+    ] {
+        let source = format!("((ctx, ME) => {{ try {{ ME.{operation}(null, {args}); }} catch (error) {{ if (error instanceof RangeError) return; throw error; }} throw Error('invalid ragdoll write accepted'); }})");
+        let invocation = invoke(&mut vm, &mut world, &adapter, &source)?;
+        assert_eq!(invocation.invalid(), Some(format!("invalid host write in {operation}").as_str()));
+        assert_eq!(invocation.operation_count(), 0);
+    }
     Ok(())
 }
