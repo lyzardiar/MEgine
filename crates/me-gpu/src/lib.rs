@@ -18,6 +18,7 @@ mod projected_quad;
 mod timestamp;
 pub mod quad_batch;
 pub mod resources;
+pub mod sampler_cache;
 pub mod sdf_ui;
 mod surface;
 pub mod ui_text;
@@ -44,6 +45,7 @@ pub use quad_batch::{QuadBatchRenderer, QuadInstance};
 pub use resources::{
     BindlessTextureTable, MegaBuffer, MeshAllocation, OffscreenCaptureTarget, StagingRing,
 };
+pub use sampler_cache::{SamplerAddressMode, SamplerCache, SamplerFilterMode, SamplerKey};
 pub use sdf_ui::{SdfRectInstance, SdfUiRenderer};
 pub use surface::SrgbSurfaceConfig;
 pub use timestamp::{GpuTimestampRing, GpuTimestampRingCounters, RawGpuTimestamps, LIVE_RING_SLOTS};

@@ -4,7 +4,7 @@ use crate::menu_engine::{MenuEntry, item_ex};
 use crate::sprite_draft_feedback::FileStamp;
 use crate::state::{EditorState, OpenMenu};
 use me_app::App;
-use me_asset::{AssetMeta, DesktopTextureFormat, ImporterKind, SpriteFilterMode, TextureImportSettings};
+use me_asset::{AssetMeta, DesktopTextureFormat, ImporterKind, SpriteFilterMode, TextureImportSettings, meta::TextureWrapMode};
 use me_ui::{UiNodeId, UiTree};
 use std::{cell::RefCell, collections::BTreeMap, path::{Path, PathBuf}};
 
@@ -20,7 +20,25 @@ const RAW_IMAGE_FILTERS: [(&str, &str, SpriteFilterMode); 2] = [
     ("RawImagePoint", "Point", SpriteFilterMode::Nearest),
     ("RawImageBilinear", "Bilinear", SpriteFilterMode::Linear),
 ];
+const WRAP_MODES: [(&str, &str, TextureWrapMode); 3] = [
+    ("Repeat", "Repeat", TextureWrapMode::Repeat),
+    ("Clamp", "Clamp", TextureWrapMode::Clamp),
+    ("Mirror", "Mirror", TextureWrapMode::Mirror),
+];
+const ANISOTROPY_LEVELS: [(&str, &str, u8); 6] = [
+    ("Aniso0", "Auto", 0),
+    ("Aniso1", "1x", 1),
+    ("Aniso2", "2x", 2),
+    ("Aniso4", "4x", 4),
+    ("Aniso8", "8x", 8),
+    ("Aniso16", "16x", 16),
+];
 const CONFLICT: &str = "Texture source or sidecar changed on disk. Revert to load the current files.";
+
+fn wrap_command(name: &str, axis: &str) -> Option<TextureWrapMode> {
+    let suffix = name.strip_prefix(axis)?;
+    WRAP_MODES.iter().find(|(id, _, _)| *id == suffix).map(|(_, _, mode)| *mode)
+}
 
 #[derive(Default)]
 pub(crate) struct State(RefCell<Session>);
@@ -167,6 +185,8 @@ pub(crate) fn keep_picker(state: &EditorState, name: &str) -> bool {
     anchor.strip_suffix("MaxSize").and_then(|prefix| name.strip_prefix(prefix)).is_some_and(|command| command.starts_with("Size"))
         || anchor.strip_suffix("DesktopFormat").and_then(|prefix| name.strip_prefix(prefix)).is_some_and(|command| DESKTOP_FORMATS.iter().any(|(id, _)| *id == command))
         || anchor.strip_suffix("RawImageFilter").and_then(|prefix| name.strip_prefix(prefix)).is_some_and(|command| RAW_IMAGE_FILTERS.iter().any(|(id, _, _)| *id == command))
+        || ["WrapU", "WrapV"].into_iter().any(|axis| anchor.strip_suffix(axis).and_then(|prefix| name.strip_prefix(prefix)).and_then(|c| wrap_command(c, axis)).is_some())
+        || anchor.strip_suffix("Anisotropy").and_then(|prefix| name.strip_prefix(prefix)).is_some_and(|command| ANISOTROPY_LEVELS.iter().any(|(id, _, _)| *id == command))
 }
 
 pub(crate) fn picker_entries(state: &EditorState, anchor: &str) -> Option<Vec<MenuEntry>> {
@@ -185,6 +205,18 @@ pub(crate) fn picker_entries(state: &EditorState, anchor: &str) -> Option<Vec<Me
         if anchor == action(active.token, "RawImageFilter") && !draft.settings.normal_map {
             return Some(RAW_IMAGE_FILTERS.into_iter().map(|(id, label, mode)| {
                 item_ex(action(active.token, id), None, label, "", true, mode == draft.settings.raw_image_filter)
+            }).collect());
+        }
+        if let Some((axis, current)) = [("WrapU", draft.settings.wrap_u), ("WrapV", draft.settings.wrap_v)]
+            .into_iter().find(|(axis, _)| anchor == action(active.token, axis))
+        {
+            return Some(WRAP_MODES.into_iter().map(|(id, label, mode)| {
+                item_ex(action(active.token, &format!("{axis}{id}")), None, label, "", true, mode == current)
+            }).collect());
+        }
+        if anchor == action(active.token, "Anisotropy") {
+            return Some(ANISOTROPY_LEVELS.into_iter().map(|(id, label, level)| {
+                item_ex(action(active.token, id), None, label, "", true, level == draft.settings.anisotropy)
             }).collect());
         }
         if anchor != action(active.token, "MaxSize") { return None; }
@@ -240,7 +272,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         "Srgb" if !draft.settings.normal_map => draft.settings.srgb = !draft.settings.srgb,
         "NormalMap" => draft.settings.normal_map = !draft.settings.normal_map,
         "GenerateMips" => draft.settings.generate_mips = !draft.settings.generate_mips,
-        "MaxSize" | "DesktopFormat" | "RawImageFilter" if name != "RawImageFilter" || !draft.settings.normal_map => {
+        "MaxSize" | "DesktopFormat" | "RawImageFilter" | "WrapU" | "WrapV" | "Anisotropy" if name != "RawImageFilter" || !draft.settings.normal_map => {
             state.close_menus();
             state.canvas_picker = Some(action(token, name));
             state.canvas_picker_page = 0;
@@ -255,6 +287,24 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         "RawImagePoint" | "RawImageBilinear" if !draft.settings.normal_map => {
             if state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(action(token, "RawImageFilter").as_str()) {
                 draft.settings.raw_image_filter = if name == "RawImagePoint" { SpriteFilterMode::Nearest } else { SpriteFilterMode::Linear };
+                state.close_menus();
+            }
+        }
+        _ if wrap_command(name, "WrapU").is_some() => {
+            if state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(action(token, "WrapU").as_str()) {
+                draft.settings.wrap_u = wrap_command(name, "WrapU").unwrap();
+                state.close_menus();
+            }
+        }
+        _ if wrap_command(name, "WrapV").is_some() => {
+            if state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(action(token, "WrapV").as_str()) {
+                draft.settings.wrap_v = wrap_command(name, "WrapV").unwrap();
+                state.close_menus();
+            }
+        }
+        _ if ANISOTROPY_LEVELS.iter().any(|(id, _, _)| *id == name) => {
+            if state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(action(token, "Anisotropy").as_str()) {
+                draft.settings.anisotropy = ANISOTROPY_LEVELS.iter().find(|(id, _, _)| *id == name).unwrap().2;
                 state.close_menus();
             }
         }

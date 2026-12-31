@@ -14,6 +14,20 @@ impl DesktopTextureFormat {
     pub(super) fn is_auto(&self) -> bool { *self == Self::Auto }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum TextureWrapMode {
+    #[default]
+    Repeat,
+    Clamp,
+    Mirror,
+}
+
+impl TextureWrapMode {
+    pub fn is_repeat(&self) -> bool { *self == Self::Repeat }
+}
+
+fn is_auto_anisotropy(value: &u8) -> bool { *value == 0 }
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct TextureImportSettings {
     pub srgb: bool,
@@ -25,6 +39,12 @@ pub struct TextureImportSettings {
     pub raw_image_filter: SpriteFilterMode,
     #[serde(default, skip_serializing_if = "DesktopTextureFormat::is_auto")]
     pub desktop_format: DesktopTextureFormat,
+    #[serde(default, skip_serializing_if = "TextureWrapMode::is_repeat")]
+    pub wrap_u: TextureWrapMode,
+    #[serde(default, skip_serializing_if = "TextureWrapMode::is_repeat")]
+    pub wrap_v: TextureWrapMode,
+    #[serde(default, skip_serializing_if = "is_auto_anisotropy")]
+    pub anisotropy: u8,
 }
 
 fn default_texture_max_size() -> u32 { 4096 }
@@ -38,6 +58,9 @@ impl Default for TextureImportSettings {
             max_size: default_texture_max_size(),
             raw_image_filter: SpriteFilterMode::raw_image_default(),
             desktop_format: DesktopTextureFormat::Auto,
+            wrap_u: TextureWrapMode::Repeat,
+            wrap_v: TextureWrapMode::Repeat,
+            anisotropy: 0,
         }
     }
 }
@@ -50,7 +73,15 @@ impl TextureImportSettings {
 
     pub fn validate(self) -> Result<(), AssetError> {
         if self.max_size == 0 { return Err(AssetError::InvalidMeta("texture.max_size must be greater than zero".into())); }
+        if !matches!(self.anisotropy, 0 | 1 | 2 | 4 | 8 | 16) {
+            return Err(AssetError::InvalidMeta(format!("texture.anisotropy must be 0, 1, 2, 4, 8, or 16 (got {})", self.anisotropy)));
+        }
         Ok(())
+    }
+
+    pub fn effective_anisotropy(self, default_level: u8) -> u8 {
+        let level = if self.anisotropy == 0 { default_level } else { self.anisotropy };
+        level.clamp(1, 16)
     }
 
     pub fn effective(self) -> Self { Self { srgb: self.srgb && !self.normal_map, ..self } }

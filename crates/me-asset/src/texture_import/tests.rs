@@ -166,3 +166,45 @@ fn texture_import_defaults_to_linear_bc5_when_normal_sidecar_omits_settings() {
         assert_eq!(cooked.format, CookedTextureFormat::Bc7RgbaSrgb);
     }
 }
+
+#[test]
+fn sampler_wrap_and_anisotropy_round_trip_without_invalidating_cook_key() {
+    use crate::meta::TextureWrapMode;
+
+    let mut meta = AssetMeta::for_path(PATH, ImporterKind::TextureColor);
+    let source = brick_png();
+    let base_key = meta.texture.native_cook_key(&source);
+    let default_ron = ron::to_string(&meta).unwrap();
+    let default_bin = meta.encode_bin().unwrap();
+    for omitted in ["wrap_u", "wrap_v", "anisotropy"] {
+        assert!(!default_ron.contains(omitted), "default RON should omit {omitted}");
+    }
+    assert!(!default_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMeta"));
+
+    meta.texture.wrap_u = TextureWrapMode::Clamp;
+    meta.texture.wrap_v = TextureWrapMode::Mirror;
+    meta.texture.anisotropy = 8;
+    assert!(meta.texture.validate().is_ok());
+    assert_eq!(meta.texture.effective_anisotropy(4), 8);
+    assert_eq!(meta.texture.native_cook_key(&source), base_key);
+
+    let edited_ron = ron::to_string(&meta).unwrap();
+    let edited_bin = meta.encode_bin().unwrap();
+    assert!(edited_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMetaTexture\x03"));
+    for bytes in [edited_ron.as_bytes(), &edited_bin] {
+        let loaded = AssetMeta::parse_bytes(bytes).unwrap();
+        assert_eq!(loaded.guid, meta.guid);
+        assert_eq!(loaded.texture, meta.texture);
+    }
+
+    let auto = TextureImportSettings { anisotropy: 0, ..meta.texture };
+    assert_eq!(auto.effective_anisotropy(8), 8);
+    assert_eq!(auto.effective_anisotropy(0), 1);
+    assert_eq!(auto.effective_anisotropy(32), 16);
+    for valid in [0u8, 1, 2, 4, 8, 16] {
+        assert!((TextureImportSettings { anisotropy: valid, ..auto }).validate().is_ok());
+    }
+    for invalid in [3u8, 5, 6, 7, 12, 32, 255] {
+        assert!((TextureImportSettings { anisotropy: invalid, ..auto }).validate().is_err());
+    }
+}

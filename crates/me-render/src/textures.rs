@@ -10,6 +10,7 @@
 pub(crate) mod env_ibl;
 mod layout;
 mod prepare;
+mod sampler;
 #[cfg(test)]
 mod tests;
 
@@ -17,10 +18,14 @@ mod tests;
 pub use env_ibl::{decode_radiance_hdr_rgba32f, prepare_environment_hdr_f16, prepare_environment_hdr_f16_with_sun_exclusion};
 pub use layout::MaterialTexturePlan;
 pub use prepare::{prepare_texture_mips_rgba, prepared_mip_chain_byte_len};
+pub use sampler::{environment_sampler_key, material_sampler_key};
+#[cfg(feature = "assets")]
+pub use sampler::{sampler_key_from_import, wrap_mode_to_sampler};
 
+use crate::pipeline_asset::AnisotropicMode;
 use layout::{TextureLayout, layers_for_scene};
-use me_gpu::{wgpu, GpuDevice};
-use std::{collections::HashMap, sync::{OnceLock, atomic::{AtomicU64, Ordering}}};
+use me_gpu::{wgpu, GpuDevice, SamplerCache};
+use std::{collections::HashMap, sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}}};
 
 pub const ENV_HDR_WIDTH: u32 = 2048;
 pub const ENV_HDR_HEIGHT: u32 = 1024;
@@ -71,6 +76,7 @@ pub struct MaterialTextureBank {
     pub(crate) has_custom_environment_hdr: bool,
     pub sampler: wgpu::Sampler,
     pub env_sampler: wgpu::Sampler,
+    sampler_cache: Mutex<SamplerCache>,
     next_albedo_layer: u32,
     /// Maximum uploaded alpha over all texels and mip levels, indexed by layer.
     pub(crate) albedo_max_alpha: Vec<u8>,
@@ -142,27 +148,9 @@ impl MaterialTextureBank {
 
         let (env_hdr_texture, env_hdr_view) = create_environment_texture(gpu, !matches!(&environment, InitialEnvironment::DeferredStudio));
 
-        let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("me-render-material-sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: if gpu.caps.is_software { 1 } else { 16 },
-            ..Default::default()
-        });
-        let env_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("me-render-env-sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            ..Default::default()
-        });
+        let mut sampler_cache = SamplerCache::new();
+        let sampler = sampler_cache.get_or_create(gpu, material_sampler_key(AnisotropicMode::Forced16x));
+        let env_sampler = sampler_cache.get_or_create(gpu, environment_sampler_key());
 
         let mut bank = Self {
             albedo_size,
@@ -186,6 +174,7 @@ impl MaterialTextureBank {
             has_custom_environment_hdr: false,
             sampler,
             env_sampler,
+            sampler_cache: Mutex::new(sampler_cache),
             next_albedo_layer: 1,
             albedo_max_alpha: vec![255],
             albedo_pick_alpha: vec![None],

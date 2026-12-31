@@ -301,21 +301,11 @@ impl BindlessTextureTable {
             label: Some("me-gpu-bindless-tex-layout"), entries: &entries,
         });
 
-        let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("me-gpu-default-sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            address_mode_w: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 8,
-            ..Default::default()
-        });
-
-        let clamp = |label, filter, mipmap_filter| gpu.device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some(label), mag_filter: filter, min_filter: filter, mipmap_filter, ..Default::default()
-        });
+        use crate::{SamplerAddressMode as Wrap, SamplerCache, SamplerFilterMode as Filter, SamplerKey};
+        let mut samplers = SamplerCache::new();
+        let sampler = samplers.get_or_create(gpu, SamplerKey { wrap_u: Wrap::Repeat, wrap_v: Wrap::Repeat, wrap_w: Wrap::Repeat, filter: Filter::Linear, mip_filter: Filter::Linear, anisotropy: 8 });
+        let linear_clamp = samplers.get_or_create(gpu, SamplerKey { wrap_u: Wrap::ClampToEdge, wrap_v: Wrap::ClampToEdge, wrap_w: Wrap::ClampToEdge, filter: Filter::Linear, mip_filter: Filter::Linear, anisotropy: 1 });
+        let nearest_clamp = samplers.get_or_create(gpu, SamplerKey { wrap_u: Wrap::ClampToEdge, wrap_v: Wrap::ClampToEdge, wrap_w: Wrap::ClampToEdge, filter: Filter::Nearest, mip_filter: Filter::Nearest, anisotropy: 1 });
         let mut table = Self {
             identity: std::sync::Arc::new(()),
             normal_format_revision: 0,
@@ -324,8 +314,8 @@ impl BindlessTextureTable {
             textures: Vec::new(),
             layout,
             sampler,
-            linear_clamp: clamp("me-gpu-linear-clamp", wgpu::FilterMode::Linear, wgpu::MipmapFilterMode::Linear),
-            nearest_clamp: clamp("me-gpu-nearest-clamp", wgpu::FilterMode::Nearest, wgpu::MipmapFilterMode::Nearest),
+            linear_clamp,
+            nearest_clamp,
             groups: Vec::new(),
             external_slots: Default::default(),
             free_external_slots: Default::default(),

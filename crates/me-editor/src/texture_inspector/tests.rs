@@ -318,3 +318,67 @@ fn texture_desktop_format_picker_applies_and_reverts_with_real_mouse_input() {
     assert_ne!(normal_key, color_key);
     assert_eq!(load_cooked_texture(&cache.path_for(normal_key)).unwrap().format, CookedTextureFormat::Rgba8Unorm);
 }
+
+#[test]
+fn sampler_wrap_and_anisotropy_apply_revert_and_preserve_cook_key() {
+    let (_stage, mut state, mut app, path) = fixture();
+    let original = AssetMeta::for_path(RELATIVE, ImporterKind::TextureColor);
+    let sidecar = AssetMeta::sidecar_path(&path);
+    fs::write(&sidecar, original.encode_bin().unwrap()).unwrap();
+    let tree = layout(&state, &app);
+    let token = token(&state);
+    for (field, label) in [("WrapU", "Wrap U"), ("WrapV", "Wrap V"), ("Anisotropy", "Anisotropy")] {
+        assert!(tree.iter().any(|(_, node)| node.name == action(token, field) && node.accessible_label.as_deref() == Some(label)));
+    }
+
+    // Commands are ignored when their picker is not open.
+    press("WrapUClamp", token, &mut state, &mut app);
+    press("WrapVMirror", token, &mut state, &mut app);
+    press("Aniso8", token, &mut state, &mut app);
+    assert!(!state.texture_inspector.0.borrow().drafts[&path].dirty());
+
+    press("WrapU", token, &mut state, &mut app);
+    assert!(keep_picker(&state, &action(token, "WrapUClamp")));
+    assert!(picker_entries(&state, &action(token, "WrapU")).unwrap().iter().any(|e| matches!(e, MenuEntry::Item { label, checked: true, .. } if label == "Repeat")));
+    press("WrapUClamp", token, &mut state, &mut app);
+    press("WrapV", token, &mut state, &mut app);
+    assert!(keep_picker(&state, &action(token, "WrapVMirror")));
+    press("WrapVMirror", token, &mut state, &mut app);
+    press("Anisotropy", token, &mut state, &mut app);
+    assert!(keep_picker(&state, &action(token, "Aniso8")));
+    assert!(picker_entries(&state, &action(token, "Anisotropy")).unwrap().iter().any(|e| matches!(e, MenuEntry::Item { label, checked: true, .. } if label == "Auto")));
+    press("Aniso8", token, &mut state, &mut app);
+
+    assert!(state.texture_inspector.0.borrow().drafts[&path].dirty());
+    assert_eq!(meta(&path).texture, original.texture);
+    press("Revert", token, &mut state, &mut app);
+    assert!(!state.texture_inspector.0.borrow().drafts[&path].dirty());
+    assert_eq!(state.texture_inspector.0.borrow().drafts[&path].settings, original.texture);
+
+    for (picker, choice) in [("WrapU", "WrapUClamp"), ("WrapV", "WrapVMirror"), ("Anisotropy", "Aniso8")] {
+        press(picker, token, &mut state, &mut app);
+        press(choice, token, &mut state, &mut app);
+    }
+    press("Apply", token, &mut state, &mut app);
+    let applied = meta(&path);
+    assert!(fs::read(&sidecar).unwrap().starts_with(me_base::MEBIN_MAGIC));
+    assert_eq!(applied.guid, original.guid);
+    assert_eq!((applied.texture.wrap_u, applied.texture.wrap_v, applied.texture.anisotropy), (TextureWrapMode::Clamp, TextureWrapMode::Mirror, 8));
+    let source = fs::read(&path).unwrap();
+    assert_eq!(applied.texture.native_cook_key(&source), original.texture.native_cook_key(&source));
+
+    // Normal maps keep Wrap U / Wrap V / Anisotropy controls editable.
+    layout(&state, &app);
+    let token = self::token(&state);
+    press("NormalMap", token, &mut state, &mut app);
+    let normal = layout(&state, &app);
+    for field in ["WrapU", "WrapV", "Anisotropy"] {
+        assert!(normal.iter().any(|(_, node)| node.name == action(token, field)));
+    }
+
+    // Legacy RON sidecars omitting sampling fields load with defaults.
+    let legacy = format!("(schema_version: 2, guid: {}, importer: TextureColor, texture: (srgb: true, normal_map: false, generate_mips: true, max_size: 512))", ron::to_string(&original.guid).unwrap());
+    fs::write(&sidecar, legacy).unwrap();
+    let reloaded = meta(&path);
+    assert_eq!((reloaded.texture.wrap_u, reloaded.texture.wrap_v, reloaded.texture.anisotropy, reloaded.texture.max_size), (TextureWrapMode::Repeat, TextureWrapMode::Repeat, 0, 512));
+}

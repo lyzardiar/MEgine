@@ -4,12 +4,21 @@ use crate::sprite_authoring_ui as ui;
 use crate::state::{EditorState, OpenMenu};
 use crate::theme_ext::pk;
 use crate::{insp_widgets, kit};
-use me_asset::{DesktopTextureFormat, TextureImportSettings};
+use me_asset::{DesktopTextureFormat, TextureImportSettings, meta::TextureWrapMode};
 use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 
 pub(super) fn size_label(size: u32) -> String {
     if size == u32::MAX { "Unlimited".into() } else { format!("{size} px") }
+}
+
+pub(super) fn wrap_label(mode: TextureWrapMode) -> &'static str {
+    super::WRAP_MODES.iter().find(|(_, _, value)| *value == mode).map_or("Repeat", |(_, label, _)| label)
+}
+
+pub(super) fn anisotropy_label(level: u8) -> String {
+    super::ANISOTROPY_LEVELS.iter().find(|(_, _, value)| *value == level)
+        .map_or_else(|| format!("{level}x"), |(_, label, _)| (*label).into())
 }
 
 pub(super) fn desktop_format_label(format: DesktopTextureFormat, settings: TextureImportSettings) -> &'static str {
@@ -51,6 +60,9 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, width: 
             Some(("MaxSize", "Max Size", size_label(settings.max_size))),
             Some(("DesktopFormat", "Desktop Format", desktop_format_label(settings.desktop_format, settings).to_owned())),
             (!settings.normal_map).then(|| ("RawImageFilter", "Raw Image Filter", filter_label.to_owned())),
+            Some(("WrapU", "Wrap U", wrap_label(settings.wrap_u).to_owned())),
+            Some(("WrapV", "Wrap V", wrap_label(settings.wrap_v).to_owned())),
+            Some(("Anisotropy", "Anisotropy", anisotropy_label(settings.anisotropy))),
         ];
         for (name, title, label) in pickers.into_iter().flatten() {
             let id = action(token, name);

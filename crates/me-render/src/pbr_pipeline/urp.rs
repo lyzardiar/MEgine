@@ -78,17 +78,7 @@ impl SceneRenderer {
             AnisotropicMode::PerTexture8x => &self.material_sampler_8x,
             AnisotropicMode::Forced16x => return &self.textures.sampler,
         };
-        cached.get_or_init(|| self.gpu.device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("me-render-material-sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: mode.clamp_count(),
-            ..Default::default()
-        }))
+        cached.get_or_init(|| self.textures.sampler_for(&self.gpu, crate::textures::material_sampler_key(mode)))
     }
 
     fn ensure_bloom_pyramid(&mut self, width: u32, height: u32) -> [wgpu::TextureView; 4] {
