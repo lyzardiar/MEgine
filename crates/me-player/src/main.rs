@@ -738,7 +738,7 @@ fn run(process_started: Instant) -> me_project::Result<()> {
     if !local_project && let Some(directory) = &executable_dir && directory.join("build-manifest.ron").is_file() {
         options.project = directory.clone();
     }
-    me_base::init_telemetry(false);
+    me_base::telemetry::init_application_log(false, me_base::telemetry::player_log_path(), std::io::stdout);
     let mut reporter = StartupReporter::new(options.hub_result.clone(), Role::Player, &options.project, options.scene.as_deref())?;
     let overrides_dir = executable_dir.as_deref().filter(|_| !local_project);
     let mut profile = match StartupProfile::start(&options, process_started) {

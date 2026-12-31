@@ -28,7 +28,7 @@ mod surface;
 fn android_main(app: android_activity::AndroidApp) {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    logcat::install();
+    logcat::install(app.internal_data_path().map(|home| home.join("MEngine/Logs/Player.log")));
     let mut report = report::LaunchReport::new();
     let caught = catch_unwind(AssertUnwindSafe(|| {
         jni_bridge::identity(&app, &mut report);

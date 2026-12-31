@@ -2,7 +2,28 @@
 
 use std::sync::OnceLock;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod file;
+#[cfg(not(target_arch = "wasm32"))]
+pub use file::{editor_log_path, export_log, player_log_path};
+
 static TELEMETRY_INIT: OnceLock<()> = OnceLock::new();
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn init_application_log(enable_profiler: bool, path: Option<std::path::PathBuf>, console: impl for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static) {
+    use tracing_subscriber::{fmt, prelude::*};
+    TELEMETRY_INIT.get_or_init(|| {
+        let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+        let disk = path.map(|path| fmt::layer().with_ansi(false).without_time().with_level(false).with_writer(file::Log(path)));
+        let subscriber = tracing_subscriber::registry().with(filter);
+        #[cfg(target_os = "android")]
+        let subscriber = subscriber.with(fmt::layer().with_ansi(false).without_time().with_writer(console));
+        #[cfg(not(target_os = "android"))]
+        let subscriber = subscriber.with(fmt::layer().with_writer(console));
+        let _ = subscriber.with(disk).try_init();
+    });
+    puffin::set_scopes_on(enable_profiler);
+}
 
 /// Idempotent engine telemetry initialization (safe to call from tests, CLI, Player, or Editor).
 pub fn init_telemetry(enable_profiler: bool) {

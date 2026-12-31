@@ -50,6 +50,7 @@ fn print_usage() {
     println!("  {}", packages::USAGE);
     for usage in project_checks::USAGE { println!("  {usage}"); }
     println!("  {}", bake_lighting::USAGE);
+    println!("  me-cli export-log <player|editor> <new-file>");
     println!("  me-cli cook <project> [--clean]       Parallel texture, glTF and WAV/OGG cook into Library/Cache");
     println!("  me-cli build <project> [--target windows|linux|macos|web-wasm|android-apk] --out <dir>");
     println!("  {}", windows_args::USAGE);
@@ -188,6 +189,7 @@ fn main() {
 
     let result: Result<(), String> = match cmd {
         "bake-lighting" => bake_lighting::run(&args[1..]),
+        "export-log" => export_log(&args[1..]),
         "cook" => {
             let dir = args
                 .get(1)
@@ -387,6 +389,19 @@ fn main() {
         }
         std::process::exit(1);
     }
+}
+
+fn export_log(args: &[String]) -> Result<(), String> {
+    let usage = "me-cli export-log <player|editor> <new-file>";
+    let [source, destination] = args else { return Err(usage.into()); };
+    let path = match source.as_str() {
+        "player" => me_base::telemetry::player_log_path(),
+        "editor" => me_base::telemetry::editor_log_path(),
+        _ => return Err(usage.into()),
+    }.ok_or("Log directory unavailable")?;
+    let bytes = me_base::telemetry::export_log(&path, std::path::Path::new(destination)).map_err(|error| format!("{}: {error}", path.display()))?;
+    println!("Exported {bytes} bytes to {destination}");
+    Ok(())
 }
 
 fn fail_web_build(error: web_build::WebBuildError, editor_build: bool) -> ! {

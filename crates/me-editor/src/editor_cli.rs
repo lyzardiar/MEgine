@@ -80,7 +80,7 @@ pub(super) fn run() {
         }
         return;
     }
-    me_base::init_telemetry(true);
+    me_base::telemetry::init_application_log(true, me_base::telemetry::editor_log_path(), std::io::stdout);
     if headless_sprite_adaptive_tiling::run_if_requested(&args) { return; }
     if let Some(result) = headless_line_renderer_2d::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Line Renderer 2D verification failed: {error}"); std::process::exit(1); }
