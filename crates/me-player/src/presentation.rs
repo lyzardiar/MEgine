@@ -531,8 +531,7 @@ impl Presentation {
     }
 
     pub(crate) fn particle_3d_cameras(&mut self, app: &mut App, target_size: [u32; 2]) -> Result<Vec<ParticleReportCamera>, String> {
-        let gpu = Arc::clone(&self.gpu);
-        let frame = self.prepare_particles_3d(app, &gpu, target_size)?;
+        let frame = self.prepare_particles_3d(app)?;
         let gpu_quads = self.gpu_particles_3d.as_mut()
             .filter(|rt| rt.has_active_emitters())
             .and_then(|rt| rt.read_stats_exact().ok())
