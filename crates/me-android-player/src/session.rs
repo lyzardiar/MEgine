@@ -31,12 +31,14 @@ pub(crate) fn begin(world: &mut World, vfs: Arc<Vfs>, paths: &[String], startup:
         match entry.as_deref() { Some(path) => error.at(path), None => error }
     };
     let sources = ScriptAssetSources::packaged(Arc::clone(&vfs), paths).map_err(&script_error)?;
-    let loader = VfsScriptSourceLoader::from_vfs(vfs, paths).map_err(|error| script_error(error.to_string()))?;
+    let loader = VfsScriptSourceLoader::from_vfs(Arc::clone(&vfs), paths).map_err(|error| script_error(error.to_string()))?;
     let mut options = ScriptSessionOptions::player("", entry.clone()).with_adapter(SceneScriptHost);
     options.loader = Some(Arc::new(loader));
+    let scripts = me_script::prepare_play_session(world, options, false).map_err(|error| script_error(error.to_string()))?;
+    SceneScriptHost::prepare_mounted_prefabs(world, &vfs, paths).map_err(scene_error)?;
     world.insert_resource(sources);
     AnimationRuntime2D::begin(world, assets);
-    me_script::begin_play_session(world, options).map_err(|error| script_error(error.to_string()))?;
+    scripts.install(world).map_err(|error| script_error(error.to_string()))?;
     let mut host = world.non_send_mut::<ScriptHost>();
     let init = host.initialization_fault().map(|fault| {
         script_error(me_script::ScriptError::Fault(fault.clone()).to_string()).at(&fault.script_path)
