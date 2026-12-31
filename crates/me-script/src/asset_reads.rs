@@ -3,7 +3,7 @@ pub use source::{ScriptAssetReadError, ScriptAssetSources};
 
 use crate::lifecycle::SlotKey;
 use me_asset::project_data::MAX_PATH_BYTES;
-use source::AssetReadKind;
+pub(crate) use source::AssetReadKind;
 use std::{cell::RefCell, collections::BTreeMap, rc::{Rc, Weak}};
 
 const MAX_PENDING: usize = 64;

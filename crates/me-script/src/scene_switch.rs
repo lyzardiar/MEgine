@@ -108,11 +108,9 @@ impl SceneSwitchQueue {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn save_slots_folder(&self) -> Option<std::path::PathBuf> {
-        #[cfg(not(target_arch = "wasm32"))]
-        { self.storage.as_ref().map(|store| store.folder().join("slots")) }
-        #[cfg(target_arch = "wasm32")]
-        { None }
+        self.storage.as_ref().map(|store| store.folder().join("slots"))
     }
 
     #[cfg(all(test, not(target_arch = "wasm32")))]

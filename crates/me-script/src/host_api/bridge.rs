@@ -23,6 +23,7 @@ impl HostBridge {
             })?;
         }
         let current = self.current.clone();
+        let async_loads = self.async_loads.clone();
         let async_current = current.clone();
         let read_only = self.read_only.clone();
         let raycast_scope = self.raycast_scope.clone();
@@ -48,6 +49,28 @@ impl HostBridge {
                 }
                 let value = |value: Opt<Value<'js>>| value.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
                 return crate::asset_reads::native(&ctx, invocation, op_str, value(a), value(b));
+            }
+            if crate::async_load::bridge::handles(op_str) {
+                let writing = crate::async_load::bridge::is_write(op_str);
+                let (owner, reload_active) = {
+                    let active = current.borrow();
+                    let Some(invocation) = active.as_ref().filter(|invocation| token == 0 || invocation.token == token) else {
+                        return Err(Exception::throw_type(&ctx, "script host API requires an active callback"));
+                    };
+                    (invocation.mail_slot, invocation.reload.is_some())
+                };
+                if writing && read_only.get() {
+                    return Err(Exception::throw_type(&ctx, "Async scene loading is disabled during debugger evaluation"));
+                }
+                if reload_active {
+                    let message = "Async loading is forbidden during hot reload";
+                    if let Some(invocation) = current.borrow_mut().as_mut() {
+                        invocation.invalid.get_or_insert_with(|| message.into());
+                    }
+                    return Err(Exception::throw_type(&ctx, message));
+                }
+                let args = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
+                return crate::async_load::bridge::native(&ctx, &async_loads, &raycast_scope, owner, op_str, args);
             }
             if crate::local_storage::slots::bridge::handles(op_str) {
                 let writing = crate::local_storage::slots::bridge::is_write(op_str);

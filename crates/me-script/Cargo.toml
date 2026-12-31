@@ -16,6 +16,7 @@ me-nav = { workspace = true, optional = true }
 me-base   = { workspace = true }
 me-ecs    = { workspace = true }
 me-app    = { workspace = true }
+me-jobs   = { workspace = true }
 me-asset = { workspace = true, default-features = false }
 me-platform = { workspace = true, default-features = false }
 me-project = { workspace = true, default-features = false }

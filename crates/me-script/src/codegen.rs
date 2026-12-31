@@ -43,6 +43,8 @@ pub fn generate_sdk_dts(registry: &TypeRegistry) -> String {
     out.push_str(include_str!("sdk_components.d.ts"));
     out.push('\n');
     out.push_str(include_str!("sdk_save_slots.d.ts"));
+    out.push('\n');
+    out.push_str(include_str!("sdk_async_load.d.ts"));
 
     let mut types: Vec<&TypeMeta> = registry.iter().collect();
     types.sort_by_key(|t| t.name);
@@ -120,7 +122,7 @@ fn behaviour_typescript_sdk_generation_includes_component_declarations() {
     let sdk = generate_sdk_dts(&TypeRegistry::default());
     assert!(sdk.ends_with('\n') && !sdk.ends_with("\n\n"));
     for declaration in ["export declare class Behaviour extends Component", "export declare class GameObject", "export declare class Transform", "export declare class PrefabPool",
-        "export declare const component:", "export declare const serializeField:", "export type BehaviourModule<", "export interface ScriptContext", "export interface ScriptSaveSlotsApi", "readonly slots: ScriptSaveSlotsApi;"] {
+        "export declare const component:", "export declare const serializeField:", "export type BehaviourModule<", "export interface ScriptContext", "export interface ScriptSaveSlotsApi", "readonly slots: ScriptSaveSlotsApi;", "export interface ScriptAsyncLoadHandle<T>", "loadAsync(pathOrIndex: string | number, options?: ScriptSceneLoadAsyncOptions): ScriptAsyncLoadHandle<ActiveRuntimeScene>;"] {
         assert_eq!(sdk.matches(declaration).count(), 1, "{declaration}");
     }
     assert_eq!(sdk.matches("componentType: ScriptNativeComponentType").count(), 1);

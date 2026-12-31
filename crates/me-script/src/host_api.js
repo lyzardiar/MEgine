@@ -123,6 +123,67 @@
         guard(globalThis, "queueMicrotask");
         guard(globalThis.FinalizationRegistry?.prototype, "register");
     }
+    const createAsyncHandle = (token, channel, options, start) => {
+        const opts = options && typeof options === "object" ? options : {};
+        const { onProgress, onComplete, onError } = opts;
+        let progress = 0;
+        let status = "pending";
+        let settled = false;
+        let resolvedValue;
+        let rejectedError;
+        let deferredPromise = null;
+        let resolveFn = null;
+        let rejectFn = null;
+        const settle = (ok, payload) => {
+            if (settled) return false;
+            settled = true;
+            status = ok ? "complete" : payload?.code === "canceled" ? "canceled" : "failed";
+            if (ok) {
+                progress = 1;
+                resolvedValue = payload;
+                if (resolveFn) { resolveFn(payload); return true; }
+            } else {
+                rejectedError = payload;
+                if (rejectFn) { rejectFn(payload); return true; }
+            }
+            return false;
+        };
+        const id = start((kind, payload, ctx) => {
+            if (kind === "progress") {
+                if (status === "pending") status = "loading";
+                if (typeof payload.progress === "number" && payload.progress > progress) {
+                    progress = payload.progress > 1 ? 1 : payload.progress;
+                }
+                if (typeof onProgress === "function") onProgress(progress, freeze(payload), ctx);
+                return false;
+            }
+            if (kind === "preloadDone" || kind === "sceneDone") {
+                const frozen = freeze(payload);
+                const woke = settle(true, frozen);
+                if (typeof onComplete === "function") onComplete(frozen, ctx);
+                return woke;
+            }
+            const err = freeze(payload);
+            const woke = settle(false, err);
+            if (typeof onError === "function") onError(err, ctx);
+            return woke;
+        });
+        return freeze({
+            get id() { return id; },
+            get progress() { return progress; },
+            get status() { return status; },
+            get promise() {
+                if (!deferredPromise) {
+                    deferredPromise = settled
+                        ? (status === "complete" ? NativePromise.resolve(resolvedValue) : NativePromise.reject(rejectedError))
+                        : new NativePromise((resolve, reject) => { resolveFn = resolve; rejectFn = reject; });
+                }
+                return deferredPromise;
+            },
+            cancel: () => call(token, "asyncLoad.cancel", id, channel),
+            activate: () => call(token, "asyncLoad.activate", id, channel),
+        });
+    };
     const assetReader = (token, kind) => (reference, handlers = {}) => {
         if (typeof reference !== "string") throw new TypeError("Expected a script asset GUID or path");
         const { onSuccess, onError, onComplete } = handlers;
@@ -464,6 +525,10 @@
                 setSessionValue: (key, value) => call(token, "scene.setSessionValue", key, value),
                 load: (path) => call(token, "scene.load", path),
                 loadByIndex: (index) => call(token, "scene.loadByIndex", index),
+                loadAsync: (target, options) => createAsyncHandle(token, "scene", options, cb => {
+                    const opts = options && typeof options === "object" ? options : {};
+                    return call(token, "asyncLoad.scene", target, { additive: opts.additive === true, activateOnReady: opts.activateOnReady !== false }, cb);
+                }),
                 loadAdditive: (path) => call(token, "scene.loadAdditive", path),
                 loadAdditiveByIndex: (index) => call(token, "scene.loadAdditiveByIndex", index),
                 unloadAdditive: () => call(token, "scene.unloadAdditive"),
@@ -764,7 +829,11 @@
         context(token, entity, slotId, time) {
             return freeze({
                 ...methods(token, freeze(entity)), entity, slotId, time: freeze(time),
-                assets: freeze({ readJson: assetReader(token, "readJson"), readText: assetReader(token, "readText") }),
+                assets: freeze({
+                    readJson: assetReader(token, "readJson"),
+                    readText: assetReader(token, "readText"),
+                    preload: (references, options) => createAsyncHandle(token, "preload", options, cb => call(token, "asyncLoad.preload", references, cb)),
+                }),
                 sendEvent: (target, slot, name, data) => call(token, "sendEvent", target, slot, [name, encodeMessage(data)]),
                 setTimer: (seconds, repeat = false, data) => call(token, "setTimer", seconds, repeat, encodeMessage(data)),
                 cancelTimer: id => call(token, "cancelTimer", id),

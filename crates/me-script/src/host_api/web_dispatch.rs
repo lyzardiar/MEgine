@@ -22,12 +22,23 @@ fn coordinate_pair(value: &JsValue) -> Option<[f64; 2]> {
 
 pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
     let current = host.current.clone();
+    let async_loads = host.async_loads.clone();
     let raycast_scope = host.raycast_scope.clone();
     Closure::wrap_aborting(Box::new(move |token: u32, op: String, target: JsValue, value: JsValue, notify: JsValue| {
         if crate::asset_reads::handles(&op) {
             let mut active = current.borrow_mut();
             let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
             return crate::asset_reads::web(invocation, &op, target, value);
+        }
+        if crate::async_load::bridge::handles(&op) {
+            let owner = {
+                let active = current.borrow();
+                let Some(invocation) = active.as_ref().filter(|invocation| token == 0 || invocation.token == token) else {
+                    return Err(type_error("script host API requires an active callback"));
+                };
+                invocation.mail_slot
+            };
+            return crate::async_load::bridge::web(&async_loads, &raycast_scope, owner, &op, [target, value, notify]);
         }
         if crate::local_storage::slots::bridge::handles(&op) {
             if current.borrow().as_ref().filter(|invocation| token == 0 || invocation.token == token).is_none() {
