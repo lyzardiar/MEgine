@@ -62,6 +62,30 @@ pub(super) fn read(op: &str, state: Option<&EntitySnapshot>) -> Option<JsResult<
                 ("isActive", j.is_active.into()),
             ])
         })(),
+        "getFixedJoint3D" => (|| {
+            let Some(j) = state.and_then(|e| e.fixed_joint_3d.as_deref()) else { return Ok(JsValue::NULL); };
+            let obj = joint_3d_state(j.joint)?;
+            set(&obj, "referenceRotation", array(j.reference_rotation))?;
+            Ok(obj)
+        })(),
+        "getHingeJoint3D" => (|| {
+            let Some(j) = state.and_then(|e| e.hinge_joint_3d.as_deref()) else { return Ok(JsValue::NULL); };
+            let obj = joint_3d_state(j.joint)?;
+            for (k, v) in [
+                ("localAxisA", array(j.local_axis_a)),
+                ("localAxisB", array(j.local_axis_b)),
+                ("referenceAngleDeg", j.reference_angle_deg.into()),
+                ("useLimits", j.use_limits.into()),
+                ("minAngleDeg", j.min_angle_deg.into()),
+                ("maxAngleDeg", j.max_angle_deg.into()),
+                ("useMotor", j.use_motor.into()),
+                ("motorSpeedDeg", j.motor_speed_deg.into()),
+                ("maxTorque", j.max_torque.into()),
+                ("currentAngleDeg", j.current_angle_deg.map_or(JsValue::NULL, Into::into)),
+                ("currentSpeedDeg", j.current_speed_deg.map_or(JsValue::NULL, Into::into)),
+            ] { set(&obj, k, v)?; }
+            Ok(obj)
+        })(),
         "getDistanceJoint3D" => (|| {
             let Some(j) = state.and_then(|e| e.distance_joint_3d.as_deref()) else { return Ok(JsValue::NULL); };
             let obj = joint_3d_state(j.joint)?;

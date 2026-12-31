@@ -4,7 +4,7 @@
 use crate::host_api::{array, entity_object};
 use crate::joints_3d_extended::ScriptJointSpringModel;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::joints_3d_extended::{parse_non_neg, parse_number, parse_opt_bool, parse_opt_spring_model, set_opt_f32};
+use crate::joints_3d_extended::{parse_f64, parse_non_neg, parse_number, parse_opt_bool, parse_opt_spring_model, set_opt_f32};
 use me_ecs::Entity;
 #[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Exception, Object, Value};
@@ -295,12 +295,12 @@ pub(crate) fn parse_write<'js>(
         "setPrismaticJoint2DLimits" => {
             let s = obj(value, "expected 2D prismatic limits")?;
             let enabled = flag(s.get("enabled")?)?;
-            let min_distance = parse_number(ctx, &s, "minDistance", "expected finite minDistance")?;
-            let max_distance = parse_number(ctx, &s, "maxDistance", "expected finite maxDistance")?;
+            let min_distance = parse_f64(ctx, &s, "minDistance", "expected finite minDistance")?;
+            let max_distance = parse_f64(ctx, &s, "maxDistance", "expected finite maxDistance")?;
             if min_distance > max_distance {
                 return Err(Exception::throw_range(ctx, "2D prismatic limits require minDistance <= maxDistance"));
             }
-            PrismaticLimits { enabled, min_distance, max_distance }
+            PrismaticLimits { enabled, min_distance: min_distance as f32, max_distance: max_distance as f32 }
         }
         "setPrismaticJoint2DMotor" => {
             let s = obj(value, "expected 2D prismatic motor settings")?;

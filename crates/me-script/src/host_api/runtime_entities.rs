@@ -93,9 +93,21 @@ mod native {
     }
 
     pub(crate) fn pending_destruction(world: &World, ops: &[StagedOp], entity: Entity) -> bool {
-        let target = RuntimeEntityTarget::Live(entity);
-        world.get_resource::<RuntimeEntityQueue>().is_some_and(|queue| queued_and_staged(queue, ops)
-            .any(|command| matches!(command, RuntimeEntityCommand::Destroy(other) if *other == target)))
+        let Some(queue) = world.get_resource::<RuntimeEntityQueue>() else { return false; };
+        let mut cursor = Some(entity);
+        let mut steps = 0usize;
+        while let Some(current) = cursor {
+            if steps >= 256 { break; }
+            let target = RuntimeEntityTarget::Live(current);
+            if queued_and_staged(queue, ops)
+                .any(|command| matches!(command, RuntimeEntityCommand::Destroy(other) if *other == target))
+            {
+                return true;
+            }
+            cursor = world.get::<ParentEntity>(current).map(|parent| parent.0);
+            steps += 1;
+        }
+        false
     }
 
     pub(crate) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, scope: &RaycastScope, op: &str, a: Value<'js>, b: Option<Value<'js>>, caller: Option<Entity>) -> rquickjs::Result<Value<'js>> {

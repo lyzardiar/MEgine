@@ -1037,7 +1037,7 @@
             },
             setFootIkWeight3D: write("setFootIkWeight3D"),
             setRigConstraintWeight3D(...args) {
-                const scoped = entity !== undefined && args.length === 2;
+                const scoped = args.length === 2;
                 const [target, index, weight] = scoped ? [entity, ...args] : args;
                 call(token, "setRigConstraintWeight3D", target, { index, weight });
             },

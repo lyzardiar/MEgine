@@ -329,22 +329,27 @@ pub(crate) fn is_write_extended(op: &str) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn parse_number<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, key: &str, label: &str) -> rquickjs::Result<f32> {
+pub(crate) fn parse_f64<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, key: &str, label: &str) -> rquickjs::Result<f64> {
     let value: Value = obj.get(key)?;
     value
         .as_number()
         .filter(|n| n.is_finite() && n.abs() <= f64::from(f32::MAX))
-        .map(|n| n as f32)
         .ok_or_else(|| Exception::throw_range(ctx, label))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn parse_number<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, key: &str, label: &str) -> rquickjs::Result<f32> {
+    parse_f64(ctx, obj, key, label).map(|n| n as f32)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_non_neg<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, key: &str, label: &str) -> rquickjs::Result<f32> {
-    let value = parse_number(ctx, obj, key, label)?;
+    let value = parse_f64(ctx, obj, key, label)?;
     if value < 0.0 {
         return Err(Exception::throw_range(ctx, label));
     }
-    Ok(value)
+    let out = value as f32;
+    Ok(if out == 0.0 { 0.0 } else { out })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -408,12 +413,12 @@ pub(crate) fn parse_write_extended<'js>(
         "setPrismaticJoint3DLimits" => {
             let s = obj(value, "expected 3D prismatic limits")?;
             let enabled = flag(s.get("enabled")?)?;
-            let min_distance = parse_number(ctx, &s, "minDistance", "expected finite minDistance")?;
-            let max_distance = parse_number(ctx, &s, "maxDistance", "expected finite maxDistance")?;
+            let min_distance = parse_f64(ctx, &s, "minDistance", "expected finite minDistance")?;
+            let max_distance = parse_f64(ctx, &s, "maxDistance", "expected finite maxDistance")?;
             if min_distance > max_distance {
                 return Err(Exception::throw_range(ctx, "3D prismatic limits require minDistance <= maxDistance"));
             }
-            PrismaticLimits { enabled, min_distance, max_distance }
+            PrismaticLimits { enabled, min_distance: min_distance as f32, max_distance: max_distance as f32 }
         }
         "setPrismaticJoint3DMotor" => {
             let s = obj(value, "expected 3D prismatic motor settings")?;
@@ -446,15 +451,22 @@ pub(crate) fn parse_write_extended<'js>(
             let pair = |key, angular: bool| -> rquickjs::Result<Option<[f32; 2]>> {
                 let v: Value = s.get(key)?;
                 if v.is_undefined() { return Ok(None); }
-                let lim = crate::host_api::finite_vector::<2>(ctx, v, "expected finite [min, max] limit pair")
-                    .map_err(|_| Exception::throw_range(ctx, "expected finite [min, max] limit pair"))?;
-                if lim[0] > lim[1] {
+                let err = || Exception::throw_range(ctx, "expected finite [min, max] limit pair");
+                let arr = v.into_array().ok_or_else(err)?;
+                if arr.len() != 2 { return Err(err()); }
+                let num = |i| -> rquickjs::Result<f64> {
+                    arr.get::<Value>(i)?.as_number()
+                        .filter(|n| n.is_finite() && n.abs() <= f64::from(f32::MAX))
+                        .ok_or_else(err)
+                };
+                let (min, max) = (num(0)?, num(1)?);
+                if min > max {
                     return Err(Exception::throw_range(ctx, "configurable joint limits require min <= max"));
                 }
-                if angular && (lim[0] < -180.0 || lim[1] > 180.0) {
+                if angular && (!(-180.0..=180.0).contains(&min) || !(-180.0..=180.0).contains(&max)) {
                     return Err(Exception::throw_range(ctx, "configurable joint angular limits must be within -180..=180"));
                 }
-                Ok(Some(lim))
+                Ok(Some([min as f32, max as f32]))
             };
             ConfigurableLimits {
                 linear_x: pair("linearX", false)?, linear_y: pair("linearY", false)?, linear_z: pair("linearZ", false)?,

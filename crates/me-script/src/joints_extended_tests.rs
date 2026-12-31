@@ -456,3 +456,51 @@ fn extended_joints_and_ik_reject_invalid_inputs_and_isolate_rollback() {
     dispatch_canvas_click(&mut app.world, actor, 2, None).unwrap();
     assert_eq!(app.world.get::<TestScene>(actor).unwrap().text, "isolated");
 }
+
+#[test]
+fn extended_joints_global_rig_weight_f64_precision_and_ancestor_destroy() {
+    let project = Project::new();
+    project.write("assets/regressions.js", r#"
+        export default { onCanvasClick(ctx, count) {
+            if (count === 1) {
+                ME.setRigConstraintWeight3D(0, 0.5);
+                ctx.setText("rig-weight-ok");
+                return;
+            }
+            const expectRange = (fn, label) => {
+                let error;
+                try { fn(); } catch (caught) { error = caught; }
+                if (!(error instanceof RangeError)) throw Error(label + ": expected RangeError, got " + error);
+            };
+            expectRange(() => ctx.setDistanceJoint2DSettings({ distance: -Number.MIN_VALUE, maxDistanceOnly: false }), "dist2 -MIN_VALUE");
+            expectRange(() => ctx.setSpringJoint2DSettings({ restLength: 1, stiffness: -Number.MIN_VALUE, damping: 0 }), "spring2 -MIN_VALUE");
+            expectRange(() => ctx.setPrismaticJoint2DLimits({ enabled: true, minDistance: 1 + Number.EPSILON, maxDistance: 1 }), "prism2 eps");
+            expectRange(() => ctx.setPrismaticJoint3DLimits({ enabled: true, minDistance: 1 + Number.EPSILON, maxDistance: 1 }), "prism3 eps");
+            expectRange(() => ctx.setConfigurableJoint3DLimits({ linearX: [1 + Number.EPSILON, 1] }), "cfg linear eps");
+            expectRange(() => ctx.setConfigurableJoint3DLimits({ angularXDeg: [-180.000001, 180.000001] }), "cfg angular bounds");
+            expectRange(() => ctx.setConfigurableJoint3DBreak({ breakForce: -Number.MIN_VALUE, breakTorque: 0 }), "cfg break -MIN_VALUE");
+
+            const parent = ME.findEntityByName("parent");
+            const child = ME.findEntityByName("child");
+            if (!ctx.destroyEntity(parent).ok) throw Error("destroyEntity(parent) failed");
+            expectRange(() => ctx.setConfigurableJoint3DConnectedBody(child), "cfg connect child of destroyed parent");
+            expectRange(() => ctx.setDistanceJoint2DConnectedBody(child), "dist2 connect child of destroyed parent");
+            ctx.log.info("regressions-ok");
+        } };
+    "#);
+    let mut app = app();
+    let parent = app.world.spawn((TestScene::new("parent", 50), me_ecs::LocalTransform::default())).id();
+    let _child = app.world.spawn((TestScene::new("child", 51), me_ecs::ParentEntity(parent), me_ecs::LocalTransform::default())).id();
+    let actor = app.world.spawn((
+        TestScene::new("actor", 1),
+        ExtendedJoints::default(),
+        ScriptComponents::from_slots(vec![slot(1, "assets/regressions.js")], 2),
+    )).id();
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(ExtendedJointAdapter)).unwrap();
+    dispatch_canvas_click(&mut app.world, actor, 1, None).unwrap();
+    assert_eq!(app.world.get::<TestScene>(actor).unwrap().text, "rig-weight-ok");
+    assert_eq!(app.world.get::<ExtendedJoints>(actor).unwrap().rig_weights, vec![(0, 0.5)]);
+    let _ = dispatch_canvas_click(&mut app.world, actor, 2, None);
+    assert!(logs(&mut app.world).iter().any(|log| log.message == "regressions-ok"));
+    assert!(app.world.non_send::<ScriptHost>().slot_status(actor, 1).unwrap().fault.is_some());
+}
