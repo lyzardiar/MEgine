@@ -76,6 +76,8 @@ pub(crate) struct FileStamp {
 }
 
 impl FileStamp {
+    pub(crate) fn has_change_token(self) -> bool { self.change.is_some() }
+
     pub(crate) fn observe(path: &Path) -> Option<Self> {
         #[cfg(windows)]
         {

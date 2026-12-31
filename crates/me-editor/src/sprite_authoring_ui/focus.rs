@@ -15,7 +15,7 @@ pub(crate) struct State {
     pub(super) scroll_pairs: std::cell::Cell<[Option<(UiNodeId, UiNodeId)>; SCROLLS.len()]>,
     pub(super) hints: RefCell<HashMap<String, String>>,
     pub(crate) target: Option<String>,
-    pub(crate) grid_anchor: Option<String>,
+    pub(crate) preview_anchor: Option<String>,
     entered: Option<(String, String)>,
     pub(crate) list_scroll: f32,
     pub(crate) properties_scroll: f32,
@@ -29,6 +29,11 @@ struct Stop {
 }
 
 impl State {
+    pub(crate) fn end_slice_preview(&mut self) {
+        self.entered = None;
+        self.target = self.preview_anchor.take();
+    }
+
     pub(crate) fn has_camera_stops(&self) -> bool { self.order.borrow().iter().any(|stop| camera_control(&stop.name)) }
 }
 
@@ -126,8 +131,7 @@ fn scope(tree: &UiTree, state: &EditorState) -> Option<(&'static str, bool)> {
     if state.open_menu != OpenMenu::None { return None; }
     match state.focus_panel {
         FocusPanel::SpriteEditor if state.sprite_ui.leave.is_some() => Some(("SpriteEditorLeave", true)),
-        FocusPanel::SpriteEditor if state.sprite_import.as_ref().is_some_and(|draft| draft.grid.is_some()) => Some(("SpriteGridOptions", true)),
-        FocusPanel::SpriteEditor => Some(("SpriteEditorPane", false)),
+        FocusPanel::SpriteEditor => Some(state.sprite_import.as_ref().and_then(|draft| draft.slice_preview.as_ref()).map_or(("SpriteEditorPane", false), |preview| (preview.scope(), true))),
         FocusPanel::SpriteAssetInspector | FocusPanel::Project | FocusPanel::Assets => ASSET_SCROLL.into_iter().find(|id| find(tree, id).is_some()).map(|id| (id, false)),
         FocusPanel::Inspector => Some(("InspectorBody", false)),
         _ => None,
@@ -291,18 +295,7 @@ pub(crate) fn escape(input: &mut crate::controls::EditorInputController, state: 
     }
     if state.open_menu != OpenMenu::None || state.active_modal != ActiveModal::None { return false; }
     let sprite_editor = state.focus_panel == FocusPanel::SpriteEditor && state.dock.is_tab_active("sprite_editor");
-    if sprite_editor && let Some(draft) = &mut state.sprite_import && draft.grid.take().is_some() {
-        draft.clear_grid_fields();
-        if state.numeric_field.as_deref().is_some_and(|field| field.starts_with("SliceCell")) {
-            state.focused_input = FocusedInput::None;
-            state.numeric_field = None;
-            state.canvas_replace_draft = false;
-            state.ime_preedit.clear();
-        }
-        state.sprite_ui.entered = None;
-        state.sprite_ui.target = state.sprite_ui.grid_anchor.take();
-        return true;
-    }
+    if sprite_editor && crate::sprite_slice_editor::dismiss_preview(state) { return true; }
     if editing(state) {
         state.focused_input = FocusedInput::None;
         state.numeric_field = None;

@@ -17,7 +17,7 @@ impl Inspector {
     fn new() -> Self {
         let mut app = crate::build_editor_shell_app(true);
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/canvas-scrollbar/assets/scenes/Main.mscene.ron");
-        let scene = me_scene::load_scene_ron(&path).unwrap();
+        let scene = me_scene_importer::load_scene_ron(&path).unwrap();
         let entities = me_scene::restore_scene_snapshot(&mut app.world, &scene);
         let bar = entities[&40];
         let mut state = EditorState::default();

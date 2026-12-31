@@ -8,7 +8,7 @@ use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_physics::{Collider2D, Collider3D, RigidBody2D, RigidBody3D};
-use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight, SpriteRenderer};
+use me_render::{Camera3D, DecalProjector, DirectionalLight, MeshRenderer, PointLight, SpotLight, SpriteRenderer};
 use me_scene::{CanvasComponentEdit as Edit, MaterialMaps, SceneOp, SerializedAudioListener, SerializedAudioSource, TransactionBatch, UiButton, UiImage, UiText, UiTextOverflow};
 
 #[path = "components/selection.rs"]
@@ -41,6 +41,7 @@ pub(crate) enum Value {
     ToggleGroup(me_scene::UiToggleGroup),
     Dropdown(Box<me_scene::UiDropdown>),
     Mesh(MeshRenderer, MaterialMaps),
+    Decal(Box<DecalProjector>),
     Directional(DirectionalLight),
     Point(PointLight),
     Spot(SpotLight),
@@ -95,6 +96,7 @@ impl Value {
             Kind::Standard(Control::ToggleGroup) => Self::ToggleGroup(*world.get(e)?),
             Kind::Standard(Control::Dropdown) => Self::Dropdown(Box::new(world.get::<me_scene::UiDropdown>(e)?.clone())),
             Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(*world.get(e)?, world.get::<MaterialMaps>(e).cloned().unwrap_or_default()),
+            Kind::Decal => Self::Decal(Box::new(world.get::<DecalProjector>(e)?.clone())),
             Kind::DirectionalLight => Self::Directional(*world.get(e)?),
             Kind::PointLight => Self::Point(*world.get(e)?),
             Kind::SpotLight => Self::Spot(*world.get(e)?),
@@ -202,6 +204,7 @@ impl Value {
             Self::ToggleGroup(v) => Edit::ToggleGroup(Some(v)),
             Self::Dropdown(v) => Edit::Dropdown(Some(*v)),
             Self::Mesh(v, maps) => Edit::Mesh(Some(v), (!maps.is_empty()).then(|| Box::new(maps))),
+            Self::Decal(decal) => return SceneOp::SetDecalProjector { entity_bits: e.to_bits(), decal: Some(decal) },
             Self::Directional(v) => Edit::DirectionalLight(Some(v)),
             Self::Point(v) => Edit::PointLight(Some(v)),
             Self::Spot(v) => Edit::SpotLight(Some(v)),
@@ -231,6 +234,7 @@ pub(crate) fn supports(kind: Kind) -> bool {
 
 pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
     match kind {
+        Kind::Decal => app.world.get::<DecalProjector>(e).is_some(),
         Kind::Sprite => app.world.get::<SpriteRenderer>(e).is_some(),
         Kind::UiImage => app.world.get::<UiImage>(e).is_some(),
         Kind::UiRawImage => app.world.get::<me_scene::UiRawImage>(e).is_some(),
@@ -272,7 +276,7 @@ pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
     if state.locked_entities.contains(&e.to_bits()) { return false; }
     if !state.is_playing && !state.is_paused { return true; }
     if kind == Kind::AspectRatioFitter { return !state.is_paused && state.inspected_entities() == [e]; }
-    !requires_rect(kind) && !matches!(kind, Kind::Standard(_) | Kind::Sprite | Kind::RigidBody | Kind::Collider | Kind::CharacterController3D | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener)
+    !requires_rect(kind) && !matches!(kind, Kind::Standard(_) | Kind::Sprite | Kind::Decal | Kind::RigidBody | Kind::Collider | Kind::CharacterController3D | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener)
 }
 
 pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {

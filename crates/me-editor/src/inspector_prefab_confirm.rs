@@ -66,12 +66,17 @@ pub(super) fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, c
 fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> {
     let mut details = Vec::new();
     let mut append = |lines: Vec<String>, color| details.extend(lines.into_iter().map(|text| (text, color)));
-    append(wrap(if session.nested.is_some() { "Write target P · Ctrl+C to copy" } else { "Write target · Ctrl+C to copy" }, width), pk::MUTED);
+    append(wrap(if session.writes_nested_parent() { "Write target P · Ctrl+C to copy" } else { "Write target · Ctrl+C to copy" }, width), pk::MUTED);
     append(wrap_path(&session.source.path, width), pk::HI);
     if let Some((id, name, child)) = &session.nested {
         append(wrap(&format!("{name} · Position #{id}"), width), pk::HI);
         append(wrap("Inherited source C", width), pk::MUTED);
         append(wrap_path(&child.path, width), pk::HI);
+    } else if let Some(preview) = &session.preview {
+        for (id, child) in preview.nested_positions() {
+            append(wrap(&format!("Position #{id} · Inherited source C"), width), pk::MUTED);
+            append(wrap_path(&child.path, width), pk::HI);
+        }
     }
     if let Some(base) = &session.base {
         append(wrap("Base path", width), pk::MUTED);
@@ -95,7 +100,8 @@ fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> 
             if group != Some((item.source_entity_id, component)) {
                 group = Some((item.source_entity_id, component));
                 let component = component.map(title).unwrap_or_else(|| "Object".into());
-                line(&format!("{} · {} · #{}", item.member_name, component, item.source_entity_id), pk::PREFAB_BLUE);
+                let position = item.nested_position.filter(|_| session.nested.is_none()).map_or_else(String::new, |id| format!(" · Position #{id}"));
+                line(&format!("{} · {} · #{}{position}", item.member_name, component, item.source_entity_id), pk::PREFAB_BLUE);
             }
             let field = title(item.field.as_str());
             let change = match item.kind {
@@ -111,6 +117,9 @@ fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> 
             if preview.is_variant() && !session.is_variant_revert() {
                 let base_value = item.base_value.as_ref().map_or("—", |value| value.as_ron());
                 line(&format!("Base value · {base_value}"), pk::MUTED);
+            } else if item.nested_position.is_some() && session.nested.is_none() {
+                let inherited = item.base_value.as_ref().map_or("—", |value| value.as_ron());
+                line(&format!("Inherited value · {inherited}"), pk::MUTED);
             }
         }
         for kept in preview.kept() { line(&format!("Kept on instance · {kept}"), pk::MUTED); }
@@ -137,7 +146,7 @@ fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> 
 pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, session: &Session, width: f32, x: f32, banner: UiRect, window_height: f32) {
     let inner = (width - 12.0).max(1.0);
     let submit = if session.is_variant_revert() { "Revert to Base" } else if session.base.is_some() { "Apply to Variant" }
-        else if session.nested.is_some() { "Apply to P" } else { "Apply to Prefab" };
+        else if session.writes_nested_parent() { "Apply to P" } else { "Apply to Prefab" };
     let (feedback, color, recover) = match &session.phase {
         Phase::Ready => (None, pk::HI, Some((CONFIRM, submit))),
         Phase::Writing => (Some(if session.is_variant_revert() { "Reverting…".into() } else { "Applying…".into() }), pk::MUTED, Some((CONFIRM, submit))),

@@ -25,6 +25,26 @@ fn png(path: &Path) {
 }
 
 #[test]
+fn asset_transfer_drop_opens_one_package_and_rejects_mixed_files() {
+    let (_tmp, mut state, external) = project();
+    let mut app = crate::build_editor_shell_app(true);
+    let package = external.join("Models.MEPACKAGE");
+    let incoming = external.join("other.png");
+    png(&incoming);
+    for sources in [vec![package.clone(), incoming], vec![package.clone(), package.clone()], vec![package]] {
+        let single = sources.len() == 1;
+        state.file_drops.queue.push_back(Batch {
+            sources, destination: state.assets_root.clone(), received: Instant::now() - Duration::from_secs(1),
+            selection: None, current_dir: state.current_dir.clone(), focus: state.focus_panel, search: String::new(),
+        });
+        poll(&mut state, &mut app);
+        assert_eq!(state.active_modal, if single { ActiveModal::AssetTransfer } else { ActiveModal::None });
+        assert!(state.file_drops.worker.is_none() && state.file_drops.queue.is_empty());
+        assert_eq!(fs::read_dir(&state.assets_root).unwrap().count(), 0);
+    }
+}
+
+#[test]
 fn material_graph_keeps_its_selection_when_a_pending_import_finishes() {
     let (_tmp, mut state, external) = project();
     state.create_asset_file("material_graph");

@@ -4,6 +4,9 @@ use crate::tool_state::CpuStage;
 use me_app::Stage;
 use std::{cell::RefCell, time::{Duration, Instant}};
 
+#[path = "profiler_workers.rs"]
+pub(crate) mod workers;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Scope {
     FontWatch,

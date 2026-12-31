@@ -226,7 +226,7 @@ impl EditorInputController {
         // Alt-tabbing during a leave decision must not act as Cancel in an
         // Apply/Cancel popup behind the modal.
         let deciding = crate::scene_leave::blocking(state) || matches!(state.active_modal,
-            crate::state::ActiveModal::SceneOpen | crate::state::ActiveModal::SceneSaveAs);
+            crate::state::ActiveModal::QuickSearch | crate::state::ActiveModal::SceneOpen | crate::state::ActiveModal::SceneSaveAs | crate::state::ActiveModal::AssetTransfer);
         crate::polygon_vertices::blur(state);
         crate::inspector_panel::line_renderer_2d::scene::blur(state);
         if !deciding || !crate::inspector_camera_stack_2d::mask_changed(state) { crate::inspector_camera_stack_2d::cancel(state); }

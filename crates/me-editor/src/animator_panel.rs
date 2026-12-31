@@ -647,7 +647,8 @@ fn build_graph_canvas(
 
         let body = kit::row(tree, format!("{id}::b"), 22.0, 4.0, [8.0, 8.0]);
         let clip_short = if state.animator2d.active.is_some() {
-            if st.blend_tree_2d_directional.is_some() { "2D Directional" }
+            if st.blend_tree_2d_cartesian.is_some() { "2D Freeform Cartesian" }
+            else if st.blend_tree_2d_directional.is_some() { "2D Directional" }
             else if st.blend_tree_1d.is_some() { "1D Blend Tree" }
             else { st.motion_2d.as_ref().map_or("Empty Pose", |m| m.path.rsplit('/').next().unwrap_or(&m.path)) }
         } else {

@@ -24,6 +24,27 @@ fn open(editor: &mut Workspace) {
     assert_eq!(named_label(&editor.tree(), "ExternalDialogTitle"), "Preferences");
 }
 
+#[test]
+fn quick_search_shortcut_selects_a_scene_object_and_opens_a_panel() {
+    let mut editor = Workspace::new(760.0);
+    let entity = editor.spawn();
+    editor.app.world.get_mut::<SceneName>(entity).unwrap().0 = "Search Target".into();
+    editor.state.select_entity(None, &editor.app);
+
+    editor.key(KeyCode::KeyK, CTRL);
+    assert_eq!(editor.state.active_modal, crate::state::ActiveModal::QuickSearch);
+    crate::keyboard::handle_ime_commit(&mut editor.state, "scene: search target");
+    editor.key(KeyCode::Enter, NO_MODS);
+    assert_eq!(editor.state.active_modal, crate::state::ActiveModal::None);
+    assert_eq!(editor.state.selected, Some(entity));
+
+    editor.key(KeyCode::KeyK, CTRL);
+    crate::keyboard::handle_ime_commit(&mut editor.state, "cmd: open console");
+    editor.click("QuickSearchRow0");
+    assert_eq!(editor.state.active_modal, crate::state::ActiveModal::None);
+    assert_eq!(editor.state.focus_panel, FocusPanel::Console);
+}
+
 fn check_page(editor: &Workspace, enabled: bool) {
     let state = &editor.state;
     let mut tree = UiTree::new();

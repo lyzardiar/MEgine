@@ -34,7 +34,7 @@ pub(super) fn verify(editor: &mut Editor, output: &Path) -> Result {
         match status {
             Asset::MissingAsset => fs::remove_file(&binary)?,
             Asset::CorruptNavMesh => { let mut changed = original.clone(); changed[48] ^= 1; fs::write(&binary, changed)?; }
-            Asset::UnsupportedVersion => { let mut changed = original.clone(); changed[..8].copy_from_slice(b"MENAVM02"); fs::write(&binary, changed)?; }
+            Asset::UnsupportedVersion => { let mut changed = original.clone(); changed[..8].copy_from_slice(b"MENAVM99"); fs::write(&binary, changed)?; }
             _ => unreachable!(),
         }
         if at_step == 0 { editor.command("PlayButton")?; }

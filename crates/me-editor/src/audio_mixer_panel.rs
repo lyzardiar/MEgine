@@ -1,5 +1,8 @@
 //! Dockable mixer, shared with Project Settings.
 
+#[path = "audio_mixer_sends.rs"]
+pub(crate) mod sends;
+
 use crate::{audio_mixer_actions::{DraftTarget, builtin}, kit, state::{EditorState, audio::importer_ui as ui}, theme_ext::pk};
 use me_app::App;
 use me_audio::{AudioDeviceStatus, AudioEngine, MixerCurve};
@@ -142,11 +145,13 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
     if let Some(group) = mix.group(mix.group) {
         let (readout, muted) = crate::inspector_audio_routing::path_readout(mix, app, group.id, state.is_playing);
         ui::wrapped_text(tree, path_parent, "MixerPathPreview", &readout, path_width, if muted { pk::WARN } else { pk::INFO });
+        crate::audio_mixer_processing::build_order(tree, state, path_parent, path_width, group);
         crate::audio_mixer_low_pass::build(tree, app, state, path_parent, path_width, width < 284.0, group);
         crate::audio_mixer_reverb::build(tree, app, state, path_parent, path_width, width < 284.0, group);
         crate::audio_mixer_echo::build(tree, app, state, path_parent, path_width, width < 284.0, group);
         crate::audio_mixer_compressor::build(tree, app, state, path_parent, path_width, width < 284.0, group);
         crate::audio_mixer_processing::build(tree, state, path_parent, path_width, group);
+        sends::build(tree, app, state, path_parent, path_width, group);
     }
     let bottom = row(tree, body, "MixerBottom", 8.0);
     let half = (width - 8.0) * 0.5;

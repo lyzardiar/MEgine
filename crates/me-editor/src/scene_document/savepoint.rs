@@ -17,7 +17,7 @@ impl Savepoint {
         // Compare the restored representation of old files against later captures.
         // The title is not editable in history and does not affect this comparison.
         Some(Self {
-            transaction: app.world.get_resource::<TransactionLog>()?.last_undo_id(),
+            transaction: app.world.get_resource::<TransactionLog>()?.last_scene_undo_id(),
             title: String::new(),
             fingerprint: live_document_fingerprint(&mut app.world, "")?,
         })
@@ -25,7 +25,7 @@ impl Savepoint {
 
     pub(super) fn saved(app: &App, scene: &SceneAsset) -> Option<Self> {
         Some(Self {
-            transaction: app.world.get_resource::<TransactionLog>()?.last_undo_id(),
+            transaction: app.world.get_resource::<TransactionLog>()?.last_scene_undo_id(),
             title: scene.name.clone(),
             fingerprint: document_fingerprint(scene)?,
         })
@@ -59,7 +59,7 @@ impl EditorState {
         let Some(log) = app.world.get_resource::<TransactionLog>() else {
             return;
         };
-        if log.last_undo_id() != point.transaction {
+        if log.last_scene_undo_id() != point.transaction {
             return;
         }
         // A matching cursor can still hide direct edits, a truncated history or a

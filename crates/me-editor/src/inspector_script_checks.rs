@@ -17,6 +17,10 @@ mod typed_data;
 mod typed_component;
 #[path = "inspector_script_list_tests.rs"]
 mod lists;
+#[path = "inspector_script_shared_tests.rs"]
+mod shared_fields;
+#[path = "inspector_script_checks/field_metadata.rs"]
+mod field_metadata;
 
 struct Fixture(PathBuf);
 

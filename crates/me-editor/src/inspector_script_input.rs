@@ -55,7 +55,7 @@ pub(crate) fn open_typescript(state: &mut EditorState, output: &str, anchor: &st
     state.open_menu = OpenMenu::ScriptAssetPick;
     state.script_ui.popup = Some(script_ui::Popup {
         picker: Picker::TypeScript, data: None, modules: Some(modules), anchor: anchor.into(), entity, slot,
-        field: None, query: String::new(), scroll: 0, selected: 0, keyboard_entity: Default::default(),
+        field: None, shared_field: None, query: String::new(), scroll: 0, selected: 0, keyboard_entity: Default::default(),
     });
     state.focused_input = FocusedInput::ScriptMenuSearch;
 }
@@ -80,6 +80,13 @@ fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
                 detail: entry.detail.clone(), choice: Choice::TypeScript(id),
             }).collect();
     }
+    let shared = match &popup.shared_field {
+        Some(target) => match actions::shared::editable_target(state, app, target) {
+            Some(field) => Some(field),
+            None => return Vec::new(),
+        },
+        None => None,
+    };
     let mut out = Vec::new();
     let matches = |text: &str, detail: &str| query.is_empty() || text.to_lowercase().contains(&query) || detail.to_lowercase().contains(&query);
     if picker == Picker::Add {
@@ -95,16 +102,19 @@ fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
             }
         }
     } else if picker == Picker::Entity {
-        let Some((declared, value)) = popup.field.as_ref().and_then(|target| actions::field(state, app, target)) else { return out };
-        if !matches!(value, me_script::ScriptFieldValue::EntityRef(_)) { return out; }
+        let component = if let Some(field) = &shared { field.declared.component_type } else {
+            let Some((declared, value)) = popup.field.as_ref().and_then(|target| actions::field(state, app, target)) else { return out };
+            if !matches!(value, me_script::ScriptFieldValue::EntityRef(_)) { return out; }
+            declared.component_type
+        };
         let mut entities: Vec<_> = app.world.query::<(Entity, &me_scene::SceneName)>().iter(&app.world)
-            .filter(|&(entity, _)| actions::scene_owner(app, entity) && declared.component_type.is_none_or(|component| actions::has_component(app, entity, component)))
+            .filter(|&(entity, _)| actions::scene_owner(app, entity) && component.is_none_or(|component| actions::has_component(app, entity, component)))
             .map(|(entity, name)| (entity, name.0.clone(), me_scene::record_id(&app.world, entity))).collect();
         entities.sort_by(|(a, an, ai), (b, bn, bi)| an.cmp(bn).then(ai.cmp(bi)).then(a.to_bits().cmp(&b.to_bits())));
         for (entity, name, stable_id) in entities {
             let detail = format!("#{stable_id}");
             if matches(&name, &detail) {
-                let choice = if declared.component_type.is_some() { Choice::Component(entity) } else { Choice::Entity(entity) };
+                let choice = if component.is_some() { Choice::Component(entity) } else { Choice::Entity(entity) };
                 out.push(Row { id: format!("ScriptPick_Entity_{}", entity.to_bits()), text: name, detail, choice });
             }
         }
@@ -117,13 +127,17 @@ fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
             let relative = state.rel_path(&entry.path);
             let dir = relative.rsplit_once('/').map_or("", |(dir, _)| dir);
             if matches(&entry.name, &relative) {
-                out.push(Row { id: format!("{}{index}", if picker == Picker::Add { "AddScript_Asset_" } else { "ScriptPick_Asset_" }),
-                    text: entry.name.clone(), detail: dir.into(), choice: Choice::Asset(entry.path.clone()) });
+                let id = if shared.is_some() { format!("ScriptPick_Asset_{relative}") }
+                    else { format!("{}{index}", if picker == Picker::Add { "AddScript_Asset_" } else { "ScriptPick_Asset_" }) };
+                out.push(Row { id, text: entry.name.clone(), detail: dir.into(), choice: Choice::Asset(entry.path.clone()) });
             }
         }
     }
     if picker == Picker::Add {
         out.push(Row { id: "AddScript_CreateAndAttach".into(), text: "+ New JS Script…".into(), detail: String::new(), choice: Choice::Create });
+    }
+    if popup.shared_field.is_some() {
+        for row in &mut out { row.id.push_str(&format!("@{}", popup.anchor)); }
     }
     out
 }
@@ -147,6 +161,21 @@ fn apply_choice(state: &mut EditorState, app: &mut App, choice: Choice, copy_loc
             Ok(location) => crate::script_debug_ui::open_source(state, &location),
             Err(message) => state.status_message = message.into(),
         }
+        return;
+    }
+    if let Some(target) = &popup.shared_field {
+        let Some(field) = actions::shared::editable_target(state, app, target) else { return; };
+        if actions::shared::reference_picker(field.kind) != Some(popup.picker)
+            || field.declared.data_schema.as_ref() != popup.data.as_ref().map(|data| &data.schema) { return; }
+        let value = match (popup.picker, choice) {
+            (Picker::Entity, Choice::Entity(entity) | Choice::Component(entity)) => assets::entity_value(app, Some(entity)),
+            (Picker::Entity, Choice::None) => assets::entity_value(app, None),
+            (Picker::Asset, Choice::Data(guid, path)) => Some(me_script::ScriptFieldValue::AssetRef { guid: Some(guid), path }),
+            (Picker::Asset, Choice::Asset(path)) => assets::asset_value(state, Some(&path)),
+            (Picker::Asset, Choice::None) => assets::asset_value(state, None),
+            _ => None,
+        };
+        if let Some(value) = value { actions::shared::commit(state, app, field, value); }
         return;
     }
     if !actions::require_scene_owner(state, app, popup.entity) { return; }
@@ -351,6 +380,15 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, id: &str, cursor: [f
         return true;
     }
     if assets::asset_command(state, app, id) { return true; }
+    if id.starts_with("ScriptShared_") {
+        if state.script_ui.focus_order.borrow().iter().any(|control| control == id)
+            && !state.script_ui.draft.as_ref().is_some_and(|draft| draft.target.id() == id) {
+            actions::focus(state, id);
+            close(state);
+            actions::shared::activate(state, app, id);
+        }
+        return true;
+    }
     let Some(entity) = state.inspected_entity() else { return false };
     if id == "OpenAddCompBtn" { actions::focus(state, id); }
     if !(id.starts_with("Script") || id.starts_with("Fold_Script")) { return false; }
@@ -466,13 +504,23 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, ctrl: b
                 if std::mem::take(&mut draft.replace) { draft.text.clear(); }
                 else if code == KeyCode::Backspace { draft.text.pop(); }
             },
-            KeyCode::Enter => actions::commit_draft(state, app),
-            KeyCode::Tab if !ctrl && !alt => { actions::commit_draft(state, app); tab_focus(state, shift); }
+            KeyCode::Enter => actions::finish_draft(state, app, true),
+            KeyCode::Tab if !ctrl && !alt => { actions::finish_draft(state, app, true); tab_focus(state, shift); }
             _ => return false,
         }
         return true;
     }
     if state.focus_panel != FocusPanel::Inspector || state.focused_input != FocusedInput::None || ctrl { return false; }
+    if state.inspected_entities().len() > 1 {
+        if code == KeyCode::Tab && !alt && state.open_menu == OpenMenu::None { return tab_focus(state, shift); }
+        if !alt && matches!(code, KeyCode::Enter | KeyCode::Space)
+            && let Some(target) = state.script_ui.keyboard.clone().filter(|target| target.starts_with("ScriptShared_"))
+        {
+            actions::shared::activate(state, app, &target);
+            return true;
+        }
+        return false;
+    }
     let Some(entity) = state.inspected_entity() else { return false };
     if code == KeyCode::Tab && !alt && state.open_menu == OpenMenu::None { return tab_focus(state, shift); }
     let Some(target) = state.script_ui.keyboard.clone() else { return false };

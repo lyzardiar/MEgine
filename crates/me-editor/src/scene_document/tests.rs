@@ -268,6 +268,7 @@ fn default_editor_auto_converts_legacy_ron_to_v96_on_open() {
     for (name, schema, extra) in [
         ("LegacyV33", 33u32, r#"rect_transform: Some(()), ui_text: Some((text: "hello"))"#),
         ("LegacyV69", 69u32, r#"relative_joint_2d: Some((max_force: 3.0))"#),
+        ("LegacyV103", 103u32, ""),
     ] {
         let rel = format!("assets/scenes/{name}.mscene.ron");
         let path = root.join(&rel);
@@ -300,9 +301,49 @@ fn default_editor_auto_converts_legacy_ron_to_v96_on_open() {
         let auto_count = state.console_logs.iter().filter(|entry| entry.message.starts_with("Auto-converted legacy scene ")).count();
         state.open_scene_document(&path, &mut app).unwrap();
         assert_eq!(fs::read(&path).unwrap(), upgraded_bytes);
+        assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), meta_bytes);
         assert_eq!(state.console_logs.iter().filter(|entry| entry.message.starts_with("Auto-converted legacy scene ")).count(), auto_count);
     }
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn auto_convert_legacy_ron_rejects_duplicate_entity_ids_before_write() {
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/auto-convert");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = me_project::StagingDir::new(&artifacts).unwrap();
+    let root = stage.path().canonicalize().unwrap();
+    let assets = root.join("assets");
+    fs::create_dir_all(&assets).unwrap();
+    let current = assets.join("Current.mscene.ron");
+    let current_record = r#"(stable_id: 1, name: "Current entity", tag: "", parent_id: None, sibling_index: 0, translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))"#;
+    fs::write(&current, format!("(schema_version: {}, name: \"Current\", entities: [{current_record}])", me_scene::SCENE_SCHEMA_VERSION)).unwrap();
+    let rel = "assets/Duplicate.mscene.ron";
+    let duplicate = root.join(rel);
+    let legacy_record = r#"(stable_id: 7, name: "Duplicate", tag: "", parent_id: None, sibling_index: 0, translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))"#;
+    let legacy = format!("// Authored legacy scene\n(schema_version: 103, name: \"Duplicate\", entities: [{legacy_record}, {legacy_record}])").into_bytes();
+    fs::write(&duplicate, &legacy).unwrap();
+    let meta = AssetMeta::load_or_create(&duplicate, rel, ImporterKind::Scene).unwrap();
+    let sidecar = AssetMeta::sidecar_path(&duplicate);
+    let meta_bytes = fs::read(&sidecar).unwrap();
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(root, assets);
+    state.open_scene_document(&current, &mut app).unwrap();
+    let active_entity = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world)
+        .find_map(|(entity, name)| (name.0 == "Current entity").then_some(entity)).unwrap();
+    let revision = state.scene_document.scene_disk_revision.clone();
+    assert!(state.auto_convert_legacy_scenes_on_load && state.scene_document.scene_savepoint.is_some());
+
+    let error = state.open_scene_document(&duplicate, &mut app).unwrap_err();
+    assert!(error.contains("duplicate scene entity ID 7"), "{error}");
+    assert_eq!(state.active_scene_path.as_deref(), Some(current.as_path()));
+    assert_eq!(app.world.get::<SceneName>(active_entity).unwrap().0, "Current entity");
+    assert_eq!(state.scene_document.scene_disk_revision, revision);
+    assert!(state.scene_document.scene_savepoint.is_some() && !state.scene_dirty);
+    assert_eq!(fs::read(&duplicate).unwrap(), legacy);
+    assert_eq!(fs::read(&sidecar).unwrap(), meta_bytes);
+    assert_eq!(AssetMeta::read(&duplicate, rel, ImporterKind::Scene).unwrap().guid, meta.guid);
 }
 
 #[test]

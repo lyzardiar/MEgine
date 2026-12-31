@@ -82,10 +82,12 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = fills::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_nav_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_binding_ui::picker_entries(state, app, picker) { return entries; }
+    if let Some(entries) = crate::texture_inspector::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
     if let Some(entries) = crate::sprite_slice_editor::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::sprite_atlas_ui::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::inspector_drag_drop_actions::picker_entries(state, app, picker) { return entries; }
+    if let Some(entries) = crate::inspector_2d::overlays::menu_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_standard_control_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_canvas_control_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_virtual_list_actions::picker_entries(state, app, picker) { return entries; }
@@ -196,6 +198,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     if adaptive::command(name, state, app) { return true; }
     if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }
+    if crate::inspector_2d::overlays::command(name, state, app) { return true; }
     if crate::inspector_event_trigger::command(name, state, app) { return true; }
     if crate::inspector_2d::inspector_sprite_shape_2d::actions::command(name, state, app) || crate::inspector_sprite_mask::command(name, state, app) { return true; }
     if inline_sprites::command(name, state, app) || crate::inspector_2d::text_style::command(name, state, app) { return true; }

@@ -12,6 +12,11 @@ use std::path::Path;
 pub(crate) mod creator_source;
 #[path = "inspector_script/lists.rs"]
 mod lists;
+#[path = "inspector_script/shared.rs"]
+mod shared;
+#[path = "inspector_script/field_metadata.rs"]
+mod field_metadata;
+pub(super) use shared::build_shared;
 
 const FAULT: [f32; 4] = hex(0x2E1A1E);
 const DRIFT: [f32; 4] = hex(0x282014);
@@ -168,7 +173,7 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     let priority = DraftTarget::ExecutionPriority(entity, id);
     let row = property(tree, body, &format!("ScriptPriority_{id}"), "Execution Priority", "i32", narrow, false, 24.0);
     input_box(tree, state, row, priority, &slot.execution_priority.to_string(), None, false, structure_editable);
-    wrapped(tree, body, &format!("ScriptPriorityHint_{id}"), "Lower values run first in Fixed Update and Update. Equal values use hierarchy and slot order.", pk::MUTED, width - 2.0 * ROW_PAD);
+    wrapped(tree, body, &format!("ScriptPriorityHint_{id}"), "0 uses Project Settings → Player → Scripts. Lower values run first. Ties use hierarchy and slot order.", pk::MUTED, width - 2.0 * ROW_PAD);
     if !state.is_playing && state.script_ui.priority_error == Some(key) {
         wrapped(tree, body, &format!("ScriptPriorityError_{id}"), actions::PRIORITY_RANGE, pk::ERR, width - 2.0 * ROW_PAD);
     }
@@ -188,7 +193,18 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
         button(tree, state, row, &format!("ScriptRemove_{id}"), "Remove Slot", None, None, structure_editable);
     }
     if let Some(schema) = schema {
-        for field in &schema.fields { build_field(tree, app, state, body, width, entity, slot, field); }
+        let mut groups = std::collections::HashMap::new();
+        for field in &schema.fields {
+            let parent = field.inspector.group.as_deref().map_or(body, |name| {
+                *groups.entry(name).or_insert_with(|| {
+                    let group = column(tree, &format!("ScriptFieldGroup_{id}_{}", field.name), 4.0, 0.0);
+                    tree.add_child(body, group);
+                    wrapped(tree, group, &format!("ScriptFieldGroupTitle_{id}_{}", field.name), name, pk::HI, (width - 2.0 * ROW_PAD).max(24.0));
+                    group
+                })
+            });
+            build_field(tree, app, state, parent, width, entity, slot, field);
+        }
     } else {
         for saved in &slot.fields {
             let text = format!("{} · {} = {}", saved.name, ScriptFieldType::of(&saved.value).as_str(), describe(&saved.value));
@@ -256,23 +272,24 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
     let changed = value != &field.default;
     let parent = if let Some(old) = old.filter(|_| mismatch) {
         let card = card(tree, parent, "ScriptTypeMismatch", DRIFT, pk::WARN);
-        wrapped(tree, card, "ScriptTypeMismatch::heading", &format!("{name} · Type Changed (Declared: {})", field.field_type.as_str()), pk::WARN, width - 32.0);
+        wrapped(tree, card, "ScriptTypeMismatch::heading", &format!("{} · Type Changed (Declared: {})", field.inspector_label(), field.field_type.as_str()), pk::WARN, width - 32.0);
         wrapped(tree, card, "ScriptTypeMismatch::value", &format!("Saved: {} ({}) → Runtime uses default: {}", ScriptFieldType::of(old).as_str(), describe(old), describe(&field.default)), pk::TEXT, width - 32.0);
         card
     } else { parent };
     let kind = field.data_schema.as_deref().or_else(|| field.component_type.map(|component| component.as_str())).unwrap_or(field.field_type.as_str());
     let target = FieldTarget { entity, slot: id, name: name.clone(), axis: None, element: None };
-    let authored = actions::scene_owner(app, entity) && !(state.is_playing && field.data_schema.is_some());
+    let authored = !field.inspector.read_only && actions::scene_owner(app, entity) && !(state.is_playing && field.data_schema.is_some());
     let editable = authored && (!state.is_playing || !mismatch);
     if let Some(len) = value.list_len() {
         lists::build(tree, app, state, parent, width, slot, field, &target, value, len, changed, editable);
     } else {
         let narrow = width < 260.0;
-        let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), name, kind, narrow, changed, value_height(value, narrow));
+        let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), field.inspector_label(), kind, narrow, changed, value_height(value, narrow));
         build_value(tree, app, state, row, width, narrow, field, target, value, editable);
         button(tree, state, row, &format!("ScriptFieldReset_{id}_{name}"), "", Some(ic::ROTATE_CCW), Some(22.0), authored && changed);
     }
     if mismatch { button(tree, state, parent, &format!("ScriptFieldAdopt_{id}_{name}"), "Adopt Default", None, None, authored && !state.is_playing); }
+    field_metadata::hints(tree, parent, width, id, field, value);
 }
 
 fn value_axes(value: &Value) -> &[f32] {
@@ -302,7 +319,7 @@ fn build_value(tree: &mut UiTree, app: &App, state: &EditorState, row: UiNodeId,
         };
         match value {
             Value::Vec2(_) | Value::Vec3(_) => unreachable!(),
-            Value::Bool(value) => toggle(tree, state, row, &input, *value, 16.0, editable || target.element.is_none() && actions::scene_owner(app, target.entity)),
+            Value::Bool(value) => toggle(tree, state, row, &input, *value, 16.0, editable || !field.inspector.read_only && target.element.is_none() && actions::scene_owner(app, target.entity)),
             Value::I32(value) => {
                 input_box(tree, state, row, DraftTarget::Field(target), &value.to_string(), None, false, editable);
                 button(tree, state, row, &format!("ScriptDec_{suffix}"), "", Some(ic::MINUS), Some(22.0), editable);

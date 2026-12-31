@@ -234,7 +234,7 @@ pub(crate) fn set_motion(state: &mut EditorState, value: Option<ClipRef>) {
         && doc.value.states.get(index).is_some_and(|node| state.animator2d.blend.protects(guid, &node.name)) { return; }
     let before = doc.value.clone();
     let states = if state.animator2d.layer.override_selected { &mut doc.value.override_layer_2d.as_mut().expect("selected layer").states } else { &mut doc.value.states };
-    if let Some(node) = states.get_mut(index) && node.blend_tree_1d.is_none() && node.blend_tree_2d_directional.is_none() && state.animator2d.blend.draft.is_none() && node.motion_2d != value {
+    if let Some(node) = states.get_mut(index) && node.blend_tree_1d.is_none() && node.blend_tree_2d_directional.is_none() && node.blend_tree_2d_cartesian.is_none() && state.animator2d.blend.draft.is_none() && node.motion_2d != value {
         node.motion_2d = value;
         doc.checkpoint(before);
         crate::animator_override_preview::invalidate(state);

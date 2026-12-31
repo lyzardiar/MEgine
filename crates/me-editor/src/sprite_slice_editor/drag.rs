@@ -22,7 +22,7 @@ pub(crate) struct SliceDrag {
 
 pub(crate) fn begin_drag(state: &mut EditorState, view: UiRect, pos: [f32; 2], dpi: f32) -> Option<SliceDrag> {
     let draft = state.sprite_import.as_mut()?;
-    if draft.grid.is_some() || draft.source_size.contains(&0) || !pos.into_iter().all(f32::is_finite) { return None; }
+    if draft.slice_preview.is_some() || draft.source_size.contains(&0) || !pos.into_iter().all(f32::is_finite) { return None; }
     let transform = draft.preview_transform(view);
     let [px, py] = transform.to_source(pos);
     let (slice_id, original, kind) = if draft.create_rect {
@@ -64,7 +64,7 @@ pub(crate) fn begin_drag(state: &mut EditorState, view: UiRect, pos: [f32; 2], d
 
 pub(crate) fn finish_drag(state: &mut EditorState, drag: SliceDrag, pos: [f32; 2]) {
     let Some(draft) = state.sprite_import.as_mut().filter(|draft| Arc::ptr_eq(&draft.slice_revision, &drag.revision)) else { return };
-    if !pos.into_iter().all(f32::is_finite) || draft.grid.is_some() || draft.create_rect != matches!(drag.kind, DragKind::Create) { return; }
+    if !pos.into_iter().all(f32::is_finite) || draft.slice_preview.is_some() || draft.create_rect != matches!(drag.kind, DragKind::Create) { return; }
     if drag.from == pos || (drag.slice_id != 0 && draft.selected_slice != drag.slice_id) { return; }
     let source = draft.source_size;
     let source_pos = |pos| {

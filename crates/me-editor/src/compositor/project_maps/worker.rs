@@ -10,13 +10,14 @@ pub(super) type Decoded = Result<(Digest, Option<Vec<u8>>), String>;
 
 pub(super) fn decode(project: &Path, key: &MeshTextureRef, path: &str, previous: Option<Digest>, normal: bool, size: u32) -> Decoded {
     let source = me_asset::mesh_texture::read_selected(project, key.guid, path)?;
+    let digest = source.material_digest();
     // The existing GPU layer is keyed by digest and texture role. No need to
     // decompress an unchanged source (or a GUID that just moved).
-    let mips = if Some(source.digest) == previous { None } else {
-        let pixels = source.decode()?;
+    let mips = if Some(digest) == previous { None } else {
+        let pixels = source.decode_material_pixels(!normal)?;
         Some(prepare_texture_mips_rgba(pixels.width(), pixels.height(), pixels.as_raw(), size, !normal, normal))
     };
-    Ok((source.digest, mips))
+    Ok((digest, mips))
 }
 
 struct Request {

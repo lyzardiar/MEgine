@@ -311,6 +311,7 @@ pub(crate) fn undo(state: &mut EditorState, redo: bool) -> bool {
 
 pub(crate) fn shortcut(state: &mut EditorState, app: &mut App, key: KeyCode) -> bool {
     if !active(state) || !matches!(key, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY) { return false; }
+    if key != KeyCode::KeyS && crate::asset_db::relocation::has_project_history(state, app, key == KeyCode::KeyY) { return false; }
     if state.focused_input == FocusedInput::InspectorNumber {
         if key == KeyCode::KeyS { crate::inspector_actions::commit_inspector_number(state, app); }
         else { state.numeric_field = None; state.focused_input = FocusedInput::None; return true; }
@@ -363,6 +364,10 @@ fn save(state: &mut EditorState, file: &Path, copy: bool) -> Result<(), String> 
 }
 
 pub(crate) fn command(state: &mut EditorState, app: &mut App, name: &str, renderer: Option<&mut SceneRenderer>) -> bool {
+    if matches!(name, "UndoButton" | "RedoButton") {
+        let redo = name == "RedoButton";
+        return !state.is_playing && !crate::asset_db::relocation::has_project_history(state, app, redo) && undo(state, redo);
+    }
     let Some(file) = path(state).map(Path::to_owned) else { return false; };
     if name == "MaterialAssetRevert" {
         let entry = Draft::read(state, &file);

@@ -63,11 +63,7 @@ fn visit_geometry(record: &EntityRecord, emit: &mut impl FnMut(&str, Option<Asse
         emit("3D particle mesh", modules.mesh_guid, &modules.mesh_path, 0);
     }
     if let Some(maps) = &record.mesh_textures {
-        for (label, map) in [("Albedo", &maps.base), ("Normal map", &maps.normal)] {
-            if let Some(texture) = map {
-                emit(label, texture.guid, &texture.path, 0);
-            }
-        }
+        visit_mesh_textures(maps, emit);
     }
     if let Some(shader) = &record.mesh_surface_shader {
         emit("Surface Shader", shader.guid, &shader.path, 0);
@@ -86,6 +82,15 @@ fn visit_geometry(record: &EntityRecord, emit: &mut impl FnMut(&str, Option<Asse
     }
     if let Some(camera) = &record.camera_target_texture {
         emit("Camera target", camera.target_guid, &camera.target_path, 0);
+    }
+    if let Some(decal) = &record.decal_projector {
+        emit("Decal albedo", None, &decal.albedo_path, 0);
+    }
+}
+
+pub(super) fn visit_mesh_textures(maps: &me_scene::MeshTextureRefs, emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32)) {
+    for (label, map) in [("Albedo", &maps.base), ("Normal map", &maps.normal), ("ORM map", &maps.orm), ("Emission map", &maps.emission)] {
+        if let Some(texture) = map { emit(label, texture.guid, &texture.path, 0); }
     }
 }
 
@@ -120,6 +125,11 @@ fn visit_sprites(record: &EntityRecord, emit: &mut impl FnMut(&str, Option<Asset
     }
     if let Some(particles) = &record.particle_system_3d {
         emit("3D particle", particles.sprite_guid, &particles.sprite_path, particles.sprite_slice_id);
+        if let Some(modules) = &record.particle_modules_3d {
+            for (index, frame) in modules.flipbook.frames.iter().enumerate() {
+                emit(&format!("3D Flipbook [{index}]"), frame.sprite_guid, &frame.sprite_path, frame.sprite_slice_id);
+            }
+        }
     }
 }
 
@@ -143,6 +153,11 @@ pub(super) fn visit_controller_states(layer: &str, states: &[AnimatorStateNode],
         if let Some(tree) = &state.blend_tree_2d_directional {
             for (field, motion) in tree.references() {
                 clip(&format!("2D {field}"), motion);
+            }
+        }
+        if let Some(tree) = &state.blend_tree_2d_cartesian {
+            for (field, motion) in tree.references() {
+                clip(&format!("2D Cartesian {field}"), motion);
             }
         }
     }

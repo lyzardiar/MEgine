@@ -254,12 +254,10 @@ pub(crate) fn paused_key(state: &mut EditorState, key: Option<KeyCode>, text: Op
     let mods = modifiers(ctrl, shift, alt);
     let prefs = &state.external_projects.preferences;
     let shortcut = key.and_then(|key| prefs.shortcut(key, mods));
-    let stop = shortcut == Some(Shortcut::Play) || prefs.is_default(Shortcut::Play) && key == Some(KeyCode::KeyP) && mods == ModifiersState::CONTROL;
-    let maximize = shortcut == Some(Shortcut::Maximize) || prefs.is_default(Shortcut::Maximize) && key == Some(KeyCode::Space) && mods == ModifiersState::SHIFT;
     if !repeat {
-        if stop { state.code.debugger.action = Some(DebugAction::Stop); return; }
+        if shortcut == Some(Shortcut::Play) { state.code.debugger.action = Some(DebugAction::Stop); return; }
         if let Some(action) = key.and_then(|key| action_for_key(key, ctrl, shift, alt)) { state.code.debugger.action = Some(action); return; }
-        if maximize && matches!(state.focused_input, FocusedInput::None | FocusedInput::CodeEditor) && !state.code.debugger.inspection.editing { state.toggle_maximize_focused_panel(); return; }
+        if shortcut == Some(Shortcut::Maximize) && matches!(state.focused_input, FocusedInput::None | FocusedInput::CodeEditor) && !state.code.debugger.inspection.editing { state.toggle_maximize_focused_panel(); return; }
     }
     if shortcut == Some(Shortcut::Save) { state.status_message = LOCKED.into(); return; }
     if state.code.debugger.inspection.editing {
@@ -267,14 +265,15 @@ pub(crate) fn paused_key(state: &mut EditorState, key: Option<KeyCode>, text: Op
         if key == Some(KeyCode::Escape) { state.close_menus(); }
         return;
     }
-    if ctrl && !alt && shift && key == Some(KeyCode::KeyC) {
+    if shortcut == Some(Shortcut::Console) {
         if !repeat { paused_click(state, "Win_Console", false); }
         return;
     }
     if key.is_some_and(|code| crate::console_panel::key(state, code, ctrl, shift, alt, repeat)) { return; }
     if key == Some(KeyCode::Escape) { state.close_menus(); state.focused_input = FocusedInput::None; return; }
-    if state.focused_input == FocusedInput::ConsoleSearch {
+    if matches!(state.focused_input, FocusedInput::ConsoleSearch | FocusedInput::ConsolePath) {
         match key {
+            Some(KeyCode::Backspace) if state.focused_input == FocusedInput::ConsolePath => { state.console_io.path.pop(); }
             Some(KeyCode::Backspace) => { state.console_search.pop(); crate::console_panel::reset_scroll(state); }
             Some(KeyCode::Enter | KeyCode::NumpadEnter) => state.focused_input = FocusedInput::None,
             _ if !ctrl && !alt => if let Some(text) = text { crate::keyboard::push_text(state, text); },
@@ -442,7 +441,7 @@ pub(crate) fn keep_alive_with(state: &mut EditorState, site: &PausedSite, pump: 
     if state.code.debugger.paused.as_ref() != Some(site) {
         state.code.debugger.waited = true;
         state.release_game_input();
-        if state.focused_input != FocusedInput::ConsoleSearch { state.focused_input = FocusedInput::None; }
+        if !matches!(state.focused_input, FocusedInput::ConsoleSearch | FocusedInput::ConsolePath) { state.focused_input = FocusedInput::None; }
         state.close_menus();
         state.code.debugger.paused = Some(site.clone());
         state.code.debugger.inspection.begin_pause(state.code.debugger.service.as_deref(), site.pause_id);

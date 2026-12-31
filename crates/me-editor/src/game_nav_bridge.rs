@@ -49,11 +49,10 @@ impl EditorInputController {
                 use crate::external_project_ui::Shortcut;
                 let prefs = &state.external_projects.preferences;
                 let shortcut = prefs.shortcut(code, self.modifiers);
-                let playback = shortcut == Some(Shortcut::Play)
-                    || (prefs.is_default(Shortcut::Play) || shift || alt) && crate::keyboard::playback_shortcut(code, modifiers);
-                let panel = ctrl && matches!(code, NativeKey::Digit1 | NativeKey::Digit2 | NativeKey::Digit3 | NativeKey::Digit4 | NativeKey::Digit5 | NativeKey::Digit8);
-                let maximize = !editing && !listening && (shortcut == Some(Shortcut::Maximize)
-                    || prefs.is_default(Shortcut::Maximize) && shift && !ctrl && !alt && !super_key && code == NativeKey::Space);
+                let playback = matches!(shortcut, Some(Shortcut::Play | Shortcut::Pause | Shortcut::Step));
+                let panel = matches!(shortcut, Some(Shortcut::Scene | Shortcut::Game | Shortcut::Inspector | Shortcut::Hierarchy | Shortcut::Project
+                    | Shortcut::Timeline | Shortcut::Profiler | Shortcut::FrameDebugger | Shortcut::Animator | Shortcut::Console));
+                let maximize = !editing && !listening && shortcut == Some(Shortcut::Maximize);
                 if playback || panel || maximize {
                     if let Some(event) = event { state.game_input.actions.event(&mut app.world, event, true, |_, _| CanvasActionFeedback::default()); }
                     if playback && editing { state.end_game_editing(app); }

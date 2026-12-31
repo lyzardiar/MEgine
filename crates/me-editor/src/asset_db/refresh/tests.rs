@@ -43,6 +43,96 @@ fn stage() -> me_project::StagingDir {
     stage
 }
 
+#[test]
+fn asset_reimport_all_keeps_ambiguous_guids_unassigned_and_reloads_prefab_labels() {
+    let dir = stage();
+    let assets = dir.path().join("assets");
+    let mut state = editor(&dir);
+    let mut app = crate::build_editor_shell_app(true);
+    let original = crate::asset_db::creation::template(&state, &assets, "Panel", "prefab.ron", "").unwrap();
+    let copy = assets.join("Copy.prefab.ron");
+    let sidecar = AssetMeta::sidecar_path(&original);
+    let copied_sidecar = AssetMeta::sidecar_path(&copy);
+    let bytes = fs::read(&sidecar).unwrap();
+    fs::copy(&original, &copy).unwrap();
+    fs::copy(&sidecar, &copied_sidecar).unwrap();
+    state.refresh_assets();
+    state.selected_asset = Some(original.clone());
+    assert!(labels::begin(&mut state).is_err());
+    state.request_reimport_all(&mut app);
+    drain(&mut state, &mut app);
+    assert_eq!(state.status_message, "Reimport All: 0 imported, 0 indexed, 0 skipped, 2 failed");
+    assert_eq!(fs::read(&copied_sidecar).unwrap(), bytes);
+    fs::remove_file(&copied_sidecar).unwrap();
+    state.refresh_assets();
+    labels::begin(&mut state).unwrap();
+    assert!(crate::name_edit::insert(&mut state, "UI"));
+    crate::keyboard::finish_text_focus(&mut state, &mut app);
+    state.project_search = "t:prefab l:ui".into();
+    state.request_reimport_all(&mut app);
+    drain(&mut state, &mut app);
+    assert_eq!(state.status_message, "Reimport All: 2 imported, 0 indexed, 0 skipped, 0 failed");
+    assert_eq!(fs::read(&sidecar).unwrap(), bytes);
+    assert_ne!(AssetMeta::parse_bytes(&bytes).unwrap().guid, AssetMeta::read(&copy, "", ImporterKind::Prefab).unwrap().guid);
+    assert_eq!(state.project_matches().unwrap().len(), 1);
+    assert_eq!(state.project_item(0).unwrap().path, original);
+}
+
+#[test]
+fn asset_reimport_all_rebuilds_cache_preserves_sidecars_and_continues_after_errors() {
+    let dir = stage();
+    let assets = dir.path().join("assets");
+    let sprite = assets.join("Nested/Button.png");
+    fs::create_dir(assets.join("Nested")).unwrap();
+    fs::create_dir(assets.join("Empty")).unwrap();
+    image::RgbaImage::new(4, 4).save(&sprite).unwrap();
+    let mut meta = AssetMeta::for_path("assets/Nested/Button.png", ImporterKind::Sprite);
+    meta.sprite.srgb = false;
+    meta.write(&sprite).unwrap();
+    let original = fs::read(AssetMeta::sidecar_path(&sprite)).unwrap();
+    let cache = me_asset::CookCache::new(dir.path().join("Library/Cache"), 2 << 30).unwrap();
+    let key = me_asset::CookKey::compute(&fs::read(&sprite).unwrap(), &[], b"sprite_rgba8_unorm");
+    let cooked = cache.path_for(key);
+    fs::create_dir_all(cooked.parent().unwrap()).unwrap();
+    fs::write(&cooked, b"broken").unwrap();
+    let broken = assets.join("Bad.ts");
+    let missing = assets.join("Fresh.ts");
+    let invalid = assets.join("Invalid.png");
+    let unknown = assets.join("Notes.txt");
+    for path in [&broken, &missing, &invalid, &unknown] { fs::write(path, "// source").unwrap(); }
+    fs::write(AssetMeta::sidecar_path(&broken), "invalid metadata").unwrap();
+    let mut state = editor(&dir);
+    let mut app = crate::build_editor_shell_app(true);
+    state.open_folder(assets.join("Empty"));
+    state.project_search = "no matches".into();
+    let run = |state: &mut EditorState, app: &mut App| {
+        assert!(crate::control_actions::handle_unity_command("AssetReimportAllBtn", state, app, None));
+    };
+    state.is_playing = true;
+    run(&mut state, &mut app);
+    assert!(!state.asset_refresh.running());
+    assert!(!AssetMeta::sidecar_path(&missing).exists());
+    state.is_playing = false;
+    run(&mut state, &mut app);
+    assert!(state.asset_refresh.running());
+    assert!(!state.can_reimport_all());
+    drain(&mut state, &mut app);
+    assert_eq!(state.status_message, "Reimport All: 2 imported, 0 indexed, 1 skipped, 2 failed");
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&sprite)).unwrap(), original);
+    assert_eq!(fs::read_to_string(AssetMeta::sidecar_path(&broken)).unwrap(), "invalid metadata");
+    assert!(!AssetMeta::sidecar_path(&invalid).exists());
+    assert!(!AssetMeta::sidecar_path(&unknown).exists());
+    let new_meta = fs::read(AssetMeta::sidecar_path(&missing)).unwrap();
+    assert_eq!(AssetMeta::parse_bytes(&new_meta).unwrap().importer, ImporterKind::Script);
+    assert_eq!(me_asset::load_cooked_texture(&cooked).unwrap().width, 4);
+    assert_eq!(state.current_dir, assets.join("Empty"));
+    assert_eq!(state.project_search, "no matches");
+    run(&mut state, &mut app);
+    drain(&mut state, &mut app);
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&missing)).unwrap(), new_meta);
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&sprite)).unwrap(), original);
+}
+
 fn editor(stage: &me_project::StagingDir) -> EditorState {
     let mut state = EditorState::for_project(stage.path().into(), stage.path().join("assets"));
     state.asset_refresh.native = true;

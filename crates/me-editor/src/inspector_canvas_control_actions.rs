@@ -9,6 +9,7 @@ use me_ecs::{Entity, ParentEntity, World};
 use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasEntityTarget, CanvasSpawnParent as Parent};
 use crate::inspector_standard_control_actions as standard;
 use crate::inspector_drag_drop_actions as drag_drop;
+use crate::inspector_2d::overlays;
 use me_scene::{CanvasBindingError, CanvasBindingSlot as Slot, InputContentType, InputLineType, InputTextBinding, RectMask2D, RectTransform, SceneName, SceneOp, ScrollMovementType, ScrollRect, TransactionBatch, UiInputField, UiText};
 use me_ui::icons::lucide as ic;
 use me_ui::rect_layout::CanvasRect;
@@ -52,7 +53,7 @@ pub(crate) const PADDING: [&str; 4] = ["Input_MaskPadLeft", "Input_MaskPadBottom
 pub(crate) const SOFTNESS: [&str; 2] = ["Input_MaskSoftnessX", "Input_MaskSoftnessY"];
 pub(crate) const NORM: [&str; 2] = ["Input_ScrollNormX", "Input_ScrollNormY"];
 pub(crate) const CHECKS: [&str; 6] = ["Chk_RectMaskEnabled", "Chk_ScrollEnabled", "Chk_ScrollHorizontal", "Chk_ScrollVertical", "Chk_InputInteractable", "Chk_InputReadOnly"];
-pub(crate) fn is_check(id: &str) -> bool { CHECKS.contains(&id) || drag_drop::is_check(id) || standard::is_check(id) || crate::inspector_canvas_group_actions::is_check(id) }
+pub(crate) fn is_check(id: &str) -> bool { overlays::is_check(id) || CHECKS.contains(&id) || drag_drop::is_check(id) || standard::is_check(id) || crate::inspector_canvas_group_actions::is_check(id) }
 
 pub(crate) const SLOTS: [(Slot, &str, &str, &str); 4] = [
     (Slot::ScrollViewport, "Slot_ScrollViewport", "Btn_ScrollPickViewport", "Btn_ScrollClearViewport"),
@@ -224,7 +225,7 @@ impl ControlEdits {
     }
 }
 pub(crate) fn is_field(id: &str) -> bool {
-    drag_drop::is_field(id) || standard::is_field(id) || PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldInitialText" | "Input_FieldCharLimit" | "Input_FieldBlinkInterval" | "Input_FieldCaretWidth") || id.starts_with("Input_InputEvent")
+    overlays::is_field(id) || drag_drop::is_field(id) || standard::is_field(id) || PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldInitialText" | "Input_FieldCharLimit" | "Input_FieldBlinkInterval" | "Input_FieldCaretWidth") || id.starts_with("Input_InputEvent")
 }
 fn blink_interval(text: &str) -> Option<u32> {
     text.trim().parse::<u32>().ok().filter(|value| *value <= me_scene::InputFieldEditStyle::MAX_CARET_BLINK_INTERVAL_MS)
@@ -244,6 +245,7 @@ fn softness_number(text: &str) -> Option<u32> {
 }
 
 pub(crate) fn valid_draft(id: &str, text: &str) -> bool {
+    if overlays::is_field(id) { return overlays::valid_draft(id, text); }
     if drag_drop::is_field(id) { return drag_drop::valid_draft(id, text); }
     if standard::is_field(id) { return standard::valid_draft(id, text); }
     if SOFTNESS.contains(&id) { return softness_number(text).is_some(); }
@@ -258,6 +260,7 @@ pub(crate) fn step(id: &str) -> Option<f32> {
     else if id == "Input_ScrollDragThreshold" { Some(0.5) } else if NORM.contains(&id) { Some(0.01) } else { None }
 }
 pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {
+    if overlays::is_field(id) { return overlays::value(world, e, id); }
     if drag_drop::is_field(id) { return drag_drop::value(world, e, id); }
     if standard::is_field(id) { return standard::value(world, e, id); }
     if let Some(i) = PADDING.iter().position(|&key| key == id) { return Some(format!("{:.1}", world.get::<RectMask2D>(e)?.padding[i])); }
@@ -318,6 +321,7 @@ pub(crate) fn leave(state: &mut EditorState) {
 }
 pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, e: Entity, id: &str, text: &str) -> bool {
     if !is_field(id) { return false; }
+    if overlays::is_field(id) { overlays::edit_field(state, app, e, id, text); return true; }
     if state.inspected_entities().len() > 1 {
         if let Some(batch) = selection::field_ops(state, app, id, |_, _| Some(text.into())) { commit(state, app, &batch.label, batch.ops); }
         return true;

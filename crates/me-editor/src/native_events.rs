@@ -16,6 +16,13 @@ use crate::{
 use crate::screen_reader;
 
 impl NativeEditorRunner {
+    fn sync_profiler_workers(&self) -> bool {
+        let state = &self.editor_state;
+        let recording = state.frame_timing.profiler_recording && state.dock.is_tab_present("profiler");
+        profiler_cpu::workers::set_recording(recording);
+        recording
+    }
+
     pub(crate) fn needs_continuous_redraw(&self) -> bool {
         let s = &self.editor_state;
         (s.is_playing && !s.is_paused)
@@ -139,11 +146,15 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.compositor = Some(compositor);
     }
     fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.suspend_window_timing(); self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
-    fn exiting(&mut self, _: &ActiveEventLoop) { self.shutdown_editor(); }
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        profiler_cpu::workers::set_recording(false);
+        self.shutdown_editor();
+    }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.slow_log.flush(false);
         let play_advanced = std::mem::take(&mut self.play_advanced_this_batch);
         self.run_scheduled_wake(event_loop, play_advanced);
+        self.sync_profiler_workers();
         self.schedule_editor_wake(event_loop);
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
@@ -170,6 +181,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
             window.request_redraw();
         }
         self.dispatch_native_window(event_loop, id, event);
+        self.sync_profiler_workers();
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: EditorUserEvent) {
         match event {
@@ -177,6 +189,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
             #[cfg(windows)]
             EditorUserEvent::ScreenReader(event) => self.handle_screen_reader_event(event),
         }
+        self.sync_profiler_workers();
     }
 }
 
@@ -311,7 +324,7 @@ impl NativeEditorRunner {
             }
             WindowEvent::RedrawRequested => {
                 if !play_wake { frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take(), Some(&mut self.slow_log)); }
-                modal_windows::poll(&mut self.editor_state, self.window.as_ref());
+                modal_windows::poll(&mut self.editor_state, &mut self.app, self.window.as_ref());
                 external_project_ui::poll_window(self, event_loop);
                 if play_wake && !self.editor_state.game_live() { return; }
                 if external_project_ui::render_window(self) { self.editor_state.suspend_present_timing(&mut self.last_present); return; }
@@ -321,6 +334,7 @@ impl NativeEditorRunner {
                     let drawable = self.profiler_output_drawable();
                     self.editor_state.start_pending_profiler(drawable);
                 }
+                let profiler_recording = self.sync_profiler_workers();
                 let layout_suspended = self.primary_layout_suspended();
                 let drawable = self.workspace_drawable(layout_suspended);
                 if layout_suspended {
@@ -354,8 +368,7 @@ impl NativeEditorRunner {
                     comp.canvas.poll_render_texture_index(&mut self.editor_state, now);
                     comp.canvas.native_previews.tick(&mut self.editor_state, now);
                     sprite_slice_editor::removal::poll(&mut self.editor_state, &mut self.app, Some(&mut comp.scene_renderer));
-                    let mut cpu_profile = (self.editor_state.frame_timing.profiler_recording && self.editor_state.dock.is_tab_present("profiler"))
-                        .then(|| CpuStageTimer::new_native(cpu_t0));
+                    let mut cpu_profile = profiler_recording.then(|| CpuStageTimer::new_native(cpu_t0));
                     if self.editor_state.game_live() {
                         comp.canvas.advance_scene(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     }

@@ -46,13 +46,13 @@ impl Editor {
         let row = fixture.groups.iter_mut().find(|row| row.id == group).ok_or("missing Weapons fixture group")?;
         row.low_pass = Some(MixerLowPassDef::default());
         row.reverb = Some(MixerReverbDef::default());
-        let v3 = ron::to_string(&fixture).map_err(err)?.replacen("schema_version:6,", "schema_version:3,", 1);
+        let v3 = ron::to_string(&fixture).map_err(err)?.replacen("schema_version:8,", "schema_version:3,", 1);
         fs::write(&path, &v3).map_err(err)?;
         self.command("MixerReload")?;
         self.select_compressor_group(group)?;
         self.check_compressor_read_only_activity(&path, Some(v3.as_bytes()))?;
         fixture.groups.iter_mut().find(|row| row.id == group).ok_or("missing Weapons fixture group")?.echo = Some(LEGACY_ECHO);
-        let v4 = ron::to_string(&fixture).map_err(err)?.replacen("schema_version:6,", "schema_version:4,", 1);
+        let v4 = ron::to_string(&fixture).map_err(err)?.replacen("schema_version:8,", "schema_version:4,", 1);
         fs::write(&path, &v4).map_err(err)?;
         self.command("MixerReload")?;
         self.select_compressor_group(group)?;
@@ -106,7 +106,7 @@ impl Editor {
 
         self.command(SAVE)?;
         let saved = fs::read(&path).map_err(err)?;
-        require(std::str::from_utf8(&saved).map_err(err)?.contains("schema_version: 6"), "save did not write schema 6")?;
+        require(std::str::from_utf8(&saved).map_err(err)?.contains("schema_version: 8"), "save did not write schema 8")?;
         self.command("MixerReload")?;
         self.select_compressor_group(group)?;
         let reopened = self.state.mixer.group(group).ok_or("missing reopened group")?;
@@ -145,7 +145,7 @@ impl Editor {
         let layouts = self.check_compressor_layouts(group, &mut frames)?;
         let long_threshold = self.check_long_threshold_archive(group)?;
         self.type_compressor(FIELDS[0], "-16")?;
-        let future = std::str::from_utf8(&saved).map_err(err)?.replacen("schema_version: 6", "schema_version: 999", 1);
+        let future = std::str::from_utf8(&saved).map_err(err)?.replacen("schema_version: 8", "schema_version: 999", 1);
         fs::write(&path, &future).map_err(err)?;
         require(self.command(SAVE).is_err() && self.state.mixer.dirty() && fs::read(&path).map_err(err)? == future.as_bytes(), "external archive was overwritten")?;
         self.command("MixerReload")?;
@@ -165,7 +165,7 @@ impl Editor {
         require(self.runtime_compressor(SFX).is_none() && fs::read(&path).map_err(err)? == future.as_bytes(), "write lock allowed a Play edit")?;
         self.state.exit_play_mode(&mut self.app);
         Ok(json!({"cases": ["CMP-U01", "CMP-U02", "CMP-U03", "CMP-U04", "CMP-U05", "CMP-U06"],
-            "legacy_versions_preserved": [3, 4], "saved_schema_version": 5, "saved_echo": LEGACY_ECHO, "saved_compressor": AUTHORED,
+            "legacy_versions_preserved": [3, 4], "saved_schema_version": me_project::audio_mixer::AUDIO_MIXER_SCHEMA_VERSION, "saved_echo": LEGACY_ECHO, "saved_compressor": AUTHORED,
             "play_restored_history": history, "layouts": layouts, "long_threshold": long_threshold}))
     }
 

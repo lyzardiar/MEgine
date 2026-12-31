@@ -4,6 +4,8 @@ use me_base::{Quat, Vec3};
 
 #[path = "inspector_animation_asset_tests.rs"]
 mod assets;
+#[path = "inspector_timeline_tests/group_selection.rs"]
+mod group_selection;
 
 fn timeline() -> Probe {
     let mut p = Probe::empty(320.0);
@@ -28,6 +30,11 @@ impl Probe {
         self.click_point(&tree, center(rect(&tree, id)), id);
     }
 
+    fn tangent_handles(&mut self) -> Vec<String> {
+        self.tree().iter().filter(|(_, node)| node.name.starts_with(crate::timeline_curves::TANGENT_HANDLE) && !node.name.contains("::"))
+            .map(|(_, node)| node.name.clone()).collect()
+    }
+
     fn timeline_press(&mut self, id: &str) -> [f32; 2] {
         let tree = self.tree();
         let [x, y] = center(rect(&tree, id));
@@ -47,7 +54,7 @@ fn retime_preserves_all_keys_and_batches_crossings_in_both_views() {
         if !curves { p.timeline_click("TlExpandPosBtn"); }
         let tree = p.tree();
         let [x, y] = center(rect(&tree, if curves { "TlKey_0_1::y" } else { "TlKey_0_1::Position.x" }));
-        assert_eq!(hover_name(&tree, x, y), "TlKey_0_1");
+        assert_eq!(hover_name(&tree, x, y), if curves { "TlKey_0_1::y" } else { "TlKey_0_1" });
         let initial = p.tl().clone();
         let h = p.history();
         let start = p.timeline_press("TlKey_0_1");
@@ -68,7 +75,7 @@ fn retime_preserves_all_keys_and_batches_crossings_in_both_views() {
         p.release();
         let moved = p.tl().clone();
         assert_eq!(moved.translation_keys, [initial.translation_keys[0], initial.translation_keys[2], (3.0, Vec3::splat(4.0)), initial.translation_keys[3]]);
-        assert_eq!(p.state.tools.tl_selected_key.unwrap().index, 2);
+        assert_eq!(p.state.tools.tl_selected_keys.last().unwrap().index, 2);
         crate::legacy_animation::with_preview_pose(&p.state, &mut p.app, |app| {
             let pose = app.world.get::<LocalTransform>(p.entity).unwrap();
             assert_eq!(pose.translation, [4.0; 3]);
@@ -90,6 +97,136 @@ fn retime_preserves_all_keys_and_batches_crossings_in_both_views() {
         p.redo();
         assert_eq!(p.tl(), &moved);
     }
+}
+
+#[test]
+fn timeline_curve_axes_and_tangents_commit_through_pointer_and_keyboard() {
+    let mut p = timeline();
+    p.timeline_click("TlView_Curves");
+    let initial = p.tl().clone();
+    let h = p.history().0;
+    let start = p.timeline_press("TlKey_0_1::y");
+    let tree = p.tree();
+    assert_eq!(p.state.tools.tl_curve_axis, Some(1));
+    let lane = rect(&tree, "TlLane_0").width;
+    p.input.handle_cursor_moved(start[0] + lane * 0.25, start[1] - 12.0, Some(&tree), &mut p.state, &mut p.app);
+    assert_eq!(crate::legacy_animation::timeline(&p.state, &p.app, p.entity), Some(&initial));
+    p.input.handle_cursor_moved(start[0], start[1] - 12.0, Some(&tree), &mut p.state, &mut p.app);
+    let draft = crate::legacy_animation::timeline(&p.state, &p.app, p.entity).unwrap().translation_keys[1];
+    assert_eq!((draft.0, draft.1.x, draft.1.z), (1.0, 4.0, 4.0));
+    assert!(draft.1.y > 4.0);
+    assert_eq!(p.tl(), &initial);
+    assert_eq!(p.history(), (h, 0));
+    p.release();
+    assert_eq!(p.tl().translation_keys[1], draft);
+    assert_eq!(p.history(), (h + 1, 0));
+    p.undo();
+    assert_eq!(p.tl(), &initial);
+
+    p.timeline_click("TlKey_0_1::z");
+    assert_eq!(p.state.tools.tl_curve_axis, Some(2));
+    p.timeline_click("Scrub_TlCurveValue");
+    assert_eq!(p.state.numeric_field.as_deref(), Some("TlCurveValue"));
+    p.replace_number("2.5");
+    assert_eq!(p.state.numeric_draft, "2.5");
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.tl().translation_keys[1].1, Vec3::new(4.0, 4.0, 2.5));
+    p.timeline_click("Scrub_TlCurveInTangent");
+    p.replace_number("-1.5");
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.tl().key_curve(0, 1).unwrap().in_tangent, [None, None, Some(-1.5)]);
+    p.timeline_click("Scrub_TlCurveOutTangent");
+    p.replace_number("4");
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.tl().key_curve(0, 1).unwrap().out_tangent, [None, None, Some(4.0)]);
+    p.timeline_click("TlCurveKeyMode_Constant");
+    assert_eq!(p.tl().key_curve(0, 1).unwrap().mode, Some(CurveInterpMode::Stepped));
+    p.timeline_click("Scrub_TlCurveInTangent");
+    p.replace_number("Auto");
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.tl().key_curve(0, 1).unwrap().in_tangent, [None; 3]);
+    assert_eq!(p.history(), (h + 5, 0));
+    for _ in 0..5 { p.undo(); }
+    assert_eq!(p.tl(), &initial);
+}
+
+#[test]
+fn timeline_visual_tangent_handles_drag_one_axis_and_commit_once() {
+    for (track, side, key, dy) in [(0, "In", "TlKey_0_1::y", 12.0), (0, "Out", "TlKey_0_1::y", -12.0), (2, "Out", "TlKey_2_0::y", -12.0)] {
+        let mut p = timeline();
+        p.app.world.get_mut::<TimelinePlayer>(p.entity).unwrap().curve_mode = CurveInterpMode::Smooth;
+        p.timeline_click("TlView_Curves");
+        if track == 2 { p.timeline_click("TlCurveTrack_2"); }
+        assert!(p.tangent_handles().is_empty());
+        p.timeline_click(key);
+        let index = usize::from(track == 0);
+        let id = p.tangent_handles().into_iter().find(|id| id.ends_with(side)).unwrap();
+        let initial = p.tl().clone();
+        let clock = crate::legacy_animation::preview_clock(&p.state, p.entity, &initial);
+        let history = p.history();
+        let start = p.timeline_press(&id);
+        let tree = p.tree();
+        for offset in [dy * 0.5, dy] {
+            p.input.handle_cursor_moved(start[0], start[1] + offset, Some(&tree), &mut p.state, &mut p.app);
+            assert_eq!(p.tl(), &initial);
+            assert_eq!(p.history(), history);
+        }
+        let draft = crate::legacy_animation::timeline(&p.state, &p.app, p.entity).unwrap().clone();
+        let mut expected = initial.clone();
+        let mut curve = expected.key_curve(track, index).unwrap();
+        let changed = draft.key_curve(track, index).unwrap();
+        let slope = if side == "In" { changed.in_tangent[1] } else { changed.out_tangent[1] };
+        assert!(slope.is_some_and(|slope| slope.is_finite() && slope > 0.0));
+        if side == "In" { curve.in_tangent[1] = slope; } else { curve.out_tangent[1] = slope; }
+        assert!(expected.set_key_curve(track, index, curve));
+        assert_eq!(draft, expected);
+        p.release();
+        assert_eq!(p.tl(), &expected);
+        assert_eq!(crate::legacy_animation::preview_clock(&p.state, p.entity, p.tl()), clock);
+        assert_eq!(p.history(), (history.0 + 1, 0));
+        p.undo();
+        assert_eq!(p.tl(), &initial);
+        p.redo();
+        assert_eq!(p.tl(), &expected);
+    }
+}
+
+#[test]
+fn timeline_visual_tangent_handles_respect_segment_modes_and_cancel() {
+    let mut p = timeline();
+    p.timeline_click("TlView_Curves");
+    p.timeline_click("TlKey_0_1::y");
+    assert!(p.tangent_handles().is_empty());
+    p.app.world.get_mut::<TimelinePlayer>(p.entity).unwrap().curve_mode = CurveInterpMode::Smooth;
+    p.timeline_click("TlCurveKeyMode_Constant");
+    let handles = p.tangent_handles();
+    assert_eq!(handles.len(), 1);
+    assert!(handles[0].ends_with("In"));
+
+    p.timeline_click("TlCurveKeyMode_Linear");
+    assert_eq!(p.tangent_handles(), handles);
+    let initial = p.tl().clone();
+    let history = p.history();
+    for escape in [true, false] {
+        let start = p.timeline_press(&handles[0]);
+        let tree = p.tree();
+        p.input.handle_cursor_moved(start[0], start[1] + 12.0, Some(&tree), &mut p.state, &mut p.app);
+        assert_ne!(crate::legacy_animation::timeline(&p.state, &p.app, p.entity), Some(&initial));
+        if escape { p.tap(KeyCode::Escape); }
+        else { p.input.handle_cursor_moved(start[0], start[1], Some(&tree), &mut p.state, &mut p.app); }
+        assert_eq!(crate::legacy_animation::timeline(&p.state, &p.app, p.entity), Some(&initial));
+        p.release();
+        assert_eq!(p.tl(), &initial);
+        assert_eq!(p.history(), history);
+    }
+
+    p.timeline_click("TlCurveTrack_1");
+    p.timeline_click("TlKey_1_0");
+    assert!(p.tangent_handles().is_empty());
+    p.timeline_click("TlCurveTrack_2");
+    p.app.world.get_mut::<TimelinePlayer>(p.entity).unwrap().duration = 3.0;
+    p.timeline_click("TlKey_2_0::y");
+    assert!(p.tangent_handles().is_empty());
 }
 
 #[test]

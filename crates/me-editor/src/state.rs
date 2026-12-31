@@ -13,6 +13,7 @@ mod menus;
 pub(crate) mod scene_recovery;
 pub(crate) mod snap_step;
 pub(crate) mod tag_layers;
+pub(crate) mod player_settings;
 
 pub use crate::theme_ext::{
     euler_deg_to_quat, layer_name, quat_to_euler_deg, ActiveModal, AssetFavorite, AssetTypeFilter,
@@ -53,6 +54,7 @@ pub use me_asset::project_scan::ProjectEntry as DiskAssetEntry;
 #[derive(Clone, Debug)]
 pub struct ConsoleEntry {
     pub origin: Option<me_script::ScriptLogOrigin>,
+    pub(crate) player_target: Option<String>,
     pub time: String,
     pub level: &'static str,
     pub message: String,
@@ -127,6 +129,8 @@ pub struct EditorState {
     pub handle_pivot: HandlePivot,
     pub snap_enabled: bool,
     pub snap_increment: f32,
+    pub snap_rotation_degrees: f32,
+    pub snap_vertices: bool,
     pub(crate) snap_draft: Option<snap_step::Draft>,
     pub show_grid: bool,
     pub show_gizmos: bool,
@@ -175,6 +179,7 @@ pub struct EditorState {
     pub(crate) camera_field_owner: Option<(Entity, me_render::Camera3D)>,
     pub(crate) scaler_picker: crate::inspector_2d_actions::screen_match::Picker,
     pub(crate) canvas_swap: crate::inspector_canvas_sprite_swap::Inspector,
+    pub(crate) tilemap_inspector: crate::inspector_tilemap::Inspector,
     pub(crate) canvas_picker_page: usize,
     pub(crate) event_trigger_picker: Option<(Entity, u64)>,
     pub(crate) sprite_browser: crate::inspector_2d::sprite_browser::Browser,
@@ -326,6 +331,7 @@ pub struct EditorState {
     pub asset_search: String,
     pub project_search: String,
     pub console_search: String,
+    pub(crate) console_io: crate::console_panel::io::State,
     pub ime_preedit: String,
 
     pub collapsed_nodes: HashSet<u64>,
@@ -343,6 +349,9 @@ pub struct EditorState {
     pub visible_hier_order: RefCell<Vec<Entity>>,
 
     pub(crate) tag_layers: tag_layers::Settings,
+    pub(crate) player_settings: player_settings::Settings,
+    pub(crate) texture_inspector: crate::texture_inspector::State,
+    pub(crate) render_target_layers_inspector: crate::inspector_render_layers_3d::SelectionSnapshot,
     pub project_root: PathBuf,
     pub assets_root: PathBuf,
     pub current_dir: PathBuf,
@@ -398,10 +407,12 @@ pub struct EditorState {
     pub(crate) anim2d: crate::timeline_2d_actions::Timeline2D,
     pub(crate) animator2d: crate::inspector_anim2d::ControllerDocuments,
     pub active_modal: ActiveModal,
+    pub(crate) quick_search: Option<crate::quick_search::Search>,
     pub(crate) undo_history_page: usize,
     pub(crate) pending_asset_delete: Option<crate::asset_db::trash::PendingDelete>,
     pub(crate) project_refs: Option<crate::asset_db::project_refs::Session>,
     pub(crate) package_preview: crate::package_preview::Panel,
+    pub(crate) asset_transfer: crate::asset_db::transfer::Panel,
     pub(crate) restore_probe: RefCell<Option<crate::asset_db::trash::RestoreProbe>>,
     pub settings_category: SettingsCategory,
     pub(crate) build_scenes: crate::build_scenes::Draft,
@@ -455,7 +466,7 @@ impl EditorState {
     }
 
     fn for_project_inner(root: PathBuf, assets_root: PathBuf, windowed: bool, external_projects: crate::external_project_ui::State) -> Self {
-        let snap_increment = snap_step::load(&root);
+        let snaps = snap_step::load(&root);
         let console_auto_clear = crate::console_panel::auto_clear::Preferences::load(&root);
         let project_bookmarks = crate::project_panel::favorites::Bookmarks::load(&root);
         let (project_two_column, project_zoom) = crate::project_panel::split::load_view(&root);
@@ -503,7 +514,9 @@ impl EditorState {
             handle_space: HandleSpace::Global,
             handle_pivot: HandlePivot::Pivot,
             snap_enabled: false,
-            snap_increment,
+            snap_increment: snaps.move_step,
+            snap_rotation_degrees: snaps.rotation_step,
+            snap_vertices: snaps.vertices,
             snap_draft: None,
             show_grid: true,
             show_gizmos: true,
@@ -549,6 +562,7 @@ impl EditorState {
             camera_field_owner: None,
             scaler_picker: Default::default(),
             canvas_swap: Default::default(),
+            tilemap_inspector: Default::default(),
             canvas_picker_page: 0,
             event_trigger_picker: None,
             sprite_browser: Default::default(),
@@ -698,6 +712,7 @@ impl EditorState {
             asset_search: String::new(),
             project_search: String::new(),
             console_search: String::new(),
+            console_io: Default::default(),
             ime_preedit: String::new(),
             collapsed_nodes: HashSet::new(),
             hidden_entities: HashSet::new(),
@@ -716,6 +731,9 @@ impl EditorState {
             input_actions: input_actions_editor::EditorInputActions::new(&root),
             project_split: crate::project_panel::split::ColumnSplit::load(&root),
             tag_layers: tag_layers::Settings::load(&root),
+            player_settings: Default::default(),
+            texture_inspector: Default::default(),
+            render_target_layers_inspector: Default::default(),
             project_root: root,
             current_dir: assets_root.clone(),
             project_path_history: Default::default(),
@@ -768,10 +786,12 @@ impl EditorState {
             anim2d: Default::default(),
             animator2d: Default::default(),
             active_modal: ActiveModal::None,
+            quick_search: None,
             undo_history_page: 0,
             pending_asset_delete: None,
             project_refs: None,
             package_preview: Default::default(),
+            asset_transfer: Default::default(),
             restore_probe: Default::default(),
             settings_category: SettingsCategory::QualityUrp,
             build_scenes: Default::default(),

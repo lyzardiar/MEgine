@@ -301,6 +301,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     }
     tree.add_child(bar, crumbs);
     let favorite = kit::icon_btn(tree, state, favorites::BUTTON, ic::STAR, 24.0, 13.0, state.open_menu == OpenMenu::ProjectFavorites, pk::TEXT);
+    tree.get_mut(favorite).unwrap().accessible_label = Some("Favorites, asset labels and Reimport All".into());
     tree.add_child(tools, favorite);
 
     let filt_selected = state.open_menu == OpenMenu::ProjectTypeFilter || filt_active;
@@ -340,6 +341,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     };
     let placeholder = if w < 230.0 { "Search assets".into() } else { format!("Search in {scope}") };
     let search = kit::search_box(tree, "ProjectSearchInput", &state.project_search, &placeholder, focused, &state.ime_preedit);
+    tree.get_mut(search).unwrap().accessible_label = Some(format!("Search in {scope} by name, type or label (t:prefab l:ui)"));
     tree.add_child(sbox, search);
     if compact && !narrow_search { tree.add_child(sbox, ref_btn); }
     if !narrow_search { tree.add_child(tools, sbox); }
@@ -358,7 +360,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     let results = state.project_matches();
     let items = state.project_view(results.as_deref());
     let toolbar_h = if narrow_search { 3.0 * BAR_H } else if compact { 2.0 * BAR_H } else { BAR_H };
-    let config_h = crate::state::input_actions_editor::project_row(tree, main, state, w) + batch::review_row(tree, main, state, w);
+    let config_h = crate::state::input_actions_editor::project_row(tree, main, state, w) + batch::review_row(tree, main, state, w) + label_row(tree, main, state, w);
     let grid_h = (h - toolbar_h - 1.0 - FOOT_H - 1.0 - config_h).max(20.0);
     let grid = tree.spawn(
         project_grid_id(state),
@@ -449,6 +451,20 @@ fn build_zoom_controls(tree: &mut UiTree, state: &EditorState, foot: UiNodeId) {
     tree.add_child(foot, slider);
     let gb = kit::icon_btn(tree, state, "ProjZoomGrid", ic::LAYOUT_GRID, 20.0, 13.0, state.project_zoom >= LIST_MODE_ZOOM, pk::MUTED);
     tree.add_child(foot, gb);
+}
+
+fn label_row(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) -> f32 {
+    if !crate::asset_db::labels::editing(state) { return 0.0; }
+    let row = toolbar_row(tree, "ProjectAssetLabels");
+    let tag = kit::icon(tree, "ProjectLabelsIcon", ic::TAG, 13.0, pk::HI);
+    tree.add_child(row, tag);
+    let input = spawn_asset_rename_input(tree, state, None, (width - 96.0).max(24.0));
+    tree.get_mut(input).unwrap().accessible_label = Some("Asset labels, separated by spaces or commas".into());
+    tree.add_child(row, input);
+    let apply = kit::text_btn(tree, state, "ProjApplyLabels", None, "Apply", false, 22.0, true, false, pk::HI);
+    tree.add_child(row, apply);
+    tree.add_child(parent, row);
+    BAR_H
 }
 
 fn spawn_asset_rename_input(tree: &mut UiTree, state: &EditorState, fixed_w: Option<f32>, width: f32) -> UiNodeId {

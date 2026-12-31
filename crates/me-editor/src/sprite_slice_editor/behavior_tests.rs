@@ -205,6 +205,9 @@ fn slice_wheel_anchor_pan_and_focus_loss_do_not_leak_edits() {
 fn slice_grid_preview_cannot_drag_hidden_slices() {
     let (_stage, mut state, mut app, _path, meta) = fixture(vec![panel_slice()]);
     let mut input = EditorInputController::default();
+    let (_, old_canvas) = sprite_editor_tree(&state, &app);
+    let old_transform = state.sprite_import.as_ref().unwrap().preview_transform(old_canvas);
+    let old_drag = begin_drag(&mut state, old_canvas, old_transform.to_canvas([16., 16.]), 1.0).unwrap();
     assert!(handle_command("SpriteSliceGridBtn", &mut state, &mut app));
     let (tree, canvas) = sprite_editor_tree(&state, &app);
     let transform = state.sprite_import.as_ref().unwrap().preview_transform(canvas);
@@ -215,6 +218,7 @@ fn slice_grid_preview_cannot_drag_hidden_slices() {
         assert!(input.active_drag.is_none());
     }
     assert!(handle_command("SpriteSliceCancelGridBtn", &mut state, &mut app));
+    finish_drag(&mut state, old_drag, old_transform.to_canvas([20., 23.]));
     let draft = state.sprite_import.as_ref().unwrap();
     assert_eq!(draft.settings, meta.sprite);
     assert!(draft.undo.is_empty() && !draft.dirty());

@@ -78,6 +78,59 @@ fn ui_text_whole_style_routes_source_draft_keyboard_spacing_and_undo() {
 }
 
 #[test]
+fn rich_decoration_inspector_preserves_wrappers_component_lines_and_history() {
+    use me_scene::UiText;
+    let mut p = Probe::new(200.0, "Header_TitleText", Some(CANVAS));
+    let bits = p.entity.to_bits();
+    let bold = format!("UiWholeTextBold_{bits}");
+    let italic = format!("UiWholeTextItalic_{bits}");
+    let spacing = format!("CanvasEdit_UiCharSpacing_{bits}");
+    let underline = format!("UiWholeTextUnderline_{bits}");
+    let strike = format!("UiWholeTextStrikethrough_{bits}");
+    let original = UiText { text: "Original".into(), rich_text: true, ..Default::default() };
+    p.app.world.entity_mut(p.entity).insert(original.clone());
+    let history = p.history().0;
+    let content = r#"价格 <link="go">乙</link>"#;
+    let source = format!("<U><s><b><i><cspace=2px>{content}</cspace></i></b></s></U>");
+
+    p.click("CanvasEdit_UiText");
+    p.key(KeyCode::KeyA, ModifiersState::CONTROL, None);
+    p.key(KeyCode::KeyP, ModifiersState::empty(), Some(&source));
+    p.tap(KeyCode::Enter);
+    let tree = p.tree();
+    assert_eq!(node(&tree, &bold).accessible_label.as_deref(), Some("Whole text Bold: on"));
+    assert_eq!(node(&tree, &italic).accessible_label.as_deref(), Some("Whole text Italic: on"));
+    let viewport = rect(&tree, "InspectorBody");
+    let hint = rect(&tree, "UiRichDecorationTags");
+    assert!(hint.width > 0.0 && hint.x >= viewport.x && hint.x + hint.width <= viewport.x + viewport.width);
+    assert!(p.app.world.get::<UiText>(p.entity).is_some_and(|text| text.text == source && !text.underline && !text.strikethrough));
+
+    p.click(&bold);
+    p.click(&italic);
+    p.click(&spacing);
+    p.replace_number("4.5");
+    p.tap(KeyCode::Enter);
+    let styled = p.app.world.get::<UiText>(p.entity).unwrap().clone();
+    assert_eq!(styled.text, format!("<cspace=4.5px><U><s>{content}</s></U></cspace>"));
+    let parsed = me_ui::parse_rich_text(&styled.text);
+    assert!(parsed.diagnostics().is_empty());
+    assert_eq!(parsed.text(), "价格 乙");
+    assert_eq!(parsed.links(), me_ui::parse_rich_text(&source).links());
+    assert!(!parsed.styles().is_empty());
+    assert!(parsed.styles().iter().all(|run| run.style.underline && run.style.strikethrough && !run.style.bold && !run.style.italic && run.style.spacing_px == Some(4.5)));
+
+    p.click(&underline);
+    p.click(&strike);
+    let decorated = UiText { underline: true, strikethrough: true, ..styled };
+    assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&decorated));
+    assert_eq!(p.history().0, history + 6);
+    for _ in 0..6 { p.state.undo(&mut p.app).unwrap(); }
+    assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&original));
+    for _ in 0..6 { p.state.redo(&mut p.app).unwrap(); }
+    assert_eq!(p.app.world.get::<UiText>(p.entity), Some(&decorated));
+}
+
+#[test]
 fn text_lines_inspector_toggles_are_independent_without_rewriting_source() {
     use me_scene::UiText;
     for width in [200.0, 368.0] {

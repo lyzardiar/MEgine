@@ -5,13 +5,17 @@ use crate::tool_state::FocusPanel;
 use me_scene::{BoolValueBinding, CanvasBindingSlot, CanvasComponentEdit, FloatValueBinding, IntValueBinding, SceneName, UiDropdown, UiSlider, UiToggle};
 
 mod markup;
-use markup::Style;
+use markup::{SpacingKind, Style};
 
 const BOLD: &str = "UiWholeTextBold_";
 const ITALIC: &str = "UiWholeTextItalic_";
-const SPACING: &str = "UiCharSpacing_";
 const UNDERLINE: &str = "UiWholeTextUnderline_";
 const STRIKE: &str = "UiWholeTextStrikethrough_";
+const SPACING_FIELDS: [(SpacingKind, &str, &str, &str); 3] = [
+    (SpacingKind::Character, "UiCharSpacing_", "UiWholeSpacingRow", "Character Spacing (px)"),
+    (SpacingKind::Word, "UiWordSpacing_", "UiWordSpacingRow", "Word Spacing (px)"),
+    (SpacingKind::Paragraph, "UiParagraphSpacing_", "UiParagraphSpacingRow", "Paragraph Spacing (px)"),
+];
 
 pub(crate) fn line_control(key: &str, entity: Entity) -> Option<String> {
     let prefix = match key { "ui_text.underline" => UNDERLINE, "ui_text.strikethrough" => STRIKE, _ => return None };
@@ -29,7 +33,11 @@ fn can_decorate(state: &EditorState, world: &World, entity: Entity) -> bool {
 
 fn owner_id(id: &str, prefix: &str) -> Option<u64> { id.strip_prefix(prefix)?.parse().ok() }
 
-pub(crate) fn spacing_field(field: &str) -> bool { owner_id(field, SPACING).is_some() }
+fn spacing_owner(field: &str) -> Option<(SpacingKind, u64)> {
+    SPACING_FIELDS.iter().find_map(|&(kind, prefix, _, _)| owner_id(field, prefix).map(|owner| (kind, owner)))
+}
+
+pub(crate) fn spacing_field(field: &str) -> bool { spacing_owner(field).is_some() }
 
 pub(crate) fn control(id: &str) -> bool {
     line_owner(id).is_some() || owner_id(id, BOLD).is_some() || owner_id(id, ITALIC).is_some() || id.strip_prefix("CanvasEdit_").is_some_and(spacing_field)
@@ -128,9 +136,14 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body:
         tree.add_child(row, button);
     }
     line_buttons(tree, state, entity, text, row);
-    let field = format!("{SPACING}{}", entity.to_bits());
-    let row = crate::insp_widgets::property_rows(tree, body, "UiWholeSpacingRow", "Character Spacing (px)", 66.0, 4.0).1;
-    super::field_in_row(tree, state, row, &field, &markup::current_spacing(&layers).to_string(), 24.0);
+    if text.rich_text {
+        crate::insp_widgets::property_message(tree, body, "UiRichDecorationTags", "In the text source, use <u>underline</u> or <s>strikethrough</s>.", pk::MUTED);
+    }
+    for (kind, prefix, row_id, label) in SPACING_FIELDS {
+        let field = format!("{prefix}{}", entity.to_bits());
+        let row = crate::insp_widgets::property_rows(tree, body, row_id, label, 66.0, 4.0).1;
+        super::field_in_row(tree, state, row, &field, &markup::current_spacing(&layers, kind).to_string(), 24.0);
+    }
 }
 
 fn apply(state: &mut EditorState, app: &mut App, entity: Entity, style: Style) {
@@ -159,12 +172,13 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         return true;
     }
     let field = id.strip_prefix("CanvasEdit_").unwrap_or(id);
-    let bits = owner_id(field, SPACING).or_else(|| owner_id(field, BOLD)).or_else(|| owner_id(field, ITALIC));
+    let spacing = spacing_owner(field);
+    let bits = spacing.map(|(_, owner)| owner).or_else(|| owner_id(field, BOLD)).or_else(|| owner_id(field, ITALIC));
     if bits != Some(entity.to_bits()) || unavailable(state, &app.world, entity).is_some() { return true; }
-    if spacing_field(field) {
+    if let Some((kind, _)) = spacing {
         if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) { return true; }
         let Some(text) = app.world.get::<UiText>(entity) else { return true; };
-        state.numeric_draft = markup::current_spacing(&markup::layers(text)).to_string();
+        state.numeric_draft = markup::current_spacing(&markup::layers(text), kind).to_string();
         state.canvas_replace_draft = true;
         state.numeric_field = Some(field.into());
         state.focused_input = FocusedInput::InspectorCanvas;
@@ -176,13 +190,13 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
 }
 
 pub(crate) fn commit(state: &mut EditorState, app: &mut App, field: &str) -> bool {
-    let Some(bits) = owner_id(field, SPACING) else { return false; };
+    let Some((kind, bits)) = spacing_owner(field) else { return false; };
     let Some(entity) = state.inspected_entity().filter(|entity| entity.to_bits() == bits) else { return true; };
     if unavailable(state, &app.world, entity).is_some() { return true; }
     if let Some(px) = spacing(&state.numeric_draft) {
-        apply(state, app, entity, Style::Spacing(px));
+        apply(state, app, entity, Style::Spacing(kind, px));
     } else {
-        state.log("WARN", "Enter character spacing from 0 to 128 px.");
+        state.log("WARN", "Enter spacing from 0 to 128 px.");
     }
     true
 }

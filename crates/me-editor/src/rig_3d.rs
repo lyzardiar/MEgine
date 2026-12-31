@@ -3,6 +3,7 @@ use me_base::Mat4;
 use me_ecs::{Entity, ParentEntity, WorldTransform};
 use me_render::{ExtractedScene, SkinPaletteStatus, SkinnedMesh3D};
 use me_scene::{RigPreview3D, RigPreviewCache3D, RigPreviewError3D, SceneOp, SerializedRig3D, TransactionBatch};
+use me_scene::skinning_3d::RigAim3D;
 use std::{cell::RefCell, sync::Arc};
 
 use crate::state::EditorState;
@@ -21,13 +22,21 @@ pub(crate) struct RigUi {
     number: Option<inspector::NumberDraft>,
     drag: Option<scene::Drag>,
     time: Option<(Entity, f32)>,
+    aim: Option<AimDraft>,
     preview: RefCell<RigPreviewCache3D>,
+}
+
+struct AimDraft {
+    entity: Entity,
+    skin: SkinnedMesh3D,
+    config: RigAim3D,
 }
 
 pub(crate) const FOLD: &str = "Fold_Rig3D";
 pub(crate) const LAYERS: &str = "Fold_Rig3dLayers";
 pub(crate) const ROOT: &str = "Fold_Rig3dRootMotion";
 pub(crate) const IK: &str = "Fold_Rig3dTwoBoneIk";
+pub(crate) const AIM: &str = "Fold_Rig3dAim";
 
 pub(crate) fn prefab_anchor(key: &str) -> Option<&'static str> {
     match key {
@@ -64,13 +73,22 @@ fn time(state: &EditorState, entity: Entity) -> f32 {
     state.rig_3d.time.filter(|(owner, _)| *owner == entity).map_or(0.0, |(_, time)| time)
 }
 
+fn aim_config<'a>(state: &'a EditorState, app: &App, entity: Entity) -> Option<&'a RigAim3D> {
+    let skin = app.world.get::<SkinnedMesh3D>(entity)?;
+    state.rig_3d.aim.as_ref().filter(|draft| draft.entity == entity
+        && (draft.skin.model_guid, &draft.skin.model_path, draft.skin.skin_index) == (skin.model_guid, &skin.model_path, skin.skin_index)).map(|draft| &draft.config)
+}
+
 fn sample_config(state: &EditorState, app: &App, entity: Entity, config: &SerializedRig3D) -> Result<Arc<RigPreview3D>, RigPreviewError3D> {
-    state.rig_3d.preview.borrow_mut().sample(&app.world, entity, config, time(state, entity))
+    state.rig_3d.preview.borrow_mut().sample_with_aim(&app.world, entity, config, aim_config(state, app, entity), time(state, entity))
 }
 
 fn sample(state: &EditorState, app: &App, entity: Entity) -> Option<Result<Arc<RigPreview3D>, RigPreviewError3D>> {
     if state.is_playing || state.is_paused { return None; }
-    let authored = app.world.get::<SerializedRig3D>(entity)?;
+    let authored = app.world.get::<SerializedRig3D>(entity);
+    if authored.is_none() && aim_config(state, app, entity).is_none() { return None; }
+    let empty = SerializedRig3D::default();
+    let authored = authored.unwrap_or(&empty);
     let config = state.rig_3d.drag.as_ref().and_then(|drag| drag.config_if_current(state, app, entity)).unwrap_or(authored);
     Some(sample_config(state, app, entity, config))
 }
@@ -86,7 +104,7 @@ pub(crate) fn validate_capture_preview(state: &EditorState, app: &App, entity: E
         Some(Ok(_)) => Ok(()),
         Some(Err(error)) => Err(error.to_string()),
         None if state.is_playing || state.is_paused => Err("3D Rig preview is unavailable in Play mode".into()),
-        None => Err(format!("No authored 3D Rig for {entity:?}")),
+        None => Err(format!("No 3D Rig or Aim Preview for {entity:?}")),
     }
 }
 

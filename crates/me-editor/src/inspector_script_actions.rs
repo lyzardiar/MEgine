@@ -9,6 +9,12 @@ use me_scene::{SceneOp, TransactionBatch};
 use me_script::{ScriptComponentType, ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldSchema, ScriptFieldType, ScriptFieldValue as Value, ScriptSchema, ScriptSlot};
 use std::time::Instant;
 
+#[path = "inspector_script_shared.rs"]
+pub(crate) mod shared;
+#[path = "inspector_script_actions/field_metadata.rs"]
+mod field_metadata;
+pub(super) use field_metadata::{accepts_range, range_hint};
+
 impl FieldTarget {
     pub(crate) fn parse(entity: Entity, id: &str, prefix: &str) -> Option<Self> {
         let (slot, name) = id.strip_prefix(prefix)?.split_once('_')?;
@@ -53,6 +59,7 @@ impl DraftTarget {
     pub(crate) fn id(&self) -> String {
         match self {
             Self::Field(field) => field.id(),
+            Self::SharedField(field) => field.id(),
             Self::ExecutionPriority(_, slot) => format!("ScriptExecutionPriority_{slot}"),
         }
     }
@@ -180,6 +187,7 @@ pub(crate) fn set_field(state: &mut EditorState, app: &mut App, target: &FieldTa
 }
 
 fn write_field(state: &mut EditorState, app: &mut App, target: &FieldTarget, declared: &ScriptFieldSchema, mut value: Option<Value>, label: &str) {
+    if !field_metadata::can_write(state, target, declared, value.as_ref()) { return; }
     if let Some(schema) = &declared.data_schema {
         if state.is_playing || state.locked_entities.contains(&target.entity.to_bits()) { return; }
         if let Some(value) = &mut value && !super::script_data::accept(state, schema, value) { return; }
@@ -214,13 +222,13 @@ fn edit_list(state: &mut EditorState, app: &mut App, target: &FieldTarget, edit:
     if changed { write_field(state, app, target, &declared, Some(list), label); }
 }
 
-fn parse_text(current: Value, axis: Option<usize>, input: &str) -> Option<(Value, bool)> {
+fn parse_text(current: Value, axis: Option<usize>, input: &str, clamp_i32: bool) -> Option<(Value, bool)> {
     let number = || input.trim().parse::<f32>().ok().filter(|value| value.is_finite());
     let value = match current {
         Value::I32(_) => {
             let number = input.trim().parse::<f64>().ok().filter(|value| value.is_finite())?.trunc();
             let clamped = number.clamp(i32::MIN as f64, i32::MAX as f64);
-            return Some((Value::I32(clamped as i32), clamped != number));
+            return (clamp_i32 || clamped == number).then_some((Value::I32(clamped as i32), clamped != number));
         }
         Value::F32(_) => Value::F32(number()?),
         Value::Vec2(mut value) => { *value.get_mut(axis?)? = number()?; Value::Vec2(value) }
@@ -244,11 +252,19 @@ pub(crate) fn input_text(state: &mut EditorState, text: &str) {
 }
 
 pub(crate) fn commit_draft(state: &mut EditorState, app: &mut App) {
+    finish_draft(state, app, false);
+}
+
+pub(super) fn finish_draft(state: &mut EditorState, app: &mut App, accept_shared: bool) {
     let Some(draft) = state.script_ui.draft.take() else { return };
     state.focused_input = FocusedInput::None;
     state.ime_preedit.clear();
     let target = match draft.target {
         DraftTarget::Field(target) => target,
+        DraftTarget::SharedField(target) => {
+            if accept_shared && !draft.replace { shared::commit_text(state, app, &target, &draft.text); }
+            return;
+        }
         DraftTarget::ExecutionPriority(entity, id) => {
             if state.is_playing || slot(app, entity, id).is_none() { return; }
             if let Ok(value) = draft.text.trim().parse::<i32>() {
@@ -260,8 +276,10 @@ pub(crate) fn commit_draft(state: &mut EditorState, app: &mut App) {
             return;
         }
     };
-    if let Some((_, current)) = field(state, app, &target) {
-        if let Some((value, clamped)) = parse_text(current, target.axis, &draft.text) {
+    if let Some((declared, current)) = field(state, app, &target) {
+        if declared.inspector.read_only { return; }
+        let clamp_i32 = declared.inspector.min.is_none() && declared.inspector.max.is_none();
+        if let Some((value, clamped)) = parse_text(current, target.axis, &draft.text, clamp_i32) {
             set_field(state, app, &target, Some(value), "set_script_field");
             if clamped { state.status_message = "Clamped to i32 range".into(); }
         } else {
@@ -296,26 +314,26 @@ fn begin_text_draft(state: &mut EditorState, target: DraftTarget, text: String) 
     state.script_ui.draft = Some(Draft { target, text, replace: true });
 }
 
-fn target_for_control(state: &EditorState, app: &App, entity: Entity, id: &str) -> Option<(FieldTarget, Value)> {
+fn target_for_control(state: &EditorState, app: &App, entity: Entity, id: &str) -> Option<(FieldTarget, ScriptFieldSchema, Value)> {
     let mut target = FieldTarget::parse(entity, id, "ScriptField_")?;
-    if let Some((_, value)) = field(state, app, &target) && !matches!(value, Value::Vec2(_) | Value::Vec3(_)) { return Some((target, value)); }
+    if let Some((declared, value)) = field(state, app, &target) && !matches!(value, Value::Vec2(_) | Value::Vec3(_)) { return Some((target, declared, value)); }
     let (name, axis) = target.name.rsplit_once('_')?;
     let axis = ["X", "Y", "Z"].iter().position(|label| *label == axis)?;
     target.name = name.to_owned();
     target.axis = Some(axis);
-    let (_, value) = field(state, app, &target)?;
+    let (declared, value) = field(state, app, &target)?;
     match value {
-        Value::Vec2(_) if axis < 2 => Some((target, value)),
-        Value::Vec3(_) => Some((target, value)),
+        Value::Vec2(_) if axis < 2 => Some((target, declared, value)),
+        Value::Vec3(_) => Some((target, declared, value)),
         _ => None,
     }
 }
 
 pub(crate) fn begin_scrub(state: &mut EditorState, app: &App, id: &str, x: f32) -> bool {
     let Some(entity) = state.inspected_entity().filter(|&entity| scene_owner(app, entity)) else { return false };
-    let Some((target, initial)) = target_for_control(state, app, entity, id) else { return false };
-    let Some((slot, declared, _)) = declared_value(state, app, &target) else { return false; };
-    if has_play_type_drift(state, &target, slot, &declared) || target.element.is_some() && !list_editable(state, app, entity) { return false; }
+    let Some((target, declared, initial)) = target_for_control(state, app, entity, id) else { return false };
+    let Some(slot) = slot(app, entity, target.slot) else { return false; };
+    if declared.inspector.read_only || has_play_type_drift(state, &target, slot, &declared) || target.element.is_some() && !list_editable(state, app, entity) { return false; }
     if !matches!(initial, Value::I32(_) | Value::F32(_) | Value::Vec2(_) | Value::Vec3(_)) { return false; }
     focus(state, id);
     state.script_ui.preview = Some(Preview { target, before: slots(app, entity), initial, start_x: Some(x), pending: None });
@@ -325,8 +343,11 @@ pub(crate) fn begin_scrub(state: &mut EditorState, app: &App, id: &str, x: f32) 
 fn preview_value(state: &mut EditorState, app: &mut App, value: Value) {
     let Some(preview) = &state.script_ui.preview else { return };
     if !scene_owner(app, preview.target.entity) { return; }
+    let Some((declared, current)) = field(state, app, &preview.target) else { return };
+    if declared.inspector.read_only || ScriptFieldType::of(&current) != ScriptFieldType::of(&value) { return; }
+    if value != preview.initial && !declared.inspector.accepts(&value) { return; }
     if preview.target.element.is_some() {
-        if field(state, app, &preview.target).is_some() && list_editable(state, app, preview.target.entity) {
+        if list_editable(state, app, preview.target.entity) {
             state.script_ui.preview.as_mut().unwrap().pending = Some(value);
         }
         return;
@@ -365,7 +386,10 @@ pub(crate) fn finish_preview(state: &mut EditorState, app: &mut App, cancel: boo
     let Some(preview) = state.script_ui.preview.take() else { return false };
     let entity = preview.target.entity;
     if app.world.get_entity(entity).is_err() { return true; }
-    let cancel = cancel || !scene_owner(app, entity);
+    let cancel = cancel || !scene_owner(app, entity) || field(state, app, &preview.target).is_none_or(|(declared, value)| {
+        declared.inspector.read_only || ScriptFieldType::of(&value) != ScriptFieldType::of(&preview.initial)
+            || value != preview.initial && !declared.inspector.accepts(&value)
+    });
     if preview.target.element.is_some() {
         if !cancel && list_editable(state, app, entity) && field(state, app, &preview.target).is_some() {
             if let Some(value) = preview.pending.filter(|value| *value != preview.initial) {
@@ -414,14 +438,18 @@ pub(crate) fn begin_color(state: &mut EditorState, app: &App, target: FieldTarge
 
 pub(crate) fn open_picker(state: &mut EditorState, app: &App, picker: Picker, anchor: &str, entity: Entity, slot: u32, field: Option<FieldTarget>) {
     if !require_scene_owner(state, app, entity) { return; }
-    let data = if picker == Picker::Asset {
-        let Some((declared, value)) = field.as_ref().and_then(|target| self::field(state, app, target)) else { return };
-        if !matches!(value, Value::AssetRef { .. }) || (state.is_playing && declared.data_schema.is_some()) { return; }
-        declared.data_schema.map(|schema| super::script_data::choices(state, schema))
-    } else { None };
+    let mut data = None;
+    if let Some(target) = &field {
+        let Some((declared, value)) = self::field(state, app, target) else { return };
+        if declared.inspector.read_only { return; }
+        if picker == Picker::Asset {
+            if !matches!(value, Value::AssetRef { .. }) || (state.is_playing && declared.data_schema.is_some()) { return; }
+            data = declared.data_schema.map(|schema| super::script_data::choices(state, schema));
+        }
+    } else if picker == Picker::Asset { return; }
     state.close_menus();
     state.open_menu = if picker == Picker::Entity { OpenMenu::ScriptEntityPick } else { OpenMenu::ScriptAssetPick };
-    state.script_ui.popup = Some(Popup { picker, data, modules: None, anchor: anchor.into(), entity, slot, field, query: String::new(), scroll: 0, selected: 0, keyboard_entity: Default::default() });
+    state.script_ui.popup = Some(Popup { picker, data, modules: None, anchor: anchor.into(), entity, slot, field, shared_field: None, query: String::new(), scroll: 0, selected: 0, keyboard_entity: Default::default() });
     state.focused_input = FocusedInput::ScriptMenuSearch;
 }
 
@@ -486,6 +514,9 @@ pub(crate) fn slot_action(state: &mut EditorState, app: &mut App, entity: Entity
             add_slot(state, app, entity, copied);
         }
         "PasteValues" if !state.is_playing => if let Some(mut copied) = state.script_ui.copied.clone() {
+            if let Some(schema) = schema(state, &slot) {
+                copied.fields.retain(|field| !schema.fields.iter().any(|declared| declared.name == field.name && declared.inspector.read_only));
+            }
             if !super::script_data::prepare_paste(state, app, &slot, &mut copied.fields) { return; }
             edit_slot(state, app, entity, id, "paste_script_values", |slots, i| {
                 for field in copied.fields { write_value(&mut slots[i], &field.name, Some(field.value)); }
@@ -494,7 +525,7 @@ pub(crate) fn slot_action(state: &mut EditorState, app: &mut App, entity: Entity
         "Remove" if !state.is_playing => edit_slot(state, app, entity, id, "remove_script_slot", |slots, i| { slots.remove(i); }),
         "Reset" if !state.is_playing => if let Some(schema) = schema(state, &slot) {
             edit_slot(state, app, entity, id, "reset_script_fields", |slots, i| {
-                slots[i].fields.retain(|field| !schema.fields.iter().any(|declared| declared.name == field.name && declared.field_type == ScriptFieldType::of(&field.value)));
+                slots[i].fields.retain(|field| !schema.fields.iter().any(|declared| declared.name == field.name && !declared.inspector.read_only && declared.field_type == ScriptFieldType::of(&field.value)));
             });
         },
         "Locate" | "Open" => if let Some(path) = assets::slot_path(state, &slot) {
@@ -554,8 +585,8 @@ pub(crate) fn trigger_field(state: &mut EditorState, app: &mut App, entity: Enti
         }
         return true;
     }
-    let Some((target, value)) = target_for_control(state, app, entity, id) else { return false };
-    if !require_scene_owner(state, app, entity) { return true; }
+    let Some((target, declared, value)) = target_for_control(state, app, entity, id) else { return false };
+    if declared.inspector.read_only || !require_scene_owner(state, app, entity) { return true; }
     if target.element.is_some() && !list_editable(state, app, entity) { return true; }
     match value {
         Value::Bool(value) => set_field(state, app, &target, Some(Value::Bool(!value)), "set_script_field"),

@@ -51,6 +51,7 @@ const PHYSICS_FIELDS: &[(&str, &[&str])] = &[
     ("collider_3d.friction", &["Input_Col3dFriction"]), ("collider_3d.restitution", &["Input_Col3dBounce"]),
     ("collider_3d.density", &["Input_Col3dDensity"]), ("collider_3d.is_sensor", &["ColTriggerToggle"]),
     ("collider_3d.collision_mask", &["Col3dMaskBtn"]), ("collider_material_3d.path", &["Btn_Col3dMaterialPick"]),
+    ("physics_combine_3d.friction", &["Btn_Col3dCombineFriction"]), ("physics_combine_3d.restitution", &["Btn_Col3dCombineRestitution"]),
     ("fixed_joint_2d.enabled", &["P2FixedEnabled"]), ("fixed_joint_2d.connected_body", &["P2FixedBodyPick"]),
     ("fixed_joint_2d.collide_connected", &["P2FixedCollide"]), ("fixed_joint_2d.auto_configure_connected_anchor", &["P2FixedAutoAnchor"]),
     ("fixed_joint_2d.local_anchor_a", &["CanvasEdit_P2_FixedAnchorA_0", "CanvasEdit_P2_FixedAnchorA_1"]),
@@ -374,7 +375,7 @@ pub(super) fn destination_fold(key: &str) -> Option<String> {
         return Some(fold.into());
     }
     if matches!(key, "camera_target_texture" | "camera_target_texture.target") { return Some("Fold_Camera".into()); }
-    if matches!(key, "collider_material_3d" | "collider_material_3d.path" | "collider_geometry_3d" | "collider_geometry_3d.shape") { return component_fold("collider_3d"); }
+    if collider_surface_field(key) || matches!(key, "collider_geometry_3d" | "collider_geometry_3d.shape") { return component_fold("collider_3d"); }
     if matches!(key, "ui_canvas.scale_mode" | "ui_canvas.reference_resolution" | "ui_canvas.match_width_or_height" | "ui_canvas.scale_factor") { return Some("Fold_CanvasScaler".into()); }
     key.parse::<PrefabFieldId>().ok()?.component_key().and_then(component_fold)
 }
@@ -390,6 +391,7 @@ pub(super) fn field_controls(key: &str, entity: Entity) -> Vec<String> {
     if let Some((_, controls)) = OBSTACLE_FIELDS.iter().find(|(field, _)| *field == key) { return controls.iter().map(|control| format!("{control}@{}", entity.to_bits())).collect(); }
     if let Some((_, control)) = AGENT_FIELDS.iter().find(|(field, _)| *field == key) { return vec![format!("{control}@{}", entity.to_bits())]; }
     if key == "collider_material_3d" { return vec!["Btn_Col3dMaterialPick".into()]; }
+    if key == "physics_combine_3d" { return vec!["Btn_Col3dCombineFriction".into()]; }
     if matches!(key, "collider_geometry_3d" | "collider_geometry_3d.shape") { return vec!["Fold_P3Geometry".into(), "ColShapePickBtn".into()]; }
     if let Some(ids) = crate::inspector_components::physics_3d::advanced::prefab_controls(key) { return ids; }
     if let Some((_, controls)) = PHYSICS_FIELDS.iter().find(|(field, _)| *field == key) {
@@ -457,7 +459,8 @@ pub(super) fn supports_list_apply(key: &str) -> bool {
 }
 
 pub(super) fn collider_surface_field(key: &str) -> bool {
-    matches!(key, "collider_material_3d" | "collider_material_3d.path" | "collider_3d.friction" | "collider_3d.restitution" | "collider_3d.density")
+    matches!(key, "collider_material_3d" | "collider_material_3d.path" | "collider_3d.friction" | "collider_3d.restitution" | "collider_3d.density"
+        | "physics_combine_3d" | "physics_combine_3d.friction" | "physics_combine_3d.restitution")
 }
 
 fn row_toggle(key: &str) -> bool {
@@ -693,12 +696,15 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
         if matches!(key.as_str(), "active" | "name" | "is_static" | "tag" | "layer" | "transform.translation" | "rect_transform.anchored_position") || is_whole(key) { continue; }
         decorate_field(tree, app, state, node, entity, width, key);
     }
-    let material = "collider_material_3d";
-    if marked_component(app, node, material).is_some() && app.world.get::<me_physics::ColliderMaterial3D>(entity).is_some()
-        && let Some(row) = locate(tree, "Btn_Col3dMaterialPick::row") {
-        let id = super::apply::ghost_menu(material);
-        state.prefab_ui.menu_hits.borrow_mut().push((id.clone(), material.into()));
-        button(tree, state, row, &id, "", Some(ic::MORE_VERTICAL), [22.0, 22.0], true, false);
+    for (component, anchor, present) in [
+        ("collider_material_3d", "Btn_Col3dMaterialPick::row", app.world.get::<me_physics::ColliderMaterial3D>(entity).is_some()),
+        ("physics_combine_3d", "Btn_Col3dCombineFriction::row", app.world.get::<me_physics::Collider3D>(entity).is_some()),
+    ] {
+        if marked_component(app, node, component).is_some() && present && let Some(row) = locate(tree, anchor) {
+            let id = super::apply::ghost_menu(component);
+            state.prefab_ui.menu_hits.borrow_mut().push((id.clone(), component.into()));
+            button(tree, state, row, &id, "", Some(ic::MORE_VERTICAL), [22.0, 22.0], true, false);
+        }
     }
     append_removed(tree, app, state, content, entity, node, is_variant);
     if is_variant {
@@ -815,7 +821,7 @@ fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: Ui
     });
     for key in keys {
         if !node.overridden_fields.contains(&key) || !is_whole(&key) || component_fold(&key).is_some_and(|fold| locate(tree, &fold).is_some()) { continue; }
-        if key == "collider_material_3d" && (app.world.get::<me_physics::ColliderMaterial3D>(entity).is_some() || app.world.get::<me_physics::Collider3D>(entity).is_none()) { continue; }
+        if key == "physics_combine_3d" || key == "collider_material_3d" && (app.world.get::<me_physics::ColliderMaterial3D>(entity).is_some() || app.world.get::<me_physics::Collider3D>(entity).is_none()) { continue; }
         if let Some(source) = source
             && !key.parse::<PrefabFieldId>().is_ok_and(|field| read_prefab_field(source, &field).is_ok_and(|value| value.is_some())) { continue; }
         let id = format!("PrefabRemovedComp_{key}");

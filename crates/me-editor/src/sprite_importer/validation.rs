@@ -37,11 +37,16 @@ impl ImportSnapshot {
     }
 
     pub(super) fn check(&self, path: &Path) -> Result<(), String> {
-        let (_, current) = source_bytes(path)?;
+        self.checked_source(path)?;
+        self.check_sidecar(path)
+    }
+
+    pub(super) fn checked_source(&self, path: &Path) -> Result<Vec<u8>, String> {
+        let (bytes, current) = source_bytes(path)?;
         if self.source != current {
             return Err(format!("Sprite source {} changed on disk. Restore it and retry, or Cancel to reload.", path.display()));
         }
-        self.check_sidecar(path)
+        Ok(bytes)
     }
 
     fn check_sidecar(&self, path: &Path) -> Result<(), String> {

@@ -166,7 +166,7 @@ fn batch_move_rejects_invalid_selection_and_rolls_back_when_member_is_lost() {
     state.set_scene_2d(true, &mut app);
     for mode in [GizmoMode::Rotate, GizmoMode::Scale] {
         state.gizmo_mode = mode;
-        assert!(!super::super::handles_visible(&state, &app, b));
+        assert!(super::super::handles_visible(&state, &app, b));
     }
     crate::control_actions::handle_unity_command("GizmoRectBtn", &mut state, &mut app, None);
     assert!(!state.rect_tool);
@@ -270,4 +270,59 @@ fn snap_step_2d_batch_center_snaps_xy_without_changing_relative_positions() {
     close(position(&app, primary), expected);
     close(position(&app, first), Vec3::X + expected);
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+}
+
+
+#[test]
+fn scene_2d_group_gizmo_rotates_and_scales_about_center_with_undo() {
+    use super::super::{begin_gizmo_press, gizmo_origin_for, gizmo_scale_at};
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    state.scene_is_2d = true;
+    state.cam_target = Vec3::ZERO;
+    state.handle_pivot = crate::state::HandlePivot::Center;
+    state.handle_space = crate::state::HandleSpace::Global;
+    state.snap_enabled = false;
+    state.snap_rotation_degrees = 20.0;
+    let a = object(&mut app, LocalTransform::from_translation(Vec3::X));
+    let b = object(&mut app, LocalTransform::from_translation(-Vec3::X));
+    app.tick_edit_only();
+    select(&mut state, &app, &[a, b]);
+    let mut input = EditorInputController::default();
+    let rotation = Quat::from_rotation_z(40_f32.to_radians());
+    for mode in [GizmoMode::Rotate, GizmoMode::Scale] {
+        state.gizmo_mode = mode;
+        let origin = gizmo_origin_for(&state, &app, b).unwrap();
+        close(origin, Vec3::ZERO);
+        let screen = |point| crate::rect_tool::screen_at(&state, point, VIEW);
+        let radius = gizmo_scale_at(&state, origin).max(0.15) * me_render::gizmo::AXIS_RING_RADIUS;
+        let (start, end, axis) = if mode == GizmoMode::Rotate {
+            let next = Quat::from_rotation_z(35_f32.to_radians()) * Vec3::X;
+            (screen(origin + Vec3::X * radius), screen(origin + next * radius), GizmoAxis::Z)
+        } else {
+            let start = screen(origin);
+            (start, start + Vec2::X * 62.5, GizmoAxis::All)
+        };
+        let drag = begin_gizmo_press(start.to_array(), VIEW, &mut state, &app).unwrap().unwrap();
+        assert_eq!(drag.axis, axis);
+        input.active_drag = Some(ActiveDrag::Gizmo(drag));
+        state.snap_enabled = mode == GizmoMode::Rotate;
+        input.handle_cursor_moved(end.x, end.y, None, &mut state, &mut app);
+        for (entity, original) in [(a, Vec3::X), (b, -Vec3::X)] {
+            let current = app.world.get::<LocalTransform>(entity).unwrap();
+            if mode == GizmoMode::Rotate {
+                close(current.translation_vec(), rotation * original);
+                close(current.rotation_quat() * Vec3::X, rotation * Vec3::X);
+            } else {
+                close(current.translation_vec(), original * 1.5);
+                close(current.scale_vec(), Vec3::new(1.5, 1.5, 1.0));
+            }
+        }
+        input.handle_mouse_button(MouseButton::Left, ElementState::Released, &UiTree::new(), &mut state, &mut app, None);
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+        assert_eq!(state.undo(&mut app).as_deref(), Some("gizmo_transform"));
+        for (entity, original) in [(a, Vec3::X), (b, -Vec3::X)] {
+            assert_eq!(*app.world.get::<LocalTransform>(entity).unwrap(), LocalTransform::from_translation(original));
+        }
+    }
 }

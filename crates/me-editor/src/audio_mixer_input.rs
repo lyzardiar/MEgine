@@ -80,9 +80,10 @@ pub(super) fn mode_changed(state: &mut EditorState, playing: bool) {
     let mix = &mut state.mixer;
     mix.reload_confirm = false;
     mix.snapshot_preview = None;
-    if mix.menu.as_deref() == Some(processing::SOURCE_MENU) { mix.menu = None; }
+    if mix.menu.as_deref() == Some(processing::SOURCE_MENU) || mix.menu.as_deref() == Some(crate::audio_mixer_panel::sends::MENU) { mix.menu = None; }
     mix.clear_insert_drafts();
     if mix.focus.as_deref().is_some_and(|id| id.starts_with("MixerReverb")
+        || id.starts_with(crate::audio_mixer_panel::sends::PREFIX) && (!mix.writable() || playing)
         || id.starts_with(processing::PREFIX) && (!mix.writable() || playing)
         || id.starts_with("MixerCompressor") && (!mix.writable() || playing && matches!(id, compressor::ADD | compressor::REMOVE))
         || id.starts_with("MixerLowPass") && (!mix.writable() || playing && matches!(id, low_pass::ADD | low_pass::REMOVE))
@@ -129,7 +130,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if state.mixer.compressor_input.dragging() { compressor::finish_drag(&mut state.mixer, app, state.is_playing, true); }
     if state.mixer.focus.as_deref() == Some(name) && (state.mixer.compressor_input.editing() || state.mixer.processing_draft.is_some()) { return true; }
     state.mixer.clear_insert_drafts();
-    if compressor::command(name, state, app) || echo::command(name, state, app) || low_pass::command(name, state, app) || reverb::command(name, state, app) || processing::command(name, state, app) { return true; }
+    if compressor::command(name, state, app) || echo::command(name, state, app) || low_pass::command(name, state, app) || reverb::command(name, state, app) || processing::command(name, state, app) || crate::audio_mixer_panel::sends::command(name, state, app) { return true; }
     low_pass::finish_drag(&mut state.mixer, app, false);
     if state.mixer.writable() || !author_action { state.mixer.focus = Some(name.into()); }
     let result = apply(name, state, app);
@@ -311,7 +312,7 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
             }
             else if let Some(id) = name.strip_prefix("Btn_SnapClearOverride_").and_then(group_id) { mix.clear_override(id)? }
             else {
-                if let Some(id) = name.strip_prefix("Btn_MixerRouteOut_").and_then(group_id).filter(|id| *id != MixerGroupId::MASTER) {
+                if let Some(id) = name.strip_prefix("Btn_MixerRouteOut_").and_then(group_id).filter(|id| *id != MixerGroupId::MASTER && mix.group(*id).is_some()) {
                     let closing = mix.group == id && mix.menu.as_deref() == Some("route");
                     mix.group = id;
                     mix.menu = (!closing).then(|| "route".into());
@@ -355,15 +356,15 @@ pub(crate) fn slider_fraction(name: &str, rect: me_ui::UiRect, [x, y]: [f32; 2])
     else { ((x - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0) }
 }
 
-pub(super) fn is_mixer_slider(name: &str) -> bool { name == low_pass::SLIDER || reverb::is_slider(name) || echo::is_slider(name) || compressor::is_slider(name) || name.starts_with("MixerFader_") }
+pub(super) fn is_mixer_slider(name: &str) -> bool { name == low_pass::SLIDER || reverb::is_slider(name) || echo::is_slider(name) || compressor::is_slider(name) || crate::audio_mixer_panel::sends::is_slider(name) || name.starts_with("MixerFader_") }
 
 pub(super) fn set_slider(name: &str, fraction: f32, state: &mut EditorState, app: &mut App) -> bool {
-    compressor::set_slider(name, fraction, state, app) || low_pass::set_slider(name, fraction, state, app) || reverb::set_slider(name, fraction, state, app) || echo::set_slider(name, fraction, state, app) || set_fader(name, fraction, state, app)
+    compressor::set_slider(name, fraction, state, app) || low_pass::set_slider(name, fraction, state, app) || reverb::set_slider(name, fraction, state, app) || echo::set_slider(name, fraction, state, app) || crate::audio_mixer_panel::sends::set_slider(name, fraction, state, app) || set_fader(name, fraction, state, app)
 }
 
 impl crate::controls::EditorInputController {
     pub(crate) fn begin_mixer_fader(&mut self, name: &str, rect: me_ui::UiRect, state: &mut EditorState, app: &mut App) -> bool {
-        if !low_pass::start_drag(name, state, app) && !reverb::start_drag(name, state, app) && !compressor::start_drag(name, state, app) && !echo::start_drag(name, state, app) && !start_fader(name, state, app) { return false; }
+        if !low_pass::start_drag(name, state, app) && !reverb::start_drag(name, state, app) && !compressor::start_drag(name, state, app) && !echo::start_drag(name, state, app) && !crate::audio_mixer_panel::sends::start_drag(name, state, app) && !start_fader(name, state, app) { return false; }
         let fraction = slider_fraction(name, rect, self.cursor_px);
         set_slider(name, fraction, state, app);
         self.active_drag = Some(crate::controls::ActiveDrag::Slider { id: name.into(), rect, thumb: None });
@@ -431,6 +432,7 @@ pub(super) fn key_with_clipboard(input: EditorKeyInput<'_>, ctrl: bool, shift: b
                 Some("route") => Some(format!("Btn_MixerRouteOut_{}", state.mixer.group.0)),
                 Some("snapshots" | "snapshot_tools") => Some("MixerSnapshotPick".into()),
                 Some(processing::SOURCE_MENU) => Some(processing::SOURCE.into()),
+                Some(crate::audio_mixer_panel::sends::MENU) => Some(crate::audio_mixer_panel::sends::ADD.into()),
                 _ => state.mixer.focus.take(),
             };
             state.mixer.reveal_focus = true;
@@ -445,6 +447,7 @@ pub(super) fn key_with_clipboard(input: EditorKeyInput<'_>, ctrl: bool, shift: b
             let stops: Vec<_> = order.iter().filter(|id| match state.mixer.menu.as_deref() {
                 Some("route") => id.starts_with("MixerParent_"),
                 Some(processing::SOURCE_MENU) => id.starts_with(processing::SOURCE_ITEM) || id.as_str() == processing::SOURCE,
+                Some(crate::audio_mixer_panel::sends::MENU) => id.starts_with(crate::audio_mixer_panel::sends::TARGET_PREFIX) || id.as_str() == crate::audio_mixer_panel::sends::ADD,
                 Some("snapshots") => id.starts_with("MixerSelectSnap_") || id.starts_with("Btn_MixerPreviewSnap_")
                     || matches!(id.as_str(), "Btn_MixerAddSnapshot" | "MixerSnapshotTools"),
                 _ => true,

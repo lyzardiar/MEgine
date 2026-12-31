@@ -55,7 +55,7 @@ pub(super) fn editable(state: &EditorState, app: &App) -> bool {
     !targets.is_empty() && targets.iter().all(|&entity| writable(state, entity) && app.world.get::<ParticleSystem3D>(entity).is_some())
 }
 
-pub(super) fn agreed<T: PartialEq>(values: &[Modules], read: impl Fn(&Modules) -> T) -> Option<T> {
+pub(super) fn agreed<V, T: PartialEq>(values: &[V], read: impl Fn(&V) -> T) -> Option<T> {
     let first = read(values.first()?);
     values.iter().skip(1).all(|value| read(value) == first).then_some(first)
 }

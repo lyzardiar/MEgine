@@ -37,6 +37,7 @@ mod joints_picker;
 mod joints_tests;
 #[cfg(test)]
 mod polygon_tests;
+mod sprite_outline;
 pub(crate) mod joints_gizmo;
 pub(crate) mod popup;
 pub(crate) mod relative;
@@ -107,6 +108,7 @@ pub(crate) struct PhysicsUi {
     connected_popup: Option<joints_picker::ConnectedBodyPopup>,
     composite_picker: Option<composite_picker::Picker>,
     composite_error: Option<(Entity, String)>,
+    sprite_outline_error: Option<(Entity, String)>,
     relative_binding_error: Option<(Entity, &'static str)>,
     relative_number_feedback: Option<(Entity, relative_form::Number, String, bool)>,
     buoyancy_number_feedback: Option<(Entity, buoyancy_effector::Number, &'static str, bool)>,
@@ -123,7 +125,7 @@ impl PhysicsUi {
 
 pub(crate) fn pointer_focus(name: &str, state: &mut EditorState) {
     if state.open_menu != OpenMenu::Composite2DPicker && !popup::area_popup_open(state) { state.physics_ui.keyboard_target = None; }
-    if material::is_control(name) || tile_collider::is_control(name) || composite::is_control(name) || name == interpolation::PICK || area_force::is_control(name) || surface_effector::is_control(name) || constant_force::is_control(name) || buoyancy_effector::is_control(name) || relative::is_control(name) {
+    if material::is_control(name) || tile_collider::is_control(name) || composite::is_control(name) || name == interpolation::PICK || name == sprite_outline::COMMAND || area_force::is_control(name) || surface_effector::is_control(name) || constant_force::is_control(name) || buoyancy_effector::is_control(name) || relative::is_control(name) {
         state.focus_panel = FocusPanel::Inspector;
         state.physics_ui.keyboard_target = Some(name.into());
     }
@@ -782,6 +784,10 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     if name == "P2EditVertices" {
         crate::polygon_vertices::toggle(state, app, e);
+        return true;
+    }
+    if name == sprite_outline::COMMAND {
+        sprite_outline::generate(state, app, e);
         return true;
     }
     let body = app.world.get::<RigidBody2D>(e).copied();

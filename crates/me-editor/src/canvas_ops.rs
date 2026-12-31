@@ -117,7 +117,9 @@ impl EditorState {
     pub(crate) fn select_scene_rect_tool(&mut self) {
         if !self.scene_is_2d {
             self.status_message = "Switch Scene to 2D to use the Rect Tool.".into();
-        } else if !crate::gizmo_drag::block_multi_transform_tool(self) {
+        } else if self.multi_selected() {
+            self.status_message = "Select one object to use the Rect Tool.".into();
+        } else {
             self.set_rect_tool(true);
         }
     }

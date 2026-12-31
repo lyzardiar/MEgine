@@ -247,6 +247,8 @@ fn fallback(field: Field, values: [f32; 2]) -> Option<String> {
 
 pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
     let form = Form { app, state, entity: Some(entity), width };
+    let collider = app.world.get::<Collider2D>(entity);
+    if collider.is_none() { build_sprite_outline(tree, &form, parent, entity, false); }
     if !super::has_physics(&app.world, entity) { return; }
     if state.is_playing {
         if super::surface_effector::get(&app.world, entity).is_some() {
@@ -259,7 +261,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     let body = app.world.get::<RigidBody2D>(entity);
     if let Some(rb) = body { build_body(tree, &form, parent, rb); }
     super::constant_force::build(tree, &form, parent, entity);
-    if let Some(co) = app.world.get::<Collider2D>(entity) { build_collider(tree, &form, parent, entity, co, body); }
+    if let Some(co) = collider { build_collider(tree, &form, parent, entity, co, body); }
     super::tile_collider::build(tree, &form, parent, entity);
     super::composite_form::build(tree, &form, parent, entity);
     super::joints_form::build(tree, &form, parent, entity);
@@ -323,6 +325,7 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     } else if let Some((_, message)) = collider_issue(form.app, entity, co) {
         form.message(tree, section, "P2ColliderIssue", message, pk::ERR);
     }
+    build_sprite_outline(tree, form, section, entity, true);
     form.number(tree, section, Field::Extents, "Half Extents");
     form.number(tree, section, Field::Radius, "Radius");
     if let ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. } = co.shape {
@@ -341,6 +344,26 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
         for (field, title) in [(Field::Friction, "Friction"), (Field::Restitution, "Bounciness"), (Field::Density, "Density")] {
             form.number(tree, section, field, title);
         }
+    }
+}
+
+fn build_sprite_outline(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity, replacing: bool) {
+    let Some(sprite) = form.app.world.get::<me_render::SpriteRenderer>(entity) else { return; };
+    let state = form.state;
+    let blocked = super::sprite_outline::blocked(state, &form.app.world, entity, sprite);
+    let title = if replacing { "Replace from Sprite" } else { "Add Sprite Outline" };
+    let id = if blocked.is_some() { "P2SpriteOutline::readonly" } else { super::sprite_outline::COMMAND };
+    let color = if blocked.is_some() { pk::MUTED } else { pk::TEXT };
+    let button = kit::text_btn(tree, state, id, None, title, false, 24.0, true, false, color);
+    if blocked.is_some() {
+        let style = tree.get(button).unwrap().style;
+        tree.set_style(button, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
+    }
+    tree.add_child(parent, button);
+    if let Some(message) = blocked {
+        form.message(tree, parent, "P2SpriteOutlineHint", message, pk::MUTED);
+    } else if let Some((_, message)) = state.physics_ui.sprite_outline_error.as_ref().filter(|(owner, _)| *owner == entity) {
+        form.message(tree, parent, "P2SpriteOutlineError", message, pk::ERR);
     }
 }
 

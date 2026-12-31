@@ -184,8 +184,8 @@ impl Editor {
         let path = self.root.join(PROJECT_AUDIO_MIXER_REL_PATH);
         self.command(SAVE)?;
         let modern = fs::read_to_string(&path).map_err(err)?;
-        require(modern.contains("schema_version: 6") && !modern.contains("echo:"), "saving empty slots must omit Echo")?;
-        let v3 = modern.replacen("schema_version: 6", "schema_version: 3", 1);
+        require(modern.contains("schema_version: 8") && !modern.contains("echo:"), "saving empty slots must omit Echo")?;
+        let v3 = modern.replacen("schema_version: 8", "schema_version: 3", 1);
         let legacy_group = self.state.mixer.group(group).cloned().ok_or("missing legacy group")?;
         fs::write(&path, &v3).map_err(err)?;
         self.command("MixerReload")?;
@@ -205,7 +205,7 @@ impl Editor {
         require(fs::read(&path).map_err(err)? == v3.as_bytes(), "author edits saved implicitly")?;
         self.command(SAVE)?;
         let saved = fs::read_to_string(&path).map_err(err)?;
-        require(saved.contains("schema_version: 6") && saved.contains("echo:"), "explicit save did not write the Echo insert")?;
+        require(saved.contains("schema_version: 8") && saved.contains("echo:"), "explicit save did not write the Echo insert")?;
         fs::write(self.output.join("echo-u04.saved.AudioMixer.ron"), &saved).map_err(err)?;
         self.command("MixerReload")?;
         self.select_echo_group(group)?;
@@ -227,14 +227,14 @@ impl Editor {
         self.command("MixerReload")?;
         self.command("MixerConfirmReload")?;
         require(!self.state.mixer.dirty(), "confirmed Reload did not load the valid external mixer")?;
-        let newer = saved.replacen("schema_version: 6", "schema_version: 999", 1);
+        let newer = saved.replacen("schema_version: 8", "schema_version: 999", 1);
         fs::write(&path, &newer).map_err(err)?;
         self.command("MixerReload")?;
         self.select_echo_group(SFX)?;
         let locked = self.echo_panel(200.0);
         self.check_echo_lock(&locked, false)?;
         require(self.command(SAVE).is_err() && fs::read(&path).map_err(err)? == newer.as_bytes(), "newer schema was writable")?;
-        Ok(json!({"v3_bytes_preserved": true, "saved_schema_version": 5, "saved_ron": "echo-u04.saved.AudioMixer.ron", "external_bytes_preserved": true, "newer_bytes_preserved": true}))
+        Ok(json!({"v3_bytes_preserved": true, "saved_schema_version": me_project::audio_mixer::AUDIO_MIXER_SCHEMA_VERSION, "saved_ron": "echo-u04.saved.AudioMixer.ron", "external_bytes_preserved": true, "newer_bytes_preserved": true}))
     }
 
     pub(super) fn echo_play(&mut self) -> Result<Value> {

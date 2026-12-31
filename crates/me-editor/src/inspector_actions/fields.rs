@@ -34,6 +34,9 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
             } else if current != Some(&maps) { app.world.entity_mut(e).insert(maps); }
         }
         Value::Sprite(v) => set!(me_render::SpriteRenderer, *v),
+        Value::Decal(v) => if let Some(mut live) = app.world.get_mut::<me_render::DecalProjector>(e) {
+            (live.opacity, live.fade_angle) = (v.opacity, v.fade_angle);
+        },
         Value::Image(v) => set!(me_scene::UiImage, *v),
         Value::LayoutElement(v) => set!(me_scene::UiLayoutElement, v),
         Value::LayoutGroup(v) => set!(me_scene::UiLayoutGroup, v),
@@ -230,6 +233,7 @@ struct Number {
 fn number(id: &str, duration: f32) -> Option<Number> {
     macro_rules! component {
         (Mesh) => { MeshRenderer };
+        (Decal) => { me_render::DecalProjector };
         (CanvasGroup) => { me_scene::CanvasGroup };
         (UiMask) => { me_scene::UiMask };
         (Slider) => { me_scene::UiSlider };
@@ -256,6 +260,8 @@ fn number(id: &str, duration: f32) -> Option<Number> {
         };
     }
     Some(match id {
+        "Slider_MultiDecalOpacity" => bind!(Decal, Decal.opacity, 0.0, 1.0),
+        "Slider_MultiDecalFadeAngle" => bind!(Decal, Decal.fade_angle, 0.0, 1.0),
         "Slider_MultiGroupAlpha" => bind!(CanvasGroup, CanvasGroup.alpha, 0.0, 1.0),
         "Slider_MultiMaskCutoff" => bind!(UiMask, UiMask.alpha_cutoff, 0.0, 1.0),
         "Multi_SliderMin" => bind!(Standard(Control::Slider), Slider.min_value, -f32::MAX, f32::MAX),
@@ -336,6 +342,7 @@ pub(crate) fn read(state: &EditorState, app: &App, field: &str) -> Option<f32> {
 pub(super) fn draft(state: &EditorState, app: &App, field: &str) -> Option<String> {
     if let Some(field) = super::light3d::shadow_number(field) { return super::light3d::shadow_draft(state, app, field); }
     let n = number(control(field), 0.0)?;
+    if n.kind == Kind::Decal && state.inspected_entities().len() < 2 { return None; }
     if n.kind == Kind::Standard(Control::Scrollbar) && !standard::selection::independent(state, app) { return None; }
     if distance(control(field)) && !distances_enabled(state, app) { return None; }
     if !material_inspector::active(state) && state.inspected_entities().iter().any(|&e| !super::multi_components::editable(state, e, n.kind) || !super::multi_components::exists(app, e, n.kind)) { return None; }
@@ -363,6 +370,7 @@ pub(super) fn apply_number(state: &mut EditorState, app: &mut App, field: &str, 
     let id = control(field);
     let duration = if id == "Slider_TlTime" { duration(state, app) } else { 0.0 };
     let Some(n) = number(id, duration) else { return false; };
+    if n.kind == Kind::Decal && state.inspected_entities().len() < 2 { return true; }
     if n.kind == Kind::Standard(Control::Scrollbar) && !standard::selection::independent(state, app) { return true; }
     if distance(id) && !distances_enabled(state, app) { return true; }
     let change = |value: &mut Value| {
@@ -372,7 +380,7 @@ pub(super) fn apply_number(state: &mut EditorState, app: &mut App, field: &str, 
         };
         let input = edit.resolve(current)?;
         if !fraction && current == input { return Some(()); }
-        if !fraction && (whole_number(id) && input.fract() != 0.0 || id == "Slider_MultiMaskCutoff" && !(0.0..=1.0).contains(&input)) { return None; }
+        if !fraction && (whole_number(id) && input.fract() != 0.0 || (id == "Slider_MultiMaskCutoff" || n.kind == Kind::Decal) && !(0.0..=1.0).contains(&input)) { return None; }
         if id == "Slider_MultiSliderValue" && let Value::Slider(slider) = value {
             slider.value = if fraction { standard::value_at(slider, input) } else { input };
             slider.normalize_values();
@@ -407,6 +415,7 @@ pub(super) fn apply_number(state: &mut EditorState, app: &mut App, field: &str, 
             }
             Value::Timeline(tl) => tl.time = tl.time.clamp(0.0, tl.duration.max(0.0)),
             Value::CanvasGroup(group) => *group = group.normalized(),
+            Value::Decal(decal) if !decal.is_valid() => return None,
             Value::Slider(slider) => slider.normalize_values(),
             _ => {}
         }

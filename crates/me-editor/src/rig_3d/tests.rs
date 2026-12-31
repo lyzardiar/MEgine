@@ -66,6 +66,40 @@ fn fixture() -> (me_project::StagingDir, EditorState, App, Entity, SerializedRig
 fn undo_len(app: &App) -> usize { app.world.resource::<TransactionLog>().undo_len() }
 
 #[test]
+fn aim_3d_inspector_preview_writes_only_the_extracted_palette() {
+    let (_stage, mut state, mut app, owner, _) = fixture();
+    assert!(commit(&mut state, &mut app, owner, SerializedRig3D::default(), "Clear fixture rig"));
+    app.tick_edit_only();
+    app.world.get_mut::<MeshRenderer>(owner).unwrap().mesh_id = 1;
+    let mut extract = me_ecs::Schedule::default();
+    extract.add_systems(me_render::extract::extract_scene_system);
+    extract.run(&mut app.world);
+    let history = undo_len(&app);
+    let pose = app.world.get::<SkinMatrices>(owner).unwrap().palette[0].cols;
+    assert!(sample(&state, &app, owner).is_none());
+
+    assert!(command("Rig3dAimJoint", &mut state, &mut app));
+    assert!(picker_entries(&state, &app, 640.0).is_some());
+    assert!(command("Rig3dChoice_Rig3dAimJoint_0", &mut state, &mut app));
+    for (id, value) in [("Rig3dAimTarget_0", "1"), ("Rig3dAimTarget_2", "0")] {
+        assert!(command(id, &mut state, &mut app));
+        state.numeric_draft = value.into();
+        assert!(finish_field(&mut state, &mut app, false));
+    }
+    let preview = sample(&state, &app, owner).unwrap().unwrap();
+    assert_ne!(preview.matrices.palette[0].cols, pose);
+    let scene = crate::viewport_scene::build_mesh_pick_scene(&app, &state, 1.0);
+    let draw = scene.draws.iter().find(|draw| draw.entity == owner).unwrap();
+    let [offset, count, ..] = draw.skin.unwrap().skin_info();
+    assert_eq!(count, 3);
+    assert_eq!(scene.skin_matrices[offset as usize].cols, preview.matrices.palette[0].cols);
+    assert_eq!(app.world.get::<SkinMatrices>(owner).unwrap().palette[0].cols, pose);
+    assert_eq!(undo_len(&app), history);
+    assert!(command("Rig3dRemoveAim", &mut state, &mut app));
+    assert!(sample(&state, &app, owner).is_none());
+}
+
+#[test]
 fn rig_3d_inspector_layout_and_field_interaction() {
     let (_stage, mut state, mut app, owner, config) = fixture();
     state.focus_panel = FocusPanel::Inspector;

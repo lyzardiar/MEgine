@@ -5,6 +5,8 @@ use me_ui::{UiStyle, UiTree, WidgetKind};
 use std::{fs, path::PathBuf, time::{Duration, Instant}};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
+mod sprite;
+
 fn put(root: &Path, name: &str, text: &str) -> PathBuf {
     let path = root.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -20,6 +22,119 @@ fn linked(path: &str) -> String {
         translation:(0.,0.,0.), rotation:(0.,0.,0.,1.), scale:(1.,1.,1.),
         prefab_link:Some((source:(path:"{path}"), instance_root_id:1, source_entity_id:7)),
     )])"#)
+}
+
+fn transfer_fixture() -> me_project::StagingDir {
+    let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/asset-transfer/ref-fixtures");
+    fs::create_dir_all(&scratch).unwrap();
+    me_project::StagingDir::new(&scratch.canonicalize().unwrap()).unwrap()
+}
+
+fn transfer(project: &Path, paths: &[&str]) -> Result<Vec<String>, String> {
+    let paths = paths.iter().map(|path| (*path).to_owned()).collect::<Vec<_>>();
+    std::thread::scope(|scope| std::thread::Builder::new().stack_size(16 << 20)
+        .spawn_scoped(scope, || transfer_paths(project, &paths)).unwrap().join().unwrap())
+}
+
+#[test]
+fn asset_transfer_walks_multiple_roots_and_guid_first_dependencies() {
+    let temp = transfer_fixture();
+    let root = temp.path();
+    let (scene, prefab, image) = ("assets/Scenes/Room.mscene.ron", "assets/Prefab/New.prefab.ron", "assets/Textures/Stone.png");
+    let (orm, emission) = ("assets/Textures/StoneOrm.png", "assets/Textures/StoneEmission.png");
+    let prefab_text = linked(scene).replace("prefab_link:", &format!(r#"mesh_textures:Some((base:Some((path:"{image}")), orm:Some((path:"{orm}")), emission:Some((path:"{emission}")))), prefab_link:"#));
+    let prefab_path = put(root, prefab, &prefab_text);
+    let guid = AssetMeta::read(&prefab_path, prefab, ImporterKind::Raw).unwrap().guid;
+    let stale = "assets/Old.prefab.ron";
+    put(root, stale, "broken outside closure");
+    put(root, image, "texture");
+    put(root, orm, "texture");
+    put(root, emission, "texture");
+    put(root, "assets/Notes/readme.txt", "text");
+    let scene_text = linked(stale).replace("source:(", &format!("source:(guid:Some({}),", ron::to_string(&guid).unwrap()));
+    put(root, scene, &scene_text);
+    assert_eq!(transfer(root, &["assets/Scenes", "assets/Notes", scene]).unwrap(),
+        ["assets/Notes/readme.txt", prefab, scene, image, emission, orm]);
+
+    fs::copy(AssetMeta::sidecar_path(&prefab_path), AssetMeta::sidecar_path(&root.join(stale))).unwrap();
+    assert!(transfer(root, &[prefab]).unwrap_err().contains("Duplicate GUID"));
+    assert!(transfer(root, &[scene]).unwrap_err().contains("Unresolved"));
+    fs::remove_file(AssetMeta::sidecar_path(&prefab_path)).unwrap();
+    fs::remove_file(AssetMeta::sidecar_path(&root.join(stale))).unwrap();
+    assert!(transfer(root, &[scene]).unwrap_err().contains("Unresolved"));
+    assert!(transfer(root, &[stale]).unwrap_err().contains(stale));
+    assert!(transfer(root, &["assets/Missing"]).unwrap_err().contains("Selected asset or folder is missing"));
+}
+
+#[test]
+fn asset_transfer_collects_glb_and_gltf_external_uris() {
+    let temp = transfer_fixture();
+    let root = temp.path();
+    let (gltf, glb) = ("assets/Models/Robot.gltf", "assets/Models/Robot.glb");
+    let json = r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"Robot.bin","byteLength":4},{"uri":"data:application/octet-stream;base64,AAAAAA==","byteLength":4}],"images":[{"uri":"../Textures/Robot%20Color.png"}]}"#;
+    put(root, gltf, json);
+    put(root, "assets/Models/Robot.bin", "data");
+    put(root, "assets/Textures/Robot Color.png", "pixels");
+    let mut chunk = json.as_bytes().to_vec();
+    chunk.resize(chunk.len().next_multiple_of(4), b' ');
+    let mut bytes = b"glTF".to_vec();
+    for value in [2, 20 + chunk.len() as u32, chunk.len() as u32] { bytes.extend_from_slice(&value.to_le_bytes()); }
+    bytes.extend_from_slice(b"JSON");
+    bytes.extend_from_slice(&chunk);
+    fs::write(put(root, glb, ""), bytes).unwrap();
+    assert_eq!(transfer(root, &[glb, gltf]).unwrap(),
+        ["assets/Models/Robot.bin", glb, gltf, "assets/Textures/Robot Color.png"]);
+    fs::write(root.join(gltf), json.replace("../Textures/", "../../Textures/")).unwrap();
+    assert!(transfer(root, &[gltf]).unwrap_err().contains("escapes assets/"));
+}
+
+#[test]
+fn asset_transfer_includes_the_sprite_parts_skeleton() {
+    let temp = transfer_fixture();
+    let root = temp.path();
+    let (skeleton, library) = ("assets/Character.spriteskeleton.ron", "assets/Parts.spriteparts.ron");
+    let path = put(root, skeleton, "skeleton");
+    let guid = AssetMeta::read(&path, skeleton, ImporterKind::Raw).unwrap().guid;
+    let parts = me_asset::SpriteParts2DAsset {
+        version: 1, skeleton_guid: guid, skeleton_path: "assets/Old.spriteskeleton.ron".into(), next_category_id: 1, categories: Vec::new(),
+    };
+    put(root, library, &ron::to_string(&parts).unwrap());
+    assert_eq!(transfer(root, &[library]).unwrap(), [skeleton, library]);
+}
+
+#[test]
+fn asset_transfer_rejects_unscoped_legacy_material_textures() {
+    let temp = transfer_fixture();
+    let root = temp.path();
+    let material = "assets/Materials/Old.mmat";
+    put(root, material, r#"{"base_color_texture":"Assets/Textures/Color.png"}"#);
+    assert!(transfer(root, &[material]).unwrap_err().contains("pack-relative textures"));
+}
+
+#[test]
+fn asset_transfer_enforces_the_file_limit_for_whole_folders() {
+    let temp = transfer_fixture();
+    let root = temp.path();
+    put(root, "assets/Selection/A.txt", "a");
+    put(root, "assets/Selection/B.txt", "b");
+    let roots = ["assets/Selection".into(), "assets/Selection/A.txt".into()];
+    assert_eq!(super::transfer::collect(root, &roots, 2).unwrap().len(), 2);
+    assert!(super::transfer::collect(root, &roots, 1).unwrap_err().contains("exceeds 1 files"));
+}
+
+#[cfg(any(windows, unix))]
+#[test]
+fn asset_transfer_rejects_redirects_inside_active_folders() {
+    let temp = transfer_fixture();
+    let root = temp.path();
+    put(root, "outside/Data.txt", "outside");
+    put(root, "assets/Selection/A.txt", "a");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("outside/Data.txt"), root.join("assets/Selection/Redirect.txt")).unwrap();
+    #[cfg(windows)]
+    crate::asset_db::transfer::junction(root, r"assets\Selection\Redirect", "outside");
+    assert_eq!(transfer(root, &["assets/Selection/A.txt"]).unwrap(), ["assets/Selection/A.txt"]);
+    assert!(transfer(root, &["assets/Selection"]).unwrap_err().contains("Redirected asset path"));
 }
 
 fn fixture() -> (me_project::StagingDir, EditorState, App) {

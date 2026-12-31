@@ -19,6 +19,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
     crate::inspector_graphic_effects::build_shared(tree, app, state, content, state.inspected_entities());
     let folded = |id| state.canvas_fields_folded.contains(id);
     let targets = state.inspected_entities();
+    let decal_fold = crate::inspector_decal::FOLD;
     for (kind, fold, menu, closed, icon, tint) in [
         (Kind::Sprite, "Fold_Sprite", "CompMenu_Sprite", folded("Fold_Sprite"), ic::IMAGE, pk::IC_IMAGE),
         (Kind::UiImage, "Fold_UiImage", "CompMenu_UiImage", folded("Fold_UiImage"), ic::IMAGE, pk::IC_UI_WIDGET),
@@ -29,6 +30,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         (Kind::UiMask, mask::FOLD, mask::MENU, folded(mask::FOLD), mask::SCAN, pk::INFO),
         (Kind::MeshFilter, "Fold_MeshFilter", "CompMenu_MeshFilter", state.fold_mesh_filter, ic::HEXAGON, pk::IC_MESH),
         (Kind::MeshRenderer, "Fold_Mesh", "CompMenu_MeshRenderer", state.fold_mesh, ic::LAYERS, pk::IC_MODEL),
+        (Kind::Decal, decal_fold, "", folded(decal_fold), ic::LAYERS, pk::IC_IMAGE),
         (Kind::Material, "Fold_Material", "CompMenu_Material", state.fold_material, ic::CIRCLE, pk::PINK),
         (Kind::DirectionalLight, "Fold_DirLight", "CompMenu_DirLight", state.fold_directional_light, ic::SUN, pk::IC_LIGHT),
         (Kind::PointLight, "Fold_PointLight", "CompMenu_PointLight", state.fold_point_light, ic::LIGHTBULB, pk::IC_LIGHT),
@@ -87,8 +89,12 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         if kind == Kind::UiMask { form.slider(tree, "Slider_MultiMaskCutoff", "Alpha Cutoff"); }
         form.properties(tree, kind);
     }
+    crate::inspector_render_layers_3d::build_selection(tree, app, state, content);
     crate::inspector_components::physics_3d::advanced::build_controller(tree, app, state, content, width);
-    crate::inspector_particle_3d::build_advanced(tree, app, state, content, width);
+    crate::inspector_particle_3d::build_shared(tree, app, state, content, width);
+    crate::inspector_lod_group::build_shared(tree, app, state, content, width);
+    crate::inspector_tilemap::build_shared(tree, app, state, content, width);
+    super::script::build_shared(tree, app, state, content, width);
 }
 
 #[derive(Clone, Copy)]
@@ -202,6 +208,21 @@ impl Form<'_> {
                 if self.enabled { self.picker(tree, "MaterialPickBtn", "Element 0", Some("Copy from..."), OpenMenu::MaterialPick); }
                 let mode = header::common(state, app, |a, e| a.world.get::<MeshRenderer>(e).unwrap().cast_shadows);
                 self.picker(tree, "ShadowModePickBtn", "Cast Shadows", mode.map(|v| v.label()), OpenMenu::ShadowModePick);
+            }
+            Kind::Decal => {
+                use crate::inspector_decal::{albedo_text, size_text};
+                use me_render::DecalProjector;
+                let size = header::common(state, app, |app, e| app.world.get::<DecalProjector>(e).unwrap().size);
+                summary(tree, sec, "MultiDecalSize", "Box Size", size.map(size_text));
+                let albedo = header::common(state, app, |app, e| {
+                    let decal = app.world.get::<DecalProjector>(e).unwrap();
+                    albedo_text(&decal.albedo_path, decal.albedo_tex)
+                });
+                summary(tree, sec, "MultiDecalAlbedo", "Albedo", albedo);
+                slider(tree, "Slider_MultiDecalOpacity", "Opacity");
+                slider(tree, "Slider_MultiDecalFadeAngle", "Angle Fade");
+                let order = header::common(state, app, |app, e| app.world.get::<DecalProjector>(e).unwrap().sort_order);
+                summary(tree, sec, "MultiDecalOrder", "Sort Order", order.map(|value| value.to_string()));
             }
             Kind::Material => {
                 let shader = header::common(state, app, |a, e| a.world.get::<MeshRenderer>(e).unwrap().shading_model);

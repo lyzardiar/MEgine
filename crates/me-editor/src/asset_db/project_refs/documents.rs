@@ -127,6 +127,28 @@ fn variant(text: &str, emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32)
                 "name" | "tag" => incomplete |= raw.into_rust::<String>().is_err(),
                 "active" | "is_static" => incomplete |= raw.into_rust::<bool>().is_err(),
                 "layer" => incomplete |= raw.into_rust::<u8>().is_err(),
+                "mesh" => {
+                    use me_scene::{MeshTextureRefs, format::SerializedMeshRenderer, skinning_3d::StaticMesh3D};
+                    if let Ok((_, model, maps)) = raw.into_rust::<(SerializedMeshRenderer, Option<StaticMesh3D>, MeshTextureRefs)>() {
+                        if let Some(model) = model { report(model.model_guid, &model.model_path, 0); }
+                        super::records::visit_mesh_textures(&maps, &mut |_, guid, path, slice| report(guid, path, slice));
+                    } else if let Ok((_, model)) = raw.into_rust::<(SerializedMeshRenderer, StaticMesh3D)>() {
+                        report(model.model_guid, &model.model_path, 0);
+                    } else {
+                        incomplete |= raw.into_rust::<SerializedMeshRenderer>().is_err();
+                    }
+                }
+                "mesh.albedo_tex" | "mesh.normal_tex" | "mesh.orm_tex" | "mesh.emissive_tex" => {
+                    if let Ok(texture) = raw.into_rust::<me_scene::MeshTextureRef>() {
+                        report(texture.guid, &texture.path, 0);
+                    } else {
+                        incomplete |= raw.into_rust::<u32>().is_err();
+                    }
+                }
+                "decal_projector.albedo_path" => match raw.into_rust::<String>() {
+                    Ok(path) => report(None, &path, 0),
+                    Err(_) => incomplete = true,
+                },
                 "sprite.sprite" | "ui_image.sprite" | "particle_system_2d.sprite" | "particle_system_3d.sprite"
                 | "sprite_shape_2d.fill_sprite" | "sprite_shape_2d.edge_sprite" => {
                     match raw.into_rust::<(Option<AssetGuid>, String, u32)>() {

@@ -14,10 +14,11 @@ pub(crate) use preview::preview_state;
 #[cfg(test)]
 mod tests;
 
-const ADD: [Kind; 17] = [
+const ADD: [Kind; 23] = [
     Kind::Uv, Kind::U, Kind::V, Kind::Float(0.5), Kind::Color([0.8, 0.3, 0.15]), Kind::Rgb,
     Kind::Add, Kind::Multiply, Kind::AddRgb, Kind::MultiplyRgb, Kind::Scale, Kind::Mix,
     Kind::Sample(Slot::Albedo), Kind::Channel(Channel::R), Kind::Time, Kind::Sin, Kind::Vec2,
+    Kind::TilingAndOffset, Kind::OneMinus, Kind::Saturate, Kind::Subtract, Kind::ValueNoise, Kind::Fresnel,
 ];
 const SLOTS: [Slot; 4] = [Slot::Albedo, Slot::Normal, Slot::Orm, Slot::Emissive];
 const CHANNELS: [Channel; 3] = [Channel::R, Channel::G, Channel::B];

@@ -173,9 +173,9 @@ pub(crate) fn lifecycle(app: &mut App, action: Lifecycle) {
 }
 
 pub(crate) fn is_audio(path: &Path) -> bool {
-    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("wav") || ext.eq_ignore_ascii_case("ogg"))
+    me_asset::cooker::audio::AudioSourceKind::from_path(path).is_some()
 }
 
 pub(crate) fn unsupported(path: &Path) -> bool {
-    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "mp3" | "flac" | "m4a" | "aac" | "opus" | "wma" | "aiff" | "caf"))
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "m4a" | "opus" | "wma" | "aiff" | "caf"))
 }

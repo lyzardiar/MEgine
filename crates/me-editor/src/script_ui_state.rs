@@ -40,6 +40,7 @@ pub(crate) struct Draft {
 #[derive(PartialEq, Eq)]
 pub(crate) enum DraftTarget {
     Field(FieldTarget),
+    SharedField(super::script_actions::shared::Target),
     ExecutionPriority(Entity, u32),
 }
 
@@ -62,6 +63,7 @@ pub(crate) struct Popup {
     pub entity: Entity,
     pub slot: u32,
     pub field: Option<FieldTarget>,
+    pub(super) shared_field: Option<super::script_actions::shared::Target>,
     pub query: String,
     pub scroll: usize,
     pub selected: usize,

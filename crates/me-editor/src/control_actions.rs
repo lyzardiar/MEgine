@@ -91,6 +91,7 @@ pub fn click_asset(
     if changed { audio::importer::inspect(state, app, &path); state.insp_scroll = 0.0; }
     if is_dir {
         state.selected_asset = None;
+        state.texture_inspector.invalidate_changed_target(state);
         state.open_folder(path.clone());
         if dbl {
             toggle_dir(state, path);
@@ -137,6 +138,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     if state.selected_asset.as_ref() != Some(&path) { state.sprite_normal_preview = Default::default(); }
     state.selected_asset = Some(path);
     state.project_sprite_slice = 0;
+    state.texture_inspector.invalidate_changed_target(state);
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {

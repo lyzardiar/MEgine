@@ -1,6 +1,6 @@
 //! Stable joint tracks, editing commands and compact authoring controls.
 use crate::{inspector_anim2d::{button, field, short, CYAN}, inspector_skin2d::pose_values, menu_engine::{MenuEntry, item, item_ex, submenu}, state::EditorState, theme_ext::pk, timeline_2d_actions::{self as tl, KeySelection}};
-use me_anim::{AnimationClip2D, TrackKind2D, TrackProperty2D, TrackValue2D, shortest_angle_delta_deg, anim2d::Track2D};
+use me_anim::{AnimationClip2D, TrackKind2D, TrackProperty2D, TrackValue2D, anim2d::Track2D};
 use me_app::App;
 use me_asset::{Joint2DDef, JointPose2D};
 use me_ecs::{Entity, World};
@@ -236,7 +236,7 @@ pub(crate) fn set_value(pose: &mut JointPose2D, index: usize, v: f32) {
     match index { 0 | 1 => pose.translation[index] = v, 2 => pose.rotation_deg = v, 3 | 4 => pose.scale[index - 3] = v, _ => {} }
 }
 
-pub(crate) fn channel(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, track: &Track2D, id: u32, group: usize, [y, w, headers, lane]: [f32; 4]) {
+pub(crate) fn channel(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, id: u32, group: usize, [y, w, headers, lane]: [f32; 4]) {
     use crate::timeline_2d_panel::{bar, block, text};
     let row = bar(tree, parent, &format!("Tl2dBoneChannel_{}_{}_{group}", track.slot, id), y, w);
     let rotation = if headers >= 260.0 { "Rotation Z · Shortest Arc" } else { "Rotation Z" };
@@ -252,35 +252,7 @@ pub(crate) fn channel(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, 
     };
     text(tree, row, "Tl2dBoneChannel::value", &format!("{name}  {values}"), pk::MUTED, Some(headers - 8.0));
     if state.anim2d.curves {
-        let graph = block(tree, row, "Tl2dBoneChannel::curve", [headers, 0.0, lane, 24.0], pk::CLEAR);
-        curves(tree, graph, clip, track, lane, Some(group));
-    }
-}
-
-pub(crate) fn curves(tree: &mut UiTree, parent: UiNodeId, clip: &AnimationClip2D, track: &Track2D, width: f32, group: Option<usize>) {
-    use crate::timeline_2d_panel::block;
-    let n = (width / 4.0).ceil().clamp(2.0, 180.0) as usize;
-    let mut previous = None;
-    let mut angle = 0.0;
-    let points: Vec<_> = (0..=n).map_while(|i| {
-        let t = f64::from(clip.duration_ticks) * i as f64 / n as f64;
-        let TrackValue2D::BonePose2D(p) = track.kind.sample_at_tick(t)? else { return None };
-        let mut v = pose_values(p);
-        angle = previous.map_or(v[2], |old| angle + shortest_angle_delta_deg(old, v[2]));
-        previous = Some(v[2]);
-        v[2] = angle;
-        Some(v)
-    }).collect();
-    let range = match group { Some(0) => 0..2, Some(1) => 2..3, Some(2) => 3..5, _ => 0..5 };
-    for (i, color) in range.map(|i| (i, [pk::AXIS_X, pk::AXIS_Y, pk::INFO, pk::AXIS_X, pk::AXIS_Y][i])) {
-        let (lo, hi) = points.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(f64::from(p[i])), hi.max(f64::from(p[i]))));
-        let y = |v: f32| if hi - lo > 1e-6 { 20.0 - (18.0 * (f64::from(v) - lo) / (hi - lo)) as f32 } else { 12.0 };
-        for (step, pair) in points.windows(2).enumerate() {
-            let dx = width / n as f32;
-            let x = step as f32 * dx;
-            let (a, b) = (y(pair[0][i]), y(pair[1][i]));
-            block(tree, parent, &format!("Tl2dBoneCurve::line_{i}_{step}"), [x, a, dx, 1.0], color);
-            if (b - a).abs() > 0.5 { block(tree, parent, &format!("Tl2dBoneCurve::join_{i}_{step}"), [x + dx, a.min(b), 1.0, (b - a).abs()], color); }
-        }
+        let graph = block(tree, row, &format!("Tl2dCurveBone_{index}_{group}"), [headers, 0.0, lane, 24.0], pk::CLEAR);
+        crate::timeline_2d_panel::draw_curves(tree, graph, state, clip, index, track, lane, Some(group), true);
     }
 }

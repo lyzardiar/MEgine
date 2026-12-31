@@ -48,7 +48,7 @@ pub(super) fn build(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app:
         let rotation = tl.rotation_keys.iter().map(|k| (k.0, 16.0, pk::INFO));
         let scale = tl.scale_keys.iter().map(|k| (k.0, 25.0, pk::OK));
         for (k, (t, y, color)) in position.chain(rotation).chain(scale).enumerate() {
-            if t > tl.duration.min(dur) { continue; }
+            if !crate::timeline_curves::key_visible(t, tl.duration.min(dur)) { continue; }
             let x = (t / dur * width - 2.5).clamp(0.0, width - 5.0);
             let key = tree.spawn(format!("{id}::key{k}"), WidgetKind::Panel, UiStyle {
                 width: Some(5.0), height: Some(6.0), corner_radius: 1.5, absolute_pos: Some([x, y]),

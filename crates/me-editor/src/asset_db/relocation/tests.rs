@@ -44,28 +44,30 @@ fn folder_move_and_f2_rename_remap_authored_mesh_texture_hints() {
     let references = MeshTextureRefs {
         base: Some(MeshTextureRef { guid: Some(meta.guid), path: state.rel_path(&base) }),
         normal: Some(MeshTextureRef { guid: None, path: state.rel_path(&normal) }),
+        orm: Some(MeshTextureRef { guid: Some(meta.guid), path: state.rel_path(&base) }),
         ..Default::default()
     };
     let archived = app.world.spawn((LocalTransform::IDENTITY, me_scene::SceneName("Archived".into()), MeshRenderer::default(), references.clone())).id();
     state.select_entity(Some(archived), &mut app);
     state.delete_selected(&mut app);
     assert!(app.world.get_entity(archived).is_err());
-    let owner = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), references)).id();
+    let owner = app.world.spawn((LocalTransform::IDENTITY, me_scene::SceneName("Owner".into()), MeshRenderer::default(), references)).id();
     let unrelated = MeshTextureRefs {
         base: Some(MeshTextureRef { guid: Some(me_base::AssetGuid::from_hash(b"foreign")), path: state.rel_path(&base) }),
         normal: Some(MeshTextureRef { guid: None, path: "assets/OldOther/normal.png".into() }),
+        orm: Some(MeshTextureRef { guid: None, path: "assets/New/normal.png".into() }),
         ..Default::default()
     };
     let other = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), unrelated.clone())).id();
     state.custom_textures.push(("assets/Old/map.png".into(), 5, false));
     state.scene_dirty = false;
-    assert!(move_asset(&mut state, &source, &target, true).unwrap());
-    refresh_live(&mut state, &mut app, &source, &target, true);
+    assert!(move_asset_with_history(&mut state, &mut app, &source, &target, true, "Move Asset").unwrap());
     assert!(state.scene_dirty);
     assert_eq!(state.custom_textures[0].0, "assets/New/map.png");
     let refs = app.world.get::<MeshTextureRefs>(owner).unwrap();
     assert_eq!(refs.get(false).unwrap().path, "assets/New/map.png");
     assert_eq!(refs.get(false).unwrap().guid, Some(meta.guid));
+    assert_eq!(refs.orm.as_ref().unwrap().path, "assets/New/map.png");
     assert_eq!(refs.get(true).unwrap().path, "assets/New/normal.png");
     assert!(refs.get(true).unwrap().guid.is_none());
     assert_eq!(app.world.get::<MeshTextureRefs>(other), Some(&unrelated));
@@ -82,20 +84,40 @@ fn folder_move_and_f2_rename_remap_authored_mesh_texture_hints() {
     assert_eq!(refs.get(false).unwrap().path, "assets/New/renamed.png");
     assert_eq!(refs.get(false).unwrap().guid, Some(meta.guid));
     assert_eq!(refs.get(true).unwrap().path, "assets/New/normal.png");
+    assert_eq!(refs.orm.as_ref().unwrap().path, "assets/New/renamed.png");
     let log = app.world.resource::<TransactionLog>();
-    assert_eq!((log.undo_len(), log.redo_len()), (1, 0));
+    assert_eq!((log.undo_len(), log.redo_len()), (3, 0));
+
+    // A later scene transaction can give this owner a new ECS handle.
+    state.select_entity(Some(owner), &mut app);
+    state.delete_selected(&mut app);
+    assert_eq!(state.undo(&mut app).as_deref(), Some("delete_entity"));
+    let mut query = app.world.query::<(Entity, &me_scene::SceneName)>();
+    let owner = query.iter(&app.world).find(|(_, name)| name.0 == "Owner").unwrap().0;
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Rename Asset"));
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&target.join("map.png"))).unwrap(), original_meta);
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Move Asset"));
+    let refs = app.world.get::<MeshTextureRefs>(owner).unwrap();
+    assert_eq!(refs.get(true).unwrap().path, "assets/Old/normal.png");
+    assert_eq!(refs.orm.as_ref().unwrap().path, "assets/Old/map.png");
+    assert_eq!(app.world.get::<MeshTextureRefs>(other), Some(&unrelated));
+    assert_eq!(state.custom_textures[0].0, "assets/Old/map.png");
     assert_eq!(state.undo(&mut app).as_deref(), Some("delete_entity"));
     let mut query = app.world.query::<(&me_scene::SceneName, &MeshTextureRefs)>();
     let (_, archived) = query.iter(&app.world).find(|(name, _)| name.0 == "Archived").unwrap();
     let archived_base = archived.get(false).unwrap();
     assert_eq!(archived_base.path, "assets/Old/map.png");
     let index = me_asset::mesh_texture::Index::scan(&state.project_root).unwrap();
-    assert_eq!(index.resolve(archived_base.guid, &archived_base.path).unwrap().path, "assets/New/renamed.png");
-    let archived_normal = archived.get(true).unwrap();
-    assert!(index.resolve(archived_normal.guid, &archived_normal.path).is_err());
+    assert_eq!(index.resolve(archived_base.guid, &archived_base.path).unwrap().path, "assets/Old/map.png");
     assert_eq!(state.redo(&mut app).as_deref(), Some("delete_entity"));
+    assert_eq!(state.redo(&mut app).as_deref(), Some("Move Asset"));
+    assert_eq!(state.redo(&mut app).as_deref(), Some("Rename Asset"));
+    assert_eq!(app.world.get::<MeshTextureRefs>(owner).unwrap().orm.as_ref().unwrap().path, "assets/New/renamed.png");
+    assert_eq!(app.world.get::<MeshTextureRefs>(other), Some(&unrelated));
     assert!(renamed.is_file());
 }
+
+mod history;
 
 #[test]
 fn open_prefab_source_blocks_project_moves_and_stale_delete_without_changing_undo() {
@@ -440,6 +462,7 @@ fn drag_to_folder(replace: bool) {
         assert_eq!(fs::read(&source).unwrap(), b"asset bytes");
         assert_eq!(fs::read(AssetMeta::sidecar_path(&source)).unwrap(), b"foreign metadata");
         assert!(!destination.exists() && !AssetMeta::sidecar_path(&destination).exists());
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
         return;
     }
     assert_eq!(state.selected_asset, Some(destination.clone()));
@@ -449,6 +472,11 @@ fn drag_to_folder(replace: bool) {
         b"original metadata"
     );
     assert!(!source.exists());
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Move Asset"));
+    assert_eq!(state.selected_asset.as_ref(), Some(&source));
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&source)).unwrap(), b"original metadata");
+    assert_eq!(state.redo(&mut app).as_deref(), Some("Move Asset"));
+    assert_eq!(state.selected_asset.as_ref(), Some(&destination));
 }
 
 #[test]
@@ -464,11 +492,24 @@ fn moving_the_open_scene_keeps_its_disk_revision_and_detects_later_edits() {
     let folder = from.parent().unwrap();
     let dest = state.assets_root.join("RenamedScenes");
     let path = dest.join(from.file_name().unwrap());
-    assert!(move_asset(&mut state, folder, &dest, true).unwrap());
+    let scene_cursor = app.world.resource::<TransactionLog>().last_scene_undo_id();
+    assert!(move_asset_with_history(&mut state, &mut app, folder, &dest, true, "Move Asset").unwrap());
     assert_eq!(state.active_scene_path, Some(path.clone()));
     assert_eq!(state.scene_document.opened_scene_title, Some((path.clone(), title)));
     assert_eq!(state.scene_document.scene_disk_revision, Some((path.clone(), revision)));
     assert_eq!(state.scene_document.recent_scenes.paths, vec![path.clone()]);
+    assert!(!state.scene_dirty);
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Move Asset"));
+    assert_eq!(state.active_scene_path.as_ref(), Some(&from));
+    assert!(!state.scene_dirty);
+    assert_eq!(state.redo(&mut app).as_deref(), Some("Move Asset"));
+    assert_eq!(state.active_scene_path.as_ref(), Some(&path));
+    assert!(!state.scene_dirty);
+    assert_eq!(app.world.resource::<TransactionLog>().last_scene_undo_id(), scene_cursor);
+    state.spawn_gameobject("empty", None, &mut app);
+    assert!(state.scene_dirty);
+    assert!(state.undo(&mut app).is_some());
+    assert!(!state.scene_dirty);
     state.spawn_gameobject("empty", None, &mut app);
     let mut external = fs::read(&path).unwrap();
     external.extend_from_slice(b" // External change");

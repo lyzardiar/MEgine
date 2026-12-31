@@ -29,10 +29,14 @@ fn has_any_entity<T: me_ecs::bevy_ecs::prelude::Component>(world: &me_ecs::World
 }
 use me_ui::{DockTab, DockWorkspace};
 
+mod play_keep;
+
 #[derive(Default)]
 pub(crate) struct PlayRestoreState {
     pub(crate) edit_snapshot: Option<(PlayWorldSnapshot, std::collections::HashMap<u64, u64>)>,
     pub(crate) edit_transactions: Option<TransactionLog>,
+    edit_physics_layers: Option<me_physics::PhysicsLayerMatrix>,
+    keep_edits: Vec<(u64, Vec<play_keep::Edit>)>,
     pub(crate) pre_play_dirty: bool,
     pub(crate) pre_play_insp_scroll: f32,
     pub(crate) pre_play_viewport_tab: Option<ViewportTab>,
@@ -157,6 +161,10 @@ impl EditorState {
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
         if self.console_auto_clear.play { self.clear_console(); }
+        let physics_layers = match me_scene::load_project_physics_layers(&self.project_root) {
+            Ok(layers) => layers,
+            Err(error) => { self.log("ERR", error.to_string()); return 0.0; }
+        };
         if let Err(error) = me_project::creator_scripts::compile_if_enabled(&self.project_root) {
             self.log("ERR", error.to_string());
             return 0.0;
@@ -219,6 +227,8 @@ impl EditorState {
         crate::physics_material_2d::refresh(self, app);
         crate::scene_recovery::write_before_play(self, app);
         let (snapshot, authored_ids) = PlayWorldSnapshot::capture_with_runtime_ids(&mut app.world, "EditWorldBackup");
+        self.play_restore.edit_physics_layers = app.world.remove_resource::<me_physics::PhysicsLayerMatrix>();
+        app.world.insert_resource(physics_layers);
         reset_physics_2d(&mut app.world, snapshot.physics_2d);
         reset_physics_3d(&mut app.world, snapshot.physics_3d);
         me_scene::ragdoll_3d::clear_ragdoll_3d_runtime(&mut app.world);
@@ -284,6 +294,7 @@ impl EditorState {
         self.skin2d.brush.cancel();
         self.selections.current = crate::selection::Selection::single(self.selected);
         self.is_playing = true; self.nav.link = Default::default();
+        self.texture_inspector.invalidate_changed_target(self);
         crate::localization_preview::install(self, &mut app.world);
         self.set_play_paused(false);
         app.world.insert_resource(self.particle_pause_2d.clone());
@@ -399,7 +410,11 @@ impl EditorState {
         crate::inspector_skin2d::swap::observe(self, app);
         self.log("INFO", format!("Stepped 1 frame ({:.2} ms, step #{})", step_dt * 1000.0, self.play_step_count));
     }
-    pub fn exit_play_mode(&mut self, app: &mut App) -> f64 {
+    pub fn exit_play_mode(&mut self, app: &mut App) -> f64 { self.stop_play_mode(app, false) }
+
+    pub(crate) fn exit_play_mode_keeping_changes(&mut self, app: &mut App) -> f64 { self.stop_play_mode(app, true) }
+
+    fn stop_play_mode(&mut self, app: &mut App, keep_changes: bool) -> f64 {
         crate::inspector_sorting_group::actions::cancel(self, app);
         crate::inspector_2d::adaptive::cancel(self);
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
@@ -437,6 +452,10 @@ impl EditorState {
         app.world.resource_mut::<Time>().reset();
         crate::tile_anim_scene_preview::reset_runtime(app);
         crate::script_ui::end_session(self, app);
+        let keep_edits = std::mem::take(&mut self.play_restore.keep_edits);
+        let runtime_transactions = app.world.remove_resource::<TransactionLog>();
+        app.world.remove_resource::<me_physics::PhysicsLayerMatrix>();
+        if let Some(layers) = self.play_restore.edit_physics_layers.take() { app.world.insert_resource(layers); }
         let id_map = self
             .play_restore.edit_snapshot
             .take()
@@ -447,10 +466,9 @@ impl EditorState {
             .unwrap_or_else(|| { reset_physics_worlds(app); Default::default() });
         me_scene::ragdoll_3d::clear_ragdoll_3d_runtime(&mut app.world);
         me_scene::rebind_navmesh_editor_surface_3d(&mut app.world);
-        if let Some(mut transactions) = self.play_restore.edit_transactions.take() {
-            transactions.rebind_scene_entities(&id_map);
-            app.world.insert_resource(transactions);
-        }
+        let mut transactions = self.play_restore.edit_transactions.take().unwrap_or_default();
+        transactions.rebind_scene_entities(&id_map);
+        app.world.insert_resource(transactions);
         if let Some(subtree) = &mut self.copied_entity { subtree.rebind_scene_entities(&id_map); }
         let restored_camera = self.play_restore.pre_play_game_camera.take().and_then(|camera| id_map.get(&camera.to_bits()).copied());
         crate::game_input::camera::set(&mut app.world, restored_camera);
@@ -521,6 +539,7 @@ impl EditorState {
         self.particle_preview.reset_clock();
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.log("INFO", format!("Exited Play Mode & restored ({ms:.2} ms)"));
+        if keep_changes && let Some(runtime) = runtime_transactions { play_keep::apply(self, app, keep_edits, &runtime, &id_map); }
         ms
     }
     pub fn commit_tx(&mut self, app: &mut App, batch: TransactionBatch) -> Option<Vec<Entity>> {
@@ -531,12 +550,19 @@ impl EditorState {
             | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. })) { return None; }
         crate::controls::scene_2d_gizmo_input::cancel_transaction_previews(self, app);
         let label = batch.label.clone();
+        let keep = self.play_restore.edit_snapshot.as_ref().filter(|_| self.is_playing)
+            .map(|(_, authored)| play_keep::capture(&app.world, &batch.ops, authored)).unwrap_or_default();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
+        let discarded: std::collections::HashSet<_> = if self.is_playing && log.redo_len() > 0 {
+            log.redo_labels().into_iter().map(|(id, _)| id).collect()
+        } else { Default::default() };
         let res = crate::physics_2d::relative::apply(&mut log, &mut app.world, batch, self.is_playing);
         app.world.insert_resource(log);
         match res {
             Ok((tx_id, spawned)) if tx_id == me_scene::transaction::NOOP_TRANSACTION_ID => Some(spawned),
             Ok((tx_id, spawned)) => {
+                if !discarded.is_empty() { self.play_restore.keep_edits.retain(|(id, _)| !discarded.contains(id)); }
+                if !keep.is_empty() { self.play_restore.keep_edits.push((tx_id, keep)); }
                 self.scene_dirty = true;
                 self.sync_after_scene_edit(app);
                 self.log("INFO", format!("Applied `{label}` (tx #{tx_id})"));
@@ -566,6 +592,9 @@ impl EditorState {
         crate::inspector_particle_2d::cancel_module_drafts(self);
         if history::cancel_preview(self, app) || !redo && self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
+        if let Some((id, movement, targets)) = app.world.get_resource::<TransactionLog>()?.editor_history::<crate::asset_db::relocation::ProjectMove>(redo) {
+            return movement.replay(self, app, id, targets, redo);
+        }
         let effectors = crate::physics_2d::EffectorPresence::capture(self, app);
         let mut log = app.world.remove_resource::<TransactionLog>()?;
         let result = if redo {

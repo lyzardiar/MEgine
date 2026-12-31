@@ -8,6 +8,13 @@ use me_scene::LocalizedTextBinding;
 use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{collections::BTreeSet, path::{Path, PathBuf}};
 
+#[path = "localization_table_ui_csv.rs"]
+mod csv;
+#[path = "localization_table_ui_plural.rs"]
+mod plural;
+#[path = "localization_table_ui_xliff.rs"]
+mod xliff;
+
 const SEARCH: &str = "LocTableSearchInput";
 const PAGE: usize = 4;
 
@@ -20,8 +27,10 @@ pub(crate) struct Inspector {
     search: String,
     locale: Option<String>,
     locale_source: Option<String>,
+    xliff: xliff::Languages,
     filter: usize,
     page: usize,
+    expanded_plurals: BTreeSet<(u64, String)>,
     pending_leave: Option<crate::project_panel::hit::Deferred>,
     revision: Option<u64>,
 }
@@ -75,6 +84,7 @@ fn edited_table(state: &EditorState, author: &Table) -> Table {
         let (comment, focused) = actions::field_value(state, &format!("LocEntryCommentInput_{}", entry.entry_id), &entry.comment);
         if focused { entry.comment = comment.to_owned(); }
         if let Some((_, locale, text)) = actions::translation_field(state).filter(|(id, _, _)| *id == entry.entry_id) { entry.translations.insert(locale.into(), text.into()); }
+        plural::apply_live_edit(state, entry);
     }
     value
 }
@@ -87,6 +97,13 @@ fn params(value: &str) -> Result<BTreeSet<String>, usize> {
 
 fn translation<'a>(entry: &'a StringTableEntry, locale: &str) -> &'a str { entry.translations.get(locale).map_or("", String::as_str) }
 
+fn table_locales<'a>(app: &'a App, table: &'a Table) -> Vec<&'a str> {
+    let mut locales: Vec<_> = actions::catalog(&app.world).map_or_else(|| vec!["en-US"], |catalog| catalog.settings.supported_locales.iter().map(String::as_str).collect());
+    let extra: BTreeSet<_> = table.entries.iter().flat_map(|entry| entry.translations.keys().map(String::as_str)).filter(|tag| !locales.contains(tag)).collect();
+    locales.extend(extra);
+    locales
+}
+
 fn matching<'a>(state: &EditorState, inspector: &Inspector, table: &'a Table, default: &str, locale: &str) -> Vec<&'a StringTableEntry> {
     let (query, _) = actions::field_value(state, SEARCH, &inspector.search);
     let query = query.to_lowercase();
@@ -95,7 +112,7 @@ fn matching<'a>(state: &EditorState, inspector: &Inspector, table: &'a Table, de
         let key = format!("{} #{} {} {}", entry.key, entry.entry_id, translation(entry, default), translation(entry, locale)).to_lowercase();
         query.split_whitespace().all(|term| key.contains(term)) && match inspector.filter {
             1 => translation(entry, locale).is_empty(),
-            2 => !valid_entry_key(&entry.key) || entry.translations.values().any(|value| params(value).is_err()),
+            2 => !valid_entry_key(&entry.key) || entry.translations.values().any(|value| params(value).is_err()) || plural::has_syntax_error(entry),
             3 => params(translation(entry, locale)).ok() != params(translation(entry, default)).ok(),
             _ => true,
         }
@@ -126,7 +143,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     let error = table.clone().normalized().err();
     let catalog = actions::catalog(&app.world);
     let default = catalog.map_or("en-US", |catalog| catalog.settings.default_locale.as_str());
-    let locale = inspector.locale.as_deref().unwrap_or_else(|| actions::locale(&app.world));
+    let locales = table_locales(app, &table);
+    let locale = inspector.locale.as_deref().filter(|tag| locales.contains(tag)).unwrap_or_else(|| actions::locale(&app.world));
     let mut rows = matching(state, &inspector, &table, default, locale);
     let page = inspector.reveal.and_then(|id| rows.iter().position(|entry| entry.entry_id == id)).map_or(inspector.page, |index| {
         let page = index / PAGE;
@@ -152,6 +170,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     tree.add_child(heading, history);
     ui::button(tree, state, history, "LocTableUndoBtn", "Undo", pk::TEXT, editable && !draft.undo.is_empty());
     ui::button(tree, state, history, "LocTableRedoBtn", "Redo", pk::TEXT, editable && !draft.redo.is_empty());
+    csv::toolbar(tree, state, heading, error.is_none());
+    xliff::toolbar(tree, app, state, &inspector, heading, &table, error.is_none());
     if let Some(error) = error.as_ref() { ui::label(tree, heading, "LocTableHeader::validation", &error.to_string(), pk::ERR); }
     if let Some(error) = inspector.error.as_deref() { ui::label(tree, heading, "LocTableHeader::error", error, pk::ERR); }
     if inspector.pending_leave.is_some() {
@@ -179,12 +199,12 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     let content = tree.spawn("InspectorContent", WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, -state.insp_scroll]), width: Some(width), padding: 8.0, gap: 3.0, direction: FlexDir::Column, ..Default::default() });
     tree.add_child(root, body);
     tree.add_child(body, content);
-    for entry in rows.into_iter().skip(page * PAGE).take(PAGE) { entry_card(tree, app, state, content, &table, entry, default, locale, inspector.reveal == Some(entry.entry_id)); }
+    for entry in rows.into_iter().skip(page * PAGE).take(PAGE) { entry_card(tree, app, state, content, &table, entry, default, locale, inspector.reveal == Some(entry.entry_id), &inspector.expanded_plurals); }
     inspector.page = page;
     root
 }
 
-fn entry_card(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, table: &Table, entry: &StringTableEntry, default: &str, locale: &str, highlight: bool) {
+fn entry_card(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, table: &Table, entry: &StringTableEntry, default: &str, locale: &str, highlight: bool, expanded_plurals: &BTreeSet<(u64, String)>) {
     let id = entry.entry_id;
     let card = ui::column(tree, parent, &format!("LocEntry_{id}"), if highlight { pk::SEL } else { pk::INPUT });
     let editable = !state.is_playing;
@@ -225,6 +245,7 @@ fn entry_card(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
                 if !names.is_empty() { ui::label(tree, card, &format!("LocEntry_{id}::{language}Params"), &names.into_iter().map(|name| format!("{{{name}}}")).collect::<Vec<_>>().join(" "), ui::CYAN); }
             }
         }
+        plural::render_section(tree, state, card, entry, language, expanded_plurals, editable);
     }
 }
 
@@ -234,6 +255,7 @@ pub(crate) fn field(id: &str, value: &str, state: &mut EditorState) {
     if state.is_playing { return; }
     let Some(draft) = &mut inspector.draft else { return; };
     if id == "LocTableNameInput" { draft.edit(|table| table.table_name = value.into()); return; }
+    if plural::apply_field(id, value, draft) { return; }
     for prefix in ["LocEntryKeyInput_", "LocEntryCommentInput_", "LocEntryValueInput_"] {
         let Some(suffix) = id.strip_prefix(prefix) else { continue; };
         let (entry, locale) = suffix.split_once('_').unwrap_or((suffix, ""));
@@ -251,6 +273,7 @@ pub(crate) fn field(id: &str, value: &str, state: &mut EditorState) {
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !active(state) { return false; }
+    if csv::command(id, state, app) || xliff::command(id, state, app) { return true; }
     if id == SEARCH {
         let value = state.localization_authoring.table.get_mut().search.clone();
         actions::focus_field(state, id, value);
@@ -259,10 +282,13 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     let inspector = state.localization_authoring.table.get_mut();
     match id {
         "Drop_LocTableFilter" => { inspector.filter = (inspector.filter + 1) % 4; inspector.reveal = None; inspector.page = 0; }
-        "Drop_LocTableLocaleCol" => if let Some(catalog) = actions::catalog(&app.world) {
-            let locales = &catalog.settings.supported_locales;
+        "Drop_LocTableLocaleCol" => if let Some(draft) = &inspector.draft {
+            let locales = table_locales(app, &draft.author);
             let current = inspector.locale.as_deref().unwrap_or_else(|| actions::locale(&app.world));
-            if !locales.is_empty() { let index = locales.iter().position(|tag| tag == current).unwrap_or(0); inspector.locale = Some(locales[(index + 1) % locales.len()].clone()); }
+            if !locales.is_empty() {
+                let next = locales.iter().position(|tag| *tag == current).map_or(0, |index| (index + 1) % locales.len());
+                inspector.locale = Some(locales[next].into());
+            }
         },
         "LocTablePrevBtn" => { inspector.page = inspector.page.saturating_sub(1); inspector.reveal = None; state.insp_scroll = 0.0; }
         "LocTableNextBtn" => { inspector.page += 1; inspector.reveal = None; state.insp_scroll = 0.0; }
@@ -292,6 +318,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         }
         "LocTableUndoBtn" | "LocTableRedoBtn" if !state.is_playing => if let Some(draft) = &mut inspector.draft { draft.history(id == "LocTableRedoBtn"); },
         _ => {
+            if plural::toggle_command(id, &mut inspector.expanded_plurals) { return true; }
             if let Some(entry_id) = id.strip_prefix("Btn_LocEntryFindUsages_").and_then(|id| id.parse::<u64>().ok()) { find_usages(state, app, entry_id); return true; }
             if state.is_playing { return false; }
             if let Some(entry_id) = id.strip_prefix("Btn_LocEntryDelete_").and_then(|id| id.parse::<u64>().ok()) {
@@ -305,12 +332,12 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
                 actions::select_field(state, id, name);
                 return true;
             }
-            let value = draft.author.entries.iter().find_map(|entry| {
+            let value = plural::input_value(id, draft).or_else(|| draft.author.entries.iter().find_map(|entry| {
                 let entry_id = entry.entry_id;
                 if id == format!("LocEntryKeyInput_{entry_id}") { return Some(entry.key.clone()); }
                 if id == format!("LocEntryCommentInput_{entry_id}") { return Some(entry.comment.clone()); }
                 id.strip_prefix(&format!("LocEntryValueInput_{entry_id}_")).map(|locale| translation(entry, locale).to_owned())
-            });
+            }));
             let Some(value) = value else { return false; };
             actions::focus_field(state, id, value);
         }

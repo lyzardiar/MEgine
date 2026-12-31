@@ -10,6 +10,8 @@ pub(crate) const BUTTON: &str = "ProjectFavoritesBtn";
 const ADD: &str = "ProjectFavoriteFolder";
 pub(crate) const ADD_SELECTED: &str = "ProjectFavoriteSelectedFolder";
 const SAVE_SEARCH: &str = "ProjectFavoriteSearch";
+const REIMPORT_ALL: &str = "AssetReimportAllBtn";
+const EDIT_LABELS: &str = "ProjEditLabels";
 const OPEN: &str = "Fav_User_";
 const REMOVE: &str = "ProjectFavoriteRemove_";
 const FILE: &str = "ProjectFavorites.ron";
@@ -191,10 +193,18 @@ pub(crate) fn remap_folder(state: &mut EditorState, from: &Path, to: &Path) {
     }
 }
 
+fn labels_entry(state: &EditorState) -> MenuEntry {
+    let enabled = !state.is_playing && !state.is_paused && !state.asset_refresh.running() && state.project_sprite_slice == 0
+        && state.selected_asset.as_ref().is_some_and(|path| path.is_file()) && !super::selection::has_foreign_target(state);
+    item_ex(EDIT_LABELS, Some(ic::TAG), "Edit Asset Labels…", "l:ui", enabled, false)
+}
+
 pub(crate) fn entries(state: &EditorState) -> Vec<MenuEntry> {
     let mut items = vec![
         item_ex(ADD, Some(ic::FOLDER), "Favorite Current Folder", "", true, false),
         item_ex(SAVE_SEARCH, Some(ic::SEARCH), "Save Current Search", "", Search::current(state).active(), false),
+        labels_entry(state),
+        item_ex(REIMPORT_ALL, Some(ic::ROTATE_CW), "Reimport All", "", state.can_reimport_all(), false),
     ];
     if !state.project_bookmarks.entries.is_empty() {
         items.push(MenuEntry::Separator);
@@ -226,6 +236,7 @@ pub(super) fn prepare_context(state: &mut EditorState) {
 pub(crate) fn context_entry(state: &EditorState) -> Option<MenuEntry> {
     if state.open_menu != OpenMenu::ProjectContext { return None; }
     if super::selection::is_multi(state) { return Some(super::batch::menu(state)); }
+    if state.selected_asset.as_ref().is_some_and(|path| path.is_file()) { return Some(labels_entry(state)); }
     let available = state.project_bookmarks.folder_context.as_ref()?.folder.is_some();
     let reason = if available { "" } else { "Folder identity unavailable" };
     Some(item_ex(ADD_SELECTED, Some(ic::STAR), "Favorite Folder", reason, available, false))
@@ -300,6 +311,16 @@ pub(crate) fn activate(id: &str, state: &mut EditorState, _app: &mut App) {
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if super::batch::command(id, state, app) { return true; }
+    if matches!(id, REIMPORT_ALL | EDIT_LABELS | "ProjApplyLabels") {
+        crate::keyboard::finish_text_focus(state, app);
+        state.close_menus();
+        state.focus_panel = FocusPanel::Project;
+        if id == REIMPORT_ALL { state.request_reimport_all(app); }
+        if id == EDIT_LABELS && let Err(error) = crate::asset_db::labels::begin(state) {
+            state.log("WARN", format!("Cannot edit asset labels: {error}"));
+        }
+        return true;
+    }
     if is_activation(id) {
         crate::control_actions::route_dynamic_click(id, false, state, app, None);
         return true;

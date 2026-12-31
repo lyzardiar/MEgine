@@ -4,7 +4,6 @@ use crate::selection::Selection;
 use crate::state::{EditorState, FocusPanel, audio};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_render::GizmoMode;
 use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::collections::HashSet;
 
@@ -116,14 +115,7 @@ impl EditorState {
     fn apply_multi_selection_view_defaults(&mut self) {
         if self.multi_selected() {
             self.set_rect_tool(false);
-            self.apply_2d_multi_selection_gizmo();
             self.status_message = format!("{} GameObjects selected", self.selected_entities().len());
-        }
-    }
-
-    pub(crate) fn apply_2d_multi_selection_gizmo(&mut self) {
-        if self.scene_is_2d && self.multi_selected() && matches!(self.gizmo_mode, GizmoMode::Rotate | GizmoMode::Scale) {
-            self.gizmo_mode = GizmoMode::Translate;
         }
     }
 

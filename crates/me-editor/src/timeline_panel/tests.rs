@@ -125,6 +125,28 @@ fn multi_ruler_drag_pauses_both_lanes_and_loop_wraps_only_the_shared_clock() {
 }
 
 #[test]
+fn timeline_shorter_duration_hides_keys_without_discarding_them() {
+    let (mut app, mut state, a, _) = scene();
+    let build = |app: &App, state: &EditorState| {
+        let mut tree = UiTree::new();
+        let root = build_timeline_body(&mut tree, app, state, 720.0, 290.0);
+        tree.set_root(root);
+        tree.compute_layout(720.0, 290.0);
+        tree
+    };
+    for view in ["TlView_Dopesheet", "TlView_Curves"] {
+        command(&mut state, &mut app, view);
+        let tree = build(&app, &state);
+        let boundary = find_rect(&tree, "TlKey_0_1").unwrap();
+        assert_eq!(hover_name(&tree, boundary.x + boundary.width * 0.5, boundary.y + boundary.height * 0.5), "TlKey_0_1");
+        assert!(find_rect(&tree, "TlKey_0_2").is_none());
+        assert_eq!(app.world.get::<TimelinePlayer>(a).unwrap().translation_keys[2], (3.0, Vec3::X * 99.0));
+    }
+    app.world.get_mut::<TimelinePlayer>(a).unwrap().duration = 3.0;
+    assert!(find_rect(&build(&app, &state), "TlKey_0_2").is_some());
+}
+
+#[test]
 fn stale_bindings_rebuild_without_retargeting_and_owner_loss_ends_preview() {
     std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
         let (mut app, mut state, a, b) = scene();

@@ -128,6 +128,7 @@ fn choose(state: &mut EditorState, app: &mut App, mode: GameAspect) {
 }
 
 pub(crate) fn menu_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if super::safe_area::command(id, state, app) { return true; }
     let mode = match id {
         "Aspect_Free" => GameAspect::Free,
         "Aspect_16x9" => GameAspect::Ratio16x9,

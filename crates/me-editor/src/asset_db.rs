@@ -9,6 +9,7 @@ use me_base::{AssetGuid, Vec3};
 use me_ecs::Entity;
 pub(crate) mod scene_refs;
 pub(crate) mod project_refs;
+pub(crate) mod transfer;
 use me_render::{MeshRenderer, SceneRenderer};
 use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, SceneName, prefab_instance::RegisteredPrefabSource};
 use me_scene::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument};
@@ -17,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod project_results;
+pub(crate) mod labels;
+mod reimport;
 pub(crate) use project_results::{Items as ProjectItems, ProjectResults};
 
 pub(crate) mod creation;
@@ -304,11 +307,24 @@ impl EditorState {
         crate::name_edit::begin(self, FocusedInput::ProjectRename);
     }
 
-    /// Commit inline F2 through the same paired move used by Project drag and drop.
+    /// Rename one asset as part of an operation that maintains its own history.
     pub fn commit_asset_rename(&mut self) -> bool {
+        self.commit_asset_rename_inner(None)
+    }
+
+    pub(crate) fn commit_asset_rename_with_history(&mut self, app: &mut App) -> bool {
+        self.commit_asset_rename_inner(Some(app))
+    }
+
+    fn commit_asset_rename_inner(&mut self, app: Option<&mut App>) -> bool {
         self.focused_input = FocusedInput::None;
-        let Some(source) = self.rename_asset_path.take() else { return false };
         let original = self.rename_asset_source.take();
+        let Some(source) = self.rename_asset_path.take() else {
+            if let Some(original) = original && let Err(error) = labels::save(self, original) {
+                self.log("ERR", format!("Could not save asset labels: {error}"));
+            }
+            return false;
+        };
         if self.project_sprite_slice != 0 || self.selected_asset.as_ref() != Some(&source) { return false; }
         if !original.is_some_and(|original| original.current(self, &source)) {
             self.log("WARN", "Asset or metadata changed on disk. Rename cancelled.");
@@ -322,12 +338,15 @@ impl EditorState {
             .and_then(|name| {
                 let target = source.with_file_name(name);
                 if typed { creation::data_asset::validate_rename(self, &source, &target)?; }
-                let changed = relocation::move_asset(self, &source, &target, folder)?;
+                let changed = if let Some(app) = app {
+                    relocation::move_asset_with_history(self, app, &source, &target, folder, "Rename Asset")?
+                } else {
+                    relocation::move_asset(self, &source, &target, folder)?
+                };
                 Ok((target, changed))
             });
         match result {
             Ok((path, true)) => {
-                self.material_assets.renamed(&source, &path);
                 self.log("INFO", format!("Renamed asset to '{}'", self.asset_rel(&path)));
                 true
             }

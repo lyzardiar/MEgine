@@ -104,6 +104,7 @@ pub(crate) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], 
         overlay.navmesh_gizmo = None;
         overlay.nav_agent_gizmo = None;
         overlay.camera_frame = None;
+        overlay.script_lines = Default::default();
         overlay.camera_frustum = None;
     }
     if id == 0 && let Some(plan) = lod && let Some(camera) = plan.frame_camera() {

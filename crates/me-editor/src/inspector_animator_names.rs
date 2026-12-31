@@ -119,6 +119,7 @@ fn parameter_refs(ctrl: &mut AnimatorController, mut visit: impl FnMut(&mut Stri
         for node in states {
             if let Some(tree) = &mut node.blend_tree_1d { visit(&mut tree.parameter); }
             if let Some(tree) = &mut node.blend_tree_2d_directional { visit(&mut tree.parameter_x); visit(&mut tree.parameter_y); }
+            if let Some(tree) = &mut node.blend_tree_2d_cartesian { visit(&mut tree.parameter_x); visit(&mut tree.parameter_y); }
             match node.blend_tree_3d.as_deref_mut() {
                 Some(BlendTree3D::Linear(tree)) => visit(&mut tree.parameter),
                 Some(BlendTree3D::Directional(tree)) => { visit(&mut tree.parameter_x); visit(&mut tree.parameter_y); }

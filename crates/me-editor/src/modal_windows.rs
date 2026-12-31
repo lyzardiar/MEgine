@@ -17,17 +17,18 @@ mod project_settings_tests;
 
 const MODAL_HDR_H: f32 = 38.0;
 
-pub(crate) fn poll(state: &mut EditorState, window: Option<&std::sync::Arc<winit::window::Window>>) {
+pub(crate) fn poll(state: &mut EditorState, app: &mut App, window: Option<&std::sync::Arc<winit::window::Window>>) {
     let native = window.map(std::sync::Arc::as_ref);
     crate::player_build::poll(state, native);
     crate::extensions::poll(state, native);
     crate::package_preview::poll(state, window.map(crate::NativeEditorRunner::background_redraw));
+    crate::asset_db::transfer::poll(state, app, window.map(crate::NativeEditorRunner::background_redraw));
     crate::menus::creator_import::poll(state);
 }
 
 /// Confirmation dialogs own pointer, keyboard and IME input until the user decides.
 pub(crate) fn blocks_workspace(state: &EditorState) -> bool {
-    matches!(state.active_modal, ActiveModal::AssetDelete | ActiveModal::AssetReferences | ActiveModal::AssetPackages | ActiveModal::SceneOpen | ActiveModal::SceneSaveAs | ActiveModal::SceneRecovery | ActiveModal::GameResolution | ActiveModal::LayoutProfiles | ActiveModal::Extensions) || crate::scene_leave::blocking(state)
+    matches!(state.active_modal, ActiveModal::AssetDelete | ActiveModal::AssetReferences | ActiveModal::AssetPackages | ActiveModal::AssetTransfer | ActiveModal::QuickSearch | ActiveModal::SceneOpen | ActiveModal::SceneSaveAs | ActiveModal::SceneRecovery | ActiveModal::GameResolution | ActiveModal::GameSafeArea | ActiveModal::LayoutProfiles | ActiveModal::Extensions) || crate::scene_leave::blocking(state)
 }
 
 pub(crate) fn confirm_command(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) {
@@ -35,12 +36,18 @@ pub(crate) fn confirm_command(id: &str, state: &mut EditorState, app: &mut App, 
         crate::asset_db::project_refs::command(id, state, app);
     } else if state.active_modal == ActiveModal::AssetPackages {
         crate::package_preview::command(id, state);
+    } else if state.active_modal == ActiveModal::AssetTransfer {
+        crate::asset_db::transfer::command(id, state);
     } else if state.active_modal == ActiveModal::LayoutProfiles {
         crate::state::game_layout::profiles::command(id, state, app);
     } else if state.active_modal == ActiveModal::Extensions {
         crate::extensions::command(id, state, app);
     } else if state.active_modal == ActiveModal::GameResolution {
         crate::game_input::resolution::command(id, state, app);
+    } else if state.active_modal == ActiveModal::GameSafeArea {
+        crate::game_input::safe_area::modal_command(id, state, app);
+    } else if state.active_modal == ActiveModal::QuickSearch {
+        crate::quick_search::command(id, state, app, renderer);
     } else if state.active_modal == ActiveModal::SceneOpen {
         crate::scene_document::open_recent::command(id, state, app, renderer);
     } else if state.active_modal == ActiveModal::SceneSaveAs {
@@ -86,8 +93,11 @@ pub fn attach_active_modal(
         ActiveModal::SpriteDraftLeave => ("Unsaved Sprite Changes", ic::SETTINGS, 460.0f32, 260.0f32),
         ActiveModal::LayoutProfiles => ("Manage Layouts", ic::COLUMNS_2, 520.0, 276.0),
         ActiveModal::AssetPackages => ("Asset Packages", ic::PACKAGE, 610.0, 430.0),
+        ActiveModal::AssetTransfer => (crate::asset_db::transfer::title(state), ic::PACKAGE, 640.0, 458.0),
         ActiveModal::Extensions => ("Extensions", ic::PACKAGE, 460.0, crate::extensions::height(state)),
         ActiveModal::GameResolution => ("Custom Game Resolution", ic::SETTINGS, 372.0, 226.0),
+        ActiveModal::GameSafeArea => ("Custom Safe Area", ic::MAXIMIZE_2, 330.0, 220.0),
+        ActiveModal::QuickSearch => ("Quick Search", ic::SEARCH, 620.0, 316.0),
         ActiveModal::SceneOpen => ("Open Scene", ic::FOLDER_OPEN, 540.0f32, 278.0f32),
         ActiveModal::SceneSaveAs => ("Save Scene As", ic::SAVE, 510.0f32, if state.scene_document.legacy_scene_source.is_some() { 342.0 } else { 282.0 }),
         ActiveModal::SceneRecovery => ("Recover Unsaved Scene", ic::HISTORY, 520.0, 282.0),
@@ -95,14 +105,18 @@ pub fn attach_active_modal(
         ActiveModal::AudioMixerLeave => ("Unsaved Mixer Changes", ic::MUSIC, 460.0f32, 260.0f32),
         ActiveModal::None => return,
     };
-    let (mw, mh, mx, my) = if matches!(state.active_modal, ActiveModal::AssetPackages | ActiveModal::Extensions) {
+    let (mw, mh, mx, my) = if matches!(state.active_modal, ActiveModal::AssetPackages | ActiveModal::AssetTransfer | ActiveModal::Extensions) {
         let mw = mw.min((win_w - 16.0).max(0.0));
         let mh = mh.min((win_h - 16.0).max(0.0));
         (mw, mh, (win_w - mw) * 0.5, (win_h - mh) * 0.5)
     } else {
         let mw = mw.min((win_w - 40.0).max(320.0));
+        let project_settings = state.active_modal == ActiveModal::ProjectSettings;
         let mh = mh.min((win_h - 60.0).max(260.0));
-        (mw, mh, ((win_w - mw) * 0.5).max(16.0), ((win_h - mh) * 0.5).max(44.0))
+        let mh = if project_settings { mh.min(win_h.max(0.0)) } else { mh };
+        let my = ((win_h - mh) * 0.5).max(44.0);
+        let my = if project_settings { my.min((win_h - mh).max(0.0)) } else { my };
+        (mw, mh, ((win_w - mw) * 0.5).max(16.0), my)
     };
 
     let dlg = tree.spawn(
@@ -151,8 +165,11 @@ pub fn attach_active_modal(
         ActiveModal::SpriteDraftLeave => crate::sprite_draft_leave::build(tree, dlg, state, mw),
         ActiveModal::LayoutProfiles => crate::state::game_layout::profiles::build(tree, dlg, state, mw),
         ActiveModal::AssetPackages => crate::package_preview::draw(tree, dlg, state, mw, body_h),
+        ActiveModal::AssetTransfer => crate::asset_db::transfer::draw(tree, dlg, state, mw, body_h),
         ActiveModal::Extensions => crate::extensions::build(tree, dlg, state, mw, body_h),
         ActiveModal::GameResolution => crate::game_input::resolution::build(tree, dlg, state, app, mw),
+        ActiveModal::GameSafeArea => crate::game_input::safe_area::build(tree, dlg, state, app, mw),
+        ActiveModal::QuickSearch => crate::quick_search::build(tree, dlg, state, mw),
         ActiveModal::SceneOpen => crate::scene_document::open_recent::build(tree, dlg, state, mw),
         ActiveModal::SceneSaveAs => crate::scene_document::save_as::build(tree, dlg, state, mw),
         ActiveModal::SceneRecovery => crate::scene_recovery::build(tree, dlg, state, mw),
@@ -165,7 +182,8 @@ pub fn attach_active_modal(
     tree.add_child(root, backdrop);
 }
 
-pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 10] = [
+pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 11] = [
+    ("SettingsCat_Player", ic::MONITOR_UP, "Player", SettingsCategory::Player),
     ("SettingsCat_Quality", ic::SPARKLES, "Quality (URP)", SettingsCategory::QualityUrp),
     ("SettingsCat_Physics", ic::PACKAGE, "Physics", SettingsCategory::Physics),
     ("SettingsCat_TextFonts", '\u{e197}', "Text & Fonts", SettingsCategory::TextFonts),
@@ -180,13 +198,15 @@ pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 10] = [
 
 fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &EditorState, mw: f32, h: f32) {
     let input_wide = state.settings_category == SettingsCategory::InputActions && mw >= 560.0;
-    let nav_h = if input_wide { 66.0 } else { h };
+    let columns = if mw >= 680.0 { 6 } else { 4 };
+    let rows = SETTINGS_NAV.len().div_ceil(columns) as f32;
+    let nav_h = if input_wide { 4.0 + rows * 31.0 } else { h };
     let split = tree.spawn(
         "SettingsSplit",
         WidgetKind::Panel,
         UiStyle { direction: if input_wide { FlexDir::Column } else { FlexDir::Row }, width: Some(mw), height: Some(h), gap: 0.0, flex_shrink: 0.0, ..Default::default() },
     );
-    let nav_w = 166.0f32;
+    let nav_w = if matches!(state.settings_category, SettingsCategory::Player | SettingsCategory::Physics) { (mw - 236.0).clamp(84.0, 166.0) } else { 166.0 };
     let nav = tree.spawn(
         "SettingsNav",
         WidgetKind::Panel,
@@ -196,8 +216,8 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
     let nav_item_h = if input_wide { 28.0 } else { ((nav_h - 20.0 - (nav_count - 1.0) * 3.0) / nav_count).min(28.0) };
     let mut nav_row = nav;
     for (index, (id, glyph, lbl, cat)) in SETTINGS_NAV.into_iter().enumerate() {
-        if input_wide && index % 5 == 0 {
-            nav_row = kit::row(tree, format!("SettingsNav::row_{}", index / 5), 28.0, 3.0, [0.0, 0.0]);
+        if input_wide && index % columns == 0 {
+            nav_row = kit::row(tree, format!("SettingsNav::row_{}", index / columns), 28.0, 3.0, [0.0, 0.0]);
             tree.add_child(nav, nav_row);
         }
         let active = state.settings_category == cat;
@@ -207,10 +227,10 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
             UiStyle {
                 direction: FlexDir::Row,
-                width: input_wide.then_some((mw - 28.0) / 5.0),
+                width: input_wide.then_some((mw - 16.0 - (columns - 1) as f32 * 3.0) / columns as f32),
                 height: Some(nav_item_h),
-                gap: 8.0,
-                pad: Some([10.0, 0.0, 8.0, 0.0]),
+                gap: if input_wide { 4.0 } else { 8.0 },
+                pad: Some(if input_wide { [6.0, 0.0, 4.0, 0.0] } else { [10.0, 0.0, 8.0, 0.0] }),
                 corner_radius: 5.0,
                 border_width: if active || focused { 1.0 } else { 0.0 },
                 border_color: if focused { pk::PINK } else { pk::SEL_BORDER },
@@ -238,7 +258,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             direction: FlexDir::Column,
             width: Some(if input_wide { mw } else { (mw - nav_w - 1.0).max(180.0) }),
             height: Some(if input_wide { h - nav_h - 1.0 } else { h }),
-            gap: if state.settings_category == SettingsCategory::Editor && h < 270.0 { 4.0 } else { 10.0 },
+            gap: if matches!(state.settings_category, SettingsCategory::Editor | SettingsCategory::Player) && h < 300.0 { 4.0 } else { 10.0 },
             pad: Some(if input_wide { [0.0, 0.0, 0.0, 0.0] } else { [18.0, 14.0, 18.0, 14.0] }),
             clip_children: true,
             flex_shrink: 0.0,
@@ -247,6 +267,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
     );
 
     match state.settings_category {
+        SettingsCategory::Player => crate::state::player_settings::build(tree, pane, state, mw - nav_w - 37.0, h - 28.0),
         SettingsCategory::InputActions => {
             use crate::state::input_actions_editor::{Surface, build};
             let (width, height) = if input_wide { (mw, h - nav_h - 1.0) } else { ((mw - nav_w - 37.0).max(144.0), h - 28.0) };
@@ -280,6 +301,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             let line = kit::hline(tree, "SettingsPhysics2D::separator");
             tree.add_child(content, line);
             crate::physics_2d::build_settings(tree, content, app, state, width);
+            crate::inspector_components::physics_3d::layers::build(tree, content, state, width);
         }
         SettingsCategory::Time => {
             let hdr = kit::text(tree, "SetTime::hdr", "Simulation Time & Fixed Timestep", 13.0, pk::HI, FontKind::SansSemibold, None);
@@ -318,6 +340,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
                 tree.add_child(pane, srow);
             }
             checkbox_row(tree, pane, "SnapToggleBtn", "Enable Grid Snap", state.snap_enabled);
+            checkbox_row(tree, pane, crate::state::snap_step::TOGGLE_VERTICES, "Snap to 2D Vertices", state.snap_vertices);
             checkbox_row(tree, pane, "ToggleGridBtn", "Show World Grid", state.show_grid);
             checkbox_row(tree, pane, "ToggleGizmosBtn", "Show Scene Gizmos", state.show_gizmos);
         }

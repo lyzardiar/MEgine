@@ -150,7 +150,7 @@ pub(crate) fn open_discarding_audio(path: PathBuf, state: &mut EditorState, app:
 
 fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
     // Repeated OS close requests must never replace the decision currently on screen.
-    if blocking(state) || matches!(state.active_modal, ActiveModal::SceneOpen | ActiveModal::SceneSaveAs | ActiveModal::SceneRecovery) { return; }
+    if blocking(state) || matches!(state.active_modal, ActiveModal::SceneOpen | ActiveModal::SceneSaveAs | ActiveModal::SceneRecovery | ActiveModal::AssetTransfer) { return; }
     let leaving_workspace = matches!(action, Action::Project(_) | Action::Exit);
     if leaving_workspace {
         state.input_actions.suspend_capture();

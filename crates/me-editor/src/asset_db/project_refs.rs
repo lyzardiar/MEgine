@@ -15,12 +15,16 @@ mod graph;
 mod media;
 mod records;
 pub(crate) mod slices;
+mod transfer;
 mod view;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use view::build;
+pub(crate) use transfer::transfer_paths;
 const PAGE: usize = 6;
+// Keep reference scans from decoding multiple saved documents simultaneously.
+static DECODER: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab { Owners, Dependencies, Issues }
@@ -88,10 +92,10 @@ fn launch(request: Request) -> Arc<Job> {
     let spawn = std::thread::Builder::new().name("project-reference-scan".into()).stack_size(16 << 20).spawn(move || {
         // Only one decoder holds a document at a time. Replacement requests own a
         // new output slot and cannot publish over one another.
-        static DECODER: Mutex<()> = Mutex::new(());
         let _gate = DECODER.lock().unwrap_or_else(|err| err.into_inner());
         if shared.progress.stopped() { return; }
-        let result = std::panic::catch_unwind(|| disk::scan(&request, &shared.progress))
+        use crate::profiler_cpu::workers::{Job as ProfileJob, measure};
+        let result = std::panic::catch_unwind(|| measure(ProfileJob::ProjectScan, || disk::scan(&request, &shared.progress)))
             .unwrap_or_else(|_| Err("A document could not be decoded. No files were changed.".into()));
         let _ = shared.output.set(result);
     });

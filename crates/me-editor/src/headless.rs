@@ -387,8 +387,10 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
                     (4.0, Vec3::ONE),
                 ],
                 curve_mode: me_anim::CurveInterpMode::Smooth,
+                key_curves: Default::default(),
             });
-            editor_state.tools.tl_selected_key = crate::tool_state::SelectedKeyframe::read(&editor_state, &app, 0, 1);
+            let selected = crate::tool_state::SelectedKeyframe::read(&editor_state, &app, 0, 1);
+            editor_state.tools.select_timeline_keys(selected.into_iter().collect(), None);
         }
     }
     if args.iter().any(|a| a == "--animator-demo") {

@@ -8,10 +8,13 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::state::snap_step::text(state, s) { return; }
     if crate::player_build::windows::text(state, s) { return; }
     if state.active_modal == ActiveModal::LayoutProfiles { crate::state::game_layout::profiles::insert(state, s); return; }
+    if state.active_modal == ActiveModal::QuickSearch { crate::quick_search::insert(state, s); return; }
     if state.active_modal == ActiveModal::SceneOpen { crate::scene_document::open_recent::insert(state, s); return; }
     if state.active_modal == ActiveModal::SceneSaveAs { crate::scene_document::save_as::insert(state, s); return; }
+    if state.active_modal == ActiveModal::AssetTransfer { crate::asset_db::transfer::insert(state, s); return; }
     if crate::modal_windows::blocks_workspace(state) { return; }
     if crate::state::tag_layers::insert(state, s) { return; }
+    if crate::state::player_settings::insert(state, s) { return; }
     if crate::inspector_panel::data_asset::text(state, s) || crate::physics_material_2d::asset::text(state, s) { return; }
     if crate::component_search::text(state, s) || crate::name_edit::insert(state, s) { return; }
     if crate::external_project_ui::text(state, s) { return; }
@@ -47,6 +50,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         }
         FocusedInput::AssetSearch => state.asset_search.push_str(s),
         FocusedInput::ProjectSearch => { state.project_search.push_str(s); state.reset_project_scroll(); }
+        FocusedInput::ConsolePath => state.console_io.path.extend(s.chars().filter(|ch| !ch.is_control())),
         FocusedInput::ConsoleSearch => {
             state.console_search.extend(s.chars().filter(|ch| !ch.is_control()));
             crate::console_panel::reset_scroll(state);
@@ -67,10 +71,7 @@ pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
 }
 
 fn commit_project_rename(state: &mut EditorState, app: &mut App) {
-    let source = state.rename_asset_path.clone();
-    if state.commit_asset_rename() && let Some((source, path)) = source.zip(state.selected_asset.clone()) {
-        crate::asset_db::relocation::refresh_live(state, app, &source, &path, path.is_dir());
-    }
+    state.commit_asset_rename_with_history(app);
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {

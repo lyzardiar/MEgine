@@ -36,6 +36,7 @@ pub(crate) fn ui_menu(playing: bool) -> MenuEntry {
         item("Menu_CreateUiInputField", Some(ic::FILE_TEXT), "Input Field", ""),
     ];
     entries.extend(crate::inspector_drag_drop_actions::create_entries(playing));
+    entries.push(item_ex(crate::inspector_2d::overlays::CREATE, Some(ic::MAXIMIZE_2), "Safe Area", "", !playing, false));
     entries.extend(StandardControl::ALL.into_iter().filter_map(|kind| kind.create_id().map(|id|
         item_ex(id, Some(kind.icon()), kind.title(), "", !playing || kind != StandardControl::Scrollbar, false))));
     entries.extend([
@@ -105,6 +106,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
                 control(crate::inspector_canvas_control_actions::Control::Input),
             ];
             entries.extend(crate::inspector_drag_drop_actions::add_entries(state, &app.world, group_target, enabled));
+            entries.extend(crate::inspector_2d::overlays::add_entries(state, &app.world, group_target, enabled));
             entries.extend(crate::inspector_graphic_effects::entries(state, app, group_target));
             entries.extend(StandardControl::ALL.into_iter().map(|kind| shared(kind.add_id(), kind.icon(), crate::state::CompKind::Standard(kind))));
             entries.push(item_ex("Add2D_Navigation", Some(ic::COMPASS), "Navigation", if navigation { "Already added" } else { "" }, enabled && !navigation, false));

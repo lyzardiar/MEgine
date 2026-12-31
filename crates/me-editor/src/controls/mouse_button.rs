@@ -35,7 +35,7 @@ impl EditorInputController {
         if self.workspace_pointer(button, btn_state, tree, state) { return; }
         let prefab_slider = state.prefab_drag.is_some() && matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. })
             if !id.starts_with("Slider_Color") && !material::owns_slider(state, id) && !material::dragging(state));
-        let animation_drag = crate::legacy_animation::is_dragging(state) || matches!(self.active_drag, Some(ActiveDrag::TimelineKey { .. }))
+        let animation_drag = crate::legacy_animation::is_dragging(state) || matches!(self.active_drag, Some(ActiveDrag::TimelineKey { .. } | ActiveDrag::TimelineMarquee | ActiveDrag::Timeline2d(crate::timeline_2d_actions::PointerDrag::Curve(_))))
             || matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. }) if matches!(id.as_str(), "Slider_TlPreview" | "Slider_TlScrub"));
         if (prefab_slider || animation_drag) && button != MouseButton::Left {
             if btn_state.is_pressed() { self.ignored_button_releases.insert(button); }
@@ -92,6 +92,7 @@ impl EditorInputController {
                 let hit = crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
                 match (hit.as_str(), state.active_modal) {
                     ("SceneSaveAsName", crate::state::ActiveModal::SceneSaveAs) => crate::scene_document::save_as::place_cursor(state, tree, self.cursor_px[0]),
+                    ("TransferPath", crate::state::ActiveModal::AssetTransfer) => crate::asset_db::transfer::place_cursor(state, tree, self.cursor_px[0]),
                     ("LayoutProfileName", crate::state::ActiveModal::LayoutProfiles) => crate::state::game_layout::profiles::place_cursor(state, tree, self.cursor_px[0]),
                     _ => crate::modal_windows::confirm_command(&hit, state, app, renderer),
                 }

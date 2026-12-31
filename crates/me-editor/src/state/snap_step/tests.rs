@@ -63,13 +63,13 @@ fn snap_step_toolbar_and_settings_persist_only_the_project_step() {
     for next in [0.25, 0.5, 1.0, 0.25] {
         click("SnapStepBtn", &mut input, &mut reopened, &mut app);
         assert_eq!(reopened.snap_increment, next);
-        assert_eq!(load(first.path()), next);
+        assert_eq!(load(first.path()).move_step, next);
         assert!(!reopened.snap_enabled);
     }
     assert!(crate::tool_actions::handle_tool_command("SnapPreset_10", &mut reopened, &mut app));
     assert!(reopened.snap_enabled);
-    assert_eq!(load(first.path()), 1.0);
-    assert_eq!(load(other.path()), 0.5);
+    assert_eq!(load(first.path()).move_step, 1.0);
+    assert_eq!(load(other.path()).move_step, 0.5);
 }
 
 #[test]
@@ -106,11 +106,11 @@ fn snap_step_invalid_text_escape_focus_loss_and_outside_press_keep_last_value() 
         input.route_key(EditorKeyInput { code: None, pressed: true, repeat: false, text: Some(c) }, &mut state, &mut app, None);
     }
     tap(KeyCode::Enter, &mut input, &mut state, &mut app);
-    assert_eq!(load(project.path()), 0.05);
+    assert_eq!(load(project.path()).move_step, 0.05);
     layout_file::write(project.path(), FILE, "(move_step:0.001)").unwrap();
-    assert_eq!(load(project.path()), 0.5);
+    assert_eq!(load(project.path()).move_step, 0.5);
     layout_file::write(project.path(), FILE, "(move_step:inf)").unwrap();
-    assert_eq!(load(project.path()), 0.5);
+    assert_eq!(load(project.path()).move_step, 0.5);
 }
 
 #[test]
@@ -140,4 +140,30 @@ fn snap_step_long_value_and_editor_fit_narrow_2d_and_3d_toolbars() {
             }
         }
     }
+}
+
+
+#[test]
+fn scene_2d_gizmo_snap_settings_load_old_projects_and_persist_rotation_and_vertices() {
+    let project = project();
+    layout_file::write(project.path(), FILE, "(move_step:0.375)").unwrap();
+    let mut state = editor(project.path());
+    assert_eq!(state.snap_increment, 0.375);
+    assert_eq!(state.snap_rotation_degrees, 15.0);
+    assert!(!state.snap_vertices);
+    let mut input = EditorInputController::default();
+    let mut app = crate::build_editor_app(true);
+    state.active_modal = ActiveModal::ProjectSettings;
+    state.settings_category = SettingsCategory::Editor;
+    begin_rotation(&mut state);
+    input.handle_ime_commit("22.5", &mut state);
+    tap(KeyCode::Enter, &mut input, &mut state, &mut app);
+    toggle_vertices(&mut state);
+
+    let reopened = editor(project.path());
+    assert_eq!(reopened.snap_increment, 0.375);
+    assert_eq!(reopened.snap_rotation_degrees, 22.5);
+    assert!(reopened.snap_vertices);
+    assert!((reopened.snap_angle_rad(27_f32.to_radians(), true).to_degrees() - 22.5).abs() < 0.001);
+    assert!(!state.scene_dirty);
 }

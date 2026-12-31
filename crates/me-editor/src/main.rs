@@ -206,6 +206,7 @@ mod rect_tool_layout;
 mod rect_tool_projection;
 mod sample_presets;
 mod scene_camera;
+mod quick_search;
 mod scene_document;
 mod scene_leave;
 mod selection;
@@ -241,6 +242,7 @@ mod rule_tile_ui;
 mod tile_anim_scene_preview;
 mod tile_brush_rule_preview;
 mod tile_palette;
+mod texture_inspector;
 mod timeline_curves;
 mod timeline_2d_panel;
 mod timeline_2d_actions;
@@ -256,6 +258,7 @@ mod nav_panel;
 mod inspector_nav;
 mod inspector_ragdoll_3d;
 mod inspector_decal;
+mod inspector_render_layers_3d;
 mod headless_nav3d;
 mod lod_viewport;
 mod viewport_tabs;
@@ -308,6 +311,7 @@ fn build_editor_shell_app(headless_audio: bool) -> App {
         .add_plugin(me_scene::SceneParticlePlugin2D)
         .add_plugin(me_scene::SceneParticlePlugin3D)
         .insert_resource(me_render::AuthoritativeScene::default())
+        .insert_resource(me_script::ScriptSceneGizmos::default())
         .insert_resource(FrameExecutionMode::EditorLowLatency)
         .insert_resource(game_input::GameInputState::default());
     me_scene::register_ragdoll_3d_systems(&mut app);

@@ -154,7 +154,7 @@ fn sprite_rect(app: &App, state: &EditorState, entity: Entity, viewport: UiRect)
     Some((UiRect { x: min.x, y: min.y, width: max.x - min.x, height: max.y - min.y }, size))
 }
 
-fn sprite_local_corners(app: &App, state: &EditorState, entity: Entity) -> Option<([Vec2; 4], Vec2)> {
+pub(crate) fn sprite_local_corners(app: &App, state: &EditorState, entity: Entity) -> Option<([Vec2; 4], Vec2)> {
     let sprite = app.world.get::<SpriteRenderer>(entity)?;
     let region = crate::canvas_preview::sprite_preview_source_slice(state, sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id)
         .and_then(|path| {
@@ -625,6 +625,19 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         frame: &frame, node, viewport, camera_plane: scene_camera_plane(&app.world, &frame, node.canvas, state.scene_is_2d),
     });
     if let Some(projected) = projected {
+        if state.scene_is_2d && !state.is_playing && app.world.get::<me_scene::UiSafeArea>(entity).is_some_and(|safe| safe.enabled)
+            && EditorState::is_entity_active(app, entity) && frame.root(projected.node.canvas).is_some_and(|root| root.mode != CanvasRenderMode::WorldSpace)
+        {
+            let layer = tree.spawn("scene_view::safe_area_guide", WidgetKind::Panel, UiStyle {
+                absolute_pos: Some([0.0; 2]), width: Some(w), height: Some(h), overlay: true, hit_test_transparent: true, ..Default::default()
+            });
+            let quad = corners(projected.node.effective_parent_rect).map(|point| {
+                let point = projected.node.plane_from_parent.transform_point2(point.into());
+                plane_point(&frame, projected.node.canvas, point.to_array(), projected.camera_plane)
+            });
+            rect_tool_layout::stroke_quad(tree, layer, viewport, quad, [0.22, 0.74, 0.97, 0.75], 1.0, false);
+            tree.add_child(parent, layer);
+        }
         crate::inspector_graphic_effects::guide::draw(tree, parent, &app.world, state, projected);
     }
     let group = frame.layout_group_info(entity);

@@ -1,4 +1,5 @@
 use crate::state::EditorState;
+use crate::timeline_curves::TangentTarget;
 use crate::tool_state::SelectedKeyframe;
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
@@ -15,11 +16,27 @@ mod tests;
 pub(crate) struct State {
     drag: Option<Drag>,
     preview: Option<Preview>,
+    pub(crate) curve_number: Option<(SelectedKeyframe, u8)>,
 }
 
 enum Drag {
-    Timeline { owner: Entity, value: TimelinePlayer, label: &'static str, key: Option<SelectedKeyframe> },
+    Timeline { owner: Entity, value: TimelinePlayer, label: &'static str, key: Option<SelectedKeyframe>, curve_range: Option<(f64, f64)>, tangent: Option<TangentEdit> },
     Animator { owner: Entity, value: AnimatorController },
+    Keys(GroupDrag),
+    Marquee(crate::timeline_panel::selection::Marquee),
+}
+
+struct GroupDrag {
+    owner: Entity,
+    source: TimelinePlayer,
+    value: TimelinePlayer,
+    selected: Vec<SelectedKeyframe>,
+    moved: Option<Vec<SelectedKeyframe>>,
+}
+
+struct TangentEdit {
+    target: TangentTarget,
+    slope: Option<f32>,
 }
 
 struct Preview {
@@ -29,9 +46,10 @@ struct Preview {
 }
 
 pub(crate) fn timeline<'a>(state: &'a EditorState, app: &'a App, owner: Entity) -> Option<&'a TimelinePlayer> {
-    if let Some(Drag::Timeline { owner: target, value, .. }) = &state.tools.legacy_animation.drag
-        && *target == owner { return Some(value); }
-    app.world.get::<TimelinePlayer>(owner)
+    match &state.tools.legacy_animation.drag {
+        Some(Drag::Timeline { owner: target, value, .. } | Drag::Keys(GroupDrag { owner: target, value, .. })) if *target == owner => Some(value),
+        _ => app.world.get::<TimelinePlayer>(owner),
+    }
 }
 
 pub(crate) fn controller<'a>(state: &'a EditorState, app: &'a App, owner: Entity) -> Option<&'a AnimatorController> {
@@ -87,7 +105,36 @@ pub(crate) fn begin_timeline_drag(state: &mut EditorState, app: &App, label: &'s
     if state.is_playing { return; }
     let Some(owner) = state.inspected_entity().filter(|owner| !state.locked_entities.contains(&owner.to_bits())) else { return };
     let Some(value) = app.world.get::<TimelinePlayer>(owner).cloned() else { return };
-    state.tools.legacy_animation.drag = Some(Drag::Timeline { owner, value, label, key: None });
+    state.tools.legacy_animation.drag = Some(Drag::Timeline { owner, value, label, key: None, curve_range: None, tangent: None });
+}
+
+pub(crate) fn begin_tangent_drag(state: &mut EditorState, app: &App, target: TangentTarget, range: (f64, f64)) -> bool {
+    if state.tools.legacy_animation.drag.is_some() { return false; }
+    begin_timeline_drag(state, app, "Edit Timeline tangent");
+    let Some(Drag::Timeline { curve_range, tangent, .. }) = &mut state.tools.legacy_animation.drag else { return false };
+    *curve_range = Some(range);
+    *tangent = Some(TangentEdit { target, slope: None });
+    true
+}
+
+pub(crate) fn edit_tangent_drag(state: &mut EditorState, app: &App, target: TangentTarget, slope: Option<f32>) {
+    let Some(before) = state.inspected_entity().and_then(|owner| app.world.get::<TimelinePlayer>(owner)) else { return };
+    if !target.editable(state, app, before) { cancel_drag(state); return; }
+    let Some(Drag::Timeline { value, tangent: Some(edit), .. }) = &mut state.tools.legacy_animation.drag else { return };
+    if edit.target != target { return; }
+    value.clone_from(before);
+    edit.slope = slope.filter(|slope| target.set(value, Some(*slope)));
+}
+
+pub(crate) fn set_curve_range(state: &mut EditorState, range: (f64, f64)) {
+    if let Some(Drag::Timeline { curve_range, .. }) = &mut state.tools.legacy_animation.drag { *curve_range = Some(range); }
+}
+
+pub(crate) fn curve_range(state: &EditorState, owner: Option<Entity>) -> Option<(f64, f64)> {
+    match &state.tools.legacy_animation.drag {
+        Some(Drag::Timeline { owner: target, curve_range, .. }) if Some(*target) == owner => *curve_range,
+        _ => None,
+    }
 }
 
 pub(crate) fn begin_controller_drag(state: &mut EditorState, app: &App) {
@@ -97,15 +144,101 @@ pub(crate) fn begin_controller_drag(state: &mut EditorState, app: &App) {
     state.tools.legacy_animation.drag = Some(Drag::Animator { owner, value });
 }
 
+pub(crate) fn start_group_drag(state: &mut EditorState, app: &App) -> bool {
+    let Some(owner) = editable_owner(state, app) else { return false };
+    let Some(source) = app.world.get::<TimelinePlayer>(owner).filter(|tl| {
+        state.tools.tl_selected_keys.len() > 1 && state.tools.tl_selected_keys.iter().all(|key| key.matches(Some(owner), tl))
+    }) else { return false };
+    state.tools.legacy_animation.drag = Some(Drag::Keys(GroupDrag {
+        owner, source: source.clone(), value: source.clone(), selected: state.tools.tl_selected_keys.clone(), moved: None,
+    }));
+    true
+}
+
+fn editable_owner(state: &EditorState, app: &App) -> Option<Entity> {
+    let owner = state.inspected_entity()?;
+    (!state.is_playing && state.dock.is_tab_active("timeline") && !crate::timeline_panel::preview::group_active(state)
+        && !crate::timeline_2d_actions::uses_panel(state, app) && crate::inspector_actions::components::edit_lock(state, owner).is_empty()).then_some(owner)
+}
+
+pub(crate) fn edit_group_drag(state: &mut EditorState, app: &App, delta: f64) {
+    let owner = editable_owner(state, app);
+    let Some(Drag::Keys(edit)) = &mut state.tools.legacy_animation.drag else { return };
+    if owner != Some(edit.owner) || app.world.get::<TimelinePlayer>(edit.owner) != Some(&edit.source) || state.tools.tl_selected_keys != edit.selected {
+        cancel_drag(state);
+        return;
+    }
+    edit.value.clone_from(&edit.source);
+    edit.moved = None;
+    if delta == 0.0 { return; }
+    state.tools.tl_preview = None;
+    let selection: Vec<_> = edit.selected.iter().map(|key| (key.track, key.index, key.time)).collect();
+    let Some(result) = edit.value.offset_keys(&selection, delta) else {
+        state.status_message = "A key already exists at that frame".into();
+        return;
+    };
+    if edit.value != edit.source {
+        edit.moved = Some(edit.selected.iter().zip(result).map(|(key, (index, time))| SelectedKeyframe { index, time, ..*key }).collect());
+    }
+}
+
+pub(crate) fn delete_selection(state: &mut EditorState, app: &mut App) {
+    let Some(owner) = editable_owner(state, app) else { return };
+    let Some(tl) = app.world.get::<TimelinePlayer>(owner) else { return };
+    let mut keys = state.tools.tl_selected_keys.clone();
+    if keys.is_empty() || !keys.iter().all(|key| key.matches(Some(owner), tl) && crate::timeline_curves::key_visible(key.time, tl.duration)) { return; }
+    keys.sort_unstable_by_key(|key| (key.track, std::cmp::Reverse(key.index)));
+    let mut value = tl.clone();
+    let label = if keys.len() == 1 { "Delete Timeline key" } else { "Delete Timeline keys" };
+    for key in keys { value.delete_key(key.track, key.index); }
+    if set_timeline(state, app, owner, Some(&value), label) { state.tools.clear_timeline_selection(); }
+}
+
+pub(crate) fn start_marquee(state: &mut EditorState, marquee: crate::timeline_panel::selection::Marquee) {
+    state.focus_panel = crate::state::FocusPanel::Timeline;
+    state.tools.legacy_animation.drag = Some(Drag::Marquee(marquee));
+}
+
+pub(crate) fn marquee(state: &EditorState) -> Option<&crate::timeline_panel::selection::Marquee> {
+    match &state.tools.legacy_animation.drag { Some(Drag::Marquee(marquee)) => Some(marquee), _ => None }
+}
+
+pub(crate) fn move_marquee(state: &mut EditorState, point: [f32; 2]) {
+    if let Some(Drag::Marquee(marquee)) = &mut state.tools.legacy_animation.drag { marquee.point = point; }
+}
+
+pub(crate) fn finish_marquee(state: &mut EditorState, app: &App, tree: &me_ui::UiTree, point: [f32; 2]) {
+    if !matches!(state.tools.legacy_animation.drag, Some(Drag::Marquee(_))) { return; }
+    let Some(Drag::Marquee(mut marquee)) = state.tools.legacy_animation.drag.take() else { return };
+    marquee.point = point;
+    marquee.finish(state, app, tree);
+}
+
 pub(crate) fn finish_drag(state: &mut EditorState, app: &mut App) {
     match state.tools.legacy_animation.drag.take() {
-        Some(Drag::Timeline { owner, value, label, key }) if state.inspected_entity() == Some(owner)
+        Some(Drag::Timeline { owner, label, tangent: Some(edit), .. }) => {
+            let Some(slope) = edit.slope else { return };
+            let Some(before) = app.world.get::<TimelinePlayer>(owner).filter(|tl| edit.target.editable(state, app, tl)) else { return };
+            let mut value = before.clone();
+            if edit.target.set(&mut value, Some(slope)) { set_timeline(state, app, owner, Some(&value), label); }
+        }
+        Some(Drag::Timeline { owner, value, label, key, .. }) if state.inspected_entity() == Some(owner)
             && app.world.get::<TimelinePlayer>(owner).is_some_and(|before| *before != value) => {
+            let axis = state.tools.tl_curve_axis;
             if set_timeline(state, app, owner, Some(&value), label) {
                 if let Some(key) = key {
-                    state.tools.tl_selected_key = Some(key);
+                    state.tools.select_timeline_keys(vec![key], axis);
                     scrub(state, app, value.time);
                 }
+            }
+        }
+        Some(Drag::Keys(GroupDrag { owner, source, value, selected, moved: Some(moved) })) => {
+            if editable_owner(state, app) != Some(owner) || state.tools.tl_selected_keys != selected
+                || app.world.get::<TimelinePlayer>(owner) != Some(&source) { return; }
+            if set_timeline(state, app, owner, Some(&value), "Move Timeline keys") {
+                let time = moved.last().unwrap().time;
+                state.tools.select_timeline_keys(moved, None);
+                scrub(state, app, time);
             }
         }
         Some(Drag::Animator { owner, value }) if state.inspected_entity() == Some(owner) && crate::inspector_actions::components::edit_lock(state, owner).is_empty()
@@ -119,7 +252,8 @@ pub(crate) fn finish_drag(state: &mut EditorState, app: &mut App) {
 
 pub(crate) fn is_dragging(state: &EditorState) -> bool {
     match &state.tools.legacy_animation.drag {
-        Some(Drag::Timeline { owner, .. } | Drag::Animator { owner, .. }) => state.inspected_entity() == Some(*owner),
+        Some(Drag::Timeline { owner, .. } | Drag::Animator { owner, .. } | Drag::Keys(GroupDrag { owner, .. })) => state.inspected_entity() == Some(*owner),
+        Some(Drag::Marquee(marquee)) => state.inspected_entity() == Some(marquee.owner),
         None => false,
     }
 }
@@ -135,41 +269,56 @@ pub(crate) fn clear_preview(state: &mut EditorState) -> bool {
 pub(crate) fn reset_selection(state: &mut EditorState) {
     cancel_drag(state);
     clear_preview(state);
-    state.tools.tl_selected_key = None;
+    state.tools.clear_timeline_selection();
+    state.tools.legacy_animation.curve_number = None;
     if state.animator2d.active.is_none() {
         state.tools.anim_selected = Default::default();
         state.tools.anim_pending_src = None;
     }
 }
 
-pub(crate) fn move_key(state: &mut EditorState, app: &App, original: SelectedKeyframe, time: f32) -> usize {
+pub(crate) fn edit_key_drag(state: &mut EditorState, app: &App, original: SelectedKeyframe, time: f32, channel: Option<(u8, f32)>) -> usize {
     let SelectedKeyframe { owner, track, index: idx, .. } = original;
     if !time.is_finite() || state.inspected_entity() != Some(owner) || !crate::inspector_actions::components::edit_lock(state, owner).is_empty() { return idx; }
     let Some(Drag::Timeline { owner: target, value, key, .. }) = &mut state.tools.legacy_animation.drag else { return idx };
     let Some(before) = app.world.get::<TimelinePlayer>(owner).filter(|tl| original.matches(Some(*target), tl)) else { return idx };
     value.clone_from(before);
     *key = None;
-    let time = time.clamp(0.0, value.duration.max(0.5));
-    if time == original.time { return idx; }
-    let Some(index) = value.move_key(track, idx, time) else {
-        state.status_message = "A key already exists at that frame".into();
-        return idx;
+    let time = time.clamp(0.0, value.duration.max(0.0));
+    let index = if time == original.time { idx } else {
+        let Some(index) = value.move_key(track, idx, time) else {
+            state.status_message = "A key already exists at that frame".into();
+            return idx;
+        };
+        index
     };
-    if original.matches(Some(owner), value) { return idx; }
+    let selection = SelectedKeyframe { index, time, ..original };
+    let changed = channel.is_some_and(|(axis, number)| crate::timeline_curves::set_channel(value, selection, axis, number));
+    if !changed && time == original.time { return idx; }
     value.time = time;
-    *key = Some(SelectedKeyframe { index, time, ..original });
+    *key = Some(selection);
     index
 }
 
-pub(crate) fn selected_key(state: &EditorState) -> Option<SelectedKeyframe> {
-    if let Some(Drag::Timeline { key: Some(key), .. }) = state.tools.legacy_animation.drag { return Some(key); }
-    state.tools.tl_selected_key
+#[cfg(test)]
+fn move_key(state: &mut EditorState, app: &App, original: SelectedKeyframe, time: f32) -> usize {
+    edit_key_drag(state, app, original, time, None)
+}
+
+pub(crate) fn selected_keys(state: &EditorState) -> &[SelectedKeyframe] {
+    match &state.tools.legacy_animation.drag {
+        Some(Drag::Timeline { key: Some(key), .. }) => std::slice::from_ref(key),
+        Some(Drag::Keys(GroupDrag { moved: Some(keys), .. })) => keys,
+        _ => &state.tools.tl_selected_keys,
+    }
 }
 
 pub(crate) fn preview_clock(state: &EditorState, owner: Entity, value: &TimelinePlayer) -> (f32, bool) {
     if state.is_playing { return (value.time, value.playing); }
     if let Some(Drag::Timeline { owner: target, key: Some(_), value, .. }) = &state.tools.legacy_animation.drag
         && *target == owner { return (value.time, false); }
+    if let Some(Drag::Keys(GroupDrag { owner: target, moved: Some(keys), .. })) = &state.tools.legacy_animation.drag
+        && *target == owner && let Some(primary) = keys.last() { return (primary.time, false); }
     if let Some(p) = crate::timeline_panel::preview::current(state).filter(|p| p.owner == owner) { return (p.time, p.running); }
     let Some(preview) = state.tools.legacy_animation.preview.as_ref().filter(|preview| preview.owner == owner) else {
         return (value.time, false);
@@ -221,7 +370,7 @@ fn preview_pose(state: &EditorState, app: &App) -> Option<(Entity, LocalTransfor
     if state.is_playing || !matches!(state.focus_panel, FocusPanel::Timeline | FocusPanel::Inspector)
         || crate::timeline_2d_actions::uses_panel(state, app) { return None; }
     let owner = state.inspected_entity()?;
-    let dragging_key = matches!(&state.tools.legacy_animation.drag, Some(Drag::Timeline { owner: target, key: Some(_), .. }) if *target == owner);
+    let dragging_key = matches!(&state.tools.legacy_animation.drag, Some(Drag::Timeline { owner: target, key: Some(_), .. } | Drag::Keys(GroupDrag { owner: target, moved: Some(_), .. })) if *target == owner);
     if !dragging_key && !state.tools.legacy_animation.preview.as_ref().is_some_and(|preview| preview.owner == owner) { return None; }
     let local = *app.world.get::<LocalTransform>(owner)?;
     let value = timeline(state, app, owner)?;

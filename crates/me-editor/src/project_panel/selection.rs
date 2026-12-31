@@ -188,6 +188,7 @@ pub(super) fn commit_marquee(
     selected.explicit = true;
     drop(selected);
     state.project_keyboard_cursor = focus;
+    state.texture_inspector.invalidate_changed_target(state);
 }
 
 pub(crate) fn modified_click(state: &mut EditorState, target: Cursor, ctrl: bool, shift: bool) {
@@ -210,6 +211,7 @@ pub(crate) fn modified_click(state: &mut EditorState, target: Cursor, ctrl: bool
     }
     state.project_keyboard_cursor = Some(target);
     state.focus_panel = FocusPanel::Project;
+    state.texture_inspector.invalidate_changed_target(state);
 }
 
 pub(crate) fn keyboard_extend(state: &mut EditorState, target: Cursor, extend: bool) {
@@ -225,6 +227,7 @@ pub(crate) fn keyboard_extend(state: &mut EditorState, target: Cursor, extend: b
     }
     state.project_keyboard_cursor = Some(target);
     state.focus_panel = FocusPanel::Project;
+    state.texture_inspector.invalidate_changed_target(state);
 }
 
 pub(crate) fn select_all(state: &mut EditorState) -> bool {
@@ -243,10 +246,11 @@ pub(crate) fn select_all(state: &mut EditorState) -> bool {
         state.project_keyboard_cursor = Some(focus);
     }
     state.focus_panel = FocusPanel::Project;
+    state.texture_inspector.invalidate_changed_target(state);
     true
 }
 
-pub(super) fn batch_paths(state: &EditorState) -> Result<Vec<PathBuf>, &'static str> {
+pub(crate) fn batch_paths(state: &EditorState) -> Result<Vec<PathBuf>, &'static str> {
     let selected = sync(state);
     if selected.items.len() < 2 || selected.items.iter().any(|item| matches!(item, Cursor::Slice { .. })) {
         return Err("Select two or more whole files without sprite slices");

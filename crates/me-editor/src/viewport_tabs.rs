@@ -197,6 +197,7 @@ pub fn build_game_pane(
         let warning = build_no_camera_card(tree, state, w, area_h);
         tree.add_child(stage, warning);
     }
+    crate::game_input::safe_area::draw_game_guides(tree, vp, app, slot);
     if state.game_captured() {
         let border = tree.spawn("game_view::capture", WidgetKind::Panel, UiStyle {
             absolute_pos: Some([0.0, 0.0]), width: Some(gw), height: Some(gh), overlay: true,

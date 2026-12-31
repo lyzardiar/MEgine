@@ -43,6 +43,7 @@ pub(crate) fn refresh_shared_parts(state: &mut EditorState, app: &mut App) -> bo
 pub(crate) fn begin_play(state: &mut EditorState, app: &mut App) {
     state.anim2d.finish_key_edit_drag(true);
     super::events::cancel_drag(state);
+    curve::cancel(state);
     state.anim2d.dragged_tick = None;
     state.anim2d.suspended = state.anim2d.preview.take();
     begin_fixed_runtime(state, app);
@@ -89,7 +90,7 @@ pub(crate) fn end_play(state: &mut EditorState, ids: &HashMap<u64, Entity>) {
 pub(crate) fn pose(state: &EditorState, app: &App) -> Option<me_scene::animation_2d::AnimationPose2D> {
     let preview = state.anim2d.preview?;
     let draft = crate::inspector_image_fill_actions::recording_clip(state, app);
-    let clip = draft.as_deref().unwrap_or(&state.anim2d.documents.get(&preview.guid)?.value);
+    let clip = draft.as_deref().or_else(|| curve::draft_clip(state, preview.guid)).unwrap_or(&state.anim2d.documents.get(&preview.guid)?.value);
     let player = app.world.get::<AnimationPlayer2D>(preview.owner)?;
     if !player.enabled || !EditorState::is_entity_active(app, preview.owner) { return Some(Default::default()); }
     Some(sample_animation_preview_2d(&app.world, preview.owner, preview.guid, clip, f64::from(preview.tick.min(clip.duration_ticks)), &state.anim2d.sprite_faults))

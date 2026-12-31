@@ -188,16 +188,16 @@ fn timeline_recording_slider_cancel_and_same_tick_drop_preserve_undo() {
     let key = find_rect(&tree, "Tl2dDiamond_0_1").unwrap();
     let lane = find_rect(&tree, "Tl2dLane_0").unwrap();
     let x = key.x + key.width * 0.5;
-    let drag = begin_pointer("Tl2dDiamond_0_1", &tree, x, false, &mut r.state, &r.app).unwrap();
-    move_pointer(drag, x - (lane.width - crate::timeline_2d_panel::END_GUTTER) / 60.0, &mut r.state);
+    let drag = begin_pointer("Tl2dDiamond_0_1", &tree, [x, key.y], false, &mut r.state, &r.app).unwrap();
+    move_pointer(drag, [x - (lane.width - crate::timeline_2d_panel::END_GUTTER) / 60.0, key.y], &mut r.state);
     finish_pointer(drag, &mut r.state);
     assert_eq!(clip(&r.state).unwrap().tracks[0].kind.key_ticks(), [0]);
     assert_eq!((r.preview(), r.history()), (Some(0.75), (3, 0)));
     // Undo between pointer move and release restores both keys. The stale release
     // must not write its old track index into the restored Clip.
     let tree = r.timeline();
-    let stale = begin_pointer("Tl2dDiamond_0_0", &tree, x, false, &mut r.state, &r.app).unwrap();
-    move_pointer(stale, x + lane.width / 3.0, &mut r.state);
+    let stale = begin_pointer("Tl2dDiamond_0_0", &tree, [x, key.y], false, &mut r.state, &r.app).unwrap();
+    move_pointer(stale, [x + lane.width / 3.0, key.y], &mut r.state);
     r.undo(false);
     finish_pointer(stale, &mut r.state);
     assert_eq!(r.history(), (2, 1));
@@ -208,6 +208,42 @@ fn timeline_recording_slider_cancel_and_same_tick_drop_preserve_undo() {
     assert_eq!(r.state.anim2d.dragged_tick, None);
     assert_eq!(r.app.world.resource::<TransactionLog>().undo_len(), scene_history);
     assert_eq!(r.amount(), 1.0);
+}
+
+#[test]
+fn timeline_2d_curve_drag_previews_and_commits_once() {
+    let mut r = Replay::new();
+    r.create_and_bind();
+    r.command("Btn_Tl2dAutoKey");
+    r.select("Panel");
+    r.record("0.25");
+    r.command("Btn_Tl2dNext");
+    r.record("0.5");
+    r.command("Btn_Tl2dView");
+    let tree = r.timeline();
+    let id = "Tl2dCurveKey_0_0_0";
+    let key_rect = find_rect(&tree, id).unwrap();
+    let lane = find_rect(&tree, "Tl2dLane_0").unwrap();
+    let start = [key_rect.x + key_rect.width * 0.5, key_rect.y + key_rect.height * 0.5];
+    assert_eq!(hover_name(&tree, start[0], start[1]), id);
+    let history = r.history().0;
+    let authored = clip(&r.state).unwrap().clone();
+    r.button(&tree, start, ElementState::Pressed);
+    let dx = (lane.width - crate::timeline_2d_panel::END_GUTTER) / authored.duration_ticks as f32;
+    r.input.handle_cursor_moved(start[0] + dx, start[1] - 9.0, Some(&tree), &mut r.state, &mut r.app);
+    assert_eq!(r.preview(), Some(0.25));
+    assert_eq!(clip(&r.state), Some(&authored));
+    r.input.handle_cursor_moved(start[0], start[1] - 9.0, Some(&tree), &mut r.state, &mut r.app);
+    assert_eq!((r.amount(), r.preview(), r.history()), (1.0, Some(0.75), (history, 0)));
+    assert_eq!(clip(&r.state), Some(&authored));
+    assert_eq!(display_clip(&r.state).unwrap().tracks[0].kind.sample_at_tick(0.0), Some(TrackValue2D::ImageFillAmount(0.75)));
+    r.button(&tree, [start[0], start[1] - 9.0], ElementState::Released);
+    assert_eq!((r.preview(), r.history()), (Some(0.75), (history + 1, 0)));
+    r.undo(false);
+    assert_eq!(clip(&r.state), Some(&authored));
+    assert_eq!(r.history(), (history, 1));
+    r.undo(true);
+    assert_eq!(clip(&r.state).unwrap().tracks[0].kind.sample_at_tick(0.0), Some(TrackValue2D::ImageFillAmount(0.75)));
 }
 
 #[test]

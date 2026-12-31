@@ -28,6 +28,12 @@ impl Editor {
 
     fn tree(&self) -> UiTree {
         let mut tree = UiTree::new();
+        if self.state.inspected_entities().len() > 1 {
+            let root = crate::inspector_panel::build_inspector(&mut tree, &self.app, &self.state, 240.0, 1600.0);
+            tree.set_root(root);
+            tree.compute_layout(240.0, 1600.0);
+            return tree;
+        }
         let root = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle {
             width: Some(240.0), height: Some(1600.0), direction: FlexDir::Column, ..Default::default()
         });
@@ -70,6 +76,123 @@ impl Editor {
 }
 
 mod lod_tab;
+
+fn shared_editor() -> (Editor, Entity) {
+    let mut e = Editor::new();
+    e.member();
+    let mut peer_group = LodGroup { local_center: [-1.0, 4.0, 6.0], local_diameter: 2.0, ..Default::default() };
+    peer_group.levels.truncate(2);
+    peer_group.levels[0].min_screen_height = 0.8;
+    peer_group.levels[0].members.push(LodMemberRef::Missing(900));
+    peer_group.levels[1].min_screen_height = 0.4;
+    let peer = e.app.world.spawn((LocalTransform::IDENTITY, peer_group)).id();
+    e.state.select_entities(crate::selection::Selection::group(vec![e.owner, peer]), &e.app);
+    (e, peer)
+}
+
+#[test]
+fn lod_group_multiedit_threshold_checks_each_neighbor_and_preserves_groups_through_history() {
+    let (mut e, peer) = shared_editor();
+    let before = [e.group().clone(), e.app.world.get::<LodGroup>(peer).unwrap().clone()];
+    e.state.inspector_locked = true;
+    e.state.locked_entity = Some(peer);
+    e.state.selections.locked = e.state.capture_selection();
+    e.command(MENU);
+    assert_eq!(e.state.open_menu, crate::state::OpenMenu::None);
+    let tree = e.tree();
+    assert!(find_rect(&tree, "LodGroup_Threshold_1").is_some());
+    for id in ["LodGroup_Threshold_2", ADD_LEVEL, PREVIEW, MENU] {
+        assert!(find_rect(&tree, id).is_none());
+    }
+    e.click(THRESHOLD);
+    assert_eq!(e.state.lod_inspector.draft.as_ref().unwrap().text, "—");
+    e.type_text("30");
+    e.key(KeyCode::Enter, ModifiersState::empty());
+    assert!(e.tree().iter().any(|(_, node)| node.name.starts_with("LodGroup_Threshold_0::error")));
+    assert_eq!(e.group(), &before[0]);
+    assert_eq!(e.app.world.get::<LodGroup>(peer), Some(&before[1]));
+    assert_eq!(e.undo_count(), 0);
+    e.click(THRESHOLD);
+    e.type_text("70");
+    e.key(KeyCode::Enter, ModifiersState::empty());
+    let mut after = before.clone();
+    for group in &mut after { group.levels[0].min_screen_height = 0.7; }
+    assert_eq!(e.group(), &after[0]);
+    assert_eq!(e.app.world.get::<LodGroup>(peer), Some(&after[1]));
+    assert_eq!(e.undo_count(), 1);
+    e.key(KeyCode::KeyZ, ModifiersState::CONTROL);
+    assert_eq!(e.group(), &before[0]);
+    assert_eq!(e.app.world.get::<LodGroup>(peer), Some(&before[1]));
+    e.key(KeyCode::KeyY, ModifiersState::CONTROL);
+    assert_eq!(e.group(), &after[0]);
+    assert_eq!(e.app.world.get::<LodGroup>(peer), Some(&after[1]));
+}
+
+#[test]
+fn lod_group_multiedit_center_and_diameter_use_click_blur_escape_and_atomic_history() {
+    let (mut e, peer) = shared_editor();
+    e.click(X);
+    e.type_text("-3");
+    e.click(DIAMETER);
+    assert_eq!(e.undo_count(), 1);
+    assert_eq!(e.group().local_center, [-3.0, 1.0, 3.0]);
+    assert_eq!(e.app.world.get::<LodGroup>(peer).unwrap().local_center, [-3.0, 4.0, 6.0]);
+    e.type_text("4");
+    e.key(KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(e.group().local_diameter, 5.0);
+    assert_eq!(e.app.world.get::<LodGroup>(peer).unwrap().local_diameter, 2.0);
+    e.click(DIAMETER);
+    e.type_text("0");
+    e.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(e.undo_count(), 1);
+    assert_eq!(e.state.lod_inspector.error.as_ref().unwrap().0, DIAMETER);
+    e.click(DIAMETER);
+    e.type_text("4");
+    e.input.handle_window_focus_lost(&mut e.state, &mut e.app);
+    assert_eq!(e.undo_count(), 2);
+    assert_eq!(e.group().local_diameter, 4.0);
+    assert_eq!(e.app.world.get::<LodGroup>(peer).unwrap().local_diameter, 4.0);
+    e.key(KeyCode::KeyZ, ModifiersState::CONTROL);
+    assert_eq!(e.group().local_diameter, 5.0);
+    assert_eq!(e.app.world.get::<LodGroup>(peer).unwrap().local_diameter, 2.0);
+    e.key(KeyCode::KeyY, ModifiersState::CONTROL);
+    assert_eq!(e.group().local_diameter, 4.0);
+    assert_eq!(e.app.world.get::<LodGroup>(peer).unwrap().local_diameter, 4.0);
+}
+
+#[test]
+fn lod_group_multiedit_rejects_changed_groups_locks_play_and_changed_selection() {
+    let (mut e, peer) = shared_editor();
+    e.click(X);
+    e.type_text("7");
+    e.app.world.get_mut::<LodGroup>(peer).unwrap().levels[1].members.push(LodMemberRef::Missing(901));
+    e.key(KeyCode::Enter, ModifiersState::empty());
+    assert!(e.state.lod_inspector.error.as_ref().unwrap().1.contains("changed"));
+    e.click(X);
+    e.type_text("7");
+    e.state.locked_entities.insert(peer.to_bits());
+    e.key(KeyCode::Enter, ModifiersState::empty());
+    assert!(find_rect(&e.tree(), X).is_none());
+    assert!(find_rect(&e.tree(), "LodGroup_ReadOnly::label").is_some());
+    e.state.locked_entities.clear();
+    e.click(X);
+    e.type_text("7");
+    e.state.is_playing = true;
+    e.input.handle_window_focus_lost(&mut e.state, &mut e.app);
+    assert!(find_rect(&e.tree(), X).is_none());
+    e.state.is_playing = false;
+    e.click(X);
+    e.type_text("7");
+    let replacement = e.app.world.spawn((LocalTransform::IDENTITY, LodGroup::default())).id();
+    e.state.select_entities(crate::selection::Selection::group(vec![replacement, peer]), &e.app);
+    e.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(e.group().local_center[0], 2.0);
+    assert_eq!(e.app.world.get::<LodGroup>(peer).unwrap().local_center[0], -1.0);
+    assert_eq!(e.app.world.get::<LodGroup>(replacement).unwrap().local_center[0], 0.0);
+    assert_eq!(e.undo_count(), 0);
+    e.app.world.entity_mut(replacement).remove::<LodGroup>();
+    assert!(find_rect(&e.tree(), HEADER).is_none());
+}
 
 #[test]
 fn lod_number_click_switch_commits_once_then_undo_redo_uses_the_real_history() {

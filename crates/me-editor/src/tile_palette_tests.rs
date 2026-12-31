@@ -65,6 +65,8 @@ fn source(state: &mut EditorState) -> (PathBuf, me_base::AssetGuid) {
 mod variants;
 #[path = "tile_palette_tests/isometric.rs"]
 mod isometric;
+#[path = "tile_palette_tests/pattern.rs"]
+mod pattern;
 
 #[path = "tile_palette_tests/collider_and_refresh.rs"]
 mod collider_and_refresh;

@@ -3,6 +3,7 @@
 mod anchor;
 pub(crate) mod camera;
 pub(crate) mod resolution;
+pub(crate) mod safe_area;
 mod text;
 pub(crate) mod touch;
 #[cfg(test)]
@@ -794,7 +795,7 @@ pub(crate) fn game_view(world: &me_ecs::World, slot: UiRect, target_size: [u32; 
     let window_slot = physical_game_slot(slot).unwrap_or(slot);
     let fixed = resolution::fixed(world).is_some();
     let viewport = CanvasViewport { window_slot, target_size, dpi_scale: if fixed { 1.0 } else { metrics.dpi_scale } };
-    CanvasView { layout_in_target_pixels: fixed, ..CanvasView::from_extracted(2, viewport, scene, metrics.texture_limit) }
+    safe_area::apply(world, CanvasView { layout_in_target_pixels: fixed, ..CanvasView::from_extracted(2, viewport, scene, metrics.texture_limit) })
 }
 
 pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -> (crate::ViewportSceneSlot, CanvasView) {
@@ -868,8 +869,8 @@ pub(crate) fn sync_game_view(app: &mut App, state: &EditorState, slot: UiRect) -
         follow.polygon_target_size = Some([w, h]);
     }
     CanvasScreenPresentation::report_diagnostics(&mut app.world, plan.as_deref());
-    let view = CanvasView { layout_in_target_pixels: resolution::fixed(&app.world).is_some(),
-        ..CanvasView::from_extracted(2, viewport, &scene, metrics.texture_limit) };
+    let view = safe_area::apply(&app.world, CanvasView { layout_in_target_pixels: resolution::fixed(&app.world).is_some(),
+        ..CanvasView::from_extracted(2, viewport, &scene, metrics.texture_limit) });
     if state.is_playing {
         let script_plan = plan.as_ref().map(|screen| screen.canvas_plan());
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, script_plan));

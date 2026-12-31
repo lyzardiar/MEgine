@@ -12,8 +12,11 @@ use winit::window::Window;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TextOwner {
     ProjectName(u8),
+    PlayerSetting(&'static str),
+    QuickSearch,
     SceneOpen,
     SceneSaveAs,
+    AssetTransfer,
     LayoutProfile,
     WindowsBuildName,
     ComponentSearch,
@@ -92,10 +95,13 @@ impl EditorState {
         }
         if self.active_modal == crate::state::ActiveModal::GameResolution { return None; } // ASCII pixel dimensions
         if self.active_modal == crate::state::ActiveModal::LayoutProfiles { return Some(TextOwner::LayoutProfile); }
+        if self.active_modal == crate::state::ActiveModal::QuickSearch { return Some(TextOwner::QuickSearch); }
         if self.active_modal == crate::state::ActiveModal::SceneOpen { return Some(TextOwner::SceneOpen); }
         if self.active_modal == crate::state::ActiveModal::SceneSaveAs { return Some(TextOwner::SceneSaveAs); }
+        if self.active_modal == crate::state::ActiveModal::AssetTransfer { return crate::asset_db::transfer::editing(self).then_some(TextOwner::AssetTransfer); }
         if crate::player_build::windows::editing(self) { return Some(TextOwner::WindowsBuildName); }
         if crate::state::tag_layers::active(self) { return crate::state::tag_layers::ime_owner(self).map(TextOwner::ProjectName); }
+        if crate::state::player_settings::active(self) { return crate::state::player_settings::ime_owner(self).map(TextOwner::PlayerSetting); }
         if self.external_projects.routed() { return self.external_projects.ime_active().then_some(TextOwner::ExternalPath); }
         if let Some(channel) = crate::color_picker::wheel::ime_field(self) { return Some(TextOwner::ColorPicker(channel)); }
         if self.game_captured() {
@@ -156,17 +162,18 @@ impl EditorState {
                     Ime::Enabled => unreachable!(),
                 }
             }
-            Some(TextOwner::ProjectName(_)) => match event {
+            Some(TextOwner::ProjectName(_) | TextOwner::PlayerSetting(_)) => match event {
                 Ime::Preedit(text, _) => self.ime_preedit = text,
                 Ime::Commit(text) => {
                     self.ime_preedit.clear();
-                    crate::state::tag_layers::insert(self, &text);
+                    if !crate::state::player_settings::insert(self, &text) { crate::state::tag_layers::insert(self, &text); }
                 }
                 Ime::Disabled => self.ime_preedit.clear(),
                 Ime::Enabled => unreachable!(),
             },
-            Some(TextOwner::SceneOpen | TextOwner::SceneSaveAs | TextOwner::LayoutProfile) => match event {
+            Some(TextOwner::QuickSearch | TextOwner::SceneOpen | TextOwner::SceneSaveAs | TextOwner::LayoutProfile | TextOwner::AssetTransfer) => match event {
                 Ime::Preedit(text, cursor) => {
+                    crate::asset_db::transfer::preedit(self, cursor);
                     if let Some(manager) = &mut self.tools.layout_profiles { manager.preedit_cursor = cursor; }
                     if let Some(draft) = &mut self.scene_document.scene_save_as { draft.preedit_cursor = cursor; }
                     self.ime_preedit = text;

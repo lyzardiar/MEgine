@@ -31,6 +31,7 @@ pub(crate) fn entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if name == MENU {
         input::blur_number(state, app);
+        if state.inspected_entities().len() > 1 { return true; }
         let Some(owner) = state.inspected_entity() else { return true; };
         let Some(group) = app.world.get::<LodGroup>(owner).cloned() else { return true; };
         if state.lod_inspector.header_owner.get().is_some_and(|header| header != owner) {

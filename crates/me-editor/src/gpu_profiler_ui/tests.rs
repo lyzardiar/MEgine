@@ -622,8 +622,8 @@ fn memory_profiler_narrow_dock_switches_pages_and_scrolls() {
     assert!(state.tools.gpu_profiler.memory_limit.get() > 0);
     assert!(scroll(&mut state, &memory, [body.x + 12.0, body.y + 29.0], [0.0, -100.0]));
     let end = build(&app, &state);
-    let asset = rect_for(&end, "ProfMemory::AssetServer::value");
-    assert!(asset.y + asset.height <= body.y + body.height);
+    let objects = rect_for(&end, "ProfMemory::QuickJsObjects::value");
+    assert!(objects.y + objects.height <= body.y + body.height && objects.x + objects.width <= body.x + body.width);
     assert!(key(KeyCode::ArrowUp, &mut state, &mut app, false));
     assert_eq!(state.tools.gpu_profiler.memory_scroll + 1, state.tools.gpu_profiler.memory_limit.get());
     click(&end, "ProfDetailTab_Gpu", &mut state, &mut app);
@@ -656,11 +656,14 @@ fn memory_profiler_shows_independent_live_metrics_while_history_is_frozen() {
             _ => None,
         }).unwrap()
     };
-    assert_eq!(read(&build(&app, &state), "SpriteBytes"), "No sample");
+    let memory = build(&app, &state);
+    assert_eq!(read(&memory, "SpriteBytes"), "No sample");
+    assert_eq!(read(&memory, "QuickJsAllocated"), "No sample");
     state.tools.gpu_profiler.memory_sample = Some(Sample {
         sprite: me_render::sprite_assets::SpriteMemoryStats { known_payload_bytes: 2048, resident_slots: 3, unknown_payload_slots: 1 },
         render_textures: (1024, 1, 2),
         audio: Some(me_audio::AudioStats { cached_bytes: 1024, stream_pool_reserved_bytes: 4096, ..Default::default() }),
+        quickjs: Some(me_script::QuickJsMemorySample { runtime_count: 2, allocated_bytes: 3072, peak_allocated_bytes: 8192, object_count: 17 }),
         ..Default::default()
     });
     let memory = build(&app, &state);
@@ -674,14 +677,22 @@ fn memory_profiler_shows_independent_live_metrics_while_history_is_frozen() {
     assert_eq!(read(&memory, "AudioPcm"), "1.00 KiB");
     assert_eq!(read(&memory, "AudioRing"), "0 B");
     assert_eq!(read(&memory, "AudioReserved"), "4.00 KiB");
+    assert_eq!(read(&memory, "QuickJsRuntimes"), "2");
+    assert_eq!(read(&memory, "QuickJsAllocated"), "3.00 KiB");
+    assert_eq!(read(&memory, "QuickJsPeak"), "8.00 KiB");
+    assert_eq!(read(&memory, "QuickJsObjects"), "17");
     assert_eq!(read(&memory, "AssetServer"), "No sample");
     state.tools.gpu_profiler.memory_sample.as_mut().unwrap().assets = Some(me_asset::AssetServerStats {
         slots: 2, resident_slots: 2, live_leases: 3, resident_payload_bytes: 1536, ..Default::default()
     });
+    state.tools.gpu_profiler.memory_sample.as_mut().unwrap().quickjs = Some(Default::default());
     let memory = build(&app, &state);
     assert_eq!(read(&memory, "AssetSlots"), "2");
     assert_eq!(read(&memory, "AssetLeases"), "3");
     assert_eq!(read(&memory, "AssetServer"), "1.50 KiB");
+    assert_eq!(read(&memory, "QuickJsRuntimes"), "0");
+    assert_eq!(read(&memory, "QuickJsAllocated"), "0 B");
+    assert_eq!(read(&memory, "QuickJsPeak"), "0 B");
     assert_eq!(state.tools.prof_selected_frame_no, Some(8));
     assert!(!state.frame_timing.profiler_recording);
 }

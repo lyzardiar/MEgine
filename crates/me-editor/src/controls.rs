@@ -268,7 +268,9 @@ impl EditorInputController {
         }
         if let Some(t) = tree {
             if state.open_menu != OpenMenu::None { update_menu_hover(t, x, y, state); }
-            if !self.editor_touch && !self.canvas_range_drag(state) && state.skin_ui.draft.is_none() {
+            if !self.editor_touch && !self.canvas_range_drag(state) && state.skin_ui.draft.is_none()
+                && !matches!(self.active_drag, Some(ActiveDrag::TimelineMarquee | ActiveDrag::TimelineKey { group: true, .. }))
+            {
                 let routed = match hovered {
                     Some(name) => state.game_pointer_with_hover(t, self.cursor_px, PointerAction::Move, name),
                     None => state.game_pointer(t, self.cursor_px, PointerAction::Move),
@@ -337,7 +339,7 @@ impl EditorInputController {
                 drag.motion(state, app, [x, y], self.modifiers.shift_key());
                 self.active_drag = Some(ActiveDrag::BoneRotate(drag));
             }
-            ActiveDrag::Timeline2d(drag) => crate::timeline_2d_actions::move_pointer(drag, x, state),
+            ActiveDrag::Timeline2d(drag) => crate::timeline_2d_actions::move_pointer(drag, [x, y], state),
             ActiveDrag::HierReparent { entity, stable_id, start, mut active, camera_canvas, preserve_inspector, script_drop_owner, deferred_script_click } => {
                 if !active && (y - start[1]).hypot(x - start[0]) >= 5.0 {
                     active = true;
@@ -424,7 +426,12 @@ impl EditorInputController {
                 if left { fd.left_width = Some((start_width + x - start_x).clamp(260.0, 380.0)); }
                 else { fd.right_width = Some((start_width + start_x - x).clamp(280.0, 400.0)); }
             }
-            ActiveDrag::TimelineKey { key, start_x, lane_w } => apply_timeline_key_drag(key, x - start_x, lane_w, state, app),
+            ActiveDrag::TimelineTangent(drag) => drag.motion([x, y], state, app),
+            ActiveDrag::TimelineMarquee => crate::legacy_animation::move_marquee(state, [x, y]),
+            ActiveDrag::TimelineKey { key, start, lane_w, channel, group } => {
+                let channel = channel.map(|(axis, rate)| (axis, if self.modifiers.shift_key() { rate * 0.1 } else { rate }));
+                apply_timeline_key_drag(key, [x - start[0], y - start[1]], lane_w, channel, group, state, app);
+            }
             ActiveDrag::AnimNode { owner, state_idx, start_cursor, start_pos } => {
                 if state.inspected_entity() != Some(owner) || (state.animator2d.drag_before.is_none() && !crate::legacy_animation::is_dragging(state)) {
                     self.active_drag = None;

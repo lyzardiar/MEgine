@@ -54,12 +54,13 @@ fn prepare_file(source: &Path, folder: &Path, project: &Path, stage: &Path, inde
         .map_err(|e| Error::other(format!("Expected an ordinary file; directories and links cannot be imported ({e})")))?;
     let ext = name.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
     let importer = match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "tga" | "wav" | "ogg" | "glb" => {
+        _ if me_asset::cooker::audio::AudioSourceKind::from_path(&name).is_some() => ImporterKind::Audio,
+        "png" | "jpg" | "jpeg" | "webp" | "tga" | "glb" => {
             super::super::classify(&name)?.2.ok_or_else(|| Error::other("Missing importer for this file"))?
         }
         "gltf" | "obj" | "fbx" => return Err(Error::other("Dependency sets are unsupported. Export a self-contained GLB.")),
         "meta" => return Err(Error::other("External sidecars are excluded. Imported files receive a new GUID.")),
-        _ => return Err(Error::other("Supported files: PNG, JPEG, WebP, TGA, WAV, OGG Vorbis and self-contained GLB")),
+        _ => return Err(Error::other("Supported files: PNG, JPEG, WebP, TGA, WAV, OGG Vorbis, MP3, FLAC, ADTS AAC-LC and self-contained GLB")),
     };
     // Keep the real extension for the image and audio importers.
     let staged = stage.join(format!("incoming-{index}.{ext}"));

@@ -8,7 +8,6 @@ use me_scene::{RectTransform, TransactionBatch, UiCanvas};
 use me_ui::{UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
 const LABEL: &str = "Move selected objects";
-pub(super) const ONLY_MOVE: &str = "Move is the available transform tool for a multi-selection.";
 
 #[derive(Clone, Debug)]
 pub(super) struct BatchMove {
@@ -37,7 +36,7 @@ fn valid_transform(value: LocalTransform) -> bool {
     value.translation_vec().is_finite() && value.rotation_quat().is_normalized() && value.scale_vec().is_finite()
 }
 
-fn validate_space(state: &EditorState, app: &App, mut entity: Entity) -> Result<(), &'static str> {
+pub(super) fn validate_space(state: &EditorState, app: &App, mut entity: Entity) -> Result<(), &'static str> {
     let world = &app.world;
     if state.anim2d.auto_key && let Some(session) = state.anim2d.preview
         && let Some(player) = world.get::<me_scene::animation_2d::AnimationPlayer2D>(session.owner)
@@ -194,7 +193,7 @@ pub(super) fn pick_2d(state: &EditorState, origin: Vec3, rect: UiRect, cursor: [
 }
 
 pub(crate) fn draw_2d(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, [width, height]: [f32; 2]) {
-    if !state.scene_is_2d || !state.multi_selected() { return; }
+    if !super::uses_batch_move_2d(state) { return; }
     let Some(primary) = state.selected.filter(|&e| super::handles_visible(state, app, e)) else { return };
     let Some(origin) = super::gizmo_origin_for(state, app, primary) else { return };
     let rect = UiRect { width, height, ..Default::default() };

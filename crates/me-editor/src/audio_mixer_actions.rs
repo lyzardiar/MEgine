@@ -45,6 +45,7 @@ pub(crate) struct MixerEditor {
     pub low_pass_input: crate::audio_mixer_low_pass::Input,
     pub(super) processing_draft: Option<crate::audio_mixer_number::Draft>,
     pub echo_input: crate::audio_mixer_echo::Input,
+    pub send_input: crate::audio_mixer_panel::sends::Input,
     pub selected: MixerSnapshotId,
     pub group: MixerGroupId,
     pub solo: BTreeSet<MixerGroupId>,
@@ -78,7 +79,7 @@ impl MixerEditor {
             group: MixerGroupId::MASTER, solo: Default::default(), duration: 2, curve: 0, snapshot_preview: None,
             audition: 0, audition_voice: None, menu: None,
             draft: None, reload_confirm: false, notice: None, leave: None, focus: None, reveal_focus: false, focus_order: Default::default(), reverb_input: Default::default(),
-            low_pass_input: Default::default(), compressor_input: Default::default(), echo_input: Default::default(), processing_draft: None,
+            low_pass_input: Default::default(), compressor_input: Default::default(), echo_input: Default::default(), processing_draft: None, send_input: Default::default(),
         }
     }
 
@@ -199,6 +200,14 @@ impl MixerEditor {
         if !self.writable() { return Ok(false); }
         let mut next = self.asset.clone();
         change(&mut next);
+        for group in &mut next.groups {
+            if group.insert_order.is_none() { continue; }
+            let configured: Vec<_> = group.configured_inserts().collect();
+            if self.group(group.id).is_some_and(|old| old.configured_inserts().eq(configured.iter().copied())) { continue; }
+            let order = group.insert_order.as_mut().unwrap();
+            order.retain(|insert| configured.contains(insert));
+            for insert in configured { if !order.contains(&insert) { order.push(insert); } }
+        }
         validate_mixer_graph(&next).map_err(|error| error.to_string())?;
         if next == self.asset { return Ok(false); }
         let before = std::mem::replace(&mut self.asset, next);
@@ -231,7 +240,7 @@ impl MixerEditor {
         if let Some(reason) = self.add_reason(parent) { return Err(reason.into()); }
         let id = MixerGroupId::new_v4().map_err(|error| error.to_string())?;
         let name = unique_name("New Group", |name| self.asset.groups.iter().any(|group| group.output == Some(parent) && group.name.eq_ignore_ascii_case(name)));
-        let changed = self.edit(|asset| asset.groups.push(MixerGroupDef { id, name, output: Some(parent), volume: 1.0, muted: false, low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default() }))?;
+        let changed = self.edit(|asset| asset.groups.push(MixerGroupDef { id, name, output: Some(parent), volume: 1.0, muted: false, low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default(), insert_order: None, sends: Vec::new() }))?;
         if changed { self.group = id; }
         Ok(changed)
     }
@@ -242,6 +251,9 @@ impl MixerEditor {
         if self.asset.groups.iter().any(|candidate| {
             self.path(candidate.id).position(|node| node.id == group).is_some_and(|offset| depth + 1 + offset > MAX_MIXER_DEPTH)
         }) { return Some("Exceeds Depth 8"); }
+        if let Some(group) = self.group(group) && self.asset.groups.iter().any(|candidate| {
+            candidate.id != group.id && candidate.output == Some(parent) && candidate.name.to_lowercase() == group.name.to_lowercase()
+        }) { return Some("Duplicate Name"); }
         None
     }
 
@@ -259,6 +271,7 @@ impl MixerEditor {
             for item in &mut asset.groups {
                 if item.output == Some(group) { item.output = Some(parent); }
                 if item.processing.ducking.is_some_and(|duck| duck.source == group) { item.processing.ducking = None; }
+                item.sends.retain(|send| send.target != group);
             }
             for snap in &mut asset.snapshots { snap.overrides.remove(&group); }
         })
@@ -341,6 +354,7 @@ impl MixerEditor {
         if crate::audio_mixer_echo::finish_drag(self, app, playing, cancel) { return true; }
         if crate::audio_mixer_low_pass::finish_drag(self, app, cancel) { return true; }
         if crate::audio_mixer_reverb::finish_drag(self, app, playing, cancel) { return true; }
+        if crate::audio_mixer_panel::sends::finish_drag(self, app, cancel) { return true; }
         let Some(drag) = self.drag.take() else { return false; };
         if cancel {
             self.asset = drag.original;

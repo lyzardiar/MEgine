@@ -592,19 +592,25 @@ fn any_state_link_and_play_mode_never_leave_untracked_graph_mutations() {
 
 #[test]
 fn renames_cover_shared_trees_nested_conditions_and_layer_boundaries() {
-    use me_anim::controller::{BlendTree1D, BlendTree2DDirectional, OverrideLayer2D, SubStateMachine2D};
+    use me_anim::{AnimatorParam, anim2d::ClipRef, controller::{BlendTree1D, BlendTree2DDirectional, BlendTree2DFreeformCartesian, BlendTreeDirection2D, OverrideLayer2D, SubStateMachine2D}};
     let mut p = actor(320.0);
     let mut ctrl = p.ctrl().clone();
     ctrl.sub_state_machine_2d = Some(SubStateMachine2D::migrate(&ctrl, 0).unwrap());
     ctrl.states[0].blend_tree_1d = Some(BlendTree1D { parameter: "Speed".into(), children: vec![] });
     ctrl.states[1].blend_tree_2d_directional = Some(BlendTree2DDirectional { parameter_x: "Speed".into(), parameter_y: "Other".into(), directions: vec![], center: None });
     ctrl.override_layer_2d = Some(OverrideLayer2D { default_state: "Idle".into(), states: ctrl.states.clone(), transitions: ctrl.transitions.clone(), weight: 1.0 });
+    ctrl.parameters.push(AnimatorParam { name: "Other".into(), value: Param::Float(0.0) });
+    let clip = ClipRef { guid: me_base::AssetGuid::ZERO, path: "assets/Run.anim2d.ron".into() };
+    let points = [0.0, 1.0].into_iter().map(|x| BlendTreeDirection2D { x, y: 0.0, clip: clip.clone() }).collect();
+    ctrl.states[2].blend_tree_2d_cartesian = Some(BlendTree2DFreeformCartesian { parameter_x: "Other".into(), parameter_y: "Speed".into(), points });
     p.app.world.entity_mut(p.entity).insert(ctrl.clone());
     p.click("CtrlOpenGraph");
     p.graph_text("Input_AnimGraphName_0", "Speed X");
     p.graph_text("Input_AnimGraphStateName", "Rest");
     let edited = p.ctrl();
     let layer = edited.override_layer_2d.as_ref().unwrap();
+    let cartesian = edited.states[2].blend_tree_2d_cartesian.as_ref().unwrap();
+    assert_eq!((cartesian.parameter_x.as_str(), cartesian.parameter_y.as_str()), ("Other", "Speed X"));
     for states in [&edited.states, &layer.states] {
         assert_eq!(states[0].blend_tree_1d.as_ref().unwrap().parameter, "Speed X");
         let tree = states[1].blend_tree_2d_directional.as_ref().unwrap();

@@ -25,9 +25,9 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
     });
     let selected_transform = sample.as_ref().or_else(|| app.world.get::<WorldTransform>(sel?));
     let gizmo_origin = sel.filter(|&e| sample.is_none() && gizmo_drag::handles_visible(state, app, e)
-        && !(state.scene_is_2d && state.multi_selected()))
+        && !gizmo_drag::uses_batch_move_2d(state))
         .and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
-    let gizmo_rotation = sel.map(|e| state.gizmo_basis_rotation(app, e)).unwrap_or(Quat::IDENTITY);
+    let gizmo_rotation = sel.map(|e| gizmo_drag::handle_basis(state, app, e)).unwrap_or(Quat::IDENTITY);
     let active = sel.filter(|&e| app.world.get::<MeshRenderer>(e).is_some_and(|mesh| mesh.enabled))
         .and_then(|e| crate::scene_camera::bounds::outline(state, app, e, selected_transform?));
     let other_selections = if state.selected_entities().len() > 1 && state.show_gizmos && !state.rect_tool {
@@ -68,6 +68,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         show_gizmos: state.show_gizmos && !state.rect_tool,
         show_light_guides: state.scene_gizmo_types.lights_3d,
         gizmo_mode: state.gizmo_mode,
+        planar_gizmo: state.scene_is_2d && state.multi_selected(),
         gizmo_origin,
         gizmo_rotation,
         gizmo_scale,
@@ -80,6 +81,11 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         dir_light_gizmo,
         camera_frustum,
         camera_frame,
+        script_lines: if state.is_playing && state.show_gizmos && let Some(gizmos) = app.world.get_resource::<me_script::ScriptSceneGizmos>() {
+            gizmos.lines().iter().map(|line| me_render::overlay::OverlayLine {
+                from: Vec3::from_array(line.from), to: Vec3::from_array(line.to), color: line.color,
+            }).collect()
+        } else { Default::default() },
         camera_pos: cam_pos,
         clip_pixels: None,
         physics_outlines,

@@ -137,7 +137,7 @@ fn commit_tree(state: &mut EditorState, app: &mut App, mut candidate: BlendTree1
         let row = row.parse::<usize>().ok()?;
         Some(format!("{prefix}_{}", order.iter().position(|&old| old == row)?))
     });
-    if edit_controller(state, app, |_, ctrl| { ctrl.states[index].blend_tree_1d = Some(candidate); ctrl.states[index].blend_tree_2d_directional = None; }).is_some() {
+    if edit_controller(state, app, |_, ctrl| { ctrl.states[index].blend_tree_1d = Some(candidate); ctrl.states[index].blend_tree_2d_directional = None; ctrl.states[index].blend_tree_2d_cartesian = None; }).is_some() {
         state.animator2d.blend.draft = None;
         state.animator2d.blend.adding = false;
         state.animator2d.blend.rejected_threshold = None;
@@ -363,7 +363,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         "AnimBtApply" => if !state.animator2d.blend.adding && let Some(draft) = state.animator2d.blend.draft.clone() { commit_tree(state, app, draft, "AnimBtParam"); },
         "AnimBtCancel" => { cancel_draft(state); }
         "AnimBtDisable" => if let Some(index) = selected(state) {
-            edit_controller(state, app, |_, ctrl| if let Some(node) = ctrl.states.get_mut(index) { node.blend_tree_1d = None; node.blend_tree_2d_directional = None; });
+            edit_controller(state, app, |_, ctrl| if let Some(node) = ctrl.states.get_mut(index) { node.blend_tree_1d = None; node.blend_tree_2d_directional = None; node.blend_tree_2d_cartesian = None; });
             state.animator2d.blend.directional = directional::Editor::default();
             state.animator2d.blend.draft = None;
             state.animator2d.blend.adding = false;
@@ -431,11 +431,12 @@ pub(crate) fn picker(state: &EditorState, app: &App, anchor: &str) -> Option<Vec
         }
         let node = ctrl.states.get(selected(state)?)?;
         let linear = state.animator2d.blend.directional.draft.is_none() && tree(state, node).is_some();
-        let directional = directional::tree(state, node).is_some();
+        let mode = directional::tree(state, node).map(|tree| tree.mode);
         return Some(vec![
-            item_ex("AnimBtDisable", None, "Clip", "", true, !linear && !directional),
+            item_ex("AnimBtDisable", None, "Clip", "", true, !linear && mode.is_none()),
             item_ex("AnimBtEnable", None, "1D Blend Tree", "", true, linear),
-            item_ex("AnimBtDirEnable", None, "2D Directional", "", true, directional),
+            item_ex("AnimBtDirEnable", None, directional::Mode::Directional.label(), "", true, mode == Some(directional::Mode::Directional)),
+            item_ex("AnimBtCartEnable", None, directional::Mode::Cartesian.label(), "", true, mode == Some(directional::Mode::Cartesian)),
         ]);
     }
     if anchor.starts_with("AnimBtDir") { return directional::picker(state, app, anchor); }

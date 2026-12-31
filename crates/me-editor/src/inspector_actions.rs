@@ -209,6 +209,8 @@ pub fn handle_inspector_command(
             state.locked_entity = if state.inspector_locked && asset.is_none() { state.selected } else { None };
             state.locked_asset = asset;
             state.selections.locked = if state.inspector_locked { state.capture_selection() } else { Default::default() };
+            state.render_target_layers_inspector.invalidate_changed_targets(state.inspected_entities());
+            state.texture_inspector.invalidate_changed_target(state);
             state.close_menus();
             return true;
         }
@@ -623,6 +625,7 @@ pub(crate) fn resolve_number(input: &str, current: f32) -> Option<f32> {
 
 pub(crate) fn valid_number(field: &str, state: &EditorState) -> bool {
     let input = &state.numeric_draft;
+    if crate::timeline_curves::is_number_field(field) { return crate::timeline_curves::valid_number(field, input); }
     if crate::lighting_panel::probe::is_field(field) { return crate::lighting_panel::probe::valid_field(field, input); }
     if light3d::shadow_number(field).is_some() {
         return state.canvas_replace_draft && input == light3d::SHADOW_DEFAULT_TEXT || finite_number(input).is_some();
@@ -650,6 +653,7 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
+    if crate::timeline_curves::commit_number(state, app, &field) { return; }
     if crate::lighting_panel::probe::commit_field(state, &field) { return; }
     if let Some(field) = light3d::shadow_number(&field) {
         if let Some(value) = finite_number(&state.numeric_draft) { light3d::set_shadow_number(state, app, field, value); }

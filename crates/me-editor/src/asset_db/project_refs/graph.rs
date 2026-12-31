@@ -86,18 +86,23 @@ impl Graph {
         self.report.issue(path, format!("Missing asset for sidecar · {guid}"));
     }
 
-    pub(super) fn reference(&mut self, owner: usize, label: &str, guid: Option<AssetGuid>, hint: &str, slice: u32) {
-        if self.truncated { return; }
-        let guid = guid.filter(|id| !id.is_zero());
-        if guid.is_none() && hint.is_empty() { return; }
-        let target = if let Some(guid) = guid {
+    pub(super) fn path(&self, id: usize) -> &str { &self.names[id] }
+
+    pub(super) fn resolve(&self, guid: Option<AssetGuid>, hint: &str) -> Option<usize> {
+        if let Some(guid) = guid {
             self.identities.get(&guid).copied().flatten()
         } else {
             let normalized = hint.replace('\\', "/");
             let normalized = normalized.strip_prefix("./").unwrap_or(&normalized);
             self.files.get(normalized).copied()
-        };
-        let Some(target) = target else {
+        }
+    }
+
+    pub(super) fn reference(&mut self, owner: usize, label: &str, guid: Option<AssetGuid>, hint: &str, slice: u32) {
+        if self.truncated { return; }
+        let guid = guid.filter(|id| !id.is_zero());
+        if guid.is_none() && hint.is_empty() { return; }
+        let Some(target) = self.resolve(guid, hint) else {
             // Repeated cells or animation keys can refer to the same absent sprite.
             if self.unresolved.len() >= MAX_ISSUES {
                 self.report.problem_count += 1;

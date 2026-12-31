@@ -117,13 +117,21 @@ pub(crate) fn poll(state: &mut EditorState, app: &mut App) -> Option<Duration> {
         return published;
     }
     let batch = state.file_drops.queue.pop_front().unwrap();
+    if batch.sources.iter().any(|source| crate::asset_db::transfer::is_package(source)) {
+        match batch.sources.as_slice() {
+            [path] if editable(state).is_ok() => crate::asset_db::transfer::open(state, app, false, Some(path)),
+            _ => state.log("WARN", "Drop one .mepackage at a time on an editable Project panel."),
+        }
+        return published;
+    }
     let launch = || -> Result<_, String> {
         editable(state).map_err(str::to_owned)?;
         // All files in this batch are immediate children of this same folder.
         let pins: Vec<File> = super::pin_asset_parents(state, &batch.destination.join("incoming.asset")).map_err(|e| e.to_string())?;
         let project = state.project_root.clone();
         let cancel = state.file_drops.cancel.clone();
-        std::thread::Builder::new().name("project-file-import".into()).spawn(move || files::prepare(batch, &project, pins, &cancel)).map_err(|e| e.to_string())
+        use crate::profiler_cpu::workers::{Job, measure};
+        std::thread::Builder::new().name("project-file-import".into()).spawn(move || measure(Job::FileImport, || files::prepare(batch, &project, pins, &cancel))).map_err(|e| e.to_string())
     };
     match launch() {
         Ok(worker) => { state.file_drops.worker = Some(worker); state.log("INFO", "Importing dropped files…"); }

@@ -259,6 +259,77 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a headless graphics adapter"]
+    fn material_graph_math_value_noise_matches_uv_pixels_and_changes_lit_preview() {
+        let (_stage, mut state, _) = fixture();
+        let draft = doc(&mut state);
+        draft.graph.nodes[0].kind = Kind::Rgb;
+        draft.graph.nodes.extend([Node { id: 3, at: [0.0; 2], kind: Kind::Uv }, Node { id: 4, at: [0.0; 2], kind: Kind::Float(4.0) },
+            Node { id: 5, at: [0.0; 2], kind: Kind::ValueNoise }]);
+        for (from, to, input) in [(3, 5, 0), (4, 5, 1), (5, 1, 0), (5, 1, 1), (5, 1, 2)] {
+            draft.graph.connect(Link { from, to, input }).unwrap();
+        }
+        draft.select(Some(4));
+        let gpu = GpuDevice::new_headless(me_gpu::GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();
+        let mut preview = Preview::default();
+        let mut lit_frames = Vec::new();
+        // sRGB readbacks at 144×144 pixel centers, covering positive and negative lattice cells.
+        for (scale, expected) in [(4.0, [129u8, 100, 178, 215]), (-3.0, [66, 121, 170, 208]), (0.0, [0; 4]), (4.0, [129, 100, 178, 215])] {
+            draft.set_value(0, scale);
+            for mode in [PreviewMode::Uv, PreviewMode::Lit] {
+                draft.set_mode(mode);
+                draft.refresh(false, |shader, mode| preview.draw(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, shader, mode, 0.0));
+                assert!(draft.error.is_none() && draft.preview_error.is_none(), "{:?} {:?}", draft.error, draft.preview_error);
+                assert_eq!(preview.key, Some(draft.published().unwrap().program.key()));
+                let pixels = preview.images[mode as usize].as_ref().unwrap().readback_rgba8(&gpu).unwrap();
+                if mode == PreviewMode::Lit { lit_frames.push(pixels); continue; }
+                for ((x, y), want) in [(7, 11), (33, 79), (80, 16), (119, 118)].into_iter().zip(expected) {
+                    let offset = ((y * EDGE + x) * 4) as usize;
+                    let rgba = &pixels[offset..offset + 4];
+                    assert!(rgba[..3].iter().all(|value| value.abs_diff(want) <= 2), "scale {scale} at ({x}, {y}) expected {want}, got {rgba:?}");
+                    assert_eq!(rgba[3], 255);
+                }
+            }
+        }
+        assert!(lit_frames[0] != lit_frames[1] && lit_frames[1] != lit_frames[2]);
+        assert!(lit_frames[0] == lit_frames[3]);
+    }
+
+    #[test]
+    #[ignore = "requires a headless graphics adapter"]
+    fn material_graph_fresnel_renders_uv_reference_and_lit_rim() {
+        let (_stage, mut state, _) = fixture();
+        let draft = doc(&mut state);
+        draft.graph.nodes[0].kind = Kind::Rgb;
+        draft.graph.nodes.extend([Node { id: 3, at: [0.0; 2], kind: Kind::Fresnel }, Node { id: 4, at: [0.0; 2], kind: Kind::Float(2.0) }]);
+        for (from, to, input) in [(4, 3, 0), (3, 1, 0), (3, 1, 1), (3, 1, 2)] {
+            draft.graph.connect(Link { from, to, input }).unwrap();
+        }
+        draft.select(Some(4));
+        let gpu = GpuDevice::new_headless(me_gpu::GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();
+        let mut preview = Preview::default();
+        let mut render = |draft: &mut Document, mode| {
+            draft.set_mode(mode);
+            draft.refresh(false, |shader, mode| preview.draw(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb, shader, mode, 0.0));
+            assert!(draft.error.is_none() && draft.preview_error.is_none(), "{:?} {:?}", draft.error, draft.preview_error);
+            assert_eq!(preview.key, Some(draft.published().unwrap().program.key()));
+            preview.images[mode as usize].as_ref().unwrap().readback_rgba8(&gpu).unwrap()
+        };
+
+        draft.set_value(0, 1.0);
+        let uv = render(draft, PreviewMode::Uv);
+        let center = (((EDGE / 2) * EDGE + EDGE / 2) * 4) as usize;
+        let rim = (((EDGE / 2) * EDGE + EDGE / 8) * 4) as usize;
+        assert!(uv[center..center + 3].iter().all(|&value| value <= 8), "{:?}", &uv[center..center + 4]);
+        assert!(uv[rim..rim + 3].iter().all(|&value| value > 80), "{:?}", &uv[rim..rim + 4]);
+        let lit = render(draft, PreviewMode::Lit);
+        draft.set_value(0, 4.0);
+        assert_ne!(render(draft, PreviewMode::Lit), lit);
+        draft.set_value(0, 1.0);
+        assert_eq!(render(draft, PreviewMode::Lit), lit);
+    }
+
+    #[test]
     fn failed_draw_keeps_the_published_program_and_retries_only_on_request() {
         let (_stage, mut state, path) = fixture();
         let original = std::fs::read(&path).unwrap();

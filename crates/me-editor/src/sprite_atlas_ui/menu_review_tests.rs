@@ -397,11 +397,12 @@ fn unity_wave2_slice_grid_and_rectangle_tools_produce_draft_geometry() {
     f.cmd("SpriteEditorOpenBtn");
     f.cmd("SpriteSliceMoreBtn");
     f.choose("Grid Slice…");
-    assert_eq!(f.slice().grid, Some([16, 12]));
+    use crate::sprite_slice_editor::generation::Preview;
+    assert!(matches!(&f.slice().slice_preview, Some(Preview::Grid(grid)) if grid.values == [16, 12, 0, 0, 0, 0]));
     assert!(!f.slice().create_rect);
     assert_eq!(f.slice().settings, meta.sprite);
     f.cmd("SpriteSliceCancelGridBtn");
-    assert!(f.slice().grid.is_none());
+    assert!(f.slice().slice_preview.is_none());
     assert_eq!(f.slice().settings, meta.sprite);
 
     f.cmd("SpriteSliceMoreBtn");
@@ -412,7 +413,7 @@ fn unity_wave2_slice_grid_and_rectangle_tools_produce_draft_geometry() {
     assert_eq!(f.slice().field_raw("SliceCellW"), Some("0"));
     f.cmd("SpriteSliceMoreBtn");
     f.choose("Create Rect");
-    assert!(f.slice().grid.is_none());
+    assert!(f.slice().slice_preview.is_none());
     assert!(f.slice().field_raw("SliceCellW").is_none());
     assert!(f.slice().create_rect);
     assert_eq!(f.slice().settings, meta.sprite);
@@ -435,8 +436,71 @@ fn unity_wave2_slice_grid_and_rectangle_tools_produce_draft_geometry() {
     assert_eq!(slices.len(), 16);
     assert_eq!(slices[0].rect_px, [0, 0, 16, 12]);
     assert_eq!(slices[15].rect_px, [48, 36, 16, 12]);
-    assert!(f.slice().grid.is_none());
+    assert!(f.slice().slice_preview.is_none());
     assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), before);
+}
+
+#[test]
+fn sprite_auto_slice_preview_keeps_stable_ids_and_only_records_effective_changes() {
+    let mut f = Fixture::new();
+    let (path, meta) = f.image("assets/Sheet.png", 1);
+    let pixels = image::RgbaImage::from_fn(64, 48, |x, y| {
+        let alpha = if x < 4 && y < 4 { 255 } else if (12..17).contains(&x) && (9..13).contains(&y) { 128 } else { 0 };
+        image::Rgba([255, 255, 255, alpha])
+    });
+    pixels.save(&path).unwrap();
+    let bytes = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
+    f.inspect(&path);
+    f.cmd("SpriteEditorOpenBtn");
+    f.cmd("SpriteSliceMoreBtn");
+    f.choose("Auto Slice…");
+    let mut tree = UiTree::new();
+    crate::sprite_slice_editor::build(&mut tree, &f.app, &f.state, 960.0, 680.0);
+    assert_eq!(tree.iter().filter(|(_, node)| node.name == "SpriteSliceCanvas::Alpha").count(), 2);
+    for id in ["SpriteSliceDeleteBtn", "SpriteSliceCreateTileBtn", "SpriteSliceCreateRuleTileBtn", "SpriteSliceCreateAnimTileBtn", "SpriteEditorApplyBtn"] {
+        f.cmd(id);
+    }
+    assert_eq!(f.state.active_modal, ActiveModal::None);
+    assert!(f.state.rule_tile.create.is_none() && f.state.tile_asset_draft.creation.is_none());
+    assert_eq!(f.slice().settings, meta.sprite);
+    assert!(!f.slice().can_apply());
+    f.cmd("CanvasEdit_SliceCellMinAlpha");
+    f.state.numeric_draft = "256".into();
+    inspector_2d_actions::commit_field(&mut f.state, &mut f.app);
+    f.cmd("SpriteSliceUseAutoBtn");
+    assert_eq!(f.slice().field_raw("SliceCellMinAlpha"), Some("256"));
+    assert!(f.slice().slice_preview.is_some() && f.slice().undo.is_empty());
+    f.cmd("CanvasEdit_SliceCellMinAlpha");
+    f.state.numeric_draft = "200".into();
+    inspector_2d_actions::commit_field(&mut f.state, &mut f.app);
+    f.cmd("SpriteSliceUseAutoBtn");
+    assert!(f.slice().slice_preview.is_none() && f.slice().undo.is_empty());
+    assert_eq!(f.slice().settings, meta.sprite);
+
+    f.cmd("SpriteSliceAutoBtn");
+    f.cmd("SpriteSliceUseAutoBtn");
+    assert_eq!(f.slice().undo.len(), 1);
+    assert_eq!(f.slice().settings.slices[0], meta.sprite.slices[0]);
+    assert_eq!(f.slice().settings.slices[1].rect_px, [12, 9, 5, 4]);
+    let generated = f.slice().settings.clone();
+    f.cmd("SpriteSliceAutoBtn");
+    f.cmd("SpriteSliceUndoBtn");
+    assert_eq!(f.slice().settings, generated);
+    f.cmd("SpriteSliceCancelAutoBtn");
+    f.cmd("SpriteSliceUndoBtn");
+    assert_eq!(f.slice().settings.slices, meta.sprite.slices);
+    assert_eq!(f.slice().settings.next_slice_id, generated.next_slice_id);
+    f.cmd("SpriteSliceRedoBtn");
+    assert_eq!(f.slice().settings, generated);
+
+    f.cmd("SpriteSliceAutoBtn");
+    image::RgbaImage::new(64, 48).save(&path).unwrap();
+    crate::sprite_importer::poll_disk(&mut f.state);
+    f.cmd("SpriteSliceUseAutoBtn");
+    assert!(f.slice().slice_preview.is_some());
+    assert!(f.slice().diagnostics().any(|message| message.contains("changed on disk")));
+    assert_eq!(f.slice().settings, generated);
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), bytes);
 }
 
 #[test]

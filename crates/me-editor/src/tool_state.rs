@@ -54,6 +54,7 @@ impl CpuStage {
 pub(crate) struct CpuStageTimes {
     stages: [Option<f32>; 6],
     pub(crate) details: crate::profiler_cpu::Details,
+    pub(crate) workers: Option<crate::profiler_cpu::workers::Frame>,
 }
 
 impl CpuStageTimes {
@@ -69,24 +70,25 @@ impl CpuStageTimes {
     }
 
     pub(crate) fn from_stages(stages: [Option<f32>; 6], details: crate::profiler_cpu::Details) -> Self {
-        Self { stages, details }
+        Self { stages, details, workers: None }
     }
 }
 
-/// Sequential wall-clock checkpoints of a single redraw, with no per-frame allocation.
+/// Sequential wall-clock checkpoints of a redraw. Worker samples allocate only on overlap.
 pub(crate) struct CpuStageTimer {
     checkpoint: std::time::Instant,
     times: CpuStageTimes,
     capture: Option<crate::profiler_cpu::Capture>,
+    native_start: Option<std::time::Instant>,
 }
 
 impl CpuStageTimer {
     pub(crate) fn new(start: std::time::Instant) -> Self {
-        Self { checkpoint: start, times: CpuStageTimes::default(), capture: None }
+        Self { checkpoint: start, times: CpuStageTimes::default(), capture: None, native_start: None }
     }
 
     pub(crate) fn new_native(start: std::time::Instant) -> Self {
-        Self { capture: crate::profiler_cpu::Capture::begin(), ..Self::new(start) }
+        Self { capture: crate::profiler_cpu::Capture::begin(), native_start: Some(start), ..Self::new(start) }
     }
 
     pub(crate) fn finish_stage(&mut self, stage: CpuStage, end: std::time::Instant) {
@@ -102,6 +104,7 @@ impl CpuStageTimer {
 
     pub(crate) fn finish(mut self) -> CpuStageTimes {
         if let Some(capture) = self.capture.take() { self.times.details = capture.finish(); }
+        if let Some(start) = self.native_start { self.times.workers = Some(crate::profiler_cpu::workers::finish_frame(start, self.checkpoint)); }
         self.times
     }
 }
@@ -182,9 +185,11 @@ impl SelectedKeyframe {
     }
 
     pub fn sync(state: &mut crate::state::EditorState, app: &App) {
-        if let Some(key) = state.tools.tl_selected_key && app.world.get::<TimelinePlayer>(key.owner).is_none_or(|tl| !key.matches(state.inspected_entity(), tl)) {
-            state.tools.tl_selected_key = None;
-        }
+        let owner = state.inspected_entity();
+        let keys = &mut state.tools.tl_selected_keys;
+        let primary = keys.last().copied();
+        keys.retain(|key| owner.and_then(|owner| app.world.get::<TimelinePlayer>(owner)).is_some_and(|tl| key.matches(owner, tl) && crate::timeline_curves::key_visible(key.time, tl.duration)));
+        if primary.as_ref() != keys.last() || keys.len() != 1 { state.tools.tl_curve_axis = None; }
     }
 
     pub fn matches(self, owner: Option<Entity>, tl: &TimelinePlayer) -> bool {
@@ -266,6 +271,7 @@ pub enum FocusedInput {
     AssetSearch,
     ProjectSearch,
     ConsoleSearch,
+    ConsolePath,
     FrameDebugSearch,
     FrameDebugGraphSearch,
     TilePaletteSearch,
@@ -329,10 +335,11 @@ pub struct ToolWindowState {
     pub(crate) tl_preview: Option<crate::timeline_panel::preview::Preview>,
     pub tl_auto_key: bool,
     pub tl_view: TimelineViewMode,
-    pub tl_selected_key: Option<SelectedKeyframe>,
+    pub tl_selected_keys: Vec<SelectedKeyframe>,
     pub tl_expand_pos: bool,
     pub tl_scroll: f32,
     pub tl_curve_track: u8,
+    pub tl_curve_axis: Option<u8>,
 
     // Animator Graph
     pub anim_sidebar: AnimatorSidebarTab,
@@ -360,6 +367,8 @@ pub struct ToolWindowState {
     pub ssao_radius: f32,
     pub dof: me_render::DofSettings,
     pub motion_blur: me_render::MotionBlurSettings,
+    pub color_grading: me_render::ColorGradingSettings,
+    pub vignette: me_render::VignetteSettings,
     pub exposure_ev: f32,
     pub play_backup: Option<PlayModeRuntimeBackup>,
 }
@@ -373,6 +382,17 @@ impl ToolWindowState {
         if let Some(oldest) = self.prof_frames.front() {
             self.gpu_profiler.prune_before(oldest.frame_no);
         }
+    }
+}
+
+impl ToolWindowState {
+    pub(crate) fn select_timeline_keys(&mut self, keys: Vec<SelectedKeyframe>, axis: Option<u8>) {
+        self.tl_curve_axis = if keys.len() == 1 { axis } else { None };
+        self.tl_selected_keys = keys;
+    }
+
+    pub(crate) fn clear_timeline_selection(&mut self) {
+        self.select_timeline_keys(Vec::new(), None);
     }
 }
 
@@ -397,10 +417,11 @@ impl Default for ToolWindowState {
             tl_preview: None,
             tl_auto_key: false,
             tl_view: TimelineViewMode::Dopesheet,
-            tl_selected_key: None,
+            tl_selected_keys: Vec::new(),
             tl_expand_pos: false,
             tl_scroll: 0.0,
             tl_curve_track: 0,
+            tl_curve_axis: None,
             anim_sidebar: AnimatorSidebarTab::Parameters,
             anim_pan: [16.0, 14.0],
             anim_selected: AnimatorSelection::State(0),
@@ -424,6 +445,8 @@ impl Default for ToolWindowState {
             ssao_radius: env.ssao_radius,
             dof: env.dof,
             motion_blur: env.motion_blur,
+            color_grading: env.color_grading,
+            vignette: env.vignette,
             exposure_ev: env.exposure_ev,
             play_backup: None,
         }

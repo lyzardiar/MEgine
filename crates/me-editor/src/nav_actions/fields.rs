@@ -7,6 +7,7 @@ use winit::keyboard::KeyCode;
 
 const BAKE_FIELDS: [&str; 7] = ["NavField_AgentRadius", "NavField_AgentHeight", "NavField_MaxSlope", "NavField_StepHeight", "NavField_CellSize", "NavField_CellHeight", "NavField_MinRegionArea"];
 const AGENT_FIELDS: [&str; 5] = ["NavAgent_Speed", "NavAgent_Accel", "NavAgent_AngularSpeed", "NavAgent_StoppingDist", "NavAgent_BaseOffset"];
+const AREA_FIELDS: [&str; 2] = ["NavPreviewAreaId", "NavPreviewAreaCost"];
 
 pub(super) fn owner<'a>(id: &'a str, state: &EditorState, app: &App) -> (&'a str, Option<Entity>) {
     if let Some((name, bits)) = id.rsplit_once('@') { return (name, bits.parse().ok().and_then(Entity::try_from_bits)); }
@@ -87,7 +88,9 @@ pub(super) fn validate(settings: NavBakeSettings3D) -> Result<(), (&'static str,
 pub(super) fn begin(state: &mut EditorState, app: &App, id: &str) -> bool {
     let (name, entity) = owner(id, state, app);
     let mut field_owner = None;
-    let value = if name.starts_with("NavPreview") { preview_number(name, &mut state.nav).map(|v| *v) } else {
+    let value = if name == "NavPreviewAreaId" { Some(f32::from(state.nav.area_id)) }
+        else if name == "NavPreviewAreaCost" { state.nav.area_filter.area_cost(state.nav.area_id) }
+        else if name.starts_with("NavPreview") { preview_number(name, &mut state.nav).copied() } else {
         entity.and_then(|e| {
             let value = if name.starts_with("NavAgent") {
                 let mut agent = *app.world.get::<NavAgent3D>(e)?;
@@ -104,14 +107,14 @@ pub(super) fn begin(state: &mut EditorState, app: &App, id: &str) -> bool {
         })
     };
     let Some(value) = value else { return false; };
-    if state.is_playing || (name.starts_with("NavAgent_") || name.starts_with("NavObstacle")) && field_owner.is_some_and(|e| !super::surface_editable(state, app, e)) { return true; }
+    if state.is_playing && !AREA_FIELDS.contains(&name) || (name.starts_with("NavAgent_") || name.starts_with("NavObstacle")) && field_owner.is_some_and(|e| !super::surface_editable(state, app, e)) { return true; }
     state.nav.error = None;
     state.nav.error_field = None;
     crate::name_edit::clear(state);
     state.nav.field_owner = field_owner;
     state.focused_input = FocusedInput::InspectorCanvas;
     state.numeric_field = Some(id.to_owned());
-    state.numeric_draft = if name.starts_with("NavAgent_") || name.starts_with("NavObstacle") { value.to_string() } else { format!("{value:.4}") };
+    state.numeric_draft = if AREA_FIELDS.contains(&name) || name.starts_with("NavAgent_") || name.starts_with("NavObstacle") { value.to_string() } else { format!("{value:.4}") };
     state.canvas_replace_draft = true;
     true
 }
@@ -126,13 +129,25 @@ pub(crate) fn finish_field(state: &mut EditorState, app: &mut App, apply: bool) 
     let draft = std::mem::take(&mut state.numeric_draft);
     state.focused_input = FocusedInput::None;
     state.canvas_replace_draft = false;
-    if !apply || state.is_playing { return true; }
+    if !apply || state.is_playing && !AREA_FIELDS.contains(&name) { return true; }
     let Some(value) = draft.trim().parse::<f32>().ok().filter(|v| v.is_finite()) else {
         state.nav.error = Some("Enter a finite number".into());
         state.nav.error_field = Some(id);
         return true;
     };
-    if let Some(field) = preview_number(name, &mut state.nav) {
+    if name == "NavPreviewAreaId" {
+        if (0.0..me_scene::NAV_AREA_COUNT_3D as f32).contains(&value) && value.fract() == 0.0 { state.nav.area_id = value as u8; }
+        else {
+            state.nav.error = Some(format!("Enter a whole area ID from 0 to {}", me_scene::NAV_AREA_COUNT_3D - 1));
+            state.nav.error_field = Some(id);
+        }
+    } else if name == "NavPreviewAreaCost" {
+        let area = state.nav.area_id;
+        if !state.nav.area_filter.set_area_cost(area, value) {
+            state.nav.error = Some("Enter a cost greater than zero".into());
+            state.nav.error_field = Some(id);
+        }
+    } else if let Some(field) = preview_number(name, &mut state.nav) {
         if name.starts_with("NavPreviewExtents") && value < 0.0 {
             state.nav.error = Some("Query extents must be non-negative".into());
             state.nav.error_field = Some(id);
@@ -172,7 +187,7 @@ pub(crate) fn finish_field(state: &mut EditorState, app: &mut App, apply: bool) 
 
 pub(crate) fn is_field(id: &str) -> bool {
     let base = id.split('@').next().unwrap_or(id);
-    BAKE_FIELDS.contains(&base) || AGENT_FIELDS.contains(&base) || axis(base).is_some_and(|(group, _)| {
+    BAKE_FIELDS.contains(&base) || AGENT_FIELDS.contains(&base) || AREA_FIELDS.contains(&base) || axis(base).is_some_and(|(group, _)| {
         matches!(group, "NavField_BoundsMin" | "NavField_BoundsMax" | "NavPreviewStart" | "NavPreviewGoal" | "NavPreviewExtents" | "NavObstacleCenter" | "NavObstacleSize")
     })
 }

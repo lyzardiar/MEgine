@@ -279,6 +279,7 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     crate::insp_widgets::section_fold(tree, form.state, panel, "Fold_Phys3dSurface", "Surface", surface);
     if surface {
         super::material::build(tree, form, panel, entity, col);
+        super::material::build_combine(tree, form, panel, entity, col);
         if col.is_sensor { form.message(tree, panel, "Lbl_Col3dSurfaceLock", "Surface contact response disabled on Sensor", pk::MUTED); }
         for (field, title) in [(Field::Friction, "Friction"), (Field::Bounce, "Bounciness"), (Field::Density, "Density")] { form.number(tree, panel, field, title); }
     }

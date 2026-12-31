@@ -114,6 +114,37 @@ fn material_asset_draft_survives_switch_and_rename_and_refuses_external_writes()
 }
 
 #[test]
+fn project_material_rename_history_uses_keyboard_and_edit_menu_without_discarding_the_draft() {
+    let mut p = Probe::empty(320.0);
+    let _project = p.project();
+    p.state.create_asset_file("material");
+    let file = p.state.selected_asset.clone().unwrap();
+    let meta = fs::read(AssetMeta::sidecar_path(&file)).unwrap();
+    p.click("MatTransparentToggle");
+    p.state.focus_panel = FocusPanel::Project;
+    p.state.begin_rename_selected_asset();
+    p.state.asset_rename_draft = "RenamedMaterial".into();
+    p.tap(KeyCode::Enter);
+    let renamed = file.with_file_name("RenamedMaterial.mat.ron");
+    assert!(renamed.is_file() && !file.exists());
+    assert!(value(&p).transparent);
+
+    shortcut(&mut p, KeyCode::KeyZ);
+    assert!(file.is_file() && !renamed.exists());
+    assert!(value(&p).transparent);
+    p.click("Menu_Edit");
+    assert!(p.tree().iter().any(|(_, node)| matches!(&node.kind, me_ui::WidgetKind::Label { text, .. } if text == "Redo Rename Asset")));
+    p.click("RedoButton");
+    assert!(renamed.is_file() && !file.exists());
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&renamed)).unwrap(), meta);
+
+    p.state.focus_panel = FocusPanel::Inspector;
+    shortcut(&mut p, KeyCode::KeyZ);
+    assert!(renamed.is_file());
+    assert!(!value(&p).transparent);
+}
+
+#[test]
 fn texture_drop_only_updates_the_asset_until_copied_to_an_unlocked_mesh() {
     let mut p = Probe::empty(320.0);
     let project = p.project();

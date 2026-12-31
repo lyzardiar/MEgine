@@ -2,7 +2,7 @@
 
 use crate::{audio_mixer_actions::MixerEditor, audio_mixer_number::Draft, audio_mixer_panel::{button, row}, keyboard::EditorKeyInput, state::{EditorState, audio::importer_ui as ui}, theme_ext::pk};
 use me_app::App;
-use me_project::audio_mixer::{MixerDuckingDef, MixerEqBand, MixerEqDef, MixerFilterDef, MixerGroupDef, MixerGroupId, MixerProcessingDef};
+use me_project::audio_mixer::{MixerDuckingDef, MixerEqBand, MixerEqDef, MixerFilterDef, MixerGroupDef, MixerGroupId, MixerInsert, MixerProcessingDef};
 use me_ui::{UiNodeId, UiTree};
 use winit::keyboard::KeyCode;
 
@@ -10,6 +10,51 @@ pub(super) const PREFIX: &str = "MixerProcessing";
 pub(super) const SOURCE: &str = "MixerProcessingSource";
 pub(super) const SOURCE_ITEM: &str = "MixerProcessingSource_";
 pub(super) const SOURCE_MENU: &str = "processing_source";
+const ORDER_PREFIX: &str = "MixerProcessingOrder";
+
+fn order_control(insert: MixerInsert, down: bool) -> String { format!("{ORDER_PREFIX}{}_{insert:?}", if down { "Down" } else { "Up" }) }
+
+fn move_insert(name: &str, mix: &mut MixerEditor, app: &mut App) {
+    let Some(group) = mix.group(mix.group) else { return; };
+    let id = group.id;
+    let mut order = group.ordered_inserts();
+    let Some((index, down)) = order.iter().enumerate().find_map(|(index, &insert)| {
+        [false, true].into_iter().find(|&down| name == order_control(insert, down)).map(|down| (index, down))
+    }) else { return; };
+    let Some(target) = (if down { index.checked_add(1).filter(|&next| next < order.len()) } else { index.checked_sub(1) }) else { return; };
+    order.swap(index, target);
+    let focus = order_control(order[target], if target == 0 { true } else if target + 1 == order.len() { false } else { down });
+    let explicit = order.iter().copied().ne(group.configured_inserts()).then_some(order);
+    mix.menu = None;
+    mix.notice = mix.edit(|asset| {
+        if let Some(group) = asset.groups.iter_mut().find(|group| group.id == id) { group.insert_order = explicit; }
+    }).and_then(|changed| if changed { mix.sync(app) } else { Ok(()) }).err();
+    mix.focus_control(&focus);
+}
+
+pub(super) fn build_order(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32, group: &MixerGroupDef) {
+    let order = group.ordered_inserts();
+    if order.len() < 2 { return; }
+    let enabled = state.mixer.writable() && !state.is_playing;
+    ui::wrapped_text(tree, parent, "MixerInsertOrderTitle", "Pre-fader Effect Order", width, pk::TEXT);
+    let up = 36.0_f32.min(width * 0.25);
+    let down = 46.0_f32.min(width * 0.30);
+    for (index, &insert) in order.iter().enumerate() {
+        let line = row(tree, parent, &format!("MixerInsertOrderRow_{insert:?}"), 4.0);
+        let title = match insert {
+            MixerInsert::HighPass => "High Pass",
+            MixerInsert::BandPass => "Band Pass",
+            MixerInsert::Eq => "Parametric EQ",
+            MixerInsert::LowPass => "Low Pass",
+            MixerInsert::Reverb => "Reverb",
+            MixerInsert::Echo => "Echo",
+            MixerInsert::Compressor => "Compressor",
+        };
+        ui::wrapped_text(tree, line, &format!("MixerInsertOrderLabel_{insert:?}"), title, (width - up - down - 8.0).max(1.0), pk::TEXT);
+        button(tree, state, line, &order_control(insert, false), "Up", up, pk::TEXT, enabled && index > 0);
+        button(tree, state, line, &order_control(insert, true), "Down", down, pk::TEXT, enabled && index + 1 < order.len());
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Slot { HighPass, BandPass, Eq, Ducking }
@@ -106,7 +151,9 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if state.is_playing || !mix.writable() || mix.group == MixerGroupId::MASTER { return true; }
     let Some(mut value) = mix.group(mix.group).map(|group| group.processing) else { return true; };
     mix.draft = None;
-    if name == SOURCE {
+    if name.starts_with(ORDER_PREFIX) {
+        move_insert(name, mix, app);
+    } else if name == SOURCE {
         mix.menu = (mix.menu.as_deref() != Some(SOURCE_MENU) && value.ducking.is_some()).then(|| SOURCE_MENU.into());
         mix.focus_control(name);
     } else if let Some(id) = name.strip_prefix(SOURCE_ITEM).and_then(|id| id.parse().ok()).map(MixerGroupId) {

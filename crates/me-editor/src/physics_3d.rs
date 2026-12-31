@@ -29,6 +29,8 @@ mod inspector;
 mod mask_popover;
 #[path = "physics_3d/settings.rs"]
 mod settings;
+#[path = "physics_3d/layers.rs"]
+pub(crate) mod layers;
 #[path = "physics_3d/projection.rs"]
 pub(crate) mod projection;
 #[path = "physics_3d/verification.rs"]
@@ -59,19 +61,22 @@ pub(crate) struct Physics3dUi {
     advanced_draft: Option<advanced::Draft>,
     geometry_pages: Option<(Vec<Entity>, [usize; 4])>,
     material_page: Option<(Entity, usize)>,
+    combine_picker: Option<(Entity, usize)>,
     popup: Option<mask_popover::Popup>,
     pub(crate) keyboard_target: Option<String>,
     tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     diagnosed: std::collections::HashSet<(Entity, &'static str)>,
     joints: joints::JointUi,
+    layers: layers::Settings,
 }
 
 impl Physics3dUi {
-    pub(crate) fn clear_popup(&mut self) { self.popup = None; self.joints.close_picker(); }
+    pub(crate) fn clear_popup(&mut self) { self.popup = None; self.combine_picker = None; self.joints.close_picker(); }
 }
 
 pub(crate) fn pointer_focus(name: &str, state: &mut EditorState) -> bool {
-    if !actions::focusable(name, settings_focus(state)) { return false; }
+    let settings = settings_focus(state);
+    if !(actions::focusable(name, settings) || settings && layers::is_button(name)) { return false; }
     state.physics_3d_ui.keyboard_target = Some(name.into());
     true
 }
@@ -119,7 +124,8 @@ impl<'a> FocusRegistration<'a> {
 
     pub(crate) fn visit(&mut self, id: UiNodeId, node: &UiNode) {
         let name = node.name.as_str();
-        if !self.active || !matches!(node.kind, WidgetKind::Button { .. }) || name.contains("::") || !(actions::focusable(name, self.settings) || self.settings && focusable_2d_settings(name)) { return; }
+        let matrix = self.settings && layers::is_button(name) && !node.style.hit_test_transparent;
+        if !self.active || !matches!(node.kind, WidgetKind::Button { .. }) || name.contains("::") || !(matrix || actions::focusable(name, self.settings) || self.settings && focusable_2d_settings(name)) { return; }
         self.order.1.push((name.to_owned(), node.computed_rect));
         if self.state.physics_3d_ui.keyboard_target.as_deref() == Some(name) { self.highlight = Some(id); }
     }
@@ -181,7 +187,7 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
     if matches!(key, KeyCode::Enter | KeyCode::Space) && state.focused_input == FocusedInput::None
         && let Some(name) = state.physics_3d_ui.keyboard_target.clone()
         && state.physics_3d_ui.tab_order.borrow().1.iter().any(|(field, _)| *field == name) {
-        return popup_press(&name, state, app) || command(&name, state, app) || settings && crate::physics_2d::handle_command(&name, state, app);
+        return settings && layers::command(&name, state) || popup_press(&name, state, app) || command(&name, state, app) || settings && crate::physics_2d::handle_command(&name, state, app);
     }
     false
 }

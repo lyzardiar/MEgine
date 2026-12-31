@@ -3,7 +3,7 @@ use super::{actions, inspector::Form};
 use crate::{state::EditorState, theme_ext::pk};
 use me_app::App;
 use me_ecs::Entity;
-use me_physics::{Collider3D, ColliderMaterial3D};
+use me_physics::{Collider3D, ColliderMaterial3D, PhysicsCombine3D, PhysicsCombineRule3D as Rule};
 use me_scene::{SceneOp, physics_material_3d};
 use me_ui::{UiNodeId, UiTree};
 use std::path::Path;
@@ -14,6 +14,8 @@ const CHOICE: &str = "Btn_Col3dMaterialSet_";
 const MORE: &str = "Btn_Col3dMaterialNext";
 const PREVIOUS: &str = "Btn_Col3dMaterialPrev";
 const PAGE: usize = 8;
+const COMBINE: [&str; 2] = ["Btn_Col3dCombineFriction", "Btn_Col3dCombineRestitution"];
+const RULES: [(Rule, &str); 4] = [(Rule::Average, "Average"), (Rule::Min, "Min"), (Rule::Multiply, "Multiply"), (Rule::Max, "Max")];
 
 pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, panel: UiNodeId, entity: Entity, col: &Collider3D) {
     let state = form.state;
@@ -48,6 +50,48 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, panel: UiNodeId, entity:
         tree.get_mut(button).unwrap().style.width = Some((form.width - 36.0).max(50.0));
     }
     if choices.peek().is_some() { form.button(tree, panel, MORE, "Next", true); }
+}
+
+pub(super) fn build_combine(tree: &mut UiTree, form: &Form<'_>, panel: UiNodeId, entity: Entity, col: &Collider3D) {
+    let state = form.state;
+    let combine = form.app.world.get::<PhysicsCombine3D>(entity).copied().unwrap_or_default();
+    let enabled = col.enabled && !col.is_sensor && !state.is_playing && !state.is_paused && !state.locked_entities.contains(&entity.to_bits());
+    for (index, (title, rule)) in [("Friction Combine", combine.friction), ("Bounce Combine", combine.restitution)].into_iter().enumerate() {
+        let id = COMBINE[index];
+        let open = enabled && state.physics_3d_ui.combine_picker == Some((entity, index));
+        let row = form.row(tree, panel, id, title, false);
+        let label = RULES.iter().find(|(mode, _)| *mode == rule).map_or("Average", |(_, label)| *label);
+        let picker = crate::insp_widgets::picker_field(tree, state, id, None, label, open);
+        if !enabled { super::make_readonly(tree, picker); }
+        tree.add_child(row, picker);
+        if open {
+            for (choice, (_, label)) in RULES.into_iter().enumerate() {
+                form.button(tree, panel, &format!("{id}_{choice}"), label, true);
+            }
+        }
+    }
+}
+
+pub(super) fn combine_command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) {
+    if !app.world.get::<Collider3D>(entity).is_some_and(|col| col.enabled && !col.is_sensor)
+        || state.locked_entities.contains(&entity.to_bits()) { return; }
+    if let Some(index) = COMBINE.iter().position(|id| *id == name) {
+        let target = (entity, index);
+        state.physics_3d_ui.combine_picker = (state.physics_3d_ui.combine_picker != Some(target)).then_some(target);
+        return;
+    }
+    let Some((owner, index)) = state.physics_3d_ui.combine_picker else { return; };
+    if owner != entity { return; }
+    let Some(rule) = name.strip_prefix(COMBINE[index]).and_then(|suffix| suffix.strip_prefix('_'))
+        .and_then(|choice| choice.parse::<usize>().ok()).and_then(|choice| RULES.get(choice)).map(|(rule, _)| *rule)
+    else { return; };
+    state.physics_3d_ui.combine_picker = None;
+    let mut combine = app.world.get::<PhysicsCombine3D>(entity).copied().unwrap_or_default();
+    let target = if index == 0 { &mut combine.friction } else { &mut combine.restitution };
+    if *target == rule { return; }
+    *target = rule;
+    let combine = (combine != PhysicsCombine3D::default()).then_some(combine);
+    actions::commit(state, app, "Set Collider 3D Combine Rule", SceneOp::SetPhysicsCombine3D { entity_bits: entity.to_bits(), combine });
 }
 
 pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) {

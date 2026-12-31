@@ -37,7 +37,7 @@ pub(super) fn cancel_preview(state: &mut EditorState, app: &mut App) -> bool {
     if crate::legacy_animation::cancel_drag(state) { return true; }
     crate::legacy_animation::clear_preview(state);
     crate::inspector_components::animator::graph::leave(state);
-    state.tools.tl_selected_key = None;
+    state.tools.clear_timeline_selection();
     if state.animator2d.active.is_none() {
         state.tools.anim_selected = Default::default();
         state.tools.anim_pending_src = None;

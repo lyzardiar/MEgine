@@ -2,7 +2,9 @@ use super::{creation, trash};
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::AssetMeta;
+use me_ecs::Entity;
 use me_project::{cache_paths::is_reparse_or_symlink, pin_plain_directory, rename_exclusive};
+use me_scene::{MaterialMap, MeshTextureRef, MeshTextureRefs, TransactionLog};
 use me_ui::UiTree;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod history;
 mod source;
 pub(crate) use source::MoveSource;
 
@@ -23,6 +26,25 @@ struct Receipt {
     source_meta: PathBuf,
     destination_meta: PathBuf,
     paired: bool,
+}
+
+pub(crate) struct ProjectMove {
+    source: PathBuf,
+    destination: PathBuf,
+    folder: bool,
+    snapshot: history::Snapshot,
+    texture_changes: Vec<TextureChange>,
+}
+
+struct TextureChange {
+    map: MaterialMap,
+    before: MeshTextureRef,
+    after: MeshTextureRef,
+}
+
+pub(crate) fn has_project_history(state: &EditorState, app: &App, redo: bool) -> bool {
+    matches!(state.focus_panel, crate::state::FocusPanel::Project | crate::state::FocusPanel::Assets)
+        && app.world.get_resource::<TransactionLog>().is_some_and(|log| log.is_editor_history::<ProjectMove>(redo))
 }
 
 struct Recovery {
@@ -137,8 +159,56 @@ pub(super) fn move_asset(
     destination: &Path,
     folder: bool,
 ) -> Result<bool> {
+    move_checked(state, source, destination, folder, |_, _| Ok(())).map(|result| result.is_some())
+}
+
+pub(super) fn move_asset_with_history(state: &mut EditorState, app: &mut App, source: &Path, destination: &Path, folder: bool, label: &str) -> Result<bool> {
+    if app.world.get_resource::<TransactionLog>().is_none() { return Err(Error::other("Editor history is unavailable")); }
+    let Some(snapshot) = move_checked(state, source, destination, folder, history::Snapshot::capture)? else { return Ok(false); };
+    let (targets, texture_changes) = remap_mesh_textures(state, app, source, destination).into_iter().unzip();
+    let entry = ProjectMove { source: source.to_owned(), destination: destination.to_owned(), folder, snapshot, texture_changes };
+    app.world.resource_mut::<TransactionLog>().record_editor_history(label.into(), entry, targets);
+    refresh_resources(state, app, destination, folder);
+    Ok(true)
+}
+
+impl ProjectMove {
+    pub(crate) fn replay(&self, state: &mut EditorState, app: &mut App, id: u64, targets: Vec<Entity>, redo: bool) -> Option<String> {
+        let (source, destination, action) = if redo { (&self.source, &self.destination, "Redo") } else { (&self.destination, &self.source, "Undo") };
+        let refs = targets.into_iter().zip(&self.texture_changes);
+        if !refs.clone().all(|(target, change)| {
+            let (from, _) = change.direction(redo);
+            app.world.get::<MeshTextureRefs>(target).and_then(|refs| refs.get_map(change.map)) == Some(from)
+        }) {
+            state.log("WARN", format!("{action} Project move blocked. An affected scene texture reference changed."));
+            return None;
+        }
+        if let Err(error) = move_checked(state, source, destination, self.folder, |project, receipt| self.snapshot.check(project, receipt, redo)) {
+            state.log("WARN", format!("{action} Project move blocked ({} → {}): {error}", state.asset_rel(source), state.asset_rel(destination)));
+            return None;
+        }
+        let label = app.world.resource_mut::<TransactionLog>().finish_editor_history(redo, id).expect("current Project history entry");
+        for (target, change) in refs {
+            let (_, to) = change.direction(redo);
+            app.world.get_mut::<MeshTextureRefs>(target).expect("checked mesh texture references").set_map(change.map, Some(to.clone()));
+            state.scene_dirty = true;
+        }
+        refresh_resources(state, app, destination, self.folder);
+        if state.scene_dirty { state.check_scene_savepoint(app); }
+        state.log("INFO", format!("{action} `{label}`"));
+        Some(label)
+    }
+}
+
+impl TextureChange {
+    fn direction(&self, redo: bool) -> (&MeshTextureRef, &MeshTextureRef) {
+        if redo { (&self.before, &self.after) } else { (&self.after, &self.before) }
+    }
+}
+
+fn move_checked<T>(state: &mut EditorState, source: &Path, destination: &Path, folder: bool, check: impl FnOnce(&Path, &Receipt) -> Result<T>) -> Result<Option<T>> {
     if source == destination {
-        return Ok(false);
+        return Ok(None);
     }
     if let Some(reason) = blocked(state, source) {
         return Err(Error::other(reason));
@@ -187,9 +257,16 @@ pub(super) fn move_asset(
     }
     creation::data_asset::validate_move(state, source, destination, folder)?;
     let recovery = Recovery::record(state, &receipt)?;
+    let checked = match check(&state.project_root, &receipt) {
+        Ok(checked) => checked,
+        Err(error) => {
+            recovery.complete();
+            return Err(error);
+        }
+    };
     move_pair(&receipt, recovery, rename_exclusive)?;
     update_paths(state, source, destination, folder);
-    Ok(true)
+    Ok(Some(checked))
 }
 
 fn move_pair(
@@ -204,13 +281,13 @@ fn move_pair(
     let meta = if receipt.paired {
         rename(&receipt.source_meta, &receipt.destination_meta)
     } else {
-        metadata(&receipt.destination_meta).and_then(|existing| {
-            if existing.is_none() {
+        metadata(&receipt.destination_meta).and_then(|destination_meta| {
+            if destination_meta.is_none() && metadata(&receipt.source_meta)?.is_none() {
                 Ok(())
             } else {
                 Err(Error::new(
                     ErrorKind::AlreadyExists,
-                    "A .meta appeared at the destination",
+                    "A .meta appeared during the move",
                 ))
             }
         })
@@ -247,6 +324,7 @@ fn replacement(path: &Path, source: &Path, destination: &Path) -> Option<PathBuf
 fn update_paths(state: &mut EditorState, source: &Path, destination: &Path, folder: bool) {
     crate::scene_document::open_recent::remap(state, source, destination);
     if folder { crate::project_panel::favorites::remap_folder(state, source, destination); }
+    state.material_assets.renamed(source, destination);
     let moved = |path: &Path| replacement(path, source, destination);
     if state.inspector_locked && let Some(asset) = &mut state.locked_asset
         && let Some(path) = moved(&asset.path)
@@ -349,18 +427,18 @@ fn update_paths(state: &mut EditorState, source: &Path, destination: &Path, fold
     }
 }
 
-fn remap_mesh_textures(state: &mut EditorState, app: &mut App, source: &Path, destination: &Path) {
+fn remap_mesh_textures(state: &mut EditorState, app: &mut App, source: &Path, destination: &Path) -> Vec<(Entity, TextureChange)> {
     use crate::inspector_panel::script_assets;
     use me_ecs::{With, Without};
-    use me_scene::{MeshTextureRefs, TransientSceneEntity};
+    use me_scene::TransientSceneEntity;
     let source = PathBuf::from(state.rel_path(source));
     let destination = PathBuf::from(state.rel_path(destination));
     let mut targets = std::collections::HashMap::new();
-    let mut changed = false;
-    let mut query = app.world.query_filtered::<&mut MeshTextureRefs, (With<me_render::MeshRenderer>, Without<TransientSceneEntity>)>();
-    for mut textures in query.iter_mut(&mut app.world) {
-        for normal in [false, true] {
-            let Some(reference) = textures.get(normal) else { continue; };
+    let mut changes = Vec::new();
+    let mut query = app.world.query_filtered::<(Entity, &mut MeshTextureRefs), (With<me_render::MeshRenderer>, Without<TransientSceneEntity>)>();
+    for (entity, mut textures) in query.iter_mut(&mut app.world) {
+        for map in MaterialMap::ALL {
+            let Some(reference) = textures.get_map(map) else { continue; };
             let Some(next) = replacement(Path::new(&reference.path), &source, &destination) else { continue; };
             // Read each affected destination at most once. A reused hint must not retarget another GUID.
             let target = targets.entry(next).or_insert_with_key(|path| {
@@ -372,19 +450,24 @@ fn remap_mesh_textures(state: &mut EditorState, app: &mut App, source: &Path, de
             if let Some((path, guid)) = target && (reference.guid.is_none() || reference.guid == *guid) {
                 let mut relocated = reference.clone();
                 relocated.path.clone_from(path);
-                textures.set(normal, Some(relocated));
-                changed = true;
+                changes.push((entity, TextureChange { map, before: reference.clone(), after: relocated.clone() }));
+                textures.set_map(map, Some(relocated));
             }
         }
     }
-    state.scene_dirty |= changed;
+    state.scene_dirty |= !changes.is_empty();
+    changes
 }
 
 pub(crate) fn refresh_live(state: &mut EditorState, app: &mut App, source: &Path, path: &Path, folder: bool) {
+    remap_mesh_textures(state, app, source, path);
+    refresh_resources(state, app, path, folder);
+}
+
+fn refresh_resources(state: &mut EditorState, app: &mut App, path: &Path, folder: bool) {
     if folder || me_asset::physics_material_2d::is_material_path(path) {
         crate::physics_material_2d::refresh(state, app);
     }
-    remap_mesh_textures(state, app, source, path);
     if state.audio.indexed_paths.is_some() || crate::state::audio::is_audio(path) {
         crate::state::audio::input::index_project(state, app);
     }
@@ -447,9 +530,8 @@ pub(crate) fn drop_in_project(
         return true;
     }
     let destination = directory.join(file_name);
-    match move_asset(state, source, &destination, folder) {
+    match move_asset_with_history(state, app, source, &destination, folder, "Move Asset") {
         Ok(true) => {
-            refresh_live(state, app, source, &destination, folder);
             state.log(
                 "INFO",
                 format!("Moved asset to '{}'", state.asset_rel(&destination)),

@@ -132,7 +132,7 @@ fn extreme(editor: &mut Verification, project: &Path) {
     }
     key(editor, KeyCode::Enter, ModifiersState::empty(), None);
     assert_eq!(editor.state.canvas_picker.as_deref(), Some("SpriteSliceMoreBtn"));
-    for expected in ["SpriteSliceCreateBtn", "SpriteSliceGridBtn", "SpriteSliceBorderToggle", "SpriteSliceCreateBtn"] {
+    for expected in ["SpriteSliceCreateBtn", "SpriteSliceGridBtn", "SpriteSliceAutoBtn", "SpriteSliceBorderToggle", "SpriteSliceCreateBtn"] {
         key(editor, KeyCode::Tab, ModifiersState::empty(), None);
         let popup = rect(&editor.tree(), "ActivePopoverMenu");
         focused(editor, popup, expected);
@@ -148,13 +148,26 @@ fn extreme(editor: &mut Verification, project: &Path) {
     key(editor, KeyCode::Tab, ModifiersState::empty(), None);
     let grid = rect(&editor.tree(), "SpriteGridOptions");
     focused(editor, grid, "CanvasEdit_SliceCellW");
-    let original = editor.state.sprite_import.as_ref().unwrap().grid;
+    for id in ["CanvasEdit_SliceCellOffsetX", "CanvasEdit_SliceCellOffsetY", "CanvasEdit_SliceCellGapX", "CanvasEdit_SliceCellGapY"] {
+        check_hit(&editor.tree(), grid, id);
+    }
     key(editor, KeyCode::Digit8, ModifiersState::CONTROL, Some("8"));
     key(editor, KeyCode::KeyP, ModifiersState::CONTROL, None);
-    assert!(!editor.state.is_playing && !editor.state.dock.is_tab_present("frame_debugger") && editor.state.sprite_import.as_ref().unwrap().grid == original);
+    assert!(!editor.state.is_playing && !editor.state.dock.is_tab_present("frame_debugger"));
+    use crate::sprite_slice_editor::generation::Preview;
+    assert!(matches!(&editor.state.sprite_import.as_ref().unwrap().slice_preview, Some(Preview::Grid(grid)) if grid.values == [16, 12, 0, 0, 0, 0]));
     key(editor, KeyCode::Escape, ModifiersState::empty(), None);
     assert_eq!(editor.state.focused_input, FocusedInput::None);
-    assert!(editor.state.sprite_import.as_ref().unwrap().grid.is_none());
+    assert!(editor.state.sprite_import.as_ref().unwrap().slice_preview.is_none());
+
+    editor.click("SpriteSliceMoreBtn");
+    editor.click("SpriteSliceAutoBtn");
+    key(editor, KeyCode::Tab, ModifiersState::empty(), None);
+    let auto = rect(&editor.tree(), "SpriteAlphaOptions");
+    focused(editor, auto, "CanvasEdit_SliceCellMinAlpha");
+    key(editor, KeyCode::Escape, ModifiersState::empty(), None);
+    assert_eq!(editor.state.focused_input, FocusedInput::None);
+    assert!(editor.state.sprite_import.as_ref().unwrap().slice_preview.is_none());
 
     let mut properties = 0;
     for _ in 0..40 {

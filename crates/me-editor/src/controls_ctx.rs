@@ -69,8 +69,8 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
 pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
     loop {
         let n = tree.get(id)?;
-        if n.name.starts_with("TlKey_") && let Some((key, _)) = n.name.split_once("::") {
-            return Some((key.to_owned(), n.computed_rect));
+        if n.name.starts_with("TlKey_") && let Some((key, suffix)) = n.name.split_once("::") {
+            return Some((if matches!(suffix, "y" | "z") { n.name.clone() } else { key.to_owned() }, n.computed_rect));
         }
         if n.name.ends_with("::readonly") && n.accessible_label.is_some() {
             return Some((n.name.clone(), n.computed_rect));
@@ -328,19 +328,29 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         crate::state::input_actions_editor::ID => FocusPanel::InputActions,
         _ => state.focus_panel,
     };
-    if tab_id != "console" && state.focused_input == crate::state::FocusedInput::ConsoleSearch
+    if tab_id != "console" && matches!(state.focused_input, crate::state::FocusedInput::ConsoleSearch | crate::state::FocusedInput::ConsolePath)
         || tab_id != "code_editor" && state.focused_input == crate::state::FocusedInput::CodeEditor {
         state.focused_input = crate::state::FocusedInput::None;
         state.ime_preedit.clear();
     }
 }
 
-pub(crate) fn apply_timeline_key_drag(key: crate::tool_state::SelectedKeyframe, dx: f32, lane_w: f32, state: &mut EditorState, app: &mut App) {
-    if !dx.is_finite() { return; }
+pub(crate) fn apply_timeline_key_drag(key: crate::tool_state::SelectedKeyframe, [dx, dy]: [f32; 2], lane_w: f32, channel: Option<(u8, f64)>, group: bool, state: &mut EditorState, app: &mut App) {
+    if !dx.is_finite() || !dy.is_finite() { return; }
     let Some(timeline) = app.world.get::<me_anim::TimelinePlayer>(key.owner) else { return };
-    let duration = timeline.duration.max(0.5);
+    let duration = crate::timeline_panel::view_duration(state, app, timeline);
+    if group {
+        let time = f64::from(key.time);
+        let delta = if dx.abs() < 2.0 { 0.0 } else { ((time + f64::from(dx) * f64::from(duration) / f64::from(lane_w.max(1.0))) * 60.0).round() / 60.0 - time };
+        crate::legacy_animation::edit_group_drag(state, app, delta);
+        return;
+    }
     let time = if dx.abs() < 2.0 { key.time } else { ((key.time + dx * duration / lane_w.max(1.0)) * 60.0).round() / 60.0 };
-    crate::legacy_animation::move_key(state, app, key, time);
+    let channel = channel.filter(|_| dy.abs() >= 2.0).and_then(|(axis, units_per_pixel)| {
+        let start = crate::timeline_curves::channel(timeline, key, axis)?;
+        Some((axis, (f64::from(start) - f64::from(dy) * units_per_pixel) as f32))
+    });
+    crate::legacy_animation::edit_key_drag(state, app, key, time, channel);
 }
 
 pub(crate) fn apply_anim_node_drag(
@@ -709,7 +719,7 @@ pub(crate) fn finish_text_focus_on_press(name: &str, state: &mut EditorState, ap
     }
     if !(name == "scene_view" && (crate::physics_2d::relative_draft_active(state) || crate::physics_2d::buoyancy_draft_active(state))) && !matches!(
         name,
-        "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
+        "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ConsolePathInput" | "QuickSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
     ) && !(state.focused_input == FocusedInput::InspectorNumber && crate::insp_widgets::number_control(name).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         && !crate::inspector_components::physics_3d::same_group(state, name) && !crate::physics_2d::same_draft_group(state, name) && !crate::inspector_raw_image::same_group(state, name) && !crate::inspector_anim2d::blend::same_direction_group(state, name) && !crate::inspector_particle_2d::keep_text_focus(state, name)
         && !crate::inspector_particle_3d::keep_text_focus(state, name)

@@ -90,6 +90,14 @@ pub(crate) fn translation_field(state: &EditorState) -> Option<(u64, &str, &str)
     Some((entry.parse().ok()?, locale, &field.value))
 }
 
+pub(crate) fn plural_field(state: &EditorState) -> Option<(u64, &str, &str, &str)> {
+    let field = state.localization_authoring.field.as_ref()?;
+    let rest = field.id.strip_prefix("LocEntryPluralInput_")?;
+    let (entry, locale_and_cat) = rest.split_once('_')?;
+    let (locale, category) = locale_and_cat.rsplit_once('_')?;
+    Some((entry.parse().ok()?, locale, category, &field.value))
+}
+
 pub(crate) fn close_picker(state: &mut EditorState) {
     if state.localization_authoring.picker.take().is_some() && state.localization_authoring.field.as_ref().is_some_and(|f| f.id == "LocKeyPickerSearchInput") {
         state.localization_authoring.field = None;

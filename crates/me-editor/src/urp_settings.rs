@@ -7,12 +7,86 @@ use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
 use me_app::App;
+use me_ecs::bevy_ecs;
+use me_project::quality_settings::{ProjectQualitySettings, QualityPresetDef};
 use me_render::{
     AnisotropicMode, AntiAliasingMode, RenderPipelineAsset, ShadowResolution, TonemapMode,
     UpscalingFilter, UrpQualityTier,
 };
+use me_scene::SceneScriptHost;
 use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use std::path::PathBuf;
+
+/// Editor-local editable copy of `ProjectSettings/QualitySettings.ron` scoped to the open project.
+#[derive(me_ecs::Resource, Clone, Debug, PartialEq)]
+pub struct EditorQualityPresets {
+    pub root: PathBuf,
+    pub settings: ProjectQualitySettings,
+}
+
+pub fn preset_to_pipeline(preset: &QualityPresetDef) -> RenderPipelineAsset {
+    SceneScriptHost::pipeline_from_quality_preset(preset)
+}
+
+pub fn pipeline_to_preset(pipeline: &RenderPipelineAsset, existing: &QualityPresetDef) -> QualityPresetDef {
+    SceneScriptHost::quality_preset_from_pipeline(pipeline, existing)
+}
+
+fn load_editor_presets(app: &App, state: &EditorState) -> ProjectQualitySettings {
+    if let Some(cached) = app.world.get_resource::<EditorQualityPresets>()
+        && cached.root == state.project_root
+    {
+        return cached.settings.clone();
+    }
+    ProjectQualitySettings::load(&state.project_root).unwrap_or_default()
+}
+
+fn ensure_editor_presets(app: &mut App, state: &EditorState) -> ProjectQualitySettings {
+    let settings = load_editor_presets(app, state);
+    app.world.insert_resource(EditorQualityPresets {
+        root: state.project_root.clone(),
+        settings: settings.clone(),
+    });
+    settings
+}
+
+fn build_project_quality_presets(tree: &mut UiTree, pane: UiNodeId, app: &App, state: &EditorState) {
+    let presets = load_editor_presets(app, state);
+    let width = inspector_available_width(tree, pane);
+    let heading = kit::text(tree, "UrpPresets::heading", "Project Quality Presets", 12.0, pk::HI, FontKind::SansSemibold, None);
+    tree.add_child(pane, heading);
+
+    let mut row = kit::row(tree, "UrpPresetRow", 24.0, 5.0, [0.0, 0.0]);
+    let mut used = 0.0;
+    for (index, preset) in presets.presets.iter().enumerate() {
+        let active = index == presets.active_level;
+        let btn_w = kit::text_btn_width(&preset.name, false, false);
+        if index > 0 && used + btn_w > width {
+            tree.add_child(pane, row);
+            row = kit::row(tree, format!("UrpPresetRow::more{index}"), 24.0, 5.0, [0.0, 0.0]);
+            used = 0.0;
+        }
+        used += btn_w + 5.0;
+        let id = format!("UrpQualityPreset_{index}");
+        let btn = kit::text_btn(tree, state, &id, None, &preset.name, false, 22.0, true, active, if active { pk::PINK } else { pk::TEXT });
+        tree.add_child(row, btn);
+    }
+    tree.add_child(pane, row);
+
+    let actions = kit::row(tree, "UrpQualityActions", 24.0, 5.0, [0.0, 0.0]);
+    for (id, label) in [
+        ("UrpQualityApplyBtn", "Apply Current"),
+        ("UrpQualitySaveBtn", "Save Presets"),
+        ("UrpQualityResetBtn", "Reset Defaults"),
+    ] {
+        let btn = kit::text_btn(tree, state, id, None, label, false, 22.0, true, false, pk::TEXT);
+        tree.add_child(actions, btn);
+    }
+    tree.add_child(pane, actions);
+    let divider = kit::hline(tree, "UrpPresets::line");
+    tree.add_child(pane, divider);
+}
 
 fn pill_row<const N: usize>(
     tree: &mut UiTree,
@@ -131,6 +205,7 @@ pub fn build_urp_project_settings(tree: &mut UiTree, pane: UiNodeId, app: &App, 
     );
     tree.add_child(pane, hdr);
     crate::preview_lighting::build_controls(tree, pane, state);
+    build_project_quality_presets(tree, pane, app, state);
 
     pill_row(
         tree,
@@ -347,6 +422,61 @@ pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) ->
         state.preview_lighting.quality_scroll.set(0.0);
         state.settings_category = crate::state::SettingsCategory::QualityUrp;
         return true;
+    }
+    if let Some(index) = name.strip_prefix("UrpQualityPreset_").and_then(|s| s.parse::<usize>().ok()) {
+        let mut settings = ensure_editor_presets(app, state);
+        if !settings.set_active_level(index) {
+            return true;
+        }
+        let preset = settings.active_preset().clone();
+        let pipeline = preset_to_pipeline(&preset);
+        app.world.insert_resource(EditorQualityPresets { root: state.project_root.clone(), settings });
+        crate::preview_lighting::set_pipeline(state, app, pipeline, true);
+        crate::preview_lighting::change(state, app, |state, _| {
+            state.tools.ssao_enabled = preset.ssao_enabled;
+            state.tools.bloom_enabled = preset.bloom_enabled;
+        });
+        state.status_message = format!("Quality preset: {}", preset.name);
+        return true;
+    }
+    match name {
+        "UrpQualityApplyBtn" => {
+            let mut settings = ensure_editor_presets(app, state);
+            if let Some(urp) = app.world.get_resource::<RenderPipelineAsset>().copied() {
+                let mut updated = pipeline_to_preset(&urp, settings.active_preset());
+                updated.ssao_enabled = state.tools.ssao_enabled;
+                updated.bloom_enabled = state.tools.bloom_enabled;
+                state.status_message = format!("Updated quality preset: {}", updated.name);
+                *settings.active_preset_mut() = updated;
+                app.world.insert_resource(EditorQualityPresets { root: state.project_root.clone(), settings });
+            }
+            return true;
+        }
+        "UrpQualitySaveBtn" => {
+            let settings = ensure_editor_presets(app, state);
+            match settings.save(&state.project_root) {
+                Ok(()) => state.status_message = "Saved ProjectSettings/QualitySettings.ron".into(),
+                Err(error) => {
+                    state.status_message = format!("Could not save quality presets: {error}");
+                    state.log("WARN", format!("Could not save quality presets: {error}"));
+                }
+            }
+            return true;
+        }
+        "UrpQualityResetBtn" => {
+            let settings = ProjectQualitySettings::default();
+            let preset = settings.active_preset().clone();
+            let pipeline = preset_to_pipeline(&preset);
+            app.world.insert_resource(EditorQualityPresets { root: state.project_root.clone(), settings });
+            crate::preview_lighting::set_pipeline(state, app, pipeline, true);
+            crate::preview_lighting::change(state, app, |state, _| {
+                state.tools.ssao_enabled = preset.ssao_enabled;
+                state.tools.bloom_enabled = preset.bloom_enabled;
+            });
+            state.status_message = "Reset quality presets to defaults".into();
+            return true;
+        }
+        _ => {}
     }
     let Some(mut urp) = app.world.get_resource::<RenderPipelineAsset>().copied() else {
         return false;

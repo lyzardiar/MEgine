@@ -456,7 +456,7 @@ pub fn asset_icon(e: &DiskAssetEntry, expanded: bool) -> (char, [f32; 4]) {
             "rs" | "js" | "mjs" | "ts" => (ic::FILE_CODE_2, pk::OK),
             "ron" | "json" | "toml" | "md" => (ic::FILE_TEXT, pk::TEXT),
             "ttf" | "otf" | "ttc" | "otc" => ('\u{e197}', pk::IC_FONT),
-            "wav" | "ogg" => (ic::MUSIC, pk::IC_AUDIO),
+            _ if me_asset::cooker::audio::AudioSourceKind::from_path(&e.path).is_some() => (ic::MUSIC, pk::IC_AUDIO),
             _ => (ic::FILE, pk::MUTED),
         }
     }

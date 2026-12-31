@@ -8,6 +8,18 @@ impl EditorState {
     pub(crate) fn push_console(&mut self, level: &'static str, message: String, origin: Option<me_script::ScriptLogOrigin>, auto_pause: bool) {
         let level = match level { "ERROR" => "ERR", "WARNING" => "WARN", other => other };
         self.status_message = message.clone();
+        let t = self.started_at.elapsed();
+        let secs = t.as_secs();
+        let time = format!("{:02}:{:02}:{:02}.{:03}", secs / 3600, (secs / 60) % 60, secs % 60, t.subsec_millis());
+        self.append_console(ConsoleEntry { time, level, message, origin, player_target: None });
+        if auto_pause && level == "ERR" { self.pause_for_console_error(); }
+    }
+
+    pub(crate) fn push_player_console(&mut self, time: String, level: &'static str, target: String, message: String) {
+        self.append_console(ConsoleEntry { time, level, message, origin: None, player_target: Some(target) });
+    }
+
+    fn append_console(&mut self, entry: ConsoleEntry) {
         if self.console_logs.len() >= 256 {
             self.console_logs.pop_front();
             if let Some(lookup) = &mut self.console_lookup {
@@ -20,12 +32,8 @@ impl EditorState {
                 }
             }
         }
-        let t = self.started_at.elapsed();
-        let secs = t.as_secs();
-        let time = format!("{:02}:{:02}:{:02}.{:03}", secs / 3600, (secs / 60) % 60, secs % 60, t.subsec_millis());
-        self.console_logs.push_back(ConsoleEntry { time, level, message, origin });
+        self.console_logs.push_back(entry);
         self.console_log_count += 1;
-        if auto_pause && level == "ERR" { self.pause_for_console_error(); }
     }
 
     pub(crate) fn console_checkpoint(&self) -> u64 {

@@ -14,7 +14,7 @@ use crate::state::{
 };
 use crate::tool_state::{
     AnimatorSelection, AnimatorSidebarTab, LightingTab, ProfilerViewMode,
-    SelectedKeyframe, TimelineViewMode,
+    TimelineViewMode,
 };
 use me_anim::{
     AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
@@ -75,6 +75,9 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
 pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if crate::lighting_panel::probe::command(state, app, name) { return true; }
     if crate::state::tag_layers::command(state, name) { return true; }
+    if crate::state::player_settings::command(state, name) { return true; }
+    if crate::inspector_components::physics_3d::layers::command(name, state) { return true; }
+    if crate::timeline_curves::command(name, state, app) { return true; }
     if handle_undo_history_command(name, state, app) { return true; }
     if crate::build_scenes::command(state, app, name) { return true; }
     if crate::player_build::windows::action(state, name) { return true; }
@@ -89,14 +92,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         }
         return true;
     }
-    if let Some(rest) = name.strip_prefix("TlKey_")
-        && let Some((tr_s, idx_s)) = rest.split_once('_')
-        && let (Ok(track), Ok(index)) = (tr_s.parse::<u8>(), idx_s.parse::<usize>())
-    {
-        state.focus_panel = FocusPanel::Timeline;
-        state.tools.tl_selected_key = SelectedKeyframe::read(state, app, track, index);
-        return true;
-    }
+    if crate::timeline_curves::select_handle(name, state, app, false).is_some() { return true; }
     if crate::preview_lighting::command(state, app, name)
         || crate::urp_settings::handle_urp_command(name, state, app)
         || handle_animator_dynamic_command(name, state, app)
@@ -107,6 +103,8 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
     match name {
         // Modals
         "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" if state.settings_category == SettingsCategory::TagsLayers => crate::state::tag_layers::open(state),
+        "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" if state.settings_category == SettingsCategory::Player => crate::state::player_settings::open(state),
+        "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" if state.settings_category == SettingsCategory::Physics => crate::inspector_components::physics_3d::layers::open(state),
         "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" if state.settings_category == SettingsCategory::Scenes => crate::build_scenes::open(state, ActiveModal::ProjectSettings),
         "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" => {
             state.preview_lighting.quality_scroll.set(0.0);
@@ -193,12 +191,8 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "TlSaveAssetBtn" => state.save_animation(app, crate::state::CompKind::Timeline),
         "TlExportCopyBtn" => legacy::export_timeline(state, app),
         "TlClearKeysBtn" => {
-            if legacy::edit_timeline(state, app, "Clear Timeline keys", |tl| {
-                tl.translation_keys.clear();
-                tl.rotation_keys.clear();
-                tl.scale_keys.clear();
-            }).is_some() {
-                state.tools.tl_selected_key = None;
+            if legacy::edit_timeline(state, app, "Clear Timeline keys", |tl| tl.clear_keys()).is_some() {
+                state.tools.clear_timeline_selection();
             }
         }
 
@@ -231,10 +225,11 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         }
 
         // Project Settings & Build Settings Modal actions
-        "SettingsCat_Physics" | "SetCat_Physics" => state.settings_category = SettingsCategory::Physics,
+        "SettingsCat_Physics" | "SetCat_Physics" => crate::inspector_components::physics_3d::layers::open(state),
         "SettingsCat_Time" | "SetCat_Time" => state.settings_category = SettingsCategory::Time,
         "SettingsCat_Editor" | "SetCat_Editor" => state.settings_category = SettingsCategory::Editor,
         "SettingsCat_Tags" | "SetCat_TagsLayers" => crate::state::tag_layers::open(state),
+        "SettingsCat_Player" | "SetCat_Player" => crate::state::player_settings::open(state),
         "ResetGravityBtn" | "MoonGravityBtn" | "ZeroGravityBtn" => return crate::inspector_components::physics_3d::command(name, state, app),
         "FixedHz_30" | "FixedHz_50" | "FixedHz_60" | "FixedHz_120" => {
             let dt = match name {
@@ -249,6 +244,8 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         }
         "ResetTimeScaleBtn" => state.time_scale = 1.0,
         crate::state::snap_step::EDIT_SETTINGS => crate::state::snap_step::begin_settings(state),
+        crate::state::snap_step::EDIT_ROTATION => crate::state::snap_step::begin_rotation(state),
+        crate::state::snap_step::TOGGLE_VERTICES => crate::state::snap_step::toggle_vertices(state),
         "SnapPreset_025" | "SnapPreset_05" | "SnapPreset_10" => {
             let step = match name {
                 "SnapPreset_025" => 0.25,

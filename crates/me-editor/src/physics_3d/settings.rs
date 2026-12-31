@@ -50,17 +50,26 @@ pub(super) fn entity_command(name: &str, state: &mut EditorState, app: &mut App)
         if collider.is_some() { super::material::command(name, state, app, entity); }
         return true;
     }
-    if name == "CompCtx_Reset" && context == Some(CompKind::Collider)
-        && collider.is_some() && app.world.get::<me_physics::ColliderMaterial3D>(entity).is_some()
-    {
-        state.commit_tx(app, me_scene::TransactionBatch {
-            label: "Reset Collider 3D".into(),
-            ops: vec![
-                SceneOp::SetColliderMaterial3D { entity_bits: entity.to_bits(), material: None },
-                SceneOp::SetCollider3D { entity_bits: entity.to_bits(), collider: Some(Collider3D::default()) },
-            ],
-        });
+    if name.starts_with("Btn_Col3dCombine") {
+        super::material::combine_command(name, state, app, entity);
         return true;
+    }
+    if name == "CompCtx_Reset" && context == Some(CompKind::Collider) && collider.is_some()
+        && !state.locked_entities.contains(&entity.to_bits())
+    {
+        let entity_bits = entity.to_bits();
+        let mut ops = Vec::with_capacity(3);
+        if app.world.get::<me_physics::ColliderMaterial3D>(entity).is_some() {
+            ops.push(SceneOp::SetColliderMaterial3D { entity_bits, material: None });
+        }
+        if app.world.get::<me_physics::PhysicsCombine3D>(entity).is_some() {
+            ops.push(SceneOp::SetPhysicsCombine3D { entity_bits, combine: None });
+        }
+        if !ops.is_empty() {
+            ops.push(SceneOp::SetCollider3D { entity_bits, collider: Some(Collider3D::default()) });
+            state.commit_tx(app, me_scene::TransactionBatch { label: "Reset Collider 3D".into(), ops });
+            return true;
+        }
     }
     let menu = match name {
         "RbKindPickBtn" if body.is_some_and(|rb| rb.enabled) => Some(OpenMenu::BodyKindPick),

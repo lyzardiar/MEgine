@@ -1,10 +1,13 @@
 use super::{Dialog, State};
 use crate::state::EditorState;
 use serde::{Deserialize, Serialize};
-use std::{path::Path, time::Duration};
+use std::{collections::BTreeMap, path::Path, time::Duration};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 mod profiles;
+mod shortcuts;
+pub(crate) use shortcuts::Shortcut;
+pub(super) const SHORTCUT_PAGE_SIZE: usize = 6;
 
 const FILE: &str = "editor-preferences.ron";
 const LETTERS: &[KeyCode] = &[
@@ -25,24 +28,14 @@ impl Tab {
     ];
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Shortcut { Save, Play, Maximize }
-
-impl Shortcut {
-    pub(super) const ALL: [(Self, &'static str, &'static str); 3] = [
-        (Self::Save, "PrefSaveShortcut", "Save Scene"), (Self::Play, "PrefPlayShortcut", "Play / Stop"),
-        (Self::Maximize, "PrefMaximizeShortcut", "Maximize Active Panel"),
-    ];
-
-    pub(crate) fn default_chord(self) -> &'static str { match self { Self::Save => "Ctrl+S", Self::Play => "Ctrl+P", Self::Maximize => "Shift+Space" } }
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Saved {
     slate: bool,
     autosave: u64,
+    #[serde(skip_serializing_if = "legacy_empty")]
     shortcuts: [Option<char>; 3],
+    global_shortcuts: BTreeMap<Shortcut, char>,
     #[serde(skip_serializing_if = "Option::is_none")]
     copilot: Option<profiles::LegacyProfile>,
     copilot_profiles: Vec<profiles::Profile>,
@@ -51,10 +44,12 @@ struct Saved {
 
 impl Default for Saved {
     fn default() -> Self {
-        Self { slate: false, autosave: crate::scene_recovery::DEFAULT_INTERVAL.as_secs(), shortcuts: [None; 3], copilot: None,
+        Self { slate: false, autosave: crate::scene_recovery::DEFAULT_INTERVAL.as_secs(), shortcuts: [None; 3], global_shortcuts: BTreeMap::new(), copilot: None,
             copilot_profiles: Vec::new(), copilot_active: None }
     }
 }
+
+fn legacy_empty(value: &[Option<char>; 3]) -> bool { value.iter().all(Option::is_none) }
 
 #[derive(Default)]
 pub(crate) struct Preferences {
@@ -62,6 +57,7 @@ pub(crate) struct Preferences {
     copilot_session: profiles::Session,
     pub(super) tab: Tab,
     pub(super) capture: Option<Shortcut>,
+    pub(super) shortcut_page: usize,
     pub(super) endpoint: String,
     pub(super) model: String,
     pub(super) key_draft: String,
@@ -73,15 +69,17 @@ impl Preferences {
             .and_then(|text| ron::from_str::<Saved>(&text).ok()).unwrap_or_default();
         let mut saved = saved;
         profiles::migrate(&mut saved);
-        for i in 0..saved.shortcuts.len() {
-            if let Some(key) = saved.shortcuts[i]
-                && (!key.is_ascii_uppercase() || RESERVED.contains(key) || saved.shortcuts[..i].contains(&Some(key))) { saved.shortcuts[i] = None; }
+        for (shortcut, key) in [Shortcut::Save, Shortcut::Play, Shortcut::Maximize].into_iter().zip(std::mem::take(&mut saved.shortcuts)) {
+            if let Some(key) = key { saved.global_shortcuts.entry(shortcut).or_insert(key); }
         }
+        let mut used = std::collections::HashSet::new();
+        saved.global_shortcuts.retain(|_, key| valid_custom(*key) && used.insert(*key));
         Self { saved, ..Default::default() }
     }
 
     pub(super) fn begin(&mut self) {
         self.tab = Tab::Projects;
+        self.shortcut_page = 0;
         self.capture = None;
         self.open_copilot_draft(self.saved.copilot_active.or_else(|| self.saved.copilot_profiles.first().map(|profile| profile.id)));
     }
@@ -95,14 +93,17 @@ impl Preferences {
     pub(super) fn autosave_label(&self) -> String { match self.saved.autosave { 0 => "Off".into(), value => format!("{value} s") } }
     pub(crate) fn interval(&self) -> Option<Duration> { (self.saved.autosave != 0).then(|| Duration::from_secs(self.saved.autosave)) }
     pub(crate) fn shortcut_label(&self, shortcut: Shortcut) -> String {
-        self.saved.shortcuts[shortcut as usize].map_or_else(|| shortcut.default_chord().into(), |letter| format!("Ctrl+Shift+{letter}"))
+        self.saved.global_shortcuts.get(&shortcut).map_or_else(|| shortcut.default_chord().into(), |&letter| label(letter))
     }
-    pub(crate) fn is_default(&self, shortcut: Shortcut) -> bool { self.saved.shortcuts[shortcut as usize].is_none() }
+
+    pub(crate) fn binding(&self, shortcut: Shortcut) -> (KeyCode, ModifiersState) {
+        self.saved.global_shortcuts.get(&shortcut).and_then(|&letter| custom_binding(letter)).unwrap_or_else(|| shortcut.default_binding())
+    }
 
     pub(crate) fn shortcut(&self, code: KeyCode, modifiers: ModifiersState) -> Option<Shortcut> {
-        let letter = letter(code, modifiers)?;
-        Shortcut::ALL.iter().find_map(|&(shortcut, _, _)| (self.saved.shortcuts[shortcut as usize] == Some(letter)).then_some(shortcut))
+        Shortcut::ALL.iter().map(|entry| entry.action).find(|&shortcut| self.binding(shortcut) == (code, modifiers))
     }
+
 }
 
 impl EditorState {
@@ -115,8 +116,22 @@ impl EditorState {
 }
 
 fn letter(code: KeyCode, modifiers: ModifiersState) -> Option<char> {
-    if modifiers != (ModifiersState::CONTROL | ModifiersState::SHIFT) { return None; }
-    LETTERS.iter().position(|&key| key == code).map(|index| char::from(b'A' + index as u8))
+    let base = ModifiersState::CONTROL | ModifiersState::SHIFT;
+    let offset = if modifiers == base { b'A' } else if modifiers == (base | ModifiersState::ALT) { b'a' } else { return None; };
+    LETTERS.iter().position(|&key| key == code).map(|index| char::from(offset + index as u8))
+}
+
+fn valid_custom(key: char) -> bool { key.is_ascii_lowercase() || key.is_ascii_uppercase() && !RESERVED.contains(key) }
+
+fn label(key: char) -> String {
+    if key.is_ascii_lowercase() { format!("Ctrl+Shift+Alt+{}", key.to_ascii_uppercase()) } else { format!("Ctrl+Shift+{key}") }
+}
+
+fn custom_binding(key: char) -> Option<(KeyCode, ModifiersState)> {
+    let code = LETTERS.get((key.to_ascii_uppercase() as usize).checked_sub(b'A' as usize)?)?;
+    let mut mods = ModifiersState::CONTROL | ModifiersState::SHIFT;
+    mods.set(ModifiersState::ALT, key.is_ascii_lowercase());
+    Some((*code, mods))
 }
 
 fn persist(ui: &mut State, saved: Saved) -> Result<(), String> {
@@ -140,14 +155,17 @@ pub(super) fn capture(ui: &mut State, code: Option<KeyCode>, modifiers: Modifier
     }
     let mut saved = ui.preferences.saved.clone();
     let key = if code == KeyCode::Backspace && modifiers.is_empty() { None } else {
-        let Some(letter) = letter(code, modifiers) else { ui.error = Some("Use Ctrl+Shift and a letter. Backspace restores the default.".into()); return true; };
-        if RESERVED.contains(letter) || Shortcut::ALL.iter().any(|&(other, _, _)| other as usize != shortcut as usize && saved.shortcuts[other as usize] == Some(letter)) {
-            ui.error = Some(format!("Ctrl+Shift+{letter} is already assigned."));
-            return true;
+        let Some(letter) = letter(code, modifiers) else { ui.error = Some("Use Ctrl+Shift or Ctrl+Shift+Alt with a letter.".into()); return true; };
+        if (code, modifiers) == shortcut.default_binding() { None } else {
+            if !valid_custom(letter) || saved.global_shortcuts.iter().any(|(&other, &key)| other != shortcut && key == letter) {
+                ui.error = Some(format!("{} is already assigned.", label(letter)));
+                return true;
+            }
+            Some(letter)
         }
-        Some(letter)
     };
-    saved.shortcuts[shortcut as usize] = key;
+    if let Some(letter) = key { saved.global_shortcuts.insert(shortcut, letter); }
+    else { saved.global_shortcuts.remove(&shortcut); }
     ui.error = persist(ui, saved).err();
     if ui.error.is_none() { ui.preferences.capture = None; }
     true
@@ -164,7 +182,13 @@ pub(super) fn command(name: &str, state: &mut EditorState) -> bool {
         ui.preferences.tab = tab;
         return true;
     }
-    if let Some(&(shortcut, _, _)) = Shortcut::ALL.iter().find(|&&(_, id, _)| id == name) { ui.preferences.capture = Some(shortcut); return true; }
+    if let Some(entry) = Shortcut::ALL.iter().find(|entry| entry.setting == name) { ui.preferences.capture = Some(entry.action); return true; }
+    let page = &mut ui.preferences.shortcut_page;
+    match name {
+        "PrefShortcutPrev" => { *page = page.saturating_sub(1); return true; }
+        "PrefShortcutNext" => { *page = (*page + 1).min((Shortcut::ALL.len() - 1) / SHORTCUT_PAGE_SIZE); return true; }
+        _ => {}
+    }
     let mut saved = ui.preferences.saved.clone();
     match name {
         "PrefTheme" => saved.slate = !saved.slate,

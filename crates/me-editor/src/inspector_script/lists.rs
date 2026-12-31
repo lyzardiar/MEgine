@@ -9,7 +9,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let enabled = editable && actions::list_editable(state, app, target.entity);
     let group = column(tree, &format!("ScriptList_{key}"), 4.0, 0.0);
     tree.add_child(parent, group);
-    let header = property(tree, group, &format!("ScriptProperty_{key}"), &target.name, field.field_type.as_str(), width < 260.0, changed, 24.0);
+    let header = property(tree, group, &format!("ScriptProperty_{key}"), field.inspector_label(), field.field_type.as_str(), width < 260.0, changed, 24.0);
     let count = if len == 1 { "1 item".into() } else { format!("{len} items") };
     let label = kit::text_grow(tree, format!("ScriptListCount_{key}"), &count, 11.0, pk::MUTED, FontKind::Sans);
     tree.add_child(header, label);

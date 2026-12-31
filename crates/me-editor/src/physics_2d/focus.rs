@@ -26,7 +26,7 @@ impl<'a> FocusRegistration<'a> {
         let mut order = state.physics_ui.keyboard_order.borrow_mut();
         order.1.clear();
         let settings = settings_focus(state);
-        let active = settings || state.active_modal == ActiveModal::None && state.inspected_entity().is_some_and(|e| super::has_physics(&app.world, e) || area_focus_active(state));
+        let active = settings || state.active_modal == ActiveModal::None && state.inspected_entity().is_some_and(|e| super::has_physics(&app.world, e) || area_focus_active(state) || super::sprite_outline::present(&app.world, e));
         let area_entry = active && !state.is_playing && (area_focus_active(state) || state.inspected_entity().is_some_and(|e| app.world.get::<me_physics::AreaDirectionalForce2D>(e).is_some() || surface::get(&app.world, e).is_some() || constant::get(&app.world, e).is_some() || buoyancy::get(&app.world, e).is_some()));
         Self { order, state, settings, active, area_entry, headers: [None; 3], highlight: None }
     }
@@ -53,7 +53,7 @@ impl<'a> FocusRegistration<'a> {
                 "P2FoldOneWay" | "P2OneWayEnabled" | "P2OneWayMenu" | "P2OneWayConvertSolidBtn" | "P2OneWayAddBoxColBtn"
                 | "P2OneWayPreset_Up" | "P2OneWayPreset_Down" | "P2OneWayPreset_Left" | "P2OneWayPreset_Right" | "Slider_P2OneWayArc"
                 | "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
-                | "P2BodyKind" | super::interpolation::PICK | "P2Shape" | "P2EditVertices" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")
+                | "P2BodyKind" | super::interpolation::PICK | "P2Shape" | "P2EditVertices" | super::sprite_outline::COMMAND | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")
         };
         if !eligible { return; }
         self.order.1.push((node.name.clone(), node.computed_rect));

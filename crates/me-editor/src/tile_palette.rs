@@ -30,18 +30,17 @@ pub(crate) const ID: &str = "tile_palette";
 pub(crate) const TITLE: &str = "Tile Palette";
 pub(crate) const EDIT_ONLY: &str = "Tile editing is available in Edit Mode";
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum TileTool { #[default] Paint, Erase, Pick, BoxFill }
+pub(crate) use crate::controls::tile_brush::Mode as TileTool;
+use crate::controls::tile_brush::StampTransform;
 
 impl TileTool {
-    const ALL: [Self; 4] = [Self::Paint, Self::Erase, Self::Pick, Self::BoxFill];
-    pub(crate) fn brush_mode(self) -> crate::controls::tile_brush::Mode {
-        use crate::controls::tile_brush::Mode;
-        match self { Self::Paint => Mode::Paint, Self::Erase => Mode::Erase, Self::Pick => Mode::Pick, Self::BoxFill => Mode::BoxFill }
+    pub(crate) fn brush_mode(self) -> Self { self }
+    fn button(self) -> &'static str {
+        match self {
+            Self::Paint => "TilePalettePaint", Self::Erase => "TilePaletteErase", Self::Pick => "TilePalettePick", Self::BoxFill => "TilePaletteBoxFill",
+            Self::Bucket => "TilePaletteBucket", Self::Copy => "TilePaletteCopy", Self::Stamp => "TilePaletteStamp", Self::Random => "TilePaletteRandom",
+        }
     }
-    pub(crate) fn name(self) -> &'static str { match self { Self::Paint => "Paint", Self::Erase => "Erase", Self::Pick => "Pick", Self::BoxFill => "Box Fill" } }
-    fn paints(self) -> bool { self.brush_mode().paints() }
-    fn button(self) -> &'static str { match self { Self::Paint => "TilePalettePaint", Self::Erase => "TilePaletteErase", Self::Pick => "TilePalettePick", Self::BoxFill => "TilePaletteBoxFill" } }
 }
 
 #[derive(Default)]
@@ -181,10 +180,23 @@ pub(crate) fn focus_diagnostic(state: &mut EditorState) {
     state.tile_palette.scroll.set(0.0);
 }
 
-pub(crate) fn refresh_selected(state: &mut EditorState) {
-    if state.tile_palette.reported_errors.is_empty() && state.tile_palette.chosen.is_none() { return; }
+fn resolve_stamp_tile(catalog: &mut assets::Catalog, reference: &TileRef) -> Option<TileRef> {
+    let current = catalog.reference(reference);
+    catalog.details(&current).error.is_none().then_some(current)
+}
+
+pub(crate) fn stamp_tile(state: &EditorState, reference: &TileRef) -> Option<TileRef> {
     let mut catalog = state.tile_palette.catalog.borrow_mut();
     catalog.update(state);
+    resolve_stamp_tile(&mut catalog, reference)
+}
+
+pub(crate) fn refresh_selected(state: &mut EditorState) {
+    if state.tile_palette.reported_errors.is_empty() && state.tile_palette.chosen.is_none() && state.tile_brush.stamp_size() == 0 { return; }
+    let mut catalog = state.tile_palette.catalog.borrow_mut();
+    catalog.update(state);
+    state.tile_brush.refresh_stamp(|reference| resolve_stamp_tile(&mut catalog, reference));
+    if state.tile_brush.stamp_size() == 0 && state.tile_palette.active_tool().is_some_and(TileTool::uses_stamp) { state.tile_palette.deactivate(); }
     state.tile_palette.reported_errors.retain(|_, (reference, _)| catalog.details(reference).error.is_some());
     let reference = state.tile_palette.chosen.as_ref().map(|reference| catalog.reference(reference));
     drop(catalog);
@@ -339,9 +351,13 @@ pub(crate) fn deactivate_tool(state: &mut EditorState, reason: &str) {
 pub(crate) fn activate_tool(state: &mut EditorState, app: &App, tool: TileTool) -> bool {
     sync(state, app);
     if state.is_playing || state.tile_palette.target_layer(&app.world).is_none() || !state.scene_is_2d { return false; }
-    if tool.paints() && state.tile_palette.selected_tile(state).is_none() {
+    if tool.uses_tile() && state.tile_palette.selected_tile(state).is_none() {
         state.status_message = "Select a Tile to paint".into();
         if state.tile_palette.chosen.is_some() { return false; }
+    }
+    if tool.uses_stamp() && !stamp_available(state, app, tool) {
+        state.status_message = "Use Copy to drag a sample in Scene first".into();
+        return false;
     }
     if !crate::controls::tile_brush::activate(state, app, tool.brush_mode()) { return false; }
     state.set_rect_tool(false);
@@ -349,6 +365,11 @@ pub(crate) fn activate_tool(state: &mut EditorState, app: &App, tool: TileTool) 
     state.tile_palette.tool = tool;
     state.tile_palette.active.set(true);
     true
+}
+
+fn stamp_available(state: &EditorState, app: &App, tool: TileTool) -> bool {
+    state.tile_palette.target.get().and_then(|layer| parent_grid(&app.world, layer)).and_then(|grid| app.world.get::<Grid2D>(grid))
+        .is_some_and(|grid| state.tile_brush.has_pattern(tool, grid.layout))
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -372,6 +393,17 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if assets::folder_command(state, name) { return true; }
     match name {
         "Win_TilePalette" => open(state),
+        "TilePaletteRotate" | "TilePaletteFlipX" | "TilePaletteFlipY" => {
+            if !state.is_playing && state.scene_is_2d && stamp_available(state, app, TileTool::Stamp) {
+                let action = match name {
+                    "TilePaletteRotate" => StampTransform::Rotate,
+                    "TilePaletteFlipX" => StampTransform::FlipX,
+                    _ => StampTransform::FlipY,
+                };
+                state.tile_brush.transform_stamp(action);
+                activate_tool(state, app, TileTool::Stamp);
+            }
+        }
         "CreateTilemapBtn" | RECT | ISO | POINTY | FLAT => {
             let picker_open = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(CREATE);
             if picker_open && state.tile_palette.layout_creation.is_some() { return true; }

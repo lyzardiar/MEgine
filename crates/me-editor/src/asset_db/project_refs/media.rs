@@ -20,9 +20,14 @@ enum Media {
     RuleTileVariant,
     Material,
     TypedMaterial,
+    SpriteRig,
+    SpriteParts,
 }
 
 fn kind(path: &str) -> Option<Media> {
+    let file = std::path::Path::new(path);
+    if me_asset::SpriteRig2DAsset::is_asset_path(file) { return Some(Media::SpriteRig); }
+    if me_asset::SpriteParts2DAsset::is_asset_path(file) { return Some(Media::SpriteParts); }
     let path = path.to_ascii_lowercase();
     [
         (".anim2d.ron", Media::Clip),
@@ -41,37 +46,24 @@ pub(super) fn supports(path: &str) -> bool { kind(path).is_some() }
 // Atlas folders are dynamic membership, not serialized references to
 // individual IDs. Only their explicit Sprite entries can become dangling.
 pub(super) fn supports_slices(path: &str) -> bool {
-    let file = std::path::Path::new(path);
-    matches!(kind(path), Some(Media::Clip | Media::Atlas | Media::Tile | Media::RuleTile | Media::RuleTileVariant))
-        || me_asset::SpriteRig2DAsset::is_asset_path(file) || me_asset::SpriteParts2DAsset::is_asset_path(file)
+    matches!(kind(path), Some(Media::Clip | Media::Atlas | Media::Tile | Media::RuleTile | Media::RuleTileVariant | Media::SpriteRig | Media::SpriteParts))
 }
 
 pub(super) fn visit_slices(path: &str, bytes: &[u8], emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32)) -> Result<(), String> {
-    let file = std::path::Path::new(path);
-    let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?.trim_start_matches('\u{feff}');
-    if matches!(kind(path), Some(Media::Atlas)) { return atlas(parse(text)?, emit, true); }
-    if me_asset::SpriteRig2DAsset::is_asset_path(file) {
-        let rig: me_asset::SpriteRig2DAsset = parse(text)?;
-        if rig.schema_version != me_asset::SpriteRig2DAsset::SCHEMA_VERSION { return Err("Unsupported Sprite Rig schema".into()); }
-        let mesh = &rig.mesh;
-        reference(emit, "Rig Sprite", Some(mesh.source_sprite_guid), &mesh.source_sprite_path, mesh.source_sprite_slice_id);
-        return Ok(());
+    match kind(path) {
+        Some(Media::Atlas) => atlas(parse(decode_text(bytes)?)?, emit, true),
+        Some(Media::SpriteParts) => parts(parse(decode_text(bytes)?)?, emit, true),
+        _ => visit(path, bytes, emit),
     }
-    if me_asset::SpriteParts2DAsset::is_asset_path(file) {
-        let parts: me_asset::SpriteParts2DAsset = parse(text)?;
-        if parts.version != 1 { return Err("Unsupported Sprite Parts version".into()); }
-        for part in parts.categories.iter().flat_map(|category| &category.parts) {
-            let mesh = &part.mesh;
-            reference(emit, "Part Sprite", Some(mesh.source_sprite_guid), &mesh.source_sprite_path, mesh.source_sprite_slice_id);
-        }
-        return Ok(());
-    }
-    visit(path, bytes, emit)
+}
+
+fn decode_text(bytes: &[u8]) -> Result<&str, String> {
+    Ok(std::str::from_utf8(bytes).map_err(|error| error.to_string())?.trim_start_matches('\u{feff}'))
 }
 
 pub(super) fn visit(path: &str, bytes: &[u8], emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32)) -> Result<(), String> {
     let kind = kind(path).ok_or("Unsupported animation, Sprite, Tile or material document")?;
-    let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?.trim_start_matches('\u{feff}');
+    let text = decode_text(bytes)?;
     match kind {
         Media::Clip => clip(parse(text)?, emit),
         Media::Controller => {
@@ -84,7 +76,28 @@ pub(super) fn visit(path: &str, bytes: &[u8], emit: &mut impl FnMut(&str, Option
         Media::RuleTileVariant => tiles::variant(parse(text)?, emit),
         Media::Material => material::snapshot(parse(text)?, emit),
         Media::TypedMaterial => material::typed(parse(text)?, emit),
+        Media::SpriteRig => rig(parse(text)?, emit),
+        Media::SpriteParts => parts(parse(text)?, emit, false),
     }
+}
+
+fn rig(rig: me_asset::SpriteRig2DAsset, emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32)) -> Result<(), String> {
+    if rig.schema_version != me_asset::SpriteRig2DAsset::SCHEMA_VERSION { return Err("Unsupported Sprite Rig schema".into()); }
+    let mesh = &rig.mesh;
+    reference(emit, "Rig Sprite", Some(mesh.source_sprite_guid), &mesh.source_sprite_path, mesh.source_sprite_slice_id);
+    Ok(())
+}
+
+fn parts(parts: me_asset::SpriteParts2DAsset, emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32), slices: bool) -> Result<(), String> {
+    if parts.version != 1 { return Err("Unsupported Sprite Parts version".into()); }
+    if !slices {
+        reference(emit, "Parts skeleton", Some(parts.skeleton_guid), &parts.skeleton_path, 0);
+    }
+    for part in parts.categories.iter().flat_map(|category| &category.parts) {
+        let mesh = &part.mesh;
+        reference(emit, "Part Sprite", Some(mesh.source_sprite_guid), &mesh.source_sprite_path, mesh.source_sprite_slice_id);
+    }
+    Ok(())
 }
 
 fn parse<T: DeserializeOwned>(text: &str) -> Result<T, String> {

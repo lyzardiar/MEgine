@@ -70,11 +70,13 @@ pub(crate) fn build(tree_ui: &mut UiTree, state: &EditorState, app: &App, parent
     let draft = state.animator2d.blend.draft.is_some() && !state.animator2d.blend.adding;
     let narrow = width < 195.0;
     let mode = kit::row(tree_ui, "AnimBt::mode", 22.0, 4.0, [0.0, 0.0]);
-    label(tree_ui, mode, "AnimBt::motionLabel", "Motion", pk::HI, 44.0);
-    button(tree_ui, state, mode, "AnimBtMotion", if directional.is_some() { "2D Directional" } else if blend.is_some() { "1D Blend Tree" } else { "Clip" }, width - 48.0, true);
+    let compact_cartesian = width < 220.0 && directional.is_some_and(|tree| tree.mode == directional::Mode::Cartesian);
+    if !compact_cartesian { label(tree_ui, mode, "AnimBt::motionLabel", "Motion", pk::HI, 44.0); }
+    let motion = directional.map_or(if blend.is_some() { "1D Blend Tree" } else { "Clip" }, |tree| tree.mode.label());
+    button(tree_ui, state, mode, "AnimBtMotion", motion, width - if compact_cartesian { 0.0 } else { 48.0 }, true);
     tree_ui.add_child(parent, mode);
     if let Some(blend) = directional {
-        build_directional(tree_ui, state, app, parent, node, blend, width);
+        build_2d(tree_ui, state, app, parent, node, blend, width);
         return;
     }
     let Some(blend) = blend else {
@@ -132,9 +134,10 @@ pub(crate) fn build(tree_ui: &mut UiTree, state: &EditorState, app: &App, parent
     if let Some(clip) = &node.motion_2d { label(tree_ui, parent, "AnimBt::fallback", &format!("Fallback  {}", clip_name(clip)), pk::MUTED, width); }
 }
 
-fn build_directional(tree: &mut UiTree, state: &EditorState, app: &App, parent: UiNodeId, node: &AnimatorStateNode,
-    blend: &me_anim::controller::BlendTree2DDirectional, width: f32) {
-    for (axis, caption, name) in [(0, "X Float", &blend.parameter_x), (1, "Y Float", &blend.parameter_y)] {
+fn build_2d(tree: &mut UiTree, state: &EditorState, app: &App, parent: UiNodeId, node: &AnimatorStateNode,
+    blend: directional::Tree<'_>, width: f32) {
+    let cartesian = blend.mode == directional::Mode::Cartesian;
+    for (axis, caption, name) in [(0, "X Float", blend.axes[0]), (1, "Y Float", blend.axes[1])] {
         let id = format!("AnimBtDirAxis_{axis}");
         let row = kit::row(tree, format!("AnimBt::axis_{axis}"), 22.0, 4.0, [0.0, 0.0]);
         label(tree, row, &format!("AnimBt::axisLabel_{axis}"), caption, pk::MUTED, 44.0);
@@ -142,17 +145,19 @@ fn build_directional(tree: &mut UiTree, state: &EditorState, app: &App, parent: 
         tree.add_child(parent, row);
         issue(tree, state, parent, &[&id], width);
     }
-    let center = kit::row(tree, "AnimBt::centerRow", 22.0, 4.0, [0.0, 0.0]);
-    label(tree, center, "AnimBt::centerLabel", "Center", pk::MUTED, 44.0);
-    button(tree, state, center, "AnimBtDirCenter", blend.center.as_ref().map_or("None", clip_name),
-        width - if blend.center.is_some() { 76.0 } else { 48.0 }, true);
-    if blend.center.is_some() {
-        let clear = button(tree, state, center, "AnimBtDirClear", "×", 24.0, false);
-        tree.get_mut(clear).unwrap().accessible_label = Some("Clear Center Clip".into());
+    if !cartesian {
+        let center = kit::row(tree, "AnimBt::centerRow", 22.0, 4.0, [0.0, 0.0]);
+        label(tree, center, "AnimBt::centerLabel", "Center", pk::MUTED, 44.0);
+        button(tree, state, center, "AnimBtDirCenter", blend.center.map_or("None", clip_name), width - if blend.center.is_some() { 76.0 } else { 48.0 }, true);
+        if blend.center.is_some() {
+            let clear = button(tree, state, center, "AnimBtDirClear", "×", 24.0, false);
+            tree.get_mut(clear).unwrap().accessible_label = Some("Clear Center Clip".into());
+        }
+        tree.add_child(parent, center);
+        issue(tree, state, parent, &["AnimBtDirCenter", "AnimBtDirClear"], width);
     }
-    tree.add_child(parent, center);
-    issue(tree, state, parent, &["AnimBtDirCenter", "AnimBtDirClear"], width);
-    for (row, direction) in blend.directions.iter().enumerate() {
+    let item = if cartesian { "point" } else { "direction" };
+    for (row, direction) in blend.points.iter().enumerate() {
         let x = format!("Input_AnimBtDirX_{row}");
         let y = format!("Input_AnimBtDirY_{row}");
         let clip = format!("AnimBtDirClip_{row}");
@@ -163,15 +168,16 @@ fn build_directional(tree: &mut UiTree, state: &EditorState, app: &App, parent: 
             label(tree, line, &format!("AnimBt::dir{axis}Label"), axis, pk::MUTED, 12.0);
             anim::field(tree, state, line, id, (width - 64.0) * 0.5, value);
             let field = *tree.get(line).unwrap().children.last().unwrap();
-            tree.get_mut(field).unwrap().accessible_label = Some(format!("Direction {} {axis} {value}", row + 1));
+            tree.get_mut(field).unwrap().accessible_label = Some(if cartesian { format!("Point {} {axis} {value}", row + 1) } else { format!("Direction {} {axis} {value}", row + 1) });
         }
         let remove_node = button(tree, state, line, &remove, "×", 24.0, false);
-        tree.get_mut(remove_node).unwrap().accessible_label = Some(format!("Remove direction {}", row + 1));
+        tree.get_mut(remove_node).unwrap().accessible_label = Some(format!("Remove {item} {}", row + 1));
         tree.add_child(parent, line);
         button(tree, state, parent, &clip, clip_name(&direction.clip), width, true);
         issue(tree, state, parent, &[&x, &y, &clip, &remove], width);
     }
-    button(tree, state, parent, "AnimBtDirAdd", "+ Add Direction", width, false);
+    button(tree, state, parent, "AnimBtDirAdd", if cartesian { "+ Add Point" } else { "+ Add Direction" }, width, false);
+    issue(tree, state, parent, &["AnimBtDirAdd"], width);
     if state.animator2d.blend.directional.draft.is_some() {
         let footer = kit::row(tree, "AnimBt::directionalFooter", 22.0, 4.0, [0.0, 0.0]);
         button(tree, state, footer, "AnimBtDirApply", "Apply", (width - 4.0) * 0.5, false);
@@ -179,7 +185,7 @@ fn build_directional(tree: &mut UiTree, state: &EditorState, app: &App, parent: 
         tree.add_child(parent, footer);
         issue(tree, state, parent, &["AnimBtDirApply"], width);
     } else if let Some(ctrl) = controller(state, app) {
-        let issue = if node.blend_tree_1d.is_some() { Some("Two Motion trees are configured".into()) } else { directional::author_issue(state, ctrl, blend) };
+        let issue = directional::author_issue(state, ctrl, node);
         if let Some(message) = issue {
             for (index, line) in wrapped_lines(&message, width).iter().enumerate() {
                 label(tree, parent, &format!("AnimBt::invalidDirectional_{index}"), line, pk::ERR, width);
@@ -209,7 +215,7 @@ pub(crate) fn parameter(tree: &mut UiTree, state: &EditorState, parent: UiNodeId
 
 fn readout(tree: &mut UiTree, state: &EditorState, app: &App, parent: UiNodeId, node: &AnimatorStateNode, width: f32) {
     label(tree, parent, "AnimBt::liveHeader", "Play · Read Only", pk::HI, width);
-    if node.blend_tree_1d.is_none() && node.blend_tree_2d_directional.is_none() {
+    if node.blend_tree_1d.is_none() && node.blend_tree_2d_directional.is_none() && node.blend_tree_2d_cartesian.is_none() {
         label(tree, parent, "AnimBt::liveClip", node.motion_2d.as_ref().map_or("Empty Pose", clip_name), pk::TEXT, width);
         return;
     }
@@ -231,10 +237,14 @@ fn readout(tree: &mut UiTree, state: &EditorState, app: &App, parent: UiNodeId, 
             }
             let authored = node.blend_tree_2d_directional.as_ref();
             for child in &sample.children {
-                let clip = authored.and_then(|authored| {
-                    if child.direction.is_none() { authored.center.as_ref() }
-                    else { authored.directions.get(child.index - usize::from(authored.center.is_some())).map(|row| &row.clip) }
-                });
+                let clip = if let Some(cartesian) = &node.blend_tree_2d_cartesian {
+                    cartesian.points.get(child.index).map(|point| &point.clip)
+                } else {
+                    authored.and_then(|authored| {
+                        if child.direction.is_none() { authored.center.as_ref() }
+                        else { authored.directions.get(child.index.checked_sub(usize::from(authored.center.is_some()))?).map(|row| &row.clip) }
+                    })
+                };
                 let coordinate = child.direction.map_or("Center".into(), |[x, y]| format!("({x}, {y})"));
                 let color = if child.dominant { CYAN } else { pk::TEXT };
                 let caption = format!("{coordinate}  {}", clip.map_or("Clip", clip_name));

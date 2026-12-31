@@ -1,6 +1,7 @@
-//! The worker only reads files. ECS, editor drafts and visible rows change together on the UI thread.
+//! Scans are read-only. Only an explicit Reimport All rebuilds caches and missing metadata.
+//! ECS, editor drafts and visible rows change together on the UI thread.
 
-use super::{EditorState, ProjectSpriteSource, multiple_sprite_meta};
+use super::{EditorState, ProjectSpriteSource, labels, multiple_sprite_meta, reimport};
 use crate::project_panel::preview_stamp::PageChecks;
 use crate::state::audio;
 use me_app::App;
@@ -14,6 +15,9 @@ mod tests;
 /// Read-only relative image paths for background previews. Ambiguous GUIDs
 /// deliberately have no winner. Publish with the same revision as the picker.
 pub(crate) type PreviewPaths = HashMap<AssetGuid, Option<PathBuf>>;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Action { Startup, Refresh, ReimportAll }
 
 #[derive(Clone, PartialEq, Eq)]
 struct Revision {
@@ -32,12 +36,13 @@ impl Revision {
     }
 
     fn scan(&self, identities: bool, cancel: &AtomicBool) -> io::Result<Snapshot> {
-        self.scan_page(identities, cancel, HashSet::new())
+        self.scan_page(if identities { Action::Refresh } else { Action::Startup }, cancel, HashSet::new())
     }
 
-    fn scan_page(&self, identities: bool, cancel: &AtomicBool, mut visible: HashSet<PathBuf>) -> io::Result<Snapshot> {
+    fn scan_page(&self, action: Action, cancel: &AtomicBool, mut visible: HashSet<PathBuf>) -> io::Result<Snapshot> {
         let excluded = self.project.join(me_platform::action_model::INPUT_ACTIONS_PATH);
-        let catalog = project_scan::scan(&self.project, &self.mount, &excluded, identities, || cancel.load(Ordering::Relaxed))?;
+        let report = (action == Action::ReimportAll).then(|| reimport::run(&self.project, &self.mount, &excluded, cancel)).transpose()?;
+        let catalog = project_scan::scan(&self.project, &self.mount, &excluded, action != Action::Startup, || cancel.load(Ordering::Relaxed))?;
         let mut normals = NormalReferences::default();
         let mut atlases = Vec::new();
         let mut guids = HashMap::new();
@@ -80,12 +85,13 @@ impl Revision {
                 sprites.insert(entry.path.clone(), ProjectSpriteSource { index, guid: meta.guid, slices: meta.sprite.slices });
             }
         }
+        let labels = labels::Index::scan(&self.project, &catalog, &row_guids, cancel)?;
         normals.atlases = atlases.into();
         let page_checks = if images.is_empty() { None } else {
             Some(Arc::new(PageChecks::read(self.index.wrapping_add(1), images, || cancel.load(Ordering::Relaxed))?))
         };
         if cancel.load(Ordering::Relaxed) { return Err(io::ErrorKind::Interrupted.into()); }
-        Ok(Snapshot { catalog, guids, row_guids, sprites, normals, preview_paths, page_checks, unavailable_sprites })
+        Ok(Snapshot { catalog, labels, report, guids, row_guids, sprites, normals, preview_paths, page_checks, unavailable_sprites })
     }
 }
 
@@ -109,6 +115,8 @@ impl NormalReferences {
 }
 
 struct Snapshot {
+    labels: labels::Index,
+    report: Option<reimport::Report>,
     page_checks: Option<Arc<PageChecks>>,
     unavailable_sprites: HashSet<usize>,
     preview_paths: PreviewPaths,
@@ -126,13 +134,13 @@ struct Job {
 }
 
 impl Job {
-    fn spawn(revision: Revision, identities: bool, visible: HashSet<PathBuf>) -> io::Result<Self> {
+    fn spawn(revision: Revision, action: Action, visible: HashSet<PathBuf>) -> io::Result<Self> {
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
         let request = revision.clone();
         let (send, result) = mpsc::channel();
         let _ = std::thread::Builder::new().name("project-index".into()).spawn(move || {
-            let _ = send.send(request.scan_page(identities, &stop, visible));
+            let _ = send.send(request.scan_page(action, &stop, visible));
         })?;
         Ok(Self { revision, cancel, result })
     }
@@ -149,6 +157,7 @@ enum StartupScan {
 
 #[derive(Default)]
 pub(crate) struct Refresh {
+    pub(super) labels: labels::Index,
     pub(crate) page_checks: Option<Arc<PageChecks>>,
     unavailable_sprites: HashSet<usize>,
     pub(crate) preview_paths: Arc<PreviewPaths>,
@@ -214,7 +223,7 @@ impl EditorState {
     }
 
     pub(crate) fn start_initial_asset_scan(&mut self) {
-        self.asset_refresh.startup = Some(Job::spawn(Revision::capture(self), false, HashSet::new()).map_or(StartupScan::Synchronous, StartupScan::Background));
+        self.asset_refresh.startup = Some(Job::spawn(Revision::capture(self), Action::Startup, HashSet::new()).map_or(StartupScan::Synchronous, StartupScan::Background));
     }
 
     pub(crate) fn finish_initial_asset_scan(&mut self) -> bool {
@@ -236,18 +245,36 @@ impl EditorState {
     }
 
     pub(crate) fn request_asset_refresh(&mut self, app: &mut App) {
+        self.start_refresh(app, Action::Refresh);
+    }
+
+    pub(crate) fn can_reimport_all(&self) -> bool {
+        !self.is_playing && !self.is_paused && self.code.debugger.paused.is_none() && !self.asset_refresh.running()
+            && !crate::inspector_panel::prefab::apply::writing(self) && !super::trash::dirty_under(self, &self.assets_root)
+            && !self.render_texture.draft.as_ref().is_some_and(|d| d.candidate(self).0 != d.applied)
+    }
+
+    pub(crate) fn request_reimport_all(&mut self, app: &mut App) {
+        if !self.can_reimport_all() {
+            self.log("WARN", "Finish refreshing, stop Play mode and apply or revert asset edits before Reimport All");
+            return;
+        }
+        self.start_refresh(app, Action::ReimportAll);
+    }
+
+    fn start_refresh(&mut self, app: &mut App, action: Action) {
         if self.asset_refresh.job.as_ref().is_some_and(|job| job.revision.current(self)) { return; }
         self.asset_refresh.job = None;
         let revision = Revision::capture(self);
         if !self.asset_refresh.native {
-            self.complete_asset_refresh(app, revision.scan(true, &AtomicBool::new(false)));
+            self.complete_asset_refresh(app, revision.scan_page(action, &AtomicBool::new(false), HashSet::new()));
             return;
         }
         let visible = crate::project_panel::rows::visible_image_paths(self);
-        match Job::spawn(revision, true, visible) {
+        match Job::spawn(revision, action, visible) {
             Ok(job) => {
                 self.asset_refresh.job = Some(job);
-                self.log("INFO", "Refreshing Project assets…");
+                self.log("INFO", if action == Action::ReimportAll { "Reimporting all Project assets…" } else { "Refreshing Project assets…" });
             }
             Err(error) => self.asset_refresh_failed(error),
         }
@@ -277,6 +304,12 @@ impl EditorState {
             Err(error) => { self.asset_refresh_failed(error); return; }
         };
         let identities = snapshot.catalog.identities.take();
+        let report = snapshot.report.take();
+        if report.is_some() {
+            if self.tools.frame_dbg.session.is_some() { self.close_frame_debugger(Some("Assets reimported")); }
+            self.inspected_glb_meta.borrow_mut().take();
+            audio::importer::invalidate_preview(self, app);
+        }
         self.install_catalog(snapshot);
         if let Some(Identities { prefabs, audio: sources, clips }) = identities {
             self.reload_indexed_prefabs(app, Some(prefabs));
@@ -293,7 +326,8 @@ impl EditorState {
         }
         crate::physics_material_2d::refresh_pending(self, app);
         self.queue_environment_hdr_refresh();
-        self.log("INFO", format!("Asset database refreshed ({} entries)", self.asset_index.len()));
+        if let Some(report) = report { report.publish(self); }
+        else { self.log("INFO", format!("Asset database refreshed ({} entries)", self.asset_index.len())); }
     }
 
     fn asset_refresh_failed(&mut self, error: io::Error) {
@@ -306,6 +340,7 @@ impl EditorState {
             self.project_sprite_sources.clear();
             self.sprite_picker_guid_indices.clear();
             self.asset_refresh.row_guids.clear();
+            self.asset_refresh.labels = Default::default();
             self.asset_refresh.preview_paths = Arc::default();
             crate::physics_material_2d::invalidate_index(self);
             self.asset_refresh.page_checks = None;
@@ -319,6 +354,8 @@ impl EditorState {
     }
 
     fn install_catalog(&mut self, snapshot: Snapshot) {
+        if let Some(error) = snapshot.labels.error() { self.log("WARN", format!("Cannot read asset labels: {error}")); }
+        self.asset_refresh.labels = snapshot.labels;
         self.asset_refresh.mounted = Some((self.project_root.clone(), self.assets_root.clone()));
         self.render_texture.index = snapshot.catalog.textures;
         self.asset_index = snapshot.catalog.entries;

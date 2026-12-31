@@ -89,13 +89,18 @@ fn attach_local_popover(
     let debug = app.world.resource::<ExtractedScene>().debug_mode;
     let mesh = crate::asset_db::material_inspector::preview(state).or_else(|| state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).copied());
     let tx_log = app.world.get_resource::<TransactionLog>();
-    let undo_lbl = tx_log.and_then(|l| l.last_undo_label()).map(|s| format!("Undo {s}")).unwrap_or_else(|| "Undo".into());
-    let redo_lbl = tx_log.and_then(|l| l.last_redo_label()).map(|s| format!("Redo {s}")).unwrap_or_else(|| "Redo".into());
-    let can_undo = !state.is_playing && tx_log.is_some_and(|l| l.undo_len() > 0);
-    let can_redo = !state.is_playing && tx_log.is_some_and(|l| l.redo_len() > 0);
-    let (undo_lbl, redo_lbl, can_undo, can_redo) = if let Some((undo, redo)) = crate::asset_db::material_inspector::history(state) {
-        ("Undo Material Edit".into(), "Redo Material Edit".into(), undo, redo)
-    } else { (undo_lbl, redo_lbl, can_undo, can_redo) };
+    let history_label = |redo| {
+        let action = if redo { "Redo" } else { "Undo" };
+        if let Some((undo, forward)) = crate::asset_db::material_inspector::history(state)
+            && !crate::asset_db::relocation::has_project_history(state, app, redo)
+        {
+            return (format!("{action} Material Edit"), !state.is_playing && if redo { forward } else { undo });
+        }
+        let label = tx_log.and_then(|log| if redo { log.last_redo_label() } else { log.last_undo_label() });
+        (label.map_or_else(|| action.into(), |label| format!("{action} {label}")), !state.is_playing && label.is_some())
+    };
+    let (undo_lbl, can_undo) = history_label(false);
+    let (redo_lbl, can_redo) = history_label(true);
 
     let mut search_focus = None;
     let (anchor, mut entries): (&str, Vec<MenuEntry>) = match state.open_menu {
@@ -214,11 +219,13 @@ fn attach_local_popover(
                 item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", can_copy && !child_locked, false),
                 item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel && !child_locked, false),
                 MenuEntry::Separator,
+                item("QuickSearchBtn", Some(ic::SEARCH), "Quick Search…", state.external_projects.preferences.shortcut_label(Shortcut::QuickSearch)),
                 item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Frame Selected", "F", has_sel, false),
                 MenuEntry::Separator,
                 item_ex("PlayButton", Some(ic::PLAY), if state.is_playing { "Stop Play Mode" } else { "Play" }, state.external_projects.preferences.shortcut_label(Shortcut::Play), true, state.is_playing),
-                item_ex("PauseButton", Some(ic::PAUSE), "Pause", "Ctrl+Shift+P", true, state.is_paused),
-                item("StepButton", Some(ic::ARROW_RIGHT), "Step Frame", "Ctrl+Alt+P"),
+                item_ex("StopKeepPlayChangesBtn", Some(ic::CHECK), "Stop and Keep Changes", "", state.is_playing, false),
+                item_ex("PauseButton", Some(ic::PAUSE), "Pause", state.external_projects.preferences.shortcut_label(Shortcut::Pause), true, state.is_paused),
+                item("StepButton", Some(ic::ARROW_RIGHT), "Step Frame", state.external_projects.preferences.shortcut_label(Shortcut::Step)),
                 MenuEntry::Separator,
                 submenu("edit-script-debugger", Some(ic::TERMINAL), "Script Debugger", vec![
                     item("DbgOpenPopoverBtn", Some(ic::TERMINAL), "Session Settings", ""),
@@ -242,6 +249,7 @@ fn attach_local_popover(
                 item("AssetCopyPathBtn", Some(ic::LINK), "Copy Path", "Ctrl+Alt+C"),
                 MenuEntry::Separator,
                 state.reimport_menu_entry(state.selected_asset.is_some() && state.project_sprite_slice == 0),
+                crate::asset_db::transfer::menu(state),
                 item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh", "Ctrl+R"),
                 item_ex("AssetRefreshScriptSdkBtn", Some(ic::FILE_CODE_2), "Refresh TypeScript SDK", "", !state.is_playing, false),
                 MenuEntry::Separator,
@@ -290,14 +298,14 @@ fn attach_local_popover(
                     Some(ic::LAYOUT_GRID),
                     "General",
                     vec![
-                        item_ex("Win_Scene", Some(ic::GLOBE), "Scene", "Ctrl+1", true, state.dock.is_tab_active("scene_view")),
-                        item_ex("Win_Game", Some(ic::GAMEPAD_2), "Game", "Ctrl+2", true, state.dock.is_tab_active("game_view")),
-                        item_ex("Win_Hierarchy", Some(ic::LIST), "Hierarchy", "Ctrl+4", true, state.dock.is_tab_active("hierarchy")),
-                        item_ex("Win_Project", Some(ic::FOLDER), "Project", "Ctrl+5", true, state.dock.is_tab_active("project")),
+                        item_ex("Win_Scene", Some(ic::GLOBE), "Scene", state.external_projects.preferences.shortcut_label(Shortcut::Scene), true, state.dock.is_tab_active("scene_view")),
+                        item_ex("Win_Game", Some(ic::GAMEPAD_2), "Game", state.external_projects.preferences.shortcut_label(Shortcut::Game), true, state.dock.is_tab_active("game_view")),
+                        item_ex("Win_Hierarchy", Some(ic::LIST), "Hierarchy", state.external_projects.preferences.shortcut_label(Shortcut::Hierarchy), true, state.dock.is_tab_active("hierarchy")),
+                        item_ex("Win_Project", Some(ic::FOLDER), "Project", state.external_projects.preferences.shortcut_label(Shortcut::Project), true, state.dock.is_tab_active("project")),
                         item_ex("Win_TilePalette", Some(ic::LAYOUT_GRID), "Tile Palette", "", true, state.dock.is_tab_active(crate::tile_palette::ID)),
                         item_ex("Win_InputActions", Some(ic::GAMEPAD_2), "Input Actions", "", true, state.dock.is_tab_active(crate::state::input_actions_editor::ID)),
-                        item_ex("Win_Inspector", Some(ic::SETTINGS), "Inspector", "Ctrl+3", true, state.dock.is_tab_active("inspector")),
-                        item_ex("Win_Console", Some(ic::TERMINAL), "Console", "Ctrl+Shift+C", true, state.dock.is_tab_active("console")),
+                        item_ex("Win_Inspector", Some(ic::SETTINGS), "Inspector", state.external_projects.preferences.shortcut_label(Shortcut::Inspector), true, state.dock.is_tab_active("inspector")),
+                        item_ex("Win_Console", Some(ic::TERMINAL), "Console", state.external_projects.preferences.shortcut_label(Shortcut::Console), true, state.dock.is_tab_active("console")),
                         MenuEntry::Separator,
                         item_ex("ToggleActivityBarBtn", None, "Show Activity Strip", "", true, state.show_activity_bar),
                         item_ex("ToggleSidebarAssetsBtn", None, "Hierarchy Assets Split", "", true, state.show_sidebar_assets),
@@ -315,16 +323,16 @@ fn attach_local_popover(
                     "win-analysis",
                     Some(ic::ACTIVITY),
                     "Analysis",
-                    vec![item_ex("Win_Profiler", Some(ic::ACTIVITY), "Profiler", "Ctrl+7", true, state.dock.is_tab_active("profiler")),
-                         item_ex("Win_FrameDebugger", Some(ic::LAYERS), "Frame Debugger", "Ctrl+8", true, state.dock.is_tab_active("frame_debugger"))],
+                    vec![item_ex("Win_Profiler", Some(ic::ACTIVITY), "Profiler", state.external_projects.preferences.shortcut_label(Shortcut::Profiler), true, state.dock.is_tab_active("profiler")),
+                         item_ex("Win_FrameDebugger", Some(ic::LAYERS), "Frame Debugger", state.external_projects.preferences.shortcut_label(Shortcut::FrameDebugger), true, state.dock.is_tab_active("frame_debugger"))],
                 ),
                 submenu(
                     "win-sequencing",
                     Some(ic::HISTORY),
                     "Animation & Sequencing",
                     vec![
-                        item_ex("Win_Timeline", Some(ic::HISTORY), "Timeline / Animation", "Ctrl+6", true, state.dock.is_tab_active("timeline")),
-                        item_ex("Win_Animator", Some(ic::GIT_BRANCH), "Animator Controller", "Ctrl+9", true, state.dock.is_tab_active("animator")),
+                        item_ex("Win_Timeline", Some(ic::HISTORY), "Timeline / Animation", state.external_projects.preferences.shortcut_label(Shortcut::Timeline), true, state.dock.is_tab_active("timeline")),
+                        item_ex("Win_Animator", Some(ic::GIT_BRANCH), "Animator Controller", state.external_projects.preferences.shortcut_label(Shortcut::Animator), true, state.dock.is_tab_active("animator")),
                     ],
                 ),
                 item_ex("Win_Code", Some(ic::FILE_CODE_2), "Code Editor", "", true, state.dock.is_tab_active("code_editor")),
@@ -550,6 +558,7 @@ fn attach_local_popover(
                 item("GameSizeCustom", None, "Custom resolution…", ""),
                 MenuEntry::Separator,
                 submenu("game-preview-camera", Some(ic::VIDEO), "Camera output", crate::game_input::camera::entries(app, state)),
+                crate::game_input::safe_area::menu(&app.world),
             ],
         ),
     };

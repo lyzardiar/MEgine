@@ -186,7 +186,7 @@ impl Editor {
         let mut deep = MixerGroupId::UI;
         for depth in 3..=8 {
             let id = MixerGroupId::new_v4().map_err(super::err)?;
-            self.state.mixer.asset.groups.push(MixerGroupDef { id, name: format!("Depth {depth}"), output: Some(deep), volume: 1.0, muted: false, low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default() });
+            self.state.mixer.asset.groups.push(MixerGroupDef { id, name: format!("Depth {depth}"), output: Some(deep), volume: 1.0, muted: false, low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default(), insert_order: None, sends: Vec::new() });
             deep = id;
         }
         let before = self.state.mixer.asset.clone();
@@ -425,4 +425,56 @@ fn amx_production_controls() {
     let stage = me_project::StagingDir::new(&dir).unwrap();
     let report = Editor::new(&project, &stage.path().join("fixture"), &dir).unwrap().layout().unwrap();
     std::fs::write(dir.join("amx-11.json"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+}
+
+#[test]
+fn mixer_insert_order_panel_moves_effects_and_saves_output() {
+    use me_project::audio_mixer::{AudioMixerAsset, AudioMixerLoadState, MixerInsert::*};
+    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/audio-mixer-snapshots");
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let mut editor = Editor::new(&project, &stage.path().join("fixture"), stage.path()).unwrap();
+    let weapons = editor.group("Weapons").unwrap();
+    let order = |editor: &Editor| editor.state.mixer.group(weapons).unwrap().ordered_inserts();
+    editor.command(&format!("MixerStripSelect_{}", weapons.0)).unwrap();
+    editor.command("MixerEchoAdd").unwrap();
+    editor.command("MixerCompressorAdd").unwrap();
+    let before = editor.state.mixer.history_depths();
+    let view = editor.docked("audio_mixer", 300.0, 1600.0);
+    assert!(!is_button(find(&view, "MixerProcessingOrderUp_Echo").unwrap()));
+    assert!(!is_button(find(&view, "MixerProcessingOrderDown_Compressor").unwrap()));
+    assert_eq!(order(&editor), [Echo, Compressor]);
+    editor.click(&view, "MixerProcessingOrderDown_Echo", "::lbl").unwrap();
+    assert_eq!(order(&editor), [Compressor, Echo]);
+    assert_eq!(editor.state.mixer.history_depths(), [before[0] + 1, 0]);
+    assert_eq!(editor.focus(false).as_deref(), Some("MixerProcessingOrderUp_Echo"));
+    let moved = editor.docked("audio_mixer", 300.0, 1600.0);
+    assert!(rect(&moved, "MixerInsertOrderRow_Compressor").unwrap().y < rect(&moved, "MixerInsertOrderRow_Echo").unwrap().y);
+    editor.key(KeyCode::Space, false, None).unwrap();
+    assert_eq!(order(&editor), [Echo, Compressor]);
+    editor.command("MixerUndo").unwrap();
+    assert_eq!(order(&editor), [Compressor, Echo]);
+    editor.command("MixerRedo").unwrap();
+    assert_eq!(order(&editor), [Echo, Compressor]);
+    editor.command("MixerUndo").unwrap();
+    editor.command("MixerEchoBypass").unwrap();
+    assert_eq!(order(&editor), [Compressor, Echo]);
+    editor.command("MixerEchoRemove").unwrap();
+    assert_eq!(order(&editor), [Compressor]);
+    editor.command("MixerEchoAdd").unwrap();
+    assert_eq!(order(&editor), [Compressor, Echo]);
+
+    editor.command(&format!("Btn_MixerRouteOut_{}", weapons.0)).unwrap();
+    let before_route = editor.state.mixer.history_depths();
+    editor.command(&format!("MixerParent_{}", weapons.0)).unwrap();
+    assert_eq!(editor.state.mixer.history_depths(), before_route);
+    editor.command(&format!("MixerParent_{}", MUSIC.0)).unwrap();
+    assert_eq!(editor.state.mixer.group(weapons).unwrap().output, Some(MUSIC));
+    editor.command("MixerUndo").unwrap();
+    assert_eq!(editor.state.mixer.group(weapons).unwrap().output, Some(SFX));
+    editor.command("MixerRedo").unwrap();
+    assert_eq!(editor.state.mixer.group(weapons).unwrap().output, Some(MUSIC));
+
+    editor.command("Btn_SaveAudioMixer").unwrap();
+    let AudioMixerLoadState::Ready(saved) = AudioMixerAsset::load_state(&editor.root) else { panic!("failed to reload saved mixer"); };
+    assert_eq!(saved, editor.state.mixer.asset);
 }

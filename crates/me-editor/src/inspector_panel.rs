@@ -80,6 +80,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
     state.inspector_folds.clear_layout();
     state.inspector_order.clear_layout();
+    state.render_target_layers_inspector.begin_layout();
+    state.texture_inspector.begin_layout();
     state.script_ui.focus_order.borrow_mut().clear();
     crate::inspector_camera_follow_2d::clear_layout(state);
     crate::inspector_camera_stack_2d::clear_layout(state);
@@ -132,6 +134,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             return crate::inspector_anim2d::asset(tree, state, asset_path, w, h);
         }
         if crate::canvas_ops::image_asset(asset_path) {
+            if let Some(panel) = crate::texture_inspector::build(tree, app, state, asset_path, w, h) { return panel; }
             return crate::sprite_importer::build(tree, state, asset_path, w, h);
         }
         if crate::render_texture_actions::is_asset(asset_path) { return crate::render_texture_ui::build_asset(tree, app, state, asset_path, w, h); }
@@ -410,6 +413,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::inspector_nav::build(tree, app, state, content, e);
     crate::inspector_ragdoll_3d::build(tree, app, state, content, e);
     crate::inspector_decal::build(tree, app, state, content, e);
+    crate::inspector_render_layers_3d::build(tree, app, state, content, e);
     crate::inspector_particle_2d::build(tree, app, state, content, e, w);
     crate::inspector_particle_3d::build(tree, app, state, content, e, w);
     trail::build(tree, app, state, content, e, w);

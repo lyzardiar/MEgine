@@ -16,6 +16,8 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub(crate) mod probe;
+#[path = "lighting_postfx_grading.rs"]
+pub mod postfx_grading;
 
 pub fn find_sun_entity(app: &App) -> Option<Entity> {
     let sun = me_render::AuthoritativeScene::get(&app.world).dir_light?.source?;
@@ -118,6 +120,7 @@ pub fn build_lighting_panel(tree: &mut UiTree, app: &App, state: &EditorState, w
         LightingTab::PostProcessing => {
             crate::preview_lighting::build_controls(tree, content, state);
             crate::urp_settings::build_urp_lighting_postfx_sections(tree, content, app, state);
+            postfx_grading::build_color_grading_and_vignette_sections(tree, content, app, state);
         }
     }
     tree.add_child(body, scroll_box);

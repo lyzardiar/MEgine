@@ -40,7 +40,7 @@ pub(crate) struct SpriteImportDraft {
     pub(crate) settings: SpriteImportSettings,
     pub(crate) source_size: [u32; 2],
     pub(crate) selected_slice: u32,
-    pub(crate) grid: Option<[u32; 2]>,
+    pub(crate) slice_preview: Option<crate::sprite_slice_editor::generation::Preview>,
     pub(crate) show_border: bool,
     pub(crate) preview: PreviewCamera,
     pub(crate) create_rect: bool,
@@ -77,13 +77,15 @@ impl SpriteImportDraft {
         let selected_slice = settings.slices.first().map_or(0, |slice| slice.id);
         Self {
             slice_revision: Arc::new(()),
-            path: path.to_owned(), importer, applied: settings.clone(), applied_importer: importer, settings, selected_slice, source_size, grid: None, show_border: true,
+            path: path.to_owned(), importer, applied: settings.clone(), applied_importer: importer, settings, selected_slice, source_size, slice_preview: None, show_border: true,
             preview: PreviewCamera::default(), create_rect: false, error: None, confirm_removed: Default::default(), undo: Vec::new(), redo: Vec::new(),
             original, invalid_fields: BTreeMap::new(), save_error: None, disk_error: None, disk_stamps,
         }
     }
 
     pub(crate) fn path(&self) -> &Path { &self.path }
+
+    pub(crate) fn checked_source(&self) -> Result<Vec<u8>, String> { self.original.as_ref().map_err(Clone::clone)?.checked_source(self.path()) }
 
     pub(crate) fn preview_camera(&mut self) -> (&Path, &mut PreviewCamera) { (&self.path, &mut self.preview) }
 
@@ -103,7 +105,7 @@ impl SpriteImportDraft {
         self.applied_importer == ImporterKind::Sprite && self.applied.mode == SpriteMode::Multiple
             && (self.importer != ImporterKind::Sprite || self.settings.mode != SpriteMode::Multiple)
     }
-    pub(crate) fn can_apply(&self) -> bool { !self.confirm_removed.busy() && self.original.is_ok() && !self.has_field_errors() && self.validation_error().is_none() }
+    pub(crate) fn can_apply(&self) -> bool { self.slice_preview.is_none() && !self.confirm_removed.busy() && self.original.is_ok() && !self.has_field_errors() && self.validation_error().is_none() }
 
     fn has_field_errors(&self) -> bool { self.invalid_fields.keys().any(|(_, field)| !field.starts_with("SliceCell")) }
 
@@ -133,13 +135,28 @@ impl SpriteImportDraft {
         } else { self.invalid_fields.remove(&key); }
     }
 
-    pub(crate) fn clear_grid_fields(&mut self) { self.invalid_fields.retain(|(_, field), _| !field.starts_with("SliceCell")); }
+    pub(crate) fn start_slice_preview(&mut self, preview: crate::sprite_slice_editor::generation::Preview) {
+        self.dismiss_slice_preview();
+        self.slice_revision = Arc::new(());
+        self.confirm_removed.clear();
+        self.error = None;
+        self.create_rect = false;
+        self.slice_preview = Some(preview);
+    }
+
+    pub(crate) fn dismiss_slice_preview(&mut self) -> bool {
+        if self.slice_preview.take().is_none() { return false; }
+        self.invalid_fields.retain(|(_, field), _| !field.starts_with("SliceCell"));
+        self.error = None;
+        true
+    }
 
     pub(crate) fn clear_removed_fields(&mut self) {
         self.invalid_fields.retain(|(id, _), _| *id == 0 || self.settings.slices.iter().any(|slice| slice.id == *id));
     }
 
     pub(crate) fn step_history(&mut self, redo: bool) {
+        if self.slice_preview.is_some() { return; }
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         if let Some((previous_importer, mut previous)) = from.pop() {
             self.slice_revision = Arc::new(());
@@ -200,6 +217,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     }
     let type_name = match draft.importer { ImporterKind::TextureColor => TYPES[1], ImporterKind::TextureNormal => TYPES[2], _ => TYPES[0] };
     picker(tree, state, body, "SpriteTexTypePickBtn", "Texture Type", type_name);
+    crate::texture_inspector::switch_to_texture(tree, state, body, path);
     if draft.importer == ImporterKind::Sprite {
         picker(tree, state, body, "SpriteModePickBtn", "Sprite Mode", if settings.mode == SpriteMode::Multiple { "Multiple" } else { "Single" });
     }
@@ -290,6 +308,11 @@ pub(crate) fn picker_entries(id: &str) -> Option<Vec<MenuEntry>> {
 }
 
 pub(crate) use crate::sprite_slice_editor::build as build_editor;
+
+pub(crate) fn blocks_slice_command(name: &str, state: &EditorState) -> bool {
+    matches!(name, "SpriteSliceCreateTileBtn" | "SpriteSliceCreateRuleTileBtn" | "SpriteSliceCreateAnimTileBtn")
+        && state.sprite_import.as_ref().is_some_and(|draft| draft.slice_preview.is_some())
+}
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if crate::sprite_slice_editor::handle_command(name, state, app) { return true; }
@@ -460,7 +483,7 @@ pub(crate) fn poll_disk(state: &mut EditorState) {
     let Some(draft) = state.sprite_import.as_mut() else { return };
     let stamps = disk_stamps(draft.path());
     if stamps == draft.disk_stamps { return; }
-    if !draft.dirty() {
+    if !draft.dirty() && draft.slice_preview.is_none() {
         revert(state);
         return;
     }
@@ -483,6 +506,7 @@ pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
 }
 
 pub(crate) fn revert(state: &mut EditorState) {
+    crate::sprite_slice_editor::dismiss_preview(state);
     let Some(draft) = state.sprite_import.take() else { return };
     let mut loaded = SpriteImportDraft::load(draft.path());
     loaded.preview = draft.preview;

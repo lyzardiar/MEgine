@@ -66,9 +66,11 @@ pub(super) fn run_command(
     if crate::inspector_actions::multi_components::multi_command(name, state, app) { return true; }
     if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
     if crate::render_texture_actions::command(name, state, app) { return true; }
+    if crate::texture_inspector::command(name, state, app) { return true; }
     if crate::nav_actions::command(name, state, app, renderer.as_deref()) { return true; }
-    if crate::inspector_decal::command(name, state, app) { return true; }
+    if crate::inspector_decal::command(name, state, app) || crate::inspector_render_layers_3d::command(name, state, app) { return true; }
     if crate::inspector_panel::line_renderer_2d::command(name, state, app) || crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
+    if crate::sprite_importer::blocks_slice_command(name, state) { return true; }
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::sorting_group_gizmos::command(name, state, app) || name == crate::component_search::INPUT || crate::inspector_sorting_group::actions::command(name, state, app) { return true; }
     if crate::script_debug_ui::command(state, name) { return true; }
@@ -131,6 +133,7 @@ pub(super) fn run_command(
             crate::inspector_panel::script_actions::prepare_play(state, app);
             state.step_play_frame(app);
         }
+        "StopKeepPlayChangesBtn" => { state.exit_play_mode_keeping_changes(app); }
         "StopButton" => {
             if state.is_playing {
                 state.exit_play_mode(app);
@@ -256,6 +259,7 @@ pub(super) fn run_command(
         }
         "ClosePrefabSourceBtn" | "BackToHostSceneBtn" if state.scene_document.prefab_document.is_some() =>
             scene_leave::request(SceneAction::ClosePrefab, state, app, renderer),
+        "QuickSearchBtn" => crate::quick_search::show(state, app),
         "OpenSceneBtn" | "OpenRecentBtn" => crate::scene_document::open_recent::show(state, app, name == "OpenRecentBtn"),
         "SaveSceneAsBtn" => crate::scene_document::save_as::open(state, app),
         "SaveSceneBtn" | "Toolbar_SaveBtn" => { scene_leave::finish_scene_text(state, app); state.save_current_scene(app); }
@@ -316,6 +320,7 @@ pub(super) fn run_command(
         "AssetRestoreBtn" => crate::asset_db::trash::restore(state, app),
         "AssetRenameBtn" => state.begin_rename_selected_asset(),
         "AssetCopyPathBtn" => state.copy_selected_asset_path(),
+        "AssetExportPackage" | "AssetImportPackage" => crate::asset_db::transfer::open(state, app, name == "AssetExportPackage", None),
         "ProjCopyPathsBtn" => { crate::project_panel::selection::copy_paths(state); }
         "AssetAttachToChatBtn" => crate::asset_db::file_actions::attach(state),
         "AssetReimportBtn" if state.project_sprite_slice != 0 => {}

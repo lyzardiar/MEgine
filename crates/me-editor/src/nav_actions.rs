@@ -1,4 +1,5 @@
 //! Navigation authoring commands and viewport integration.
+pub(crate) mod areas;
 mod fields;
 pub(crate) mod link;
 mod viewport;
@@ -12,7 +13,7 @@ use me_base::Vec3;
 use me_ecs::{Entity, WorldTransform};
 use me_nav::{NavBakeError, NavBakeSettings3D};
 use me_render::SceneRenderer;
-use me_scene::{NavAgent3D, NavMeshObstacle3D, NavMeshRegistry3D, NavMeshSurface3D, SceneStatic};
+use me_scene::{NavAgent3D, NavAreaFilter3D, NavMeshObstacle3D, NavMeshRegistry3D, NavMeshSurface3D, NavPathResult3D, SceneStatic};
 use me_scene::transaction::{CanvasComponentEdit, CanvasSpawn, SceneOp, TransactionBatch};
 use std::{cell::{Cell, RefCell}, time::{Duration, Instant}};
 
@@ -23,6 +24,9 @@ pub(crate) struct State {
     pub start: Vec3,
     pub goal: Vec3,
     pub options: me_scene::NavQueryOptions3D,
+    pub area_id: u8,
+    pub area_filter: NavAreaFilter3D,
+    pub area_open: bool,
     pub mesh: bool,
     pub islands: bool,
     pub path: bool,
@@ -42,10 +46,23 @@ pub(crate) struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self { link: Default::default(), tab: Tab::Bake, enabled: false, start: -Vec3::X * 4.0, goal: Vec3::X * 4.0, options: Default::default(),
+        Self { link: Default::default(), tab: Tab::Bake, enabled: false, start: -Vec3::X * 4.0, goal: Vec3::X * 4.0, options: Default::default(), area_id: 0, area_filter: Default::default(), area_open: false,
             mesh: true, islands: false, path: true, error: None, error_field: None, field_owner: None, surface: None,
             surface_picker: false, scroll: 0.0, scroll_max: Cell::default(), focus_order: RefCell::default(), object_geometry: None, scrub: None, estimates: Vec::new(), next_estimate: None }
     }
+}
+
+pub(crate) fn preview_result(app: &App, state: &EditorState) -> NavPathResult3D {
+    let nav = &state.nav;
+    app.world.get_resource::<NavMeshRegistry3D>().map_or_else(me_scene::unavailable_path, |registry| {
+        registry.find_path_filtered(nav.start, nav.goal, nav.options, &nav.area_filter)
+    })
+}
+
+pub(crate) fn start_polygon_area(app: &App, state: &EditorState) -> Option<(u32, u8)> {
+    let mesh = app.world.get_resource::<NavMeshRegistry3D>()?.loaded_mesh.as_ref()?;
+    let hit = mesh.project_point(state.nav.start, state.nav.options.query_extents)?;
+    Some((hit.poly_id, mesh.polygon_area(hit.poly_id)?))
 }
 
 impl State {
@@ -176,10 +193,8 @@ pub(crate) fn bake(state: &mut EditorState, app: &mut App, entity: Entity, rende
     }
     if !surface_editable(state, app, entity) { return Err("Navigation surface is read-only".into()); }
     if !app.world.contains_resource::<me_scene::transaction::TransactionLog>() { return Err("Navigation bake requires scene history".into()); }
-    let name = state.active_scene_path.as_deref().and_then(|p| p.file_name()).and_then(|name| name.to_str()).unwrap_or("Untitled");
-    let scene = name.split(".mscene").next().unwrap_or(name).to_owned();
     let cooked = |id| renderer.and_then(|r| r.cpu_mesh(id));
-    let (guid, path) = me_scene::navigation::bake_scene_navmesh_revision_3d(&mut app.world, &state.project_root, &scene, entity, cooked)
+    let (guid, path) = me_scene::navigation::bake_scene_navmesh_revision_3d(&mut app.world, &state.project_root, scene_name(state), entity, cooked)
         .map_err(|error| match error {
             me_scene::BakeSceneNavMeshError::Bake(NavBakeError::VoxelGridAxisExceeded { .. }) => format!("VoxelGridAxisExceeded: {error}"),
             _ => error.to_string(),
@@ -193,6 +208,11 @@ pub(crate) fn bake(state: &mut EditorState, app: &mut App, entity: Entity, rende
     me_scene::refresh_navmesh_editor_3d(&mut app.world, &state.project_root, cooked);
     state.nav.next_estimate = None;
     Ok(())
+}
+
+fn scene_name(state: &EditorState) -> &str {
+    let name = state.active_scene_path.as_deref().and_then(|p| p.file_name()).and_then(|name| name.to_str()).unwrap_or("Untitled");
+    name.split(".mscene").next().unwrap_or(name)
 }
 
 pub(crate) fn can_repair_in_play(state: &EditorState, app: &App, entity: Entity) -> bool {
@@ -226,6 +246,31 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         "NavOverlayPathToggle" => state.nav.path = !state.nav.path,
         "NavPreviewEnableToggle" => { if !state.is_playing { state.nav.enabled = !state.nav.enabled; } }
         "NavPreviewAllowPartialToggle" | "NavEnablePartialBtn" => { if !state.is_playing { state.nav.options.allow_partial = !state.nav.options.allow_partial; } }
+        "NavPreviewAreaToggle" => state.nav.area_open = !state.nav.area_open,
+        "NavPreviewAreaInclude" => {
+            let mask = state.nav.area_filter.area_mask() ^ (1 << state.nav.area_id);
+            state.nav.area_filter.set_area_mask(mask);
+        }
+        "NavPreviewAreaReset" => {
+            state.nav.area_filter = NavAreaFilter3D::default();
+            if state.nav.error_field.as_deref().is_some_and(|field| field.starts_with("NavPreviewArea")) {
+                state.nav.error = None;
+                state.nav.error_field = None;
+            }
+        }
+        "NavPreviewAreaMarkStart" => {
+            if !state.is_playing {
+                let marked = start_polygon_area(app, state).is_some_and(|(poly, _)| me_scene::set_navmesh_polygon_area_3d(&mut app.world, poly, state.nav.area_id));
+                state.nav.error = (!marked).then(|| "Place Start on the loaded NavMesh to mark its polygon.".into());
+                state.nav.error_field = (!marked).then(|| name.into());
+            }
+        }
+        "NavPreviewAreaSave" | "NavPreviewAreaRevert" => areas::command(name, state, app, renderer),
+        "NavPreviewAreaApplyAgent" => {
+            if state.is_playing && let Some(agent) = state.selected {
+                me_scene::set_nav_agent_area_filter_3d(&mut app.world, agent, state.nav.area_filter);
+            }
+        }
         "NavPreviewUseStart" | "NavPreviewUseGoal" => {
             if !state.is_playing && let Some(position) = state.selected.and_then(|e| app.world.get::<WorldTransform>(e)).map(WorldTransform::translation) {
                 if name == "NavPreviewUseStart" { state.nav.start = position; } else { state.nav.goal = position; }
@@ -361,3 +406,5 @@ fn edit_surface_command(name: &str, state: &mut EditorState, app: &mut App, e: E
 
 #[cfg(test)]
 mod agent_link_tests;
+#[cfg(test)]
+mod area_tests;

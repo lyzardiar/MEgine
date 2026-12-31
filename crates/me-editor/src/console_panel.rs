@@ -14,6 +14,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 pub(crate) mod auto_clear;
 mod input;
+pub(crate) mod io;
 pub(crate) use input::{context_menu, reconcile_dock_focus, focused, key, reset_scroll, scroll_list, select_row, view_command};
 #[cfg(test)]
 mod tests;
@@ -63,7 +64,7 @@ struct DisplayRow<'a> {
 
 fn same_source(a: &ConsoleEntry, b: &ConsoleEntry) -> bool {
     match (&a.origin, &b.origin) {
-        (None, None) => true,
+        (None, None) => a.player_target == b.player_target,
         (Some(a), Some(b)) => a.script_path == b.script_path && a.entity_bits == b.entity_bits
             && a.entity_stable_id == b.entity_stable_id && a.slot_id == b.slot_id && a.hook == b.hook
             && a.line == b.line && a.col == b.col && a.source_location == b.source_location && a.stack_trace == b.stack_trace,
@@ -99,22 +100,43 @@ fn same_message(a: &ConsoleEntry, b: &ConsoleEntry) -> bool {
     a.level == b.level && a.message == b.message && same_source(a, b)
 }
 
+struct Filter {
+    query: String,
+    regex: Result<Option<regex::Regex>, regex::Error>,
+}
+
+impl Filter {
+    fn new(state: &EditorState) -> Self {
+        let text = state.console_search.trim();
+        let enabled = state.console_io.regex && !text.is_empty();
+        let regex = if enabled { regex::RegexBuilder::new(text).case_insensitive(true).size_limit(512 * 1024).build().map(Some) } else { Ok(None) };
+        Self { query: text.to_lowercase(), regex }
+    }
+
+    fn matches(&self, state: &EditorState, entry: &ConsoleEntry) -> bool {
+        let visible = match entry.level { "ERR" => state.console_show_err, "WARN" => state.console_show_warn, _ => state.console_show_info };
+        if !visible || state.console_io.source != io::Source::All && state.console_io.source != entry.source() { return false; }
+        let Ok(regex) = &self.regex else { return false; };
+        if self.query.is_empty() { return true; }
+        let matches = |text: &str| regex.as_ref().map_or_else(|| text.to_lowercase().contains(&self.query), |regex| regex.is_match(text));
+        matches(&entry.message) || entry.player_target.as_deref().is_some_and(matches) || entry.origin.as_ref().is_some_and(|origin| {
+            matches(&origin.script_path) || origin.entity_name.as_deref().is_some_and(matches)
+                || origin.source_location.as_ref().is_some_and(|source| matches(&source.script_path))
+                || matches(&origin.hook) || matches(&origin.stack_trace)
+        })
+    }
+}
+
 fn display_rows(state: &EditorState) -> Vec<DisplayRow<'_>> {
     let target = state.console_lookup.as_ref().and_then(|lookup| lookup.target);
     let located = target.and_then(|index| state.console_logs.get(index));
     if state.console_lookup.is_some() && located.is_none() { return Vec::new(); }
-    let query = state.console_search.trim().to_lowercase();
+    let filter = Filter::new(state);
     let mut rows: Vec<DisplayRow<'_>> = Vec::new();
     for (index, entry) in state.console_logs.iter().enumerate() {
-        let visible = match entry.level { "ERR" => state.console_show_err, "WARN" => state.console_show_warn, _ => state.console_show_info };
-        let matches = |text: &str| text.to_lowercase().contains(&query);
         let selected = state.console_selected == Some(index);
         let revealed = located.is_some_and(|found| target == Some(index) || state.console_collapse && same_message(found, entry));
-        if !revealed && (!visible || !query.is_empty() && !matches(&entry.message) && !entry.origin.as_ref().is_some_and(|origin| {
-            matches(&origin.script_path) || origin.entity_name.as_deref().is_some_and(matches)
-                || origin.source_location.as_ref().is_some_and(|source| matches(&source.script_path))
-                || matches(&origin.hook) || matches(&origin.stack_trace)
-        })) { continue; }
+        if !revealed && !filter.matches(state, entry) { continue; }
         if state.console_collapse && let Some(existing) = rows.iter_mut().find(|row| {
             same_message(row.entry, entry)
         }) {
@@ -312,7 +334,7 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     let filters_w = if icon_filters { 3.0 * 22.0 } else { filters_w };
     let search_w = if compact { 100.0 } else { (w * 0.22).clamp(100.0, 260.0) };
     let stacked = icon_actions || actions_w + search_w + filters_w + (action_gaps + 5.0) * gap + 2.0 * pad > w;
-    let bar_h = if stacked { 2.0 * BAR_H } else { BAR_H };
+    let mut bar_h = if stacked { 2.0 * BAR_H } else { BAR_H };
     let toolbar = tree.spawn("ConsoleToolbar", WidgetKind::Panel, UiStyle { direction: FlexDir::Column,
         height: Some(bar_h), fill_color: pk::SUB_BAR, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
     let actions_row = kit::row(tree, "ConsoleToolbar::actions", BAR_H, gap, [pad; 2]);
@@ -389,6 +411,8 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         }
         tree.add_child(filters_row, b);
     }
+    bar_h += io::toolbar(tree, state, toolbar, w);
+    tree.set_style(toolbar, UiStyle { height: Some(bar_h), ..tree.get(toolbar).unwrap().style });
     tree.add_child(body, toolbar);
     let l = kit::hline(tree, "ConsoleToolbar::line");
     tree.add_child(body, l);
@@ -453,7 +477,8 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         });
         tree.add_child(text_col, m);
         let secondary = dr.entry.message.lines().nth(1).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
-            .or_else(|| dr.entry.origin.as_ref().map(source_label));
+            .or_else(|| dr.entry.origin.as_ref().map(source_label))
+            .or_else(|| dr.entry.player_target.as_ref().map(|target| format!("Player · {target}")));
         if state.console_show_timestamp || secondary.is_some() {
             let sub_color = if selected && focused(state) { crate::theme_ext::hex(0xCFE4F8) } else if selected { pk::TEXT } else { pk::MUTED };
             let sub = tree.spawn(format!("{id}::sub"), WidgetKind::Panel, UiStyle {
@@ -488,8 +513,9 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         tree.add_child(list, r);
     }
     if rows.is_empty() && state.console_lookup.is_none() {
-        let hint = if state.console_logs.is_empty() { "No messages" } else { "No matching messages" };
-        let t = kit::text(tree, "ConsoleList::empty", hint, 12.5, pk::MUTED, FontKind::Sans, None);
+        let error = Filter::new(state).regex.err();
+        let hint = error.as_ref().map_or_else(|| if state.console_logs.is_empty() { "No messages".into() } else { "No matching messages".into() }, |error| format!("Invalid regular expression · {}", error.to_string().lines().last().unwrap_or_default()));
+        let t = kit::text(tree, "ConsoleList::empty", &hint, 12.5, if error.is_some() { pk::ERR } else { pk::MUTED }, FontKind::Sans, None);
         tree.set_style(t, UiStyle { pad: Some([12.0, 6.0, 0.0, 0.0]), ..tree.get(t).unwrap().style });
         tree.add_child(list, t);
     }

@@ -43,6 +43,7 @@ enum Fold {
 // Only component roots belong here, even if a subgroup is laid out as their sibling.
 const CANVAS_FOLDS: &[&str] = &[
     crate::inspector_lod_group::HEADER,
+    crate::inspector_decal::FOLD,
     "Fold_Rect",
     crate::inspector_2d::canvas_renderer::FOLD,
     "Fold_Sprite",

@@ -232,7 +232,8 @@ fn summary(meta: AssetMeta, cook: &CookedAudioClip, peaks: Peaks) -> AssetInfo {
     let codec = match header.source_format {
         AudioSourceFormat::WavPcmU8 => "WAV PCM 8-bit", AudioSourceFormat::WavPcmS16Le => "WAV PCM 16-bit",
         AudioSourceFormat::WavPcmS24Le => "WAV PCM 24-bit", AudioSourceFormat::WavFloatF32Le => "WAV Float 32-bit",
-        AudioSourceFormat::OggVorbisI => "OGG Vorbis I",
+        AudioSourceFormat::OggVorbisI => "OGG Vorbis I", AudioSourceFormat::Mp3 => "MP3",
+        AudioSourceFormat::Flac => "FLAC", AudioSourceFormat::AacAdtsLc => "AAC-LC (ADTS)",
     };
     AssetInfo {
         backing: cook.path.clone(), guid: meta.guid,

@@ -34,7 +34,7 @@ impl FocusLayout {
         if let Some(tile) = self.tiles.get(self.tile_tab) { ring.push(&tile.id); }
         ring.extend(self.actions.iter().map(|item| item.id.as_str()));
         if ring.is_empty() { return None; }
-        let group_id = if TileTool::ALL.iter().any(|tool| tool.button() == id) { self.tools.get(self.tool_tab).map_or(id, |tool| &tool.id) }
+        let group_id = if self.tools.iter().any(|tool| tool.id == id) { self.tools.get(self.tool_tab).map_or(id, |tool| &tool.id) }
             else if id.starts_with("TilePaletteTile_") { self.tiles.get(self.tile_tab).map_or(id, |tile| &tile.id) } else { id };
         let pos = ring.iter().position(|&item| item == group_id);
         let step = if reverse { ring.len() - 1 } else { 1 };
@@ -84,6 +84,16 @@ impl Flow<'_> {
 
     fn item(&self, id: &str) -> FocusItem { FocusItem { id: id.into(), y: self.y, height: ROW } }
     fn line(&mut self) { self.y += ROW + GAP; }
+
+    fn tool(&mut self, id: &str, text: &str, icon: Option<char>, x: f32, width: f32, blocked: bool, selected: bool) {
+        if !blocked {
+            if self.state.tile_palette.focus.as_deref() == Some(id) || selected && !self.layout.tools.iter().any(|item| self.state.tile_palette.focus.as_deref() == Some(&item.id)) {
+                self.layout.tool_tab = self.layout.tools.len();
+            }
+            self.layout.tools.push(self.item(id));
+        }
+        self.button(id, text, icon, x, width, blocked, selected);
+    }
 
     fn action(&mut self, id: &str, title: &str, disabled: bool) {
         let item = self.item(id);
@@ -228,15 +238,30 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     if !wide { flow.line(); }
     let mut x = if wide { PAD + target_w + new_layer_w + 2.0 * GAP } else { PAD };
     for ((tool, icon), width) in TileTool::ALL.into_iter().zip([Some(ic::PENCIL), Some(ic::TRASH_2), Some(ic::CROSSHAIR), None]).zip(tools_width) {
-        let blocked = disabled || target.is_none() || tool.paints() && !paint_valid;
-        if !blocked {
-            if tool == palette.tool || palette.focus.as_deref() == Some(tool.button()) { flow.layout.tool_tab = flow.layout.tools.len(); }
-            flow.layout.tools.push(flow.item(tool.button()));
-        }
-        flow.button(tool.button(), tool.name(), if compact { None } else { icon }, x, width, blocked, palette.active_tool() == Some(tool));
+        let blocked = disabled || target.is_none() || tool.uses_tile() && !paint_valid;
+        flow.tool(tool.button(), tool.label(), if compact { None } else { icon }, x, width, blocked, palette.active_tool() == Some(tool));
         x += width + GAP;
     }
     flow.line();
+    let mut x = PAD;
+    let widths = if compact { [44.0, 37.0, 43.0, 52.0] } else { [58.0, 52.0, 56.0, 62.0] };
+    for (tool, width) in TileTool::ALL.into_iter().skip(4).zip(widths) {
+        let blocked = disabled || target.is_none() || tool.uses_tile() && !paint_valid || tool.uses_stamp() && !stamp_available(state, app, tool);
+        flow.tool(tool.button(), tool.label(), None, x, width, blocked, palette.active_tool() == Some(tool));
+        x += width + GAP;
+    }
+    flow.layout.paths.push(("TilePaletteCopy".into(), "Drag over tiles in Scene to sample a stamp and random brush".into()));
+    flow.layout.paths.push(("TilePaletteBucket".into(), "Fill connected tiles or enclosed empty cells".into()));
+    flow.line();
+    if stamp_available(state, app, TileTool::Stamp) {
+        let rotate = if grid.is_some_and(|grid| grid.layout.is_hexagonal()) { "Rotate 60°" } else { "Rotate 90°" };
+        let mut x = PAD;
+        for (id, text, width) in [("TilePaletteRotate", rotate, 74.0), ("TilePaletteFlipX", "Flip X", 48.0), ("TilePaletteFlipY", "Flip Y", 48.0)] {
+            flow.tool(id, text, None, x, width, disabled, false);
+            x += width + GAP;
+        }
+        flow.line();
+    }
 
     let search_focus = state.focused_input == FocusedInput::TilePaletteSearch;
     let search_w = if palette.search.is_empty() { w } else { w - 68.0 };

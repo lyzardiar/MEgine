@@ -566,6 +566,7 @@ fn component_kind_key(kind: CompKind) -> Option<String> {
         CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light", CompKind::SpotLight => "spot_light",
         CompKind::Camera => "camera", CompKind::AudioSource => "audio_source", CompKind::AudioListener => "audio_listener",
         CompKind::Timeline => "timeline", CompKind::Animator => "animator",
+        CompKind::Decal => "decal_projector",
         CompKind::Light2D => "light_2d", CompKind::ShadowCaster2D => "shadow_caster_2d",
         CompKind::RigidBody2D => "rigid_body_2d", CompKind::Collider2D => "collider_2d",
         CompKind::RigidBody => "rigid_body_3d", CompKind::Collider => "collider_3d", CompKind::NavAgent3D => "nav_agent_3d",

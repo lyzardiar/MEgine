@@ -139,13 +139,14 @@ impl Loader {
             let worker_selection = selection.clone();
             let cancelled = Arc::new(AtomicBool::new(false));
             let flag = cancelled.clone();
-            let worker = thread::Builder::new().name("audio-inspector".into()).spawn(move || {
+            use crate::profiler_cpu::workers::{Job as ProfileJob, measure};
+            let worker = thread::Builder::new().name("audio-inspector".into()).spawn(move || measure(ProfileJob::AudioInspect, || {
                 let Selection { root, path, playing } = worker_selection;
                 let before = Revision::read(&path);
                 let result = (request.read)(&root, &path, playing, &flag);
                 let revision = Revision::read(&path);
                 Completed { changed: !before.compatible_import(&revision), revision, result }
-            });
+            }));
             match worker {
                 Ok(thread) => self.active = Some(Job { selection, cancelled, thread }),
                 Err(error) => {

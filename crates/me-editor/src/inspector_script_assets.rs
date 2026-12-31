@@ -199,27 +199,35 @@ pub(crate) fn attach(state: &mut EditorState, app: &mut App, entity: Entity, slo
     else { add_slot(state, app, entity, ScriptSlot { script_guid: guid, script_path: relative, ..Default::default() }); }
 }
 
-pub(crate) fn assign_asset(state: &mut EditorState, app: &mut App, target: &FieldTarget, path: Option<&Path>) {
-    if state.locked_entities.contains(&target.entity.to_bits()) { return; }
+pub(super) fn asset_value(state: &mut EditorState, path: Option<&Path>) -> Option<ScriptFieldValue> {
     let (guid, path) = if let Some(path) = path {
         let relative = state.rel_path(path);
         if safe_asset(state, &relative).is_none() {
             state.log("WARN", format!("InvalidScriptPath · {relative}"));
-            return;
+            return None;
         }
         (safe_meta(state, path).map(|meta| meta.guid), relative)
     } else { (None, String::new()) };
-    set_field(state, app, target, Some(ScriptFieldValue::AssetRef { guid, path }), "set_script_field");
+    Some(ScriptFieldValue::AssetRef { guid, path })
+}
+
+pub(crate) fn assign_asset(state: &mut EditorState, app: &mut App, target: &FieldTarget, path: Option<&Path>) {
+    if state.locked_entities.contains(&target.entity.to_bits()) { return; }
+    if let Some(value) = asset_value(state, path) { set_field(state, app, target, Some(value), "set_script_field"); }
+}
+
+pub(super) fn entity_value(app: &App, entity: Option<Entity>) -> Option<ScriptFieldValue> {
+    let reference = match entity {
+        Some(entity) if super::script_actions::scene_owner(app, entity) => ScriptEntityRef::bind_stable(entity, me_scene::record_id(&app.world, entity)),
+        Some(_) => return None,
+        None => ScriptEntityRef::Unassigned,
+    };
+    Some(ScriptFieldValue::EntityRef(reference))
 }
 
 pub(crate) fn assign_entity(state: &mut EditorState, app: &mut App, target: &FieldTarget, entity: Option<Entity>) {
     if state.locked_entities.contains(&target.entity.to_bits()) { return; }
-    let reference = match entity {
-        Some(entity) if super::script_actions::scene_owner(app, entity) => ScriptEntityRef::bind_stable(entity, me_scene::record_id(&app.world, entity)),
-        Some(_) => return,
-        None => ScriptEntityRef::Unassigned,
-    };
-    set_field(state, app, target, Some(ScriptFieldValue::EntityRef(reference)), "set_script_field");
+    if let Some(value) = entity_value(app, entity) { set_field(state, app, target, Some(value), "set_script_field"); }
 }
 
 pub(crate) fn asset_drop_marker(owner: Entity) -> String { format!("ScriptAssetDropOwner::{}", owner.to_bits()) }

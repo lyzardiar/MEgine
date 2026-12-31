@@ -44,7 +44,7 @@ pub(super) fn classify(path: &Path) -> Result<(&str, &str, Option<Kind>)> {
         ".glb" | ".gltf" => Some(Kind::GltfMesh),
         ".png" | ".jpg" | ".jpeg" | ".webp" | ".tga" => Some(Kind::Sprite),
         ".hdr" | ".dds" | ".ktx2" | ".bmp" | ".exr" => Some(Kind::TextureColor),
-        ".wav" | ".ogg" | ".mp3" | ".flac" => Some(Kind::Audio),
+        _ if me_asset::cooker::audio::AudioSourceKind::from_path(path).is_some() => Some(Kind::Audio),
         _ if me_asset::is_font_asset(path) => Some(Kind::Font),
         _ if me_asset::is_script_asset(path) => Some(Kind::Script),
         _ => None,

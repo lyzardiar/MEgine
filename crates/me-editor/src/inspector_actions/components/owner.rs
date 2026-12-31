@@ -125,6 +125,7 @@ impl MenuOwner {
                     crate::state::audio::actions::source(app, entity).is_some()
                 }
                 CompKind::AudioListener => world.get::<me_audio::AudioListener>(entity).is_some(),
+                CompKind::Decal => world.get::<me_render::DecalProjector>(entity).is_some(),
                 CompKind::Timeline => {
                     crate::legacy_animation::timeline(state, app, entity).is_some()
                 }

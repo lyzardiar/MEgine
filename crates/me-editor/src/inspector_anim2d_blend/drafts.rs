@@ -61,7 +61,8 @@ impl Sidebar {
             let old = before.states.iter().find(|node| node.name == target.name);
             let new = after.states.iter().find(|node| node.name == target.name);
             !matches!((old, new), (Some(a), Some(b)) if a.motion_2d == b.motion_2d
-                && a.blend_tree_1d == b.blend_tree_1d && a.blend_tree_2d_directional == b.blend_tree_2d_directional)
+                && a.blend_tree_1d == b.blend_tree_1d && a.blend_tree_2d_directional == b.blend_tree_2d_directional
+                && a.blend_tree_2d_cartesian == b.blend_tree_2d_cartesian)
         })
     }
 
@@ -118,11 +119,11 @@ pub(super) fn intercept(state: &mut EditorState, id: &str) -> bool {
     if id.starts_with("AnimBtType_") || id.starts_with("AnimBtSetType_") || id.starts_with("Input_AnimBtName_")
         || id.starts_with("Input_AnimBtDefault_") || id.starts_with("AnimBtDelete_") { return false; }
     if pending(state).is_some() { return true; }
-    if matches!(id, "AnimBtEnable" | "AnimBtDirEnable" | "AnimBtDisable") && state.animator2d.blend.editing() {
+    if matches!(id, "AnimBtEnable" | "AnimBtDirEnable" | "AnimBtCartEnable" | "AnimBtDisable") && state.animator2d.blend.editing() {
         state.log("WARN", "Apply or cancel this Blend Tree before changing motion type.");
         return true;
     }
-    if matches!(id, "AnimBtEnable" | "AnimBtDirEnable" | "AnimBtAdd" | "AnimBtDirAdd") {
+    if matches!(id, "AnimBtEnable" | "AnimBtDirEnable" | "AnimBtCartEnable" | "AnimBtAdd" | "AnimBtDirAdd") {
         let Some(target) = Target::selected(state) else {
             state.log("WARN", "Select a uniquely named base state to edit its Blend Tree.");
             return true;

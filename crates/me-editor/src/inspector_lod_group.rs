@@ -33,7 +33,7 @@ pub(crate) struct State {
     focus: Option<String>,
     layout_owner: Cell<Option<Entity>>,
     header_owner: Cell<Option<Entity>>,
-    layout_group: RefCell<Option<LodGroup>>,
+    layout_groups: RefCell<Vec<(Entity, LodGroup)>>,
     layout_2d: Cell<bool>,
     chooser_before: Option<(LodGroup, bool)>,
     menu: Option<(Entity, LodGroup, bool)>,
@@ -51,7 +51,7 @@ impl State {
     pub(crate) fn clear_layout(&self) {
         self.layout_owner.set(None);
         self.header_owner.set(None);
-        *self.layout_group.borrow_mut() = None;
+        self.layout_groups.borrow_mut().clear();
         self.order.borrow_mut().clear();
     }
     pub(crate) fn menu_matches(&self, owner: Option<Entity>, in_2d: bool) -> bool {
@@ -63,8 +63,13 @@ impl State {
 }
 
 fn editable(state: &EditorState, owner: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
-        && state.inspected_entity() == Some(owner) && !state.locked_entities.contains(&owner.to_bits())
+    state.inspected_entities().len() == 1 && state.inspected_entity() == Some(owner) && read_only(state, std::slice::from_ref(&owner)).is_none()
+}
+
+fn read_only(state: &EditorState, targets: &[Entity]) -> Option<&'static str> {
+    if state.is_playing || state.is_paused { return Some("Read-only while playing"); }
+    if state.code.debugger.paused.is_some() { return Some("Read-only while the debugger is paused"); }
+    targets.iter().any(|owner| state.locked_entities.contains(&owner.to_bits())).then_some("A GameObject is locked")
 }
 
 fn mesh_bounds(state: &EditorState, mesh: u32) -> Option<([f32; 3], [f32; 3])> {
@@ -129,7 +134,7 @@ fn numeric(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, c
         label(tree, parent, id, caption, pk::TEXT, width);
         parent
     };
-    let draft = state.lod_inspector.draft.as_ref().filter(|draft| enabled && state.lod_inspector.owner == state.inspected_entity() && draft.id == id);
+    let draft = state.lod_inspector.draft.as_ref().filter(|draft| enabled && state.lod_inspector.owner == state.active_inspected_entity() && draft.id == id);
     let field = if let Some(draft) = draft {
         let node = kit::search_box(tree, id, &draft.text, "", true, "");
         let style = tree.get(node).unwrap().style;
@@ -150,7 +155,7 @@ fn numeric(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, c
 }
 
 fn feedback(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, width: f32) {
-    if state.lod_inspector.owner == state.inspected_entity()
+    if state.lod_inspector.owner == state.active_inspected_entity()
         && let Some((_, error)) = state.lod_inspector.error.as_ref().filter(|(field, _)| field == id) {
         label(tree, parent, &format!("{id}::error"), error, pk::WARN, width);
     }
@@ -233,6 +238,40 @@ fn member_options(app: &App, owner: Entity, group: &LodGroup) -> Vec<(Entity, St
     result
 }
 
+pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, outer: f32) {
+    let targets = state.inspected_entities();
+    let Some(owner) = state.active_inspected_entity().filter(|_| targets.len() > 1) else { return; };
+    let Some(groups): Option<Vec<_>> = targets.iter().map(|&entity| Some((entity, app.world.get::<LodGroup>(entity)?.clone()))).collect() else { return; };
+    let open = !state.canvas_fields_folded.contains(HEADER);
+    insp_widgets::component_header(tree, state, parent, HEADER, Some((ic::LAYERS, pk::TEXT)), "LOD Group", open, None);
+    if !open { return; }
+    state.lod_inspector.layout_owner.set(Some(owner));
+    state.lod_inspector.layout_2d.set(state.scene_is_2d);
+    let section = insp_widgets::section_body(tree, "LodGroup_Fields");
+    insp_widgets::compact_inspector_section(tree, section, outer);
+    let [left, _, right, _] = tree.get(section).unwrap().style.padding_sides();
+    let width = (outer - left - right).max(1.0);
+    tree.add_child(parent, section);
+    let reason = read_only(state, targets);
+    if let Some(reason) = reason { label(tree, section, "LodGroup_ReadOnly", reason, pk::MUTED, width); }
+    let enabled = reason.is_none();
+    let count = groups.iter().map(|(_, group)| group.levels.len()).min().unwrap_or_default();
+    for index in 0..count {
+        let id = format!("LodGroup_Threshold_{index}");
+        let value = input::common_number(&groups, &id).unwrap_or_default();
+        numeric(tree, state, section, &id, &format!("LOD{index} Min Screen Height (%)"), value, enabled, width);
+    }
+    label(tree, section, "LodGroup_Sphere", "Reference Sphere", pk::HI, width);
+    for (axis, caption) in ["Local Center X", "Local Center Y", "Local Center Z"].into_iter().enumerate() {
+        let id = format!("LodGroup_Center_{axis}");
+        let value = input::common_number(&groups, &id).unwrap_or_default();
+        numeric(tree, state, section, &id, caption, value, enabled, width);
+    }
+    let id = "LodGroup_Diameter";
+    numeric(tree, state, section, id, "Local Diameter", input::common_number(&groups, id).unwrap_or_default(), enabled, width);
+    *state.lod_inspector.layout_groups.borrow_mut() = groups;
+}
+
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, owner: Entity, outer: f32) {
     let Some(group) = app.world.get::<LodGroup>(owner) else { return; };
     let enabled = editable(state, owner);
@@ -241,7 +280,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     crate::insp_widgets::component_header(tree, state, parent, HEADER, Some((ic::LAYERS, pk::TEXT)), "LOD Group", open, Some((MENU, ic::MORE_VERTICAL)));
     state.lod_inspector.header_owner.set(Some(owner));
     state.lod_inspector.layout_2d.set(state.scene_is_2d);
-    *state.lod_inspector.layout_group.borrow_mut() = Some(group.clone());
+    state.lod_inspector.layout_groups.borrow_mut().push((owner, group.clone()));
     if !open { return; }
     state.lod_inspector.layout_owner.set(Some(owner));
     let section = insp_widgets::section_body(tree, "LodGroup_Fields");

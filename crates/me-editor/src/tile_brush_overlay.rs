@@ -87,7 +87,18 @@ pub(crate) fn append(app: &App, state: &EditorState, slot: UiRect, size: [u32; 2
     if let Some(hover) = hover {
         match mode {
             Mode::Paint if brush.can_paint() => { edits.entry(hover).or_insert_with(|| brush.tile()); }
-            Mode::BoxFill if brush.stroke.is_none() && brush.can_paint() => { edits.insert(hover, brush.tile()); }
+            Mode::BoxFill | Mode::Bucket if brush.stroke.is_none() && brush.can_paint() => { edits.insert(hover, brush.tile()); }
+            Mode::Stamp | Mode::Random if brush.stroke.is_none() && brush.has_pattern(mode, target.grid.layout()) => {
+                if let Some(stamp) = &brush.stamp {
+                    for (cell, tile) in stamp.placements(mode, hover, brush.seed) {
+                        let Some(cell) = cell else { edits.clear(); break; };
+                        edits.insert(cell, Some(tile));
+                    }
+                }
+            }
+            Mode::Copy => if let Some(stroke) = &brush.stroke && stroke.error.is_none() {
+                for &cell in stroke.cells.keys().filter(|&&cell| cell != hover) { draw_hover(&view, brush, target.grid, cell, mode, out); }
+            },
             Mode::Erase if tilemap.tile_at(hover).is_some() => { edits.entry(hover).or_insert(None); }
             _ => {}
         }
@@ -96,7 +107,7 @@ pub(crate) fn append(app: &App, state: &EditorState, slot: UiRect, size: [u32; 2
     scene.tilemaps.mask_preview_cells(target.layer, preview.iter().filter(|entry| entry.mask).map(|entry| entry.cell));
     let mut ghosts = Vec::new();
     for entry in &preview {
-        let texture = (entry.direct && mode.paints()).then(|| brush_texture(entry.cell)).flatten();
+        let texture = (entry.direct && edits.get(&entry.cell).copied().flatten().is_some_and(|tile| Some(tile) == brush.tile())).then(|| brush_texture(entry.cell)).flatten();
         let alpha = if entry.direct { PREVIEW_ALPHA } else { 1.0 };
         if ordered {
             if let Paint::Cell { sample, .. } = entry.paint
@@ -155,7 +166,7 @@ fn preview_quad(corners: [Vec3; 4], color: [f32; 4], paint: Paint<'_>, texture: 
 }
 
 fn draw_hover(view: &Projection, brush: &TileBrush, grid: GridGeometry2D, cell: CellCoord, mode: Mode, out: &mut Vec<OrderedPrimitive>) {
-    let color = match mode { Mode::Pick => PICK, Mode::Paint | Mode::BoxFill if !brush.can_paint() => NEUTRAL, _ => PAINT };
+    let color = match mode { Mode::Pick | Mode::Copy => PICK, mode if mode.uses_tile() && !brush.can_paint() => NEUTRAL, _ => PAINT };
     if grid.layout().is_hexagonal() {
         let Some(polygon) = grid.cell_world_polygon(cell) else { return };
         let mut corners = [Vec2::ZERO; 6];

@@ -10,75 +10,56 @@ use winit::keyboard::KeyCode;
 
 impl EditorInputController {
     pub(super) fn scene_name_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
-        use winit::keyboard::{KeyCode::*, ModifiersState as Mods};
-        let allowed = if self.modifiers == Mods::CONTROL {
-            if secondary_panel(code, state, app) { return true; }
-            matches!(code, KeyS | KeyP | Digit1 | Digit2 | Digit3 | Digit4 | Digit5 | Digit8)
-        } else {
-            self.modifiers == (Mods::CONTROL | Mods::SHIFT) && (code == KeyC
-                || matches!(state.external_projects.preferences.shortcut(code, self.modifiers), Some(Shortcut::Save | Shortcut::Play)))
-        };
-        allowed && self.handle_global_shortcut(code, state, app)
+        let shortcut = state.external_projects.preferences.shortcut(code, self.modifiers);
+        matches!(shortcut, Some(Shortcut::Save | Shortcut::Play | Shortcut::QuickSearch | Shortcut::Scene | Shortcut::Game | Shortcut::Inspector
+            | Shortcut::Hierarchy | Shortcut::Project | Shortcut::Timeline | Shortcut::Profiler | Shortcut::FrameDebugger | Shortcut::Animator | Shortcut::Console))
+            && self.handle_global_shortcut(code, state, app)
     }
 
     pub(crate) fn handle_global_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
-        let prefs = &state.external_projects.preferences;
-        let custom = prefs.shortcut(code, self.modifiers);
-        let default_save = prefs.is_default(Shortcut::Save);
-        let default_play = prefs.is_default(Shortcut::Play);
-        let default_maximize = prefs.is_default(Shortcut::Maximize);
-        let (code, modifiers) = match custom {
-            Some(Shortcut::Save) => (KeyCode::KeyS, winit::keyboard::ModifiersState::CONTROL),
-            Some(Shortcut::Play) => (KeyCode::KeyP, winit::keyboard::ModifiersState::CONTROL),
-            Some(Shortcut::Maximize) => (KeyCode::Space, winit::keyboard::ModifiersState::SHIFT),
-            None => (code, self.modifiers),
-        };
-        let (ctrl, shift, alt, super_key) = (modifiers.control_key(), modifiers.shift_key(), modifiers.alt_key(), modifiers.super_key());
+        use winit::keyboard::ModifiersState as Mods;
+        let shortcut = state.external_projects.preferences.shortcut(code, self.modifiers);
+        let context_key = if shortcut == Some(Shortcut::Save) { Some(KeyCode::KeyS) }
+            else if self.modifiers.control_key() && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) && shortcut.is_none() { Some(code) }
+            else { None };
         if matches!(code, KeyCode::Enter | KeyCode::Space) && self.modifiers.is_empty()
             && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
             && state.focused_input == FocusedInput::None && state.canvas_controls.focus.as_deref() == Some("PlayButton")
         {
             return crate::control_actions::handle_unity_command("PlayButton", state, app, None);
         }
-        if ctrl && crate::asset_db::material_inspector::shortcut(state, app, code) { return true; }
-        if ctrl && state.focus_panel == FocusPanel::Inspector && crate::inspector_skin2d::selected(state) && matches!(code, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY) {
-            if code == KeyCode::KeyS { finish_text_focus(state, app); }
-            else if state.focused_input != FocusedInput::None { return false; }
-            return crate::inspector_skin2d::shortcut(code, state);
+        if let Some(key) = context_key {
+            if crate::asset_db::material_inspector::shortcut(state, app, key) { return true; }
+            if state.focus_panel == FocusPanel::Inspector && crate::inspector_skin2d::selected(state) {
+                if key == KeyCode::KeyS { finish_text_focus(state, app); }
+                else if state.focused_input != FocusedInput::None { return false; }
+                return crate::inspector_skin2d::shortcut(key, state);
+            }
         }
-        match code {
-            KeyCode::KeyF if ctrl && !shift && !self.modifiers.alt_key() && !self.modifiers.super_key()
-                && state.focus_panel == FocusPanel::Hierarchy && state.open_menu == OpenMenu::None
-                && state.active_modal == ActiveModal::None && matches!(state.focused_input, FocusedInput::None | FocusedInput::HierarchySearch) => {
-                state.fold_hierarchy = false;
-                state.focused_input = FocusedInput::HierarchySearch;
+        match shortcut {
+            Some(Shortcut::Play) => {
+                crate::inspector_panel::script_actions::prepare_play(state, app);
+                self.cancel_ik_inspector(state, app);
+                crate::inspector_particle_2d::prepare_for_play(state);
+                finish_text_focus(state, app);
+                toggle_play(state, app);
             }
-            KeyCode::KeyP if (default_play || custom == Some(Shortcut::Play) || shift || alt) && playback_shortcut(code, me_platform::Modifiers { ctrl, shift, alt, super_key }) => {
-                if alt {
-                    crate::control_actions::handle_unity_command("StepButton", state, app, None);
-                } else {
-                    crate::inspector_panel::script_actions::prepare_play(state, app);
-                    if shift {
-                        state.toggle_audio_pause(app);
-                    } else {
-                        self.cancel_ik_inspector(state, app);
-                        crate::inspector_particle_2d::prepare_for_play(state);
-                        finish_text_focus(state, app);
-                        toggle_play(state, app);
-                    }
-                }
+            Some(Shortcut::Pause) => {
+                crate::inspector_panel::script_actions::prepare_play(state, app);
+                state.toggle_audio_pause(app);
             }
-            KeyCode::KeyS if ctrl && (default_save || custom == Some(Shortcut::Save)) => {
+            Some(Shortcut::Step) => { crate::control_actions::handle_unity_command("StepButton", state, app, None); }
+            Some(Shortcut::Save) => {
+                let code = KeyCode::KeyS;
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if state.focus_panel == FocusPanel::Timeline { finish_text_focus(state, app); }
                 crate::inspector_components::physics_3d::commit_field(state, app, false);
-                if !crate::timeline_2d_actions::key(code, ctrl, state, app) && !crate::inspector_anim2d::key(code, ctrl, state, app) {
+                if !crate::timeline_2d_actions::key(code, true, state, app) && !crate::inspector_anim2d::key(code, true, state, app) {
                     crate::scene_leave::finish_scene_text(state, app);
                     state.save_current_scene(app);
                 }
             }
-            KeyCode::KeyW if self.modifiers == winit::keyboard::ModifiersState::CONTROL
-                && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
+            Some(Shortcut::ClosePanel) if state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
                 && state.dock.maximized.is_none() && self.active_drag.is_none() && !state.game_capture_owned()
                 && (state.focused_input == FocusedInput::None || state.focus_panel == FocusPanel::SpriteEditor) => {
                 if let Some((path, index)) = focused_close_target(state) {
@@ -91,17 +72,25 @@ impl EditorInputController {
                     }
                 }
             }
-            KeyCode::Space if shift && (default_maximize || custom == Some(Shortcut::Maximize)) && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
-            KeyCode::Escape => { if !self.dismiss_editor_escape(state, app) && state.game_input.captured { state.release_game_input(); } }
-            KeyCode::KeyC if ctrl && shift => focus_panel(state, app, FocusPanel::Console, "console", "Console", &["project", "profiler"]),
-            KeyCode::Digit1 if ctrl => focus_panel(state, app, FocusPanel::Scene, "scene_view", "Scene", &["game_view"]),
-            KeyCode::Digit2 if ctrl => focus_panel(state, app, FocusPanel::Game, "game_view", "Game", &["scene_view"]),
-            KeyCode::Digit3 if ctrl => focus_panel(state, app, FocusPanel::Inspector, "inspector", "Inspector", &["lighting"]),
-            KeyCode::Digit4 if ctrl => focus_panel(state, app, FocusPanel::Hierarchy, "hierarchy", "Hierarchy", &["scene_view"]),
-            KeyCode::Digit5 if ctrl => focus_panel(state, app, FocusPanel::Project, "project", "Project", &["console"]),
-            KeyCode::Digit8 if ctrl => { finish_text_focus(state, app); self.cancel_camera_fly(); self.space_held = false; state.open_frame_debugger(); }
-            key if ctrl && !shift && !alt && !super_key && matches!(state.focused_input, FocusedInput::CodeEditor | FocusedInput::AgentPrompt)
-                && secondary_panel(key, state, app) => {}
+            Some(Shortcut::Maximize) if state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
+            Some(Shortcut::QuickSearch) => return crate::control_actions::handle_unity_command("QuickSearchBtn", state, app, None),
+            Some(Shortcut::Console) => focus_panel(state, app, FocusPanel::Console, "console", "Console", &["project", "profiler"]),
+            Some(Shortcut::Scene) => focus_panel(state, app, FocusPanel::Scene, "scene_view", "Scene", &["game_view"]),
+            Some(Shortcut::Game) => focus_panel(state, app, FocusPanel::Game, "game_view", "Game", &["scene_view"]),
+            Some(Shortcut::Inspector) => focus_panel(state, app, FocusPanel::Inspector, "inspector", "Inspector", &["lighting"]),
+            Some(Shortcut::Hierarchy) => focus_panel(state, app, FocusPanel::Hierarchy, "hierarchy", "Hierarchy", &["scene_view"]),
+            Some(Shortcut::Project) => focus_panel(state, app, FocusPanel::Project, "project", "Project", &["console"]),
+            Some(Shortcut::Timeline) => focus_panel(state, app, FocusPanel::Timeline, "timeline", "Timeline", &["console", "project"]),
+            Some(Shortcut::Profiler) => focus_panel(state, app, FocusPanel::Profiler, "profiler", "Profiler", &["console", "project"]),
+            Some(Shortcut::Animator) => focus_panel(state, app, FocusPanel::Animator, "animator", "Animator", &["scene_view", "timeline"]),
+            Some(Shortcut::FrameDebugger) => { finish_text_focus(state, app); self.cancel_camera_fly(); self.space_held = false; state.open_frame_debugger(); }
+            None if code == KeyCode::Escape => { if !self.dismiss_editor_escape(state, app) && state.game_input.captured { state.release_game_input(); } }
+            None if code == KeyCode::KeyF && self.modifiers == Mods::CONTROL
+                && state.focus_panel == FocusPanel::Hierarchy && state.open_menu == OpenMenu::None
+                && state.active_modal == ActiveModal::None && matches!(state.focused_input, FocusedInput::None | FocusedInput::HierarchySearch) => {
+                state.fold_hierarchy = false;
+                state.focused_input = FocusedInput::HierarchySearch;
+            }
             _ => return false,
         }
         if state.focus_panel != FocusPanel::Scene { self.cancel_camera_fly(); }
@@ -132,6 +121,20 @@ impl EditorInputController {
     }
 
     pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        if matches!(self.active_drag, Some(crate::controls::ActiveDrag::Timeline2d(crate::timeline_2d_actions::PointerDrag::Curve(_)))) {
+            crate::timeline_2d_actions::curve::cancel(state);
+            self.active_drag = None;
+            return true;
+        }
+        if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref().is_some_and(crate::timeline_curves::is_number_field) {
+            crate::name_edit::clear(state);
+            state.focused_input = FocusedInput::None;
+            state.numeric_field = None;
+            state.numeric_draft.clear();
+            state.canvas_replace_draft = false;
+            state.ime_preedit.clear();
+            return true;
+        }
         if crate::rig_3d::cancel_drag(state) || crate::rig_3d::finish_field(state, app, true) { return true; }
         if crate::animator_override_layers::key(KeyCode::Escape, state, app) || crate::animator_override_preview::cancel_draft(state) { return true; }
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; return true; }
@@ -207,10 +210,6 @@ impl EditorInputController {
     }
 }
 
-pub(crate) fn playback_shortcut(code: KeyCode, modifiers: me_platform::Modifiers) -> bool {
-    code == KeyCode::KeyP && modifiers.ctrl && !modifiers.super_key && !(modifiers.shift && modifiers.alt)
-}
-
 fn focused_close_target(state: &EditorState) -> Option<(String, usize)> {
     fn find(node: &me_ui::DockNode, path: &str, id: &str) -> Option<(String, usize)> {
         match node {
@@ -227,16 +226,6 @@ fn focused_close_target(state: &EditorState) -> Option<(String, usize)> {
         .filter(|(path, index)| state.dock.can_close_tab(path, *index))
 }
 
-pub(super) fn secondary_panel(code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
-    match code {
-        KeyCode::Digit6 => focus_panel(state, app, FocusPanel::Timeline, "timeline", "Timeline", &["console", "project"]),
-        KeyCode::Digit7 => focus_panel(state, app, FocusPanel::Profiler, "profiler", "Profiler", &["console", "project"]),
-        KeyCode::Digit9 => focus_panel(state, app, FocusPanel::Animator, "animator", "Animator", &["scene_view", "timeline"]),
-        _ => return false,
-    }
-    true
-}
-
 pub(super) fn focus_panel(state: &mut EditorState, app: &mut App, panel: FocusPanel, id: &str, title: &str, siblings: &[&str]) {
     finish_text_focus(state, app);
     if matches!(panel, FocusPanel::Scene | FocusPanel::Game) && crate::sprite_authoring_ui::leave::request_switch_to(state, id) { return; }
@@ -249,4 +238,86 @@ pub(super) fn focus_panel(state: &mut EditorState, app: &mut App, panel: FocusPa
     if panel != FocusPanel::Scene { crate::inspector_panel::line_renderer_2d::scene::blur(state); }
     state.focus_panel = panel;
     state.open_dock_panel(id, title, siblings);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{external_project_ui, keyboard::EditorKeyInput};
+    use winit::keyboard::ModifiersState;
+
+    const CTRL_SHIFT: ModifiersState = ModifiersState::CONTROL.union(ModifiersState::SHIFT);
+
+    fn press(code: KeyCode) -> EditorKeyInput<'static> {
+        EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None }
+    }
+
+    fn bind(state: &mut EditorState, app: &mut App, setting: &str, code: KeyCode, modifiers: ModifiersState) {
+        assert!(external_project_ui::command(external_project_ui::PREFERENCES, state, app));
+        assert!(external_project_ui::command(setting, state, app));
+        assert!(external_project_ui::key(press(code), modifiers, state, app));
+        assert!(external_project_ui::command("ExternalCancel", state, app));
+    }
+
+    #[test]
+    fn rebound_console_does_not_claim_default_chord() {
+        let mut state = EditorState::default();
+        let mut app = crate::build_editor_shell_app(true);
+        let mut input = EditorInputController::default();
+        bind(&mut state, &mut app, "PrefConsoleShortcut", KeyCode::KeyJ, CTRL_SHIFT);
+        state.focus_panel = FocusPanel::Scene;
+        input.modifiers = CTRL_SHIFT;
+        input.route_key(press(KeyCode::KeyC), &mut state, &mut app, None);
+        assert_eq!(state.focus_panel, FocusPanel::Scene);
+        input.route_key(press(KeyCode::KeyJ), &mut state, &mut app, None);
+        assert_eq!(state.focus_panel, FocusPanel::Console);
+    }
+
+    #[test]
+    fn rebound_quick_search_wins_over_project_copy_path() {
+        let mut state = EditorState::default();
+        let mut app = crate::build_editor_shell_app(true);
+        let mut input = EditorInputController::default();
+        let modifiers = CTRL_SHIFT | ModifiersState::ALT;
+        bind(&mut state, &mut app, "PrefQuickSearchShortcut", KeyCode::KeyC, modifiers);
+        state.focus_panel = FocusPanel::Project;
+        crate::project_panel::selection::single(&state, crate::project_panel::rows::Cursor::Asset("Asset.ron".into()));
+        assert_eq!(crate::project_panel::selection::count(&state), 1);
+        input.modifiers = modifiers;
+        input.route_key(press(KeyCode::KeyC), &mut state, &mut app, None);
+        assert_eq!(state.active_modal, ActiveModal::QuickSearch);
+    }
+
+    #[test]
+    fn rebound_dock_close_tracks_actual_key() {
+        use me_ui::{DockNode, DockTab};
+        let mut state = EditorState::default();
+        let mut app = crate::build_editor_shell_app(true);
+        let mut input = EditorInputController::default();
+        bind(&mut state, &mut app, "PrefClosePanelShortcut", KeyCode::KeyJ, CTRL_SHIFT);
+        state.dock.main = DockNode::Tabs {
+            tabs: vec![DockTab::new("scene_view", "Scene", false), DockTab::new("project", "Project", true)],
+            active: 0,
+        };
+        state.context_dock_target = Some(("r".into(), 1));
+        state.open_menu = OpenMenu::DockTabContext;
+        input.modifiers = CTRL_SHIFT;
+        input.route_key(press(KeyCode::KeyJ), &mut state, &mut app, None);
+        assert!(!state.dock.is_tab_present("project"));
+        assert!(input.editor_shortcut_keys.contains(&KeyCode::KeyJ));
+        assert!(!input.editor_shortcut_keys.contains(&KeyCode::KeyW));
+    }
+
+    #[test]
+    fn save_as_requires_exact_modifiers() {
+        let mut state = EditorState::default();
+        let mut app = crate::build_editor_shell_app(true);
+        let mut input = EditorInputController::default();
+        input.modifiers = CTRL_SHIFT | ModifiersState::ALT;
+        input.route_key(press(KeyCode::KeyS), &mut state, &mut app, None);
+        assert!(!input.editor_shortcut_keys.contains(&KeyCode::KeyS));
+        input.modifiers = CTRL_SHIFT;
+        input.route_key(press(KeyCode::KeyS), &mut state, &mut app, None);
+        assert!(input.editor_shortcut_keys.contains(&KeyCode::KeyS));
+    }
 }

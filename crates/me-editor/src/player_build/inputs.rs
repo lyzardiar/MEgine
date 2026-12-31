@@ -49,6 +49,10 @@ impl Snapshot {
 
     pub(super) fn capture_desktop(root: &Path, parent: &Path, manifest: &[u8], rows: &[ProjectSceneEntry]) -> Result<Self, String> {
         let mut snapshot = Self::capture(root, parent, manifest, rows)?;
+        for path in [me_project::player_settings::PLAYER_SETTINGS_PATH, me_project::frame_pacing::FRAME_PACING_PATH,
+            me_project::physics_layers::PHYSICS_LAYERS_PATH, me_project::script_order::SCRIPT_ORDER_PATH] {
+            snapshot.copy_optional(root, Path::new(path))?;
+        }
         for scene in rows {
             let path = me_project::relative_path(Path::new(&scene.path)).map_err(|e| e.to_string())?;
             let [config, hdr] = me_render::reflection_probe::reflection_probe_paths(&path);

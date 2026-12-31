@@ -55,7 +55,7 @@ pub(crate) fn row(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> 
 pub(crate) fn popup(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, w: f32, y: f32) {
     if !state.tile_brush.menu_open || !compact(app, w) || state.tile_brush.target_for(app, state).is_err() || state.is_playing { return; }
     let menu = tree.spawn("SceneTileBrushPopup", WidgetKind::Panel, UiStyle {
-        absolute_pos: Some([8.0, y]), width: Some(112.0), height: Some(22.0 * Mode::ALL.len() as f32 + 12.0),
+        absolute_pos: Some([8.0, y]), width: Some(112.0), height: Some(24.0 * Mode::ALL.len() as f32 + 6.0),
         direction: FlexDir::Column, pad: Some([3.0; 4]), gap: 2.0,
         border_width: 1.0, border_color: pk::FLOAT_BORDER, corner_radius: 4.0, fill_color: pk::FLOAT_BG, popup: true,
         ..Default::default()
@@ -80,9 +80,7 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
     }
     if let Some(mode) = name.strip_prefix(MODE_PREFIX).and_then(|label| Mode::ALL.into_iter().find(|mode| mode.label() == label)) {
         state.tile_brush.menu_open = false;
-        use crate::tile_palette::TileTool;
-        let tool = match mode { Mode::Paint => TileTool::Paint, Mode::Erase => TileTool::Erase, Mode::Pick => TileTool::Pick, Mode::BoxFill => TileTool::BoxFill };
-        crate::tile_palette::activate_tool(state, app, tool);
+        crate::tile_palette::activate_tool(state, app, mode);
         return true;
     }
     false

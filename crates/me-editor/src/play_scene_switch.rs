@@ -184,6 +184,7 @@ fn verify_render(output: &std::path::Path, gpu: &std::sync::Arc<me_gpu::GpuDevic
 }
 
 pub(crate) fn frame_boundary(world: &mut World) {
+    me_script::ScriptSceneGizmos::begin_frame(world);
     if !world.contains_resource::<me_scene::scene_switch::RenderDrivenSceneSwitch>() { advance_with(world, |_, _| Ok(())); }
 }
 

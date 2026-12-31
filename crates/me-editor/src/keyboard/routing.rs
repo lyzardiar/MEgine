@@ -1,4 +1,5 @@
-use super::{EditorKeyInput, push_text, shortcuts::secondary_panel};
+use super::{EditorKeyInput, push_text};
+use crate::external_project_ui::Shortcut;
 use crate::control_actions::set_view_mode;
 use crate::controls::{ActiveDrag, EditorInputController};
 use crate::inspector_actions::commit_inspector_number;
@@ -7,7 +8,10 @@ use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu}
 use crate::tool_state::{frame_debugger_actions as frame_debugger, frame_debugger_graph_actions as frame_debugger_graph};
 use me_app::App;
 use me_render::{DebugViewMode, GizmoMode, SceneRenderer};
-use winit::keyboard::KeyCode;
+use winit::keyboard::{KeyCode, ModifiersState};
+
+const SAVE_AS_MODIFIERS: ModifiersState = ModifiersState::CONTROL.union(ModifiersState::SHIFT);
+const COPY_PATH_MODIFIERS: ModifiersState = ModifiersState::CONTROL.union(ModifiersState::ALT);
 
 impl EditorInputController {
     pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>) {
@@ -48,10 +52,16 @@ impl EditorInputController {
                 crate::state::game_layout::profiles::key(input, self.modifiers, state, app);
             } else if state.active_modal == ActiveModal::AssetPackages {
                 if input.pressed && let Some(code) = input.code { crate::package_preview::key(code, state); }
+            } else if state.active_modal == ActiveModal::AssetTransfer {
+                crate::asset_db::transfer::key(input, self.modifiers, state);
             } else if state.active_modal == ActiveModal::Extensions {
                 if input.pressed && let Some(code) = input.code { crate::extensions::key(code, state, app); }
             } else if state.active_modal == ActiveModal::GameResolution {
                 crate::game_input::resolution::key(input, self.modifiers, state, app);
+            } else if state.active_modal == ActiveModal::GameSafeArea {
+                crate::game_input::safe_area::key(input, self.modifiers, state, app);
+            } else if state.active_modal == ActiveModal::QuickSearch {
+                crate::quick_search::key(input, self.modifiers, state, app, renderer);
             } else if state.active_modal == ActiveModal::SceneOpen {
                 crate::scene_document::open_recent::key(input, self.modifiers, state, app, renderer);
             } else if state.active_modal == ActiveModal::SceneSaveAs {
@@ -70,12 +80,13 @@ impl EditorInputController {
                 }
             } else if state.active_modal == ActiveModal::AssetDelete {
                 if input.pressed && input.code == Some(KeyCode::Escape) { crate::asset_db::trash::cancel(state); }
-            } else if !(input.code == Some(KeyCode::KeyS) && self.modifiers.shift_key()) {
+            } else if !(input.code == Some(KeyCode::KeyS) && self.modifiers == SAVE_AS_MODIFIERS) {
                 crate::scene_leave::key(input, self.modifiers, state, app, renderer);
             }
             return;
         }
         if crate::state::tag_layers::key(state, input, self.modifiers) { return; }
+        if crate::state::player_settings::key(state, input, self.modifiers) { return; }
         if crate::physics_2d::material::picker::key(state, app, input, self.modifiers) { return; }
         if crate::inspector_panel::data_asset::key(input, self.modifiers, state, app) || crate::physics_material_2d::asset::key(input, self.modifiers, state, app) {
             if let Some(code) = input.code { self.editor_shortcut_keys.insert(code); }
@@ -106,10 +117,10 @@ impl EditorInputController {
         if state.open_menu == OpenMenu::AddComponent && !state.ime_preedit.is_empty() { return; }
         if self.modifiers.is_empty() && let Some(code) = input.code
             && crate::menu_engine::navigation::key(state, app, code, input.pressed, input.repeat, renderer.as_deref_mut()) { return; }
-        if state.open_menu == OpenMenu::DockTabContext && input.pressed
-            && input.code == Some(KeyCode::KeyW) && self.modifiers == winit::keyboard::ModifiersState::CONTROL
+        if state.open_menu == OpenMenu::DockTabContext && input.pressed && let Some(code) = input.code
+            && state.external_projects.preferences.shortcut(code, self.modifiers) == Some(Shortcut::ClosePanel)
         {
-            self.editor_shortcut_keys.insert(KeyCode::KeyW);
+            self.editor_shortcut_keys.insert(code);
             if !input.repeat && self.active_drag.is_none() && state.active_modal == ActiveModal::None {
                 crate::control_actions::handle_unity_command("DockCtx_Close", state, app, renderer);
                 if state.open_menu == OpenMenu::DockTabContext { state.close_menus(); }
@@ -169,6 +180,7 @@ impl EditorInputController {
             if code == Some(KeyCode::Escape) { self.cancel_project_split(state); }
             return;
         }
+        let shortcut = code.and_then(|key| state.external_projects.preferences.shortcut(key, self.modifiers));
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
@@ -202,9 +214,9 @@ impl EditorInputController {
             return;
         }
         // Reserve the chord before panel-specific Ctrl+S handlers, even when Save As is disabled.
-        if pressed && ctrl && shift && code == Some(KeyCode::KeyS) && !state.game_capture_owned() {
+        if pressed && self.modifiers == SAVE_AS_MODIFIERS && code == Some(KeyCode::KeyS) && shortcut.is_none() && !state.game_capture_owned() {
             self.editor_shortcut_keys.insert(KeyCode::KeyS);
-            if !repeat && !alt && !self.modifiers.super_key() && self.active_drag.is_none()
+            if !repeat && self.active_drag.is_none()
                 && crate::scene_document::save_as::available(state)
             {
                 self.cancel_camera_fly();
@@ -241,7 +253,7 @@ impl EditorInputController {
             && self.active_drag.is_none()
             && (!self.modifiers.super_key())
             && ((!ctrl && !alt) || state.focus_panel == FocusPanel::Project && state.focused_input == FocusedInput::None
-                && (ctrl && !alt && key == KeyCode::KeyA || ctrl && alt && key == KeyCode::KeyC))
+                 && (ctrl && !alt && key == KeyCode::KeyA || self.modifiers == COPY_PATH_MODIFIERS && key == KeyCode::KeyC))
             && (!repeat || key != KeyCode::Enter)
             && !crate::state::audio::input::claims_project_key(state, key)
             && crate::project_panel::rows::key(state, app, key, shift, ctrl, alt, repeat)
@@ -330,11 +342,7 @@ impl EditorInputController {
         }
         if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_sorting_group::actions::order_key(code, state, app, shift) { return; }
         if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
-        if pressed && !repeat && code.is_some_and(|key| {
-            let prefs = &state.external_projects.preferences;
-            key == KeyCode::KeyP && ctrl && (prefs.is_default(crate::external_project_ui::Shortcut::Play) || shift || alt)
-                || prefs.shortcut(key, self.modifiers) == Some(crate::external_project_ui::Shortcut::Play)
-        })
+        if pressed && !repeat && matches!(shortcut, Some(Shortcut::Play | Shortcut::Pause | Shortcut::Step))
             && (crate::physics_2d::buoyancy_draft_active(state) || crate::physics_2d::buoyancy_mask_open(state)) {
             crate::physics_2d::cancel_buoyancy_draft(state);
             state.close_menus();
@@ -474,7 +482,7 @@ impl EditorInputController {
             return;
         }
         if pressed && let Some(code) = code && crate::inspector_image_fill_actions::key(code, ctrl, shift, alt, state, app) { return; }
-        if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
+        if pressed && (matches!(shortcut, Some(Shortcut::Save | Shortcut::Play | Shortcut::Pause | Shortcut::Step)) || ctrl && matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY))) {
             if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && crate::inspector_particle_2d::loop_range_editing(state) {
                 crate::inspector_particle_2d::cancel_ring_input(state);
             }
@@ -491,7 +499,7 @@ impl EditorInputController {
             if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
             self.cancel_canvas_field_drag(state, app);
             // Ctrl+S serializes committed bounds while the polygon drag stays in the draft.
-            self.cancel_scene_handles(state, app, code == Some(KeyCode::KeyS));
+            self.cancel_scene_handles(state, app, shortcut == Some(Shortcut::Save));
         }
         if pressed && !ctrl && !alt && !self.modifiers.super_key() && let Some(code) = code
             && crate::inspector_standard_control_actions::scrollbar_picker_key(code, state, app) { return; }
@@ -591,6 +599,7 @@ impl EditorInputController {
                         FocusedInput::InspectorCanvas => { state.numeric_draft.pop(); }
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.reset_project_scroll(); }
+                        FocusedInput::ConsolePath => { state.console_io.path.pop(); }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); crate::console_panel::reset_scroll(state); }
                         FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::PhysicsMaterialSearch | FocusedInput::RenderTextureSearch => {}
                     }
@@ -616,7 +625,7 @@ impl EditorInputController {
                 let clean: String = text.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
                     push_text(state, &clean);
-                    if state.focused_input == FocusedInput::ConsoleSearch { return; }
+                    if matches!(state.focused_input, FocusedInput::ConsoleSearch | FocusedInput::ConsolePath) { return; }
                     if state.focused_input == FocusedInput::HierarchySearch { return; }
                     if state.focused_input == FocusedInput::ProjectSearch { return; }
                     crate::inspector_ik2d::preview_field(state, app);
@@ -662,7 +671,13 @@ impl EditorInputController {
         if pressed && !alt && (crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }
         if pressed && ctrl && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) {
             let redo = code == KeyCode::KeyY;
-            if crate::sprite_importer::normal_map::history(state, redo) || crate::sprite_atlas_ui::history(state, redo) { return; }
+            if crate::sprite_slice_editor::history(state, redo) || crate::sprite_importer::normal_map::history(state, redo) || crate::sprite_atlas_ui::history(state, redo) { return; }
+        }
+        if pressed && !alt && state.focus_panel == FocusPanel::Timeline && state.open_menu == OpenMenu::None
+            && matches!(code, KeyCode::Delete | KeyCode::Backspace) && !crate::timeline_2d_actions::uses_panel(state, app)
+        {
+            if self.active_drag.is_none() && state.focused_input == FocusedInput::None { crate::legacy_animation::delete_selection(state, app); }
+            return;
         }
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
         let scene_shortcuts = !in_project && state.focus_panel != FocusPanel::Game && state.open_menu == OpenMenu::None;
@@ -689,11 +704,10 @@ impl EditorInputController {
             KeyCode::KeyZ if pressed && ctrl && !state.is_playing => { let _ = state.undo(app); }
             KeyCode::KeyY if pressed && ctrl && !state.is_playing => { let _ = state.redo(app); }
             KeyCode::KeyX if pressed && ctrl && scene_shortcuts => state.cut_selected_entity(app),
-            KeyCode::KeyC if pressed && ctrl && alt => {
+            KeyCode::KeyC if pressed && self.modifiers == COPY_PATH_MODIFIERS => {
                 crate::control_actions::handle_unity_command("AssetCopyPathBtn", state, app, None);
             }
-            KeyCode::KeyC if pressed && ctrl && shift => state.open_dock_panel("console", "Console", &["project", "profiler"]),
-            KeyCode::KeyC if pressed && ctrl && scene_shortcuts => state.copy_selected_entity(app),
+            KeyCode::KeyC if pressed && self.modifiers == ModifiersState::CONTROL && scene_shortcuts => state.copy_selected_entity(app),
             KeyCode::KeyV if pressed && ctrl && shift && scene_shortcuts => state.paste_entity(true, app),
             KeyCode::KeyV if pressed && ctrl && scene_shortcuts => state.paste_entity(false, app),
             KeyCode::KeyD if pressed && ctrl => {
@@ -717,7 +731,6 @@ impl EditorInputController {
                 state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]);
                 state.focus_panel = FocusPanel::Inspector;
             }
-            key if pressed && ctrl && secondary_panel(key, state, app) => {}
             KeyCode::F2 if pressed => {
                 if in_project {
                     state.begin_rename_selected_asset();
@@ -748,15 +761,8 @@ impl EditorInputController {
             KeyCode::Delete | KeyCode::Backspace if pressed && scene_shortcuts && self.delete_sprite_shape_point(state, app) => {}
             KeyCode::Delete | KeyCode::Backspace if pressed && (scene_shortcuts || in_project) && (code == KeyCode::Delete || state.focus_panel == FocusPanel::Timeline) => {
                 if scene_shortcuts && code == KeyCode::Delete && crate::lighting_2d_gizmos::delete_vertex(state, app) { return; }
-                if state.focus_panel == FocusPanel::Timeline {
-                    if !state.is_playing && self.active_drag.is_none() && !crate::timeline_2d_actions::uses_panel(state, app) && let Some(key) = state.tools.tl_selected_key {
-                        let owner = state.inspected_entity();
-                        if owner.and_then(|e| app.world.get::<me_anim::TimelinePlayer>(e)).is_some_and(|tl| key.matches(owner, tl)) {
-                            state.tools.tl_selected_key = None;
-                            crate::legacy_animation::edit_timeline(state, app, "Delete Timeline key", |tl| tl.delete_key(key.track, key.index));
-                        }
-                    }
-                } else if state.focus_panel == FocusPanel::Animator {
+                if state.focus_panel == FocusPanel::Timeline { return; }
+                if state.focus_panel == FocusPanel::Animator {
                     if self.active_drag.is_none() { let _ = crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app); }
                 } else if in_project {
                     if !repeat && self.active_drag.is_none() { state.delete_selected_asset(app); }

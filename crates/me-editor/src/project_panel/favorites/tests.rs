@@ -122,6 +122,88 @@ fn open_context(
 
 #[cfg(any(unix, windows))]
 #[test]
+fn project_labels_context_apply_search_restart_move_and_clear() {
+    use me_asset::{AssetMeta, ImporterKind};
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = stage.path().canonicalize().unwrap();
+    let assets = root.join("assets");
+    fs::create_dir(&assets).unwrap();
+    let file = assets.join("Panel.prefab.ron");
+    fs::write(&file, "()").unwrap();
+    AssetMeta::for_path("assets/Panel.prefab.ron", ImporterKind::Prefab).write(&file).unwrap();
+    let sidecar = AssetMeta::sidecar_path(&file);
+    let original = fs::read(&sidecar).unwrap();
+    let mut state = EditorState::for_project(root.clone(), assets.clone());
+    state.dock.main = DockNode::Tabs { tabs: vec![DockTab::new("project", "Project", true)], active: 0 };
+    state.project_zoom = crate::project_panel::ZOOM_MIN;
+    let mut app = crate::build_editor_shell_app(true);
+    let mut input = EditorInputController::default();
+    let tree = layout_published_workspace(&mut app, &mut state, 1440.0, 900.0);
+    press(&mut input, &mut state, &mut app, &tree, BUTTON, MouseButton::Left);
+    let tree = layout_published_workspace(&mut app, &mut state, 1440.0, 900.0);
+    assert!(find_rect(&tree, REIMPORT_ALL).is_some());
+    let menu = open_context(&mut input, &mut state, &mut app, &file);
+    press(&mut input, &mut state, &mut app, &menu, EDIT_LABELS, MouseButton::Left);
+    assert!(crate::asset_db::labels::editing(&state), "{}", state.status_message);
+    assert!(crate::name_edit::insert(&mut state, "UI, Ui，角色"));
+    let tree = layout_published_workspace(&mut app, &mut state, 1440.0, 900.0);
+    assert!(find_rect(&tree, crate::name_edit::PROJECT).is_some());
+    press(&mut input, &mut state, &mut app, &tree, "ProjApplyLabels", MouseButton::Left);
+    assert!(!crate::asset_db::labels::editing(&state));
+    assert_eq!(fs::read(&sidecar).unwrap(), original);
+    state.project_search = "t:prefab l:ui l:角色".into();
+    assert_eq!(state.project_matches().unwrap().len(), 1, "{}", state.status_message);
+    let moved = assets.join("Renamed.prefab.ron");
+    fs::rename(&file, &moved).unwrap();
+    fs::rename(&sidecar, AssetMeta::sidecar_path(&moved)).unwrap();
+    let mut state = EditorState::for_project(root.clone(), assets.clone());
+    state.project_search = "t:prefab l:ui".into();
+    assert_eq!(state.project_item(0).unwrap().path, moved);
+    state.selected_asset = Some(moved.clone());
+    assert!(command(EDIT_LABELS, &mut state, &mut app));
+    assert_eq!(state.asset_rename_draft, "ui 角色");
+    assert!(crate::name_edit::insert(&mut state, "cancelled"));
+    input.route_key(EditorKeyInput { code: Some(KeyCode::Escape), pressed: true, repeat: false, text: None }, &mut state, &mut app, None);
+    assert!(command(EDIT_LABELS, &mut state, &mut app));
+    assert_eq!(state.asset_rename_draft, "ui 角色");
+    assert!(crate::name_edit::insert(&mut state, " "));
+    input.route_key(EditorKeyInput { code: Some(KeyCode::Enter), pressed: true, repeat: false, text: None }, &mut state, &mut app, None);
+    assert!(state.project_matches().unwrap().is_empty(), "{}", state.status_message);
+    let mut state = EditorState::for_project(root, assets);
+    state.project_search = "l:ui".into();
+    assert!(state.project_matches().unwrap().is_empty());
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&moved)).unwrap(), original);
+}
+
+#[test]
+fn project_labels_reject_replaced_metadata_and_preserve_invalid_settings() {
+    use me_asset::{AssetMeta, ImporterKind};
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = stage.path().canonicalize().unwrap();
+    let assets = root.join("assets");
+    fs::create_dir(&assets).unwrap();
+    let path = assets.join("Hud.ts");
+    fs::write(&path, "").unwrap();
+    AssetMeta::for_path("assets/Hud.ts", ImporterKind::Script).write(&path).unwrap();
+    let mut state = EditorState::for_project(root.clone(), assets);
+    let mut app = crate::build_editor_shell_app(true);
+    state.selected_asset = Some(path.clone());
+    assert!(command(EDIT_LABELS, &mut state, &mut app));
+    assert!(crate::name_edit::insert(&mut state, "ui"));
+    AssetMeta::for_path("assets/Other.ts", ImporterKind::Script).write(&path).unwrap();
+    crate::keyboard::finish_text_focus(&mut state, &mut app);
+    assert!(state.status_message.contains("metadata changed"), "{}", state.status_message);
+    let labels = root.join("ProjectSettings/AssetLabels.ron");
+    assert!(!labels.exists());
+    fs::create_dir_all(labels.parent().unwrap()).unwrap();
+    fs::write(&labels, "broken").unwrap();
+    assert!(command(EDIT_LABELS, &mut state, &mut app));
+    assert!(!crate::asset_db::labels::editing(&state));
+    assert_eq!(fs::read_to_string(labels).unwrap(), "broken");
+}
+
+#[cfg(any(unix, windows))]
+#[test]
 fn project_context_favorites_the_selected_directory_and_rejects_stale_targets() {
     let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
     let root = stage.path().canonicalize().unwrap();

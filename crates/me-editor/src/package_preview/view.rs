@@ -3,7 +3,7 @@ use crate::{kit, state::EditorState, theme_ext::pk};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use unicode_segmentation::UnicodeSegmentation;
 
-fn page(text: &str, width: f32, height: f32) -> &str {
+pub(crate) fn page(text: &str, width: f32, height: f32) -> &str {
     if text.is_empty() { return text; }
     // Bound each layout probe, and leave a possibly incomplete final grapheme for the next page.
     let sample = &text[..text.floor_char_boundary(2048)];

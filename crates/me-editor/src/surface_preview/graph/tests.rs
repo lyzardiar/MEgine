@@ -1,5 +1,6 @@
 use super::*;
 use std::fs;
+use winit::event::{ElementState, MouseButton};
 
 pub(super) fn fixture() -> (me_project::StagingDir, EditorState, PathBuf) {
     let stage = super::super::tests::stage();
@@ -19,12 +20,77 @@ fn number(state: &mut EditorState, text: &str) {
 }
 
 fn click(state: &mut EditorState, name: &str) {
-    use winit::event::{ElementState, MouseButton};
-    let tree = workspace(state, 960.0, 600.0).unwrap();
+    click_at(state, name, [960.0, 600.0], MouseButton::Left);
+}
+
+fn click_at(state: &mut EditorState, name: &str, [width, height]: [f32; 2], button: MouseButton) {
+    let tree = workspace(state, width, height).unwrap();
     let rect = crate::workspace::find_rect(&tree, name).unwrap_or_else(|| panic!("missing {name}"));
     let point = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
     assert_eq!(crate::controls_ctx::hover_name(&tree, point[0], point[1]), name);
-    for event in [ElementState::Pressed, ElementState::Released] { input::pointer(&tree, point, MouseButton::Left, event, state); }
+    for event in [ElementState::Pressed, ElementState::Released] { input::pointer(&tree, point, button, event, state); }
+}
+
+#[test]
+fn material_graph_math_add_controls_are_clickable_and_undoable_in_a_narrow_workspace() {
+    let (_stage, mut state, path) = fixture();
+    let size = [420.0, 520.0];
+    for (index, kind) in [Kind::TilingAndOffset, Kind::OneMinus, Kind::Saturate, Kind::Subtract, Kind::ValueNoise, Kind::Fresnel].into_iter().enumerate() {
+        let entry = ADD.iter().position(|choice| *choice == kind).unwrap();
+        click_at(&mut state, &format!("GraphAdd_{entry}"), size, MouseButton::Left);
+        let draft = doc(&mut state);
+        assert_eq!(draft.selected_kind(), Some(kind));
+        assert_eq!(draft.undo.len(), index + 1);
+    }
+    let complete = doc(&mut state).graph.clone();
+    click_at(&mut state, "GraphUndo", size, MouseButton::Left);
+    assert!(doc(&mut state).graph.nodes.iter().all(|node| node.kind != Kind::Fresnel));
+    click_at(&mut state, "GraphRedo", size, MouseButton::Left);
+    assert_eq!(doc(&mut state).graph, complete);
+    click_at(&mut state, "GraphSave", size, MouseButton::Left);
+    assert!(!doc(&mut state).dirty());
+    click_at(&mut state, "GraphReload", size, MouseButton::Left);
+    let saved = fs::read_to_string(path).unwrap();
+    assert!(saved.starts_with("// me-surface-graph v2 "));
+    assert_eq!(read_graph(&saved).unwrap(), Some(complete.clone()));
+    assert_eq!(doc(&mut state).graph, complete);
+}
+
+#[test]
+fn material_graph_math_disconnect_keeps_last_preview_and_can_be_undone() {
+    let (_stage, mut state, path) = fixture();
+    action(&mut state, "GraphClose");
+    let mut graph = Graph::default();
+    graph.nodes[0] = Node { id: 1, at: [400.0, 20.0], kind: Kind::Sample(Slot::Albedo) };
+    graph.nodes[1].at = [400.0, 150.0];
+    graph.nodes.extend([Node { id: 3, at: [200.0, 150.0], kind: Kind::TilingAndOffset }, Node { id: 4, at: [0.0, 20.0], kind: Kind::Uv },
+        Node { id: 5, at: [0.0, 150.0], kind: Kind::Vec2 }, Node { id: 6, at: [0.0, 270.0], kind: Kind::Float(0.25) }]);
+    graph.links.extend([Link { from: 3, to: 1, input: 0 }, Link { from: 4, to: 3, input: 0 }, Link { from: 5, to: 3, input: 1 },
+        Link { from: 5, to: 3, input: 2 }, Link { from: 6, to: 5, input: 0 }, Link { from: 6, to: 5, input: 1 }]);
+    let source = compile_graph(&graph).unwrap().source;
+    let graph = read_graph(&source).unwrap().unwrap();
+    fs::write(&path, &source).unwrap();
+    open(&mut state, &path).unwrap();
+    let size = [520.0, 590.0];
+    click_at(&mut state, "GraphFit", size, MouseButton::Left);
+    doc(&mut state).refresh(false, |_, _| Ok(()));
+    let good = preview_state(&state).unwrap();
+
+    click_at(&mut state, "GraphIn_3_2", size, MouseButton::Right);
+    doc(&mut state).refresh(false, |_, _| Ok(()));
+    assert_eq!(doc(&mut state).undo.len(), 1);
+    assert!(doc(&mut state).error.as_deref().unwrap().contains("Connect Offset on UV Tiling and Offset"));
+    assert_eq!(preview_state(&state), Some(good));
+    click_at(&mut state, "GraphSave", size, MouseButton::Left);
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+
+    click_at(&mut state, "GraphUndo", size, MouseButton::Left);
+    doc(&mut state).refresh(false, |_, _| Ok(()));
+    assert_eq!(doc(&mut state).graph, graph);
+    assert!(doc(&mut state).error.is_none());
+    assert_eq!(preview_state(&state), Some(good));
+    click_at(&mut state, "GraphRedo", size, MouseButton::Left);
+    assert!(doc(&mut state).graph.links.iter().all(|link| link.to != 3 || link.input != 2));
 }
 
 #[test]

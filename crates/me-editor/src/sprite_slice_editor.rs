@@ -1,6 +1,6 @@
 //! Source-pixel slice authoring in the central Sprite Editor dock.
 
-use crate::canvas_preview::{PreviewCamera, PreviewTransform};
+use crate::canvas_preview::PreviewCamera;
 use crate::inspector_2d::{action, picker};
 use crate::sprite_draft_feedback::{edit_field, guarded_action};
 use crate::kit;
@@ -13,9 +13,11 @@ use me_asset::{SpriteImportSettings, SpriteMode, SpriteSlice};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
 mod drag;
+pub(crate) mod generation;
 pub(crate) mod removal;
 mod validation;
 pub(crate) use drag::{SliceDrag, begin_drag, finish_drag};
+use generation::{Alpha, GRID_ERROR, Grid, MAX_SLICES, Preview};
 
 const RECT_FIELDS: [&str; 4] = ["SliceRectX", "SliceRectY", "SliceRectW", "SliceRectH"];
 const BORDER_FIELDS: [&str; 4] = ["SliceLeft", "SliceBottom", "SliceRight", "SliceTop"];
@@ -27,7 +29,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     let panel = tree.spawn("SpriteEditorPane", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, clip_children: true, fill_color: pk::SIDE, ..Default::default() });
     let Some(draft) = &state.sprite_import else { return panel };
     let settings = &draft.settings;
-    let selected = settings.slices.iter().find(|slice| slice.id == draft.selected_slice);
+    let preview = draft.slice_preview.as_ref();
+    let selected = preview.is_none().then(|| settings.slices.iter().find(|slice| slice.id == draft.selected_slice)).flatten();
     let wide = w >= 760.0;
     let compact = w < 520.0;
 
@@ -50,7 +53,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     }
 
     let toolbar = kit::row(tree, "SpriteEditorToolbar", layout::HEADER, 3.0, [6.0; 2]);
-    if !wide {
+    if !wide && preview.is_none() {
         let caption = selected.map_or_else(|| "Slices".into(), |slice| format!("Slices · {} #{}", slice.name, slice.id));
         let button = crate::insp_widgets::picker_field(tree, state, "SpriteSliceListPickBtn", None, &caption, state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some("SpriteSliceListPickBtn"));
         tree.add_child(toolbar, button);
@@ -71,9 +74,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         tree.add_child(panel, second);
         used_h += layout::HEADER;
     }
-    if let Some([cw, ch]) = draft.grid {
-        used_h += grid_options(tree, state, panel, w, draft, [cw, ch]);
-    }
+    if let Some(preview) = preview { used_h += preview_options(tree, state, panel, w, draft, preview); }
 
     let selected_for_animation = animation_selection(state, draft);
     let side = if wide { 240.0 } else { w };
@@ -89,7 +90,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         let list_content = layout::content(tree, state, sidebar, "SpriteSliceListContent", list, state.sprite_ui.list_scroll, 5.0);
         let heading = kit::text(tree, "SpriteSliceListTitle", "Slices", 12.0, pk::MUTED, FontKind::SansSemibold, None);
         tree.add_child(list_content, heading);
-        for slice in &settings.slices {
+        for slice in settings.slices.iter().filter(|_| preview.is_none()) {
             let id = format!("SpriteSliceSelect_{}", slice.id);
             let label = format!("{} #{}", slice.name, slice.id);
             let button = kit::text_btn(tree, state, &id, None, &label, false, layout::LIST_ROW, false, selected_for_animation.contains(&slice.id), pk::HI);
@@ -103,16 +104,24 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     let canvas = UiRect { x: 0.0, y: 0.0, width: view_w, height: view_h };
     let transform = draft.preview_transform(canvas);
     let dpi = crate::game_input::game_viewport_metrics(&app.world).dpi_scale;
-    if let Some([cw, ch]) = draft.grid {
-        for rect in visible_grid_rects(draft.source_size, [cw, ch], canvas, transform).take(4096) {
-            overlay(tree, view, "Grid", transform.rect(rect.map(|side| side as f32)), pk::IC_CANVAS, true);
+    match preview {
+        Some(Preview::Grid(grid)) => {
+            for rect in grid.rects(draft.source_size, Some((canvas, transform))).take(MAX_SLICES) {
+                overlay(tree, view, "Grid", transform.rect(rect.map(|side| side as f32)), pk::IC_CANVAS, true);
+            }
         }
-    } else {
-        for slice in settings.slices.iter().take(4096) {
-            let bounds = transform.rect(slice.rect_px.map(|side| side as f32));
-            let chosen = slice.id == draft.selected_slice;
-            overlay(tree, view, "Rect", bounds, if chosen { pk::WARN } else if selected_for_animation.contains(&slice.id) { pk::PINK } else { pk::RECT_OUTLINE }, true);
-            if chosen { draw_handles(tree, view, canvas, bounds, slice, settings, draft.show_border, dpi); }
+        Some(Preview::Alpha(alpha)) => {
+            if let Ok(rects) = &alpha.rects {
+                for &rect in rects { overlay(tree, view, "Alpha", transform.rect(rect.map(|side| side as f32)), pk::IC_CANVAS, true); }
+            }
+        }
+        None => {
+            for slice in settings.slices.iter().take(MAX_SLICES) {
+                let bounds = transform.rect(slice.rect_px.map(|side| side as f32));
+                let chosen = slice.id == draft.selected_slice;
+                overlay(tree, view, "Rect", bounds, if chosen { pk::WARN } else if selected_for_animation.contains(&slice.id) { pk::PINK } else { pk::RECT_OUTLINE }, true);
+                if chosen { draw_handles(tree, view, canvas, bounds, slice, settings, draft.show_border, dpi); }
+            }
         }
     }
     tree.add_child(body, view);
@@ -132,39 +141,57 @@ fn tools(tree: &mut UiTree, state: &EditorState, row: UiNodeId, draft: &SpriteIm
     }
 }
 
-fn tool_actions(draft: &SpriteImportDraft) -> [(&'static str, &'static str, bool); 5] {
+fn tool_actions(draft: &SpriteImportDraft) -> [(&'static str, &'static str, bool); 6] {
+    let editing = draft.slice_preview.is_none();
     [
         ("SpriteSliceCreateBtn", if draft.create_rect { "Drag to Create" } else { "Create Rect" }, true),
         ("SpriteSliceGridBtn", "Grid Slice…", true),
-        ("SpriteSliceBorderToggle", if draft.show_border { "Hide Border" } else { "Show Border" }, true),
-        ("SpriteSliceUndoBtn", "Undo", !draft.undo.is_empty()),
-        ("SpriteSliceRedoBtn", "Redo", !draft.redo.is_empty()),
+        ("SpriteSliceAutoBtn", "Auto Slice…", true),
+        ("SpriteSliceBorderToggle", if draft.show_border { "Hide Border" } else { "Show Border" }, editing),
+        ("SpriteSliceUndoBtn", "Undo", editing && !draft.undo.is_empty()),
+        ("SpriteSliceRedoBtn", "Redo", editing && !draft.redo.is_empty()),
     ]
 }
 
-fn grid_options(tree: &mut UiTree, state: &EditorState, panel: UiNodeId, width: f32, draft: &SpriteImportDraft, [cw, ch]: [u32; 2]) -> f32 {
-    let [iw, ih] = draft.source_size;
-    let compact = width < 520.0;
-    let height = if compact { 79.0 } else { 61.0 };
-    let grid = tree.spawn("SpriteGridOptions", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(width), height: Some(height), gap: 2.0, pad: Some([6.0, 2.0, 6.0, 2.0]), fill_color: pk::INPUT, flex_shrink: 0.0, ..Default::default() });
-    tree.add_child(panel, grid);
-    let inputs = columns(tree, grid, "SpriteGridFields", 2);
-    for (cell, (id, label, value)) in inputs.into_iter().zip([("SliceCellW", "Cell W", cw), ("SliceCellH", "Cell H", ch)]) {
-        let invalid = draft.field_raw(id);
-        edit_field(tree, state, cell, id, label, invalid.unwrap_or(&value.to_string()), invalid.is_some());
+fn preview_options(tree: &mut UiTree, state: &EditorState, panel: UiNodeId, width: f32, draft: &SpriteImportDraft, preview: &Preview) -> f32 {
+    let (desc, valid) = match preview {
+        Preview::Grid(grid) => {
+            let ([cols, rows], [right, bottom]) = grid.dimensions(draft.source_size);
+            let valid = grid.valid(draft.source_size);
+            let desc = if valid { format!("{cols} columns × {rows} rows · right margin {right} px · bottom margin {bottom} px") } else { GRID_ERROR.into() };
+            (desc, valid)
+        }
+        Preview::Alpha(alpha) => match &alpha.rects {
+            Ok(rects) => (format!("{} sprites", rects.len()), true),
+            Err(reason) => ((*reason).into(), false),
+        },
+    };
+    let fields = preview.fields();
+    let count = if width < 520.0 { 2 } else { 3 };
+    let separate_summary = width < 520.0;
+    let height = (fields.len().div_ceil(count) + 1) as f32 * 26.0 + if separate_summary { 22.0 } else { 4.0 };
+    let options = tree.spawn(preview.scope(), WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(width), height: Some(height), gap: 2.0, pad: Some([6.0, 2.0, 6.0, 2.0]), fill_color: pk::INPUT, flex_shrink: 0.0, ..Default::default() });
+    tree.add_child(panel, options);
+    for (i, row) in fields.chunks(count).enumerate() {
+        let inputs = columns(tree, options, &format!("{}::fields{i}", preview.scope()), count);
+        for (cell, &(id, label)) in inputs.into_iter().zip(row) {
+            let invalid = draft.field_raw(id);
+            let value = preview.value(id).unwrap().to_string();
+            edit_field(tree, state, cell, id, label, invalid.unwrap_or(&value), invalid.is_some());
+        }
     }
-    let actions = kit::row(tree, "SpriteGridActions", 24.0, 3.0, [0.0; 2]);
-    guarded_action(tree, state, actions, "SpriteSliceUseGridBtn", "Use Grid", ["SliceCellW", "SliceCellH"].into_iter().all(|id| draft.field_raw(id).is_none()));
-    action(tree, state, actions, "SpriteSliceCancelGridBtn", "Cancel Grid");
-    let desc = format!("{} columns × {} rows · right margin {} px · bottom margin {} px", iw / cw, ih / ch, iw % cw, ih % ch);
-    if !compact {
-        let summary = kit::text_grow(tree, "SpriteGridSummary", &desc, 11.0, pk::MUTED, FontKind::Sans);
+    let actions = kit::row(tree, "SpriteSlicePreviewActions", 24.0, 3.0, [0.0; 2]);
+    let ([accept, cancel], mode) = preview.actions();
+    guarded_action(tree, state, actions, accept, &format!("Use {mode}"), valid && !preview.has_invalid_fields(draft));
+    action(tree, state, actions, cancel, &format!("Cancel {mode}"));
+    let color = if valid { pk::MUTED } else { pk::WARN };
+    tree.add_child(options, actions);
+    if separate_summary {
+        let summary = kit::text(tree, "SpriteSlicePreviewSummary", &desc, 11.0, color, FontKind::Sans, Some((width - 12.0).max(1.0)));
+        tree.add_child(options, summary);
+    } else {
+        let summary = kit::text_grow(tree, "SpriteSlicePreviewSummary", &desc, 11.0, color, FontKind::Sans);
         tree.add_child(actions, summary);
-    }
-    tree.add_child(grid, actions);
-    if compact {
-        let summary = kit::text(tree, "SpriteGridSummary", &desc, 11.0, pk::MUTED, FontKind::Sans, Some((width - 12.0).max(1.0)));
-        tree.add_child(grid, summary);
     }
     height
 }
@@ -278,23 +305,6 @@ fn border_label(tree: &mut UiTree, view: UiNodeId, edge: &str, value: f32, posit
     tree.add_child(view, label);
 }
 
-fn visible_grid_rects(source: [u32; 2], [cw, ch]: [u32; 2], canvas: UiRect, transform: PreviewTransform) -> impl Iterator<Item = [u32; 4]> {
-    let lo = transform.to_source([0.0; 2]);
-    let hi = transform.to_source([canvas.width, canvas.height]);
-    let [xs, ys] = std::array::from_fn(|axis| {
-        let cells = [cw, ch][axis];
-        let count = source[axis] / cells;
-        let start = ((lo[axis] / cells as f32).floor() as u32).min(count);
-        let end = ((hi[axis] / cells as f32).ceil() as u32).min(count);
-        start..end
-    });
-    ys.flat_map(move |y| xs.clone().map(move |x| [x * cw, y * ch, cw, ch]))
-}
-
-fn grid_rects([w, h]: [u32; 2], [cw, ch]: [u32; 2]) -> impl Iterator<Item = [u32; 4]> {
-    (0..h / ch).flat_map(move |y| (0..w / cw).map(move |x| [x * cw, y * ch, cw, ch]))
-}
-
 pub(crate) fn applied(draft: &SpriteImportDraft) -> bool {
     crate::canvas_preview::asset_meta(draft.path()).is_some_and(|meta| meta.importer == me_asset::ImporterKind::Sprite && meta.sprite == draft.settings)
 }
@@ -310,7 +320,7 @@ pub(crate) fn picker_entries(state: &EditorState, picker: &str) -> Option<Vec<cr
     use crate::menu_engine::item;
     let draft = state.sprite_import.as_ref()?;
     match picker {
-        "SpriteSliceListPickBtn" => {
+        "SpriteSliceListPickBtn" if draft.slice_preview.is_none() => {
             let page = state.canvas_picker_page;
             let start = page * 14;
             let mut entries: Vec<_> = draft.settings.slices.iter().skip(start).take(14).map(|s| item(format!("SpriteSliceSelect_{}", s.id), None, format!("{} #{}", s.name, s.id), "")).collect();
@@ -319,7 +329,7 @@ pub(crate) fn picker_entries(state: &EditorState, picker: &str) -> Option<Vec<cr
             Some(entries)
         }
         "SpriteSliceMoreBtn" => Some(tool_actions(draft).into_iter().map(|(id, label, enabled)| crate::menu_engine::item_ex(id, None, label, "", enabled, false)).collect()),
-        "SpriteSlicePivotPickBtn" => Some(PIVOTS.iter().enumerate().map(|(i, text)| item(format!("SpriteSlicePivot_{i}"), None, *text, "")).collect()),
+        "SpriteSlicePivotPickBtn" if draft.slice_preview.is_none() => Some(PIVOTS.iter().enumerate().map(|(i, text)| item(format!("SpriteSlicePivot_{i}"), None, *text, "")).collect()),
         _ => None,
     }
 }
@@ -331,13 +341,25 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     if name == "SpriteEditorCancelBtn" {
+        dismiss_preview(state);
         leave::finish(state, Leave::Close);
         state.open_dock_panel("scene_view", "Scene", &["game_view"]);
         state.focus_panel = crate::state::FocusPanel::Scene;
         state.viewport_tab = crate::state::ViewportTab::Scene;
         return true;
     }
+    if matches!(name, "SpriteSliceUseGridBtn" | "SpriteSliceUseAutoBtn" | "SpriteSliceCancelGridBtn" | "SpriteSliceCancelAutoBtn") {
+        let Some([accept, cancel]) = state.sprite_import.as_ref().and_then(|draft| draft.slice_preview.as_ref()).map(|preview| preview.actions().0) else { return true };
+        if name == accept {
+            if state.numeric_field.as_deref().is_some_and(|field| field.starts_with("SliceCell")) { crate::keyboard::finish_text_focus(state, app); }
+            if let Some(draft) = state.sprite_import.as_mut() && apply_preview(draft) { dismiss_preview(state); }
+        } else if name == cancel { dismiss_preview(state); }
+        return true;
+    }
     let Some(draft) = state.sprite_import.as_mut() else { return false };
+    if draft.slice_preview.is_some() && (name.starts_with("SpriteSliceSelect_") || name.starts_with("SpriteSlicePivot_")
+        || matches!(name, "SpriteSliceListPickBtn" | "SpriteSlicePivotPickBtn" | "SpriteSliceDeleteBtn" | "SpriteSliceBorderInheritBtn" | "SpriteSliceBorderToggle")
+        || name.starts_with("CanvasEdit_Slice") && !name.starts_with("CanvasEdit_SliceCell")) { return true; }
     if let Some(raw_id) = name.strip_prefix("SpriteSliceSelect_") && let Ok(id) = raw_id.parse() {
         if draft.settings.slices.iter().any(|slice| slice.id == id) {
             let path = draft.path().to_owned();
@@ -381,15 +403,23 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
             state.canvas_picker = Some(name.into());
             state.canvas_picker_page = 0;
         }
-        "SpriteSliceCreateBtn" => { draft.create_rect = !draft.create_rect; draft.grid = None; draft.clear_grid_fields(); }
-        "SpriteSliceGridBtn" => {
-            draft.grid = Some([16, 12]);
-            draft.create_rect = false;
-            state.sprite_ui.grid_anchor = state.sprite_ui.target.clone();
+        "SpriteSliceCreateBtn" => {
+            draft.create_rect = !draft.create_rect;
+            dismiss_preview(state);
         }
-        "SpriteSliceCancelGridBtn" | "SpriteSliceUseGridBtn" => {
-            if name == "SpriteSliceUseGridBtn" { apply_grid(draft); } else { draft.grid = None; draft.clear_grid_fields(); draft.error = None; }
-            state.sprite_ui.target = state.sprite_ui.grid_anchor.take();
+        "SpriteSliceGridBtn" | "SpriteSliceAutoBtn" => {
+            let grid = name == "SpriteSliceGridBtn";
+            if draft.slice_preview.as_ref().is_some_and(|preview| matches!(preview, Preview::Grid(_)) == grid) { return true; }
+            let preview = if grid { Preview::Grid(Grid::default()) } else {
+                match draft.checked_source().and_then(|bytes| Alpha::load(draft.path(), draft.source_size, &bytes)) {
+                    Ok(alpha) => Preview::Alpha(alpha),
+                    Err(reason) => { draft.error = Some(reason); state.sprite_ui.properties_scroll = 0.0; return true; }
+                }
+            };
+            let anchor = if draft.slice_preview.is_some() { state.sprite_ui.preview_anchor.clone() } else { state.sprite_ui.target.clone() };
+            dismiss_preview(state);
+            state.sprite_import.as_mut().unwrap().start_slice_preview(preview);
+            state.sprite_ui.preview_anchor = anchor;
         }
         "SpriteSliceFitBtn" => draft.preview = PreviewCamera::default(),
         "SpriteSliceOneToOneBtn" => draft.preview = PreviewCamera::one_to_one(),
@@ -427,41 +457,74 @@ pub(crate) fn apply_checked(state: &mut EditorState, app: &mut App, path: &std::
     publish_checked(state, app, path)
 }
 
-fn apply_grid(draft: &mut SpriteImportDraft) {
-    let Some(cell) = draft.grid else { return };
-    if ["SliceCellW", "SliceCellH"].into_iter().any(|id| draft.field_raw(id).is_some()) { return; }
-    let [w, h] = draft.source_size;
-    if (w / cell[0]).checked_mul(h / cell[1]).is_none_or(|n| n == 0 || n > 4096) {
-        draft.error = Some("The grid must produce between 1 and 4096 complete slices".into());
-        return;
+pub(crate) fn dismiss_preview(state: &mut EditorState) -> bool {
+    if !state.sprite_import.as_mut().is_some_and(SpriteImportDraft::dismiss_slice_preview) { return false; }
+    if state.numeric_field.as_deref().is_some_and(|field| field.starts_with("SliceCell")) {
+        state.focused_input = FocusedInput::None;
+        state.numeric_field = None;
+        state.canvas_replace_draft = false;
+        state.ime_preedit.clear();
     }
+    state.sprite_ui.end_slice_preview();
+    true
+}
+
+pub(crate) fn history(state: &mut EditorState, redo: bool) -> bool {
+    use crate::state::FocusPanel;
+    if state.is_playing || state.focused_input != FocusedInput::None || state.focus_panel != FocusPanel::SpriteEditor || !state.dock.is_tab_active("sprite_editor") { return false; }
+    let Some(draft) = &mut state.sprite_import else { return false };
+    draft.step_history(redo);
+    true
+}
+
+fn apply_preview(draft: &mut SpriteImportDraft) -> bool {
+    match preview_settings(draft) {
+        Ok(Some(settings)) => {
+            if settings != draft.settings {
+                draft.checkpoint();
+                draft.settings = settings;
+                draft.clear_removed_fields();
+                if !draft.settings.slices.iter().any(|slice| slice.id == draft.selected_slice) {
+                    draft.selected_slice = draft.settings.slices.first().map_or(0, |slice| slice.id);
+                }
+            }
+            true
+        }
+        Ok(None) => false,
+        Err(reason) => { draft.error = Some(reason); false }
+    }
+}
+
+fn preview_settings(draft: &SpriteImportDraft) -> Result<Option<SpriteImportSettings>, String> {
+    let Some(preview) = draft.slice_preview.as_ref().filter(|preview| !preview.has_invalid_fields(draft)) else { return Ok(None) };
+    let rects: Vec<_> = match preview {
+        Preview::Grid(grid) if grid.valid(draft.source_size) => grid.rects(draft.source_size, None).collect(),
+        Preview::Grid(_) => return Err(GRID_ERROR.into()),
+        Preview::Alpha(alpha) => alpha.rects.as_ref().map_err(|reason| reason.to_string())?.clone(),
+    };
+    draft.checked_source()?;
     let mut settings = draft.settings.clone();
     settings.mode = SpriteMode::Multiple;
     let previous = std::mem::take(&mut settings.slices);
-    let mut used_names: std::collections::HashSet<_> = previous.iter().map(|slice| slice.name.to_owned()).collect();
-    for rect in grid_rects(draft.source_size, cell) {
-        if let Some(old) = previous.iter().filter(|slice| slice.rect_px == rect).min_by_key(|slice| slice.id) {
-            settings.slices.push(old.clone());
-        } else {
-            let mut suffix = settings.next_slice_id;
-            let name = loop {
-                let name = format!("Slice {suffix}");
-                if used_names.insert(name.clone()) { break name; }
-                let Some(next) = suffix.checked_add(1) else { draft.error = Some("No available slice name".into()); return; };
-                suffix = next;
-            };
-            if let Err(error) = settings.add_slice(name, rect) { draft.error = Some(error.to_string()); return; }
-        }
+    let mut used_names: std::collections::HashSet<_> = previous.iter().map(|slice| slice.name.clone()).collect();
+    let mut by_rect = std::collections::HashMap::<_, &SpriteSlice>::new();
+    for slice in &previous {
+        let old = by_rect.entry(slice.rect_px).or_insert(slice);
+        if slice.id < old.id { *old = slice; }
     }
-    if let Err(err) = settings.validate(draft.source_size) {
-        draft.error = Some(format!("Use Grid: {err}"));
-        return;
+    for rect in rects {
+        if let Some(&old) = by_rect.get(&rect) { settings.slices.push(old.clone()); continue; }
+        let mut suffix = settings.next_slice_id;
+        let name = loop {
+            let name = format!("Slice {suffix}");
+            if used_names.insert(name.clone()) { break name; }
+            suffix = suffix.checked_add(1).ok_or("No available slice name.")?;
+        };
+        settings.add_slice(name, rect).map_err(|error| error.to_string())?;
     }
-    draft.checkpoint();
-    draft.settings = settings;
-    draft.clear_removed_fields();
-    if !draft.settings.slices.iter().any(|slice| slice.id == draft.selected_slice) { draft.selected_slice = draft.settings.slices.first().map_or(0, |slice| slice.id); }
-    draft.grid = None;
+    let (_, mode) = preview.actions();
+    settings.validate(draft.source_size).map_err(|error| format!("Use {mode}: {error}"))?;
+    Ok(Some(settings))
 }
 
 fn set_geometry(draft: &mut SpriteImportDraft, candidate: SpriteImportSettings) -> bool {
@@ -474,8 +537,12 @@ fn set_geometry(draft: &mut SpriteImportDraft, candidate: SpriteImportSettings) 
 }
 
 fn field_value(draft: &SpriteImportDraft, field: &str) -> Option<String> {
+    if field.starts_with("SliceCell") {
+        let value = draft.slice_preview.as_ref()?.value(field)?;
+        return Some(draft.field_raw(field).map_or_else(|| value.to_string(), str::to_owned));
+    }
+    if draft.slice_preview.is_some() { return None; }
     if let Some(raw) = draft.field_raw(field) { return Some(raw.into()); }
-    if let Some(index) = ["SliceCellW", "SliceCellH"].iter().position(|id| *id == field) { return Some(draft.grid?[index].to_string()); }
     let slice = draft.settings.slices.iter().find(|slice| slice.id == draft.selected_slice)?;
     if field == "SliceName" { return Some(slice.name.clone()); }
     if let Some(index) = RECT_FIELDS.iter().position(|id| *id == field) { return Some(slice.rect_px[index].to_string()); }
@@ -487,17 +554,15 @@ pub(crate) fn commit_field(state: &mut EditorState, field: &str) -> bool {
     if !field.starts_with("Slice") { return false; }
     let Some(draft) = state.sprite_import.as_mut() else { return true };
     let raw = &state.numeric_draft;
-    if let Some(index) = ["SliceCellW", "SliceCellH"].iter().position(|id| *id == field) {
-        if let (Some(cell), Ok(value)) = (draft.grid.as_mut(), raw.trim().parse::<std::num::NonZeroU32>()) {
-            cell[index] = value.get();
+    if field.starts_with("SliceCell") {
+        if let Some(preview) = draft.slice_preview.as_mut().filter(|preview| preview.value(field).is_some()) {
+            let reason = preview.set(field, raw).err();
             draft.error = None;
-            draft.field_result(field, raw, None);
-        } else {
-            let axis = ["Width", "Height"][index];
-            draft.field_result(field, raw, Some(format!("Grid Cell {axis} requires a positive integer in px.")));
+            draft.field_result(field, raw, reason);
         }
         return true;
     }
+    if draft.slice_preview.is_some() { return true; }
     let mut candidate = draft.settings.clone();
     match validation::edit(&mut candidate, draft.selected_slice, field, raw, draft.source_size) {
         Ok(()) => {

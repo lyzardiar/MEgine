@@ -7,7 +7,6 @@ mod routing;
 mod shortcuts;
 mod text;
 
-pub(crate) use shortcuts::playback_shortcut;
 pub(crate) use text::{finish_text_focus, handle_ime_commit};
 pub use text::push_text;
 

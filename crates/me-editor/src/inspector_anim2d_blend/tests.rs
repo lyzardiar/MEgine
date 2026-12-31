@@ -8,6 +8,8 @@ use winit::event::MouseScrollDelta;
 
 #[path = "draft_recovery_tests.rs"]
 mod recovery;
+#[path = "tests/cartesian.rs"]
+mod cartesian;
 
 const FIXTURES: &str = "assets/sprite-canvas-animation/Animations";
 const GRAPH: &str = "Animation.controller.ron";
@@ -75,6 +77,10 @@ impl Fixture {
 
     fn node(&self) -> &AnimatorStateNode { &controller(&self.state, &self.app).unwrap().states[0] }
     fn tree(&self) -> Option<&BlendTree1D> { self.node().blend_tree_1d.as_ref() }
+    fn directional_draft(&self) -> &me_anim::controller::BlendTree2DDirectional {
+        let Some(directional::Draft::Directional(tree)) = &self.state.animator2d.blend.directional.draft else { panic!("Expected a 2D Directional draft") };
+        tree
+    }
     fn click(&mut self, id: &str) { assert!(handle_unity_command(id, &mut self.state, &mut self.app, None), "{id}"); }
     fn clip(&mut self, row: usize, asset: &str) {
         self.click(&format!("AnimBtClip_{row}"));
@@ -107,8 +113,8 @@ impl Fixture {
 
     fn layout_at(&self, sidebar_width: f32) -> UiTree {
         let mut tree = UiTree::new();
-        // The animator reserves 180 px for the graph and one for the separator.
-        let width = sidebar_width + 181.0;
+        // The compact layout shows the sidebar or graph in the full panel.
+        let width = if sidebar_width < 200.0 { sidebar_width } else { sidebar_width + 181.0 };
         let root = crate::animator_panel::build_animator_body(&mut tree, &self.app, &self.state, width, 290.0);
         tree.set_root(root);
         tree.compute_layout(width, 290.0);
@@ -361,7 +367,7 @@ fn animator_directional_menu_replaces_a_linear_tree_and_keeps_axes_center_and_ro
     let previous_meta = fs::read(&sidecar_path).unwrap();
 
     choose_animation_blend_row(&mut fx, "AnimBtMotion", "AnimBtDirEnable");
-    let draft = fx.state.animator2d.blend.directional.draft.as_ref().unwrap();
+    let draft = fx.directional_draft();
     assert_eq!((draft.parameter_x.as_str(), draft.parameter_y.as_str()), ("MoveX", "Speed"));
     assert_eq!(draft.directions.iter().map(|row| [row.x, row.y]).collect::<Vec<_>>(), [[1.0, 0.0], [0.0, 1.0]]);
     assert!(draft.center.is_none() && draft.directions.iter().all(|row| row.clip == fallback));
@@ -375,20 +381,20 @@ fn animator_directional_menu_replaces_a_linear_tree_and_keeps_axes_center_and_ro
 
     choose_animation_blend_row(&mut fx, "AnimBtMotion", "AnimBtDirEnable");
     choose_animation_blend_row(&mut fx, "AnimBtDirAxis_0", "AnimBtDirSetAxis_0_1");
-    let draft = fx.state.animator2d.blend.directional.draft.as_ref().unwrap();
+    let draft = fx.directional_draft();
     assert_eq!((draft.parameter_x.as_str(), draft.parameter_y.as_str()), ("Speed", "MoveX"));
 
     directional_clip_choice(&mut fx, "AnimBtDirClip_0", "AnimBtDirSetClip_0", "Alert.anim2d.ron");
     directional_clip_choice(&mut fx, "AnimBtDirCenter", "AnimBtDirSetCenter", "Once.anim2d.ron");
-    let before_center_change = fx.state.animator2d.blend.directional.draft.clone().unwrap();
+    let before_center_change = fx.directional_draft().clone();
     assert!(before_center_change.center.as_ref().unwrap().path.ends_with("/Once.anim2d.ron"));
     directional_clip_choice(&mut fx, "AnimBtDirCenter", "AnimBtDirSetCenter", "Loop.anim2d.ron");
-    let before_row_change = fx.state.animator2d.blend.directional.draft.clone().unwrap();
+    let before_row_change = fx.directional_draft().clone();
     assert_eq!(before_row_change.center.as_ref(), Some(&fallback));
     assert_eq!(before_row_change.directions, before_center_change.directions);
 
     directional_clip_choice(&mut fx, "AnimBtDirClip_1", "AnimBtDirSetClip_1", "Once.anim2d.ron");
-    let authored = fx.state.animator2d.blend.directional.draft.clone().unwrap();
+    let authored = fx.directional_draft().clone();
     assert_eq!(authored.center, before_row_change.center);
     assert_eq!(authored.directions[0], before_row_change.directions[0]);
     assert!(authored.directions[0].clip.path.ends_with("/Alert.anim2d.ron"));

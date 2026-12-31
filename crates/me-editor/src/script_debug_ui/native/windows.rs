@@ -38,10 +38,7 @@ impl Fallback {
     pub(super) fn new(window: Arc<Window>, tree: Option<&UiTree>, state: &EditorState) -> Option<Self> {
         let rect = |id| tree.and_then(|tree| crate::workspace::find_rect(tree, id));
         let prefs = &state.external_projects.preferences;
-        let stop_key = if prefs.is_default(Shortcut::Play) { Some((KeyCode::KeyP, ModifiersState::CONTROL)) } else {
-            let mods = ModifiersState::CONTROL | ModifiersState::SHIFT;
-            LETTERS.iter().copied().find(|&key| prefs.shortcut(key, mods) == Some(Shortcut::Play)).map(|key| (key, mods))
-        };
+        let stop_key = Some(prefs.binding(Shortcut::Play));
         Some(Self { hwnd: window_handle(&window)?, window, stop: rect("PlayButton"), resume: rect("PauseButton"), close: rect("WinCloseBtn"), stop_key, outcome: FallbackOutcome::default() })
     }
 
@@ -162,8 +159,9 @@ pub(super) fn run<T>(frame: &mut NativePauseFrame<'_>, editor: &mut EditorState,
             let pending = crate::script_ui::dap_reload_pending(state);
             let reload_changed = std::mem::replace(&mut reload_pending, pending) != pending;
             let debug_changed = state.code.debugger.inspection.poll(state.code.debugger.service.as_deref());
-            redraw |= reload_changed || debug_changed;
-            if entered || reload_changed || debug_changed || tree.is_none() || size != [frame.config.width, frame.config.height] { shell.rebuild(&mut tree, state, size); }
+            let logs_changed = crate::console_panel::io::poll(state);
+            redraw |= reload_changed || debug_changed || logs_changed;
+            if entered || reload_changed || debug_changed || logs_changed || tree.is_none() || size != [frame.config.width, frame.config.height] { shell.rebuild(&mut tree, state, size); }
             let changed = tree.as_ref().is_some_and(|tree| pump(hwnd, &mut input, tree, state, size, frame.close));
             redraw |= changed;
             if state.code.debugger.action.is_some() || size.contains(&0) || !native_dock::window_can_acquire(window) { return; }
@@ -274,7 +272,7 @@ fn handle(msg: MSG, hwnd: HWND, input: &mut Input, tree: &UiTree, state: &mut Ed
             let (ctrl, shift, alt) = keys(msg.lParam);
             if alt && msg.wParam == 0x73 { *close = true; state.code.debugger.action = Some(DebugAction::Stop); return true; }
             paused_key(state, key_code(msg.wParam), None, ctrl, shift, alt, (msg.lParam & (1 << 30)) != 0);
-            if (state.focused_input == crate::state::FocusedInput::ConsoleSearch || state.code.debugger.inspection.editing) && !ctrl && !alt
+            if (matches!(state.focused_input, crate::state::FocusedInput::ConsoleSearch | crate::state::FocusedInput::ConsolePath) || state.code.debugger.inspection.editing) && !ctrl && !alt
                 && !matches!(key_code(msg.wParam), Some(KeyCode::Backspace | KeyCode::Enter | KeyCode::Escape)) {
                 unsafe { TranslateMessage(&msg); }
             }

@@ -8,6 +8,8 @@ use me_scene::{SceneOp, TransactionBatch, transaction::{CanvasComponentEdit, Til
 use me_ui::{FontKind, UiNodeId, UiTree, icons::lucide as ic};
 
 mod grid;
+mod selection;
+pub(crate) use selection::Inspector;
 
 const GRID_FOLD: &str = "Fold_Grid2D";
 const TILEMAP_FOLD: &str = "Fold_Tilemap";
@@ -131,12 +133,18 @@ fn summary(tree: &mut UiTree, body: UiNodeId, id: &str, text: &str, width: f32, 
     if !line.is_empty() { label(tree, body, &format!("{id}::line"), &line, color); }
 }
 
-pub(crate) fn picked(state: &EditorState) -> bool { state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(LAYOUT) }
-pub(crate) fn keep_picker(state: &EditorState, id: &str) -> bool { picked(state) && (id == LAYOUT || id.starts_with(OPTION)) }
+fn grid_picker(state: &EditorState) -> bool { state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(LAYOUT) }
+pub(crate) fn picked(state: &EditorState) -> bool { grid_picker(state) || selection::picked(state) }
+pub(crate) fn keep_picker(state: &EditorState, id: &str) -> bool { grid_picker(state) && (id == LAYOUT || id.starts_with(OPTION)) || selection::keep_picker(state, id) }
 
-pub(crate) fn tab_control(name: &str) -> bool { matches!(name, LAYOUT | APPLY | REPAIR) }
+pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32) {
+    selection::build(tree, app, state, parent, width);
+}
+
+pub(crate) fn tab_control(name: &str) -> bool { matches!(name, LAYOUT | APPLY | REPAIR | selection::LAYER) }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, anchor: &str) -> Option<Vec<crate::menu_engine::MenuEntry>> {
+    if anchor == selection::LAYER { return Some(selection::picker_entries(state, app)); }
     if anchor != LAYOUT { return None; }
     let grid = state.inspected_entity().and_then(|entity| app.world.get::<Grid2D>(entity));
     Some(LAYOUTS.into_iter().enumerate().map(|(i, layout)| {
@@ -149,7 +157,7 @@ fn grid_command(name: &str, state: &mut EditorState, app: &mut App, entity: Enti
     let Some(grid) = app.world.get::<Grid2D>(entity).copied() else { return true; };
     state.focus_panel = crate::state::FocusPanel::Inspector;
     if name == LAYOUT {
-        if picked(state) { state.close_menus(); }
+        if grid_picker(state) { state.close_menus(); }
         else if grid.validate().is_ok() {
             state.canvas_controls.focus = Some(LAYOUT.into());
             state.canvas_picker = Some(LAYOUT.into());
@@ -163,7 +171,7 @@ fn grid_command(name: &str, state: &mut EditorState, app: &mut App, entity: Enti
         if preset_active(grid) || name == REPAIR && grid.validate().is_ok() { return true; }
         ("Apply Grid Preset", SceneOp::SetGridCellSize { entity_bits, cell_size: grid.layout.preset_cell_size() })
     } else {
-        if !picked(state) { return true; }
+        if !grid_picker(state) { return true; }
         state.close_menus();
         state.canvas_controls.focus = Some(LAYOUT.into());
         let Some(layout) = name.strip_prefix(OPTION).and_then(|i| i.parse::<usize>().ok()).and_then(|i| LAYOUTS.get(i)).copied() else { return true; };
@@ -177,12 +185,14 @@ fn grid_command(name: &str, state: &mut EditorState, app: &mut App, entity: Enti
 pub(crate) fn key(key: winit::keyboard::KeyCode, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
     use winit::keyboard::KeyCode;
     let activate = matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space);
-    if picked(state) {
+    let picker = if grid_picker(state) { Some((OPTION, LAYOUTS.len())) }
+        else if selection::picked(state) { Some((selection::LAYER_OPTION, SORTING_LAYERS.len())) }
+        else { None };
+    if let Some((prefix, count)) = picker {
         match key {
             KeyCode::Tab | KeyCode::Escape => { state.close_menus(); return key == KeyCode::Escape; }
             KeyCode::ArrowUp | KeyCode::ArrowDown => {
-                let count = LAYOUTS.len();
-                let current = state.hovered.strip_prefix(OPTION)
+                let current = state.hovered.strip_prefix(prefix)
                     .and_then(|index| index.parse::<usize>().ok())
                     .filter(|&index| index < count);
                 let next = if key == KeyCode::ArrowUp {
@@ -190,11 +200,11 @@ pub(crate) fn key(key: winit::keyboard::KeyCode, shift: bool, state: &mut Editor
                 } else {
                     current.map_or(0, |index| (index + 1) % count)
                 };
-                state.hovered = format!("{OPTION}{next}");
+                state.hovered = format!("{prefix}{next}");
             }
             _ if activate => {
                 let option = state.hovered.clone();
-                if option.starts_with(OPTION) { command(&option, state, app); }
+                if option.starts_with(prefix) { command(&option, state, app); }
                 else { state.close_menus(); }
             }
             _ => return false,
@@ -211,6 +221,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         return true;
     }
+    if selection::command(name, state, app) { return true; }
     let Some(entity) = state.inspected_entity() else { return false; };
     if tab_control(name) || name.starts_with(OPTION) { return grid_command(name, state, app, entity); }
     if let Some(mode) = match name {
@@ -300,6 +311,7 @@ fn field_value(world: &me_ecs::World, entity: Entity, field: &str) -> Option<Str
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) -> bool {
+    if selection::commit_field(state, app) { return true; }
     if state.focused_input != FocusedInput::InspectorCanvas || !state.numeric_field.as_deref().is_some_and(|field| matches!(field, "TileGridCellX" | "TileGridCellY" | "TilemapOrder")) { return false; }
     let Some(field) = state.numeric_field.take() else { return false; };
     state.focused_input = FocusedInput::None;

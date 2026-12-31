@@ -23,15 +23,15 @@ pub(crate) fn reconcile_dock_focus(state: &mut EditorState) {
             crate::controls_ctx::sync_focus_panel_from_tab(state, tab);
         }
     }
-    if state.focus_panel != FocusPanel::Console && state.focused_input == FocusedInput::ConsoleSearch {
+    if state.focus_panel != FocusPanel::Console && matches!(state.focused_input, FocusedInput::ConsoleSearch | FocusedInput::ConsolePath) {
         state.focused_input = FocusedInput::None;
         state.ime_preedit.clear();
     }
 }
 
-fn focus_list(state: &mut EditorState) {
+pub(super) fn focus_list(state: &mut EditorState) {
     state.focus_panel = FocusPanel::Console;
-    if state.focused_input == FocusedInput::ConsoleSearch {
+    if matches!(state.focused_input, FocusedInput::ConsoleSearch | FocusedInput::ConsolePath) {
         state.focused_input = FocusedInput::None;
         state.ime_preedit.clear();
     }
@@ -129,6 +129,7 @@ pub(super) fn copy_with(state: &mut EditorState, id: &str, write: impl FnOnce(&s
 }
 
 pub(crate) fn view_command(state: &mut EditorState, id: &str) -> bool {
+    if super::io::command(state, id) { return true; }
     match id {
         "ConsoleBody" | "ConsoleList" | "ConsoleDetailPane" | "ConsoleStackList" | "ConsoleToolbar" => {
             focus_list(state);
@@ -162,9 +163,20 @@ pub(crate) fn view_command(state: &mut EditorState, id: &str) -> bool {
 }
 
 pub(crate) fn key(state: &mut EditorState, key: KeyCode, ctrl: bool, shift: bool, alt: bool, repeat: bool) -> bool {
-    if !focused(state) || alt || !matches!(state.focused_input, FocusedInput::None | FocusedInput::ConsoleSearch) {
+    if !focused(state) || !matches!(state.focused_input, FocusedInput::None | FocusedInput::ConsoleSearch | FocusedInput::ConsolePath) {
         return false;
     }
+    if state.focused_input == FocusedInput::ConsolePath {
+        match (ctrl, alt, key) {
+            (false, false, KeyCode::Enter | KeyCode::NumpadEnter) => { if !repeat { super::io::connect(&mut state.console_io); focus_list(state); } }
+            (false, false, KeyCode::Escape) => { focus_list(state); }
+            (false, false, KeyCode::Backspace) => { state.console_io.path.pop(); }
+            (true, false, KeyCode::KeyV) => { if !repeat && let Some(text) = script_console::paste_text() { crate::keyboard::push_text(state, &text); } }
+            _ => return false,
+        }
+        return true;
+    }
+    if alt { return false; }
     if ctrl && !shift && key == KeyCode::KeyC && state.focused_input == FocusedInput::None {
         if !repeat && matches!(state.open_menu, OpenMenu::None | OpenMenu::ConsoleContext | OpenMenu::Edit) {
             if state.open_menu == OpenMenu::Edit {

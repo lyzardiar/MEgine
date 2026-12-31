@@ -1,6 +1,6 @@
 use super::{EditorState, host};
 use me_app::App;
-use me_asset::{AssetMeta, ImporterKind};
+use me_asset::{AssetMeta, ImporterKind, cooker::audio::AudioSourceKind};
 use std::{
     fs,
     io::{ErrorKind, Read},
@@ -39,9 +39,7 @@ pub(super) fn hover_asset(state: &mut EditorState, app: &App, path: &Path) -> bo
 // publication run when the user releases over a current target.
 pub(crate) fn validate_asset(state: &EditorState, app: &App, path: &Path) -> Result<(), String> {
     let host = host(app).ok_or("Audio engine is unavailable")?;
-    if !super::super::is_audio(path) {
-        return Err("Drop a WAV or Ogg Vorbis file".into());
-    }
+    let kind = AudioSourceKind::from_path(path).ok_or("Drop a WAV, Ogg Vorbis, MP3, FLAC or ADTS AAC-LC file")?;
     let relative = path
         .strip_prefix(&state.project_root)
         .map_err(|_| "Audio source is outside the project")?;
@@ -57,16 +55,8 @@ pub(crate) fn validate_asset(state: &EditorState, app: &App, path: &Path) -> Res
     let mut file =
         me_project::open_plain_file(&source, false, false).map_err(|error| error.to_string())?;
     let mut prefix = [0; 12];
-    file.read_exact(&mut prefix)
-        .map_err(|_| "Audio container header is missing or truncated")?;
-    let wav = source
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"));
-    if !(if wav {
-        &prefix[..4] == b"RIFF" && &prefix[8..] == b"WAVE"
-    } else {
-        &prefix[..4] == b"OggS"
-    }) {
+    file.read_exact(&mut prefix).map_err(|_| "Audio container header is missing or truncated")?;
+    if !kind.matches_header(&prefix) {
         return Err("Audio container does not match its file extension".into());
     }
 

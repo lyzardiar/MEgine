@@ -16,7 +16,7 @@ use crate::state::{EditorState, SceneMetaIdentity};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
 use me_scene::{PrefabSourceRegistry, SceneAsset, TransactionLog, capture_scene_document};
-use me_scene::format::{SceneLoadDiagnostics, prepare_scene_restore};
+use me_scene::format::{PreparedSceneRestore, SceneFormatError, SceneLoadDiagnostics, prepare_scene_restore};
 use me_scene_importer::format::{load_scene_bin_bytes_with_diagnostics, load_scene_ron_bytes_with_diagnostics};
 use me_scene::prefab_diff::{PrefabReconcileReport, reconcile_scene_prefabs};
 use std::io::{self, Write};
@@ -59,6 +59,13 @@ pub(crate) struct DocumentOrigin {
     pub(crate) path: PathBuf,
     pub(crate) revision: blake3::Hash,
     pub(crate) identity: SceneMetaIdentity,
+}
+
+struct PreparedSceneContent<'a> {
+    scene: &'a SceneAsset,
+    restore: PreparedSceneRestore<'a>,
+    registry: PrefabSourceRegistry,
+    reconciliation: Option<PrefabReconcileReport>,
 }
 
 pub(crate) fn check_probe_bake_source(root: &Path, relative: &Path, revision: blake3::Hash, identity: SceneMetaIdentity) -> Result<(), String> {
@@ -132,7 +139,7 @@ impl EditorState {
             if self.localization_authoring.picker.is_some() { self.close_menus(); }
             crate::state::audio::input::leave_entity(self);
             crate::inspector_components::animator::graph::leave(self);
-            self.tools.tl_selected_key = None;
+            self.tools.clear_timeline_selection();
             self.tools.tl_preview = None;
             self.tools.tl_scroll = 0.0;
             if matches!(self.open_menu, crate::state::OpenMenu::AnimationPick(_) | crate::state::OpenMenu::AnchorPreset | crate::state::OpenMenu::CompContext)
@@ -187,6 +194,8 @@ impl EditorState {
         crate::inspector_sorting_group::actions::selection_changed(self);
         self.selected = entity;
         self.selections.current = selection;
+        self.render_target_layers_inspector.invalidate_changed_targets(self.inspected_entities());
+        self.texture_inspector.invalidate_changed_target(self);
         if self.canvas_color_owner.is_some_and(|(target, owner)| {
             self.color_target == Some(crate::state::ColorTarget::Canvas(target)) && self.inspected_entity() != Some(owner)
         }) {
@@ -268,19 +277,23 @@ impl EditorState {
     fn restore_document(&mut self, app: &mut App, path: PathBuf, bytes: Vec<u8>) -> Result<(), String> {
         crate::scene_leave::check_replacement(self, app)?;
         let mut timer = crate::project_startup::LoadTimer::start();
-        let (scene, diagnostics) = decode_document(&path, &bytes)?;
+        let (mut scene, diagnostics) = decode_document(&path, &bytes)?;
         let mut revision = blake3::hash(&bytes);
         drop(bytes);
         timer.mark("document_decode");
-        let mut auto_convert_dirty = false;
-        let mut auto_converted = None;
-        if diagnostics.upgraded_from_legacy() && self.auto_convert_legacy_scenes_on_load && !crate::scene_recovery::pending(self) {
-            let old_ver = diagnostics.source_schema_version;
-            let encoded = if is_binary_scene(&path) {
+        // Keep the disk upgrade independent of in-memory Prefab reconciliation.
+        let upgrade = (diagnostics.upgraded_from_legacy() && self.auto_convert_legacy_scenes_on_load && !crate::scene_recovery::pending(self)).then(|| {
+            if is_binary_scene(&path) {
                 me_scene::format::encode_scene_bin(&scene)
             } else {
                 me_scene::format::prepare_scene_ron_canonical(&path, &scene).map(String::into_bytes)
-            };
+            }
+        });
+        let content = self.prepare_scene_content(&mut scene, &mut timer).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        let mut auto_convert_dirty = false;
+        let mut auto_converted = None;
+        if let Some(encoded) = upgrade {
+            let old_ver = diagnostics.source_schema_version;
             match encoded
                 .map_err(io::Error::other)
                 .and_then(|out| with_scene_writer(&self.project_root, &path, || {
@@ -306,8 +319,7 @@ impl EditorState {
             }
         }
         let origin = DocumentOrigin { path: path.clone(), revision, identity: read_scene_meta_identity(&path, &self.rel_path(&path)) };
-        self.restore_scene_content(app, Some(origin), scene, diagnostics, auto_convert_dirty, false, &mut timer)
-            .map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        self.restore_scene_content(app, Some(origin), content, diagnostics, auto_convert_dirty, false, &mut timer);
         open_recent::remember(self);
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
         if let Some(old_ver) = auto_converted {
@@ -322,24 +334,31 @@ impl EditorState {
         Ok(())
     }
 
-    pub(crate) fn restore_recovered_scene(&mut self, app: &mut App, origin: Option<DocumentOrigin>, scene: SceneAsset, diagnostics: SceneLoadDiagnostics, is_2d: bool, renderer: Option<&mut me_render::SceneRenderer>) -> Result<(), String> {
+    pub(crate) fn restore_recovered_scene(&mut self, app: &mut App, origin: Option<DocumentOrigin>, mut scene: SceneAsset, diagnostics: SceneLoadDiagnostics, is_2d: bool, renderer: Option<&mut me_render::SceneRenderer>) -> Result<(), String> {
         crate::scene_leave::check_replacement(self, app)?;
-        self.restore_scene_content(app, origin, scene, diagnostics, true, is_2d, &mut crate::project_startup::LoadTimer::start()).map_err(|err| err.to_string())?;
+        let mut timer = crate::project_startup::LoadTimer::start();
+        let content = self.prepare_scene_content(&mut scene, &mut timer).map_err(|err| err.to_string())?;
+        self.restore_scene_content(app, origin, content, diagnostics, true, is_2d, &mut timer);
         let environment_path = self.active_scene_path.clone().unwrap_or_else(|| self.project_root.join(&self.active_scene_name));
         self.sync_opened_scene_document(&environment_path, app, renderer);
         Ok(())
     }
 
-    fn restore_scene_content(&mut self, app: &mut App, origin: Option<DocumentOrigin>, mut scene: SceneAsset, diagnostics: SceneLoadDiagnostics, dirty: bool, is_2d: bool, timer: &mut crate::project_startup::LoadTimer) -> Result<(), me_scene::format::SceneFormatError> {
-        let (mut registry, reconciliation) = self.reconcile_document_prefabs(&mut scene);
-        let prepared = prepare_scene_restore(&scene)?;
+    fn prepare_scene_content<'a>(&mut self, scene: &'a mut SceneAsset, timer: &mut crate::project_startup::LoadTimer) -> Result<PreparedSceneContent<'a>, SceneFormatError> {
+        let (registry, reconciliation) = self.reconcile_document_prefabs(scene);
+        let restore = prepare_scene_restore(scene)?;
         timer.mark("document_prepare");
+        Ok(PreparedSceneContent { scene, restore, registry, reconciliation })
+    }
+
+    fn restore_scene_content(&mut self, app: &mut App, origin: Option<DocumentOrigin>, content: PreparedSceneContent<'_>, diagnostics: SceneLoadDiagnostics, dirty: bool, is_2d: bool, timer: &mut crate::project_startup::LoadTimer) {
+        let PreparedSceneContent { scene, restore, mut registry, reconciliation } = content;
         let warnings = registry.take_warnings();
         if self.is_playing { self.exit_play_mode(app); }
         self.close_scene_audio(app);
         self.warn_scene_replacement(app);
         app.world.insert_resource(registry);
-        prepared.restore(&mut app.world);
+        restore.restore(&mut app.world);
         self.reset_scene_editor_state(app);
         self.project_textures.invalidate();
         self.physics_ui.archive_diagnostics = diagnostics;
@@ -385,7 +404,6 @@ impl EditorState {
             self.scene_document.scene_savepoint = savepoint::Savepoint::loaded(app);
         }
         timer.mark("document_savepoint");
-        Ok(())
     }
 
     pub(crate) fn close_scene_audio(&mut self, app: &mut App) {

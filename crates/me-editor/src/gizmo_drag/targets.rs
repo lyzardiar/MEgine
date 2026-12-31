@@ -8,16 +8,44 @@ use std::{cell::Cell, collections::HashSet};
 pub(super) struct Target {
     entity: Entity,
     parent: Option<Entity>,
+    planar_ancestors: Vec<(Entity, LocalTransform)>,
     pub initial: LocalTransform,
     preview: Cell<LocalTransform>,
     pub position: Vec3,
     world_to_parent: Mat3,
+    planar_basis: Option<Mat3>,
     parent_rotation: Quat,
 }
 
 impl Target {
     pub fn rotate_world(&self, delta: Quat) -> [f32; 4] {
         (self.parent_rotation.inverse() * delta * self.parent_rotation * self.initial.rotation_quat()).normalize().to_array()
+    }
+
+    fn planar_rotation_axis(&self) -> Option<Vec3> {
+        let basis = self.planar_basis?;
+        super::rotation_axis_in_parent(basis, self.world_to_parent, Vec3::Z)
+    }
+
+    fn planar_scale_axis(&self, axis: me_render::GizmoAxis, rotation: Quat) -> Option<usize> {
+        let basis = self.planar_basis?;
+        super::scale_component(basis, self.world_to_parent, self.initial.rotation_quat(), rotation * axis.unit())
+    }
+
+    pub fn rotate_planar(&self, angle: f32) -> [f32; 4] {
+        let axis = self.planar_rotation_axis().expect("validated planar rotation");
+        (Quat::from_axis_angle(axis, angle) * self.initial.rotation_quat()).normalize().to_array()
+    }
+
+    pub fn scale_planar(&self, axis: me_render::GizmoAxis, basis: Quat, factor: f32) -> [f32; 3] {
+        let mut scale = self.initial.scale;
+        if axis == me_render::GizmoAxis::All {
+            scale[0] *= 1.0 + factor;
+            scale[1] *= 1.0 + factor;
+        } else {
+            scale[self.planar_scale_axis(axis, basis).expect("validated planar scale")] *= 1.0 + factor;
+        }
+        scale
     }
 
     pub fn translate_world(&self, delta: Vec3) -> [f32; 3] {
@@ -62,8 +90,10 @@ impl Targets {
             let parent = app.world.get::<ParentEntity>(entity).map(|p| p.0);
             let mut ancestor = parent;
             let mut depth = 0;
+            let mut planar_ancestors = Vec::new();
             while let Some(p) = ancestor {
                 if selected.contains(&p) { break; }
+                if state.scene_is_2d { planar_ancestors.push((p, *app.world.get::<LocalTransform>(p)?)); }
                 depth += 1;
                 if depth >= app.world.entities().len() { return None; }
                 ancestor = app.world.get::<ParentEntity>(p).map(|link| link.0);
@@ -75,26 +105,46 @@ impl Targets {
             if !position.is_finite() || !initial.rotation_quat().is_normalized() || !initial.scale_vec().is_finite() { return None; }
             let mut world_to_parent = Mat3::IDENTITY;
             let mut parent_rotation = Quat::IDENTITY;
+            let mut basis = Mat3::IDENTITY;
             if let Some(p) = parent {
                 parent_rotation = world_rotation(app, p)?;
-                if moves {
-                    let basis = Mat3::from_mat4(app.world.get::<WorldTransform>(p)?.to_mat4());
+                if moves || state.scene_is_2d {
+                    basis = Mat3::from_mat4(app.world.get::<WorldTransform>(p)?.to_mat4());
                     let det = basis.determinant();
                     if !det.is_finite() || det == 0.0 { return None; }
                     world_to_parent = basis.inverse();
                     if !world_to_parent.is_finite() { return None; }
                 }
             }
-            roots.push(Target { entity, parent, initial, preview: Cell::new(initial), position, world_to_parent, parent_rotation });
+            roots.push(Target { entity, parent, planar_ancestors, initial, preview: Cell::new(initial), position, world_to_parent, planar_basis: state.scene_is_2d.then_some(basis), parent_rotation });
         }
         (!roots.is_empty()).then(|| Self { selection: selection.to_vec(), roots, playing: state.is_playing })
+    }
+
+    pub fn planar_supported(&self, mode: me_render::GizmoMode, axis: me_render::GizmoAxis, rotation: Quat) -> bool {
+        use me_render::{GizmoAxis, GizmoMode};
+        self.roots.iter().all(|target| match mode {
+            GizmoMode::Rotate => target.planar_rotation_axis().is_some(),
+            GizmoMode::Scale if axis != GizmoAxis::All => target.planar_scale_axis(axis, rotation).is_some(),
+            GizmoMode::Scale => {
+                let Some(parent) = target.planar_basis else { return false; };
+                let world = parent * Mat3::from_quat(target.initial.rotation_quat());
+                world.x_axis.z.abs() <= 1e-4 && world.y_axis.z.abs() <= 1e-4 && world.z_axis.truncate().length() <= 1e-4
+            }
+            _ => true,
+        })
     }
 
     pub fn valid(&self, state: &EditorState, app: &App) -> bool {
         self.selection == state.selected_entities() && state.is_playing == self.playing && !state.is_paused
             && self.selection.iter().all(|&e| available(state, app, e))
             && self.roots.iter().all(|target| app.world.get::<ParentEntity>(target.entity).map(|p| p.0) == target.parent
-                && app.world.get::<LocalTransform>(target.entity) == Some(&target.preview.get()))
+                && app.world.get::<LocalTransform>(target.entity) == Some(&target.preview.get())
+                && target.planar_ancestors.iter().enumerate().all(|(index, (ancestor, local))| {
+                    app.world.get::<LocalTransform>(*ancestor) == Some(local)
+                        && app.world.get::<ParentEntity>(*ancestor).map(|link| link.0)
+                            == target.planar_ancestors.get(index + 1).map(|(parent, _)| *parent)
+                }))
     }
 
     pub fn restore(&self, app: &mut App) {

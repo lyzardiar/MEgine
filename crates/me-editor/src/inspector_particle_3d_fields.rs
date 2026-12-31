@@ -1,11 +1,12 @@
 //! Atomic author groups and pointer scrubbing for numeric inputs.
 
-use super::{Curve, Issue, advanced, commit, settings, writable};
+use super::{Curve, Issue, advanced, change_shared, commit, settings, shared_settings, writable};
 use crate::state::{EditorState, FocusPanel, FocusedInput};
 use me_app::App;
 use me_vfx::{ParticleShape3D, ParticleSystem3D};
 
 pub(super) const PREFIX: &str = "Particle3DField_";
+pub(super) const SHARED_RATE: &str = "shared_rate_per_second";
 
 pub(super) struct Scrub { x: f32, start: f64, step: f64, moved: bool }
 
@@ -38,7 +39,7 @@ pub(super) fn begin(state: &mut EditorState, app: &App, field: &str) {
     } else { read_field(state, app, field) };
     let Some(value) = value else { return; };
     remember(state);
-    if advanced::numeric(field) { state.particle_3d_inspector.module_draft = Some(advanced::EditStamp::new(state)); }
+    if field == SHARED_RATE || advanced::numeric(field) { state.particle_3d_inspector.shared_draft = Some(advanced::EditStamp::new(state)); }
     state.focus_panel = FocusPanel::Inspector;
     state.focused_input = FocusedInput::InspectorCanvas;
     state.numeric_field = Some(format!("{PREFIX}{field}"));
@@ -61,7 +62,7 @@ pub(super) fn cancel(state: &mut EditorState) {
         state.canvas_replace_draft = false;
     }
     state.particle_3d_inspector.text.clear();
-    state.particle_3d_inspector.module_draft = None;
+    state.particle_3d_inspector.shared_draft = None;
 }
 
 pub(crate) fn finish(state: &mut EditorState, app: &mut App, enter: bool) -> bool {
@@ -69,15 +70,21 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, enter: bool) -> boo
     remember(state);
     let text = &state.particle_3d_inspector.text;
     let result = if !editable(state, app, &field) { Ok(()) }
-    else if advanced::numeric(&field) {
-        if !state.particle_3d_inspector.module_draft.as_ref().is_some_and(|stamp| stamp.matches(state, false)) {
+    else if field == SHARED_RATE || advanced::numeric(&field) {
+        if !state.particle_3d_inspector.shared_draft.as_ref().is_some_and(|stamp| stamp.matches(state, false)) {
             cancel(state);
             return true;
         }
         let drafts = text.clone();
-        advanced::change(state, app, "Set Particle Module Parameters", |value| {
-            drafts.iter().filter(|(_, raw)| !raw.is_empty()).try_for_each(|(field, raw)| advanced::assign(value, field, raw))
-        })
+        if field == SHARED_RATE {
+            drafts.get(SHARED_RATE).filter(|raw| !raw.is_empty()).map_or(Ok(()), |raw| {
+                change_shared(state, app, "Set Particle Emission Rate", |value| assign(value, "rate_per_second", raw))
+            })
+        } else {
+            advanced::change(state, app, "Set Particle Module Parameters", |value| {
+                drafts.iter().filter(|(_, raw)| !raw.is_empty()).try_for_each(|(field, raw)| advanced::assign(value, field, raw))
+            })
+        }
     } else if field.starts_with("key.") {
         state.particle_3d_inspector.curve.clone().map_or(Ok(()), |mut curve: Curve| {
             curve.assign(text)?;
@@ -127,11 +134,16 @@ pub(super) fn release(state: &mut EditorState, app: &mut App) -> bool {
 }
 
 fn editable(state: &EditorState, app: &App, field: &str) -> bool {
-    if advanced::numeric(field) { advanced::editable(state, app) }
+    if field == SHARED_RATE { state.inspected_entities().len() > 1 && advanced::editable(state, app) }
+    else if advanced::numeric(field) { advanced::editable(state, app) }
     else { state.inspected_entity().is_some_and(|entity| writable(state, entity)) }
 }
 
 fn read_field(state: &EditorState, app: &App, field: &str) -> Option<String> {
+    if field == SHARED_RATE {
+        let values = shared_settings(state, app)?;
+        return Some(advanced::agreed(&values, |value| value.rate_per_second).map(|value| value.to_string()).unwrap_or_default());
+    }
     if !advanced::numeric(field) { return settings(state, app).and_then(|value| read(value, field)); }
     let values = advanced::values(state, app)?;
     if values.iter().any(|value| advanced::read(value, field).is_none()) { return None; }

@@ -41,14 +41,21 @@ pub(crate) fn editor_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 
     if state.active_modal == ActiveModal::LayoutProfiles {
         return first_rect(tree, &["LayoutProfileName::caret", "LayoutProfileName"]);
     }
+    if state.active_modal == ActiveModal::QuickSearch {
+        return rect_of(tree, "QuickSearchInput");
+    }
     if state.active_modal == ActiveModal::SceneOpen {
         return rect_of(tree, "SceneOpenSearch");
     }
     if state.active_modal == ActiveModal::SceneSaveAs {
         return first_rect(tree, &["SceneSaveAsName::caret", "SceneSaveAsName"]);
     }
+    if crate::asset_db::transfer::editing(state) { return first_rect(tree, &["TransferPath::caret", "TransferPath"]); }
     if crate::player_build::windows::editing(state) {
         return first_rect(tree, &["BuildWindowsExeName::caret", "BuildWindowsExeName"]);
+    }
+    if crate::state::player_settings::active(state) {
+        return rect_of(tree, crate::state::player_settings::ime_owner(state)?);
     }
     if crate::state::tag_layers::active(state) {
         let slot = crate::state::tag_layers::ime_owner(state)?;
@@ -116,6 +123,7 @@ pub(crate) fn editor_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 
         FocusedInput::AssetSearch => rect_of(tree, "AssetSearchInput"),
         FocusedInput::ProjectSearch => rect_of(tree, "ProjectSearchInput"),
         FocusedInput::ConsoleSearch => rect_of(tree, "ConsoleSearchInput"),
+        FocusedInput::ConsolePath => rect_of(tree, "ConsolePathInput"),
         FocusedInput::FrameDebugSearch => rect_of(tree, "Input_FdSearch"),
         FocusedInput::FrameDebugGraphSearch => rect_of(tree, "Input_FdRgSearch"),
         FocusedInput::TilePaletteSearch => rect_of(tree, "TilePaletteSearch"),

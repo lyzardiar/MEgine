@@ -152,7 +152,9 @@ fn prefab_nested_scene_revert_and_rescan_at_200px() {
     assert_eq!(nested_colors(&editor), reverted);
     editor.state.undo(&mut editor.app).unwrap();
     nested_click(&mut editor, "PrefabOverridesBtn");
-    assert!(text(&editor.tree(WIDTH), "PrefabOverridesPopup::apply_reason").contains("Apply a field or component on the nested member"));
+    let list = editor.tree(WIDTH);
+    assert!(editor.state.prefab_ui.apply.actions.borrow().contains(&apply::ALL));
+    assert!(text(&list, "PrefabOvrItem_221_ui_image.color::origin").contains("P → Instance"));
     editor.press(KeyCode::Escape);
 
     editor.field(231, NESTED_COLOR, &YELLOW);
@@ -187,6 +189,119 @@ fn prefab_nested_scene_revert_and_rescan_at_200px() {
     for (image, control) in scene_ids.into_iter().zip([122, 132, 222, 232]) {
         assert_eq!(editor.app.world.get::<me_scene::UiSlider>(editor.entity(control)).unwrap().target_graphic.target(), Some(image));
     }
+}
+
+fn nested_apply_all(editor: &mut Inspector) {
+    nested_click(editor, "PrefabOverridesBtn");
+    nested_click(editor, apply::ALL);
+}
+
+#[test]
+fn prefab_nested_apply_all_publishes_owned_and_nested_fields_in_one_history_step() {
+    let mut editor = nested_inspector();
+    editor.field(121, NESTED_COLOR, &RED);
+    editor.field(131, "ui_image.raycast_target", &true);
+    editor.field(231, "ui_image.raycast_target", &true);
+    editor.field(231, NESTED_COLOR, &YELLOW);
+    editor.field(200, "rect_transform.size_delta", &[124.0_f32, 32.0]);
+    editor.select(200);
+
+    let files = [NESTED_PARENT, NESTED_CHILD, NESTED_SCENE].map(|file| editor.project.asset(file));
+    let file_bytes = || files.each_ref().map(|path| fs::read(path).unwrap());
+    let before = file_bytes();
+    let history = editor.undo_len();
+    let before_scene = me_scene::capture_scene_document(&mut editor.app.world, "");
+    let placements = [100, 120, 130, 200, 220, 230].map(|id| editor.app.world.get::<me_scene::RectTransform>(editor.entity(id)).unwrap().anchored_position);
+    nested_apply_all(&mut editor);
+    let card = editor.tree(WIDTH);
+    narrow_actions(&card, &[apply::CANCEL, apply::CONFIRM]);
+    let details = text(&card, "PrefabApplyDetails::");
+    for label in ["Write target P", "Position #20", "Position #30", "Inherited source C"] {
+        assert!(details.contains(label), "{details}");
+    }
+    let preview = editor.state.prefab_ui.apply.session.as_ref().unwrap().preview.as_ref().unwrap();
+    assert_eq!(preview.nested_positions().iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![20, 30]);
+    assert_eq!(preview.items().iter().map(|item| (item.source_entity_id, item.nested_position)).collect::<Vec<_>>(), vec![(10, None), (21, Some(20)), (31, Some(30)), (31, Some(30))]);
+    assert_eq!(preview.impact().siblings_with_retained_overrides, 1);
+    assert_eq!(file_bytes(), before);
+    assert_eq!(editor.state.prefab_ui.keyboard.as_deref(), Some(apply::CANCEL));
+
+    confirm(&mut editor);
+    let after = file_bytes();
+    assert_ne!(after[0], before[0]);
+    assert_eq!(after[1..], before[1..]);
+    let after_scene = me_scene::capture_scene_document(&mut editor.app.world, "");
+    assert_eq!(editor.undo_len(), history + 1);
+    assert_eq!(nested_colors(&editor), [RED, YELLOW, YELLOW, YELLOW]);
+    assert!(editor.node(121).overridden_fields.contains(NESTED_COLOR));
+    assert!(editor.node(131).overridden_fields.contains("ui_image.raycast_target"));
+    for id in [200, 221, 231] { assert!(editor.node(id).overridden_fields.is_empty()); }
+    assert_eq!([100, 120, 130, 200, 220, 230].map(|id| editor.app.world.get::<me_scene::RectTransform>(editor.entity(id)).unwrap().anchored_position), placements);
+    for (image, control) in [(121, 122), (131, 132), (221, 222), (231, 232)] {
+        assert_eq!(editor.app.world.get::<me_scene::UiSlider>(editor.entity(control)).unwrap().target_graphic.target(), Some(editor.entity(image)));
+    }
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Apply Prefab Overrides"));
+    assert_eq!(file_bytes(), before);
+    assert_eq!(me_scene::capture_scene_document(&mut editor.app.world, ""), before_scene);
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    assert_eq!(file_bytes(), after);
+    assert_eq!(me_scene::capture_scene_document(&mut editor.app.world, ""), after_scene);
+}
+
+#[test]
+fn prefab_nested_apply_all_guards_confirmation_and_history_against_disk_edits() {
+    let mut editor = nested_inspector();
+    editor.field(231, NESTED_COLOR, &YELLOW);
+    let files = [NESTED_PARENT, NESTED_CHILD, NESTED_SCENE].map(|file| editor.project.asset(file));
+    let file_bytes = || files.each_ref().map(|path| fs::read(path).unwrap());
+    let history = editor.undo_len();
+    let before_scene = me_scene::capture_scene_document(&mut editor.app.world, "");
+    nested_apply_all(&mut editor);
+    for path in &files {
+        let mut external = fs::read(path).unwrap();
+        external.push(b'\n');
+        fs::write(path, &external).unwrap();
+        let changed = file_bytes();
+        confirm(&mut editor);
+        assert_eq!(file_bytes(), changed);
+        assert_eq!(editor.undo_len(), history);
+        assert_eq!(me_scene::capture_scene_document(&mut editor.app.world, ""), before_scene);
+        click(&mut editor, apply::REVIEW);
+    }
+    confirm(&mut editor);
+    assert_eq!(editor.undo_len(), history + 1);
+
+    let after = file_bytes();
+    let after_scene = me_scene::capture_scene_document(&mut editor.app.world, "");
+    let mut changed_child = after[1].clone();
+    changed_child.push(b'\n');
+    fs::write(&files[1], &changed_child).unwrap();
+    assert!(editor.state.undo(&mut editor.app).is_none());
+    assert_eq!(file_bytes(), [after[0].clone(), changed_child, after[2].clone()]);
+    assert_eq!(editor.undo_len(), history + 1);
+    assert_eq!(me_scene::capture_scene_document(&mut editor.app.world, ""), after_scene);
+    fs::write(&files[1], &after[1]).unwrap();
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Apply Prefab Overrides"));
+}
+
+#[test]
+fn prefab_nested_apply_all_blocks_component_removal_that_would_drop_a_sibling_override() {
+    let mut editor = nested_inspector();
+    editor.field(121, NESTED_COLOR, &RED);
+    let entity_bits = editor.entity(221).to_bits();
+    editor.state.commit_tx(&mut editor.app, TransactionBatch { label: "Remove Image".into(), ops: vec![
+        SceneOp::SetPrefabField { entity_bits, field_key: "ui_image".into(), value: None },
+    ] }).unwrap();
+    let parent = editor.project.asset(NESTED_PARENT);
+    let original = fs::read(&parent).unwrap();
+    let history = editor.undo_len();
+    nested_apply_all(&mut editor);
+    let session = editor.state.prefab_ui.apply.session.as_ref().unwrap();
+    assert!(matches!(&session.phase, apply::Phase::Review(reason) if reason.contains("would overwrite local override ui_image.color")));
+    assert!(session.preview.is_none());
+    assert_eq!(fs::read(parent).unwrap(), original);
+    assert_eq!(editor.undo_len(), history);
+    assert_eq!(editor.app.world.get::<me_scene::UiImage>(editor.entity(121)).unwrap().color, RED);
 }
 
 #[test]

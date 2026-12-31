@@ -1,9 +1,10 @@
-//! Live memory counters from the renderer and audio engine.
+//! Live memory counters from the renderer, audio engine and script runtimes.
 
 use crate::{gpu_profiler_ui::View, kit, theme_ext::pk};
 use me_app::App;
 use me_render::{SceneRenderer, sprite_assets::SpriteMemoryStats};
 use me_ui::{FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
+use std::borrow::Cow;
 
 const HEADER_H: f32 = 24.0;
 const ROW_H: f32 = 22.0;
@@ -16,7 +17,10 @@ pub(crate) struct Sample {
     pub(crate) render_textures: (u64, usize, usize),
     pub(crate) audio: Option<me_audio::AudioStats>,
     pub(crate) assets: Option<me_asset::AssetServerStats>,
+    pub(crate) quickjs: Option<me_script::QuickJsMemorySample>,
 }
+
+enum Metric { Bytes(Option<u64>), Count(Option<u64>) }
 
 pub(crate) fn sample_visible(state: &mut crate::state::EditorState, app: &App, renderer: &SceneRenderer) {
     if state.tools.gpu_profiler.memory_tab && crate::dock_host::panel_visible(state, "profiler") {
@@ -26,6 +30,12 @@ pub(crate) fn sample_visible(state: &mut crate::state::EditorState, app: &App, r
             render_textures: renderer.render_texture_pool_memory(),
             audio: app.world.get_non_send::<me_audio::AudioEngine>().map(me_audio::AudioEngine::stats),
             assets: crate::state::audio::production::residency_stats(app),
+            #[cfg(not(target_arch = "wasm32"))]
+            quickjs: Some(if state.is_playing {
+                app.world.get_non_send::<me_script::ScriptHost>().map_or_else(Default::default, |host| host.sample_quickjs_memory(std::time::Instant::now()))
+            } else { Default::default() }),
+            #[cfg(target_arch = "wasm32")]
+            quickjs: None,
         });
     }
 }
@@ -38,6 +48,7 @@ pub(super) fn bytes(value: u64) -> String {
 }
 
 pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, view: &View, width: f32, height: f32) {
+    use Metric::{Bytes, Count};
     let body = tree.spawn("ProfMemoryBody", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(width), height: Some(height), gap: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default()
     });
@@ -45,23 +56,26 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, view: &View, width: f32
     let sample = view.memory_sample;
     let audio = sample.and_then(|sample| sample.audio);
     let assets = sample.and_then(|sample| sample.assets);
-    let measured = |value: Option<u64>| value.map_or_else(|| NO_SAMPLE.into(), bytes);
-    let count = |value: Option<usize>| value.map_or_else(|| NO_SAMPLE.into(), |value| value.to_string());
+    let quickjs = sample.and_then(|sample| sample.quickjs);
     let rows = [
-        ("Mesh", "Tracked mesh VRAM", measured(sample.map(|sample| sample.mesh_bytes))),
-        ("SpriteBytes", "Sprite known payload", measured(sample.map(|sample| sample.sprite.known_payload_bytes))),
-        ("SpriteSlots", "Sprite resident slots", count(sample.map(|sample| sample.sprite.resident_slots))),
-        ("SpriteUnknown", "Sprite slots of unknown size", count(sample.map(|sample| sample.sprite.unknown_payload_slots))),
-        ("RtBytes", "RenderTexture backing (est.)", measured(sample.map(|sample| sample.render_textures.0))),
-        ("RtActive", "RenderTexture active targets", count(sample.map(|sample| sample.render_textures.1))),
-        ("RtReserved", "RenderTexture reserved slots", count(sample.map(|sample| sample.render_textures.2))),
-        ("AudioPcm", "Audio PCM cache", measured(audio.map(|stats| stats.cached_bytes as u64))),
-        ("AudioCompressed", "Audio compressed cache", measured(audio.map(|stats| stats.compressed_cached_bytes as u64))),
-        ("AudioRing", "Audio stream rings", measured(audio.map(|stats| stats.stream_ring_allocated_bytes as u64))),
-        ("AudioReserved", "Audio stream pool reserve", measured(audio.map(|stats| stats.stream_pool_reserved_bytes as u64))),
-        ("AssetSlots", "Audio asset slots", count(assets.map(|stats| stats.resident_slots))),
-        ("AssetLeases", "Audio asset leases", count(assets.map(|stats| stats.live_leases))),
-        ("AssetServer", "Audio metadata payload", measured(assets.map(|stats| stats.resident_payload_bytes as u64))),
+        ("Mesh", "Tracked mesh VRAM", Bytes(sample.map(|sample| sample.mesh_bytes))),
+        ("SpriteBytes", "Sprite known payload", Bytes(sample.map(|sample| sample.sprite.known_payload_bytes))),
+        ("SpriteSlots", "Sprite resident slots", Count(sample.map(|sample| sample.sprite.resident_slots as u64))),
+        ("SpriteUnknown", "Sprite slots of unknown size", Count(sample.map(|sample| sample.sprite.unknown_payload_slots as u64))),
+        ("RtBytes", "RenderTexture backing (est.)", Bytes(sample.map(|sample| sample.render_textures.0))),
+        ("RtActive", "RenderTexture active targets", Count(sample.map(|sample| sample.render_textures.1 as u64))),
+        ("RtReserved", "RenderTexture reserved slots", Count(sample.map(|sample| sample.render_textures.2 as u64))),
+        ("AudioPcm", "Audio PCM cache", Bytes(audio.map(|stats| stats.cached_bytes as u64))),
+        ("AudioCompressed", "Audio compressed cache", Bytes(audio.map(|stats| stats.compressed_cached_bytes as u64))),
+        ("AudioRing", "Audio stream rings", Bytes(audio.map(|stats| stats.stream_ring_allocated_bytes as u64))),
+        ("AudioReserved", "Audio stream pool reserve", Bytes(audio.map(|stats| stats.stream_pool_reserved_bytes as u64))),
+        ("AssetSlots", "Audio asset slots", Count(assets.map(|stats| stats.resident_slots as u64))),
+        ("AssetLeases", "Audio asset leases", Count(assets.map(|stats| stats.live_leases as u64))),
+        ("AssetServer", "Audio metadata payload", Bytes(assets.map(|stats| stats.resident_payload_bytes as u64))),
+        ("QuickJsRuntimes", "QuickJS runtimes", Count(quickjs.map(|stats| stats.runtime_count as u64))),
+        ("QuickJsAllocated", "QuickJS tracked bytes", Bytes(quickjs.map(|stats| stats.allocated_bytes))),
+        ("QuickJsPeak", "QuickJS observed peak", Bytes(quickjs.map(|stats| stats.peak_allocated_bytes))),
+        ("QuickJsObjects", "QuickJS objects", Count(quickjs.map(|stats| stats.object_count))),
     ];
     let visible = ((height - HEADER_H) / ROW_H).floor().max(0.0) as usize;
     let limit = rows.len().saturating_sub(visible);
@@ -79,7 +93,12 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, view: &View, width: f32
         tree.add_child(header, index);
     }
     let value_w = (width * 0.32).clamp(48.0, 126.0);
-    for (index, (id, label, value)) in rows.into_iter().enumerate().skip(first).take(visible) {
+    for (index, (id, label, metric)) in rows.into_iter().enumerate().skip(first).take(visible) {
+        let value = match metric {
+            Bytes(Some(value)) => Cow::Owned(bytes(value)),
+            Count(Some(value)) => Cow::Owned(value.to_string()),
+            _ => Cow::Borrowed(NO_SAMPLE),
+        };
         let row = kit::row(tree, format!("ProfMemory::{id}"), ROW_H, 8.0, [8.0, 8.0]);
         tree.set_style(row, UiStyle { fill_color: if index % 2 == 0 { pk::EDITOR } else { pk::SUB_BAR }, ..tree.get(row).unwrap().style });
         tree.add_child(body, row);

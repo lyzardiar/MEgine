@@ -160,10 +160,10 @@ impl EditorInputController {
         }
         if self.press_graph(&name, button, dbl, state, app) { return; }
         if crate::script_debug_ui::jump_command(state, &name, dbl && self.modifiers.alt_key()) || crate::inspector_panel::script_input::press(state, app, &name, self.cursor_px, dbl) { return; }
-        if matches!(name.as_str(), "Timeline2dRuler" | "Tl2dEventLane") || ["Tl2dEventMarker_", "Tl2dStepKey_", "Tl2dDiamond_", "Tl2dBoneKey_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
+        if matches!(name.as_str(), "Timeline2dRuler" | "Tl2dEventLane") || ["Tl2dEventMarker_", "Tl2dStepKey_", "Tl2dDiamond_", "Tl2dBoneKey_", "Tl2dCurveKey_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
             state.close_menus();
             state.focus_panel = FocusPanel::Timeline;
-            self.active_drag = crate::timeline_2d_actions::begin_pointer(&name, tree, self.cursor_px[0], dbl, state, app).map(ActiveDrag::Timeline2d);
+            self.active_drag = crate::timeline_2d_actions::begin_pointer(&name, tree, self.cursor_px, dbl, state, app).map(ActiveDrag::Timeline2d);
             return;
         }
         if name.starts_with("Btn_Tl2d") || name.starts_with("Tl2d") || name.starts_with("Input_Tl2d") || name.starts_with("Pick_Tl2dEvent") || name == "Seg_Tl2dWrapMode" || name == "Timeline2dRoot" {
@@ -266,6 +266,10 @@ impl EditorInputController {
             if deferred_script_click.is_some() { state.close_menus(); }
             if preserve_inspector { return; }
         }
+        if let Some(field) = name.strip_prefix("Scrub_").filter(|field| crate::timeline_curves::is_number_field(field)) {
+            crate::timeline_curves::focus_number(state, app, field);
+            return;
+        }
         if let Some(kind) = crate::insp_widgets::number_control(&name) {
             if crate::inspector_actions::light3d::shadow_number(kind).is_some() {
                 if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
@@ -319,21 +323,44 @@ impl EditorInputController {
             return;
         }
 
-        if let Some(rest) = name.strip_prefix("TlKey_")
-            && let Some((tr_s, idx_s)) = rest.split_once('_')
-            && let (Ok(track), Ok(idx)) = (tr_s.parse::<u8>(), idx_s.parse::<usize>())
-        {
-            state.close_menus();
-            state.focus_panel = FocusPanel::Timeline;
-            let key = crate::tool_state::SelectedKeyframe::read(state, app, track, idx);
-            state.tools.tl_selected_key = key;
-            state.tools.tl_preview = None;
-            if let Some(key) = key && !state.is_playing && !state.locked_entities.contains(&key.owner.to_bits())
-                && let Some(lr) = find_named_rect(tree, &format!("TlLane_{track}"))
-            {
-                crate::legacy_animation::begin_timeline_drag(state, app, "Move Timeline key");
-                self.active_drag = Some(ActiveDrag::TimelineKey { key, start_x: self.cursor_px[0], lane_w: lr.width });
+        if name.starts_with(crate::timeline_curves::TANGENT_HANDLE) {
+            if button == MouseButton::Left {
+                state.close_menus();
+                self.active_drag = crate::timeline_curves::TangentDrag::begin(&name, tree, self.cursor_px, state, app).map(ActiveDrag::TimelineTangent);
             }
+            return;
+        }
+        let toggle_key = self.modifiers.control_key() || self.modifiers.super_key();
+        if button == MouseButton::Left && let Some((key, axis)) = crate::timeline_curves::select_handle(&name, state, app, toggle_key) {
+            state.close_menus();
+            if let Some(key) = key {
+                let group = state.tools.tl_selected_keys.len() > 1;
+                if !group { state.tools.tl_preview = None; }
+                if !state.is_playing && !state.locked_entities.contains(&key.owner.to_bits())
+                    && let Some(lane) = find_named_rect(tree, &format!("TlLane_{}", key.track))
+                {
+                    if group {
+                        if !crate::legacy_animation::start_group_drag(state, app) { return; }
+                    } else {
+                        let label = if axis.is_some() { "Edit Timeline curve key" } else { "Move Timeline key" };
+                        crate::legacy_animation::begin_timeline_drag(state, app, label);
+                    }
+                    let channel = axis.and_then(|axis| {
+                        let timeline = app.world.get::<me_anim::TimelinePlayer>(key.owner)?;
+                        let range = crate::timeline_curves::bounds(timeline, key.track);
+                        crate::legacy_animation::set_curve_range(state, range);
+                        Some((axis, (range.1 - range.0) / f64::from((lane.height - 10.0).max(1.0))))
+                    });
+                    self.active_drag = Some(ActiveDrag::TimelineKey { key, start: self.cursor_px, lane_w: lane.width, channel, group });
+                }
+            }
+            return;
+        }
+        if button == MouseButton::Left && no_popup && self.active_drag.is_none()
+            && let Some(marquee) = crate::timeline_panel::selection::Marquee::begin(tree, state, app, self.cursor_px, toggle_key)
+        {
+            crate::legacy_animation::start_marquee(state, marquee);
+            self.active_drag = Some(ActiveDrag::TimelineMarquee);
             return;
         }
         if self.press_legacy_anim_state(&name, state, app, renderer.as_deref_mut()) { return; }
@@ -468,7 +495,7 @@ impl EditorInputController {
             && crate::viewport_tabs::canvas_warnings::routes_in_menu(&name);
         let keep_canvas_mode = name == crate::canvas_binding_ui::MODE_PICKER && state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(name.as_str());
         let keep_mask_picker = crate::inspector_2d::inspector_ui_mask_actions::keep_sprite_picker(state, &name);
-        if !hierarchy_create && !keep_mask_picker && !keep_canvas_warning && !keep_audio_menu && !keep_canvas_mode && !crate::inspector_tilemap::keep_picker(state, &name) && !crate::inspector_skin2d::swap::keep_picker(state, &name) && !crate::inspector_2d::text_overflow::keep_picker(state, &name) && !crate::inspector_canvas_sprite_swap::keep_picker(state, &name) && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) { state.close_menus(); }
+        if !hierarchy_create && !keep_mask_picker && !keep_canvas_warning && !keep_audio_menu && !keep_canvas_mode && !crate::inspector_particle_3d::keep_shared_picker(state, &name) && !crate::inspector_tilemap::keep_picker(state, &name) && !crate::inspector_skin2d::swap::keep_picker(state, &name) && !crate::inspector_2d::text_overflow::keep_picker(state, &name) && !crate::inspector_canvas_sprite_swap::keep_picker(state, &name) && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) && !crate::texture_inspector::keep_picker(state, &name) { state.close_menus(); }
         let handled = handle_unity_command(&name, state, app, renderer.as_deref_mut());
         if hierarchy_create && state.open_menu == OpenMenu::HierContext { state.close_menus(); }
         if handled {

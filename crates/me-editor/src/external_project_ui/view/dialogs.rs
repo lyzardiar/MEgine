@@ -22,7 +22,7 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
     let extra_error_h = native_error_lines.len().saturating_sub(1) as f32 * WRAPPED_ERROR_STEP;
     let height_modal = match dialog {
         Dialog::Pending if ui.ui().opening_creator() => 230.0,
-        Dialog::Settings if ui.ui().preferences.tab == preferences::Tab::Copilot => 432.0,
+        Dialog::Settings if matches!(ui.ui().preferences.tab, preferences::Tab::Copilot | preferences::Tab::Shortcuts) => 432.0,
         Dialog::Folder(Folder::Native) if native_hint.is_some() => 244.0 + extra_error_h,
         Dialog::Folder(Folder::Native) => 184.0 + extra_error_h,
         Dialog::Settings => 328.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
@@ -216,12 +216,18 @@ fn settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32) {
             ui.label(panel, "PrefAutoHelp", "Autosave writes a recovery snapshot while a scene has unsaved changes.", [13.0, 156.0, width - 26.0, ROW], pk::TEXT, 12.0);
         }
         Tab::Shortcuts => {
-            for (i, (shortcut, id, label)) in Shortcut::ALL.into_iter().enumerate() {
+            let page = ui.ui().preferences.shortcut_page;
+            let size = preferences::SHORTCUT_PAGE_SIZE;
+            let pages = Shortcut::ALL.len().div_ceil(size);
+            for (i, entry) in Shortcut::ALL.iter().skip(page * size).take(size).enumerate() {
                 let prefs = &ui.ui().preferences;
-                let chord = if prefs.capture.is_some_and(|capture| capture as usize == shortcut as usize) { "Press keys…".into() } else { prefs.shortcut_label(shortcut) };
-                setting_button(ui, panel, width, 82.0 + i as f32 * 36.0, id, label, chord);
+                let chord = if prefs.capture == Some(entry.action) { "Press keys…".into() } else { prefs.shortcut_label(entry.action) };
+                setting_button(ui, panel, width, 82.0 + i as f32 * 34.0, entry.setting, entry.label, chord);
             }
-            ui.label(panel, "PrefShortcutHelp", "Use Ctrl+Shift with a letter. Backspace restores the default.", [13.0, 190.0, width - 26.0, ROW], pk::TEXT, 12.0);
+            if page > 0 { ui.button(panel, "PrefShortcutPrev", "Previous", [13.0, 293.0, 84.0, 26.0], false); }
+            if page + 1 < pages { ui.button(panel, "PrefShortcutNext", "Next", [103.0, 293.0, 74.0, 26.0], false); }
+            ui.label(panel, "PrefShortcutPage", &format!("{} / {pages}", page + 1), [187.0, 293.0, 86.0, ROW], pk::TEXT, 12.0);
+            ui.label(panel, "PrefShortcutHelp", "Ctrl+Shift[+Alt] + letter. Backspace restores the default.", [13.0, 324.0, width - 26.0, ROW], pk::TEXT, 12.0);
         }
         Tab::Copilot => copilot_settings(ui, panel, width),
     }

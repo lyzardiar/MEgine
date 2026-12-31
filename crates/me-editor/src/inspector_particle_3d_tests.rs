@@ -6,6 +6,9 @@ use me_ui::{UiStyle, WidgetKind};
 use me_vfx::{ParticleColorKey, ParticleSizeKey};
 use std::{fs, path::{Path, PathBuf}};
 
+#[path = "inspector_particle_3d/tests/multiedit.rs"]
+mod multiedit;
+
 struct Editor { app: App, state: EditorState, input: EditorInputController }
 
 impl Editor {

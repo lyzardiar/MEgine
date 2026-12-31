@@ -1,5 +1,6 @@
 //! Transform tracks, isolated preview transport and keyframe editing.
 pub(crate) mod preview;
+pub(crate) mod selection;
 mod multi;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,15 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 const BAR_H: f32 = 30.0;
 pub(crate) fn header_width(w: f32) -> f32 { (w * 0.34).clamp(108.0, 212.0) }
+
+fn duration(app: &App, tl: &TimelinePlayer, group: Option<&preview::Preview>) -> f32 {
+    group.map_or_else(|| tl.duration.max(0.5), |p| p.duration(app))
+}
+
+pub(crate) fn view_duration(state: &EditorState, app: &App, tl: &TimelinePlayer) -> f32 {
+    let preview = preview::active(state, app);
+    duration(app, tl, preview.as_ref().filter(|p| p.group.is_some()))
+}
 
 pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     if crate::timeline_2d_actions::uses_panel(state, app) { return crate::timeline_2d_panel::build(tree, app, state, w, h); }
@@ -55,7 +65,7 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
 
     let preview = preview::active(state, app);
     let multi = preview.as_ref().filter(|p| p.group.is_some());
-    let dur = multi.map_or_else(|| tl.duration.max(0.5), |p| p.duration(app));
+    let dur = duration(app, tl, multi);
     let (time, playing) = crate::legacy_animation::preview_clock(state, e, tl);
     let frac = (time / dur).clamp(0.0, 1.0);
     let rec = multi.is_none() && state.tools.tl_auto_key;
@@ -153,9 +163,13 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     tree.add_child(root, rl2);
 
     // 3. Body: Dopesheet OR Multi-Channel Curve Editor
-    let body_h = (h - if split { 2.0 * BAR_H } else { BAR_H } - 26.0 - 28.0 - 3.0).max(45.0);
-    if state.tools.tl_view == TimelineViewMode::Curves {
-        build_curves_view(tree, root, state, tl, dur, frac, w, body_h, lane_w);
+    let curves = state.tools.tl_view == TimelineViewMode::Curves;
+    let key_controls = curves && state.tools.tl_curve_track != 1 && !state.is_playing && !state.locked_entities.contains(&e.to_bits());
+    let separate_modes = key_controls && w < 490.0;
+    let controls_h = if separate_modes { 48.0 } else if key_controls { 24.0 } else { 0.0 };
+    let body_h = (h - if split { 2.0 * BAR_H } else { BAR_H } - 26.0 - 28.0 - controls_h - 3.0).max(if separate_modes { 40.0 } else { 45.0 });
+    if curves {
+        build_curves_view(tree, root, app, state, tl, dur, frac, w, body_h, lane_w);
     } else {
         build_dopesheet_tracks(tree, root, state, tl, dur, frac, w, body_h, lane_w);
     }
@@ -177,8 +191,9 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         tree.add_child(foot, export);
     }
     if w >= 430.0 {
-        let selected = crate::legacy_animation::selected_key(state).filter(|key| key.matches(Some(e), tl));
-        let info = if let Some(key) = selected {
+        let keys = crate::legacy_animation::selected_keys(state);
+        let selected = keys.last().filter(|key| key.matches(Some(e), tl) && crate::timeline_curves::key_visible(key.time, tl.duration));
+        let info = if keys.len() > 1 { format!("{} keys selected", keys.len()) } else if let Some(key) = selected {
             let track = match key.track { 0 => "Position", 1 => "Rotation", _ => "Scale" };
             let mut text = format!("{track}  {:.3}s", key.time);
             if w >= 620.0 {
@@ -200,6 +215,13 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         tree.add_child(foot, st);
     }
     tree.add_child(root, foot);
+    if key_controls {
+        let row = kit::row(tree, "TimelineCurveValueRow", 24.0, 4.0, [8.0, 8.0]);
+        let modes = if separate_modes { kit::row(tree, "TimelineCurveModeRow", 24.0, 4.0, [8.0, 8.0]) } else { row };
+        crate::timeline_curves::key_controls(tree, state, row, modes, tl);
+        tree.add_child(root, row);
+        if separate_modes { tree.add_child(root, modes); }
+    }
     root
 }
 
@@ -290,21 +312,25 @@ fn build_dopesheet_tracks(
     let height = if state.tools.tl_expand_pos { 153.0 } else { 90.0 };
     let wrap = track_viewport(tree, parent, state, w, h, height);
     let hdr_w = header_width(w);
-    let pos_times: Vec<f32> = tl.translation_keys.iter().map(|(t, _)| *t).collect();
+    let pos_times = visible_times(&tl.translation_keys, tl.duration);
     build_track_row(tree, wrap, state, 0, "TlTrack_Pos", ic::MOVE, pk::PINK, "Position (XYZ)", &pos_times, dur, frac, lane_w, hdr_w, false, Some(state.tools.tl_expand_pos));
 
     if state.tools.tl_expand_pos {
         let cur_p = tl.evaluate_translation_at(frac * dur).unwrap_or_default();
         for (ax_lbl, col, val) in [("  Position.x", pk::AXIS_X, cur_p.x), ("  Position.y", pk::AXIS_Y, cur_p.y), ("  Position.z", pk::AXIS_Z, cur_p.z)] {
-            build_subchannel_row(tree, wrap, ax_lbl, col, val, &pos_times, dur, frac, lane_w, hdr_w);
+            build_subchannel_row(tree, wrap, state, ax_lbl, col, val, &pos_times, dur, frac, lane_w, hdr_w);
         }
     }
 
-    let rot_times: Vec<f32> = tl.rotation_keys.iter().map(|(t, _)| *t).collect();
+    let rot_times = visible_times(&tl.rotation_keys, tl.duration);
     build_track_row(tree, wrap, state, 1, "TlTrack_Rot", ic::ROTATE_3D, pk::INFO, "Rotation (Quat)", &rot_times, dur, frac, lane_w, hdr_w, true, None);
 
-    let scl_times: Vec<f32> = tl.scale_keys.iter().map(|(t, _)| *t).collect();
+    let scl_times = visible_times(&tl.scale_keys, tl.duration);
     build_track_row(tree, wrap, state, 2, "TlTrack_Scl", ic::SCALING, pk::OK, "Scale (XYZ)", &scl_times, dur, frac, lane_w, hdr_w, false, None);
+}
+
+fn visible_times<T>(keys: &[(f32, T)], duration: f32) -> Vec<(usize, f32)> {
+    keys.iter().enumerate().filter_map(|(i, (t, _))| crate::timeline_curves::key_visible(*t, duration).then_some((i, *t))).collect()
 }
 
 fn track_viewport(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, h: f32, height: f32) -> UiNodeId {
@@ -322,6 +348,7 @@ fn track_viewport(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f
         });
         tree.add_child(viewport, thumb);
     }
+    selection::draw(tree, viewport, state);
     tree.add_child(parent, viewport);
     wrap
 }
@@ -336,7 +363,7 @@ fn build_track_row(
     glyph: char,
     color: [f32; 4],
     label: &str,
-    times: &[f32],
+    times: &[(usize, f32)],
     dur: f32,
     playhead_frac: f32,
     lane_w: f32,
@@ -376,8 +403,8 @@ fn build_track_row(
         UiStyle { width: Some(lane_w), height: Some(row_h), flex_shrink: 0.0, ..Default::default() },
     );
     if times.len() >= 2 {
-        let first = (times.first().copied().unwrap_or(0.0) / dur).clamp(0.0, 1.0);
-        let last = (times.last().copied().unwrap_or(0.0) / dur).clamp(0.0, 1.0);
+        let first = (times[0].1 / dur).clamp(0.0, 1.0);
+        let last = (times[times.len() - 1].1 / dur).clamp(0.0, 1.0);
         let sx = first * lane_w;
         let sw = ((last - first) * lane_w).max(4.0);
         let span = tree.spawn(
@@ -387,9 +414,9 @@ fn build_track_row(
         );
         tree.add_child(lane, span);
     }
-    for (k, &kt) in times.iter().enumerate() {
+    for &(k, kt) in times {
         let key_id = format!("TlKey_{track_idx}_{k}");
-        let is_sel = crate::legacy_animation::selected_key(state).is_some_and(|key| Some(key.owner) == state.inspected_entity() && key.track == track_idx && key.index == k && key.time == kt);
+        let is_sel = crate::legacy_animation::selected_keys(state).iter().any(|key| Some(key.owner) == state.inspected_entity() && key.track == track_idx && key.index == k && key.time == kt);
         let kx = ((kt / dur).clamp(0.0, 1.0) * lane_w - 5.0).clamp(0.0, (lane_w - 10.0).max(0.0));
         let key = tree.spawn(
             key_id,
@@ -415,7 +442,7 @@ fn build_track_row(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_subchannel_row(tree: &mut UiTree, parent: UiNodeId, label: &str, color: [f32; 4], val: f32, times: &[f32], dur: f32, frac: f32, lane_w: f32, hdr_w: f32) {
+fn build_subchannel_row(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, label: &str, color: [f32; 4], val: f32, times: &[(usize, f32)], dur: f32, frac: f32, lane_w: f32, hdr_w: f32) {
     let row_h = 21.0f32;
     let id = format!("TlSub_{label}");
     let row = kit::row(tree, &id, row_h, 0.0, [0.0, 0.0]);
@@ -432,9 +459,10 @@ fn build_subchannel_row(tree: &mut UiTree, parent: UiNodeId, label: &str, color:
     tree.add_child(row, ssep);
     tree.add_child(row, spad);
     let lane = tree.spawn(format!("{id}::ln"), WidgetKind::Panel, UiStyle { width: Some(lane_w), height: Some(row_h), flex_shrink: 0.0, ..Default::default() });
-    for (k, &kt) in times.iter().enumerate() {
+    for &(k, kt) in times {
         let kx = ((kt / dur).clamp(0.0, 1.0) * lane_w - 3.0).clamp(0.0, (lane_w - 6.0).max(0.0));
-        let d = tree.spawn(format!("TlKey_0_{k}::{}", label.trim()), WidgetKind::Panel, UiStyle { width: Some(6.0), height: Some(6.0), corner_radius: 3.0, fill_color: color, absolute_pos: Some([kx, 7.5]), ..Default::default() });
+        let selected = crate::legacy_animation::selected_keys(state).iter().any(|key| Some(key.owner) == state.inspected_entity() && key.track == 0 && key.index == k && key.time == kt);
+        let d = tree.spawn(format!("TlKey_0_{k}::{}", label.trim()), WidgetKind::Panel, UiStyle { width: Some(6.0), height: Some(6.0), corner_radius: 3.0, fill_color: if selected { pk::WARN } else { color }, absolute_pos: Some([kx, 7.5]), ..Default::default() });
         tree.add_child(lane, d);
     }
     let px = (frac * lane_w).clamp(0.0, (lane_w - 2.0).max(0.0));

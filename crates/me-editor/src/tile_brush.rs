@@ -10,7 +10,7 @@ use me_ecs::{Entity, ParentEntity, WorldTransform};
 use me_render::tile_assets::{ReadyTile, TileAssetState, TileAssets};
 use me_scene::{SceneOp, TransactionBatch};
 use me_ui::{UiRect, UiTree};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,17 +18,25 @@ use std::time::{Duration, Instant};
 pub(crate) mod overlay;
 #[path = "tile_brush_toolbar.rs"]
 pub(crate) mod toolbar;
+#[path = "tile_brush_pattern.rs"]
+mod pattern;
+use pattern::{Stamp, MAX_STAMP_CELLS};
+pub(crate) use pattern::StampTransform;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Mode { Paint, Erase, Pick, BoxFill }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Mode { #[default] Paint, Erase, Pick, BoxFill, Bucket, Copy, Stamp, Random }
 
 impl Mode {
-    pub(crate) const ALL: [Self; 4] = [Self::Paint, Self::Erase, Self::Pick, Self::BoxFill];
+    pub(crate) const ALL: [Self; 8] = [Self::Paint, Self::Erase, Self::Pick, Self::BoxFill, Self::Bucket, Self::Copy, Self::Stamp, Self::Random];
 
-    pub(crate) fn paints(self) -> bool { matches!(self, Self::Paint | Self::BoxFill) }
+    pub(crate) fn uses_tile(self) -> bool { matches!(self, Self::Paint | Self::BoxFill | Self::Bucket) }
+    pub(crate) fn uses_stamp(self) -> bool { matches!(self, Self::Stamp | Self::Random) }
 
     pub(crate) fn label(self) -> &'static str {
-        match self { Self::Paint => "Paint", Self::Erase => "Erase", Self::Pick => "Pick", Self::BoxFill => "Box Fill" }
+        match self {
+            Self::Paint => "Paint", Self::Erase => "Erase", Self::Pick => "Pick", Self::BoxFill => "Box Fill",
+            Self::Bucket => "Bucket", Self::Copy => "Copy", Self::Stamp => "Stamp", Self::Random => "Random",
+        }
     }
 }
 
@@ -49,74 +57,96 @@ struct StrokeLock {
     tile: Option<TileRef>,
     sample: Option<Arc<ReadyTile>>,
     rule_revision: Option<u64>,
+    stamp: Option<Arc<Stamp>>,
+    seed: u64,
 }
 
-// Keep live box previews and the resulting transaction bounded at extreme zoom levels.
-const MAX_BOX_CELLS: i64 = 16_384;
+const MAX_FILL_CELLS: usize = 16_384;
 
 struct Stroke {
     lock: StrokeLock,
     last: Option<CellCoord>,
-    box_anchor: Option<CellCoord>,
-    box_too_large: bool,
+    anchor: Option<CellCoord>,
+    error: Option<String>,
     cells: HashMap<CellCoord, TileCellEdit>,
-    chunks: HashSet<[i32; 2]>,
+    chunks: HashMap<[i32; 2], usize>,
     changed: usize,
 }
 
 impl Stroke {
     fn new(lock: StrokeLock) -> Self {
-        Self { lock, last: None, box_anchor: None, box_too_large: false, cells: HashMap::new(), chunks: HashSet::new(), changed: 0 }
+        Self { lock, last: None, anchor: None, error: None, cells: HashMap::new(), chunks: HashMap::new(), changed: 0 }
     }
 
     fn extend(&mut self, cell: Option<CellCoord>, tilemap: &Tilemap) {
         let Some(cell) = cell else { self.last = None; return; };
         let previous = self.last.replace(cell);
-        if self.lock.mode == Mode::BoxFill {
-            let anchor = *self.box_anchor.get_or_insert(cell);
+        let mode = self.lock.mode;
+        if mode == Mode::Bucket {
+            if self.anchor.is_none() {
+                self.anchor = Some(cell);
+                self.flood(cell, tilemap);
+            }
+        } else if matches!(mode, Mode::BoxFill | Mode::Copy) {
+            let anchor = *self.anchor.get_or_insert(cell);
             if previous == Some(cell) { return; }
             let (min_x, max_x) = (anchor.x.min(cell.x), anchor.x.max(cell.x));
             let (min_y, max_y) = (anchor.y.min(cell.y), anchor.y.max(cell.y));
-            self.box_too_large = i64::from(max_x - min_x + 1) * i64::from(max_y - min_y + 1) > MAX_BOX_CELLS;
-            if self.box_too_large { return; }
+            let limit = if mode == Mode::Copy { MAX_STAMP_CELLS } else { MAX_FILL_CELLS };
+            self.error = None;
+            if i64::from(max_x - min_x + 1) * i64::from(max_y - min_y + 1) > limit as i64 {
+                self.error = Some(format!("{} exceeds {limit} cells", mode.label()));
+                return;
+            }
             let mut previous = std::mem::take(&mut self.cells);
             self.chunks.clear();
             self.changed = 0;
             for y in min_y..=max_y {
                 for x in min_x..=max_x {
                     let coord = CellCoord::new(x, y);
-                    let edit = previous.remove(&coord).unwrap_or_else(|| self.edit(coord, tilemap));
+                    let edit = previous.remove(&coord).unwrap_or_else(|| {
+                        let before = tilemap.tile_at(coord).cloned();
+                        let after = if mode == Mode::Copy { before.clone() } else { self.lock.tile.clone() };
+                        TileCellEdit { coord, before, after }
+                    });
                     self.record(edit);
                 }
             }
+        } else if mode.uses_stamp() {
+            self.paint_pattern(previous, cell, tilemap);
         } else {
             self.lock.target.grid.layout().interpolate_stroke(previous.unwrap_or(cell), cell, |coord| {
                 if !self.cells.contains_key(&coord) {
-                    self.record(self.edit(coord, tilemap));
+                    self.record(TileCellEdit { coord, before: tilemap.tile_at(coord).cloned(), after: self.lock.tile.clone() });
                 }
             });
         }
     }
 
-    fn edit(&self, coord: CellCoord, tilemap: &Tilemap) -> TileCellEdit {
-        let after = if self.lock.mode.paints() { self.lock.tile.clone() } else { None };
-        TileCellEdit { coord, before: tilemap.tile_at(coord).cloned(), after }
-    }
-
     fn record(&mut self, edit: TileCellEdit) {
-        if edit.before != edit.after {
+        let coord = edit.coord;
+        let changed = edit.before != edit.after;
+        let was_changed = self.cells.insert(coord, edit).is_some_and(|old| old.before != old.after);
+        if was_changed == changed { return; }
+        let chunk = coord.split().expect("valid stroke coordinate").0;
+        if changed {
             self.changed += 1;
-            self.chunks.insert(edit.coord.split().expect("valid stroke coordinate").0);
+            *self.chunks.entry(chunk).or_default() += 1;
+        } else {
+            self.changed -= 1;
+            let count = self.chunks.get_mut(&chunk).expect("overlapping stamp");
+            *count -= 1;
+            if *count == 0 { self.chunks.remove(&chunk); }
         }
-        self.cells.insert(edit.coord, edit);
     }
 
     fn changes(&self) -> impl Iterator<Item = &TileCellEdit> {
-        self.cells.values().filter(|edit| !self.box_too_large && edit.before != edit.after)
+        self.cells.values().filter(|edit| self.error.is_none() && edit.before != edit.after)
     }
 
     fn status(&self) -> String {
-        if self.box_too_large { return format!("Box Fill exceeds {MAX_BOX_CELLS} cells"); }
+        if let Some(error) = &self.error { return error.clone(); }
+        if self.lock.mode == Mode::Copy { return format!("Copy · {} cells selected · release to capture", self.cells.len()); }
         format!("{} in progress · {} changed cells · {} chunks · Esc cancels", self.lock.mode.label(), self.changed, self.chunks.len())
     }
 }
@@ -125,6 +155,8 @@ impl Stroke {
 pub(crate) struct TileBrush {
     target: Option<Entity>,
     tile: Option<TileRef>,
+    stamp: Option<Arc<Stamp>>,
+    seed: u64,
     mode: Option<Mode>,
     pub(crate) menu_open: bool,
     generation: u64,
@@ -186,7 +218,7 @@ impl TileBrush {
     pub(crate) fn set_asset_state(&mut self, asset: Option<&TileAssetState>) {
         let ready = match asset { Some(TileAssetState::Ready(tile)) => Some(tile), _ => None };
         if self.sample.as_ref() == ready { return; }
-        if self.stroke.as_ref().is_some_and(|stroke| stroke.lock.mode.paints()) {
+        if self.stroke.as_ref().is_some_and(|stroke| stroke.lock.mode.uses_tile()) {
             self.cancel("Tile reference changed");
         }
         self.sample = ready.cloned();
@@ -210,6 +242,7 @@ impl TileBrush {
     pub(crate) fn replace_scene(&mut self) {
         if !self.captured() { self.clear_feedback(); }
         self.deactivate("Scene changed");
+        self.stamp = None;
         self.generation = self.generation.wrapping_add(1);
         self.set_target(None);
     }
@@ -257,13 +290,15 @@ impl TileBrush {
             text.push_str(&format!(" · Cell ({},{}) · Chunk ({x},{y})", cell.x, cell.y));
             let map = self.target.and_then(|layer| app.world.get::<Tilemap>(layer));
             let placed = map.and_then(|layer| layer.tile_at(cell));
-            let reference = if mode.paints() { self.tile() } else { placed };
+            let reference = if mode.uses_tile() { self.tile() } else { placed };
             if let Some(tile) = reference && let Some(readout) = crate::tile_anim_scene_preview::brush_readout(state, tile, cell, crate::tile_anim_scene_preview::view_clock(state, app, crate::state::ViewportTab::Scene)) {
                 text.push_str(&format!(" · {readout}"));
             }
             match mode {
-                Mode::Paint | Mode::BoxFill if self.tile.is_none() => text.push_str(" · Select a Tile to paint"),
-                Mode::Paint | Mode::BoxFill if !self.can_paint() => text.push_str(" · Tile reference unavailable"),
+                mode if mode.uses_tile() && self.tile.is_none() => text.push_str(" · Select a Tile to paint"),
+                mode if mode.uses_tile() && !self.can_paint() => text.push_str(" · Tile reference unavailable"),
+                Mode::Copy => text.push_str(" · Drag to copy a stamp"),
+                mode if mode.uses_stamp() => text.push_str(&format!(" · {} sampled tiles", self.stamp_size())),
                 Mode::Erase | Mode::Pick if placed.is_none() => text.push_str(" · Empty cell"),
                 Mode::Pick => if let Some(result) = self.scene_cell(app, state).and_then(|diagnostic| diagnostic.matched) {
                     text.push_str(&format!(" · {}", rules::summary(result)));
@@ -276,7 +311,12 @@ impl TileBrush {
     }
 
     fn lock(&self, target: Target, mode: Mode) -> StrokeLock {
-        StrokeLock { generation: self.generation, target, mode, tile: self.tile.clone(), sample: mode.paints().then(|| self.sample.clone()).flatten(), rule_revision: mode.paints().then_some(self.rule_revision).flatten() }
+        let selected = mode.uses_tile();
+        StrokeLock {
+            generation: self.generation, target, mode, tile: selected.then(|| self.tile.clone()).flatten(),
+            sample: selected.then(|| self.sample.clone()).flatten(), rule_revision: selected.then_some(self.rule_revision).flatten(),
+            stamp: mode.uses_stamp().then(|| self.stamp.clone()).flatten(), seed: self.seed,
+        }
     }
 }
 
@@ -386,7 +426,10 @@ pub(crate) fn press(state: &mut EditorState, app: &App, cursor: [f32; 2], rect: 
             }
             state.tile_brush.hover = Some(cell);
         }
-        Mode::Paint | Mode::BoxFill if !brush.can_paint() => {}
+        mode if mode.uses_tile() && !brush.can_paint() => {}
+        mode if mode.uses_stamp() && !brush.has_pattern(mode, target.grid.layout()) => {
+            brush.feedback = Some("Copy tiles from this grid layout first".into());
+        }
         _ => {
             let mut stroke = Stroke::new(brush.lock(target, mode));
             stroke.extend(Some(cell), tilemap);
@@ -399,16 +442,24 @@ pub(crate) fn press(state: &mut EditorState, app: &App, cursor: [f32; 2], rect: 
 pub(crate) fn release(state: &mut EditorState, app: &mut App) {
     validate(state, app);
     let Some(stroke) = state.tile_brush.stroke.take() else { return; };
-    if stroke.box_too_large {
-        state.tile_brush.feedback = Some(stroke.status());
+    if let Some(error) = stroke.error {
+        state.tile_brush.feedback = Some(error);
         return;
     }
     let entity = stroke.lock.target.layer;
+    let Some(map) = app.world.get::<Tilemap>(entity) else { return; };
+    if stroke.lock.mode == Mode::Bucket && stroke.boundary_changed(map) {
+        state.tile_brush.feedback = Some("Layer changed · paint again".into());
+        return;
+    }
     let mut edits: Vec<_> = stroke.cells.into_values().collect();
     edits.sort_unstable_by_key(|edit| (edit.coord.y, edit.coord.x));
-    let Some(map) = app.world.get::<Tilemap>(entity) else { return; };
     if map.validate_patch(&edits).is_err() {
         state.tile_brush.feedback = Some("Layer changed · paint again".into());
+        return;
+    }
+    if stroke.lock.mode == Mode::Copy {
+        pattern::copy(state, app, stroke.lock.target.grid.layout(), stroke.anchor.unwrap(), edits);
         return;
     }
     edits.retain(|edit| edit.before != edit.after);
@@ -418,12 +469,18 @@ pub(crate) fn release(state: &mut EditorState, app: &mut App) {
     }
     let (label, action) = match stroke.lock.mode {
         Mode::BoxFill => ("Box Fill Tiles", "Filled"),
+        Mode::Bucket => ("Bucket Fill Tiles", "Filled"),
+        Mode::Stamp => ("Stamp Tiles", "Stamped"),
+        Mode::Random => ("Random Paint Tiles", "Painted"),
         Mode::Erase => ("Erase Tiles", "Erased"),
         _ => ("Paint Tiles", "Painted"),
     };
     let summary = format!("{action} {} cells · {} chunks", edits.len(), stroke.chunks.len());
     let batch = TransactionBatch { label: label.into(), ops: vec![SceneOp::PatchTileCells { entity_bits: entity.to_bits(), edits }] };
-    state.tile_brush.feedback = Some(if state.commit_tx(app, batch).is_some() { summary } else { "Layer changed · paint again".into() });
+    state.tile_brush.feedback = Some(if state.commit_tx(app, batch).is_some() {
+        if stroke.lock.mode == Mode::Random { state.tile_brush.seed = state.tile_brush.seed.wrapping_add(1); }
+        summary
+    } else { "Layer changed · paint again".into() });
 }
 
 #[cfg(test)]

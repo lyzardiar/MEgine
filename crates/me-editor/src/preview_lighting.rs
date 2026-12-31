@@ -85,6 +85,10 @@ struct EnvironmentOverrides {
     dof: Option<me_render::DofSettings>,
     #[serde(skip_serializing_if = "Option::is_none")]
     motion_blur: Option<me_render::MotionBlurSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color_grading: Option<me_render::ColorGradingSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vignette: Option<me_render::VignetteSettings>,
 }
 
 impl EnvironmentOverrides {
@@ -102,6 +106,8 @@ impl EnvironmentOverrides {
         record_field(&mut self.ssao_radius, before.settings.ssao_radius, after.settings.ssao_radius);
         record_field(&mut self.dof, before.settings.dof, after.settings.dof);
         record_field(&mut self.motion_blur, before.settings.motion_blur, after.settings.motion_blur);
+        record_field(&mut self.color_grading, before.settings.color_grading, after.settings.color_grading);
+        record_field(&mut self.vignette, before.settings.vignette, after.settings.vignette);
     }
 
     fn apply(self, scene: PreviewEnvironment) -> PreviewEnvironment {
@@ -120,6 +126,8 @@ impl EnvironmentOverrides {
             ssao_radius: self.ssao_radius.unwrap_or(scene.settings.ssao_radius),
             dof: self.dof.unwrap_or(scene.settings.dof),
             motion_blur: self.motion_blur.unwrap_or(scene.settings.motion_blur),
+            color_grading: self.color_grading.unwrap_or(scene.settings.color_grading),
+            vignette: self.vignette.unwrap_or(scene.settings.vignette),
             ..scene.settings
         };
         PreviewEnvironment { settings, fog_alpha }
@@ -159,6 +167,8 @@ impl EnvironmentOverrides {
         ].into_iter().all(|(value, min, max)| value.is_none_or(|value| (min..=max).contains(&value)))
             && self.dof.is_none_or(|d| d.is_valid())
             && self.motion_blur.is_none_or(|m| m.is_valid())
+            && self.color_grading.is_none_or(|c| c.is_valid())
+            && self.vignette.is_none_or(|v| v.is_valid())
             && self.fog_color.is_none_or(|rgba| rgba.into_iter().all(|c| (0.0..=1.0).contains(&c)))
     }
 }
@@ -192,6 +202,8 @@ impl PreviewEnvironment {
                 ssao_radius: tools.ssao_radius,
                 dof: tools.dof,
                 motion_blur: tools.motion_blur,
+                color_grading: tools.color_grading,
+                vignette: tools.vignette,
                 ..state.preview_lighting.scene_environment.map_or_else(SceneEnvironment::default, |scene| scene.settings)
             },
             fog_alpha,
@@ -219,6 +231,8 @@ impl PreviewEnvironment {
         tools.ssao_radius = env.ssao_radius;
         tools.dof = env.dof;
         tools.motion_blur = env.motion_blur;
+        tools.color_grading = env.color_grading;
+        tools.vignette = env.vignette;
     }
 }
 
@@ -482,6 +496,8 @@ pub(crate) fn is_slider(id: &str) -> bool {
         | "Slider_BloomIntensity" | "Slider_BloomThreshold" | "Slider_SsaoRadius"
         | "Slider_DofFocus" | "Slider_DofAperture" | "Slider_DofMaxBlur"
         | "Slider_MotionBlurIntensity" | "Slider_MotionBlurSamples"
+        | "Slider_ColorTemp" | "Slider_ColorTint" | "Slider_ColorContrast" | "Slider_ColorSaturation"
+        | "Slider_VignetteIntensity" | "Slider_VignetteSmoothness" | "Slider_VignetteRoundness"
         | "Slider_UrpRenderScale" | "Slider_UrpCasSharp" | "Slider_UrpMipBias"
         | "Slider_UrpShadowDist" | "Slider_UrpShadowSoftness" | "Slider_UrpSsaoIntensity" | "Slider_UrpSsaoDirect")
 }
@@ -516,7 +532,11 @@ pub(crate) fn slider(state: &mut EditorState, app: &mut App, id: &str, t: f32) -
         "Slider_MotionBlurIntensity" => state.tools.motion_blur.intensity = t * 2.0,
         "Slider_MotionBlurSamples" => state.tools.motion_blur.sample_count = (2.0 + t * 14.0).round() as u32,
         "Slider_UrpShadowDist" => state.preview_lighting.shadow_distance_override = Some(t * MAX_SHADOW_DISTANCE),
-        _ => { crate::urp_settings::apply_urp_slider(id, t, app); }
+        _ => {
+            if !crate::lighting_panel::postfx_grading::apply_slider_to_tools(id, t, &mut state.tools) {
+                crate::urp_settings::apply_urp_slider(id, t, app);
+            }
+        }
     });
     true
 }
@@ -556,6 +576,11 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
         "LightSsaoToggle" => change(state, app, |state, _| state.tools.ssao_enabled = !state.tools.ssao_enabled),
         "LightDofToggle" => change(state, app, |state, _| state.tools.dof.enabled = !state.tools.dof.enabled),
         "LightMotionBlurToggle" => change(state, app, |state, _| state.tools.motion_blur.enabled = !state.tools.motion_blur.enabled),
+        "LightColorGradingToggle" | "ResetColorGradingBtn" | "LightVignetteToggle" | "ResetVignetteBtn" => {
+            change(state, app, |state, _| {
+                crate::lighting_panel::postfx_grading::handle_command_on_tools(id, &mut state.tools);
+            });
+        }
         "UseSceneEnvironment" => {
             if state.preview_lighting.pending.is_some() { return true; }
             let before = Snapshot::capture(state, app);

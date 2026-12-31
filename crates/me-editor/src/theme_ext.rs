@@ -156,6 +156,7 @@ pub enum CompKind {
     AspectRatioFitter,
     MeshFilter,
     MeshRenderer,
+    Decal,
     Material,
     DirectionalLight,
     PointLight,
@@ -201,6 +202,7 @@ impl CompKind {
             Self::AspectRatioFitter => "Aspect Ratio Fitter",
             Self::MeshFilter => "Mesh Filter",
             Self::MeshRenderer => "Mesh Renderer",
+            Self::Decal => "Decal Projector",
             Self::Material => "Material",
             Self::DirectionalLight => "Directional Light",
             Self::PointLight => "Point Light",
@@ -380,11 +382,14 @@ pub enum ActiveModal {
     AssetDelete,
     AssetReferences,
     AssetPackages,
+    AssetTransfer,
     SpriteDraftLeave,
+    QuickSearch,
     SceneOpen,
     SceneSaveAs,
     SceneRecovery,
     GameResolution,
+    GameSafeArea,
     LayoutProfiles,
     Extensions,
     SceneLeave,
@@ -393,6 +398,7 @@ pub enum ActiveModal {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SettingsCategory {
+    Player,
     InputActions,
     AudioMixer,
     TextFonts,

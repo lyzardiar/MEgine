@@ -16,6 +16,16 @@ pub(crate) fn scene_view(world: &mut World, state: &EditorState, slot: UiRect, t
     let viewport = CanvasViewport { window_slot: slot, target_size: target, dpi_scale: 1.0 };
     let game = AuthoritativeScene::get(world);
     let mut view = CanvasView::from_extracted(0, viewport, game, limit);
+    let mut game_slot = reference;
+    if let Some((size, ..)) = state.last_valid_game_slot.filter(|(_, target, _)| *target == reference.target_size) {
+        [game_slot.window_slot.width, game_slot.window_slot.height] = size;
+    }
+    let reference_view = crate::game_input::safe_area::apply(world, CanvasView::from(game_slot));
+    let insets = reference_view.safe_insets;
+    let sx = reference.window_slot.width / game_slot.window_slot.width;
+    let sy = reference.window_slot.height / game_slot.window_slot.height;
+    view.safe_insets = me_ui_bridge::SafeAreaInsets { left: insets.left * sx, top: insets.top * sy, right: insets.right * sx, bottom: insets.bottom * sy };
+    view.orientation = reference_view.orientation;
     view.world_preview = scene.frame_camera(target, limit);
     let overlay_camera = view.world_preview.map(|mut camera| {
         if state.scene_is_2d {

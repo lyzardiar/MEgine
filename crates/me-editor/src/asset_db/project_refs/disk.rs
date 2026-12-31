@@ -9,11 +9,11 @@ use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-const DOCUMENT_LIMIT: u64 = 16 * 1024 * 1024;
+pub(super) const DOCUMENT_LIMIT: u64 = 16 * 1024 * 1024;
 const META_LIMIT: u64 = 1024 * 1024;
-const BYTE_BUDGET: u64 = 384 * 1024 * 1024;
-const ENTRY_LIMIT: usize = 200_000;
-const PATH_BUDGET: usize = 48 * 1024 * 1024;
+pub(super) const BYTE_BUDGET: u64 = 384 * 1024 * 1024;
+pub(super) const ENTRY_LIMIT: usize = 200_000;
+pub(super) const PATH_BUDGET: usize = 48 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct Progress {
@@ -37,7 +37,7 @@ pub(super) struct Request {
 
 // The mount is joined to a canonical project root. Refuse any redirected
 // component, including a junction replaced between discovery and decoding.
-fn check(path: &Path, directory: bool) -> Result<u64, String> {
+pub(super) fn check(path: &Path, directory: bool) -> Result<u64, String> {
     let metadata = path.symlink_metadata().map_err(|e| e.to_string())?;
     if me_project::cache_paths::is_reparse_or_symlink(&metadata) || (if directory { !metadata.is_dir() } else { !metadata.is_file() })
         || path.canonicalize().map_err(|e| e.to_string())? != path
@@ -49,13 +49,18 @@ fn check(path: &Path, directory: bool) -> Result<u64, String> {
 
 fn reserve(path: &Path, limit: u64, remaining: &mut u64) -> Result<u64, String> {
     let size = check(path, false)?;
-    if size > limit { return Err(format!("{size} bytes exceeds the {limit} byte input limit")); }
-    if size > *remaining { *remaining = 0; return Err("Scan byte limit reached".into()); }
-    *remaining -= size;
+    reserve_size(size, limit, remaining)?;
     Ok(size)
 }
 
-fn read_document(path: &Path, remaining: &mut u64) -> Result<Vec<u8>, String> {
+pub(super) fn reserve_size(size: u64, limit: u64, remaining: &mut u64) -> Result<(), String> {
+    if size > limit { return Err(format!("{size} bytes exceeds the {limit} byte input limit")); }
+    if size > *remaining { *remaining = 0; return Err("Scan byte limit reached".into()); }
+    *remaining -= size;
+    Ok(())
+}
+
+pub(super) fn read_document(path: &Path, remaining: &mut u64) -> Result<Vec<u8>, String> {
     let size = reserve(path, DOCUMENT_LIMIT, remaining)?;
     let mut data = Vec::with_capacity(size as usize + 1);
     fs::File::open(path).and_then(|f| f.take(size + 1).read_to_end(&mut data)).map_err(|e| e.to_string())?;
@@ -63,13 +68,13 @@ fn read_document(path: &Path, remaining: &mut u64) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-fn relative(root: &Path, path: &Path) -> Option<String> {
+pub(super) fn relative(root: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).ok()?;
     let path = relative.to_str()?.replace('\\', "/");
     (path.len() <= 4096 && me_project::relative_path(Path::new(&path)).is_ok()).then_some(path)
 }
 
-fn identity(path: &Path, key: &str, remaining: &mut u64) -> Result<me_base::AssetGuid, String> {
+pub(super) fn identity(path: &Path, key: &str, remaining: &mut u64) -> Result<me_base::AssetGuid, String> {
     reserve(&AssetMeta::sidecar_path(path), META_LIMIT, remaining)?;
     let meta = AssetMeta::read(path, key, ImporterKind::Raw)
         .or_else(|_| AssetMeta::read(path, key, ImporterKind::Font))

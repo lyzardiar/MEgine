@@ -89,6 +89,7 @@ pub(super) fn prepare_paste(state: &mut EditorState, app: &App, target: &ScriptS
     let mut refreshed = false;
     for field in fields {
         let Some(declared) = schema.fields.iter().find(|decl| decl.name == field.name) else { continue };
+        if !script_actions::accepts_range(state, declared, &field.value) { return false; }
         if let Some(component) = declared.component_type && !script_actions::require_component_reference(state, app, component, &field.value) { return false; }
         let Some(expected) = declared.data_schema.as_deref() else { continue };
         if !refreshed {

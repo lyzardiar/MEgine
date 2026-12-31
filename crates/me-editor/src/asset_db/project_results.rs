@@ -40,13 +40,8 @@ impl Scope {
         }
     }
 
-    fn matching_names(
-        &self,
-        state: &EditorState,
-        candidates: &[usize],
-        query: &str,
-    ) -> Rc<[usize]> {
-        let folded = self.folded_names.get_or_init(|| {
+    fn matching(&self, state: &EditorState, candidates: &[usize], query: &Query<'_>) -> Rc<[usize]> {
+        let folded = (!query.names.is_empty()).then(|| self.folded_names.get_or_init(|| {
             self.indices
                 .iter()
                 .filter_map(|&index| {
@@ -58,18 +53,42 @@ impl Scope {
                     (lower != *name).then(|| (index, lower.into_boxed_str()))
                 })
                 .collect()
-        });
+        }));
         candidates
             .iter()
             .copied()
-            .filter(|index| {
-                folded
-                    .get(index)
-                    .map_or(state.asset_index[*index].name.as_str(), Box::as_ref)
-                    .contains(query)
+            .filter(|&index| {
+                let entry = &state.asset_index[index];
+                let name = folded.and_then(|map| map.get(&index)).map_or(entry.name.as_str(), Box::as_ref);
+                query.names.iter().all(|term| name.contains(*term))
+                    && (query.types.is_empty() || query.types.iter().any(|kind| query_type(state, index, entry, kind)))
+                    && query.labels.iter().all(|label| state.asset_refresh.labels.contains(index, label))
             })
             .collect()
     }
+}
+
+#[derive(Default)]
+struct Query<'a> {
+    names: Vec<&'a str>,
+    types: Vec<&'a str>,
+    labels: Vec<&'a str>,
+}
+
+impl<'a> Query<'a> {
+    fn parse(folded: &'a str) -> Self {
+        let mut query = Self::default();
+        for term in folded.split_whitespace() {
+            if let Some(kind) = term.strip_prefix("t:") { query.types.push(kind); }
+            else if let Some(label) = term.strip_prefix("l:") { query.labels.push(label); }
+            else { query.names.push(term); }
+        }
+        // Pure filename searches still match a literal phrase, including inner spaces.
+        if query.plain() { query.names = vec![folded]; }
+        query
+    }
+
+    fn plain(&self) -> bool { self.types.is_empty() && self.labels.is_empty() }
 }
 
 impl EditorState {
@@ -100,10 +119,12 @@ impl EditorState {
         {
             Rc::clone(&previous.indices)
         } else {
+            let query = Query::parse(&folded_query);
+            // Typing "t" -> "t:prefab" or "l:u" -> "l:ui" can widen the result.
             let candidates = previous
-                .filter(|previous| folded_query.starts_with(&previous.folded_query))
+                .filter(|previous| query.plain() && folded_query.starts_with(&previous.folded_query))
                 .map_or(scope.indices.as_ref(), |previous| previous.indices.as_ref());
-            scope.matching_names(self, candidates, &folded_query)
+            scope.matching(self, candidates, &query)
         };
         *results = Some(ProjectResults {
             scope,
@@ -165,7 +186,26 @@ impl Index<usize> for Items<'_> {
     }
 }
 
-fn scope_indices(state: &EditorState) -> Rc<[usize]> {
+fn query_type(state: &EditorState, index: usize, entry: &DiskAssetEntry, kind: &str) -> bool {
+    const PREFAB: &[u8] = b".prefab.ron";
+    let filter = match kind {
+        "folder" | "folders" => return entry.is_dir,
+        "prefab" | "prefabs" => return !entry.is_dir && (entry.ext == "prefab" || entry.name.as_bytes().last_chunk::<{ PREFAB.len() }>().is_some_and(|suffix| suffix.eq_ignore_ascii_case(PREFAB))),
+        "model" | "models" => AssetTypeFilter::Models,
+        "texture" | "textures" | "texture2d" => AssetTypeFilter::Textures,
+        "sprite" | "sprites" => AssetTypeFilter::Sprites,
+        "scene" | "scenes" => AssetTypeFilter::Scenes,
+        "material" | "materials" => AssetTypeFilter::Materials,
+        "script" | "scripts" => AssetTypeFilter::Scripts,
+        "font" | "fonts" => AssetTypeFilter::Fonts,
+        "localization" => AssetTypeFilter::Localization,
+        "audio" | "audioclip" => AssetTypeFilter::Audio,
+        _ => return !kind.is_empty() && !entry.is_dir && entry.ext == kind,
+    };
+    type_match(state, index, entry, filter)
+}
+
+fn type_match(state: &EditorState, index: usize, e: &DiskAssetEntry, filter: AssetTypeFilter) -> bool {
     let texture = |e: &DiskAssetEntry| matches!(
         e.ext.as_str(),
         "png" | "jpg" | "jpeg" | "webp" | "hdr" | "ktx2" | "dds" | "bmp" | "tga" | "exr"
@@ -179,19 +219,7 @@ fn scope_indices(state: &EditorState) -> Rc<[usize]> {
     let script = |e: &DiskAssetEntry| {
         me_asset::is_script_asset(&e.path) || matches!(e.ext.as_str(), "rs" | "wgsl")
     };
-    let fav_match = |e: &DiskAssetEntry| match state.project_favorite {
-        Some(AssetFavorite::AllModels) => matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
-        Some(AssetFavorite::AllTextures) => texture(e),
-        Some(AssetFavorite::AllScenes) => {
-            crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene"
-        }
-        Some(AssetFavorite::AllMaterials) => material(e),
-        Some(AssetFavorite::AllFonts) => crate::font_importer::supported(&e.ext),
-        Some(AssetFavorite::AllScripts) => script(e),
-        Some(AssetFavorite::AllAudio) => audio(e),
-        None => true,
-    };
-    let type_match = |index: usize, e: &DiskAssetEntry| match state.project_type_filter {
+    match filter {
         AssetTypeFilter::All => true,
         AssetTypeFilter::Models => {
             !e.is_dir && matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj")
@@ -212,19 +240,31 @@ fn scope_indices(state: &EditorState) -> Rc<[usize]> {
             !e.is_dir && crate::localization_actions::is_table(&e.path)
         }
         AssetTypeFilter::Audio => !e.is_dir && audio(e),
-    };
+    }
+}
+
+fn scope_indices(state: &EditorState) -> Rc<[usize]> {
+    let favorite = state.project_favorite.map(|favorite| match favorite {
+        AssetFavorite::AllModels => AssetTypeFilter::Models,
+        AssetFavorite::AllTextures => AssetTypeFilter::Textures,
+        AssetFavorite::AllScenes => AssetTypeFilter::Scenes,
+        AssetFavorite::AllMaterials => AssetTypeFilter::Materials,
+        AssetFavorite::AllFonts => AssetTypeFilter::Fonts,
+        AssetFavorite::AllScripts => AssetTypeFilter::Scripts,
+        AssetFavorite::AllAudio => AssetTypeFilter::Audio,
+    });
     state
         .asset_index
         .iter()
         .enumerate()
-        .filter(|(_, entry)| {
-            if state.project_favorite.is_some() {
-                !entry.is_dir && fav_match(entry)
+        .filter(|(index, entry)| {
+            if let Some(filter) = favorite {
+                type_match(state, *index, entry, filter)
             } else {
                 entry.path.starts_with(&state.current_dir)
             }
         })
-        .filter(|(index, entry)| type_match(*index, entry))
+        .filter(|(index, entry)| type_match(state, *index, entry, state.project_type_filter))
         .map(|(index, _)| index)
         .collect()
 }

@@ -3,7 +3,7 @@ mod events_ui;
 mod slice_picker;
 pub(crate) use slice_picker::{attach_picker, thumbnail, thumbnail_id, FIRST_THUMBNAIL, PICKER_THUMBNAIL};
 
-use crate::{inspector_anim2d::{CYAN, MAGENTA, button, field, short}, kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, timeline_2d_actions as tl};
+use crate::{inspector_anim2d::{CYAN, MAGENTA, button, field, short}, kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, timeline_2d_actions::{self as tl, curve}};
 use crate::timeline_2d_bones as bones;
 use me_anim::anim2d::{AnimationClip2D, Track2D, TrackProperty2D, TrackValue2D};
 use me_app::App;
@@ -114,7 +114,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         match row {
             Lane::Group(slot) => group(tree, content, app, state, slot, top, w, headers),
             Lane::Track(index, track) => track_row(tree, content, app, state, clip, index, track, [top, w, headers, lane]),
-            Lane::BoneChannel(track, id, group) => bones::channel(tree, content, state, clip, track, id, group, [top, w, headers, lane]),
+            Lane::BoneChannel(index, track, id, group) => bones::channel(tree, content, state, clip, index, track, id, group, [top, w, headers, lane]),
         }
     }
     let footer_y = (h - footer_h).max(y);
@@ -128,7 +128,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
 enum Lane<'a> {
     Group(u32),
     Track(usize, &'a Track2D),
-    BoneChannel(&'a Track2D, u32, usize),
+    BoneChannel(usize, &'a Track2D, u32, usize),
 }
 
 fn toolbar_actions(tree: &mut UiTree, state: &EditorState, top: UiNodeId, compact: bool) {
@@ -148,7 +148,7 @@ fn track_rows<'a>(state: &EditorState, app: &App, clip: &'a AnimationClip2D) -> 
         for (index, track) in clip.tracks.iter().enumerate().filter(|(_, track)| track.slot == slot && (!state.anim2d.curves || !is_step(track))) {
             rows.push(Lane::Track(index, track));
             if let TrackProperty2D::BonePose2D(id) = track.kind.property() && bones::expanded(state, slot, id) {
-                rows.extend((0..3).map(|group| Lane::BoneChannel(track, id, group)));
+                rows.extend((0..3).map(|group| Lane::BoneChannel(index, track, id, group)));
             }
         }
     }
@@ -230,8 +230,8 @@ fn track_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState
 fn keys(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, width: f32, is_selected: bool) {
     let ticks = track.kind.key_ticks();
     if state.anim2d.curves && !is_step(track) {
-        if matches!(track.kind.property(), TrackProperty2D::BonePose2D(_)) { bones::curves(tree, parent, clip, track, width, None); }
-        else { draw_curves(tree, parent, clip, track, width); }
+        let bone = matches!(track.kind.property(), TrackProperty2D::BonePose2D(_));
+        if draw_curves(tree, parent, state, clip, index, track, width, None, !bone) && !bone { return; }
     }
     for (i, &tick) in ticks.iter().enumerate() {
         let Some(value) = track.kind.sample_at_tick(f64::from(tick)) else { continue };
@@ -299,36 +299,57 @@ fn draw_ruler(tree: &mut UiTree, parent: UiNodeId, clip: &AnimationClip2D, width
     }
 }
 
-fn draw_curves(tree: &mut UiTree, parent: UiNodeId, clip: &AnimationClip2D, track: &Track2D, width: f32) {
-    let count = (width / 7.0).ceil().clamp(2.0, 120.0) as usize;
-    let mut points = Vec::with_capacity(count + 1);
-    for i in 0..=count {
-        let t = f64::from(clip.duration_ticks) * i as f64 / count as f64;
-        points.push(match track.kind.sample_at_tick(t) {
-            Some(TrackValue2D::Rgb(values) | TrackValue2D::LocalTranslation(values)) => (values, 3),
-            Some(TrackValue2D::Opacity(value) | TrackValue2D::ImageFillAmount(value)) => ([value, 0.0, 0.0], 1),
-            Some(TrackValue2D::AnchoredPosition([x, y])) => ([x, y, 0.0], 2),
-            _ => return,
-        });
-    }
-    let n = points[0].1;
-    for (channel, color) in [pk::AXIS_X, pk::AXIS_Y, pk::INFO].into_iter().take(n).enumerate() {
-        let (lo, hi) = if matches!(track.kind.property(), TrackProperty2D::AnchoredPosition | TrackProperty2D::LocalTranslation) {
-            points.iter().fold((0.0_f32, 1.0_f32), |(lo, hi), (v, _)| (lo.min(v[channel]), hi.max(v[channel])))
-        } else { (0.0, 1.0) };
-        let y = |value: f32| (1.0 - ((f64::from(value) - f64::from(lo)) / (f64::from(hi) - f64::from(lo))) as f32) * (ROW - 6.0) + 3.0;
-        for (i, pair) in points.windows(2).enumerate() {
-            let x = width * i as f32 / count as f32;
-            let [a, b] = [y(pair[0].0[channel]), y(pair[1].0[channel])];
-            block(tree, parent, &format!("Tl2dCurve::line_{channel}_{i}"), [x, a, width / count as f32, 1.0], color);
-            if (b - a).abs() > 0.5 { block(tree, parent, &format!("Tl2dCurve::joint_{channel}_{i}"), [x + width / count as f32, a.min(b), 1.0, (b - a).abs()], color); }
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_curves(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, clip: &AnimationClip2D, index: usize, track: &Track2D, width: f32, group: Option<usize>, handles: bool) -> bool {
+    let Some(plot) = curve::Plot::new(clip, track, width) else { return false };
+    let channels = match group { Some(0) => 0..2, Some(1) => 2..3, Some(2) => 3..5, _ => 0..plot.axes };
+    let ranges = std::array::from_fn::<_, 5, _>(|axis| if axis < plot.axes {
+        curve::range(state, index, axis).unwrap_or_else(|| plot.range(track, axis))
+    } else { [0.0, 1.0] });
+    let y = |axis: usize, value: f32| {
+        let [lo, hi] = ranges[axis];
+        let scale = ((f64::from(value) - lo) / (hi - lo)).clamp(0.0, 1.0) as f32;
+        3.0 + (1.0 - scale) * curve::AXIS_PIXELS
+    };
+    let colors = [pk::AXIS_X, pk::AXIS_Y, pk::INFO, pk::AXIS_X, pk::AXIS_Y];
+    let dx = width / (plot.points.len() - 1) as f32;
+    for axis in channels.clone() {
+        for (i, pair) in plot.points.windows(2).enumerate() {
+            let x = dx * i as f32;
+            let [a, b] = [y(axis, pair[0][axis]), y(axis, pair[1][axis])];
+            block(tree, parent, &format!("Tl2dCurve::line_{axis}_{i}"), [x, a, dx, 1.0], colors[axis]);
+            if (b - a).abs() > 0.5 { block(tree, parent, &format!("Tl2dCurve::joint_{axis}_{i}"), [x + dx, a.min(b), 1.0, (b - a).abs()], colors[axis]); }
         }
     }
+    if !handles { return true; }
+    let selected = curve::display_key(state).filter(|key| key.track == index).and_then(|key| key.tick);
+    let labels = match track.kind.property() {
+        TrackProperty2D::BonePose2D(_) => ["Position X", "Position Y", "Rotation Z", "Scale X", "Scale Y"],
+        TrackProperty2D::SpriteRgb | TrackProperty2D::ImageRgb | TrackProperty2D::TextRgb => ["Red", "Green", "Blue", "", ""],
+        _ if plot.axes == 1 => ["Value", "", "", "", ""],
+        _ => ["X", "Y", "Z", "", ""],
+    };
+    for tick in track.kind.key_ticks().into_iter().filter(|&tick| tick <= clip.duration_ticks) {
+        let Some((v, _)) = track.kind.sample_at_tick(f64::from(tick)).as_ref().and_then(curve::values) else { continue };
+        let ys = std::array::from_fn::<_, 5, _>(|axis| y(axis, plot.key_value(axis, v[axis], tick, clip.duration_ticks)));
+        let overlap = channels.clone().any(|a| channels.clone().any(|b| b > a && (ys[a] - ys[b]).abs() < 7.0));
+        let spread = if overlap { 8.0 * channels.len().saturating_sub(1) as f32 } else { 0.0 };
+        let left = (tick_x(clip, tick, width) - (7.0 + spread) * 0.5).clamp(0.0, (width - 7.0 - spread).max(0.0));
+        for axis in channels.clone() {
+            let x = left + if overlap { 8.0 * (axis - channels.start) as f32 } else { 0.0 };
+            let active = selected == Some(tick) && state.anim2d.curve_axis == Some(axis);
+            let id = format!("Tl2dCurveKey_{index}_{axis}_{tick}");
+            let node = block(tree, parent, &id, [x, ys[axis] - 3.0, 7.0, 7.0], if active { CYAN } else { colors[axis] });
+            tree.set_style(node, UiStyle { corner_radius: 3.5, border_width: if active { 2.0 } else { 1.0 }, border_color: pk::WHITE, ..tree.get(node).unwrap().style });
+            tree.get_mut(node).unwrap().accessible_label = Some(format!("{} · Tick {tick} · {}", labels[axis], v[axis]));
+        }
+    }
+    true
 }
 
 fn footer(tree: &mut UiTree, root: UiNodeId, state: &EditorState, clip: &AnimationClip2D, w: f32, y: f32, narrow: bool, read_only: bool) {
     let row = row(tree, root, "Tl2dKeyFooter", y, w);
-    let Some(key) = state.anim2d.selection else { return };
+    let Some(key) = curve::display_key(state) else { return };
     let Some(track) = clip.tracks.get(key.track) else { return };
     if let TrackProperty2D::BonePose2D(id) = track.kind.property() {
         if read_only { text(tree, row, "Tl2dKeyFooter::track", &format!("Slot {} · Bone #{id}", track.slot), pk::TEXT, None); return; }

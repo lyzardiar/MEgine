@@ -213,6 +213,7 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag!(UiMask, "Chk_UiMaskEnabled", "Enabled", me_scene::UiMask, UiMask.enabled),
     flag!(UiMask, "Chk_UiMaskShowGraphic", "Show Mask Graphic", me_scene::UiMask, UiMask.show_mask_graphic),
     flag!(MeshRenderer, "MrEnabledToggle", "Enabled", MeshRenderer, Mesh.enabled),
+    flag!(Decal, "MultiDecalEnabled", "Enabled", me_render::DecalProjector, Decal.enabled),
     flag!(MeshRenderer, "MrRecvShadowsToggle", "Receive Shadows", MeshRenderer, Mesh.receive_shadows),
     flag!(MeshRenderer, "MrDynOccToggle", "Dynamic Occlusion", MeshRenderer, Mesh.dynamic_occlusion),
     flag!(Material, "MatDoubleSidedToggle", "Double Sided", MeshRenderer, Mesh.double_sided),

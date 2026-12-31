@@ -167,7 +167,7 @@ impl EditorState {
 
     pub fn snap_angle_rad(&self, rad: f32, force_snap: bool) -> f32 {
         if self.snap_enabled || force_snap {
-            let step = 15.0f32.to_radians();
+            let step = self.snap_rotation_degrees.to_radians();
             (rad / step).round() * step
         } else {
             rad
@@ -175,10 +175,6 @@ impl EditorState {
     }
 
     pub(crate) fn select_scene_gizmo(&mut self, mode: me_render::GizmoMode, app: &mut App) {
-        use me_render::GizmoMode;
-        if matches!(mode, GizmoMode::Rotate | GizmoMode::Scale) && crate::gizmo_drag::block_multi_transform_tool(self) {
-            return;
-        }
         self.skin2d.brush.exit();
         crate::tile_palette::deactivate_tool(self, "Tool changed");
         self.set_rect_tool(false);
@@ -202,7 +198,6 @@ impl EditorState {
             self.set_rect_tool(false);
         }
         self.scene_is_2d = enabled;
-        self.apply_2d_multi_selection_gizmo();
     }
 
     pub(crate) fn set_camera_preset(&mut self, axis: Option<SceneAxisView>, app: &mut App) {

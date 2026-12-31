@@ -79,6 +79,10 @@ struct PendingRefresh { confirmed: PrefabApplyPreview, count: usize, reason: Str
 impl Session {
     pub(super) fn is_variant_revert(&self) -> bool { matches!(self.target, Target::Variant { .. }) }
 
+    pub(super) fn writes_nested_parent(&self) -> bool {
+        self.base.is_none() && self.preview.as_ref().is_some_and(|preview| !preview.nested_positions().is_empty())
+    }
+
     pub(super) fn title(&self) -> &'static str {
         match (self.is_variant_revert(), &self.scope) {
             (false, PrefabApplyScope::Field(_)) => "Apply Field",
@@ -172,7 +176,7 @@ fn has_changes(app: &App, entity: Entity, node: &PrefabInstanceNode, scope: &Pre
         PrefabApplyScope::MeshSection(section) => !node.overridden_fields.contains("mesh")
             && section.fields().iter().any(|&key| node.overridden_fields.contains(key)),
         PrefabApplyScope::Instance => super::members(app, node.instance_root).into_iter().any(|member| {
-            super::overrides(app, member).into_iter().any(|key| key != "name" || member != node.instance_root)
+            super::overrides(app, member).into_iter().any(|key| (key != "name" || member != node.instance_root) && !prefab_ops::nested_placement_locked(app, member, key))
         }),
     }
 }
@@ -196,21 +200,15 @@ fn scope_reason_inner(app: &App, state: &EditorState, entity: Entity, scope: &Pr
     if !state.is_playing && target_locked(app, state, entity, node.instance_root, scope) { return Some("Prefab target is locked"); }
     let reason = disabled(state, node, has_changes(app, entity, node, scope), check_source_file);
     if !super::resolved(node) || state.is_playing || pending_reason(state, node).is_some() || writing(state) { return reason; }
-    let nested_member = |entity| linked(app, entity).is_some_and(|member| {
-        super::registered_source(app, member).and_then(|source| source.nested.as_ref())
-            .is_some_and(|nested| nested.position_of(member.source_entity_id).is_some())
-    });
-    match scope {
-        PrefabApplyScope::Instance if super::members(app, node.instance_root).into_iter().any(|member| {
-            linked(app, member).is_some_and(|node| node.overridden_fields.iter().any(|key| !me_scene::prefab_diff::is_override_metadata(key))) && nested_member(member)
-        }) => Some("Apply a field or component on the nested member"),
-        PrefabApplyScope::Field(field) if prefab_ops::nested_placement_locked(app, entity, field.as_str()) => Some("Nested placement is locked in the scene"),
-        _ => reason,
+    if matches!(scope, PrefabApplyScope::Field(field) if prefab_ops::nested_placement_locked(app, entity, field.as_str())) {
+        return Some("Nested placement is locked in the scene");
     }
+    reason
 }
 
 fn preview(state: &EditorState, app: &mut App, session: &mut Session) -> Result<(), PrefabApplyError> {
     session.preview = None;
+    session.nested = None;
     let next = match &session.target {
         Target::Instance { owner, .. } => preview_prefab_apply(&mut app.world, &state.project_root, *owner, session.scope.clone()),
         Target::Variant { member, .. } => preview_prefab_variant_revert(&mut app.world, &state.project_root, &session.source, *member, session.scope.clone()),

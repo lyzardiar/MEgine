@@ -471,12 +471,17 @@ fn parse_pair(id: &str, prefix: &str) -> Option<(usize, u64)> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum PointerDrag {
     Keys { lane: UiRect, start: f32, key: Option<KeySelection>, revision: u64 },
+    Curve(curve::Drag),
     Event(events::MarkerDrag),
 }
 
-pub(crate) fn begin_pointer(name: &str, tree: &UiTree, x: f32, double: bool, state: &mut EditorState, app: &App) -> Option<PointerDrag> {
+pub(crate) fn begin_pointer(name: &str, tree: &UiTree, point: [f32; 2], double: bool, state: &mut EditorState, app: &App) -> Option<PointerDrag> {
     if state.is_playing { return None; }
     events::finish_input(state);
+    curve::cancel(state);
+    if name.starts_with("Tl2dCurveKey_") { return curve::begin(name, tree, point, state).map(PointerDrag::Curve); }
+    state.anim2d.curve_axis = None;
+    let [x, _] = point;
     if let Some(tick) = name.strip_prefix("Tl2dEventMarker_").and_then(|tick| tick.parse().ok()) {
         let lane = crate::workspace::find_rect(tree, "Tl2dEventLane")?;
         return events::begin_marker(state, tick, lane, x).map(PointerDrag::Event);
@@ -501,7 +506,7 @@ pub(crate) fn begin_pointer(name: &str, tree: &UiTree, x: f32, double: bool, sta
     let drag = PointerDrag::Keys { key, lane, start: x, revision };
     if key.is_none() {
         if name.starts_with("Tl2dLane_") { state.anim2d.clear_events(); }
-        move_pointer(drag, x, state);
+        move_pointer(drag, point, state);
         if name == "Tl2dEventLane" && double && !state.anim2d.read_only {
             events::add(state, state.anim2d.cursor);
             return None;
@@ -515,11 +520,13 @@ fn drag_current(state: &EditorState, key: Option<KeySelection>, revision: u64) -
         && state.anim2d.active.as_ref().and_then(|r| state.anim2d.documents.get(&r.guid)).is_some_and(|doc| doc.revision() == revision)
 }
 
-pub(crate) fn move_pointer(drag: PointerDrag, x: f32, state: &mut EditorState) {
+pub(crate) fn move_pointer(drag: PointerDrag, point: [f32; 2], state: &mut EditorState) {
     let Some(duration) = clip(state).map(|clip| clip.duration_ticks) else { return };
+    let [x, _] = point;
     let (lane, start, key) = match drag {
         PointerDrag::Keys { lane, start, key, revision } if drag_current(state, key, revision) => (lane, start, key),
         PointerDrag::Keys { .. } => { state.anim2d.dragged_tick = None; return; }
+        PointerDrag::Curve(drag) => { drag.motion(point, state); return; }
         PointerDrag::Event(marker) => { events::move_marker(state, marker, x); return; }
     };
     let ticks = |dx: f32| dx / lane.width.max(1.0) * duration as f32;
@@ -538,6 +545,7 @@ pub(crate) fn finish_pointer(drag: PointerDrag, state: &mut EditorState) {
     let key = match drag {
         PointerDrag::Keys { key, revision, .. } if drag_current(state, key, revision) && !state.anim2d.read_only => key,
         PointerDrag::Keys { .. } => { state.anim2d.dragged_tick = None; return; }
+        PointerDrag::Curve(drag) => { drag.finish(state); return; }
         PointerDrag::Event(marker) => { events::finish_marker(state, marker); return; }
     };
     if let Some(tick) = state.anim2d.dragged_tick.take() && let Some(key) = key && let Some(from) = key.tick {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{controls_ctx::{hover_name, region_at}, state::{FocusedInput, OpenMenu}, workspace::find_rect};
 use me_render::LodLevel;
-use me_scene::{TransactionBatch, recalculate_lod_bounds};
+use me_scene::{SceneOp, TransactionBatch, recalculate_lod_bounds};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 pub(super) struct Draft {
@@ -9,7 +9,7 @@ pub(super) struct Draft {
     pub(super) text: String,
     replace: bool,
     original: String,
-    before: LodGroup,
+    before: Vec<(Entity, LodGroup)>,
     in_2d: bool,
 }
 
@@ -57,9 +57,15 @@ fn commit(state: &mut EditorState, app: &mut App, owner: Entity, next: LodGroup,
     if app.world.get::<LodGroup>(owner) == Some(&next) { return; }
     if state.commit_tx(app, TransactionBatch::set_lod_group(owner, next)).is_none() {
         error(state, id, "LOD Group edit rejected");
-    } else if let Some(group) = app.world.get::<LodGroup>(owner) {
-        // A valid field blur may immediately activate a second control in this same layout.
-        *state.lod_inspector.layout_group.borrow_mut() = Some(group.clone());
+    } else {
+        refresh_layout(state, app);
+    }
+}
+
+fn refresh_layout(state: &EditorState, app: &App) {
+    // A field blur may immediately activate another control in the same layout.
+    for (owner, group) in state.lod_inspector.layout_groups.borrow_mut().iter_mut() {
+        if let Some(current) = app.world.get::<LodGroup>(*owner) { *group = current.clone(); }
     }
 }
 
@@ -75,62 +81,104 @@ fn number(group: &LodGroup, id: &str) -> Option<String> {
     (id == "LodGroup_Diameter").then(|| group.local_diameter.to_string())
 }
 
-fn confirm(state: &mut EditorState, app: &mut App) {
-    let Some(draft) = state.lod_inspector.draft.take() else { return; };
-    if draft.text == draft.original { return; }
-    let Some(owner) = state.lod_inspector.owner.filter(|&owner| editable(state, owner)) else { return; };
-    if draft.in_2d != state.scene_is_2d || state.lod_inspector.layout_owner.get() != Some(owner) || state.focus_panel != FocusPanel::Inspector
-        || state.focused_input != FocusedInput::None || state.active_modal != crate::state::ActiveModal::None { return; }
-    let Some(current) = app.world.get::<LodGroup>(owner) else { return; };
-    let id = draft.id.as_str();
-    if state.lod_inspector.error.as_ref().is_some_and(|(field, _)| field == id) {
-        state.lod_inspector.error = None;
+pub(super) fn common_number(groups: &[(Entity, LodGroup)], id: &str) -> Option<String> {
+    let mut groups = groups.iter();
+    let value = number(&groups.next()?.1, id)?;
+    for (_, group) in groups {
+        if number(group, id)? != value { return Some("—".into()); }
     }
-    if !same_group(&draft.before, current) {
-        error(state, id, "LOD Group changed. Edit this value again.");
-        return;
-    }
-    let mut group = draft.before;
-    let value = draft.text.trim().parse::<f64>().unwrap_or(f64::NAN);
+    Some(value)
+}
+
+fn same_selection(state: &EditorState, groups: &[(Entity, LodGroup)]) -> bool {
+    state.active_inspected_entity().is_some()
+        && groups.iter().map(|(owner, _)| *owner).eq(state.inspected_entities().iter().copied())
+}
+
+fn same_groups(app: &App, groups: &[(Entity, LodGroup)]) -> bool {
+    groups.iter().all(|(owner, before)| app.world.get::<LodGroup>(*owner).is_some_and(|current| same_group(before, current)))
+}
+
+fn layout_editable(state: &EditorState, owner: Entity) -> bool {
+    state.active_inspected_entity() == Some(owner) && same_selection(state, &state.lod_inspector.layout_groups.borrow())
+        && read_only(state, state.inspected_entities()).is_none()
+}
+
+fn set_number(group: &mut LodGroup, id: &str, value: f64) -> Result<(), &'static str> {
     if let Some(index) = id.strip_prefix("LodGroup_Threshold_").and_then(|x| x.parse::<usize>().ok()) {
-        let Some(level) = group.levels.get_mut(index) else { return; };
+        let level = group.levels.get_mut(index).ok_or("LOD level changed. Edit this value again.")?;
         level.min_screen_height = (value / 100.0) as f32;
-        if !value.is_finite() || value <= 0.0 || value > 100.0 || !valid_lod_thresholds(&group) {
-            error(state, id, "Enter a finite percent in (0, 100] strictly between adjacent thresholds.");
-            return;
+        if !value.is_finite() || value <= 0.0 || value > 100.0 || !valid_lod_thresholds(group) {
+            return Err("Enter a finite percent in (0, 100] strictly between adjacent thresholds.");
         }
     } else {
         let value = value as f32;
-        if !value.is_finite() || (id == "LodGroup_Diameter" && value <= 0.0) {
-            error(state, id, if id == "LodGroup_Diameter" { "Enter a finite positive diameter." } else { "Enter a finite center coordinate." });
-            return;
-        }
-        if id == "LodGroup_Diameter" { group.local_diameter = value; }
-        else if let Some(axis) = id.strip_prefix("LodGroup_Center_").and_then(|x| x.parse::<usize>().ok()).filter(|axis| *axis < 3) {
+        if id == "LodGroup_Diameter" {
+            if !value.is_finite() || value <= 0.0 { return Err("Enter a finite positive diameter."); }
+            group.local_diameter = value;
+        } else if let Some(axis) = id.strip_prefix("LodGroup_Center_").and_then(|x| x.parse::<usize>().ok()).filter(|axis| *axis < 3) {
+            if !value.is_finite() { return Err("Enter a finite center coordinate."); }
             group.local_center[axis] = value;
         }
     }
-    commit(state, app, owner, group, id);
+    Ok(())
+}
+
+fn confirm(state: &mut EditorState, app: &mut App) {
+    let Some(draft) = state.lod_inspector.draft.take() else { return; };
+    if draft.text == draft.original || state.focus_panel != FocusPanel::Inspector || state.focused_input != FocusedInput::None
+        || state.active_modal != crate::state::ActiveModal::None { return; }
+    let id = draft.id.as_str();
+    state.lod_inspector.error = None;
+    if draft.in_2d != state.scene_is_2d || state.lod_inspector.layout_owner.get() != state.lod_inspector.owner
+        || !same_selection(state, &draft.before) || !same_groups(app, &draft.before) {
+        error(state, id, "LOD Group changed. Edit this value again.");
+        return;
+    }
+    if let Some(reason) = read_only(state, state.inspected_entities()) {
+        error(state, id, reason);
+        return;
+    }
+    let value = draft.text.trim().parse::<f64>().unwrap_or(f64::NAN);
+    let mut batch = TransactionBatch { label: "Edit LOD Group".into(), ops: Vec::new() };
+    for (owner, before) in draft.before {
+        let mut next = before.clone();
+        if let Err(reason) = set_number(&mut next, id, value) {
+            error(state, id, reason);
+            return;
+        }
+        if !same_group(&before, &next) { batch.ops.push(SceneOp::SetLodGroup { entity_bits: owner.to_bits(), group: next }); }
+    }
+    if batch.ops.is_empty() { return; }
+    if state.commit_tx(app, batch).is_none() { error(state, id, "LOD Group edit rejected"); }
+    else { refresh_layout(state, app); }
 }
 
 fn activate(state: &mut EditorState, app: &mut App, owner: Entity, id: &str) {
-    let Some(mut group) = app.world.get::<LodGroup>(owner).cloned() else { return; };
-    let stale_layout = state.lod_inspector.layout_2d.get() != state.scene_is_2d
-        || state.lod_inspector.layout_group.borrow().as_ref().is_none_or(|old| !same_group(old, &group));
+    let group = app.world.get::<LodGroup>(owner);
+    let layout = state.lod_inspector.layout_groups.borrow();
+    let stale_layout = state.lod_inspector.layout_2d.get() != state.scene_is_2d || !same_groups(app, &layout);
     let stale_choice = state.lod_inspector.chooser.is_some() && state.lod_inspector.chooser_before.as_ref()
-        .is_none_or(|(old, mode)| *mode != state.scene_is_2d || !same_group(old, &group));
+        .is_none_or(|(old, mode)| *mode != state.scene_is_2d || group.is_none_or(|group| !same_group(old, group)));
     if stale_layout || stale_choice {
-        state.lod_inspector.cancel();
-        state.log("WARN", "LOD Group changed. Choose the control again.");
+        drop(layout);
+        if state.inspected_entities().len() > 1 { error(state, id, "LOD Group changed. Choose the control again."); }
+        else {
+            state.lod_inspector.cancel();
+            state.log("WARN", "LOD Group changed. Choose the control again.");
+        }
         return;
     }
-    if let Some(original) = number(&group, id) {
+    if let Some(original) = common_number(&layout, id) {
         if state.lod_inspector.draft.as_ref().is_none_or(|draft| draft.id != id) {
-            state.lod_inspector.draft = Some(Draft { id: id.to_owned(), text: original.clone(), original, replace: true, in_2d: state.scene_is_2d, before: group });
+            state.lod_inspector.draft = Some(Draft { id: id.to_owned(), text: original.clone(), original, replace: true, in_2d: state.scene_is_2d, before: layout.clone() });
         }
         state.lod_inspector.chooser = None;
         return;
     }
+    if layout.len() != 1 { return; }
+    drop(layout);
+    let Some(mut group) = group.cloned() else { return; };
     state.lod_inspector.draft = None;
     let chooser = state.lod_inspector.chooser.take();
     state.lod_inspector.chooser_before = None;
@@ -242,13 +290,13 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         state.lod_inspector.focus = None;
         return false;
     }
-    let Some(owner) = state.lod_inspector.layout_owner.get().filter(|&owner| editable(state, owner)) else {
-        state.lod_inspector.cancel();
+    let Some(owner) = state.lod_inspector.layout_owner.get().filter(|&owner| layout_editable(state, owner)) else {
+        blur_number(state, app);
         return true;
     };
     if state.focused_input != FocusedInput::None {
         crate::keyboard::finish_text_focus(state, app);
-        if state.focused_input != FocusedInput::None || !editable(state, owner) { return true; }
+        if state.focused_input != FocusedInput::None || !layout_editable(state, owner) { return true; }
     }
     select_owner(state, owner);
     if state.lod_inspector.draft.as_ref().is_some_and(|draft| draft.id == id) {
@@ -270,7 +318,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
 pub(crate) fn text(state: &mut EditorState, input: &str) -> bool {
     if state.focus_panel != FocusPanel::Inspector || state.focused_input != FocusedInput::None
         || state.lod_inspector.draft.as_ref().is_some_and(|draft| draft.in_2d != state.scene_is_2d)
-        || state.lod_inspector.owner.is_none_or(|owner| !editable(state, owner) || state.lod_inspector.layout_owner.get() != Some(owner)) { return false; }
+        || state.lod_inspector.owner.is_none_or(|owner| !layout_editable(state, owner) || state.lod_inspector.layout_owner.get() != Some(owner)) { return false; }
     let Some(draft) = &mut state.lod_inspector.draft else { return false; };
     if std::mem::take(&mut draft.replace) { draft.text.clear(); }
     draft.text.extend(input.chars().filter(|ch| !ch.is_control()).take(64_usize.saturating_sub(draft.text.len())));
@@ -281,8 +329,14 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>,
     if state.focus_panel != FocusPanel::Inspector || state.focused_input != FocusedInput::None || !matches!(state.open_menu, OpenMenu::None)
         || state.active_modal != crate::state::ActiveModal::None { return false; }
     let Some(owner) = state.lod_inspector.layout_owner.get()
-        .filter(|&owner| editable(state, owner) && app.world.get::<LodGroup>(owner).is_some()) else {
-        if state.lod_inspector.has_focus() { state.lod_inspector.cancel(); }
+        .filter(|&owner| layout_editable(state, owner)) else {
+        if state.lod_inspector.draft.is_some() && matches!(code, Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Tab)) && !ctrl && !alt {
+            blur_number(state, app);
+            return true;
+        }
+        if state.lod_inspector.draft.take().is_some() && code == Some(KeyCode::Escape) { return true; }
+        state.lod_inspector.focus = None;
+        state.lod_inspector.chooser = None;
         return false;
     };
     if state.lod_inspector.has_focus() && state.lod_inspector.owner != Some(owner) {

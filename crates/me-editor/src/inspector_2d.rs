@@ -17,6 +17,7 @@ use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
 pub(crate) mod inline_sprites;
+pub(crate) mod overlays;
 pub(crate) mod text_edit;
 pub(crate) mod selection;
 pub(crate) mod text_overflow;
@@ -76,6 +77,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if app.world.get::<me_scene::ScrollRect>(entity).is_none() { crate::inspector_virtual_list::build(tree, app, state, parent, entity); }
     crate::inspector_standard_controls::build(tree, app, state, parent, entity);
     crate::inspector_drag_drop::build(tree, app, state, parent, entity);
+    overlays::build(tree, app, state, parent, entity);
     crate::inspector_event_trigger::build(tree, app, state, parent, entity);
     crate::canvas_layout_ui::build(tree, app, state, parent, entity);
     if let Some(sprite) = world.get::<SpriteRenderer>(entity)

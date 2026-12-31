@@ -71,7 +71,7 @@ pub(super) fn preview_path(app: &App, state: &EditorState) -> Option<NavPathGizm
     if state.is_playing || !super::link::scene3d(state) || !visible(app, state) || !state.nav.path
         || state.nav.tab != Tab::PathPreview || !state.nav.enabled { return None; }
     let (start, goal, options) = (state.nav.start, state.nav.goal, state.nav.options);
-    let result = app.world.get_resource::<NavMeshRegistry3D>().map_or_else(me_scene::unavailable_path, |registry| registry.find_path(start, goal, options));
+    let result = super::preview_result(app, state);
     (result.status != NavPathStatus3D::NavMeshUnavailable).then(|| NavPathGizmo { start, goal, extents: options.query_extents.into(), result })
 }
 

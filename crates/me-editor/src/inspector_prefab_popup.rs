@@ -100,6 +100,7 @@ struct Difference {
     id: String,
     enabled: bool,
     can_apply: bool,
+    show_origin: bool,
 }
 
 fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorState, link: &PrefabInstanceNode, win: [f32; 2]) {
@@ -110,15 +111,20 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     let base = super::prefab_ops::variant_base(app, link);
     let mut rows = Vec::new();
     for entity in members(app, link.instance_root) {
-        let enabled = linked(app, entity).is_some_and(|node| super::prefab_ops::can_revert_member(state, entity, node));
+        let node = linked(app, entity);
+        let enabled = node.is_some_and(|node| super::prefab_ops::can_revert_member(state, entity, node));
+        let show_origin = node.and_then(|node| super::registered_source(app, node)).is_some_and(|source| {
+            source.variant.is_some() || source.variant_issue.is_some()
+                || source.nested.as_ref().is_some_and(|nested| node.is_some_and(|node| nested.position_of(node.source_entity_id).is_some()))
+        });
         rows.extend(overrides(app, entity).into_iter().map(|key| Difference { entity, key: key.into(), id: item_id(app, entity, key),
-            enabled: enabled && (key != "collider_material_3d" || app.world.get::<me_physics::Collider3D>(entity).is_some()),
+            enabled: enabled && (!matches!(key, "collider_material_3d" | "physics_combine_3d") || app.world.get::<me_physics::Collider3D>(entity).is_some()),
             can_apply: supports_list_apply(key) && (!state.inspector_locked || state.inspected_entity() == Some(entity))
-                && key.parse().is_ok_and(|field| apply::popup_field_can_apply(app, state, entity, field)) }));
+                && key.parse().is_ok_and(|field| apply::popup_field_can_apply(app, state, entity, field)), show_origin }));
     }
     *state.prefab_ui.popup_rows.borrow_mut() = rows.iter().map(|row| (row.id.clone(), row.enabled)).collect();
     *state.prefab_ui.popup_field_apply.borrow_mut() = rows.iter().filter(|row| row.can_apply).map(|row| row.id.clone()).collect();
-    let step = if wide && base.is_none() { 24.0 } else if base.is_some() { 55.0 } else { 38.0 };
+    let step = |row: &Difference| if row.show_origin || base.is_some() { 55.0 } else if wide { 24.0 } else { 38.0 };
     let placement = root_placement(app, link.instance_root);
     let upgraded = match link.source_state {
         PrefabSourceState::Resolved { source_schema_version, .. } if source_schema_version < me_scene::format::SCENE_SCHEMA_VERSION => Some(source_schema_version),
@@ -140,7 +146,7 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
         let mut previous = None;
         let mut remaining = room;
         rows[start..].iter().take_while(|row| {
-            remaining -= step + if previous == Some(row.entity) { 2.0 } else { 22.0 };
+            remaining -= step(row) + if previous == Some(row.entity) { 2.0 } else { 22.0 };
             previous = Some(row.entity);
             remaining >= 0.0
         }).count().max(1)
@@ -159,7 +165,7 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     let shown = &rows[offset..(offset + capacity(offset)).min(rows.len())];
     let groups = shown.iter().enumerate().filter(|(index, row)| *index == 0 || shown[index - 1].entity != row.entity).count();
     let height = if rows.is_empty() { fixed + if upgraded.is_some() { 42.0 } else { 23.0 } }
-        else { (fixed + shown.len() as f32 * (step + 2.0) + groups as f32 * 20.0).min(max_height) };
+        else { (fixed + shown.iter().map(|row| step(row) + 2.0).sum::<f32>() + groups as f32 * 20.0).min(max_height) };
     let y = (banner.y + banner.height).clamp(4.0, (win[1] - height - 4.0).max(4.0));
     let card = tree.spawn(POPUP, WidgetKind::Panel, UiStyle {
         width: Some(width), height: Some(height), absolute_pos: Some([x, y]),
@@ -199,7 +205,7 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
             previous = Some(diff.entity);
         }
         let first = shown.first().is_some_and(|row| row.id == diff.id) && state.prefab_ui.keyboard.as_deref() == Some(POPUP);
-        difference_row(tree, card, app, state, diff, step, wide && base.is_none(), first);
+        difference_row(tree, card, app, state, diff, step(diff), wide && base.is_none() && !diff.show_origin, first);
     }
     if rows.len() > shown.len() {
         let track = (height - fixed).max(1.0);
@@ -275,7 +281,7 @@ fn difference_row(tree: &mut UiTree, card: UiNodeId, app: &mut App, state: &Edit
         button(tree, state, heading, &id, "Apply", None, [39.0, 18.0], diff.can_apply, false);
     }
     if !wide {
-        if let Some(node) = linked(app, diff.entity).filter(|node| super::registered_source(app, node).is_some_and(|entry| entry.variant.is_some() || entry.variant_issue.is_some())) {
+        if diff.show_origin && let Some(node) = linked(app, diff.entity) {
             let source = super::template_origin_label(app, node, &field);
             let current = super::origin_label(app, diff.entity, &diff.key);
             note(tree, row, &format!("{}::origin", diff.id), &format!("{source} → {current}"));

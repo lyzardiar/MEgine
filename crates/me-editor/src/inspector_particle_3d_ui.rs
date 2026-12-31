@@ -1,6 +1,6 @@
 //! Responsive Inspector rows, shared curve graph and keyboard focus geometry.
 
-use super::{BACKEND, BACKENDS, BLEND, FOLDS, Issue, MENU, PLAY_RESTART, PLAY_STOP, PREVIEW, SHAPE, SHAPES, SPACE, SPACES, TEXTURE, TITLE, advanced, dual, fields, playback_allowed, preview_name, selected_kind, shape_index, sprite_ref, writable};
+use super::{BACKEND, BACKENDS, BLEND, FOLDS, Issue, MENU, PLAY_RESTART, PLAY_STOP, PREVIEW, SHAPE, SHAPES, SHARED_ENABLED, SHARED_SPACE, SPACE, SPACES, TEXTURE, TITLE, advanced, dual, fields, playback_allowed, preview_name, selected_kind, shape_index, shared_settings, sprite_ref, writable};
 use crate::canvas_preview::{SpriteAssetProblem, resolve_sprite_source};
 use crate::insp_widgets::{component_header_checkable, compact_inspector_section, disable_checkbox, field_box, picker_field, section_body};
 use crate::inspector_particle_2d::{curve::{Curve, graph_named}, ui::{button, note}};
@@ -93,7 +93,31 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     build_advanced(tree, app, state, parent, width);
 }
 
-pub(crate) fn build_advanced(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32) {
+pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32) {
+    let Some(values) = shared_settings(state, app) else { return; };
+    let open = state.particle_3d_inspector.folds[0];
+    let editable = advanced::editable(state, app);
+    let enabled = advanced::agreed(&values, |value| value.enabled);
+    let checkbox = component_header_checkable(tree, state, parent, "Particle3DFoldShared", SHARED_ENABLED, enabled,
+        Some((ic::SPARKLES, pk::IC_CANVAS)), TITLE, open, "");
+    if !editable { disable_checkbox(tree, checkbox); }
+    if !open { return; }
+    let body = section_body(tree, "Particle3DSharedBody");
+    compact_inspector_section(tree, body, width);
+    let [left, _, right, _] = tree.get(body).unwrap().style.padding_sides();
+    tree.add_child(parent, body);
+    let issue = state.particle_3d_inspector.issue.as_ref().filter(|issue| issue_group(&issue.field) != 5);
+    let mut form = Form { tree, state, parent: body, width: width - left - right, panel_width: width, editable, issue };
+    let rate = advanced::agreed(&values, |value| value.rate_per_second);
+    form.number(fields::SHARED_RATE, "Rate", rate.map_or_else(|| "—".into(), |value| value.to_string()), if rate.is_some() { " /s" } else { "" });
+    let row = form.row(SHARED_SPACE, "Simulation Space", width < 300.0);
+    let space = advanced::agreed(&values, |value| value.simulation_space);
+    form.pick(row, SHARED_SPACE, SPACES.iter().find_map(|&(value, label)| (space == Some(value)).then_some(label)).unwrap_or("—"), None);
+    if let Some(issue) = issue { note(form.tree, body, "Particle3DSharedIssue", &issue.description(), form.width, pk::ERR, true); }
+    build_advanced(tree, app, state, parent, width);
+}
+
+fn build_advanced(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32) {
     let Some(values) = advanced::values(state, app) else { return; };
     let inspector = &state.particle_3d_inspector;
     let editable = advanced::editable(state, app);
@@ -189,7 +213,8 @@ impl Form<'_> {
         let input = field_box(self.tree, &id, self.state.hovered == id);
         let draft = fields::display(self.state, field, value);
         let focused = editable && fields::current(self.state) == Some(field);
-        let invalid = self.issue.is_some_and(|issue| issue.field == field || issue.field == fields::group(field));
+        let invalid = self.issue.is_some_and(|issue| issue.field == field || issue.field == fields::group(field)
+            || field == fields::SHARED_RATE && issue.field == "rate_per_second");
         let style = self.tree.get(input).unwrap().style;
         self.tree.set_style(input, UiStyle { gap: 3.0, pad: Some([4.0, 0.0, 4.0, 0.0]),
             border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, ..style });

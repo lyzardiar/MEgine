@@ -10,7 +10,7 @@ pub(crate) use object::refresh_geometry as refresh_object_geometry;
 use crate::{canvas_binding_ui::wrapped_label, insp_widgets, kit, nav_actions, state::EditorState, theme_ext::{hex, pk}, tool_state::FocusedInput};
 use me_app::App;
 use me_ecs::Entity;
-use me_scene::{NavMeshAssetStatus3D, NavMeshRegistry3D, NavPathResult3D, NavPathStatus3D};
+use me_scene::{NavAreaFilter3D, NavMeshAssetStatus3D, NavMeshRegistry3D, NavPathResult3D, NavPathStatus3D};
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 const COMPLETE_COLOR: [f32; 4] = hex(0x57E389);
@@ -68,8 +68,9 @@ fn preview(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, 
     if !nav.enabled { return; }
     wrapped_label(tree, parent, "NavPreviewPickHelp::lbl", "Scene pick · Shift+click Start · Ctrl+click Target", pk::MUTED, w - 20.0);
     let registry = app.world.get_resource::<NavMeshRegistry3D>();
-    let result = registry.map_or_else(me_scene::navigation::unavailable_path, |registry| registry.find_path(nav.start, nav.goal, nav.options));
-    let (message, color) = path_feedback(&result, registry, nav.goal, nav.options.query_extents);
+    if registry.is_some_and(|registry| registry.loaded_mesh.is_some()) { area_filter(tree, app, state, parent, w); }
+    let result = nav_actions::preview_result(app, state);
+    let (message, color) = path_feedback(&result, registry, nav.start, nav.goal, nav.options.query_extents, &nav.area_filter);
     wrapped_label(tree, parent, "NavPreviewResultCard", &message, color, w - 20.0);
     match result.status {
         NavPathStatus3D::Unreachable => { button(tree, state, parent, "NavEnablePartialBtn", "Enable Allow Partial", editable, false, pk::WARN); }
@@ -78,11 +79,49 @@ fn preview(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, 
     }
 }
 
-fn path_feedback(result: &NavPathResult3D, registry: Option<&NavMeshRegistry3D>, goal: me_base::Vec3, extents: [f32; 3]) -> (String, [f32; 4]) {
-    let island = |poly: Option<u32>| poly.and_then(|p| registry?.loaded_mesh.as_ref()?.polygons().get(p as usize))
+fn area_filter(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, w: f32) {
+    let nav = &state.nav;
+    let divider = kit::hline(tree, "NavPreviewAreaDivider");
+    tree.add_child(parent, divider);
+    let marker = if nav.area_open { "▾" } else { "▸" };
+    let title = format!("{marker} Area Filter · {}/{} allowed", nav.area_filter.area_mask().count_ones(), me_scene::NAV_AREA_COUNT_3D);
+    button(tree, state, parent, "NavPreviewAreaToggle", &title, true, nav.area_open, pk::TEXT);
+    let dirty = nav_actions::areas::dirty(app);
+    if dirty { wrapped_label(tree, parent, "NavPreviewAreasUnsaved", "Unsaved polygon areas", pk::WARN, w - 20.0); }
+    if !nav.area_open { return; }
+    number(tree, state, parent, None, "NavPreviewAreaId", "Area ID (0–31)", f32::from(nav.area_id), w, true);
+    number(tree, state, parent, None, "NavPreviewAreaCost", "Cost Multiplier", nav.area_filter.area_cost(nav.area_id).unwrap_or(1.0), w, true);
+    toggle(tree, state, parent, "NavPreviewAreaInclude", "Include Area", nav.area_filter.allows_area(nav.area_id), true);
+    let start = nav_actions::start_polygon_area(app, state);
+    let probe = start.map_or_else(|| "Pick a Start on the loaded NavMesh.".to_owned(), |(poly, area)| format!("Start polygon #{poly} · Area {area}"));
+    wrapped_label(tree, parent, "NavPreviewAreaProbe", &probe, pk::MUTED, w - 20.0);
+    if state.is_playing {
+        let selected = state.selected.and_then(|agent| me_scene::nav_agent_area_filter_3d(&app.world, agent));
+        let applied = selected == Some(nav.area_filter);
+        let label = if applied { "Filter Applied to Agent" } else { "Apply to Selected Agent" };
+        button(tree, state, parent, "NavPreviewAreaApplyAgent", label, selected.is_some() && !applied, applied, pk::TEXT);
+    } else {
+        button(tree, state, parent, "NavPreviewAreaMarkStart", "Mark Start Polygon", start.is_some_and(|(_, area)| area != nav.area_id), false, pk::TEXT);
+        let actions = if w < 220.0 { parent } else {
+            let row = kit::row(tree, "NavPreviewAreaActions", 26.0, 5.0, [0.0, 0.0]);
+            tree.add_child(parent, row);
+            row
+        };
+        let target = dirty.then(|| nav_actions::areas::save_target(state, app));
+        button(tree, state, actions, "NavPreviewAreaSave", "Save Areas", target.is_some_and(|result| result.is_ok()), false, pk::TEXT);
+        button(tree, state, actions, "NavPreviewAreaRevert", "Revert Areas", dirty, false, pk::TEXT);
+        if let Some(Err(reason)) = target { wrapped_label(tree, parent, "NavPreviewAreaSaveReason", reason, pk::MUTED, w - 20.0); }
+    }
+    button(tree, state, parent, "NavPreviewAreaReset", "Reset Filter", nav.area_filter != NavAreaFilter3D::DEFAULT, false, pk::TEXT);
+    wrapped_label(tree, parent, "NavPreviewAreaScope", "Save Areas stores polygon marks in a new NavMesh asset. Filter and cost affect previews. Agent filters reset on Stop.", pk::MUTED, w - 20.0);
+}
+
+fn path_feedback(result: &NavPathResult3D, registry: Option<&NavMeshRegistry3D>, start: me_base::Vec3, goal: me_base::Vec3, extents: [f32; 3], filter: &NavAreaFilter3D) -> (String, [f32; 4]) {
+    let island = |poly: Option<u32>| poly.and_then(|p| registry?.effective_mesh()?.polygons().get(p as usize))
         .map_or_else(|| "—".into(), |p| format!("#{}", p.island_id));
     let from = island(result.start_poly);
     let arc = || result.waypoints.windows(2).map(|p| p[0].distance(p[1])).sum::<f32>();
+    let excluded = |point| filter.area_mask() != u32::MAX && registry.and_then(|r| r.project_point_filtered(point, extents, &NavAreaFilter3D::DEFAULT)).is_some();
     match result.status {
         NavPathStatus3D::Complete => {
             let arc = arc();
@@ -92,11 +131,14 @@ fn path_feedback(result: &NavPathResult3D, registry: Option<&NavMeshRegistry3D>,
             let p = result.waypoints.last().copied().unwrap_or(goal);
             (format!("⚠ Partial · Reached closest point ({:.4}, {:.4}, {:.4}) on Island {from} · Arc length {:.3} m · {:.2} m from target", p.x, p.y, p.z, arc(), p.distance(goal)), pk::WARN)
         }
+        NavPathStatus3D::Unreachable if filter.area_mask() != u32::MAX => ("✖ Unreachable · No route through enabled areas".into(), pk::ERR),
         NavPathStatus3D::Unreachable => {
-            let to = registry.and_then(|r| r.loaded_mesh.as_ref()?.project_island(goal, extents))
+            let to = registry.and_then(|r| r.project_point_filtered(goal, extents, filter)).map(|hit| hit.island_id)
                 .map_or_else(|| "—".into(), |id| format!("#{id}"));
             (format!("✖ Unreachable · Start (Island {from}) and Target (Island {to}) have no portal path (Allow Partial is OFF)"), pk::ERR)
         }
+        NavPathStatus3D::InvalidStart if excluded(start) => ("✖ InvalidStart · Start is excluded by the area filter".into(), pk::ERR),
+        NavPathStatus3D::InvalidTarget if excluded(goal) => ("✖ InvalidTarget · Target is excluded by the area filter".into(), pk::ERR),
         NavPathStatus3D::InvalidStart => (format!("✖ InvalidStart · Start has no NavMesh polygon within extents {extents:?} m"), pk::ERR),
         NavPathStatus3D::InvalidTarget => (format!("✖ InvalidTarget · Target has no NavMesh polygon within extents {extents:?} m"), pk::ERR),
         NavPathStatus3D::NavMeshUnavailable => ("✖ NavMeshUnavailable · No valid NavMesh loaded".into(), pk::ERR),
@@ -194,7 +236,10 @@ pub(super) fn number(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, o
     tree.set_style(input, style);
     let value = if focused {
         insp_widgets::number_display::line(tree, id, "draft", "", crate::name_edit::display(state), 22.0, 12.5)
-    } else { kit::text_grow(tree, format!("{id}::value"), &format!("{value:.4}"), 12.0, if editable { pk::HI } else { pk::MUTED }, FontKind::Sans) };
+    } else {
+        let value = if matches!(id, "NavPreviewAreaId" | "NavPreviewAreaCost") { value.to_string() } else { format!("{value:.4}") };
+        kit::text_grow(tree, format!("{id}::value"), &value, 12.0, if editable { pk::HI } else { pk::MUTED }, FontKind::Sans)
+    };
     tree.add_child(input, value);
     gate(tree, input, editable);
     tree.add_child(row, input);

@@ -2,6 +2,7 @@
 mod author;
 mod clip_disk;
 mod commands;
+pub(crate) mod curve;
 pub(crate) mod event_receivers;
 pub(crate) mod events;
 mod preview;
@@ -123,6 +124,8 @@ pub(crate) struct Timeline2D {
     pub seconds: bool,
     pub pending_duration: Option<u32>,
     pub dragged_tick: Option<u32>,
+    pub curve_axis: Option<usize>,
+    curve_draft: Option<curve::Draft>,
     pub slice_picker_anchor: Option<String>,
     pub slice_source: Option<AssetGuid>,
     pub slice_filter: String,
@@ -161,11 +164,13 @@ pub(crate) fn clip_reference(state: &EditorState, path: &Path) -> Option<ClipRef
 
 pub(crate) fn clip(state: &EditorState) -> Option<&AnimationClip2D> {
     if state.anim2d.motion_missing { return None; }
-    Some(&state.anim2d.documents.get(&state.anim2d.active.as_ref()?.guid)?.value)
+    let guid = state.anim2d.active.as_ref()?.guid;
+    state.anim2d.documents.get(&guid).map(|doc| &doc.value)
 }
 
 pub(crate) fn display_clip(state: &EditorState) -> Option<&AnimationClip2D> {
-    if state.is_playing && state.anim2d.owner.is_some() { state.anim2d.runtime_clip.as_ref() } else { clip(state) }
+    if state.is_playing && state.anim2d.owner.is_some() { return state.anim2d.runtime_clip.as_ref(); }
+    state.anim2d.active.as_ref().and_then(|active| curve::draft_clip(state, active.guid)).or_else(|| clip(state))
 }
 
 pub(crate) fn active_player(state: &EditorState, app: &App) -> Option<Entity> {
@@ -246,6 +251,8 @@ impl Timeline2D {
     pub fn exit_preview(&mut self) {
         self.preview = None;
         self.dragged_tick = None;
+        self.curve_draft = None;
+        self.curve_axis = None;
         self.preview_event_tick = None;
         self.preview_event_until = None;
         self.auto_key = false;

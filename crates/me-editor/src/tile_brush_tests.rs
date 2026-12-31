@@ -139,6 +139,96 @@ impl Editor {
 }
 
 #[test]
+fn bucket_uses_the_pressed_component_and_undoes_across_chunks() {
+    let mut editor = Editor::new();
+    crate::tile_palette::select_from_hierarchy(&mut editor.state, &editor.app.world, Some(editor.layer));
+    editor.click("SceneTileBrush_Bucket");
+    assert_eq!(editor.state.tile_brush.mode(), Some(Mode::Bucket));
+    for (x, y) in [(-1, 0), (0, 0), (1, 0), (2, 1)] { editor.put(x, y, Some(tile(2))); }
+    editor.put(0, 1, Some(tile(3)));
+    editor.start(-1, 0);
+    editor.move_to(editor.point(2, 1));
+    assert_eq!(editor.state.tile_brush.preview_counts(), Some((3, 2)));
+    assert_eq!(editor.map().tile_at(CellCoord::new(0, 0)), Some(&tile(2)));
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.app.world.resource::<Notifications>().0, [(3, 2)]);
+    assert_eq!(editor.map().tile_at(CellCoord::new(0, 1)), Some(&tile(3)));
+    assert_eq!(editor.map().tile_at(CellCoord::new(2, 1)), Some(&tile(2)));
+    editor.start(0, 0);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.history(), 1);
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Bucket Fill Tiles"));
+    for x in -1..=1 { assert_eq!(editor.map().tile_at(CellCoord::new(x, 0)), Some(&tile(2))); }
+    editor.state.redo(&mut editor.app);
+    for x in -1..=1 { assert_eq!(editor.map().tile_at(CellCoord::new(x, 0)), Some(&tile(1))); }
+}
+
+#[test]
+fn bucket_respects_face_neighbors_empty_enclosures_and_boundary_changes() {
+    for layout in [GridLayout2D::Rectangular, GridLayout2D::Isometric, GridLayout2D::HexagonalPointyTop, GridLayout2D::HexagonalFlatTop] {
+        let mut editor = Editor::new();
+        *editor.app.world.get_mut::<Grid2D>(editor.grid).unwrap() = Grid2D { layout, cell_size: layout.preset_cell_size() };
+        editor.app.tick_edit_only();
+        let center = CellCoord::new(-1, -1);
+        let border = layout.face_neighbors(center).next().unwrap();
+        for cell in layout.face_neighbors(center) { editor.put(cell.x, cell.y, Some(tile(2))); }
+        assert!(activate(&mut editor.state, &editor.app, Mode::Bucket));
+        editor.start(-1, -1);
+        assert_eq!(editor.state.tile_brush.preview_counts(), Some((1, 1)));
+        editor.put(border.x, border.y, None);
+        editor.mouse(MouseButton::Left, false);
+        assert!(editor.status().contains("Layer changed"));
+        assert_eq!(editor.history(), 0);
+        editor.put(border.x, border.y, Some(tile(2)));
+        editor.start(-1, -1);
+        editor.mouse(MouseButton::Left, false);
+        assert_eq!(editor.map().tile_at(center), Some(&tile(1)));
+        assert_eq!(editor.history(), 1);
+    }
+}
+
+#[test]
+fn bucket_rejects_open_space_and_overflow_without_partial_writes() {
+    let mut editor = Editor::new();
+    assert!(activate(&mut editor.state, &editor.app, Mode::Bucket));
+    editor.start(0, 0);
+    editor.mouse(MouseButton::Left, false);
+    editor.confirm_empty();
+    editor.put(1, 0, Some(tile(2)));
+    editor.start(0, 0);
+    assert!(editor.status().contains("exceeds 16384"));
+    assert_eq!(editor.state.tile_brush.stroke.as_ref().unwrap().changes().count(), 0);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.map().occupied_count(), 1);
+    assert_eq!(editor.history(), 0);
+    for x in 0..=MAX_FILL_CELLS as i32 { editor.put(x, 0, Some(tile(2))); }
+    editor.start(0, 0);
+    editor.mouse(MouseButton::Left, false);
+    assert!(editor.status().contains("exceeds 16384"));
+    assert_eq!(editor.map().tile_at(CellCoord::new(0, 0)), Some(&tile(2)));
+    assert!(!editor.state.scene_dirty);
+    assert_eq!(editor.history(), 0);
+}
+
+#[test]
+fn copy_bounds_can_shrink_and_escape_without_creating_an_edit() {
+    let mut editor = Editor::new();
+    assert!(activate(&mut editor.state, &editor.app, Mode::Copy));
+    editor.start(0, 0);
+    let stroke = editor.state.tile_brush.stroke.as_mut().unwrap();
+    let map = editor.app.world.get::<Tilemap>(editor.layer).unwrap();
+    stroke.extend(Some(CellCoord::new(32, 31)), map);
+    assert!(stroke.status().contains("exceeds 1024"));
+    stroke.extend(Some(CellCoord::new(-31, -31)), map);
+    assert!(stroke.error.is_none());
+    assert_eq!(stroke.cells.len(), MAX_STAMP_CELLS);
+    editor.key(KeyCode::Escape, ModifiersState::empty(), true, false);
+    editor.mouse(MouseButton::Left, false);
+    assert_eq!(editor.state.tile_brush.stamp_size(), 0);
+    editor.confirm_empty();
+}
+
+#[test]
 fn paint_release_undo_redo_is_one_operation_across_four_chunks() {
     let mut editor = Editor::new();
     editor.start(-17, -1);

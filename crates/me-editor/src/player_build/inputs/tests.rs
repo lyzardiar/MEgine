@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn desktop_player_settings_snapshot_freezes_files_and_detects_change() {
+    use me_project::{frame_pacing::FRAME_PACING_PATH, physics_layers::PHYSICS_LAYERS_PATH, player_settings::PLAYER_SETTINGS_PATH};
+    let work = super::super::tests::staging();
+    let root = work.path().join("project");
+    fs::create_dir_all(root.join("assets/scenes")).unwrap();
+    let root = root.canonicalize().unwrap();
+    fs::write(root.join(PROJECT_FILE), b"manifest").unwrap();
+    let capture = || Snapshot::capture_desktop(&root, work.path(), b"manifest", &[]);
+    let defaults = capture().unwrap();
+    let files = [(PLAYER_SETTINGS_PATH, "(title:\"Project\")"), (FRAME_PACING_PATH, "(vsync:false)"), (PHYSICS_LAYERS_PATH, "(schema_version:1)"),
+        (me_project::script_order::SCRIPT_ORDER_PATH, "(schema_version:1,entries:[])")];
+    assert!(files.iter().all(|(path, _)| !defaults.path().join(path).exists()));
+    fs::create_dir(root.join("ProjectSettings")).unwrap();
+    for (path, value) in files { fs::write(root.join(path), value).unwrap(); }
+    assert!(defaults.verify(&root).is_err());
+    let snapshot = capture().unwrap();
+    snapshot.verify(&root).unwrap();
+    for (path, value) in files {
+        fs::write(root.join(path), "()").unwrap();
+        assert_eq!(fs::read_to_string(snapshot.path().join(path)).unwrap(), value);
+        assert!(snapshot.verify(&root).unwrap_err().contains(Path::new(path).file_name().unwrap().to_str().unwrap()));
+        fs::write(root.join(path), value).unwrap();
+    }
+    snapshot.verify(&root).unwrap();
+}
+
+#[test]
 fn desktop_probe_snapshot_checks_pair_and_captures_optional_metadata() {
     let work = super::super::tests::staging();
     let root = work.path().join("project");

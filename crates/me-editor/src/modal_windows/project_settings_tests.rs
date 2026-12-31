@@ -17,6 +17,11 @@ use me_ui::{UiRect, UiTree};
 use std::{fs, path::{Path, PathBuf}};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
+mod physics_layers;
+mod player;
+mod quality;
+mod script_order;
+
 struct Editor {
     state: EditorState,
     app: App,
@@ -257,7 +262,8 @@ fn quality_scroll_respects_the_new_viewport_after_resize() {
 fn project_settings_navigation_hits_each_page_at_standard_and_short_heights() {
     use SettingsCategory::{AudioMixer, InputActions, Localization, Physics, QualityUrp, Scenes, TagsLayers, TextFonts, Time};
     let categories = [
-        ("SettingsCat_Physics", Physics, "SettingsPhysicsContent"),
+        ("SettingsCat_Player", SettingsCategory::Player, "Player::tabs"),
+        ("SettingsCat_Physics", Physics, "SetPhys3d::hdr"),
         ("SettingsCat_Time", Time, "SetTime::hdr"),
         ("SettingsCat_Editor", SettingsCategory::Editor, "SetEd::hdr"),
         ("SettingsCat_Scenes", Scenes, "StartupBanner"),

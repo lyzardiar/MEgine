@@ -10,6 +10,7 @@ use std::{cell::Cell, collections::BTreeMap, fmt::Write, path::{Path, PathBuf}, 
 use winit::keyboard::KeyCode;
 
 pub(crate) use view::draw;
+pub(super) use view::page;
 pub(crate) const OPEN: &str = "AssetPackagesOpen";
 
 const QUERIES: [(&str, &str, PreviewAction); 5] = [

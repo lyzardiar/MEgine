@@ -506,7 +506,7 @@ pub(crate) fn is_transform_axis(field: &str) -> bool {
 }
 
 pub(crate) fn is_number_field(field: &str) -> bool {
-    crate::lighting_panel::probe::is_field(field) || is_transform_axis(field) || crate::inspector_components::animator::number(field).is_some() || crate::inspector_actions::physics::Number::parse(field).is_some() || (field.starts_with("Uv") || field.ends_with("_Val")) && crate::inspector_actions::fields::supports(field)
+    crate::timeline_curves::is_number_field(field) || crate::lighting_panel::probe::is_field(field) || is_transform_axis(field) || crate::inspector_components::animator::number(field).is_some() || crate::inspector_actions::physics::Number::parse(field).is_some() || (field.starts_with("Uv") || field.ends_with("_Val")) && crate::inspector_actions::fields::supports(field)
 }
 
 pub(crate) fn number_control(id: &str) -> Option<&str> {

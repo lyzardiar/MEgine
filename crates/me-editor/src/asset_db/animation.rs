@@ -71,7 +71,7 @@ impl EditorState {
         if self.inspected_entity() == Some(e) {
             if component == Kind::Timeline {
                 self.tools.tl_preview = None;
-                self.tools.tl_selected_key = None;
+                self.tools.clear_timeline_selection();
                 self.tools.tl_scroll = 0.0;
                 if open { crate::control_actions::handle_unity_command("TlOpenWindow", self, app, None); }
             } else if open {

@@ -34,6 +34,9 @@ const BLEND: &str = "Particle3DBlend";
 const BACKEND: &str = "Particle3DBackend";
 const SHAPE: &str = "Particle3DShape";
 const SPACE: &str = "Particle3DSpace";
+const SHARED_SPACE: &str = "Particle3DSharedSpace";
+const SHARED_SPACE_OPTION: &str = "CanvasPick_Particle3DSharedSpace_";
+const SHARED_ENABLED: &str = "Particle3DSharedEnabled";
 const PREVIEW: &str = "Particle3DPreviewKind";
 const PLAY_RESTART: &str = "Particle3DPlayRestart";
 const PLAY_STOP: &str = "Particle3DPlayStop";
@@ -56,7 +59,8 @@ pub(crate) struct Inspector {
     pub(super) folds: [bool; 5],
     module_folds: [bool; 4],
     module_picker: Option<advanced::EditStamp>,
-    module_draft: Option<advanced::EditStamp>,
+    shared_picker: Option<advanced::EditStamp>,
+    shared_draft: Option<advanced::EditStamp>,
     text: BTreeMap<String, String>,
     scrub: Option<fields::Scrub>,
     curve: Option<Curve>,
@@ -74,7 +78,7 @@ pub(crate) struct Inspector {
 
 impl Default for Inspector {
     fn default() -> Self {
-        Self { folds: [true, true, true, false, true], module_folds: [false; 4], module_picker: None, module_draft: None, text: BTreeMap::new(), scrub: None, curve: None, issue: None,
+        Self { folds: [true, true, true, false, true], module_folds: [false; 4], module_picker: None, shared_picker: None, shared_draft: None, text: BTreeMap::new(), scrub: None, curve: None, issue: None,
             focus: None, order: RefCell::default(), reveal: Cell::default(), curve_reveal: Cell::default(), curve_scroll: Cell::default(), curve_bounds: Cell::default(),
             curve_scroll_max: Cell::default(), texture_diagnostic: None, backend_status: "CPU · idle".into() }
     }
@@ -130,11 +134,34 @@ fn change(state: &mut EditorState, app: &mut App, label: &str, update: impl FnOn
     state.particle_3d_inspector.issue = commit(state, app, entity, Some(value), label).err();
 }
 
+fn shared_settings<'a>(state: &EditorState, app: &'a App) -> Option<Vec<&'a ParticleSystem3D>> {
+    let targets = state.inspected_entities();
+    if targets.len() < 2 { return None; }
+    targets.iter().map(|&entity| app.world.get::<ParticleSystem3D>(entity)).collect()
+}
+
+fn change_shared(state: &mut EditorState, app: &mut App, label: &str, update: impl Fn(&mut ParticleSystem3D) -> Result<(), Issue>) -> Result<(), Issue> {
+    let mut ops = Vec::new();
+    if state.inspected_entities().len() < 2 || !advanced::editable(state, app) { return Ok(()); }
+    for &entity in state.inspected_entities() {
+        let before = app.world.get::<ParticleSystem3D>(entity).unwrap();
+        let mut after = before.clone();
+        update(&mut after)?;
+        after.validate().map_err(Issue::from)?;
+        if after == *before { continue; }
+        ops.push(SceneOp::SetParticle3D { entity_bits: entity.to_bits(), settings: Some(Box::new(after)) });
+    }
+    if ops.is_empty() { return Ok(()); }
+    state.commit_tx(app, TransactionBatch { label: label.into(), ops })
+        .map(|_| ()).ok_or_else(|| Issue::new("component", "Could not apply particle transaction"))
+}
+
 pub(crate) fn discard(state: &mut EditorState) {
     fields::cancel(state);
     let inspector = &mut state.particle_3d_inspector;
     inspector.curve = None;
     inspector.module_picker = None;
+    inspector.shared_picker = None;
     inspector.scrub = None;
     inspector.issue = None;
     inspector.focus = None;
@@ -210,6 +237,14 @@ fn preview_name(kind: PreviewKind) -> &'static str {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
     Some(match picker {
+        SHARED_SPACE => {
+            let values = shared_settings(state, app)?;
+            let current = advanced::agreed(&values, |value| value.simulation_space);
+            let editable = advanced::editable(state, app) && state.particle_3d_inspector.shared_picker.as_ref().is_some_and(|stamp| stamp.matches(state, false));
+            SPACES.iter().enumerate().map(|(index, &(space, label))| {
+                item_ex(format!("{SHARED_SPACE_OPTION}{index}"), None, label, "", editable, current == Some(space))
+            }).collect()
+        }
         MENU => {
             let entity = state.inspected_entity().filter(|&entity| app.world.get::<ParticleSystem3D>(entity).is_some())?;
             let reason = crate::inspector_actions::components::edit_lock(state, entity);
@@ -255,8 +290,40 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
     })
 }
 
+pub(crate) fn keep_shared_picker(state: &EditorState, name: &str) -> bool {
+    state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(SHARED_SPACE) && name.starts_with(SHARED_SPACE_OPTION)
+}
+
+fn handle_shared(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if let Some(index) = name.strip_prefix(SHARED_SPACE_OPTION) {
+        if !keep_shared_picker(state, name) { return true; }
+        let valid = state.particle_3d_inspector.shared_picker.take().is_some_and(|stamp| stamp.matches(state, false));
+        state.close_menus();
+        if valid && let Some(&(space, _)) = index.parse::<usize>().ok().and_then(|index| SPACES.get(index)) {
+            state.particle_3d_inspector.issue = change_shared(state, app, "Set Particle Simulation Space", |value| { value.simulation_space = space; Ok(()) }).err();
+        }
+        return true;
+    }
+    let field = name.strip_prefix(fields::PREFIX).filter(|&field| field == fields::SHARED_RATE);
+    if field.is_none() && !matches!(name, SHARED_ENABLED | SHARED_SPACE | "Particle3DFoldShared") { return false; }
+    let Some(values) = shared_settings(state, app) else { return true; };
+    state.focus_panel = FocusPanel::Inspector;
+    state.particle_3d_inspector.focus = Some(name.into());
+    if name == "Particle3DFoldShared" { state.particle_3d_inspector.folds[0] ^= true; return true; }
+    if !advanced::editable(state, app) { return true; }
+    if let Some(field) = field { fields::begin(state, app, field); }
+    else if name == SHARED_SPACE {
+        state.particle_3d_inspector.shared_picker = Some(advanced::EditStamp::new(state));
+        open_picker(state, name);
+    } else {
+        let enabled = !advanced::agreed(&values, |value| value.enabled).unwrap_or(false);
+        state.particle_3d_inspector.issue = change_shared(state, app, "Toggle Particle System 3D", |value| { value.enabled = enabled; Ok(()) }).err();
+    }
+    true
+}
+
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if advanced::handle(name, state, app) { return true; }
+    if handle_shared(name, state, app) || advanced::handle(name, state, app) { return true; }
     if name == CREATE {
         if !state.is_playing {
             state.create_particle_3d(app);
@@ -405,7 +472,7 @@ fn reveal_renderer_field(state: &mut EditorState, field: &str) {
 }
 
 pub(crate) use fields::{finish, keep_text_focus};
-pub(crate) use ui::{attach, build, build_advanced, register_focus, reveal, scroll};
+pub(crate) use ui::{attach, build, build_shared, register_focus, reveal, scroll};
 
 pub(crate) fn captured_button(button: MouseButton, event: ElementState, tree: &UiTree, cursor: [f32; 2], state: &mut EditorState, app: &mut App) -> bool {
     if event == ElementState::Released && button == MouseButton::Left && fields::release(state, app) { return true; }

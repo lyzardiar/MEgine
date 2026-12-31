@@ -25,6 +25,8 @@ pub(crate) fn current(state: &EditorState) -> Option<Preview> {
     state.tools.tl_preview.as_ref().filter(|p| !state.is_playing && state.inspected_entity() == Some(p.owner) && state.dock.is_tab_active("timeline")).cloned()
 }
 
+pub(crate) fn group_active(state: &EditorState) -> bool { current(state).is_some_and(|p| p.group.is_some()) }
+
 pub(crate) fn active(state: &EditorState, app: &App) -> Option<Preview> {
     current(state).filter(|p| player(app, p.owner).is_some() && !crate::timeline_2d_actions::uses_panel(state, app))
 }
@@ -80,7 +82,7 @@ pub(crate) fn group_command(name: &str, state: &mut EditorState, app: &App) -> b
             .filter(|&e| e != p.owner && player(app, e).is_some_and(|tl| tl.validate_asset().is_ok())).map(|e| (e, true)).collect();
         others.sort_unstable_by_key(|&(e, _)| (app.world.get::<me_ecs::HierarchyOrder>(e).map_or(u32::MAX, |o| o.0), e));
         p.group = Some(Group { others: others.into(), looping: owner.looping });
-        state.tools.tl_selected_key = None;
+        state.tools.clear_timeline_selection();
         state.tools.tl_scroll = 0.0;
         crate::legacy_animation::clear_preview(state);
     } else if let Some(group) = &mut p.group {

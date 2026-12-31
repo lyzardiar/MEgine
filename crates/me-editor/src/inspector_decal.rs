@@ -11,6 +11,18 @@ use me_scene::{SceneOp, TransactionBatch};
 use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, UiNodeId, UiTree};
 
+#[cfg(test)]
+#[path = "inspector_decal_tests.rs"]
+mod tests;
+
+pub(crate) const FOLD: &str = "Fold_DecalProjector";
+
+pub(crate) fn size_text([width, height, depth]: [f32; 3]) -> String { format!("{width:.2} x {height:.2} x {depth:.2} m") }
+
+pub(crate) fn albedo_text(path: &str, layer: u32) -> String {
+    if path.is_empty() { format!("Layer #{layer}") } else { path.to_owned() }
+}
+
 pub(crate) fn edit(state: &mut EditorState, app: &mut App, owner: Entity, decal: Option<DecalProjector>, label: &str) {
     let current = app.world.get::<DecalProjector>(owner).cloned();
     if current == decal { return; }
@@ -25,22 +37,17 @@ pub(crate) fn edit(state: &mut EditorState, app: &mut App, owner: Entity, decal:
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, owner: Entity) {
     let Some(decal) = app.world.get::<DecalProjector>(owner) else { return; };
-    let fold = "Fold_DecalProjector";
-    let open = !state.canvas_fields_folded.contains(fold);
-    component_header(tree, state, parent, fold, Some((ic::LAYERS, pk::IC_IMAGE)), "Decal Projector", open, None);
+    let open = !state.canvas_fields_folded.contains(FOLD);
+    component_header(tree, state, parent, FOLD, Some((ic::LAYERS, pk::IC_IMAGE)), "Decal Projector", open, None);
     if !open { return; }
     let body = section_body(tree, "DecalProjectorBody");
     let bits = owner.to_bits();
     checkbox_row(tree, body, &format!("DecalEnabledToggle@{bits}"), "Enabled", decal.enabled);
-    let size_text = format!("{:.2} x {:.2} x {:.2} m", decal.size[0], decal.size[1], decal.size[2]);
+    let size_text = size_text(decal.size);
     let size_row = prop_row(tree, body, "DecalSizeRow", "Box Size");
     let size_lbl = kit::text_grow(tree, "DecalSizeValue", &size_text, 11.5, pk::MUTED, FontKind::Sans);
     tree.add_child(size_row, size_lbl);
-    let tex_text = if decal.albedo_path.is_empty() {
-        format!("Layer #{}", decal.albedo_tex)
-    } else {
-        decal.albedo_path.clone()
-    };
+    let tex_text = albedo_text(&decal.albedo_path, decal.albedo_tex);
     let tex_row = prop_row(tree, body, "DecalTexRow", "Albedo");
     let tex_lbl = kit::text_grow(tree, "DecalTexValue", &tex_text, 11.5, pk::MUTED, FontKind::Sans);
     tree.add_child(tex_row, tex_lbl);

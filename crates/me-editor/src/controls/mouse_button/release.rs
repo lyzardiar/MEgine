@@ -23,7 +23,10 @@ impl EditorInputController {
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if crate::audio_mixer_input::is_mixer_slider(id)) { state.mixer.finish_drag(false, app, state.is_playing); }
             if button == MouseButton::Left { crate::skinning_3d::finish_slider(state, app, renderer.as_deref_mut(), true); }
             crate::inspector_anim2d::finish_controller_drag(state);
-            if button == MouseButton::Left { crate::legacy_animation::finish_drag(state, app); }
+            if button == MouseButton::Left {
+                crate::legacy_animation::finish_marquee(state, app, tree, self.cursor_px);
+                crate::legacy_animation::finish_drag(state, app);
+            }
             else { crate::legacy_animation::cancel_drag(state); }
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == crate::animator_override_layers::SLIDER) { crate::animator_override_layers::finish_drag(state, app); }
             let uv_click = matches!(&released, Some(ActiveDrag::ScrubUv { start_x, .. }) if (self.cursor_px[0] - start_x).abs() < 3.0);
@@ -33,6 +36,7 @@ impl EditorInputController {
             crate::rule_tile_actions::finish_tint(state);
             crate::inspector_panel::tile_inspector_actions::input::finish_tint(state);
             match released {
+                Some(ActiveDrag::TimelineMarquee) => return,
                 Some(ActiveDrag::AnimGraphLink { source, start_cursor }) => { animator_graph::release_link(source, start_cursor, self.cursor_px, tree, state, app); return; }
                 Some(ActiveDrag::LocalizationParam(drag)) => { drag.finish(state, app, Some(self.cursor_px[0])); return; }
                 Some(ActiveDrag::Pan { .. }) if state.tile_brush.mode().is_some() && !self.space_held => {
