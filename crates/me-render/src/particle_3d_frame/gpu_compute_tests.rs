@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ExtractedCamera, particle_3d_frame::ParticleSpritePolicy};
+use crate::{ExtractedCamera, particle_3d_frame::{ParticleDrawFrame3D, ParticleSpritePolicy}};
 use me_base::{CookedMesh, CookedVertex, Quat, Vec3};
 use me_gpu::particle_compute_3d::{
     ParticleGpu3DBudget, ParticleGpu3DSession, ParticleGpu3DStep, ParticleGpuFallback, SimulatedGpuLimits,
@@ -19,7 +19,7 @@ fn stats_bounds_mean(points: &[Vec3]) -> (Vec3, Vec3, Vec3) {
     assert!(!points.is_empty());
     let mut min = Vec3::splat(f32::INFINITY);
     let mut max = Vec3::splat(f32::NEG_INFINITY);
-    let mut sum = me_base::DVec3::ZERO;
+    let mut sum = glam::DVec3::ZERO;
     for &p in points {
         min = min.min(p);
         max = max.max(p);
