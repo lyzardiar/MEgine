@@ -22,9 +22,13 @@ enum Media {
     TypedMaterial,
     SpriteRig,
     SpriteParts,
+    SurfaceShader,
+    MaterialSubGraph,
 }
 
 fn kind(path: &str) -> Option<Media> {
+    if me_asset::surface_shader::is_subgraph(path) { return Some(Media::MaterialSubGraph); }
+    if me_asset::surface_shader::is_shader(path) { return Some(Media::SurfaceShader); }
     let file = std::path::Path::new(path);
     if me_asset::SpriteRig2DAsset::is_asset_path(file) { return Some(Media::SpriteRig); }
     if me_asset::SpriteParts2DAsset::is_asset_path(file) { return Some(Media::SpriteParts); }
@@ -61,7 +65,7 @@ fn decode_text(bytes: &[u8]) -> Result<&str, String> {
     Ok(std::str::from_utf8(bytes).map_err(|error| error.to_string())?.trim_start_matches('\u{feff}'))
 }
 
-pub(super) fn visit(path: &str, bytes: &[u8], emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32)) -> Result<(), String> {
+pub(crate) fn visit(path: &str, bytes: &[u8], emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32)) -> Result<(), String> {
     let kind = kind(path).ok_or("Unsupported animation, Sprite, Tile or material document")?;
     let text = decode_text(bytes)?;
     match kind {
@@ -78,6 +82,25 @@ pub(super) fn visit(path: &str, bytes: &[u8], emit: &mut impl FnMut(&str, Option
         Media::TypedMaterial => material::typed(parse(text)?, emit),
         Media::SpriteRig => rig(parse(text)?, emit),
         Media::SpriteParts => parts(parse(text)?, emit, false),
+        Media::SurfaceShader => {
+            let first = text.lines().next().unwrap_or_default().trim_start();
+            if !first.strip_prefix("// me-surface-graph").is_some_and(|s| s.is_empty() || s.starts_with(char::is_whitespace)) {
+                return Ok(());
+            }
+            if let Some(graph) = me_asset::surface_shader::graph::read_graph(text)? {
+                for (guid, path) in me_asset::surface_shader::graph::collect_subgraph_refs(&graph) {
+                    reference(emit, "Material SubGraph", guid, &path, 0);
+                }
+            }
+            Ok(())
+        }
+        Media::MaterialSubGraph => {
+            let asset = me_asset::surface_shader::graph::SubGraphAsset::from_ron(text)?;
+            for (guid, path) in asset.collect_subgraph_refs() {
+                reference(emit, "Material SubGraph", guid, &path, 0);
+            }
+            Ok(())
+        }
     }
 }
 

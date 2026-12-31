@@ -26,7 +26,7 @@ fn socket(doc: &Document, name: &str) -> Option<(u32, u8)> {
     let (id, port) = name.strip_prefix("GraphIn_")?.split_once('_')?;
     let (id, port): (u32, u8) = (id.parse().ok()?, port.parse().ok()?);
     let node = doc.graph.nodes.iter().find(|node| node.id == id)?;
-    node.kind.inputs().get(usize::from(port)).map(|_| (id, port))
+    doc.node_inputs(node).get(usize::from(port)).map(|_| (id, port))
 }
 
 fn is_color(doc: &Document) -> bool {
@@ -59,7 +59,7 @@ pub(super) fn commit_number(doc: &mut Document) -> bool {
     true
 }
 
-fn add(doc: &mut Document, kind: Kind, canvas: UiRect) {
+pub(super) fn add(doc: &mut Document, kind: Kind, canvas: UiRect) {
     if doc.graph.nodes.len() >= MAX_NODES {
         doc.fail(format!("This graph supports up to {MAX_NODES} nodes."));
         return;
@@ -79,7 +79,7 @@ fn add(doc: &mut Document, kind: Kind, canvas: UiRect) {
 
 fn delete(doc: &mut Document) {
     let Some(id) = doc.selection else { return };
-    if doc.selected_kind().and_then(Kind::output).is_none() { return; }
+    if doc.graph.nodes.iter().find(|n| n.id == id).is_none_or(|n| !doc.can_delete_node(n)) { return; }
     let before = doc.graph.clone();
     doc.graph.nodes.retain(|node| node.id != id);
     doc.graph.links.retain(|link| link.from != id && link.to != id);
@@ -88,7 +88,8 @@ fn delete(doc: &mut Document) {
 }
 
 fn toggle_output(doc: &mut Document) {
-    let Some(output) = doc.graph.nodes.iter().find(|node| node.kind.output().is_none()).copied() else { return };
+    if doc.is_subgraph() { return; }
+    let Some(output) = doc.graph.nodes.iter().find(|node| node.kind.output().is_none()).cloned() else { return };
     doc.select(Some(output.id));
     if output.kind == Kind::Pbr && doc.graph.links.iter().any(|link| link.to == output.id && link.input != 0) {
         doc.notice = "Disconnect the extra PBR inputs before switching to Tint.".into();
@@ -144,6 +145,8 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         return;
     }
     if !commit_number(doc) { return; }
+    if button == MouseButton::Left && ext_input::handle_click(doc, &name, canvas(tree)) { return; }
+    if !ext_input::commit_text(doc) { return; }
     if button == MouseButton::Left {
         match name.as_str() {
             "GraphSave" => { action(state, &name); return; }
@@ -154,7 +157,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
             "GraphFit" => { if let Some(canvas) = canvas(tree) { view::fit(doc, canvas); } return; }
             _ => {}
         }
-        if render_state_ui::handle_click(doc, &name) { return; }
+        if !doc.is_subgraph() && render_state_ui::handle_click(doc, &name) { return; }
         if let Some(index) = node_choice(&name, "GraphSlot_") && let Some(&slot) = SLOTS.get(index)
             && matches!(doc.selected_kind(), Some(Kind::Sample(_))) {
             change_kind(doc, Kind::Sample(slot));
@@ -165,10 +168,20 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
             change_kind(doc, Kind::Channel(channel));
             return;
         }
-        if let Some(index) = node_choice(&name, "GraphAdd_")
-            && let (Some(&kind), Some(canvas)) = (ADD.get(index), canvas(tree)) {
-            add(doc, kind, canvas);
-            return;
+        if let Some(index) = node_choice(&name, "GraphAdd_") && let Some(canvas) = canvas(tree) {
+            if let Some(kind) = ADD.get(index) {
+                add(doc, kind.clone(), canvas);
+                return;
+            }
+            if index == ADD_CUSTOM_INDEX {
+                add(doc, Kind::Custom(me_asset::surface_shader::graph::CustomFunctionSpec::default_preset()), canvas);
+                return;
+            }
+            if index == ADD_SUBGRAPH_INDEX {
+                let kind = ext_input::make_subgraph_node_kind(doc);
+                add(doc, kind, canvas);
+                return;
+            }
         }
         if let Some(axis) = value_axis(&name) && let Some(initial) = doc.value(axis) {
             if doc.selected_kind() == Some(Kind::Time) { doc.playing_since = None; }
@@ -186,7 +199,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
             doc.graph.links.retain(|link| link.to != id || link.input != port);
             doc.changed(before);
         }
-    } else if let Some(id) = node_id(&name, "GraphOut_") && doc.graph.nodes.iter().any(|node| node.id == id && node.kind.output().is_some()) {
+    } else if let Some(id) = node_id(&name, "GraphOut_") && doc.graph.nodes.iter().any(|node| node.id == id && doc.node_output(node).is_some()) {
         doc.drag = Some(Drag::Wire { from: id, cursor: point });
     } else if let Some(id) = node_id(&name, "GraphNode_") && let Some(origin) = doc.graph.nodes.iter().find(|node| node.id == id).map(|node| node.at) {
         doc.select(Some(id));
@@ -227,7 +240,7 @@ fn release(doc: &mut Document, tree: &UiTree, point: [f32; 2], name: &str, butto
         Drag::Wire { from, .. } => {
             let Some((to, input)) = socket(doc, name) else { return };
             let before = doc.graph.clone();
-            match doc.graph.connect(Link { from, to, input }) {
+            match doc.connect(Link { from, to, input }) {
                 Ok(true) => doc.changed(before),
                 Ok(false) => {}
                 Err(error) => doc.fail(error),
@@ -310,7 +323,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
         _ => "",
     };
     if !action_name.is_empty() {
-        if input.repeat || doc.drag.is_some() || !commit_number(doc) { return; }
+        if input.repeat || doc.drag.is_some() || !commit_number(doc) || !ext_input::commit_text(doc) { return; }
         match action_name {
             "GraphSave" => action(state, action_name),
             "GraphUndo" => doc.undo(),
@@ -319,7 +332,9 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
         }
         return;
     }
-    if doc.drag.is_some() || mods.control_key() || mods.alt_key() || mods.super_key() { return; }
+    if doc.drag.is_some() { return; }
+    if ext_input::handle_key(doc, input, mods, &state.clipboard_text) { return; }
+    if mods.control_key() || mods.alt_key() || mods.super_key() { return; }
     if let Some(number) = doc.number.as_mut() {
         match code {
             Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Tab) => { commit_number(doc); }
@@ -334,9 +349,11 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
 }
 
 pub(crate) fn text(state: &mut EditorState, text: &str) {
-    if !editable(state) || text.is_empty() || text.chars().any(char::is_control) { return; }
+    if !editable(state) || text.is_empty() { return; }
     let doc = state.surface_preview.graph.as_mut().unwrap();
     if doc.confirm.is_some() { return; }
+    if ext_input::insert_text(doc, text) { return; }
+    if text.chars().any(char::is_control) { return; }
     let Some(number) = doc.number.as_mut() else { return };
     let previous = if number.replace { 0 } else { number.text.len() };
     if text.len() > NUMBER_LIMIT.saturating_sub(previous) {

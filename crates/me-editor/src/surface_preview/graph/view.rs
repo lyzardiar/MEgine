@@ -57,7 +57,7 @@ pub(super) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, n
 fn top(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeId, width: f32) -> f32 {
     let title = panel(tree, root, "GraphTitle", [0.0, 0.0, width, TITLE_H], pk::TITLE, true);
     child(tree, title, "GraphTitleIcon", WidgetKind::Icon { glyph: ic::BOX, size: 14.0 }, [10.0, 0.0, 18.0, TITLE_H], UiStyle { text_color: pk::IC_CANVAS, hit_test_transparent: true, ..Default::default() });
-    label(tree, title, "GraphTitleText", [34.0, 0.0, 99.0, TITLE_H], "Material Graph", 12.0, pk::HI, FontKind::SansSemibold);
+    label(tree, title, "GraphTitleText", [34.0, 0.0, 99.0, TITLE_H], if doc.is_subgraph() { "SubGraph" } else { "Material Graph" }, 12.0, pk::HI, FontKind::SansSemibold);
     let file = doc.path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
     label(tree, title, "GraphFile", [136.0, 0.0, width - 258.0, TITLE_H], file, 11.5, pk::MUTED, FontKind::Sans);
     mark(tree, title, [126.0, 10.0, 1.0, 14.0], pk::DIM, 0.0);
@@ -66,7 +66,7 @@ fn top(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeId, w
     }
     let tools = panel(tree, root, "GraphTools", [0.0, TITLE_H, width, TOOLS_H], pk::TAB_BAR, true);
     let can_edit = editable(state);
-    let can_delete = doc.selected_kind().and_then(Kind::output).is_some();
+    let can_delete = doc.graph.nodes.iter().find(|n| Some(n.id) == doc.selection).is_some_and(|n| doc.can_delete_node(n));
     let mut x = 10.0;
     let compact = width < 540.0;
     for (id, text, glyph, wide, enabled) in [
@@ -82,36 +82,50 @@ fn top(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeId, w
         button(tree, state, tools, id, [x, 6.0, w, 28.0], text, Some(glyph), enabled, id == "GraphSave" && doc.dirty());
         x += w + if matches!(id, "GraphClose" | "GraphReload") { 10.0 } else { 4.0 };
     }
-    let pbr = doc.graph.nodes.iter().any(|node| node.kind == Kind::Pbr);
-    let output_width = (width - x - 8.0).clamp(0.0, 84.0);
-    button(tree, state, tools, "GraphOutput", [x, 6.0, output_width, 28.0], if pbr { "Use Tint" } else { "Use PBR" }, None, can_edit, false);
-    x += output_width + 4.0;
+    if !doc.is_subgraph() {
+        let pbr = doc.graph.nodes.iter().any(|node| node.kind == Kind::Pbr);
+        let output_width = (width - x - 8.0).clamp(0.0, 84.0);
+        button(tree, state, tools, "GraphOutput", [x, 6.0, output_width, 28.0], if pbr { "Use Tint" } else { "Use PBR" }, None, can_edit, false);
+        x += output_width + 4.0;
+    }
     let (revision, color) = if !can_edit { ("Read-only", pk::WARN) } else if doc.dirty() { ("Unsaved changes", pk::WARN) } else { ("Saved", pk::MUTED) };
     label(tree, tools, "GraphRevision", [x + 6.0, 0.0, width - x - 16.0, TOOLS_H], revision, 11.5, color, FontKind::Sans);
 
-    let mut buttons = Vec::with_capacity(ADD.len());
+    let mut buttons = Vec::with_capacity(ADD.len() + 2);
     let mut x = 54.0;
     let mut y = 4.0;
-    for (index, kind) in ADD.iter().enumerate() {
-        let label = match kind { Kind::Sample(_) => "Sample", Kind::Channel(_) => "Channel", _ => kind.label() };
+    let mut push_add = |index: usize, label: &'static str| {
         let w = kit::text_btn_width(label, false, false).min((width - 20.0).max(24.0));
         if x + w + 10.0 > width && x > 10.0 { x = 10.0; y += 25.0; }
         buttons.push((index, label, [x, y, w, 22.0]));
         x += w + 4.0;
+    };
+    for (index, kind) in ADD.iter().enumerate() {
+        let label = match kind { Kind::Sample(_) => "Sample", Kind::Channel(_) => "Channel", _ => kind.label() };
+        push_add(index, label);
     }
-    let add_h = y + 26.0;
-    let state_h = render_state_ui::draw_bar(tree, state, doc, root, TITLE_H + TOOLS_H, width);
+    push_add(ADD_CUSTOM_INDEX, "Custom");
+    push_add(ADD_SUBGRAPH_INDEX, "SubGraph");
+    let can_add = can_edit && doc.graph.nodes.len() < MAX_NODES;
+    let (sub_in_buttons, add_h) = ext_ui::draw_subgraph_add_buttons(doc, width, x, y, can_add);
+    let state_h = if doc.is_subgraph() {
+        ext_ui::draw_subgraph_bar(tree, state, doc, root, TITLE_H + TOOLS_H, width)
+    } else {
+        render_state_ui::draw_bar(tree, state, doc, root, TITLE_H + TOOLS_H, width)
+    };
     let add_top = TITLE_H + TOOLS_H + state_h;
     let add = panel(tree, root, "GraphAddBar", [0.0, add_top, width, add_h], pk::MENU_BAR, true);
     label(tree, add, "GraphAddLabel", [11.0, 4.0, 41.0, 22.0], "Add", 11.0, pk::MUTED, FontKind::SansSemibold);
-    let can_add = can_edit && doc.graph.nodes.len() < MAX_NODES;
     for (index, name, rect) in buttons {
         button(tree, state, add, &format!("GraphAdd_{index}"), rect, name, None, can_add, false);
+    }
+    for (id, name, rect, enabled) in sub_in_buttons {
+        button(tree, state, add, &id, rect, &name, None, enabled, false);
     }
     add_top + add_h
 }
 
-fn node_height(kind: Kind) -> f32 { PORT_Y + 14.0 + kind.inputs().len().saturating_sub(1) as f32 * PORT_STEP }
+fn node_height(doc: &Document, item: &Node) -> f32 { PORT_Y + 14.0 + doc.node_inputs(item).len().saturating_sub(1) as f32 * PORT_STEP }
 
 fn node_at(doc: &Document, node: &Node) -> [f32; 2] {
     [doc.pan[0] + node.at[0] * doc.zoom, doc.pan[1] + node.at[1] * doc.zoom]
@@ -119,7 +133,7 @@ fn node_at(doc: &Document, node: &Node) -> [f32; 2] {
 
 fn node_span(doc: &Document, node: &Node) -> [f32; 2] {
     let top = node_at(doc, node)[1];
-    [top, top + node_height(node.kind) * doc.zoom]
+    [top, top + node_height(doc, node) * doc.zoom]
 }
 
 fn port_at(doc: &Document, node: &Node, input: Option<u8>) -> [f32; 2] {
@@ -221,30 +235,30 @@ fn node(tree: &mut UiTree, state: &EditorState, doc: &Document, canvas: UiNodeId
     let [x, y] = node_at(doc, item);
     let z = doc.zoom;
     let w = NODE_W * z;
-    let kind = item.kind;
     let selected = doc.selection == Some(item.id);
-    let node = child(tree, canvas, format!("GraphNode_{}", item.id), WidgetKind::Panel, [x, y, w, node_height(kind) * z],
+    let node = child(tree, canvas, format!("GraphNode_{}", item.id), WidgetKind::Panel, [x, y, w, node_height(doc, item) * z],
         UiStyle { fill_color: pk::INPUT, border_color: if selected { pk::ACCENT } else { pk::TITLE }, border_width: if selected { 1.5 } else { 1.0 }, corner_radius: 5.0 * z, ..Default::default() });
-    let header = if selected { pk::SEL } else { pk::SIDE };
+    let header = ext_ui::node_header_color(&item.kind, selected);
     mark(tree, node, [1.5, 1.5, w - 3.0, NODE_HEADER * z - 1.5], header, 4.0 * z);
-    label(tree, node, "GraphNodeTitle", [9.0 * z, 1.0, w - 18.0 * z, NODE_HEADER * z - 1.0], kind.label(), (12.0 * z).max(7.0), pk::HI, FontKind::SansSemibold);
-    match kind {
+    label(tree, node, "GraphNodeTitle", [9.0 * z, 1.0, w - 18.0 * z, NODE_HEADER * z - 1.0], doc.node_title(item), (12.0 * z).max(7.0), pk::HI, FontKind::SansSemibold);
+    match &item.kind {
         Kind::Color(rgb) => {
-            swatch(tree, node, format!("GraphSwatch_{}", item.id), [18.0 * z, (PORT_Y - 6.0) * z, 30.0 * z, 12.0 * z], rgb, 3.0 * z);
+            swatch(tree, node, format!("GraphSwatch_{}", item.id), [18.0 * z, (PORT_Y - 6.0) * z, 30.0 * z, 12.0 * z], *rgb, 3.0 * z);
         }
         Kind::Float(value) => {
             label(tree, node, "GraphConstant", [18.0 * z, (PORT_Y - 8.0) * z, 74.0 * z, 16.0 * z], format!("{value:.3}"), (10.5 * z).max(7.0), pk::HI, FontKind::Mono);
         }
         _ => {}
     }
-    for (index, &(name, ty)) in kind.inputs().iter().enumerate() {
+    let out_port = doc.node_output(item);
+    for (index, (name, ty)) in doc.node_inputs(item).iter().enumerate() {
         let y = (PORT_Y + PORT_STEP * index as f32) * z;
         let connected = doc.graph.links.iter().any(|link| link.to == item.id && usize::from(link.input) == index);
-        let warning = kind.output().is_none() && kind.required(index) && !connected;
-        label(tree, node, "GraphInputLabel", [17.0 * z, y - 8.0 * z, (NODE_W - 82.0) * z, 16.0 * z], name, (10.5 * z).max(7.0), if warning { pk::WARN } else { pk::TEXT }, FontKind::Sans);
-        port(tree, state, node, input_name(item.id, index), name, [PORT_X * z, y], ty, z, connected);
+        let warning = out_port.is_none() && item.kind.required(index) && !connected;
+        label(tree, node, "GraphInputLabel", [17.0 * z, y - 8.0 * z, (NODE_W - 82.0) * z, 16.0 * z], name.as_ref(), (10.5 * z).max(7.0), if warning { pk::WARN } else { pk::TEXT }, FontKind::Sans);
+        port(tree, state, node, input_name(item.id, index), name.as_ref(), [PORT_X * z, y], *ty, z, connected);
     }
-    if let Some(output) = kind.output() {
+    if let Some(output) = out_port {
         let (name, color) = port_style(output);
         let text = label(tree, node, "GraphOutputLabel", [(NODE_W - 66.0) * z, (PORT_Y - 8.0) * z, 48.0 * z, 16.0 * z], name, (10.5 * z).max(7.0), color, FontKind::Sans);
         tree.get_mut(text).unwrap().style.text_align = TextAlign::Right;
@@ -258,13 +272,13 @@ fn draw_graph(tree: &mut UiTree, state: &EditorState, doc: &Document, canvas: Ui
     let find = |id| doc.graph.nodes.iter().find(|node| node.id == id);
     for link in &doc.graph.links {
         let (Some(from), Some(to)) = (find(link.from), find(link.to)) else { continue };
-        let Some(ty) = from.kind.output() else { continue };
+        let Some(ty) = doc.node_output(from) else { continue };
         let points = wire_points(port_at(doc, from, None), port_at(doc, to, Some(link.input)), doc.zoom, Some([node_span(doc, from), node_span(doc, to)]));
         wire(tree, canvas, points, port_style(ty).1, doc.zoom);
     }
     if let Some(Drag::Wire { from, cursor }) = doc.drag {
         if let Some(source) = find(from) {
-            if let Some(ty) = source.kind.output() {
+            if let Some(ty) = doc.node_output(source) {
                 let points = wire_points(port_at(doc, source, None), [cursor[0] - rect.x, cursor[1] - rect.y], doc.zoom, None);
                 wire(tree, canvas, points, port_style(ty).1, doc.zoom);
             }
@@ -291,7 +305,14 @@ fn sidebar(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeI
     }
     button(tree, state, side, "GraphPreviewUv", [mode_x, 5.0, mode_width, 26.0], "UV", None, true, matches!(doc.mode, PreviewMode::Uv));
     button(tree, state, side, "GraphPreviewLit", [mode_x + mode_width + mode_gap, 5.0, mode_width, 26.0], "Lit", None, true, matches!(doc.mode, PreviewMode::Lit));
-    let reserve = if matches!(doc.selected_kind(), Some(Kind::Sample(_))) { 216.0 } else { 196.0 };
+    let error = doc.preview_error.as_deref().or(doc.error.as_deref());
+    let status = error.unwrap_or(&doc.notice);
+    let status_h = if status.is_empty() {
+        0.0
+    } else {
+        kit::wrapped_text_height(status, 11.0, FontKind::Sans, inner.max(1.0)).clamp(17.0, 45.0)
+    };
+    let reserve = ext_ui::sidebar_reserve(doc, status_h);
     let edge = (h - reserve).min(inner - 2.0).clamp(0.0, 196.0);
     let frame = child(tree, side, "GraphPreviewFrame", WidgetKind::Panel, [14.0, 34.0, inner, edge + 2.0],
         UiStyle { clip_children: true, fill_color: pk::INPUT, border_color: pk::LINE, border_width: 1.0, corner_radius: 3.0, ..Default::default() });
@@ -300,38 +321,35 @@ fn sidebar(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeI
             [(inner - edge) * 0.5, 1.0, edge, edge], UiStyle { hit_test_transparent: true, ..Default::default() });
     }
     let mut y = 42.0 + edge;
-    let error = doc.preview_error.as_deref().or(doc.error.as_deref());
     let (preview_state, color) = if doc.busy() { ("Compiling draft", pk::ACCENT) }
         else if error.is_some() && doc.published().is_some() { ("Last valid preview", pk::WARN) }
         else if error.is_some() { ("Preview unavailable", pk::ERR) }
         else if doc.animated() && maps { ("Reference maps", pk::OK) }
         else if doc.published().is_some() { ("Preview ready", pk::OK) } else { ("Waiting for preview", pk::MUTED) };
-    let status = error.unwrap_or(&doc.notice);
     mark(tree, side, [15.0, y + 7.0, 6.0, 6.0], color, 3.0);
     label(tree, side, if status.is_empty() { "GraphStatus" } else { "GraphPreviewState" }, [28.0, y, inner - 14.0, 20.0], preview_state, 11.0, pk::HI, FontKind::SansSemibold);
     y += 20.0;
     if !status.is_empty() {
-        let height = kit::wrapped_text_height(status, 11.0, FontKind::Sans, inner.max(1.0)).clamp(17.0, 45.0);
-        let id = label(tree, side, "GraphStatus", [14.0, y, inner, height], status, 11.0, if error.is_some() { pk::ERR } else { pk::MUTED }, FontKind::Sans);
+        let id = label(tree, side, "GraphStatus", [14.0, y, inner, status_h], status, 11.0, if error.is_some() { pk::ERR } else { pk::MUTED }, FontKind::Sans);
         let style = &mut tree.get_mut(id).unwrap().style;
         style.ellipsis = false;
         style.clip_children = true;
-        y += height;
+        y += status_h;
     }
     y += 9.0;
     mark(tree, side, [14.0, y, inner, 1.0], pk::LINE, 0.0);
     y += 6.0;
     let selected = doc.graph.nodes.iter().find(|node| Some(node.id) == doc.selection);
-    let title = selected.map_or("Node parameters", |node| node.kind.label());
+    let title = selected.map_or_else(|| "Node parameters".to_owned(), |node| doc.node_title(node));
     label(tree, side, "GraphSelection", [14.0, y, inner, 22.0], title, 12.5, pk::HI, FontKind::SansSemibold);
     y += 24.0;
     let Some(selected) = selected else {
         label(tree, side, "GraphSelectionHelp", [14.0, y, inner, 22.0], "Select a node to inspect its values.", 11.0, pk::MUTED, FontKind::Sans);
         return;
     };
-    let axes = match selected.kind {
+    let axes = match &selected.kind {
         Kind::Color(rgb) => {
-            swatch(tree, side, "GraphSelectionSwatch", [w - 39.0, y - 20.0, 25.0, 14.0], rgb, 3.0);
+            swatch(tree, side, "GraphSelectionSwatch", [w - 39.0, y - 20.0, 25.0, 14.0], *rgb, 3.0);
             &["R", "G", "B"][..]
         }
         Kind::Float(_) => &["Value"][..],
@@ -340,17 +358,25 @@ fn sidebar(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeI
             let cell = (inner - 4.0) * 0.5;
             for (index, name) in ["Albedo", "Normal", "ORM", "Emissive"].into_iter().enumerate() {
                 let rect = [14.0 + (cell + 4.0) * (index % 2) as f32, y + 26.0 * (index / 2) as f32, cell, 23.0];
-                button(tree, state, side, &format!("GraphSlot_{index}"), rect, name, None, editable(state), SLOTS[index] == slot);
+                button(tree, state, side, &format!("GraphSlot_{index}"), rect, name, None, editable(state), SLOTS[index] == *slot);
             }
-            let help = if slot == Slot::Orm { "R · AO     G · Roughness     B · Metallic" } else { "Uses material UV unless connected." };
+            let help = if *slot == Slot::Orm { "R · AO     G · Roughness     B · Metallic" } else { "Uses material UV unless connected." };
             label(tree, side, "GraphSlotHelp", [14.0, y + 51.0, inner, 20.0], help, 10.5, pk::MUTED, FontKind::Sans);
             return;
         }
         Kind::Channel(channel) => {
             let cell = (inner - 8.0) / 3.0;
             for (index, name) in ["R", "G", "B"].into_iter().enumerate() {
-                button(tree, state, side, &format!("GraphChannel_{index}"), [14.0 + (cell + 4.0) * index as f32, y, cell, 25.0], name, None, editable(state), CHANNELS[index] == channel);
+                button(tree, state, side, &format!("GraphChannel_{index}"), [14.0 + (cell + 4.0) * index as f32, y, cell, 25.0], name, None, editable(state), CHANNELS[index] == *channel);
             }
+            return;
+        }
+        Kind::Custom(spec) => {
+            ext_ui::draw_custom_inspector(tree, state, doc, side, spec, y, inner, h);
+            return;
+        }
+        Kind::SubGraph(r) => {
+            ext_ui::draw_subgraph_inspector(tree, state, doc, side, r, y, inner);
             return;
         }
         Kind::Pbr => {
@@ -435,7 +461,7 @@ pub(super) fn fit(doc: &mut Document, canvas: UiRect) {
         min[0] = min[0].min(node.at[0]);
         min[1] = min[1].min(node.at[1]);
         max[0] = max[0].max(node.at[0] + NODE_W);
-        max[1] = max[1].max(node.at[1] + node_height(node.kind));
+        max[1] = max[1].max(node.at[1] + node_height(doc, node));
     }
     let [w, h] = [canvas.width, canvas.height];
     doc.zoom = (((w - 64.0) / (max[0] - min[0])).min((h - 64.0) / (max[1] - min[1]))).clamp(0.5, 1.75);

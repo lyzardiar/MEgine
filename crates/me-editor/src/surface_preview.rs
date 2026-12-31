@@ -149,9 +149,14 @@ fn with_gpu_errors<T>(gpu: &GpuDevice, draw: impl FnOnce() -> Result<T, String>)
     error.map_or(result, |error| Err(format!("GPU preview: {error}")))
 }
 
+pub(crate) fn is_subgraph_path(path: &Path) -> bool {
+    me_asset::surface_shader::is_subgraph(&path.to_string_lossy())
+}
+
 pub(crate) fn supports(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("wgsl"))
+        || is_subgraph_path(path)
 }
 
 fn read(state: &EditorState, path: &Path) -> Result<(String, File), String> {
@@ -175,6 +180,7 @@ pub(crate) struct Authoring {
     session: Option<Session>,
     grid: Option<grid::Compiled>,
     graph: Option<graph::Document>,
+    subgraph_summary: std::cell::RefCell<Option<graph::ext_ui::CachedSubGraphSummary>>,
 }
 
 struct Session {
@@ -269,6 +275,9 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut me_app::App) 
         state.open_asset(&path, app, None);
         return true;
     }
+    if is_subgraph_path(&path) {
+        return true;
+    }
     let compile = id == control("Compile", &path);
     let live = id == control("Live", &path);
     if !compile && !live {
@@ -295,6 +304,18 @@ pub(crate) struct Renderer {
 }
 
 impl Renderer {
+    fn clear_inactive_subgraph_session(&mut self, state: &mut EditorState) {
+        if state.surface_preview.session.as_ref().is_some_and(|session| {
+            Some(&session.path) != state.selected_asset.as_ref()
+                || session.project != state.project_root
+                || session.mount != state.assets_root
+        }) {
+            state.surface_preview.session = None;
+        }
+        self.loaded = None;
+        self.current = None;
+    }
+
     pub(crate) fn collect(&mut self, tree: &UiTree, paint: &PaintOutput) {
         self.covers.clear();
         let panel = tree.iter().find(|(_, node)| {
@@ -335,6 +356,10 @@ impl Renderer {
         }
         self.grid
             .prepare(&state.surface_preview.grid, gpu, format, &mut self.blitter);
+        if state.selected_asset.as_deref().is_some_and(is_subgraph_path) {
+            self.clear_inactive_subgraph_session(state);
+            return;
+        }
         if self.panel_path.is_none()
             || self.panel_path != state.selected_asset
             || state
@@ -505,6 +530,17 @@ pub(crate) fn build(
         },
     );
     tree.add_child(body, content);
+    if is_subgraph_path(path) {
+        graph::ext_ui::build_inspector(
+            tree,
+            state,
+            path,
+            content,
+            inner,
+            session.and_then(|s| s.error.as_deref()),
+        );
+        return body;
+    }
     let header = kit::text(
         tree,
         "SurfacePreviewTitle",

@@ -304,6 +304,7 @@ pub(super) fn run_command(
         "AssetCreate_Material" => state.create_asset_file("material"),
         "AssetCreate_Shader" => state.create_asset_file("shader"),
         "AssetCreate_MaterialGraph" => state.create_asset_file("material_graph"),
+        "AssetCreate_MaterialSubGraph" => state.create_asset_file("material_subgraph"),
         "AssetCreate_Script" => state.create_asset_file("script"),
         crate::asset_db::creation::data_asset::COMMAND => state.create_asset_file("data_asset"),
         "AssetCreate_TsScript" => { crate::inspector_panel::script_assets::create_ts(state); }

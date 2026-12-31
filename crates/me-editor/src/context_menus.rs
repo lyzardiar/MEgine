@@ -58,6 +58,7 @@ pub fn create_asset_entries(is_playing: bool) -> Vec<MenuEntry> {
         submenu("assets-create-rendering", Some(ic::IMAGE), "Rendering", vec![
             item_ex("AssetCreate_RenderTexture", Some(ic::IMAGE), "Render Texture", if is_playing { crate::render_texture_actions::PLAY_NOTICE } else { "" }, !is_playing, false),
             item_ex("AssetCreate_MaterialGraph", Some(ic::SPARKLES), "Material Graph (.wgsl)", "", !is_playing, false),
+            item_ex("AssetCreate_MaterialSubGraph", Some(ic::SPARKLES), "Material SubGraph (.mgraph.ron)", "", !is_playing, false),
         ]),
         item("AssetCreate_Material", Some(ic::CIRCLE), "Material (.mat.ron)", ""),
         crate::asset_db::creation::data_asset::menu_entry(is_playing),

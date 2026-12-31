@@ -23,6 +23,7 @@ const COMPOUND: &[(&str, Option<Kind>)] = &[
     (".tile.ron", Some(Kind::Tile)), (".ruletile.ron", Some(Kind::RuleTile)), (".ruletilevariant.ron", Some(Kind::RuleTileVariant)),
     (".loctable.ron", Some(Kind::StringTable)), (".rendertexture.ron", Some(Kind::RenderTexture)),
     (".navmesh.bin", Some(Kind::NavMesh3D)), (".sprite.json", None), (".d.ts", None),
+    (me_asset::surface_shader::SUBGRAPH_EXTENSION, Some(Kind::Shader)),
 ];
 
 pub(super) fn classify(path: &Path) -> Result<(&str, &str, Option<Kind>)> {

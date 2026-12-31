@@ -12,7 +12,7 @@ use std::{
 mod disk;
 mod documents;
 mod graph;
-mod media;
+pub(crate) mod media;
 mod records;
 pub(crate) mod slices;
 mod transfer;

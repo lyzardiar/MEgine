@@ -423,6 +423,18 @@ impl EditorState {
                 };
                 ("MaterialGraph", "wgsl", shader.as_str())
             }
+            "material_subgraph" => {
+                use me_asset::surface_shader::graph::SubGraphAsset;
+                if self.is_playing || self.is_paused || self.code.debugger.paused.is_some() {
+                    self.log("WARN", "Stop Play mode before creating a Material SubGraph.");
+                    return;
+                }
+                shader = match SubGraphAsset::default().to_ron() {
+                    Ok(ron) => ron,
+                    Err(error) => { self.log("ERR", error); return; }
+                };
+                ("SubGraph", "mgraph.ron", shader.as_str())
+            }
             "scene" => ("NewScene", "mscene.ron", ""),
             "material" => ("NewMaterial", "mat.ron", "(\n    base_color: (0.85, 0.85, 0.88, 1.0),\n    metallic: 0.1,\n    roughness: 0.45,\n    shading_model: 0,\n)\n"),
             "shader" => ("CustomSurface", "wgsl", "// MEngine UV Fragment Preview. Compile explicitly in Inspector.\n@fragment\nfn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> {\n    return vec4<f32>(uv.x, uv.y, 0.6, 1.0);\n}\n"),
@@ -436,7 +448,7 @@ impl EditorState {
                 self.project_sprite_slice = 0;
                 self.refresh_assets();
                 self.log("INFO", format!("Created {kind} '{}'", self.asset_rel(&path)));
-                if matches!(kind, "material" | "material_graph") {
+                if matches!(kind, "material" | "material_graph" | "material_subgraph") {
                     self.focus_panel = FocusPanel::Project;
                     crate::control_actions::inspect_asset(self, path);
                 } else {

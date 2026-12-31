@@ -1,4 +1,4 @@
-use super::{Document, EditorState, compile_graph};
+use super::{Document, EditorState};
 use crate::surface_preview::{EDGE, Renderer, UvPipeline, bake, with_gpu_errors};
 use me_asset::surface_shader::{Program, graph::CompiledGraph};
 use me_gpu::{GpuDevice, OffscreenCaptureTarget, ViewportBlitRenderer, wgpu};
@@ -56,8 +56,8 @@ impl Document {
         let requested = self.busy();
         if !requested && !rebuild { return; }
         let candidate = if std::mem::take(&mut self.pending) {
-            match compile_graph(&self.graph) {
-                Ok(CompiledGraph { source, program }) => {
+            match self.compile_current() {
+                Ok(CompiledGraph { source, program, .. }) => {
                     let timed_uv = program.graph().and_then(|graph| graph.timed_uv_preview());
                     Some(LastGood { source, program: Arc::new(program), mode: self.mode, seconds: self.seconds, timed_uv, resident: false })
                 }
@@ -198,7 +198,7 @@ impl Renderer {
 mod tests {
     use super::*;
     use crate::surface_preview::graph::{action, tests::fixture};
-    use me_asset::surface_shader::graph::{Kind, Link, Node};
+    use me_asset::surface_shader::graph::{Kind, Link, Node, compile_graph};
 
     fn doc(state: &mut EditorState) -> &mut Document { state.surface_preview.graph.as_mut().unwrap() }
 
