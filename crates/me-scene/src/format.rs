@@ -84,6 +84,7 @@ mod drag_drop;
 pub(crate) mod font;
 mod joints_2d;
 mod joints_3d;
+mod ragdoll_3d;
 pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
 pub(crate) mod relative_joint_2d;
 pub use relative_joint_2d::{RelativeJointNumericField, SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D};
@@ -115,6 +116,7 @@ pub use binary::decode_scene_bin;
 pub use binary::{BinaryPreviewNode, read_binary_scene_preview};
 pub use binary::{backfill_scene_bin, encode_scene_bin, load_scene_bin, load_scene_bin_bytes_with_diagnostics, load_scene_bin_with_diagnostics, save_scene_bin};
 mod scripts;
+mod decals;
 mod lighting_2d;
 pub(crate) mod one_way;
 #[cfg(test)]
@@ -134,7 +136,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 100;
+pub const SCENE_SCHEMA_VERSION: u32 = 102;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -378,7 +380,11 @@ pub struct EntityRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rig_3d: Option<crate::SerializedRig3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ragdoll_3d: Option<crate::Ragdoll3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navmesh_obstacle_3d: Option<crate::NavMeshObstacle3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decal_projector: Option<me_render::DecalProjector>,
 }
 
 #[derive(

@@ -11,7 +11,7 @@ pub mod preview;
 mod mesh_textures_tests;
 pub use preview::{BinaryPreviewNode, read_binary_scene_preview};
 
-pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCEN100";
+pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCEN102";
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
     let output = encode_scene_bin(scene)?;
@@ -80,6 +80,14 @@ pub fn decode_scene_bin_with_diagnostics(
             if ver < SCENE_SCHEMA_VERSION {
                 return Err(SceneFormatError::UnsupportedVersion(ver));
             }
+        } else if let Some(rest) = bytes.strip_prefix(b"MSCEN")
+            && rest.len() >= 3
+            && rest[..3].iter().all(u8::is_ascii_digit)
+        {
+            let ver = u32::from(rest[0] - b'0') * 100 + u32::from(rest[1] - b'0') * 10 + u32::from(rest[2] - b'0');
+            if ver < SCENE_SCHEMA_VERSION {
+                return Err(SceneFormatError::UnsupportedVersion(ver));
+            }
         }
         return Err(SceneFormatError::Binary("unknown MSCENE archive header".into()));
     };
@@ -109,6 +117,8 @@ fn binary_decoder_rejects_legacy_versions() {
         (b"MSCENE97".as_slice(), 97),
         (b"MSCENE98".as_slice(), 98),
         (b"MSCENE99".as_slice(), 99),
+        (b"MSCEN100".as_slice(), 100),
+        (b"MSCEN101".as_slice(), 101),
     ] {
         assert!(matches!(
             decode_scene_bin(bytes),

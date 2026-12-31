@@ -12,11 +12,15 @@ pub(super) struct UrpPacketParams<'a> {
     pub(super) viewport_size: [u32; 2],
     pub(super) pipelines: &'a SharedPipelines,
     pub(super) msaa_4x: bool,
+    #[cfg(feature = "surface-shader")]
+    pub(super) transparent_msaa: bool,
     pub(super) depth_view: bool,
     pub(super) individual_draws: bool,
     pub(super) geometry_evidence: bool,
     pub(super) cascade_vps: &'a [[[f32; 4]; 4]],
     pub(super) local_shadow_matrices: &'a LocalShadowMatrices,
+    pub(super) hiz_eligible: bool,
+    pub(super) cpu_occlusion_active: bool,
     #[cfg(feature = "surface-shader")]
     pub(super) required_surface: Option<[u8; 32]>,
 }
@@ -26,6 +30,7 @@ pub(super) struct PreparedUrpPackets {
     pub(super) packets: Vec<DrawPacket>,
     pub(super) surface_pipelines: Vec<Arc<super::super::frame_debug_3d::DebugPipeline>>,
     pub(super) culled_meshes: usize,
+    pub(super) occluded_meshes: usize,
     pub(super) culled_shadow_instances: usize,
     pub(super) shadow_views: u32,
 }
@@ -41,11 +46,15 @@ impl SceneRenderer {
             viewport_size: [width, height],
             pipelines,
             msaa_4x,
+            #[cfg(feature = "surface-shader")]
+            transparent_msaa,
             depth_view,
             individual_draws,
             geometry_evidence,
             cascade_vps,
             local_shadow_matrices,
+            hiz_eligible,
+            cpu_occlusion_active,
             #[cfg(feature = "surface-shader")]
             required_surface,
         } = params;
@@ -72,10 +81,10 @@ impl SceneRenderer {
         let preview = self.skin_meshes.begin_view(draws);
         let frustum = Frustum::camera(view_proj_mat, scene.debug_mode);
         let shadow_views = self.shadow_masks.begin_view(cascade_vps, local_shadow_matrices, draw_count);
-        let (mut culled_meshes, mut culled_shadow_instances) = (0, 0);
+        let (mut culled_meshes, mut cpu_occluded, mut culled_shadow_instances) = (0, 0, 0);
         // Truncated frame-debugger replays must also be able to inspect the geometry behind an occluder.
-        let hidden = (scene.debug_mode == crate::DebugViewMode::Lit && !individual_draws).then(|| {
-            super::super::dynamic_occlusion::hidden_draws(draws, &self.mesh_meta, plan, camera_view, view_proj_mat, [width, height])
+        let hidden = (cpu_occlusion_active && scene.debug_mode == crate::DebugViewMode::Lit && !individual_draws).then(|| {
+            super::super::dynamic_occlusion::hidden_draws_with_meshes(draws, &self.mesh_meta, &self.pick_meshes, plan, camera_view, view_proj_mat, [width, height])
         });
         #[cfg(feature = "assets")]
         let (mut remaining_sections, texture_generation) = (MAX_DRAWS, self.project_texture_generation());
@@ -93,10 +102,12 @@ impl SceneRenderer {
             #[cfg(not(all(feature = "anim", feature = "assets")))]
             let animated = skin_mesh.is_some();
             let bounds = Bounds::for_draw(self.pick_meshes.get(d.mesh_id as usize), d.model, animated);
-            let color_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible)
-                && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
+            let frustum_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible);
+            let occ_hidden = frustum_visible && hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
+            let color_visible = frustum_visible && !occ_hidden;
             let cast_shadows = d.render_flags[2].round() as u8;
             culled_meshes += usize::from(!color_visible && cast_shadows != 3);
+            cpu_occluded += usize::from(occ_hidden && cast_shadows != 3);
             let wire = self.wire_meshes.get(d.mesh_id as usize).copied().unwrap_or(MeshAllocation {
                 vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0,
             });
@@ -173,7 +184,8 @@ impl SceneRenderer {
                                 let mode = if transparent { ForwardMode::Transparent } else {
                                     ForwardMode::opaque(d.tex_extra[3] > 0.5, msaa_4x && d.tex_extra[2] > 0.001)
                                 };
-                                view.packet(&self.gpu, &pipelines.forward, d.entity, msaa_4x, mode, skin_mesh.is_some())
+                                let multisampled = if transparent { transparent_msaa } else { msaa_4x };
+                                view.packet(&self.gpu, &pipelines.forward, d.entity, multisampled, mode, skin_mesh.is_some())
                             })
                         }
                         #[cfg(not(feature = "surface-shader"))]
@@ -203,6 +215,20 @@ impl SceneRenderer {
                     },
                     color_visible,
                     lod_source: lod.map(|(source, _)| source),
+                    hiz_arg_index: if hiz_eligible
+                        && color_visible
+                        && cast_shadows != 3
+                        && !transparent
+                        && !animated
+                        && (d.dynamic_occlusion || d.static_occlusion)
+                        && let Some(b) = bounds
+                        && let Some(args) = crate::passes::prefix_indirect_args(&self.mega_buffer, mesh, false, obj_idx, 1)
+                    {
+                        let (lo, hi) = b.world_aabb();
+                        Some(self.hiz_cull.push_candidate(lo, hi, args))
+                    } else {
+                        None
+                    },
                     #[cfg(feature = "editor-gizmos")]
                     geometry_source,
                 });
@@ -228,6 +254,7 @@ impl SceneRenderer {
             packets,
             surface_pipelines,
             culled_meshes,
+            occluded_meshes: cpu_occluded,
             culled_shadow_instances,
             shadow_views,
         })

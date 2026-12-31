@@ -20,6 +20,7 @@ archived_scene!(NavEntityV62, NavSceneV62, UiImageBeforeGradient, SerializedAudi
 
 macro_rules! take_legacy_entity_field {
     ($entity:ident, animator_controller) => { $entity.animator_controller.take().map(Into::into) };
+    ($entity:ident, navmesh_obstacle_3d) => { $entity.navmesh_obstacle_3d.take().map(Into::into) };
     ($entity:ident, $field:ident) => { std::mem::take(&mut $entity.$field) };
 }
 pub(super) use take_legacy_entity_field;

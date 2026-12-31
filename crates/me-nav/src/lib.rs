@@ -3,6 +3,7 @@
 mod agent_math;
 mod avoidance;
 mod binary;
+mod carve;
 mod contour;
 mod distance_field;
 mod heightfield;
@@ -18,6 +19,7 @@ mod voxel;
 pub use agent_math::{AgentState, NavAgentMotionSettings3D, NavAgentStep3D, steer_nav_agent_link_3d, step_nav_agent_3d, step_nav_ground_3d, step_nav_ground_with_avoidance_3d};
 pub use avoidance::NavAvoidanceAgent3D;
 pub use binary::*;
+pub use carve::{NavCarveObstacle3D, NavCarveSettings3D, NavCarveShape3D, NavMeshCarver3D, carve_baked_navmesh_3d};
 pub use polymesh::{BakedNavMesh3D, NavPoly3D};
 pub use query::{DEFAULT_NAV_QUERY_EXTENTS, MAX_PATH_WAYPOINTS, NavMesh3D, NavPathResult3D, NavPathStatus3D, NavQueryOptions3D};
 pub use query::{NavLinkDirection3D, NavLinkEdge3D, NavLinkSpan3D, NavObstacle3D, NavProjection3D};

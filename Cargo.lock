@@ -2527,6 +2527,7 @@ dependencies = [
  "me-asset",
  "me-base",
  "me-ecs",
+ "me-jobs",
  "me-nav",
  "me-platform",
  "me-project",

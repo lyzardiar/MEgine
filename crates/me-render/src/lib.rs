@@ -52,6 +52,10 @@ mod pixel_perfect;
 #[cfg(feature = "assets")]
 mod quad_visuals;
 pub mod post_fx;
+pub mod decal;
+pub use decal::{DecalProjector, ExtractedDecal, project_decal_uv};
+pub mod post_fx_settings;
+pub use post_fx_settings::{DofSettings, MotionBlurSettings, compute_dof_coc, compute_reprojected_velocity};
 pub mod reflection_probe;
 pub mod primitives;
 #[cfg(all(feature = "vfx", feature = "assets"))]
@@ -111,7 +115,7 @@ pub use gizmo::{
 };
 #[cfg(feature = "editor-gizmos")]
 pub use overlay::{EditorOverlayRenderer, LodReferenceOverlay, OverlayDrawDesc};
-pub use pbr_pipeline::{CaptureStats, SceneRenderer};
+pub use pbr_pipeline::{CaptureStats, OcclusionBackend, OcclusionFrameStats, SceneRenderer};
 #[cfg(all(feature = "anim", feature = "assets"))]
 pub use skinning_3d::{SkinInstanceTelemetry, SkinMeshKey, SkinPaletteStatus, SkinnedMesh3D};
 pub use pipeline_asset::{

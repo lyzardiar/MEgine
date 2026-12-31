@@ -13,6 +13,7 @@ pub mod graph;
 mod lightmap_2d;
 mod ordered_quad;
 pub mod particle_compute;
+pub mod particle_compute_3d;
 mod projected_quad;
 mod timestamp;
 pub mod quad_batch;

@@ -242,6 +242,7 @@ pub(crate) fn spawn_record_with_id(
     if let Some(graph) = &rec.animator_controller { cmd.insert(graph.resolve()); }
     if let Some(binding) = &rec.skinned_mesh_3d { cmd.insert(me_render::SkinnedMesh3D::from(binding)); }
     if let Some(rig) = &rec.rig_3d { cmd.insert(rig.clone()); }
+    super::ragdoll_3d::insert(rec, &mut cmd);
     if let Some(c) = &rec.camera {
         cmd.insert(*c);
     }
@@ -296,6 +297,7 @@ pub(crate) fn spawn_record_with_id(
     if let Some(surface) = &rec.navmesh_surface_3d { cmd.insert(surface.clone()); }
     if let Some(link) = rec.navmesh_link_3d { cmd.insert(link); }
     if let Some(obstacle) = rec.navmesh_obstacle_3d { cmd.insert(obstacle); }
+    if let Some(decal) = &rec.decal_projector { cmd.insert(super::decals::normalized(decal)); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }
     if let Some(body) = rec.rigid_body_3d { cmd.insert(body); }
     if let Some(collider) = rec.collider_3d {

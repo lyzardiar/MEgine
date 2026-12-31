@@ -57,6 +57,18 @@ impl Fixture {
         panel.ready.as_ref().expect("Terrain preparation did not produce a result")
     }
 
+    fn edit(&mut self) {
+        self.command("TerrainEdit");
+        assert!(running(&self.state));
+        self.finish_job();
+        let panel = self.state.tools.terrain.as_ref().unwrap();
+        assert!(panel.draft.is_some() && panel.ready.is_none(), "{:?}", panel.error);
+    }
+
+    fn heights(&self) -> &[f32] {
+        self.state.tools.terrain.as_ref().unwrap().draft.as_ref().unwrap().field.samples()
+    }
+
     fn reject(&mut self, command: &str, message: &str) {
         self.command(command);
         let panel = self.state.tools.terrain.as_ref().expect("Failed action closed the Terrain panel");
@@ -227,4 +239,157 @@ fn terrain_place_checks_the_transaction_log_and_camera_pivot_before_writing() {
     fixture.state.cam_target.x = f32::NAN;
     fixture.reject("TerrainPlace", "Open an editable scene and reset the Scene camera");
     fixture.assert_unpublished();
+}
+
+#[test]
+fn height_brush_history_rebuilds_mesh_and_collider_without_touching_image_or_scene_history() {
+    let mut f = Fixture::new();
+    let png = fs::read(&f.source).unwrap();
+    let sidecar = AssetMeta::sidecar_path(&f.source);
+    let meta = fs::read(&sidecar).unwrap();
+    f.open_panel();
+    f.edit();
+    let original = f.heights().to_vec();
+    let i = 3 * 9 + 2;
+    f.command("TerrainPoint_2_3");
+    f.command("SpriteImportPick_TerrainStrength_3");
+    f.command("TerrainRaise");
+    let raised = f.heights().to_vec();
+    assert_eq!(raised[i], original[i] + 0.25);
+    assert_eq!(raised.iter().zip(&original).filter(|(a, b)| a != b).count(), 1);
+    f.command("TerrainLower");
+    assert!(f.heights()[i] < raised[i]);
+    f.command("TerrainUndo");
+    f.command("TerrainSmooth");
+    let smooth = f.heights().to_vec();
+    assert!(smooth[i] > original[i] && smooth[i] < raised[i]);
+    f.command("TerrainRedo");
+    assert_eq!(f.heights(), smooth);
+    f.command("TerrainUndo");
+    assert_eq!(f.heights(), raised);
+    f.command("TerrainUndo");
+    assert_eq!(f.heights(), original);
+    f.command("TerrainRedo");
+    assert_eq!(f.heights(), raised);
+    f.prepare();
+    f.command("TerrainPoint_7_1");
+    f.command("SpriteImportPick_TerrainRadius_2");
+    assert!(f.state.tools.terrain.as_ref().unwrap().ready.is_some());
+    f.command("TerrainRedo");
+    assert_eq!(f.heights(), smooth);
+    assert!(f.state.tools.terrain.as_ref().unwrap().ready.is_none());
+    f.command("TerrainPlace");
+    f.assert_unpublished();
+    f.command("TerrainUndo");
+    let ground = f.prepare().ground.clone();
+    let ColliderGeometry3D::TriMesh { vertices, .. } = &ground else { panic!("expected TriMesh") };
+    for (v, &h) in vertices.iter().zip(&raised) { assert_eq!(v[1], h * 6.0); }
+    assert_eq!(f.app.world.resource::<TransactionLog>().undo_len(), 0);
+    assert!(!f.state.scene_dirty);
+    f.command("TerrainPlace");
+    let entity = f.state.selected.unwrap();
+    assert_eq!(f.app.world.resource::<TransactionLog>().undo_len(), 1);
+    assert_eq!(f.app.world.get::<ColliderGeometry3D>(entity), Some(&ground));
+    let model = me_asset::cook_glb_static_model(&fs::read(&f.model).unwrap()).unwrap();
+    assert_eq!(model.mesh.vertices[i].position, vertices[i]);
+    let output = AssetMeta::read(&f.model, "", ImporterKind::Raw).unwrap();
+    assert_ne!(output.guid, AssetMeta::parse_bytes(&meta).unwrap().guid);
+    assert_eq!(fs::read(&f.source).unwrap(), png);
+    assert_eq!(fs::read(sidecar).unwrap(), meta);
+}
+
+#[test]
+fn height_draft_rejects_changed_input_and_grid_until_explicit_discard() {
+    let mut f = Fixture::new();
+    f.open_panel();
+    f.edit();
+    f.command("TerrainRaise");
+    let heights = f.heights().to_vec();
+    f.command("TerrainToggle");
+    f.command("TerrainLower");
+    f.command("TerrainToggle");
+    f.command("SpriteImportPick_TerrainGrid_5");
+    assert_eq!(f.state.tools.terrain.as_ref().unwrap().settings.cells, 8);
+    assert_eq!(f.heights(), heights);
+    let png = fs::read(&f.source).unwrap();
+    write_heightmap(&f.source, 1);
+    f.reject("TerrainPrepare", "Image or metadata changed");
+    fs::write(&f.source, png).unwrap();
+    f.prepare();
+    let mut external = AssetMeta::for_path("assets/Hills.png", ImporterKind::TextureColor);
+    external.guid = AssetGuid::from_hash(b"changed while editing");
+    external.write(&f.source).unwrap();
+    f.reject("TerrainPlace", "Image or metadata changed");
+    f.reject("TerrainPrepare", "Image or metadata changed");
+    assert_eq!(f.heights(), heights);
+    f.assert_unpublished();
+    f.command("TerrainDiscard");
+    f.command("SpriteImportPick_TerrainGrid_5");
+    let panel = f.state.tools.terrain.as_ref().unwrap();
+    assert!(panel.draft.is_none() && panel.ready.is_none() && panel.settings.cells == 128);
+}
+
+#[test]
+fn height_history_is_bounded_and_unchanged_strokes_keep_redo_and_prepared_mesh() {
+    let mut f = Fixture::new();
+    f.open_panel();
+    f.edit();
+    f.command("TerrainPoint_0_0");
+    f.command("SpriteImportPick_TerrainStrength_5");
+    for _ in 0..33 {
+        f.command("TerrainRaise");
+        f.command("TerrainLower");
+    }
+    for _ in 0..64 { f.command("TerrainUndo"); }
+    f.command("TerrainUndo");
+    assert_eq!(f.heights()[0], 0.0);
+    f.prepare();
+    f.command("TerrainLower");
+    assert!(f.state.tools.terrain.as_ref().unwrap().ready.is_some());
+    f.command("TerrainRedo");
+    assert_eq!(f.heights()[0], 1.0);
+    assert!(f.state.tools.terrain.as_ref().unwrap().ready.is_none());
+    f.command("SpriteImportPick_TerrainHeight_0");
+    f.command("TerrainLower");
+    assert_eq!(f.heights()[0], 1.0);
+    f.command("SpriteImportPick_TerrainHeight_4");
+    f.state.inspector_locked = true;
+    f.command("TerrainLower");
+    assert_eq!(f.heights()[0], 1.0);
+    f.state.selected_asset = None;
+    assert!(poll(&mut f.state));
+    assert!(f.state.tools.terrain.is_none());
+    f.assert_unpublished();
+}
+
+#[test]
+fn height_preview_hit_tests_overview_and_one_vertex_detail_on_narrow_and_wide_inspectors() {
+    use me_ui::{UiStyle, UiTree, WidgetKind};
+    let mut f = Fixture::new();
+    f.open_panel();
+    f.command("SpriteImportPick_TerrainGrid_5");
+    f.edit();
+    for width in [208.0, 352.0] {
+        for target in ["TerrainPoint_128_128", "TerrainPoint_127_123"] {
+            let mut tree = UiTree::new();
+            let body = tree.spawn("Test", WidgetKind::Panel, UiStyle { width: Some(width), ..Default::default() });
+            tree.set_root(body);
+            super::build(&mut tree, &f.state, body, &f.source);
+            tree.compute_layout(width, 1600.0);
+            let (id, point) = tree.iter().find(|(_, node)| node.name == target).expect("missing terrain vertex");
+            let r = point.computed_rect;
+            assert!(r.width >= 12.0 && r.height >= 12.0 && r.x >= 0.0 && r.x + r.width <= width);
+            assert_eq!(tree.hit_test(r.x + r.width / 2.0, r.y + r.height / 2.0), Some(id));
+            f.command(&point.name);
+            f.command("TerrainZoom");
+        }
+        f.command("SpriteImportPick_TerrainRadius_0");
+        let i = 123 * 129 + 127;
+        let before = f.heights()[i];
+        f.command("TerrainRaise");
+        assert!(f.heights()[i] > before);
+        f.command("TerrainUndo");
+        assert_eq!(f.heights()[i], before);
+    }
+    f.assert_unpublished();
 }

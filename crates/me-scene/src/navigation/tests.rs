@@ -238,3 +238,48 @@ fn navigation_prefab_override_updates_live_component() {
     assert_eq!(world.get::<NavAgent3D>(entity).unwrap().speed, 9.0);
     assert_eq!(world.get::<NavMeshSurface3D>(entity).unwrap().settings.cell_size, 0.30);
 }
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn navigation_script_carving_validates_boolean_and_rolls_back() {
+    use me_script::{LoadedScriptModule, ScriptComponents, ScriptHost, ScriptPlugin, ScriptSessionOptions, ScriptSlot, ScriptSourceLoader};
+
+    struct Source;
+    impl ScriptSourceLoader for Source {
+        fn load(&self, _: Option<me_base::AssetGuid>, path: &str) -> Result<LoadedScriptModule, me_script::ScriptError> {
+            Ok(LoadedScriptModule { module_specifier: path.into(), source_map_v3: None, content_blake3: [2; 32], executable_js: r#"
+                export default {
+                    onAwake(ctx) { ctx.setNavObstacleCarving(true); },
+                    onFixedUpdate(ctx) {
+                        if (ctx.time.frame === 1) ME.setNavObstacleCarving(ctx.entity, false);
+                        if (ctx.time.frame === 2) {
+                            ctx.setNavObstacleCarving(ctx.entity, true);
+                            try { ctx.setNavObstacleCarving(1); }
+                            catch (error) { if (!(error instanceof TypeError)) throw error; }
+                        }
+                    }
+                };
+            "#.into() })
+        }
+    }
+
+    let mut app = App::new();
+    app.add_plugin(crate::ScenePlugin).add_plugin(ScriptPlugin);
+    let script = || ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: "assets/obstacle.js".into(), ..Default::default() }], 2);
+    let obstacle = app.world.spawn((SceneRecordId(1), crate::NavMeshObstacle3D::default(), script())).id();
+    let bare = app.world.spawn((SceneRecordId(2), LocalTransform::default(), script())).id();
+    let mut options = ScriptSessionOptions::editor(std::path::Path::new(""), None).with_adapter(crate::SceneScriptHost);
+    options.loader = Some(Arc::new(Source));
+    me_script::begin_play_session(&mut app.world, options).unwrap();
+    assert!(app.world.get::<crate::NavMeshObstacle3D>(obstacle).unwrap().carve);
+    assert!(app.world.get::<crate::NavMeshObstacle3D>(bare).is_none());
+    app.tick_fixed_once();
+    assert!(!app.world.get::<crate::NavMeshObstacle3D>(obstacle).unwrap().carve);
+    let logs = app.world.non_send_mut::<ScriptHost>().drain_logs();
+    assert!(logs.iter().all(|log| log.fault_kind.is_none()), "{logs:?}");
+    app.tick_fixed_once();
+    assert!(!app.world.get::<crate::NavMeshObstacle3D>(obstacle).unwrap().carve);
+    let logs = app.world.non_send_mut::<ScriptHost>().drain_logs();
+    assert!(logs.iter().any(|log| log.fault_kind.is_some()), "{logs:?}");
+    me_script::end_play_session(&mut app.world);
+}

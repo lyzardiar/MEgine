@@ -4,6 +4,8 @@ use super::{
     CanvasPreview, CanvasResources, EditorCompositor, ExtractedScene, GameParticleCameraStats3D,
     PaintOutput, project_maps,
 };
+use me_ecs::bevy_ecs::system::SystemState;
+use std::sync::Arc;
 
 impl EditorCompositor {
     fn prepare_virtual_camera_preview(&mut self, app: &me_app::App, state: &crate::state::EditorState, paint: &PaintOutput) {
@@ -61,11 +63,15 @@ impl EditorCompositor {
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
         self.animation_preview_active = preview;
+        if !preview { self.sync_gpu_particles_3d(app, state); }
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { &mut *app };
         if preview { self.preview_maps.sync(&mut presented.world, state, &mut self.scene_renderer, false); }
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
         let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks);
-        if !preview { self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2); }
+        if !preview {
+            self.attach_gpu_particles_3d(app, state, &mut views.2);
+            self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2);
+        }
         self.canvas.prepare_swap_thumbnails(app, state, paint);
         views
     }
@@ -97,10 +103,90 @@ impl EditorCompositor {
         state.sync_lod_scene_preview(app);
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
+        self.sync_gpu_particles_3d(app, state);
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
         let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, app, state, paint, masks);
+        self.attach_gpu_particles_3d(app, state, &mut views.2);
         self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2);
         views
+    }
+
+    fn sync_gpu_particles_3d(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState) {
+        if !state.is_playing || !app.world.contains_resource::<me_vfx::ParticleRuntime3D>() {
+            if self.gpu_particles_3d.as_ref().is_some_and(|rt| rt.has_active_emitters()) {
+                self.gpu_particles_3d.as_mut().unwrap().reset(self.gpu_generation);
+            }
+            if let Some(entity) = state.inspected_entity().filter(|&e| app.world.get::<me_vfx::ParticleSystem3D>(e).is_some()) {
+                let config = app.world.get::<me_vfx::ParticleSystem3D>(entity).unwrap();
+                let modules = app.world.get::<me_vfx::ParticleModules3D>(entity);
+                let support = me_gpu::particle_compute::ParticleGpuSupport::probe(&self.gpu, &Default::default());
+                let fallback = support.fallback.map(|fb| support.detail.as_deref().map_or_else(|| format!("{fb:?}"), |d| format!("{fb:?}: {d}")));
+                let decision = me_vfx::select_backend_3d(config, modules, support.fallback.is_none(), cfg!(target_arch = "wasm32"), fallback.as_deref());
+                state.particle_3d_inspector.backend_status = match (decision.active, decision.fallback_reason) {
+                    (me_vfx::ParticleActiveBackend3D::Gpu, _) => "GPU Compute · ready".into(),
+                    (me_vfx::ParticleActiveBackend3D::Cpu, Some(reason)) => format!("CPU · {reason}"),
+                    (me_vfx::ParticleActiveBackend3D::Cpu, None) => "CPU".into(),
+                };
+            }
+            return;
+        }
+        let mut emitters = app.world.query::<(me_ecs::Entity, &me_vfx::ParticleSystem3D, Option<&me_vfx::ParticleModules3D>, Option<&me_ecs::HierarchyOrder>, Option<&me_ecs::WorldTransform>)>();
+        if emitters.iter(&app.world).next().is_none() {
+            if let Some(gpu_rt) = self.gpu_particles_3d.as_mut().filter(|rt| rt.has_active_emitters()) {
+                gpu_rt.reset(self.gpu_generation);
+            }
+            return;
+        }
+        let mut hierarchy = SystemState::<me_ecs::SceneHierarchy>::new(&mut app.world);
+        let hierarchy = hierarchy.get(&app.world).expect("SceneHierarchy only reads optional components");
+        let inputs: Vec<_> = emitters.iter(&app.world).map(|(entity, config, modules, order, transform)| (
+            entity.to_bits(),
+            order.map_or(u32::MAX, |o| o.0),
+            hierarchy.is_active(entity),
+            config.clone(),
+            modules.cloned(),
+            transform.map_or(me_base::Mat4::ZERO, me_ecs::WorldTransform::to_mat4),
+        )).collect();
+        let gpu_rt = self.gpu_particles_3d.get_or_insert_with(|| {
+            me_render::particle_3d_frame::GpuParticleRuntime3D::new(Arc::clone(&self.gpu), self.gpu_generation, Default::default())
+        });
+        let renderer = &mut self.scene_renderer;
+        let canvas = &mut self.canvas;
+        let mut owned_changed = false;
+        let res = app.world.resource_scope(|_, mut runtime: me_ecs::Mut<me_vfx::ParticleRuntime3D>| {
+            let refs: Vec<_> = inputs.iter().map(|(key, order, active, config, modules, world)| {
+                me_render::particle_3d_frame::EmitterSyncInput3D {
+                    key: *key, hierarchy_order: *order, hierarchy_active: *active,
+                    config, modules: modules.as_ref(), world_transform: *world,
+                }
+            }).collect();
+            gpu_rt.sync_and_step(&self.gpu, &mut runtime, &refs, |reference| {
+                canvas.resolve_sprite_for_particle_3d(state, renderer, reference)
+            })
+        });
+        match res {
+            Ok(changed) => owned_changed = changed,
+            Err(err) => tracing::warn!(%err, "3D GPU particle sync failed"),
+        }
+        if owned_changed {
+            me_vfx::sync_particle_simulation_3d(&mut app.world);
+        }
+        if let Some(entity) = state.inspected_entity() {
+            state.particle_3d_inspector.backend_status = gpu_rt.status_text(entity.to_bits());
+        }
+    }
+
+    fn attach_gpu_particles_3d(&mut self, app: &mut me_app::App, state: &crate::state::EditorState, game: &mut crate::ViewportSceneSlot) {
+        if !state.is_playing { return; }
+        let Some(gpu_rt) = self.gpu_particles_3d.as_mut().filter(|rt| rt.has_active_emitters()) else { return; };
+        let Some((scene, w, h)) = game.as_mut() else { return; };
+        let Some(cam) = self.scene_renderer.frame_camera(scene, [*w, *h]) else { return; };
+        let draws = gpu_rt.build_draws(&self.gpu, cam.view, cam.view_proj);
+        if !draws.is_empty() {
+            let frame = std::mem::take(&mut scene.particle_draws_3d).with_gpu_draws(draws);
+            scene.particle_draws_3d = frame.clone();
+            app.world.insert_resource(crate::game_input::GameParticleDrawFrame3D(frame));
+        }
     }
 
     fn attach_particle_gpu_preview(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {

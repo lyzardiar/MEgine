@@ -287,7 +287,7 @@ def editor_author(data, directory, capture, root, artifacts, binary, digest, fix
         need(observed[inputs / name] == expected, f"Editor author: frozen fixture changed: {name}")
     with (inputs / ARCHIVE_NAMES["bin"]).open("rb") as stream:
         magic = stream.read(8)
-    need((magic == b"MSCEN100" or re.fullmatch(rb"MSCENE[0-9]{2}", magic) and int(magic[-2:]) > 41), "Editor author: invalid current binary magic")
+    need((re.fullmatch(rb"MSCEN[1-9][0-9]{2}", magic) or re.fullmatch(rb"MSCENE[0-9]{2}", magic) and int(magic[-2:]) > 41), "Editor author: invalid current binary magic")
     saved = {}
     pending = []
     for row in cases["CO-UE-03"]["steps"]:

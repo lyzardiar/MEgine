@@ -4,6 +4,18 @@ use me_project::{MAX_BACKGROUND_INTENSITY, MainLightShadows, ProjectEnvironmentS
 use me_render::{RenderPipelineAsset, SceneEnvironment, ShadowResolution};
 
 pub fn project_scene_environment(cfg: &ProjectEnvironmentSettings) -> SceneEnvironment {
+    let dof = cfg.dof.map_or_else(me_render::DofSettings::default, |d| me_render::DofSettings {
+        enabled: d.enabled,
+        focus_distance: d.focus_distance,
+        aperture: d.aperture,
+        max_blur: d.max_blur,
+    }.validated());
+    let motion_blur = cfg.motion_blur.map_or_else(me_render::MotionBlurSettings::default, |m| me_render::MotionBlurSettings {
+        enabled: m.enabled,
+        intensity: m.intensity,
+        sample_count: m.sample_count,
+        max_uv_step: m.max_uv_step,
+    }.validated());
     SceneEnvironment {
         ambient_intensity: cfg.ambient_intensity,
         ibl_intensity: cfg.ibl_intensity,
@@ -19,6 +31,8 @@ pub fn project_scene_environment(cfg: &ProjectEnvironmentSettings) -> SceneEnvir
         background_enabled: cfg.background_enabled,
         background_intensity: normalized_background_intensity(cfg.background_intensity),
         tone_mapping: cfg.tone_mapping,
+        dof,
+        motion_blur,
         ..Default::default()
     }
 }

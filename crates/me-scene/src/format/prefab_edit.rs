@@ -134,6 +134,7 @@ pub fn apply_record_patch(
         put(&mut owner, after.audio_listener.map(me_audio::AudioListener::from));
     }
     component!(navmesh_surface_3d);
+    component!(decal_projector);
     if before.navmesh_obstacle_3d.map(crate::prefab_diff::nav_obstacle::bits) != after.navmesh_obstacle_3d.map(crate::prefab_diff::nav_obstacle::bits) {
         put(&mut owner, after.navmesh_obstacle_3d);
     }
@@ -278,6 +279,7 @@ pub fn apply_record_patch(
     component!(particle_system_3d);
     component!(particle_modules_3d);
     component!(rig_3d);
+    component!(ragdoll_3d);
     canvas.apply_changes(&mut owner, before, after);
     drag_drop.apply_changes(&mut owner, before, after);
     if before.timeline_player != after.timeline_player {

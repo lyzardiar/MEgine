@@ -384,7 +384,7 @@ def runtime_legacy(steps, directory, fixtures, run_dir):
                 if new == "bin":
                     with output.open("rb") as stream:
                         actual_magic = stream.read(8).decode("ascii")
-                    need(actual_magic == row["current_binary_magic"] and (actual_magic == "MSCEN100"
+                    need(actual_magic == row["current_binary_magic"] and (re.fullmatch(r"MSCEN[1-9][0-9]{2}", actual_magic)
                          or re.fullmatch(r"MSCENE\d{2}", actual_magic) and int(actual_magic[6:]) > 33), f"Wrong resaved archive magic in {output}: {actual_magic}")
                 need(type(row["schema_version"]) is int and row["schema_version"] > 33, f"Wrong schema version in {prefix}/{new}")
                 versions.add((row["current_binary_magic"], row["schema_version"]))

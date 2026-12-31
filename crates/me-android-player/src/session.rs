@@ -4,30 +4,37 @@ use me_app::App;
 use me_ecs::World;
 use me_platform::Vfs;
 use me_scene::{SceneScriptHost, animation_2d::{AnimationAssets2D, AnimationPlugin2D, AnimationRuntime2D}};
-use me_script::{ScriptHost, ScriptPlugin, ScriptSessionOptions, VfsScriptSourceLoader};
+use me_script::{ScriptAssetSources, ScriptHost, ScriptPlugin, ScriptSessionOptions, VfsScriptSourceLoader};
 
 use crate::{BootError, BootStage, ErrorCode};
 
 pub(crate) fn add_plugins(app: &mut App) {
     app.add_plugin(me_physics::PhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::NavigationPlugin3D);
+    me_scene::register_ragdoll_3d_systems(app);
 }
 
 pub(crate) fn restore(world: &mut World, vfs: &Vfs, startup: &str) -> Result<(), BootError> {
-    me_scene::restore_scene_from_vfs(world, vfs, startup).map(|_| ())
-        .map_err(|error| BootError::new(BootStage::SceneRestore, ErrorCode::SceneLoadFailed, error).at(startup))
+    me_scene::restore_scene_from_vfs(world, vfs, startup)
+        .map_err(|error| BootError::new(BootStage::SceneRestore, ErrorCode::SceneLoadFailed, error).at(startup))?;
+    me_scene::ragdoll_3d::clear_ragdoll_3d_runtime(world);
+    Ok(())
 }
 
 pub(crate) fn begin(world: &mut World, vfs: Arc<Vfs>, paths: &[String], startup: &str, entry: Option<String>) -> Result<(), BootError> {
     let scene_error = |message: String| BootError::new(BootStage::SceneRestore, ErrorCode::SceneLoadFailed, message).at(startup);
+    me_scene::skinning_3d::install_mounted_skinning_3d(world, Arc::clone(&vfs), paths).map_err(&scene_error)?;
+    me_scene::skinning_3d::preflight_mounted_skinning_3d(world, None).map_err(|issue| scene_error(issue.to_string()))?;
     let assets = AnimationAssets2D::load_from_vfs(world, &vfs, paths).map_err(&scene_error)?;
     assets.validate_packaged_motions().map_err(scene_error)?;
     let script_error = |message: String| {
         let error = BootError::new(BootStage::SceneRestore, ErrorCode::ScriptInitFailed, message);
         match entry.as_deref() { Some(path) => error.at(path), None => error }
     };
+    let sources = ScriptAssetSources::packaged(Arc::clone(&vfs), paths).map_err(&script_error)?;
     let loader = VfsScriptSourceLoader::from_vfs(vfs, paths).map_err(|error| script_error(error.to_string()))?;
     let mut options = ScriptSessionOptions::player("", entry.clone()).with_adapter(SceneScriptHost);
     options.loader = Some(Arc::new(loader));
+    world.insert_resource(sources);
     AnimationRuntime2D::begin(world, assets);
     me_script::begin_play_session(world, options).map_err(|error| script_error(error.to_string()))?;
     let mut host = world.non_send_mut::<ScriptHost>();

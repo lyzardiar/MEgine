@@ -25,6 +25,11 @@ pub mod joints2d;
 #[cfg(feature = "physics-2d")]
 pub mod joints2d_math;
 pub mod joints3d;
+pub mod ragdoll3d;
+mod ragdoll3d_math;
+#[cfg(feature = "physics-3d")]
+mod ragdoll3d_runtime;
+pub mod spherical_joint3d;
 #[cfg(feature = "physics-3d")]
 pub mod joints3d_math;
 #[cfg(feature = "physics-3d")]
@@ -68,6 +73,8 @@ mod world2d_tests;
 mod joints2d_tests;
 #[cfg(all(test, feature = "physics-3d"))]
 mod joints3d_tests;
+#[cfg(all(test, feature = "physics-3d"))]
+mod ragdoll3d_tests;
 #[cfg(all(test, feature = "physics-2d"))]
 mod one_way2d_tests;
 #[cfg(all(test, feature = "physics-3d"))]
@@ -100,6 +107,16 @@ pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, 
 #[cfg(feature = "physics-2d")]
 pub use joints2d_math::{EffectiveJointGizmo2D, effective_joint_gizmo_2d, effective_runtime_joint_gizmo_2d, joint_anchor_local_to_world_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
 pub use joints3d::{FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, JointMotor3D, SerializedFixedJoint3D, SerializedHingeJoint3D};
+pub use ragdoll3d::{
+    RagdollBoneDef, RagdollBonePose, RagdollBoneShape, RagdollBoneSource, RagdollBoneVelocity,
+    RagdollBuildConfig, RagdollBuildError, RagdollDefinition, RagdollHandle, RagdollJointDef,
+    RagdollJointKind, RagdollLocalPose, RagdollMode, blend_local_poses, build_ragdoll_definition,
+    estimate_bone_velocities, evaluate_skin_matrices_3d, pose_from_matrix_3d,
+    write_ragdoll_to_local_poses,
+};
+pub use spherical_joint3d::{ConeTwistLimits3D, cone_twist_basis_3d, measure_cone_twist_angles_rad_3d};
+#[cfg(feature = "physics-3d")]
+pub use spherical_joint3d::build_spherical_joint_3d;
 #[cfg(feature = "physics-3d")]
 pub use joints3d_math::{EffectiveJointGizmo3D, MIN_JOINT_SCALE_3D, compute_hinge_angle_rad_3d, effective_joint_gizmo_3d, effective_runtime_joint_gizmo_3d,
     joint_anchor_local_to_world_3d, joint_anchor_world_to_local_3d, wrap_joint_angle_3d};
@@ -186,7 +203,8 @@ impl Plugin for PhysicsPlugin {
                 .register_type::<FixedJoint3D>()
                 .register_type::<HingeJoint3D>()
                 .register_type::<JointAngleLimits3D>()
-                .register_type::<JointMotor3D>();
+                .register_type::<JointMotor3D>()
+                .register_type::<ConeTwistLimits3D>();
         }
         #[cfg(feature = "physics-2d")]
         {

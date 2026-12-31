@@ -63,7 +63,7 @@ fn marker(tick: u32, slot: u32, function: &str, label: &str) -> AnimationEvent3D
 }
 
 fn event(player: Entity, tick: u32, function: &str, label: &str) -> SkinEvent3D {
-    SkinEvent3D { player, clip_name: "Walk".into(), state_name: "Moving".into(), marker: marker(tick, 0, function, label) }
+    SkinEvent3D { player, layer_index: 0, clip_name: "Walk".into(), state_name: "Moving".into(), marker: marker(tick, 0, function, label) }
 }
 
 fn text(world: &World, entity: Entity) -> &str { &world.get::<UiText>(entity).unwrap().text }

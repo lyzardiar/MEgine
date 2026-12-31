@@ -151,6 +151,42 @@ fn android_audio_mixer_is_indexed_from_preflight() {
 }
 
 #[test]
+fn android_payload_indexes_only_registered_script_data() {
+    let fixture = Fixture::new();
+    let project = &fixture.project;
+    let data = [("assets/Data/Config.json", b"\xef\xbb\xbf{\"count\":7}\r\n".as_slice()), ("assets/Data/ReadMe.txt", "工具文本\r\n".as_bytes())];
+    fs::create_dir_all(project.join("assets/Data")).unwrap();
+    let entries = data.map(|(path, bytes)| {
+        fs::write(project.join(path), bytes).unwrap();
+        (path, bytes, fixture.sidecar(path, ImporterKind::Raw))
+    });
+    let unmarked = "assets/Data/Unmarked.json";
+    let outside = "assets/Private.json";
+    fs::write(project.join(unmarked), "{}").unwrap();
+    fs::write(project.join(outside), "{}").unwrap();
+    fixture.sidecar(outside, ImporterKind::Raw);
+    let plan = AndroidPayload::preflight(project, None, None).unwrap();
+    let stage = fixture.stage.path().join("package/assets/mengine");
+    fs::create_dir_all(&stage).unwrap();
+    let cache = crate::web_cook::raw_cache_root(project, "AndroidCache").unwrap();
+    plan.stage(project, &stage, cache).unwrap();
+    let index: ReadIndex = ron::from_str(&fs::read_to_string(stage.join(INDEX)).unwrap()).unwrap();
+    for (path, bytes, guid) in entries {
+        let sidecar = format!("{path}.meta");
+        let packed_meta = fs::read(stage.join(&sidecar)).unwrap();
+        assert_eq!(fs::read(stage.join(path)).unwrap(), bytes);
+        assert!(packed_meta.starts_with(me_base::MEBIN_MAGIC));
+        assert_eq!(AssetMeta::parse_bytes(&packed_meta).unwrap().guid, guid);
+        for (path, bytes) in [(path, bytes), (sidecar.as_str(), packed_meta.as_slice())] {
+            let entry = index.files.iter().find(|file| file.vfs_path == path).unwrap();
+            assert_eq!(entry.bytes, bytes.len() as u64);
+            assert_eq!(entry.blake3, blake3::hash(bytes).to_hex().as_str());
+        }
+    }
+    for path in [unmarked, outside] { assert!(!stage.join(path).exists(), "{path}"); }
+}
+
+#[test]
 fn android_payload_indexes_original_motion_sprite_and_script_closure() {
     let fixture = Fixture::new();
     let project = &fixture.project;

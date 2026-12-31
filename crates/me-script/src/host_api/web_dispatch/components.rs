@@ -135,6 +135,29 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
     let flag = |key| get(value, key).map(|value| value.is_truthy());
     let real = |key| scalar(&get(value, key)?);
     Ok(match op {
+        "enableRagdoll" => EnableRagdoll3D,
+        "disableRagdoll" => {
+            let blend_duration = if value.is_null() || value.is_undefined() { None } else {
+                let seconds = value.as_f64().ok_or_else(|| type_error("expected a number"))?;
+                if !(0.0..=f64::from(f32::MAX)).contains(&seconds) { return Err(range_error("ragdoll blendDuration must be finite and non-negative")); }
+                Some(seconds as f32)
+            };
+            DisableRagdoll3D { blend_duration }
+        }
+        "applyRagdollImpulse" => {
+            use crate::{ScriptRagdollBone, physics_3d::finite_vector};
+            let bone = get(value, "bone")?;
+            let bone = if let Some(name) = bone.as_string() {
+                ScriptRagdollBone::Name(name)
+            } else if let Some(index) = bone.as_f64() {
+                if index.fract() != 0.0 || !(0.0..=usize::MAX as f64).contains(&index) { return Err(range_error("ragdoll bone index must be a non-negative integer")); }
+                ScriptRagdollBone::Index(index as usize)
+            } else { return Err(type_error("ragdoll bone must be a string name or integer index")); };
+            let impulse = finite_vector(&get(value, "impulse")?, "non-finite ragdoll impulse")?;
+            let point = get(value, "worldPoint")?;
+            let world_point = if point.is_null() || point.is_undefined() { None } else { Some(finite_vector(&point, "non-finite ragdoll worldPoint")?) };
+            ApplyRagdollImpulse3D { bone, impulse, world_point }
+        }
         "setBodyVelocity2D" => BodyVelocity2D(vector(value)?),
         "setBodyFrozen2D" => BodyFrozen2D(boolean(value)?),
         "setFixedJointEnabled" => FixedJointEnabled(value.is_truthy()),
@@ -164,6 +187,7 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
         }
         "setAnimatorOverrideWeight" => AnimatorOverrideWeight(value.as_f64().ok_or_else(|| type_error("expected a number"))?),
         "setAnimatorLayerWeight3D" => AnimatorLayerWeight3D { layer_index: u32_value(&get(value, "layerIndex")?)?, weight: number(&get(value, "weight")?)? },
+        "setLayerWeight" => AnimatorControllerLayerWeight { layer_index: u32_value(&get(value, "layerIndex")?)?, weight: number(&get(value, "weight")?)? },
         "setAnimationPaused" => AnimationPaused(boolean(value)?),
         "replayAnimation" => ReplayAnimation,
         "setLightIntensity2D" => LightIntensity2D(interval(0.0, 64.0)?),

@@ -3,8 +3,15 @@ use me_scene::scene_switch::SceneChangeKind;
 use me_ui_bridge::CanvasRuntime;
 
 pub(crate) mod additive_verification;
+pub(crate) mod async_verification;
 
 pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> Option<me_scene::scene_switch::verify::Result> {
+    if let Some(flag) = args.iter().position(|arg| arg == "--verify-async-load") {
+        return Some((|| {
+            let output = args.get(flag + 1).ok_or("expected an output directory")?;
+            async_verification::run(std::path::Path::new(output))
+        })());
+    }
     let flag = args.iter().position(|arg| arg == "--verify-project-scene-list")?;
     Some((|| {
         use me_scene::scene_switch::verify::{OUTPOST, check, check_legacy, prepare, run};

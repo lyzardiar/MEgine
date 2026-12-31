@@ -254,7 +254,7 @@ pub(crate) fn creation_entries(playing: bool) -> impl Iterator<Item = MenuEntry>
     CREATE.into_iter().map(move |(id, title, _)| item_ex(id, Some(ic::PACKAGE), title, if playing { "Read-only while playing" } else { "" }, !playing, false))
 }
 
-pub(crate) fn is_attachment(name: &str) -> bool { ADD.iter().any(|&(id, ..)| id == name) || super::joints::attachment(name).is_some() }
+pub(crate) fn is_attachment(name: &str) -> bool { ADD.iter().any(|&(id, ..)| id == name) || super::joints::attachment(name).is_some() || crate::inspector_ragdoll_3d::is_attachment(name) }
 
 pub(crate) fn component_menu(state: &EditorState, app: &App, entity: Option<Entity>) -> MenuEntry {
     let mut entries: Vec<_> = ADD.into_iter().enumerate().map(|(i, (id, icon, title))| {
@@ -272,6 +272,12 @@ pub(crate) fn component_menu(state: &EditorState, app: &App, entity: Option<Enti
         item_ex(id, Some(ic::PACKAGE), title, hint, hint.is_empty(), false)
     }));
     entries.push(crate::inspector_actions::multi_components::entry(state, app, super::advanced::ADD, ic::PACKAGE, crate::state::CompKind::CharacterController3D));
+    let ragdoll_hint = if state.is_playing || state.is_paused { "Read-only while playing" }
+        else if entity.is_none() { "Select an object" }
+        else if entity.is_some_and(|e| state.locked_entities.contains(&e.to_bits())) { "GameObject is locked" }
+        else if entity.is_some_and(|e| app.world.get::<me_scene::Ragdoll3D>(e).is_some()) { "Already added" }
+        else { "" };
+    entries.push(item_ex("AddComp_Ragdoll3D", Some(ic::PACKAGE), "Ragdoll 3D", ragdoll_hint, ragdoll_hint.is_empty(), false));
     submenu("comp-physics3d", Some(ic::PACKAGE), "Physics", entries)
 }
 pub(super) fn focusable(name: &str, settings: bool) -> bool {

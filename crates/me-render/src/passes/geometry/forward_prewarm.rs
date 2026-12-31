@@ -135,7 +135,7 @@ mod tests {
             obj_idx: 0, entity: me_ecs::World::new().spawn_empty().id(), mesh_id: 0, surface_pipeline: None,
             texture_layers: [0; 4], mesh, wire: mesh, skin_mesh: None, skin_info: [0; 4], cast_shadows: 0,
             shadow_mask: 0, double_sided: false, alpha_cutout: false, transparent: false, instanceable: false,
-            color_visible: true, lod_source: None, #[cfg(feature = "editor-gizmos")] geometry_source: None,
+            color_visible: true, lod_source: None, hiz_arg_index: None, #[cfg(feature = "editor-gizmos")] geometry_source: None,
         };
         let draws = [packet, packet,
             DrawPacket { cast_shadows: 3, double_sided: true, ..packet },

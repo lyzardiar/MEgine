@@ -296,6 +296,8 @@ pub struct ExtractedMeshDraw {
     pub stable_id: Option<u64>,
     /// The author enabled dynamic occlusion on a non-static scene object.
     pub dynamic_occlusion: bool,
+    /// The author kept occlusion culling enabled on a static (`SceneStatic`) object.
+    pub static_occlusion: bool,
     pub mesh_id: u32,
     pub model: Mat4,
     pub base_color: [f32; 4],
@@ -358,6 +360,10 @@ pub struct SceneEnvironment {
     pub bloom_threshold: f32,
     pub ssao_enabled: bool,
     pub ssao_radius: f32,
+    #[serde(default, skip_serializing_if = "crate::DofSettings::is_default")]
+    pub dof: crate::DofSettings,
+    #[serde(default, skip_serializing_if = "crate::MotionBlurSettings::is_default")]
+    pub motion_blur: crate::MotionBlurSettings,
 }
 
 fn default_enabled() -> bool { true }
@@ -400,6 +406,8 @@ impl Default for SceneEnvironment {
             bloom_threshold: 1.15,
             ssao_enabled: true,
             ssao_radius: 0.35,
+            dof: crate::DofSettings::default(),
+            motion_blur: crate::MotionBlurSettings::default(),
         }
     }
 }

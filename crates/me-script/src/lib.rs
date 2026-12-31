@@ -121,7 +121,7 @@ mod navigation_api;
 #[path = "navigation_api_stub.rs"]
 mod navigation_api;
 pub use navigation_api::ScriptAgentStatus3D;
-pub use runtime_api::{ScriptAnimationRun, ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};
+pub use runtime_api::{ScriptAnimationRun, ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRagdollBone, ScriptRuntimeCommand};
 pub use runtime_api::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime_api::{ScriptVoice, ScriptVoiceAction, ScriptVoiceState};
@@ -257,6 +257,15 @@ pub fn script_fixed_update_system(world: &mut World) {
 fn script_physics_events_system(world: &mut World) {
     with_host(world, |host, world| {
         if let Some(session) = &mut host.session { session.physics_events(world, &mut host.vm, &mut host.diagnostics); }
+    });
+}
+
+/// Settle the outgoing VM's scene listeners before a successful Single replacement destroys it.
+pub fn flush_scene_load_callbacks(world: &mut World) {
+    with_host(world, |host, world| {
+        if let Some(session) = &mut host.session {
+            session.deliver_async_loads(world, &mut host.vm, &mut host.diagnostics);
+        }
     });
 }
 
@@ -423,5 +432,7 @@ mod tests {
 mod local_storage;
 mod scene_switch;
 pub use scene_switch::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget};
+mod async_load;
+pub use async_load::{AsyncSceneLoadQueue, AsyncSceneProgressEvent, AsyncSceneRequest};
 mod render_texture;
 pub use render_texture::{RenderTextureIdentifier, RenderTextureResizes, RenderTextureSizes};

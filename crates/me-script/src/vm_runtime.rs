@@ -424,6 +424,45 @@ pub(crate) fn ensure_synchronous<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rqui
     Ok(())
 }
 
+impl QuickJsVm {
+    pub(crate) fn call_async_load(
+        &self,
+        callback: &Persistent<Function<'static>>,
+        event: &crate::async_load::LoadEventKind,
+        token: u32,
+        owner: Option<(Entity, u32)>,
+        time: crate::host_api::ScriptTime,
+        path: &str,
+    ) -> Result<(), ScriptFault> {
+        self.budget(path, || self.context().with(|ctx| {
+            let run = || {
+                let func = callback.clone().restore(&ctx)?;
+                let (kind, payload) = crate::async_load::bridge::event_to_js(&ctx, event)?;
+                let context: Value = if let Some((entity, slot_id)) = owner {
+                    let make = self.script.context_fn.as_ref().unwrap().clone().restore(&ctx)?;
+                    context_object(&ctx, &make, token, entity, slot_id, time)?.into_value()
+                } else {
+                    self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?.get::<_, Object>("global")?.into_value()
+                };
+                me_base::canvas_layout_probe::script_callback();
+                let thrown = match func.call::<_, Value>((kind, payload, context)) {
+                    Ok(woke) if woke.as_bool() == Some(true) => None,
+                    Ok(_) => return Ok(()),
+                    // The JS adapter settles the Promise before calling the user handler.
+                    // Run its continuations before the old VM exits, preserving the handler fault.
+                    Err(rquickjs::Error::Exception) if !matches!(event, crate::async_load::LoadEventKind::Progress { .. }) => Some(ctx.catch()),
+                    Err(error) => return Err(error),
+                };
+                let jobs = ctx.drain_jobs();
+                if let Some(error) = thrown { return Err(ctx.throw(error)); }
+                if let Err(error) = jobs { return Err(ctx.throw(error.into_value(&ctx)?)); }
+                Ok(())
+            };
+            run().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
+        }))
+    }
+}
+
 fn js_field<'js>(ctx: &Ctx<'js>, freeze: &Function<'js>, field: &ScriptFieldValue) -> rquickjs::Result<Value<'js>> {
     use ScriptFieldValue as Field;
     match field {

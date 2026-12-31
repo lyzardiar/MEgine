@@ -15,6 +15,12 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
     match command {
         #[cfg(feature = "navigation")]
         SetAgentDestination3D { goal, options } => crate::set_agent_destination_3d(world, entity, me_base::Vec3::from_array(goal), options),
+        #[cfg(feature = "navigation")]
+        SetNavObstacleCarving(carve) => {
+            if let Some(mut obstacle) = world.get_mut::<crate::NavMeshObstacle3D>(entity).filter(|obstacle| obstacle.carve != carve) {
+                obstacle.carve = carve;
+            }
+        }
         StopAgent3D => crate::stop_nav_agent_3d(world, entity),
         CameraFollow(command) => crate::camera_follow_2d::apply_script_command(world, entity, command),
         SpotLight { inner, outer, color } => {
@@ -24,6 +30,9 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
         }
         CollisionMask3D(mask) => physics_3d::set_mask(world, entity, mask),
         MoveCharacter3D(displacement) => { me_physics::move_character_3d(world, entity, me_base::Vec3::from_array(displacement)); }
+        EnableRagdoll3D => super::ragdoll_3d::enable(world, entity),
+        DisableRagdoll3D { blend_duration } => super::ragdoll_3d::disable(world, entity, blend_duration),
+        ApplyRagdollImpulse3D { bone, impulse, world_point } => super::ragdoll_3d::apply_impulse(world, entity, bone, impulse, world_point),
         Joint3D(command) => joints_3d::apply(world, entity, command),
         BodyVelocity2D(velocity) => {
             if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_velocity(entity, Vec2::from_array(velocity)); }
@@ -94,6 +103,7 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
             }
         }
         AnimatorLayerWeight3D { layer_index, weight } => crate::skinning_3d::set_runtime_layer_weight(world, entity, layer_index, weight),
+        AnimatorControllerLayerWeight { layer_index, weight } => crate::skinning_3d::set_animator_controller_layer_weight(world, entity, layer_index, weight),
         AnimationPaused(true) => {
             if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() { runtime.pause_player(entity); }
         }

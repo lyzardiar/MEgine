@@ -3,6 +3,7 @@ use me_base::AssetGuid;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
+use crate::backend_3d::ParticleSimulationBackend3D;
 use crate::config::{check_curve, check_elements, check_number, check_range, check_sprite_path, invalid};
 use crate::{ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleSimulationSpace, ParticleSizeKey, ParticleValidationError, ParticleValidationReason};
 
@@ -44,6 +45,8 @@ pub struct ParticleSystem3D {
     pub sprite_slice_id: u32,
     pub blend_mode: ParticleBlendMode,
     pub max_particles: u32,
+    #[serde(default)]
+    pub simulation_backend: ParticleSimulationBackend3D,
 }
 
 impl Default for ParticleSystem3D {
@@ -71,6 +74,7 @@ impl Default for ParticleSystem3D {
             sprite_slice_id: 0,
             blend_mode: ParticleBlendMode::Alpha,
             max_particles: 256,
+            simulation_backend: ParticleSimulationBackend3D::Auto,
         }
     }
 }

@@ -62,6 +62,8 @@ pub enum TxError {
     InvalidNavAgentField(&'static str),
     #[error("navigation obstacle center must be finite and size must be finite and positive")]
     InvalidNavObstacle3D,
+    #[error("invalid decal projector settings")]
+    InvalidDecalProjector,
     #[error("a joint cannot connect to its own entity")]
     InvalidJointSelfConnection,
     #[error("invalid 2D hinge limits or motor")]

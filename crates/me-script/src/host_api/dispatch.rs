@@ -342,7 +342,7 @@ pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
     }
     if op.starts_with("localization.") { return op == "localization.setLocale"; }
     value_supplied || op.starts_with("uiText.") || op.starts_with("set") || super::particle_emit::playback_command(op).is_some()
-        || matches!(op, "moveCharacter3D" | "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "replayAnimationTracked" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex" | "scene.setSessionValue" | "scene.storageSet" | "scene.storageClear")
+        || matches!(op, "moveCharacter3D" | "enableRagdoll" | "disableRagdoll" | "applyRagdollImpulse" | "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "replayAnimationTracked" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex" | "scene.setSessionValue" | "scene.storageSet" | "scene.storageClear")
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, session_value: Option<Value<'js>>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {
@@ -469,6 +469,43 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
     if op == "moveCharacter3D" {
         let displacement = finite_vector(ctx, value, "non-finite character displacement")?;
         return Ok(target.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::MoveCharacter3D(displacement))));
+    }
+    if op == "enableRagdoll" {
+        return Ok(target.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::EnableRagdoll3D)));
+    }
+    if op == "disableRagdoll" {
+        let blend_duration = if value.is_null() || value.is_undefined() {
+            None
+        } else {
+            let secs = f64::from_js(ctx, value)?;
+            if !secs.is_finite() || secs < 0.0 || secs > f64::from(f32::MAX) {
+                return Err(Exception::throw_range(ctx, "ragdoll blendDuration must be finite and non-negative"));
+            }
+            Some(secs as f32)
+        };
+        return Ok(target.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::DisableRagdoll3D { blend_duration })));
+    }
+    if op == "applyRagdollImpulse" {
+        let spec = Object::from_js(ctx, value)?;
+        let bone_val: Value = spec.get("bone")?;
+        let bone = if let Some(name) = bone_val.as_string() {
+            crate::ScriptRagdollBone::Name(name.to_string()?)
+        } else if let Some(idx) = bone_val.as_number() {
+            if !idx.is_finite() || idx < 0.0 || idx.fract() != 0.0 || idx > usize::MAX as f64 {
+                return Err(Exception::throw_range(ctx, "ragdoll bone index must be a non-negative integer"));
+            }
+            crate::ScriptRagdollBone::Index(idx as usize)
+        } else {
+            return Err(Exception::throw_type(ctx, "ragdoll bone must be a string name or integer index"));
+        };
+        let impulse = finite_vector::<3>(ctx, spec.get("impulse")?, "non-finite ragdoll impulse")?;
+        let point_val: Value = spec.get("worldPoint")?;
+        let world_point = if point_val.is_null() || point_val.is_undefined() {
+            None
+        } else {
+            Some(finite_vector::<3>(ctx, point_val, "non-finite ragdoll worldPoint")?)
+        };
+        return Ok(target.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::ApplyRagdollImpulse3D { bone, impulse, world_point })));
     }
     let Some(target) = target else { return Ok(None); };
     let operation = match op {

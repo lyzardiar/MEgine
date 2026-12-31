@@ -179,7 +179,12 @@ pub struct RenderPipelineAsset {
     pub ssao_direct_lighting_strength: f32,
     // URP Volume Post-Processing
     pub tonemap_mode: TonemapMode,
+    // 3D Occlusion Culling (GPU Hi-Z pyramid with CPU coarse fallback)
+    #[serde(default = "default_occlusion_culling")]
+    pub occlusion_culling: bool,
 }
+
+fn default_occlusion_culling() -> bool { true }
 
 impl Default for RenderPipelineAsset {
     fn default() -> Self {
@@ -211,6 +216,7 @@ impl RenderPipelineAsset {
                 ssao_intensity: 0.34,
                 ssao_direct_lighting_strength: 0.02,
                 tonemap_mode: TonemapMode::AcesFilmic,
+                occlusion_culling: true,
             },
             UrpQualityTier::Balanced => Self {
                 quality_tier: tier,
@@ -232,6 +238,7 @@ impl RenderPipelineAsset {
                 ssao_intensity: 0.36,
                 ssao_direct_lighting_strength: 0.02,
                 tonemap_mode: TonemapMode::AcesFilmic,
+                occlusion_culling: true,
             },
             UrpQualityTier::HighFidelity => Self {
                 quality_tier: tier,
@@ -253,6 +260,7 @@ impl RenderPipelineAsset {
                 ssao_intensity: 0.38,
                 ssao_direct_lighting_strength: 0.02,
                 tonemap_mode: TonemapMode::AcesFilmic,
+                occlusion_culling: true,
             },
             UrpQualityTier::Ultra => Self {
                 quality_tier: tier,
@@ -274,6 +282,7 @@ impl RenderPipelineAsset {
                 ssao_intensity: 0.38,
                 ssao_direct_lighting_strength: 0.02,
                 tonemap_mode: TonemapMode::AcesFilmic,
+                occlusion_culling: true,
             },
         }
     }

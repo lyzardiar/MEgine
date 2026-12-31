@@ -87,9 +87,11 @@ async function read(path, signal, expectedBytes) {
 // Each mount owns its document, module graph, Wasm instance, input hooks and animation loop.
 export function mount(container, options = {}) {
     if (container?.nodeType !== 1) throw new TypeError('mount requires a container element');
+    const storageUrl = new URL(options.storageBase ?? import.meta.url, container.ownerDocument.baseURI);
+    const storageBase = ['http:', 'https:'].includes(storageUrl.protocol) ? storageUrl.origin + storageUrl.pathname : undefined;
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(options)) {
-        if (value != null) params.set(key, typeof value === 'boolean' ? Number(value) : value);
+        if (key !== 'storageBase' && value != null) params.set(key, typeof value === 'boolean' ? Number(value) : value);
     }
     const frame = container.ownerDocument.createElement('iframe');
     frame.title = 'MEngine Web Player';
@@ -110,6 +112,7 @@ export function mount(container, options = {}) {
             const child = frame.contentWindow;
             const doc = frame.contentDocument;
             if (doc?.URL !== 'about:srcdoc') throw new Error('MEngine requires a same-origin srcdoc frame');
+            Object.defineProperty(child, '__MENGINE_SAVE_STORAGE_BASE__', { value: storageBase });
             child.__MENGINE_SINGLE__ = { manifest, read, params: params.toString(), protocol: location.protocol, signal: lifetime.signal };
             child.addEventListener('mengine:launch-report', function receive({ detail }) {
                 if (detail !== child.__MENGINE_LAUNCH_REPORT__ || detail.status === 'Booting') return;

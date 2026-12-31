@@ -16,7 +16,7 @@ pub mod navigation;
 pub mod navigation;
 pub use navigation::*;
 mod nav_obstacle_3d;
-pub use nav_obstacle_3d::NavMeshObstacle3D;
+pub use nav_obstacle_3d::{NavMeshObstacle3D, NavObstacleShape3D};
 pub mod sprite_parts_2d;
 pub mod sprite_shape_references;
 mod audio;
@@ -69,7 +69,7 @@ pub use material_maps::{MaterialMap, MaterialMaps, TextureReference};
 pub mod scene_switch;
 pub mod vfs_io;
 mod render_texture_binding;
-pub use me_render::{CameraTargetTexture, RenderTextureFrameState, RenderTextureState, RenderTextureStatus};
+pub use me_render::{CameraTargetTexture, DecalProjector, RenderTextureFrameState, RenderTextureState, RenderTextureStatus};
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
 pub mod prefab_image_fill;
 pub mod prefab_diff;
@@ -81,6 +81,12 @@ pub use prefab_instance::{
     capture_nested_prefab_subtree, capture_prefab_subtree, instantiate_linked_prefab, save_prefab_subtree, upgrade_prefab,
 };
 pub mod rig_3d;
+pub mod ragdoll_3d;
+pub use ragdoll_3d::{
+    Ragdoll3D, RagdollImpulseTarget, RagdollRuntime3D, apply_ragdoll_impulse_3d,
+    build_ragdoll_sources_from_skeleton, disable_ragdoll_3d, enable_ragdoll_3d,
+    register_ragdoll_3d_systems, sync_ragdoll_3d_after_physics, sync_ragdoll_3d_before_physics,
+};
 pub mod skinning_3d;
 pub use rig_3d::{RIG_LAYERS_FIELD, RIG_ROOT_MOTION_FIELD, RIG_TWO_BONE_IK_FIELD, RigAvatarMask3D, RigEditError3D, RigJointRef3D, RigLayer3D, RigRootMotion3D, RigTwoBoneIk3D, SerializedRig3D, validate_rig_edit_3d};
 pub use skinning_3d::{RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewCache3D, RigPreviewError3D, SerializedSkinnedMesh3D, preview_rig_3d, rig_choices_3d, validate_rig_bindings_3d};
@@ -206,6 +212,7 @@ impl Plugin for ScenePlugin {
         app.world.register_component::<me_render::LineRenderer2D>();
         app.world.register_component::<me_render::SpriteShape2D>();
         app.world.register_component::<me_render::SortingGroup>();
+        app.world.register_component::<me_render::DecalProjector>();
         use me_render::trail_2d::{TrailRenderer2D, TrailRuntime2D, prune_trail_history, sample_trails_fixed};
         app.add_systems(Stage::FixedUpdate, (me_ecs::propagate_transforms_system.run_if(any_with_component::<TrailRenderer2D>), sample_trails_fixed)
             .chain().after(PhysicsFixedUpdate).after(me_app::ParticleFixedUpdate2D).after(me_script::ScriptPhysicsEvents)

@@ -178,6 +178,13 @@ pub(super) struct RigSnapshot {
     layer_indices: Vec<usize>,
 }
 
+pub(crate) fn set_animator_controller_layer_weight(world: &mut World, entity: Entity, layer_index: u32, weight: f64) {
+    if !weight.is_finite() { return; }
+    if let Some(mut animator) = world.get_mut::<AnimatorStateMachine>(entity) {
+        let _ = animator.set_animator_layer_weight(layer_index as usize, weight as f32);
+    }
+}
+
 pub(crate) fn set_runtime_layer_weight(world: &mut World, entity: Entity, layer_index: u32, weight: f64) {
     if !weight.is_finite() { return; }
     let Ok(row) = world.get_entity(entity) else { return; };
@@ -398,12 +405,13 @@ pub(super) fn clear_detached_rigs(world: &mut World) -> bool {
 
 pub(super) fn resample_modifiers(world: &mut World, entity: Entity) {
     if world.get::<SkinBindPose3D>(entity).is_some() { return; }
-    let Ok((skeleton, mut matrices, mut animator, mut rig, mut layers, root, ik)) = world.query::<(
-        &Skeleton, &mut SkinMatrices, &mut AnimatorStateMachine, Option<&mut AuthoredRigPlayback3D>, Option<&mut AnimationLayers3D>, Option<&RootMotion3D>, Option<&TwoBoneIk3D>,
+    let Ok((skeleton, mut matrices, mut animator, controller, mut rig, mut layers, root, ik)) = world.query::<(
+        &Skeleton, &mut SkinMatrices, &mut AnimatorStateMachine, Option<&AnimatorController>, Option<&mut AuthoredRigPlayback3D>, Option<&mut AnimationLayers3D>, Option<&RootMotion3D>, Option<&TwoBoneIk3D>,
     )>().get_mut(world, entity) else { return; };
+    let anim_layers = controller.map_or(&[][..], |c| c.layers_3d.as_slice());
     if let Some(rig) = rig.as_deref_mut() {
-        animator.sample_skin_with_modifiers(skeleton, &mut matrices, Some(&mut rig.layers), rig.root_motion.as_ref(), rig.two_bone_ik.as_ref(), 0.0);
+        animator.sample_skin_with_animator_layers(skeleton, &mut matrices, anim_layers, Some(&mut rig.layers), rig.root_motion.as_ref(), rig.two_bone_ik.as_ref(), 0.0);
     } else {
-        animator.sample_skin_with_modifiers(skeleton, &mut matrices, layers.as_deref_mut(), root, ik, 0.0);
+        animator.sample_skin_with_animator_layers(skeleton, &mut matrices, anim_layers, layers.as_deref_mut(), root, ik, 0.0);
     }
 }

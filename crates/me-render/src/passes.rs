@@ -27,6 +27,7 @@ pub(crate) struct DrawPacket {
     pub instanceable: bool,
     pub color_visible: bool,
     pub lod_source: Option<crate::LodDrawSource>,
+    pub hiz_arg_index: Option<u32>,
     #[cfg(feature = "editor-gizmos")]
     pub geometry_source: Option<crate::lod_draw_evidence::GeometrySourceEvidence>,
 }
@@ -36,6 +37,7 @@ type PassContext<'a, 'debug> = RenderPassContext<'a, Option<&'debug mut dyn Fram
 #[derive(Default)]
 pub(crate) struct GeometryCounters {
     pub forward: std::sync::OnceLock<MeshTotals>,
+    pub transparent: std::sync::OnceLock<MeshTotals>,
     pub shadow: std::sync::OnceLock<(MeshTotals, usize)>,
 }
 
@@ -76,11 +78,17 @@ pub(crate) struct SceneTextureViews {
     pub material_sampler: wgpu::Sampler,
 }
 
+mod decal;
+mod dof;
 mod geometry;
 mod layouts;
+mod motion_blur;
 mod post;
 
-pub(crate) use geometry::{ForwardPbrPassNode, IndexedMeshIndirect, ShadowPassNode};
+pub(crate) use decal::{DecalPassNode, DecalPipelines};
+pub(crate) use dof::{DofPassNode, DofPipelines};
+pub(crate) use geometry::{ForwardPbrPassNode, ForwardTransparentPassNode, IndexedMeshIndirect, ShadowPassNode, prefix_indirect_args};
+pub(crate) use motion_blur::{MotionBlurPassNode, MotionBlurPipelines};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use geometry::ForwardPrewarm;
 pub(crate) use layouts::{create_aux_bind_group_layouts, create_bloom_prefilter_bind_group_layout, create_pbr_bind_group_layout};

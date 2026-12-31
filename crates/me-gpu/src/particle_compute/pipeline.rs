@@ -125,12 +125,12 @@ impl Pipelines {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(super) fn resolve_scopes<const N: usize>(_: [impl std::future::Future<Output = Option<wgpu::Error>>; N]) -> Result<(), String> {
+pub(crate) fn resolve_scopes<const N: usize>(_: [impl std::future::Future<Output = Option<wgpu::Error>>; N]) -> Result<(), String> {
     Err("blocking particle error scopes unavailable on WebGPU".into())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn resolve_scopes<const N: usize>(scopes: [impl std::future::Future<Output = Option<wgpu::Error>>; N]) -> Result<(), String> {
+pub(crate) fn resolve_scopes<const N: usize>(scopes: [impl std::future::Future<Output = Option<wgpu::Error>>; N]) -> Result<(), String> {
     let mut first = None;
     for scope in scopes {
         if let Some(error) = pollster::block_on(scope) { first.get_or_insert_with(|| error.to_string()); }

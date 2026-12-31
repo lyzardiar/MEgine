@@ -116,6 +116,13 @@ impl PrefabVariantDocument {
             && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| field.key == "navmesh_obstacle_3d" || field.key.starts_with("navmesh_obstacle_3d.")) {
             self.schema_version = NAV_OBSTACLE_SCHEMA_VERSION;
         }
+        if self.schema_version < 102 && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| {
+            matches!(field.key.as_str(), "navmesh_obstacle_3d" | "navmesh_obstacle_3d.carve" | "navmesh_obstacle_3d.shape" |
+                "particle_system_3d" | "particle_system_3d.simulation_backend" | "ragdoll_3d" | "decal_projector")
+                || field.key.starts_with("ragdoll_3d.") || field.key.starts_with("decal_projector.")
+        }) {
+            self.schema_version = 102;
+        }
         Ok(ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?)
     }
 

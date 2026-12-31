@@ -408,6 +408,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::inspector_2d::build(tree, app, state, content, e);
     crate::inspector_lighting_2d::build(tree, app, state, content, e);
     crate::inspector_nav::build(tree, app, state, content, e);
+    crate::inspector_ragdoll_3d::build(tree, app, state, content, e);
+    crate::inspector_decal::build(tree, app, state, content, e);
     crate::inspector_particle_2d::build(tree, app, state, content, e, w);
     crate::inspector_particle_3d::build(tree, app, state, content, e, w);
     trail::build(tree, app, state, content, e, w);

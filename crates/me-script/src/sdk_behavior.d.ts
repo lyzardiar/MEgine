@@ -426,6 +426,8 @@ export interface ScriptHostApi {
     setItem(key: string, value: string | null): boolean;
     keys(): readonly string[];
     clear(): boolean;
+    /** Named versioned save slots with checksum verification and backup fallback. */
+    readonly slots: ScriptSaveSlotsApi;
   };
   /** The native OS, or "web" for the browser player. */
   getPlatform(): string;
@@ -436,6 +438,7 @@ export interface ScriptHostApi {
     setSessionValue(key: string, value: string | null): boolean;
     load(pathOrUniqueName: string): boolean;
     loadByIndex(buildIndex: number): boolean;
+    loadAsync(pathOrIndex: string | number, options?: ScriptSceneLoadAsyncOptions): ScriptAsyncLoadHandle<ActiveRuntimeScene>;
     loadAdditive(pathOrUniqueName: string): boolean;
     loadAdditiveByIndex(buildIndex: number): boolean;
     unloadAdditive(): boolean;
@@ -478,6 +481,8 @@ export interface ScriptHostApi {
   findPath3D(start: ScriptVec3, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): ScriptNavPathResult3D;
   getAgentStatus(target?: EntityId | null): ScriptAgentStatus3D | null;
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
+  /** Switch an existing obstacle between footprint carving and bounds blocking at the next navigation sync. */
+  setNavObstacleCarving(target: EntityId | null, carve: boolean): void;
   stopAgent(target?: EntityId | null): void;
   getCollisionMask3D(target?: EntityId | null): number | null;
   /** Stage an unsigned integer 0..0xffffffff. Published on callback success, and used by physics at the next sync. */
@@ -489,6 +494,9 @@ export interface ScriptHostApi {
   hasNativeComponent(target: EntityId | null, kind: ScriptNativeComponentType): boolean;
   /** Native. Stage world-space displacement for an enabled kinematic character. Requests add up before the next fixed step. */
   moveCharacter3D(target: EntityId | null, displacement: Readonly<ScriptVec3>): void;
+  enableRagdoll(target?: EntityId | null): void;
+  disableRagdoll(target: EntityId | null, blendDuration?: number): void;
+  applyRagdollImpulse(target: EntityId | null, bone: string | number, impulse: Readonly<ScriptVec3>, worldPoint?: Readonly<ScriptVec3>): void;
   /** Native. Read the translation and grounding from the last fixed step. Omit the target for the callback owner. */
   getCharacterMovement3D(target?: EntityId | null): ScriptCharacterMovement3D | null;
   getInput(): ScriptInputSample;
@@ -552,6 +560,8 @@ export interface ScriptHostApi {
   setAnimatorOverrideWeight(target: EntityId | null, weight: number): void;
   /** Set the live 3D Animator layer weight from the next fixed step. The index is zero-based in the authored Layers list. Finite weights are clamped to [0, 1]. Missing or unbound layers are ignored. */
   setAnimatorLayerWeight3D(target: EntityId | null, layerIndex: number, weight: number): void;
+  /** Set the live 3D AnimatorController layer weight from the next fixed step. Layer 0 is the fixed base layer; indices 1..N target `layers_3d`. Finite weights are clamped to [0, 1]. */
+  setLayerWeight(target: EntityId | null, layerIndex: number, weight: number): void;
   setAnimationPaused(target: EntityId | null, paused: boolean): void;
   /** Restart the target's current animation driver when this callback commits. */
   replayAnimation(target?: EntityId | null): void;
@@ -726,6 +736,8 @@ export interface ScriptAssetReader {
   readJson(reference: string, handlers?: ScriptAssetHandlers<ScriptAssetJson>): ScriptAssetRequest;
   /** Read registered UTF-8 text up to 1 MiB. Pass a registered GUID or an assets/Data/ path. */
   readText(reference: string, handlers?: ScriptAssetHandlers<string>): ScriptAssetRequest;
+  /** Preload registered data or project assets asynchronously with progress 0->1. */
+  preload(references: readonly string[], options?: ScriptPreloadOptions): ScriptAsyncLoadHandle<ScriptPreloadResult>;
 }
 
 export interface ScriptContext extends ScriptHostApi {
@@ -745,6 +757,8 @@ export interface ScriptContext extends ScriptHostApi {
   getSiblingIndex(target: EntityId | null): number | null;
   /** Queue a move for a Canvas descendant. The index must be a safe integer and is clamped on commit. */
   setSiblingIndex(target: EntityId | null, index: number): boolean;
+  setNavObstacleCarving(carve: boolean): void;
+  setNavObstacleCarving(target: EntityId | null, carve: boolean): void;
   setDestination(goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   getImageFill(target?: EntityId | null): ScriptImageFill | null;
@@ -767,6 +781,11 @@ export interface ScriptContext extends ScriptHostApi {
   setCollisionMask3D(mask: number): void;
   moveCharacter3D(displacement: Readonly<ScriptVec3>): void;
   moveCharacter3D(target: EntityId | null, displacement: Readonly<ScriptVec3>): void;
+  enableRagdoll(target?: EntityId | null): void;
+  disableRagdoll(blendDuration?: number): void;
+  disableRagdoll(target: EntityId | null, blendDuration?: number): void;
+  applyRagdollImpulse(bone: string | number, impulse: Readonly<ScriptVec3>, worldPoint?: Readonly<ScriptVec3>): void;
+  applyRagdollImpulse(target: EntityId | null, bone: string | number, impulse: Readonly<ScriptVec3>, worldPoint?: Readonly<ScriptVec3>): void;
   setSpotLight(target: EntityId | null, light: { innerAngleDeg: number; outerAngleDeg: number; color: [number, number, number] }): void;
   setCollisionMask3D(target: EntityId | null, mask: number): void;
   getDragSource(target?: EntityId | null): DragSourceState | null;

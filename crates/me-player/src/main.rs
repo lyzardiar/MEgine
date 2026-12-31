@@ -109,6 +109,7 @@ fn new_player_app(headless: bool) -> App {
 fn new_player_app_with_audio(audio: impl me_app::Plugin) -> App {
     let mut app = App::new();
     app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(me_scene::tilemap_physics::TilemapPhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin).add_plugin(me_scene::ScenePlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_anim::AnimPlugin).add_plugin(audio);
+    me_scene::register_ragdoll_3d_systems(&mut app);
     app.add_plugin(me_scene::SceneParticlePlugin3D);
     app.add_systems(me_app::Stage::First, scene_switch::frame_boundary);
     me_render::tilemap::register_tile_animation_clock(&mut app);

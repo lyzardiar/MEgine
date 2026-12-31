@@ -57,7 +57,16 @@ pub(crate) struct FrameGlobals {
     pub(crate) emissive_scale: f32,
     // Append after the prefix shared with the post-processing shaders.
     pub(crate) extra_reflection_probes: [[f32; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES - 1],
+    pub(crate) dof_params: [f32; 4], // focus_distance, aperture(f-stop), max_blur_px, enabled
+    pub(crate) prev_view_proj: [[f32; 4]; 4],
+    pub(crate) motion_blur_params: [f32; 4], // intensity, sample_count, enabled, max_uv_step
 }
+
+const _: () = {
+    assert!(std::mem::offset_of!(FrameGlobals, dof_params) == 3744);
+    assert!(std::mem::offset_of!(FrameGlobals, prev_view_proj) == 3760);
+    assert!(std::mem::offset_of!(FrameGlobals, motion_blur_params) == 3824);
+};
 
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -330,6 +339,9 @@ pub(crate) struct SharedPipelines {
     pub(crate) forward: ForwardPipelines,
     overdraw_pipelines: std::sync::OnceLock<[[DebugPipeline; 2]; 2]>,
     depth_resolve: std::sync::OnceLock<DepthResolve>,
+    dof_pipelines: std::sync::OnceLock<crate::passes::DofPipelines>,
+    motion_blur_pipelines: std::sync::OnceLock<crate::passes::MotionBlurPipelines>,
+    decal_pipelines: std::sync::OnceLock<crate::passes::DecalPipelines>,
     pub(crate) ssao_pipeline: DebugPipeline,
     pub(crate) ssao_blur_pipeline: DebugPipeline,
     pub(crate) bloom_prefilter_pipeline: DebugPipeline,
@@ -423,6 +435,18 @@ impl SharedPipelines {
 
     pub(crate) fn depth_resolve(&self, gpu: &GpuDevice) -> &DepthResolve {
         self.depth_resolve.get_or_init(|| DepthResolve::new(gpu))
+    }
+
+    pub(crate) fn dof(&self, gpu: &GpuDevice) -> &crate::passes::DofPipelines {
+        self.dof_pipelines.get_or_init(|| crate::passes::DofPipelines::new(gpu))
+    }
+
+    pub(crate) fn motion_blur(&self, gpu: &GpuDevice) -> &crate::passes::MotionBlurPipelines {
+        self.motion_blur_pipelines.get_or_init(|| crate::passes::MotionBlurPipelines::new(gpu))
+    }
+
+    pub(crate) fn decals(&self, gpu: &GpuDevice) -> &crate::passes::DecalPipelines {
+        self.decal_pipelines.get_or_init(|| crate::passes::DecalPipelines::new(gpu))
     }
 
     pub(crate) fn overdraw_pipelines(&self, gpu: &GpuDevice) -> &[[DebugPipeline; 2]; 2] {
@@ -686,6 +710,9 @@ impl SharedPipelines {
             directional_shadow_depth_pipeline: std::sync::OnceLock::new(),
             overdraw_pipelines: std::sync::OnceLock::new(),
             depth_resolve: std::sync::OnceLock::new(),
+            dof_pipelines: std::sync::OnceLock::new(),
+            motion_blur_pipelines: std::sync::OnceLock::new(),
+            decal_pipelines: std::sync::OnceLock::new(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, post_pl, post_shader,
             shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,

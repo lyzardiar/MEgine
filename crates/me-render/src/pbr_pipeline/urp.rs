@@ -2,7 +2,8 @@ use super::*;
 use super::frame_debug_3d::{FrameDebug3d, begin_graph_submit};
 use super::visibility::{Bounds, Frustum};
 use crate::passes::{
-    BloomPyramidPassNode, DrawPacket, ForwardPbrPassNode, PostResolvePassNode, SceneTextureViews,
+    BloomPyramidPassNode, DecalPassNode, DofPassNode, DrawPacket, ForwardPbrPassNode,
+    ForwardTransparentPassNode, MotionBlurPassNode, PostResolvePassNode, SceneTextureViews,
     ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
 };
 use crate::pbr_resources::{
@@ -262,7 +263,10 @@ impl SceneRenderer {
             && !unfiltered_debug
             && self.gpu.caps.supports_msaa_4x
             && !self.gpu.caps.is_software;
-        let msaa_samples = if msaa_4x { 4 } else { 1 };
+        let decals_active = !unfiltered_debug && !linear_capture && !scene.decals.is_empty() && self.gpu.caps.backend != wgpu::Backend::Gl;
+        // Projectors read resolved depth. Everything drawn after them uses single-sample attachments.
+        #[cfg(any(feature = "vfx", feature = "surface-shader"))]
+        let transparent_msaa = msaa_4x && !decals_active;
         let csm = sun_resolution.map(|size| super::csm::CsmPlan::build(camera, [width, height], dir_light.direction, urp.shadow_distance, dir_light.shadow_distance, size, draw_count)).unwrap_or_default();
 
         let local_lights = (!overdraw).then(|| crate::local_lights::LocalLightPlan::for_camera(scene, camera));
@@ -284,7 +288,7 @@ impl SceneRenderer {
         #[cfg(feature = "vfx")]
         let particles = if unfiltered_debug || linear_capture { None } else {
             ParticleSubmission3D::prepare(&scene.particle_draws_3d, camera, view_proj_mat, &self.gpu,
-                msaa_samples, &mut self.particle_pipelines_3d, &mut self.frame_2d.textures)
+                if transparent_msaa { 4 } else { 1 }, &mut self.particle_pipelines_3d, &mut self.frame_2d.textures)
         };
         #[cfg(not(feature = "vfx"))]
         let particles: Option<()> = None;
@@ -320,6 +324,20 @@ impl SceneRenderer {
         } else {
             camera.clear_color
         };
+        let cam_row2 = camera.view.row(2);
+        let cam_fwd = Vec3::new(-cam_row2.x, -cam_row2.y, -cam_row2.z).normalize_or_zero();
+        let cam_fwd = if cam_fwd.length_squared() < 1e-4 { Vec3::NEG_Z } else { cam_fwd };
+        let dof_active = !unfiltered_debug && !linear_capture && env.dof.is_active();
+        let motion_blur_active = !unfiltered_debug && !linear_capture && env.motion_blur.is_active();
+        let prev_view_proj_mat = PrevCameraState::resolve(
+            &mut self.prev_cameras,
+            (scene.active_camera, [width, height]),
+            camera.position,
+            cam_fwd,
+            view_proj_mat,
+            scene.camera_cut || linear_capture,
+            !linear_capture && !unfiltered_debug,
+        );
         let globals = FrameGlobals {
             view_proj: view_proj_mat.to_cols_array_2d(),
             inv_view_proj: inv_view_proj_mat.to_cols_array_2d(),
@@ -372,7 +390,7 @@ impl SceneRenderer {
             clear_srgb: clear_color,
             csm_vp: [csm.light_vps[1], csm.light_vps[2], csm.light_vps[3]],
             csm_splits: csm.splits,
-            cam_forward: csm.cam_forward,
+            cam_forward: if sun_resolution.is_some() { csm.cam_forward } else { cam_fwd.extend(0.0).to_array() },
             directional_shadow: [
                 dir_light.shadow_strength.unwrap_or(1.0),
                 dir_light.shadow_bias.unwrap_or(-1.0),
@@ -381,6 +399,9 @@ impl SceneRenderer {
             ],
             reflection_probe: first_probe,
             extra_reflection_probes,
+            dof_params: if dof_active { env.dof.gpu_params() } else { [env.dof.focus_distance, env.dof.aperture, env.dof.max_blur, 0.0] },
+            prev_view_proj: prev_view_proj_mat.to_cols_array_2d(),
+            motion_blur_params: if motion_blur_active { env.motion_blur.gpu_params() } else { [0.0, env.motion_blur.sample_count as f32, 0.0, env.motion_blur.max_uv_step] },
             // GLES cannot query the level count in the shader. Both views span their full mip chains.
             environment_mip_counts: [self.textures.env_hdr_texture.mip_level_count(), probe_view.texture().mip_level_count()],
             #[cfg(feature = "surface-shader")]
@@ -392,11 +413,18 @@ impl SceneRenderer {
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
         let individual_draws = geometry_evidence || debug.as_ref().is_some_and(|trace| trace.captures_draw_events());
+        let (occ_backend, occ_fallback) = self.hiz_cull.backend_for(&self.gpu, urp.occlusion_culling);
+        let hiz_eligible = occ_backend == super::hiz_cull::OcclusionBackend::GpuHiZ
+            && !individual_draws && scene.debug_mode == crate::DebugViewMode::Lit && !linear_capture;
+        if hiz_eligible { self.hiz_cull.clear_candidates(); }
+        let cpu_occlusion_active = occ_backend == super::hiz_cull::OcclusionBackend::CpuCoarse
+            && !individual_draws && scene.debug_mode == crate::DebugViewMode::Lit;
         let Some(packets::PreparedUrpPackets {
             gpu_objs,
-            packets,
+            mut packets,
             surface_pipelines,
             culled_meshes,
+            occluded_meshes: cpu_occluded,
             culled_shadow_instances,
             shadow_views,
         }) = self.prepare_urp_packets(packets::UrpPacketParams {
@@ -408,16 +436,40 @@ impl SceneRenderer {
             viewport_size: [width, height],
             pipelines: &pipelines,
             msaa_4x,
+            #[cfg(feature = "surface-shader")]
+            transparent_msaa,
             depth_view,
             individual_draws,
             geometry_evidence,
             cascade_vps: &csm.light_vps[..csm.cascade_count],
             local_shadow_matrices,
+            hiz_eligible,
+            cpu_occlusion_active,
             #[cfg(feature = "surface-shader")]
             required_surface: output.required_surface,
         }) else {
+            self.hiz_cull.skip_history();
             return None;
         };
+        let hiz_frame = super::hiz_cull::HiZFrame {
+            view_proj: view_proj_mat, depth_size: [width, height], msaa_4x,
+            albedo_count: self.textures.albedo_count(), sampler: urp.anisotropic_filtering, mip_bias: globals.urp_params[0],
+        };
+        let (can_cull, trackable) = if hiz_eligible {
+            self.hiz_cull.begin_gpu_frame(&self.gpu, &hiz_frame, &self.frame_debug_resources, &mut packets, &gpu_objs)
+        } else { (false, false) };
+        let prepared_hiz_cull = can_cull.then(|| self.hiz_cull.prepare_cull(&self.gpu, view_proj_mat, [width, height])).flatten();
+        let hiz_build = trackable.then(|| self.hiz_cull.prepare_build(&self.gpu, [width, height]));
+        let hiz_indirect = prepared_hiz_cull.as_ref().map(|c| c.indirect_args.clone());
+        if !hiz_eligible {
+            if occ_backend == super::hiz_cull::OcclusionBackend::CpuCoarse {
+                self.hiz_cull.record_non_gpu(occ_backend, occ_fallback, cpu_occluded, draws.len());
+            } else if occ_backend == super::hiz_cull::OcclusionBackend::Disabled {
+                self.hiz_cull.record_non_gpu(occ_backend, occ_fallback, 0, 0);
+            } else {
+                self.hiz_cull.skip_history();
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let mut forward_prewarm = if prepare.is_active() && render_cpu_profile::wants_forward_prewarm()
             && !debug.as_ref().is_some_and(|capture| capture.captures_draw_events()) {
@@ -474,6 +526,7 @@ impl SceneRenderer {
         let skin_palette = &self.skin_palette.buffer;
         #[cfg(not(all(feature = "anim", feature = "assets")))]
         let skin_palette = &self.identity_skin_palette;
+        let hiz_build_ref = hiz_build.as_ref().map(|b| (b.clone_node(), &b.mip0_view));
         let graph::UrpGraph { graph, ext, shadow_id, counters } = graph::build_urp_graph(
             graph::UrpGraphParams {
                 target_view,
@@ -488,6 +541,8 @@ impl SceneRenderer {
                 packets: &packets_arc,
                 surface_pipelines,
                 indirect: indirect.clone(),
+                hiz_indirect,
+                hiz_build: hiz_build_ref,
                 #[cfg(feature = "vfx")]
                 particles,
                 reuse,
@@ -500,6 +555,9 @@ impl SceneRenderer {
                 is_software: self.gpu.caps.is_software,
                 ssao_active: !unfiltered_debug && globals.env_post[3] > 0.001,
                 fog_active: !unfiltered_debug && fog_lin[3] > 0.0001,
+                dof_active,
+                motion_blur_active,
+                decals: decals_active.then(|| Arc::new(scene.decals.clone())),
                 msaa_4x,
                 linear_capture,
                 clear: if depth_view { [1.0; 4] } else if solid_clear || overdraw { [0.0; 4] } else { clear_color },
@@ -523,6 +581,7 @@ impl SceneRenderer {
             label: self.frame_2d.render_texture_label.as_deref().or(Some(ENCODER_LABEL)),
         });
         begin_graph_submit(&mut debug, ENCODER_LABEL, &graph, &compiled);
+        if let Some(cull) = &prepared_hiz_cull { cull.encode(&mut encoder); }
         let allocations_before = encode.is_active().then(|| self.pool.probe_allocations());
         graph.execute_with_context(&compiled, &self.gpu, &mut self.pool, &mut encoder, &ext, &mut debug);
         // A stopped or culled graph can skip Forward. Propagate worker errors before submitting.
@@ -545,6 +604,11 @@ impl SceneRenderer {
         } else { render_cpu_profile::Submission::Urp };
         render_cpu_profile::submit(&self.gpu.queue, encoder, submission);
         let _cleanup = Phase::UrpCleanup.enter();
+        if hiz_eligible {
+            let ok = !debug.as_ref().is_some_and(|trace| trace.stopped()) && counters.forward.get().is_some();
+            let built_hiz = hiz_build.as_ref().is_some_and(|build| build.was_encoded());
+            self.hiz_cull.finish_frame(hiz_frame, &self.frame_debug_resources, built_hiz && ok);
+        }
         if debug.as_ref().is_some_and(|trace| trace.stopped()) || counters.forward.get().is_none() || counters.shadow.get().is_none() {
             self.shadow_cache.invalidate();
         } else {
@@ -557,13 +621,20 @@ impl SceneRenderer {
             self.scratch_packets = recovered;
         }
         let (shadow, reused) = counters.shadow.get()?;
+        let occluded_meshes = if hiz_eligible {
+            self.hiz_cull.last_occluded()
+        } else {
+            cpu_occluded
+        };
+        let transparent = counters.transparent.get();
         counters.forward.get().map(|forward| crate::GeometryFrameStats {
-            mesh_draws: forward.draws,
-            mesh_mdi_calls: forward.mdi_calls,
-            mesh_mdi_draws: forward.mdi_draws,
-            mesh_instances: forward.instances,
-            mesh_triangles: forward.triangles,
-            culled_meshes,
+            mesh_draws: forward.draws + transparent.map_or(0, |t| t.draws),
+            mesh_mdi_calls: forward.mdi_calls + transparent.map_or(0, |t| t.mdi_calls),
+            mesh_mdi_draws: forward.mdi_draws + transparent.map_or(0, |t| t.mdi_draws),
+            mesh_instances: forward.instances + transparent.map_or(0, |t| t.instances),
+            mesh_triangles: forward.triangles + transparent.map_or(0, |t| t.triangles),
+            culled_meshes: culled_meshes + if hiz_eligible { occluded_meshes } else { 0 },
+            occluded_meshes,
             shadow_draws: shadow.draws,
             shadow_mdi_calls: shadow.mdi_calls,
             shadow_mdi_draws: shadow.mdi_draws,

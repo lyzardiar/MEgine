@@ -79,6 +79,8 @@ impl ExtractedScene {
                 camera_follow_bounds: None,
             },
             active_camera: None,
+            camera_cut: false,
+            decals: Vec::new(),
             uses_runtime_display: false,
             aspect: aspect.max(0.25),
             debug_mode,
@@ -146,6 +148,7 @@ impl ExtractedScene {
                 entity: Entity::PLACEHOLDER,
                 stable_id: None,
                 dynamic_occlusion: mat.dynamic_occlusion,
+                static_occlusion: false,
                 mesh_id,
                 #[cfg(all(feature = "anim", feature = "assets"))]
                 skin: None,

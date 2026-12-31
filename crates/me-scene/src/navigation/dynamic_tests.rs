@@ -89,7 +89,7 @@ fn authored_door_replans_the_existing_goal_at_play_start_and_on_fixed_steps() {
     let goal = Vec3::new(3.5, 0.0, 0.0);
     let agent = agent(&mut app, start);
     let parent = app.world.spawn((SceneActive(true), LocalTransform::default())).id();
-    let obstacle = NavMeshObstacle3D { center: [2.0, 0.5, 0.0], size: [0.6, 1.0, 6.0], enabled: true };
+    let obstacle = NavMeshObstacle3D { center: [2.0, 0.5, 0.0], size: [0.6, 1.0, 6.0], enabled: true, ..Default::default() };
     let door = app.world.spawn((obstacle, ParentEntity(parent))).id();
     begin(&mut app);
     set_agent_destination_3d(&mut app.world, agent, goal, Default::default());
@@ -152,4 +152,57 @@ fn authored_overlay_batches_live_aabbs_and_keeps_manual_ids_independent() {
     assert!(set_nav_obstacle_3d(&mut app.world, obstacle.to_bits(), manual));
     super::registry::end_navigation_play(&mut app.world);
     assert_eq!(obstacle_snapshot(&app), (revision + 5, vec![manual]));
+}
+
+#[test]
+fn authored_carve_box_and_cylinder_modify_mesh_replan_agent_and_restore_exactly() {
+    use crate::NavObstacleShape3D;
+
+    let legacy: NavMeshObstacle3D = ron::from_str("(enabled: true, center: (0.0, 0.0, 0.0), size: (1.0, 2.0, 3.0))").unwrap();
+    assert!(!legacy.carve);
+    assert_eq!(legacy.shape, NavObstacleShape3D::Box);
+
+    let base = mesh([(0.0, 0.0)]);
+    let mut app = scene(base.clone());
+    let start = Vec3::new(0.4, 0.0, 0.0);
+    let goal = Vec3::new(3.6, 0.0, 0.0);
+    let mover = agent(&mut app, start);
+    begin(&mut app);
+    set_agent_destination_3d(&mut app.world, mover, goal, Default::default());
+    assert_eq!(runtime(&app, mover).waypoints, [start, goal]);
+
+    let obs_transform = LocalTransform::from_trs(Vec3::new(2.0, 0.5, 0.0), Quat::from_rotation_y(std::f32::consts::FRAC_PI_4), Vec3::ONE);
+    let obs = app.world.spawn((
+        obs_transform,
+        NavMeshObstacle3D { enabled: true, carve: true, shape: NavObstacleShape3D::Box, center: [0.0; 3], size: [0.4, 1.0, 0.4] },
+    )).id();
+    app.tick_fixed_once();
+
+    let published = app.world.resource::<super::registry::PublishedNavigation3D>();
+    assert!(published.obstacles.bounds.is_empty(), "carved obstacle must not duplicate into AABB bounds");
+    let carved = published.mesh.as_ref().unwrap();
+    assert!(carved.polygons().len() > base.polygons().len());
+    assert!(carved.project_point(Vec3::new(2.0, 0.0, 0.0), [0.1, 1.0, 0.1]).is_none());
+    assert_eq!(carved.find_path(start, goal, Default::default()).status, NavPathStatus3D::Complete);
+    assert!(carved.find_path(start, goal, Default::default()).waypoints.len() > 2);
+    assert_eq!(runtime(&app, mover).last_path_status, Some(NavPathStatus3D::Complete));
+    assert!(runtime(&app, mover).waypoints.len() > 2);
+
+    // Switch to Cylinder carving and confirm the mesh updates without AABB fallback.
+    app.world.entity_mut(obs).insert(NavMeshObstacle3D {
+        enabled: true, carve: true, shape: NavObstacleShape3D::Cylinder, center: [0.0; 3], size: [0.4, 1.0, 0.4],
+    });
+    app.tick_fixed_once();
+    let published = app.world.resource::<super::registry::PublishedNavigation3D>();
+    let cyl_mesh = published.mesh.as_ref().unwrap();
+    assert!(cyl_mesh.project_point(Vec3::new(2.0, 0.0, 0.0), [0.1, 1.0, 0.1]).is_none());
+    assert!(runtime(&app, mover).waypoints.len() > 2);
+
+    // Despawn restores the exact original baked mesh and straight path.
+    assert!(app.world.despawn(obs));
+    app.tick_fixed_once();
+    let published = app.world.resource::<super::registry::PublishedNavigation3D>();
+    assert_eq!(published.mesh.as_ref().unwrap().baked(), base.baked());
+    assert_eq!(runtime(&app, mover).waypoints.len(), 2);
+    assert_eq!(runtime(&app, mover).waypoints.last().copied(), Some(goal));
 }

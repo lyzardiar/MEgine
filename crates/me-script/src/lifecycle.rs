@@ -463,6 +463,8 @@ impl PlaySession {
     pub fn update(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) -> crate::ScriptTickMetrics {
         self.run_phase(world, vm, diagnostics, Hook::Update);
         if self.debugger_stopped(vm) { return Default::default(); }
+        self.deliver_async_loads(world, vm, diagnostics);
+        if self.debugger_stopped(vm) { return Default::default(); }
         let origin = origin(world, self.adapter.as_ref(), &self.global_path, None, None, "onBatchUpdate");
         let dt = ScriptTime::read(world).dt;
         let metrics = match vm.tick_batch(world, dt, self.adapter.as_ref(), &self.global_path, |invocation| diagnostics.callback_logs(&origin, invocation)) {
@@ -477,6 +479,57 @@ impl PlaySession {
         };
         self.reconcile(world, vm, diagnostics);
         metrics
+    }
+
+    pub(crate) fn deliver_async_loads(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {
+        if !vm.script.host.async_loads.borrow().has_pending() {
+            return;
+        }
+        let deliveries = {
+            let mut scene_queue = world.get_resource_mut::<crate::AsyncSceneLoadQueue>();
+            vm.script.host.async_loads.borrow_mut().drain_deliveries(scene_queue.as_deref_mut())
+        };
+        if deliveries.is_empty() {
+            return;
+        }
+        let active = active_slots(world, &self.order);
+        let time = ScriptTime::read(world);
+        for delivery in deliveries {
+            if self.debugger_stopped(vm) { return; }
+            if let Some(key) = delivery.owner && !self.mail_enabled(key, &active) {
+                continue;
+            }
+            let log_origin = match delivery.owner {
+                Some(key) => self.slots.get(&key).map(|slot| slot.origin.clone()).unwrap_or_else(|| origin(world, self.adapter.as_ref(), &self.global_path, Some(key.0), Some(key.1), "asyncLoad")),
+                None => origin(world, self.adapter.as_ref(), &self.global_path, None, None, "asyncLoad"),
+            };
+            let entity = delivery.owner.map(|key| key.0);
+            let token = vm.script.host.begin(world, self.adapter.as_ref(), entity);
+            if let Some(key) = delivery.owner {
+                vm.script.host.set_mail_slot(key);
+            }
+            let result = vm.script.host.with_raycast(world, self.adapter.as_ref(), || {
+                vm.call_async_load(&delivery.callback, &delivery.event, token, delivery.owner, time, &log_origin.script_path)
+            });
+            let mut invocation = vm.script.host.finish();
+            diagnostics.callback_logs(&log_origin, &mut invocation);
+            match result {
+                Ok(()) if invocation.invalid().is_none() => {
+                    let outcome = vm.script.host.commit(invocation, world, self.adapter.as_ref(), delivery.owner.map(|(entity, slot)| (entity.to_bits(), slot)));
+                    diagnostics.canvas_group_warnings(&log_origin, outcome.missing_canvas_groups);
+                }
+                Ok(()) => {
+                    let reason = invocation.invalid().unwrap_or("invalid async load write").to_owned();
+                    diagnostics.fault(log_origin, ScriptFault::new(ScriptFaultKind::RuntimeException, &self.global_path, reason), true, false);
+                }
+                Err(fault) => {
+                    if !vm.debugger_stopped() {
+                        diagnostics.fault(log_origin, fault, true, false);
+                    }
+                }
+            }
+        }
+        self.reconcile(world, vm, diagnostics);
     }
 
     pub fn physics_events(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {
@@ -654,6 +707,7 @@ impl PlaySession {
                 let generation = slot.status.generation;
                 slot.mark_fault(origin, fault.clone());
                 self.asset_vm(vm, generation).script.host.asset_reads.borrow_mut().revoke(key);
+                vm.script.host.async_loads.borrow_mut().revoke_slot(key);
                 if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.revoke(key, true); }
                 SlotCall::RolledBack { ops, fault }
             }
@@ -667,6 +721,7 @@ impl PlaySession {
         let was_enabled = slot.status.currently_enabled;
         slot.status.currently_enabled = false;
         self.asset_vm(vm, generation).script.host.asset_reads.borrow_mut().revoke(key);
+        vm.script.host.async_loads.borrow_mut().revoke_slot(key);
         if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.revoke(key, false); }
         #[cfg(not(target_arch = "wasm32"))]
         let previous_runtime_guard = runtime_entities::set_teardown(world, true);

@@ -105,6 +105,19 @@ impl PhysicsWorld3D {
     pub fn hinge_joint_handle(&self, _: Entity) -> Option<()> { None }
     pub fn hinge_angle_deg(&self, _: Entity) -> Option<f32> { None }
     pub fn hinge_angular_speed_deg(&self, _: Entity) -> Option<f32> { None }
+    pub fn create_ragdoll(&mut self, _: crate::RagdollDefinition) -> Result<crate::RagdollHandle, crate::RagdollBuildError> { Err(crate::RagdollBuildError::UnknownRagdoll) }
+    pub fn remove_ragdoll(&mut self, _: crate::RagdollHandle) -> bool { false }
+    pub fn ragdoll_mode(&self, _: crate::RagdollHandle) -> Option<crate::RagdollMode> { None }
+    pub fn ragdoll_definition(&self, _: crate::RagdollHandle) -> Option<&crate::RagdollDefinition> { None }
+    pub fn ragdoll_body_count(&self, _: crate::RagdollHandle) -> usize { 0 }
+    pub fn ragdoll_joint_count(&self, _: crate::RagdollHandle) -> usize { 0 }
+    pub fn enable_ragdoll(&mut self, _: crate::RagdollHandle, _: &[crate::RagdollBonePose], _: &[crate::RagdollBoneVelocity]) -> Result<(), crate::RagdollBuildError> { Err(crate::RagdollBuildError::UnknownRagdoll) }
+    pub fn disable_ragdoll(&mut self, _: crate::RagdollHandle, _: f32, _: Option<Vec<crate::RagdollLocalPose>>) -> bool { false }
+    pub fn advance_ragdoll_blend(&mut self, _: crate::RagdollHandle, _: f32, _: &[crate::RagdollLocalPose], _: &mut [crate::RagdollLocalPose]) -> Option<f32> { None }
+    pub fn sample_ragdoll_poses(&self, _: crate::RagdollHandle) -> Option<Vec<crate::RagdollBonePose>> { None }
+    pub fn sample_ragdoll_velocities(&self, _: crate::RagdollHandle) -> Option<Vec<crate::RagdollBoneVelocity>> { None }
+    pub fn apply_ragdoll_impulse(&mut self, _: crate::RagdollHandle, _: usize, _: Vec3, _: Option<Vec3>) -> bool { false }
+    pub fn ragdoll_joint_angles_deg(&self, _: crate::RagdollHandle, _: usize) -> Option<(f32, f32)> { None }
 }
 
 pub fn reset_physics_3d(_world: &mut World, _settings: PhysicsSettings3D) {}

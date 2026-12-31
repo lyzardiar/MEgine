@@ -87,6 +87,10 @@ fn vector<'js, const N: usize>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::R
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "virtual_camera_3d_tests.rs"]
+mod virtual_camera_3d_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

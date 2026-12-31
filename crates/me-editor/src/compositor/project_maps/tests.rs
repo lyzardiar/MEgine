@@ -82,6 +82,37 @@ fn native_binding(maps: &mut ProjectMaps, state: &mut EditorState, world: &mut W
 }
 
 #[test]
+fn decal_maps_bind_by_path_and_cache_a_failed_source() {
+    let mut world = World::new();
+    let entity = world.spawn(DecalProjector { albedo_path: "assets/decal.png".into(), albedo_tex: 9, ..Default::default() }).id();
+    let layer = |world: &World| world.get::<DecalProjector>(entity).unwrap().albedo_tex;
+    let mut maps = ProjectMaps::default();
+    maps.prepare_query(&mut world);
+
+    let (changed, request) = maps.bind(&mut world, true, |_, _, _, _| None);
+    assert!(changed);
+    assert_eq!(layer(&world), 0);
+    let (key, material, previous) = request.unwrap();
+    assert_eq!((key.path.as_str(), material, previous), ("assets/decal.png", MaterialMap::Base, 0));
+    maps.resident.insert(key.clone(), [Some(Binding { epoch: 0, layer: 5, digest: None }), None]);
+    assert_eq!(maps.bind(&mut world, true, |_, _, _, _| None), (true, None));
+    assert_eq!(layer(&world), 5);
+
+    maps.resident.get_mut(&key).unwrap()[0] = Some(Binding { epoch: 0, layer: 0, digest: None });
+    assert_eq!(maps.bind(&mut world, true, |_, _, _, _| None), (true, None));
+    assert_eq!(layer(&world), 0);
+    assert!(maps.next(&world).is_none());
+    maps.epoch += 1;
+    assert_eq!(maps.next(&world), Some((key, MaterialMap::Base, 0)));
+
+    let mut decal = world.get_mut::<DecalProjector>(entity).unwrap();
+    decal.albedo_path.clear();
+    decal.albedo_tex = 5;
+    assert_eq!(maps.bind(&mut world, true, |_, _, _, _| None), (true, None));
+    assert_eq!(layer(&world), 0);
+}
+
+#[test]
 fn map_binding_query_observes_same_tick_changes_and_world_replacement() {
     let old = MeshTextureRef { guid: None, path: "assets/old.png".into() };
     let new = MeshTextureRef { guid: None, path: "assets/new.png".into() };

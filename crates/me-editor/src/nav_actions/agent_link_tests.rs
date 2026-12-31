@@ -201,6 +201,15 @@ fn obstacle_inspector_edits_are_validated_undoable_and_serialized() {
     state.locked_entities.insert(owner.to_bits());
     command(&mut app, &mut state, owner, "NavObstacleEnabledToggle");
     assert_eq!(history(&app), count + 1);
+    state.locked_entities.remove(&owner.to_bits());
+    command(&mut app, &mut state, owner, "NavObstacleCarveToggle");
+    command(&mut app, &mut state, owner, "NavObstacleShapeBtn");
+    let saved = NavMeshObstacle3D { carve: true, shape: me_scene::NavObstacleShape3D::Cylinder, ..saved };
+    assert_eq!(app.world.get::<NavMeshObstacle3D>(owner), Some(&saved));
+    assert!(state.undo(&mut app).is_some());
+    assert_eq!(app.world.get::<NavMeshObstacle3D>(owner).unwrap().shape, me_scene::NavObstacleShape3D::Box);
+    assert!(state.redo(&mut app).is_some());
+    assert_eq!(app.world.get::<NavMeshObstacle3D>(owner), Some(&saved));
     let document = me_scene::capture_scene_document(&mut app.world, "Obstacle");
     let reopened = ron::from_str(&ron::to_string(&document).unwrap()).unwrap();
     let mut world = me_ecs::World::new();

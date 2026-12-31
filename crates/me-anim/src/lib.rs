@@ -17,11 +17,11 @@ pub use anim2d::{
     TrackValue2D, TransitionBlend2D, WrapMode2D, shortest_angle_delta_deg,
 };
 pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointChannel, JointTrack, SkinBindPose3D, SkinPlayback3D, TimelinePlayer};
-pub use clip::{AnimationLayer3D, AnimationLayers3D, AuthoredRigPlayback3D, AvatarMask, RootMotion3D, RootMotionDelta};
+pub use clip::{AnimationLayer3D, AnimationLayers3D, AuthoredRigPlayback3D, AvatarMask, RootMotion3D, RootMotionDelta, additive_blend};
 pub use clip::{SkinAnimationEvents3D, SkinEvent3D, SkinPlaybackSet3D};
 pub use controller::{
-    AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
-    ANIMATION_TICKS_3D, AnimationEvent3D, BlendTree3D, ConditionOp, ParamCondition,
+    AnimatorController, AnimatorLayer3D, AnimatorMask3D, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
+    ANIMATION_TICKS_3D, AnimationEvent3D, BlendTree3D, ConditionOp, LayerBlendMode3D, ParamCondition, validate_layers_3d,
 };
 pub use skeleton::{Joint, JointPose, Skeleton, SkinMatrices, SkinMatrixGpu};
 pub use ik3d::TwoBoneIk3D;

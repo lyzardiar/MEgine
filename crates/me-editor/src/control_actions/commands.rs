@@ -67,6 +67,7 @@ pub(super) fn run_command(
     if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
     if crate::render_texture_actions::command(name, state, app) { return true; }
     if crate::nav_actions::command(name, state, app, renderer.as_deref()) { return true; }
+    if crate::inspector_decal::command(name, state, app) { return true; }
     if crate::inspector_panel::line_renderer_2d::command(name, state, app) || crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }
     if crate::sorting_group_gizmos::command(name, state, app) || name == crate::component_search::INPUT || crate::inspector_sorting_group::actions::command(name, state, app) { return true; }
@@ -94,6 +95,7 @@ pub(super) fn run_command(
         || crate::inspector_tilemap::command(name, state, app)
         || crate::inspector_components::physics_3d::command(name, state, app)
         || crate::physics_2d::handle_command(name, state, app)
+        || crate::animator_layers_3d::command(name, state, app)
         || crate::animator_override_layers::command(name, state, app)
         || crate::animator_override_preview::command(name, state, app)
         || crate::animator_sub_state_machine::input(name, state, app)

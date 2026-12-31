@@ -23,6 +23,27 @@ const DEAD: &str = "assets/scenes/Unused.png";
 const UNPAIRED: &str = "assets/plain.png";
 const PREFAB: &str = "assets/Object.prefab.ron";
 
+#[test]
+fn decal_only_albedo_and_sidecar_are_staged_with_missing_paths_allowed() {
+    let mut fixture = Fixture::new();
+    let mut row = fixture.scene.entities[0].clone();
+    row.mesh = None;
+    row.mesh_textures = None;
+    fixture.scene.entities = [BASE, "assets/missing-decal.png", ""].into_iter().enumerate().map(|(i, path)| {
+        let mut row = row.clone();
+        row.stable_id = i as u64 + 1;
+        row.decal_projector = Some(me_render::DecalProjector { albedo_path: path.into(), ..Default::default() });
+        row
+    }).collect();
+    let pack = MeshTexturePack::collect(&fixture.root, [(Path::new(SCENE), &fixture.scene)]).unwrap();
+    let stage = fixture.work.path().join("decal-stage");
+    let hashes = pack.stage(&fixture.root, &stage).unwrap();
+    let sidecar = format!("{BASE}.meta");
+    assert_eq!(hashes.keys().map(String::as_str).collect::<Vec<_>>(), [BASE, &sidecar]);
+    assert_eq!(fs::read(stage.join(BASE)).unwrap(), fs::read(fixture.root.join(BASE)).unwrap());
+    assert_eq!(fs::read(stage.join(&sidecar)).unwrap(), fs::read(fixture.root.join(&sidecar)).unwrap());
+}
+
 struct Fixture {
     work: me_project::StagingDir,
     root: PathBuf,

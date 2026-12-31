@@ -1,9 +1,16 @@
-//! Bake the scene's local 3D reflection and diffuse lighting probe.
+//! Bake local probes and optional per-receiver diffuse lightmaps.
 
 use me_render::reflection_probe::{MAX_REFLECTION_PROBES, ReflectionProbe, reflection_probe_paths};
 use std::{path::Path, sync::atomic::AtomicBool};
 
+mod lightmap;
+
 pub fn run(args: &[String]) -> Result<(), String> {
+    if let [project, scene_flag, scene, mode, id, rest @ ..] = args
+        && scene_flag == "--scene" && mode == "--lightmap" {
+        let bind = match rest { [] => false, [flag] if flag == "--bind" => true, _ => return Err(usage()) };
+        return lightmap::bake(Path::new(project), Path::new(scene), id.parse().map_err(|_| usage())?, bind);
+    }
     let [project, scene_flag, scene, position_flag, x, y, z, radius_flag, radius, rest @ ..] = args else { return Err(usage()); };
     if scene_flag != "--scene" || position_flag != "--position" || radius_flag != "--radius" { return Err(usage()); }
     let parse = |value: &str| value.parse::<f32>().map_err(|_| format!("invalid reflection probe number {value:?}"));
@@ -32,7 +39,7 @@ fn options(args: &[String]) -> Result<(usize, u32), String> {
     Ok((slot, resolution))
 }
 
-pub const USAGE: &str = "me-cli bake-lighting <project> --scene <scene> --position <x> <y> <z> --radius <meters> [--resolution <32|64|128>] [--slot <0|1|2|3>]";
+pub const USAGE: &str = "me-cli bake-lighting <project> --scene <scene> --position <x> <y> <z> --radius <meters> [--resolution <32|64|128>] [--slot <0|1|2|3>]\n  me-cli bake-lighting <project> --scene <scene> --lightmap <static-plane-or-quad-stable-id> [--bind]\n    Uses saved probes and the empty emission slot. --bind saves the texture reference in the source .mscene.ron.";
 fn usage() -> String { format!("usage: {USAGE}") }
 
 #[cfg(test)]
