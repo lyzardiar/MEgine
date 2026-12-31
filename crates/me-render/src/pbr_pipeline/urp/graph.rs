@@ -266,6 +266,7 @@ pub(super) fn build_urp_graph<'a, 'd>(
         }),
         &forward_access,
     );
+    // Attachment loads blend in writer order. Declaring HDR reads would depend on later writers.
     if let Some(decals) = decals {
         graph.add_pass(
             Box::new(DecalPassNode {
@@ -275,9 +276,9 @@ pub(super) fn build_urp_graph<'a, 'd>(
                 depth_id,
                 hdr_id,
             }),
-            &[PassAccess::Read(depth_id), PassAccess::Read(hdr_id), PassAccess::Write(hdr_id)],
+            &[PassAccess::Read(depth_id), PassAccess::Write(hdr_id)],
         );
-        let mut transparent_access = vec![PassAccess::Read(shadow_id), PassAccess::Read(depth_id), PassAccess::Read(hdr_id), PassAccess::Write(hdr_id)];
+        let mut transparent_access = vec![PassAccess::Read(shadow_id), PassAccess::Read(depth_id), PassAccess::Write(hdr_id)];
         for id in local_shadow_ids.iter().flatten() { transparent_access.push(PassAccess::Read(*id)); }
         graph.add_pass(
             Box::new(ForwardTransparentPassNode {
