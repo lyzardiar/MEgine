@@ -2,7 +2,7 @@ use me_asset::project_data::{MAX_BYTES, MAX_PATH_BYTES, is_data_location};
 use me_asset::project_data::typed::{DataAsset, DataSchemas, is_typed_path};
 use me_base::AssetGuid;
 use me_ecs::Resource;
-use me_platform::{MemoryMount, VfsError, VfsMount};
+use me_platform::{FileStamp, MemoryMount, Vfs, VfsError, VfsMount};
 use std::{collections::{HashMap, HashSet}, path::Path, sync::Arc};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -56,19 +56,18 @@ enum Mount {
     #[cfg(not(target_arch = "wasm32"))]
     Project(std::path::PathBuf),
     Memory(Arc<MemoryMount>),
+    Packaged(PackagedDataMount),
 }
 
 enum SourceBytes {
-    #[cfg(not(target_arch = "wasm32"))]
-    Project(Vec<u8>),
+    Owned(Vec<u8>),
     Memory(Arc<[u8]>),
 }
 
 impl SourceBytes {
     fn as_slice(&self) -> &[u8] {
         match self {
-            #[cfg(not(target_arch = "wasm32"))]
-            Self::Project(bytes) => bytes,
+            Self::Owned(bytes) => bytes,
             Self::Memory(bytes) => bytes,
         }
     }
@@ -76,19 +75,34 @@ impl SourceBytes {
 
 impl Mount {
     fn read(&self, path: &str) -> Result<SourceBytes, ScriptAssetReadError> {
-        match self {
+        let bytes = match self {
             #[cfg(not(target_arch = "wasm32"))]
-            Self::Project(root) => project::read(root, path).map(SourceBytes::Project),
-            Self::Memory(mount) => {
-                let bytes = mount.read_shared_bytes(path).map_err(|error| match error {
-                    VfsError::NotFound(_) => ScriptAssetReadError::Missing,
-                    _ => ScriptAssetReadError::ReadFailed,
-                })?;
-                if bytes.len() > MAX_BYTES { return Err(ScriptAssetReadError::TooLarge); }
-                Ok(SourceBytes::Memory(bytes))
+            Self::Project(root) => SourceBytes::Owned(project::read(root, path)?),
+            Self::Memory(mount) => SourceBytes::Memory(mount.read_shared_bytes(path).map_err(mount_error)?),
+            Self::Packaged(mount) => {
+                if mount.stamp(path).map_err(mount_error)?.len > MAX_BYTES as u64 { return Err(ScriptAssetReadError::TooLarge); }
+                SourceBytes::Owned(mount.read_bytes(path).map_err(mount_error)?)
             }
-        }
+        };
+        if bytes.as_slice().len() > MAX_BYTES { return Err(ScriptAssetReadError::TooLarge); }
+        Ok(bytes)
     }
+}
+
+fn mount_error(error: VfsError) -> ScriptAssetReadError {
+    match error {
+        VfsError::NotFound(_) => ScriptAssetReadError::Missing,
+        _ => ScriptAssetReadError::ReadFailed,
+    }
+}
+
+struct PackagedDataMount(Arc<Vfs>);
+
+impl VfsMount for PackagedDataMount {
+    fn read_bytes(&self, path: &str) -> Result<Vec<u8>, VfsError> { self.0.read_bytes(path) }
+    fn read_shared_bytes(&self, path: &str) -> Result<Arc<[u8]>, VfsError> { self.0.read_shared_bytes(path) }
+    fn exists(&self, path: &str) -> bool { self.0.exists(path) }
+    fn stamp(&self, path: &str) -> Result<FileStamp, VfsError> { self.0.stamp(path) }
 }
 
 struct TypedSource {
@@ -134,6 +148,13 @@ impl ScriptAssetSources {
         Self::new(Mount::Memory(mount), entries)
     }
 
+    /// Register script data from the verified package file list.
+    pub fn packaged(vfs: Arc<Vfs>, paths: &[String]) -> Result<Self, String> {
+        let mount = PackagedDataMount(vfs);
+        let entries = me_asset::project_data::mounted_entries(&mount, paths).map_err(|error| error.to_string())?;
+        Self::new(Mount::Packaged(mount), entries).map_err(|error| error.to_string())
+    }
+
     fn new(mount: Mount, entries: impl IntoIterator<Item = (AssetGuid, String)>) -> Result<Self, ScriptAssetReadError> {
         let mut registered = Registered::default();
         let mut schemas = DataSchemas::default();
@@ -158,8 +179,7 @@ impl ScriptAssetSources {
         let path = self.resolve(reference, kind)?;
         if let Some(typed) = self.source.registered.typed.get(path) { return read_text(typed.bytes.as_slice()); }
         match self.source.mount.read(path)? {
-            #[cfg(not(target_arch = "wasm32"))]
-            SourceBytes::Project(bytes) => {
+            SourceBytes::Owned(bytes) => {
                 let text = String::from_utf8(bytes).map_err(|_| ScriptAssetReadError::InvalidUtf8)?;
                 if let Some(text) = text.strip_prefix('\u{feff}') { return Ok(text.to_owned()); }
                 Ok(text)

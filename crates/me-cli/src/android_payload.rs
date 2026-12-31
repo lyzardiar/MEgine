@@ -86,6 +86,7 @@ impl AndroidPayload {
         render_textures.stage(payload).map_err(BuildError::io)?;
         mesh_textures.stage(root, payload).map_err(BuildError::io)?;
         surface_shaders.stage(root, payload).map_err(BuildError::io)?;
+        crate::project_data_pack::stage(root, payload, crate::project_data_pack::Sidecars::Portable).map_err(|error| asset_error(error.to_string()))?;
         write_index(payload, &startup)?;
         Ok(StagedPayload { startup, settings, package_id, app_slug, scenes, summary })
     }

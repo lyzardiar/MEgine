@@ -75,6 +75,51 @@ fn vfs_motion_and_quickjs_share_f0_and_first_fixed_update() {
 }
 
 #[test]
+fn packaged_data_preload_settles_through_quickjs() {
+    const JSON: &str = "assets/Data/Boot.json";
+    const TEXT: &str = "assets/Data/ReadMe.txt";
+    const HIDDEN: &str = "assets/Data/OutsideIndex.json";
+    let text_meta = AssetMeta::for_path(TEXT, ImporterKind::Raw);
+    let script = r#"
+        export default {
+            onStart(ctx) {
+                const request = ctx.assets.preload(["assets/Data/Boot.json", "__TEXT_GUID__"]);
+                request.promise.then(result => {
+                    me.log.info("preload:" + request.status + ":" + result.loaded + ":" + result.items.map(item => item.bytes).join(","));
+                }).catch(error => me.log.error("preload failed: " + error.code));
+                const hidden = ctx.assets.preload(["assets/Data/OutsideIndex.json"]);
+                hidden.promise.then(() => me.log.error("preload accepted an unindexed asset"))
+                    .catch(error => me.log.info("hidden:" + hidden.status + ":" + error.code));
+            }
+        };
+    "#.replace("__TEXT_GUID__", &text_meta.guid.to_string());
+    let (mut vfs, mut paths) = fixture(&script, false);
+    let mount = Arc::new(MemoryMount::new());
+    for (path, data, meta) in [(JSON, r#"{"count":7}"#, AssetMeta::for_path(JSON, ImporterKind::Raw)),
+        (TEXT, "工具文本\r\n", text_meta), (HIDDEN, "{}", AssetMeta::for_path(HIDDEN, ImporterKind::Raw))] {
+        let sidecar = format!("{path}.meta");
+        mount.insert(path, data.as_bytes().to_vec()).unwrap();
+        mount.insert(&sidecar, meta.encode_bin().unwrap()).unwrap();
+        if path != HIDDEN { paths.extend([path.to_owned(), sidecar]); }
+    }
+    paths.sort();
+    Arc::get_mut(&mut vfs).unwrap().mount(0, mount);
+    let mut app = App::new();
+    add_plugins(&mut app);
+    restore(&mut app.world, &vfs, SCENE).unwrap();
+    begin(&mut app.world, vfs, &paths, SCENE, None).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut messages = Vec::new();
+    while std::time::Instant::now() < deadline && messages.len() < 2 {
+        app.tick(1.0 / 60.0);
+        messages.extend(app.world.non_send_mut::<ScriptHost>().drain_logs().into_iter().map(|log| log.message));
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    messages.sort();
+    assert_eq!(messages, ["hidden:failed:unregistered", "preload:complete:2:11,14"]);
+}
+
+#[test]
 fn startup_reports_quickjs_initialization_failure() {
     let (vfs, paths) = fixture("export default { onEnable() { throw Error('boot probe'); } };", false);
     let mut app = App::new();

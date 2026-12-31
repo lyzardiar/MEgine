@@ -4,7 +4,7 @@ use me_app::App;
 use me_ecs::World;
 use me_platform::Vfs;
 use me_scene::{SceneScriptHost, animation_2d::{AnimationAssets2D, AnimationPlugin2D, AnimationRuntime2D}};
-use me_script::{ScriptHost, ScriptPlugin, ScriptSessionOptions, VfsScriptSourceLoader};
+use me_script::{ScriptAssetSources, ScriptHost, ScriptPlugin, ScriptSessionOptions, VfsScriptSourceLoader};
 
 use crate::{BootError, BootStage, ErrorCode};
 
@@ -30,9 +30,11 @@ pub(crate) fn begin(world: &mut World, vfs: Arc<Vfs>, paths: &[String], startup:
         let error = BootError::new(BootStage::SceneRestore, ErrorCode::ScriptInitFailed, message);
         match entry.as_deref() { Some(path) => error.at(path), None => error }
     };
+    let sources = ScriptAssetSources::packaged(Arc::clone(&vfs), paths).map_err(&script_error)?;
     let loader = VfsScriptSourceLoader::from_vfs(vfs, paths).map_err(|error| script_error(error.to_string()))?;
     let mut options = ScriptSessionOptions::player("", entry.clone()).with_adapter(SceneScriptHost);
     options.loader = Some(Arc::new(loader));
+    world.insert_resource(sources);
     AnimationRuntime2D::begin(world, assets);
     me_script::begin_play_session(world, options).map_err(|error| script_error(error.to_string()))?;
     let mut host = world.non_send_mut::<ScriptHost>();
