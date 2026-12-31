@@ -1,6 +1,6 @@
-//! Frozen MSCENE94 through MSCENE99 scene layouts.
+//! Frozen scene layouts for v94 through v101.
 
-use super::animator::{SerializedAnimatorControllerV98, SerializedAnimatorControllerV99};
+use super::animator::{SerializedAnimatorControllerV98, SerializedAnimatorControllerV99, SerializedAnimatorControllerV101};
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use super::v73::archive_scene;
@@ -95,6 +95,7 @@ enum ParticleShapeV95 {
     Box { half_extents: [f32; 3] },
 }
 
+/// Shaped emitter layout shared by v95 through v101.
 #[derive(Archive, RkyvDeserialize)]
 #[cfg_attr(test, derive(Clone, RkyvSerialize))]
 struct ParticleSystem3DV95 {
@@ -174,6 +175,21 @@ impl From<DirLightV96> for SerializedDirLight {
             shadow_strength: light.shadow_strength, shadow_distance: light.shadow_distance,
             shadow_bias: light.shadow_bias, shadow_normal_bias: light.shadow_normal_bias,
         }
+    }
+}
+
+/// Navigation obstacle stored before carving and shape were authored.
+#[derive(Archive, RkyvDeserialize)]
+#[cfg_attr(test, derive(Clone, Copy, RkyvSerialize))]
+struct NavMeshObstacle3DV100 {
+    enabled: bool,
+    center: [f32; 3],
+    size: [f32; 3],
+}
+
+impl From<NavMeshObstacle3DV100> for me_scene::NavMeshObstacle3D {
+    fn from(obstacle: NavMeshObstacle3DV100) -> Self {
+        Self { enabled: obstacle.enabled, center: obstacle.center, size: obstacle.size, ..Self::default() }
     }
 }
 
@@ -257,22 +273,28 @@ archive_v94_layout!(97, EntityV97, SceneV97, ArchivedSceneV97, decode_bin_v97, p
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>]
     row, visible_mesh => row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
 archive_v94_layout!(98, EntityV98, SceneV98, ArchivedSceneV98, decode_bin_v98, preview_v98, SerializedAnimatorControllerV98,
-    SerializedParticleSystem3D, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
+    ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
         rig_3d: Option<me_scene::SerializedRig3D>]
     row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
 archive_v94_layout!(99, EntityV99, SceneV99, ArchivedSceneV99, decode_bin_v99, preview_v99, SerializedAnimatorControllerV99,
-    SerializedParticleSystem3D, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
+    ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
         rig_3d: Option<me_scene::SerializedRig3D>]
     row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
 archive_v94_layout!(100, EntityV100, SceneV100, ArchivedSceneV100, decode_bin_v100, preview_v100, SerializedAnimatorControllerV99,
-    SerializedParticleSystem3D, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
+    ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
-        rig_3d: Option<me_scene::SerializedRig3D>, navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>]
+        rig_3d: Option<me_scene::SerializedRig3D>, navmesh_obstacle_3d: Option<NavMeshObstacle3DV100>]
+    row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
+archive_v94_layout!(101, EntityV101, SceneV101, ArchivedSceneV101, decode_bin_v101, preview_v101, SerializedAnimatorControllerV101,
+    ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
+    [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
+        mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
+        rig_3d: Option<me_scene::SerializedRig3D>, navmesh_obstacle_3d: Option<NavMeshObstacle3DV100>]
     row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
 
 #[cfg(test)]
@@ -282,6 +304,10 @@ mod v98_tests;
 #[cfg(test)]
 #[path = "v99_tests.rs"]
 mod v99_tests;
+
+#[cfg(test)]
+#[path = "v100_v101_tests.rs"]
+mod v100_v101_tests;
 
 #[test]
 fn mscene97_preview_applies_legacy_fallback_and_checks_inner_version() {
@@ -392,10 +418,9 @@ fn particle_3d_mscene94_upgrades_with_legacy_defaults_and_four_mesh_textures() {
     assert!(read_binary_scene_preview(&bytes, 2, || false).is_err());
 }
 
-#[test]
-fn mscene95_keeps_legacy_light_and_authored_3d_emitter_in_full_and_preview_reads() {
-    let light = SerializedDirLight { color: [0.5, 0.75, 1.0], intensity: 2.0, cast_shadows: true, ..Default::default() };
-    let particle = ParticleSystem3DV95 {
+#[cfg(test)]
+fn shaped_emitter_fixture() -> ParticleSystem3DV95 {
+    ParticleSystem3DV95 {
         enabled: true, play_on_awake: true, looping: true, duration: 3.0, seed: 17, rate_per_second: 12.0,
         bursts: vec![ParticleBurst { time_seconds: 0.5, count: 7 }], shape: ParticleShapeV95::Box { half_extents: [1.0, 2.0, 3.0] },
         simulation_space: ParticleSimulationSpace::Local, direction: [0.0, 1.0, 0.0], spread_degrees: 17.0,
@@ -403,7 +428,13 @@ fn mscene95_keeps_legacy_light_and_authored_3d_emitter_in_full_and_preview_reads
         color_gradient: [0.0, 1.0].map(|t| ParticleColorKey { t, value: [1.0; 4] }).to_vec(),
         size_curve: [0.0, 1.0].map(|t| ParticleSizeKey { t, value: 1.0 }).to_vec(),
         sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, blend_mode: ParticleBlendMode::Alpha, max_particles: 80,
-    };
+    }
+}
+
+#[test]
+fn mscene95_keeps_legacy_light_and_authored_3d_emitter_in_full_and_preview_reads() {
+    let light = SerializedDirLight { color: [0.5, 0.75, 1.0], intensity: 2.0, cast_shadows: true, ..Default::default() };
+    let particle = shaped_emitter_fixture();
     let old = SceneV95 {
         schema_version: 95, name: "Sun and emitter".into(),
         entities: vec![

@@ -195,7 +195,7 @@ def validate_manifest(manifest, run_dir, spec, receipt):
             if kind == "legacy_bin":
                 require(magic == b"MSCENE41", f"legacy binary did not retain MSCENE41: {path}")
             else:
-                require((magic == b"MSCEN100" or re.fullmatch(rb"MSCENE[0-9]{2}", magic) and int(magic[-2:]) > 41), f"new archive magic is invalid: {path}")
+                require((re.fullmatch(rb"MSCEN[1-9][0-9]{2}", magic) or re.fullmatch(rb"MSCENE[0-9]{2}", magic) and int(magic[-2:]) > 41), f"new archive magic is invalid: {path}")
     for kind, extension in (("legacy_ron", "ron"), ("legacy_bin", "bin")):
         require(archives[kind] == history / f"assets/scenes/Legacy41.mscene.{extension}", f"{kind} is not the known archive")
     return project, archives

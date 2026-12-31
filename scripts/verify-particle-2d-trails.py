@@ -239,7 +239,9 @@ def verify(root, source, binaries, receipt):
     track_f3 = None
     for name, steps in CASES.items():
         scene = (ASSETS / case_path(name)).with_suffix(".bin")
-        require((cooked / scene).read_bytes().startswith((b"MSCENE", b"MSCEN100")), f"{name}: Cook did not produce a scene BIN")
+        with (cooked / scene).open("rb") as stream:
+            magic = stream.read(8)
+        require(re.fullmatch(rb"MSCEN(?:E[0-9]{2}|[1-9][0-9]{2})", magic), f"{name}: Cook did not produce a scene BIN")
         flags = []
         if name in {"Local", "World", "Death", "Replace", "ReplaceTwice", "Collision", "Disable"}:
             action = "disable" if name == "Disable" else "move3" if name in {"Local", "World"} else "move8"
