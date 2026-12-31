@@ -26,6 +26,20 @@ fn valid_body(app: &App, owner: Entity, entity: Entity) -> bool {
     entity != owner && app.world.get::<RigidBody3D>(entity).is_some_and(|body| body.enabled) && EditorState::is_entity_active(app, entity)
 }
 
+pub(super) fn aligned_secondary_axis_b(world: &World, target: Entity, g: EffectiveJointGizmo3D, primary: [f32; 3]) -> [f32; 3] {
+    if let (Some(origin), Some(sec_tip)) = (
+        me_physics::joint_anchor_world_to_local_3d(world, target, g.world_anchor_a),
+        me_physics::joint_anchor_world_to_local_3d(world, target, g.world_anchor_a + g.world_frame_a * Vec3::Y),
+    ) {
+        let sec = (Vec3::from_array(sec_tip) - Vec3::from_array(origin)).normalize_or_zero().to_array();
+        if me_physics::validate_configurable_axes(primary, sec) { return sec; }
+    }
+    let p = Vec3::from_array(primary).normalize_or_zero();
+    let ref_axis = if p.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+    let ortho = p.cross(ref_axis).normalize_or_zero().to_array();
+    if me_physics::validate_configurable_axes(primary, ortho) { ortho } else { [0.0, 1.0, 0.0] }
+}
+
 pub(in super::super) fn bind(app: &mut App, state: &mut EditorState, owner: Entity, kind: JointKind3D, target: Option<Entity>) {
     if state.is_playing || state.inspected_entity() != Some(owner) || target.is_some_and(|target| !valid_body(app, owner, target)) { return; }
     let Some(old) = Joint::read(&app.world, owner, kind) else { return };
@@ -34,7 +48,7 @@ pub(in super::super) fn bind(app: &mut App, state: &mut EditorState, owner: Enti
     *joint_field_mut!(&mut next, connected_body) = target.map_or(RuntimeBodyBinding::Unassigned, |entity| RuntimeBodyBinding::Entity { entity, stable_id: scene_record_id(&app.world, entity).unwrap_or(0) });
     let auto_distance = matches!(next, Joint::Distance(j) if j.auto_configure_distance)
         || matches!(next, Joint::Spring(j) if j.auto_configure_distance);
-    if (next.auto() || auto_distance) && target.is_some() {
+    if (next.auto() || auto_distance) && let Some(target_entity) = target {
         next.set(&mut app.world, owner);
         let geometry = effective_joint_gizmo_3d(&app.world, owner, kind);
         old.set(&mut app.world, owner);
@@ -45,6 +59,10 @@ pub(in super::super) fn bind(app: &mut App, state: &mut EditorState, owner: Enti
                     Joint::Fixed(j) => j.reference_rotation = g.reference_rotation,
                     Joint::Hinge(j) => { j.local_axis_b = g.local_axis_b; j.reference_angle_deg = g.reference_angle_deg; }
                     Joint::Prismatic(j) => { j.local_axis_b = g.local_axis_b; j.reference_angle_deg = g.reference_angle_deg; }
+                    Joint::Configurable(j) => {
+                        j.local_axis_b = g.local_axis_b;
+                        j.local_secondary_axis_b = aligned_secondary_axis_b(&app.world, target_entity, g, j.local_axis_b);
+                    }
                     Joint::Distance(_) | Joint::Spring(_) => {}
                 }
             }

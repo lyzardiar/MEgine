@@ -173,3 +173,177 @@ fn inspector_and_gizmo_outlines_render_all_five_3d_joints() {
     let lines = joint_tool::outlines(&app, &state);
     assert!(!lines.is_empty(), "expected 3D gizmo outlines for all 5 joints");
 }
+
+#[test]
+fn configurable_joint_3d_add_edit_validate_undo_redo_gizmo_search_and_prefab() {
+    use me_physics::JointMotion3D;
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let target = app.world.spawn((
+        SceneName("AnchorCfg".into()),
+        LocalTransform::from_translation(Vec3::new(2.0, 0.0, 0.0)),
+        RigidBody3D::default(),
+    )).id();
+    let owner = app.world.spawn((
+        SceneName("MoverCfg".into()),
+        LocalTransform::IDENTITY,
+        RigidBody3D::default(),
+    )).id();
+    state.select_entity(Some(owner), &app);
+
+    assert!(command("AddComp_ConfigurableJoint3D", &mut state, &mut app));
+    assert!(app.world.get::<ConfigurableJoint3D>(owner).is_some());
+    picker::bind(&mut app, &mut state, owner, JointKind3D::Configurable, Some(target));
+
+    // Motion cycle: Free -> Limited -> Locked -> Free
+    assert!(command("Btn_Cfg3DMotionX", &mut state, &mut app));
+    assert_eq!(app.world.get::<ConfigurableJoint3D>(owner).unwrap().x_motion, JointMotion3D::Limited);
+    assert!(command("Btn_Cfg3DAngMotionY", &mut state, &mut app));
+    assert_eq!(app.world.get::<ConfigurableJoint3D>(owner).unwrap().angular_y_motion, JointMotion3D::Limited);
+
+    // Valid & invalid linear limits
+    edit_field(&mut state, &mut app, "Input_Cfg3DLinLimitXMax", "3.0");
+    assert_eq!(state.physics_3d_ui.joints.error, None);
+    edit_field(&mut state, &mut app, "Input_Cfg3DLinLimitXMin", "5.0");
+    assert_eq!(state.physics_3d_ui.joints.error, Some("Linear limit Min must be ≤ Max"));
+    assert!((app.world.get::<ConfigurableJoint3D>(owner).unwrap().linear_limit_x.min + 1.0).abs() < 1e-4);
+
+    // Valid & invalid angular limits
+    edit_field(&mut state, &mut app, "Input_Cfg3DAngLimitYMax", "200.0");
+    assert_eq!(state.physics_3d_ui.joints.error, Some("Enter an angle from -180° to 180°"));
+    edit_field(&mut state, &mut app, "Input_Cfg3DAngLimitYMin", "60.0");
+    assert_eq!(state.physics_3d_ui.joints.error, Some("Angular limit Min must be ≤ Max"));
+    edit_field(&mut state, &mut app, "Input_Cfg3DAngLimitYMax", "90.0");
+    assert_eq!(state.physics_3d_ui.joints.error, None);
+
+    // Drive edits, spring model toggle, and negative validation
+    assert!(command("Btn_Cfg3DDriveXModel", &mut state, &mut app));
+    assert_eq!(app.world.get::<ConfigurableJoint3D>(owner).unwrap().x_drive.model, JointSpringModel::AccelerationBased);
+    edit_field(&mut state, &mut app, "Input_Cfg3DDriveXStiff", "-5.0");
+    assert_eq!(state.physics_3d_ui.joints.error, Some("Drive Stiffness must be ≥ 0"));
+    edit_field(&mut state, &mut app, "Input_Cfg3DDriveXStiff", "120.0");
+    assert_eq!(state.physics_3d_ui.joints.error, None);
+    edit_field(&mut state, &mut app, "Input_Cfg3DDriveXDamp", "-1.0");
+    assert_eq!(state.physics_3d_ui.joints.error, Some("Drive Damping must be ≥ 0"));
+    edit_field(&mut state, &mut app, "Input_Cfg3DDriveXMaxForce", "-1.0");
+    assert_eq!(state.physics_3d_ui.joints.error, Some("Drive Max Force must be ≥ 0"));
+
+    // Softness & break thresholds validation
+    edit_field(&mut state, &mut app, "Input_Cfg3DLimitStiff", "-2.0");
+    assert_eq!(state.physics_3d_ui.joints.error, Some("Limit Stiffness must be ≥ 0"));
+    edit_field(&mut state, &mut app, "Input_Cfg3DBreakForce", "-10.0");
+    assert_eq!(state.physics_3d_ui.joints.error, Some("Break Force must be ≥ 0"));
+    edit_field(&mut state, &mut app, "Input_Cfg3DBreakForce", "500.0");
+    assert_eq!(state.physics_3d_ui.joints.error, None);
+    edit_field(&mut state, &mut app, "Input_Cfg3DBreakTorque", "NaN");
+    assert_eq!(state.physics_3d_ui.joints.error, Some("Enter a finite number"));
+
+    // Undo / Redo round-trip on BreakForce
+    state.undo(&mut app).expect("undo break force");
+    assert_eq!(app.world.get::<ConfigurableJoint3D>(owner).unwrap().break_force, 0.0);
+    state.redo(&mut app).expect("redo break force");
+    assert!((app.world.get::<ConfigurableJoint3D>(owner).unwrap().break_force - 500.0).abs() < 1e-4);
+
+    // Degenerate collinear axis rejection
+    edit_field(&mut state, &mut app, "Input_Cfg3DAxisA_Y", "1.0");
+    edit_field(&mut state, &mut app, "Input_Cfg3DAxisA_X", "0.0");
+    assert_eq!(state.physics_3d_ui.joints.error, Some("Primary and secondary axes A must be non-zero and non-collinear"));
+
+    // Editing _Y and _Z components updates Y and Z (NOT X!) on AxisA, SecAxisA, and TargetPos
+    let cfg_before = *app.world.get::<ConfigurableJoint3D>(owner).unwrap();
+    edit_field(&mut state, &mut app, "Input_Cfg3DAxisA_Y", "0.25");
+    edit_field(&mut state, &mut app, "Input_Cfg3DAxisA_Z", "0.75");
+    let cfg_after = *app.world.get::<ConfigurableJoint3D>(owner).unwrap();
+    assert_eq!(cfg_after.local_axis_a[0], cfg_before.local_axis_a[0]);
+    assert!((cfg_after.local_axis_a[1] - 0.25).abs() < 1e-4);
+    assert!((cfg_after.local_axis_a[2] - 0.75).abs() < 1e-4);
+
+    let cfg_before = cfg_after;
+    edit_field(&mut state, &mut app, "Input_Cfg3DSecAxisA_Y", "0.8");
+    edit_field(&mut state, &mut app, "Input_Cfg3DSecAxisA_Z", "0.6");
+    let cfg_after = *app.world.get::<ConfigurableJoint3D>(owner).unwrap();
+    assert_eq!(cfg_after.local_secondary_axis_a[0], cfg_before.local_secondary_axis_a[0]);
+    assert!((cfg_after.local_secondary_axis_a[1] - 0.8).abs() < 1e-4);
+    assert!((cfg_after.local_secondary_axis_a[2] - 0.6).abs() < 1e-4);
+
+    edit_field(&mut state, &mut app, "Input_Cfg3DTargetPos_X", "1.5");
+    edit_field(&mut state, &mut app, "Input_Cfg3DTargetPos_Y", "2.5");
+    edit_field(&mut state, &mut app, "Input_Cfg3DTargetPos_Z", "-3.5");
+    let cfg_after = *app.world.get::<ConfigurableJoint3D>(owner).unwrap();
+    assert!((cfg_after.target_position[0] - 1.5).abs() < 1e-4);
+    assert!((cfg_after.target_position[1] - 2.5).abs() < 1e-4);
+    assert!((cfg_after.target_position[2] + 3.5).abs() < 1e-4);
+
+    // Inspector & Gizmo rendering
+    let tree = layout(&app, &state, false);
+    for id in [
+        "Fold_ConfigurableJoint3D",
+        "Btn_Cfg3DMotionX",
+        "Input_Cfg3DLinLimitXMin",
+        "Input_Cfg3DAngLimitYMin",
+        "Input_Cfg3DDriveXStiff",
+        "Btn_Cfg3DDriveXModel",
+        "Input_Cfg3DBreakForce",
+    ] {
+        assert!(crate::workspace::find_rect(&tree, id).is_some(), "missing Inspector control {id}");
+    }
+    state.scene_is_2d = false;
+    state.scene_is_iso = false;
+    let lines = joint_tool::outlines(&app, &state);
+    assert!(!lines.is_empty(), "expected 3D gizmo outlines for ConfigurableJoint3D");
+
+    // Motion continues cycling Limited -> Locked -> Free
+    assert!(command("Btn_Cfg3DMotionX", &mut state, &mut app));
+    assert_eq!(app.world.get::<ConfigurableJoint3D>(owner).unwrap().x_motion, JointMotion3D::Locked);
+    assert!(command("Btn_Cfg3DMotionX", &mut state, &mut app));
+    assert_eq!(app.world.get::<ConfigurableJoint3D>(owner).unwrap().x_motion, JointMotion3D::Free);
+
+    // Hierarchy component search match
+    state.hierarchy_search = "t:ConfigurableJoint3D".into();
+    let hits = crate::panels::hierarchy_search::entities(&mut app, &state);
+    assert!(hits.contains(&owner), "hierarchy search should match ConfigurableJoint3D");
+
+    // Prefab override anchor check
+    let controls = crate::inspector_panel::prefab::field_controls_for_test("configurable_joint_3d.x_drive", owner);
+    assert!(controls.contains(&"Input_Cfg3DDriveXStiff".to_owned()));
+}
+
+#[test]
+fn configurable_joint_3d_bind_rotated_body_b_keeps_axes_non_collinear() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let target_b = app.world.spawn((
+        SceneName("RotatedB".into()),
+        LocalTransform {
+            translation: [2.0, 0.0, 0.0],
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2).to_array(),
+            scale: [1.0; 3],
+            ..LocalTransform::IDENTITY
+        },
+        RigidBody3D::default(),
+    )).id();
+    let owner = app.world.spawn((
+        SceneName("OwnerCfg".into()),
+        LocalTransform::IDENTITY,
+        RigidBody3D::default(),
+    )).id();
+    state.select_entity(Some(owner), &app);
+    assert!(command("AddComp_ConfigurableJoint3D", &mut state, &mut app));
+    picker::bind(&mut app, &mut state, owner, JointKind3D::Configurable, Some(target_b));
+
+    let j = app.world.get::<ConfigurableJoint3D>(owner).unwrap();
+    assert_eq!(target(j.connected_body), Some(target_b));
+    assert!(
+        me_physics::validate_configurable_axes(j.local_axis_b, j.local_secondary_axis_b),
+        "expected non-collinear axes B after 90° Z bind, got primary={:?} secondary={:?}",
+        j.local_axis_b,
+        j.local_secondary_axis_b,
+    );
+    // Owner frame X=(1,0,0) -> B local (0,-1,0); Owner frame Y=(0,1,0) -> B local (1,0,0)
+    assert!((Vec3::from_array(j.local_axis_b) - Vec3::NEG_Y).length() < 1e-4);
+    assert!((Vec3::from_array(j.local_secondary_axis_b) - Vec3::X).length() < 1e-4);
+
+    // Inspector UI must NOT emit Lbl_Cfg3DBadAxesB while auto-configure is enabled
+    let tree = layout(&app, &state, false);
+    assert!(crate::workspace::find_rect(&tree, "Lbl_Cfg3DBadAxesB").is_none());
+}

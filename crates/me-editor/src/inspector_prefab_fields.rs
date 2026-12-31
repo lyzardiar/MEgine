@@ -40,6 +40,7 @@ pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("rigid_body_3d", "RigidBody"), ("collider_3d", "Collider"), ("character_controller_3d", "CharacterController3D"),
     ("fixed_joint_3d", "FixedJoint3D"), ("hinge_joint_3d", "HingeJoint3D"),
     ("distance_joint_3d", "DistanceJoint3D"), ("spring_joint_3d", "SpringJoint3D"), ("prismatic_joint_3d", "PrismaticJoint3D"),
+    ("configurable_joint_3d", "ConfigurableJoint3D"),
 ];
 
 const PHYSICS_FIELDS: &[(&str, &[&str])] = &[
@@ -350,6 +351,7 @@ pub(super) fn component_menu_id(key: &str, suffix: &str) -> String {
     else if key == "distance_joint_3d" { "Menu_Dj3d".into() }
     else if key == "spring_joint_3d" { "Menu_Sj3d".into() }
     else if key == "prismatic_joint_3d" { "Menu_Pj3d".into() }
+    else if key == "configurable_joint_3d" { "Menu_Cfg3D".into() }
     else { format!("CompMenu_{suffix}") }
 }
 

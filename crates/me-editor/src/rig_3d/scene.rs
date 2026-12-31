@@ -1,11 +1,13 @@
 use super::{commit, editable, model, sample_config};
 use crate::{gizmo_drag::{gizmo_scale_at, scene_ray}, state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu}};
+use me_anim::{FootGroundingHits3D, Skeleton};
 use me_app::App;
 use me_base::{Mat4, Quat, Vec2, Vec3};
 use me_ecs::{Entity, WorldTransform};
 use me_render::{ColliderOutline3D, ColliderOutlineShape3D, SkinnedMesh3D, ray_plane_intersect};
-use me_scene::SerializedRig3D;
+use me_scene::{RigConstraint3D, RigJointRef3D, SerializedRig3D};
 use me_ui::{UiRect, UiTree};
+use std::collections::HashMap;
 use winit::event::{ElementState, MouseButton};
 
 #[derive(Clone, Copy)]
@@ -55,11 +57,15 @@ impl Drag {
     }
 }
 
-fn active(state: &EditorState, app: &App, entity: Entity) -> bool {
+fn visible(state: &EditorState, app: &App, entity: Entity) -> bool {
     !state.scene_is_2d && state.show_gizmos && !state.rect_tool && state.selected == Some(entity)
         && state.open_menu == OpenMenu::None && state.active_modal == ActiveModal::None && !state.tools.frame_dbg.frozen(0)
-        && editable(state, app, entity) && state.scene_pickable(entity) && EditorState::is_entity_active(app, entity)
+        && state.inspected_entities() == [entity] && state.scene_pickable(entity) && EditorState::is_entity_active(app, entity)
         && app.world.get::<SkinnedMesh3D>(entity).is_some_and(|skin| skin.enabled)
+}
+
+fn active(state: &EditorState, app: &App, entity: Entity) -> bool {
+    visible(state, app, entity) && editable(state, app, entity)
 }
 
 fn segment(lines: &mut Vec<ColliderOutline3D>, from: Vec3, to: Vec3, color: [f32; 4]) {
@@ -68,33 +74,195 @@ fn segment(lines: &mut Vec<ColliderOutline3D>, from: Vec3, to: Vec3, color: [f32
     }
 }
 
-pub(crate) fn outlines(app: &App, state: &EditorState) -> Vec<ColliderOutline3D> {
-    let Some(entity) = state.selected.filter(|&e| active(state, app, e)) else { return Vec::new(); };
-    let Some(authored) = app.world.get::<SerializedRig3D>(entity) else { return Vec::new(); };
-    let config = state.rig_3d.drag.as_ref().and_then(|drag| drag.config_if_current(state, app, entity)).unwrap_or(authored);
-    let Some(ik) = config.two_bone_ik.as_ref().filter(|ik| ik.enabled) else { return Vec::new(); };
-    let Ok(preview) = sample_config(state, app, entity, config) else { return Vec::new(); };
-    let Some((chain, model)) = preview.chain_points.zip(model(app, entity, &preview)) else { return Vec::new(); };
+fn joint_index_map(skeleton: &Skeleton) -> HashMap<Vec<String>, Option<usize>> {
+    let mut paths: Vec<Option<Vec<String>>> = Vec::with_capacity(skeleton.joints.len());
+    let mut map: HashMap<Vec<String>, Option<usize>> = HashMap::new();
+    for (index, joint) in skeleton.joints.iter().enumerate() {
+        let path = match joint.parent {
+            None => Some(vec![joint.name.clone()]),
+            Some(parent) => paths.get(parent).and_then(Option::as_ref).map(|parent| {
+                let mut next = parent.clone();
+                next.push(joint.name.clone());
+                next
+            }),
+        };
+        if let Some(path) = &path {
+            map.entry(path.clone()).and_modify(|v| *v = None).or_insert(Some(index));
+        }
+        paths.push(path);
+    }
+    map
+}
+
+fn joint_model_point(
+    map: &HashMap<Vec<String>, Option<usize>>,
+    model_space: &[Mat4],
+    reference: &RigJointRef3D,
+) -> Option<Vec3> {
+    let index = (*map.get(&reference.path)?)?;
+    model_space.get(index).map(|mat| mat.transform_point3(Vec3::ZERO))
+}
+
+fn cross_marker(lines: &mut Vec<ColliderOutline3D>, state: &EditorState, point: Vec3, rotation: Quat, scale: f32, color: [f32; 4]) {
+    let size = gizmo_scale_at(state, point) * scale;
+    let (x, y) = (rotation * Vec3::X * size, rotation * Vec3::Y * size);
+    segment(lines, point - x, point + x, color);
+    segment(lines, point - y, point + y, color);
+}
+
+fn diamond_marker(lines: &mut Vec<ColliderOutline3D>, state: &EditorState, point: Vec3, rotation: Quat, scale: f32, color: [f32; 4]) {
+    let size = gizmo_scale_at(state, point) * scale;
+    let (x, y) = (rotation * Vec3::X * size, rotation * Vec3::Y * size);
+    for (a, b) in [(x, y), (y, -x), (-x, -y), (-y, x)] { segment(lines, point + a, point + b, color); }
+}
+
+fn draw_two_bone_ik(
+    lines: &mut Vec<ColliderOutline3D>,
+    state: &EditorState,
+    model: Mat4,
+    rotation: Quat,
+    chain: [Vec3; 3],
+    target: [f32; 3],
+    pole: [f32; 3],
+) {
     let [root, mid, tip] = chain.map(|point| model.transform_point3(point));
-    let mut lines = Vec::new();
     let chain_color = [0.34, 0.89, 0.54, 1.0];
-    segment(&mut lines, root, mid, chain_color);
-    segment(&mut lines, mid, tip, chain_color);
-    let (_, rotation) = state.scene_camera_pose();
-    for (handle, local) in Handle::points(ik.target, ik.pole) {
+    segment(lines, root, mid, chain_color);
+    segment(lines, mid, tip, chain_color);
+    for (handle, local) in Handle::points(target, pole) {
         let point = model.transform_point3(local);
         let color = handle.color();
-        let size = gizmo_scale_at(state, point) * 0.08;
-        let (x, y) = (rotation * Vec3::X * size, rotation * Vec3::Y * size);
         match handle {
             Handle::Target => {
-                segment(&mut lines, tip, point, color);
-                segment(&mut lines, point - x, point + x, color);
-                segment(&mut lines, point - y, point + y, color);
+                segment(lines, tip, point, color);
+                cross_marker(lines, state, point, rotation, 0.08, color);
             }
             Handle::Pole => {
-                segment(&mut lines, mid, point, color);
-                for (a, b) in [(x, y), (y, -x), (-x, -y), (-y, x)] { segment(&mut lines, point + a, point + b, color); }
+                segment(lines, mid, point, color);
+                diamond_marker(lines, state, point, rotation, 0.08, color);
+            }
+        }
+    }
+}
+
+fn constraint_is_enabled(constraint: &RigConstraint3D) -> bool {
+    match constraint {
+        RigConstraint3D::TwoBoneIk(c) => c.enabled,
+        RigConstraint3D::Aim(c) => c.enabled,
+        RigConstraint3D::Parent(c) => c.enabled,
+        RigConstraint3D::Rotation(c) => c.enabled,
+        RigConstraint3D::Position(c) => c.enabled,
+    }
+}
+
+pub(crate) fn outlines(app: &App, state: &EditorState) -> Vec<ColliderOutline3D> {
+    let Some(entity) = state.selected.filter(|&e| visible(state, app, e)) else { return Vec::new(); };
+    let Some(authored) = app.world.get::<SerializedRig3D>(entity) else { return Vec::new(); };
+    let config = state.rig_3d.drag.as_ref().and_then(|drag| drag.config_if_current(state, app, entity)).unwrap_or(authored);
+    let has_legacy = config.two_bone_ik.as_ref().is_some_and(|ik| ik.enabled);
+    let has_constraints = config.constraints.iter().any(constraint_is_enabled);
+    let has_foot_ik = config.foot_ik.as_ref().is_some_and(|f| f.enabled && !f.feet.is_empty());
+    if !has_legacy && !has_constraints && !has_foot_ik { return Vec::new(); }
+    let preview_opt = if state.is_playing || state.is_paused {
+        None
+    } else {
+        let Ok(preview) = sample_config(state, app, entity, config) else { return Vec::new(); };
+        Some(preview)
+    };
+    let (model, ms, legacy_chain) = if let Some(preview) = preview_opt.as_ref() {
+        let Some(m) = model(app, entity, preview) else { return Vec::new(); };
+        (m, preview.matrices.model_space.as_slice(), preview.chain_points)
+    } else {
+        let Some(wt) = app.world.get::<WorldTransform>(entity) else { return Vec::new(); };
+        let Some(skin) = app.world.get::<me_anim::SkinMatrices>(entity) else { return Vec::new(); };
+        (wt.to_mat4(), skin.model_space.as_slice(), None)
+    };
+    let (_, rotation) = state.scene_camera_pose();
+    let mut lines = Vec::new();
+
+    if let (Some(ik), Some(chain)) = (config.two_bone_ik.as_ref().filter(|ik| ik.enabled), legacy_chain) {
+        draw_two_bone_ik(&mut lines, state, model, rotation, chain, ik.target, ik.pole);
+    }
+
+    let joint_map = (has_constraints || has_foot_ik)
+        .then(|| app.world.get::<Skeleton>(entity).map(joint_index_map))
+        .flatten();
+    if let Some(map) = joint_map.as_ref() {
+        for constraint in config.constraints.iter().filter(|c| constraint_is_enabled(c)) {
+            match constraint {
+                RigConstraint3D::TwoBoneIk(ik) => {
+                    if let (Some(r), Some(m), Some(t)) = (
+                        joint_model_point(map, ms, &ik.root),
+                        joint_model_point(map, ms, &ik.mid),
+                        joint_model_point(map, ms, &ik.tip),
+                    ) {
+                        draw_two_bone_ik(&mut lines, state, model, rotation, [r, m, t], ik.target, ik.pole);
+                    }
+                }
+                RigConstraint3D::Aim(aim) => {
+                    if let Some(joint_m) = joint_model_point(map, ms, &aim.joint) {
+                        let joint_w = model.transform_point3(joint_m);
+                        let target_w = model.transform_point3(Vec3::from_array(aim.target));
+                        let color = [0.95, 0.36, 0.78, 1.0];
+                        segment(&mut lines, joint_w, target_w, color);
+                        cross_marker(&mut lines, state, target_w, rotation, 0.07, color);
+                    }
+                }
+                RigConstraint3D::Parent(p) => {
+                    if let (Some(j), Some(s)) = (joint_model_point(map, ms, &p.joint), joint_model_point(map, ms, &p.source_joint)) {
+                        let (jw, sw) = (model.transform_point3(j), model.transform_point3(s));
+                        let color = [0.68, 0.50, 0.98, 1.0];
+                        segment(&mut lines, sw, jw, color);
+                        diamond_marker(&mut lines, state, jw, rotation, 0.05, color);
+                    }
+                }
+                RigConstraint3D::Rotation(r) => {
+                    if let (Some(j), Some(s)) = (joint_model_point(map, ms, &r.joint), joint_model_point(map, ms, &r.source_joint)) {
+                        let (jw, sw) = (model.transform_point3(j), model.transform_point3(s));
+                        let color = [0.38, 0.65, 0.98, 1.0];
+                        segment(&mut lines, sw, jw, color);
+                        diamond_marker(&mut lines, state, jw, rotation, 0.045, color);
+                    }
+                }
+                RigConstraint3D::Position(p) => {
+                    if let (Some(j), Some(s)) = (joint_model_point(map, ms, &p.joint), joint_model_point(map, ms, &p.source_joint)) {
+                        let (jw, sw) = (model.transform_point3(j), model.transform_point3(s));
+                        let color = [0.22, 0.88, 0.76, 1.0];
+                        segment(&mut lines, sw, jw, color);
+                        cross_marker(&mut lines, state, jw, rotation, 0.045, color);
+                    }
+                }
+            }
+        }
+        if let Some(foot_ik) = config.foot_ik.as_ref().filter(|f| f.enabled) {
+            let hits = app.world.get::<FootGroundingHits3D>(entity);
+            for (i, foot) in foot_ik.feet.iter().enumerate() {
+                if let (Some(h), Some(k), Some(a)) = (
+                    joint_model_point(map, ms, &foot.hip),
+                    joint_model_point(map, ms, &foot.knee),
+                    joint_model_point(map, ms, &foot.ankle),
+                ) {
+                    let leg_color = [0.40, 0.86, 0.56, 1.0];
+                    segment(&mut lines, model.transform_point3(h), model.transform_point3(k), leg_color);
+                    segment(&mut lines, model.transform_point3(k), model.transform_point3(a), leg_color);
+                }
+                if let Some(ankle_m) = joint_model_point(map, ms, &foot.ankle) {
+                    let hit = hits.and_then(|h| h.hits.get(i)).filter(|h| h.grounded);
+                    let ankle_w = model.transform_point3(ankle_m);
+                    let origin_w = ankle_w + Vec3::Y * foot_ik.ray_origin_offset_y;
+                    let end_w = origin_w - Vec3::Y * foot_ik.ray_distance;
+                    let ray_color = if hit.is_some() { [0.25, 0.95, 0.45, 1.0] } else { [0.96, 0.65, 0.14, 1.0] };
+                    segment(&mut lines, origin_w, end_w, ray_color);
+                    if let Some(hit) = hit {
+                        let hit_w = model.transform_point3(hit.point_model);
+                        let normal_w = model.transform_vector3(hit.normal_model).normalize_or_zero();
+                        let size = gizmo_scale_at(state, hit_w) * 0.09;
+                        diamond_marker(&mut lines, state, hit_w, rotation, 0.07, ray_color);
+                        if normal_w.length_squared() > 0.0 {
+                            segment(&mut lines, hit_w, hit_w + normal_w * size * 1.5, [0.45, 1.0, 0.65, 1.0]);
+                        }
+                    }
+                }
             }
         }
     }

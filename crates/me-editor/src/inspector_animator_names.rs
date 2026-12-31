@@ -135,6 +135,21 @@ fn parameter_refs(ctrl: &mut AnimatorController, mut visit: impl FnMut(&mut Stri
             if let Some(condition) = &mut edge.condition { visit(&mut condition.param); }
         }
     }
+    if let Some(graph) = &mut ctrl.sub_state_machine_3d {
+        for edge in &mut graph.edges {
+            if let Some(condition) = &mut edge.condition { visit(&mut condition.param); }
+        }
+    }
+    for layer in &mut ctrl.layers_3d {
+        for edge in &mut layer.transitions {
+            if let Some(condition) = &mut edge.condition { visit(&mut condition.param); }
+        }
+        if let Some(graph) = &mut layer.sub_state_machine_3d {
+            for edge in &mut graph.edges {
+                if let Some(condition) = &mut edge.condition { visit(&mut condition.param); }
+            }
+        }
+    }
 }
 
 pub(crate) fn parameter_referenced(ctrl: &mut AnimatorController, name: &str) -> bool {
@@ -160,6 +175,9 @@ fn rename_state(state: &mut EditorState, ctrl: &mut AnimatorController, i: usize
     if let Some(graph) = &ctrl.sub_state_machine_2d {
         let id = graph.leaves.iter().find(|leaf| leaf.state == old).ok_or("Missing graph leaf.")?.id;
         ctrl.rename_graph_leaf_2d(id, name.into()).map_err(|_| "Invalid graph name or binding.")?;
+    } else if let Some(graph) = &ctrl.sub_state_machine_3d {
+        let id = graph.leaves.iter().find(|leaf| leaf.state == old).ok_or("Missing graph leaf.")?.id;
+        ctrl.rename_graph_leaf_3d(id, name.into()).map_err(|_| "Invalid graph name or binding.")?;
     } else { ctrl.states[i].name = name.into(); }
     let update = |reference: &mut String| if *reference == old { name.clone_into(reference); };
     update(&mut ctrl.default_state);

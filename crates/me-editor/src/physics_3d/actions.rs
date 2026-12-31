@@ -270,6 +270,7 @@ pub(crate) fn component_menu(state: &EditorState, app: &App, entity: Option<Enti
         ("AddComp_DistanceJoint3D", "Distance Joint 3D"),
         ("AddComp_SpringJoint3D", "Spring Joint 3D"),
         ("AddComp_PrismaticJoint3D", "Prismatic Joint 3D"),
+        ("AddComp_ConfigurableJoint3D", "Configurable Joint 3D"),
     ].map(|(id, title)| {
         let hint = if state.is_playing { "Read-only while playing" } else if let Some(entity) = entity {
             if state.locked_entities.contains(&entity.to_bits()) { "GameObject is locked" }

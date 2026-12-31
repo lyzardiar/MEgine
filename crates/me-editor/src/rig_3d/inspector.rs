@@ -1,4 +1,4 @@
-use super::{AIM, AimDraft, FOLD, IK, LAYERS, ROOT, aim_config, commit, editable, sample, sample_config, time};
+use super::{AIM, AimDraft, CONSTRAINTS, FOLD, FOOT_IK, IK, LAYERS, ROOT, aim_config, commit, editable, inspector_constraints, sample, sample_config, time};
 use crate::{insp_widgets, inspector_skinned_3d::{button, wrapped}, kit, menu_engine::{MenuEntry, item, item_ex}, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
 use me_app::App;
 use me_base::Vec3;
@@ -9,7 +9,7 @@ use me_scene::skinning_3d::RigAim3D;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 const PREVIEW_TIME: &str = "Rig3dTime";
-const FOLDS: [&str; 5] = [FOLD, LAYERS, ROOT, IK, AIM];
+const FOLDS: [&str; 7] = [FOLD, LAYERS, ROOT, IK, CONSTRAINTS, FOOT_IK, AIM];
 
 #[derive(Clone)]
 enum Edit {
@@ -19,6 +19,7 @@ enum Edit {
     Root(RigJointRef3D),
     Chain([RigJointRef3D; 3]),
     Aim(RigJointRef3D),
+    Constraint(inspector_constraints::Edit),
     Action(String),
 }
 
@@ -38,23 +39,23 @@ pub(super) struct NumberDraft {
     aim: Option<RigAim3D>,
 }
 
-struct Form<'a> {
+pub(super) struct Form<'a> {
     state: &'a EditorState,
     width: f32,
-    writable: bool,
+    pub(super) writable: bool,
 }
 
 impl Form<'_> {
-    fn action(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, enabled: bool, active: bool) {
+    pub(super) fn action(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, enabled: bool, active: bool) {
         if self.writable && enabled { button(tree, self.state, parent, id, label, self.width, active, pk::TEXT); }
         else { wrapped(tree, parent, &format!("{id}::read"), label, self.width, pk::MUTED); }
     }
 
-    fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: bool) {
+    pub(super) fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: bool) {
         self.action(tree, parent, id, &format!("{label} · {}", if value { "On" } else { "Off" }), true, value);
     }
 
-    fn picker(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: &str, available: bool) {
+    pub(super) fn picker(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: &str, available: bool) {
         wrapped(tree, parent, &format!("{id}::label"), label, self.width, pk::TEXT);
         if self.writable && available {
             let row = kit::row(tree, format!("{id}::row"), 24.0, 0.0, [0.0; 2]);
@@ -65,7 +66,7 @@ impl Form<'_> {
         } else { wrapped(tree, parent, &format!("{id}::read"), value, self.width, pk::MUTED); }
     }
 
-    fn number(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32) {
+    pub(super) fn number(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32) {
         if !self.writable { wrapped(tree, parent, &format!("{id}::read"), &format!("{label} {value}"), self.width, pk::MUTED); return; }
         let row = kit::row(tree, format!("{id}::row"), 24.0, 4.0, [0.0; 2]);
         tree.add_child(parent, row);
@@ -82,9 +83,9 @@ impl Form<'_> {
     }
 }
 
-fn joint_label(reference: &RigJointRef3D) -> String { reference.path.join(" / ") }
+pub(super) fn joint_label(reference: &RigJointRef3D) -> String { reference.path.join(" / ") }
 
-fn folds(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &'static str, label: &str) -> bool {
+pub(super) fn folds(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &'static str, label: &str) -> bool {
     insp_widgets::section_fold(tree, state, parent, id, label, !state.canvas_fields_folded.contains(id))
 }
 
@@ -155,6 +156,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             if form.writable { form.action(tree, body, "Rig3dRemoveIk", "Remove Two-Bone IK", true, false); }
         } else if form.writable { form.action(tree, body, "Rig3dChain", "Add Two-Bone IK…", can_chain, false); }
     }
+    inspector_constraints::build(tree, state, body, config, choices.as_ref(), &form, width);
     if !state.is_playing && !state.is_paused && folds(tree, state, body, AIM, "Aim Preview") {
         let can_aim = choices.as_ref().is_some_and(|choices| !choices.joints.is_empty());
         if let Some(aim) = aim {
@@ -170,17 +172,21 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     }
 }
 
-fn chains(choices: &RigChoices3D) -> Vec<(String, Edit)> {
+pub(super) fn chains_raw(choices: &RigChoices3D) -> Vec<(String, [RigJointRef3D; 3])> {
     choices.joints.iter().filter_map(|tip| {
         let mid = tip.parent.as_ref()?;
         let root = choices.joints.iter().find(|joint| &joint.reference == mid)?.parent.as_ref()?;
         let start = root.path.len().checked_sub(1)?;
         let label = tip.reference.path.get(start..)?.join(" / ");
-        Some((label, Edit::Chain([root.clone(), mid.clone(), tip.reference.clone()])))
+        Some((label, [root.clone(), mid.clone(), tip.reference.clone()]))
     }).collect()
 }
 
-fn indexed(id: &str, prefix: &str) -> Option<usize> { id.strip_prefix(prefix)?.parse().ok() }
+fn chains(choices: &RigChoices3D) -> Vec<(String, Edit)> {
+    chains_raw(choices).into_iter().map(|(label, chain)| (label, Edit::Chain(chain))).collect()
+}
+
+pub(super) fn indexed(id: &str, prefix: &str) -> Option<usize> { id.strip_prefix(prefix)?.parse().ok() }
 
 fn choices_for(app: &App, entity: Entity, config: &SerializedRig3D, id: &str) -> Option<Vec<(String, Edit)>> {
     let choices = rig_choices_3d(&app.world, entity)?;
@@ -195,8 +201,9 @@ fn choices_for(app: &App, entity: Entity, config: &SerializedRig3D, id: &str) ->
     } else if id == "Rig3dChain" { chains(&choices) }
     else if id == "Rig3dAimJoint" {
         choices.joints.into_iter().map(|joint| (joint.label, Edit::Aim(joint.reference))).collect()
-    }
-    else { return None; })
+    } else if let Some(opts) = inspector_constraints::choices_for(&choices, config, id) {
+        opts.into_iter().map(|(label, edit)| (label, Edit::Constraint(edit))).collect()
+    } else { return None; })
 }
 
 pub(crate) fn picker_row(id: &str) -> bool { id.starts_with("Rig3dChoice_") || id.starts_with("Rig3dPage_") }
@@ -215,6 +222,7 @@ pub(crate) fn picker_entries<'a>(state: &'a EditorState, app: &App, height: f32)
             Edit::Root(joint) => picker.before.root_motion.as_ref().is_some_and(|root| root.joint == *joint),
             Edit::Chain([root, mid, tip]) => picker.before.two_bone_ik.as_ref().is_some_and(|ik| ik.root == *root && ik.mid == *mid && ik.tip == *tip),
             Edit::Aim(joint) => aim_config(state, app, picker.entity).is_some_and(|aim| aim.joint == *joint),
+            Edit::Constraint(edit) => inspector_constraints::selected(&picker.before, edit),
             _ => false,
         };
         entries.push(item_ex(format!("Rig3dChoice_{}_{i}", picker.anchor), None, label, "", true, selected));
@@ -234,6 +242,7 @@ fn apply_edit(config: &mut SerializedRig3D, edit: Edit) -> Option<()> {
             (ik.root, ik.mid, ik.tip) = (root, mid, tip);
         }
         Edit::Aim(_) => return None,
+        Edit::Constraint(edit) => inspector_constraints::apply_picker(config, edit)?,
         Edit::Action(id) => match id.as_str() {
             "Rig3dRootEnabled" => { let root = config.root_motion.as_mut()?; root.enabled = !root.enabled; }
             "Rig3dRootApply" => { let root = config.root_motion.as_mut()?; root.apply_to_transform = !root.apply_to_transform; }
@@ -272,11 +281,10 @@ fn initialize_chain(state: &EditorState, app: &App, entity: Entity, config: &mut
 fn numeric<'a>(config: &'a mut SerializedRig3D, id: &str) -> Option<&'a mut f32> {
     if let Some(i) = indexed(id, "Rig3dWeight_") { return Some(&mut config.layers.get_mut(i)?.weight); }
     if let Some(i) = indexed(id, "Rig3dSpeed_") { return Some(&mut config.layers.get_mut(i)?.speed); }
-    let ik = config.two_bone_ik.as_mut()?;
-    if id == "Rig3dIkWeight" { Some(&mut ik.weight) }
-    else if let Some(i) = indexed(id, "Rig3dTarget_") { ik.target.get_mut(i) }
-    else if let Some(i) = indexed(id, "Rig3dPole_") { ik.pole.get_mut(i) }
-    else { None }
+    if id == "Rig3dIkWeight" { return config.two_bone_ik.as_mut().map(|ik| &mut ik.weight); }
+    if let Some(i) = indexed(id, "Rig3dTarget_") { return config.two_bone_ik.as_mut().and_then(|ik| ik.target.get_mut(i)); }
+    if let Some(i) = indexed(id, "Rig3dPole_") { return config.two_bone_ik.as_mut().and_then(|ik| ik.pole.get_mut(i)); }
+    inspector_constraints::numeric(config, id)
 }
 
 fn aim_numeric<'a>(aim: &'a mut RigAim3D, id: &str) -> Option<&'a mut f32> {
@@ -307,19 +315,24 @@ pub(crate) fn finish_field(state: &mut EditorState, app: &mut App, cancel: bool)
     if cancel || state.numeric_field.as_deref() != Some(draft.id.as_str()) || !editable(state, app, draft.entity) || !unchanged(app, draft.entity, &draft.before) {
         return clear_number(state);
     }
-    let Some(value) = crate::inspector_actions::resolve_number(&state.numeric_draft, draft.value).filter(|value| value.is_finite()
-        && (draft.id != PREVIEW_TIME || *value >= 0.0)
-        && (!draft.id.contains("Weight") || (0.0..=1.0).contains(value))) else {
+    let Some(value) = crate::inspector_actions::resolve_number(&state.numeric_draft, draft.value).filter(|value|
+        inspector_constraints::numeric_valid(&draft.id, *value)
+        && (draft.id != PREVIEW_TIME || *value >= 0.0)) else {
         state.status_message = "Enter a finite number within the field range".into();
         return clear_number(state);
     };
     let mut config = draft.before.clone();
     let mut aim = draft.aim.clone();
     let entity = draft.entity;
-    let preview = draft.id == PREVIEW_TIME;
+    let id = draft.id.clone();
+    let preview = id == PREVIEW_TIME;
     let unchanged_aim = aim_config(state, app, entity) == draft.aim.as_ref();
-    if let Some(field) = numeric(&mut config, &draft.id) { *field = value; }
-    if let Some(field) = aim.as_mut().and_then(|aim| aim_numeric(aim, &draft.id)) { *field = value; }
+    if let Some(field) = numeric(&mut config, &id) { *field = value; }
+    if let Some(field) = aim.as_mut().and_then(|aim| aim_numeric(aim, &id)) { *field = value; }
+    if !preview && aim.is_none() && !inspector_constraints::validate_after(&config, &id) {
+        state.status_message = "Enter a non-zero axis vector".into();
+        return clear_number(state);
+    }
     clear_number(state);
     if preview { state.rig_3d.time = Some((entity, value)); }
     else if let Some(aim) = aim {
@@ -389,6 +402,10 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         }
         return true;
     }
-    if apply_edit(&mut config, Edit::Action(id.into())).is_some() { commit(state, app, entity, config, "Edit 3D Rig"); }
+    if apply_edit(&mut config, Edit::Action(id.into())).is_some() {
+        commit(state, app, entity, config, "Edit 3D Rig");
+    } else if let Some(label) = inspector_constraints::apply_action(&mut config, rig_choices_3d(&app.world, entity).as_ref(), id) {
+        commit(state, app, entity, config, label);
+    }
     true
 }

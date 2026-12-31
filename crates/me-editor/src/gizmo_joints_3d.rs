@@ -6,8 +6,9 @@ use me_app::App;
 use me_base::{Vec2, Vec3};
 use me_ecs::{Entity, spatial_bvh::Ray3};
 use me_physics::{
-    DistanceJoint3D, EffectiveJointGizmo3D, FixedJoint3D, HingeJoint3D, JointKind3D,
-    PhysicsWorld3D, PrismaticJoint3D, RigidBody3D, SpringJoint3D, joint_anchor_world_to_local_3d,
+    ConfigurableJoint3D, DistanceJoint3D, EffectiveJointGizmo3D, FixedJoint3D, HingeJoint3D,
+    JointKind3D, JointMotion3D, PhysicsWorld3D, PrismaticJoint3D, RigidBody3D, SpringJoint3D,
+    joint_anchor_world_to_local_3d,
 };
 use me_render::{ColliderOutline3D, ColliderOutlineShape3D, ray_line_closest, ray_plane_intersect};
 use me_ui::{UiRect, UiTree};
@@ -17,6 +18,7 @@ const CYAN: [f32; 4] = [0.22, 0.74, 0.97, 1.0];
 const AMBER: [f32; 4] = [0.96, 0.65, 0.14, 1.0];
 const ORANGE: [f32; 4] = [1.0, 0.62, 0.23, 1.0];
 const GREEN: [f32; 4] = [0.34, 0.89, 0.54, 1.0];
+const BLUE: [f32; 4] = [0.30, 0.60, 1.0, 1.0];
 const GREY: [f32; 4] = [0.50, 0.53, 0.59, 1.0];
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 
@@ -98,7 +100,7 @@ fn handles(g: EffectiveJointGizmo3D, kind: JointKind3D, scale: f32) -> Vec<(Hand
             }
             result.push((Handle::Axis, g.world_anchor_a + g.world_axis_a * scale * 0.85));
         }
-        JointKind3D::Fixed | JointKind3D::Distance | JointKind3D::Spring => {}
+        JointKind3D::Fixed | JointKind3D::Distance | JointKind3D::Spring | JointKind3D::Configurable => {}
     }
     for (connected, point, basis, length) in [(false, Some(g.world_anchor_a), Some(g.world_frame_a), 0.45), (true, g.world_anchor_b, g.world_frame_b, 0.40)] {
         let (Some(point), Some(basis)) = (point, basis) else { continue };
@@ -118,15 +120,16 @@ pub(super) fn outlines(app: &App, state: &EditorState) -> Vec<ColliderOutline3D>
         Option<&DistanceJoint3D>,
         Option<&SpringJoint3D>,
         Option<&PrismaticJoint3D>,
+        Option<&ConfigurableJoint3D>,
     )>() else { return Vec::new() };
-    let mut owners: Vec<_> = query.iter(&app.world).filter(|(e, f, h, d, s, p)| {
-        (f.is_some() || h.is_some() || d.is_some() || s.is_some() || p.is_some())
+    let mut owners: Vec<_> = query.iter(&app.world).filter(|(e, f, h, d, s, p, c)| {
+        (f.is_some() || h.is_some() || d.is_some() || s.is_some() || p.is_some() || c.is_some())
             && !state.hidden_entities.contains(&e.to_bits())
             && (state.selected == Some(*e) || state.show_gizmos && EditorState::is_entity_active(app, *e))
     }).collect();
     owners.sort_unstable_by_key(|(entity, ..)| (state.selected != Some(*entity), entity.to_bits()));
     let mut lines = Vec::new();
-    for (owner, f, h, d, s, p) in owners {
+    for (owner, f, h, d, s, p, c) in owners {
         let selected = state.selected == Some(owner);
         let entries = [
             (f.is_some(), JointKind3D::Fixed),
@@ -134,6 +137,7 @@ pub(super) fn outlines(app: &App, state: &EditorState) -> Vec<ColliderOutline3D>
             (d.is_some(), JointKind3D::Distance),
             (s.is_some(), JointKind3D::Spring),
             (p.is_some(), JointKind3D::Prismatic),
+            (c.is_some(), JointKind3D::Configurable),
         ];
         for (present, kind) in entries {
             if !present { continue; }
@@ -239,6 +243,37 @@ pub(super) fn outlines(app: &App, state: &EditorState) -> Vec<ColliderOutline3D>
                         }
                     } else {
                         dashed(&mut lines, origin - slide * sc, origin + slide * sc, if g.active { CYAN } else { GREY }, selected);
+                    }
+                }
+                JointKind3D::Configurable => {
+                    let frame = g.world_frame_a;
+                    let basis = [frame * Vec3::X, frame * Vec3::Y, frame * Vec3::Z];
+                    let axis_colors = [ORANGE, GREEN, BLUE];
+                    for (dir, color) in basis.into_iter().zip(axis_colors) {
+                        segment(&mut lines, a, a + dir * (0.65 * sc), if g.active { color } else { GREY }, selected);
+                    }
+                    if let Some(cfg) = c {
+                        let origin = g.world_anchor_b.unwrap_or(a);
+                        let lim_frame = g.world_frame_b.unwrap_or(g.world_frame_a);
+                        let lim_basis = [lim_frame * Vec3::X, lim_frame * Vec3::Y, lim_frame * Vec3::Z];
+                        let specs = [
+                            (cfg.x_motion, cfg.linear_limit_x, 0),
+                            (cfg.y_motion, cfg.linear_limit_y, 1),
+                            (cfg.z_motion, cfg.linear_limit_z, 2),
+                        ];
+                        for (motion, lim, i) in specs {
+                            if motion != JointMotion3D::Limited { continue; }
+                            let dir = lim_basis[i];
+                            let u = lim_basis[(i + 1) % 3];
+                            let v = lim_basis[(i + 2) % 3];
+                            let p_min = origin + dir * lim.min;
+                            let p_max = origin + dir * lim.max;
+                            segment(&mut lines, p_min, p_max, axis_colors[i], selected);
+                            for cap in [p_min, p_max] {
+                                segment(&mut lines, cap - u * 0.12 * sc, cap + u * 0.12 * sc, axis_colors[i], selected);
+                                segment(&mut lines, cap - v * 0.12 * sc, cap + v * 0.12 * sc, axis_colors[i], selected);
+                            }
+                        }
                     }
                 }
             }

@@ -117,6 +117,7 @@ pub(super) fn build_kind_fields(
                 if j.motor.max_force <= 0.0 { form.message(tree, body, "Lbl_Pj3dNoForce", "0 N: motor exerts zero force", pk::MUTED); }
             }
         }
+        Joint::Configurable(j) => configurable::build(tree, form, body, id, j, geometry),
     }
 }
 
@@ -167,6 +168,7 @@ pub(super) fn telemetry_line(
             }
             "Lbl_J3dPrismaticTelemetry"
         }
+        JointKind3D::Configurable => return configurable::telemetry_line(world, entity, geometry),
     };
     (label_id, line)
 }
@@ -232,13 +234,13 @@ pub(super) fn axis_field(field: &str) -> (&str, usize) {
 }
 
 pub(super) fn number(joint: &mut Joint, field: &str, change: Option<f32>) -> Option<f32> {
-    let (field, axis) = axis_field(field);
-    let value = match field {
+    let (base, axis) = axis_field(field);
+    let value = match base {
         "AnchorA" if axis < 3 => &mut joint_field_mut!(joint, local_anchor_a)[axis],
         "AnchorB" if axis < 3 && !joint.auto() => &mut joint_field_mut!(joint, local_anchor_b)[axis],
         _ => match joint {
-            Joint::Fixed(j) if !j.auto_configure_connected_anchor && field == "RefQuat" => &mut j.reference_rotation[axis],
-            Joint::Fixed(j) if !j.auto_configure_connected_anchor && field == "RefEuler" && axis < 3 => {
+            Joint::Fixed(j) if !j.auto_configure_connected_anchor && base == "RefQuat" => &mut j.reference_rotation[axis],
+            Joint::Fixed(j) if !j.auto_configure_connected_anchor && base == "RefEuler" && axis < 3 => {
                 let mut values = euler(j.reference_rotation);
                 let prior = values[axis];
                 if let Some(value) = change {
@@ -248,7 +250,7 @@ pub(super) fn number(joint: &mut Joint, field: &str, change: Option<f32>) -> Opt
                 }
                 return Some(prior);
             }
-            Joint::Hinge(j) => match field {
+            Joint::Hinge(j) => match base {
                 "AxisA" if axis < 3 => &mut j.local_axis_a[axis],
                 "AxisB" if axis < 3 && !j.auto_configure_connected_anchor => &mut j.local_axis_b[axis],
                 "RefAngle" => &mut j.reference_angle_deg,
@@ -258,17 +260,17 @@ pub(super) fn number(joint: &mut Joint, field: &str, change: Option<f32>) -> Opt
                 "MotorTorque" if j.use_motor => &mut j.motor.max_torque,
                 _ => return None,
             },
-            Joint::Distance(j) => match field {
+            Joint::Distance(j) => match base {
                 "Distance" if !j.auto_configure_distance => &mut j.distance,
                 _ => return None,
             },
-            Joint::Spring(j) => match field {
+            Joint::Spring(j) => match base {
                 "RestLen" if !j.auto_configure_distance => &mut j.rest_length,
                 "Stiffness" => &mut j.stiffness,
                 "Damping" => &mut j.damping,
                 _ => return None,
             },
-            Joint::Prismatic(j) => match field {
+            Joint::Prismatic(j) => match base {
                 "AxisA" if axis < 3 => &mut j.local_axis_a[axis],
                 "AxisB" if axis < 3 && !j.auto_configure_connected_anchor => &mut j.local_axis_b[axis],
                 "RefAngle" => &mut j.reference_angle_deg,
@@ -278,12 +280,13 @@ pub(super) fn number(joint: &mut Joint, field: &str, change: Option<f32>) -> Opt
                 "MotorForce" if j.use_motor => &mut j.motor.max_force,
                 _ => return None,
             },
+            Joint::Configurable(j) => return configurable::number(j, field, change),
             _ => return None,
         },
     };
     let old = *value;
     if let Some(change) = change {
-        *value = if field == "RefAngle" { me_physics::wrap_joint_angle_3d(change.to_radians()).to_degrees() } else { change };
+        *value = if base == "RefAngle" { me_physics::wrap_joint_angle_3d(change.to_radians()).to_degrees() } else { change };
     }
     Some(old)
 }
@@ -353,6 +356,7 @@ pub(super) fn kind_command(next: &mut Joint, world: &World, entity: Entity, kind
             "AxisPreset_Z" => j.local_axis_a = [0.0, 0.0, 1.0],
             _ => return false,
         },
+        Joint::Configurable(j) => return configurable::command(j, field),
         Joint::Fixed(_) => return false,
     }
     true

@@ -1,4 +1,4 @@
-//! 3D joint authoring (Fixed, Hinge, Distance, Spring, Prismatic) through the normal physics Inspector.
+//! 3D joint authoring (Fixed, Hinge, Distance, Spring, Prismatic, Configurable) through the normal physics Inspector.
 
 use super::{actions, inspector::{Form, make_readonly}};
 use crate::{kit, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
@@ -6,19 +6,20 @@ use me_app::App;
 use me_base::{EulerRot, Quat, Vec3};
 use me_ecs::{Entity, World};
 use me_physics::{
-    DistanceJoint3D, EffectiveJointGizmo3D, FixedJoint3D, HingeJoint3D, JointKind3D,
-    PhysicsWorld3D, PrismaticJoint3D, RigidBody3D, RuntimeBodyBinding, SpringJoint3D,
+    ConfigurableJoint3D, DistanceJoint3D, EffectiveJointGizmo3D, FixedJoint3D, HingeJoint3D,
+    JointKind3D, PhysicsWorld3D, PrismaticJoint3D, RigidBody3D, RuntimeBodyBinding, SpringJoint3D,
     effective_joint_gizmo_3d, effective_runtime_joint_gizmo_3d,
 };
 use me_scene::{Joint3DEdit, SceneName, SceneOp, scene_record_id};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-const KINDS: [JointKind3D; 5] = [
+const KINDS: [JointKind3D; 6] = [
     JointKind3D::Fixed,
     JointKind3D::Hinge,
     JointKind3D::Distance,
     JointKind3D::Spring,
     JointKind3D::Prismatic,
+    JointKind3D::Configurable,
 ];
 const AXES: [&str; 4] = ["X", "Y", "Z", "W"];
 
@@ -39,6 +40,7 @@ pub(super) enum Joint {
     Distance(DistanceJoint3D),
     Spring(SpringJoint3D),
     Prismatic(PrismaticJoint3D),
+    Configurable(ConfigurableJoint3D),
 }
 
 macro_rules! joint_field {
@@ -49,6 +51,7 @@ macro_rules! joint_field {
             Joint::Distance(j) => j.$f,
             Joint::Spring(j) => j.$f,
             Joint::Prismatic(j) => j.$f,
+            Joint::Configurable(j) => j.$f,
         }
     };
 }
@@ -60,10 +63,13 @@ macro_rules! joint_field_mut {
             Joint::Distance(j) => &mut j.$f,
             Joint::Spring(j) => &mut j.$f,
             Joint::Prismatic(j) => &mut j.$f,
+            Joint::Configurable(j) => &mut j.$f,
         }
     };
 }
 
+#[path = "inspector_joints_3d_configurable.rs"]
+mod configurable;
 #[path = "inspector_joints_3d_fields.rs"]
 mod fields;
 #[path = "inspector_joints_3d_popup.rs"]
@@ -80,6 +86,7 @@ impl Joint {
             JointKind3D::Distance => world.get::<DistanceJoint3D>(entity).copied().map(Self::Distance),
             JointKind3D::Spring => world.get::<SpringJoint3D>(entity).copied().map(Self::Spring),
             JointKind3D::Prismatic => world.get::<PrismaticJoint3D>(entity).copied().map(Self::Prismatic),
+            JointKind3D::Configurable => world.get::<ConfigurableJoint3D>(entity).copied().map(Self::Configurable),
         }
     }
     pub(super) fn binding(self) -> RuntimeBodyBinding { joint_field!(self, connected_body) }
@@ -98,6 +105,7 @@ impl Joint {
             Self::Distance(j) => { if let Some(mut old) = world.get_mut::<DistanceJoint3D>(entity) { *old = j; } }
             Self::Spring(j) => { if let Some(mut old) = world.get_mut::<SpringJoint3D>(entity) { *old = j; } }
             Self::Prismatic(j) => { if let Some(mut old) = world.get_mut::<PrismaticJoint3D>(entity) { *old = j; } }
+            Self::Configurable(j) => { if let Some(mut old) = world.get_mut::<ConfigurableJoint3D>(entity) { *old = j; } }
         }
     }
     fn edit(self) -> Joint3DEdit {
@@ -107,6 +115,7 @@ impl Joint {
             Self::Distance(j) => Joint3DEdit::Distance(Some(j)),
             Self::Spring(j) => Joint3DEdit::Spring(Some(j)),
             Self::Prismatic(j) => Joint3DEdit::Prismatic(Some(j)),
+            Self::Configurable(j) => Joint3DEdit::Configurable(Some(j)),
         }
     }
     fn default_edit(kind: JointKind3D) -> Joint3DEdit {
@@ -116,6 +125,7 @@ impl Joint {
             JointKind3D::Distance => Joint3DEdit::Distance(Some(DistanceJoint3D::default())),
             JointKind3D::Spring => Joint3DEdit::Spring(Some(SpringJoint3D::default())),
             JointKind3D::Prismatic => Joint3DEdit::Prismatic(Some(PrismaticJoint3D::default())),
+            JointKind3D::Configurable => Joint3DEdit::Configurable(Some(ConfigurableJoint3D::default())),
         }
     }
     fn remove_edit(kind: JointKind3D) -> Joint3DEdit {
@@ -125,6 +135,7 @@ impl Joint {
             JointKind3D::Distance => Joint3DEdit::Distance(None),
             JointKind3D::Spring => Joint3DEdit::Spring(None),
             JointKind3D::Prismatic => Joint3DEdit::Prismatic(None),
+            JointKind3D::Configurable => Joint3DEdit::Configurable(None),
         }
     }
 }
@@ -148,6 +159,7 @@ fn prefix(kind: JointKind3D) -> &'static str {
         JointKind3D::Distance => "Dj3d",
         JointKind3D::Spring => "Sj3d",
         JointKind3D::Prismatic => "Pj3d",
+        JointKind3D::Configurable => "Cfg3D",
     }
 }
 
@@ -158,6 +170,7 @@ fn fold(kind: JointKind3D) -> &'static str {
         JointKind3D::Distance => "Fold_DistanceJoint3D",
         JointKind3D::Spring => "Fold_SpringJoint3D",
         JointKind3D::Prismatic => "Fold_PrismaticJoint3D",
+        JointKind3D::Configurable => "Fold_ConfigurableJoint3D",
     }
 }
 
@@ -168,15 +181,17 @@ fn title(kind: JointKind3D) -> &'static str {
         JointKind3D::Distance => "Distance Joint 3D",
         JointKind3D::Spring => "Spring Joint 3D",
         JointKind3D::Prismatic => "Prismatic Joint 3D",
+        JointKind3D::Configurable => "Configurable Joint 3D",
     }
 }
 
-const MENUS: [(&str, JointKind3D, &str); 5] = [
+const MENUS: [(&str, JointKind3D, &str); 6] = [
     ("Menu_Fj3d", JointKind3D::Fixed, "Btn_Fj3dRemove"),
     ("Menu_Hj3d", JointKind3D::Hinge, "Btn_Hj3dRemove"),
     ("Menu_Dj3d", JointKind3D::Distance, "Btn_Dj3dRemove"),
     ("Menu_Sj3d", JointKind3D::Spring, "Btn_Sj3dRemove"),
     ("Menu_Pj3d", JointKind3D::Prismatic, "Btn_Pj3dRemove"),
+    ("Menu_Cfg3D", JointKind3D::Configurable, "Btn_Cfg3DRemove"),
 ];
 
 pub(crate) fn joint_menu_present(anchor: &str, world: &World, owner: Entity) -> bool {
@@ -204,6 +219,7 @@ pub(super) fn attachment(name: &str) -> Option<JointKind3D> {
         "AddComp_DistanceJoint3D" => Some(JointKind3D::Distance),
         "AddComp_SpringJoint3D" => Some(JointKind3D::Spring),
         "AddComp_PrismaticJoint3D" => Some(JointKind3D::Prismatic),
+        "AddComp_ConfigurableJoint3D" => Some(JointKind3D::Configurable),
         _ => None,
     }
 }
@@ -290,6 +306,7 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity
         if form.state.is_playing {
             let (label_id, line) = fields::telemetry_line(world, entity, kind, geometry);
             form.message(tree, body, label_id, &line, pk::MUTED);
+            if kind == JointKind3D::Configurable { configurable::build_runtime_status(tree, form, body, entity); }
         }
     }
 }
@@ -329,6 +346,17 @@ pub(super) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
         state.status_message = error.into();
         if keep_invalid { state.physics_3d_ui.joints.error = Some(error); } else { cancel_field(state); }
         return true;
+    }
+    if kind == JointKind3D::Configurable
+        && let Some(Joint::Configurable(mut candidate)) = Joint::read(&app.world, entity, kind)
+        && let Some(v) = value
+    {
+        configurable::number(&mut candidate, &field, Some(v));
+        if let Some(error) = configurable::validate_edit(&candidate, &field) {
+            state.status_message = error.into();
+            if keep_invalid { state.physics_3d_ui.joints.error = Some(error); } else { cancel_field(state); }
+            return true;
+        }
     }
     cancel_field(state);
     if let Some(old) = Joint::read(&app.world, entity, kind) {
@@ -371,6 +399,14 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     }
     if begin(name, state, app) { return true; }
     let Some((kind, field)) = parse(name) else { return false };
+    if kind == JointKind3D::Configurable && field == "ResetBroken" {
+        if let Some(entity) = state.inspected_entity()
+            && let Some(mut phys) = app.world.get_resource_mut::<PhysicsWorld3D>()
+        {
+            phys.reset_broken_joint_3d(entity, kind);
+        }
+        return true;
+    }
     let Some(entity) = state.inspected_entity().filter(|_| !state.is_playing) else { return true };
     let Some(old) = Joint::read(&app.world, entity, kind) else { return true };
     let mut next = old;
@@ -444,6 +480,13 @@ fn derive_connected(next: &mut Joint, world: &World, entity: Entity, kind: Joint
         match next {
             Joint::Hinge(j) => j.local_axis_b = aligned,
             Joint::Prismatic(j) => j.local_axis_b = aligned,
+            Joint::Configurable(j) => {
+                j.local_axis_b = aligned;
+                if let Some(sec_tip) = me_physics::joint_anchor_world_to_local_3d(world, target, g.world_anchor_a + g.world_frame_a * Vec3::Y) {
+                    let sec = (Vec3::from_array(sec_tip) - Vec3::from_array(origin)).normalize_or_zero().to_array();
+                    if me_physics::validate_configurable_axes(aligned, sec) { j.local_secondary_axis_b = sec; }
+                }
+            }
             _ => {}
         }
     }

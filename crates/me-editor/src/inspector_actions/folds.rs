@@ -94,6 +94,7 @@ const CANVAS_FOLDS: &[&str] = &[
     "Fold_DistanceJoint3D",
     "Fold_SpringJoint3D",
     "Fold_PrismaticJoint3D",
+    "Fold_ConfigurableJoint3D",
     crate::inspector_ragdoll_3d::FOLD,
     crate::inspector_components::physics_3d::advanced::FOLD,
     "Fold_P3Geometry",

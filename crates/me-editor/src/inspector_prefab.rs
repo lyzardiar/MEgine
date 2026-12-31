@@ -38,6 +38,11 @@ pub(crate) fn field_overridden(world: &me_ecs::World, entity: Entity, key: &str)
     world.get::<PrefabInstanceNode>(entity).is_some_and(|node| node.overridden_fields.contains(key))
 }
 
+#[cfg(test)]
+pub(crate) fn field_controls_for_test(key: &str, entity: Entity) -> Vec<String> {
+    field_controls(key, entity)
+}
+
 pub(crate) fn hierarchy_mark(app: &App, entity: Entity) -> Option<(char, [f32; 4], [f32; 4], f32)> {
     let node = linked(app, entity)?;
     if entity != node.instance_root { return Some((ic::CORNER_DOWN_RIGHT, pk::PREFAB_BLUE, with_alpha(pk::PREFAB_BLUE, 0.88), 11.0)); }
@@ -550,6 +555,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
             "Menu_Dj3d" => "distance_joint_3d",
             "Menu_Sj3d" => "spring_joint_3d",
             "Menu_Pj3d" => "prismatic_joint_3d",
+            "Menu_Cfg3D" => "configurable_joint_3d",
             "CompMenu_SpriteIk2D" => "sprite_ik_2d",
             picker => if let Some((key, _, _)) = fields::authoring_2d::COMPONENTS.iter().find(|(_, _, menu)| *menu == picker) { *key }
                 else { return component_kind_key(crate::inspector_actions::comp_from_trigger(picker)?); },

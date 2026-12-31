@@ -9,6 +9,7 @@ use std::{cell::RefCell, sync::Arc};
 use crate::state::EditorState;
 
 mod inspector;
+mod inspector_constraints;
 mod scene;
 #[cfg(test)]
 mod tests;
@@ -36,6 +37,8 @@ pub(crate) const FOLD: &str = "Fold_Rig3D";
 pub(crate) const LAYERS: &str = "Fold_Rig3dLayers";
 pub(crate) const ROOT: &str = "Fold_Rig3dRootMotion";
 pub(crate) const IK: &str = "Fold_Rig3dTwoBoneIk";
+pub(crate) const CONSTRAINTS: &str = "Fold_Rig3dConstraints";
+pub(crate) const FOOT_IK: &str = "Fold_Rig3dFootIk";
 pub(crate) const AIM: &str = "Fold_Rig3dAim";
 
 pub(crate) fn prefab_anchor(key: &str) -> Option<&'static str> {
@@ -43,6 +46,8 @@ pub(crate) fn prefab_anchor(key: &str) -> Option<&'static str> {
         me_scene::RIG_LAYERS_FIELD => Some(LAYERS),
         me_scene::RIG_ROOT_MOTION_FIELD => Some(ROOT),
         me_scene::RIG_TWO_BONE_IK_FIELD => Some(IK),
+        me_scene::RIG_CONSTRAINTS_FIELD => Some(CONSTRAINTS),
+        me_scene::RIG_FOOT_IK_FIELD => Some(FOOT_IK),
         _ => None,
     }
 }

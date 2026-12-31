@@ -89,6 +89,7 @@ pub(crate) fn has_physics(world: &World, entity: Entity) -> bool {
         || world.get::<me_physics::DistanceJoint3D>(entity).is_some()
         || world.get::<me_physics::SpringJoint3D>(entity).is_some()
         || world.get::<me_physics::PrismaticJoint3D>(entity).is_some()
+        || world.get::<me_physics::ConfigurableJoint3D>(entity).is_some()
         || world.get::<me_physics::CharacterController3D>(entity).is_some()
 }
 

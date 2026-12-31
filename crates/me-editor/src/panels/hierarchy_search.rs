@@ -13,7 +13,7 @@ pub(super) fn entity_name(world: &World, e: Entity) -> String {
     world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()))
 }
 
-pub(super) fn entities(app: &mut App, state: &EditorState) -> Vec<Entity> {
+pub(crate) fn entities(app: &mut App, state: &EditorState) -> Vec<Entity> {
     if let Some(hits) = crate::asset_db::scene_refs::entities(app, state) { return hits; }
     let raw = state.hierarchy_search.trim();
     let mut query = app.world.query_filtered::<Entity, SceneEntities>();
@@ -177,6 +177,7 @@ impl Filter {
             component!(SpringJoint3D, "joint", "physics");
             component!(PrismaticJoint2D, "joint", "physics");
             component!(PrismaticJoint3D, "joint", "physics");
+            component!(ConfigurableJoint3D, "joint", "physics");
             component!(RelativeJoint2D, "joint", "physics");
             component!(AreaDirectionalForce2D, "physics");
             component!(BuoyancyEffector2D, "physics");

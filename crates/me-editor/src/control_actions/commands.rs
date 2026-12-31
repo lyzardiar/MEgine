@@ -98,6 +98,7 @@ pub(super) fn run_command(
         || crate::inspector_components::physics_3d::command(name, state, app)
         || crate::physics_2d::handle_command(name, state, app)
         || crate::animator_layers_3d::command(name, state, app)
+        || crate::animator_sub_state_machine_3d::command(name, state, app)
         || crate::animator_override_layers::command(name, state, app)
         || crate::animator_override_preview::command(name, state, app)
         || crate::animator_sub_state_machine::input(name, state, app)

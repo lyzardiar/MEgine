@@ -22,6 +22,7 @@ pub(super) fn release_link(source: LinkSource, start_cursor: [f32; 2], [x, y]: [
 impl EditorInputController {
     pub(super) fn press_graph(&mut self, name: &str, button: MouseButton, dbl: bool, state: &mut EditorState, app: &mut App) -> bool {
         if name == "AnimatorCanvas" || name.starts_with("AnimSSMEdge_") || name.starts_with("AnimSSMGroup_")
+            || name.starts_with("AnimSSM3dGroup_") || name.starts_with("AnimSSM3dLeaf_")
             || name.starts_with("AnimSSMPort_") || name.starts_with("AnimNode_") || name.starts_with("AnimState_") {
             state.focus_panel = FocusPanel::Animator;
             crate::inspector_anim2d::blend::clear_focus(state);
@@ -40,6 +41,8 @@ impl EditorInputController {
         }
         if dbl && let Some(id) = name.strip_prefix("AnimSSMGroup_")
             && crate::animator_sub_state_machine::command(&format!("AnimSSMOpen_{id}"), state, app) { return true; }
+        if dbl && let Some(id) = name.strip_prefix("AnimSSM3dGroup_")
+            && crate::animator_sub_state_machine_3d::command(&format!("AnimSSM3dOpen_{id}"), state, app) { return true; }
         if button == MouseButton::Left && !state.is_playing
             && let Some(node) = crate::animator_sub_state_machine::LayoutNode::from_widget(name) {
             let group = state.animator2d.graph.group;

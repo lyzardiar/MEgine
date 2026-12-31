@@ -74,6 +74,8 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, side: UiNodeId, ctrl
             if i > 0 { doc::button(tree, state, acts, &format!("{UP}{i}"), "↑", pk::TEXT); }
             if i + 1 < len { doc::button(tree, state, acts, &format!("{DOWN}{i}"), "↓", pk::TEXT); }
             doc::button(tree, state, acts, &format!("{BLEND}{i}"), mode_label, pk::INFO);
+            let sel_col = if state.ssm3d.layer_index == Some(i) { pk::WARN } else { pk::TEXT };
+            doc::button(tree, state, acts, &format!("AnimSSM3dLayer_{i}"), "SSM", sel_col);
             doc::button(tree, state, acts, &format!("{REMOVE}{i}"), "×", pk::ERR);
             tree.add_child(card, acts);
 
@@ -149,6 +151,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                 default_state: "Empty".into(),
                 states: vec![AnimatorStateNode::empty("Empty".into(), [120.0, 92.0])],
                 transitions: Vec::new(),
+                sub_state_machine_3d: None,
             });
             true
         });
@@ -172,27 +175,36 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return true;
     }
     if let Some(i) = parse_index(name, REMOVE) {
+        let mut removed = false;
         edit(state, app, "Remove 3D Animator Layer", |ctrl| {
             if i >= ctrl.layers_3d.len() { return false; }
             ctrl.layers_3d.remove(i);
+            removed = true;
             true
         });
+        if removed { state.ssm3d.on_layer_removed(i); }
         return true;
     }
     if let Some(i) = parse_index(name, UP) {
+        let mut swapped = false;
         edit(state, app, "Reorder 3D Animator Layer", |ctrl| {
             if i == 0 || i >= ctrl.layers_3d.len() { return false; }
             ctrl.layers_3d.swap(i - 1, i);
+            swapped = true;
             true
         });
+        if swapped { state.ssm3d.on_layers_swapped(i - 1, i); }
         return true;
     }
     if let Some(i) = parse_index(name, DOWN) {
+        let mut swapped = false;
         edit(state, app, "Reorder 3D Animator Layer", |ctrl| {
             if i + 1 >= ctrl.layers_3d.len() { return false; }
             ctrl.layers_3d.swap(i, i + 1);
+            swapped = true;
             true
         });
+        if swapped { state.ssm3d.on_layers_swapped(i, i + 1); }
         return true;
     }
     if let Some(i) = parse_index(name, BLEND) {

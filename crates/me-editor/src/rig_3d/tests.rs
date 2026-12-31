@@ -1,11 +1,11 @@
 use super::*;
 use crate::{controls::EditorInputController, inspector_components::physics_3d::verification::{layout_at, visible_hit}, state::FocusPanel, workspace::find_rect};
-use me_anim::{AnimatorStateMachine, SkinMatrices};
+use me_anim::{AnimatorStateMachine, FootGroundHit3D, FootGroundingHits3D, SkinMatrices};
 use me_asset::{CookedMesh, ModelSource, gltf_skin::{CookedAnimChannel, CookedAnimClip, CookedAnimInterpolation, CookedGltfModel, CookedJoint, CookedJointPose, CookedJointTrack, CookedSkin}};
 use me_base::{Quat, Vec3};
 use me_ecs::LocalTransform;
 use me_render::MeshRenderer;
-use me_scene::{RigAvatarMask3D, RigJointRef3D, RigLayer3D, RigRootMotion3D, RigTwoBoneIk3D, TransactionLog, skinning_3d};
+use me_scene::{RigAvatarMask3D, RigConstraint3D, RigJointRef3D, RigLayer3D, RigRootMotion3D, RigTwoBoneIk3D, TransactionLog, skinning_3d};
 use me_ui::{UiStyle, UiTree, WidgetKind};
 use std::{path::Path, sync::Arc};
 use winit::event::{ElementState, MouseButton};
@@ -50,6 +50,7 @@ fn fixture() -> (me_project::StagingDir, EditorState, App, Entity, SerializedRig
         layers: vec![RigLayer3D { clip_key: "animation#6".into(), mask: RigAvatarMask3D { roots: vec![mid.clone()], inverted: false }, ..Default::default() }],
         root_motion: Some(RigRootMotion3D { enabled: true, joint: root.clone(), apply_to_transform: true }),
         two_bone_ik: Some(RigTwoBoneIk3D { enabled: true, root, mid, tip, target: [1.5, 0.4, 0.0], pole: [0.5, 1.2, 0.0], weight: 1.0 }),
+        ..Default::default()
     };
     state.select_entity(Some(owner), &app);
     assert!(commit(&mut state, &mut app, owner, config.clone(), "Configure 3D Rig fixture"));
@@ -215,4 +216,227 @@ fn rig_3d_scene_preview_drag_cancel_undo_and_play_restore() {
             }
         }
     }
+}
+
+fn set_num(state: &mut EditorState, app: &mut App, id: &str, value: &str) {
+    assert!(command(id, state, app), "command failed for {id}");
+    assert_eq!(state.numeric_field.as_deref(), Some(id), "expected numeric field {id}");
+    state.numeric_draft = value.into();
+    assert!(finish_field(state, app, false), "finish_field failed for {id}");
+}
+
+#[test]
+fn rig_3d_prefab_anchor_maps_constraints_and_foot_ik() {
+    assert_eq!(prefab_anchor(me_scene::RIG_LAYERS_FIELD), Some(LAYERS));
+    assert_eq!(prefab_anchor(me_scene::RIG_ROOT_MOTION_FIELD), Some(ROOT));
+    assert_eq!(prefab_anchor(me_scene::RIG_TWO_BONE_IK_FIELD), Some(IK));
+    assert_eq!(prefab_anchor(me_scene::RIG_CONSTRAINTS_FIELD), Some(CONSTRAINTS));
+    assert_eq!(prefab_anchor(me_scene::RIG_FOOT_IK_FIELD), Some(FOOT_IK));
+    assert_eq!(prefab_anchor("rig_3d.unknown"), None);
+}
+
+#[test]
+fn rig_3d_multi_bone_constraints_crud_reorder_and_undo_redo() {
+    let (_stage, mut state, mut app, owner, _) = fixture();
+    assert!(commit(&mut state, &mut app, owner, SerializedRig3D::default(), "Clear fixture rig"));
+    let h0 = undo_len(&app);
+
+    for add_id in ["Rig3dConAddIk", "Rig3dConAddAim", "Rig3dConAddParent", "Rig3dConAddRot", "Rig3dConAddPos"] {
+        assert!(command(add_id, &mut state, &mut app));
+    }
+    assert_eq!(undo_len(&app), h0 + 5);
+    let rig = app.world.get::<SerializedRig3D>(owner).unwrap();
+    assert_eq!(rig.constraints.len(), 5);
+    assert!(matches!(rig.constraints[0], RigConstraint3D::TwoBoneIk(_)));
+    assert!(matches!(rig.constraints[1], RigConstraint3D::Aim(_)));
+    assert!(matches!(rig.constraints[2], RigConstraint3D::Parent(_)));
+    assert!(matches!(rig.constraints[3], RigConstraint3D::Rotation(_)));
+    assert!(matches!(rig.constraints[4], RigConstraint3D::Position(_)));
+
+    // Edit Aim weight & target; verify zero axis rejected without mutating.
+    set_num(&mut state, &mut app, "Rig3dConWeight_1", "0.5");
+    set_num(&mut state, &mut app, "Rig3dConAimTgt_1_0", "2.5");
+    set_num(&mut state, &mut app, "Rig3dConAimAxis_1_2", "0.0");
+    let rig = app.world.get::<SerializedRig3D>(owner).unwrap();
+    match &rig.constraints[1] {
+        RigConstraint3D::Aim(a) => {
+            assert_eq!(a.weight, 0.5);
+            assert_eq!(a.target[0], 2.5);
+            assert_eq!(a.local_axis, [0.0, 0.0, 1.0]);
+        }
+        _ => panic!("expected Aim constraint"),
+    }
+
+    // Toggle constraint enabled and Parent toggles.
+    assert!(command("Rig3dConEn_1", &mut state, &mut app));
+    assert!(command("Rig3dConParT_2", &mut state, &mut app));
+    assert!(command("Rig3dConParR_2", &mut state, &mut app));
+    let rig = app.world.get::<SerializedRig3D>(owner).unwrap();
+    assert!(matches!(&rig.constraints[1], RigConstraint3D::Aim(a) if !a.enabled));
+    assert!(matches!(&rig.constraints[2], RigConstraint3D::Parent(p) if !p.affect_translation && !p.affect_rotation));
+
+    // Edit Parent / Rotation / Position / TwoBoneIk offsets and targets.
+    set_num(&mut state, &mut app, "Rig3dConIkTgt_0_1", "1.25");
+    set_num(&mut state, &mut app, "Rig3dConParOff_2_0", "0.25");
+    set_num(&mut state, &mut app, "Rig3dConParRot_2_1", "30.0");
+    set_num(&mut state, &mut app, "Rig3dConRotOff_3_2", "45.0");
+    set_num(&mut state, &mut app, "Rig3dConPosOff_4_1", "-0.5");
+    let rig = app.world.get::<SerializedRig3D>(owner).unwrap();
+    assert!(matches!(&rig.constraints[0], RigConstraint3D::TwoBoneIk(c) if c.target[1] == 1.25));
+    assert!(matches!(&rig.constraints[2], RigConstraint3D::Parent(c) if c.translation_offset[0] == 0.25 && c.rotation_offset_deg[1] == 30.0));
+    assert!(matches!(&rig.constraints[3], RigConstraint3D::Rotation(c) if c.offset_deg[2] == 45.0));
+    assert!(matches!(&rig.constraints[4], RigConstraint3D::Position(c) if c.offset[1] == -0.5));
+
+    // Parent joint picker excludes source_joint (3 joints -> 2 options).
+    assert!(command("Rig3dConJoint_2", &mut state, &mut app));
+    let (_, entries) = picker_entries(&state, &app, 640.0).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(command("Rig3dChoice_Rig3dConJoint_2_1", &mut state, &mut app));
+
+    // Reorder: move Aim up (swap 0 & 1), then down (restore).
+    assert!(command("Rig3dConUp_1", &mut state, &mut app));
+    assert!(matches!(app.world.get::<SerializedRig3D>(owner).unwrap().constraints[0], RigConstraint3D::Aim(_)));
+    assert!(command("Rig3dConDown_0", &mut state, &mut app));
+    assert!(matches!(app.world.get::<SerializedRig3D>(owner).unwrap().constraints[0], RigConstraint3D::TwoBoneIk(_)));
+
+    // Remove + Undo + Redo.
+    let before_rm = app.world.get::<SerializedRig3D>(owner).unwrap().clone();
+    assert!(command("Rig3dConRm_4", &mut state, &mut app));
+    assert_eq!(app.world.get::<SerializedRig3D>(owner).unwrap().constraints.len(), 4);
+    assert!(state.undo(&mut app).is_some());
+    assert_eq!(app.world.get::<SerializedRig3D>(owner), Some(&before_rm));
+    assert!(state.redo(&mut app).is_some());
+    assert_eq!(app.world.get::<SerializedRig3D>(owner).unwrap().constraints.len(), 4);
+}
+
+#[test]
+fn rig_3d_foot_grounding_ik_authoring_and_undo_redo() {
+    let (_stage, mut state, mut app, owner, _) = fixture();
+    assert!(commit(&mut state, &mut app, owner, SerializedRig3D::default(), "Clear fixture rig"));
+    let h0 = undo_len(&app);
+
+    assert!(command("Rig3dFootAdd", &mut state, &mut app));
+    assert!(command("Rig3dFootAddChain", &mut state, &mut app));
+    assert_eq!(undo_len(&app), h0 + 2);
+    let foot_ik = app.world.get::<SerializedRig3D>(owner).unwrap().foot_ik.as_ref().unwrap();
+    assert_eq!(foot_ik.pelvis.path, vec!["Root".to_string()]);
+    assert_eq!(foot_ik.feet.len(), 1);
+    assert_eq!(foot_ik.feet[0].ankle.path, vec!["Root".to_string(), "Mid".to_string(), "Tip".to_string()]);
+
+    set_num(&mut state, &mut app, "Rig3dFootWeight", "0.75");
+    set_num(&mut state, &mut app, "Rig3dFootRayOff", "0.6");
+    set_num(&mut state, &mut app, "Rig3dFootRayDist", "1.5");
+    set_num(&mut state, &mut app, "Rig3dFootPelvisDrop", "0.3");
+    set_num(&mut state, &mut app, "Rig3dFootMaxTilt", "30.0");
+    set_num(&mut state, &mut app, "Rig3dFootChainHeight_0", "0.12");
+    set_num(&mut state, &mut app, "Rig3dFootChainPole_0_2", "0.8");
+    set_num(&mut state, &mut app, "Rig3dFootChainWeight_0", "0.9");
+    // Invalid values rejected without mutation.
+    set_num(&mut state, &mut app, "Rig3dFootRayDist", "0.0");
+    set_num(&mut state, &mut app, "Rig3dFootMaxTilt", "95.0");
+    set_num(&mut state, &mut app, "Rig3dFootChainWeight_0", "1.5");
+    assert!(command("Rig3dFootAlign", &mut state, &mut app));
+    assert!(command("Rig3dFootEn", &mut state, &mut app));
+    let foot_ik = app.world.get::<SerializedRig3D>(owner).unwrap().foot_ik.as_ref().unwrap();
+    assert_eq!(foot_ik.weight, 0.75);
+    assert_eq!(foot_ik.ray_origin_offset_y, 0.6);
+    assert_eq!(foot_ik.ray_distance, 1.5);
+    assert_eq!(foot_ik.max_pelvis_drop, 0.3);
+    assert_eq!(foot_ik.max_foot_tilt_deg, 30.0);
+    assert!(!foot_ik.align_foot_rotation);
+    assert!(!foot_ik.enabled);
+    assert_eq!(foot_ik.feet[0].foot_height, 0.12);
+    assert_eq!(foot_ik.feet[0].pole_offset[2], 0.8);
+    assert_eq!(foot_ik.feet[0].weight, 0.9);
+
+    // Pick toe, then clear it.
+    assert!(command("Rig3dFootToe_0", &mut state, &mut app));
+    assert!(picker_entries(&state, &app, 640.0).is_some());
+    assert!(command("Rig3dChoice_Rig3dFootToe_0_2", &mut state, &mut app));
+    assert!(app.world.get::<SerializedRig3D>(owner).unwrap().foot_ik.as_ref().unwrap().feet[0].toe.is_some());
+    assert!(command("Rig3dFootToeClr_0", &mut state, &mut app));
+    assert!(app.world.get::<SerializedRig3D>(owner).unwrap().foot_ik.as_ref().unwrap().feet[0].toe.is_none());
+
+    // Remove chain, remove foot_ik, then undo/redo.
+    assert!(command("Rig3dFootChainRm_0", &mut state, &mut app));
+    assert!(app.world.get::<SerializedRig3D>(owner).unwrap().foot_ik.as_ref().unwrap().feet.is_empty());
+    let before_rm = app.world.get::<SerializedRig3D>(owner).unwrap().clone();
+    assert!(command("Rig3dFootRm", &mut state, &mut app));
+    assert!(app.world.get::<SerializedRig3D>(owner).and_then(|r| r.foot_ik.as_ref()).is_none());
+    assert!(state.undo(&mut app).is_some());
+    assert_eq!(app.world.get::<SerializedRig3D>(owner), Some(&before_rm));
+    assert!(state.redo(&mut app).is_some());
+    assert!(app.world.get::<SerializedRig3D>(owner).and_then(|r| r.foot_ik.as_ref()).is_none());
+}
+
+#[test]
+fn rig_3d_outlines_render_constraints_and_foot_ik_without_legacy_ik() {
+    let (_stage, mut state, mut app, owner, _) = fixture();
+    assert!(commit(&mut state, &mut app, owner, SerializedRig3D::default(), "Clear fixture rig"));
+    assert!(outlines(&app, &state).is_empty());
+
+    // Add all 5 constraint types with legacy two_bone_ik = None.
+    for add_id in ["Rig3dConAddIk", "Rig3dConAddAim", "Rig3dConAddParent", "Rig3dConAddRot", "Rig3dConAddPos"] {
+        assert!(command(add_id, &mut state, &mut app));
+    }
+    let with_constraints = outlines(&app, &state).len();
+    assert!(with_constraints > 10, "expected constraint gizmo segments, got {with_constraints}");
+
+    // Add foot grounding IK + chain and confirm downward ray adds segments.
+    assert!(command("Rig3dFootAdd", &mut state, &mut app));
+    assert!(command("Rig3dFootAddChain", &mut state, &mut app));
+    let with_foot_ray = outlines(&app, &state).len();
+    assert!(with_foot_ray > with_constraints, "expected foot ray gizmo segments");
+
+    // Add grounded FootGroundingHits3D and confirm hit marker + normal add segments.
+    app.world.entity_mut(owner).insert(FootGroundingHits3D {
+        hits: vec![FootGroundHit3D { grounded: true, point_model: Vec3::new(2.0, -0.2, 0.0), normal_model: Vec3::Y }],
+        state: Default::default(),
+    });
+    let with_hit = outlines(&app, &state).len();
+    assert!(with_hit > with_foot_ray, "expected grounded hit marker segments");
+
+    // Verify new folds and controls lay out cleanly at width 368.
+    let tree = layout_at(&app, &state, false, 368.0);
+    assert!(find_rect(&tree, "Rig3dConAddAim").is_some());
+    assert!(find_rect(&tree, "Rig3dFootAddChain").is_some());
+}
+
+#[test]
+fn rig_3d_foot_ray_is_world_vertical_and_hits_render_in_play_mode() {
+    let (_stage, mut state, mut app, owner, _) = fixture();
+    assert!(commit(&mut state, &mut app, owner, SerializedRig3D::default(), "Clear fixture rig"));
+    assert!(command("Rig3dFootAdd", &mut state, &mut app));
+    assert!(command("Rig3dFootAddChain", &mut state, &mut app));
+    let ray_distance = app.world.get::<SerializedRig3D>(owner).unwrap().foot_ik.as_ref().unwrap().ray_distance;
+
+    // Scale owner to 0.5x and rotate around Z; foot ray must remain vertical -Y in world space with exact length ray_distance.
+    app.world.entity_mut(owner).insert(LocalTransform {
+        translation: [1.0, 2.0, 0.0],
+        rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_4).to_array(),
+        scale: [0.5, 0.5, 0.5],
+        ..LocalTransform::IDENTITY
+    });
+    app.tick_edit_only();
+
+    let edit_lines = outlines(&app, &state);
+    let ray_color = [0.96, 0.65, 0.14, 1.0];
+    let ray = edit_lines.iter().find_map(|l| match l.shape {
+        me_render::ColliderOutlineShape3D::Segment { to, color } if color == ray_color => Some((l.center, to)),
+        _ => None,
+    }).expect("expected ungrounded foot IK ray segment");
+    let delta = ray.1 - ray.0;
+    assert!(delta.x.abs() < 1e-4 && delta.z.abs() < 1e-4, "foot ray must be vertical in world space, got {delta:?}");
+    assert!((delta.y + ray_distance).abs() < 1e-4, "foot ray must point -Y with exact ray_distance {ray_distance}, got {delta:?}");
+
+    // During Play mode, outlines() must still render live foot grounding hit markers & normals.
+    state.is_playing = true;
+    let play_without_hit = outlines(&app, &state).len();
+    assert!(play_without_hit > 0, "expected read-only rig outlines during Play mode");
+    app.world.entity_mut(owner).insert(FootGroundingHits3D {
+        hits: vec![FootGroundHit3D { grounded: true, point_model: Vec3::new(2.0, -0.2, 0.0), normal_model: Vec3::Y }],
+        state: Default::default(),
+    });
+    let play_with_hit = outlines(&app, &state).len();
+    assert!(play_with_hit > play_without_hit, "expected live foot grounding hit markers during Play mode");
 }

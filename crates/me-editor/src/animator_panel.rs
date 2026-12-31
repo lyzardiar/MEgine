@@ -107,6 +107,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     if ctrl.sub_state_machine_2d.is_some() && state.is_playing {
         doc::button(tree, state, secondary, "AnimSSMLocate", if layers_compact { "定位" } else { "定位当前状态" }, pk::INFO);
     }
+    crate::animator_sub_state_machine_3d::build_toolbar(tree, state, secondary, ctrl);
     let (name, title, color) = state.tools.anim_pending_src.as_ref().map_or(("AnimatorGraphTitle", title, pk::HI),
         |src| ("AnimatorGraphTitle", format!("Click target state for '{src} → ...'"), pk::WARN));
     let badge = kit::text_grow(tree, name, &title, 11.5, color, FontKind::SansSemibold);
@@ -180,7 +181,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
 
     if !side_only {
         let canvas_w = (w - if show_side { side_w + 1.0 } else { 0.0 }).max(180.0);
-        let canvas = build_graph_canvas(tree, state, ctrl, skin3d, canvas_w, content_h);
+        let canvas = build_graph_canvas(tree, app, e, state, ctrl, skin3d, canvas_w, content_h);
         tree.add_child(split, canvas);
     }
     tree.add_child(root, split);
@@ -325,6 +326,7 @@ fn build_animator_sidebar(
         tree.add_child(side, frozen);
     }
     ssm::sidebar(tree, state, side, ctrl, w);
+    crate::animator_sub_state_machine_3d::build_sidebar(tree, state, side, ctrl, w - 20.0);
     if !state.is_playing && state.animator2d.graph.has_preview() { return viewport; }
     match selected {
         AnimatorSelection::State(si) if si < ctrl.states.len() => {
@@ -403,6 +405,8 @@ pub(crate) fn next_state_position(ctrl: &AnimatorController) -> [f32; 2] {
 
 fn build_graph_canvas(
     tree: &mut UiTree,
+    app: &App,
+    owner: me_ecs::Entity,
     state: &EditorState,
     ctrl: &AnimatorController,
     skin3d: bool,
@@ -423,6 +427,7 @@ fn build_graph_canvas(
     );
 
     let graph = ctrl.sub_state_machine_2d.as_ref();
+    let ssm3d = crate::animator_sub_state_machine_3d::is_active_3d_ssm(state, ctrl);
     let resolved = graph.map(|graph| graph.resolve(ctrl));
     let local = state.animator2d.graph.group.map_or(GraphScope2D::Root, GraphScope2D::Group);
     let group = graph.and_then(|graph| graph.groups.iter().find(|group| Some(group.id) == state.animator2d.graph.group));
@@ -470,7 +475,7 @@ fn build_graph_canvas(
     };
 
     // Entry -> Default State orange wire
-    if graph.is_none() && let (Some(ra), Some(rb)) = (node_box("Entry"), node_box(&ctrl.default_state)) {
+    if graph.is_none() && !ssm3d && let (Some(ra), Some(rb)) = (node_box("Entry"), node_box(&ctrl.default_state)) {
         let (a, b) = edge_ports(ra, rb, 0.0);
         draw_wire(tree, canvas, "AnimWire_Entry", a, b, COL_DEFAULT, None, false, state);
     }
@@ -480,7 +485,7 @@ fn build_graph_canvas(
         ctrl.states.iter().map(|node| [node.position[0] + pan[0], node.position[1] + pan[1], NODE_W, NODE_H])
             .chain(["Entry", "Any State", "Exit"].into_iter().filter_map(node_box)).collect()
     } else { Vec::new() };
-    for (ti, tr) in ctrl.transitions.iter().enumerate().filter(|_| graph.is_none()) {
+    for (ti, tr) in ctrl.transitions.iter().enumerate().filter(|_| graph.is_none() && !ssm3d) {
         let (Some(ra), Some(rb)) = (node_box(&tr.from_state), node_box(&tr.to_state)) else {
             continue;
         };
@@ -585,9 +590,14 @@ fn build_graph_canvas(
             }
         }
     }
-    spawn_special_node(tree, canvas, "AnimNode_Entry", "Entry", "Default Entry", entry_pos, pan, COL_ENTRY, graph.is_some());
-    spawn_special_node(tree, canvas, "AnimNode_Any", "Any State", "Interrupt", any_pos, pan, COL_ANY, graph.is_some());
-    spawn_special_node(tree, canvas, "AnimNode_Exit", "Exit", "Machine Exit", exit_pos, pan, COL_EXIT, graph.is_some());
+    let spec_interactive = graph.is_some() || ssm3d;
+    spawn_special_node(tree, canvas, "AnimNode_Entry", "Entry", "Default Entry", entry_pos, pan, COL_ENTRY, spec_interactive);
+    spawn_special_node(tree, canvas, "AnimNode_Any", "Any State", "Interrupt", any_pos, pan, COL_ANY, spec_interactive);
+    spawn_special_node(tree, canvas, "AnimNode_Exit", "Exit", "Machine Exit", exit_pos, pan, COL_EXIT, spec_interactive);
+    if ssm3d {
+        crate::animator_sub_state_machine_3d::build_canvas_nodes(tree, app, owner, state, canvas, ctrl, pan);
+        return canvas;
+    }
     if graph.is_some() && !state.is_playing {
         spawn_link_port(tree, canvas, "AnimSSMPort_Entry", [entry_pos[0] + pan[0] + SPEC_W - 16.0, entry_pos[1] + pan[1] + 11.0]);
         spawn_link_port(tree, canvas, "AnimSSMPort_Any", [any_pos[0] + pan[0] + SPEC_W - 16.0, any_pos[1] + pan[1] + 11.0]);

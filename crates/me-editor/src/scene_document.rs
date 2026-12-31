@@ -136,6 +136,7 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if changed && !self.inspector_locked {
+            self.ssm3d = Default::default();
             if self.localization_authoring.picker.is_some() { self.close_menus(); }
             crate::state::audio::input::leave_entity(self);
             crate::inspector_components::animator::graph::leave(self);
