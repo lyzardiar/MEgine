@@ -46,7 +46,6 @@ pub struct ParticleSystem3D {
     pub blend_mode: ParticleBlendMode,
     pub max_particles: u32,
     #[serde(default)]
-    #[rkyv(with = rkyv::with::Skip)]
     pub simulation_backend: ParticleSimulationBackend3D,
 }
 

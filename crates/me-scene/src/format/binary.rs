@@ -11,7 +11,7 @@ pub mod preview;
 mod mesh_textures_tests;
 pub use preview::{BinaryPreviewNode, read_binary_scene_preview};
 
-pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCEN101";
+pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCEN102";
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
     let output = encode_scene_bin(scene)?;
