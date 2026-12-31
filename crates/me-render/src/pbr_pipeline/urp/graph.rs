@@ -328,10 +328,12 @@ pub(super) fn build_urp_graph<'a, 'd>(
         let hiz_id = graph.import_external(tex_desc(tex.width(), tex.height(), tex.format(), tex.usage()));
         graph.label_resource(hiz_id, "hiz_pyramid");
         ext.insert(hiz_id, mip0_view);
-        node.depth_id = depth_id;
+        // The Hi-Z pass needs all samples. The resolved depth keeps only the nearest sample.
+        node.depth_id = depth_ms_id.unwrap_or(depth_id);
+        let hiz_depth_id = node.depth_id;
         graph.add_pass(
             Box::new(node),
-            &[PassAccess::Read(depth_id), PassAccess::Write(hiz_id)],
+            &[PassAccess::Read(hiz_depth_id), PassAccess::Write(hiz_id)],
         );
         graph.mark_output(hiz_id);
     }

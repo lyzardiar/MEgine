@@ -2,7 +2,7 @@
 
 use super::{CullCandidate, CullParams, DownsampleParams, INDIRECT_ARGS_STRIDE, hiz_base_size, mip_count_for};
 use me_gpu::{GpuDevice, GraphResourceId, RenderNode, RenderPassContext, wgpu};
-use std::sync::{Arc, atomic::AtomicU8};
+use std::sync::{Arc, atomic::{AtomicBool, AtomicU8, Ordering}};
 
 pub(super) const HIZ_DOWNSAMPLE_WGSL: &str = include_str!("../../shaders/hiz_downsample.wgsl");
 pub(super) const HIZ_CULL_WGSL: &str = include_str!("../../shaders/hiz_cull.wgsl");
@@ -10,6 +10,8 @@ pub(super) const HIZ_CULL_WGSL: &str = include_str!("../../shaders/hiz_cull.wgsl
 pub(super) struct HiZPipelines {
     pub(super) from_depth_bgl: wgpu::BindGroupLayout,
     pub(super) from_depth: wgpu::ComputePipeline,
+    from_msaa_depth_bgl: wgpu::BindGroupLayout,
+    from_msaa_depth: wgpu::ComputePipeline,
     pub(super) downsample_bgl: wgpu::BindGroupLayout,
     pub(super) downsample: wgpu::ComputePipeline,
     pub(super) cull_bgl: wgpu::BindGroupLayout,
@@ -45,19 +47,21 @@ impl HiZPipelines {
             ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
             count: None,
         };
-        let from_depth_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let depth_layout = |binding, multisampled| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-hiz-from-depth-bgl"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
-                    binding: 0,
+                    binding,
                     visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled },
                     count: None,
                 },
                 dst_storage,
                 uniform_entry(2),
             ],
         });
+        let from_depth_bgl = depth_layout(0, false);
+        let from_msaa_depth_bgl = depth_layout(4, true);
         let downsample_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-hiz-downsample-bgl"),
             entries: &[
@@ -111,6 +115,7 @@ impl HiZPipelines {
             })
         };
         let from_depth = make_pipe("me-render-hiz-from-depth", &from_depth_bgl, &ds_mod, "cs_from_depth");
+        let from_msaa_depth = make_pipe("me-render-hiz-from-msaa-depth", &from_msaa_depth_bgl, &ds_mod, "cs_from_msaa_depth");
         let downsample = make_pipe("me-render-hiz-downsample", &downsample_bgl, &ds_mod, "cs_downsample");
         let cull = make_pipe("me-render-hiz-cull", &cull_bgl, &cull_mod, "cs_hiz_cull");
         let cull_params_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -125,7 +130,7 @@ impl HiZPipelines {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { from_depth_bgl, from_depth, downsample_bgl, downsample, cull_bgl, cull, cull_params_buf, stats_buf }
+        Self { from_depth_bgl, from_depth, from_msaa_depth_bgl, from_msaa_depth, downsample_bgl, downsample, cull_bgl, cull, cull_params_buf, stats_buf }
     }
 }
 
@@ -142,6 +147,7 @@ pub(super) struct Pyramid {
     pub(super) full_view: wgpu::TextureView,
     mip0_params_buf: wgpu::Buffer,
     mips: Vec<MipLevel>,
+    pub(super) build_encoded: AtomicBool,
 }
 
 impl Pyramid {
@@ -191,7 +197,7 @@ impl Pyramid {
             mips.push(MipLevel { dst_size, bind_group });
             src_size = dst_size;
         }
-        Self { depth_size, hiz_size, mip_count, mip0_view: views[0].clone(), full_view, mip0_params_buf, mips }
+        Self { depth_size, hiz_size, mip_count, mip0_view: views[0].clone(), full_view, mip0_params_buf, mips, build_encoded: AtomicBool::new(false) }
     }
 }
 
@@ -272,11 +278,16 @@ impl RenderNode<Option<&mut dyn super::super::frame_debug_3d::FrameDebug3d>> for
     fn execute(&self, ctx: &mut RenderPassContext<'_, Option<&mut dyn super::super::frame_debug_3d::FrameDebug3d>>) {
         if ctx.is_stopped() { return; }
         let Some(depth_view) = ctx.view(self.depth_id) else { return; };
+        let (layout, pipeline, binding) = if depth_view.texture().sample_count() == 4 {
+            (&self.pipelines.from_msaa_depth_bgl, &self.pipelines.from_msaa_depth, 4)
+        } else {
+            (&self.pipelines.from_depth_bgl, &self.pipelines.from_depth, 0)
+        };
         let bg0 = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-render-hiz-from-depth-bg"),
-            layout: &self.pipelines.from_depth_bgl,
+            layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth_view) },
+                wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(depth_view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.pyramid.mip0_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: self.pyramid.mip0_params_buf.as_entire_binding() },
             ],
@@ -285,7 +296,7 @@ impl RenderNode<Option<&mut dyn super::super::frame_debug_3d::FrameDebug3d>> for
             let mut pass = ctx.encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("hiz_from_depth"), timestamp_writes: None,
             });
-            pass.set_pipeline(&self.pipelines.from_depth);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &bg0, &[]);
             pass.dispatch_workgroups(self.pyramid.hiz_size[0].div_ceil(8), self.pyramid.hiz_size[1].div_ceil(8), 1);
         }
@@ -297,6 +308,7 @@ impl RenderNode<Option<&mut dyn super::super::frame_debug_3d::FrameDebug3d>> for
             pass.set_bind_group(0, &mip.bind_group, &[]);
             pass.dispatch_workgroups(mip.dst_size[0].div_ceil(8), mip.dst_size[1].div_ceil(8), 1);
         }
+        self.pyramid.build_encoded.store(true, Ordering::Relaxed);
     }
 }
 
@@ -306,6 +318,8 @@ pub(crate) struct PreparedHiZBuild {
 }
 
 impl PreparedHiZBuild {
+    pub(in crate::pbr_pipeline) fn was_encoded(&self) -> bool { self.node.pyramid.build_encoded.load(Ordering::Relaxed) }
+
     pub(crate) fn clone_node(&self) -> HiZBuildPassNode {
         HiZBuildPassNode {
             pipelines: Arc::clone(&self.node.pipelines),
