@@ -540,7 +540,7 @@ impl ScriptDiagnostics {
         match log.level {
             ScriptLogLevel::Info => tracing::info!(%message),
             ScriptLogLevel::Warn => tracing::warn!(%message),
-            ScriptLogLevel::Error => tracing::error!(%message),
+            ScriptLogLevel::Error => tracing::error!(%message, hook = %log.origin.hook, frame = log.origin.frame),
         }
         if self.queue.len() == MAX_BUFFERED_LOGS {
             let oldest = self.queue.pop_front().unwrap();

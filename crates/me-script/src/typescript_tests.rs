@@ -551,6 +551,44 @@ fn typescript_debug_mapper_composes_instrumentation_with_source_map() {
 }
 
 #[test]
+fn slow_static_import_does_not_consume_the_player_execution_budget() {
+    struct SlowLoader(CachedTsTranspileLoader);
+    impl ScriptSourceLoader for SlowLoader {
+        fn load(&self, guid: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
+            if path == "assets/helper.ts" { std::thread::sleep(std::time::Duration::from_millis(80)); }
+            self.0.load(guid, path)
+        }
+    }
+
+    let project = Project::new();
+    let path = "assets/entry.ts";
+    project.write("assets/helper.ts", "export const value: string = 'ready';");
+    project.write(path, "import { value } from './helper.ts'; export default { onAwake(ctx) { ctx.log.info(value); } };");
+    let mut app = app();
+    app.world.spawn(ScriptComponents::from_slots(vec![slot(1, path)], 2));
+    let mut options = ScriptSessionOptions::player(project.root(), None);
+    options.loader = Some(std::sync::Arc::new(SlowLoader(CachedTsTranspileLoader::new(project.root()).unwrap())));
+    begin_play_session(&mut app.world, options).unwrap();
+    assert_eq!(trace(&mut app.world), ["ready"]);
+}
+
+#[test]
+fn imported_module_execution_still_times_out_during_load() {
+    let project = Project::new();
+    let path = "assets/entry.ts";
+    project.write("assets/helper.ts", "const end = Date.now() + 150; while (Date.now() < end) {}");
+    project.write(path, "import './helper.ts'; export default {};");
+    let mut app = app();
+    app.world.spawn(ScriptComponents::from_slots(vec![slot(1, path)], 2));
+    begin_play_session(&mut app.world, ScriptSessionOptions::player(project.root(), None)).unwrap();
+    let errors = logs(&mut app.world);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].fault_kind, Some(ScriptFaultKind::ExecutionTimeout));
+    assert_eq!(errors[0].message, "JavaScript execution exceeded 50 ms");
+    assert_eq!(errors[0].origin.hook, "load");
+}
+
+#[test]
 fn creator_large_module_watchdog_only_extends_cold_work() {
     for (method, expected_ms) in [("onAwake", 100), ("onUpdate", 50)] {
         let project = Project::new();

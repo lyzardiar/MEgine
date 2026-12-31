@@ -150,7 +150,7 @@ impl QuickJsVm {
         let source = self.script.sources.borrow_mut().entry(path.clone()).or_insert_with(|| Rc::new(source.clone())).clone();
         let awake_budget = crate::debug_watchdog::startup_budget(&source);
         self.with_budget(path, awake_budget, || self.context().with(|ctx| {
-            let exported = export_default(&ctx, path)?;
+            let exported = export_default(self, &ctx, path)?;
             let mut phase = ScriptFaultKind::ModuleEval;
             let result = || {
                 let is_class = exported.is_function();
@@ -183,7 +183,7 @@ impl QuickJsVm {
             // Capture intrinsics before evaluating project code. The schema VM has no host bridge.
             let inspect = ctx.eval::<Function, _>(include_str!("clone_behavior.js")).and_then(|factory| factory.get::<_, Function>("inspect"))
                 .map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))?;
-            let exported = export_default(&ctx, path)?;
+            let exported = export_default(&sandbox, &ctx, path)?;
             if exported.is_function() {
                 inspect.call::<_, Object>((exported.clone(),)).map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))?;
             }
@@ -404,10 +404,13 @@ fn call_canvas_value<'js>(function: &Function<'js>, receiver: Object<'js>, first
     }
 }
 
-fn export_default<'js>(ctx: &Ctx<'js>, path: &str) -> Result<Object<'js>, ScriptFault> {
+fn export_default<'js>(vm: &QuickJsVm, ctx: &Ctx<'js>, path: &str) -> Result<Object<'js>, ScriptFault> {
     // QuickJS resolves canonical modules through its own cache, including direct slots also imported by another script.
     let wrapper = format!("import * as behavior from {path:?}; export default behavior.default;");
-    let declared = Module::declare(ctx.clone(), format!("{WRAPPER_PREFIX}{path}"), wrapper)
+    // Declaration resolves and compiles static imports, including host I/O and TypeScript
+    // translation. Resume the watchdog before error conversion or running any module code.
+    let declare = || Module::declare(ctx.clone(), format!("{WRAPPER_PREFIX}{path}"), wrapper);
+    let declared = if vm.script.is_reload_candidate() { declare() } else { vm.watchdog().paused(declare) }
         .map_err(|error| js_fault(ctx, error, path, ScriptFaultKind::SyntaxError))?;
     let evaluate = || {
         let (module, promise) = declared.eval()?;
