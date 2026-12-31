@@ -1,4 +1,4 @@
-use super::{ParticleDrawFrame3D, VisibleQuad};
+use super::{ParticleDrawFrame3D, VisibleQuad, gpu_compute::GpuParticleSubmission3D};
 use crate::{extract::ExtractedCamera, pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPipeline, FrameDebug3d, encode_draw}};
 use me_base::{CookedVertex, Mat4};
 use me_gpu::{BindlessTextureTable, GpuDevice, QuadFilter, wgpu::{self, util::DeviceExt}};
@@ -17,6 +17,15 @@ struct Instance {
     nearest: [u32; 3],
     forward: [f32; 4],
 }
+const _: () = assert!(size_of::<Instance>() == me_gpu::particle_compute_3d::INSTANCE_BYTES_3D as usize);
+const _: () = assert!(std::mem::offset_of!(Instance, origin) == 0);
+const _: () = assert!(std::mem::offset_of!(Instance, right) == 16);
+const _: () = assert!(std::mem::offset_of!(Instance, down) == 32);
+const _: () = assert!(std::mem::offset_of!(Instance, color) == 48);
+const _: () = assert!(std::mem::offset_of!(Instance, uv_rect) == 64);
+const _: () = assert!(std::mem::offset_of!(Instance, uv_clamp) == 80);
+const _: () = assert!(std::mem::offset_of!(Instance, nearest) == 96);
+const _: () = assert!(std::mem::offset_of!(Instance, forward) == 108);
 
 impl From<&VisibleQuad<'_>> for Instance {
     fn from(visible: &VisibleQuad<'_>) -> Self {
@@ -141,14 +150,18 @@ impl ParticlePipelines3D {
 
 pub(crate) struct ParticleSubmission3D {
     pipelines: Arc<ParticlePipelines3D>,
-    instances: wgpu::Buffer,
+    instances: Option<wgpu::Buffer>,
     batches: Vec<Batch>,
     textures: HashMap<u16, wgpu::BindGroup>,
     meshes: HashMap<usize, Arc<MeshBuffers>>,
+    gpu_draws: Vec<GpuParticleSubmission3D>,
 }
 
 impl ParticleSubmission3D {
-    pub(crate) fn has_additive(&self) -> bool { self.batches.iter().any(|batch| batch.state.blend == ParticleBlendMode::Additive) }
+    pub(crate) fn has_additive(&self) -> bool {
+        self.batches.iter().any(|batch| batch.state.blend == ParticleBlendMode::Additive)
+            || self.gpu_draws.iter().any(|draw| draw.draw.blend == ParticleBlendMode::Additive)
+    }
 
     pub(crate) fn prepare(
         frame: &ParticleDrawFrame3D, camera: &ExtractedCamera, view_proj: Mat4, gpu: &GpuDevice,
@@ -156,20 +169,29 @@ impl ParticleSubmission3D {
         pipelines: &mut [Option<Arc<ParticlePipelines3D>>; 2], textures: &mut Option<BindlessTextureTable>,
     ) -> Option<Self> {
         let quads = frame.sorted(camera.view, view_proj);
-        if quads.is_empty() { return None; }
+        if quads.is_empty() && frame.gpu_draws.is_empty() { return None; }
         let slot = usize::from(sample_count > 1);
         let count = if sample_count > 1 { 4 } else { 1 };
         let pipelines = Arc::clone(pipelines[slot].get_or_insert_with(|| Arc::new(ParticlePipelines3D::new(gpu, count))));
         let textures = textures.get_or_insert_with(|| BindlessTextureTable::new(gpu, 128));
-        let instances: Vec<_> = quads.iter().map(Instance::from).collect();
-        let instances = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("particle_3d_instances"), contents: bytemuck::cast_slice(&instances), usage: wgpu::BufferUsages::VERTEX,
+        let instances = (!quads.is_empty()).then(|| {
+            let instances: Vec<_> = quads.iter().map(Instance::from).collect();
+            gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("particle_3d_instances"), contents: bytemuck::cast_slice(&instances), usage: wgpu::BufferUsages::VERTEX,
+            })
         });
         let batches = batches(&quads);
         let mut groups = HashMap::new();
         let mut meshes = HashMap::new();
         let mut cached_meshes = pipelines.meshes.lock().expect("particle mesh cache poisoned");
         cached_meshes.retain(|_, (mesh, _)| mesh.strong_count() != 0);
+        let make_group = |texture| gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("particle_3d_sprite"), layout: &pipelines.texture_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(textures.texture_view(texture)) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&textures.linear_clamp) },
+            ],
+        });
         for batch in &batches {
             if let Some(id) = batch.state.mesh {
                 meshes.entry(id).or_insert_with(|| {
@@ -179,39 +201,48 @@ impl ParticleSubmission3D {
                     Arc::clone(buffers)
                 });
             }
-            groups.entry(batch.state.texture).or_insert_with(|| gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("particle_3d_sprite"), layout: &pipelines.texture_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(textures.texture_view(batch.state.texture)) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&textures.linear_clamp) },
-                ],
-            }));
+            groups.entry(batch.state.texture).or_insert_with(|| make_group(batch.state.texture));
         }
         drop(cached_meshes);
-        Some(Self { pipelines, instances, batches, textures: groups, meshes })
+        let gpu_draws = frame.gpu_draws.iter().map(|draw| GpuParticleSubmission3D {
+            bind_group: make_group(draw.sprite.texture),
+            draw: draw.clone(),
+        }).collect();
+        Some(Self { pipelines, instances, batches, textures: groups, meshes, gpu_draws })
     }
 
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, debug: &mut Option<&mut dyn FrameDebug3d>) -> bool {
-        pass.set_vertex_buffer(0, self.instances.slice(..));
-        for batch in &self.batches {
-            let mesh = batch.state.mesh.map(|id| &self.meshes[&id]);
-            let pipeline = match (mesh.is_some(), batch.state.blend) {
-                (false, ParticleBlendMode::Alpha) => &self.pipelines.alpha,
-                (false, ParticleBlendMode::Additive) => &self.pipelines.additive,
-                (true, ParticleBlendMode::Alpha) => &self.pipelines.mesh_alpha,
-                (true, ParticleBlendMode::Additive) => &self.pipelines.mesh_additive,
+        if let Some(instances_buf) = &self.instances {
+            pass.set_vertex_buffer(0, instances_buf.slice(..));
+            for batch in &self.batches {
+                let mesh = batch.state.mesh.map(|id| &self.meshes[&id]);
+                let pipeline = match (mesh.is_some(), batch.state.blend) {
+                    (false, ParticleBlendMode::Alpha) => &self.pipelines.alpha,
+                    (false, ParticleBlendMode::Additive) => &self.pipelines.additive,
+                    (true, ParticleBlendMode::Alpha) => &self.pipelines.mesh_alpha,
+                    (true, ParticleBlendMode::Additive) => &self.pipelines.mesh_additive,
+                };
+                pass.set_pipeline(&pipeline.raw);
+                pass.set_bind_group(0, &self.textures[&batch.state.texture], &[]);
+                let instances = (batch.instances.start, batch.instances.end);
+                let (kind, label) = if let Some(mesh) = mesh {
+                    pass.set_vertex_buffer(1, mesh.vertices.slice(..));
+                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    (DebugEventKind::DrawIndexed { indices: (0, mesh.index_count), base_vertex: 0, instances }, "world mesh particle batch")
+                } else {
+                    (DebugEventKind::Draw { vertices: (0, 6), instances }, "world billboard batch")
+                };
+                if encode_draw(debug, pass, kind, "particle_3d", label, Some(pipeline), &["sprite texture", "sprite sampler"], None) {
+                    return true;
+                }
+            }
+        }
+        for gpu_draw in &self.gpu_draws {
+            let pipeline = match gpu_draw.draw.blend {
+                ParticleBlendMode::Alpha => &self.pipelines.alpha,
+                ParticleBlendMode::Additive => &self.pipelines.additive,
             };
-            pass.set_pipeline(&pipeline.raw);
-            pass.set_bind_group(0, &self.textures[&batch.state.texture], &[]);
-            let instances = (batch.instances.start, batch.instances.end);
-            let (kind, label) = if let Some(mesh) = mesh {
-                pass.set_vertex_buffer(1, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                (DebugEventKind::DrawIndexed { indices: (0, mesh.index_count), base_vertex: 0, instances }, "world mesh particle batch")
-            } else {
-                (DebugEventKind::Draw { vertices: (0, 6), instances }, "world billboard batch")
-            };
-            if encode_draw(debug, pass, kind, "particle_3d", label, Some(pipeline), &["sprite texture", "sprite sampler"], None) {
+            if gpu_draw.encode(pass, pipeline, debug) {
                 return true;
             }
         }

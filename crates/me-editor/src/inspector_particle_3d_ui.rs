@@ -1,6 +1,6 @@
 //! Responsive Inspector rows, shared curve graph and keyboard focus geometry.
 
-use super::{BLEND, FOLDS, Issue, MENU, PLAY_RESTART, PLAY_STOP, PREVIEW, SHAPE, SHAPES, SPACE, SPACES, TEXTURE, TITLE, advanced, dual, fields, playback_allowed, preview_name, selected_kind, shape_index, sprite_ref, writable};
+use super::{BACKEND, BACKENDS, BLEND, FOLDS, Issue, MENU, PLAY_RESTART, PLAY_STOP, PREVIEW, SHAPE, SHAPES, SPACE, SPACES, TEXTURE, TITLE, advanced, dual, fields, playback_allowed, preview_name, selected_kind, shape_index, sprite_ref, writable};
 use crate::canvas_preview::{SpriteAssetProblem, resolve_sprite_source};
 use crate::insp_widgets::{component_header_checkable, compact_inspector_section, disable_checkbox, field_box, picker_field, section_body};
 use crate::inspector_particle_2d::{curve::{Curve, graph_named}, ui::{button, note}};
@@ -353,6 +353,14 @@ impl Form<'_> {
         let row = self.row(BLEND, "Blend", false);
         self.pick(row, BLEND, match value.blend_mode { ParticleBlendMode::Alpha => "Alpha", ParticleBlendMode::Additive => "Additive" }, None);
         self.number("max_particles", "Max Alive", value.max_particles, "");
+        let row = self.row(BACKEND, "Simulation Backend", false);
+        let backend_label = BACKENDS.iter().find(|&&(kind, _)| kind == value.simulation_backend).map_or("Auto", |&(_, label)| label);
+        self.pick(row, BACKEND, backend_label, None);
+        let status = &self.state.particle_3d_inspector.backend_status;
+        if !status.is_empty() {
+            let color = if status.starts_with("GPU Compute") { pk::HI } else { pk::MUTED };
+            note(self.tree, self.parent, "Particle3DBackendStatus", status, self.width, color, true);
+        }
     }
 }
 

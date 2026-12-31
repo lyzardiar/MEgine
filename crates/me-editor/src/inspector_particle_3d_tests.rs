@@ -472,7 +472,7 @@ fn particle_3d_inspector_author_and_scene_roundtrip() {
         start_speed: [2.0, 3.0], gravity: [1.0, -9.8, -0.5], lifetime: [2.0, 4.0],
         start_size: [0.5, 0.75], color_gradient: vec![ParticleColorKey { t: 0.0, value: [0.25, 0.5, 0.75, 0.8] }, ParticleColorKey { t: 1.0, value: [1.0; 4] }],
         size_curve: vec![ParticleSizeKey { t: 0.0, value: 0.5 }, ParticleSizeKey { t: 1.0, value: 1.0 }], sprite_guid: crate::canvas_preview::asset_meta(&sprite).map(|meta| meta.guid),
-        sprite_path: "assets/RuleSwatches.png".into(), sprite_slice_id: 1, blend_mode: ParticleBlendMode::Additive, max_particles: 300 };
+        sprite_path: "assets/RuleSwatches.png".into(), sprite_slice_id: 1, blend_mode: ParticleBlendMode::Additive, max_particles: 300, simulation_backend: Default::default() };
     assert_eq!(editor.value(), &expected);
     editor.click(MENU);
     editor.click("Particle3DRemove");
@@ -748,4 +748,28 @@ fn particle_3d_inspector_curve_scroll_and_keyboard_focus() {
     editor.input.modifiers = winit::keyboard::ModifiersState::empty();
     editor.key(KeyCode::Tab);
     assert_eq!(editor.state.particle_3d_inspector.focus.as_ref(), Some(&order[last_channel + 1]));
+}
+
+#[test]
+fn particle_3d_inspector_backend_picker_and_status_note() {
+    let mut editor = Editor::new(EditorState::default());
+    editor.command(ADD_INSP);
+    assert_eq!(editor.value().simulation_backend, ParticleSimulationBackend3D::Auto);
+    editor.state.particle_3d_inspector.backend_status = "CPU · ParticleCollision3D".into();
+    let tree = editor.tree();
+    assert!(find_rect(&tree, BACKEND).is_some());
+    assert!(find_rect(&tree, "Particle3DBackendStatus").is_some());
+
+    let before = editor.history();
+    editor.click(BACKEND);
+    editor.click(&format!("CanvasPick_{BACKEND}_1"));
+    assert_eq!(editor.value().simulation_backend, ParticleSimulationBackend3D::Cpu);
+    editor.click(BACKEND);
+    editor.click(&format!("CanvasPick_{BACKEND}_2"));
+    assert_eq!(editor.value().simulation_backend, ParticleSimulationBackend3D::Gpu);
+    assert_eq!(editor.history(), (before.0 + 2, 0));
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(editor.value().simulation_backend, ParticleSimulationBackend3D::Cpu);
+    editor.state.redo(&mut editor.app).unwrap();
+    assert_eq!(editor.value().simulation_backend, ParticleSimulationBackend3D::Gpu);
 }

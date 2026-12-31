@@ -9,7 +9,7 @@ use me_physics::PhysicsWorld3D;
 
 #[cfg(feature = "physics-3d")]
 use crate::ParticleCollisionQuery3D;
-use crate::{EmitterInput3D, InvalidParticleFixedStep3D, ParticleModules3D, ParticleSimulation3D, ParticleSystem3D};
+use crate::{EmitterInput3D, InvalidParticleFixedStep3D, ParticleGpuJournal3D, ParticleModules3D, ParticleSimulation3D, ParticleSystem3D};
 use crate::simulation_3d::SyncMode;
 
 type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem3D, Option<&'static ParticleModules3D>, Option<&'static HierarchyOrder>, Option<&'static WorldTransform>)>;
@@ -28,19 +28,29 @@ struct StartupPlayback3D(HashMap<Entity, ParticlePlayback3D>);
 pub struct ParticleRuntime3D {
     simulation: ParticleSimulation3D,
     playback: HashMap<Entity, ParticlePlayback3D>,
+    gpu_journal: ParticleGpuJournal3D,
 }
 
 impl ParticleRuntime3D {
     pub fn simulation(&self) -> &ParticleSimulation3D { &self.simulation }
+    pub fn gpu_journal(&self) -> &ParticleGpuJournal3D { &self.gpu_journal }
+    pub fn gpu_journal_mut(&mut self) -> &mut ParticleGpuJournal3D { &mut self.gpu_journal }
 
     fn sync(&mut self, emitters: &EmitterQuery<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>, mode: SyncMode) {
-        self.simulation.sync(emitters.iter().map(|(entity, config, modules, order, transform)| (EmitterInput3D {
+        let fixed_dt = self.simulation.fixed_dt();
+        let all: Vec<_> = emitters.iter().map(|(entity, config, modules, order, transform)| (EmitterInput3D {
             key: entity.to_bits(),
             hierarchy_order: order.map_or(u32::MAX, |order| order.0),
             hierarchy_active: hierarchy.is_active(entity),
             config,
             world_transform: transform.map_or(Mat4::ZERO, WorldTransform::to_mat4),
-        }, modules)), mode);
+        }, modules)).collect();
+        self.gpu_journal.sync(&all, fixed_dt);
+        self.simulation.sync(all.into_iter().filter(|(input, _)| !self.gpu_journal.is_owned(input.key)), mode);
+    }
+
+    pub fn sync_owned_changes(&mut self, emitters: &EmitterQuery<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>) {
+        self.sync(emitters, hierarchy, SyncMode::Snapshot);
     }
 }
 
@@ -73,7 +83,7 @@ pub fn initialize_particle_simulation_3d(world: &mut World) -> Result<(), Invali
     let playback = world.remove_resource::<StartupPlayback3D>().unwrap_or_default().0;
     reset_particle_simulation_3d(world);
     let simulation = ParticleSimulation3D::new(world.resource::<Time>().fixed_step_seconds())?;
-    world.insert_resource(ParticleRuntime3D { simulation, playback });
+    world.insert_resource(ParticleRuntime3D { simulation, playback, gpu_journal: ParticleGpuJournal3D::default() });
     sync_particle_simulation_3d(world);
     Ok(())
 }
@@ -94,10 +104,18 @@ pub fn reset_particle_simulation_3d(world: &mut World) {
 /// Register after fixed scripts, physics writeback and scene transform propagation.
 pub fn particle_fixed_update_3d(mut runtime: ResMut<ParticleRuntime3D>, emitters: EmitterQuery, hierarchy: SceneHierarchy, #[cfg(feature = "physics-3d")] physics: Option<Res<PhysicsWorld3D>>) {
     runtime.sync(&emitters, &hierarchy, SyncMode::BeforeStep);
-    let ParticleRuntime3D { simulation, playback } = &mut *runtime;
-    for (entity, command) in playback.drain() { simulation.apply_playback(entity.to_bits(), command); }
+    let ParticleRuntime3D { simulation, playback, gpu_journal } = &mut *runtime;
+    for (entity, command) in playback.drain() {
+        let key = entity.to_bits();
+        if gpu_journal.is_owned(key) {
+            gpu_journal.apply_playback(key, command);
+        } else {
+            simulation.apply_playback(key, command);
+        }
+    }
     #[cfg(feature = "physics-3d")]
     simulation.step_with_collision(physics.as_deref().map(|physics| physics as &dyn ParticleCollisionQuery3D));
     #[cfg(not(feature = "physics-3d"))]
     simulation.step();
+    gpu_journal.record_step(simulation.fixed_step());
 }

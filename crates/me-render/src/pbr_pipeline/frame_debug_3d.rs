@@ -45,6 +45,8 @@ impl DebugPipeline {
             },
         }
     }
+
+    pub(crate) fn state(&self) -> DebugPipelineState { self.state }
 }
 
 pub struct DebugAttachment<'a, T> {

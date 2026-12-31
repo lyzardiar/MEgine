@@ -19,7 +19,7 @@ use me_ecs::Entity;
 use me_render::sprite_assets::SpriteReference;
 use me_scene::{SceneOp, TransactionBatch};
 use me_ui::{UiRect, UiTree};
-use me_vfx::{ParticleBlendMode, ParticleBurst, ParticlePlayback3D, ParticlePlaybackResult3D, ParticleRuntime3D, ParticleShape3D, ParticleSimulationSpace, ParticleSystem2D, ParticleSystem3D};
+use me_vfx::{ParticleBlendMode, ParticleBurst, ParticlePlayback3D, ParticlePlaybackResult3D, ParticleRuntime3D, ParticleShape3D, ParticleSimulationBackend3D, ParticleSimulationSpace, ParticleSystem2D, ParticleSystem3D};
 use std::{cell::{Cell, RefCell}, collections::BTreeMap};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
@@ -31,6 +31,7 @@ const MENU: &str = "Particle3DComponentMenu";
 const TEXTURE: &str = "Particle3DTexture";
 const MAX_ALIVE: &str = "Particle3DField_max_particles";
 const BLEND: &str = "Particle3DBlend";
+const BACKEND: &str = "Particle3DBackend";
 const SHAPE: &str = "Particle3DShape";
 const SPACE: &str = "Particle3DSpace";
 const PREVIEW: &str = "Particle3DPreviewKind";
@@ -38,6 +39,11 @@ const PLAY_RESTART: &str = "Particle3DPlayRestart";
 const PLAY_STOP: &str = "Particle3DPlayStop";
 const FOLDS: [&str; 5] = ["Component", "Main", "Emission", "OverLifetime", "Renderer"];
 const BLENDS: [ParticleBlendMode; 2] = [ParticleBlendMode::Alpha, ParticleBlendMode::Additive];
+const BACKENDS: [(ParticleSimulationBackend3D, &str); 3] = [
+    (ParticleSimulationBackend3D::Auto, "Auto"),
+    (ParticleSimulationBackend3D::Cpu, "CPU"),
+    (ParticleSimulationBackend3D::Gpu, "GPU"),
+];
 const SHAPES: [(ParticleShape3D, &str); 3] = [(ParticleShape3D::Point, "Point"), (ParticleShape3D::Sphere { radius: 0.5 }, "Sphere"),
     (ParticleShape3D::Box { half_extents: [0.5; 3] }, "Box")];
 const SPACES: [(ParticleSimulationSpace, &str); 2] = [(ParticleSimulationSpace::World, "World"), (ParticleSimulationSpace::Local, "Local")];
@@ -63,13 +69,14 @@ pub(crate) struct Inspector {
     curve_bounds: Cell<UiRect>,
     curve_scroll_max: Cell<f32>,
     pub(crate) texture_diagnostic: Option<(SpriteReference, Option<crate::canvas_preview::SpriteAssetProblem>)>,
+    pub(crate) backend_status: String,
 }
 
 impl Default for Inspector {
     fn default() -> Self {
         Self { folds: [true, true, true, false, true], module_folds: [false; 4], module_picker: None, module_draft: None, text: BTreeMap::new(), scrub: None, curve: None, issue: None,
             focus: None, order: RefCell::default(), reveal: Cell::default(), curve_reveal: Cell::default(), curve_scroll: Cell::default(), curve_bounds: Cell::default(),
-            curve_scroll_max: Cell::default(), texture_diagnostic: None }
+            curve_scroll_max: Cell::default(), texture_diagnostic: None, backend_status: "CPU · idle".into() }
     }
 }
 
@@ -218,6 +225,14 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
                 item_ex(format!("CanvasPick_{BLEND}_{index}"), None, label, "", true, current == blend)
             }).collect()
         }
+        BACKEND => {
+            let entity = state.inspected_entity()?;
+            let current = app.world.get::<ParticleSystem3D>(entity)?.simulation_backend;
+            let reason = crate::inspector_actions::components::edit_lock(state, entity);
+            BACKENDS.into_iter().enumerate().map(|(index, (backend, label))| {
+                item_ex(format!("CanvasPick_{BACKEND}_{index}"), None, label, reason, reason.is_empty(), current == backend)
+            }).collect()
+        }
         SHAPE | SPACE => {
             let entity = state.inspected_entity()?;
             let value = app.world.get::<ParticleSystem3D>(entity)?;
@@ -259,12 +274,15 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
         return true;
     }
     if let Some((picker, value)) = name.strip_prefix("CanvasPick_").and_then(|name| name.rsplit_once('_')) {
-        if !matches!(picker, TEXTURE | BLEND | PREVIEW | SHAPE | SPACE) { return false; }
+        if !matches!(picker, TEXTURE | BLEND | BACKEND | PREVIEW | SHAPE | SPACE) { return false; }
         if state.inspected_entity().is_some_and(|entity| writable(state, entity)) {
             match picker {
                 TEXTURE => choose_texture(value, state, app),
                 BLEND => if let Some(blend) = value.parse::<usize>().ok().and_then(|index| BLENDS.get(index)) {
                     change(state, app, "Set Particle Blend", |settings| settings.blend_mode = *blend);
+                },
+                BACKEND => if let Some(&(backend, _)) = value.parse::<usize>().ok().and_then(|index| BACKENDS.get(index)) {
+                    change(state, app, "Set Particle Simulation Backend", |settings| settings.simulation_backend = backend);
                 },
                 SHAPE => if let Ok(index) = value.parse::<usize>() && let Some(&(shape, _)) = SHAPES.get(index) {
                     change(state, app, "Set Particle Shape", |settings| if shape_index(settings.shape) != index { settings.shape = shape; });
@@ -306,7 +324,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
         return true;
     }
     match name {
-        MENU | TEXTURE | BLEND | SHAPE | SPACE => open_picker(state, name),
+        MENU | TEXTURE | BLEND | BACKEND | SHAPE | SPACE => open_picker(state, name),
         PREVIEW if dual(app, entity) => open_picker(state, name),
         _ => match command {
             "Reset" | "Remove" => {
