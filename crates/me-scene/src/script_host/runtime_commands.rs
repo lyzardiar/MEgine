@@ -24,6 +24,9 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
         }
         CollisionMask3D(mask) => physics_3d::set_mask(world, entity, mask),
         MoveCharacter3D(displacement) => { me_physics::move_character_3d(world, entity, me_base::Vec3::from_array(displacement)); }
+        EnableRagdoll3D => super::ragdoll_3d::enable(world, entity),
+        DisableRagdoll3D { blend_duration } => super::ragdoll_3d::disable(world, entity, blend_duration),
+        ApplyRagdollImpulse3D { bone, impulse, world_point } => super::ragdoll_3d::apply_impulse(world, entity, bone, impulse, world_point),
         Joint3D(command) => joints_3d::apply(world, entity, command),
         BodyVelocity2D(velocity) => {
             if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_velocity(entity, Vec2::from_array(velocity)); }

@@ -26,6 +26,7 @@ pub mod joints2d;
 pub mod joints2d_math;
 pub mod joints3d;
 pub mod ragdoll3d;
+mod ragdoll3d_math;
 #[cfg(feature = "physics-3d")]
 mod ragdoll3d_runtime;
 pub mod spherical_joint3d;

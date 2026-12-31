@@ -236,6 +236,7 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         particle_system_3d: world.get::<SerializedParticleSystem3D>(e).cloned(),
         particle_modules_3d: world.get::<me_vfx::SerializedParticleModules3D>(e).cloned(),
         rig_3d: world.get::<crate::SerializedRig3D>(e).cloned(),
+        ragdoll_3d: super::ragdoll_3d::capture(world, e),
         ui_slider: world.get::<UiSlider>(e).cloned().map(|slider| slider.map_bindings(control_binding)),
         ui_toggle: world.get::<UiToggle>(e).cloned().map(|toggle| toggle.map_bindings(control_binding)),
         ui_toggle_group: world.get::<UiToggleGroup>(e).copied(),

@@ -734,6 +734,17 @@
             hasCharacterController3D: read("hasCharacterController3D"),
             hasNativeComponent: (target, kind) => call(token, "hasNativeComponent", target, kind),
             moveCharacter3D: write("moveCharacter3D"),
+            enableRagdoll: (target = entity) => call(token, "enableRagdoll", target, true),
+            disableRagdoll(...args) {
+                const scoped = entity !== undefined && (args.length === 0 || args[0] === null || typeof args[0] === "number");
+                const [target, blendDuration] = scoped ? [entity, args[0]] : [args[0] ?? entity, args[1]];
+                call(token, "disableRagdoll", target, blendDuration === undefined ? null : blendDuration);
+            },
+            applyRagdollImpulse(...args) {
+                const scoped = entity !== undefined && (typeof args[0] === "string" || typeof args[0] === "number");
+                const [target, bone, impulse, worldPoint] = scoped ? [entity, ...args] : args;
+                call(token, "applyRagdollImpulse", target, { bone, impulse, worldPoint: worldPoint ?? null });
+            },
             getCharacterMovement3D(target = entity) {
                 const result = call(token, "getCharacterMovement3D", target);
                 if (result === null) return null;

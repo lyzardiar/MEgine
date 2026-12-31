@@ -308,6 +308,15 @@ impl TransactionLog {
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
                 }
+                SceneOp::SetRagdoll3D { entity_bits, ragdoll } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || !crate::format::authored_scene_entity(world, entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let previous = world.get::<crate::Ragdoll3D>(entity);
+                        mutations += usize::from(ragdoll_3d::changed(previous, ragdoll.as_deref())?);
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
                 SceneOp::SetNavMeshObstacle3D { entity_bits, obstacle } => {
                     let result = entity_from_bits(*entity_bits).and_then(|entity| {
                         if despawned.contains(&entity) || !crate::format::authored_scene_entity(world, entity) { return Err(TxError::UnknownEntity(*entity_bits)); }

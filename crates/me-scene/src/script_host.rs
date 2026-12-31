@@ -22,6 +22,7 @@ mod drag_drop;
 mod physics_2d_queries;
 mod physics_3d;
 mod joints_3d;
+mod ragdoll_3d;
 mod native_components;
 pub use native_components::has_script_component;
 mod runtime_commands;
