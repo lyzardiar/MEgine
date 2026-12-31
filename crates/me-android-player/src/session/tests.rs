@@ -112,7 +112,7 @@ fn packaged_ragdoll_assembles_at_startup_and_drives_skin_on_fixed_steps() {
     use me_asset::gltf_skin::{CookedGltfModel, CookedJoint, CookedJointPose, CookedSkin, PrecompiledGltfModel, SkinVertexData};
     use me_base::{CookedMesh, CookedVertex, Mat4};
     use me_physics::RagdollMode;
-    use me_scene::{Ragdoll3D, RagdollRuntime3D, SkinnedMesh3D};
+    use me_scene::{Ragdoll3D, RagdollRuntime3D, SerializedSkinnedMesh3D};
 
     let model_path = "assets/Actor.glb";
     let joints = [("pelvis", None, Vec3::ZERO), ("spine", Some(0), Vec3::Y)].into_iter().map(|(name, parent, offset)| CookedJoint {
@@ -128,8 +128,9 @@ fn packaged_ragdoll_assembles_at_startup_and_drives_skin_on_fixed_steps() {
     let model = CookedGltfModel { material: Default::default(), materials: Vec::new(), sections: Vec::new(), mesh, skin: Some(Ok(skin)), warnings: Vec::new() };
     let mut authored = World::new();
     authored.spawn((SceneName("Actor".into()), LocalTransform::from_translation(Vec3::Y * 2.0),
-        SkinnedMesh3D { model_path: model_path.into(), ..Default::default() }, Ragdoll3D { start_as_ragdoll: true, ..Default::default() }));
-    let snapshot = me_scene::capture_scene_snapshot(&mut authored, "Ragdoll");
+        Ragdoll3D { start_as_ragdoll: true, ..Default::default() }));
+    let mut snapshot = me_scene::capture_scene_snapshot(&mut authored, "Ragdoll");
+    snapshot.entities[0].skinned_mesh_3d = Some(SerializedSkinnedMesh3D { model_path: model_path.into(), ..Default::default() });
     let mount = Arc::new(MemoryMount::new());
     mount.insert(SCENE, me_scene::format::encode_scene_bin(&snapshot).unwrap()).unwrap();
     mount.insert(model_path, PrecompiledGltfModel::encode_bin(model).unwrap()).unwrap();
