@@ -20,7 +20,11 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, disable_timestamp_query: true, ..Default::default() }).unwrap();
+        // Keep independent renderers, but avoid creating a Vulkan device per concurrent fixture.
+        static DEVICE: std::sync::OnceLock<Arc<GpuDevice>> = std::sync::OnceLock::new();
+        let gpu = DEVICE.get_or_init(|| {
+            GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, disable_timestamp_query: true, ..Default::default() }).unwrap()
+        }).clone();
         let mut renderer = SceneRenderer::new(gpu.clone(), FORMAT);
         let mut app = me_app::App::new();
         app.add_plugin(me_app::CorePlugin).add_plugin(crate::RenderPlugin);
