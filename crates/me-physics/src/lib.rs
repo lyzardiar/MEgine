@@ -26,9 +26,11 @@ mod events3d;
 pub mod joint_binding;
 pub mod relative_joint2d;
 pub mod joints2d;
+pub mod joints2d_extended;
 #[cfg(feature = "physics-2d")]
 pub mod joints2d_math;
 pub mod joints3d;
+pub mod joints3d_extended;
 pub mod ragdoll3d;
 mod ragdoll3d_math;
 #[cfg(feature = "physics-3d")]
@@ -75,8 +77,12 @@ pub use stub3d::*;
 mod world2d_tests;
 #[cfg(all(test, feature = "physics-2d"))]
 mod joints2d_tests;
+#[cfg(all(test, feature = "physics-2d"))]
+mod joints2d_extended_tests;
 #[cfg(all(test, feature = "physics-3d"))]
 mod joints3d_tests;
+#[cfg(all(test, feature = "physics-3d"))]
+mod joints3d_extended_tests;
 #[cfg(all(test, feature = "physics-3d"))]
 mod ragdoll3d_tests;
 #[cfg(all(test, feature = "physics-2d"))]
@@ -102,15 +108,15 @@ pub use components3d::{BodyKind, Collider3D, ColliderMaterial3D, PhysicsCombine3
 pub use composite2d::{CompositeCollider2D, CompositeMember2D};
 pub use events2d::{CollisionEvent2D, PhysicsEvent2D, PhysicsEventKind, PhysicsEvents2D, TriggerEvent2D};
 pub use events3d::{CollisionEvent3D, PhysicsEvent3D, PhysicsEvents3D, TriggerEvent3D};
-pub use joint_binding::{RuntimeBodyBinding, SerializedBodyBinding};
+pub use joint_binding::{JointSpringModel, RuntimeBodyBinding, SerializedBodyBinding};
 pub use relative_joint2d::{RelativeBodyBinding2D, RelativeJoint2D, RelativeJointPose2D, RelativeJointSceneFilter2D,
     capture_relative_joint_offset_2d, wrap_relative_joint_angle_2d};
 #[cfg(feature = "physics-2d")]
 pub use world2d::{RelativeJointBindingIssue2D, RelativeJointBodySample2D, RelativeJointDiagnostic2D, RelativeJointReport2D, RelativeJointStatus2D};
-pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointMotor2D};
+pub use joints2d::{DistanceJoint2D, FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointLinearLimits2D, JointLinearMotor2D, JointMotor2D, PrismaticJoint2D, SpringJoint2D};
 #[cfg(feature = "physics-2d")]
 pub use joints2d_math::{EffectiveJointGizmo2D, effective_joint_gizmo_2d, effective_runtime_joint_gizmo_2d, joint_anchor_local_to_world_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
-pub use joints3d::{FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, JointMotor3D, SerializedFixedJoint3D, SerializedHingeJoint3D};
+pub use joints3d::{DistanceJoint3D, FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, JointLinearLimits3D, JointLinearMotor3D, JointMotor3D, PrismaticJoint3D, SerializedDistanceJoint3D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedPrismaticJoint3D, SerializedSpringJoint3D, SpringJoint3D};
 pub use ragdoll3d::{
     RagdollBoneDef, RagdollBonePose, RagdollBoneShape, RagdollBoneSource, RagdollBoneVelocity,
     RagdollBuildConfig, RagdollBuildError, RagdollDefinition, RagdollHandle, RagdollJointDef,
@@ -207,8 +213,14 @@ impl Plugin for PhysicsPlugin {
                 .register_type::<RigidBody3D>()
                 .register_type::<FixedJoint3D>()
                 .register_type::<HingeJoint3D>()
+                .register_type::<DistanceJoint3D>()
+                .register_type::<SpringJoint3D>()
+                .register_type::<PrismaticJoint3D>()
                 .register_type::<JointAngleLimits3D>()
+                .register_type::<JointLinearLimits3D>()
                 .register_type::<JointMotor3D>()
+                .register_type::<JointLinearMotor3D>()
+                .register_type::<JointSpringModel>()
                 .register_type::<ConeTwistLimits3D>();
         }
         #[cfg(feature = "physics-2d")]

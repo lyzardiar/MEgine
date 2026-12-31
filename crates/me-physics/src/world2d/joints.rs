@@ -1,9 +1,13 @@
 use super::PhysicsWorld2D;
 use crate::{
-    EffectiveJointGizmo2D, FixedJoint2D, HingeJoint2D, JointKind2D, RuntimeBodyBinding,
-    PhysicsEvents2D, RigidBody2D,
+    DistanceJoint2D, EffectiveJointGizmo2D, FixedJoint2D, HingeJoint2D, JointKind2D,
+    PhysicsEvents2D, PrismaticJoint2D, RigidBody2D, RuntimeBodyBinding, SpringJoint2D,
     events2d::{ColliderPair, SolidEntityPair, order_key, solid_entity_pair},
-    joints2d_math::{JointGeometry, JointSettings, effective_limits, effective_motor, wrap_joint_angle_2d},
+    joints2d_math::{
+        JointGeometry, JointSettings, effective_distance_2d, effective_limits,
+        effective_linear_limits, effective_linear_motor, effective_motor,
+        effective_spring_damping, effective_spring_stiffness, wrap_joint_angle_2d,
+    },
     transforms2d::{HierarchyTransform, TransformFrame, hierarchy_transform},
 };
 use me_ecs::{Component, Entity, HierarchyOrder, LocalTransform, Or, With, World};
@@ -11,6 +15,14 @@ use rapier2d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 type JointOwner = (Entity, JointKind2D);
+
+const ALL_JOINT_KINDS: [JointKind2D; 5] = [
+    JointKind2D::Fixed,
+    JointKind2D::Hinge,
+    JointKind2D::Distance,
+    JointKind2D::Spring,
+    JointKind2D::Prismatic,
+];
 
 #[derive(Clone, Copy)]
 pub(super) struct PendingJoint {
@@ -36,6 +48,9 @@ enum JointDiagnostic {
     InvalidJointPose2D,
     InvalidJointAnchor2D,
     InvalidJointReferenceAngle2D,
+    InvalidJointAxis2D,
+    InvalidJointDistance2D,
+    InvalidJointSpring2D,
     InvalidJointLimits2D,
     InvalidJointMotor2D,
 }
@@ -65,6 +80,18 @@ impl PhysicsWorld2D {
         self.joint_handle((entity, JointKind2D::Hinge))
     }
 
+    pub fn distance_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> {
+        self.joint_handle((entity, JointKind2D::Distance))
+    }
+
+    pub fn spring_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> {
+        self.joint_handle((entity, JointKind2D::Spring))
+    }
+
+    pub fn prismatic_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> {
+        self.joint_handle((entity, JointKind2D::Prismatic))
+    }
+
     pub fn hinge_angle_deg(&self, entity: Entity) -> Option<f32> {
         let joint = self.impulse_joint_set.get(self.hinge_joint_handle(entity)?)?;
         let frame_b = *self.rigid_body_set.get(joint.body1())?.position() * joint.data.local_frame1;
@@ -77,6 +104,33 @@ impl PhysicsWorld2D {
         let a = self.rigid_body_set.get(joint.body2())?.angvel();
         let b = self.rigid_body_set.get(joint.body1())?.angvel();
         Some((a - b).to_degrees())
+    }
+
+    pub fn joint_distance(&self, entity: Entity, kind: JointKind2D) -> Option<f32> {
+        let joint = self.impulse_joint_set.get(self.joint_handle((entity, kind))?)?;
+        let frame_b = *self.rigid_body_set.get(joint.body1())?.position() * joint.data.local_frame1;
+        let frame_a = *self.rigid_body_set.get(joint.body2())?.position() * joint.data.local_frame2;
+        Some((frame_a.translation - frame_b.translation).length())
+    }
+
+    pub fn prismatic_position(&self, entity: Entity) -> Option<f32> {
+        let joint = self.impulse_joint_set.get(self.prismatic_joint_handle(entity)?)?;
+        let frame_b = *self.rigid_body_set.get(joint.body1())?.position() * joint.data.local_frame1;
+        let frame_a = *self.rigid_body_set.get(joint.body2())?.position() * joint.data.local_frame2;
+        let axis_b = frame_b.rotation * Vector::X;
+        Some((frame_a.translation - frame_b.translation).dot(axis_b))
+    }
+
+    pub fn prismatic_speed(&self, entity: Entity) -> Option<f32> {
+        let joint = self.impulse_joint_set.get(self.prismatic_joint_handle(entity)?)?;
+        let body_b = self.rigid_body_set.get(joint.body1())?;
+        let body_a = self.rigid_body_set.get(joint.body2())?;
+        let frame_b = *body_b.position() * joint.data.local_frame1;
+        let frame_a = *body_a.position() * joint.data.local_frame2;
+        let axis_b = frame_b.rotation * Vector::X;
+        let vel_a = body_a.velocity_at_point(frame_a.translation);
+        let vel_b = body_b.velocity_at_point(frame_b.translation);
+        Some((vel_a - vel_b).dot(axis_b))
     }
 
     pub(crate) fn joint_gizmo(&self, owner: Entity, kind: JointKind2D) -> Option<EffectiveJointGizmo2D> {
@@ -94,12 +148,20 @@ impl PhysicsWorld2D {
 
     /// Resolve desired joints and drop invalid edges before any attached body can be removed.
     pub(super) fn prepare_joints(&mut self, world: &mut World, hierarchy: &mut HashMap<Entity, HierarchyTransform>) -> Vec<PendingJoint> {
-        if !has_joint::<FixedJoint2D>(world) && !has_joint::<HingeJoint2D>(world)
-            && self.joints.entity_to_joints.is_empty() && self.joints.diagnostics.is_empty()
+        if !has_joint::<FixedJoint2D>(world)
+            && !has_joint::<HingeJoint2D>(world)
+            && !has_joint::<DistanceJoint2D>(world)
+            && !has_joint::<SpringJoint2D>(world)
+            && !has_joint::<PrismaticJoint2D>(world)
+            && self.joints.entity_to_joints.is_empty()
+            && self.joints.diagnostics.is_empty()
         {
             return Vec::new();
         }
-        let mut query = world.query_filtered::<(Entity, Option<&HierarchyOrder>), Or<(With<FixedJoint2D>, With<HingeJoint2D>)>>();
+        let mut query = world.query_filtered::<
+            (Entity, Option<&HierarchyOrder>),
+            Or<(With<FixedJoint2D>, With<HingeJoint2D>, With<DistanceJoint2D>, With<SpringJoint2D>, With<PrismaticJoint2D>)>,
+        >();
         let mut owners: Vec<_> = query.iter(world).map(|(entity, order)| (order.map_or(u32::MAX, |order| order.0), entity)).collect();
         me_base::sort::sort_by_key(&mut owners, |&(order, entity)| (order, entity.to_bits()));
 
@@ -107,7 +169,7 @@ impl PhysicsWorld2D {
         let mut pending = Vec::new();
         let mut retained = HashSet::new();
         for (_, entity) in owners {
-            for kind in [JointKind2D::Fixed, JointKind2D::Hinge] {
+            for kind in ALL_JOINT_KINDS {
                 let owner = (entity, kind);
                 let mut warn = |code| {
                     if self.joints.diagnostics.insert((owner, code)) && !previous_diagnostics.contains(&(owner, code)) {
@@ -129,7 +191,7 @@ impl PhysicsWorld2D {
                     }) && self.impulse_joint_set.get(binding.handle).is_some()
                 });
                 let locked = keep.and_then(|binding| binding.joint.geometry.alignment);
-                let Some(geometry) = JointGeometry::new(settings.base, kind, frames[0], Some(frames[1]), locked) else {
+                let Some(geometry) = JointGeometry::new(settings, frames[0], Some(frames[1]), locked) else {
                     warn(JointDiagnostic::InvalidJointAnchor2D);
                     continue;
                 };
@@ -167,6 +229,7 @@ impl PhysicsWorld2D {
                     // Keep the exact applied offsets for the runtime gizmo and the new auto-lock state.
                     binding.joint.geometry.alignment = next.geometry.alignment;
                     binding.joint.settings.base.auto_configure_connected_anchor = next.settings.base.auto_configure_connected_anchor;
+                    binding.joint.settings.auto_configure_distance = next.settings.auto_configure_distance;
                 }
             } else {
                 let handle = self.impulse_joint_set.insert(b, a, data, true);
@@ -231,6 +294,9 @@ fn resolve_joint(
         match kind {
             JointKind2D::Fixed => world.get_mut::<FixedJoint2D>(owner).unwrap().connected_body = missing,
             JointKind2D::Hinge => world.get_mut::<HingeJoint2D>(owner).unwrap().connected_body = missing,
+            JointKind2D::Distance => world.get_mut::<DistanceJoint2D>(owner).unwrap().connected_body = missing,
+            JointKind2D::Spring => world.get_mut::<SpringJoint2D>(owner).unwrap().connected_body = missing,
+            JointKind2D::Prismatic => world.get_mut::<PrismaticJoint2D>(owner).unwrap().connected_body = missing,
         }
         warn(JointConnectedBodyMissing);
         return None;
@@ -249,7 +315,25 @@ fn resolve_joint(
     let frames = [frame(owner)?, frame(target)?];
     let base = settings.base;
     if base.local_anchor_a.into_iter().chain(base.local_anchor_b).any(|value| !value.is_finite()) { warn(InvalidJointAnchor2D); }
-    if !base.reference_angle_deg.is_finite() { warn(InvalidJointReferenceAngle2D); }
+    if matches!(kind, JointKind2D::Fixed | JointKind2D::Hinge | JointKind2D::Prismatic) && !base.reference_angle_deg.is_finite() {
+        warn(InvalidJointReferenceAngle2D);
+    }
+    if kind == JointKind2D::Prismatic {
+        let axis = me_base::Vec2::from_array(settings.local_axis);
+        if !axis.is_finite() || axis.length_squared() <= 1e-12 { warn(InvalidJointAxis2D); }
+    }
+    if let Some(distance) = settings.target_distance {
+        if !distance.is_finite() || distance < 0.0 { warn(InvalidJointDistance2D); }
+        settings.target_distance = Some(effective_distance_2d(distance));
+    }
+    if let Some(mut spring) = settings.spring {
+        if !spring.stiffness.is_finite() || spring.stiffness < 0.0 || !spring.damping.is_finite() || spring.damping < 0.0 {
+            warn(InvalidJointSpring2D);
+        }
+        spring.stiffness = effective_spring_stiffness(spring.stiffness);
+        spring.damping = effective_spring_damping(spring.damping);
+        settings.spring = Some(spring);
+    }
     if let Some(limits) = settings.limits {
         if !limits.min_angle_deg.is_finite() || !limits.max_angle_deg.is_finite() { warn(InvalidJointLimits2D); }
         settings.limits = Some(effective_limits(limits));
@@ -258,12 +342,28 @@ fn resolve_joint(
         if !motor.max_torque.is_finite() || !motor.target_speed_deg.is_finite() { warn(InvalidJointMotor2D); }
         settings.motor = Some(effective_motor(motor));
     }
+    if let Some(limits) = settings.linear_limits {
+        if !limits.min_distance.is_finite() || !limits.max_distance.is_finite() { warn(InvalidJointLimits2D); }
+        settings.linear_limits = Some(effective_linear_limits(limits));
+    }
+    if let Some(motor) = settings.linear_motor {
+        if !motor.max_force.is_finite() || !motor.target_speed.is_finite() { warn(InvalidJointMotor2D); }
+        settings.linear_motor = Some(effective_linear_motor(motor));
+    }
     Some((target, settings, frames))
 }
 
 fn joint_data(settings: JointSettings, geometry: JointGeometry, kind: JointKind2D) -> GenericJoint {
-    let mut data: GenericJoint = match kind {
-        JointKind2D::Fixed => FixedJointBuilder::new().into(),
+    let collide = settings.base.collide_connected;
+    // Rapier measures frame2 (host A) relative to frame1 (connected B).
+    match kind {
+        JointKind2D::Fixed => {
+            let mut data: GenericJoint = FixedJointBuilder::new().into();
+            data.local_frame1 = Pose::new(geometry.scaled_anchor_b, geometry.frame1_angle);
+            data.local_frame2 = Pose::new(geometry.scaled_anchor_a, geometry.frame2_angle);
+            data.set_contacts_enabled(collide);
+            data
+        }
         JointKind2D::Hinge => {
             let mut hinge = RevoluteJointBuilder::new();
             if let Some(limits) = settings.limits {
@@ -272,14 +372,75 @@ fn joint_data(settings: JointSettings, geometry: JointGeometry, kind: JointKind2
             if let Some(motor) = settings.motor {
                 hinge = hinge.motor_model(MotorModel::ForceBased).motor_velocity(motor.target_speed_deg.to_radians(), 1.0).motor_max_force(motor.max_torque);
             }
-            hinge.into()
+            let mut data: GenericJoint = hinge.into();
+            data.local_frame1 = Pose::new(geometry.scaled_anchor_b, geometry.frame1_angle);
+            data.local_frame2 = Pose::new(geometry.scaled_anchor_a, geometry.frame2_angle);
+            data.set_contacts_enabled(collide);
+            data
         }
-    };
-    // Rapier measures frame2 (host A) relative to frame1 (connected B).
-    data.local_frame1 = Pose::new(geometry.scaled_anchor_b, wrap_joint_angle_2d(geometry.reference_angle_deg.to_radians()));
-    data.local_frame2 = Pose::new(geometry.scaled_anchor_a, 0.0);
-    data.set_contacts_enabled(settings.base.collide_connected);
-    data
+        JointKind2D::Distance => {
+            let d = geometry.target_distance.unwrap_or(1.0).max(0.0);
+            if d <= 1e-5 {
+                GenericJointBuilder::new(JointAxesMask::LIN_AXES)
+                    .local_anchor1(geometry.scaled_anchor_b)
+                    .local_anchor2(geometry.scaled_anchor_a)
+                    .contacts_enabled(collide)
+                    .build()
+            } else if settings.max_distance_only {
+                RopeJointBuilder::new(d)
+                    .local_anchor1(geometry.scaled_anchor_b)
+                    .local_anchor2(geometry.scaled_anchor_a)
+                    .contacts_enabled(collide)
+                    .build()
+                    .into()
+            } else {
+                GenericJointBuilder::new(JointAxesMask::empty())
+                    .coupled_axes(JointAxesMask::LIN_AXES)
+                    .motor_model(JointAxis::LinX, MotorModel::AccelerationBased)
+                    .motor_position(JointAxis::LinX, d, 1.0e6, 1.0e4)
+                    .motor_max_force(JointAxis::LinX, f32::MAX)
+                    .local_anchor1(geometry.scaled_anchor_b)
+                    .local_anchor2(geometry.scaled_anchor_a)
+                    .contacts_enabled(collide)
+                    .build()
+            }
+        }
+        JointKind2D::Spring => {
+            let rest = geometry.target_distance.unwrap_or(1.0).max(0.0);
+            let spring = settings.spring.expect("spring settings present for SpringJoint2D");
+            if spring.stiffness <= 0.0 && spring.damping <= 0.0 {
+                GenericJointBuilder::new(JointAxesMask::empty())
+                    .local_anchor1(geometry.scaled_anchor_b)
+                    .local_anchor2(geometry.scaled_anchor_a)
+                    .contacts_enabled(collide)
+                    .build()
+            } else {
+                SpringJointBuilder::new(rest, spring.stiffness, spring.damping)
+                    .spring_model(spring.model.to_rapier_2d())
+                    .local_anchor1(geometry.scaled_anchor_b)
+                    .local_anchor2(geometry.scaled_anchor_a)
+                    .contacts_enabled(collide)
+                    .build()
+                    .into()
+            }
+        }
+        JointKind2D::Prismatic => {
+            let mut builder = GenericJointBuilder::new(JointAxesMask::LOCKED_PRISMATIC_AXES)
+                .local_frame1(Pose::new(geometry.scaled_anchor_b, geometry.frame1_angle))
+                .local_frame2(Pose::new(geometry.scaled_anchor_a, geometry.frame2_angle))
+                .contacts_enabled(collide);
+            if let Some(limits) = settings.linear_limits {
+                builder = builder.limits(JointAxis::LinX, [limits.min_distance, limits.max_distance]);
+            }
+            if let Some(motor) = settings.linear_motor.filter(|m| m.max_force > 0.0) {
+                builder = builder
+                    .motor_model(JointAxis::LinX, MotorModel::ForceBased)
+                    .motor_velocity(JointAxis::LinX, motor.target_speed, 1.0e6)
+                    .motor_max_force(JointAxis::LinX, motor.max_force);
+            }
+            builder.build()
+        }
+    }
 }
 
 fn joint_data_changed(previous: &GenericJoint, next: &GenericJoint) -> bool {
@@ -288,8 +449,25 @@ fn joint_data_changed(previous: &GenericJoint, next: &GenericJoint) -> bool {
     let frames_differ = [previous.local_frame1, previous.local_frame2].into_iter().zip([next.local_frame1, next.local_frame2]).any(|(a, b)| {
         (a.translation - b.translation).abs().max_element() > EPSILON || (a.rotation.inverse() * b.rotation).angle().abs() > EPSILON
     });
+    let axis_changed = |axis: JointAxis| {
+        let limits_differ = previous.limits(axis).zip(next.limits(axis))
+            .is_some_and(|(a, b)| differs(a.min, b.min) || differs(a.max, b.max));
+        let motor_differ = previous.motor(axis).zip(next.motor(axis)).is_some_and(|(a, b)| {
+            differs(a.target_pos, b.target_pos)
+                || differs(a.target_vel, b.target_vel)
+                || differs(a.stiffness, b.stiffness)
+                || differs(a.damping, b.damping)
+                || differs(a.max_force, b.max_force)
+                || a.model != b.model
+        });
+        limits_differ || motor_differ
+    };
     previous.contacts_enabled() != next.contacts_enabled()
-        || previous.limit_axes != next.limit_axes || previous.motor_axes != next.motor_axes || frames_differ
-        || previous.limits(JointAxis::AngX).zip(next.limits(JointAxis::AngX)).is_some_and(|(a, b)| differs(a.min, b.min) || differs(a.max, b.max))
-        || previous.motor(JointAxis::AngX).zip(next.motor(JointAxis::AngX)).is_some_and(|(a, b)| differs(a.target_vel, b.target_vel) || differs(a.max_force, b.max_force))
+        || previous.locked_axes != next.locked_axes
+        || previous.coupled_axes != next.coupled_axes
+        || previous.limit_axes != next.limit_axes
+        || previous.motor_axes != next.motor_axes
+        || frames_differ
+        || axis_changed(JointAxis::AngX)
+        || axis_changed(JointAxis::LinX)
 }

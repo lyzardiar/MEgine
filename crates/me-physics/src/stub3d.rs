@@ -1,6 +1,10 @@
 //! Lightweight no-op 3D physics stubs compiled when feature `physics-3d` is disabled.
 
-use crate::{CharacterMovement3D, Collider3D, ColliderShape3D, JointAngleLimits3D, JointKind3D, PhysicsOverlapHit3D, PhysicsSettings3D, PhysicsShapeCastHit3D};
+use crate::{
+    CharacterMovement3D, Collider3D, ColliderShape3D, JointAngleLimits3D, JointKind3D,
+    PhysicsOverlapHit3D, PhysicsSettings3D, PhysicsShapeCastHit3D,
+    joints3d::JointLinearLimits3D,
+};
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, Resource, World, bevy_ecs};
 
@@ -61,6 +65,9 @@ pub struct EffectiveJointGizmo3D {
     pub reference_rotation: [f32; 4],
     pub reference_angle_deg: f32,
     pub limits: Option<JointAngleLimits3D>,
+    pub linear_limits: Option<JointLinearLimits3D>,
+    pub target_distance: Option<f32>,
+    pub max_distance_only: bool,
 }
 
 pub fn effective_joint_gizmo_3d(_world: &World, _owner: Entity, _kind: JointKind3D) -> Option<EffectiveJointGizmo3D> {
@@ -110,6 +117,12 @@ impl PhysicsWorld3D {
     pub fn hinge_joint_handle(&self, _: Entity) -> Option<()> { None }
     pub fn hinge_angle_deg(&self, _: Entity) -> Option<f32> { None }
     pub fn hinge_angular_speed_deg(&self, _: Entity) -> Option<f32> { None }
+    pub fn distance_joint_handle(&self, _: Entity) -> Option<()> { None }
+    pub fn spring_joint_handle(&self, _: Entity) -> Option<()> { None }
+    pub fn prismatic_joint_handle(&self, _: Entity) -> Option<()> { None }
+    pub fn joint_distance(&self, _: Entity, _: JointKind3D) -> Option<f32> { None }
+    pub fn prismatic_position(&self, _: Entity) -> Option<f32> { None }
+    pub fn prismatic_speed(&self, _: Entity) -> Option<f32> { None }
     pub fn create_ragdoll(&mut self, _: crate::RagdollDefinition) -> Result<crate::RagdollHandle, crate::RagdollBuildError> { Err(crate::RagdollBuildError::UnknownRagdoll) }
     pub fn remove_ragdoll(&mut self, _: crate::RagdollHandle) -> bool { false }
     pub fn ragdoll_mode(&self, _: crate::RagdollHandle) -> Option<crate::RagdollMode> { None }

@@ -1,7 +1,10 @@
 //! Authoring components and stable entity references for 2D joints.
 
 use crate::RigidBody2D;
-pub use crate::joint_binding::{RuntimeBodyBinding, SerializedBodyBinding};
+pub use crate::joint_binding::{JointSpringModel, RuntimeBodyBinding, SerializedBodyBinding};
+pub use crate::joints2d_extended::{
+    DistanceJoint2D, JointLinearLimits2D, JointLinearMotor2D, PrismaticJoint2D, SpringJoint2D,
+};
 use me_ecs::{Component, LocalTransform, WorldTransform, bevy_ecs};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -10,6 +13,9 @@ use serde::{Deserialize, Serialize};
 pub enum JointKind2D {
     Fixed,
     Hinge,
+    Distance,
+    Spring,
+    Prismatic,
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

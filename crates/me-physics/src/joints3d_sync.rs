@@ -2,6 +2,7 @@
 
 use crate::{EffectiveJointGizmo3D, FixedJoint3D, HingeJoint3D, JointKind3D, PhysicsWorld3D, RigidBody3D, RuntimeBodyBinding,
     compute_hinge_angle_rad_3d, events2d::order_key, events3d::{SolidEntityPair3D, Transition, solid_pair_3d},
+    joints3d::{DistanceJoint3D, JointSpringModel, PrismaticJoint3D, SpringJoint3D},
     joints3d_math::{JointDiagnosticKind3D, JointGeometry3D, JointOwner3D, JointSettings3D, live_frame},
     transforms3d::{TransformFrame3D, pose_changed}};
 use me_base::Vec3;
@@ -10,6 +11,13 @@ use rapier3d::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const DEFAULT_VELOCITY_MOTOR_FACTOR: f32 = 1.0e6;
+const ALL_JOINT_KINDS_3D: [JointKind3D; 5] = [
+    JointKind3D::Fixed,
+    JointKind3D::Hinge,
+    JointKind3D::Distance,
+    JointKind3D::Spring,
+    JointKind3D::Prismatic,
+];
 
 pub(crate) struct PendingJoint3D {
     owner: JointOwner3D,
@@ -38,6 +46,37 @@ impl PhysicsWorld3D {
     pub fn fixed_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> { self.joint_handle((entity, JointKind3D::Fixed)) }
 
     pub fn hinge_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> { self.joint_handle((entity, JointKind3D::Hinge)) }
+
+    pub fn distance_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> { self.joint_handle((entity, JointKind3D::Distance)) }
+
+    pub fn spring_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> { self.joint_handle((entity, JointKind3D::Spring)) }
+
+    pub fn prismatic_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> { self.joint_handle((entity, JointKind3D::Prismatic)) }
+
+    pub fn joint_distance(&self, entity: Entity, kind: JointKind3D) -> Option<f32> {
+        let joint = self.impulse_joint_set.get(self.joint_handle((entity, kind))?)?;
+        let b = *self.rigid_body_set.get(joint.body1())?.position() * joint.data.local_frame1;
+        let a = *self.rigid_body_set.get(joint.body2())?.position() * joint.data.local_frame2;
+        Some((a.translation - b.translation).length())
+    }
+
+    pub fn prismatic_position(&self, entity: Entity) -> Option<f32> {
+        let joint = self.impulse_joint_set.get(self.prismatic_joint_handle(entity)?)?;
+        let b = *self.rigid_body_set.get(joint.body1())?.position() * joint.data.local_frame1;
+        let a = *self.rigid_body_set.get(joint.body2())?.position() * joint.data.local_frame2;
+        Some((a.translation - b.translation).dot(b.rotation * Vec3::X))
+    }
+
+    pub fn prismatic_speed(&self, entity: Entity) -> Option<f32> {
+        let joint = self.impulse_joint_set.get(self.prismatic_joint_handle(entity)?)?;
+        let b = self.rigid_body_set.get(joint.body1())?;
+        let a = self.rigid_body_set.get(joint.body2())?;
+        let world_b = *b.position() * joint.data.local_frame1;
+        let world_a = *a.position() * joint.data.local_frame2;
+        let v_a = a.velocity_at_point(world_a.translation);
+        let v_b = b.velocity_at_point(world_b.translation);
+        Some((v_a - v_b).dot(world_b.rotation * Vec3::X))
+    }
 
     pub fn hinge_angle_deg(&self, entity: Entity) -> Option<f32> {
         let joint = self.impulse_joint_set.get(self.hinge_joint_handle(entity)?)?;
@@ -69,14 +108,15 @@ impl PhysicsWorld3D {
 
     /// Drop invalid joints before any rigid bodies are removed. Valid pairs retain their auto frames.
     pub(crate) fn cleanup_invalid_joints_3d(&mut self, world: &mut World, frames: &mut HashMap<Entity, TransformFrame3D>) -> Vec<PendingJoint3D> {
-        let mut query = world.query_filtered::<(Entity, Option<&HierarchyOrder>), Or<(With<FixedJoint3D>, With<HingeJoint3D>)>>();
+        let mut query = world.query_filtered::<(Entity, Option<&HierarchyOrder>),
+            Or<(With<FixedJoint3D>, With<HingeJoint3D>, With<DistanceJoint3D>, With<SpringJoint3D>, With<PrismaticJoint3D>)>>();
         let mut owners: Vec<_> = query.iter(world).map(|(entity, order)| (order.map_or(u32::MAX, |order| order.0), entity)).collect();
         me_base::sort::sort_unstable_by_key(&mut owners, |&(order, entity)| (order, entity.to_bits()));
         let previous_diagnostics = std::mem::take(&mut self.joints.diagnostics);
         let mut pending = Vec::new();
         let mut retained = HashSet::new();
         for (_, entity) in owners {
-            for kind in [JointKind3D::Fixed, JointKind3D::Hinge] {
+            for kind in ALL_JOINT_KINDS_3D {
                 let owner = (entity, kind);
                 let Some(settings) = JointSettings3D::get(world, owner) else { continue; };
                 let mut wake_owner = false;
@@ -130,8 +170,16 @@ impl PhysicsWorld3D {
             if !next.collide_connected { blocked.insert(solid_pair_3d(owner, next.target)); }
             if let Some(binding) = self.joints.entity_to_joints.get_mut(&next.owner) {
                 let old = &binding.joint;
-                let input_changed = old.collide_connected != next.collide_connected || old.geometry.limits != next.geometry.limits || old.geometry.motor != next.geometry.motor
-                    || pose_changed(old.geometry.local_a, next.geometry.local_a) || pose_changed(old.geometry.local_b, next.geometry.local_b);
+                let input_changed = old.collide_connected != next.collide_connected
+                    || old.geometry.limits != next.geometry.limits
+                    || old.geometry.motor != next.geometry.motor
+                    || old.geometry.linear_limits != next.geometry.linear_limits
+                    || old.geometry.linear_motor != next.geometry.linear_motor
+                    || old.geometry.target_distance != next.geometry.target_distance
+                    || old.geometry.max_distance_only != next.geometry.max_distance_only
+                    || old.geometry.spring_params != next.geometry.spring_params
+                    || pose_changed(old.geometry.local_a, next.geometry.local_a)
+                    || pose_changed(old.geometry.local_b, next.geometry.local_b);
                 if input_changed {
                     self.impulse_joint_set.get_mut(binding.handle, true).expect("retained joint").data = joint_data(kind, &next);
                 } else {
@@ -195,6 +243,9 @@ fn resolve_joint(world: &mut World, owner: JointOwner3D, settings: JointSettings
                 match owner.1 {
                     JointKind3D::Fixed => world.get_mut::<FixedJoint3D>(owner.0).unwrap().connected_body = missing,
                     JointKind3D::Hinge => world.get_mut::<HingeJoint3D>(owner.0).unwrap().connected_body = missing,
+                    JointKind3D::Distance => world.get_mut::<DistanceJoint3D>(owner.0).unwrap().connected_body = missing,
+                    JointKind3D::Spring => world.get_mut::<SpringJoint3D>(owner.0).unwrap().connected_body = missing,
+                    JointKind3D::Prismatic => world.get_mut::<PrismaticJoint3D>(owner.0).unwrap().connected_body = missing,
                 }
                 if settings.enabled { warn(JointConnectedBodyMissing3D); }
                 return None;
@@ -237,6 +288,67 @@ fn joint_data(kind: JointKind3D, next: &PendingJoint3D) -> GenericJoint {
                     .motor_max_force(JointAxis::AngX, motor.max_torque);
             }
             hinge.build()
+        }
+        JointKind3D::Distance => {
+            let d = geometry.target_distance.unwrap_or(1.0).max(0.0);
+            if d <= 1e-5 {
+                GenericJointBuilder::new(JointAxesMask::LIN_AXES)
+                    .local_frame1(geometry.local_b)
+                    .local_frame2(geometry.local_a)
+                    .contacts_enabled(next.collide_connected)
+                    .build()
+            } else if geometry.max_distance_only {
+                RopeJointBuilder::new(d)
+                    .local_anchor1(geometry.local_b.translation)
+                    .local_anchor2(geometry.local_a.translation)
+                    .contacts_enabled(next.collide_connected)
+                    .build()
+                    .into()
+            } else {
+                GenericJointBuilder::new(JointAxesMask::empty())
+                    .coupled_axes(JointAxesMask::LIN_AXES)
+                    .motor_model(JointAxis::LinX, MotorModel::AccelerationBased)
+                    .motor_position(JointAxis::LinX, d, 1.0e6, 1.0e4)
+                    .motor_max_force(JointAxis::LinX, f32::MAX)
+                    .local_anchor1(geometry.local_b.translation)
+                    .local_anchor2(geometry.local_a.translation)
+                    .contacts_enabled(next.collide_connected)
+                    .build()
+            }
+        }
+        JointKind3D::Spring => {
+            let rest = geometry.target_distance.unwrap_or(1.0).max(0.0);
+            let (stiffness, damping, model) = geometry.spring_params.unwrap_or((100.0, 10.0, JointSpringModel::ForceBased));
+            if stiffness <= 0.0 && damping <= 0.0 {
+                GenericJointBuilder::new(JointAxesMask::empty())
+                    .local_anchor1(geometry.local_b.translation)
+                    .local_anchor2(geometry.local_a.translation)
+                    .contacts_enabled(next.collide_connected)
+                    .build()
+            } else {
+                SpringJointBuilder::new(rest, stiffness, damping)
+                    .spring_model(model.to_rapier_3d())
+                    .local_anchor1(geometry.local_b.translation)
+                    .local_anchor2(geometry.local_a.translation)
+                    .contacts_enabled(next.collide_connected)
+                    .build()
+                    .into()
+            }
+        }
+        JointKind3D::Prismatic => {
+            let mut prismatic = GenericJointBuilder::new(JointAxesMask::LOCKED_PRISMATIC_AXES)
+                .local_frame1(geometry.local_b)
+                .local_frame2(geometry.local_a)
+                .contacts_enabled(next.collide_connected);
+            if let Some(limits) = geometry.linear_limits {
+                prismatic = prismatic.limits(JointAxis::LinX, [limits.min_distance, limits.max_distance]);
+            }
+            if let Some(motor) = geometry.linear_motor.filter(|motor| motor.max_force > 0.0) {
+                prismatic = prismatic.motor_model(JointAxis::LinX, MotorModel::ForceBased)
+                    .motor_velocity(JointAxis::LinX, motor.target_speed, DEFAULT_VELOCITY_MOTOR_FACTOR)
+                    .motor_max_force(JointAxis::LinX, motor.max_force);
+            }
+            prismatic.build()
         }
     }
 }

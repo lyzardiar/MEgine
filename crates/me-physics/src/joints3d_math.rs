@@ -1,7 +1,14 @@
 //! Shared 3D joint geometry for authoring, runtime queries, and the solver.
 
-use crate::{FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, JointMotor3D, PhysicsWorld3D, RigidBody3D, RuntimeBodyBinding,
-    transforms3d::{TransformFrame3D, hierarchy_transform}};
+use crate::{
+    FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, JointMotor3D, PhysicsWorld3D,
+    RigidBody3D, RuntimeBodyBinding,
+    joints3d::{
+        DistanceJoint3D, JointLinearLimits3D, JointLinearMotor3D, JointSpringModel,
+        PrismaticJoint3D, SpringJoint3D,
+    },
+    transforms3d::{TransformFrame3D, hierarchy_transform},
+};
 use me_base::{Mat3, Quat, Vec3};
 use me_ecs::{Entity, World};
 use rapier3d::prelude::Pose;
@@ -27,6 +34,9 @@ pub struct EffectiveJointGizmo3D {
     pub reference_rotation: [f32; 4],
     pub reference_angle_deg: f32,
     pub limits: Option<JointAngleLimits3D>,
+    pub linear_limits: Option<JointLinearLimits3D>,
+    pub target_distance: Option<f32>,
+    pub max_distance_only: bool,
 }
 
 /// Preview a joint using the current authored hierarchy and unlocked auto-alignment.
@@ -86,6 +96,8 @@ pub(crate) enum JointDiagnosticKind3D {
     InvalidJointAxis3D,
     InvalidJointLimits3D,
     InvalidJointMotor3D,
+    InvalidJointDistance3D,
+    InvalidJointSpring3D,
 }
 use JointDiagnosticKind3D::*;
 
@@ -93,6 +105,9 @@ use JointDiagnosticKind3D::*;
 pub(crate) enum JointSettingsKind3D {
     Fixed { reference: [f32; 4] },
     Hinge { axes: [[f32; 3]; 2], reference_deg: f32, limits: Option<JointAngleLimits3D>, motor: Option<JointMotor3D> },
+    Distance { auto_distance: bool, distance: f32, max_distance_only: bool },
+    Spring { auto_distance: bool, rest_length: f32, stiffness: f32, damping: f32, model: JointSpringModel },
+    Prismatic { axes: [[f32; 3]; 2], reference_deg: f32, limits: Option<JointLinearLimits3D>, motor: Option<JointLinearMotor3D> },
 }
 
 #[derive(Clone, Copy)]
@@ -121,16 +136,39 @@ impl JointSettings3D {
                     kind: JointSettingsKind3D::Hinge { axes: [joint.local_axis_a, joint.local_axis_b], reference_deg: joint.reference_angle_deg,
                         limits: joint.use_limits.then_some(joint.limits), motor: joint.use_motor.then_some(joint.motor) } }
             }
+            JointKind3D::Distance => {
+                let joint = world.get::<DistanceJoint3D>(owner)?;
+                Self { enabled: joint.enabled, connected_body: joint.connected_body, collide_connected: joint.collide_connected,
+                    auto: joint.auto_configure_connected_anchor, anchors: [joint.local_anchor_a, joint.local_anchor_b],
+                    kind: JointSettingsKind3D::Distance { auto_distance: joint.auto_configure_distance,
+                        distance: joint.distance, max_distance_only: joint.max_distance_only } }
+            }
+            JointKind3D::Spring => {
+                let joint = world.get::<SpringJoint3D>(owner)?;
+                Self { enabled: joint.enabled, connected_body: joint.connected_body, collide_connected: joint.collide_connected,
+                    auto: joint.auto_configure_connected_anchor, anchors: [joint.local_anchor_a, joint.local_anchor_b],
+                    kind: JointSettingsKind3D::Spring { auto_distance: joint.auto_configure_distance, rest_length: joint.rest_length,
+                        stiffness: joint.stiffness, damping: joint.damping, model: joint.spring_model } }
+            }
+            JointKind3D::Prismatic => {
+                let joint = world.get::<PrismaticJoint3D>(owner)?;
+                Self { enabled: joint.enabled, connected_body: joint.connected_body, collide_connected: joint.collide_connected,
+                    auto: joint.auto_configure_connected_anchor, anchors: [joint.local_anchor_a, joint.local_anchor_b],
+                    kind: JointSettingsKind3D::Prismatic { axes: [joint.local_axis_a, joint.local_axis_b], reference_deg: joint.reference_angle_deg,
+                        limits: joint.use_limits.then_some(joint.limits), motor: joint.use_motor.then_some(joint.motor) } }
+            }
         })
     }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct AutoAlignment3D {
-    anchor_b: [f32; 3],
+    anchor_b: Option<[f32; 3]>,
     axis_b: [f32; 3],
-    // Fixed uses the relative reference rotation. Hinge stores its zero frame's twist.
+    // Fixed uses the relative reference rotation. Hinge/Prismatic store their zero frame's twist.
     rotation: Quat,
+    // Distance/Spring lock their initial anchor separation even when anchor_b is not auto-snapped.
+    auto_distance: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -139,6 +177,11 @@ pub(crate) struct JointGeometry3D {
     pub local_b: Pose,
     pub limits: Option<JointAngleLimits3D>,
     pub motor: Option<JointMotor3D>,
+    pub linear_limits: Option<JointLinearLimits3D>,
+    pub linear_motor: Option<JointLinearMotor3D>,
+    pub target_distance: Option<f32>,
+    pub max_distance_only: bool,
+    pub spring_params: Option<(f32, f32, JointSpringModel)>,
     pub alignment: Option<AutoAlignment3D>,
     anchor_b: [f32; 3],
     axis_b: [f32; 3],
@@ -152,50 +195,86 @@ impl JointGeometry3D {
         let frame_b = b.unwrap_or_default();
         let offset_a = scaled_anchor(settings.anchors[0], a, warn);
         let world_anchor_a = a.pose() * offset_a;
-        let align = |rotation, axis_b| {
-            Some(AutoAlignment3D { anchor_b: unscaled_anchor(frame_b, world_anchor_a)?, axis_b, rotation })
-        };
-        let (rotation_a, rotation_b, axis_b, reference_rotation, reference_deg, limits, motor, alignment) = match settings.kind {
+        let mut limits = None;
+        let mut motor = None;
+        let mut linear_limits = None;
+        let mut linear_motor = None;
+        let mut target_distance = None;
+        let mut max_distance_only = false;
+        let mut spring_params = None;
+        let mut precomputed_offset_b = None;
+        let (rotation_a, rotation_b, axis_b, reference_rotation, reference_deg, alignment) = match settings.kind {
             JointSettingsKind3D::Fixed { reference } => {
                 let explicit = effective_rotation(reference, warn);
                 let alignment = if settings.auto && b.is_some() {
-                    Some(match locked {
+                    Some(match locked.filter(|item| item.anchor_b.is_some()) {
                         Some(alignment) => alignment,
-                        None => align(canonical_quat((frame_b.rotation.conjugate() * a.rotation).normalize()), Vec3::X.to_array())?,
+                        None => AutoAlignment3D {
+                            anchor_b: Some(unscaled_anchor(frame_b, world_anchor_a)?),
+                            axis_b: Vec3::X.to_array(),
+                            rotation: canonical_quat((frame_b.rotation.conjugate() * a.rotation).normalize()),
+                            auto_distance: None,
+                        },
                     })
                 } else { None };
                 let reference = alignment.map_or(explicit, |alignment| alignment.rotation);
-                (Quat::IDENTITY, reference, Vec3::X.to_array(), reference, 0.0, None, None, alignment)
+                (Quat::IDENTITY, reference, Vec3::X.to_array(), reference, 0.0, alignment)
             }
-            JointSettingsKind3D::Hinge { axes, reference_deg, limits, motor } => {
-                let axis_a = scaled_axis(effective_axis(axes[0], warn), a);
-                let explicit_b = effective_axis(axes[1], warn);
-                let rotation_a = hinge_basis(axis_a);
-                let alignment = if settings.auto && b.is_some() {
-                    Some(match locked {
-                        Some(alignment) => alignment,
-                        None => {
-                            let zero_b = (frame_b.rotation.conjugate() * a.rotation * rotation_a).normalize();
-                            let axis_b = zero_b * Vec3::X;
-                            let authored_b = normalize_direction(axis_b / frame_b.signed_scale, 0.0)?;
-                            let twist = compute_hinge_angle_rad_3d(hinge_basis(axis_b), zero_b);
-                            align(Quat::from_rotation_x(twist), authored_b.to_array())?
-                        }
-                    })
-                } else { None };
-                let axis_b = alignment.map_or(explicit_b, |alignment| Vec3::from_array(alignment.axis_b));
-                let rotation_b = hinge_basis(scaled_axis(axis_b, frame_b)) * alignment.map_or(Quat::IDENTITY, |alignment| alignment.rotation);
-                let reference_deg = if reference_deg.is_finite() { wrap_degrees(reference_deg) }
-                    else { warn(InvalidJointRotation3D); 0.0 };
-                (rotation_a, (rotation_b * Quat::from_rotation_x(reference_deg.to_radians())).normalize(), axis_b.to_array(), Quat::IDENTITY, reference_deg,
-                    limits.map(|limits| effective_limits(limits, warn)), motor.map(|motor| effective_motor(motor, warn)), alignment)
+            JointSettingsKind3D::Hinge { axes, reference_deg, limits: raw_limits, motor: raw_motor } => {
+                let (rot_a, rot_b, axis_b, ref_deg, alignment) =
+                    align_axial_frames(settings, a, frame_b, b.is_some(), axes, reference_deg, locked, world_anchor_a, warn)?;
+                limits = raw_limits.map(|item| effective_limits(item, warn));
+                motor = raw_motor.map(|item| effective_motor(item, warn));
+                (rot_a, rot_b, axis_b, Quat::IDENTITY, ref_deg, alignment)
+            }
+            JointSettingsKind3D::Prismatic { axes, reference_deg, limits: raw_limits, motor: raw_motor } => {
+                let (rot_a, rot_b, axis_b, ref_deg, alignment) =
+                    align_axial_frames(settings, a, frame_b, b.is_some(), axes, reference_deg, locked, world_anchor_a, warn)?;
+                linear_limits = raw_limits.map(|item| effective_linear_limits(item, warn));
+                linear_motor = raw_motor.map(|item| effective_linear_motor(item, warn));
+                (rot_a, rot_b, axis_b, Quat::IDENTITY, ref_deg, alignment)
+            }
+            JointSettingsKind3D::Distance { auto_distance, distance, max_distance_only: max_only } => {
+                let (offset_b, resolved_distance, alignment) =
+                    resolve_radial_geometry(settings, frame_b, b.is_some(), world_anchor_a, auto_distance, distance, locked, warn)?;
+                precomputed_offset_b = Some(offset_b);
+                target_distance = Some(resolved_distance);
+                max_distance_only = max_only;
+                (Quat::IDENTITY, Quat::IDENTITY, Vec3::X.to_array(), Quat::IDENTITY, 0.0, alignment)
+            }
+            JointSettingsKind3D::Spring { auto_distance, rest_length, stiffness, damping, model } => {
+                let (offset_b, resolved_distance, alignment) =
+                    resolve_radial_geometry(settings, frame_b, b.is_some(), world_anchor_a, auto_distance, rest_length, locked, warn)?;
+                precomputed_offset_b = Some(offset_b);
+                target_distance = Some(resolved_distance);
+                spring_params = Some(effective_spring(stiffness, damping, model, warn));
+                (Quat::IDENTITY, Quat::IDENTITY, Vec3::X.to_array(), Quat::IDENTITY, 0.0, alignment)
             }
         };
-        let anchor_b = alignment.map_or(settings.anchors[1], |alignment| alignment.anchor_b);
-        let offset_b = scaled_anchor(anchor_b, frame_b, warn);
+        let offset_b = match precomputed_offset_b {
+            Some(offset_b) => offset_b,
+            None => {
+                let anchor_b = alignment.and_then(|item| item.anchor_b).unwrap_or(settings.anchors[1]);
+                scaled_anchor(anchor_b, frame_b, warn)
+            }
+        };
         if !world_anchor_a.is_finite() || !(frame_b.pose() * offset_b).is_finite() { return None; }
-        Some(Self { local_a: Pose::from_parts(offset_a, rotation_a), local_b: Pose::from_parts(offset_b, rotation_b), limits, motor, alignment,
-            anchor_b: (offset_b / frame_b.signed_scale).to_array(), axis_b, reference_rotation, reference_deg })
+        Some(Self {
+            local_a: Pose::from_parts(offset_a, rotation_a),
+            local_b: Pose::from_parts(offset_b, rotation_b),
+            limits,
+            motor,
+            linear_limits,
+            linear_motor,
+            target_distance,
+            max_distance_only,
+            spring_params,
+            alignment,
+            anchor_b: (offset_b / frame_b.signed_scale).to_array(),
+            axis_b,
+            reference_rotation,
+            reference_deg,
+        })
     }
 
     pub fn gizmo(self, auto: bool, a: Pose, b: Option<Pose>, active: bool) -> EffectiveJointGizmo3D {
@@ -206,7 +285,8 @@ impl JointGeometry3D {
             world_frame_a: world_a.rotation, world_frame_b: world_b.map(|frame| frame.rotation),
             world_axis_a: world_a.rotation * Vec3::X, world_axis_b: world_b.map(|frame| frame.rotation * Vec3::X),
             local_anchor_b: self.anchor_b, local_axis_b: self.axis_b, reference_rotation: self.reference_rotation.to_array(),
-            reference_angle_deg: self.reference_deg, limits: self.limits }
+            reference_angle_deg: self.reference_deg, limits: self.limits, linear_limits: self.linear_limits,
+            target_distance: self.target_distance, max_distance_only: self.max_distance_only }
     }
 }
 
@@ -287,6 +367,107 @@ fn effective_motor(motor: JointMotor3D, warn: &mut impl FnMut(JointDiagnosticKin
     let effective = JointMotor3D {
         target_speed_deg: if motor.target_speed_deg.is_finite() { motor.target_speed_deg } else { 0.0 },
         max_torque: if motor.max_torque.is_finite() { motor.max_torque.max(0.0) } else { 0.0 },
+    };
+    if effective != motor { warn(InvalidJointMotor3D); }
+    effective
+}
+
+fn align_axial_frames(
+    settings: JointSettings3D, a: TransformFrame3D, frame_b: TransformFrame3D, has_b: bool,
+    axes: [[f32; 3]; 2], reference_deg: f32, locked: Option<AutoAlignment3D>,
+    world_anchor_a: Vec3, warn: &mut impl FnMut(JointDiagnosticKind3D),
+) -> Option<(Quat, Quat, [f32; 3], f32, Option<AutoAlignment3D>)> {
+    let axis_a = scaled_axis(effective_axis(axes[0], warn), a);
+    let explicit_b = effective_axis(axes[1], warn);
+    let rotation_a = hinge_basis(axis_a);
+    let alignment = if settings.auto && has_b {
+        Some(match locked.filter(|item| item.anchor_b.is_some()) {
+            Some(alignment) => alignment,
+            None => {
+                let zero_b = (frame_b.rotation.conjugate() * a.rotation * rotation_a).normalize();
+                let axis_b = zero_b * Vec3::X;
+                let authored_b = normalize_direction(axis_b / frame_b.signed_scale, 0.0)?;
+                let twist = compute_hinge_angle_rad_3d(hinge_basis(axis_b), zero_b);
+                AutoAlignment3D {
+                    anchor_b: Some(unscaled_anchor(frame_b, world_anchor_a)?),
+                    axis_b: authored_b.to_array(),
+                    rotation: Quat::from_rotation_x(twist),
+                    auto_distance: None,
+                }
+            }
+        })
+    } else { None };
+    let axis_b = alignment.map_or(explicit_b, |alignment| Vec3::from_array(alignment.axis_b));
+    let rotation_b = hinge_basis(scaled_axis(axis_b, frame_b)) * alignment.map_or(Quat::IDENTITY, |alignment| alignment.rotation);
+    let reference_deg = if reference_deg.is_finite() { wrap_degrees(reference_deg) }
+        else { warn(InvalidJointRotation3D); 0.0 };
+    Some((rotation_a, (rotation_b * Quat::from_rotation_x(reference_deg.to_radians())).normalize(),
+        axis_b.to_array(), reference_deg, alignment))
+}
+
+fn resolve_radial_geometry(
+    settings: JointSettings3D, frame_b: TransformFrame3D, has_b: bool, world_anchor_a: Vec3,
+    auto_distance: bool, authored_distance: f32, locked: Option<AutoAlignment3D>,
+    warn: &mut impl FnMut(JointDiagnosticKind3D),
+) -> Option<(Vec3, f32, Option<AutoAlignment3D>)> {
+    let anchor_b_aligned = if settings.auto && has_b {
+        match locked.and_then(|item| item.anchor_b) {
+            Some(anchor_b) => Some(anchor_b),
+            None => Some(unscaled_anchor(frame_b, world_anchor_a)?),
+        }
+    } else { None };
+    let anchor_b = anchor_b_aligned.unwrap_or(settings.anchors[1]);
+    let offset_b = scaled_anchor(anchor_b, frame_b, warn);
+    let world_anchor_b = frame_b.pose() * offset_b;
+    let locked_distance = if auto_distance && has_b {
+        match locked.and_then(|item| item.auto_distance) {
+            Some(distance) => Some(distance),
+            None => {
+                let sep = (world_anchor_a - world_anchor_b).length();
+                Some(if sep.is_finite() { sep } else { warn(InvalidJointDistance3D); 0.0 })
+            }
+        }
+    } else { None };
+    let target_distance = match locked_distance {
+        Some(distance) => distance,
+        None => effective_distance(authored_distance, warn),
+    };
+    let alignment = (anchor_b_aligned.is_some() || locked_distance.is_some()).then_some(AutoAlignment3D {
+        anchor_b: anchor_b_aligned,
+        axis_b: Vec3::X.to_array(),
+        rotation: Quat::IDENTITY,
+        auto_distance: locked_distance,
+    });
+    Some((offset_b, target_distance, alignment))
+}
+
+fn effective_distance(value: f32, warn: &mut impl FnMut(JointDiagnosticKind3D)) -> f32 {
+    let effective = if value.is_finite() { value.max(0.0) } else { 1.0 };
+    if effective != value { warn(InvalidJointDistance3D); }
+    effective
+}
+
+fn effective_spring(stiffness: f32, damping: f32, model: JointSpringModel,
+    warn: &mut impl FnMut(JointDiagnosticKind3D)) -> (f32, f32, JointSpringModel) {
+    let k = if stiffness.is_finite() { stiffness.max(0.0) } else { 0.0 };
+    let d = if damping.is_finite() { damping.max(0.0) } else { 0.0 };
+    if k != stiffness || d != damping { warn(InvalidJointSpring3D); }
+    (k, d, model)
+}
+
+fn effective_linear_limits(limits: JointLinearLimits3D, warn: &mut impl FnMut(JointDiagnosticKind3D)) -> JointLinearLimits3D {
+    let defaults = JointLinearLimits3D::default();
+    let min = if limits.min_distance.is_finite() { limits.min_distance } else { defaults.min_distance };
+    let max = if limits.max_distance.is_finite() { limits.max_distance } else { defaults.max_distance };
+    let effective = JointLinearLimits3D { min_distance: min, max_distance: max.max(min) };
+    if effective != limits { warn(InvalidJointLimits3D); }
+    effective
+}
+
+fn effective_linear_motor(motor: JointLinearMotor3D, warn: &mut impl FnMut(JointDiagnosticKind3D)) -> JointLinearMotor3D {
+    let effective = JointLinearMotor3D {
+        target_speed: if motor.target_speed.is_finite() { motor.target_speed } else { 0.0 },
+        max_force: if motor.max_force.is_finite() { motor.max_force.max(0.0) } else { 0.0 },
     };
     if effective != motor { warn(InvalidJointMotor3D); }
     effective

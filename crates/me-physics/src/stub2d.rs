@@ -1,9 +1,10 @@
 //! Lightweight no-op 2D physics stubs compiled when feature `physics-2d` is disabled.
 
 use crate::{
-    BuoyancyEffector2D, Collider2D, ColliderShape2D, CompositeCollider2D, FixedJoint2D,
-    HingeJoint2D, JointAngleLimits2D, JointKind2D, PhysicsEventKind, PhysicsSettings2D,
-    RelativeJoint2D, RigidBody2D,
+    BuoyancyEffector2D, Collider2D, ColliderShape2D, CompositeCollider2D, DistanceJoint2D,
+    FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointLinearLimits2D,
+    PhysicsEventKind, PhysicsSettings2D, PrismaticJoint2D, RelativeJoint2D, RigidBody2D,
+    SpringJoint2D,
 };
 use me_base::{Mat4, Vec2};
 use me_ecs::{Entity, LocalTransform, Resource, World, WorldTransform, bevy_ecs};
@@ -138,6 +139,11 @@ pub struct EffectiveJointGizmo2D {
     pub angle_a_rad: f32,
     pub base_angle_rad: f32,
     pub limits: Option<JointAngleLimits2D>,
+    pub world_axis_a: Vec2,
+    pub world_axis_b: Option<Vec2>,
+    pub linear_limits: Option<JointLinearLimits2D>,
+    pub target_distance: Option<f32>,
+    pub max_distance_only: bool,
 }
 
 pub fn effective_joint_gizmo_2d(_world: &World, _owner: Entity, _kind: JointKind2D) -> Option<EffectiveJointGizmo2D> {
@@ -353,8 +359,14 @@ impl PhysicsWorld2D {
     pub fn joint_gizmo(&self, _: Entity, _: JointKind2D) -> Option<EffectiveJointGizmo2D> { None }
     pub fn fixed_joint_handle(&self, _: Entity) -> Option<()> { None }
     pub fn hinge_joint_handle(&self, _: Entity) -> Option<()> { None }
+    pub fn distance_joint_handle(&self, _: Entity) -> Option<()> { None }
+    pub fn spring_joint_handle(&self, _: Entity) -> Option<()> { None }
+    pub fn prismatic_joint_handle(&self, _: Entity) -> Option<()> { None }
     pub fn hinge_angle_deg(&self, _: Entity) -> Option<f32> { None }
     pub fn hinge_angular_speed_deg(&self, _: Entity) -> Option<f32> { None }
+    pub fn joint_distance(&self, _: Entity, _: JointKind2D) -> Option<f32> { None }
+    pub fn prismatic_position(&self, _: Entity) -> Option<f32> { None }
+    pub fn prismatic_speed(&self, _: Entity) -> Option<f32> { None }
     pub fn step_count(&self) -> u64 { 0 }
 }
 
@@ -390,9 +402,12 @@ pub mod world2d {
 const _: fn(
     BuoyancyEffector2D,
     CompositeCollider2D,
+    DistanceJoint2D,
     FixedJoint2D,
     HingeJoint2D,
     PhysicsEventKind,
+    PrismaticJoint2D,
     RelativeJoint2D,
     RigidBody2D,
-) = |_, _, _, _, _, _, _| {};
+    SpringJoint2D,
+) = |_, _, _, _, _, _, _, _, _, _| {};
