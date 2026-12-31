@@ -276,6 +276,8 @@ impl QuickJsVm {
             Some(Hook::Update) if behavior.awake_budget > CALL_BUDGET => Budget::LargeBundleUpdate,
             _ => Budget::Elapsed(CALL_BUDGET),
         };
+        #[cfg(target_os = "android")]
+        let (started, setup) = (std::time::Instant::now(), Cell::new(None));
         let result = self.with_budget(path, limit, || self.context().with(|ctx| {
             let result = || {
                 let instance = instance.clone().restore(&ctx)?;
@@ -300,6 +302,8 @@ impl QuickJsVm {
                 let function = if let Some(factory) = factory {
                     factory.get::<_, Function>("scope")?.call::<_, Function>((function, arg.clone()))?
                 } else { function };
+                #[cfg(target_os = "android")]
+                setup.set(Some(started.elapsed()));
                 me_base::canvas_layout_probe::script_callback();
                 let value: Value = match callback.args {
                     SlotArgs::Asset(completion) => {
@@ -375,6 +379,10 @@ impl QuickJsVm {
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
         }));
         if let Some(debug) = &self.script.debug { debug.entity.set(None); }
+        #[cfg(target_os = "android")]
+        if matches!(&result, Err(fault) if fault.kind == ScriptFaultKind::ExecutionTimeout) {
+            tracing::warn!(path, setup_us = ?setup.get().map(|t| t.as_micros() as u64), total_us = started.elapsed().as_micros() as u64, "Script callback deadline exceeded");
+        }
         result
     }
 

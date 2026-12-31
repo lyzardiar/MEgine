@@ -394,7 +394,7 @@
             saveInputOverrides: invoke("saveInputOverrides"),
         });
     };
-    const methods = (token, entity) => {
+    const methods = (token, entity, extras) => {
         const write = (op) => (...args) => {
             const target = args.length === 1 ? entity : args[0];
             call(token, op, target, args.length === 1 ? args[0] : args[1]);
@@ -834,14 +834,16 @@
                 warn: (message) => call(token, "warn", message),
                 error: (message) => call(token, "error", message),
             }),
+            ...extras,
         };
     };
     return freeze({
         global: freeze({ ...methods(0, undefined), emitParticles2D: (target, count) => call(0, "emitParticles2D", target, count),
             getParticleState2D: (target) => call(0, "getParticleState2D", target) }),
         context(token, entity, slotId, time) {
-            return freeze({
-                ...methods(token, freeze(entity)), entity, slotId, time: freeze(time),
+            // Add the per-call fields to the method table without copying the entire host API.
+            return freeze(methods(token, freeze(entity), {
+                entity, slotId, time: freeze(time),
                 assets: freeze({
                     readJson: assetReader(token, "readJson"),
                     readText: assetReader(token, "readText"),
@@ -852,7 +854,7 @@
                 cancelTimer: id => call(token, "cancelTimer", id),
                 getSiblingIndex: (target) => call(token, "getSiblingIndex", target),
                 setSiblingIndex: (target, index) => call(token, "setSiblingIndex", target, index),
-            });
+            }));
         },
         parseMessage: JSON.parse,
         ignorePromise(promise) { void promise.catch(() => {}); },
