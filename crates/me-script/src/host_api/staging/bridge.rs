@@ -22,6 +22,7 @@ pub(crate) struct HostBridge {
     audio_owner: std::sync::Arc<()>,
     pub(in crate::host_api) current: Rc<RefCell<Option<Invocation>>>,
     pub(crate) asset_reads: Rc<RefCell<crate::asset_reads::Queue>>,
+    pub(crate) async_loads: Rc<RefCell<crate::async_load::Queue>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::host_api) read_only: Rc<Cell<bool>>,
     pub(in crate::host_api) raycast_scope: Rc<RaycastScope>,

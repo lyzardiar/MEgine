@@ -426,6 +426,8 @@ export interface ScriptHostApi {
     setItem(key: string, value: string | null): boolean;
     keys(): readonly string[];
     clear(): boolean;
+    /** Named versioned save slots with checksum verification and backup fallback. */
+    readonly slots: ScriptSaveSlotsApi;
   };
   /** The native OS, or "web" for the browser player. */
   getPlatform(): string;
@@ -436,6 +438,7 @@ export interface ScriptHostApi {
     setSessionValue(key: string, value: string | null): boolean;
     load(pathOrUniqueName: string): boolean;
     loadByIndex(buildIndex: number): boolean;
+    loadAsync(pathOrIndex: string | number, options?: ScriptSceneLoadAsyncOptions): ScriptAsyncLoadHandle<ActiveRuntimeScene>;
     loadAdditive(pathOrUniqueName: string): boolean;
     loadAdditiveByIndex(buildIndex: number): boolean;
     unloadAdditive(): boolean;
@@ -728,6 +731,8 @@ export interface ScriptAssetReader {
   readJson(reference: string, handlers?: ScriptAssetHandlers<ScriptAssetJson>): ScriptAssetRequest;
   /** Read registered UTF-8 text up to 1 MiB. Pass a registered GUID or an assets/Data/ path. */
   readText(reference: string, handlers?: ScriptAssetHandlers<string>): ScriptAssetRequest;
+  /** Preload registered data or project assets asynchronously with progress 0->1. */
+  preload(references: readonly string[], options?: ScriptPreloadOptions): ScriptAsyncLoadHandle<ScriptPreloadResult>;
 }
 
 export interface ScriptContext extends ScriptHostApi {

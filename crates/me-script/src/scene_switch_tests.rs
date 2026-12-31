@@ -349,3 +349,72 @@ fn local_storage_commits_with_session_writes_and_rolls_back_failed_callbacks() {
     assert!(entries[0].message.contains("cancel local write"), "{entries:?}");
     assert!(saved.same_snapshot(&app.world.resource::<SceneSwitchQueue>().session_values));
 }
+
+#[test]
+fn save_slots_round_trip_backup_and_migration_via_script() {
+    let project = Project::new();
+    let temp = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let store_dir = temp.path().join("store");
+    let (store, _) = crate::local_storage::native::Store::open_in(store_dir.clone()).unwrap();
+
+    project.write("assets/slots.js", r#"
+        export default {
+            onCanvasClick(ctx, step) {
+                const slots = ctx.storage.slots;
+                if (step === 1) {
+                    const saved = slots.save("hero-1", { hp: 100, name: "凛冬" }, { schemaVersion: 1, appVersion: "0.1.0", thumbnail: new Uint8Array([9, 8, 7]) });
+                    if (!saved.ok || !Object.isFrozen(saved) || !Object.isFrozen(saved.meta)) throw Error("save failed");
+                    if (!saved.meta.hasThumbnail || saved.meta.thumbnailBytes !== 3 || saved.meta.thumbnail !== null) throw Error("thumbnail should be off in save meta");
+                    const listed = slots.list();
+                    if (!Object.isFrozen(listed) || listed.length !== 1 || listed[0].thumbnail !== null) throw Error("list should hide thumbnail by default");
+                    const listedThumb = slots.list({ includeThumbnail: true });
+                    if (!listedThumb[0].thumbnail || listedThumb[0].thumbnail.length !== 3 || listedThumb[0].thumbnail[1] !== 8) throw Error("missing thumbnail bytes");
+                    const saved2 = slots.save("hero-1", { hp: 75, name: "凛冬", stage: 2 }, { schemaVersion: 2 });
+                    if (!saved2.ok || saved2.meta.hasThumbnail) throw Error("second save failed");
+                } else if (step === 2) {
+                    const recovered = slots.load("hero-1", {
+                        includeThumbnail: true,
+                        targetVersion: 2,
+                        migrate(data, from, to) {
+                            if (from !== 1 || to !== 2) throw Error("bad versions");
+                            return { ...data, stage: 1, migratedFlag: true };
+                        },
+                    });
+                    if (!recovered.ok || !recovered.migrated || recovered.fromVersion !== 1 || !recovered.recoveredFromBackup) throw Error("expected backup recovery and migration");
+                    if (recovered.data.hp !== 100 || recovered.data.stage !== 1 || !recovered.data.migratedFlag) throw Error("unexpected migrated data");
+                    if (!recovered.meta.thumbnail || recovered.meta.thumbnail[2] !== 7) throw Error("backup thumbnail lost");
+                    const tooNew = slots.load("hero-1", { targetVersion: 0 });
+                    if (tooNew.ok || tooNew.error.code !== "versionTooNew") throw Error("expected versionTooNew");
+                    const del = slots.delete("hero-1");
+                    if (!del.ok || !del.deleted || slots.list().length !== 0) throw Error("delete failed");
+                }
+            },
+            onDestroy(ctx) {
+                const blocked = ctx.storage.slots.save("during-destroy", { a: 1 });
+                if (blocked.ok || blocked.error.code !== "tearingDown") throw Error("teardown allowed save slot write");
+            },
+        };
+    "#);
+
+    let mut app = app();
+    let entity = add_actor(&mut app.world, "assets/slots.js");
+    let mut queue = SceneSwitchQueue::new(active("Main", Some(0)));
+    queue.set_storage_for_test(store);
+    app.world.insert_resource(queue);
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+
+    call_canvas_entity_click(&mut app.world, entity, 1);
+    let entries = logs(&mut app.world);
+    assert!(entries.is_empty(), "{entries:?}");
+
+    let primary = store_dir.join("slots").join(format!("{}.slot.json", crate::local_storage::slots::slot_id("hero-1")));
+    std::fs::write(&primary, b"corrupted payload").unwrap();
+
+    call_canvas_entity_click(&mut app.world, entity, 2);
+    let entries = logs(&mut app.world);
+    assert!(entries.is_empty(), "{entries:?}");
+
+    end_play_session(&mut app.world);
+    let entries = logs(&mut app.world);
+    assert!(entries.is_empty(), "{entries:?}");
+}

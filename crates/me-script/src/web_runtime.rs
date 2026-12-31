@@ -347,3 +347,28 @@ pub(crate) fn input_value(input: &ScriptInputSample) -> JsResult<JsValue> {
     }
     object([("keysDown", keys(&input.keys_down)), ("keysPressed", keys(&input.keys_pressed)), ("gamepads", gamepads.into())])
 }
+
+impl crate::WebJsVm {
+    pub(crate) fn call_async_load(
+        &self,
+        callback: &js_sys::Function,
+        event: &crate::async_load::LoadEventKind,
+        token: u32,
+        owner: Option<(Entity, u32)>,
+        time: crate::host_api::ScriptTime,
+        path: &str,
+    ) -> Result<(), ScriptFault> {
+        let run = || {
+            let (kind, payload) = crate::async_load::bridge::event_to_web(event)?;
+            let context = if let Some((target, slot_id)) = owner {
+                let time = object([("dt", time.dt.into()), ("fixedDt", time.fixed_dt.into()), ("elapsed", time.elapsed.into()), ("frame", (time.frame as f64).into())])?;
+                self.context.call4(&self.bridge, &token.into(), &entity(target), &slot_id.into(), &time)?
+            } else {
+                self.global_api.clone()
+            };
+            self.call(callback, &JsValue::UNDEFINED, &Array::of3(&JsValue::from_str(kind), &payload, &context))?;
+            Ok(())
+        };
+        run().map_err(|error| fault(error, path, ScriptFaultKind::RuntimeException))
+    }
+}

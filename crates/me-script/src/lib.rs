@@ -423,5 +423,7 @@ mod tests {
 mod local_storage;
 mod scene_switch;
 pub use scene_switch::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget};
+mod async_load;
+pub use async_load::{AsyncSceneLoadQueue, AsyncSceneProgressEvent, AsyncSceneRequest};
 mod render_texture;
 pub use render_texture::{RenderTextureIdentifier, RenderTextureResizes, RenderTextureSizes};

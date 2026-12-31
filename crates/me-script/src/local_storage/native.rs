@@ -80,6 +80,15 @@ fn read_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 impl Store {
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_in(folder: PathBuf) -> io::Result<(Self, LocalValues)> {
+        Self::load(folder)
+    }
+
     pub(crate) fn open(root: &Path, mode: ScriptSessionMode) -> Option<(Self, LocalValues)> {
         if root.as_os_str().is_empty() { return None; }
         let home = data_home()?;

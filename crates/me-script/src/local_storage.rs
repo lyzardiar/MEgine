@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod native;
+pub(crate) mod slots;
 
 const MAX_ENTRIES: usize = 512;
 const MAX_KEY: usize = 512;

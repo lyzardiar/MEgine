@@ -4,8 +4,8 @@
 //! MEngine v2 guarantees a single shared thread-pool topology across ECS scheduling,
 //! transform propagation, culling, and asset cooking — zero dual-pool core contention.
 
-use bevy_tasks::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool, Task, TaskPoolBuilder};
-pub use bevy_tasks::{ConditionalSend, ConditionalSendFuture};
+use bevy_tasks::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool, TaskPoolBuilder};
+pub use bevy_tasks::{ConditionalSend, ConditionalSendFuture, Task};
 use bumpalo::Bump;
 use std::future::Future;
 
