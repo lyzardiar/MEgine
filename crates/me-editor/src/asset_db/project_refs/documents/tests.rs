@@ -32,6 +32,26 @@ fn native_archives_and_nested_prefab_preserve_saved_source() {
 }
 
 #[test]
+fn binary_scan_limit_only_applies_to_early_layouts() {
+    const LIMIT: usize = 4 * 1024 * 1024;
+    let mut bytes = vec![0xff; LIMIT + 8];
+    // Invalid payloads must reach the decoder unless the legacy scan limit applies.
+    let limited = |data: &[u8]| {
+        let error = visit("Large.mscene.bin", data, &mut |_, _, _, _| panic!()).unwrap_err();
+        error == "Legacy binary scene exceeds 4 MiB scan limit"
+    };
+    for header in [b"no magic", b"MSCENE03", b"MSCENE09"] {
+        bytes[..8].copy_from_slice(header);
+        assert!(!limited(&bytes[..LIMIT]), "{header:?}");
+        assert!(limited(&bytes), "{header:?}");
+    }
+    for header in [b"MSCENE10", b"MSCENE99", b"MSCEN100", b"MSCEN101", me_scene::format::SCENE_BIN_MAGIC] {
+        bytes[..8].copy_from_slice(header);
+        assert!(!limited(&bytes), "{header:?}");
+    }
+}
+
+#[test]
 fn invalid_member_marks_scan_partial_and_keeps_readable_links() {
     let ron = format!(r#"(schema_version:{SCENE_SCHEMA_VERSION},name:"House",entities:[(bad:1),{LINKED}])"#);
     let mut paths = Vec::new();
