@@ -234,6 +234,18 @@ fn particle_3d_hdr_depth_uv_blend_and_empty_path() {
     let ortho_rgba = output.readback_rgba8(&gpu).unwrap();
     assert!(pixel(&ortho_rgba, [48, 32])[0] > 0, "orthographic particle-only scene must enter the HDR pass");
 
+    if gpu.caps.supports_msaa_4x && !gpu.caps.is_software && gpu.caps.backend != wgpu::Backend::Gl {
+        scene.pipeline.anti_aliasing = AntiAliasingMode::Msaa4x;
+        scene.decals.push(crate::ExtractedDecal {
+            entity: bevy_ecs::entity::Entity::PLACEHOLDER, model: Mat4::IDENTITY, inv_model: Mat4::IDENTITY,
+            proj_axis: Vec3::Z, base_color: [1.0; 4], albedo_tex: 0, opacity: 1.0, fade_angle: 0.0, sort_order: 0,
+        });
+        renderer.render_frame_with_draws(&scene, target(), CanvasDraw::default());
+        let resolved = output.readback_rgba8(&gpu).unwrap();
+        assert!(pixel(&resolved, [48, 32])[0] > 0, "particle lost after MSAA resolve and decal pass");
+        eprintln!("particle 3D MSAA 4x with decal pass verified");
+    }
+
     let missing = ParticleSystem3D { sprite_path: "assets/missing.png".into(), ..nearest };
     let sim = simulation(&[(0, center, &missing)]);
     let editor = ParticleDrawFrame3D::prepare(&sim, &mut renderer, &mut assets, ParticleSpritePolicy::Editor).unwrap();

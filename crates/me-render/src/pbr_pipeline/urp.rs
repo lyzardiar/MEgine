@@ -263,7 +263,10 @@ impl SceneRenderer {
             && !unfiltered_debug
             && self.gpu.caps.supports_msaa_4x
             && !self.gpu.caps.is_software;
-        let msaa_samples = if msaa_4x { 4 } else { 1 };
+        let decals_active = !unfiltered_debug && !linear_capture && !scene.decals.is_empty() && self.gpu.caps.backend != wgpu::Backend::Gl;
+        // Projectors read resolved depth. Everything drawn after them uses single-sample attachments.
+        #[cfg(any(feature = "vfx", feature = "surface-shader"))]
+        let transparent_msaa = msaa_4x && !decals_active;
         let csm = sun_resolution.map(|size| super::csm::CsmPlan::build(camera, [width, height], dir_light.direction, urp.shadow_distance, dir_light.shadow_distance, size, draw_count)).unwrap_or_default();
 
         let local_lights = (!overdraw).then(|| crate::local_lights::LocalLightPlan::for_camera(scene, camera));
@@ -285,7 +288,7 @@ impl SceneRenderer {
         #[cfg(feature = "vfx")]
         let particles = if unfiltered_debug || linear_capture { None } else {
             ParticleSubmission3D::prepare(&scene.particle_draws_3d, camera, view_proj_mat, &self.gpu,
-                msaa_samples, &mut self.particle_pipelines_3d, &mut self.frame_2d.textures)
+                if transparent_msaa { 4 } else { 1 }, &mut self.particle_pipelines_3d, &mut self.frame_2d.textures)
         };
         #[cfg(not(feature = "vfx"))]
         let particles: Option<()> = None;
@@ -433,6 +436,8 @@ impl SceneRenderer {
             viewport_size: [width, height],
             pipelines: &pipelines,
             msaa_4x,
+            #[cfg(feature = "surface-shader")]
+            transparent_msaa,
             depth_view,
             individual_draws,
             geometry_evidence,
@@ -552,7 +557,7 @@ impl SceneRenderer {
                 fog_active: !unfiltered_debug && fog_lin[3] > 0.0001,
                 dof_active,
                 motion_blur_active,
-                decals: (!unfiltered_debug && !linear_capture && !scene.decals.is_empty()).then(|| Arc::new(scene.decals.clone())),
+                decals: decals_active.then(|| Arc::new(scene.decals.clone())),
                 msaa_4x,
                 linear_capture,
                 clear: if depth_view { [1.0; 4] } else if solid_clear || overdraw { [0.0; 4] } else { clear_color },

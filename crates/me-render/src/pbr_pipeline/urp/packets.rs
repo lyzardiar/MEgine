@@ -12,6 +12,8 @@ pub(super) struct UrpPacketParams<'a> {
     pub(super) viewport_size: [u32; 2],
     pub(super) pipelines: &'a SharedPipelines,
     pub(super) msaa_4x: bool,
+    #[cfg(feature = "surface-shader")]
+    pub(super) transparent_msaa: bool,
     pub(super) depth_view: bool,
     pub(super) individual_draws: bool,
     pub(super) geometry_evidence: bool,
@@ -44,6 +46,8 @@ impl SceneRenderer {
             viewport_size: [width, height],
             pipelines,
             msaa_4x,
+            #[cfg(feature = "surface-shader")]
+            transparent_msaa,
             depth_view,
             individual_draws,
             geometry_evidence,
@@ -180,7 +184,8 @@ impl SceneRenderer {
                                 let mode = if transparent { ForwardMode::Transparent } else {
                                     ForwardMode::opaque(d.tex_extra[3] > 0.5, msaa_4x && d.tex_extra[2] > 0.001)
                                 };
-                                view.packet(&self.gpu, &pipelines.forward, d.entity, msaa_4x, mode, skin_mesh.is_some())
+                                let multisampled = if transparent { transparent_msaa } else { msaa_4x };
+                                view.packet(&self.gpu, &pipelines.forward, d.entity, multisampled, mode, skin_mesh.is_some())
                             })
                         }
                         #[cfg(not(feature = "surface-shader"))]
