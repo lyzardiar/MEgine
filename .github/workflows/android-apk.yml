@@ -20,6 +20,10 @@ on:
       - 'crates/me-cli/src/android_build/**'
       - 'crates/me-cli/src/android_payload.rs'
       - 'crates/me-cli/src/android_payload/**'
+      - 'crates/me-cli/src/web_build/skinned_meshes.rs'
+      - 'crates/me-cli/src/web_build/static_meshes.rs'
+      - 'crates/me-cli/src/web_manifest.rs'
+      - 'crates/me-scene/src/script_host/runtime_entities.rs'
       - 'crates/me-cli/src/package_output.rs'
       - 'crates/me-project/src/android_apk.rs'
   push:
@@ -78,6 +82,8 @@ jobs:
           export RUSTUP_TOOLCHAIN=1.100.1
           cargo fetch --locked --target aarch64-linux-android
           cargo build --locked -p me-cli --bin me-cli
+          cargo test --locked -p me-cli --bin me-cli android_payload:: -- --test-threads=1
+          cargo test --locked -p me-android-player --lib -- --test-threads=1
 
           # Prime the same AGP tasks and repositories before the CLI builds offline.
           templates="$GITHUB_WORKSPACE/crates/me-cli/src/android_apk/templates"
