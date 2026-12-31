@@ -406,6 +406,7 @@ pub enum SettingsCategory {
     #[default]
     QualityUrp,
     Physics,
+    Navigation,
     Time,
     Editor,
     TagsLayers,

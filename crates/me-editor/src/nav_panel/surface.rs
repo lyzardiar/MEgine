@@ -13,9 +13,13 @@ pub(super) fn bake_tab(tree: &mut UiTree, app: &App, state: &EditorState, body: 
         return;
     };
     let registry = app.world.get_resource::<NavMeshRegistry3D>();
-    let active = registry.and_then(|r| r.active_surface);
-    let surface_count = app.world.iter_entities().filter(|e| e.get::<NavMeshSurface3D>().is_some_and(|s| s.enabled)
-        && hierarchy_active(&app.world, e.id())).count();
+    let selected_type_id = app.world.get::<NavMeshSurface3D>(entity).map_or(me_base::nav_types::DEFAULT_NAV_AGENT_TYPE_ID, |s| s.agent_type_id);
+    let active = registry.and_then(|r| r.slot_active_surface(selected_type_id));
+    let surface_count = app.world.iter_entities().filter(|e| {
+        e.get::<NavMeshSurface3D>().is_some_and(|s| s.enabled && s.agent_type_id == selected_type_id)
+            && hierarchy_active(&app.world, e.id())
+    }).count();
+    let multi_surface = registry.is_some_and(|r| r.has_multiple_surfaces(selected_type_id)) || surface_count > 1;
     let caption = |e| app.world.get::<SceneName>(e).map_or("NavMesh Surface", |name| name.0.as_str());
     let title = format!("{} {}", caption(entity), if Some(entity) == active { "· Active ▾" } else { "▾" });
     button(tree, state, body, "NavSurfacePicker", &title, true, state.nav.surface_picker, pk::HI);
@@ -26,7 +30,7 @@ pub(super) fn bake_tab(tree: &mut UiTree, app: &App, state: &EditorState, body: 
         }
     }
     button(tree, state, body, "NavSelectSurfaceBtn", "Select Surface", true, false, pk::TEXT);
-    if surface_count > 1 {
+    if multi_surface {
         wrapped_label(tree, body, "NavMultiSurfaceWarn", "MultipleActiveSurfaces · the first surface in Hierarchy order serves queries", pk::WARN, w - 20.0);
         button(tree, state, body, "NavSelectActiveSurfaceBtn", "Select Active Surface", active.is_some(), false, pk::WARN);
     }
@@ -48,18 +52,20 @@ pub(crate) fn build_surface(tree: &mut UiTree, app: &App, state: &EditorState, b
     let id = |base: &str| if inspector { format!("{base}@{}", entity.to_bits()) } else { base.to_owned() };
     let owner = Some(entity);
     let editable = nav_actions::surface_editable(state, app, entity);
-    let registry = app.world.get_resource::<NavMeshRegistry3D>().filter(|r| r.active_surface == owner);
+    let registry = app.world.get_resource::<NavMeshRegistry3D>().filter(|r| r.slot_active_surface(surface.agent_type_id) == owner);
     let (text, color, bake) = status(surface, registry);
     wrapped_label(tree, body, &id("NavStatusBanner"), &text, color, w - 20.0);
     if surface.asset_guid.is_some() || !surface.asset_path.is_empty() {
         let guid = surface.asset_guid.map(|guid| guid.to_string()).unwrap_or_default();
-        wrapped_label(tree, body, &id("NavAsset::lbl"), &format!("{}\nGUID {} · rev #{}", surface.asset_path, guid.chars().take(8).collect::<String>(), registry.map_or(0, |r| r.revision)), pk::MUTED, w - 20.0);
+        wrapped_label(tree, body, &id("NavAsset::lbl"), &format!("{}\nGUID {} · rev #{}", surface.asset_path, guid.chars().take(8).collect::<String>(), registry.map_or(0, |r| r.slot_revision(surface.agent_type_id))), pk::MUTED, w - 20.0);
         button(tree, state, body, &id("NavLocateBtn"), "Locate", !surface.asset_path.is_empty(), false, pk::TEXT);
-        if registry.and_then(|r| r.diagnostic.as_deref()).is_some_and(|reason| reason.contains("duplicate")) {
+        if registry.and_then(|r| r.slot_diagnostic(surface.agent_type_id)).is_some_and(|reason| reason.contains("duplicate")) {
             button(tree, state, body, &id("NavLocateDuplicateBtn"), "Locate Duplicate .meta", true, false, pk::ERR);
         }
     }
     if !inspector { toggle(tree, state, body, &id("NavSurfaceEnabledToggle"), "Surface Enabled", surface.enabled, editable); }
+    let type_label = crate::modal_windows::nav_settings_ui::agent_type_label(state, surface.agent_type_id);
+    button(tree, state, body, &id("NavSurfaceAgentTypeBtn"), &format!("Agent Type: {type_label}"), editable, false, pk::HI);
     let s = surface.settings;
     wrapped_label(tree, body, &id("NavBody::lbl"), "Agent Body & Traversal", pk::HI, w - 20.0);
     for (key, label, value) in [
@@ -119,17 +125,18 @@ fn status(surface: &NavMeshSurface3D, registry: Option<&NavMeshRegistry3D>) -> (
         let bound = surface.asset_guid.is_some() || !surface.asset_path.is_empty();
         return if bound { ("○ Assigned · surface inactive".into(), pk::MUTED, "Rebake") } else { ("○ No NavMesh baked".into(), pk::MUTED, "Bake") };
     };
-    let diagnostic = registry.diagnostic.as_deref().unwrap_or_default();
-    match registry.status {
+    let type_id = surface.agent_type_id;
+    let diagnostic = registry.slot_diagnostic(type_id).unwrap_or_default();
+    match registry.slot_status(type_id) {
         NavMeshAssetStatus3D::Unassigned => ("○ No NavMesh baked".into(), pk::MUTED, "Bake"),
         NavMeshAssetStatus3D::Ready => {
-            let Some(mesh) = &registry.loaded_mesh else { return ("○ No NavMesh baked".into(), pk::MUTED, "Bake"); };
+            let Some(mesh) = registry.effective_mesh_for(type_id) else { return ("○ No NavMesh baked".into(), pk::MUTED, "Bake"); };
             let mut areas = BTreeMap::<u32, f32>::new();
             for poly in mesh.polygons() {
                 *areas.entry(poly.island_id).or_default() += poly.area_m2;
             }
             let areas = areas.values().map(|area| format!("{area:.2}")).collect::<Vec<_>>().join(" / ");
-            (format!("● Ready · {} verts · {} polys · {} islands · rev #{}\n{} m²", mesh.vertices().len(), mesh.polygons().len(), mesh.baked().island_count, registry.revision, areas), pk::OK, "Rebake")
+            (format!("● Ready · {} verts · {} polys · {} islands · rev #{}\n{} m²", mesh.vertices().len(), mesh.polygons().len(), mesh.baked().island_count, registry.slot_revision(type_id), areas), pk::OK, "Rebake")
         }
         NavMeshAssetStatus3D::StaleGeometry => ("⚠ Baked NavMesh is out of date · static geometry or bake settings changed".into(), pk::WARN, "Rebake Now"),
         NavMeshAssetStatus3D::MissingAsset => (format!("✖ MissingAsset · {}", surface.asset_path), pk::ERR, "Bake New Asset"),

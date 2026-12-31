@@ -18,9 +18,12 @@ pub(crate) fn same_group(before: &LodGroup, current: &LodGroup) -> bool {
     // if the new occupant has the same threshold. Allow repair of stored NaNs.
     before.local_diameter.to_bits() == current.local_diameter.to_bits()
         && before.local_center.map(f32::to_bits) == current.local_center.map(f32::to_bits)
+        && before.fade_mode == current.fade_mode
         && before.levels.len() == current.levels.len()
         && before.levels.iter().zip(&current.levels).all(|(left, right)| {
-            left.min_screen_height.to_bits() == right.min_screen_height.to_bits() && left.members == right.members
+            left.min_screen_height.to_bits() == right.min_screen_height.to_bits()
+                && left.fade_transition_width.to_bits() == right.fade_transition_width.to_bits()
+                && left.members == right.members
         })
 }
 
@@ -75,6 +78,9 @@ fn number(group: &LodGroup, id: &str) -> Option<String> {
     if let Some(index) = id.strip_prefix("LodGroup_Threshold_").and_then(|x| x.parse::<usize>().ok()) {
         return Some(percent_text(group.levels.get(index)?.min_screen_height));
     }
+    if let Some(index) = id.strip_prefix("LodGroup_FadeWidth_").and_then(|x| x.parse::<usize>().ok()) {
+        return Some(percent_text(group.levels.get(index)?.fade_transition_width));
+    }
     if let Some(index) = id.strip_prefix("LodGroup_Center_").and_then(|x| x.parse::<usize>().ok()) {
         return group.local_center.get(index).map(ToString::to_string);
     }
@@ -111,6 +117,13 @@ fn set_number(group: &mut LodGroup, id: &str, value: f64) -> Result<(), &'static
         if !value.is_finite() || value <= 0.0 || value > 100.0 || !valid_lod_thresholds(group) {
             return Err("Enter a finite percent in (0, 100] strictly between adjacent thresholds.");
         }
+    } else if let Some(index) = id.strip_prefix("LodGroup_FadeWidth_").and_then(|x| x.parse::<usize>().ok()) {
+        let level = group.levels.get_mut(index).ok_or("LOD level changed. Edit this value again.")?;
+        let ratio = (value / 100.0) as f32;
+        if !value.is_finite() || !(0.0..=100.0).contains(&value) || !ratio.is_finite() || !(0.0..=1.0).contains(&ratio) {
+            return Err("Enter a finite fade width percent in [0, 100].");
+        }
+        level.fade_transition_width = if ratio == 0.0 { 0.0 } else { ratio };
     } else {
         let value = value as f32;
         if id == "LodGroup_Diameter" {
@@ -176,6 +189,27 @@ fn activate(state: &mut EditorState, app: &mut App, owner: Entity, id: &str) {
         state.lod_inspector.chooser = None;
         return;
     }
+    if id == FADE_MODE {
+        let next_mode = next_fade_mode(&layout);
+        let before = layout.clone();
+        drop(layout);
+        state.lod_inspector.draft = None;
+        state.lod_inspector.chooser = None;
+        state.lod_inspector.chooser_before = None;
+        state.lod_inspector.error = None;
+        let mut batch = TransactionBatch { label: "Edit LOD Fade Mode".into(), ops: Vec::new() };
+        for (target, group) in before {
+            if group.fade_mode != next_mode {
+                let mut next = group;
+                next.fade_mode = next_mode;
+                batch.ops.push(SceneOp::SetLodGroup { entity_bits: target.to_bits(), group: next });
+            }
+        }
+        if batch.ops.is_empty() { return; }
+        if state.commit_tx(app, batch).is_none() { error(state, id, "LOD Group edit rejected"); }
+        else { refresh_layout(state, app); }
+        return;
+    }
     if layout.len() != 1 { return; }
     drop(layout);
     let Some(mut group) = group.cloned() else { return; };
@@ -185,7 +219,7 @@ fn activate(state: &mut EditorState, app: &mut App, owner: Entity, id: &str) {
     let choice = |prefix: &str| id.strip_prefix(prefix).and_then(|x| x.parse::<usize>().ok());
     match id {
         ADD_LEVEL => match next_threshold(&group) {
-            Ok(min_screen_height) => group.levels.push(LodLevel { min_screen_height, members: Vec::new() }),
+            Ok(min_screen_height) => group.levels.push(LodLevel { min_screen_height, fade_transition_width: 0.0, members: Vec::new() }),
             Err(reason) => { error(state, id, reason); return; }
         },
         RECALCULATE => {

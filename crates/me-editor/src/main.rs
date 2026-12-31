@@ -258,6 +258,7 @@ mod nav_panel;
 mod inspector_nav;
 mod inspector_ragdoll_3d;
 mod inspector_decal;
+mod inspector_post_process_volume;
 mod inspector_render_layers_3d;
 mod headless_nav3d;
 mod lod_viewport;

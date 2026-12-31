@@ -39,6 +39,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     nav_panel::gate(tree, check, editable);
     if !open { return; }
     let (body, width) = section(tree, parent, "Fold_NavAgent3DBody");
+    let type_label = crate::modal_windows::nav_settings_ui::agent_type_label(state, agent.agent_type_id);
+    nav_panel::button(tree, state, body, &id("NavAgentTypeBtn"), &format!("Agent Type: {type_label}"), editable, false, pk::HI);
     for (key, title, value) in [
         ("NavAgent_Speed", "Speed (m/s)", agent.speed), ("NavAgent_Accel", "Acceleration (m/s²)", agent.acceleration),
         ("NavAgent_AngularSpeed", "Angular Speed (°/s)", agent.angular_speed_deg), ("NavAgent_StoppingDist", "Stopping Distance (m)", agent.stopping_distance),

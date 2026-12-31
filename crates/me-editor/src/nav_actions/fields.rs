@@ -130,6 +130,10 @@ pub(crate) fn finish_field(state: &mut EditorState, app: &mut App, apply: bool) 
     state.focused_input = FocusedInput::None;
     state.canvas_replace_draft = false;
     if !apply || state.is_playing && !AREA_FIELDS.contains(&name) { return true; }
+    if crate::modal_windows::nav_settings_ui::is_field(name) {
+        let _ = crate::modal_windows::nav_settings_ui::finish_field(state, name, &draft);
+        return true;
+    }
     let Some(value) = draft.trim().parse::<f32>().ok().filter(|v| v.is_finite()) else {
         state.nav.error = Some("Enter a finite number".into());
         state.nav.error_field = Some(id);
@@ -187,15 +191,22 @@ pub(crate) fn finish_field(state: &mut EditorState, app: &mut App, apply: bool) 
 
 pub(crate) fn is_field(id: &str) -> bool {
     let base = id.split('@').next().unwrap_or(id);
-    BAKE_FIELDS.contains(&base) || AGENT_FIELDS.contains(&base) || AREA_FIELDS.contains(&base) || axis(base).is_some_and(|(group, _)| {
+    crate::modal_windows::nav_settings_ui::is_field(base) || BAKE_FIELDS.contains(&base) || AGENT_FIELDS.contains(&base) || AREA_FIELDS.contains(&base) || axis(base).is_some_and(|(group, _)| {
         matches!(group, "NavField_BoundsMin" | "NavField_BoundsMax" | "NavPreviewStart" | "NavPreviewGoal" | "NavPreviewExtents" | "NavObstacleCenter" | "NavObstacleSize")
     })
 }
 
 pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, shift: bool) -> bool {
     let field = state.numeric_field.as_deref().filter(|id| state.focused_input == FocusedInput::InspectorCanvas && is_field(id));
+    let is_settings = field.is_some_and(crate::modal_windows::nav_settings_ui::is_field);
     match code {
         KeyCode::Escape => finish_field(state, app, false),
+        KeyCode::Tab if is_settings => {
+            let target = field.and_then(|id| crate::modal_windows::nav_settings_ui::next_field(id, shift));
+            finish_field(state, app, true);
+            if let Some(target) = target { crate::modal_windows::nav_settings_ui::begin_field(state, target); }
+            true
+        }
         KeyCode::Tab if field.is_some() => {
             let order = state.nav.focus_order.borrow();
             let target = order.iter().position(|id| Some(id.as_str()) == field).and_then(|index| {
@@ -207,7 +218,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, shift: 
             if let Some(target) = target { begin(state, app, &target); }
             true
         }
-        KeyCode::KeyQ | KeyCode::KeyW | KeyCode::KeyE | KeyCode::KeyR | KeyCode::KeyT | KeyCode::KeyF | KeyCode::Delete => field.is_some(),
+        KeyCode::KeyQ | KeyCode::KeyW | KeyCode::KeyE | KeyCode::KeyR | KeyCode::KeyT | KeyCode::KeyF | KeyCode::Delete => field.is_some() && !is_settings,
         _ => false,
     }
 }

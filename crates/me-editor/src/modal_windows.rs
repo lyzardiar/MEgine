@@ -12,6 +12,9 @@ use me_scene::TransactionLog;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+#[path = "nav_settings_ui.rs"]
+pub(crate) mod nav_settings_ui;
+
 #[cfg(test)]
 mod project_settings_tests;
 
@@ -182,10 +185,11 @@ pub fn attach_active_modal(
     tree.add_child(root, backdrop);
 }
 
-pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 11] = [
+pub(crate) const SETTINGS_NAV: [(&str, char, &str, SettingsCategory); 12] = [
     ("SettingsCat_Player", ic::MONITOR_UP, "Player", SettingsCategory::Player),
     ("SettingsCat_Quality", ic::SPARKLES, "Quality (URP)", SettingsCategory::QualityUrp),
     ("SettingsCat_Physics", ic::PACKAGE, "Physics", SettingsCategory::Physics),
+    ("SettingsCat_Navigation", ic::LAYERS, "Navigation", SettingsCategory::Navigation),
     ("SettingsCat_TextFonts", '\u{e197}', "Text & Fonts", SettingsCategory::TextFonts),
     ("SettingsCat_Localization", ic::GLOBE, "Localization", SettingsCategory::Localization),
     ("SettingsCat_Input", ic::GAMEPAD_2, "Input Actions", SettingsCategory::InputActions),
@@ -303,6 +307,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             crate::physics_2d::build_settings(tree, content, app, state, width);
             crate::inspector_components::physics_3d::layers::build(tree, content, state, width);
         }
+        SettingsCategory::Navigation => nav_settings_ui::build(tree, pane, state, (mw - nav_w - 37.0).max(144.0)),
         SettingsCategory::Time => {
             let hdr = kit::text(tree, "SetTime::hdr", "Simulation Time & Fixed Timestep", 13.0, pk::HI, FontKind::SansSemibold, None);
             tree.add_child(pane, hdr);

@@ -192,7 +192,7 @@ pub(super) fn gate(tree: &mut UiTree, node: UiNodeId, enabled: bool) {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, enabled: bool, active: bool, color: [f32; 4]) -> UiNodeId {
+pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, enabled: bool, active: bool, color: [f32; 4]) -> UiNodeId {
     let node = kit::text_btn(tree, state, id, None, title, false, 26.0, true, active, if enabled { color } else { pk::DIM });
     let row = tree.get(parent).unwrap().style.direction == FlexDir::Row;
     let mut style = tree.get(node).unwrap().style;

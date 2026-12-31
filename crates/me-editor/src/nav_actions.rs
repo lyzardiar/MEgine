@@ -35,6 +35,7 @@ pub(crate) struct State {
     pub field_owner: Option<Entity>,
     pub surface: Option<Entity>,
     pub surface_picker: bool,
+    pub(crate) settings: RefCell<crate::modal_windows::nav_settings_ui::Draft>,
     pub scroll: f32,
     pub scroll_max: Cell<f32>,
     pub focus_order: RefCell<Vec<String>>,
@@ -48,7 +49,7 @@ impl Default for State {
     fn default() -> Self {
         Self { link: Default::default(), tab: Tab::Bake, enabled: false, start: -Vec3::X * 4.0, goal: Vec3::X * 4.0, options: Default::default(), area_id: 0, area_filter: Default::default(), area_open: false,
             mesh: true, islands: false, path: true, error: None, error_field: None, field_owner: None, surface: None,
-            surface_picker: false, scroll: 0.0, scroll_max: Cell::default(), focus_order: RefCell::default(), object_geometry: None, scrub: None, estimates: Vec::new(), next_estimate: None }
+            surface_picker: false, settings: RefCell::default(), scroll: 0.0, scroll_max: Cell::default(), focus_order: RefCell::default(), object_geometry: None, scrub: None, estimates: Vec::new(), next_estimate: None }
     }
 }
 
@@ -67,8 +68,9 @@ pub(crate) fn start_polygon_area(app: &App, state: &EditorState) -> Option<(u32,
 
 impl State {
     pub(crate) fn reset_document(&mut self) {
+        let settings = std::mem::take(&mut self.settings);
         let defaults = Self::default();
-        *self = Self { tab: self.tab, mesh: self.mesh, islands: self.islands, path: self.path, ..defaults };
+        *self = Self { tab: self.tab, mesh: self.mesh, islands: self.islands, path: self.path, settings, ..defaults };
     }
 }
 
@@ -218,9 +220,11 @@ fn scene_name(state: &EditorState) -> &str {
 pub(crate) fn can_repair_in_play(state: &EditorState, app: &App, entity: Entity) -> bool {
     use me_scene::NavMeshAssetStatus3D::*;
     state.is_playing && state.play_restore.edit_snapshot.as_ref().is_some_and(|(_, ids)| ids.contains_key(&entity.to_bits()))
-        && app.world.get::<NavMeshSurface3D>(entity).is_some_and(|surface| surface.asset_guid.is_some() && !surface.asset_path.is_empty())
-        && app.world.get_resource::<NavMeshRegistry3D>().is_some_and(|registry| registry.active_surface == Some(entity)
-            && matches!(registry.status, MissingAsset | CorruptNavMesh | UnsupportedVersion))
+        && app.world.get::<NavMeshSurface3D>(entity).is_some_and(|surface| {
+            surface.asset_guid.is_some() && !surface.asset_path.is_empty()
+                && app.world.get_resource::<NavMeshRegistry3D>().is_some_and(|registry| registry.slot_active_surface(surface.agent_type_id) == Some(entity)
+                    && matches!(registry.slot_status(surface.agent_type_id), MissingAsset | CorruptNavMesh | UnsupportedVersion))
+        })
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
@@ -230,6 +234,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         state.close_menus();
         return true;
     }
+    if crate::modal_windows::nav_settings_ui::command(id, state) { return true; }
     let (name, owner) = fields::owner(id, state, app);
     if link::command(id, name, owner, state, app) { return true; }
     match name {
@@ -283,7 +288,10 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
             state.nav.next_estimate = None;
         }
         "NavSelectActiveSurfaceBtn" | "NavSelectSurfaceBtn" => {
-            let target = if name == "NavSelectActiveSurfaceBtn" { app.world.get_resource::<NavMeshRegistry3D>().and_then(|registry| registry.active_surface) } else { owner };
+            let target = if name == "NavSelectActiveSurfaceBtn" {
+                let type_id = owner.and_then(|e| app.world.get::<NavMeshSurface3D>(e)).map_or(me_base::nav_types::DEFAULT_NAV_AGENT_TYPE_ID, |s| s.agent_type_id);
+                app.world.get_resource::<NavMeshRegistry3D>().and_then(|registry| registry.slot_active_surface(type_id))
+            } else { owner };
             crate::state::audio::actions::select(state, app, target, FocusPanel::Hierarchy);
         }
         "NavLocateBtn" | "NavLocateDuplicateBtn" => {
@@ -302,7 +310,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
 
 fn edit_command(name: &str, owner: Option<Entity>, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
     if !matches!(name, "NavAddSurfaceBtn" | "NavCreateSurfaceBtn" | "NavAddAgentBtn" | "NavAddObstacleBtn" | "NavObstacleEnabledToggle" | "NavObstacleCarveToggle" | "NavObstacleShapeBtn" | "NavObjStaticToggle" | "NavBakeBtn" | "NavSceneQuickRebakeBtn"
-        | "NavClearBtn" | "NavSurfaceEnabledToggle" | "NavAgentEnabledToggle" | "NavAgentAutoBrakingToggle" | "NavIncludeCollidersToggle" | "NavBoundsOverrideToggle" | "NavSwapBoundsBtn" | "NavApplySafeCellBtn") { return false; }
+        | "NavClearBtn" | "NavSurfaceEnabledToggle" | "NavSurfaceAgentTypeBtn" | "NavAgentEnabledToggle" | "NavAgentAutoBrakingToggle" | "NavAgentTypeBtn" | "NavIncludeCollidersToggle" | "NavBoundsOverrideToggle" | "NavSwapBoundsBtn" | "NavApplySafeCellBtn") { return false; }
     if state.is_playing && !(name == "NavBakeBtn" && owner.is_some_and(|entity| can_repair_in_play(state, app, entity))) { return true; }
     state.nav.error = None;
     state.nav.error_field = None;
@@ -321,16 +329,20 @@ fn edit_command(name: &str, owner: Option<Entity>, state: &mut EditorState, app:
             }
             state.close_menus();
         }
-        "NavAddAgentBtn" | "NavAgentEnabledToggle" | "NavAgentAutoBrakingToggle" => {
+        "NavAddAgentBtn" | "NavAgentEnabledToggle" | "NavAgentAutoBrakingToggle" | "NavAgentTypeBtn" => {
             if let Some(e) = owner.filter(|&e| app.world.get_entity(e).is_ok()) {
                 let current = app.world.get::<NavAgent3D>(e).copied();
-                let next = match (name, current) {
-                    ("NavAddAgentBtn", None) if surface_remove_reason(state, app, e).is_empty() => Some(NavAgent3D::default()),
-                    ("NavAgentEnabledToggle", Some(mut agent)) => { agent.enabled = !agent.enabled; Some(agent) }
-                    ("NavAgentAutoBrakingToggle", Some(mut agent)) => { agent.auto_braking = !agent.auto_braking; Some(agent) }
-                    _ => None,
+                let (next, label) = match (name, current) {
+                    ("NavAddAgentBtn", None) if surface_remove_reason(state, app, e).is_empty() => (Some(NavAgent3D::default()), "Edit NavMesh Agent 3D"),
+                    ("NavAgentEnabledToggle", Some(mut agent)) => { agent.enabled = !agent.enabled; (Some(agent), "Edit NavMesh Agent 3D") }
+                    ("NavAgentAutoBrakingToggle", Some(mut agent)) => { agent.auto_braking = !agent.auto_braking; (Some(agent), "Edit NavMesh Agent 3D") }
+                    ("NavAgentTypeBtn", Some(mut agent)) => {
+                        let next_id = crate::modal_windows::nav_settings_ui::next_agent_type_id(state, agent.agent_type_id);
+                        ((next_id != agent.agent_type_id).then(|| { agent.agent_type_id = next_id; agent }), "Change NavAgent Agent Type")
+                    }
+                    _ => (None, ""),
                 };
-                if let Some(agent) = next { crate::inspector_nav::edit_agent(state, app, e, Some(agent), "Edit NavMesh Agent 3D"); }
+                if let Some(agent) = next { crate::inspector_nav::edit_agent(state, app, e, Some(agent), label); }
             }
             if name == "NavAddAgentBtn" { state.close_menus(); }
         }
@@ -382,6 +394,12 @@ fn edit_surface_command(name: &str, state: &mut EditorState, app: &mut App, e: E
         "NavBakeBtn" | "NavSceneQuickRebakeBtn" => { if let Err(error) = bake(state, app, e, renderer) { state.nav.error = Some(error); } return; }
         "NavClearBtn" => { surface.asset_guid = None; surface.asset_path.clear(); "Clear NavMesh binding" }
         "NavSurfaceEnabledToggle" => { surface.enabled = !surface.enabled; "Toggle NavMesh Surface 3D" }
+        "NavSurfaceAgentTypeBtn" => {
+            let next_id = crate::modal_windows::nav_settings_ui::next_agent_type_id(state, surface.agent_type_id);
+            if next_id == surface.agent_type_id { return; }
+            surface.agent_type_id = next_id;
+            "Change NavMesh Surface Agent Type"
+        }
         "NavIncludeCollidersToggle" => { settings.include_static_colliders = !settings.include_static_colliders; "Toggle static navigation colliders" }
         "NavBoundsOverrideToggle" => {
             settings.world_bounds_override = if settings.world_bounds_override.is_some() { None } else { Some(([-10.0, -1.0, -10.0], [10.0, 4.0, 10.0])) };

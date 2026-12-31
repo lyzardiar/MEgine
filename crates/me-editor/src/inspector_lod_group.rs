@@ -10,7 +10,7 @@ pub(crate) use input::{same_group, attach_component, before_press, blur_number, 
 use crate::{canvas_binding_ui::wrapped_label, insp_widgets, inspector_style, kit, state::{EditorState, FocusPanel}, theme_ext::pk};
 use me_app::App;
 use me_ecs::{Entity, World};
-use me_render::{LodGroup, LodMemberRef, MeshRenderer, builtin_mesh_aabb};
+use me_render::{LodFadeMode, LodGroup, LodMemberRef, MeshRenderer, builtin_mesh_aabb};
 use me_scene::{SceneName, lod_member_binding, lod_member_issue, valid_lod_thresholds};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 use std::cell::{RefCell, Cell};
@@ -22,6 +22,7 @@ const PREFIX: &str = "LodGroup_";
 const ADD_LEVEL: &str = "LodGroup_AddLevel";
 const RECALCULATE: &str = "LodGroup_RecalculateBounds";
 pub(crate) const PREVIEW: &str = "LodGroup_ScenePreview";
+pub(crate) const FADE_MODE: &str = "LodGroup_FadeModeBtn";
 const ROW: f32 = 24.0;
 const INLINE_WIDTH: f32 = 260.0;
 const INLINE_GAP: f32 = 4.0;
@@ -154,6 +155,44 @@ fn numeric(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, c
     feedback(tree, state, parent, id, width);
 }
 
+fn fade_mode_label(groups: &[(Entity, LodGroup)]) -> &'static str {
+    let mut iter = groups.iter().map(|(_, group)| group.fade_mode);
+    let Some(first) = iter.next() else { return "None"; };
+    if iter.all(|mode| mode == first) {
+        match first {
+            LodFadeMode::None => "None",
+            LodFadeMode::CrossFade => "CrossFade",
+        }
+    } else {
+        "Mixed"
+    }
+}
+
+fn next_fade_mode(groups: &[(Entity, LodGroup)]) -> LodFadeMode {
+    let all_cross_fade = !groups.is_empty() && groups.iter().all(|(_, group)| group.fade_mode == LodFadeMode::CrossFade);
+    if all_cross_fade { LodFadeMode::None } else { LodFadeMode::CrossFade }
+}
+
+fn fade_mode_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, groups: &[(Entity, LodGroup)], enabled: bool, width: f32) {
+    let caption = "Fade Mode";
+    let value = fade_mode_label(groups);
+    let caption_width = inspector_style::label_width(insp_widgets::inspector_available_width(tree, parent)).max(kit::measure(caption, 11.0, FontKind::Sans) + 2.0);
+    let field_width = width - INLINE_GAP - caption_width;
+    let controls = if width >= INLINE_WIDTH && field_width >= 120.0_f32.max(kit::measure(value, 12.5, FontKind::Sans) + 18.0) {
+        let row = kit::row(tree, format!("{FADE_MODE}::row"), ROW, INLINE_GAP, [0.0; 2]);
+        let caption_node = kit::text(tree, format!("{FADE_MODE}::label"), caption, 11.0, pk::TEXT, FontKind::Sans, Some(caption_width));
+        tree.add_child(parent, row);
+        tree.add_child(row, caption_node);
+        row
+    } else {
+        label(tree, parent, FADE_MODE, caption, pk::TEXT, width);
+        parent
+    };
+    let field = button(tree, state, controls, FADE_MODE, value, false, enabled);
+    if controls != parent { tree.get_mut(field).unwrap().style.width = Some(field_width); }
+    feedback(tree, state, parent, FADE_MODE, width);
+}
+
 fn feedback(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, width: f32) {
     if state.lod_inspector.owner == state.active_inspected_entity()
         && let Some((_, error)) = state.lod_inspector.error.as_ref().filter(|(field, _)| field == id) {
@@ -213,7 +252,7 @@ mod tests {
         assert!(next_threshold(&group).unwrap_err().contains("represented"));
         group.levels[2].min_screen_height = group.levels[1].min_screen_height;
         assert!(next_threshold(&group).unwrap_err().contains("order"));
-        group.levels = (1..=8).rev().map(|value| me_render::LodLevel { min_screen_height: value as f32 / 8.0, members: Vec::new() }).collect();
+        group.levels = (1..=8).rev().map(|value| me_render::LodLevel { min_screen_height: value as f32 / 8.0, fade_transition_width: 0.0, members: Vec::new() }).collect();
         assert_eq!(next_threshold(&group), Err("Maximum 8 levels"));
     }
 }
@@ -255,11 +294,16 @@ pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, pa
     let reason = read_only(state, targets);
     if let Some(reason) = reason { label(tree, section, "LodGroup_ReadOnly", reason, pk::MUTED, width); }
     let enabled = reason.is_none();
+    fade_mode_row(tree, state, section, &groups, enabled, width);
+    let fade_enabled = enabled && groups.iter().any(|(_, group)| group.fade_mode == LodFadeMode::CrossFade);
     let count = groups.iter().map(|(_, group)| group.levels.len()).min().unwrap_or_default();
     for index in 0..count {
         let id = format!("LodGroup_Threshold_{index}");
         let value = input::common_number(&groups, &id).unwrap_or_default();
         numeric(tree, state, section, &id, &format!("LOD{index} Min Screen Height (%)"), value, enabled, width);
+        let fade_id = format!("LodGroup_FadeWidth_{index}");
+        let fade_value = input::common_number(&groups, &fade_id).unwrap_or_default();
+        numeric(tree, state, section, &fade_id, &format!("LOD{index} Fade Width (%)"), fade_value, fade_enabled, width);
     }
     label(tree, section, "LodGroup_Sphere", "Reference Sphere", pk::HI, width);
     for (axis, caption) in ["Local Center X", "Local Center Y", "Local Center Z"].into_iter().enumerate() {
@@ -290,6 +334,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     tree.add_child(parent, section);
     if state.is_playing || state.is_paused { label(tree, section, "LodGroup_ReadOnly", "Read-only while playing", pk::MUTED, width); }
     threshold_bar(tree, section, group, selection.and_then(|selection| selection.coverage), width);
+    fade_mode_row(tree, state, section, &[(owner, group.clone())], enabled, width);
+    let fade_enabled = enabled && group.fade_mode == LodFadeMode::CrossFade;
     let mut seen = std::collections::HashSet::new();
     for (index, level) in group.levels.iter().enumerate() {
         let status = selection.and_then(|selection| selection.levels.get(index));
@@ -299,6 +345,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         label(tree, section, &format!("LodGroup_Level_{index}"), &format!("LOD{index} · {availability}"), pk::HI, width);
         numeric(tree, state, section, &format!("LodGroup_Threshold_{index}"), "Min Screen Height (%)",
             percent_text(level.min_screen_height), enabled, width);
+        numeric(tree, state, section, &format!("LodGroup_FadeWidth_{index}"), "Fade Width (%)",
+            percent_text(level.fade_transition_width), fade_enabled, width);
         for (slot, &member) in level.members.iter().enumerate() {
             let issue = lod_member_issue(&app.world, owner, member);
             let duplicate = issue.is_none() && !seen.insert(member.stable_id());

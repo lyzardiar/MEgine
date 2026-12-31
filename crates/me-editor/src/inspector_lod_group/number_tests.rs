@@ -75,6 +75,7 @@ impl Editor {
     fn group(&self) -> &LodGroup { self.app.world.get(self.owner).unwrap() }
 }
 
+mod fade_tests;
 mod lod_tab;
 
 fn shared_editor() -> (Editor, Entity) {

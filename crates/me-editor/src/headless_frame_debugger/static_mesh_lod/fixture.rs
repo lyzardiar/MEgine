@@ -71,7 +71,9 @@ pub(super) fn stage(editor: &mut Editor, counts: bool) -> Result<Value> {
     root.translation = group.translation;
     root.scale = group.scale;
     root.lod_group = Some(SerializedLodGroup { local_center: group.local_center, local_diameter: group.local_diameter,
+        fade_mode: me_scene::format::SerializedLodFadeMode::None,
         levels: group.thresholds.iter().zip(&group.members).map(|(&min_screen_height, mesh)| SerializedLodLevel { min_screen_height,
+            fade_transition_width: 0.0,
             members: vec![SerializedLodMemberRef::Entity(mesh.stable_id)] }).collect() });
     let mut entities = vec![root];
     let mut assets = Vec::new();
