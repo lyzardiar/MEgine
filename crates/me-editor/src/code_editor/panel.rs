@@ -93,29 +93,30 @@ fn add_tabs(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32) {
     let code = &state.code;
     let bar = strip(tree, "CodeTabs", TABS, 4.0);
     tree.get_mut(bar).unwrap().style.fill_color = pk::TAB_BAR;
-    let fits = 94.0 * code.docs.len() as f32 + 4.0 <= w;
+    let fits = 104.0 * code.docs.len() as f32 + 4.0 <= w;
     let arrows_w = if fits { 0.0 } else { 48.0_f32.min(w / 3.0) };
     let room = (w - arrows_w - 8.0).max(1.0);
-    let count = if fits { code.docs.len() } else { ((room / 94.0).floor() as usize).clamp(1, code.docs.len()) };
+    let count = if fits { code.docs.len() } else { ((room / 104.0).floor() as usize).clamp(1, code.docs.len()) };
     let first = code.active.saturating_sub(count / 2).min(code.docs.len() - count);
     let tab_w = ((room - 4.0 * count.saturating_sub(1) as f32) / count as f32).clamp(1.0, 188.0);
     if !fits {
         let prev = icon_button(tree, state, "CodeTabPrev", ic::ARROW_LEFT, "Previous tab", (arrows_w * 0.5 - 4.0).max(1.0), false, pk::MUTED);
         tree.add_child(bar, prev);
     }
+    let show_close = tab_w >= 64.0;
     for i in first..first + count {
         let doc = &code.docs[i];
         let active = i == code.active;
         let id = format!("CodeTab_{i}");
         let tab = tree.spawn(id.clone(), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
             direction: FlexDir::Row, width: Some(tab_w), height: Some(TABS - 3.0), flex_shrink: 0.0,
-            gap: 5.0, pad: Some([7.0, 0.0, 7.0, 0.0]), align_items: Some(Align::Center), corner_radius: 3.0,
+            gap: 4.0, pad: Some([7.0, 0.0, if show_close { 4.0 } else { 7.0 }, 0.0]), align_items: Some(Align::Center), corner_radius: 3.0,
             fill_color: if active { BAR } else if state.hovered == id { pk::HOVER } else { pk::CLEAR },
             clip_children: true, ..Default::default()
         });
         tree.get_mut(tab).unwrap().accessible_label = Some(if doc.dirty() { format!("{} (unsaved)", doc.relative) } else { doc.relative.clone() });
         if active { mark(tree, tab, format!("{id}::active"), [0.0, 0.0, tab_w, 2.0], pk::ACCENT); }
-        if tab_w >= 70.0 {
+        if tab_w >= 118.0 {
             let icon = kit::icon(tree, format!("{id}::icon"), ic::FILE_CODE_2, 13.0, if active { pk::ACCENT } else { pk::MUTED });
             tree.add_child(tab, icon);
         }
@@ -123,9 +124,14 @@ fn add_tabs(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32) {
         tree.add_child(tab, label);
         if doc.dirty() {
             let dot = tree.spawn(format!("{id}::dirty"), WidgetKind::Panel, UiStyle {
-                width: Some(5.0), height: Some(5.0), flex_shrink: 0.0, corner_radius: 3.0, fill_color: pk::WARN, ..Default::default()
+                width: Some(5.0), height: Some(5.0), flex_shrink: 0.0, corner_radius: 3.0, fill_color: pk::WARN, hit_test_transparent: true, ..Default::default()
             });
             tree.add_child(tab, dot);
+        }
+        if show_close {
+            let close = kit::icon_btn(tree, state, &format!("CodeTabClose_{i}"), ic::X, 16.0, 10.5, false, pk::MUTED);
+            tree.get_mut(close).unwrap().accessible_label = Some(format!("Close {}", doc.relative));
+            tree.add_child(tab, close);
         }
         tree.add_child(bar, tab);
     }
@@ -229,7 +235,7 @@ fn add_search(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32) ->
 }
 
 #[allow(clippy::too_many_arguments)]
-fn search_input(tree: &mut UiTree, row: UiNodeId, state: &EditorState, id: &str, field: Field, value: &str, placeholder: &str, width: f32) {
+pub(super) fn search_input(tree: &mut UiTree, row: UiNodeId, state: &EditorState, id: &str, field: Field, value: &str, placeholder: &str, width: f32) {
     let focused = state.focused_input == FocusedInput::CodeEditor && state.code.field == field && !state.code.close && !state.code.reload;
     let ime = if focused { state.ime_preedit.as_str() } else { "" };
     let selected = focused && state.code.replace_input;

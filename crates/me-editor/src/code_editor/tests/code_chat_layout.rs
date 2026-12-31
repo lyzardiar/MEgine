@@ -75,3 +75,45 @@ fn stop_keeps_the_layout_loaded_during_play() {
     assert_eq!(state.viewport_tab, ViewportTab::Game);
     assert!(state.dock.is_tab_active("game_view") && state.dock.is_tab_active("copilot"));
 }
+
+#[test]
+fn explorer_state_and_tabs_survive_play_stop_and_layout_restore() {
+    let mut editor = Editor::new();
+    let alpha = editor.open("alpha.ts", "// alpha");
+    editor.text("draft ");
+    let beta = editor.open("beta.ts", "// beta");
+    editor.state.refresh_assets();
+    editor.state.apply_layout(EditorLayout::CodeChat);
+    editor.click("CodeExplorerOpenFiles");
+    editor.click("CodeExplorerFilter");
+    editor.text("alpha");
+    assert!(editor.state.code.explorer.open_files_collapsed);
+    assert_eq!(editor.state.code.explorer.filter, "alpha");
+    assert_eq!(editor.state.code.docs.len(), 2);
+    assert_eq!(editor.state.code.active, 1);
+
+    editor.state.save_custom_layout();
+    editor.state.enter_play_mode(&mut editor.app);
+    editor.state.exit_play_mode(&mut editor.app);
+    editor.state.apply_layout(EditorLayout::Default);
+    editor.state.restore_custom_layout(&mut editor.app);
+
+    let state = &editor.state;
+    assert!(state.dock.is_tab_active("code_editor") && state.dock.is_tab_active("copilot"));
+    assert!(state.code.explorer.open_files_collapsed);
+    assert_eq!(state.code.explorer.filter, "alpha");
+    assert_eq!(state.code.docs.len(), 2);
+    assert_eq!(state.code.docs[0].path, alpha);
+    assert!(state.code.docs[0].dirty());
+    assert_eq!(state.code.docs[1].path, beta);
+    assert_eq!(state.code.active, 1);
+
+    // Collapsed Explorer state also persists across Play/Stop and layout restore.
+    editor.click("CodeExplorerToggle");
+    assert!(!editor.state.code.explorer.is_open());
+    editor.state.enter_play_mode(&mut editor.app);
+    editor.state.exit_play_mode(&mut editor.app);
+    editor.state.apply_layout(EditorLayout::Default);
+    editor.state.restore_custom_layout(&mut editor.app);
+    assert!(!editor.state.code.explorer.is_open());
+}

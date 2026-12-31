@@ -16,6 +16,8 @@ pub(super) const OPEN_EMPTY: &str = "CodeExplorerOpenEmpty";
 const TOGGLE: &str = "CodeExplorerToggle";
 const PROJECT: &str = "CodeExplorerProject";
 const REVEAL: &str = "CodeExplorerReveal";
+const FILTER: &str = "CodeExplorerFilter";
+const FILTER_CLEAR: &str = "CodeExplorerFilterClear";
 const DIRECTORY: &str = "CodeExplorerDir_";
 const FILE: &str = "CodeExplorerFile_";
 const OPEN: &str = "CodeExplorerOpen_";
@@ -30,8 +32,9 @@ const SIDEBAR: f32 = 208.0;
 pub(super) struct State {
     compact: Cell<bool>,
     hidden: bool,
-    open_files_collapsed: bool,
+    pub(super) open_files_collapsed: bool,
     overlay: Cell<bool>,
+    pub(super) filter: String,
     catalog: RefCell<Catalog>,
     offset: Cell<f32>,
     max_offset: Cell<f32>,
@@ -62,9 +65,18 @@ impl State {
         Layout { rail, sidebar, compact, open, editor: (w - rail - if open && !compact { sidebar } else { 0.0 }).max(0.0) }
     }
 
+    pub(super) fn is_open(&self) -> bool { self.open() }
+
     fn open(&self) -> bool { if self.compact.get() { self.overlay.get() } else { !self.hidden } }
 
     pub(super) fn dismiss_overlay(&self) -> bool { self.overlay.replace(false) }
+
+    pub(super) fn clear_filter(&mut self) {
+        self.filter.clear();
+        self.offset.set(0.0);
+    }
+
+    pub(super) fn reset_scroll(&self) { self.offset.set(0.0); }
 
     pub(super) fn toggle(&mut self) {
         let opened = if self.compact.get() { !self.overlay.replace(!self.overlay.get()) }
@@ -96,11 +108,37 @@ pub(super) fn press(state: &mut EditorState, app: &mut App, name: &str) -> bool 
     let open = explorer.open();
     let catalog = explorer.catalog.get_mut();
     match name {
-        TOGGLE => explorer.toggle(),
-        OPEN_EMPTY if state.code.docs.is_empty() && !open => explorer.toggle(),
-        PROJECT if catalog.is_current(state.asset_index_revision, &state.project_root, &state.assets_root) => catalog.toggle(Path::new("")),
-        REVEAL => explorer.reveal.set(true),
+        FILTER => {
+            state.code.field = super::Field::ExplorerFilter;
+            state.code.replace_input = false;
+            super::focus(state);
+            return true;
+        }
+        FILTER_CLEAR => {
+            explorer.clear_filter();
+            state.code.field = super::Field::ExplorerFilter;
+            state.code.replace_input = false;
+            super::focus(state);
+            return true;
+        }
+        TOGGLE => {
+            explorer.toggle();
+            if !explorer.open() && state.code.field == super::Field::ExplorerFilter { state.code.field = super::Field::Body; }
+        }
+        OPEN_EMPTY if state.code.docs.is_empty() && !open => {
+            explorer.toggle();
+            state.code.field = super::Field::Body;
+        }
+        PROJECT if catalog.is_current(state.asset_index_revision, &state.project_root, &state.assets_root) => {
+            state.code.field = super::Field::Body;
+            if !catalog.is_filtering() { catalog.toggle(Path::new("")); }
+        }
+        REVEAL => {
+            state.code.field = super::Field::Body;
+            explorer.reveal.set(true);
+        }
         OPEN_FILES if !state.code.docs.is_empty() => {
+            state.code.field = super::Field::Body;
             explorer.open_files_collapsed = !explorer.open_files_collapsed;
             let offset = if explorer.open_files_collapsed { (explorer.offset.get() - state.code.docs.len() as f32).max(0.0) } else { 0.0 };
             explorer.offset.set(offset);
@@ -111,11 +149,15 @@ pub(super) fn press(state: &mut EditorState, app: &mut App, name: &str) -> bool 
                 state.code.activate(index);
             } else if catalog.is_current(state.asset_index_revision, &state.project_root, &state.assets_root) {
                 if let Some(relative) = name.strip_prefix(DIRECTORY).map(Path::new).filter(|path| catalog.has_folder(path)) {
-                    if pin_directories(&state.project_root, &state.project_root.join(relative)).is_some() { catalog.toggle(relative); }
-                    else { unavailable(state, relative); }
+                    state.code.field = super::Field::Body;
+                    if !catalog.is_filtering() {
+                        if pin_directories(&state.project_root, &state.project_root.join(relative)).is_some() { catalog.toggle(relative); }
+                        else { unavailable(state, relative); }
+                    }
                 } else if let Some(relative) = name.strip_prefix(FILE).map(Path::new).filter(|path| catalog.files.contains_key(*path)) {
                     let path = state.project_root.join(relative);
                     explorer.dismiss_overlay();
+                    state.code.field = super::Field::Body;
                     if is_text(&path) {
                         if let Some((_pins, _file)) = pin_file(&state.project_root, &path) {
                             super::open(state, &path);

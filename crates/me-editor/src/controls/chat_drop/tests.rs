@@ -130,3 +130,76 @@ fn chat_drop_attaches_only_current_project_scripts() {
     assert_eq!(state.agent.ui.code.context.len(), 1);
     assert!(state.agent.orchestrator.sessions.active().turns.is_empty());
 }
+
+#[test]
+fn chat_drop_rejects_script_on_wrong_targets_play_busy_and_removes_chips() {
+    let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-chat/drop-context-tests");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let project = me_project::StagingDir::new(&scratch.canonicalize().unwrap()).unwrap();
+    let assets = project.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    let mut state = EditorState::for_replay(project.path());
+    let mut app = App::new();
+    let script = assets.join("actor.ts");
+    let before = "export const hp = 10;";
+    std::fs::write(&script, before).unwrap();
+    let actor = object(&mut app, "Actor");
+    state.agent.draft = "Keep my script draft".into();
+    state.agent.orchestrator.sessions.active_mut().push_turn(TurnRole::User, "Existing bubble", vec![], None);
+
+    // Wrong targets: chat bubble and send button.
+    release(project_drag(&state, &script), "AgentHistoryLine_1", &mut state, &mut app);
+    release(project_drag(&state, &script), "AgentSendBtn", &mut state, &mut app);
+    assert!(state.agent.ui.code.context.is_empty());
+
+    // Obscured prompt (popup cover) rejects script drop.
+    let mut tree = panel(&state);
+    let rect = find_named_rect(&tree, PROMPT).unwrap();
+    let cover = tree.spawn("DropCover", WidgetKind::Panel, UiStyle { absolute_pos: Some([rect.x, rect.y]),
+        width: Some(rect.width), height: Some(rect.height), popup: true, ..Default::default() });
+    tree.add_child(tree.root().unwrap(), cover);
+    tree.compute_layout(420.0, 360.0);
+    let mut input = EditorInputController::default();
+    input.active_drag = Some(project_drag(&state, &script));
+    input.cursor_px = point(&tree, PROMPT);
+    assert!(input.release_chat_context(&tree, &mut state, &mut app));
+    assert!(state.agent.ui.code.context.is_empty());
+
+    // Sessions drawer open rejects both script and object drops.
+    state.agent.show_sessions_drawer = true;
+    input.active_drag = Some(project_drag(&state, &script));
+    let mut drawer_tree = panel(&state);
+    let drawer_cover = drawer_tree.spawn("AgentPromptInput", WidgetKind::Panel, UiStyle {
+        width: Some(200.0), height: Some(40.0), ..Default::default()
+    });
+    drawer_tree.add_child(drawer_tree.root().unwrap(), drawer_cover);
+    drawer_tree.compute_layout(420.0, 360.0);
+    input.cursor_px = point(&drawer_tree, PROMPT);
+    input.release_chat_context(&drawer_tree, &mut state, &mut app);
+    assert!(state.agent.ui.code.context.is_empty());
+    state.agent.show_sessions_drawer = false;
+
+    // Play mode and busy request reject script drop.
+    state.is_playing = true;
+    release(project_drag(&state, &script), PROMPT, &mut state, &mut app);
+    assert!(state.agent.ui.status.contains("Play mode"));
+    state.is_playing = false;
+    state.agent.orchestrator.run_state = AgentRunState::Running;
+    release(project_drag(&state, &script), PROMPT, &mut state, &mut app);
+    assert!(state.agent.ui.status.contains("current Chat request"));
+    state.agent.orchestrator.run_state = AgentRunState::Idle;
+    assert!(state.agent.ui.code.context.is_empty());
+
+    // Valid drops attach both chips, preserve draft and disk, and chips can be removed.
+    release(project_drag(&state, &script), PROMPT, &mut state, &mut app);
+    release(hierarchy(actor), PROMPT, &mut state, &mut app);
+    assert_eq!(state.agent.ui.code.context.len(), 1);
+    assert_eq!(state.agent.ui.code.objects.len(), 1);
+    assert_eq!(state.agent.draft, "Keep my script draft");
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), before);
+    assert!(crate::agent_panel::action(&mut state, "AgentObjectDetach_0"));
+    assert!(crate::code_editor::assistant::action(&mut state, "AgentCodeDetach_0"));
+    assert!(state.agent.ui.code.objects.is_empty());
+    assert!(state.agent.ui.code.context.is_empty());
+    assert_eq!(state.agent.draft, "Keep my script draft");
+}

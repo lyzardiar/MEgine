@@ -1,16 +1,19 @@
-use super::{Field, Workspace, assistant, diagnostics, discard, explorer, focus, language, panel, request_close, save};
+use super::{Field, Workspace, assistant, close_tab, diagnostics, discard, explorer, focus, language, panel, request_close, save};
 use crate::{controls_ctx::find_named_rect, inspector_panel::script_console, keyboard::EditorKeyInput, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}};
 use me_app::App;
 use me_ui::UiTree;
 use winit::keyboard::{KeyCode, ModifiersState};
 
 fn focused(state: &EditorState) -> bool {
-    state.focused_input == FocusedInput::CodeEditor && state.dock.is_tab_active("code_editor") && !state.code.docs.is_empty()
+    state.focused_input == FocusedInput::CodeEditor
+        && state.dock.is_tab_active("code_editor")
+        && (!state.code.docs.is_empty() || state.code.field == Field::ExplorerFilter)
+        && (state.code.field != Field::ExplorerFilter || state.code.explorer.is_open())
 }
 
 impl Workspace {
     fn field_text(&mut self) -> &mut String {
-        match self.field { Field::Find => &mut self.find, Field::Replace => &mut self.replace, Field::Go => &mut self.go, Field::Rename => &mut self.rename, Field::Body => unreachable!() }
+        match self.field { Field::Find => &mut self.find, Field::Replace => &mut self.replace, Field::Go => &mut self.go, Field::Rename => &mut self.rename, Field::ExplorerFilter => &mut self.explorer.filter, Field::Body => unreachable!() }
     }
 
     fn search_field(&mut self, field: Field) {
@@ -31,8 +34,10 @@ impl Workspace {
         self.status.clear();
         if self.field != Field::Body {
             let go = self.field == Field::Go;
+            let filter = self.field == Field::ExplorerFilter;
             if std::mem::take(&mut self.replace_input) { self.field_text().clear(); }
-            self.field_text().extend(value.chars().filter(|c| !c.is_control() && (!go || c.is_ascii_digit())).take(4096));
+            self.field_text().extend(value.chars().filter(|c| !c.is_control() && (!go || c.is_ascii_digit())).take(if filter { 256 } else { 4096 }));
+            if filter { self.explorer.reset_scroll(); }
         } else if let Some(doc) = self.current() {
             let normalized;
             let value = if !typed && value.contains('\n') {
@@ -53,7 +58,7 @@ impl Workspace {
 }
 
 pub(crate) fn insert(state: &mut EditorState, value: &str) {
-    if focused(state) && state.code.review.is_none() && !value.is_empty() { state.code.paste(value, true); }
+    if focused(state) && (state.code.field == Field::ExplorerFilter || state.code.review.is_none()) && !value.is_empty() { state.code.paste(value, true); }
 }
 
 pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers: ModifiersState) -> bool {
@@ -69,10 +74,20 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
             return input.repeat;
         }
         if ctrl && !shift && !modifiers.alt_key() && key == Some(KeyB) {
-            if !input.repeat { state.code.explorer.toggle(); }
+            if !input.repeat {
+                state.code.explorer.toggle();
+                if !state.code.explorer.is_open() && state.code.field == Field::ExplorerFilter {
+                    state.code.field = Field::Body;
+                    focus(state);
+                }
+            }
             return true;
         }
-        if key == Some(Escape) && state.code.explorer.dismiss_overlay() { return true; }
+        if key == Some(Escape) && (state.code.field != Field::ExplorerFilter || state.code.explorer.filter.is_empty()) && state.code.explorer.dismiss_overlay() {
+            state.code.field = Field::Body;
+            focus(state);
+            return true;
+        }
     }
     if !focused(state) {
         if state.focused_input == FocusedInput::CodeEditor {
@@ -80,6 +95,37 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
             state.ime_preedit.clear();
         }
         return false;
+    }
+    if state.code.field == Field::ExplorerFilter {
+        if !state.ime_preedit.is_empty() { return true; }
+        let text = input.text.filter(|_| !ctrl && !modifiers.alt_key() || (modifiers.control_key() && modifiers.alt_key()))
+            .filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
+        match key {
+            Some(Escape) => {
+                if !state.code.explorer.filter.is_empty() {
+                    state.code.explorer.clear_filter();
+                } else {
+                    state.code.field = Field::Body;
+                    focus(state);
+                }
+            }
+            Some(Tab) => {
+                state.code.field = Field::Body;
+                focus(state);
+            }
+            Some(KeyA) if ctrl && !modifiers.alt_key() => state.code.replace_input = true,
+            Some(KeyV) if ctrl && !modifiers.alt_key() => {
+                if let Some(text) = script_console::read_clipboard(1024) { state.code.paste(&text, false); }
+            }
+            Some(Backspace | Delete) => {
+                if std::mem::take(&mut state.code.replace_input) { state.code.explorer.filter.clear(); }
+                else { state.code.explorer.filter.pop(); }
+                state.code.explorer.reset_scroll();
+            }
+            Some(Enter | NumpadEnter) => {}
+            _ => if let Some(text) = text { state.code.paste(text, true); },
+        }
+        return true;
     }
     if state.code.review.is_some() {
         let size = state.code.viewport.get();
@@ -292,7 +338,11 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, tree: &UiTree, name:
             "CodeNext" | "CodePrev" => code.find(name == "CodePrev"),
             "CodeReplaceOne" | "CodeReplaceAll" => code.replace(name == "CodeReplaceAll"),
             "CodeDismiss" => code.search_field(Field::Body),
-            _ => if let Some(i) = index("CodeTab_") { code.activate(i); } else { return false; },
+            _ => {
+                if let Some(i) = index("CodeTabClose_") { close_tab(state, i); }
+                else if let Some(i) = index("CodeTab_") { code.activate(i); }
+                else { return false; }
+            },
         }
     }
     focus(state);

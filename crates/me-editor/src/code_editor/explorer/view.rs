@@ -4,9 +4,10 @@ use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucid
 
 use crate::{asset_db::file_actions::is_text, kit, panels, state::{DiskAssetEntry, EditorState}, theme_ext::pk};
 
-use super::{ATTACH_FILE, ATTACH_OPEN, DIRECTORY, FILE, Layout, OPEN, OPEN_FILES, PROJECT, REVEAL, TOGGLE, asset_path};
+use super::{ATTACH_FILE, ATTACH_OPEN, DIRECTORY, FILE, FILTER, FILTER_CLEAR, Layout, OPEN, OPEN_FILES, PROJECT, REVEAL, TOGGLE, asset_path};
 
 const HEADER: f32 = 32.0;
+const FILTER_H: f32 = 26.0;
 const ROW: f32 = 23.0;
 
 pub(super) fn rail(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f32) -> UiNodeId {
@@ -44,8 +45,23 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f
 
     let explorer = &code.explorer;
     let mut catalog = explorer.catalog.borrow_mut();
-    let reveal = catalog.sync(state, active.map(|doc| doc.path.as_path()), explorer.reveal.get());
-    let content_h = (h - HEADER - if overlay { 2.0 } else { 0.0 }).max(0.0);
+    let reveal = catalog.sync(state, active.map(|doc| doc.path.as_path()), explorer.reveal.get(), &explorer.filter);
+    let mut content_h = (h - HEADER - if overlay { 2.0 } else { 0.0 }).max(0.0);
+    let show_filter = content_h >= FILTER_H + ROW && layout.sidebar >= 60.0;
+    if show_filter {
+        let row = kit::row(tree, "CodeExplorerFilterBar", FILTER_H, 4.0, [6.0, 2.0]);
+        tree.get_mut(row).unwrap().style.fill_color = pk::ZEBRA;
+        let has_clear = !explorer.filter.is_empty() && layout.sidebar >= 90.0;
+        let input_w = (layout.sidebar - if overlay { 2.0 } else { 0.0 } - 12.0 - if has_clear { 24.0 } else { 0.0 }).max(1.0);
+        super::super::panel::search_input(tree, row, state, FILTER, super::super::Field::ExplorerFilter, &explorer.filter, "Filter files", input_w);
+        if has_clear {
+            let clear = kit::icon_btn(tree, state, FILTER_CLEAR, ic::X, 20.0, 12.0, false, pk::MUTED);
+            tree.get_mut(clear).unwrap().accessible_label = Some("Clear Explorer filter".into());
+            tree.add_child(row, clear);
+        }
+        tree.add_child(pane, row);
+        content_h -= FILTER_H;
+    }
     let show_open_files = !code.docs.is_empty() && content_h >= 2.0 * ROW;
     if show_open_files {
         let heading = open_files(tree, state, !explorer.open_files_collapsed, layout.sidebar);
@@ -60,8 +76,12 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f
     explorer.reveal.set(false);
     let open_rows = if show_open_files && !explorer.open_files_collapsed { code.docs.len() } else { 0 };
     let project = open_rows;
-    let empty = !catalog.has_assets() && catalog.expanded(Path::new(""));
-    let total = open_rows + 1 + catalog.rows.len() + usize::from(empty);
+    let empty_text = if catalog.is_filtering() && catalog.rows.is_empty() {
+        Some("No matching files")
+    } else if !catalog.has_assets() && catalog.expanded_in_view(Path::new("")) {
+        Some("No project assets")
+    } else { None };
+    let total = open_rows + 1 + catalog.rows.len() + usize::from(empty_text.is_some());
     let max = total.saturating_sub(visible) as f32;
     explorer.max_offset.set(max);
     let mut offset = explorer.offset.get().min(max);
@@ -83,7 +103,7 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f
     let mut hint = None;
     let can_attach = layout.sidebar >= 100.0 && !state.agent_busy() && !code.close && !code.reload;
     for i in first..(first + visible).min(total) {
-        let row_bottom = HEADER + (i + 1 - first + usize::from(show_open_files)) as f32 * ROW + if overlay { 1.0 } else { 0.0 };
+        let row_bottom = HEADER + if show_filter { FILTER_H } else { 0.0 } + (i + 1 - first + usize::from(show_open_files)) as f32 * ROW + if overlay { 1.0 } else { 0.0 };
         let item = if i < open_rows {
             let doc = &code.docs[i];
             let id = format!("{OPEN}{i}");
@@ -101,8 +121,8 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f
         } else if i == project {
             let name = &catalog.name;
             if state.hovered == PROJECT { hint = path_hint(tree, layout, h, row_bottom, name); }
-            folder_row(tree, state, PROJECT, name, name, 0, catalog.expanded(Path::new("")), layout.sidebar)
-        } else if empty { section(tree, "CodeExplorerEmpty", "No project assets") }
+            folder_row(tree, state, PROJECT, name, name, 0, catalog.expanded_in_view(Path::new("")), layout.sidebar)
+        } else if let Some(message) = empty_text { section(tree, "CodeExplorerEmpty", message) }
         else {
             let entry = &catalog.rows[i - project - 1];
             let label = entry.path.file_name().and_then(|name| name.to_str()).unwrap_or("");
@@ -112,7 +132,7 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, layout: Layout, h: f
             let id = format!("{prefix}{relative}");
             if entry.folder {
                 if state.hovered == id { hint = path_hint(tree, layout, h, row_bottom, &relative); }
-                folder_row(tree, state, &id, &relative, label, depth, catalog.expanded(&entry.path), layout.sidebar)
+                folder_row(tree, state, &id, &relative, label, depth, catalog.expanded_in_view(&entry.path), layout.sidebar)
             } else {
                 let asset = catalog.files.get(&entry.path).and_then(|index| state.asset_index.get(*index)).filter(|entry| !is_text(&entry.path));
                 let doc = code.docs.iter().position(|doc| doc.relative == relative);
