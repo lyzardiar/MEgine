@@ -1,0 +1,235 @@
+use super::*;
+#[cfg(feature = "editor-gizmos")]
+use crate::lod_draw_evidence::{GeometryColorDecision, GeometrySourceEvidence};
+use crate::pbr_resources::GpuDrawObject;
+
+pub(super) struct UrpPacketParams<'a> {
+    pub(super) scene: &'a ExtractedScene,
+    pub(super) plan: Option<&'a LodViewPlan>,
+    pub(super) draws: &'a [crate::extract::ExtractedMeshDraw],
+    pub(super) camera_view: me_base::Mat4,
+    pub(super) view_proj_mat: me_base::Mat4,
+    pub(super) viewport_size: [u32; 2],
+    pub(super) pipelines: &'a SharedPipelines,
+    pub(super) msaa_4x: bool,
+    pub(super) depth_view: bool,
+    pub(super) individual_draws: bool,
+    pub(super) geometry_evidence: bool,
+    pub(super) cascade_vps: &'a [[[f32; 4]; 4]],
+    pub(super) local_shadow_matrices: &'a LocalShadowMatrices,
+    #[cfg(feature = "surface-shader")]
+    pub(super) required_surface: Option<[u8; 32]>,
+}
+
+pub(super) struct PreparedUrpPackets {
+    pub(super) gpu_objs: Vec<GpuDrawObject>,
+    pub(super) packets: Vec<DrawPacket>,
+    pub(super) surface_pipelines: Vec<Arc<super::super::frame_debug_3d::DebugPipeline>>,
+    pub(super) culled_meshes: usize,
+    pub(super) culled_shadow_instances: usize,
+    pub(super) shadow_views: u32,
+}
+
+impl SceneRenderer {
+    pub(super) fn prepare_urp_packets(&mut self, params: UrpPacketParams<'_>) -> Option<PreparedUrpPackets> {
+        let UrpPacketParams {
+            scene,
+            plan,
+            draws,
+            camera_view,
+            view_proj_mat,
+            viewport_size: [width, height],
+            pipelines,
+            msaa_4x,
+            depth_view,
+            individual_draws,
+            geometry_evidence,
+            cascade_vps,
+            local_shadow_matrices,
+            #[cfg(feature = "surface-shader")]
+            required_surface,
+        } = params;
+        let env = &scene.env;
+        let draw_count = draws.len();
+        let unfiltered_debug = scene.debug_mode == crate::DebugViewMode::Overdraw || depth_view;
+        #[cfg(feature = "surface-shader")]
+        let mut surface_view = scene.surface_shaders.as_deref()
+            .filter(|_| !unfiltered_debug && scene.debug_mode != crate::DebugViewMode::Wireframe)
+            .map(|assignments| pipelines.forward.surfaces.view(assignments));
+        #[cfg(not(feature = "surface-shader"))]
+        let _ = unfiltered_debug;
+
+        let mut gpu_objs = std::mem::take(&mut self.scratch_gpu_objs);
+        gpu_objs.clear();
+        gpu_objs.reserve(draw_count);
+        let mut packets = std::mem::take(&mut self.scratch_packets);
+        packets.clear();
+        packets.reserve(draw_count);
+        let mesh_slots = plan.map_or(&self.meshes[..], |plan| &self.meshes[..plan.resources.mesh_slots]);
+        #[cfg(all(feature = "anim", feature = "assets"))]
+        self.skin_palette.begin_view();
+        #[cfg(all(feature = "anim", feature = "assets"))]
+        let preview = self.skin_meshes.begin_view(draws);
+        let frustum = Frustum::camera(view_proj_mat, scene.debug_mode);
+        let shadow_views = self.shadow_masks.begin_view(cascade_vps, local_shadow_matrices, draw_count);
+        let (mut culled_meshes, mut culled_shadow_instances) = (0, 0);
+        // Truncated frame-debugger replays must also be able to inspect the geometry behind an occluder.
+        let hidden = (scene.debug_mode == crate::DebugViewMode::Lit && !individual_draws).then(|| {
+            super::super::dynamic_occlusion::hidden_draws(draws, &self.mesh_meta, plan, camera_view, view_proj_mat, [width, height])
+        });
+        #[cfg(feature = "assets")]
+        let (mut remaining_sections, texture_generation) = (MAX_DRAWS, self.project_texture_generation());
+        for (draw_index, d) in draws.iter().enumerate() {
+            #[cfg(feature = "assets")]
+            if remaining_sections == 0 { break; }
+            #[cfg(all(feature = "anim", feature = "assets"))]
+            let (skin_info, skin_mesh) = self.skin_meshes.resolve(d, &scene.skin_matrices, &mut self.skin_palette);
+            #[cfg(not(all(feature = "anim", feature = "assets")))]
+            let (skin_info, skin_mesh): ([u32; 4], Option<me_gpu::resources::SkinMeshAllocation>) = ([0; 4], None);
+            let Some(&mesh) = mesh_slots.get(d.mesh_id as usize) else { continue; };
+            let lod = plan.and_then(|plan| plan.draw_source(d.entity));
+            #[cfg(all(feature = "anim", feature = "assets"))]
+            let animated = d.skin.is_some() || skin_mesh.is_some();
+            #[cfg(not(all(feature = "anim", feature = "assets")))]
+            let animated = skin_mesh.is_some();
+            let bounds = Bounds::for_draw(self.pick_meshes.get(d.mesh_id as usize), d.model, animated);
+            let color_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible)
+                && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
+            let cast_shadows = d.render_flags[2].round() as u8;
+            culled_meshes += usize::from(!color_visible && cast_shadows != 3);
+            let wire = self.wire_meshes.get(d.mesh_id as usize).copied().unwrap_or(MeshAllocation {
+                vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0,
+            });
+            let mut caster_mask = None;
+            #[cfg(feature = "assets")]
+            let sections = self.model_materials.draw_sections(d, texture_generation, scene.preview_model_sections.as_ref(), &mut remaining_sections);
+            #[cfg(not(feature = "assets"))]
+            let sections = std::iter::once(());
+            for _section in sections {
+                #[cfg(feature = "assets")]
+                let (d, (mesh, wire)) = _section.map_or((*d, (mesh, wire)), |section| (section.draw(*d), section.meshes(mesh, wire)));
+                let transparent = d.is_transparent();
+                let shadow_mask = if cast_shadows == 0 || transparent || shadow_views == 0 { 0 } else { *caster_mask.get_or_insert_with(|| {
+                    // Only the resolved GPU pose can bound a caster. Draw-by-draw captures retain all skin submissions.
+                    #[cfg(all(feature = "anim", feature = "assets"))]
+                    let shadow_bounds = if skin_mesh.is_some() && !individual_draws {
+                        self.mesh_meta.get(d.mesh_id as usize).and_then(|meta| meta.skin_bounds.as_ref())
+                            .zip(self.skin_palette.resolved_matrices(skin_info))
+                            .and_then(|(skin, palette)| skin.shadow_bounds(d.model, palette)).map(Bounds::from_pose)
+                    } else { bounds };
+                    #[cfg(not(all(feature = "anim", feature = "assets")))]
+                    let shadow_bounds = bounds;
+                    let mask = self.shadow_masks.mask(draw_index, shadow_bounds);
+                    culled_shadow_instances += (shadow_views - mask.count_ones()) as usize;
+                    mask
+                }) };
+                // Only captured draws need stable source slots. Keep off-camera casters in the shared buffer.
+                if !individual_draws && shadow_mask == 0 && (!color_visible || cast_shadows == 3 || (depth_view && transparent)) {
+                    continue;
+                }
+                let mut mr_model = d.metallic_roughness_model;
+                #[cfg(feature = "assets")]
+                { mr_model[3] = self.model_materials.resolve(d.mesh_id, mr_model[3]); }
+                let obj_idx = gpu_objs.len() as u32;
+                gpu_objs.push(GpuDrawObject {
+                    model: d.model.to_cols_array_2d(),
+                    base_color: d.base_color,
+                    mr_model,
+                    emissive: env.draw_emissive(d.emissive),
+                    uv_st: d.uv_scale_offset,
+                    flags: d.render_flags,
+                    tex_extra: d.tex_extra,
+                    skin_info,
+                });
+                #[cfg(feature = "editor-gizmos")]
+                let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
+                    renderer_stable_id: lod.map(|(source, _)| source.member_stable_id).or(d.stable_id),
+                    mesh_identity: lod.map_or_else(|| self.lod_mesh_identity(d.mesh_id), |(source, _)| source.mesh_identity).0,
+                    index_sha256: {
+                        let fingerprint = self.mesh_index_fingerprints[d.mesh_id as usize];
+                        #[cfg(feature = "assets")]
+                        let fingerprint = _section.map_or(fingerprint, |section| section.fingerprint);
+                        fingerprint
+                    },
+                    color_decision: match (color_visible, cast_shadows, scene.debug_mode) {
+                        (false, _, _) => GeometryColorDecision::OutsideFrustum,
+                        (_, 3, _) => GeometryColorDecision::ShadowsOnly,
+                        (_, _, crate::DebugViewMode::Wireframe) => GeometryColorDecision::WireframeOnly,
+                        _ => GeometryColorDecision::Eligible,
+                    },
+                    cast_shadows,
+                });
+                #[cfg(not(feature = "editor-gizmos"))]
+                let _ = geometry_evidence;
+                packets.push(DrawPacket {
+                    obj_idx,
+                    entity: d.entity,
+                    mesh_id: d.mesh_id,
+                    surface_pipeline: {
+                        #[cfg(feature = "surface-shader")]
+                        {
+                            surface_view.as_mut().filter(|_| color_visible && cast_shadows != 3).and_then(|view| {
+                                use crate::pbr_resources::ForwardMode;
+                                let mode = if transparent { ForwardMode::Transparent } else {
+                                    ForwardMode::opaque(d.tex_extra[3] > 0.5, msaa_4x && d.tex_extra[2] > 0.001)
+                                };
+                                view.packet(&self.gpu, &pipelines.forward, d.entity, msaa_4x, mode, skin_mesh.is_some())
+                            })
+                        }
+                        #[cfg(not(feature = "surface-shader"))]
+                        { None }
+                    },
+                    texture_layers: if individual_draws {
+                        [mr_model[3], d.emissive[3], d.tex_extra[0], d.tex_extra[1]].map(|layer| layer.round() as u32)
+                    } else { [0; 4] },
+                    mesh,
+                    wire,
+                    skin_mesh,
+                    skin_info,
+                    cast_shadows,
+                    shadow_mask,
+                    double_sided: d.tex_extra[3] > 0.5,
+                    alpha_cutout: d.tex_extra[2] > 0.001,
+                    transparent,
+                    instanceable: {
+                        #[cfg(feature = "assets")]
+                        let single_section = _section.is_none();
+                        #[cfg(not(feature = "assets"))]
+                        let single_section = true;
+                        #[cfg(all(feature = "anim", feature = "assets"))]
+                        { single_section && !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !transparent }
+                        #[cfg(not(all(feature = "anim", feature = "assets")))]
+                        { single_section && !individual_draws && skin_mesh.is_none() && !transparent }
+                    },
+                    color_visible,
+                    lod_source: lod.map(|(source, _)| source),
+                    #[cfg(feature = "editor-gizmos")]
+                    geometry_source,
+                });
+            }
+        }
+        #[cfg(feature = "surface-shader")]
+        let surface_pipelines = surface_view.map(|view| view.into_pipelines()).unwrap_or_default();
+        #[cfg(not(feature = "surface-shader"))]
+        let surface_pipelines = Vec::new();
+        #[cfg(feature = "surface-shader")]
+        if let Some(key) = required_surface
+            && !super::super::surface_preview::uses_requested_surface(scene, &packets, surface_pipelines.len(), key)
+        {
+            self.scratch_gpu_objs = gpu_objs;
+            packets.clear();
+            self.scratch_packets = packets;
+            return None;
+        }
+        #[cfg(all(feature = "anim", feature = "assets"))]
+        self.skin_meshes.finish_view(preview);
+        Some(PreparedUrpPackets {
+            gpu_objs,
+            packets,
+            surface_pipelines,
+            culled_meshes,
+            culled_shadow_instances,
+            shadow_views,
+        })
+    }
+}

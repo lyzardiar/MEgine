@@ -6,8 +6,8 @@ use crate::passes::{
     ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
 };
 use crate::pbr_resources::{
-    FrameGlobals, GpuDrawObject, ShadowPassUniform, MAX_DRAWS,
-    LocalShadowMatrices, SHADOW_SIZE_SW,
+    FrameGlobals, ShadowPassUniform, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, MAX_DRAWS,
+    MAX_LOCAL_SHADOWS, LocalShadowMatrices, SHADOW_SIZE_SW,
 };
 use crate::pipeline_asset::{AnisotropicMode, AntiAliasingMode, UpscalingFilter};
 use crate::extract::CameraClearFlags;
@@ -16,10 +16,13 @@ use crate::frame_2d::{CanvasPaint, Frame2dStats};
 use crate::particle_3d_frame::ParticleSubmission3D;
 use crate::lod_group::{LodMeshIdentity, LodPlanResources, LodScenePreviewOverride, LodViewPlan, plan_view};
 #[cfg(feature = "editor-gizmos")]
-use crate::lod_draw_evidence::{GeometryCameraEvidence, GeometryColorDecision, GeometrySourceEvidence};
+use crate::lod_draw_evidence::GeometryCameraEvidence;
 use me_base::Vec3;
 use me_gpu::{PassAccess, RenderGraph, ResourceDesc};
 use std::collections::HashMap;
+
+mod graph;
+mod packets;
 
 const MAX_IDLE_BLOOM_BYTES: u64 = 8 << 20;
 
@@ -236,16 +239,12 @@ impl SceneRenderer {
         let urp = &scene.pipeline;
         let camera = plan.map_or(&scene.camera, |plan| &plan.camera);
         let reflection_probe = self.reflection_probe.as_ref().filter(|_| !linear_capture);
-        let probe_view = reflection_probe.map_or(&self.textures.env_hdr_view, |resident| &resident.view);
+        let probe_view = reflection_probe.map_or(&self.textures.env_hdr_view, |resident| &resident.view).clone();
         let [first_probe, extra_reflection_probes @ ..] = reflection_probe.map_or([[0.0; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES], |resident| resident.bounds);
         let solid_clear = camera.clear_flags == CameraClearFlags::SolidColor || !scene.env.background_enabled;
         let overdraw = scene.debug_mode == crate::DebugViewMode::Overdraw;
         let depth_view = scene.debug_mode == crate::DebugViewMode::Depth;
         let unfiltered_debug = overdraw || depth_view;
-        #[cfg(feature = "surface-shader")]
-        let mut surface_view = scene.surface_shaders.as_deref()
-            .filter(|_| !unfiltered_debug && scene.debug_mode != crate::DebugViewMode::Wireframe)
-            .map(|assignments| pipelines.forward.surfaces.view(assignments));
         let draws = plan.map_or_else(|| &scene.draws[..scene.draws.len().min(MAX_DRAWS)], LodViewPlan::draws);
         let draw_count = draws.len();
         // Keep a sampleable clear depth for the shared bindings and Frame Debugger.
@@ -392,177 +391,40 @@ impl SceneRenderer {
         };
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
-        let mut gpu_objs = std::mem::take(&mut self.scratch_gpu_objs);
-        gpu_objs.clear();
-        gpu_objs.reserve(draw_count);
-        let mut packets = std::mem::take(&mut self.scratch_packets);
-        packets.clear();
-        packets.reserve(draw_count);
-        let mesh_slots = plan.map_or(&self.meshes[..], |plan| &self.meshes[..plan.resources.mesh_slots]);
-        #[cfg(all(feature = "anim", feature = "assets"))]
-        self.skin_palette.begin_view();
-        #[cfg(all(feature = "anim", feature = "assets"))]
-        let preview = self.skin_meshes.begin_view(draws);
-        let frustum = Frustum::camera(view_proj_mat, scene.debug_mode);
-        let shadow_views = self.shadow_masks.begin_view(&csm.light_vps[..csm.cascade_count], local_shadow_matrices, draw_count);
-        let (mut culled_meshes, mut culled_shadow_instances) = (0, 0);
         let individual_draws = geometry_evidence || debug.as_ref().is_some_and(|trace| trace.captures_draw_events());
-        // Truncated frame-debugger replays must also be able to inspect the geometry behind an occluder.
-        let hidden = (scene.debug_mode == crate::DebugViewMode::Lit && !individual_draws).then(|| {
-            super::dynamic_occlusion::hidden_draws(draws, &self.mesh_meta, plan, camera.view, view_proj_mat, [width, height])
-        });
-        #[cfg(feature = "assets")]
-        let (mut remaining_sections, texture_generation) = (MAX_DRAWS, self.project_texture_generation());
-        for (draw_index, d) in draws.iter().enumerate() {
-            #[cfg(feature = "assets")]
-            if remaining_sections == 0 { break; }
-            #[cfg(all(feature = "anim", feature = "assets"))]
-            let (skin_info, skin_mesh) = self.skin_meshes.resolve(d, &scene.skin_matrices, &mut self.skin_palette);
-            #[cfg(not(all(feature = "anim", feature = "assets")))]
-            let (skin_info, skin_mesh): ([u32; 4], Option<me_gpu::resources::SkinMeshAllocation>) = ([0; 4], None);
-            let Some(&mesh) = mesh_slots.get(d.mesh_id as usize) else { continue; };
-            let lod = plan.and_then(|plan| plan.draw_source(d.entity));
-            #[cfg(all(feature = "anim", feature = "assets"))]
-            let animated = d.skin.is_some() || skin_mesh.is_some();
-            #[cfg(not(all(feature = "anim", feature = "assets")))]
-            let animated = skin_mesh.is_some();
-            let bounds = Bounds::for_draw(self.pick_meshes.get(d.mesh_id as usize), d.model, animated);
-            let color_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible)
-                && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
-            let cast_shadows = d.render_flags[2].round() as u8;
-            culled_meshes += usize::from(!color_visible && cast_shadows != 3);
-            let wire = self.wire_meshes.get(d.mesh_id as usize).copied().unwrap_or(MeshAllocation {
-                vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0,
-            });
-            let mut caster_mask = None;
-            #[cfg(feature = "assets")]
-            let sections = self.model_materials.draw_sections(d, texture_generation, scene.preview_model_sections.as_ref(), &mut remaining_sections);
-            #[cfg(not(feature = "assets"))]
-            let sections = std::iter::once(());
-            for _section in sections {
-                #[cfg(feature = "assets")]
-                let (d, (mesh, wire)) = _section.map_or((*d, (mesh, wire)), |section| (section.draw(*d), section.meshes(mesh, wire)));
-                let transparent = d.is_transparent();
-                let shadow_mask = if cast_shadows == 0 || transparent || shadow_views == 0 { 0 } else { *caster_mask.get_or_insert_with(|| {
-                    // Only the resolved GPU pose can bound a caster. Draw-by-draw captures retain all skin submissions.
-                    #[cfg(all(feature = "anim", feature = "assets"))]
-                    let shadow_bounds = if skin_mesh.is_some() && !individual_draws {
-                        self.mesh_meta.get(d.mesh_id as usize).and_then(|meta| meta.skin_bounds.as_ref())
-                            .zip(self.skin_palette.resolved_matrices(skin_info))
-                            .and_then(|(skin, palette)| skin.shadow_bounds(d.model, palette)).map(Bounds::from_pose)
-                    } else { bounds };
-                    #[cfg(not(all(feature = "anim", feature = "assets")))]
-                    let shadow_bounds = bounds;
-                    let mask = self.shadow_masks.mask(draw_index, shadow_bounds);
-                    culled_shadow_instances += (shadow_views - mask.count_ones()) as usize;
-                    mask
-                }) };
-                // Only captured draws need stable source slots. Keep off-camera casters in the shared buffer.
-                if !individual_draws && shadow_mask == 0 && (!color_visible || cast_shadows == 3 || (depth_view && transparent)) {
-                    continue;
-                }
-                let mut mr_model = d.metallic_roughness_model;
-                #[cfg(feature = "assets")]
-                { mr_model[3] = self.model_materials.resolve(d.mesh_id, mr_model[3]); }
-                let obj_idx = gpu_objs.len() as u32;
-                gpu_objs.push(GpuDrawObject {
-                    model: d.model.to_cols_array_2d(),
-                    base_color: d.base_color,
-                    mr_model,
-                    emissive: env.draw_emissive(d.emissive),
-                    uv_st: d.uv_scale_offset,
-                    flags: d.render_flags,
-                    tex_extra: d.tex_extra,
-                    skin_info,
-                });
-                #[cfg(feature = "editor-gizmos")]
-                let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
-                    renderer_stable_id: lod.map(|(source, _)| source.member_stable_id).or(d.stable_id),
-                    mesh_identity: lod.map_or_else(|| self.lod_mesh_identity(d.mesh_id), |(source, _)| source.mesh_identity).0,
-                    index_sha256: {
-                        let fingerprint = self.mesh_index_fingerprints[d.mesh_id as usize];
-                        #[cfg(feature = "assets")]
-                        let fingerprint = _section.map_or(fingerprint, |section| section.fingerprint);
-                        fingerprint
-                    },
-                    color_decision: match (color_visible, cast_shadows, scene.debug_mode) {
-                        (false, _, _) => GeometryColorDecision::OutsideFrustum,
-                        (_, 3, _) => GeometryColorDecision::ShadowsOnly,
-                        (_, _, crate::DebugViewMode::Wireframe) => GeometryColorDecision::WireframeOnly,
-                        _ => GeometryColorDecision::Eligible,
-                    },
-                    cast_shadows,
-                });
-                packets.push(DrawPacket {
-                    obj_idx,
-                    entity: d.entity,
-                    mesh_id: d.mesh_id,
-                    surface_pipeline: {
-                        #[cfg(feature = "surface-shader")]
-                        {
-                            surface_view.as_mut().filter(|_| color_visible && cast_shadows != 3).and_then(|view| {
-                                use crate::pbr_resources::ForwardMode;
-                                let mode = if transparent { ForwardMode::Transparent } else {
-                                    ForwardMode::opaque(d.tex_extra[3] > 0.5, msaa_4x && d.tex_extra[2] > 0.001)
-                                };
-                                view.packet(&self.gpu, &pipelines.forward, d.entity, msaa_4x, mode, skin_mesh.is_some())
-                            })
-                        }
-                        #[cfg(not(feature = "surface-shader"))]
-                        { None }
-                    },
-                    texture_layers: if individual_draws {
-                        [mr_model[3], d.emissive[3], d.tex_extra[0], d.tex_extra[1]].map(|layer| layer.round() as u32)
-                    } else { [0; 4] },
-                    mesh,
-                    wire,
-                    skin_mesh,
-                    skin_info,
-                    cast_shadows,
-                    shadow_mask,
-                    double_sided: d.tex_extra[3] > 0.5,
-                    alpha_cutout: d.tex_extra[2] > 0.001,
-                    transparent,
-                    instanceable: {
-                        #[cfg(feature = "assets")]
-                        let single_section = _section.is_none();
-                        #[cfg(not(feature = "assets"))]
-                        let single_section = true;
-                        #[cfg(all(feature = "anim", feature = "assets"))]
-                        { single_section && !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !transparent }
-                        #[cfg(not(all(feature = "anim", feature = "assets")))]
-                        { single_section && !individual_draws && skin_mesh.is_none() && !transparent }
-                    },
-                    color_visible,
-                    lod_source: lod.map(|(source, _)| source),
-                    #[cfg(feature = "editor-gizmos")]
-                    geometry_source,
-                });
-            }
-        }
-        #[cfg(feature = "surface-shader")]
-        let surface_pipelines = surface_view.map(|view| view.into_pipelines()).unwrap_or_default();
-        #[cfg(not(feature = "surface-shader"))]
-        let surface_pipelines = Vec::new();
-        #[cfg(feature = "surface-shader")]
-        if let Some(key) = output.required_surface
-            && !super::surface_preview::uses_requested_surface(scene, &packets, surface_pipelines.len(), key)
-        {
-            self.scratch_gpu_objs = gpu_objs;
-            packets.clear();
-            self.scratch_packets = packets;
+        let Some(packets::PreparedUrpPackets {
+            gpu_objs,
+            packets,
+            surface_pipelines,
+            culled_meshes,
+            culled_shadow_instances,
+            shadow_views,
+        }) = self.prepare_urp_packets(packets::UrpPacketParams {
+            scene,
+            plan,
+            draws,
+            camera_view: camera.view,
+            view_proj_mat,
+            viewport_size: [width, height],
+            pipelines: &pipelines,
+            msaa_4x,
+            depth_view,
+            individual_draws,
+            geometry_evidence,
+            cascade_vps: &csm.light_vps[..csm.cascade_count],
+            local_shadow_matrices,
+            #[cfg(feature = "surface-shader")]
+            required_surface: output.required_surface,
+        }) else {
             return None;
-        }
+        };
         #[cfg(not(target_arch = "wasm32"))]
         let mut forward_prewarm = if prepare.is_active() && render_cpu_profile::wants_forward_prewarm()
             && !debug.as_ref().is_some_and(|capture| capture.captures_draw_events()) {
             crate::passes::ForwardPrewarm::start(&self.gpu, &pipelines, &packets, msaa_4x, scene.debug_mode)
         } else { None };
         #[cfg(all(feature = "anim", feature = "assets"))]
-        {
-            self.skin_meshes.finish_view(preview);
-            self.skin_palette.upload(&self.gpu);
-        }
+        self.skin_palette.upload(&self.gpu);
         if !gpu_objs.is_empty() {
             self.gpu.queue.write_buffer(&pipelines.objects_buf, 0, bytemuck::cast_slice(&gpu_objs));
         }
@@ -577,7 +439,7 @@ impl SceneRenderer {
             orm: self.textures.orm_view.clone(),
             emissive: self.textures.emissive_view.clone(),
             env_hdr: self.textures.env_hdr_view.clone(),
-            reflection_probe: probe_view.clone(),
+            reflection_probe: probe_view,
             material_sampler: self.material_sampler(urp.anisotropic_filtering).clone(),
         };
         // A sun-only viewport does not import or write any persistent local layer.
@@ -603,266 +465,52 @@ impl SceneRenderer {
             self.geometry_indirect.get_or_init(|| crate::passes::IndexedMeshIndirect::for_gpu(&self.gpu)).clone()
         } else { None };
         let packets_arc = Arc::new(packets);
-        let mut graph = RenderGraph::with_context();
-        let tex_desc = |w, h, format, usage| ResourceDesc { width: w, height: h, format, usage, sample_count: 1 };
-        let half_w = (width / 2).max(16);
-        let half_h = (height / 2).max(16);
-        let (ao_w, ao_h) = if urp.ssao_full_resolution && !self.gpu.caps.is_software {
-            (width.max(16), height.max(16))
-        } else {
-            (half_w, half_h)
-        };
-
-        let shadow_id = graph.create_transient(shadow_attachment(shadow_size));
-        let depth_desc = tex_desc(
-            width, height, wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let depth_id = if external_depth.is_some() { graph.import_external(depth_desc) } else { graph.create_transient(depth_desc) };
-        let color_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
-        let hdr_id = graph.create_transient(tex_desc(
-            width, height, wgpu::TextureFormat::Rgba16Float,
-            color_usage,
-        ));
-        let (hdr_ms_id, depth_ms_id) = if msaa_4x {
-            let hm = graph.create_transient(ResourceDesc {
-                width, height, format: wgpu::TextureFormat::Rgba16Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT, sample_count: 4,
-            });
-            let dm = graph.create_transient(ResourceDesc {
-                width, height, format: wgpu::TextureFormat::Depth32Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, sample_count: 4,
-            });
-            graph.label_resource(hm, "hdr_color_msaa");
-            graph.label_resource(dm, "main_depth_msaa");
-            (Some(hm), Some(dm))
-        } else {
-            (None, None)
-        };
-        let ao_desc = || tex_desc(
-            ao_w, ao_h, wgpu::TextureFormat::Rgba16Float,
-            color_usage,
-        );
-        let ssao_raw_id = graph.create_transient(ao_desc());
-        let ssao_id = graph.create_transient(ao_desc());
         // Match fs_tonemap's intensity cutoff. An unused binding can alias HDR without a mip chain.
         let bloom_active = !unfiltered_debug && globals.env_post[1] > 0.001;
-        let bloom_id = if !bloom_active { hdr_id } else {
-            let id = graph.create_transient(tex_desc(half_w, half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
-            graph.label_resource(id, "bloom_mip0");
-            id
-        };
-        let out_id = graph.import_external(tex_desc(width, height, output_format, target_view.texture().usage()));
-        let ldr_id = if linear_capture { out_id } else { graph.create_transient(tex_desc(
-            width, height, wgpu::TextureFormat::Rgba16Float,
-            color_usage,
-        )) };
-        for (id, label) in [
-            (shadow_id, "shadow_csm_depth"), (depth_id, "main_depth"), (hdr_id, "hdr_color"),
-            (ssao_raw_id, "ssao_raw"), (ssao_id, "ssao_blurred"),
-            (ldr_id, "tonemapped_color"), (out_id, "viewport_color"),
-        ] {
-            graph.label_resource(id, label);
-        }
-        let mut ext = HashMap::with_capacity(2 + MAX_LOCAL_SHADOWS + 4);
-        ext.insert(out_id, target_view);
-        if let Some(dv) = external_depth {
-            ext.insert(depth_id, dv);
-        }
-        let mut import_view = |view: &wgpu::TextureView, label| {
-            let tex = view.texture();
-            let id = graph.import_external(tex_desc(tex.width(), tex.height(), tex.format(), tex.usage()));
-            graph.label_resource(id, label);
-            id
-        };
-        let mut shadow_access = vec![PassAccess::Write(shadow_id)];
-        let mut forward_access = vec![PassAccess::Read(shadow_id), PassAccess::Write(depth_id), PassAccess::Write(hdr_id)];
-        if let (Some(hm), Some(dm)) = (hdr_ms_id, depth_ms_id) {
-            forward_access.push(PassAccess::Write(hm));
-            forward_access.push(PassAccess::Write(dm));
-        }
-        const LOCAL_DEPTH_LABELS: [&str; MAX_LOCAL_SHADOWS] = [
-            "shadow_local_depth[0]", "shadow_local_depth[1]", "shadow_local_depth[2]", "shadow_local_depth[3]",
-            "shadow_local_depth[4]", "shadow_local_depth[5]", "shadow_local_depth[6]", "shadow_local_depth[7]",
-        ];
-        let local_shadow_ids = std::array::from_fn(|slot| {
-            if local_face_counts[slot] == 0 { return None; }
-            let view = &pipelines.local_shadow_layer_views[slot];
-            let id = import_view(view, LOCAL_DEPTH_LABELS[slot]);
-            ext.insert(id, view);
-            let retained = reuse.local_faces[slot].count_ones() as usize;
-            if retained < local_face_counts[slot] {
-                if retained != 0 { shadow_access.push(PassAccess::Read(id)); }
-                shadow_access.push(PassAccess::Write(id));
-            }
-            forward_access.push(PassAccess::Read(id));
-            Some(id)
-        });
-        // Keep the bound count texture separate from effects that filter or re-expose it.
         let bloom_mip_views = bloom_active.then(|| self.ensure_bloom_pyramid(width, height));
-        let bloom = bloom_mip_views.as_ref().map(|views| {
-            let mut access = vec![PassAccess::Read(hdr_id), PassAccess::Write(bloom_id)];
-            let names = ["bloom_mip1", "bloom_mip2", "bloom_mip3", "bloom_mip4"];
-            let ids = std::array::from_fn(|index| {
-                let view = &views[index];
-                let id = import_view(view, names[index]);
-                ext.insert(id, view);
-                access.push(PassAccess::Write(id));
-                id
-            });
-            (ids, access)
-        });
-
-        let counters = Arc::new(crate::passes::GeometryCounters::default());
-        graph.add_pass(
-            Box::new(ShadowPassNode {
-                counters: Arc::clone(&counters),
+        #[cfg(not(target_arch = "wasm32"))]
+        let deferred = forward_prewarm.take_if(|_| render_cpu_profile::join_at_forward()).map(crate::passes::ForwardPrewarm::defer);
+        #[cfg(all(feature = "anim", feature = "assets"))]
+        let skin_palette = &self.skin_palette.buffer;
+        #[cfg(not(all(feature = "anim", feature = "assets")))]
+        let skin_palette = &self.identity_skin_palette;
+        let graph::UrpGraph { graph, ext, shadow_id, counters } = graph::build_urp_graph(
+            graph::UrpGraphParams {
+                target_view,
+                external_depth,
+                size: [width, height],
+                output_format,
+                pipelines: &pipelines,
+                bind_group_cache: &self.bind_group_cache,
+                views,
+                mega: &self.mega_buffer,
+                skin_palette,
+                packets: &packets_arc,
+                surface_pipelines,
                 indirect: indirect.clone(),
-                pipelines: Arc::clone(&pipelines),
-                bind_group_cache: Arc::clone(&self.bind_group_cache),
-                views: views.clone(),
-                mega: Arc::clone(&self.mega_buffer),
-                #[cfg(all(feature = "anim", feature = "assets"))]
-                skin_palette: self.skin_palette.buffer.clone(),
-                #[cfg(not(all(feature = "anim", feature = "assets")))]
-                skin_palette: self.identity_skin_palette.clone(),
-                draws: Arc::clone(&packets_arc),
-                shadow_id,
+                #[cfg(feature = "vfx")]
+                particles,
                 reuse,
                 cascade_count: csm.cascade_count,
                 dir_shadow_vps: csm.light_vps,
                 shadow_size,
-                local_shadow_ids,
                 local_face_counts,
-            }),
-            &shadow_access,
-        );
-        #[cfg(not(target_arch = "wasm32"))]
-        let deferred = forward_prewarm.take_if(|_| render_cpu_profile::join_at_forward()).map(crate::passes::ForwardPrewarm::defer);
-        let forward_node = |node: ForwardPbrPassNode| -> Box<dyn me_gpu::RenderNode<_>> {
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(worker) = &deferred { return Box::new(worker.wrap(node)); }
-            Box::new(node)
-        };
-        graph.add_pass(
-            forward_node(ForwardPbrPassNode {
-                indirect: indirect.clone(),
-                surface_pipelines,
-                pipelines: Arc::clone(&pipelines),
-                bind_group_cache: Arc::clone(&self.bind_group_cache),
-                views: views.clone(),
-                mega: Arc::clone(&self.mega_buffer),
-                #[cfg(all(feature = "anim", feature = "assets"))]
-                skin_palette: self.skin_palette.buffer.clone(),
-                #[cfg(not(all(feature = "anim", feature = "assets")))]
-                skin_palette: self.identity_skin_palette.clone(),
-                draws: Arc::clone(&packets_arc),
-                #[cfg(feature = "vfx")]
-                particles,
-                shadow_id,
-                depth_id,
-                hdr_id,
-                hdr_ms_id,
-                depth_ms_id,
+                bloom_mip_views: bloom_mip_views.as_ref(),
+                ssao_full_resolution: urp.ssao_full_resolution,
+                is_software: self.gpu.caps.is_software,
+                ssao_active: !unfiltered_debug && globals.env_post[3] > 0.001,
+                fog_active: !unfiltered_debug && fog_lin[3] > 0.0001,
+                msaa_4x,
+                linear_capture,
                 clear: if depth_view { [1.0; 4] } else if solid_clear || overdraw { [0.0; 4] } else { clear_color },
                 debug_mode: scene.debug_mode as u32,
-                counters: Arc::clone(&counters),
-            }),
-            &forward_access,
+            },
+            |node| {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(worker) = &deferred { return Box::new(worker.wrap(node)); }
+                Box::new(node)
+            },
         );
-        graph.add_pass(
-            Box::new(SsaoPassNode {
-                pipelines: Arc::clone(&pipelines),
-                bind_group_cache: Arc::clone(&self.bind_group_cache),
-                depth_id,
-                ssao_raw_id,
-                coverage_only: false,
-            }),
-            &[PassAccess::Read(depth_id), PassAccess::Write(ssao_raw_id)],
-        );
-        graph.add_pass(
-            Box::new(SsaoBlurPassNode {
-                pipelines: Arc::clone(&pipelines),
-                bind_group_cache: Arc::clone(&self.bind_group_cache),
-                ssao_raw_id,
-                ssao_id,
-            }),
-            &[PassAccess::Read(ssao_raw_id), PassAccess::Write(ssao_id)],
-        );
-        if let Some((mip_ids, access)) = bloom {
-            graph.add_pass(
-                Box::new(BloomPyramidPassNode {
-                    pipelines: Arc::clone(&pipelines),
-                    bind_group_cache: Arc::clone(&self.bind_group_cache),
-                    env_hdr_view: views.env_hdr.clone(),
-                    hdr_id,
-                    bloom_out_id: bloom_id,
-                    mip_ids,
-                }),
-                &access,
-            );
-        }
-        // Atmosphere fog still needs depth coverage when occlusion is disabled.
-        // Keeping both SSAO producers disconnected lets the graph cull them.
-        const fn tonemap_inputs(ao: &'static str) -> [[&'static str; 7]; 2] {
-            [
-                ["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "hdr_color", ao],
-                ["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", ao],
-            ]
-        }
-        const AO: [[&str; 7]; 2] = tonemap_inputs("ssao_blurred");
-        const FOG: [[&str; 7]; 2] = tonemap_inputs("depth_coverage");
-        const UNUSED: [[&str; 7]; 2] = tonemap_inputs("hdr_color");
-        let (ssao_input, bindings) = if !unfiltered_debug && globals.env_post[3] > 0.001 {
-            (ssao_id, &AO)
-        } else if !unfiltered_debug && fog_lin[3] > 0.0001 {
-            let coverage = graph.create_transient(ao_desc());
-            graph.label_resource(coverage, "depth_coverage");
-            graph.add_pass(
-                Box::new(SsaoPassNode {
-                    pipelines: Arc::clone(&pipelines),
-                    bind_group_cache: Arc::clone(&self.bind_group_cache),
-                    depth_id,
-                    ssao_raw_id: coverage,
-                    coverage_only: true,
-                }),
-                &[PassAccess::Read(depth_id), PassAccess::Write(coverage)],
-            );
-            (coverage, &FOG)
-        } else {
-            // Neither occlusion nor atmospheric fog reads the SSAO channels.
-            (hdr_id, &UNUSED)
-        };
-        let mut tonemap_access = vec![PassAccess::Read(hdr_id)];
-        if bloom_id != hdr_id { tonemap_access.push(PassAccess::Read(bloom_id)); }
-        if ssao_input != hdr_id { tonemap_access.push(PassAccess::Read(ssao_input)); }
-        tonemap_access.push(PassAccess::Write(ldr_id));
-        graph.add_pass(
-            Box::new(ToneMapPassNode {
-                pipelines: Arc::clone(&pipelines),
-                bind_group_cache: Arc::clone(&self.bind_group_cache),
-                env_hdr_view: views.env_hdr,
-                hdr_id,
-                bloom_id,
-                ssao_input,
-                texture_bindings: &bindings[usize::from(bloom_active)],
-                out_id: ldr_id,
-            }),
-            &tonemap_access,
-        );
-        if !linear_capture {
-            graph.add_pass(
-                Box::new(PostResolvePassNode {
-                    pipelines: Arc::clone(&pipelines),
-                    bind_group_cache: Arc::clone(&self.bind_group_cache),
-                    ldr_id,
-                    out_id,
-                    output_format,
-                }),
-                &[PassAccess::Read(ldr_id), PassAccess::Write(out_id)],
-            );
-        }
-        graph.mark_output(out_id);
 
         let compiled = graph.compile().expect("valid PBR RenderGraph");
         #[cfg(not(target_arch = "wasm32"))]
