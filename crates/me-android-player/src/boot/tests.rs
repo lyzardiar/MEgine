@@ -70,6 +70,31 @@ fn rejects_missing_payload_and_invalid_or_unindexed_startup() {
 }
 
 #[test]
+fn accepts_multi_material_headers_only_for_static_models() {
+    let model = format!("{}/model.mcook", me_project::web_bundle::STATIC_MESH_DIR);
+    let bytes = b"MEBIN01\0GLTFMAT2data";
+    let (mount, mut index) = fixture();
+    mount.insert(&model, bytes.to_vec()).unwrap();
+    index.files.push(AndroidAssetEntry { vfs_path: model.clone(), bytes: bytes.len() as u64, blake3: blake3::hash(bytes).to_hex().to_string() });
+    publish(&mount, &index);
+    BootAssets::load(mount.clone()).unwrap();
+    mount.insert(&model, b"MEBIN01\0GLTFMAT2edit".to_vec()).unwrap();
+    assert!(failure(mount.clone(), ErrorCode::AssetIntegrityMismatch, &model).message.contains("BLAKE3"));
+    let invalid = b"MEBIN01\0BADMAGICdata";
+    mount.insert(&model, invalid.to_vec()).unwrap();
+    index.files.last_mut().unwrap().blake3 = blake3::hash(invalid).to_hex().to_string();
+    publish(&mount, &index);
+    assert!(failure(mount.clone(), ErrorCode::AssetIntegrityMismatch, &model).message.contains("GLTFMAT2"));
+    index.files.pop();
+    mount.insert(COOKED, bytes.to_vec()).unwrap();
+    let entry = index.files.iter_mut().find(|entry| entry.vfs_path == COOKED).unwrap();
+    entry.bytes = bytes.len() as u64;
+    entry.blake3 = blake3::hash(bytes).to_hex().to_string();
+    publish(&mount, &index);
+    assert!(failure(mount, ErrorCode::AssetIntegrityMismatch, COOKED).message.contains("MECOOK2R"));
+}
+
+#[test]
 fn rejects_size_hash_and_cook_magic_tampering() {
     let (mount, mut index) = fixture();
     publish(&mount, &index);

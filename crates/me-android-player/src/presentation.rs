@@ -7,11 +7,11 @@ use me_ecs::{Mut, World};
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, wgpu};
 use me_platform::Vfs;
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRenderer, sprite_assets::{SpriteReference, VfsSpriteAssets}};
-use me_scene::{UiImage, animation_2d::AnimationRuntime2D};
+use me_scene::{UiImage, animation_2d::AnimationRuntime2D, scene_switch::RuntimePrefabRenderChanges};
 use me_ui_bridge::{CanvasRuntime, CanvasTouchInput, CanvasTouchKey, CanvasTouchPhase, CanvasView, CanvasViewport, GameUiBridgePlugin, begin_game_touches, publish_game_touch};
 use winit::event::{DeviceId, Touch, TouchPhase};
 
-use crate::{BootAssets, BootError, BootStage, ErrorCode, session};
+use crate::{BootAssets, BootError, BootStage, ErrorCode, session, static_meshes::StaticMeshes};
 
 const ANDROID_WINDOW: u64 = 1;
 const ANDROID_VIEW: u64 = 1;
@@ -40,6 +40,7 @@ pub(crate) struct Presentation {
     gpu: Arc<GpuDevice>,
     renderer: SceneRenderer,
     mesh_textures: MeshTextures,
+    static_meshes: StaticMeshes,
     atlas: GlyphAtlas,
     sprites: BTreeMap<SpriteReference, me_render::SpriteTexture>,
     primitives: Vec<OrderedPrimitive>,
@@ -74,6 +75,7 @@ impl Presentation {
         me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index).map_err(scene_error)?;
         crate::audio::bind(&mut app.world, &boot, apk)?;
         me_audio::begin_play_session(&mut app.world);
+        app.world.init_resource::<RuntimePrefabRenderChanges>();
         session::begin(&mut app.world, Arc::clone(&vfs), &paths, &boot.index.startup_scene, entry)?;
         app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.begin_play(world));
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
@@ -82,6 +84,7 @@ impl Presentation {
         tracing::info!(stage = "renderer_init", "Android startup progress");
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
         me_scene::skinning_3d::preflight_mounted_skinning_3d(&mut app.world, Some(&mut renderer)).map_err(|issue| scene_error(issue.to_string()))?;
+        let static_meshes = StaticMeshes::new(Arc::clone(&vfs), &mut app.world, &mut renderer).map_err(scene_error)?;
         tracing::info!(stage = "sprite_upload", "Android startup progress");
         let sprites = load_sprites(&mut app.world, &mut renderer, Arc::clone(&vfs), &paths, boot.texture_payload).map_err(scene_error)?;
         let mut mesh_textures = MeshTextures {
@@ -90,7 +93,7 @@ impl Presentation {
             bindings: Default::default(),
         };
         mesh_textures.sync(&mut app.world, &mut renderer).map_err(scene_error)?;
-        Ok(Self { app, gpu, renderer, mesh_textures, atlas, sprites, primitives: Vec::new(), contacts: CanvasTouchInput::default(), input_started: Instant::now(),
+        Ok(Self { app, gpu, renderer, mesh_textures, static_meshes, atlas, sprites, primitives: Vec::new(), contacts: CanvasTouchInput::default(), input_started: Instant::now(),
             legacy_primary_touch, audio_retry_attempted: false, format, render_textures: Default::default(), render_texture_index })
     }
 
@@ -105,8 +108,10 @@ impl Presentation {
             self.app.tick(dt);
             begin_game_touches(&mut self.app.world);
         } else { self.app.tick_edit_only(); }
-        // A tick can spawn skinned Prefabs. Refresh extraction only when their bindings change.
-        if me_scene::skinning_3d::sync_mounted_skinning_3d(&mut self.app.world, Some(&mut self.renderer)) { self.app.tick_edit_only(); }
+        // A tick can spawn Prefabs. Refresh extraction only when their mesh bindings change.
+        let static_changed = self.static_meshes.sync(&mut self.app.world, &mut self.renderer)?;
+        let skin_changed = me_scene::skinning_3d::sync_mounted_skinning_3d(&mut self.app.world, Some(&mut self.renderer));
+        if static_changed || skin_changed { self.app.tick_edit_only(); }
         // Publish texture and shader bindings before any offscreen or surface pass.
         self.mesh_textures.sync(&mut self.app.world, &mut self.renderer)
     }
