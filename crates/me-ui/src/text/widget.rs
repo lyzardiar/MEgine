@@ -1,7 +1,7 @@
 //! Single-line editor labels, buttons and icons have no rich spans, inline
 //! sprites or raster scaling. Reuse successful atlas lookups for the same
 //! shaped glyphs while their layout and atlas generation both remain live.
-use super::{CachedLayout, TextEngine, TextRun, block_y, line_x};
+use super::{CachedLayout, CanvasRichTextItem, EllipsisLayout, FontKind, TextEngine, TextRun, block_y, line_x};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
 use std::sync::Arc;
 
@@ -41,6 +41,50 @@ impl TextEngine {
             });
         }
         true
+    }
+
+    pub fn measure_single_line(&mut self, text: &str, font_size: f32, font: FontKind) -> f32 {
+        if text.is_empty() || !font_size.is_finite() || font_size <= 0.0 { return 0.0; }
+        let layout = self.shape_ellipsis_unwrapped(text, font_size, font, EllipsisLayout::Full);
+        layout.runs.first().map_or(0.0, |line| line.line_w)
+    }
+
+    /// Emit one unwrapped line clipped to `run.clip`, scrolling left on overflow
+    /// so the trailing edge (such as a focused caret) remains visible.
+    pub fn emit_single_line_tail(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas,
+        run: TextRun<'_>, out_quads: &mut Vec<TextQuadInstance>) -> f32 {
+        let rect = run.rect;
+        if run.text.is_empty() || rect.width < 4.0 || rect.height < 4.0 || !run.font_size.is_finite() || run.font_size <= 0.0 {
+            return 0.0;
+        }
+        let layout = self.shape_ellipsis_unwrapped(run.text, run.font_size, run.font, EllipsisLayout::Full);
+        let text_w = layout.runs.first().map_or(0.0, |line| line.line_w);
+        let (pad_l, pad_r) = if run.align == super::TextAlign::Auto { (6.0, 4.0) } else { (0.0, 0.0) };
+        let avail_w = (rect.width - pad_l - pad_r).max(0.0);
+        let scroll_x = (text_w - avail_w).max(0.0);
+        let clip = if scroll_x > 0.0 {
+            let left = run.clip[0].max(rect.x + pad_l);
+            let right = (run.clip[0] + run.clip[2]).min(rect.x + rect.width - (pad_r - 2.0).max(0.0));
+            [left, run.clip[1], (right - left).max(0.0), run.clip[3]]
+        } else {
+            run.clip
+        };
+        let shifted = if scroll_x > 0.0 {
+            TextRun {
+                rect: super::UiRect { x: rect.x - scroll_x, width: text_w + 16.0, ..rect },
+                clip,
+                align: if matches!(run.align, super::TextAlign::Center | super::TextAlign::Right) {
+                    super::TextAlign::Left
+                } else { run.align },
+                ..run
+            }
+        } else {
+            TextRun { clip, ..run }
+        };
+        self.emit_layout_items(gpu, atlas, shifted, None, &layout, None, 1.0, |item| {
+            if let CanvasRichTextItem::Glyph(quad) = item { out_quads.push(quad); }
+        }, |_| run.color);
+        scroll_x
     }
 }
 
@@ -231,5 +275,48 @@ mod tests {
             assert_eq!(actual.runs[0].glyphs, expected.runs[0].glyphs);
             assert_eq!(actual.runs[0].line_w, expected.runs[0].line_w);
         }
+    }
+
+    #[test]
+    fn single_line_text_input_scrolls_focused_tail_and_prevents_unfocused_wrap() {
+        use crate::{UiPainter, UiStyle, UiTree, WidgetKind};
+        let gpu = GpuDevice::new_headless(Default::default()).unwrap();
+        let mut atlas = GlyphAtlas::new(&gpu, 512);
+        let mut engine = TextEngine::new();
+        let long = r"C:\Users\Administrator\AppData\Local\Temp\.mengine-stage-0123456789abcdef\godot-tps-demo3";
+        let one_line = |quads: &[TextQuadInstance]| {
+            assert!(!quads.is_empty());
+            let min_y = quads.iter().map(|q| q.bounds[1]).fold(f32::INFINITY, f32::min);
+            let max_y = quads.iter().map(|q| q.bounds[1] + q.bounds[3]).fold(f32::NEG_INFINITY, f32::max);
+            assert!(max_y - min_y <= 20.0, "expected single line, got y span {}", max_y - min_y);
+        };
+        for focused in [true, false] {
+            let mut tree = UiTree::new();
+            let id = tree.spawn("ExternalPath", WidgetKind::TextInput {
+                value: long.into(), placeholder: "Absolute path".into(), focused, ime_preedit: String::new(),
+            }, UiStyle { padding: 8.0, ..Default::default() });
+            tree.set_root(id);
+            tree.get_mut(id).unwrap().computed_rect = UiRect { x: 12.0, y: 76.0, width: 204.0, height: 30.0 };
+            let output = UiPainter::collect_with_text(&tree, &gpu, &mut atlas, &mut engine);
+            one_line(&output.text_quads);
+            if focused {
+                let last = output.text_quads.last().unwrap();
+                let right = last.bounds[0] + last.bounds[2];
+                assert!(right <= 12.0 + 204.0 && right >= 12.0 + 204.0 - 16.0,
+                    "focused caret must stay visible near right edge, got right={right}");
+                assert!(last.clip_rect[0] >= 18.0 - 0.5, "scrolled text clip must preserve left inset");
+            }
+        }
+        // Multiline inputs taller than a single-line box keep wrapping.
+        let mut tree = UiTree::new();
+        let multi = tree.spawn("AgentPromptInput::draft", WidgetKind::TextInput {
+            value: long.replace('\\', " "), placeholder: String::new(), focused: false, ime_preedit: String::new(),
+        }, UiStyle { font_size: 13.0, text_align: TextAlign::Left, ..Default::default() });
+        tree.set_root(multi);
+        tree.get_mut(multi).unwrap().computed_rect = UiRect { x: 0.0, y: 0.0, width: 160.0, height: 80.0 };
+        let output = UiPainter::collect_with_text(&tree, &gpu, &mut atlas, &mut engine);
+        let min_y = output.text_quads.iter().map(|q| q.bounds[1]).fold(f32::INFINITY, f32::min);
+        let max_y = output.text_quads.iter().map(|q| q.bounds[1] + q.bounds[3]).fold(f32::NEG_INFINITY, f32::max);
+        assert!(max_y - min_y > 24.0, "multiline input should keep wrapping, got y span {}", max_y - min_y);
     }
 }
