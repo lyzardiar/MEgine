@@ -26,6 +26,7 @@ Otherwise, we manage a pool of `VkFence` objects behind each `hal::Fence`.
 
 mod adapter;
 mod command;
+mod command_pool_warmer;
 pub mod conv;
 mod descriptor;
 mod device;
@@ -577,6 +578,7 @@ pub struct Device {
     naga_options: naga::back::spv::Options<'static>,
     #[cfg(feature = "renderdoc")]
     render_doc: crate::auxil::renderdoc::RenderDoc,
+    pool_warmer: command_pool_warmer::CommandPoolWarmer,
     counters: Arc<wgt::HalCounters>,
     // Struct members are dropped from first to last, put the Device last to ensure that
     // all resources that depends on it are destroyed before it like the mem_allocator
@@ -584,7 +586,9 @@ pub struct Device {
 }
 
 impl Drop for Device {
-    fn drop(&mut self) {}
+    fn drop(&mut self) {
+        self.pool_warmer.shutdown(&self.shared);
+    }
 }
 
 /// Semaphores for forcing queue submissions to run in order.

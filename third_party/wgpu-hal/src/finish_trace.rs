@@ -72,8 +72,28 @@ impl Scope {
 #[cfg(all(feature = "finish-trace", not(target_arch = "wasm32")))]
 mod native {
     use super::Stage;
-    use core::{cell::RefCell, marker::PhantomData};
+    use core::{cell::{Cell, RefCell}, marker::PhantomData};
     use std::time::Instant;
+
+    const MODE_OFF: u8 = 0;
+    const MODE_FULL: u8 = 1;
+    const MODE_BEGIN: u8 = 2;
+
+    fn samples_cycles(stage: Stage) -> bool {
+        matches!(
+            stage,
+            Stage::CoreReplay
+                | Stage::RenderPassShadow
+                | Stage::RenderPassForward
+                | Stage::RenderPassOther
+                | Stage::RenderPassSetup
+                | Stage::RenderPassCommands
+                | Stage::RenderPassFinalize
+                | Stage::ComputePass
+                | Stage::VkCommandBufferAllocate
+                | Stage::VkCommandBufferBegin
+        )
+    }
 
     const STAGES: [(Stage, &str); Stage::VkFramebufferCacheMiss as usize + 1] = [
         (Stage::EncoderLookup, "encoder_lookup"),
@@ -213,7 +233,6 @@ mod native {
     }
 
     struct Active {
-        mode: Mode,
         classify_render_pass: fn(Option<&str>) -> Stage,
         capture: Capture,
         last_begin: Option<(u64, usize, BufferSource)>,
@@ -246,19 +265,27 @@ mod native {
     }
 
     std::thread_local! {
+        static MODE: Cell<u8> = const { Cell::new(MODE_OFF) };
         static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) };
     }
 
     /// Captures scopes on the calling thread and restores any enclosing capture.
     pub fn capture<T>(mode: Mode, classify_render_pass: fn(Option<&str>) -> Stage, work: impl FnOnce() -> T) -> (T, Capture) {
-        struct Restore(Option<Active>);
+        struct Restore(Option<Active>, u8);
         impl Drop for Restore {
             fn drop(&mut self) {
+                MODE.set(self.1);
                 ACTIVE.with(|slot| slot.replace(self.0.take()));
             }
         }
-        let active = (mode != Mode::Outer).then(|| Active { mode, classify_render_pass, capture: Capture::default(), last_begin: None });
-        let _restore = Restore(ACTIVE.with(|slot| slot.replace(active)));
+        let next_mode = match mode {
+            Mode::Outer => MODE_OFF,
+            Mode::Full => MODE_FULL,
+            Mode::Begin => MODE_BEGIN,
+        };
+        let prev_mode = MODE.replace(next_mode);
+        let active = (mode != Mode::Outer).then(|| Active { classify_render_pass, capture: Capture::default(), last_begin: None });
+        let _restore = Restore(ACTIVE.with(|slot| slot.replace(active)), prev_mode);
         let thread_id = thread_counters::id();
         let cycle_start = thread_counters::cycles();
         let result = work();
@@ -280,43 +307,56 @@ mod native {
     impl Scope {
         #[inline]
         fn stage(stage: Stage) -> (Stage, Option<u64>, Instant) {
-            (stage, thread_counters::cycles(), Instant::now())
+            let cycles = samples_cycles(stage).then(thread_counters::cycles).flatten();
+            (stage, cycles, Instant::now())
         }
 
         #[inline]
         pub fn enter(stage: Stage) -> Self {
-            let full = ACTIVE.with_borrow(|slot| slot.as_ref().is_some_and(|active| active.mode == Mode::Full));
-            Self(full.then(|| Self::stage(stage)), PhantomData)
+            if MODE.get() != MODE_FULL {
+                return Self(None, PhantomData);
+            }
+            Self(Some(Self::stage(stage)), PhantomData)
         }
 
         #[inline]
         pub fn render_pass(label: Option<&str>) -> Self {
-            let classify = ACTIVE.with_borrow(|slot| slot.as_ref().filter(|active| active.mode == Mode::Full).map(|active| active.classify_render_pass));
+            if MODE.get() != MODE_FULL {
+                return Self(None, PhantomData);
+            }
+            let classify = ACTIVE.with_borrow(|slot| slot.as_ref().map(|active| active.classify_render_pass));
             Self(classify.map(|classify| Self::stage(classify(label))), PhantomData)
         }
     }
 
     #[inline]
     pub fn measure_vk_begin<T>(pool: u64, free_before: usize, free_after: usize, work: impl FnOnce() -> T) -> T {
-        let mode = ACTIVE.with_borrow(|slot| slot.as_ref().map(|active| active.mode));
-        if mode == Some(Mode::Begin) {
-            let start = Instant::now();
-            let result = work();
-            let wall_ns = start.elapsed().as_nanos() as u64;
-            ACTIVE.with_borrow_mut(|slot| {
-                if let Some(active) = slot { active.record_vk_begin(pool, free_before, free_after, wall_ns); }
-            });
-            return result;
+        match MODE.get() {
+            MODE_OFF => work(),
+            MODE_BEGIN => {
+                let start = Instant::now();
+                let result = work();
+                let wall_ns = start.elapsed().as_nanos() as u64;
+                ACTIVE.with_borrow_mut(|slot| {
+                    if let Some(active) = slot { active.record_vk_begin(pool, free_before, free_after, wall_ns); }
+                });
+                result
+            }
+            _ => {
+                let _scope = Scope(Some(Scope::stage(Stage::VkCommandBufferBegin)), PhantomData);
+                work()
+            }
         }
-        let _scope = Scope((mode == Some(Mode::Full)).then(|| Scope::stage(Stage::VkCommandBufferBegin)), PhantomData);
-        work()
     }
 
     /// Records a render pre-pass in the active full capture without sampling time.
     #[inline]
     pub fn record_render_pre_pass(empty_barrier_pair: bool, no_extra_work: bool) {
+        if MODE.get() != MODE_FULL {
+            return;
+        }
         ACTIVE.with_borrow_mut(|slot| {
-            if let Some(active) = slot.as_mut().filter(|active| active.mode == Mode::Full) {
+            if let Some(active) = slot.as_mut() {
                 let totals = &mut active.capture.render_pre_pass;
                 totals.calls += 1;
                 totals.empty_barrier_pairs += u64::from(empty_barrier_pair);
