@@ -16,7 +16,7 @@ pub mod navigation;
 pub mod navigation;
 pub use navigation::*;
 mod nav_obstacle_3d;
-pub use nav_obstacle_3d::NavMeshObstacle3D;
+pub use nav_obstacle_3d::{NavMeshObstacle3D, NavObstacleShape3D};
 pub mod sprite_parts_2d;
 pub mod sprite_shape_references;
 mod audio;

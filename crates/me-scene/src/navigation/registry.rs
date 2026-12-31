@@ -57,7 +57,7 @@ pub type NavMeshRuntime3D = NavMeshRegistry3D;
 
 impl NavMeshRegistry3D {
     pub fn find_path(&self, start: Vec3, goal: Vec3, options: NavQueryOptions3D) -> NavPathResult3D {
-        self.loaded_mesh.as_ref().map_or_else(unavailable_path, |mesh| mesh.find_path_with_obstacles(start, goal, options, &self.links.edges, &self.obstacles.snapshot.bounds))
+        self.obstacles.effective_mesh(self.loaded_mesh.as_ref()).map_or_else(unavailable_path, |mesh| mesh.find_path_with_obstacles(start, goal, options, &self.links.edges, &self.obstacles.snapshot.bounds))
     }
 
     fn warn_once(&mut self, key: NavMeshWarnKey, message: &str) {
@@ -102,7 +102,7 @@ pub(crate) struct PublishedNavigation3D {
 
 impl From<&NavMeshRegistry3D> for PublishedNavigation3D {
     fn from(registry: &NavMeshRegistry3D) -> Self {
-        Self { mesh: registry.loaded_mesh.clone(), edges: registry.links.edges.clone(), diagnostics: registry.links.diagnostics.clone(),
+        Self { mesh: registry.obstacles.effective_mesh(registry.loaded_mesh.as_ref()).cloned(), edges: registry.links.edges.clone(), diagnostics: registry.links.diagnostics.clone(),
             surface: registry.links.surface, revision: registry.revision, obstacles: registry.obstacles.snapshot.clone() }
     }
 }
@@ -256,6 +256,7 @@ pub(crate) fn refresh_play_navmesh(world: &mut World) {
     }
     let published = world.get_resource::<NavMeshRegistry3D>().map(PublishedNavigation3D::from).unwrap_or_default();
     world.insert_resource(published);
+    super::obstacles::sync_carve_mesh(world, 0.0);
 }
 
 /// Repair the cached surface entity handle when the editor restores its authored world.
@@ -306,6 +307,7 @@ pub(crate) fn end_navigation_play(world: &mut World) {
             world.insert_resource(backup);
         } else { world.remove_resource::<NavMeshRegistry3D>(); }
     } else { super::obstacles::clear_authored_obstacles(world); }
+    super::obstacles::drop_carver_state(world);
 }
 
 pub(crate) fn refresh_scene_navmesh_for_save(path: &Path, scene: &mut std::borrow::Cow<'_, crate::SceneAsset>) {

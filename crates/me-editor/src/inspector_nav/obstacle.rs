@@ -21,6 +21,13 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     nav_panel::gate(tree, check, editable);
     if !open { return; }
     let (body, width) = super::section(tree, parent, "NavObstacleBody");
+    let owner_bits = owner.to_bits();
+    nav_panel::toggle(tree, state, body, &format!("NavObstacleCarveToggle@{owner_bits}"), "Carve", obstacle.carve, editable);
+    let shape_label = match obstacle.shape {
+        me_scene::NavObstacleShape3D::Box => "Shape · Box",
+        me_scene::NavObstacleShape3D::Cylinder => "Shape · Cylinder",
+    };
+    nav_panel::button(tree, state, body, &format!("NavObstacleShapeBtn@{owner_bits}"), shape_label, editable, false, pk::TEXT);
     for (group, values) in [("Center", obstacle.center), ("Size", obstacle.size)] {
         for (axis, value) in ["X", "Y", "Z"].into_iter().zip(values) {
             let id = format!("NavObstacle{group}_{axis}@{}", owner.to_bits());
