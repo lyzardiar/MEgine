@@ -1,5 +1,5 @@
 //! Validate a portable surface fragment and retain verified graph bindings for PBR.
-use super::{graph::{self, Generated, GraphProgram}, render_state::RenderState};
+use super::{graph::{self, Generated, GraphProgram, ResolvedSubGraph, SubGraphResolver}, render_state::RenderState};
 use naga::{Binding, Expression, Module, ScalarKind, ShaderStage, Statement, TypeInner, VectorSize};
 
 pub const MAX_BYTES: usize = 16 * 1024;
@@ -9,8 +9,21 @@ pub fn validate(source: &str) -> Result<(), String> {
     validate_fragment(source)
 }
 
+pub fn validate_with(source: &str, resolver: &dyn SubGraphResolver) -> Result<(), String> {
+    let decoded = graph::decode_with(source, Some(resolver))?;
+    validate_fragment(source)?;
+    if let Some((_, Some(generated), _)) = decoded && generated.rebuilt {
+        validate_fragment(&generated.body)?;
+    }
+    Ok(())
+}
+
 pub(super) fn validate_fragment(source: &str) -> Result<(), String> {
     parse(source).map(drop)
+}
+
+pub(super) fn parse_fragment_module(source: &str) -> Result<Module, String> {
+    parse(source)
 }
 
 /// Share Naga's validation with the preview and allow only a pure UV-to-color function.
@@ -68,12 +81,28 @@ pub struct Program {
 
 impl Program {
     pub fn compile(source: &str) -> Result<Self, String> {
-        let generated = graph::decode(source)?.map(|(_, generated)| generated);
-        Self::from_parts(source, generated)
+        let generated = graph::decode_with(source, None)?.map(|(_, generated, _)| generated);
+        match generated {
+            Some(None) => Err("Surface graph uses SubGraph nodes; compile with a SubGraph resolver.".into()),
+            Some(Some(built)) => Self::from_parts(source, Some(built)),
+            None => Self::from_parts(source, None),
+        }
+    }
+
+    pub fn compile_with(source: &str, resolver: &dyn SubGraphResolver) -> Result<(Self, Vec<ResolvedSubGraph>), String> {
+        match graph::decode_with(source, Some(resolver))? {
+            Some((_, Some(built), deps)) => Ok((Self::from_parts(source, Some(built))?, deps)),
+            Some((_, None, _)) => Err("Surface graph uses SubGraph nodes; compile with a SubGraph resolver.".into()),
+            None => Ok((Self::from_parts(source, None)?, Vec::new())),
+        }
     }
 
     pub(super) fn from_parts(source: &str, generated: Option<Generated>) -> Result<Self, String> {
-        let mut module = parse(source)?;
+        let parse_src = match &generated {
+            Some(g) if g.rebuilt => g.body.as_str(),
+            _ => source,
+        };
+        let mut module = parse(parse_src)?;
         let mut function = module.entry_points.remove(0).function;
         function.name = Some("me_surface_tint".into());
         function.arguments[0].binding = None;
@@ -86,7 +115,7 @@ impl Program {
         let hook = naga::back::wgsl::write_string(&module, &info, naga::back::wgsl::WriterFlags::empty()).map_err(|error| error.to_string())?;
         // The same WGSL without a graph marker is a manual tint, with no material bindings.
         let (key, graph, render_state) = match generated {
-            Some(Generated { body, plan, render_state }) => {
+            Some(Generated { body, plan, render_state, .. }) => {
                 let base_key = match &plan {
                     Some(_) => blake3::derive_key("MEgine surface graph v2", body.as_bytes()),
                     None => *blake3::hash(hook.as_bytes()).as_bytes(),

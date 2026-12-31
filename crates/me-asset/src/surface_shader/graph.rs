@@ -1,16 +1,36 @@
 //! Typed surface graphs stored in the first line of the generated WGSL.
+mod codegen;
+pub mod custom_fn;
+pub mod subgraph;
+
 use super::{MAX_BYTES, Program, render_state::RenderState};
 pub use super::render_state::{BlendMode, CullMode};
+pub use codegen::{GraphOutput, GraphProgram};
+pub(super) use codegen::Generated;
+use codegen::Topology;
+pub use custom_fn::{
+    CustomFunctionSpec, CustomPort, MAX_CUSTOM_EXPR_BYTES, MAX_CUSTOM_INPUTS, MAX_CUSTOM_NAME_BYTES,
+};
+pub use subgraph::{
+    MAX_EXPANDED_NODES, MAX_SUBGRAPH_DEPTH, MAX_SUBGRAPH_INPUTS, MemorySubGraphResolver,
+    NoSubGraphResolver, ResolvedSubGraph, SUBGRAPH_SCHEMA_VERSION, SubGraphAsset, SubGraphRef,
+    SubGraphResolver,
+};
+use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use subgraph::ExpandCtx;
 
 #[cfg(test)]
+use codegen::UV;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ext_tests;
 
 pub const MAX_NODES: usize = 96;
 const MARKER: &str = "// me-surface-graph";
-const UV: &str = "me_graph_v2_uv";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,7 +41,7 @@ pub struct Graph {
     pub render_state: RenderState,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Node {
     pub id: u32,
@@ -37,11 +57,25 @@ pub struct Link {
     pub input: u8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Port {
     Float,
     Vec2,
     Rgb,
+}
+
+impl Port {
+    pub fn label(self) -> &'static str {
+        match self { Self::Float => "Float", Self::Vec2 => "Vec2", Self::Rgb => "RGB" }
+    }
+
+    pub fn wgsl_type(self) -> &'static str {
+        match self { Self::Float => "f32", Self::Vec2 => "vec2<f32>", Self::Rgb => "vec3<f32>" }
+    }
+
+    pub fn next(self) -> Self {
+        match self { Self::Float => Self::Vec2, Self::Vec2 => Self::Rgb, Self::Rgb => Self::Float }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,7 +84,7 @@ pub enum Slot { Albedo, Normal, Orm, Emissive }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Channel { R, G, B }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Kind {
     Uv,
@@ -78,15 +112,27 @@ pub enum Kind {
     Subtract,
     ValueNoise,
     Fresnel,
+    Custom(CustomFunctionSpec),
+    SubGraph(SubGraphRef),
+    SubGraphInput(u8),
+    SubGraphOutput,
 }
 
 impl Kind {
-    fn extended(self) -> bool {
+    fn extended(&self) -> bool {
         matches!(self, Self::Sample(_) | Self::Channel(_) | Self::Time | Self::Sin | Self::Vec2 | Self::Pbr
             | Self::TilingAndOffset | Self::OneMinus | Self::Saturate | Self::Subtract | Self::ValueNoise | Self::Fresnel)
     }
 
-    pub fn label(self) -> &'static str {
+    fn is_v3(&self) -> bool {
+        matches!(self, Self::Custom(_) | Self::SubGraph(_) | Self::SubGraphInput(_) | Self::SubGraphOutput)
+    }
+
+    pub fn uses_v2_runtime(&self) -> bool {
+        self.extended() || matches!(self, Self::Custom(_) | Self::SubGraph(_))
+    }
+
+    pub fn label(&self) -> &'static str {
         match self {
             Self::Uv => "UV",
             Self::U => "U",
@@ -115,41 +161,78 @@ impl Kind {
             Self::Subtract => "Subtract",
             Self::ValueNoise => "Value Noise",
             Self::Fresnel => "Fresnel",
+            Self::Custom(_) => "Custom",
+            Self::SubGraph(_) => "SubGraph",
+            Self::SubGraphInput(_) => "Input",
+            Self::SubGraphOutput => "Output",
         }
     }
 
-    pub fn inputs(self) -> &'static [(&'static str, Port)] {
+    pub fn display_title(&self) -> String {
         match self {
-            Self::Uv | Self::Time | Self::Float(_) | Self::Color(_) => &[],
-            Self::U | Self::V | Self::Sample(_) => &[("UV", Port::Vec2)],
-            Self::Rgb => &[("R", Port::Float), ("G", Port::Float), ("B", Port::Float)],
-            Self::Add | Self::Multiply | Self::Subtract => &[("A", Port::Float), ("B", Port::Float)],
-            Self::AddRgb | Self::MultiplyRgb => &[("A", Port::Rgb), ("B", Port::Rgb)],
-            Self::Scale => &[("RGB", Port::Rgb), ("Factor", Port::Float)],
-            Self::Mix => &[("A", Port::Rgb), ("B", Port::Rgb), ("Factor", Port::Float)],
-            Self::Tint | Self::Channel(_) => &[("RGB", Port::Rgb)],
-            Self::Sin => &[("Radians", Port::Float)],
-            Self::Vec2 => &[("U", Port::Float), ("V", Port::Float)],
-            Self::TilingAndOffset => &[("UV", Port::Vec2), ("Tiling", Port::Vec2), ("Offset", Port::Vec2)],
-            Self::ValueNoise => &[("UV", Port::Vec2), ("Scale", Port::Float)],
-            Self::Fresnel => &[("Power", Port::Float)],
-            Self::OneMinus | Self::Saturate => &[("Value", Port::Float)],
-            Self::Pbr => &[("Base Color", Port::Rgb), ("Metallic", Port::Float), ("Roughness", Port::Float),
-                ("Normal", Port::Rgb), ("Emission", Port::Rgb), ("Occlusion", Port::Float)],
+            Self::Custom(spec) => spec.name.clone(),
+            Self::SubGraph(r) => if r.name.is_empty() {
+                r.path.rsplit('/').next().unwrap_or(&r.path).to_owned()
+            } else {
+                r.name.clone()
+            },
+            Self::SubGraphInput(i) => format!("Input {i}"),
+            Self::SubGraphOutput => "Output".into(),
+            _ => self.label().into(),
         }
     }
 
-    pub fn output(self) -> Option<Port> {
+    pub fn input_specs(&self, subgraph_output: Option<Port>) -> Vec<(Cow<'_, str>, Port)> {
+        let borrow = |slice: &'static [(&'static str, Port)]| -> Vec<(Cow<'_, str>, Port)> {
+            slice.iter().map(|&(n, p)| (Cow::Borrowed(n), p)).collect()
+        };
+        match self {
+            Self::Uv | Self::Time | Self::Float(_) | Self::Color(_) | Self::SubGraphInput(_) => Vec::new(),
+            Self::U | Self::V | Self::Sample(_) => borrow(&[("UV", Port::Vec2)]),
+            Self::Rgb => borrow(&[("R", Port::Float), ("G", Port::Float), ("B", Port::Float)]),
+            Self::Add | Self::Multiply | Self::Subtract => borrow(&[("A", Port::Float), ("B", Port::Float)]),
+            Self::AddRgb | Self::MultiplyRgb => borrow(&[("A", Port::Rgb), ("B", Port::Rgb)]),
+            Self::Scale => borrow(&[("RGB", Port::Rgb), ("Factor", Port::Float)]),
+            Self::Mix => borrow(&[("A", Port::Rgb), ("B", Port::Rgb), ("Factor", Port::Float)]),
+            Self::Tint | Self::Channel(_) => borrow(&[("RGB", Port::Rgb)]),
+            Self::Sin => borrow(&[("Radians", Port::Float)]),
+            Self::Vec2 => borrow(&[("U", Port::Float), ("V", Port::Float)]),
+            Self::TilingAndOffset => borrow(&[("UV", Port::Vec2), ("Tiling", Port::Vec2), ("Offset", Port::Vec2)]),
+            Self::ValueNoise => borrow(&[("UV", Port::Vec2), ("Scale", Port::Float)]),
+            Self::Fresnel => borrow(&[("Power", Port::Float)]),
+            Self::OneMinus | Self::Saturate => borrow(&[("Value", Port::Float)]),
+            Self::Pbr => borrow(&[
+                ("Base Color", Port::Rgb), ("Metallic", Port::Float), ("Roughness", Port::Float),
+                ("Normal", Port::Rgb), ("Emission", Port::Rgb), ("Occlusion", Port::Float),
+            ]),
+            Self::Custom(spec) => spec.inputs.iter().map(|p| (Cow::Borrowed(p.name.as_str()), p.port)).collect(),
+            Self::SubGraph(r) => r.inputs.iter().map(|p| (Cow::Borrowed(p.name.as_str()), p.port)).collect(),
+            Self::SubGraphOutput => subgraph_output.into_iter().map(|p| (Cow::Borrowed("Output"), p)).collect(),
+        }
+    }
+
+    pub fn inputs(&self) -> Vec<(Cow<'_, str>, Port)> {
+        self.input_specs(None)
+    }
+
+    pub fn output_port(&self, subgraph_inputs: &[CustomPort]) -> Option<Port> {
         match self {
             Self::Uv | Self::Vec2 | Self::TilingAndOffset => Some(Port::Vec2),
             Self::U | Self::V | Self::Float(_) | Self::Add | Self::Multiply | Self::Time | Self::Sin | Self::Channel(_)
                 | Self::OneMinus | Self::Saturate | Self::Subtract | Self::ValueNoise | Self::Fresnel => Some(Port::Float),
-            Self::Color(_) | Self::Rgb | Self::AddRgb | Self::MultiplyRgb | Self::Scale | Self::Mix | Self::Sample(_) => Some(Port::Rgb),
-            Self::Tint | Self::Pbr => None,
+            Self::Color(_) | Self::Rgb | Self::AddRgb | Self::MultiplyRgb | Self::Scale | Self::Sample(_) | Self::Mix => Some(Port::Rgb),
+            Self::Custom(spec) => Some(spec.output),
+            Self::SubGraph(r) => Some(r.output),
+            Self::SubGraphInput(i) => subgraph_inputs.get(usize::from(*i)).map(|p| p.port),
+            Self::Tint | Self::Pbr | Self::SubGraphOutput => None,
         }
     }
 
-    pub fn required(self, input: usize) -> bool {
+    pub fn output(&self) -> Option<Port> {
+        self.output_port(&[])
+    }
+
+    pub fn required(&self, input: usize) -> bool {
         match self { Self::Pbr => input == 0, Self::Sample(_) | Self::Fresnel => false, _ => true }
     }
 }
@@ -165,8 +248,10 @@ impl Default for Graph {
 }
 
 impl Graph {
-    fn version(&self) -> &'static str {
-        if self.nodes.iter().any(|node| node.kind.extended()) { "v2" } else { "v1" }
+    pub fn version(&self) -> &'static str {
+        if self.nodes.iter().any(|node| node.kind.is_v3()) { "v3" }
+        else if self.nodes.iter().any(|node| node.kind.extended()) { "v2" }
+        else { "v1" }
     }
 
     /// Replace one input link after validating the entire draft.
@@ -183,44 +268,105 @@ impl Graph {
     }
 }
 
+pub fn collect_subgraph_refs(graph: &Graph) -> Vec<(Option<AssetGuid>, String)> {
+    graph.nodes.iter().filter_map(|node| match &node.kind {
+        Kind::SubGraph(r) => Some((r.guid, r.path.clone())),
+        _ => None,
+    }).collect()
+}
+
 pub struct CompiledGraph {
     pub source: String,
     pub program: Program,
-}
-
-pub(super) struct Generated {
-    pub body: String,
-    pub plan: Option<GraphProgram>,
-    pub render_state: RenderState,
+    pub dependencies: Vec<ResolvedSubGraph>,
 }
 
 /// Compile only reachable nodes and preserve the full draft in the source header.
 pub fn compile_graph(graph: &Graph) -> Result<CompiledGraph, String> {
+    compile_graph_with(graph, None)
+}
+
+pub fn compile_graph_with(graph: &Graph, resolver: Option<&dyn SubGraphResolver>) -> Result<CompiledGraph, String> {
+    compile_graph_with_stack(graph, resolver, &[])
+}
+
+/// Validate and compile a standalone preview of `asset`, seeding cycle detection with `self_path`.
+pub fn compile_subgraph_preview_with(
+    asset: &SubGraphAsset,
+    self_path: Option<&str>,
+    resolver: Option<&dyn SubGraphResolver>,
+) -> Result<CompiledGraph, String> {
+    asset.validate()?;
+    let preview = asset.build_preview_graph()?;
+    let self_stack: Vec<String> = self_path
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| path.replace('\\', "/"))
+        .into_iter()
+        .collect();
+    compile_graph_with_stack(&preview, resolver, &self_stack)
+}
+
+fn compile_graph_with_stack(
+    graph: &Graph,
+    resolver: Option<&dyn SubGraphResolver>,
+    initial_stack: &[String],
+) -> Result<CompiledGraph, String> {
     graph.render_state.validate()?;
     let topology = Topology::new(graph)?;
     let version = graph.version();
-    let mut generated = topology.generate()?;
+    let (mut generated, root_hashes, dependencies) = if topology.has_reachable_subgraph() {
+        let res = resolver.ok_or("Surface graph uses SubGraph nodes; compile with a SubGraph resolver.")?;
+        let mut ctx = ExpandCtx::new(res);
+        ctx.active_stack.extend(initial_stack.iter().cloned());
+        let generated = topology.generate(Some(&mut ctx))?;
+        (generated, ctx.root_hashes, ctx.deps.into_values().collect())
+    } else {
+        (topology.generate(None)?, BTreeMap::new(), Vec::new())
+    };
     let render_state = graph.render_state.normalized();
     generated.render_state = render_state;
+    let nodes = topology.nodes().values().map(|node| {
+        let mut cloned = node.clone();
+        if let Kind::SubGraph(r) = &mut cloned.kind && let Some(hash) = root_hashes.get(&cloned.id) {
+            r.hash = hash.clone();
+        }
+        cloned
+    }).collect();
     let canonical = Graph {
-        nodes: topology.nodes.values().copied().collect(),
-        links: topology.inputs.iter().map(|(&(to, input), &from)| Link { from, to, input }).collect(),
+        nodes,
+        links: topology.inputs().iter().map(|(&(to, input), &from)| Link { from, to, input }).collect(),
         render_state,
     };
     let json = serde_json::to_string(&canonical).map_err(|error| error.to_string())?;
     let source = format!("{MARKER} {version} {json}\n{}", generated.body);
     let program = Program::from_parts(&source, Some(generated))?;
-    Ok(CompiledGraph { source, program })
+    Ok(CompiledGraph { source, program, dependencies })
 }
 
 /// Read the graph header and verify it against the generated shader body.
 pub fn read_graph(source: &str) -> Result<Option<Graph>, String> {
-    let Some((graph, _)) = decode(source)? else { return Ok(None); };
+    read_graph_with(source, None)
+}
+
+/// Read the graph header and verify it against the generated shader body, resolving SubGraphs when provided.
+pub fn read_graph_with(source: &str, resolver: Option<&dyn SubGraphResolver>) -> Result<Option<Graph>, String> {
+    let Some((graph, generated, _)) = decode_with(source, resolver)? else { return Ok(None); };
     super::program::validate_fragment(source)?;
+    if let Some(built) = generated && built.rebuilt {
+        super::program::validate_fragment(&built.body)?;
+    }
     Ok(Some(graph))
 }
 
-pub(super) fn decode(source: &str) -> Result<Option<(Graph, Generated)>, String> {
+pub(super) fn decode(source: &str) -> Result<Option<(Graph, Option<Generated>, Vec<ResolvedSubGraph>)>, String> {
+    decode_with(source, None)
+}
+
+pub(super) fn decode_with(
+    source: &str,
+    resolver: Option<&dyn SubGraphResolver>,
+) -> Result<Option<(Graph, Option<Generated>, Vec<ResolvedSubGraph>)>, String> {
     if source.len() > MAX_BYTES {
         return Err("Shader source exceeds 16 KiB.".into());
     }
@@ -235,286 +381,39 @@ pub(super) fn decode(source: &str) -> Result<Option<(Graph, Generated)>, String>
     let record = header.strip_prefix(MARKER).and_then(|suffix| suffix.strip_prefix(' '))
         .ok_or("Expected a surface graph version and JSON on the first line.")?;
     let (version, json) = record.split_once(' ').unwrap_or((record, ""));
-    if !matches!(version, "v1" | "v2") {
+    if !matches!(version, "v1" | "v2" | "v3") {
         return Err(format!("Unsupported surface graph version: {version:?}."));
     }
     let graph: Graph = serde_json::from_str(json).map_err(|error| format!("Invalid surface graph JSON: {error}"))?;
     if version != graph.version() { return Err("Surface graph version does not match its node types.".into()); }
     graph.render_state.validate()?;
     let topology = Topology::new(&graph)?;
-    let mut generated = topology.generate()?;
-    generated.render_state = graph.render_state.normalized();
     let body = text.split_once('\n').map_or("", |(_, body)| body).replace("\r\n", "\n");
+    if topology.has_reachable_subgraph() {
+        let Some(res) = resolver else { return Ok(Some((graph, None, Vec::new()))); };
+        super::program::validate_fragment(source)?;
+        let mut ctx = ExpandCtx::new(res);
+        let mut generated = topology.generate(Some(&mut ctx))?;
+        generated.render_state = graph.render_state.normalized();
+        let all_hashes_saved = ctx.root_hashes.keys().all(|id| {
+            matches!(&topology.nodes()[id].kind, Kind::SubGraph(r) if !r.hash.is_empty())
+        });
+        let all_hashes_match = ctx.root_hashes.iter().all(|(id, live)| {
+            matches!(&topology.nodes()[id].kind, Kind::SubGraph(r) if r.hash == *live)
+        });
+        if !all_hashes_saved || all_hashes_match {
+            if body != generated.body {
+                return Err("Surface graph WGSL differs from the generated source.".into());
+            }
+        } else {
+            generated.rebuilt = true;
+        }
+        return Ok(Some((graph, Some(generated), ctx.deps.into_values().collect())));
+    }
+    let mut generated = topology.generate(None)?;
+    generated.render_state = graph.render_state.normalized();
     if body != generated.body && !(version == "v2" && topology.matches_tagged_fragment(&body)?) {
         return Err("Surface graph WGSL differs from the generated source.".into());
     }
-    Ok(Some((graph, generated)))
-}
-
-struct Topology {
-    nodes: BTreeMap<u32, Node>,
-    inputs: BTreeMap<(u32, u8), u32>,
-    reachable: Vec<u32>,
-}
-
-impl Topology {
-    fn new(graph: &Graph) -> Result<Self, String> {
-        if graph.nodes.len() > MAX_NODES {
-            return Err(format!("Surface graphs permit at most {MAX_NODES} nodes."));
-        }
-        let mut topology = Self { nodes: BTreeMap::new(), inputs: BTreeMap::new(), reachable: Vec::new() };
-        let mut root = None;
-        for &node in &graph.nodes {
-            if node.id == 0 || topology.nodes.insert(node.id, node).is_some() {
-                return Err(format!("Invalid or duplicate surface graph node ID {}.", node.id));
-            }
-            if node.at.iter().any(|value| !value.is_finite() || value.abs() > 100000.0) {
-                return Err(format!("Invalid position on node {}.", node.id));
-            }
-            let finite = match node.kind {
-                Kind::Float(value) => value.is_finite(),
-                Kind::Color(values) => values.iter().all(|value| value.is_finite()),
-                _ => true,
-            };
-            if !finite {
-                return Err(format!("Expected finite values on node {}.", node.id));
-            }
-            if node.kind.output().is_none() && root.replace(node.id).is_some() {
-                return Err("Expected exactly one Tint or PBR output.".into());
-            }
-        }
-        let root = root.ok_or("Expected exactly one Tint or PBR output.")?;
-        for &Link { from, to, input } in &graph.links {
-            let output = topology.nodes.get(&from).ok_or_else(|| format!("Missing source node {from}."))?.kind.output();
-            let destination = topology.nodes.get(&to).ok_or_else(|| format!("Missing destination node {to}."))?;
-            let &(name, expected) = destination.kind.inputs().get(usize::from(input)).ok_or_else(|| format!("Unknown input {input} on node {to}."))?;
-            if output != Some(expected) {
-                return Err(format!("Node {from} cannot feed {name} on node {to}. Expected {expected:?}, got {output:?}."));
-            }
-            if topology.inputs.insert((to, input), from).is_some() {
-                return Err(format!("Multiple links to {name} on node {to}."));
-            }
-        }
-        let mut active = BTreeSet::new();
-        let mut finished = BTreeSet::new();
-        let mut order = Vec::new();
-        topology.visit(root, &mut active, &mut finished, &mut order)?;
-        topology.reachable = std::mem::take(&mut order);
-        for &id in topology.nodes.keys() {
-            topology.visit(id, &mut active, &mut finished, &mut order)?;
-        }
-        Ok(topology)
-    }
-
-    fn visit(&self, id: u32, active: &mut BTreeSet<u32>, finished: &mut BTreeSet<u32>, order: &mut Vec<u32>) -> Result<(), String> {
-        if finished.contains(&id) {
-            return Ok(());
-        }
-        if !active.insert(id) {
-            return Err(format!("Surface graph cycle at node {id}."));
-        }
-        for (_, &from) in self.inputs.range((id, 0)..=(id, u8::MAX)) {
-            self.visit(from, active, finished, order)?;
-        }
-        active.remove(&id);
-        finished.insert(id);
-        order.push(id);
-        Ok(())
-    }
-
-    fn generate(&self) -> Result<Generated, String> {
-        // An unused v2 node upgrades the metadata only. Keep the original Tint shader and key.
-        self.emit(!self.reachable.iter().any(|id| self.nodes[id].kind.extended()))
-    }
-
-    // Early v2 files always emitted the extended fragment with a tagged UV argument.
-    fn matches_tagged_fragment(&self, body: &str) -> Result<bool, String> {
-        let Some((tag, _)) = body.strip_prefix("@fragment fn fs_custom(@location(2) me_graph_v2_").and_then(|rest| rest.split_once("_uv:")) else { return Ok(false); };
-        if tag.len() != 16 || !tag.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return Ok(false); }
-        Ok(body == self.emit(false)?.body.replace(UV, &format!("me_graph_v2_{tag}_uv")))
-    }
-
-    fn emit(&self, legacy: bool) -> Result<Generated, String> {
-        let mut code = String::new();
-        let mut steps = Vec::new();
-        let mut uses_fresnel = false;
-        let mut names = BTreeMap::<u32, String>::new();
-        for &id in &self.reachable {
-            let kind = self.nodes[&id].kind;
-            let mut inputs = [""; 6];
-            for (index, &(name, _)) in kind.inputs().iter().enumerate() {
-                if let Some(from) = self.inputs.get(&(id, index as u8)) { inputs[index] = &names[from]; }
-                else if kind.required(index) { return Err(format!("Connect {name} on {} node {id}.", kind.label())); }
-            }
-            let [a, b, c, ..] = inputs;
-            let name = if legacy { format!("n{id}") } else { format!("n{id}v") };
-            let expression = match kind {
-                Kind::Uv if !legacy => { names.insert(id, "me_uv".into()); continue; }
-                Kind::Uv => "uv".into(),
-                Kind::U => format!("{a}.x"),
-                Kind::V => format!("{a}.y"),
-                Kind::Float(value) => format!("{value:e}f"),
-                Kind::Color([r, g, b]) => format!("vec3<f32>({r:e}f, {g:e}f, {b:e}f)"),
-                Kind::Rgb => format!("vec3<f32>({a}, {b}, {c})"),
-                Kind::Add | Kind::AddRgb => format!("{a} + {b}"),
-                Kind::Multiply | Kind::MultiplyRgb | Kind::Scale => format!("{a} * {b}"),
-                Kind::Subtract => format!("{a} - {b}"),
-                Kind::OneMinus => format!("1.0f - {a}"),
-                Kind::Saturate => format!("clamp({a}, 0.0f, 1.0f)"),
-                Kind::Mix => format!("mix({a}, {b}, vec3<f32>({c}))"),
-                Kind::Vec2 => format!("vec2<f32>({a}, {b})"),
-                Kind::TilingAndOffset => format!("{a} * {b} + {c}"),
-                Kind::ValueNoise => value_noise(&mut code, id, a, b),
-                Kind::Fresnel => {
-                    uses_fresnel = true;
-                    let power = if a.is_empty() { "1.0" } else { a };
-                    format!("pow(1.0 - clamp(me_normal_dot_view, 0.0, 1.0), max({power}, 0.0001))")
-                }
-                Kind::Sin => format!("sin({a})"),
-                Kind::Channel(channel) => format!("{a}.{}", match channel { Channel::R => "r", Channel::G => "g", Channel::B => "b" }),
-                Kind::Time => {
-                    steps.push(Step::Time { prefix: std::mem::take(&mut code), id });
-                    names.insert(id, format!("mg{id}_seconds"));
-                    continue;
-                }
-                Kind::Sample(slot) => {
-                    let uv = if a.is_empty() { "me_uv" } else { a };
-                    writeln!(code, "    let mg{id}_coords = {uv} + vec2<f32>(0.0);").unwrap();
-                    steps.push(Step::Sample { prefix: std::mem::take(&mut code), id, slot });
-                    names.insert(id, format!("mg{id}_{}", slot.name()));
-                    continue;
-                }
-                Kind::Tint if legacy => {
-                    return Ok(Generated { body: fragment("uv", &code, a), plan: None, render_state: RenderState::default() });
-                }
-                Kind::Tint | Kind::Pbr => {
-                    let output = GraphOutput::write(&mut code, kind, inputs);
-                    let plan = GraphProgram { steps, code, output, uses_fresnel };
-                    return Ok(Generated { body: plan.preview("me_uv.x * 0.0"), plan: Some(plan), render_state: RenderState::default() });
-                }
-            };
-            writeln!(code, "    let {name} = {expression};").unwrap();
-            names.insert(id, name);
-        }
-        Err("Missing surface graph output.".into())
-    }
-}
-
-fn value_noise(code: &mut String, id: u32, uv: &str, scale: &str) -> String {
-    // Keep unit lattice steps representable, including after large tiling or offset.
-    let p = format!("mg{id}_p");
-    let cell = format!("mg{id}_cell");
-    let weight = format!("mg{id}_weight");
-    let seed = format!("mg{id}_seed");
-    let hash = format!("mg{id}_hash");
-    let corners = format!("mg{id}_corners");
-    writeln!(code, "    let {p} = clamp({uv} * {scale}, vec2<f32>(-8388608.0), vec2<f32>(8388607.0));").unwrap();
-    writeln!(code, "    let {cell} = bitcast<vec2<u32>>(vec2<i32>(floor({p})));").unwrap();
-    writeln!(code, "    let {weight} = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), fract({p}));").unwrap();
-    // Hash the four corners in (00, 10, 01, 11) order.
-    writeln!(code, "    let {seed} = ((vec4<u32>({cell}.x) + vec4<u32>(0u, 1u, 0u, 1u)) * 0x8da6b343u) ^ ((vec4<u32>({cell}.y) + vec4<u32>(0u, 0u, 1u, 1u)) * 0xd8163841u);").unwrap();
-    writeln!(code, "    let {hash} = ({seed} ^ ({seed} >> vec4<u32>(16u))) * 0x45d9f3bu;").unwrap();
-    writeln!(code, "    let {corners} = vec4<f32>(({hash} ^ ({hash} >> vec4<u32>(16u))) >> vec4<u32>(8u)) / 16777215.0f;").unwrap();
-    format!("mix(mix({corners}.x, {corners}.y, {weight}.x), mix({corners}.z, {corners}.w, {weight}.x), {weight}.y)")
-}
-
-fn fragment(uv: &str, code: &str, color: &str) -> String {
-    format!("@fragment fn fs_custom(@location(2) {uv}: vec2<f32>) -> @location(0) vec4<f32> {{\n{code}    return vec4<f32>({color}, 1.0);\n}}\n")
-}
-
-impl Slot {
-    pub fn name(self) -> &'static str {
-        match self { Self::Albedo => "albedo", Self::Normal => "normal", Self::Orm => "orm", Self::Emissive => "emissive" }
-    }
-
-    /// Reference maps for the standalone fragment and the editor's unassigned preview mesh.
-    pub fn reference(self, uv: &str) -> String {
-        match self {
-            Self::Albedo => format!("vec3<f32>(0.2 + 0.6 * abs(fract({uv}.x * 4.0) - step(0.5, fract({uv}.y * 4.0))))"),
-            Self::Normal => format!("vec3<f32>(0.5 + 0.2 * sin({uv} * 25.13274), 1.0)"),
-            Self::Orm => format!("vec3<f32>(1.0, fract({uv}.y), fract({uv}.x))"),
-            Self::Emissive => format!("vec3<f32>(fract({uv}), 0.25)"),
-        }
-    }
-}
-
-enum Step {
-    Time { prefix: String, id: u32 },
-    Sample { prefix: String, id: u32, slot: Slot },
-}
-
-/// The names of the validated output expressions. Missing PBR channels inherit the material.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GraphOutput {
-    Tint(&'static str),
-    Pbr {
-        base: &'static str, metallic: Option<&'static str>, roughness: Option<&'static str>,
-        normal: Option<&'static str>, emission: Option<&'static str>, occlusion: Option<&'static str>,
-    },
-}
-
-impl GraphOutput {
-    fn write(code: &mut String, kind: Kind, inputs: [&str; 6]) -> Self {
-        let base = if kind == Kind::Pbr { "me_base" } else { "me_tint" };
-        let names = [base, "me_metallic", "me_roughness", "me_normal", "me_emission", "me_occlusion"];
-        let mut outputs = [None; 6];
-        for (index, value) in inputs.into_iter().enumerate().filter(|(_, value)| !value.is_empty()) {
-            let (lo, hi) = match index {
-                0 | 3 => ("vec3<f32>(0.0)", "vec3<f32>(1.0)"),
-                4 => ("vec3<f32>(0.0)", "vec3<f32>(65504.0)"),
-                _ => ("0.0", "1.0"),
-            };
-            let name = names[index];
-            writeln!(code, "    let {name} = clamp({value}, {lo}, {hi});").unwrap();
-            outputs[index] = Some(name);
-        }
-        if kind == Kind::Tint { return Self::Tint(base); }
-        let [_, metallic, roughness, normal, emission, occlusion] = outputs;
-        Self::Pbr { base, metallic, roughness, normal, emission, occlusion }
-    }
-}
-
-/// Generated only from validated graph nodes, never inferred from WGSL names or comments alone.
-pub struct GraphProgram {
-    steps: Vec<Step>,
-    code: String,
-    output: GraphOutput,
-    uses_fresnel: bool,
-}
-
-impl GraphProgram {
-    pub fn output(&self) -> GraphOutput { self.output }
-
-    pub fn body(&self, uv: &str, time: &str, sample: impl Fn(Slot, &str) -> String) -> String {
-        // The portable fragment has only UV input. Model a unit sphere under an orthographic view.
-        let reference_angle = "sqrt(max(1.0 - dot(me_uv * 2.0 - vec2<f32>(1.0), me_uv * 2.0 - vec2<f32>(1.0)), 0.0))";
-        self.body_with_normal_dot_view(uv, time, reference_angle, sample)
-    }
-
-    pub fn body_with_normal_dot_view(&self, uv: &str, time: &str, normal_dot_view: &str, sample: impl Fn(Slot, &str) -> String) -> String {
-        let mut body = format!("    let me_uv = {uv} + vec2<f32>(0.0);\n");
-        if self.uses_fresnel { writeln!(body, "    let me_normal_dot_view = {normal_dot_view};").unwrap(); }
-        for step in &self.steps {
-            match step {
-                Step::Time { prefix, id } => writeln!(body, "{prefix}    let mg{id}_seconds = {time};").unwrap(),
-                Step::Sample { prefix, id, slot } => {
-                    let expression = sample(*slot, &format!("mg{id}_coords"));
-                    writeln!(body, "{prefix}    let mg{id}_{} = {expression};", slot.name()).unwrap();
-                }
-            }
-        }
-        body.push_str(&self.code);
-        body
-    }
-
-    fn preview(&self, time: &str) -> String {
-        let color = match self.output { GraphOutput::Tint(color) | GraphOutput::Pbr { base: color, .. } => color };
-        fragment(UV, &self.body(UV, time, Slot::reference), color)
-    }
-
-    pub fn timed_uv_preview(&self) -> Option<String> {
-        self.steps.iter().any(|step| matches!(step, Step::Time { .. })).then(|| {
-            format!("@group(0) @binding(0) var<uniform> me_preview_clock: vec4<f32>;\n{}", self.preview("me_preview_clock.x"))
-        })
-    }
+    Ok(Some((graph, Some(generated), Vec::new())))
 }

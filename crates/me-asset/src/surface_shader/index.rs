@@ -1,4 +1,8 @@
-use super::{MAX_BYTES, Program, is_shader, normalize, validate_reference};
+use super::{
+    MAX_BYTES, Program,
+    graph::{ResolvedSubGraph, SubGraphAsset, SubGraphResolver},
+    is_shader, is_subgraph, is_surface_asset, normalize, validate_reference, validate_subgraph_reference,
+};
 use crate::{AssetMeta, ImporterKind, mesh_texture::{native_root, read_native}};
 use me_base::AssetGuid;
 use me_platform::{Vfs, VfsError};
@@ -6,12 +10,30 @@ use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
 
 const MAX_META: usize = 64 * 1024;
 
+#[derive(Clone, Debug)]
+pub struct SubGraphDependency {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub meta: Option<Vec<u8>>,
+    pub guid: Option<AssetGuid>,
+}
+
+impl SubGraphDependency {
+    pub fn binary_metadata(&self) -> Result<Option<Vec<u8>>, String> {
+        self.meta.as_deref().map(|bytes| {
+            AssetMeta::parse_bytes_with_legacy(bytes, &self.path, ImporterKind::Shader)
+                .and_then(|meta| meta.encode_bin()).map_err(|error| format!("{}.meta: {error}", self.path))
+        }).transpose()
+    }
+}
+
 pub struct Source {
     pub path: String,
     pub bytes: Vec<u8>,
     pub meta: Option<Vec<u8>>,
     pub guid: Option<AssetGuid>,
     pub program: Program,
+    pub dependencies: Vec<SubGraphDependency>,
 }
 
 impl Source {
@@ -32,6 +54,7 @@ pub struct Index {
     storage: Storage,
     flat: bool,
     files: BTreeSet<String>,
+    subgraphs: BTreeSet<String>,
     sidecars: BTreeMap<String, Result<AssetGuid, String>>,
     guids: BTreeMap<AssetGuid, Option<String>>,
 }
@@ -45,15 +68,15 @@ impl Index {
 
     pub fn from_vfs(vfs: &Vfs, files: impl IntoIterator<Item = impl AsRef<str>>) -> Result<Self, String> {
         let files = files.into_iter().map(|path| path.as_ref().to_owned()).collect::<Vec<_>>();
-        let flat = !files.iter().any(|path| path.starts_with("assets/") && is_shader(path.strip_suffix(".meta").unwrap_or(path)));
+        let flat = !files.iter().any(|path| path.starts_with("assets/") && is_surface_asset(path.strip_suffix(".meta").unwrap_or(path)));
         Self::build(Storage::Mounted(vfs.clone()), flat, files)
     }
 
     fn build(storage: Storage, flat: bool, files: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let mut index = Self { storage, flat, files: BTreeSet::new(), sidecars: BTreeMap::new(), guids: BTreeMap::new() };
+        let mut index = Self { storage, flat, files: BTreeSet::new(), subgraphs: BTreeSet::new(), sidecars: BTreeMap::new(), guids: BTreeMap::new() };
         for file in files {
             let path = file.strip_suffix(".meta").unwrap_or(&file);
-            if !is_shader(path) { continue; }
+            if !is_surface_asset(path) { continue; }
             let path = normalize(path, flat)?;
             if file.ends_with(".meta") {
                 let id = index.storage.metadata(&path).and_then(|entry| {
@@ -65,39 +88,73 @@ impl Index {
                     }).or_insert_with(|| Some(path.clone()));
                 }
                 index.sidecars.insert(path, id);
-            } else {
+            } else if is_subgraph(&path) {
+                index.subgraphs.insert(path);
+            } else if is_shader(&path) {
                 index.files.insert(path);
             }
         }
         Ok(index)
     }
 
-    pub fn resolve(&self, guid: Option<AssetGuid>, hint: &str) -> Result<Source, String> {
-        validate_reference(guid, hint)?;
+    pub fn list_subgraphs(&self) -> Vec<(Option<AssetGuid>, String)> {
+        self.subgraphs.iter().map(|path| {
+            let guid = self.sidecars.get(path).and_then(|res| res.as_ref().ok().copied());
+            (guid, path.clone())
+        }).collect()
+    }
+
+    fn load_checked(&self, guid: Option<AssetGuid>, hint: &str, expected_set: &BTreeSet<String>, kind_label: &str) -> Result<(String, Vec<u8>, Option<Vec<u8>>, Option<AssetGuid>), String> {
         let hint = if hint.is_empty() { String::new() } else { normalize(hint, self.flat)? };
         let path = match guid {
             Some(id) => match self.guids.get(&id) {
                 Some(Some(path)) => path.as_str(),
-                Some(None) => return Err(format!("Duplicate surface shader GUID {id} ({hint})")),
-                None => return Err(format!("Missing surface shader GUID {id} ({hint})")),
+                Some(None) => return Err(format!("Duplicate {kind_label} GUID {id} ({hint})")),
+                None => return Err(format!("Missing {kind_label} GUID {id} ({hint})")),
             },
             None => &hint,
         };
-        if !self.files.contains(path) {
-            return Err(format!("Missing surface shader: {path}"));
+        if !expected_set.contains(path) {
+            return Err(format!("Missing {kind_label}: {path}"));
         }
         let indexed = self.sidecars.get(path).cloned().transpose()?;
         if let Some(id) = indexed && self.guids.get(&id) == Some(&None) {
-            return Err(format!("Duplicate surface shader GUID {id} ({path})"));
+            return Err(format!("Duplicate {kind_label} GUID {id} ({path})"));
         }
         let meta = self.storage.metadata(path)?;
         if meta.as_ref().map(|(id, _)| *id) != indexed {
             return Err(format!("Surface shader identity changed while loading: {path}"));
         }
-        let bytes = self.storage.read(path, MAX_BYTES)?.ok_or_else(|| format!("Missing surface shader: {path}"))?;
+        let bytes = self.storage.read(path, MAX_BYTES)?.ok_or_else(|| format!("Missing {kind_label}: {path}"))?;
+        Ok((path.into(), bytes, meta.map(|(_, bytes)| bytes), indexed))
+    }
+
+    pub fn resolve(&self, guid: Option<AssetGuid>, hint: &str) -> Result<Source, String> {
+        validate_reference(guid, hint)?;
+        let (path, bytes, meta, indexed) = self.load_checked(guid, hint, &self.files, "surface shader")?;
         let text = std::str::from_utf8(&bytes).map_err(|error| format!("{path}: {error}"))?.trim_start_matches('\u{feff}');
-        let program = Program::compile(text).map_err(|error| format!("{path}: {error}"))?;
-        Ok(Source { path: path.into(), bytes, meta: meta.map(|(_, bytes)| bytes), guid: indexed, program })
+        let (program, resolved_deps) = Program::compile_with(text, self).map_err(|error| format!("{path}: {error}"))?;
+        let dependencies = resolved_deps.into_iter().map(|dep| SubGraphDependency {
+            path: dep.path,
+            bytes: dep.bytes,
+            meta: dep.meta,
+            guid: dep.guid,
+        }).collect();
+        Ok(Source { path, bytes, meta, guid: indexed, program, dependencies })
+    }
+
+    pub fn resolve_subgraph(&self, guid: Option<AssetGuid>, hint: &str) -> Result<ResolvedSubGraph, String> {
+        validate_subgraph_reference(guid, hint)?;
+        let (path, bytes, meta, indexed) = self.load_checked(guid, hint, &self.subgraphs, "surface subgraph")?;
+        let text = std::str::from_utf8(&bytes).map_err(|error| format!("{path}: {error}"))?.trim_start_matches('\u{feff}');
+        let asset = SubGraphAsset::from_ron(text).map_err(|error| format!("{path}: {error}"))?;
+        Ok(ResolvedSubGraph { path, guid: indexed, asset, bytes, meta })
+    }
+}
+
+impl SubGraphResolver for Index {
+    fn resolve_subgraph(&self, guid: Option<AssetGuid>, hint: &str) -> Result<ResolvedSubGraph, String> {
+        Index::resolve_subgraph(self, guid, hint)
     }
 }
 

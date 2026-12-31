@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeSet;
 
 fn node(id: u32, kind: Kind) -> Node {
     Node { id, at: [0.0; 2], kind }

@@ -64,6 +64,7 @@ pub fn expected_importer(path: &Path) -> Option<ImporterKind> {
         (&[".navmesh.bin"], NavMesh3D),
         (&[".pmat2d.ron"], PhysicsMaterial2D),
         (&[".rendertexture.ron"], RenderTexture),
+        (&[".mgraph.ron"], Shader),
         (&[".glb", ".gltf"], GltfMesh),
         (&[".ttf", ".otf", ".ttc", ".otc"], Font),
         (&[".png", ".jpg", ".jpeg", ".webp", ".tga", ".hdr"], TextureColor),

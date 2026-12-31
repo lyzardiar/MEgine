@@ -11,19 +11,38 @@ mod program;
 #[cfg(feature = "surface-shader")]
 mod render_state;
 #[cfg(feature = "surface-shader")]
-pub use index::{Index, Source};
+pub use index::{Index, Source, SubGraphDependency};
 #[cfg(feature = "surface-shader")]
-pub use program::{MAX_BYTES, Program, validate};
+pub use program::{MAX_BYTES, Program, validate, validate_with};
 #[cfg(feature = "surface-shader")]
 pub use render_state::{BlendMode, CullMode, RenderState};
+
+pub const SUBGRAPH_EXTENSION: &str = ".mgraph.ron";
 
 pub fn is_shader(path: &str) -> bool {
     Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("wgsl"))
 }
 
+pub fn is_subgraph(path: &str) -> bool {
+    let ext = SUBGRAPH_EXTENSION.as_bytes();
+    path.len() >= ext.len() && path.as_bytes()[path.len() - ext.len()..].eq_ignore_ascii_case(ext)
+}
+
+pub fn is_surface_asset(path: &str) -> bool {
+    is_shader(path) || is_subgraph(path)
+}
+
 pub fn validate_reference(guid: Option<AssetGuid>, hint: &str) -> Result<(), String> {
     if guid.is_some_and(|id| id.is_zero()) || hint.is_empty() && guid.is_none() || !hint.is_empty() && !is_shader(hint) {
         return Err(format!("Invalid surface shader reference: {hint}"));
+    }
+    if !hint.is_empty() { normalize(hint, true)?; }
+    Ok(())
+}
+
+pub fn validate_subgraph_reference(guid: Option<AssetGuid>, hint: &str) -> Result<(), String> {
+    if guid.is_some_and(|id| id.is_zero()) || hint.is_empty() && guid.is_none() || !hint.is_empty() && !is_subgraph(hint) {
+        return Err(format!("Invalid surface subgraph reference: {hint}"));
     }
     if !hint.is_empty() { normalize(hint, true)?; }
     Ok(())
