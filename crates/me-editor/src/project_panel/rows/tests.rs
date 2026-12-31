@@ -353,7 +353,7 @@ fn project_copy_path_menu_and_shortcut_share_multi_selection_after_focus_changes
 }
 
 #[test]
-fn project_multi_selection_refuses_single_target_open_and_batch_delete() {
+fn project_multi_selection_refuses_single_target_open_and_single_delete() {
     let dir = crate::project_panel::tests::stage();
     let root = dir.path().join("assets");
     let mut state = EditorState::for_project(dir.path().into(), root.clone());
@@ -368,7 +368,7 @@ fn project_multi_selection_refuses_single_target_open_and_batch_delete() {
     assert!(state.status_message.contains("single Project item"));
     assert!(crate::project_panel::selection::block_single_action(&mut state, "Delete"));
     assert!(state.status_message.contains("choose a single item"));
-    assert!(state.active_modal != crate::state::ActiveModal::AssetDelete, "multi-delete must not open or execute deletion");
+    assert!(state.active_modal != crate::state::ActiveModal::AssetDelete, "single-file delete must stay disabled");
 }
 
 #[test]
@@ -438,6 +438,7 @@ fn project_multi_selection_keyboard_routes_ctrl_a_shift_range_and_delete_guard()
     let mut state = EditorState::for_project(dir.path().into(), root.clone());
     state.focus_panel = crate::state::FocusPanel::Project;
     state.disk_entries = ["a.png", "b.png", "c.png"].map(|name| asset(root.join(name))).to_vec();
+    for item in &state.disk_entries { std::fs::write(&item.path, b"image").unwrap(); }
     state.asset_index = state.disk_entries.clone();
     let _ = panel(&state, 700.0, 260.0);
     let mut app = me_app::App::new();
@@ -451,8 +452,15 @@ fn project_multi_selection_keyboard_routes_ctrl_a_shift_range_and_delete_guard()
     project_key_mods(&mut state, &mut app, KeyCode::ArrowLeft, ModifiersState::SHIFT);
     assert_eq!(crate::project_panel::selection::count(&state), 2);
     project_key(&mut state, &mut app, KeyCode::Delete);
-    assert!(state.status_message.contains("choose a single item"));
+    assert!(find_rect(&panel(&state, 700.0, 260.0), "ProjectBatchReview").is_some());
     assert!(state.active_modal != crate::state::ActiveModal::AssetDelete);
+    project_key(&mut state, &mut app, KeyCode::Escape);
+    assert!(find_rect(&panel(&state, 700.0, 260.0), "ProjectBatchReview").is_none());
+    assert!(state.disk_entries.iter().all(|item| item.path.is_file()));
+    std::fs::remove_file(root.join("b.png")).unwrap();
+    project_key(&mut state, &mut app, KeyCode::Delete);
+    assert!(find_rect(&panel(&state, 700.0, 260.0), "ProjectBatchReview").is_none());
+    assert!(root.join("a.png").is_file() && root.join("c.png").is_file());
 }
 
 #[test]

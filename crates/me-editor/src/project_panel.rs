@@ -14,6 +14,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 mod asset_previews;
+mod batch;
 mod grid_caption;
 mod document_previews;
 mod audio_previews;
@@ -357,7 +358,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     let results = state.project_matches();
     let items = state.project_view(results.as_deref());
     let toolbar_h = if narrow_search { 3.0 * BAR_H } else if compact { 2.0 * BAR_H } else { BAR_H };
-    let config_h = crate::state::input_actions_editor::project_row(tree, main, state, w);
+    let config_h = crate::state::input_actions_editor::project_row(tree, main, state, w) + batch::review_row(tree, main, state, w);
     let grid_h = (h - toolbar_h - 1.0 - FOOT_H - 1.0 - config_h).max(20.0);
     let grid = tree.spawn(
         project_grid_id(state),
@@ -421,7 +422,8 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
         let t = kit::text_grow(tree, "ProjectFoot::path", &format!("{} items", items.len()), 12.0, pk::MUTED, FontKind::Sans);
         tree.add_child(foot, t);
     }
-    if w >= split::MIN_ASSETS {
+    let actions = batch::footer(tree, foot, state, selected_count);
+    if w >= split::MIN_ASSETS + actions {
         build_zoom_controls(tree, state, foot);
     }
     tree.add_child(main, foot);
