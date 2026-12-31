@@ -112,6 +112,9 @@ pub(crate) fn font_system() -> FontSystem {
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn font_system() -> FontSystem { embedded_font_system() }
 
+#[cfg(any(test, target_os = "android"))]
+mod android;
+
 #[cfg(target_os = "android")]
 pub(crate) fn font_system() -> FontSystem {
     use cosmic_text::fontdb::Database;
@@ -125,7 +128,7 @@ pub(crate) fn font_system() -> FontSystem {
                 if db.faces().next().is_some() { break; }
             }
         }
-        if let Ok(bytes) = std::fs::read("/system/fonts/NotoSansCJK-Regular.ttc") { db.load_font_data(bytes); }
+        android::load_chinese(&mut db, &["/system/fonts", "/product/fonts", "/system_ext/fonts", "/vendor/fonts"]);
         with_builtin_fallback(db)
     });
     FontSystem::new_with_locale_and_db("en-US".into(), db.clone())
