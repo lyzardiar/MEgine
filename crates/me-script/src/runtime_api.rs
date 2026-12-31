@@ -104,6 +104,8 @@ pub enum ScriptRagdollBone {
 pub enum ScriptRuntimeCommand {
     #[cfg(feature = "navigation")]
     SetAgentDestination3D { goal: [f32; 3], options: me_nav::NavQueryOptions3D },
+    #[cfg(feature = "navigation")]
+    SetNavObstacleCarving(bool),
     StopAgent3D,
     CameraFollow(crate::ScriptCameraFollowCommand),
     BodyVelocity2D([f32; 2]),

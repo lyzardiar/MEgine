@@ -60,9 +60,9 @@ fn state_name(state: AgentState) -> &'static str {
     }
 }
 
-pub(crate) fn handles(op: &str) -> bool { matches!(op, "findPath3D" | "getAgentStatus" | "setDestination" | "stopAgent") }
+pub(crate) fn handles(op: &str) -> bool { matches!(op, "findPath3D" | "getAgentStatus" | "setDestination" | "stopAgent" | "setNavObstacleCarving") }
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn is_write(op: &str) -> bool { matches!(op, "setDestination" | "stopAgent") }
+pub(crate) fn is_write(op: &str) -> bool { matches!(op, "setDestination" | "stopAgent" | "setNavObstacleCarving") }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod native {
@@ -141,6 +141,8 @@ pub(super) mod native {
             let target = target?;
             let command = if op == "setDestination" {
                 ScriptRuntimeCommand::SetAgentDestination3D { goal: finite_vector(ctx, b, "expected a finite goal vector")?, options: options(ctx, extra)? }
+            } else if op == "setNavObstacleCarving" {
+                ScriptRuntimeCommand::SetNavObstacleCarving(b.as_bool().ok_or_else(|| Exception::throw_type(ctx, "carving must be boolean"))?)
             } else { ScriptRuntimeCommand::StopAgent3D };
             Ok::<_, rquickjs::Error>(target.map(|entity| StagedOp::Runtime(entity, command)))
         })();
@@ -205,6 +207,8 @@ pub(crate) mod web {
             let target = target?;
             let command = if op == "setDestination" {
                 ScriptRuntimeCommand::SetAgentDestination3D { goal: vector(b)?, options: options(extra)? }
+            } else if op == "setNavObstacleCarving" {
+                ScriptRuntimeCommand::SetNavObstacleCarving(boolean(b)?)
             } else { ScriptRuntimeCommand::StopAgent3D };
             Ok::<_, JsValue>(target.map(|entity| StagedOp::Runtime(entity, command)))
         })();

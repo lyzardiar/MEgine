@@ -481,6 +481,8 @@ export interface ScriptHostApi {
   findPath3D(start: ScriptVec3, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): ScriptNavPathResult3D;
   getAgentStatus(target?: EntityId | null): ScriptAgentStatus3D | null;
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
+  /** Switch an existing obstacle between footprint carving and bounds blocking at the next navigation sync. */
+  setNavObstacleCarving(target: EntityId | null, carve: boolean): void;
   stopAgent(target?: EntityId | null): void;
   getCollisionMask3D(target?: EntityId | null): number | null;
   /** Stage an unsigned integer 0..0xffffffff. Published on callback success, and used by physics at the next sync. */
@@ -755,6 +757,8 @@ export interface ScriptContext extends ScriptHostApi {
   getSiblingIndex(target: EntityId | null): number | null;
   /** Queue a move for a Canvas descendant. The index must be a safe integer and is clamped on commit. */
   setSiblingIndex(target: EntityId | null, index: number): boolean;
+  setNavObstacleCarving(carve: boolean): void;
+  setNavObstacleCarving(target: EntityId | null, carve: boolean): void;
   setDestination(goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   setDestination(target: EntityId | null, goal: ScriptVec3, options?: ScriptNavQueryOptions3D): void;
   getImageFill(target?: EntityId | null): ScriptImageFill | null;

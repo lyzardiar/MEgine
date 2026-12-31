@@ -15,6 +15,12 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
     match command {
         #[cfg(feature = "navigation")]
         SetAgentDestination3D { goal, options } => crate::set_agent_destination_3d(world, entity, me_base::Vec3::from_array(goal), options),
+        #[cfg(feature = "navigation")]
+        SetNavObstacleCarving(carve) => {
+            if let Some(mut obstacle) = world.get_mut::<crate::NavMeshObstacle3D>(entity).filter(|obstacle| obstacle.carve != carve) {
+                obstacle.carve = carve;
+            }
+        }
         StopAgent3D => crate::stop_nav_agent_3d(world, entity),
         CameraFollow(command) => crate::camera_follow_2d::apply_script_command(world, entity, command),
         SpotLight { inner, outer, color } => {

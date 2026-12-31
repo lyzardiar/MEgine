@@ -380,6 +380,7 @@ const SCRIPT_NAVIGATION_TOKENS: &[&str] = &[
     "getAgentStatus",
     "setDestination",
     "stopAgent",
+    "setNavObstacleCarving",
 ];
 
 const SCRIPT_UI_TOKENS: &[&str] = &[

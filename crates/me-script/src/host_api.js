@@ -702,6 +702,7 @@
                 const [target, goal, options] = scoped ? [entity, ...args] : args;
                 call(token, "setDestination", target, goal, options);
             },
+            setNavObstacleCarving: scopedWrite("setNavObstacleCarving"),
             stopAgent: (target = entity) => call(token, "stopAgent", target),
             getCollisionMask3D: read("getCollisionMask3D"),
             setSpotLight: write("setSpotLight"),
