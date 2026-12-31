@@ -2,7 +2,7 @@
 use super::{EditorState, ImportSnapshot, ImporterKind};
 use crate::asset_db::creation;
 use me_app::App;
-use me_asset::{AssetMeta, ModelSource, gltf_skin::CookedGltfModel, terrain::{self, Settings}};
+use me_asset::{AssetMeta, ModelSource, gltf_skin::CookedGltfModel, terrain::{self, HeightField, Settings}};
 use me_ecs::LocalTransform;
 use me_physics::{BodyKind, Collider3D, ColliderGeometry3D, RigidBody3D};
 use me_render::MeshRenderer;
@@ -10,6 +10,8 @@ use me_scene::{TransactionBatch, TransactionLog, skinning_3d};
 use std::{io::Read, path::{Path, PathBuf}, sync::Arc, thread::JoinHandle};
 
 mod panel;
+mod sculpt;
+use sculpt::Draft;
 pub(super) use panel::{build, command, entries};
 #[cfg(test)]
 mod tests;
@@ -17,11 +19,21 @@ mod tests;
 pub(crate) struct Panel {
     path: PathBuf,
     settings: Settings,
-    job: Option<JoinHandle<Result<Prepared, String>>>,
+    job: Option<JoinHandle<Result<Output, String>>>,
+    draft: Option<Draft>,
     ready: Option<Prepared>,
     error: Option<String>,
+    folded: bool,
     closed: bool,
 }
+
+enum Output {
+    Preview(Draft),
+    Ready(Prepared),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Request { Edit, Prepare, Place }
 
 struct Prepared {
     snapshot: ImportSnapshot,
@@ -63,7 +75,8 @@ pub(crate) fn poll(state: &mut EditorState) -> bool {
     }
     let Some(job) = panel.job.take() else { return false };
     match job.join().unwrap_or_else(|_| Err("Terrain preparation stopped. Try a smaller grid.".into())) {
-        Ok(prepared) => panel.ready = Some(prepared),
+        Ok(Output::Preview(draft)) => panel.draft = Some(draft),
+        Ok(Output::Ready(prepared)) => panel.ready = Some(prepared),
         Err(error) => panel.error = Some(error),
     }
     true
@@ -85,18 +98,24 @@ fn read_source(path: &Path) -> Result<(Vec<u8>, ImportSnapshot), String> {
     Ok((bytes, snapshot))
 }
 
-fn bake(bytes: Vec<u8>, snapshot: ImportSnapshot, output: PathBuf, settings: Settings) -> Result<Prepared, String> {
-    let terrain::Baked { glb, vertices, triangles: indices, trees } = terrain::bake_png(&bytes, settings)?;
+fn prepare(baked: terrain::Baked, snapshot: ImportSnapshot, output: PathBuf) -> Result<Output, String> {
+    let terrain::Baked { glb, vertices, triangles: indices, trees } = baked;
     let ground = ColliderGeometry3D::TriMesh { vertices, indices };
     if !ground.is_valid_authoring() { return Err("Terrain collision geometry is invalid.".into()); }
     let model = me_asset::cook_glb_static_model(&glb).map_err(|error| error.to_string())?;
     if model.skin.is_some() || !model.valid_material_sections() || !model.warnings.is_empty() || model.material.albedo.is_none() {
         return Err("Terrain mesh or materials failed the static import check.".into());
     }
-    Ok(Prepared { snapshot, output, glb, model: Arc::new(model), ground, trees })
+    Ok(Output::Ready(Prepared { snapshot, output, glb, model: Arc::new(model), ground, trees }))
 }
 
-fn execute(state: &mut EditorState, app: &mut App, panel: &mut Panel, place: bool) -> Result<(), String> {
+fn start(panel: &mut Panel, job: impl FnOnce() -> Result<Output, String> + Send + 'static) -> Result<(), String> {
+    panel.ready = None;
+    panel.job = Some(std::thread::Builder::new().name("terrain-bake".into()).spawn(job).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn execute(state: &mut EditorState, app: &mut App, panel: &mut Panel, request: Request) -> Result<(), String> {
     let path = &panel.path;
     if let Some(reason) = blocked(state, path) { return Err(reason.into()); }
     let folder = path.parent().ok_or("Missing image folder.")?;
@@ -106,13 +125,24 @@ fn execute(state: &mut EditorState, app: &mut App, panel: &mut Panel, place: boo
         && !draft.original.as_ref().is_ok_and(|loaded| loaded.matches(&snapshot)) {
         return Err("Image or metadata changed. Reload the image before preparing terrain.".into());
     }
-    if !place {
+    let settings = panel.settings;
+    if request == Request::Edit {
+        return start(panel, move || Ok(Output::Preview(Draft::new(snapshot, HeightField::from_png(&bytes, settings.cells)?))));
+    }
+    if panel.draft.as_ref().is_some_and(|draft| !snapshot.matches(&draft.snapshot)) {
+        return Err("Image or metadata changed. Discard height edits and reload the image.".into());
+    }
+    if request == Request::Prepare {
         let stem = path.file_stem().and_then(|s| s.to_str()).ok_or("Invalid heightmap name.")?;
         let output = creation::available(folder, &format!("{stem}_Terrain"), "glb").map_err(|e| e.to_string())?;
-        let settings = panel.settings;
-        panel.ready = None;
-        panel.job = Some(std::thread::Builder::new().name("terrain-bake".into()).spawn(move || bake(bytes, snapshot, output, settings)).map_err(|e| e.to_string())?);
-        return Ok(());
+        let field = panel.draft.as_ref().map(|draft| draft.field.clone());
+        return start(panel, move || {
+            let baked = match field {
+                Some(field) => field.bake(settings)?,
+                None => terrain::bake_png(&bytes, settings)?,
+            };
+            prepare(baked, snapshot, output)
+        });
     }
     if !app.world.contains_resource::<TransactionLog>() || !state.cam_target.is_finite() { return Err("Open an editable scene and reset the Scene camera.".into()); }
     let prepared = panel.ready.as_ref().ok_or("Prepare the terrain first.")?;
