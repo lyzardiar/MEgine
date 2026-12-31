@@ -256,7 +256,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
 }
 
 fn edit_command(name: &str, owner: Option<Entity>, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
-    if !matches!(name, "NavAddSurfaceBtn" | "NavCreateSurfaceBtn" | "NavAddAgentBtn" | "NavAddObstacleBtn" | "NavObstacleEnabledToggle" | "NavObjStaticToggle" | "NavBakeBtn" | "NavSceneQuickRebakeBtn"
+    if !matches!(name, "NavAddSurfaceBtn" | "NavCreateSurfaceBtn" | "NavAddAgentBtn" | "NavAddObstacleBtn" | "NavObstacleEnabledToggle" | "NavObstacleCarveToggle" | "NavObstacleShapeBtn" | "NavObjStaticToggle" | "NavBakeBtn" | "NavSceneQuickRebakeBtn"
         | "NavClearBtn" | "NavSurfaceEnabledToggle" | "NavAgentEnabledToggle" | "NavAgentAutoBrakingToggle" | "NavIncludeCollidersToggle" | "NavBoundsOverrideToggle" | "NavSwapBoundsBtn" | "NavApplySafeCellBtn") { return false; }
     if state.is_playing && !(name == "NavBakeBtn" && owner.is_some_and(|entity| can_repair_in_play(state, app, entity))) { return true; }
     state.nav.error = None;
@@ -289,13 +289,24 @@ fn edit_command(name: &str, owner: Option<Entity>, state: &mut EditorState, app:
             }
             if name == "NavAddAgentBtn" { state.close_menus(); }
         }
-        "NavAddObstacleBtn" | "NavObstacleEnabledToggle" => {
+        "NavAddObstacleBtn" | "NavObstacleEnabledToggle" | "NavObstacleCarveToggle" | "NavObstacleShapeBtn" => {
             if let Some(entity) = owner.filter(|&entity| app.world.get_entity(entity).is_ok()) {
                 let current = app.world.get::<NavMeshObstacle3D>(entity).copied();
                 let next = match (name, current) {
                     ("NavAddObstacleBtn", None) => Some((NavMeshObstacle3D::default(), "Add NavMesh Obstacle 3D")),
                     ("NavObstacleEnabledToggle", Some(mut obstacle)) => {
                         obstacle.enabled = !obstacle.enabled;
+                        Some((obstacle, "Edit NavMesh Obstacle 3D"))
+                    }
+                    ("NavObstacleCarveToggle", Some(mut obstacle)) => {
+                        obstacle.carve = !obstacle.carve;
+                        Some((obstacle, "Edit NavMesh Obstacle 3D"))
+                    }
+                    ("NavObstacleShapeBtn", Some(mut obstacle)) => {
+                        obstacle.shape = match obstacle.shape {
+                            me_scene::NavObstacleShape3D::Box => me_scene::NavObstacleShape3D::Cylinder,
+                            me_scene::NavObstacleShape3D::Cylinder => me_scene::NavObstacleShape3D::Box,
+                        };
                         Some((obstacle, "Edit NavMesh Obstacle 3D"))
                     }
                     _ => None,

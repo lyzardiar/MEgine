@@ -1,15 +1,29 @@
 //! Preserve exact obstacle geometry during prefab override edits.
 use super::{PrefabDiffError as Error, PrefabFieldValue as Value, fields::{Component, Field, required}};
-use crate::NavMeshObstacle3D;
+use crate::{NavMeshObstacle3D, NavObstacleShape3D};
 
-type ObstacleBits = (bool, [u32; 3], [u32; 3]);
+type ObstacleBits = (bool, bool, u8, [u32; 3], [u32; 3]);
 
-pub(crate) fn bits(obstacle: NavMeshObstacle3D) -> ObstacleBits {
-    (obstacle.enabled, obstacle.center.map(f32::to_bits), obstacle.size.map(f32::to_bits))
+fn shape_bits(shape: NavObstacleShape3D) -> u8 {
+    match shape { NavObstacleShape3D::Box => 0, NavObstacleShape3D::Cylinder => 1 }
 }
 
-fn from_bits((enabled, center, size): ObstacleBits) -> NavMeshObstacle3D {
-    NavMeshObstacle3D { enabled, center: center.map(f32::from_bits), size: size.map(f32::from_bits) }
+fn shape_from_bits(bits: u8) -> NavObstacleShape3D {
+    if bits == 1 { NavObstacleShape3D::Cylinder } else { NavObstacleShape3D::Box }
+}
+
+pub(crate) fn bits(obstacle: NavMeshObstacle3D) -> ObstacleBits {
+    (obstacle.enabled, obstacle.carve, shape_bits(obstacle.shape), obstacle.center.map(f32::to_bits), obstacle.size.map(f32::to_bits))
+}
+
+fn from_bits((enabled, carve, shape, center, size): ObstacleBits) -> NavMeshObstacle3D {
+    NavMeshObstacle3D {
+        enabled,
+        carve,
+        shape: shape_from_bits(shape),
+        center: center.map(f32::from_bits),
+        size: size.map(f32::from_bits),
+    }
 }
 
 macro_rules! author_field {
@@ -37,6 +51,8 @@ pub(super) const COMPONENT: Component = Component {
     },
     fields: &[
         author_field!(enabled, std::convert::identity, std::convert::identity),
+        author_field!(carve, std::convert::identity, std::convert::identity),
+        author_field!(shape, shape_bits, shape_from_bits),
         author_field!(center, |point: [f32; 3]| point.map(f32::to_bits), |point: [u32; 3]| point.map(f32::from_bits)),
         author_field!(size, |point: [f32; 3]| point.map(f32::to_bits), |point: [u32; 3]| point.map(f32::from_bits)),
     ],

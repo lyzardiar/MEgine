@@ -81,6 +81,8 @@ const PHYSICS_FIELDS: &[(&str, &[&str])] = &[
 
 const OBSTACLE_FIELDS: &[(&str, &[&str])] = &[
     ("navmesh_obstacle_3d.enabled", &["NavObstacleEnabledToggle"]),
+    ("navmesh_obstacle_3d.carve", &["NavObstacleCarveToggle"]),
+    ("navmesh_obstacle_3d.shape", &["NavObstacleShapeBtn"]),
     ("navmesh_obstacle_3d.center", &["NavObstacleCenter_X", "NavObstacleCenter_Y", "NavObstacleCenter_Z"]),
     ("navmesh_obstacle_3d.size", &["NavObstacleSize_X", "NavObstacleSize_Y", "NavObstacleSize_Z"]),
 ];
@@ -462,7 +464,7 @@ fn row_toggle(key: &str) -> bool {
     key.ends_with(".@enabled") || matches!(key, "mesh.enabled" | "rigid_body_2d.enabled" | "collider_2d.enabled" | "buoyancy_effector_2d.enabled" | "sprite_shape_2d.enabled"
         | "ui_mask.enabled" | "ui_shadow.enabled" | "ui_outline.enabled" | "layout_group.enabled" | "layout_group.child_alignment" | "ui_rect_mask_2d.enabled" | "ui_scroll_rect.enabled"
         | "ui_scroll_rect.horizontal" | "ui_scroll_rect.vertical" | "ui_input_field.interactable" | "ui_input_field.read_only"
-        | "ui_slider.interactable" | "ui_toggle.interactable" | "ui_scrollbar.interactable" | "ui_toggle_group.enabled" | "ui_dropdown.interactable" | "navmesh_obstacle_3d.enabled")
+        | "ui_slider.interactable" | "ui_toggle.interactable" | "ui_scrollbar.interactable" | "ui_toggle_group.enabled" | "ui_dropdown.interactable" | "navmesh_obstacle_3d.enabled" | "navmesh_obstacle_3d.carve")
 }
 
 fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
