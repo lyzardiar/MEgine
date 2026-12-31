@@ -7,9 +7,9 @@ use super::{
     LineRenderer2D, LocalTransform, MeshRenderer, OneWayPlatform2D, ParentEntity, PhysicsMaterial2DPaths,
     PhysicsSettings2D, PhysicsSettings3D, PointLight, RectMask2D, RectTransform, RigidBody2D, RigidBody3D,
     RuntimeCanvasEntityBinding, SCENE_SCHEMA_VERSION, SceneActive, SceneAsset, SceneLayer, SceneName,
-    SceneStatic, SceneTag, ScriptComponents, ScrollRect, SerializedFixedJoint2D, SerializedHingeJoint2D,
+    SceneStatic, SceneTag, ScriptComponents, ScrollRect, SerializedDistanceJoint2D, SerializedFixedJoint2D, SerializedHingeJoint2D,
     SerializedLight2D, SerializedMeshRenderer, SerializedParticleSystem2D, SerializedParticleSystem3D,
-    SerializedPointLight, SerializedRelativeJoint2D, SerializedShadowCaster2D, SerializedSpriteMask2D,
+    SerializedPointLight, SerializedPrismaticJoint2D, SerializedRelativeJoint2D, SerializedShadowCaster2D, SerializedSpringJoint2D, SerializedSpriteMask2D,
     SerializedSpriteShape2D, SerializedSpriteSkin2D, SerializedTilemap, SerializedTilemapCollider2D,
     SerializedUiCanvas, SharedSpriteSkeleton2D, SiblingIndex, SiblingOrdinal, SpriteRenderer, SpriteSkin2D,
     SurfaceEffector2D, Tilemap, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement,
@@ -45,7 +45,7 @@ pub(crate) type SceneRecordData = (
 /// Uses ECS handle bits for Play/Stop and existing callers that rebind by those bits.
 pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> SceneAsset {
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
-    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.relative_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.sprite_ik_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
+    let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.distance_joint_2d.is_some() || record.spring_joint_2d.is_some() || record.prismatic_joint_2d.is_some() || record.relative_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.sprite_ik_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
     let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_event_trigger.is_some() || record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some() || record.navmesh_link_3d.is_some());
     let preserve_document_ids = has_id_bindings || snapshot.entities.iter().any(|record| record.has_scripts() || record.buoyancy_effector_2d.is_some() || record.one_way_platform_2d.is_some());
@@ -251,6 +251,9 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         ui_canvas_group: world.get::<CanvasGroup>(e).copied().map(CanvasGroup::normalized),
         fixed_joint_2d: joints.fixed.map(|joint| SerializedFixedJoint2D::capture(joint, target_id)),
         hinge_joint_2d: joints.hinge.map(|joint| SerializedHingeJoint2D::capture(joint, target_id)),
+        distance_joint_2d: joints.distance.map(|joint| SerializedDistanceJoint2D::capture(joint, target_id)),
+        spring_joint_2d: joints.spring.map(|joint| SerializedSpringJoint2D::capture(joint, target_id)),
+        prismatic_joint_2d: joints.prismatic.map(|joint| SerializedPrismaticJoint2D::capture(joint, target_id)),
         skinned_mesh_3d,
         static_mesh_3d,
         sprite_skin_2d: world.get::<SpriteSkin2D>(e).map(SerializedSpriteSkin2D::from),
@@ -263,6 +266,9 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         physics_combine_3d: world.get::<Collider3D>(e).and_then(|_| world.get::<me_physics::PhysicsCombine3D>(e)).copied(),
         fixed_joint_3d: joints_3d.fixed.map(|joint| joints_3d::capture_fixed(joint, target_id)),
         hinge_joint_3d: joints_3d.hinge.map(|joint| joints_3d::capture_hinge(joint, target_id)),
+        distance_joint_3d: joints_3d.distance.map(|joint| joints_3d::capture_distance(joint, target_id)),
+        spring_joint_3d: joints_3d.spring.map(|joint| joints_3d::capture_spring(joint, target_id)),
+        prismatic_joint_3d: joints_3d.prismatic.map(|joint| joints_3d::capture_prismatic(joint, target_id)),
         sprite_shape_2d: world.get::<SerializedSpriteShape2D>(e).cloned(),
         snapshot_record_id: None,
         prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),

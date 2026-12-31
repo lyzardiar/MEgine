@@ -217,17 +217,33 @@ pub fn apply_record_patch(
         SerializedBodyBinding::Missing(id) => RuntimeBodyBinding::Missing(id),
         SerializedBodyBinding::Entity(id) => resolve(id).map_or(RuntimeBodyBinding::Missing(id), |entity| RuntimeBodyBinding::Entity { entity, stable_id: id }),
     };
-    if before.fixed_joint_2d != after.fixed_joint_2d || before.hinge_joint_2d != after.hinge_joint_2d {
+    if before.fixed_joint_2d != after.fixed_joint_2d
+        || before.hinge_joint_2d != after.hinge_joint_2d
+        || before.distance_joint_2d != after.distance_joint_2d
+        || before.spring_joint_2d != after.spring_joint_2d
+        || before.prismatic_joint_2d != after.prismatic_joint_2d
+    {
         let joints = super::JointComponents::resolve(after, resolve_body);
         if before.fixed_joint_2d != after.fixed_joint_2d { put(&mut owner, joints.fixed); }
         if before.hinge_joint_2d != after.hinge_joint_2d { put(&mut owner, joints.hinge); }
+        if before.distance_joint_2d != after.distance_joint_2d { put(&mut owner, joints.distance); }
+        if before.spring_joint_2d != after.spring_joint_2d { put(&mut owner, joints.spring); }
+        if before.prismatic_joint_2d != after.prismatic_joint_2d { put(&mut owner, joints.prismatic); }
         // Inserting a joint must not repair an unrelated missing host body.
         if after.rigid_body_2d.is_none() { owner.remove::<RigidBody2D>(); }
     }
-    if before.fixed_joint_3d != after.fixed_joint_3d || before.hinge_joint_3d != after.hinge_joint_3d {
+    if before.fixed_joint_3d != after.fixed_joint_3d
+        || before.hinge_joint_3d != after.hinge_joint_3d
+        || before.distance_joint_3d != after.distance_joint_3d
+        || before.spring_joint_3d != after.spring_joint_3d
+        || before.prismatic_joint_3d != after.prismatic_joint_3d
+    {
         let joints = super::JointComponents3D::resolve(after, resolve_body);
         if before.fixed_joint_3d != after.fixed_joint_3d { put(&mut owner, joints.fixed); }
         if before.hinge_joint_3d != after.hinge_joint_3d { put(&mut owner, joints.hinge); }
+        if before.distance_joint_3d != after.distance_joint_3d { put(&mut owner, joints.distance); }
+        if before.spring_joint_3d != after.spring_joint_3d { put(&mut owner, joints.spring); }
+        if before.prismatic_joint_3d != after.prismatic_joint_3d { put(&mut owner, joints.prismatic); }
         if after.rigid_body_3d.is_none() { owner.remove::<RigidBody3D>(); }
     }
     component!(sprite_shape_2d);

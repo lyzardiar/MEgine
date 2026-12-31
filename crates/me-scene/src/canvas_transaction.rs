@@ -29,7 +29,7 @@ use crate::{AnimationPlayer2D, AspectRatioFitter, CanvasBindingError, CanvasBind
     SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup, UiDragSource, UiDropZone};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, OneWayPlatform2D, Collider2D, ConstantForce2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, SurfaceEffector2D, TilemapCollider2D, set_physics_settings_2d};
+use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, OneWayPlatform2D, Collider2D, ConstantForce2D, DistanceJoint2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, PrismaticJoint2D, RigidBody2D, RuntimeBodyBinding, SpringJoint2D, SurfaceEffector2D, TilemapCollider2D, set_physics_settings_2d};
 use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, SpriteRenderer};
 
 /// A single authored property. History must not replay unrelated texture slots,
@@ -140,6 +140,9 @@ pub enum CanvasComponentEdit {
     FixedJoint2D(Option<FixedJoint2D>),
     RelativeJoint2D(Option<me_physics::RelativeJoint2D>),
     HingeJoint2D(Option<HingeJoint2D>),
+    DistanceJoint2D(Option<DistanceJoint2D>),
+    SpringJoint2D(Option<SpringJoint2D>),
+    PrismaticJoint2D(Option<PrismaticJoint2D>),
     Collider2D(Option<Collider2D>),
     OneWayPlatform2D(Option<OneWayPlatform2D>),
     AreaDirectionalForce2D(Option<AreaDirectionalForce2D>),
@@ -408,6 +411,9 @@ impl CanvasComponentEdit {
             Self::FixedJoint2D(value) => Self::FixedJoint2D(swap(&mut entity, value)),
             Self::RelativeJoint2D(value) => Self::RelativeJoint2D(swap(&mut entity, value)),
             Self::HingeJoint2D(value) => Self::HingeJoint2D(swap(&mut entity, value)),
+            Self::DistanceJoint2D(value) => Self::DistanceJoint2D(swap(&mut entity, value)),
+            Self::SpringJoint2D(value) => Self::SpringJoint2D(swap(&mut entity, value)),
+            Self::PrismaticJoint2D(value) => Self::PrismaticJoint2D(swap(&mut entity, value)),
             Self::Collider2D(value) => Self::Collider2D(swap(&mut entity, value)),
             Self::OneWayPlatform2D(value) => Self::OneWayPlatform2D(swap(&mut entity, value)),
             Self::AreaDirectionalForce2D(value) => Self::AreaDirectionalForce2D(swap(&mut entity, value)),
@@ -450,12 +456,41 @@ impl CanvasComponentEdit {
         match self {
             Self::FixedJoint2D(Some(joint)) => Some(&mut joint.connected_body),
             Self::HingeJoint2D(Some(joint)) => Some(&mut joint.connected_body),
+            Self::DistanceJoint2D(Some(joint)) => Some(&mut joint.connected_body),
+            Self::SpringJoint2D(Some(joint)) => Some(&mut joint.connected_body),
+            Self::PrismaticJoint2D(Some(joint)) => Some(&mut joint.connected_body),
             _ => None,
         }
     }
 
+    pub(in crate::transaction) fn validate_joint(&self, world: &World, owner: Entity) -> Result<(), TxError> {
+        let binding = match self {
+            Self::FixedJoint2D(Some(joint)) => Some(joint.connected_body),
+            Self::HingeJoint2D(Some(joint)) => Some(joint.connected_body),
+            Self::DistanceJoint2D(Some(joint)) => Some(joint.connected_body),
+            Self::SpringJoint2D(Some(joint)) => Some(joint.connected_body),
+            Self::PrismaticJoint2D(Some(joint)) => Some(joint.connected_body),
+            _ => None,
+        };
+        if let Some(RuntimeBodyBinding::Entity { entity, stable_id }) = binding
+            && (entity == owner
+                || world.get::<me_ecs::LocalTransform>(entity).is_none()
+                    && crate::record_keys::scene_record_id(world, owner) == Some(stable_id))
+        {
+            return Err(TxError::InvalidJointSelfConnection);
+        }
+        Ok(())
+    }
+
     fn attaches_joint(&self) -> bool {
-        matches!(self, Self::FixedJoint2D(Some(_)) | Self::HingeJoint2D(Some(_)))
+        matches!(
+            self,
+            Self::FixedJoint2D(Some(_))
+                | Self::HingeJoint2D(Some(_))
+                | Self::DistanceJoint2D(Some(_))
+                | Self::SpringJoint2D(Some(_))
+                | Self::PrismaticJoint2D(Some(_))
+        )
     }
 
     fn resolve_joint<'a>(&'a self, world: &mut World) -> Cow<'a, Self> {

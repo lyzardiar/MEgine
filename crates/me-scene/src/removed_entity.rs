@@ -271,8 +271,7 @@ impl RemovedEntity {
     pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>, stable_ids: &HashMap<u64, Entity>) {
         rebind_entity(entities, &mut self.entity);
         if let Some(node) = &mut self.prefab { rebind_entity(entities, &mut node.instance_root); }
-        if let Some(joint) = &mut self.joints.fixed { joint_bindings::rebind(&mut joint.connected_body, entities, stable_ids); }
-        if let Some(joint) = &mut self.joints.hinge { joint_bindings::rebind(&mut joint.connected_body, entities, stable_ids); }
+        self.joints.rebind(entities, stable_ids);
         self.joints_3d.rebind(entities, stable_ids);
         if let Some(parent) = &mut self.record.parent_id
             && let Some(new) = entities.get(parent)

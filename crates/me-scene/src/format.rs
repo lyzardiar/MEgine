@@ -91,11 +91,11 @@ pub(crate) mod font;
 mod joints_2d;
 mod joints_3d;
 mod ragdoll_3d;
-pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
+pub use joints_2d::{SerializedDistanceJoint2D, SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedPrismaticJoint2D, SerializedSpringJoint2D};
 pub(crate) mod relative_joint_2d;
 pub use relative_joint_2d::{RelativeJointNumericField, SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D};
 pub(crate) use joints_2d::JointComponents;
-pub use joints_3d::{SerializedFixedJoint3D, SerializedHingeJoint3D};
+pub use joints_3d::{SerializedDistanceJoint3D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedPrismaticJoint3D, SerializedSpringJoint3D};
 pub(crate) use joints_3d::JointComponents3D;
 mod tilemap;
 mod canvas_group;
@@ -142,7 +142,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 105;
+pub const SCENE_SCHEMA_VERSION: u32 = 106;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -401,6 +401,18 @@ pub struct EntityRecord {
     pub render_target_layers_3d: Option<me_render::RenderTargetLayers3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_process_volume_3d: Option<SerializedPostProcessVolume3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance_joint_2d: Option<SerializedDistanceJoint2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spring_joint_2d: Option<SerializedSpringJoint2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prismatic_joint_2d: Option<SerializedPrismaticJoint2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance_joint_3d: Option<SerializedDistanceJoint3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spring_joint_3d: Option<SerializedSpringJoint3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prismatic_joint_3d: Option<SerializedPrismaticJoint3D>,
 }
 
 #[derive(

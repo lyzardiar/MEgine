@@ -9,6 +9,7 @@ pub use crate::preview::{self, read_binary_scene_preview};
 pub use me_scene::format::{encode_scene_bin, save_scene_bin};
 use std::path::Path;
 
+pub(crate) const SCENE_BIN_MAGIC_V105: &[u8; 8] = b"MSCEN105";
 pub(crate) const SCENE_BIN_MAGIC_V104: &[u8; 8] = b"MSCEN104";
 pub(crate) const SCENE_BIN_MAGIC_V103: &[u8; 8] = b"MSCEN103";
 pub(crate) const SCENE_BIN_MAGIC_V102: &[u8; 8] = b"MSCEN102";
@@ -152,6 +153,7 @@ pub fn decode_scene_bin_with_diagnostics(
         aligned.as_slice()
     };
 
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V105) { return upgrade_scene(legacy::decode_bin_v105(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V104) { return upgrade_scene(legacy::decode_bin_v104(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V103) { return upgrade_scene(legacy::decode_bin_v103(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V102) { return upgrade_scene(legacy::decode_bin_v102(payload)?); }

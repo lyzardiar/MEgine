@@ -26,6 +26,8 @@ pub(super) fn validate_render_texture_path(path: &str) -> Result<(), TxError> {
 pub(in crate::transaction) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: &CanvasComponentEdit) -> Result<InverseOp, TxError> {
     let entity = Entity::from_bits(entity_bits);
     let component = component.resolve_joint(world);
+    if world.get_entity(entity).is_err() { return Err(TxError::UnknownEntity(entity_bits)); }
+    component.validate_joint(world, entity)?;
     let live = world.get_entity_mut(entity).map_err(|_| TxError::UnknownEntity(entity_bits))?;
     if matches!(component.as_ref(), CanvasComponentEdit::RawImage(Some(_))) && live.contains::<UiImage>()
         || matches!(component.as_ref(), CanvasComponentEdit::Image(Some(_))) && live.contains::<crate::UiRawImage>() && !live.contains::<UiImage>() {
@@ -159,6 +161,11 @@ pub(in crate::transaction) fn apply_canvas_edit(world: &mut World, entity_bits: 
         CanvasComponentEdit::ConstantForce2D(value) => live.get::<ConstantForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<ConstantForce2D>() == value.as_ref(),
         CanvasComponentEdit::BuoyancyEffector2D(value) => live.get::<BuoyancyEffector2D>().is_none_or(|old| old.is_normalized()) && live.get::<BuoyancyEffector2D>() == value.as_ref(),
         CanvasComponentEdit::RelativeJoint2D(value) => live.get::<me_physics::RelativeJoint2D>() == value.as_ref(),
+        CanvasComponentEdit::FixedJoint2D(value) => live.get::<me_physics::FixedJoint2D>() == value.as_ref() && (value.is_none() || live.contains::<RigidBody2D>()),
+        CanvasComponentEdit::HingeJoint2D(value) => live.get::<me_physics::HingeJoint2D>() == value.as_ref() && (value.is_none() || live.contains::<RigidBody2D>()),
+        CanvasComponentEdit::DistanceJoint2D(value) => live.get::<me_physics::DistanceJoint2D>() == value.as_ref() && (value.is_none() || live.contains::<RigidBody2D>()),
+        CanvasComponentEdit::SpringJoint2D(value) => live.get::<me_physics::SpringJoint2D>() == value.as_ref() && (value.is_none() || live.contains::<RigidBody2D>()),
+        CanvasComponentEdit::PrismaticJoint2D(value) => live.get::<me_physics::PrismaticJoint2D>() == value.as_ref() && (value.is_none() || live.contains::<RigidBody2D>()),
         CanvasComponentEdit::AreaDirectionalForce2D(value) => live.get::<AreaDirectionalForce2D>().is_none_or(|old| old.is_normalized()) && live.get::<AreaDirectionalForce2D>() == value.as_ref(),
         _ => false,
     };

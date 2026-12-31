@@ -52,6 +52,8 @@ mod canvas_navigation;
 mod control_bindings;
 #[cfg(test)]
 mod scrollbar_tests;
+#[cfg(test)]
+mod joints_v106_tests;
 mod environment_settings;
 pub use environment_settings::{apply_main_light_shadows, normalized_background_intensity, project_scene_environment};
 pub mod format;
@@ -182,8 +184,10 @@ pub use format::{
     capture_scene_document, capture_scene_snapshot, instantiate_prefab, load_scene_bin,
     restore_scene_snapshot, save_scene_bin, EntityRecord, PrefabAsset,
     CanvasRendererSettings, PhysicsMaterial2DPaths, PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
-    SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
-    SerializedCompositeMember2D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef,
+    SerializedDistanceJoint2D, SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedPrismaticJoint2D, SerializedSpringJoint2D,
+    SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
+    SerializedCompositeMember2D, SerializedDistanceJoint3D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedPrismaticJoint3D, SerializedSpringJoint3D,
+    SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef,
     SCENE_SCHEMA_VERSION, SerializedCamera3D, SerializedCameraFollow2D, SerializedCameraStack2D, SerializedCameraStackOverlay2D,
     SerializedRectTransform, SerializedSpriteMask2D, SerializedSpriteRenderer, SerializedUiButton,
     SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiMask, SerializedUiText,

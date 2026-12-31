@@ -388,8 +388,18 @@ pub(crate) fn validate_prefab_physics(before: &crate::EntityRecord, after: &crat
     for (old, path) in [(&before.collider_2d_material_path, &after.collider_2d_material_path), (&before.tilemap_collider_2d_material_path, &after.tilemap_collider_2d_material_path)] {
         if old != path { super::physics_material_2d::validate_path(path)?; }
     }
-    let bindings = |r: &crate::EntityRecord| [r.fixed_joint_2d.as_ref().map(|joint| joint.connected_body), r.hinge_joint_2d.as_ref().map(|joint| joint.connected_body),
-        r.fixed_joint_3d.map(|joint| joint.connected_body), r.hinge_joint_3d.map(|joint| joint.connected_body)];
+    let bindings = |r: &crate::EntityRecord| [
+        r.fixed_joint_2d.as_ref().map(|joint| joint.connected_body),
+        r.hinge_joint_2d.as_ref().map(|joint| joint.connected_body),
+        r.distance_joint_2d.as_ref().map(|joint| joint.connected_body),
+        r.spring_joint_2d.as_ref().map(|joint| joint.connected_body),
+        r.prismatic_joint_2d.as_ref().map(|joint| joint.connected_body),
+        r.fixed_joint_3d.map(|joint| joint.connected_body),
+        r.hinge_joint_3d.map(|joint| joint.connected_body),
+        r.distance_joint_3d.map(|joint| joint.connected_body),
+        r.spring_joint_3d.map(|joint| joint.connected_body),
+        r.prismatic_joint_3d.map(|joint| joint.connected_body),
+    ];
     if bindings(before).into_iter().zip(bindings(after)).any(|(old, new)| old != new && new == Some(SerializedBodyBinding::Entity(after.stable_id))) {
         return Err(TxError::InvalidJointSelfConnection);
     }
@@ -401,7 +411,38 @@ pub(crate) fn validate_prefab_physics(before: &crate::EntityRecord, after: &crat
         }
     }
     // Accumulate in f64 so a finite, very large authored direction stays valid.
-    let direction = |v: &[f32]| v.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() >= 1.0e-12;
+    let direction = |v: &[f32]| v.iter().all(|x| x.is_finite()) && v.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() >= 1.0e-12;
+    let non_negative = |v: f32| v.is_finite() && v >= 0.0;
+    if let Some(joint) = &after.distance_joint_2d {
+        let old = before.distance_joint_2d.as_ref();
+        if old.is_none_or(|j| j.distance.to_bits() != joint.distance.to_bits()) && !non_negative(joint.distance) {
+            return Err(TxError::InvalidPhysics3DField("distance"));
+        }
+    }
+    if let Some(joint) = &after.spring_joint_2d {
+        let old = before.spring_joint_2d.as_ref();
+        if old.is_none_or(|j| j.rest_length.to_bits() != joint.rest_length.to_bits()) && !non_negative(joint.rest_length) {
+            return Err(TxError::InvalidPhysics3DField("spring rest length"));
+        }
+        if old.is_none_or(|j| j.stiffness.to_bits() != joint.stiffness.to_bits()) && !non_negative(joint.stiffness) {
+            return Err(TxError::InvalidPhysics3DField("spring stiffness"));
+        }
+        if old.is_none_or(|j| j.damping.to_bits() != joint.damping.to_bits()) && !non_negative(joint.damping) {
+            return Err(TxError::InvalidPhysics3DField("spring damping"));
+        }
+    }
+    if let Some(joint) = &after.prismatic_joint_2d {
+        let old = before.prismatic_joint_2d.as_ref();
+        if old.is_none_or(|j| j.local_axis != joint.local_axis) && !direction(&joint.local_axis) {
+            return Err(TxError::InvalidPhysics3DField("prismatic axis"));
+        }
+        if old.is_none_or(|j| j.limits != joint.limits) && joint.limits.min_distance > joint.limits.max_distance {
+            return Err(TxError::InvalidPhysics3DField("prismatic limits"));
+        }
+        if old.is_none_or(|j| j.motor != joint.motor) && !non_negative(joint.motor.max_force) {
+            return Err(TxError::InvalidPhysics3DField("prismatic motor force"));
+        }
+    }
     if let Some(joint) = after.fixed_joint_3d && before.fixed_joint_3d.is_none_or(|j| j.reference_rotation != joint.reference_rotation) && !direction(&joint.reference_rotation) {
         return Err(TxError::InvalidPhysics3DField("reference rotation"));
     }
@@ -416,6 +457,37 @@ pub(crate) fn validate_prefab_physics(before: &crate::EntityRecord, after: &crat
         }
         if old.is_none_or(|j| j.motor != joint.motor) && joint.motor.max_torque < 0.0 {
             return Err(TxError::InvalidPhysics3DField("motor torque"));
+        }
+    }
+    if let Some(joint) = after.distance_joint_3d {
+        let old = before.distance_joint_3d;
+        if old.is_none_or(|j| j.distance.to_bits() != joint.distance.to_bits()) && !non_negative(joint.distance) {
+            return Err(TxError::InvalidPhysics3DField("distance"));
+        }
+    }
+    if let Some(joint) = after.spring_joint_3d {
+        let old = before.spring_joint_3d;
+        if old.is_none_or(|j| j.rest_length.to_bits() != joint.rest_length.to_bits()) && !non_negative(joint.rest_length) {
+            return Err(TxError::InvalidPhysics3DField("spring rest length"));
+        }
+        if old.is_none_or(|j| j.stiffness.to_bits() != joint.stiffness.to_bits()) && !non_negative(joint.stiffness) {
+            return Err(TxError::InvalidPhysics3DField("spring stiffness"));
+        }
+        if old.is_none_or(|j| j.damping.to_bits() != joint.damping.to_bits()) && !non_negative(joint.damping) {
+            return Err(TxError::InvalidPhysics3DField("spring damping"));
+        }
+    }
+    if let Some(joint) = after.prismatic_joint_3d {
+        let old = before.prismatic_joint_3d;
+        if old.is_none_or(|j| j.local_axis_a != joint.local_axis_a) && !direction(&joint.local_axis_a)
+            || old.is_none_or(|j| j.local_axis_b != joint.local_axis_b) && !direction(&joint.local_axis_b) {
+            return Err(TxError::InvalidPhysics3DField("prismatic axis"));
+        }
+        if old.is_none_or(|j| j.limits != joint.limits) && joint.limits.min_distance > joint.limits.max_distance {
+            return Err(TxError::InvalidPhysics3DField("prismatic limits"));
+        }
+        if old.is_none_or(|j| j.motor != joint.motor) && !non_negative(joint.motor.max_force) {
+            return Err(TxError::InvalidPhysics3DField("prismatic motor force"));
         }
     }
     Ok(())

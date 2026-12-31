@@ -1,10 +1,13 @@
-//! Authoring edits and inverses for fixed and hinge joints.
+//! Authoring edits and inverses for 3D joints.
 
 use super::{InverseOp, SceneOp, TxError, rebind_entity};
 use crate::{joint_bindings, record_keys::scene_record_id};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
-use me_physics::{FixedJoint3D, HingeJoint3D, RigidBody3D, RuntimeBodyBinding};
+use me_physics::{
+    DistanceJoint3D, FixedJoint3D, HingeJoint3D, PrismaticJoint3D, RigidBody3D,
+    RuntimeBodyBinding, SpringJoint3D,
+};
 use std::collections::HashMap;
 
 /// Replace the selected joint component. `None` removes that joint.
@@ -12,6 +15,9 @@ use std::collections::HashMap;
 pub enum Joint3DEdit {
     Fixed(Option<FixedJoint3D>),
     Hinge(Option<HingeJoint3D>),
+    Distance(Option<DistanceJoint3D>),
+    Spring(Option<SpringJoint3D>),
+    Prismatic(Option<PrismaticJoint3D>),
 }
 
 impl Joint3DEdit {
@@ -19,11 +25,23 @@ impl Joint3DEdit {
         match self {
             Self::Fixed(Some(joint)) => Some(&mut joint.connected_body),
             Self::Hinge(Some(joint)) => Some(&mut joint.connected_body),
+            Self::Distance(Some(joint)) => Some(&mut joint.connected_body),
+            Self::Spring(Some(joint)) => Some(&mut joint.connected_body),
+            Self::Prismatic(Some(joint)) => Some(&mut joint.connected_body),
             _ => None,
         }
     }
 
-    fn present(self) -> bool { matches!(self, Self::Fixed(Some(_)) | Self::Hinge(Some(_))) }
+    fn present(self) -> bool {
+        matches!(
+            self,
+            Self::Fixed(Some(_))
+                | Self::Hinge(Some(_))
+                | Self::Distance(Some(_))
+                | Self::Spring(Some(_))
+                | Self::Prismatic(Some(_))
+        )
+    }
 
     pub(super) fn validate(mut self, world: &World, owner: Entity) -> Result<(), TxError> {
         if world.get_entity(owner).is_err() { return Err(TxError::UnknownEntity(owner.to_bits())); }
@@ -49,6 +67,12 @@ impl Joint3DEdit {
             Self::Fixed(None) => { owner.remove::<FixedJoint3D>(); }
             Self::Hinge(Some(value)) => { owner.insert(value); }
             Self::Hinge(None) => { owner.remove::<HingeJoint3D>(); }
+            Self::Distance(Some(value)) => { owner.insert(value); }
+            Self::Distance(None) => { owner.remove::<DistanceJoint3D>(); }
+            Self::Spring(Some(value)) => { owner.insert(value); }
+            Self::Spring(None) => { owner.remove::<SpringJoint3D>(); }
+            Self::Prismatic(Some(value)) => { owner.insert(value); }
+            Self::Prismatic(None) => { owner.remove::<PrismaticJoint3D>(); }
         }
     }
 }
@@ -81,6 +105,9 @@ pub(super) fn apply(world: &mut World, owner: Entity, mut edit: Joint3DEdit) -> 
     let previous = match edit {
         Joint3DEdit::Fixed(_) => Joint3DEdit::Fixed(world.get::<FixedJoint3D>(owner).copied()),
         Joint3DEdit::Hinge(_) => Joint3DEdit::Hinge(world.get::<HingeJoint3D>(owner).copied()),
+        Joint3DEdit::Distance(_) => Joint3DEdit::Distance(world.get::<DistanceJoint3D>(owner).copied()),
+        Joint3DEdit::Spring(_) => Joint3DEdit::Spring(world.get::<SpringJoint3D>(owner).copied()),
+        Joint3DEdit::Prismatic(_) => Joint3DEdit::Prismatic(world.get::<PrismaticJoint3D>(owner).copied()),
     };
     let had_body = world.get::<RigidBody3D>(owner).is_some();
     if previous == edit && (!edit.present() || had_body) { return Ok(InverseOp::Noop); }

@@ -137,6 +137,14 @@ impl PrefabVariantDocument {
         }) {
             self.schema_version = 105;
         }
+        if self.schema_version < 106 && self.patches.iter().flat_map(|patch| &patch.fields).any(|field| {
+            matches!(
+                field.key.split('.').next(),
+                Some("distance_joint_2d" | "spring_joint_2d" | "prismatic_joint_2d" | "distance_joint_3d" | "spring_joint_3d" | "prismatic_joint_3d")
+            )
+        }) {
+            self.schema_version = 106;
+        }
         Ok(ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?)
     }
 
@@ -334,7 +342,9 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
             (slot.target.record_id(), matches!(slot.target, me_vfx::ParticleSubEmitterTarget2D::Missing(_)))
         }),
         crate::format::composite_2d::GROUP_FIELD | "fixed_joint_2d.connected_body" | "hinge_joint_2d.connected_body"
-        | "fixed_joint_3d.connected_body" | "hinge_joint_3d.connected_body" => match value.decode()? {
+        | "distance_joint_2d.connected_body" | "spring_joint_2d.connected_body" | "prismatic_joint_2d.connected_body"
+        | "fixed_joint_3d.connected_body" | "hinge_joint_3d.connected_body"
+        | "distance_joint_3d.connected_body" | "spring_joint_3d.connected_body" | "prismatic_joint_3d.connected_body" => match value.decode()? {
             me_physics::SerializedBodyBinding::Entity(id) => Some((id, false)), _ => None,
         },
         crate::format::lod_group::LEVELS => {

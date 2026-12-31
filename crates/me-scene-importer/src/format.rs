@@ -5,13 +5,15 @@ pub use me_scene::format::{
     PrefabOverride, PreparedSceneRestore, SCENE_BIN_MAGIC, SCENE_SCHEMA_VERSION, SceneAsset,
     SceneFormatError, SceneLoadDiagnostics, SerializedAnimatorController, SerializedCamera3D,
     SerializedCameraFollow2D, SerializedCameraStack2D, SerializedCameraStackOverlay2D,
-    SerializedCompositeMember2D, SerializedDirLight, SerializedFixedJoint2D,
+    SerializedCompositeMember2D, SerializedDirLight, SerializedDistanceJoint2D,
+    SerializedDistanceJoint3D, SerializedFixedJoint2D,
     SerializedFixedJoint3D, SerializedGrid2D, SerializedGridLayout2D, SerializedHingeJoint2D,
     SerializedHingeJoint3D, SerializedLight2D, SerializedLodFadeMode, SerializedLodGroup,
     SerializedLodLevel, SerializedLodMemberRef, SerializedMeshRenderer,
     SerializedParticleSystem2D, SerializedParticleSystem3D, SerializedPointLight,
     SerializedColorGradingSettings, SerializedPostProcessVolume3D,
-    SerializedPostProcessVolumeShape, SerializedVignetteSettings, SerializedRectMask2D,
+    SerializedPostProcessVolumeShape, SerializedPrismaticJoint2D, SerializedPrismaticJoint3D,
+    SerializedSpringJoint2D, SerializedSpringJoint3D, SerializedVignetteSettings, SerializedRectMask2D,
     SerializedRectTransform, SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D,
     SerializedScrollRect, SerializedShadowCaster2D, SerializedSkinnedMesh3D,
     SerializedSpriteIk2D, SerializedSpriteMask2D, SerializedSpriteRenderer,
@@ -86,7 +88,7 @@ pub use crate::preview::read_binary_scene_preview;
 pub use legacy::encode_ppw_v70;
 pub(crate) use legacy::{
     preview_v88, preview_v89, preview_v90, preview_v91, preview_v92, preview_v93, preview_v94,
-    preview_v95, preview_v96, preview_v97, preview_v98, preview_v99, preview_v100, preview_v101, preview_v102, preview_v103, preview_v104,
+    preview_v95, preview_v96, preview_v97, preview_v98, preview_v99, preview_v100, preview_v101, preview_v102, preview_v103, preview_v104, preview_v105,
 };
 pub use ron_io::{
     decode_scene_ron, decode_scene_ron_with_diagnostics, load_scene_ron,

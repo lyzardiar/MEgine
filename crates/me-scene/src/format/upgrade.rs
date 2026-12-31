@@ -2,7 +2,7 @@
 
 use super::{
     SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, SceneLoadDiagnostics, SerializedDirLight,
-    canvas_bindings, canvas_group, font, joints_3d, lighting_2d, particle_record_errors, tilemap,
+    canvas_bindings, canvas_group, font, joints_2d, joints_3d, lighting_2d, particle_record_errors, tilemap,
 };
 use super::tilemap::SerializedTilemap;
 use crate::{AnimationTarget2D, RectTransform, UiImage, UiTextOverflow};
@@ -62,6 +62,7 @@ pub fn normalize_current_scene_with_diagnostics(
     scene.normalize_script_records();
     canvas_bindings::normalize_standard_controls(&mut scene.entities);
     super::virtual_list::normalize_records(&mut scene.entities);
+    joints_2d::normalize_bindings(&mut scene.entities);
     joints_3d::normalize_bindings(&mut scene.entities);
     diagnostics.relative_joint_normalization = super::relative_joint_2d::normalize_records(&mut scene.entities);
     scene.entities.iter_mut().for_each(lighting_2d::normalize_layer_masks);
@@ -103,7 +104,7 @@ pub fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFo
         })) || super::virtual_list::needs_normalization(&scene.entities);
     if scene.schema_version == SCENE_SCHEMA_VERSION && !normalize && !super::relative_joint_2d::needs_record_normalization(&scene.entities)
         && scene.entities.iter().all(|record| record.animation_player_2d.is_none() && !record.has_scripts() && !lighting_2d::needs_mask_normalization(record)
-            && !canvas_bindings::has_standard_control_bindings(record) && !canvas_group::needs_normalization(record) && !joints_3d::has_joint(record))
+            && !canvas_bindings::has_standard_control_bindings(record) && !canvas_group::needs_normalization(record) && !joints_2d::has_joint(record) && !joints_3d::has_joint(record))
     {
         tilemap::validate_records(&scene.entities)?;
         if scene.entities.iter().all(|record| record.tilemap.as_ref().is_none_or(SerializedTilemap::is_canonical)) {

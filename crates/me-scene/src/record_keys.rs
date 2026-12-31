@@ -30,8 +30,14 @@ fn any_joint(world: &World) -> bool {
     any_with_component::<me_physics::RelativeJoint2D>(world)
         || any_with_component::<me_physics::FixedJoint2D>(world)
         || any_with_component::<me_physics::HingeJoint2D>(world)
+        || any_with_component::<me_physics::DistanceJoint2D>(world)
+        || any_with_component::<me_physics::SpringJoint2D>(world)
+        || any_with_component::<me_physics::PrismaticJoint2D>(world)
         || any_with_component::<me_physics::FixedJoint3D>(world)
         || any_with_component::<me_physics::HingeJoint3D>(world)
+        || any_with_component::<me_physics::DistanceJoint3D>(world)
+        || any_with_component::<me_physics::SpringJoint3D>(world)
+        || any_with_component::<me_physics::PrismaticJoint3D>(world)
 }
 
 /// Return both live document IDs and IDs held by unresolved entity references.

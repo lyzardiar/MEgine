@@ -3,7 +3,11 @@
 use crate::record_keys::{SceneRecordId, assign_document_ids, record_id};
 use bevy_ecs::prelude::*;
 use me_ecs::LocalTransform;
-use me_physics::{FixedJoint2D, FixedJoint3D, HingeJoint2D, HingeJoint3D, PhysicsWorld3D, RelativeBodyBinding2D, RelativeJoint2D, RuntimeBodyBinding};
+use me_physics::{
+    DistanceJoint2D, DistanceJoint3D, FixedJoint2D, FixedJoint3D, HingeJoint2D, HingeJoint3D,
+    PhysicsWorld3D, PrismaticJoint2D, PrismaticJoint3D, RelativeBodyBinding2D, RelativeJoint2D,
+    RuntimeBodyBinding, SpringJoint2D, SpringJoint3D,
+};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn resolve_live_binding(world: &mut World, binding: RuntimeBodyBinding) -> RuntimeBodyBinding {
@@ -22,16 +26,33 @@ pub(crate) fn reserve_missing_ids(world: &mut World, occupied: &mut HashSet<u64>
     let mut relative = world.query_filtered::<&RelativeJoint2D, Without<crate::TransientSceneEntity>>();
     let mut fixed = world.query_filtered::<&FixedJoint2D, Without<crate::TransientSceneEntity>>();
     let mut hinge = world.query_filtered::<&HingeJoint2D, Without<crate::TransientSceneEntity>>();
+    let mut distance = world.query_filtered::<&DistanceJoint2D, Without<crate::TransientSceneEntity>>();
+    let mut spring = world.query_filtered::<&SpringJoint2D, Without<crate::TransientSceneEntity>>();
+    let mut prismatic = world.query_filtered::<&PrismaticJoint2D, Without<crate::TransientSceneEntity>>();
     let mut fixed_3d = world.query_filtered::<&FixedJoint3D, Without<crate::TransientSceneEntity>>();
     let mut hinge_3d = world.query_filtered::<&HingeJoint3D, Without<crate::TransientSceneEntity>>();
+    let mut distance_3d = world.query_filtered::<&DistanceJoint3D, Without<crate::TransientSceneEntity>>();
+    let mut spring_3d = world.query_filtered::<&SpringJoint3D, Without<crate::TransientSceneEntity>>();
+    let mut prismatic_3d = world.query_filtered::<&PrismaticJoint3D, Without<crate::TransientSceneEntity>>();
     let missing = |binding| match binding {
         RuntimeBodyBinding::Missing(id) => Some(id),
         RuntimeBodyBinding::Entity { entity, stable_id } if world.get::<LocalTransform>(entity).is_none() => Some(stable_id),
         _ => None,
     };
-    occupied.extend(fixed.iter(world).map(|joint| joint.connected_body).chain(hinge.iter(world).map(|joint| joint.connected_body))
-        .chain(fixed_3d.iter(world).map(|joint| joint.connected_body)).chain(hinge_3d.iter(world).map(|joint| joint.connected_body))
-        .chain(relative.iter(world).map(|joint| relative_as_body(joint.connected_body))).filter_map(missing));
+    occupied.extend(
+        fixed.iter(world).map(|joint| joint.connected_body)
+            .chain(hinge.iter(world).map(|joint| joint.connected_body))
+            .chain(distance.iter(world).map(|joint| joint.connected_body))
+            .chain(spring.iter(world).map(|joint| joint.connected_body))
+            .chain(prismatic.iter(world).map(|joint| joint.connected_body))
+            .chain(fixed_3d.iter(world).map(|joint| joint.connected_body))
+            .chain(hinge_3d.iter(world).map(|joint| joint.connected_body))
+            .chain(distance_3d.iter(world).map(|joint| joint.connected_body))
+            .chain(spring_3d.iter(world).map(|joint| joint.connected_body))
+            .chain(prismatic_3d.iter(world).map(|joint| joint.connected_body))
+            .chain(relative.iter(world).map(|joint| relative_as_body(joint.connected_body)))
+            .filter_map(missing),
+    );
 }
 
 pub(crate) fn reassign_target_ids(world: &mut World, ids: &HashMap<Entity, u64>) {
@@ -47,16 +68,29 @@ pub(crate) fn assign_joint_target_ids(world: &mut World, targets: &[Entity]) {
     let mut relative = world.query::<(Entity, &RelativeJoint2D)>();
     let mut fixed = world.query::<(Entity, &FixedJoint2D)>();
     let mut hinge = world.query::<(Entity, &HingeJoint2D)>();
+    let mut distance = world.query::<(Entity, &DistanceJoint2D)>();
+    let mut spring = world.query::<(Entity, &SpringJoint2D)>();
+    let mut prismatic = world.query::<(Entity, &PrismaticJoint2D)>();
     let mut fixed_3d = world.query::<(Entity, &FixedJoint3D)>();
     let mut hinge_3d = world.query::<(Entity, &HingeJoint3D)>();
+    let mut distance_3d = world.query::<(Entity, &DistanceJoint3D)>();
+    let mut spring_3d = world.query::<(Entity, &SpringJoint3D)>();
+    let mut prismatic_3d = world.query::<(Entity, &PrismaticJoint3D)>();
     let needs_id = |(owner, binding)| matches!(binding, RuntimeBodyBinding::Entity { entity, .. }
         if world.get::<LocalTransform>(entity).is_some() && world.get::<SceneRecordId>(entity).is_none()
             && (targets.contains(&entity) || targets.contains(&owner)));
     if fixed.iter(world).map(|(owner, joint)| (owner, joint.connected_body))
         .chain(hinge.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
+        .chain(distance.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
+        .chain(spring.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
+        .chain(prismatic.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
         .chain(relative.iter(world).map(|(owner, joint)| (owner, relative_as_body(joint.connected_body))))
         .chain(fixed_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
-        .chain(hinge_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body))).any(needs_id)
+        .chain(hinge_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
+        .chain(distance_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
+        .chain(spring_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
+        .chain(prismatic_3d.iter(world).map(|(owner, joint)| (owner, joint.connected_body)))
+        .any(needs_id)
     {
         assign_document_ids(world);
     }
@@ -64,7 +98,13 @@ pub(crate) fn assign_joint_target_ids(world: &mut World, targets: &[Entity]) {
 
 pub(crate) fn mark_targets_removed(world: &mut World, removed: &[Entity]) -> bool {
     if removed.is_empty() { return false; }
-    let was_joint_owner = removed.iter().any(|&entity| world.get::<FixedJoint3D>(entity).is_some() || world.get::<HingeJoint3D>(entity).is_some());
+    let was_joint_owner = removed.iter().any(|&entity| {
+        world.get::<FixedJoint3D>(entity).is_some()
+            || world.get::<HingeJoint3D>(entity).is_some()
+            || world.get::<DistanceJoint3D>(entity).is_some()
+            || world.get::<SpringJoint3D>(entity).is_some()
+            || world.get::<PrismaticJoint3D>(entity).is_some()
+    });
     let ids: HashMap<_, _> = removed.iter().map(|&entity| (entity, record_id(world, entity))).collect();
     let changed = update_bindings(world, |binding| match binding {
         RuntimeBodyBinding::Entity { entity, .. } if let Some(&id) = ids.get(&entity) => RuntimeBodyBinding::Missing(id),
@@ -131,12 +171,36 @@ fn update_bindings(world: &mut World, update: impl Fn(RuntimeBodyBinding) -> Run
         let binding = update(joint.connected_body);
         if binding != joint.connected_body { joint.connected_body = binding; }
     }
+    for mut joint in world.query::<&mut DistanceJoint2D>().iter_mut(world) {
+        let binding = update(joint.connected_body);
+        if binding != joint.connected_body { joint.connected_body = binding; }
+    }
+    for mut joint in world.query::<&mut SpringJoint2D>().iter_mut(world) {
+        let binding = update(joint.connected_body);
+        if binding != joint.connected_body { joint.connected_body = binding; }
+    }
+    for mut joint in world.query::<&mut PrismaticJoint2D>().iter_mut(world) {
+        let binding = update(joint.connected_body);
+        if binding != joint.connected_body { joint.connected_body = binding; }
+    }
     let mut changed = false;
     for mut joint in world.query::<&mut FixedJoint3D>().iter_mut(world) {
         let binding = update(joint.connected_body);
         if binding != joint.connected_body { joint.connected_body = binding; changed = true; }
     }
     for mut joint in world.query::<&mut HingeJoint3D>().iter_mut(world) {
+        let binding = update(joint.connected_body);
+        if binding != joint.connected_body { joint.connected_body = binding; changed = true; }
+    }
+    for mut joint in world.query::<&mut DistanceJoint3D>().iter_mut(world) {
+        let binding = update(joint.connected_body);
+        if binding != joint.connected_body { joint.connected_body = binding; changed = true; }
+    }
+    for mut joint in world.query::<&mut SpringJoint3D>().iter_mut(world) {
+        let binding = update(joint.connected_body);
+        if binding != joint.connected_body { joint.connected_body = binding; changed = true; }
+    }
+    for mut joint in world.query::<&mut PrismaticJoint3D>().iter_mut(world) {
         let binding = update(joint.connected_body);
         if binding != joint.connected_body { joint.connected_body = binding; changed = true; }
     }

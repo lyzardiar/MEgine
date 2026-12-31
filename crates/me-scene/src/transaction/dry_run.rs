@@ -604,6 +604,7 @@ impl TransactionLog {
                     if let CanvasComponentEdit::Rect(value) = component.as_ref() { staged_shapes.set_rect(*entity_bits, value.is_some()); }
                     let entity = Entity::from_bits(*entity_bits);
                     if world.get_entity(entity).is_err() { errors.push(format!("unknown entity {entity_bits}")); }
+                    if let Err(err) = component.validate_joint(world, entity) { errors.push(err.to_string()); }
                     if let Some((tilemap, material)) = physics_material_2d::canvas_material(component) {
                         use physics_material_2d::{Binding, read};
                         let previous = materials.entry((entity, tilemap)).or_insert_with(|| read(world, entity, tilemap));
