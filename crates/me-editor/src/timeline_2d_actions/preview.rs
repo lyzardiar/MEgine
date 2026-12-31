@@ -184,16 +184,27 @@ fn refresh_sources(state: &mut EditorState, references: Vec<me_render::sprite_as
 struct PreviewRigs(u64);
 
 #[derive(me_ecs::Resource)]
-struct TransportTarget { session: u64, entity: me_ecs::Entity }
+struct TransportTargets { session: u64, bindings: Vec<(Entity, Entity)> }
+
+fn update_transport(world: &mut World, author: &App, p: &crate::timeline_panel::preview::Preview) -> bool {
+    if world.get_resource::<TransportTargets>().is_none_or(|targets| targets.session != p.session) { return false; }
+    world.resource_scope(|world, targets: me_ecs::Mut<TransportTargets>| {
+        // Rebuild from the author snapshot if a binding disappeared, including a reused entity slot.
+        let mut bindings = targets.bindings.iter();
+        for (source, pose) in p.samples(author) {
+            let Some(&(bound, target)) = bindings.next() else { return false; };
+            if bound != source { return false; }
+            let Some(mut tr) = world.get_mut::<me_ecs::LocalTransform>(target) else { return false; };
+            *tr = pose;
+        }
+        bindings.next().is_none()
+    })
+}
 
 pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Option<App>) -> bool {
-    let transport = crate::timeline_panel::preview::pose(state, author);
+    let transport = crate::timeline_panel::preview::active(state, author);
     // Persist the sandbox only for the current 3D transport session. Scene transactions end the session.
-    if let Some((p, tr)) = transport && let Some(app) = preview.as_mut()
-        && let Some(target) = app.world.get_resource::<TransportTarget>().filter(|t| t.session == p.session).map(|t| t.entity)
-        && let Some(mut transform) = app.world.get_mut::<me_ecs::LocalTransform>(target)
-    {
-        *transform = tr;
+    if let Some(p) = &transport && let Some(app) = preview.as_mut() && update_transport(&mut app.world, author, p) {
         app.world.insert_resource(crate::game_input::game_viewport_metrics(&author.world));
         app.tick_edit_only();
         return true;
@@ -211,14 +222,18 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
             .add_plugin(me_scene::animation_2d::AnimationPlugin2D);
         app
     });
-    preview.world.remove_resource::<TransportTarget>();
+    preview.world.remove_resource::<TransportTargets>();
     let ids = me_scene::restore_scene_snapshot(&mut preview.world, &snapshot);
     let camera = crate::game_input::camera::selected(&author.world).and_then(|entity| ids.get(&entity.to_bits()).copied());
     crate::game_input::camera::set(&mut preview.world, camera);
-    if let Some((p, tr)) = transport {
-        let Some(&entity) = ids.get(&p.owner.to_bits()) else { return false; };
-        preview.world.entity_mut(entity).insert(tr);
-        preview.world.insert_resource(TransportTarget { session: p.session, entity });
+    if let Some(p) = transport {
+        let mut bindings = Vec::new();
+        for (source, tr) in p.samples(author) {
+            let Some(&target) = ids.get(&source.to_bits()) else { return false; };
+            preview.world.entity_mut(target).insert(tr);
+            bindings.push((source, target));
+        }
+        preview.world.insert_resource(TransportTargets { session: p.session, bindings });
         // Scene serialization intentionally omits renderer-local mesh handles and texture layers.
         for (&source, &target) in &ids {
             if let Some(mesh) = author.world.get::<me_render::MeshRenderer>(me_ecs::Entity::from_bits(source)) {

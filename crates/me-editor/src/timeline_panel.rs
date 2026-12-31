@@ -1,5 +1,8 @@
 //! Transform tracks, isolated preview transport and keyframe editing.
 pub(crate) mod preview;
+mod multi;
+#[cfg(test)]
+mod tests;
 use crate::insp_widgets::inspector_slider;
 use crate::kit;
 use crate::state::EditorState;
@@ -50,13 +53,12 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         return root;
     };
 
-    let dur = tl.duration.max(0.5);
-    let preview = preview::current(state);
-    let (legacy_time, legacy_playing) = crate::legacy_animation::preview_clock(state, e, tl);
-    let time = preview.map_or(legacy_time, |p| p.time);
+    let preview = preview::active(state, app);
+    let multi = preview.as_ref().filter(|p| p.group.is_some());
+    let dur = multi.map_or_else(|| tl.duration.max(0.5), |p| p.duration(app));
+    let (time, playing) = crate::legacy_animation::preview_clock(state, e, tl);
     let frac = (time / dur).clamp(0.0, 1.0);
-    let playing = if state.is_playing { tl.playing } else { preview.map_or(legacy_playing, |p| p.running) };
-    let rec = state.tools.tl_auto_key;
+    let rec = multi.is_none() && state.tools.tl_auto_key;
     let compact = w < 600.0;
     let narrow = w < 420.0;
     let split = w < 1060.0;
@@ -65,21 +67,24 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         let fill_color = if rec { [0.24, 0.06, 0.08, 1.0] } else { pk::SIDE };
         tree.set_style(bar, UiStyle { fill_color, ..tree.get(bar).unwrap().style });
     }
-    if app.world.get::<me_scene::animation_2d::AnimationPlayer2D>(e).is_some() {
+    if multi.is_none() && app.world.get::<me_scene::animation_2d::AnimationPlayer2D>(e).is_some() {
         crate::inspector_anim2d::button(tree, state, bar, "Btn_Tl2dMode", if compact { "2D" } else { "2D Clip" }, pk::INFO);
     }
-    let record = if compact {
-        kit::icon_btn(tree, state, "TlRecordToggle", ic::CIRCLE, 22.0, 13.0, rec, pk::ERR)
-    } else {
-        kit::text_btn(tree, state, "TlRecordToggle", Some(ic::CIRCLE), "Record", false, 22.0, true, rec, if rec { pk::ERR } else { pk::TEXT })
-    };
-    tree.add_child(bar, record);
+    if multi.is_none() {
+        let record = if compact {
+            kit::icon_btn(tree, state, "TlRecordToggle", ic::CIRCLE, 22.0, 13.0, rec, pk::ERR)
+        } else {
+            kit::text_btn(tree, state, "TlRecordToggle", Some(ic::CIRCLE), "Record", false, 22.0, true, rec, if rec { pk::ERR } else { pk::TEXT })
+        };
+        tree.add_child(bar, record);
+    }
+    let looping = preview.as_ref().and_then(|p| p.group.as_ref()).map_or(tl.looping, |group| group.looping);
     for (id, glyph, active) in [
         ("TlStepBackBtn", ic::ARROW_LEFT, false),
         ("TlTransportPlay", if playing { ic::PAUSE } else { ic::PLAY }, playing),
         ("TlTransportStop", ic::SQUARE, false),
         ("TlStepFwdBtn", ic::ARROW_RIGHT, false),
-        ("TlTransportLoop", ic::REFRESH_CW, tl.looping),
+        ("TlTransportLoop", ic::REFRESH_CW, looping),
     ] {
         let color = if active { pk::PINK } else if id == "TlTransportStop" && preview.is_none() && !state.is_playing { pk::MUTED } else { pk::TEXT };
         let button = kit::icon_btn(tree, state, id, glyph, 22.0, 12.5, active, color);
@@ -96,6 +101,11 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         tree.add_child(bar, status);
     }
     tree.add_child(root, bar);
+    if let Some(p) = multi {
+        build_ruler_row(tree, root, state, "Objects", dur, frac, w, true);
+        multi::build(tree, root, state, app, p, dur, frac, w, h);
+        return root;
+    }
     let modes = if split {
         let row = kit::row(tree, "TimelineModes", BAR_H, 2.0, [5.0, 5.0]);
         tree.add_child(root, row);
@@ -138,7 +148,7 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
 
     // 2. Time Scrubber Ruler Row
     let lane_w = (w - header_width(w) - 17.0).max(24.0);
-    build_ruler_row(tree, root, &ent_name, dur, frac, w, preview.is_some());
+    build_ruler_row(tree, root, state, &ent_name, dur, frac, w, preview.is_some());
     let rl2 = kit::hline(tree, "TimelineRuler::line");
     tree.add_child(root, rl2);
 
@@ -193,13 +203,19 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     root
 }
 
-fn build_ruler_row(tree: &mut UiTree, parent: UiNodeId, ent_name: &str, dur: f32, frac: f32, w: f32, preview: bool) {
+#[allow(clippy::too_many_arguments)]
+fn build_ruler_row(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, ent_name: &str, dur: f32, frac: f32, w: f32, preview: bool) {
     let lane_w = (w - header_width(w) - 17.0).max(24.0);
     let ruler_row = kit::row(tree, "TimelineRulerRow", 26.0, 0.0, [0.0, 0.0]);
     tree.set_style(ruler_row, UiStyle { fill_color: pk::TITLE, ..tree.get(ruler_row).unwrap().style });
     let r_left = kit::row(tree, "TimelineRuler::left", 26.0, 6.0, [10.0, 8.0]);
     tree.set_style(r_left, UiStyle { width: Some(header_width(w)), flex_shrink: 0.0, ..tree.get(r_left).unwrap().style });
-    let ic_e = kit::icon(tree, "TimelineRuler::ic", ic::ACTIVITY, 12.0, pk::PINK);
+    let ic_e = if state.is_playing {
+        kit::icon(tree, "TimelineRuler::ic", ic::ACTIVITY, 12.0, pk::PINK)
+    } else {
+        let multi = preview::current(state).is_some_and(|p| p.group.is_some());
+        kit::text_btn(tree, state, "TlMulti", None, "Multi", false, 20.0, true, multi, if multi { pk::HI } else { pk::TEXT })
+    };
     let l_txt = kit::text_grow(tree, "TimelineRuler::lbl", ent_name, 11.5, pk::HI, FontKind::SansSemibold);
     tree.add_child(r_left, ic_e);
     tree.add_child(r_left, l_txt);
@@ -271,17 +287,8 @@ fn build_dopesheet_tracks(
     h: f32,
     lane_w: f32,
 ) {
-    let viewport = tree.spawn(
-        "TlDopesheetBody",
-        WidgetKind::Panel,
-        UiStyle { width: Some(w), height: Some(h), clip_children: true, flex_shrink: 0.0, ..Default::default() },
-    );
     let height = if state.tools.tl_expand_pos { 153.0 } else { 90.0 };
-    let scroll = state.tools.tl_scroll.min((height - h).max(0.0));
-    let wrap = tree.spawn("TlDopesheetTracks", WidgetKind::Panel, UiStyle {
-        direction: FlexDir::Column, gap: 0.0, width: Some(w), height: Some(height), absolute_pos: Some([0.0, -scroll]), ..Default::default()
-    });
-    tree.add_child(viewport, wrap);
+    let wrap = track_viewport(tree, parent, state, w, h, height);
     let hdr_w = header_width(w);
     let pos_times: Vec<f32> = tl.translation_keys.iter().map(|(t, _)| *t).collect();
     build_track_row(tree, wrap, state, 0, "TlTrack_Pos", ic::MOVE, pk::PINK, "Position (XYZ)", &pos_times, dur, frac, lane_w, hdr_w, false, Some(state.tools.tl_expand_pos));
@@ -298,7 +305,16 @@ fn build_dopesheet_tracks(
 
     let scl_times: Vec<f32> = tl.scale_keys.iter().map(|(t, _)| *t).collect();
     build_track_row(tree, wrap, state, 2, "TlTrack_Scl", ic::SCALING, pk::OK, "Scale (XYZ)", &scl_times, dur, frac, lane_w, hdr_w, false, None);
+}
 
+fn track_viewport(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, h: f32, height: f32) -> UiNodeId {
+    let viewport = tree.spawn("TlDopesheetBody", WidgetKind::Panel,
+        UiStyle { width: Some(w), height: Some(h), clip_children: true, flex_shrink: 0.0, ..Default::default() });
+    let scroll = state.tools.tl_scroll.min((height - h).max(0.0));
+    let wrap = tree.spawn("TlDopesheetTracks", WidgetKind::Panel, UiStyle {
+        direction: FlexDir::Column, gap: 0.0, width: Some(w), height: Some(height), absolute_pos: Some([0.0, -scroll]), ..Default::default()
+    });
+    tree.add_child(viewport, wrap);
     if height > h {
         let thumb = tree.spawn("TlDopesheetScroll", WidgetKind::Panel, UiStyle {
             width: Some(4.0), height: Some(h * h / height), corner_radius: 2.0, fill_color: pk::MUTED,
@@ -307,6 +323,7 @@ fn build_dopesheet_tracks(
         tree.add_child(viewport, thumb);
     }
     tree.add_child(parent, viewport);
+    wrap
 }
 
 #[allow(clippy::too_many_arguments)]
