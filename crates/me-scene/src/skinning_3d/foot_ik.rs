@@ -102,6 +102,7 @@ pub(crate) fn update_foot_grounding_3d_system(world: &mut World) {
         let Some(runtime_fg) = authored.foot_grounding.as_ref().filter(|f| f.enabled && f.weight > 0.0) else { continue; };
         let Some(skeleton) = world.get::<Skeleton>(entity) else { continue; };
         let skin = world.get::<SkinMatrices>(entity);
+        let foot_hits = world.get::<FootGroundingHits3D>(entity);
 
         active_entities.insert(entity);
 
@@ -114,11 +115,17 @@ pub(crate) fn update_foot_grounding_3d_system(world: &mut World) {
         let ankle_worlds = runtime_fg
             .feet
             .iter()
-            .map(|foot| {
-                let ankle_model = skin
-                    .and_then(|s| s.model_space.get(foot.ankle))
-                    .map(|m| m.w_axis.truncate())
+            .enumerate()
+            .map(|(foot_idx, foot)| {
+                let ankle_model = foot_hits
+                    .and_then(|comp| comp.state.pre_ik_ankle(foot_idx))
+                    .map(Vec3::from_array)
                     .filter(|p| p.is_finite())
+                    .or_else(|| {
+                        skin.and_then(|s| s.model_space.get(foot.ankle))
+                            .map(|m| m.w_axis.truncate())
+                            .filter(|p| p.is_finite())
+                    })
                     .unwrap_or_else(|| skeleton_rest_model_pos(skeleton, foot.ankle));
                 world_mat.transform_point3(ankle_model)
             })
@@ -186,10 +193,9 @@ pub(crate) fn update_foot_grounding_3d_system(world: &mut World) {
         .filter(|e| !active_entities.contains(e))
         .collect();
     for entity in disabled {
-        if let Some(mut comp) = world.get_mut::<FootGroundingHits3D>(entity)
-            && !comp.hits.is_empty()
-        {
+        if let Some(mut comp) = world.get_mut::<FootGroundingHits3D>(entity) {
             comp.hits.clear();
+            comp.state = Default::default();
         }
     }
 }

@@ -78,6 +78,17 @@ impl<'a> RigBindings<'a> {
     }
 }
 
+fn same_constraint_bones(a: &RigConstraint3D, b: &RigConstraint3D) -> bool {
+    match (a, b) {
+        (RigConstraint3D::TwoBoneIk(a), RigConstraint3D::TwoBoneIk(b)) => (&a.root, &a.mid, &a.tip) == (&b.root, &b.mid, &b.tip),
+        (RigConstraint3D::Aim(a), RigConstraint3D::Aim(b)) => a.joint == b.joint,
+        (RigConstraint3D::Parent(a), RigConstraint3D::Parent(b)) => (&a.joint, &a.source_joint) == (&b.joint, &b.source_joint),
+        (RigConstraint3D::Rotation(a), RigConstraint3D::Rotation(b)) => (&a.joint, &a.source_joint) == (&b.joint, &b.source_joint),
+        (RigConstraint3D::Position(a), RigConstraint3D::Position(b)) => (&a.joint, &a.source_joint) == (&b.joint, &b.source_joint),
+        _ => false,
+    }
+}
+
 pub(crate) fn validate_rig_bindings_for_skin_3d(world: &World, entity: Entity, binding: &SkinnedMesh3D, before: Option<&SerializedRig3D>, next: &SerializedRig3D) -> Result<(), RigEditError3D> {
     let Some((skeleton, skin)) = rig_source(world, entity, binding) else { return Ok(()); };
     let bindings = RigBindings::new(skeleton, skin);
@@ -101,35 +112,42 @@ pub(crate) fn validate_rig_bindings_for_skin_3d(world: &World, entity: Entity, b
         && before.and_then(|before| before.two_bone_ik.as_ref()).is_none_or(|prior| (&prior.root, &prior.mid, &prior.tip) != (&ik.root, &ik.mid, &ik.tip)) {
         bindings.chain(skeleton, ik).map_err(RigEditError3D::InvalidBinding)?;
     }
-    if before.is_none_or(|before| before.constraints != next.constraints) {
-        for constraint in &next.constraints {
-            match constraint {
-                RigConstraint3D::TwoBoneIk(ik) => {
-                    bindings.chain(skeleton, ik).map_err(RigEditError3D::InvalidBinding)?;
-                }
-                RigConstraint3D::Aim(aim) => {
-                    bindings.joint(&aim.joint).map_err(RigEditError3D::InvalidBinding)?;
-                }
-                RigConstraint3D::Parent(p) => {
-                    bindings.joint(&p.joint).map_err(RigEditError3D::InvalidBinding)?;
-                    bindings.joint(&p.source_joint).map_err(RigEditError3D::InvalidBinding)?;
-                }
-                RigConstraint3D::Rotation(r) => {
-                    bindings.joint(&r.joint).map_err(RigEditError3D::InvalidBinding)?;
-                    bindings.joint(&r.source_joint).map_err(RigEditError3D::InvalidBinding)?;
-                }
-                RigConstraint3D::Position(p) => {
-                    bindings.joint(&p.joint).map_err(RigEditError3D::InvalidBinding)?;
-                    bindings.joint(&p.source_joint).map_err(RigEditError3D::InvalidBinding)?;
-                }
+    for constraint in &next.constraints {
+        if before.is_some_and(|old| old.constraints.iter().any(|prior| same_constraint_bones(prior, constraint))) {
+            continue;
+        }
+        match constraint {
+            RigConstraint3D::TwoBoneIk(ik) => {
+                bindings.chain(skeleton, ik).map_err(RigEditError3D::InvalidBinding)?;
+            }
+            RigConstraint3D::Aim(aim) => {
+                bindings.joint(&aim.joint).map_err(RigEditError3D::InvalidBinding)?;
+            }
+            RigConstraint3D::Parent(p) => {
+                bindings.joint(&p.joint).map_err(RigEditError3D::InvalidBinding)?;
+                bindings.joint(&p.source_joint).map_err(RigEditError3D::InvalidBinding)?;
+            }
+            RigConstraint3D::Rotation(r) => {
+                bindings.joint(&r.joint).map_err(RigEditError3D::InvalidBinding)?;
+                bindings.joint(&r.source_joint).map_err(RigEditError3D::InvalidBinding)?;
+            }
+            RigConstraint3D::Position(p) => {
+                bindings.joint(&p.joint).map_err(RigEditError3D::InvalidBinding)?;
+                bindings.joint(&p.source_joint).map_err(RigEditError3D::InvalidBinding)?;
             }
         }
     }
-    if let Some(foot_ik) = &next.foot_ik
-        && before.and_then(|before| before.foot_ik.as_ref()) != Some(foot_ik)
-    {
-        bindings.joint(&foot_ik.pelvis).map_err(RigEditError3D::InvalidBinding)?;
+    if let Some(foot_ik) = &next.foot_ik {
+        let old_foot_ik = before.and_then(|old| old.foot_ik.as_ref());
+        if old_foot_ik.is_none_or(|prior| prior.pelvis != foot_ik.pelvis) {
+            bindings.joint(&foot_ik.pelvis).map_err(RigEditError3D::InvalidBinding)?;
+        }
         for foot in &foot_ik.feet {
+            if old_foot_ik.is_some_and(|prior| {
+                prior.feet.iter().any(|f| (&f.hip, &f.knee, &f.ankle, &f.toe) == (&foot.hip, &foot.knee, &foot.ankle, &foot.toe))
+            }) {
+                continue;
+            }
             bindings.chain_refs(skeleton, &foot.hip, &foot.knee, &foot.ankle, "Foot IK")
                 .map_err(RigEditError3D::InvalidBinding)?;
             if let Some(toe) = &foot.toe {

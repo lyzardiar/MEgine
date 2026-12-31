@@ -22,7 +22,18 @@ pub enum Joint3DEdit {
     Configurable(Option<ConfigurableJoint3D>),
 }
 
-pub(crate) fn validate_configurable_joint_3d(j: &SerializedConfigurableJoint3D) -> Result<(), TxError> {
+pub(crate) fn validate_configurable_joint_3d_change(
+    before: Option<&SerializedConfigurableJoint3D>,
+    next: &SerializedConfigurableJoint3D,
+) -> Result<(), TxError> {
+    let eq3 = |a: [f32; 3], b: [f32; 3]| a[0].to_bits() == b[0].to_bits() && a[1].to_bits() == b[1].to_bits() && a[2].to_bits() == b[2].to_bits();
+    let eq_lin = |a: JointLinearLimit3D, b: JointLinearLimit3D| a.min.to_bits() == b.min.to_bits() && a.max.to_bits() == b.max.to_bits();
+    let eq_ang = |a: JointAngularLimit3D, b: JointAngularLimit3D| a.min_deg.to_bits() == b.min_deg.to_bits() && a.max_deg.to_bits() == b.max_deg.to_bits();
+    let eq_drive = |a: JointDrive3D, b: JointDrive3D| {
+        a.stiffness.to_bits() == b.stiffness.to_bits()
+            && a.damping.to_bits() == b.damping.to_bits()
+            && a.max_force.to_bits() == b.max_force.to_bits()
+    };
     let finite3 = |v: [f32; 3]| v.into_iter().all(f32::is_finite);
     let non_neg = |v: f32| v.is_finite() && v >= 0.0;
     let valid_lin = |l: JointLinearLimit3D| l.min.is_finite() && l.max.is_finite() && l.min <= l.max;
@@ -34,40 +45,59 @@ pub(crate) fn validate_configurable_joint_3d(j: &SerializedConfigurableJoint3D) 
             && l.min_deg <= l.max_deg
     };
     let valid_drive = |d: JointDrive3D| non_neg(d.stiffness) && non_neg(d.damping) && non_neg(d.max_force);
-    if !finite3(j.local_anchor_a) || !finite3(j.local_anchor_b) {
+
+    if (before.is_none_or(|o| !eq3(o.local_anchor_a, next.local_anchor_a)) && !finite3(next.local_anchor_a))
+        || (before.is_none_or(|o| !eq3(o.local_anchor_b, next.local_anchor_b)) && !finite3(next.local_anchor_b))
+    {
         return Err(TxError::InvalidPhysics3DField("configurable joint anchor"));
     }
-    if !validate_configurable_axes(j.local_axis_a, j.local_secondary_axis_a)
-        || !validate_configurable_axes(j.local_axis_b, j.local_secondary_axis_b)
-    {
+    let axis_a_check = before.is_none_or(|o| !eq3(o.local_axis_a, next.local_axis_a) || !eq3(o.local_secondary_axis_a, next.local_secondary_axis_a));
+    if axis_a_check && !validate_configurable_axes(next.local_axis_a, next.local_secondary_axis_a) {
         return Err(TxError::InvalidPhysics3DField("configurable joint axes"));
     }
-    if !valid_lin(j.linear_limit_x) || !valid_lin(j.linear_limit_y) || !valid_lin(j.linear_limit_z) {
+    let axis_b_check = match before {
+        Some(o) => !eq3(o.local_axis_b, next.local_axis_b) || !eq3(o.local_secondary_axis_b, next.local_secondary_axis_b),
+        None => !next.auto_configure_connected_anchor,
+    };
+    if axis_b_check && !validate_configurable_axes(next.local_axis_b, next.local_secondary_axis_b) {
+        return Err(TxError::InvalidPhysics3DField("configurable joint axes"));
+    }
+    if (before.is_none_or(|o| !eq_lin(o.linear_limit_x, next.linear_limit_x)) && !valid_lin(next.linear_limit_x))
+        || (before.is_none_or(|o| !eq_lin(o.linear_limit_y, next.linear_limit_y)) && !valid_lin(next.linear_limit_y))
+        || (before.is_none_or(|o| !eq_lin(o.linear_limit_z, next.linear_limit_z)) && !valid_lin(next.linear_limit_z))
+    {
         return Err(TxError::InvalidPhysics3DField("configurable linear limits"));
     }
-    if !valid_ang(j.angular_limit_x) || !valid_ang(j.angular_limit_y) || !valid_ang(j.angular_limit_z) {
+    if (before.is_none_or(|o| !eq_ang(o.angular_limit_x, next.angular_limit_x)) && !valid_ang(next.angular_limit_x))
+        || (before.is_none_or(|o| !eq_ang(o.angular_limit_y, next.angular_limit_y)) && !valid_ang(next.angular_limit_y))
+        || (before.is_none_or(|o| !eq_ang(o.angular_limit_z, next.angular_limit_z)) && !valid_ang(next.angular_limit_z))
+    {
         return Err(TxError::InvalidPhysics3DField("configurable angular limits"));
     }
-    if !finite3(j.target_position)
-        || !finite3(j.target_velocity)
-        || !finite3(j.target_rotation_deg)
-        || !finite3(j.target_angular_velocity_deg)
+    if (before.is_none_or(|o| !eq3(o.target_position, next.target_position)) && !finite3(next.target_position))
+        || (before.is_none_or(|o| !eq3(o.target_velocity, next.target_velocity)) && !finite3(next.target_velocity))
+        || (before.is_none_or(|o| !eq3(o.target_rotation_deg, next.target_rotation_deg)) && !finite3(next.target_rotation_deg))
+        || (before.is_none_or(|o| !eq3(o.target_angular_velocity_deg, next.target_angular_velocity_deg)) && !finite3(next.target_angular_velocity_deg))
     {
         return Err(TxError::InvalidPhysics3DField("configurable target"));
     }
-    if !valid_drive(j.x_drive)
-        || !valid_drive(j.y_drive)
-        || !valid_drive(j.z_drive)
-        || !valid_drive(j.angular_x_drive)
-        || !valid_drive(j.angular_y_drive)
-        || !valid_drive(j.angular_z_drive)
+    if (before.is_none_or(|o| !eq_drive(o.x_drive, next.x_drive)) && !valid_drive(next.x_drive))
+        || (before.is_none_or(|o| !eq_drive(o.y_drive, next.y_drive)) && !valid_drive(next.y_drive))
+        || (before.is_none_or(|o| !eq_drive(o.z_drive, next.z_drive)) && !valid_drive(next.z_drive))
+        || (before.is_none_or(|o| !eq_drive(o.angular_x_drive, next.angular_x_drive)) && !valid_drive(next.angular_x_drive))
+        || (before.is_none_or(|o| !eq_drive(o.angular_y_drive, next.angular_y_drive)) && !valid_drive(next.angular_y_drive))
+        || (before.is_none_or(|o| !eq_drive(o.angular_z_drive, next.angular_z_drive)) && !valid_drive(next.angular_z_drive))
     {
         return Err(TxError::InvalidPhysics3DField("configurable drive"));
     }
-    if !non_neg(j.limit_stiffness) || !non_neg(j.limit_damping) {
+    if (before.is_none_or(|o| o.limit_stiffness.to_bits() != next.limit_stiffness.to_bits()) && !non_neg(next.limit_stiffness))
+        || (before.is_none_or(|o| o.limit_damping.to_bits() != next.limit_damping.to_bits()) && !non_neg(next.limit_damping))
+    {
         return Err(TxError::InvalidPhysics3DField("configurable limit softness"));
     }
-    if !non_neg(j.break_force) || !non_neg(j.break_torque) {
+    if (before.is_none_or(|o| o.break_force.to_bits() != next.break_force.to_bits()) && !non_neg(next.break_force))
+        || (before.is_none_or(|o| o.break_torque.to_bits() != next.break_torque.to_bits()) && !non_neg(next.break_torque))
+    {
         return Err(TxError::InvalidPhysics3DField("configurable break threshold"));
     }
     Ok(())
@@ -106,7 +136,8 @@ impl Joint3DEdit {
             return Err(TxError::InvalidJointSelfConnection);
         }
         if let Self::Configurable(Some(joint)) = self {
-            validate_configurable_joint_3d(&SerializedConfigurableJoint3D::from(joint))?;
+            let before = world.get::<ConfigurableJoint3D>(owner).copied().map(SerializedConfigurableJoint3D::from);
+            validate_configurable_joint_3d_change(before.as_ref(), &SerializedConfigurableJoint3D::from(joint))?;
         }
         Ok(())
     }

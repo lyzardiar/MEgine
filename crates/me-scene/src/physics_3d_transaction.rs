@@ -494,7 +494,7 @@ pub(crate) fn validate_prefab_physics(before: &crate::EntityRecord, after: &crat
     if let Some(joint) = &after.configurable_joint_3d
         && before.configurable_joint_3d.as_ref() != Some(joint)
     {
-        super::joint_3d_transaction::validate_configurable_joint_3d(joint)?;
+        super::joint_3d_transaction::validate_configurable_joint_3d_change(before.configurable_joint_3d.as_ref(), joint)?;
     }
     Ok(())
 }

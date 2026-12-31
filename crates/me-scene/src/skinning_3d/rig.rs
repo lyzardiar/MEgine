@@ -318,6 +318,7 @@ fn update_binding_issues(row: &mut EntityWorldMut<'_>, stable_id: u64, diagnosti
 
 pub(super) fn clear_authored_rig(row: &mut EntityWorldMut<'_>) {
     if row.contains::<RigSnapshot>() { row.remove::<(RigSnapshot, AuthoredRigPlayback3D)>(); }
+    if row.contains::<FootGroundingHits3D>() { row.remove::<FootGroundingHits3D>(); }
 }
 
 pub(super) fn clear_detached_skins(world: &mut World) -> bool {
@@ -325,7 +326,7 @@ pub(super) fn clear_detached_skins(world: &mut World) -> bool {
     for &entity in &detached {
         let mut row = world.entity_mut(entity);
         clear_authored_rig(&mut row);
-        row.remove::<(Assembly, Skeleton, SkinMatrices, AnimatorStateMachine, SkinPlayback3D, SkinBindPose3D, AimConstraint3D)>();
+        row.remove::<(Assembly, Skeleton, SkinMatrices, AnimatorStateMachine, SkinPlayback3D, SkinBindPose3D, AimConstraint3D, FootGroundingHits3D)>();
     }
     !detached.is_empty()
 }

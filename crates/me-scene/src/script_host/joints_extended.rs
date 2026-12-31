@@ -218,12 +218,12 @@ pub(super) fn apply_2d(world: &mut World, entity: Entity, command: ScriptJoint2D
             joint.connected_body = binding;
             let auto_anchor = joint.auto_configure_connected_anchor;
             let auto_dist = joint.auto_configure_distance;
-            if auto_anchor && matches!(binding, RuntimeBodyBinding::Entity { .. })
+            if (auto_anchor || auto_dist) && matches!(binding, RuntimeBodyBinding::Entity { .. })
                 && let Some(geometry) = effective_joint_gizmo_2d(world, entity, JointKind2D::Distance)
                 && geometry.world_anchor_b.is_some()
             {
                 let mut joint = world.get_mut::<DistanceJoint2D>(entity).unwrap();
-                joint.local_anchor_b = geometry.local_anchor_b;
+                if auto_anchor { joint.local_anchor_b = geometry.local_anchor_b; }
                 if auto_dist && let Some(dist) = geometry.target_distance { joint.distance = dist; }
             }
         }
@@ -248,12 +248,12 @@ pub(super) fn apply_2d(world: &mut World, entity: Entity, command: ScriptJoint2D
             joint.connected_body = binding;
             let auto_anchor = joint.auto_configure_connected_anchor;
             let auto_dist = joint.auto_configure_distance;
-            if auto_anchor && matches!(binding, RuntimeBodyBinding::Entity { .. })
+            if (auto_anchor || auto_dist) && matches!(binding, RuntimeBodyBinding::Entity { .. })
                 && let Some(geometry) = effective_joint_gizmo_2d(world, entity, JointKind2D::Spring)
                 && geometry.world_anchor_b.is_some()
             {
                 let mut joint = world.get_mut::<SpringJoint2D>(entity).unwrap();
-                joint.local_anchor_b = geometry.local_anchor_b;
+                if auto_anchor { joint.local_anchor_b = geometry.local_anchor_b; }
                 if auto_dist && let Some(dist) = geometry.target_distance { joint.rest_length = dist; }
             }
         }

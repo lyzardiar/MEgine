@@ -546,3 +546,37 @@ fn v107_foot_grounding_system_raycasts_floor_and_lowers_pelvis() {
     assert!(pelvis_y < 0.99, "expected pelvis lowered from 1.0, got {pelvis_y}");
     assert!((ankle_y - (-0.20)).abs() < 0.02, "expected ankle grounded near -0.20, got {ankle_y}");
 }
+
+#[test]
+fn v107_configurable_joint_incremental_validation_allows_unrelated_edits() {
+    let mut world = World::new();
+    let owner = spawn_named(&mut world, "Owner");
+    let target = spawn_named(&mut world, "Target");
+    world.entity_mut(target).insert(RigidBody3D::default());
+    assign_document_ids(&mut world);
+    let target_id = record_id(&world, target);
+    let base = ConfigurableJoint3D {
+        auto_configure_connected_anchor: true,
+        local_axis_b: [1.0, 0.0, 0.0],
+        local_secondary_axis_b: [2.0, 0.0, 0.0],
+        z_motion: JointMotion3D::Free,
+        linear_limit_z: JointLinearLimit3D { min: 2.0, max: -1.0 },
+        ..sample_configurable_3d(RuntimeBodyBinding::Entity { entity: target, stable_id: target_id })
+    };
+    let mut log = TransactionLog::default();
+    let edit = |j| SceneOp::EditJoint3D { entity_bits: owner.to_bits(), edit: Joint3DEdit::Configurable(Some(j)) };
+    // Adding with auto_configure_connected_anchor=true skips axis_b check; simulate hidden inverted Free limit on disk.
+    let mut valid_new = base;
+    valid_new.linear_limit_z = JointLinearLimit3D { min: -1.0, max: 1.0 };
+    log.apply(&mut world, batch(vec![edit(valid_new)])).expect("new with auto axis_b");
+    world.entity_mut(owner).insert(base);
+    // Unrelated edits (enabled, break_force, unchecking auto_configure) must succeed.
+    let edited = ConfigurableJoint3D { enabled: false, break_force: 250.0, auto_configure_connected_anchor: false, ..base };
+    log.apply(&mut world, batch(vec![edit(edited)])).expect("unrelated edit with hidden invalid fields");
+    assert_eq!(world.get::<ConfigurableJoint3D>(owner), Some(&edited));
+    // Actually editing the broken field must still be rejected.
+    let bad_axis = ConfigurableJoint3D { local_axis_b: [0.0, 1.0, 0.0], local_secondary_axis_b: [0.0, 2.0, 0.0], ..edited };
+    let bad_lim = ConfigurableJoint3D { linear_limit_z: JointLinearLimit3D { min: 3.0, max: -2.0 }, ..edited };
+    assert!(log.apply(&mut world, batch(vec![edit(bad_axis)])).is_err());
+    assert!(log.apply(&mut world, batch(vec![edit(bad_lim)])).is_err());
+}

@@ -265,3 +265,34 @@ fn animator_state_3d_exposes_nested_sub_state_path() {
     assert_eq!(app.world.get::<UiText>(actor).unwrap().text, "GroupA/GroupB:B1");
     end_play_session(&mut app.world);
 }
+
+#[test]
+fn extended_2d_joints_auto_distance_refreshes_on_connect_with_default_anchor() {
+    let mut app = App::new();
+    app.add_plugin(PhysicsPlugin).add_plugin(ScriptPlugin);
+    let support = app.world.spawn((
+        SceneRecordId(10), LocalTransform::default(),
+        RigidBody2D { kind: BodyKind::Fixed, ..Default::default() }, Collider2D::default(),
+    )).id();
+    let actor = app.world.spawn((
+        SceneRecordId(1), LocalTransform::from_translation(Vec3::new(3.0, 4.0, 0.0)),
+        RigidBody2D { gravity_scale: 0.0, ..Default::default() }, Collider2D::default(),
+        DistanceJoint2D::default(), SpringJoint2D::default(),
+    )).id();
+    sync_bodies_and_colliders_2d(&mut app.world);
+
+    let host = SceneScriptHost;
+    host.apply_runtime_command(&mut app.world, actor, ScriptRuntimeCommand::Joint2DExtended(
+        me_script::ScriptJoint2DExtendedCommand::DistanceBody(Some((support, 10))),
+    ));
+    host.apply_runtime_command(&mut app.world, actor, ScriptRuntimeCommand::Joint2DExtended(
+        me_script::ScriptJoint2DExtendedCommand::SpringBody(Some((support, 10))),
+    ));
+    let d = app.world.get::<DistanceJoint2D>(actor).unwrap();
+    let s = app.world.get::<SpringJoint2D>(actor).unwrap();
+    assert!(!d.auto_configure_connected_anchor && d.auto_configure_distance);
+    assert!((d.distance - 5.0).abs() < 1e-4, "expected distance 5.0, got {}", d.distance);
+    assert_eq!(d.local_anchor_b, [0.0, 0.0]);
+    assert!((s.rest_length - 5.0).abs() < 1e-4, "expected rest_length 5.0, got {}", s.rest_length);
+    assert_eq!(s.local_anchor_b, [0.0, 0.0]);
+}

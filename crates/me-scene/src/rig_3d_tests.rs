@@ -137,6 +137,61 @@ fn rig_3d_redo_restores_authored_layer_after_model_loses_clip() {
     assert!(skinning_issues(&world, entity).iter().any(|issue| !issue.fatal && issue.code == "RigBinding:rig_3d.layers[0].clip_key" && issue.detail.contains("animation#1")));
 }
 
+#[cfg(feature = "gltf-import")]
+#[test]
+fn rig_3d_incremental_binding_allows_editing_or_deleting_broken_constraints_and_feet() {
+    use crate::skinning_3d::{stage_gltf_import, sync_skinning_3d};
+    use me_asset::{ModelSource, gltf_skin::cook_gltf_model};
+    use std::{path::Path, sync::Arc};
+
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = ModelSource::from_file(&project, &project.join("assets/gpu-skinning-3d/Models/TwoJointBar.glb")).unwrap();
+    let cooked = Arc::new(cook_gltf_model(&source.path, 0).unwrap());
+    let mut world = World::new();
+    let entity = world.spawn((LocalTransform::IDENTITY, SkinnedMesh3D {
+        model_guid: source.guid, model_path: source.relative.clone(), clip_name: "Rest".into(), ..Default::default()
+    })).id();
+    stage_gltf_import(&mut world, &project, &source, 0, cooked);
+    assert!(sync_skinning_3d(&mut world, &project, None));
+
+    let aim = |name: &str, enabled: bool, weight: f32| RigConstraint3D::Aim(RigAimConstraint3D {
+        enabled, joint: joint(&["Missing", name]), local_axis: [0.0, 0.0, 1.0], target: [0.0, 1.0, 0.0], weight,
+    });
+    let foot = |name: &str| RigFootChain3D {
+        name: name.into(), hip: joint(&[name, "Hip"]), knee: joint(&[name, "Hip", "Knee"]),
+        ankle: joint(&[name, "Hip", "Knee", "Ankle"]), ..Default::default()
+    };
+    let rig = SerializedRig3D {
+        constraints: vec![aim("A", true, 1.0), aim("B", true, 0.5)],
+        foot_ik: Some(RigFootGroundingIk3D {
+            enabled: true, pelvis: joint(&["Missing", "Pelvis"]), feet: vec![foot("L"), foot("R")], ..Default::default()
+        }),
+        ..Default::default()
+    };
+    world.entity_mut(entity).insert(rig.clone());
+    let mut log = TransactionLog::default();
+
+    // Disabling/reweighting unchanged broken entries and deleting one broken constraint/foot succeeds.
+    let mut edited = rig.clone();
+    edited.constraints = vec![aim("A", false, 0.25)];
+    let foot_ik = edited.foot_ik.as_mut().unwrap();
+    foot_ik.weight = 0.4;
+    foot_ik.feet.pop();
+    log.apply(&mut world, batch(vec![set(entity, Some(edited.clone()))])).unwrap();
+    assert_eq!(world.get::<SerializedRig3D>(entity), Some(&edited));
+
+    // Adding a new broken constraint, new broken foot chain, or changing pelvis to a missing joint still fails.
+    let mut bad_constraint = edited.clone();
+    bad_constraint.constraints.push(aim("C", true, 1.0));
+    let mut bad_foot = edited.clone();
+    bad_foot.foot_ik.as_mut().unwrap().feet.push(foot("Extra"));
+    let mut bad_pelvis = edited.clone();
+    bad_pelvis.foot_ik.as_mut().unwrap().pelvis = joint(&["Missing", "Pelvis2"]);
+    for bad in [bad_constraint, bad_foot, bad_pelvis] {
+        assert!(matches!(log.apply(&mut world, batch(vec![set(entity, Some(bad))])), Err(TxError::Rig3D(RigEditError3D::InvalidBinding(_)))));
+    }
+}
+
 #[cfg(feature = "ron-format")]
 #[test]
 fn rig_3d_prefab_tracks_groups_and_validates_field_edits() {
