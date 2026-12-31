@@ -111,7 +111,7 @@ fn world(baked: &BakedNavMesh3D, p: Point) -> [f32; 3] {
     std::array::from_fn(|a| (f64::from(baked.bounds_min[a]) + f64::from(grid[a]) * f64::from(steps[a])) as f32)
 }
 
-fn add_face(baked: &mut BakedNavMesh3D, indices: Vec<u32>) {
+pub(crate) fn add_face(baked: &mut BakedNavMesh3D, indices: Vec<u32>) {
     let origin = baked.vertices[indices[0] as usize].map(f64::from);
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
@@ -138,7 +138,7 @@ fn add_face(baked: &mut BakedNavMesh3D, indices: Vec<u32>) {
     });
 }
 
-fn label_islands(baked: &mut BakedNavMesh3D) {
+pub(crate) fn label_islands(baked: &mut BakedNavMesh3D) {
     let mut queue = Vec::new();
     for first in 0..baked.polygons.len() {
         if baked.polygons[first].island_id != u32::MAX { continue; }
