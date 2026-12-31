@@ -6,6 +6,8 @@ use std::io::Cursor;
 
 mod forest;
 mod glb;
+mod heights;
+pub use heights::{Brush, HeightField};
 #[cfg(test)]
 mod tests;
 
@@ -47,14 +49,23 @@ struct Part {
 type Heightmap = ImageBuffer<Luma<u16>, Vec<u16>>;
 
 pub fn bake_png(bytes: &[u8], settings: Settings) -> Result<Baked, String> {
+    validate(settings)?;
+    let field = HeightField::from_png(bytes, settings.cells)?;
+    bake(&field, settings)
+}
+
+fn validate(settings: Settings) -> Result<(), String> {
     if !settings.size.into_iter().all(|m| (4.0..=512.0).contains(&m)) || !(0.0..=128.0).contains(&settings.height) {
         return Err("Terrain dimensions must be 4–512 m and height 0–128 m.".into());
     }
     if !(4..=128).contains(&settings.cells) || settings.trees > 512 {
         return Err("Use 4–128 cells per side and at most 512 trees.".into());
     }
-    let map = decode(bytes)?;
-    let (ground, png) = surface(&map, settings)?;
+    Ok(())
+}
+
+fn bake(field: &HeightField, settings: Settings) -> Result<Baked, String> {
+    let (ground, png) = surface(field, settings)?;
     let mut parts = [ground, Part::default(), Part::default()];
     let trees = forest::plant(&mut parts, settings);
     let glb = glb::encode(&parts, &png, settings, trees)?;
@@ -89,7 +100,7 @@ fn sample(map: &Heightmap, u: f32, v: f32) -> f32 {
     (a + (row((j + 1).min(h - 1)) - a) * z.fract()) / 65535.0
 }
 
-fn surface(map: &Heightmap, settings: Settings) -> Result<(Part, Vec<u8>), String> {
+fn surface(field: &HeightField, settings: Settings) -> Result<(Part, Vec<u8>), String> {
     let cells = settings.cells;
     let stride = cells + 1;
     let count = (stride * stride) as usize;
@@ -101,7 +112,7 @@ fn surface(map: &Heightmap, settings: Settings) -> Result<(Part, Vec<u8>), Strin
         for x in 0..stride {
             let u = x as f32 / cells as f32;
             let v = z as f32 / cells as f32;
-            positions.push([(u - 0.5) * settings.size[0], sample(map, u, v) * settings.height, (v - 0.5) * settings.size[1]]);
+            positions.push([(u - 0.5) * settings.size[0], field.samples()[(z * stride + x) as usize] * settings.height, (v - 0.5) * settings.size[1]]);
             // One texel per vertex. Keep the endpoints inside the repeat-wrapped base map.
             uv.push([(x as f32 + 0.5) / stride as f32, (z as f32 + 0.5) / stride as f32]);
             if x < cells && z < cells {

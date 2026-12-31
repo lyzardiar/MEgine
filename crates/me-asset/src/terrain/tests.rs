@@ -83,3 +83,60 @@ fn terrain_flat_at_zero_height_has_up_normals_and_finite_tangents() {
     assert_eq!(model.mesh.vertices.len(), 129 * 129);
     assert!(model.mesh.vertices.iter().all(|v| v.position[1] == 0.0 && v.normal == [0.0, 1.0, 0.0] && v.tangent.iter().all(|n| n.is_finite())));
 }
+
+#[test]
+fn terrain_brush_has_local_falloff_clips_edges_and_rejects_invalid_strokes() {
+    let src = png(2, 2, &[0; 4]);
+    let field = HeightField::from_png(&src, 4).unwrap();
+    let hill = field.sculpt(Brush::Raise, [0, 0], 2, 1.0).unwrap();
+    assert_eq!(&hill.samples()[..6], &[1.0, 0.5, 0.0, 0.0, 0.0, 0.5]);
+    assert!(hill.samples()[6] > 0.0 && hill.samples()[6] < 0.5);
+    assert!(hill.samples()[7..].iter().all(|&h| h == 0.0));
+    assert!(hill.sculpt(Brush::Raise, [0, 0], 1, 0.1).is_none());
+    let valley = hill.sculpt(Brush::Lower, [1, 0], 1, 0.8).unwrap();
+    assert_eq!(&valley.samples()[..2], &[1.0, 0.0]);
+    assert_eq!(hill.samples()[1], 0.5);
+    assert!(field.samples().iter().all(|&h| h == 0.0));
+    for (center, radius, strength) in [([5, 0], 1, 1.0), ([0, u32::MAX], 1, 1.0), ([0; 2], 0, 1.0), ([0; 2], u32::MAX, 1.0),
+        ([0; 2], 1, f32::NAN), ([0; 2], 1, -1.0), ([0; 2], 1, 1.01)] {
+        assert!(field.sculpt(Brush::Raise, center, radius, strength).is_none());
+    }
+    assert!(HeightField::from_png(&src, u32::MAX).is_err());
+    assert!(hill.bake(Settings { cells: 8, ..bare() }).is_err());
+    assert!(hill.bake(Settings { height: f32::NAN, ..bare() }).is_err());
+}
+
+#[test]
+fn terrain_smoothing_uses_a_symmetric_snapshot_and_clipped_corner_mean() {
+    let field = HeightField::from_png(&png(2, 2, &[0; 4]), 4).unwrap();
+    assert!(field.sculpt(Brush::Smooth, [2; 2], 4, 1.0).is_none());
+    let corner = field.sculpt(Brush::Raise, [4; 2], 1, 1.0).unwrap();
+    assert_eq!(corner.sculpt(Brush::Smooth, [4; 2], 1, 1.0).unwrap().samples()[24], 0.25);
+    let spike = field.sculpt(Brush::Raise, [2; 2], 1, 1.0).unwrap();
+    let smooth = spike.sculpt(Brush::Smooth, [2; 2], 2, 1.0).unwrap();
+    assert!((smooth.samples()[12] - 1.0 / 9.0).abs() < 1e-6);
+    for i in [7, 11, 13, 17] { assert_eq!(smooth.samples()[i], 0.5 / 9.0); }
+    assert_eq!(smooth.samples()[10], 0.0);
+}
+
+#[test]
+fn terrain_edited_surface_drives_cooked_vertices_normals_texture_and_collision_together() {
+    let src = png(2, 3, &[8192; 6]);
+    let settings = Settings { cells: 32, trees: 16, ..bare() };
+    let field = HeightField::from_png(&src, settings.cells).unwrap();
+    let before = bake_png(&src, settings).unwrap();
+    assert_eq!(before.glb, field.bake(settings).unwrap().glb);
+    let hill = field.sculpt(Brush::Raise, [6, 11], 3, 0.5).unwrap();
+    let after = hill.bake(settings).unwrap();
+    assert_eq!(before.triangles, after.triangles);
+    let i = 11 * 33 + 6;
+    assert_eq!(after.vertices[i][1], before.vertices[i][1] + 4.0);
+    assert_eq!(before.vertices[6 * 33 + 11], after.vertices[6 * 33 + 11]);
+    let model = crate::cook_glb_static_model(&after.glb).unwrap();
+    assert_eq!(&model.mesh.indices[..after.triangles.len() * 3], after.triangles.as_flattened());
+    for (v, p) in model.mesh.vertices.iter().zip(&after.vertices) { assert_eq!(v.position, *p); }
+    assert!(model.mesh.vertices[i + 1].normal[0] > 0.0);
+    let map = model.material.albedo.as_ref().unwrap().decode().unwrap();
+    assert_ne!(map.get_pixel(6, 11), map.get_pixel(0, 0));
+    assert_eq!(after.glb, hill.bake(settings).unwrap().glb);
+}
