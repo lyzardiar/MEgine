@@ -36,11 +36,15 @@ pub(crate) fn run(output: &Path) -> me_scene::scene_switch::verify::Result {
     fs::write(
         &script_abs,
         r#"
+function checkProgress(name, samples) {
+    if (samples[samples.length - 1] !== 1 || samples.some((p, i) => !Number.isFinite(p) || p < 0 || p > 1 || (i > 0 && p < samples[i - 1]))) {
+        throw new Error(name + " progress before completion: " + JSON.stringify(samples));
+    }
+}
+
 export default {
-    phase: 0,
     preloadProgress: [],
     sceneProgress: [],
-    done: false,
     onStart(ctx) {
         const self = this;
         const preload = ctx.assets.preload(
@@ -54,6 +58,7 @@ export default {
             if (!res.ok || res.loaded !== 2 || res.failed !== 0) {
                 throw new Error("unexpected preload result: " + JSON.stringify(res));
             }
+            checkProgress("preload", self.preloadProgress);
             me.log.info("ASYNC_PRELOAD_OK:" + JSON.stringify(self.preloadProgress));
             const canceled = me.scene.loadAsync("Sanctum", {
                 onError(err, c) {
@@ -72,6 +77,7 @@ export default {
                         onProgress(p) { self.sceneProgress.push(p); },
                         onComplete(scene, doneCtx) {
                             if (scene.name !== "Sanctum" || doneCtx.scene.current()?.name !== "Outpost") throw new Error("wrong scene: " + scene.name);
+                            checkProgress("scene", self.sceneProgress);
                             doneCtx.log.info("ASYNC_SCENE_COMPLETE:" + JSON.stringify(self.sceneProgress));
                         },
                         onError(e) { throw new Error("sanctum load failed: " + JSON.stringify(e)); },
