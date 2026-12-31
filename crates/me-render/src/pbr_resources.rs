@@ -107,11 +107,13 @@ pub(crate) struct GpuDrawObject {
     pub(crate) flags: [f32; 4],
     pub(crate) tex_extra: [f32; 4],
     pub(crate) skin_info: [u32; 4], // w = scene layer bit, read only by the forward fragment shader
+    pub(crate) lod_fade: [f32; 4],  // x = cross-fade factor (0=solid, >0=outgoing keep, <0=incoming complement)
 }
 const _: () = {
     assert!(std::mem::size_of::<CookedVertex>() == 48);
-    assert!(std::mem::size_of::<GpuDrawObject>() == 176);
+    assert!(std::mem::size_of::<GpuDrawObject>() == 192);
     assert!(std::mem::offset_of!(GpuDrawObject, skin_info) == 160);
+    assert!(std::mem::offset_of!(GpuDrawObject, lod_fade) == 176);
 };
 
 const SHADOW_CORE_WGSL: &str = include_str!("shaders/shadow.wgsl");
@@ -284,6 +286,22 @@ mod tests {
         for name in ["fs_decal", "fs_decal_msaa"] {
             let fragment = module.entry_points.iter().find(|entry| entry.stage == ShaderStage::Fragment && entry.name == name).unwrap();
             assert!(can_discard(&module, &fragment.function.body));
+        }
+    }
+
+    #[test]
+    fn gpu_draw_object_layout_matches_forward_and_shadow_shaders() {
+        for (name, source) in [("pbr_forward", pbr_forward_wgsl(wgpu::Backend::Vulkan)), ("shadow", super::shadow_wgsl())] {
+            let module = wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
+            Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
+                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
+            let (_, ty) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("GpuDrawObject"))
+                .unwrap_or_else(|| panic!("{name}: missing GpuDrawObject"));
+            let wgpu::naga::TypeInner::Struct { members, span } = &ty.inner else { panic!("{name}: GpuDrawObject not struct"); };
+            assert_eq!(*span as usize, std::mem::size_of::<super::GpuDrawObject>(), "{name}: GpuDrawObject size mismatch");
+            let offset = members.iter().find(|m| m.name.as_deref() == Some("lod_fade"))
+                .unwrap_or_else(|| panic!("{name}: missing GpuDrawObject.lod_fade")).offset as usize;
+            assert_eq!(offset, std::mem::offset_of!(super::GpuDrawObject, lod_fade), "{name}: lod_fade offset mismatch");
         }
     }
 

@@ -18,7 +18,14 @@ impl DrawPacket {
     fn draws_color(&self) -> bool { self.color_visible && self.cast_shadows != 3 }
 
     fn opaque_forward(&self, msaa: bool) -> Option<(ForwardMode, Option<usize>)> {
-        (self.draws_color() && !self.transparent).then(|| (ForwardMode::opaque(self.double_sided, msaa && self.alpha_cutout), self.surface_pipeline))
+        (self.draws_color() && !self.transparent).then(|| {
+            let mode = if self.dither_fade && !self.alpha_cutout {
+                ForwardMode::dithered(self.double_sided)
+            } else {
+                ForwardMode::opaque(self.double_sided, msaa && self.alpha_cutout)
+            };
+            (mode, self.surface_pipeline)
+        })
     }
 
     fn draws_transparent(&self) -> bool { self.draws_color() && self.transparent }
@@ -332,7 +339,7 @@ impl ShadowPassNode {
             let view_bit = 1u64 << (view_base + ci);
             let variant = |p: &DrawPacket| (p.shadow_mask & view_bit != 0).then(|| {
                 let two_sided = p.cast_shadows == 2 || p.double_sided;
-                let depth_only = directional && p.instanceable && !two_sided && !p.alpha_cutout;
+                let depth_only = directional && p.instanceable && !two_sided && !p.alpha_cutout && !p.dither_fade;
                 (two_sided, depth_only)
             });
             for (pkt, count, (want_two_sided, depth_only)) in mesh_runs(&self.draws, variant) {

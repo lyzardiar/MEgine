@@ -53,6 +53,7 @@ struct GpuDrawObject {
     flags: vec4<f32>,     // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode, w=reserved
     tex_extra: vec4<f32>, // x=orm_tex_layer, y=emissive_tex_layer, z=alpha_cutoff, w=double_sided
     skin_info: vec4<u32>,
+    lod_fade: vec4<f32>,  // x=cross-fade factor (0=solid, >0=outgoing keep, <0=incoming complement)
 };
 
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
@@ -957,6 +958,14 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     var alpha_width = 1.0;
     if (msaa_active) {
         alpha_width = max(fwidth(alpha), 1e-4);
+    }
+    let fade = obj.lod_fade.x;
+    if (fade != 0.0) {
+        let p = vec2<u32>(in.clip_pos.xy) & vec2<u32>(3u);
+        let q = p.x ^ p.y;
+        let b = ((q & 1u) << 3u) | ((p.y & 1u) << 2u) | (q & 2u) | (p.y >> 1u);
+        let thr = (f32(b) + 0.5) * 0.0625;
+        if ((fade > 0.0 && thr >= fade) || (fade < 0.0 && thr < -fade)) { discard; }
     }
     var a2c_alpha = 1.0;
     if (alpha_cutoff > 0.001) {

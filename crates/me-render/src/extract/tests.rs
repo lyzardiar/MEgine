@@ -160,9 +160,9 @@ fn skinned_lod_extraction_selects_its_own_pose_and_material_and_handles_unavaila
         }
         row.id()
     });
-    world.entity_mut(group).insert(LodGroup { local_center: [0.0; 3], local_diameter: 2.0,
+    world.entity_mut(group).insert(LodGroup { local_center: [0.0; 3], local_diameter: 2.0, fade_mode: crate::LodFadeMode::None,
         levels: [0.5, 0.25, 0.1].into_iter().enumerate().map(|(index, min_screen_height)| LodLevel {
-            min_screen_height, members: vec![LodMemberRef::Resolved { entity: members[index], stable_id: index as u64 + 1 }],
+            min_screen_height, fade_transition_width: 0.0, members: vec![LodMemberRef::Resolved { entity: members[index], stable_id: index as u64 + 1 }],
         }).collect(),
     });
     let mut schedule = Schedule::default();

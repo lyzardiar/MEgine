@@ -45,9 +45,9 @@ impl Fixture {
                 MeshRenderer { mesh_id: meshes[level], base_color, ..Default::default() })).id()
         });
         let levels = [0.5, 0.25, 0.0625].into_iter().enumerate().map(|(level, min_screen_height)| LodLevel {
-            min_screen_height, members: vec![LodMemberRef::Resolved { entity: members[level], stable_id: MEMBER_IDS[level] }],
+            min_screen_height, fade_transition_width: 0.0, members: vec![LodMemberRef::Resolved { entity: members[level], stable_id: MEMBER_IDS[level] }],
         }).collect();
-        app.world.entity_mut(group).insert(LodGroup { local_center: [0.0; 3], local_diameter: 2.0, levels });
+        app.world.entity_mut(group).insert(LodGroup { local_center: [0.0; 3], local_diameter: 2.0, fade_mode: crate::LodFadeMode::None, levels });
         Self { gpu, renderer, app, group, camera, members, meshes }
     }
 

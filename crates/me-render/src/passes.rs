@@ -23,6 +23,7 @@ pub(crate) struct DrawPacket {
     pub shadow_mask: u64, // Directional cascades, then the faces of each local shadow slot.
     pub double_sided: bool,
     pub alpha_cutout: bool,
+    pub dither_fade: bool,
     pub transparent: bool,
     pub instanceable: bool,
     pub color_visible: bool,

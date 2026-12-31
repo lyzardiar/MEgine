@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 mod surface_shader;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub(crate) enum ForwardMode { Opaque, OpaqueDouble, Cutout, CutoutDouble, Transparent, Wire }
+pub(crate) enum ForwardMode { Opaque, OpaqueDouble, Cutout, CutoutDouble, Dithered, DitheredDouble, Transparent, Wire }
 
 impl ForwardMode {
     pub(crate) fn opaque(double_sided: bool, coverage: bool) -> Self {
@@ -20,12 +20,18 @@ impl ForwardMode {
         }
     }
 
+    pub(crate) fn dithered(double_sided: bool) -> Self {
+        if double_sided { Self::DitheredDouble } else { Self::Dithered }
+    }
+
     fn label(self, skinned: bool) -> &'static str {
         let labels = match self {
             Self::Opaque => ["me-render-pbr-pipe", "me-render-pbr-skinned-pipe"],
             Self::OpaqueDouble => ["me-render-pbr-2s-pipe", "me-render-pbr-skinned-2s-pipe"],
             Self::Cutout => ["me-render-pbr-a2c-pipe", "me-render-pbr-skinned-a2c-pipe"],
             Self::CutoutDouble => ["me-render-pbr-2s-a2c-pipe", "me-render-pbr-skinned-2s-a2c-pipe"],
+            Self::Dithered => ["me-render-pbr-dither-pipe", "me-render-pbr-skinned-dither-pipe"],
+            Self::DitheredDouble => ["me-render-pbr-dither-2s-pipe", "me-render-pbr-skinned-dither-2s-pipe"],
             Self::Transparent => ["me-render-pbr-trans-pipe", "me-render-pbr-skinned-trans-pipe"],
             Self::Wire => ["me-render-wire-pipe", "me-render-wire-skinned-pipe"],
         };
@@ -43,8 +49,8 @@ pub(crate) struct ForwardStateOverride {
 pub(crate) struct ForwardPipelines {
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
-    variants: [[[OnceLock<DebugPipeline>; 2]; 6]; 2],
-    receiver_variants: [[[OnceLock<DebugPipeline>; 2]; 6]; 2],
+    variants: [[[OnceLock<DebugPipeline>; 2]; 8]; 2],
+    receiver_variants: [[[OnceLock<DebugPipeline>; 2]; 8]; 2],
     #[cfg(feature = "surface-shader")]
     pub(crate) surfaces: surface_shader::SurfacePipelines,
     #[cfg(feature = "surface-shader")]
@@ -124,11 +130,11 @@ impl ForwardPipelines {
             Cutout | CutoutDouble => "fs_main_a2c",
             Opaque | OpaqueDouble if msaa && receiver => "fs_opaque_msaa_receiver",
             Opaque | OpaqueDouble if msaa => "fs_opaque_msaa",
-            Opaque | OpaqueDouble if receiver => "fs_main_receiver",
+            Opaque | OpaqueDouble | Dithered | DitheredDouble if receiver => "fs_main_receiver",
             _ => "fs_main",
         };
         let default_blend = matches!(mode, Transparent | Wire).then_some(wgpu::BlendState::ALPHA_BLENDING);
-        let default_cull = matches!(mode, Opaque | Cutout).then_some(wgpu::Face::Back);
+        let default_cull = matches!(mode, Opaque | Cutout | Dithered).then_some(wgpu::Face::Back);
         let default_depth_write = mode != Transparent;
         let mut targets = vec![Some(wgpu::ColorTargetState {
             format: wgpu::TextureFormat::Rgba16Float,
@@ -179,7 +185,7 @@ fn forward_variants_compile_once_per_visible_mode_and_vertex_stream() {
     let mut created = 0;
     for msaa in [false, true] {
         if msaa && (!gpu.caps.supports_msaa_4x || gpu.caps.is_software) { continue; }
-        for mode in [Opaque, OpaqueDouble, Cutout, CutoutDouble, Transparent, Wire] {
+        for mode in [Opaque, OpaqueDouble, Cutout, CutoutDouble, Dithered, DitheredDouble, Transparent, Wire] {
             if !msaa && matches!(mode, Cutout | CutoutDouble) { continue; }
             for skinned in [false, true] {
                 let first = bank.get(&gpu, msaa, mode, skinned);

@@ -197,6 +197,8 @@ impl SceneRenderer {
                 let mut mr_model = d.metallic_roughness_model;
                 #[cfg(feature = "assets")]
                 { mr_model[3] = self.model_materials.resolve(d.mesh_id, mr_model[3]); }
+                let fade_factor = lod.map_or(0.0, |(source, _)| source.fade_factor);
+                let dither_fade = fade_factor != 0.0;
                 let obj_idx = gpu_objs.len() as u32;
                 gpu_objs.push(GpuDrawObject {
                     model: d.model.to_cols_array_2d(),
@@ -207,6 +209,7 @@ impl SceneRenderer {
                     flags: render_flags,
                     tex_extra,
                     skin_info: [skin_info[0], skin_info[1], skin_info[2], scene.receiver_layer_3d(d.entity)],
+                    lod_fade: [fade_factor, 0.0, 0.0, 0.0],
                 });
                 #[cfg(feature = "editor-gizmos")]
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
@@ -237,7 +240,11 @@ impl SceneRenderer {
                         {
                             surface_view.as_mut().filter(|_| color_visible && cast_shadows != 3).and_then(|view| {
                                 use crate::pbr_resources::ForwardMode;
-                                let mode = if transparent { ForwardMode::Transparent } else {
+                                let mode = if transparent {
+                                    ForwardMode::Transparent
+                                } else if dither_fade && !alpha_cutout {
+                                    ForwardMode::dithered(double_sided)
+                                } else {
                                     ForwardMode::opaque(double_sided, msaa_4x && alpha_cutout)
                                 };
                                 let multisampled = if transparent { transparent_msaa } else { msaa_4x };
@@ -258,6 +265,7 @@ impl SceneRenderer {
                     shadow_mask,
                     double_sided,
                     alpha_cutout,
+                    dither_fade,
                     transparent,
                     instanceable: {
                         #[cfg(feature = "assets")]
@@ -276,6 +284,7 @@ impl SceneRenderer {
                         && cast_shadows != 3
                         && !transparent
                         && !animated
+                        && !dither_fade
                         && (d.dynamic_occlusion || d.static_occlusion)
                         && let Some(b) = bounds
                         && let Some(args) = crate::passes::prefix_indirect_args(&self.mega_buffer, mesh, false, obj_idx, 1)

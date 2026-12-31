@@ -13,22 +13,27 @@ use me_ecs::{Component, Entity, ParentEntity, Query, SceneHierarchy, SceneRecord
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod fade;
+pub use fade::LodFadeMode;
+
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct LodGroup {
     pub local_center: [f32; 3],
     pub local_diameter: f32,
+    pub fade_mode: LodFadeMode,
     pub levels: Vec<LodLevel>,
 }
 
 impl Default for LodGroup {
     fn default() -> Self {
-        Self { local_center: [0.0; 3], local_diameter: 1.0, levels: [0.5, 0.25, 0.0625].map(|min_screen_height| LodLevel { min_screen_height, members: Vec::new() }).into() }
+        Self { local_center: [0.0; 3], local_diameter: 1.0, fade_mode: LodFadeMode::None, levels: [0.5, 0.25, 0.0625].map(|min_screen_height| LodLevel { min_screen_height, fade_transition_width: 0.0, members: Vec::new() }).into() }
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LodLevel {
     pub min_screen_height: f32,
+    pub fade_transition_width: f32,
     pub members: Vec<LodMemberRef>,
 }
 
@@ -136,6 +141,7 @@ pub struct LodDrawSource {
     pub effective_level: usize,
     pub coverage: Option<f64>,
     pub mesh_identity: LodMeshIdentity,
+    pub fade_factor: f32,
 }
 
 /// Camera, selection and submission candidates frozen for one target and renderer asset generation.
@@ -224,12 +230,14 @@ struct GroupCandidate {
     entity: Entity,
     stable_id: Option<u64>,
     sphere: Option<LodWorldSphere>,
+    fade_mode: LodFadeMode,
     levels: Vec<LevelCandidate>,
 }
 
 #[derive(Clone)]
 struct LevelCandidate {
     threshold: f32,
+    fade_transition_width: f32,
     members: Vec<MemberCandidate>,
 }
 
@@ -252,6 +260,7 @@ impl LodQueries<'_, '_> {
         for (entity, group, transform, record_id) in &self.groups {
             let levels = group.levels.iter().map(|level| LevelCandidate {
                 threshold: level.min_screen_height,
+                fade_transition_width: level.fade_transition_width,
                 members: level.members.iter().map(|&member| MemberCandidate {
                     stable_id: member.stable_id(),
                     state: self.member_state(entity, member, hierarchy, &mut out.owned),
@@ -261,6 +270,7 @@ impl LodQueries<'_, '_> {
                 entity,
                 stable_id: record_id.map(|id| id.0),
                 sphere: transform.and_then(|transform| world_sphere(group, crate::display_transform(display, entity, transform).to_mat4())),
+                fade_mode: group.fade_mode,
                 levels,
             });
         }
@@ -423,33 +433,22 @@ pub(crate) fn plan_view(
             let Some(draw) = candidates.get(&entity) else { return Some(LodMemberIssueKind::FilteredByView); };
             mesh_issue(draw)
         });
-        if let Some(level) = selection.effective_level {
-            let sphere_visible = selection.color_visible.unwrap_or(true);
-            for member in &group.levels[level].members {
-                let entity = member.state.expect("usable level owns every member");
-                // A deformed mesh can extend past the authored reference sphere.
-                #[cfg(all(feature = "anim", feature = "assets"))]
-                let visible = sphere_visible || candidates[&entity].skin.is_some_and(|skin| skin.status() == SkinPaletteStatus::Skinned);
-                #[cfg(not(all(feature = "anim", feature = "assets")))]
-                let visible = sphere_visible;
-                if !sphere_visible && visible { selection.color_visible = Some(true); }
-                selected.insert(entity, (plan.selections.len(), member.stable_id, visible));
-            }
-        }
+        fade::collect_group_draws(group, plan.selections.len(), &mut selection, &candidates, &mut selected);
         plan.selections.push(selection);
     }
     if plan.is_suspended() { return plan; }
 
     let mut identities = HashMap::new();
     for &draw in &scene.draws {
-        if let Some(&(index, member_stable_id, visible)) = selected.get(&draw.entity) {
-            let selection = &plan.selections[index];
+        if let Some(member) = selected.get(&draw.entity) {
+            let selection = &plan.selections[member.selection_index];
             let source = LodDrawSource {
-                group_stable_id: selection.group_stable_id, member_stable_id, requested_level: selection.requested_level,
-                effective_level: selection.effective_level.expect("selected member has an effective level"), coverage: selection.coverage,
+                group_stable_id: selection.group_stable_id, member_stable_id: member.member_stable_id, requested_level: selection.requested_level,
+                effective_level: member.effective_level, coverage: selection.coverage,
                 mesh_identity: *identities.entry(draw.mesh_id).or_insert_with(|| mesh_identity(draw.mesh_id)),
+                fade_factor: member.fade_factor,
             };
-            plan.sources.insert(draw.entity, (source, visible));
+            plan.sources.insert(draw.entity, (source, member.visible));
         } else if scene.lod_groups.owns(draw.entity) {
             continue;
         }
@@ -666,13 +665,13 @@ mod tests {
         world.entity_mut(inactive).insert((ParentEntity(root), SceneActive(false)));
         world.entity_mut(child).insert(ParentEntity(root));
         let reference = |entity, stable_id| LodMemberRef::Resolved { entity, stable_id };
-        let level = |min_screen_height, members| LodLevel { min_screen_height, members };
-        world.entity_mut(root).insert(LodGroup { local_center: [0.0, 0.0, -1.0], local_diameter: 2.0, levels: vec![
+        let level = |min_screen_height, members| LodLevel { min_screen_height, fade_transition_width: 0.0, members };
+        world.entity_mut(root).insert(LodGroup { local_center: [0.0, 0.0, -1.0], local_diameter: 2.0, fade_mode: LodFadeMode::None, levels: vec![
             level(0.5, vec![reference(child, 3)]),
             level(0.25, vec![reference(child, 3), reference(nested_child, 4), reference(nested, 2), reference(root, 1), reference(skinned, 5),
                 reference(unrelated, 6), reference(unrelated, 999), LodMemberRef::Missing(99), reference(muted, 7), reference(inactive, 8)]),
         ] });
-        world.entity_mut(nested).insert(LodGroup { local_center: [0.0, 0.0, -1.0], local_diameter: 2.0, levels: vec![level(0.5, vec![reference(nested_child, 4)])] });
+        world.entity_mut(nested).insert(LodGroup { local_center: [0.0, 0.0, -1.0], local_diameter: 2.0, fade_mode: LodFadeMode::None, levels: vec![level(0.5, vec![reference(nested_child, 4)])] });
         let lod_groups = world.run_system_once(extract).unwrap();
         let draw = ExtractedScene::material_preview(None, 1.0).draws[0];
         let draws = [root, nested, child, nested_child, skinned, unrelated].map(|entity| ExtractedMeshDraw { entity, ..draw }).into();

@@ -10,6 +10,7 @@ struct GpuDrawObject {
     flags: vec4<f32>,
     tex_extra: vec4<f32>, // x=orm_layer, y=emissive_layer, z=alpha_cutoff, w=double_sided
     skin_info: vec4<u32>,
+    lod_fade: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> shadow_u: ShadowPassUniform;
@@ -66,6 +67,14 @@ fn fs_shadow(in: ShadowVsOut) {
     // Derivatives must be evaluated before the material-dependent alpha branch.
     let uv_dx = dpdx(in.uv);
     let uv_dy = dpdy(in.uv);
+    let fade = obj.lod_fade.x;
+    if (fade != 0.0) {
+        let p = vec2<u32>(in.clip_pos.xy) & vec2<u32>(3u);
+        let q = p.x ^ p.y;
+        let b = ((q & 1u) << 3u) | ((p.y & 1u) << 2u) | (q & 2u) | (p.y >> 1u);
+        let thr = (f32(b) + 0.5) * 0.0625;
+        if ((fade > 0.0 && thr >= fade) || (fade < 0.0 && thr < -fade)) { discard; }
+    }
     if (cutoff > 0.001) {
         let albedo_layer = i32(obj.mr_model.w + 0.5);
         let alpha = obj.base_color.a * textureSampleGrad(albedo_array, mat_sampler, in.uv, albedo_layer, uv_dx, uv_dy).a;
