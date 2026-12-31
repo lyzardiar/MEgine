@@ -5,7 +5,7 @@ use me_app::App;
 use me_audio::{AudioClipRef, AudioEngine, MixerCurve, MixerGroupRef, VoiceParams};
 use me_project::audio_mixer::{MixerGroupId, SceneLoadMixerPolicy};
 use winit::keyboard::KeyCode;
-use crate::{audio_mixer_compressor as compressor, audio_mixer_echo as echo, audio_mixer_low_pass as low_pass, audio_mixer_reverb as reverb};
+use crate::{audio_mixer_compressor as compressor, audio_mixer_echo as echo, audio_mixer_low_pass as low_pass, audio_mixer_processing as processing, audio_mixer_reverb as reverb};
 
 pub(crate) fn leave_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if state.active_modal != ActiveModal::AudioMixerLeave { return false; }
@@ -80,8 +80,10 @@ pub(super) fn mode_changed(state: &mut EditorState, playing: bool) {
     let mix = &mut state.mixer;
     mix.reload_confirm = false;
     mix.snapshot_preview = None;
+    if mix.menu.as_deref() == Some(processing::SOURCE_MENU) { mix.menu = None; }
     mix.clear_insert_drafts();
     if mix.focus.as_deref().is_some_and(|id| id.starts_with("MixerReverb")
+        || id.starts_with(processing::PREFIX) && (!mix.writable() || playing)
         || id.starts_with("MixerCompressor") && (!mix.writable() || playing && matches!(id, compressor::ADD | compressor::REMOVE))
         || id.starts_with("MixerLowPass") && (!mix.writable() || playing && matches!(id, low_pass::ADD | low_pass::REMOVE))
         || id.starts_with("MixerEcho") && (!mix.writable() || playing && matches!(id, echo::ADD | echo::REMOVE))) {
@@ -125,9 +127,9 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     let author_action = matches!(name, "MixerUndo" | "MixerRedo" | "Btn_SaveAudioMixer" | "Btn_CreateAudioMixer");
     if state.is_playing && author_action { return true; }
     if state.mixer.compressor_input.dragging() { compressor::finish_drag(&mut state.mixer, app, state.is_playing, true); }
-    if state.mixer.focus.as_deref() == Some(name) && state.mixer.compressor_input.editing() { return true; }
+    if state.mixer.focus.as_deref() == Some(name) && (state.mixer.compressor_input.editing() || state.mixer.processing_draft.is_some()) { return true; }
     state.mixer.clear_insert_drafts();
-    if compressor::command(name, state, app) || echo::command(name, state, app) || low_pass::command(name, state, app) || reverb::command(name, state, app) { return true; }
+    if compressor::command(name, state, app) || echo::command(name, state, app) || low_pass::command(name, state, app) || reverb::command(name, state, app) || processing::command(name, state, app) { return true; }
     low_pass::finish_drag(&mut state.mixer, app, false);
     if state.mixer.writable() || !author_action { state.mixer.focus = Some(name.into()); }
     let result = apply(name, state, app);
@@ -404,7 +406,7 @@ pub(super) fn key_with_clipboard(input: EditorKeyInput<'_>, ctrl: bool, shift: b
             }
             return true;
         }
-        if state.mixer.compressor_input.editing() && matches!(input.code, Some(KeyCode::KeyZ | KeyCode::KeyY)) { return true; }
+        if (state.mixer.compressor_input.editing() || state.mixer.processing_draft.is_some()) && matches!(input.code, Some(KeyCode::KeyZ | KeyCode::KeyY)) { return true; }
         let name = match input.code {
             Some(KeyCode::KeyZ) => if shift { "MixerRedo" } else { "MixerUndo" }, Some(KeyCode::KeyY) => "MixerRedo", Some(KeyCode::KeyS) => "Btn_SaveAudioMixer",
             _ => return false,
@@ -413,7 +415,7 @@ pub(super) fn key_with_clipboard(input: EditorKeyInput<'_>, ctrl: bool, shift: b
         return true;
     }
     if input.code == Some(KeyCode::Escape) && compressor::finish_drag(&mut state.mixer, app, state.is_playing, true) { return true; }
-    if compressor::key(&input, state, app) || echo::key(&input, state, app) || low_pass::key(&input, state, app) || reverb::key(&input, state, app) { return true; }
+    if compressor::key(&input, state, app) || echo::key(&input, state, app) || low_pass::key(&input, state, app) || reverb::key(&input, state, app) || processing::key(&input, state, app) { return true; }
     if let Some((_, draft)) = &mut state.mixer.draft {
         match input.code {
             Some(KeyCode::Escape) => state.mixer.draft = None,
@@ -428,6 +430,7 @@ pub(super) fn key_with_clipboard(input: EditorKeyInput<'_>, ctrl: bool, shift: b
             state.mixer.focus = match state.mixer.menu.take().as_deref() {
                 Some("route") => Some(format!("Btn_MixerRouteOut_{}", state.mixer.group.0)),
                 Some("snapshots" | "snapshot_tools") => Some("MixerSnapshotPick".into()),
+                Some(processing::SOURCE_MENU) => Some(processing::SOURCE.into()),
                 _ => state.mixer.focus.take(),
             };
             state.mixer.reveal_focus = true;
@@ -441,6 +444,7 @@ pub(super) fn key_with_clipboard(input: EditorKeyInput<'_>, ctrl: bool, shift: b
             let order = state.mixer.focus_order.borrow();
             let stops: Vec<_> = order.iter().filter(|id| match state.mixer.menu.as_deref() {
                 Some("route") => id.starts_with("MixerParent_"),
+                Some(processing::SOURCE_MENU) => id.starts_with(processing::SOURCE_ITEM) || id.as_str() == processing::SOURCE,
                 Some("snapshots") => id.starts_with("MixerSelectSnap_") || id.starts_with("Btn_MixerPreviewSnap_")
                     || matches!(id.as_str(), "Btn_MixerAddSnapshot" | "MixerSnapshotTools"),
                 _ => true,

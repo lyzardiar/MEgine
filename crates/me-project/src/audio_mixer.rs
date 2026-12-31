@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{ErrorKind, Write}, path::{Path, PathBuf}};
 
 pub const PROJECT_AUDIO_MIXER_REL_PATH: &str = "ProjectSettings/AudioMixer.ron";
-pub const AUDIO_MIXER_SCHEMA_VERSION: u32 = 5;
+pub const AUDIO_MIXER_SCHEMA_VERSION: u32 = 6;
 pub const MAX_MIXER_DEPTH: usize = 8;
 pub const MAX_MIXER_GROUPS: usize = 64;
 pub const MAX_MIXER_SNAPSHOTS: usize = 64;
@@ -82,7 +82,111 @@ pub struct MixerGroupDef {
     pub echo: Option<MixerEchoDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compressor: Option<MixerCompressorDef>,
+    #[serde(default, skip_serializing_if = "MixerProcessingDef::is_empty")]
+    pub processing: MixerProcessingDef,
 }
+
+/// Optional inserts shared by the group's snapshots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixerProcessingDef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high_pass: Option<MixerFilterDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band_pass: Option<MixerFilterDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eq: Option<MixerEqDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ducking: Option<MixerDuckingDef>,
+}
+
+impl MixerProcessingDef {
+    pub fn is_empty(&self) -> bool { *self == Self::default() }
+
+    fn is_valid(self) -> bool {
+        self.high_pass.is_none_or(MixerFilterDef::is_valid) && self.band_pass.is_none_or(MixerFilterDef::is_valid)
+            && self.eq.is_none_or(|eq| eq.bands.into_iter().all(MixerEqBand::is_valid))
+            && self.ducking.is_none_or(MixerDuckingDef::is_valid)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixerFilterDef {
+    pub frequency_hz: f32,
+    pub q: f32,
+    #[serde(default)]
+    pub bypass: bool,
+}
+
+impl Default for MixerFilterDef {
+    fn default() -> Self { Self { frequency_hz: 1_000.0, q: std::f32::consts::FRAC_1_SQRT_2, bypass: false } }
+}
+
+impl MixerFilterDef {
+    pub const FREQUENCY_HZ: (f32, f32) = (20.0, 20_000.0);
+    pub const Q: (f32, f32) = (0.1, 20.0);
+
+    fn is_valid(self) -> bool { in_range(self.frequency_hz, Self::FREQUENCY_HZ) && in_range(self.q, Self::Q) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixerEqBand {
+    pub frequency_hz: f32,
+    pub q: f32,
+    pub gain_db: f32,
+}
+
+impl MixerEqBand {
+    pub const GAIN_DB: (f32, f32) = (-24.0, 24.0);
+
+    fn is_valid(self) -> bool {
+        in_range(self.frequency_hz, MixerFilterDef::FREQUENCY_HZ) && in_range(self.q, MixerFilterDef::Q) && in_range(self.gain_db, Self::GAIN_DB)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixerEqDef {
+    pub bands: [MixerEqBand; 3],
+    #[serde(default)]
+    pub bypass: bool,
+}
+
+impl Default for MixerEqDef {
+    fn default() -> Self {
+        Self { bands: [120.0, 1_000.0, 8_000.0].map(|frequency_hz| MixerEqBand { frequency_hz, q: 1.0, gain_db: 0.0 }), bypass: false }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixerDuckingDef {
+    pub source: MixerGroupId,
+    pub threshold_db: f32,
+    pub reduction_db: f32,
+    pub attack_ms: f32,
+    pub release_ms: f32,
+    #[serde(default)]
+    pub bypass: bool,
+}
+
+impl MixerDuckingDef {
+    pub const THRESHOLD_DB: (f32, f32) = (-80.0, 0.0);
+    pub const REDUCTION_DB: (f32, f32) = (0.0, 40.0);
+    pub const ATTACK_MS: (f32, f32) = (0.1, 200.0);
+    pub const RELEASE_MS: (f32, f32) = (1.0, 2_000.0);
+
+    pub fn new(source: MixerGroupId) -> Self { Self { source, threshold_db: -24.0, reduction_db: 12.0, attack_ms: 5.0, release_ms: 150.0, bypass: false } }
+
+    fn is_valid(self) -> bool {
+        in_range(self.threshold_db, Self::THRESHOLD_DB) && in_range(self.reduction_db, Self::REDUCTION_DB)
+            && in_range(self.attack_ms, Self::ATTACK_MS) && in_range(self.release_ms, Self::RELEASE_MS)
+    }
+}
+
+fn in_range(value: f32, (min, max): (f32, f32)) -> bool { (min..=max).contains(&value) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -200,7 +304,7 @@ impl AudioMixerLoadState {
 impl AudioMixerAsset {
     pub fn builtin_default() -> Self {
         let groups = BUILTIN_GROUPS.into_iter().map(|(id, name)| MixerGroupDef {
-            id, name: name.into(), output: (id != MixerGroupId::MASTER).then_some(MixerGroupId::MASTER), volume: 1.0, muted: false, reverb: None, low_pass: None, compressor: None, echo: None,
+            id, name: name.into(), output: (id != MixerGroupId::MASTER).then_some(MixerGroupId::MASTER), volume: 1.0, muted: false, reverb: None, low_pass: None, compressor: None, echo: None, processing: MixerProcessingDef::default(),
         }).collect();
         let snapshots = vec![MixerSnapshotDef { id: MixerSnapshotId::DEFAULT, name: "Default".into(), overrides: BTreeMap::new() }];
         Self { schema_version: AUDIO_MIXER_SCHEMA_VERSION, default_snapshot: MixerSnapshotId::DEFAULT, scene_load_policy: SceneLoadMixerPolicy::default(), groups, snapshots }
@@ -352,7 +456,7 @@ fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Opti
     let text = text.trim_start_matches('\u{feff}');
     let invalid = |error| (None, ProjectError::at("InvalidAudioMixerRon", path, error));
     let probe: SchemaProbe = ron::from_str(text).map_err(invalid)?;
-    if !matches!(probe.schema_version, 1..=4 | AUDIO_MIXER_SCHEMA_VERSION) {
+    if !matches!(probe.schema_version, 1..=AUDIO_MIXER_SCHEMA_VERSION) {
         let newer = (probe.schema_version > AUDIO_MIXER_SCHEMA_VERSION).then_some(probe.schema_version);
         return Err((newer, ProjectError::at("UnsupportedAudioMixerSchema", path, probe.schema_version)));
     }
@@ -372,6 +476,8 @@ fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Opti
             echo: bool,
             #[serde(default, deserialize_with = "field_present")]
             compressor: bool,
+            #[serde(default, deserialize_with = "field_present")]
+            processing: bool,
         }
         fn field_present<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<bool, D::Error> {
             serde::de::IgnoredAny::deserialize(value).map(|_| true)
@@ -386,8 +492,11 @@ fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Opti
         if probe.schema_version < 4 && legacy.groups.iter().any(|group| group.echo) {
             return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "echo requires audio mixer schema version 4")));
         }
-        if legacy.groups.iter().any(|group| group.compressor) {
+        if probe.schema_version < 5 && legacy.groups.iter().any(|group| group.compressor) {
             return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "compressor requires audio mixer schema version 5")));
+        }
+        if legacy.groups.iter().any(|group| group.processing) {
+            return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "processing requires audio mixer schema version 6")));
         }
     }
     let mut asset: AudioMixerAsset = ron::from_str(text).map_err(invalid)?;
@@ -433,6 +542,11 @@ fn validate_graph(asset: &AudioMixerAsset) -> Result<BTreeMap<MixerGroupId, usiz
     check_groups(groups, "InvalidMixerEchoWet", |group| group.echo.is_some_and(|echo| !(0.0..=1.0).contains(&echo.wet)))?;
     check_groups(groups, "InvalidMixerMasterCompressor", |group| group.id == MixerGroupId::MASTER && group.compressor.is_some())?;
     check_groups(groups, "InvalidMixerCompressor", |group| group.compressor.is_some_and(|compressor| !compressor.is_valid()))?;
+    check_groups(groups, "InvalidMixerMasterProcessing", |group| group.id == MixerGroupId::MASTER && !group.processing.is_empty())?;
+    check_groups(groups, "InvalidMixerProcessing", |group| !group.processing.is_valid())?;
+    check_groups(groups, "InvalidMixerDuckingSource", |group| group.processing.ducking.is_some_and(|ducking| {
+        ducking.source == group.id || ducking.source == MixerGroupId::MASTER || !parents.contains_key(&ducking.source)
+    }))?;
     check_groups(groups, "MixerSelfLoop", |group| group.output == Some(group.id))?;
     check_groups(groups, "DanglingOutputTarget", |group| group.output.is_some_and(|id| !parents.contains_key(&id)))?;
 

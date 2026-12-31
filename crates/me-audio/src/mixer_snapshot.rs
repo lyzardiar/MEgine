@@ -1,6 +1,6 @@
-use crate::{AudioEngine, AudioError, BusState, MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, MOCK_SAMPLE_RATE, mixer_compressor::GroupCompressor, mixer_echo::GroupEcho, mixer_graph::RenderGate, mixer_insert::InsertBoundary, mixer_low_pass::GroupLowPass, mixer_reverb::GroupReverb, sanitize_gain};
+use crate::{AudioEngine, AudioError, BusState, MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, MixerSnapshotId, MOCK_SAMPLE_RATE, mixer_compressor::GroupCompressor, mixer_echo::GroupEcho, mixer_graph::RenderGate, mixer_insert::InsertBoundary, mixer_low_pass::GroupLowPass, mixer_processing::{GroupDucking, GroupFilters, SidechainTap}, mixer_reverb::GroupReverb, sanitize_gain};
 use kira::{Frame, command::CommandReader, effect::{Effect, EffectBuilder}, info::Info};
-use me_project::audio_mixer::{AudioMixerAsset, MAX_MIXER_GROUPS};
+use me_project::audio_mixer::{AudioMixerAsset, MAX_MIXER_GROUPS, MixerProcessingDef};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}}};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -213,13 +213,23 @@ impl RenderControl {
     }
 }
 
-pub(crate) struct RenderMix([Fader; MAX_MIXER_GROUPS]);
+pub(crate) struct RenderMix {
+    faders: [Fader; MAX_MIXER_GROUPS],
+    taps: [Option<Box<SidechainTap>>; MAX_MIXER_GROUPS],
+}
 
 impl RenderMix {
-    pub fn new(states: &[BusState; MAX_MIXER_GROUPS]) -> Arc<Mutex<Self>> { Arc::new(Mutex::new(Self(states.map(Fader::new)))) }
+    pub fn new(states: &[BusState; MAX_MIXER_GROUPS], asset: &AudioMixerAsset) -> Arc<Mutex<Self>> {
+        let mut taps = std::array::from_fn(|_| None);
+        for duck in asset.groups.iter().filter_map(|group| group.processing.ducking).filter(|duck| !duck.bypass && duck.reduction_db != 0.0) {
+            let slot = asset.groups.iter().position(|group| group.id == duck.source).expect("validated sidechain source");
+            taps[slot].get_or_insert_with(Box::default);
+        }
+        Arc::new(Mutex::new(Self { faders: states.map(Fader::new), taps }))
+    }
 
     fn transitioning(&self) -> u64 {
-        self.0.iter().enumerate().fold(0, |bits, (index, fader)| {
+        self.faders.iter().enumerate().fold(0, |bits, (index, fader)| {
             if fader.snapshot && !fader.snapshot_time.done() { bits | (1 << index) } else { bits }
         })
     }
@@ -236,11 +246,13 @@ pub(crate) struct LinearGainEffect {
     pub reverb: Option<(MixerReverbDef, u64)>,
     pub compressor: Option<(MixerCompressorDef, u64)>,
     pub echo: Option<(MixerEchoDef, u64)>,
+    pub processing: MixerProcessingDef,
+    pub duck_source: Option<usize>,
 }
 
 impl EffectBuilder for LinearGainEffect {
     type Handle = ();
-    fn build(self) -> (Box<dyn Effect>, ()) { (Box::new(TrackEffect { gain: self, low_pass: None, reverb: None, compressor: None, echo: None }), ()) }
+    fn build(self) -> (Box<dyn Effect>, ()) { (Box::new(TrackEffect { gain: self, low_pass: None, reverb: None, compressor: None, echo: None, filters: None, ducking: None }), ()) }
 }
 
 struct TrackEffect {
@@ -249,6 +261,19 @@ struct TrackEffect {
     reverb: Option<GroupReverb>,
     compressor: Option<GroupCompressor>,
     echo: Option<GroupEcho>,
+    filters: Option<GroupFilters>,
+    ducking: Option<GroupDucking>,
+}
+
+impl TrackEffect {
+    fn change_processing_rate(&mut self, sample_rate: u32) {
+        let settings = self.gain.processing;
+        if settings.high_pass.is_some_and(|filter| !filter.bypass) || settings.band_pass.is_some_and(|filter| !filter.bypass)
+            || settings.eq.is_some_and(|eq| !eq.bypass && eq.bands.iter().any(|band| band.gain_db != 0.0)) {
+            self.filters = Some(GroupFilters::new(settings, sample_rate));
+        }
+        self.ducking = settings.ducking.filter(|duck| !duck.bypass && duck.reduction_db != 0.0).map(|settings| GroupDucking::new(settings, sample_rate));
+    }
 }
 
 impl Effect for TrackEffect {
@@ -257,6 +282,7 @@ impl Effect for TrackEffect {
         self.reverb = self.gain.reverb.map(|(target, serial)| GroupReverb::new(target, serial, sample_rate));
         self.compressor = self.gain.compressor.map(|(target, serial)| GroupCompressor::new(target, serial, sample_rate));
         self.echo = self.gain.echo.map(|(target, serial)| GroupEcho::new(target, serial, sample_rate));
+        self.change_processing_rate(sample_rate);
     }
 
     fn on_change_sample_rate(&mut self, sample_rate: u32) {
@@ -264,6 +290,7 @@ impl Effect for TrackEffect {
         if let Some(reverb) = &mut self.reverb { reverb.change_sample_rate(sample_rate); }
         if let Some(compressor) = &mut self.compressor { compressor.change_sample_rate(sample_rate); }
         if let Some(echo) = &mut self.echo { echo.change_sample_rate(sample_rate); }
+        self.change_processing_rate(sample_rate);
     }
 
     fn on_start_processing(&mut self) {
@@ -276,7 +303,7 @@ impl Effect for TrackEffect {
         control.latched_insert_scene.store(control.insert_scene.load(Acquire), Relaxed);
         control.latched_insert_session.store(control.insert_session.load(Acquire), Relaxed);
         if let Ok(mut render) = render.try_lock() && let Some(batch) = reader.read() {
-            for (index, (fader, command)) in render.0.iter_mut().zip(batch).enumerate() {
+            for (index, (fader, command)) in render.faders.iter_mut().zip(batch).enumerate() {
                 fader.apply(command);
                 control.publish(index, *fader);
             }
@@ -285,15 +312,17 @@ impl Effect for TrackEffect {
     }
 
     fn process(&mut self, frames: &mut [Frame], dt: f64, _: &Info) {
-        let LinearGainEffect { gate, render, control, index, scene_gate, reader, .. } = &self.gain;
+        let LinearGainEffect { gate, render, control, index, scene_gate, reader, duck_source, .. } = &self.gain;
         let Some(_rendering) = gate.enter_rendering() else { frames.fill(Frame::ZERO); return; };
         if let Some(index) = *index {
             let Ok(mut render) = render.try_lock() else { frames.fill(Frame::ZERO); return; };
             let advancing = control.active_frames(frames.len(), dt);
             let step = dt * f64::from(MOCK_SAMPLE_RATE);
-            let fader = &mut render.0[index];
-            if self.low_pass.is_some() || self.reverb.is_some() || self.compressor.is_some() || self.echo.is_some() {
-                let boundary = InsertBoundary { scene: control.latched_insert_scene.load(Relaxed), solo: control.latched_solo.load(Relaxed), session: control.latched_insert_session.load(Relaxed) };
+            let RenderMix { faders, taps } = &mut *render;
+            let fader = &mut faders[index];
+            let boundary = InsertBoundary { scene: control.latched_insert_scene.load(Relaxed), solo: control.latched_solo.load(Relaxed), session: control.latched_insert_session.load(Relaxed) };
+            if self.low_pass.is_some() || self.reverb.is_some() || self.compressor.is_some() || self.echo.is_some() || self.filters.is_some() {
+                if let Some(filters) = &mut self.filters { filters.process(frames, advancing, boundary); }
                 if let Some(low_pass) = &mut self.low_pass { low_pass.process(frames, advancing, boundary, fader.low_pass); }
                 if let Some(reverb) = &mut self.reverb { reverb.process(frames, advancing, boundary, fader.reverb); }
                 if let Some(echo) = &mut self.echo { echo.process(frames, advancing, boundary, fader.echo); }
@@ -306,6 +335,15 @@ impl Effect for TrackEffect {
                 if offset < advancing {
                     fader.gain.advance(step);
                     fader.volume.advance(step);
+                }
+            }
+            if advancing != 0 && (taps[index].is_some() || self.ducking.is_some()) {
+                let clock = control.clock.load(Relaxed);
+                let active = &mut frames[..advancing];
+                // A group keys other groups with its post-fader, pre-ducking signal.
+                if let Some(tap) = &mut taps[index] && !control.latched_editor_mute.load(Relaxed) { tap.write(clock, active, boundary); }
+                if let Some(ducking) = &mut self.ducking && let Some(source) = duck_source && let Some(key) = &taps[*source] {
+                    ducking.process(active, key, clock, boundary);
                 }
             }
             fader.snapshot_time.advance(step * advancing as f64);

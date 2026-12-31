@@ -43,6 +43,7 @@ pub(crate) struct MixerEditor {
     pub compressor_input: crate::audio_mixer_compressor::Input,
     pub reverb_input: crate::audio_mixer_reverb::Input,
     pub low_pass_input: crate::audio_mixer_low_pass::Input,
+    pub(super) processing_draft: Option<crate::audio_mixer_number::Draft>,
     pub echo_input: crate::audio_mixer_echo::Input,
     pub selected: MixerSnapshotId,
     pub group: MixerGroupId,
@@ -77,7 +78,7 @@ impl MixerEditor {
             group: MixerGroupId::MASTER, solo: Default::default(), duration: 2, curve: 0, snapshot_preview: None,
             audition: 0, audition_voice: None, menu: None,
             draft: None, reload_confirm: false, notice: None, leave: None, focus: None, reveal_focus: false, focus_order: Default::default(), reverb_input: Default::default(),
-            low_pass_input: Default::default(), compressor_input: Default::default(), echo_input: Default::default(),
+            low_pass_input: Default::default(), compressor_input: Default::default(), echo_input: Default::default(), processing_draft: None,
         }
     }
 
@@ -111,6 +112,7 @@ impl MixerEditor {
         self.reverb_input.clear_draft();
         self.low_pass_input.clear_draft();
         self.echo_input.clear_draft();
+        self.processing_draft = None;
     }
 
     pub(super) fn focus_control(&mut self, id: &str) {
@@ -229,7 +231,7 @@ impl MixerEditor {
         if let Some(reason) = self.add_reason(parent) { return Err(reason.into()); }
         let id = MixerGroupId::new_v4().map_err(|error| error.to_string())?;
         let name = unique_name("New Group", |name| self.asset.groups.iter().any(|group| group.output == Some(parent) && group.name.eq_ignore_ascii_case(name)));
-        let changed = self.edit(|asset| asset.groups.push(MixerGroupDef { id, name, output: Some(parent), volume: 1.0, muted: false, low_pass: None, reverb: None, compressor: None, echo: None }))?;
+        let changed = self.edit(|asset| asset.groups.push(MixerGroupDef { id, name, output: Some(parent), volume: 1.0, muted: false, low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default() }))?;
         if changed { self.group = id; }
         Ok(changed)
     }
@@ -254,7 +256,10 @@ impl MixerEditor {
         let Some(parent) = self.group(group).and_then(|group| group.output) else { return Ok(false); };
         self.edit(|asset| {
             asset.groups.retain(|item| item.id != group);
-            for item in &mut asset.groups { if item.output == Some(group) { item.output = Some(parent); } }
+            for item in &mut asset.groups {
+                if item.output == Some(group) { item.output = Some(parent); }
+                if item.processing.ducking.is_some_and(|duck| duck.source == group) { item.processing.ducking = None; }
+            }
             for snap in &mut asset.snapshots { snap.overrides.remove(&group); }
         })
     }

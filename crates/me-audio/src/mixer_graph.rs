@@ -103,14 +103,18 @@ fn tracks<B: Backend>(
         let echo = asset.groups[slot].echo.map(|target| (target, commands[slot].echo.map_or(0, |(serial, _)| serial)));
         let compressor = asset.groups[slot].compressor.map(|target| (target, commands[slot].compressor.map_or(0, |(serial, _)| serial)));
         let builder = TrackBuilder::new().sound_capacity(128).sub_track_capacity(children)
-            .with_effect(LinearGainEffect { gate: gate.clone(), render: render.clone(), control: control.clone(), index: Some(slot), scene_gate: parent == MixerGroupId::MASTER, reader: None, low_pass, reverb, compressor, echo });
+            .with_effect(LinearGainEffect {
+                gate: gate.clone(), render: render.clone(), control: control.clone(), index: Some(slot), scene_gate: parent == MixerGroupId::MASTER,
+                reader: None, low_pass, reverb, compressor, echo, processing: asset.groups[slot].processing,
+                duck_source: asset.groups[slot].processing.ducking.map(|duck| slots[&duck.source]),
+            });
         let track = if parent == MixerGroupId::MASTER { manager.add_sub_track(builder) } else { tracks.get_mut(&parent).unwrap().add_sub_track(builder) };
         tracks.insert(id, track.expect("validated mixer track capacity"));
     }
     // Master-direct scene voices sum after the built-in buses, as in the
     // legacy mixer. The main track also receives previews, outside the scene gate.
     let scene = manager.add_sub_track(TrackBuilder::new().sound_capacity(128).sub_track_capacity(0)
-        .with_effect(LinearGainEffect { gate: gate.clone(), render: render.clone(), control: control.clone(), index: None, scene_gate: true, reader: None, low_pass: None, reverb: None, compressor: None, echo: None }))
+        .with_effect(LinearGainEffect { gate: gate.clone(), render: render.clone(), control: control.clone(), index: None, scene_gate: true, reader: None, low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default(), duck_source: None }))
         .expect("Master direct scene track capacity");
     (scene, tracks)
 }
@@ -121,11 +125,11 @@ impl Mixer {
         let snapshot = resume.map_or_else(|| asset.snapshots.iter().position(|snapshot| snapshot.id == asset.default_snapshot).unwrap(), |old| old.snapshot);
         let states = snapshot_states(&asset, snapshot);
         let render_gate = Arc::new(RenderGate::default());
-        let render = resume.map_or_else(|| RenderMix::new(&states), |old| old.render.clone());
+        let render = resume.map_or_else(|| RenderMix::new(&states, &asset), |old| old.render.clone());
         let control = resume.map_or_else(|| RenderControl::new(&states, editor_mute), |old| old.control.clone());
         let (writer, reader) = command_writer_and_reader();
         let commands = resume.map_or([GroupCommand::default(); MAX_MIXER_GROUPS], |old| old.commands);
-        let effect = LinearGainEffect { gate: render_gate.clone(), render: render.clone(), control: control.clone(), index: Some(slots[&MixerGroupId::MASTER]), scene_gate: false, reader: Some(reader), low_pass: None, reverb: None, compressor: None, echo: None };
+        let effect = LinearGainEffect { gate: render_gate.clone(), render: render.clone(), control: control.clone(), index: Some(slots[&MixerGroupId::MASTER]), scene_gate: false, reader: Some(reader), low_pass: None, reverb: None, compressor: None, echo: None, processing: Default::default(), duck_source: None };
         let (scene, tracks, output) = if status == AudioDeviceStatus::Hardware {
             let mut manager = Box::new(AudioManager::<CpalBackend>::new(settings(Default::default(), effect)).map_err(|e| e.to_string())?);
             let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render_gate, &render, &control, &commands);
@@ -149,6 +153,7 @@ impl Mixer {
     pub fn retire_renderer(&self) {
         self.render_gate.set_state(RenderState::Inactive);
         // Discard any partial block cached at the previous device's frame size.
+        self.control.clear_insert_history();
         self.control.clock.fetch_add(1, Relaxed);
     }
 

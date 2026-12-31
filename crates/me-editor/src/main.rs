@@ -15,6 +15,7 @@ mod audio_mixer_compressor;
 mod audio_mixer_low_pass;
 mod audio_mixer_number;
 mod audio_mixer_panel;
+mod audio_mixer_processing;
 mod audio_mixer_reverb;
 mod inspector_audio_routing;
 mod headless_audio_mixer;
