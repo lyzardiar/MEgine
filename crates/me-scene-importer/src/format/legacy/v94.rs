@@ -1,6 +1,6 @@
 //! Frozen MSCENE94 through MSCENE99 scene layouts.
 
-use super::animator::SerializedAnimatorControllerV98;
+use super::animator::{SerializedAnimatorControllerV98, SerializedAnimatorControllerV99};
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use super::v73::archive_scene;
@@ -262,11 +262,17 @@ archive_v94_layout!(98, EntityV98, SceneV98, ArchivedSceneV98, decode_bin_v98, p
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
         rig_3d: Option<me_scene::SerializedRig3D>]
     row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
-archive_v94_layout!(99, EntityV99, SceneV99, ArchivedSceneV99, decode_bin_v99, preview_v99, SerializedAnimatorController,
+archive_v94_layout!(99, EntityV99, SceneV99, ArchivedSceneV99, decode_bin_v99, preview_v99, SerializedAnimatorControllerV99,
     SerializedParticleSystem3D, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
         rig_3d: Option<me_scene::SerializedRig3D>]
+    row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
+archive_v94_layout!(100, EntityV100, SceneV100, ArchivedSceneV100, decode_bin_v100, preview_v100, SerializedAnimatorControllerV99,
+    SerializedParticleSystem3D, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
+    [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
+        mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
+        rig_3d: Option<me_scene::SerializedRig3D>, navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>]
     row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
 
 #[cfg(test)]

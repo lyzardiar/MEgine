@@ -395,6 +395,18 @@ fn old_asset_and_layer_ron_round_trip_and_validation() {
     assert_eq!(round_trip, full);
     assert!(validate_layers_3d(&legacy, &[full.clone()]).is_ok());
 
+    // Old single-layer AnimatorController RON loads with empty layers_3d and omits it when re-saved.
+    assert!(legacy.layers_3d.is_empty());
+    assert!(!encoded.contains("layers_3d"));
+    let mut multi = legacy.clone();
+    multi.layers_3d = vec![full.clone()];
+    multi.validate_asset().unwrap();
+    let multi_ron = ron::to_string(&multi).unwrap();
+    assert!(multi_ron.contains("layers_3d"));
+    let multi_decoded: AnimatorController = ron::from_str(&multi_ron).unwrap();
+    assert_eq!(multi_decoded, multi);
+    assert!(legacy::encode_controller_bin(&multi).is_err());
+
     // Reject duplicate layer names, bad weights, missing states, and mixing 2D extensions with 3D layers.
     assert!(validate_layers_3d(&legacy, &[full.clone(), full.clone()]).unwrap_err().contains("duplicate layer name"));
     let mut bad_weight = full.clone();

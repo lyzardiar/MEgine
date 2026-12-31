@@ -163,14 +163,14 @@ impl AnimationClip {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct FadeMotion {
-    pub state: String,
-    pub blend: Option<Box<skin_blend::SkinBlend>>,
-    pub clock: skin_playback::ClipClock,
+pub(in crate::clip) struct FadeMotion {
+    pub(in crate::clip) state: String,
+    pub(in crate::clip) blend: Option<Box<skin_blend::SkinBlend>>,
+    pub(in crate::clip) clock: skin_playback::ClipClock,
 }
 
 impl FadeMotion {
-    pub(super) fn sample(&self, clips: &HashMap<String, AnimationClip>, poses: &mut Vec<JointPose>, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, sample: fn(&AnimationClip, f32, &mut [JointPose]), layer_scratch: &mut Vec<JointPose>) {
+    pub(in crate::clip) fn sample(&self, clips: &HashMap<String, AnimationClip>, poses: &mut Vec<JointPose>, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, sample: fn(&AnimationClip, f32, &mut [JointPose]), layer_scratch: &mut Vec<JointPose>) {
         poses.clear();
         poses.extend(rest.clone().take(joint_count));
         poses.resize(joint_count, JointPose::default());
@@ -183,26 +183,26 @@ impl FadeMotion {
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum FadePose {
+pub(in crate::clip) enum FadePose {
     Frozen(Vec<JointPose>),
     Deferred(Box<DeferredFadePose>),
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct DeferredFadePose {
-    pub from: FadeMotion,
-    pub to: FadeMotion,
-    pub frozen_from: Option<Vec<JointPose>>,
-    pub weight: f32,
+pub(in crate::clip) struct DeferredFadePose {
+    pub(in crate::clip) from: FadeMotion,
+    pub(in crate::clip) to: FadeMotion,
+    pub(in crate::clip) frozen_from: Option<Vec<JointPose>>,
+    pub(in crate::clip) weight: f32,
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct ActiveCrossFade {
-    pub from: FadeMotion,
-    pub pose: Option<FadePose>,
-    pub from_speed: f32,
-    pub elapsed: f64,
-    pub duration: f32,
+pub(in crate::clip) struct ActiveCrossFade {
+    pub(in crate::clip) from: FadeMotion,
+    pub(in crate::clip) pose: Option<FadePose>,
+    pub(in crate::clip) from_speed: f32,
+    pub(in crate::clip) elapsed: f64,
+    pub(in crate::clip) duration: f32,
 }
 
 /// Named animation state machine with smooth cross-fade blending.
@@ -333,7 +333,7 @@ impl AnimatorStateMachine {
     }
 }
 
-pub(super) fn blend_frozen_poses(poses: &mut [JointPose], frozen: &[JointPose], rest: impl Iterator<Item = JointPose>, weight: f32) {
+pub(in crate::clip) fn blend_frozen_poses(poses: &mut [JointPose], frozen: &[JointPose], rest: impl Iterator<Item = JointPose>, weight: f32) {
     let from = frozen.iter().copied().chain(rest.skip(frozen.len())).chain(std::iter::repeat(JointPose::default()));
     for (pose, from) in poses.iter_mut().zip(from) {
         *pose = from.lerp(*pose, weight);

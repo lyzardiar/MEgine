@@ -164,6 +164,8 @@ pub struct AnimatorController {
     pub sub_state_machine_2d: Option<SubStateMachine2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub override_layer_2d: Option<OverrideLayer2D>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers_3d: Vec<AnimatorLayer3D>,
     pub current_state: String,
     pub state_time: f32,
     pub normalized_time: f32,
@@ -195,6 +197,7 @@ impl AnimatorController {
             controller_name: "Animator".into(), entry_pos: [12.0, 96.0], any_state_pos: [12.0, 224.0], exit_pos: [568.0, 224.0],
             default_state: "Idle".into(), states: vec![AnimatorStateNode::empty("Idle".into(), [158.0, 92.0])],
             transitions: Vec::new(), parameters: Vec::new(), sub_state_machine_2d: None, override_layer_2d: None,
+            layers_3d: Vec::new(),
             current_state: "Idle".into(), state_time: 0.0, normalized_time: 0.0, active_transition: None,
             base_y: None, last_bob_y: 0.0, precise_state_time: 0.0,
         }
@@ -335,6 +338,7 @@ impl AnimatorController {
             ],
             sub_state_machine_2d: None,
             override_layer_2d: None,
+            layers_3d: Vec::new(),
             current_state: "Idle".into(),
             state_time: 0.0,
             normalized_time: 0.0,
@@ -419,6 +423,7 @@ impl AnimatorController {
             OverrideLayer2D::validate_weight(layer.weight)?;
             layer.validate_graph(&self.parameters)?;
         }
+        layers_3d::validate_layers_3d(self, &self.layers_3d)?;
         Ok(())
     }
 

@@ -265,7 +265,7 @@ impl AnimatorLayerRuntime3D {
 impl AnimatorStateMachine {
     /// Bind the base controller (layer 0) and every additional 3D layer (`1..=layers.len()`).
     pub fn bind_controller_layers(&mut self, controller: &mut AnimatorController, layers: &[AnimatorLayer3D], initial_time: f32) {
-        self.bind_controller(controller, initial_time);
+        self.bind_base_controller(controller, initial_time);
         if controller.incompatible_3d_extension().is_some() {
             self.layer_runtimes.clear();
             return;
@@ -274,8 +274,31 @@ impl AnimatorStateMachine {
         for (runtime, layer) in self.layer_runtimes.iter_mut().zip(layers) {
             runtime.current_state.clear();
             runtime.state_idx = None;
+            runtime.weight_override = None;
             runtime.bind(&self.clips, &controller.parameters, layer, initial_time);
         }
+    }
+
+    /// Bind layer 0 together with `controller.layers_3d`.
+    pub fn bind_controller_with_layers(&mut self, controller: &mut AnimatorController, initial_time: f32) {
+        let layers = std::mem::take(&mut controller.layers_3d);
+        self.bind_controller_layers(controller, &layers, initial_time);
+        controller.layers_3d = layers;
+    }
+
+    /// Step layer 0 and `controller.layers_3d` in order using shared parameters.
+    pub fn step_skin_controller(
+        &mut self,
+        dt: f64,
+        controller: &mut AnimatorController,
+        root: Option<(usize, JointPose)>,
+        skeleton: &Skeleton,
+        events: Option<(&mut SkinAnimationEvents3D, Entity)>,
+    ) -> (bool, RootMotionDelta) {
+        let layers = std::mem::take(&mut controller.layers_3d);
+        let result = self.step_skin_with_layers(dt, controller, &layers, root, skeleton, events);
+        controller.layers_3d = layers;
+        result
     }
 
     /// Override the runtime weight of an additional layer (`1..=N`) without mutating the authored asset.

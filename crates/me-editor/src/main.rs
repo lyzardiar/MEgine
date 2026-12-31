@@ -3,6 +3,7 @@
 
 mod agent_panel;
 mod code_editor;
+mod animator_layers_3d;
 mod animator_panel;
 mod animator_override_layers;
 mod animator_override_preview;

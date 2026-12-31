@@ -138,6 +138,10 @@ impl AnimatorStateMachine {
     /// Selects the active graph state's Motion before the first sample. The instance's initial time
     /// is interpreted against the Motion clip, including when the standalone clip is absent.
     pub fn bind_controller(&mut self, controller: &mut AnimatorController, initial_time: f32) {
+        self.bind_controller_with_layers(controller, initial_time);
+    }
+
+    pub(super) fn bind_base_controller(&mut self, controller: &mut AnimatorController, initial_time: f32) {
         if controller.incompatible_3d_extension().is_some() { return; }
         if controller.state_index_cached(self.skin.controller_state_idx).is_none() {
             controller.current_state.clone_from(&controller.default_state);
@@ -186,10 +190,18 @@ impl AnimatorStateMachine {
             if steps > MAX_PREVIEW_STEPS as f64 { return None; }
             let mut delta = RootMotionDelta::default();
             if steps == 0.0 {
-                self.update_skin_playback(0.0, controller.as_deref_mut(), source, skeleton);
+                if let Some(ctrl) = controller.as_deref_mut() {
+                    self.step_skin_controller(0.0, ctrl, source, skeleton, None);
+                } else {
+                    self.update_skin_playback(0.0, None, source, skeleton);
+                }
             }
             for _ in 0..steps as usize {
-                let (_, step_delta) = self.update_skin_playback(fixed_dt, controller.as_deref_mut(), source, skeleton);
+                let (_, step_delta) = if let Some(ctrl) = controller.as_deref_mut() {
+                    self.step_skin_controller(fixed_dt, ctrl, source, skeleton, None)
+                } else {
+                    self.update_skin_playback(fixed_dt, None, source, skeleton)
+                };
                 if step_delta != RootMotionDelta::default() && let Some(pose) = &mut pose { step_delta.apply(pose); }
                 delta = delta.then(step_delta);
                 self.clear_completed_fade();
@@ -201,7 +213,8 @@ impl AnimatorStateMachine {
             if delta != RootMotionDelta::default() && let Some(pose) = &mut pose { delta.apply(pose); }
             (delta, elapsed)
         };
-        self.sample_skin_with_modifiers(skeleton, skin, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), layer_dt);
+        let anim_layers = controller.as_deref().map_or(&[][..], |c| c.layers_3d.as_slice());
+        self.sample_skin_with_animator_layers(skeleton, skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), layer_dt);
         if let (Some(owner), Some(pose)) = (owner, pose) { *owner = pose; }
         Some(delta)
     }
@@ -420,9 +433,14 @@ pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHiera
             let rig = &mut *rig;
             let delta = if hierarchy.is_active(entity) {
                 let root = rig.root_motion.as_ref();
-                let (_, delta) = animator.step_skin(dt, controller.as_deref_mut(), root.and_then(|root| root.source(skeleton)), skeleton, Some(StepEvents::new(&mut events, entity)));
+                let (_, delta) = if let Some(ctrl) = controller.as_deref_mut() {
+                    animator.step_skin_controller(dt, ctrl, root.and_then(|root| root.source(skeleton)), skeleton, Some((&mut events, entity)))
+                } else {
+                    animator.step_skin(dt, None, root.and_then(|root| root.source(skeleton)), skeleton, Some(StepEvents::new(&mut events, entity)))
+                };
+                let anim_layers = controller.as_deref().map_or(&[][..], |c| c.layers_3d.as_slice());
                 animator.set_has_skin_modifiers(true);
-                animator.sample_skin_with_modifiers(skeleton, &mut skin, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), dt);
+                animator.sample_skin_with_animator_layers(skeleton, &mut skin, anim_layers, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), dt);
                 delta
             } else { RootMotionDelta::default() };
             if let Some(root) = &mut rig.root_motion {
@@ -435,10 +453,15 @@ pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHiera
             publish_root_motion(root, None, RootMotionDelta::default());
             continue;
         }
-        let (updated, delta) = animator.step_skin(dt, controller.as_deref_mut(), root.as_deref().and_then(|root| root.source(skeleton)), skeleton, Some(StepEvents::new(&mut events, entity)));
-        let modifiers = animator.set_has_skin_modifiers(layers.is_some() || root.is_some() || ik.is_some());
+        let (updated, delta) = if let Some(ctrl) = controller.as_deref_mut() {
+            animator.step_skin_controller(dt, ctrl, root.as_deref().and_then(|root| root.source(skeleton)), skeleton, Some((&mut events, entity)))
+        } else {
+            animator.step_skin(dt, None, root.as_deref().and_then(|root| root.source(skeleton)), skeleton, Some(StepEvents::new(&mut events, entity)))
+        };
+        let anim_layers = controller.as_deref().map_or(&[][..], |c| c.layers_3d.as_slice());
+        let modifiers = animator.set_has_skin_modifiers(!anim_layers.is_empty() || layers.is_some() || root.is_some() || ik.is_some());
         if updated || modifiers || skin.palette.len() != skeleton.joints.len() {
-            animator.sample_skin_with_modifiers(skeleton, &mut skin, layers.as_deref_mut(), root.as_deref(), ik, dt);
+            animator.sample_skin_with_animator_layers(skeleton, &mut skin, anim_layers, layers.as_deref_mut(), root.as_deref(), ik, dt);
         }
         publish_root_motion(root, transform, delta);
     }

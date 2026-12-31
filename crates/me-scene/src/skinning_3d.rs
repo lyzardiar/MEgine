@@ -20,7 +20,7 @@ mod rig;
 mod sync;
 
 pub use rig::{RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewCache3D, RigPreviewError3D, preview_rig_3d, rig_choices_3d, validate_rig_bindings_3d};
-pub(crate) use rig::{set_runtime_layer_weight, validate_rig_bindings_for_skin_3d};
+pub(crate) use rig::{set_animator_controller_layer_weight, set_runtime_layer_weight, validate_rig_bindings_for_skin_3d};
 
 pub const UNRESOLVED_MESH: u32 = u32::MAX;
 const CACHE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -528,6 +528,22 @@ impl Assembly {
                 if !incomplete { continue; }
             } else if active.is_none_or(|current| current.name != state.name) { continue; }
             if missing(&state.motion) { self.issue(stable_id, "ClipMissing", format!("missing Clip '{}'; using bind pose", state.motion), false); }
+        }
+        for (layer_idx, layer) in graph.layers_3d.iter().enumerate() {
+            let layer_active = layer.states.iter().find(|state| state.name == layer.default_state);
+            for state in &layer.states {
+                if let Some(tree) = &state.blend_tree_3d {
+                    let mut incomplete = false;
+                    for clip in tree.clips().filter(|clip| missing(clip)) {
+                        incomplete = true;
+                        self.issue(stable_id, "ClipMissing", format!("layer {} '{}' state '{}' missing blend clip '{clip}'; using Motion fallback", layer_idx + 1, layer.name, state.name), false);
+                    }
+                    if !incomplete { continue; }
+                } else if layer_active.is_none_or(|current| current.name != state.name) { continue; }
+                if missing(&state.motion) {
+                    self.issue(stable_id, "ClipMissing", format!("layer {} '{}' missing Clip '{}'; using bind pose", layer_idx + 1, layer.name, state.motion), false);
+                }
+            }
         }
         false
     }

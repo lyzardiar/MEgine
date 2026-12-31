@@ -184,6 +184,7 @@ impl AnimatorLayer3D {
             parameters: parameters.to_vec(),
             sub_state_machine_2d: None,
             override_layer_2d: None,
+            layers_3d: Vec::new(),
             current_state: self.default_state.clone(),
             state_time: 0.0,
             normalized_time: 0.0,
