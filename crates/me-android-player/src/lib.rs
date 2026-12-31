@@ -18,6 +18,8 @@ mod logcat;
 mod presentation;
 #[cfg(target_os = "android")]
 mod runner;
+#[cfg(any(target_os = "android", test))]
+mod static_meshes;
 #[cfg(target_os = "android")]
 mod surface;
 

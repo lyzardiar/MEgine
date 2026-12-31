@@ -159,18 +159,23 @@ impl AndroidAssetEntry {
         }
         let mut source = apk.open_reader(path).map_err(io_error)?;
         let mut hash = blake3::Hasher::new();
-        let cooked = path.ends_with(".mcook");
-        let mut magic = [0; 8];
-        if cooked {
+        if path.ends_with(".mcook") {
+            let mut magic = [0; 8];
             source.read_exact(&mut magic).map_err(|error| asset_error(path, true, error))?;
             hash.update(&magic);
+            if &magic == me_base::MEBIN_MAGIC && path.strip_prefix(me_project::web_bundle::STATIC_MESH_DIR).is_some_and(|suffix| suffix.starts_with('/')) {
+                source.read_exact(&mut magic).map_err(|error| asset_error(path, true, error))?;
+                hash.update(&magic);
+                if &magic != b"GLTFMAT2" { return Err(asset_error(path, true, "expected GLTFMAT2 model payload")); }
+            } else if &magic != b"MECOOK2R" {
+                return Err(asset_error(path, true, "expected MECOOK2R cooked payload"));
+            }
         }
         hash.update_reader(source).map_err(|error| io_error(error.into()))?;
         let digest = hash.finalize().to_hex();
         if !digest.as_str().eq_ignore_ascii_case(&self.blake3) {
             return Err(asset_error(path, true, format!("BLAKE3 expected {}, found {}", &self.blake3[..12], &digest.as_str()[..12])));
         }
-        if cooked && &magic != b"MECOOK2R" { return Err(asset_error(path, true, "expected MECOOK2R cooked payload")); }
         Ok(())
     }
 }
