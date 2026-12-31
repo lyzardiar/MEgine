@@ -294,7 +294,14 @@ fn prefab_navmesh_obstacle_preserves_sparse_variant_and_instance_overrides() {
     variant.set_patch(10, &key, Some(PrefabVariantOp::set(&value).unwrap())).unwrap();
     let saved = variant.to_ron_for_save().unwrap();
     let loaded = PrefabVariantDocument::from_ron(&saved).unwrap();
-    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
+    // Size was already supported by v100. Only the new carving fields require v102.
+    assert_eq!(loaded.schema_version, 100);
+    let carve = "navmesh_obstacle_3d.carve".parse().unwrap();
+    let value = PrefabFieldValue::new(&true).unwrap();
+    variant.set_patch(10, &carve, Some(PrefabVariantOp::set(&value).unwrap())).unwrap();
+    let carved = PrefabVariantDocument::from_ron(&variant.to_ron_for_save().unwrap()).unwrap();
+    assert_eq!(carved.schema_version, 102);
+    assert_eq!(carved.materialize(&prefab).unwrap().template.entities[0].navmesh_obstacle_3d, Some(NavMeshObstacle3D { carve: true, ..custom }));
     let changed_center = [1.0, 2.0, 3.0];
     prefab.entities[0].navmesh_obstacle_3d = Some(NavMeshObstacle3D { center: changed_center, ..original });
     let materialized = loaded.materialize(&prefab).unwrap();
