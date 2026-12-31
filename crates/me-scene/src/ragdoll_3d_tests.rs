@@ -140,6 +140,25 @@ fn headless_skinned_character_falls_as_ragdoll_and_blends_back() {
         ))
         .id();
 
+    // Measure the same impulse in free flight, before ground contact can rotate the chain.
+    app.tick_fixed_once();
+    let before_head_y = app.world.get::<SkinMatrices>(hero).unwrap().model_space[2].w_axis.y;
+    assert!(apply_ragdoll_impulse_3d(
+        &mut app.world,
+        hero,
+        RagdollImpulseTarget::BoneName("head".into()),
+        Vec3::new(0.0, 45.0, 0.0),
+        None,
+    ));
+    for _ in 0..10 {
+        app.tick_fixed_once();
+    }
+    let after_head_y = app.world.get::<SkinMatrices>(hero).unwrap().model_space[2].w_axis.y;
+    assert!(
+        after_head_y > before_head_y,
+        "impulse should lift head: before={before_head_y}, after={after_head_y}"
+    );
+
     for _ in 0..90 {
         app.tick_fixed_once();
     }
@@ -161,24 +180,6 @@ fn headless_skinned_character_falls_as_ragdoll_and_blends_back() {
         .iter()
         .fold(0.0f32, |m, v| m.max(v.abs()));
     assert!(identity_err > 0.2, "skin palette did not update: err={identity_err}");
-
-    // Apply impulse by bone name and verify upward response.
-    let before_head_y = app.world.get::<SkinMatrices>(hero).unwrap().model_space[2].w_axis.y;
-    assert!(apply_ragdoll_impulse_3d(
-        &mut app.world,
-        hero,
-        RagdollImpulseTarget::BoneName("head".into()),
-        Vec3::new(0.0, 45.0, 0.0),
-        None,
-    ));
-    for _ in 0..10 {
-        app.tick_fixed_once();
-    }
-    let after_head_y = app.world.get::<SkinMatrices>(hero).unwrap().model_space[2].w_axis.y;
-    assert!(
-        after_head_y > before_head_y,
-        "impulse should lift head: before={before_head_y}, after={after_head_y}"
-    );
 
     // Disable with blend-back and step until returning to Animated mode.
     assert!(disable_ragdoll_3d(&mut app.world, hero, Some(0.25)));
