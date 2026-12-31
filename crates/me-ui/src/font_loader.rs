@@ -109,19 +109,42 @@ pub(crate) fn font_system() -> FontSystem {
     FontSystem::new_with_locale_and_db(system_locale(), shared_system_db().clone())
 }
 
-#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn font_system() -> FontSystem { embedded_font_system() }
 
-#[cfg(any(test, target_arch = "wasm32", target_os = "android"))]
+#[cfg(target_os = "android")]
+pub(crate) fn font_system() -> FontSystem {
+    use cosmic_text::fontdb::Database;
+    static SHARED_DB: std::sync::OnceLock<Database> = std::sync::OnceLock::new();
+    let db = SHARED_DB.get_or_init(|| {
+        let mut db = Database::new();
+        // fontdb shares the loaded bytes across database clones and selected Canvas faces.
+        for file in ["/system/fonts/Roboto-Regular.ttf", "/system/fonts/RobotoFlex-Regular.ttf"] {
+            if let Ok(bytes) = std::fs::read(file) {
+                db.load_font_data(bytes);
+                if db.faces().next().is_some() { break; }
+            }
+        }
+        if let Ok(bytes) = std::fs::read("/system/fonts/NotoSansCJK-Regular.ttc") { db.load_font_data(bytes); }
+        with_builtin_fallback(db)
+    });
+    FontSystem::new_with_locale_and_db("en-US".into(), db.clone())
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
 fn embedded_font_system() -> FontSystem {
-    let mut db = cosmic_text::fontdb::Database::new();
+    FontSystem::new_with_locale_and_db("en-US".into(), with_builtin_fallback(cosmic_text::fontdb::Database::new()))
+}
+
+#[cfg(any(test, target_arch = "wasm32", target_os = "android"))]
+fn with_builtin_fallback(mut db: cosmic_text::fontdb::Database) -> cosmic_text::fontdb::Database {
     db.load_font_data(BUILTIN_TTF.to_vec());
     let family = db.faces().next().and_then(|face| face.families.first().map(|(name, _)| name.clone()))
         .expect("embedded Canvas Sans must have a family");
     db.set_sans_serif_family(family.clone());
     db.set_serif_family(family.clone());
     db.set_monospace_family(family);
-    FontSystem::new_with_locale_and_db("en-US".into(), db)
+    db
 }
 
 #[cfg(test)]
