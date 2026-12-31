@@ -25,7 +25,7 @@ pub struct DecalProjector {
     pub size: [f32; 3],
     /// Runtime layer index into `MaterialTextureBank` albedo array (`0` = solid white).
     pub albedo_tex: u32,
-    /// Optional project-relative albedo asset path hint persisted with scenes.
+    /// Project-relative albedo asset path. An empty path uses the white layer in scenes.
     pub albedo_path: String,
     /// Linear/sRGB tint multiplied against the sampled decal texture.
     pub base_color: [f32; 4],

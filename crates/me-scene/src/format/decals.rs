@@ -3,7 +3,7 @@
 use me_render::DecalProjector;
 
 pub(super) fn normalized(decal: &DecalProjector) -> DecalProjector {
-    decal.normalized()
+    DecalProjector { albedo_tex: 0, ..decal.normalized() }
 }
 
 #[cfg(test)]
@@ -13,21 +13,30 @@ mod tests {
     use me_render::DecalProjector;
 
     #[test]
-    fn decal_projector_roundtrips_through_scene_snapshot() {
+    fn decal_projector_retains_path_and_discards_runtime_layer_on_scene_io() {
         let mut world = World::new();
         let expected = DecalProjector {
             enabled: true,
             size: [3.0, 2.5, 1.5],
-            albedo_tex: 2,
+            albedo_tex: 0,
             albedo_path: "assets/decals/scorched.png".into(),
             base_color: [0.9, 0.4, 0.2, 0.8],
             opacity: 0.75,
             fade_angle: 0.25,
             sort_order: 7,
         };
-        world.spawn((expected.clone(), LocalTransform::IDENTITY, WorldTransform::IDENTITY));
-        let snap = capture_scene_snapshot(&mut world, "decal-test");
+        world.spawn((DecalProjector { albedo_tex: 23, ..expected.clone() }, LocalTransform::IDENTITY, WorldTransform::IDENTITY));
+        let mut snap = capture_scene_snapshot(&mut world, "decal-test");
         assert_eq!(snap.entities[0].decal_projector.as_ref(), Some(&expected));
+
+        snap.entities[0].decal_projector.as_mut().unwrap().albedo_tex = 23;
+        let saved = super::super::scene_for_save(&snap).unwrap();
+        assert_eq!(saved.entities[0].decal_projector.as_ref(), Some(&expected));
+
+        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(&snap).unwrap();
+        let bytes = [super::super::SCENE_BIN_MAGIC.as_slice(), payload.as_slice()].concat();
+        let legacy = super::super::decode_scene_bin(&bytes).unwrap();
+        assert_eq!(legacy.entities[0].decal_projector.as_ref(), Some(&expected));
 
         let mut restored = World::new();
         restore_scene_snapshot(&mut restored, &snap);

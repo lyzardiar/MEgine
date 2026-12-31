@@ -72,9 +72,7 @@ pub(crate) enum MeshTextureIndex {
 #[cfg(any(target_os = "android", test))]
 impl MeshTextureIndex {
     pub(crate) fn for_world(&mut self, world: &me_ecs::World) -> Result<Option<&me_asset::mesh_texture::Index>, String> {
-        let mut needed = false;
-        me_scene::mesh_textures::runtime::visit(world, |_, refs, _| needed |= !refs.is_empty());
-        if !needed { return Ok(None); }
+        if !me_scene::mesh_textures::runtime::has_references(world) { return Ok(None); }
         if let Self::Pending(vfs, paths) = self {
             *self = Self::Ready(me_asset::mesh_texture::Index::from_vfs(vfs, paths.iter())?);
         }

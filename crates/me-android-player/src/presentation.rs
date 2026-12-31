@@ -25,8 +25,11 @@ struct MeshTextures {
 impl MeshTextures {
     fn sync(&mut self, world: &mut World, renderer: &mut SceneRenderer) -> Result<(), String> {
         self.surface_shaders.sync(world);
-        let Some(index) = self.index.for_world(world)? else { return Ok(()) };
-        self.bindings.sync_index(world, renderer, index)?;
+        if let Some(index) = self.index.for_world(world)? {
+            self.bindings.sync_index(world, renderer, index)?;
+        } else if world.component_id::<me_render::DecalProjector>().is_some() {
+            self.bindings.apply(world);
+        } else { return Ok(()); }
         me_scene::mesh_textures::runtime::refresh_extracted_mesh_textures(world);
         Ok(())
     }

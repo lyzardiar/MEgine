@@ -6,7 +6,7 @@ use me_base::AssetGuid;
 use me_project::ProjectError;
 use me_scene::SceneAsset;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     io::Write,
     path::Path,
@@ -40,8 +40,12 @@ impl MeshTexturePack {
         let mut pack = Self::default();
         let mut index = None;
         let mut seen = HashSet::new();
+        let mut decals = BTreeSet::new();
         for (scene_path, scene) in scenes {
             for row in &scene.entities {
+                if let Some(decal) = &row.decal_projector && !decal.albedo_path.trim().is_empty() {
+                    decals.insert(decal.albedo_path.trim());
+                }
                 let Some(refs) = &row.mesh_textures else { continue };
                 for (channel, reference) in [
                     ("Base Map", &refs.base),
@@ -79,6 +83,20 @@ impl MeshTexturePack {
                     pack.0.insert(source.path, stamp);
                 }
             }
+        }
+        for path in decals {
+            if pack.0.contains_key(path) { continue; }
+            let result = index.get_or_insert_with(|| Index::scan(root)).as_ref().map_err(Clone::clone)
+                .and_then(|db| db.resolve(None, path))
+                .and_then(|source| {
+                    if !pack.0.contains_key(&source.path) {
+                        source.decode()?;
+                        let stamp = Fingerprint::of(&source);
+                        pack.0.insert(source.path, stamp);
+                    }
+                    Ok(())
+                });
+            if let Err(error) = result { tracing::warn!("Decal albedo '{path}': {error}"); }
         }
         Ok(pack)
     }
