@@ -47,9 +47,9 @@
 | 分组 | 已接入的桌面能力 | 仍需补齐 |
 |---|---|---|
 | B3 工程设置 | Player 窗口、分辨率、帧率、垂直同步、应用标识、版本、图标。2D 与 3D 独立的 32 层碰撞矩阵。按脚本 GUID 设置工程默认执行顺序，组件可覆盖。多档画质配置（`ProjectSettings/QualitySettings.ron`）支持编辑器编辑／保存、桌面 Player 启动应用、Windows 打包校验与脚本 `ctx.quality` 运行时切换。 | 启动图、按平台覆盖、更多生命周期阶段的执行顺序。 |
-| B3 资产管线 | 纹理 Inspector、颜色空间、法线、尺寸、Mip、桌面压缩或 RGBA8、RawImage 采样。自动切片、单轮廓 Polygon Collider2D。`.mepackage` 预览、导入与导出支持静态依赖，含脚本模块、Sprite 法线图与 Sprite Atlas 目录成员。 | 通用采样器的 Wrap 和各向异性、网格平台压缩、复杂轮廓与手工多边形编辑、运行时拼接的资产引用。 |
+| B3 资产管线 | 纹理 Inspector、颜色空间、法线、尺寸、Mip、桌面压缩或 RGBA8、RawImage 采样，以及通用采样器 Wrap U/V（Repeat／Clamp／Mirror）与各向异性过滤（Auto／1x–16x）元数据与 `me-gpu` 采样器缓存。自动切片、单轮廓 Polygon Collider2D。`.mepackage` 预览、导入与导出支持静态依赖，含脚本模块、Sprite 法线图与 Sprite Atlas 目录成员。 | 网格平台压缩、复杂轮廓与手工多边形编辑、运行时拼接的资产引用。 |
 | B3 Inspector 与历史 | 脚本字段分组、范围、提示、只读。多选可改共同脚本字段、渲染属性及部分粒子、贴花、LOD 与 Tilemap 参数。Project 单资产改名和移动支持撤销。嵌套 Prefab 预览与整实例 Apply。 | 嵌套结构、PropertyDrawer、批处理及跨资产完整统一历史、持久历史。 |
-| B3 动画与材质 | 2D、3D 曲线逐轴编辑与裁剪显示。3D 位移和缩放支持逐键插值、入出切线与可视手柄，支持框选、成组平移、删除与撤销。材质图增加 UV 变换、标量运算、噪声与 Fresnel。 | 通用属性曲线、2D 分段切线、SubGraph、自定义节点和渲染状态。 |
+| B3 动画与材质 | 2D、3D 曲线逐轴编辑与裁剪显示。3D 位移和缩放支持逐键插值、入出切线与可视手柄，支持框选、成组平移、删除与撤销。材质图增加 UV 变换、标量运算、噪声、Fresnel，以及渲染状态配置（`BlendMode`、`CullMode`、`DepthWrite`、`AlphaCutoff`）与前向管线变体／遮挡联动。 | 通用属性曲线、2D 分段切线、SubGraph、自定义节点。 |
 | B3 生产工具 | 导航区域编辑和成本、String Table CSV、XLIFF 1.2 纯文本与 CLDR 基数复数形式、`.locassets.ron` 本地化资产表、Profiler 工作线程时间轴和 QuickJS 内存指标、Mixer 总线改派、效果排序与 v8 推子前后并行 Send/Return 路由。 | 多种 Agent、Player 远程采样。 |
 | B2 脚本与场景 | 实体创建、克隆、挂接、受控组件增删、按标签查询、常用原生组件封装。多场景叠加，可按唯一名称或路径卸载。 | 扩大受控组件范围、HTTP、WebSocket。 |
 | B2 音频 | 3D Voice、音高、淡变、定位、DSP 参数、多普勒、单射线遮挡与 3D `AudioReverbZone` 混响区（多预设、内外半径衰减与优先级混合）。原生支持 MP3、FLAC 和 ADTS AAC-LC。 | 更多容器与编码组合、设备听感。 |
