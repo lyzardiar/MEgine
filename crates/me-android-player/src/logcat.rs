@@ -1,8 +1,7 @@
 use std::{ffi::CString, io};
 
-pub fn install() {
-    let _ = tracing_subscriber::fmt().with_ansi(false).without_time()
-        .with_max_level(tracing::Level::INFO).with_writer(|| LogWriter(Vec::new())).try_init();
+pub fn install(path: Option<std::path::PathBuf>) {
+    me_base::telemetry::init_application_log(false, path, || LogWriter(Vec::new()));
     std::panic::set_hook(Box::new(|panic| line(&panic.to_string(), true)));
 }
 
