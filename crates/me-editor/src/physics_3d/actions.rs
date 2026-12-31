@@ -264,7 +264,13 @@ pub(crate) fn component_menu(state: &EditorState, app: &App, entity: Option<Enti
             else if existing && i == 0 { "Already added" } else if existing { "Already added · use Shape to change" } else { "" };
         item_ex(id, Some(icon), title, hint, hint.is_empty(), false)
     }).collect();
-    entries.extend([("AddComp_FixedJoint3D", "Fixed Joint 3D"), ("AddComp_HingeJoint3D", "Hinge Joint 3D")].map(|(id, title)| {
+    entries.extend([
+        ("AddComp_FixedJoint3D", "Fixed Joint 3D"),
+        ("AddComp_HingeJoint3D", "Hinge Joint 3D"),
+        ("AddComp_DistanceJoint3D", "Distance Joint 3D"),
+        ("AddComp_SpringJoint3D", "Spring Joint 3D"),
+        ("AddComp_PrismaticJoint3D", "Prismatic Joint 3D"),
+    ].map(|(id, title)| {
         let hint = if state.is_playing { "Read-only while playing" } else if let Some(entity) = entity {
             if state.locked_entities.contains(&entity.to_bits()) { "GameObject is locked" }
             else if super::joints::Joint::read(&app.world, entity, super::joints::attachment(id).unwrap()).is_some() { "Already added" } else { "" }

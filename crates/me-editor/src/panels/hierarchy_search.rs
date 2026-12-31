@@ -171,6 +171,12 @@ impl Filter {
             component!(HingeJoint3D, "joint", "physics");
             component!(FixedJoint2D, "joint", "physics");
             component!(FixedJoint3D, "joint", "physics");
+            component!(DistanceJoint2D, "joint", "physics");
+            component!(DistanceJoint3D, "joint", "physics");
+            component!(SpringJoint2D, "joint", "physics");
+            component!(SpringJoint3D, "joint", "physics");
+            component!(PrismaticJoint2D, "joint", "physics");
+            component!(PrismaticJoint3D, "joint", "physics");
             component!(RelativeJoint2D, "joint", "physics");
             component!(AreaDirectionalForce2D, "physics");
             component!(BuoyancyEffector2D, "physics");

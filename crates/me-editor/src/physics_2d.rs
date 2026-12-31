@@ -204,7 +204,7 @@ impl Field {
     }
 
     fn count(self) -> usize {
-        if matches!(self, Self::TileOffset | Self::OneWayUp | Self::Gravity | Self::Velocity | Self::Extents | Self::Offset | Self::ConstantWorld | Self::ConstantLocal | Self::Joint(_, joints::Number::AnchorA | joints::Number::AnchorB) | Self::Relative(relative_form::Number::Linear)) { 2 } else { 1 }
+        if matches!(self, Self::TileOffset | Self::OneWayUp | Self::Gravity | Self::Velocity | Self::Extents | Self::Offset | Self::ConstantWorld | Self::ConstantLocal | Self::Joint(_, joints::Number::AnchorA | joints::Number::AnchorB | joints::Number::Axis) | Self::Relative(relative_form::Number::Linear)) { 2 } else { 1 }
     }
 
     fn is_tile_collider(self) -> bool { matches!(self, Self::TileOffset | Self::TileFriction | Self::TileRestitution) }
@@ -241,7 +241,7 @@ impl Field {
             Self::SurfaceSpeed => Ok(surface_effector::speed(value)),
             _ if self.is_constant_force() && value == 0.0 => Ok(0.0),
             Self::Radius | Self::Extents | Self::Density if value < MIN_COLLIDER_SIZE_2D => Err("Must be at least 0.0001"),
-            Self::LinearDamping | Self::AngularDamping | Self::HalfLength | Self::TileFriction | Self::Friction | Self::CompositeFriction | Self::Joint(_, joints::Number::MotorTorque) if value < 0.0 => Err("Must be at least 0"),
+            Self::LinearDamping | Self::AngularDamping | Self::HalfLength | Self::TileFriction | Self::Friction | Self::CompositeFriction | Self::Joint(_, joints::Number::MotorTorque | joints::Number::Dist | joints::Number::RestLen | joints::Number::Stiffness | joints::Number::Damping | joints::Number::MotorForce) if value < 0.0 => Err("Must be at least 0"),
             Self::Friction | Self::TileFriction if value > 100.0 => Err("Friction must be between 0 and 100"),
             Self::TileRestitution | Self::Restitution | Self::CompositeRestitution if !(0.0..=1.0).contains(&value) => Err("Bounciness must be between 0 and 1"),
             _ => one_way::validate(self, value),
@@ -400,7 +400,7 @@ pub(crate) fn settings(world: &World) -> PhysicsSettings2D {
 }
 
 pub(crate) fn has_joint(world: &World, entity: Entity) -> bool {
-    world.get::<me_physics::FixedJoint2D>(entity).is_some() || world.get::<me_physics::HingeJoint2D>(entity).is_some() || world.get::<me_physics::RelativeJoint2D>(entity).is_some()
+    joints::has_any(world, entity) || world.get::<me_physics::RelativeJoint2D>(entity).is_some()
 }
 
 pub(crate) fn has_physics(world: &World, entity: Entity) -> bool {
@@ -629,7 +629,7 @@ fn basic_attachment(id: &str) -> bool {
 }
 
 pub(crate) fn is_attachment(id: &str) -> bool {
-    basic_attachment(id) || matches!(id, "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | one_way::ADD
+    basic_attachment(id) || matches!(id, "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2Add_DistanceJoint2D" | "P2Add_SpringJoint2D" | "P2Add_PrismaticJoint2D" | one_way::ADD
         | composite::ADD | area_force::ADD | surface_effector::ADD | constant_force::ADD | buoyancy_effector::ADD | relative::ADD)
 }
 
@@ -933,3 +933,5 @@ mod tests {
 
 #[cfg(test)]
 mod inline_surface_tests;
+#[cfg(test)]
+mod joints_extended_tests;

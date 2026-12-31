@@ -32,13 +32,29 @@ pub(in super::super) fn bind(app: &mut App, state: &mut EditorState, owner: Enti
     if target.is_some() && target == self::target(old.binding()) { return; }
     let mut next = old;
     *joint_field_mut!(&mut next, connected_body) = target.map_or(RuntimeBodyBinding::Unassigned, |entity| RuntimeBodyBinding::Entity { entity, stable_id: scene_record_id(&app.world, entity).unwrap_or(0) });
-    if next.auto() && target.is_some() {
+    let auto_distance = matches!(next, Joint::Distance(j) if j.auto_configure_distance)
+        || matches!(next, Joint::Spring(j) if j.auto_configure_distance);
+    if (next.auto() || auto_distance) && target.is_some() {
         next.set(&mut app.world, owner);
         let geometry = effective_joint_gizmo_3d(&app.world, owner, kind);
         old.set(&mut app.world, owner);
         if let Some(g) = geometry.filter(|g| g.world_anchor_b.is_some()) {
-            next.set_anchor(true, g.local_anchor_b);
-            match &mut next { Joint::Fixed(j) => j.reference_rotation = g.reference_rotation, Joint::Hinge(j) => { j.local_axis_b = g.local_axis_b; j.reference_angle_deg = g.reference_angle_deg; } }
+            if next.auto() {
+                next.set_anchor(true, g.local_anchor_b);
+                match &mut next {
+                    Joint::Fixed(j) => j.reference_rotation = g.reference_rotation,
+                    Joint::Hinge(j) => { j.local_axis_b = g.local_axis_b; j.reference_angle_deg = g.reference_angle_deg; }
+                    Joint::Prismatic(j) => { j.local_axis_b = g.local_axis_b; j.reference_angle_deg = g.reference_angle_deg; }
+                    Joint::Distance(_) | Joint::Spring(_) => {}
+                }
+            }
+            if let Some(d) = g.target_distance {
+                match &mut next {
+                    Joint::Distance(j) if j.auto_configure_distance => j.distance = d,
+                    Joint::Spring(j) if j.auto_configure_distance => j.rest_length = d,
+                    _ => {}
+                }
+            }
         }
     }
     commit_joint(app, state, owner, old, next);

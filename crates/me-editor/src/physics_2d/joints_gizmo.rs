@@ -6,8 +6,7 @@ use crate::state::{EditorState, FocusPanel};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_base::Vec2;
-use me_ecs::{Entity, World};
-use me_physics::{EffectiveJointGizmo2D, FixedJoint2D, HingeJoint2D, JointKind2D, RigidBody2D, effective_joint_gizmo_2d,
+use me_physics::{EffectiveJointGizmo2D, JointKind2D, RigidBody2D, effective_joint_gizmo_2d,
     effective_runtime_joint_gizmo_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
 use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::f32::consts::TAU;
@@ -20,6 +19,7 @@ const SECTOR: [f32; 4] = [SOLID[0], SOLID[1], SOLID[2], 41.0 / 255.0];
 const ARC: [f32; 4] = [SOLID[0], SOLID[1], SOLID[2], 204.0 / 255.0];
 const NEEDLE: [f32; 4] = [1.0, 1.0, 1.0, 230.0 / 255.0];
 
+mod extended;
 mod relative;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,6 +33,8 @@ impl Handle {
         format!("P2Handle_{}{part}_{}", joints::prefix(kind), owner.to_bits())
     }
 }
+
+use me_ecs::Entity;
 
 pub(crate) struct Drag {
     owner: Entity,
@@ -52,7 +54,7 @@ fn editable(state: &EditorState, app: &App, owner: Entity, kind: JointKind2D) ->
     if state.is_playing || !state.scene_is_2d || state.tile_brush.mode().is_some() || state.selected != Some(owner)
         || state.hidden_entities.contains(&owner.to_bits()) || state.locked_entities.contains(&owner.to_bits())
         || !EditorState::is_entity_active(app, owner) || !app.world.get::<RigidBody2D>(owner).is_some_and(|rb| rb.enabled) { return false; }
-    Joint::read(&app.world, owner, kind).is_some_and(|joint| joint.common.enabled
+    Joint::read(&app.world, owner, kind).is_some_and(|joint| joint.enabled()
         && joints::scale_valid(&app.world, owner) && joint.target(&app.world).is_none_or(|e| joints::scale_valid(&app.world, e)))
 }
 
@@ -120,7 +122,7 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, cursor: [f32; 2], s
         if drag.handle.is_angle() {
             let center = screen(state, drag.viewport, g.world_anchor_b.unwrap_or(g.world_anchor_a));
             let d = cursor + drag.offset - center;
-            if d.length_squared() > f32::EPSILON && let Some(hinge) = value.hinge.as_mut() && let Some(limits) = g.limits {
+            if d.length_squared() > f32::EPSILON && let Some(hinge) = value.hinge_mut() && let Some(limits) = g.limits {
                 let wrapped = wrap_joint_angle_2d((-d.y).atan2(d.x) - g.base_angle_rad).to_degrees();
                 let delta = wrap_joint_angle_2d((wrapped - drag.angle.rem_euclid(360.0)).to_radians()).to_degrees();
                 drag.angle += delta;
@@ -140,12 +142,13 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, cursor: [f32; 2], s
             let world_point = crate::rect_tool::world_at(state, (cursor + drag.offset).to_array(), drag.viewport).truncate();
             if drag.handle == Handle::A {
                 if let Some(anchor) = joint_anchor_world_to_local_2d(&app.world, drag.owner, world_point) {
-                    value.common.local_anchor_a = anchor;
+                    value.set_local_anchor_a(anchor);
                     value.align(&app.world, drag.owner, false);
                 }
             } else if let Some(target) = value.target(&app.world)
                 && let Some(anchor) = joint_anchor_world_to_local_2d(&app.world, target, world_point) {
-                value.common.local_anchor_b = anchor;
+                value.set_local_anchor_b(anchor);
+                if value.auto_configure_distance() { value.align(&app.world, drag.owner, false); }
             }
         }
         value.preview(&mut app.world, drag.owner);
@@ -172,13 +175,11 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     if !state.scene_is_2d || w <= 0.0 || h <= 0.0 { return; }
     let viewport = UiRect { x: 0.0, y: 0.0, width: w, height: h };
     relative::draw(tree, parent, app, state, viewport);
-    let mut pairs = Vec::new();
-    if state.show_gizmos {
-        pairs.extend(owners::<FixedJoint2D>(&mut app.world).into_iter().map(|e| (e, JointKind2D::Fixed)));
-        pairs.extend(owners::<HingeJoint2D>(&mut app.world).into_iter().map(|e| (e, JointKind2D::Hinge)));
+    let mut pairs = if state.show_gizmos {
+        joints::collect_owners(&mut app.world)
     } else if let Some(owner) = state.selected {
-        pairs.extend(joints::KINDS.into_iter().map(|kind| (owner, kind)));
-    }
+        joints::KINDS.into_iter().map(|kind| (owner, kind)).collect()
+    } else { Vec::new() };
     pairs.sort_unstable_by_key(|(owner, kind)| (state.selected == Some(*owner), owner.to_bits(), *kind));
     for (owner, kind) in pairs {
         if state.hidden_entities.contains(&owner.to_bits()) { continue; }
@@ -194,7 +195,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         canvas.line(tree, "scene_view::joint_bone", projecting(g.center_a), a, 1.5, bone, dash);
         if let Some((b, center_b)) = b.zip(g.center_b) {
             canvas.line(tree, "scene_view::joint_bone", projecting(center_b), b, 1.5, bone, dash);
-            if g.world_anchor_a.distance(g.world_anchor_b.unwrap()) > 1e-3 {
+            if matches!(kind, JointKind2D::Fixed | JointKind2D::Hinge) && g.world_anchor_a.distance(g.world_anchor_b.unwrap()) > 1e-3 {
                 canvas.line(tree, "scene_view::joint_gap", a, b, 1.5, pk::WARN, true);
             }
             if g.auto_configure_connected_anchor && state.selected == Some(owner) {
@@ -203,6 +204,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
                 for i in 0..16 { canvas.line(tree, "scene_view::joint_auto_anchor", point(i), point(i + 1), 1.0, color, false); }
             }
         }
+        extended::draw(tree, &canvas, state, viewport, kind, g, a, b);
         if state.selected == Some(owner) && let Some(limits) = g.limits {
             let center = b.unwrap_or(a);
             let lo = limit_angle(g.base_angle_rad, limits.min_angle_deg);
@@ -225,10 +227,6 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
             }
         }
     }
-}
-
-fn owners<T: me_ecs::Component>(world: &mut World) -> Vec<Entity> {
-    world.query_filtered::<Entity, me_ecs::With<T>>().iter(world).collect()
 }
 
 struct Overlay { parent: UiNodeId, bounds: Vec2, transparent: bool }

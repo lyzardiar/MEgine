@@ -385,7 +385,7 @@ fn physics_joint_menu_snaps_resets_and_removes_with_single_undo() {
     ] {
         ed.pick(menu, snap);
         assert_eq!(
-            joints::Joint::read(&ed.app.world, owner, kind).unwrap().common.local_anchor_b,
+            joints::Joint::read(&ed.app.world, owner, kind).unwrap().local_anchor_b(),
             [-4.0, 0.0]
         );
         assert_eq!(ed.history(), 1);
@@ -394,6 +394,7 @@ fn physics_joint_menu_snaps_resets_and_removes_with_single_undo() {
         match kind {
             JointKind2D::Fixed => assert_eq!(ed.app.world.get::<FixedJoint2D>(owner), Some(&FixedJoint2D::default())),
             JointKind2D::Hinge => assert_eq!(ed.app.world.get::<HingeJoint2D>(owner), Some(&HingeJoint2D::default())),
+            _ => unreachable!(),
         }
         assert_eq!(ed.history(), 1);
         ed.undo();

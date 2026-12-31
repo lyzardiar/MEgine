@@ -16,6 +16,8 @@ pub(super) mod authoring_2d;
 mod canvas_assets;
 #[path = "inspector_prefab_fields/sprite_bindings.rs"]
 mod sprite_bindings;
+#[path = "inspector_prefab_fields/extended_joints.rs"]
+mod extended_joints;
 
 pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("transform", "Transform"), ("rect_transform", "Rect"), ("sprite", "Sprite"), ("ui_canvas", "Canvas"),
@@ -37,6 +39,7 @@ pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("navmesh_surface_3d", "NavSurface3D"), ("navmesh_link_3d", "NavLink3D"), ("navmesh_obstacle_3d", "NavObstacle3D"), ("nav_agent_3d", "NavAgent3D"),
     ("rigid_body_3d", "RigidBody"), ("collider_3d", "Collider"), ("character_controller_3d", "CharacterController3D"),
     ("fixed_joint_3d", "FixedJoint3D"), ("hinge_joint_3d", "HingeJoint3D"),
+    ("distance_joint_3d", "DistanceJoint3D"), ("spring_joint_3d", "SpringJoint3D"), ("prismatic_joint_3d", "PrismaticJoint3D"),
 ];
 
 const PHYSICS_FIELDS: &[(&str, &[&str])] = &[
@@ -339,8 +342,14 @@ pub(super) fn component_menu_id(key: &str, suffix: &str) -> String {
     else if key == "audio_source" { "CompMenu_AudioSrc".to_owned() }
     else if key == "fixed_joint_2d" { "P2FixedMenu".into() }
     else if key == "hinge_joint_2d" { "P2HingeMenu".into() }
+    else if key == "distance_joint_2d" { "P2DistanceMenu".into() }
+    else if key == "spring_joint_2d" { "P2SpringMenu".into() }
+    else if key == "prismatic_joint_2d" { "P2PrismaticMenu".into() }
     else if key == "fixed_joint_3d" { "Menu_Fj3d".into() }
     else if key == "hinge_joint_3d" { "Menu_Hj3d".into() }
+    else if key == "distance_joint_3d" { "Menu_Dj3d".into() }
+    else if key == "spring_joint_3d" { "Menu_Sj3d".into() }
+    else if key == "prismatic_joint_3d" { "Menu_Pj3d".into() }
     else { format!("CompMenu_{suffix}") }
 }
 
@@ -358,6 +367,9 @@ pub(super) fn component_fold(key: &str) -> Option<String> {
     if key == "collider_2d" { return Some("P2FoldCollider".into()); }
     if key == "fixed_joint_2d" { return Some("P2FoldFixedJoint".into()); }
     if key == "hinge_joint_2d" { return Some("P2FoldHingeJoint".into()); }
+    if key == "distance_joint_2d" { return Some("P2FoldDistanceJoint".into()); }
+    if key == "spring_joint_2d" { return Some("P2FoldSpringJoint".into()); }
+    if key == "prismatic_joint_2d" { return Some("P2FoldPrismaticJoint".into()); }
     if key == "buoyancy_effector_2d" { return Some(crate::physics_2d::buoyancy_effector::FOLD.into()); }
     if let Some(slot) = key.strip_prefix("scripts.") { return Some(format!("Fold_Script_{slot}")); }
     COMPONENTS.iter().find(|(component, _)| *component == key).map(|(_, fold)| format!("Fold_{fold}"))
@@ -394,9 +406,10 @@ pub(super) fn field_controls(key: &str, entity: Entity) -> Vec<String> {
     if key == "physics_combine_3d" { return vec!["Btn_Col3dCombineFriction".into()]; }
     if matches!(key, "collider_geometry_3d" | "collider_geometry_3d.shape") { return vec!["Fold_P3Geometry".into(), "ColShapePickBtn".into()]; }
     if let Some(ids) = crate::inspector_components::physics_3d::advanced::prefab_controls(key) { return ids; }
-    if let Some((_, controls)) = PHYSICS_FIELDS.iter().find(|(field, _)| *field == key) {
+    if let Some((_, controls)) = PHYSICS_FIELDS.iter().chain(extended_joints::FIELDS.iter()).find(|(field, _)| *field == key) {
         let mut result: Vec<String> = controls.iter().map(ToString::to_string).collect();
-        if key.starts_with("fixed_joint_2d.") || key.starts_with("hinge_joint_2d.") {
+        if key.starts_with("fixed_joint_2d.") || key.starts_with("hinge_joint_2d.")
+            || key.starts_with("distance_joint_2d.") || key.starts_with("spring_joint_2d.") || key.starts_with("prismatic_joint_2d.") {
             result.extend(controls.iter().filter_map(|id| {
                 if let Some(number) = id.strip_prefix("CanvasEdit_") { Some(format!("P2Readonly::{number}")) }
                 else if id.starts_with("P2") && !id.contains("::") { Some(format!("{id}::readonly")) }
@@ -655,6 +668,9 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
             "P2FoldCollider" => ("", Some("collider_2d")),
             "P2FoldFixedJoint" => ("", Some("fixed_joint_2d")),
             "P2FoldHingeJoint" => ("", Some("hinge_joint_2d")),
+            "P2FoldDistanceJoint" => ("", Some("distance_joint_2d")),
+            "P2FoldSpringJoint" => ("", Some("spring_joint_2d")),
+            "P2FoldPrismaticJoint" => ("", Some("prismatic_joint_2d")),
             name if !name.starts_with("Fold_") => ("", Some(fold_component(name)?)),
             name => (name.strip_prefix("Fold_")?, None),
         };

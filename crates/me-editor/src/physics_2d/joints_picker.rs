@@ -190,7 +190,7 @@ pub(super) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app
         let selected = match p.kind {
             PickerKind::Relative => app.world.get::<me_physics::RelativeJoint2D>(p.owner).is_some_and(|joint| relative::resolve(&app.world, joint.connected_body) == Ok(entity)),
             PickerKind::Anchor(kind) => joints::Joint::read(&app.world, p.owner, kind).is_some_and(|joint| {
-                if let Some(e) = entity { joint.target(&app.world) == Some(e) } else { joint.common.connected_body == me_physics::RuntimeBodyBinding::Unassigned }
+                if let Some(e) = entity { joint.target(&app.world) == Some(e) } else { joint.connected_body() == me_physics::RuntimeBodyBinding::Unassigned }
             }),
         };
         let row = kit::text_btn(tree, state, &id, selected.then_some(me_ui::icons::lucide::CHECK), &label, false, ROW, false, i == p.focus, pk::TEXT);

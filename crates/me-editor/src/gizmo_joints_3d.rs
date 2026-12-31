@@ -5,7 +5,10 @@ use crate::{gizmo_drag::{gizmo_scale_at, scene_ray}, state::{EditorState, Focuse
 use me_app::App;
 use me_base::{Vec2, Vec3};
 use me_ecs::{Entity, spatial_bvh::Ray3};
-use me_physics::{EffectiveJointGizmo3D, JointKind3D, RigidBody3D, joint_anchor_world_to_local_3d};
+use me_physics::{
+    DistanceJoint3D, EffectiveJointGizmo3D, FixedJoint3D, HingeJoint3D, JointKind3D,
+    PhysicsWorld3D, PrismaticJoint3D, RigidBody3D, SpringJoint3D, joint_anchor_world_to_local_3d,
+};
 use me_render::{ColliderOutline3D, ColliderOutlineShape3D, ray_line_closest, ray_plane_intersect};
 use me_ui::{UiRect, UiTree};
 use winit::event::{ElementState, MouseButton};
@@ -52,19 +55,50 @@ fn dashed(lines: &mut Vec<ColliderOutline3D>, a: Vec3, b: Vec3, color: [f32; 4],
     for i in 0..5 { segment(lines, a.lerp(b, i as f32 / 5.0), a.lerp(b, (i as f32 + 0.5) / 5.0), color, selected); }
 }
 
+fn ortho_pair(dir: Vec3) -> (Vec3, Vec3) {
+    let ref_axis = if dir.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+    let u = dir.cross(ref_axis).normalize_or_zero();
+    (u, dir.cross(u).normalize_or_zero())
+}
+
+fn crosshair(lines: &mut Vec<ColliderOutline3D>, point: Vec3, half: f32, color: [f32; 4], selected: bool) {
+    for axis in AXES { segment(lines, point - axis * half, point + axis * half, color, selected); }
+}
+
 fn radial(g: EffectiveJointGizmo3D, angle: f32) -> Vec3 {
     let frame = g.world_frame_b.unwrap_or(g.world_frame_a);
     frame * Vec3::new(0.0, angle.to_radians().cos(), angle.to_radians().sin())
 }
 
+fn draw_axis_arrow(lines: &mut Vec<ColliderOutline3D>, g: EffectiveJointGizmo3D, s: f32, selected: bool) {
+    let a = g.world_anchor_a;
+    let axis_tip = a + g.world_axis_a * s * 0.85;
+    segment(lines, a, axis_tip, if g.active { ORANGE } else { GREY }, selected);
+    let wing = (g.world_frame_a * Vec3::Y) * s * 0.08;
+    let base = axis_tip - g.world_axis_a * s * 0.18;
+    segment(lines, axis_tip, base + wing, ORANGE, selected);
+    segment(lines, axis_tip, base - wing, ORANGE, selected);
+}
+
 fn handles(g: EffectiveJointGizmo3D, kind: JointKind3D, scale: f32) -> Vec<(Handle, Vec3)> {
     let mut result = Vec::new();
-    if kind == JointKind3D::Hinge {
-        if let (Some(limits), Some(b)) = (g.limits, g.world_anchor_b) {
-            result.push((Handle::Limit(false), b + radial(g, limits.min_angle_deg) * scale * 0.55));
-            result.push((Handle::Limit(true), b + radial(g, limits.max_angle_deg) * scale * 0.55));
+    match kind {
+        JointKind3D::Hinge => {
+            if let (Some(limits), Some(b)) = (g.limits, g.world_anchor_b) {
+                result.push((Handle::Limit(false), b + radial(g, limits.min_angle_deg) * scale * 0.55));
+                result.push((Handle::Limit(true), b + radial(g, limits.max_angle_deg) * scale * 0.55));
+            }
+            result.push((Handle::Axis, g.world_anchor_a + g.world_axis_a * scale * 0.85));
         }
-        result.push((Handle::Axis, g.world_anchor_a + g.world_axis_a * scale * 0.85));
+        JointKind3D::Prismatic => {
+            let slide = g.world_axis_b.unwrap_or(g.world_axis_a);
+            if let (Some(limits), Some(b)) = (g.linear_limits, g.world_anchor_b) {
+                result.push((Handle::Limit(false), b + slide * limits.min_distance));
+                result.push((Handle::Limit(true), b + slide * limits.max_distance));
+            }
+            result.push((Handle::Axis, g.world_anchor_a + g.world_axis_a * scale * 0.85));
+        }
+        JointKind3D::Fixed | JointKind3D::Distance | JointKind3D::Spring => {}
     }
     for (connected, point, basis, length) in [(false, Some(g.world_anchor_a), Some(g.world_frame_a), 0.45), (true, g.world_anchor_b, g.world_frame_b, 0.40)] {
         let (Some(point), Some(basis)) = (point, basis) else { continue };
@@ -77,54 +111,142 @@ fn handles(g: EffectiveJointGizmo3D, kind: JointKind3D, scale: f32) -> Vec<(Hand
 
 pub(super) fn outlines(app: &App, state: &EditorState) -> Vec<ColliderOutline3D> {
     if state.scene_is_2d || state.scene_is_iso { return Vec::new(); }
-    let Some(mut query) = app.world.try_query::<(Entity, Option<&me_physics::FixedJoint3D>, Option<&me_physics::HingeJoint3D>)>() else { return Vec::new() };
-    let mut owners: Vec<_> = query.iter(&app.world).filter(|(e, fixed, hinge)| (fixed.is_some() || hinge.is_some())
-        && !state.hidden_entities.contains(&e.to_bits()) && (state.selected == Some(*e) || state.show_gizmos && EditorState::is_entity_active(app, *e))).collect();
+    let Some(mut query) = app.world.try_query::<(
+        Entity,
+        Option<&FixedJoint3D>,
+        Option<&HingeJoint3D>,
+        Option<&DistanceJoint3D>,
+        Option<&SpringJoint3D>,
+        Option<&PrismaticJoint3D>,
+    )>() else { return Vec::new() };
+    let mut owners: Vec<_> = query.iter(&app.world).filter(|(e, f, h, d, s, p)| {
+        (f.is_some() || h.is_some() || d.is_some() || s.is_some() || p.is_some())
+            && !state.hidden_entities.contains(&e.to_bits())
+            && (state.selected == Some(*e) || state.show_gizmos && EditorState::is_entity_active(app, *e))
+    }).collect();
     owners.sort_unstable_by_key(|(entity, ..)| (state.selected != Some(*entity), entity.to_bits()));
     let mut lines = Vec::new();
-    for (owner, fixed, hinge) in owners {
+    for (owner, f, h, d, s, p) in owners {
         let selected = state.selected == Some(owner);
-        for (present, kind) in [(fixed.is_some(), JointKind3D::Fixed), (hinge.is_some(), JointKind3D::Hinge)] {
+        let entries = [
+            (f.is_some(), JointKind3D::Fixed),
+            (h.is_some(), JointKind3D::Hinge),
+            (d.is_some(), JointKind3D::Distance),
+            (s.is_some(), JointKind3D::Spring),
+            (p.is_some(), JointKind3D::Prismatic),
+        ];
+        for (present, kind) in entries {
             if !present { continue; }
             let Some(g) = joints::evaluate(&app.world, owner, kind, state.is_playing) else { continue };
-            let s = gizmo_scale_at(state, g.world_anchor_a);
+            let sc = gizmo_scale_at(state, g.world_anchor_a);
             let a = g.world_anchor_a;
             for (center, point, color) in [(Some(g.center_a), Some(a), CYAN), (g.center_b, g.world_anchor_b, AMBER)] {
                 let (Some(center), Some(point)) = (center, point) else { continue };
                 if g.active { segment(&mut lines, center, point, color, selected); }
                 else { dashed(&mut lines, center, point, GREY, selected); }
             }
-            if let Some(b) = g.world_anchor_b.filter(|b| b.distance(a) > 0.001) { dashed(&mut lines, a, b, AMBER, selected); }
-            if kind == JointKind3D::Fixed {
-                for (point, frame, color) in [(Some(a), Some(g.world_frame_a), CYAN), (g.world_anchor_b, g.world_frame_b, AMBER)] {
-                    if let (Some(point), Some(frame)) = (point, frame) {
-                        for axis in AXES { let d = frame * axis * (0.14 * s); segment(&mut lines, point - d, point + d, if g.active { color } else { GREY }, selected); }
+            if !matches!(kind, JointKind3D::Distance | JointKind3D::Spring)
+                && let Some(b) = g.world_anchor_b.filter(|b| b.distance(a) > 0.001)
+            {
+                dashed(&mut lines, a, b, AMBER, selected);
+            }
+            match kind {
+                JointKind3D::Fixed => {
+                    for (point, frame, color) in [(Some(a), Some(g.world_frame_a), CYAN), (g.world_anchor_b, g.world_frame_b, AMBER)] {
+                        if let (Some(point), Some(frame)) = (point, frame) {
+                            for axis in AXES { let dir = frame * axis * (0.14 * sc); segment(&mut lines, point - dir, point + dir, if g.active { color } else { GREY }, selected); }
+                        }
                     }
                 }
-            } else {
-                let axis_tip = a + g.world_axis_a * s * 0.85;
-                segment(&mut lines, a, axis_tip, if g.active { ORANGE } else { GREY }, selected);
-                let wing = (g.world_frame_a * Vec3::Y) * s * 0.08;
-                let base = axis_tip - g.world_axis_a * s * 0.18;
-                segment(&mut lines, axis_tip, base + wing, ORANGE, selected);
-                segment(&mut lines, axis_tip, base - wing, ORANGE, selected);
-                if let (Some(b), Some(limits)) = (g.world_anchor_b, g.limits) {
-                    let step = (limits.max_angle_deg - limits.min_angle_deg) / 24.0;
-                    let at = |i: u32| b + radial(g, limits.min_angle_deg + i as f32 * step) * (s * 0.55);
-                    for i in 0..24 { segment(&mut lines, at(i), at(i + 1), GREEN, selected); }
-                    segment(&mut lines, b, at(0), GREEN, selected);
-                    segment(&mut lines, b, at(24), GREEN, selected);
-                    if let Some(angle) = app.world.get_resource::<me_physics::PhysicsWorld3D>().and_then(|p| p.hinge_angle_deg(owner)).filter(|_| state.is_playing) {
-                        let near_limit = (angle - limits.min_angle_deg).abs() <= 1.0 || (angle - limits.max_angle_deg).abs() <= 1.0;
-                        segment(&mut lines, b, b + radial(g, angle) * s * 0.55, if near_limit { AMBER } else { [1.0; 4] }, selected);
+                JointKind3D::Hinge => {
+                    draw_axis_arrow(&mut lines, g, sc, selected);
+                    if let (Some(b), Some(limits)) = (g.world_anchor_b, g.limits) {
+                        let step = (limits.max_angle_deg - limits.min_angle_deg) / 24.0;
+                        let at = |i: u32| b + radial(g, limits.min_angle_deg + i as f32 * step) * (sc * 0.55);
+                        for i in 0..24 { segment(&mut lines, at(i), at(i + 1), GREEN, selected); }
+                        segment(&mut lines, b, at(0), GREEN, selected);
+                        segment(&mut lines, b, at(24), GREEN, selected);
+                        if let Some(angle) = app.world.get_resource::<PhysicsWorld3D>().and_then(|phys| phys.hinge_angle_deg(owner)).filter(|_| state.is_playing) {
+                            let near_limit = (angle - limits.min_angle_deg).abs() <= 1.0 || (angle - limits.max_angle_deg).abs() <= 1.0;
+                            segment(&mut lines, b, b + radial(g, angle) * sc * 0.55, if near_limit { AMBER } else { [1.0; 4] }, selected);
+                        }
+                    }
+                }
+                JointKind3D::Distance => {
+                    crosshair(&mut lines, a, 0.10 * sc, if g.active { CYAN } else { GREY }, selected);
+                    if let Some(b) = g.world_anchor_b {
+                        crosshair(&mut lines, b, 0.10 * sc, if g.active { AMBER } else { GREY }, selected);
+                        let diff = b - a;
+                        let dist = diff.length();
+                        let target_d = g.target_distance.unwrap_or(dist);
+                        let color = if !g.active { GREY } else if dist > target_d + 0.005 { AMBER } else { GREEN };
+                        if g.max_distance_only { dashed(&mut lines, a, b, color, selected); }
+                        else { segment(&mut lines, a, b, color, selected); }
+                        if dist > 0.001 && target_d > 0.001 {
+                            let dir = diff / dist;
+                            let (u, v) = ortho_pair(dir);
+                            let mark = a + dir * target_d;
+                            segment(&mut lines, mark - u * 0.12 * sc, mark + u * 0.12 * sc, color, selected);
+                            segment(&mut lines, mark - v * 0.12 * sc, mark + v * 0.12 * sc, color, selected);
+                        }
+                    }
+                }
+                JointKind3D::Spring => {
+                    crosshair(&mut lines, a, 0.10 * sc, if g.active { CYAN } else { GREY }, selected);
+                    if let Some(b) = g.world_anchor_b {
+                        crosshair(&mut lines, b, 0.10 * sc, if g.active { AMBER } else { GREY }, selected);
+                        let diff = b - a;
+                        let len = diff.length();
+                        if len > 0.001 {
+                            let dir = diff / len;
+                            let (u, v) = ortho_pair(dir);
+                            let color = if !g.active { GREY } else if g.target_distance.is_some_and(|t| len > t + 0.005) { AMBER } else { CYAN };
+                            let steps = 24usize;
+                            let amp = (0.10 * sc).min(len * 0.25);
+                            let mut prev = a;
+                            for i in 1..=steps {
+                                let t = i as f32 / steps as f32;
+                                let taper = (t * std::f32::consts::PI).sin();
+                                let theta = t * 6.0 * std::f32::consts::TAU;
+                                let pt = a + dir * (len * t) + (u * theta.cos() + v * theta.sin()) * (amp * taper);
+                                segment(&mut lines, prev, pt, color, selected);
+                                prev = pt;
+                            }
+                        }
+                    }
+                }
+                JointKind3D::Prismatic => {
+                    draw_axis_arrow(&mut lines, g, sc, selected);
+                    let slide = g.world_axis_b.unwrap_or(g.world_axis_a);
+                    let origin = g.world_anchor_b.unwrap_or(a);
+                    let (u, v) = ortho_pair(slide);
+                    if let Some(limits) = g.linear_limits {
+                        let p_min = origin + slide * limits.min_distance;
+                        let p_max = origin + slide * limits.max_distance;
+                        segment(&mut lines, p_min, p_max, GREEN, selected);
+                        for cap in [p_min, p_max] {
+                            segment(&mut lines, cap - u * 0.14 * sc, cap + u * 0.14 * sc, GREEN, selected);
+                            segment(&mut lines, cap - v * 0.14 * sc, cap + v * 0.14 * sc, GREEN, selected);
+                        }
+                        if state.is_playing
+                            && let Some(pos) = app.world.get_resource::<PhysicsWorld3D>().and_then(|phys| phys.prismatic_position(owner))
+                        {
+                            let near = (pos - limits.min_distance).abs() <= 0.01 || (pos - limits.max_distance).abs() <= 0.01;
+                            let mark = origin + slide * pos;
+                            let m_color = if near { AMBER } else { [1.0; 4] };
+                            segment(&mut lines, mark - u * 0.16 * sc, mark + u * 0.16 * sc, m_color, selected);
+                            segment(&mut lines, mark - v * 0.16 * sc, mark + v * 0.16 * sc, m_color, selected);
+                        }
+                    } else {
+                        dashed(&mut lines, origin - slide * sc, origin + slide * sc, if g.active { CYAN } else { GREY }, selected);
                     }
                 }
             }
             if tool_active(state) && state.physics_3d_ui.joints.tool == Some((owner, kind)) {
-                for (handle, tip) in handles(g, kind, s) {
+                for (handle, tip) in handles(g, kind, sc) {
                     match handle {
                         Handle::Anchor { connected, axis: Some(_) } => segment(&mut lines, if connected { g.world_anchor_b.unwrap_or(a) } else { a }, tip, if connected { AMBER } else { CYAN }, true),
-                        _ => for axis in AXES { segment(&mut lines, tip - axis * 0.035 * s, tip + axis * 0.035 * s, CYAN, true); },
+                        _ => crosshair(&mut lines, tip, 0.035 * sc, CYAN, true),
                     }
                 }
             }
@@ -192,7 +314,7 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, cursor: [f32; 2], s
             let entity = if connected { joints::target(next.binding()) } else { Some(drag.owner) };
             if let Some((entity, position)) = entity.zip(position) && let Some(local) = joint_anchor_world_to_local_3d(&app.world, entity, position) { next.set_anchor(connected, local); }
         }
-        Handle::Axis if let Joint::Hinge(hinge) = &mut next => {
+        Handle::Axis => {
             let origin = g.world_anchor_a;
             let offset = ray.origin - origin;
             let b = offset.dot(ray.direction);
@@ -200,26 +322,42 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, cursor: [f32; 2], s
             let hit = if disc >= 0.0 && -b - disc.sqrt() >= 0.0 { Some(ray.origin + ray.direction * (-b - disc.sqrt())) }
                 else { ray_plane_intersect(ray, origin, drag.normal) };
             if let Some(point) = hit && let Some(local) = joint_anchor_world_to_local_3d(&app.world, drag.owner, point)
-                && let Some(base) = joint_anchor_world_to_local_3d(&app.world, drag.owner, origin) {
+                && let Some(base) = joint_anchor_world_to_local_3d(&app.world, drag.owner, origin)
+            {
                 let axis = (Vec3::from_array(local) - Vec3::from_array(base)).normalize_or_zero();
                 if axis != Vec3::ZERO {
                     let snapped = AXES.into_iter().flat_map(|d| [d, -d]).find(|&d| angle_snap && d.dot(axis) > 8.0_f32.to_radians().cos());
-                    hinge.local_axis_a = snapped.unwrap_or(axis).to_array();
+                    let chosen = snapped.unwrap_or(axis).to_array();
+                    match &mut next {
+                        Joint::Hinge(hinge) => hinge.local_axis_a = chosen,
+                        Joint::Prismatic(prismatic) => prismatic.local_axis_a = chosen,
+                        _ => {}
+                    }
                 }
             }
         }
-        Handle::Limit(max) if let Joint::Hinge(hinge) = &mut next => {
-            let origin = g.world_anchor_b.unwrap_or(g.world_anchor_a);
-            let frame = g.world_frame_b.unwrap_or(g.world_frame_a);
-            if let Some(point) = ray_plane_intersect(ray, origin, frame * Vec3::X) {
-                let direction = frame.conjugate() * (point - origin);
-                let mut angle = direction.z.atan2(direction.y).to_degrees();
-                if angle_snap { angle = (angle / 15.0).round() * 15.0; }
-                if max { hinge.limits.max_angle_deg = angle.max(hinge.limits.min_angle_deg); }
-                else { hinge.limits.min_angle_deg = angle.min(hinge.limits.max_angle_deg); }
+        Handle::Limit(max) => match &mut next {
+            Joint::Hinge(hinge) => {
+                let origin = g.world_anchor_b.unwrap_or(g.world_anchor_a);
+                let frame = g.world_frame_b.unwrap_or(g.world_frame_a);
+                if let Some(point) = ray_plane_intersect(ray, origin, frame * Vec3::X) {
+                    let direction = frame.conjugate() * (point - origin);
+                    let mut angle = direction.z.atan2(direction.y).to_degrees();
+                    if angle_snap { angle = (angle / 15.0).round() * 15.0; }
+                    if max { hinge.limits.max_angle_deg = angle.max(hinge.limits.min_angle_deg); }
+                    else { hinge.limits.min_angle_deg = angle.min(hinge.limits.max_angle_deg); }
+                }
             }
-        }
-        _ => {}
+            Joint::Prismatic(prismatic) => {
+                let origin = g.world_anchor_b.unwrap_or(g.world_anchor_a);
+                let slide = g.world_axis_b.unwrap_or(g.world_axis_a);
+                let mut dist = ray_line_closest(ray, origin, slide).0;
+                if snap { dist = (dist * 10.0).round() / 10.0; }
+                if max { prismatic.limits.max_distance = dist.max(prismatic.limits.min_distance); }
+                else { prismatic.limits.min_distance = dist.min(prismatic.limits.max_distance); }
+            }
+            _ => {}
+        },
     }
     next.set(&mut app.world, drag.owner);
     drag.preview = next;

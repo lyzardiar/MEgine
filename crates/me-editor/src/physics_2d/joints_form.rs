@@ -1,4 +1,7 @@
-//! Inspector controls and binding diagnostics for fixed and hinge joints.
+//! Inspector controls and binding diagnostics for 2D joints.
+
+#[path = "joints_extended_form.rs"]
+mod extended;
 
 use super::{Field, SOLID, form::Form, joints::{self, Joint, Number}};
 use crate::insp_widgets::{component_header_checkable, field_box, picker_field};
@@ -7,7 +10,7 @@ use crate::state::EditorState;
 use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::Entity;
-use me_physics::{BodyKind, FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding};
+use me_physics::{BodyKind, HingeJoint2D, JointKind2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding};
 use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree};
 use std::collections::HashSet;
@@ -25,7 +28,7 @@ enum Binding {
 impl Binding {
     fn get(app: &App, owner: Entity, joint: Joint) -> Self {
         let world = &app.world;
-        match joint.common.connected_body {
+        match joint.connected_body() {
             RuntimeBodyBinding::Unassigned => Self::Unassigned,
             RuntimeBodyBinding::Missing(id) => Self::Missing(id),
             RuntimeBodyBinding::Entity { entity, .. } if entity == owner => Self::SelfConnection,
@@ -63,15 +66,14 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, owner:
         let expanded = !form.state.canvas_fields_folded.contains(fold);
         let id = |suffix: &str| joints::control(kind, suffix);
         let guard = if form.state.is_playing { "::readonly" } else { "" };
-        let check = component_header_checkable(tree, form.state, parent, fold, &id(&format!("Enabled{guard}")), joint.common.enabled,
+        let check = component_header_checkable(tree, form.state, parent, fold, &id(&format!("Enabled{guard}")), joint.enabled(),
             Some((ic::LINK, pk::MUTED)), joints::title(kind), expanded, &id(&format!("Menu{guard}")));
         tree.set_style(check, UiStyle { width: Some(20.0), height: Some(20.0), ..tree.get(check).unwrap().style });
         if !expanded { continue; }
         let section = form.section(tree, parent, &format!("{fold}::body"));
         let binding = Binding::get(form.app, owner, joint);
-        let a = joint.common;
         let host_body = form.app.world.get::<RigidBody2D>(owner);
-        let allowed = a.enabled && !form.state.is_playing;
+        let allowed = joint.enabled() && !form.state.is_playing;
         let body_missing = host_body.is_none();
         if !host_body.is_some_and(|rb| rb.enabled) || !EditorState::is_entity_active(form.app, owner) {
             form.message(tree, section, &id("HostWarning"), "Host requires an enabled RigidBody 2D", pk::WARN);
@@ -83,7 +85,7 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, owner:
         if degenerate(form.app, owner, binding) {
             form.message(tree, section, &id("ScaleWarning"), "Joint paused · check zero/degenerate Transform scale", pk::ERR);
         }
-        if a.enabled && EditorState::is_entity_active(form.app, owner) && !degenerate(form.app, owner, binding) && let Binding::Bound(target) = binding
+        if joint.enabled() && EditorState::is_entity_active(form.app, owner) && !degenerate(form.app, owner, binding) && let Binding::Bound(target) = binding
             && let Some(a) = host_body.filter(|rb| rb.enabled)
             && a.kind != BodyKind::Dynamic && form.app.world.get::<RigidBody2D>(target).is_some_and(|b| b.kind != BodyKind::Dynamic) {
             form.message(tree, section, &id("NonDynamic"), "Both bodies are non-dynamic · joint registered with zero relative motion", super::SENSOR);
@@ -95,18 +97,21 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, owner:
             button(tree, form, section, &repair_id, "Add RigidBody 2D to Target");
             target_repair = Some(e);
         }
-        form.toggle(tree, section, &id("Collide"), "Collide Connected", a.collide_connected, allowed);
-        form.toggle(tree, section, &id("AutoAnchor"), "Auto Configure Anchor", a.auto_configure_connected_anchor, allowed);
+        form.toggle(tree, section, &id("Collide"), "Collide Connected", joint.collide_connected(), allowed);
+        form.toggle(tree, section, &id("AutoAnchor"), "Auto Configure Anchor", joint.auto_configure_connected_anchor(), allowed);
         form.number(tree, section, Field::Joint(kind, Number::AnchorA), "Local Anchor A");
-        if allowed && !a.auto_configure_connected_anchor && matches!(binding, Binding::Bound(_)) {
+        if allowed && !joint.auto_configure_connected_anchor() && matches!(binding, Binding::Bound(_)) {
             button(tree, form, section, &id("SnapBtn"), "Snap B to A");
         }
-        let title_b = if a.auto_configure_connected_anchor { "Connected Anchor B (Auto-derived)" } else { "Connected Anchor B" };
-        let title_ref = if a.auto_configure_connected_anchor && kind == JointKind2D::Fixed { "Reference Angle (°) (Auto-derived)" } else { "Reference Angle (°)" };
+        let title_b = if joint.auto_configure_connected_anchor() { "Connected Anchor B (Auto-derived)" } else { "Connected Anchor B" };
         form.number(tree, section, Field::Joint(kind, Number::AnchorB), title_b);
-        form.number(tree, section, Field::Joint(kind, Number::RefAngle), title_ref);
-        if let Some(hinge) = joint.hinge {
-            hinge_fields(tree, form, section, hinge, allowed);
+        if kind != JointKind2D::Prismatic && let Some(title_ref) = extended::ref_angle_title(kind, joint.auto_configure_connected_anchor()) {
+            form.number(tree, section, Field::Joint(kind, Number::RefAngle), title_ref);
+        }
+        match joint {
+            Joint::Hinge(hinge) => hinge_fields(tree, form, section, hinge, allowed),
+            Joint::Distance(_) | Joint::Spring(_) | Joint::Prismatic(_) => extended::fields(tree, form, section, joint, allowed),
+            Joint::Fixed(_) => {}
         }
         if form.state.is_playing { telemetry(tree, form, section, owner, kind); }
     }
@@ -167,7 +172,7 @@ fn slot(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, owner: Entity, kin
     }
 }
 
-fn button(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, id: &str, title: &str) {
+pub(super) fn button(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, id: &str, title: &str) {
     let row = kit::row(tree, format!("{id}::row"), 26.0, 0.0, [0.0; 2]);
     let btn = kit::text_btn(tree, form.state, id, None, title, false, 24.0, true, false, pk::TEXT);
     tree.set_style(btn, UiStyle { flex_grow: 1.0, width: Some(0.0), ..tree.get(btn).unwrap().style });
@@ -198,19 +203,10 @@ fn hinge_fields(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, hinge: Hin
 }
 
 fn telemetry(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, owner: Entity, kind: JointKind2D) {
-    let physics = form.app.world.get_resource::<PhysicsWorld2D>();
-    let data = match kind {
-        JointKind2D::Fixed if physics.is_some_and(|p| p.fixed_joint_handle(owner).is_some()) => "Active".into(),
-        JointKind2D::Hinge if physics.is_some_and(|p| p.hinge_joint_handle(owner).is_some()) => {
-            let p = physics.unwrap();
-            let angle = p.hinge_angle_deg(owner).unwrap_or_default();
-            let speed = p.hinge_angular_speed_deg(owner).unwrap_or_default();
-            format!("Angle: {angle:.1}° · Speed: {speed:.1}°/s · Active")
-        }
-        _ => "Inactive".into(),
-    };
-    form.message(tree, parent, "P2JointTelemetry", "Runtime Telemetry", pk::MUTED);
-    let node = kit::text(tree, "P2JointTelemetry::lbl", &data, 11.0, pk::MUTED, FontKind::Sans, None);
+    let data = extended::telemetry_text(form.app.world.get_resource::<PhysicsWorld2D>(), owner, kind);
+    let id = joints::control(kind, "Telemetry");
+    form.message(tree, parent, &id, "Runtime Telemetry", pk::MUTED);
+    let node = kit::text(tree, &format!("{id}::lbl"), &data, 11.0, pk::MUTED, FontKind::Sans, None);
     tree.add_child(parent, node);
 }
 
@@ -219,20 +215,15 @@ fn degenerate(app: &App, owner: Entity, binding: Binding) -> bool {
 }
 
 pub(super) fn collect_diagnostics(app: &mut App, active: &mut HashSet<(Entity, &'static str)>) {
-    let mut fixed = app.world.query_filtered::<Entity, me_ecs::With<FixedJoint2D>>();
-    let mut hinge = app.world.query_filtered::<Entity, me_ecs::With<HingeJoint2D>>();
-    let owners = fixed.iter(&app.world).map(|e| (e, JointKind2D::Fixed)).chain(hinge.iter(&app.world).map(|e| (e, JointKind2D::Hinge)));
-    for (owner, kind) in owners {
-        let Some(joint) = Joint::read(&app.world, owner, kind).filter(|j| j.common.enabled) else { continue; };
-        let a = joint.common;
+    for (owner, kind) in joints::collect_owners(&mut app.world) {
+        let Some(joint) = Joint::read(&app.world, owner, kind).filter(|j| j.enabled()) else { continue; };
         let binding = Binding::get(app, owner, joint);
         if binding == Binding::SelfConnection { active.insert((owner, "JointSelfConnection")); }
         if degenerate(app, owner, binding) { active.insert((owner, "DegenerateJointScale")); }
-        if a.local_anchor_a.into_iter().chain(a.local_anchor_b).chain([a.reference_angle_deg]).any(|n| !n.is_finite()) {
+        let ref_bad = joint.reference_angle_deg().is_some_and(|v| !v.is_finite());
+        if joint.local_anchor_a().into_iter().chain(joint.local_anchor_b()).any(|n| !n.is_finite()) || ref_bad {
             active.insert((owner, "InvalidJointAnchor2D"));
         }
-        if joint.hinge.is_some_and(|h| !h.limits.min_angle_deg.is_finite() || !h.limits.max_angle_deg.is_finite()) {
-            active.insert((owner, "InvalidJointLimits2D"));
-        }
+        if let Some(code) = extended::has_invalid_params(joint) { active.insert((owner, code)); }
     }
 }

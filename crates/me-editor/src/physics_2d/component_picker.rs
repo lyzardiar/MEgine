@@ -4,7 +4,7 @@ use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::{EditorState, OpenMenu};
 use me_app::App;
 use me_ecs::{Component, Entity, World};
-use me_physics::{Collider2D, CompositeCollider2D, FixedJoint2D, HingeJoint2D, OneWayPlatform2D, RelativeJoint2D, RigidBody2D};
+use me_physics::{Collider2D, CompositeCollider2D, DistanceJoint2D, FixedJoint2D, HingeJoint2D, OneWayPlatform2D, PrismaticJoint2D, RelativeJoint2D, RigidBody2D, SpringJoint2D};
 
 struct Picker {
     anchor: &'static str,
@@ -35,6 +35,15 @@ const PICKERS: &[Picker] = &[
     ] },
     Picker { anchor: "P2HingeMenu", present: has::<HingeJoint2D>, items: &[
         ("P2HingeReset", "Reset"), ("P2HingeSnapMenu", "Snap Connected Anchor Now"), ("P2HingeRemove", "Remove Component"),
+    ] },
+    Picker { anchor: "P2DistanceMenu", present: has::<DistanceJoint2D>, items: &[
+        ("P2DistanceReset", "Reset"), ("P2DistanceSnapMenu", "Snap Connected Anchor Now"), ("P2DistanceRemove", "Remove Component"),
+    ] },
+    Picker { anchor: "P2SpringMenu", present: has::<SpringJoint2D>, items: &[
+        ("P2SpringReset", "Reset"), ("P2SpringSnapMenu", "Snap Connected Anchor Now"), ("P2SpringRemove", "Remove Component"),
+    ] },
+    Picker { anchor: "P2PrismaticMenu", present: has::<PrismaticJoint2D>, items: &[
+        ("P2PrismaticReset", "Reset"), ("P2PrismaticSnapMenu", "Snap Connected Anchor Now"), ("P2PrismaticRemove", "Remove Component"),
     ] },
 ];
 

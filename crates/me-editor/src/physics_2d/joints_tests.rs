@@ -446,7 +446,7 @@ fn joint_missing_rebind_and_play_stop_restore_history() {
     super::build_settings(&mut settings, root, &ed.app, &ed.state, 460.0);
     assert!(settings.iter().any(|(_, n)| n.name == "P2RuntimeCounts::line::0"
         && matches!(&n.kind, WidgetKind::Label { text, .. } if text.contains("1 active joints"))));
-    assert!(find_rect(&ed.inspector(280.0, None), "P2JointTelemetry::lbl").is_some());
+    assert!(find_rect(&ed.inspector(280.0, None), "P2HingeTelemetry::lbl").is_some());
     assert!(find_rect(&ed.scene(), &format!("P2Handle_HingeAnchorA_{}", owner.to_bits())).is_none());
     ed.command("P2HingeBodyClear");
     assert!(matches!(ed.hinge(owner).connected_body, RuntimeBodyBinding::Entity { .. }));

@@ -82,7 +82,14 @@ pub(crate) fn pointer_focus(name: &str, state: &mut EditorState) -> bool {
 }
 
 pub(crate) fn has_physics(world: &World, entity: Entity) -> bool {
-    world.get::<RigidBody3D>(entity).is_some() || world.get::<Collider3D>(entity).is_some() || world.get::<me_physics::FixedJoint3D>(entity).is_some() || world.get::<me_physics::HingeJoint3D>(entity).is_some() || world.get::<me_physics::CharacterController3D>(entity).is_some()
+    world.get::<RigidBody3D>(entity).is_some()
+        || world.get::<Collider3D>(entity).is_some()
+        || world.get::<me_physics::FixedJoint3D>(entity).is_some()
+        || world.get::<me_physics::HingeJoint3D>(entity).is_some()
+        || world.get::<me_physics::DistanceJoint3D>(entity).is_some()
+        || world.get::<me_physics::SpringJoint3D>(entity).is_some()
+        || world.get::<me_physics::PrismaticJoint3D>(entity).is_some()
+        || world.get::<me_physics::CharacterController3D>(entity).is_some()
 }
 
 fn raw_layer(world: &World, entity: Entity) -> u8 { world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0) }

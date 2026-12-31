@@ -235,7 +235,7 @@ fn fallback(field: Field, values: [f32; 2]) -> Option<String> {
         Field::TileRestitution if !v.is_finite() => "0".into(),
         Field::TileRestitution | Field::Restitution | Field::CompositeRestitution => v.clamp(0.0, 1.0).to_string(),
         Field::Extents | Field::Radius | Field::HalfLength => return None,
-        Field::Joint(_, number) => number.fallback(v).to_string(),
+        Field::Joint(kind, number) => number.fallback(kind, v).to_string(),
         Field::Velocity | Field::TileOffset | Field::Offset => {
             let [x, y] = values.map(|v| if v.is_finite() { v } else { 0.0 });
             format!("({x}, {y})")
