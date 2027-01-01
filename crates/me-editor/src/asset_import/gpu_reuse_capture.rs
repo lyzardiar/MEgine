@@ -8,7 +8,7 @@ use me_render::{RenderPipelineAsset, SceneRenderer};
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Weak;
 
 const SIZE: [u32; 2] = [640, 360];

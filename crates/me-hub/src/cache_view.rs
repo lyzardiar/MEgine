@@ -117,10 +117,10 @@ fn feedback(ui: &mut Ui<'_>, parent: UiNodeId, root: &Path, report: Option<&Insp
         message(ui, pane, "HubCacheLockCard::holders", &summary, TEXT, width - 8.0, 3);
         let label = done.filter(|_| lock.is_some()).map_or("Retry Check".into(), |item| format!("Retry {}", item.action.label()));
         button(ui, pane, RETRY, &label, 106.0, CARD, !launch);
-    } else if error.is_some_and(|f| f.error.code == "ReadOnlyBlocked") && !ui.state.cache.readonly_dismissed {
+    } else if let Some(failure) = error.filter(|f| f.error.code == "ReadOnlyBlocked") && !ui.state.cache.readonly_dismissed {
         let pane = card(ui, parent, "HubCacheReadOnlyCard", AMBER);
         ui.label(pane, "HubCacheReadOnlyCard::title", "Read-Only Cache Files", AMBER, 11.0, 18.0);
-        ui.wrapped_label(pane, "HubCacheReadOnlyCard::message", &WrappedLabel::for_error(&error.unwrap().error, None, width - 8.0, 10.0), TEXT);
+        ui.wrapped_label(pane, "HubCacheReadOnlyCard::message", &WrappedLabel::for_error(&failure.error, None, width - 8.0, 10.0), TEXT);
         let row = ui.row(pane, "HubCacheReadOnlyCard::actions", Some(24.0), CLEAR);
         button(ui, row, "HubCacheClearReadOnlyBtn", "Clear Read-Only & Continue", 168.0, PINK, !launch);
         button(ui, row, "HubCacheConfirmCancelBtn", "Cancel", 52.0, DETAIL, true);

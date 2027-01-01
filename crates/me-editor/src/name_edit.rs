@@ -260,10 +260,9 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
         }
         Some(KeyZ | KeyY) if command && !input.repeat => history(state, shift || input.code == Some(KeyY)),
         Some(Backspace | Delete) => edit(state, |cursor, text| delete(cursor, text, input.code == Some(Backspace), options)),
-        Some(key @ (ArrowLeft | ArrowRight | Home | End)) => {
-            let direction = match key { ArrowLeft => TextMove::Left, ArrowRight => TextMove::Right, Home => TextMove::Home, _ => TextMove::End };
+        Some(key) if crate::kit::text_move_from_key(key).is_some() => {
             let (editor, text) = parts(state);
-            move_caret(&mut editor.cursor, text, direction, shift);
+            move_caret(&mut editor.cursor, text, crate::kit::text_move_from_key(key).unwrap(), shift);
         }
         _ if !command => {
             if let Some(text) = input.text { insert(state, text); }

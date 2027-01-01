@@ -501,33 +501,15 @@ fn focus(tree: &mut UiTree, state: &EditorState, node: UiNodeId, enabled: bool) 
 }
 
 pub(crate) fn wrapped(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {
-    for (index, part) in text.lines().flat_map(|line| wrap_line(line, width)).enumerate() {
-        let node = kit::text(tree, format!("{id}::{index}"), &part, 11.0, color, FontKind::Sans, Some(width.max(1.0)));
-        tree.add_child(parent, node);
-    }
-}
-
-fn wrap_line(line: &str, width: f32) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in line.split_whitespace() {
-        let next = if current.is_empty() { word.to_owned() } else { format!("{current} {word}") };
-        if kit::measure(&next, 11.0, FontKind::Sans) <= width {
-            current = next;
-        } else {
-            if !current.is_empty() { lines.push(std::mem::take(&mut current)); }
-            for character in word.chars() {
-                current.push(character);
-                if current.len() > character.len_utf8() && kit::measure(&current, 11.0, FontKind::Sans) > width {
-                    current.pop();
-                    lines.push(std::mem::take(&mut current));
-                    current.push(character);
-                }
-            }
+    let mut index = 0;
+    for line in text.lines() {
+        let mut parts = kit::wrap_lines(line, width, 11.0, FontKind::Sans);
+        if parts.is_empty() { parts.push(String::new()); }
+        for part in parts {
+            kit::text_in(tree, parent, format!("{id}::{index}"), &part, 11.0, color, FontKind::Sans, Some(width.max(1.0)));
+            index += 1;
         }
     }
-    lines.push(current);
-    lines
 }
 
 fn source_controls(tree: &mut UiTree, state: &EditorState, body: UiNodeId, source: &creator_source::Source, [edit, copy, find]: [&str; 3], width: f32) {

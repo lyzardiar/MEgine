@@ -33,7 +33,7 @@ pub fn pipeline_to_preset(pipeline: &RenderPipelineAsset, existing: &QualityPres
     SceneScriptHost::quality_preset_from_pipeline(pipeline, existing)
 }
 
-fn load_editor_presets(app: &App, state: &EditorState) -> ProjectQualitySettings {
+pub(crate) fn load_editor_presets(app: &App, state: &EditorState) -> ProjectQualitySettings {
     if let Some(cached) = app.world.get_resource::<EditorQualityPresets>()
         && cached.root == state.project_root
     {

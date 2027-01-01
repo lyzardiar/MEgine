@@ -43,10 +43,7 @@ pub(super) fn menu_entry(state: &EditorState, app: &App, target: Option<Entity>)
 
 pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !matches!(name, ADD | FOLD | ENABLE) { return false; }
-    if name == FOLD {
-        if !state.canvas_fields_folded.remove(FOLD) { state.canvas_fields_folded.insert(FOLD); }
-        return true;
-    }
+    if name == FOLD { return super::toggle_fold(state, FOLD); }
     let target = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
     if name == ADD { state.close_menus(); }
     let Some(entity) = target else { return true; };

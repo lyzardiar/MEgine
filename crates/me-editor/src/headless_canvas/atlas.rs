@@ -1,6 +1,6 @@
 //! Phase 2A editor authoring and Game View tests in a background process.
 
-use super::{Verification, VerifyResult, copy_fixture};
+use super::{Verification, VerifyResult, copy_fixture, prepare_project_dir};
 use crate::controls_ctx::find_named_rect;
 use crate::game_input::{GamePixelStatus, GameViewportMetrics, live_game_pixel_status, physical_game_slot};
 use crate::keyboard::EditorKeyInput;
@@ -27,9 +27,7 @@ const MAIN: &str = "assets/sprite-atlas-pixel-perfect/scenes/Main.mscene.ron";
 const SLICING: &str = "assets/sprite-atlas-pixel-perfect/scenes/Slicing.mscene.ron";
 
 pub(super) fn verify(output: &Path) -> VerifyResult {
-    std::fs::create_dir_all(output)?;
-    let output = output.canonicalize()?;
-    let project = output.join("project");
+    let (output, project) = prepare_project_dir(output)?;
     copy_fixture(&std::env::current_dir()?.join(PACK), &project.join(PACK))?;
     me_asset::bake_sprite_atlases(&project, false)?;
     let mut editor = Verification::new(&project)?;

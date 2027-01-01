@@ -118,7 +118,7 @@ impl Worker {
             let (work, recent, done) = (work.clone(), recent.clone(), done.clone());
             let thread = std::thread::Builder::new().name(format!("Project thumbnail {index}")).spawn(move || {
                 loop {
-                    let next = work.lock().unwrap().recv_timeout(decode::IDLE);
+                    let next = work.lock().unwrap_or_else(|e| e.into_inner()).recv_timeout(decode::IDLE);
                     let job = match next {
                         Ok(job) => job,
                         Err(mpsc::RecvTimeoutError::Timeout) => {

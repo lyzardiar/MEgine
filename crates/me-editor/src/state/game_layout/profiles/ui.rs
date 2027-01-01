@@ -1,7 +1,7 @@
 use super::{Confirm, EditorState, PAGE, command};
 use crate::{keyboard::EditorKeyInput, kit, theme_ext::pk};
 use me_app::App;
-use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, text_edit::TextMove};
+use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 const NAME: &str = "LayoutProfileName";
@@ -53,14 +53,8 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
             draft.confirm = None;
             if draft.edit.delete(&mut draft.name, input.code == Some(KeyCode::Backspace), Default::default()) { draft.error = None; }
         }
-        Some(code @ (KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End)) => {
-            let direction = match code {
-                KeyCode::ArrowLeft => TextMove::Left,
-                KeyCode::ArrowRight => TextMove::Right,
-                KeyCode::Home => TextMove::Home,
-                _ => TextMove::End,
-            };
-            draft.edit.move_caret(&draft.name, direction, mods.shift_key());
+        Some(code) if kit::text_move_from_key(code).is_some() => {
+            draft.edit.move_caret(&draft.name, kit::text_move_from_key(code).unwrap(), mods.shift_key());
         }
         _ if !ctrl && !mods.alt_key() => {
             if let Some(text) = input.text.filter(|s| !s.chars().any(char::is_control)) { insert(state, text); }

@@ -10,7 +10,7 @@ use crate::controls_ctx::hover_name;
 use crate::inspector_2d_actions as actions;
 use crate::keyboard::EditorKeyInput;
 use me_render::sprite_assets::SpriteReference;
-use me_ui::text_edit::{TextEdit, TextMove};
+use me_ui::text_edit::TextEdit;
 use std::cell::{Cell, RefCell};
 use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
 
@@ -205,9 +205,8 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
         Some(Backspace | Delete) if !b.grid_focus => {
             if b.edit.delete(&mut b.query, input.code == Some(Backspace), Default::default()) { b.filter(); }
         }
-        Some(code @ (ArrowLeft | ArrowRight | Home | End)) if !b.grid_focus => {
-            let direction = match code { ArrowLeft => TextMove::Left, ArrowRight => TextMove::Right, Home => TextMove::Home, _ => TextMove::End };
-            b.edit.move_caret(&b.query, direction, mods.shift_key());
+        Some(code) if !b.grid_focus && crate::kit::text_move_from_key(code).is_some() => {
+            b.edit.move_caret(&b.query, crate::kit::text_move_from_key(code).unwrap(), mods.shift_key());
         }
         Some(ArrowLeft) => b.step(-1),
         Some(ArrowRight) => b.step(1),

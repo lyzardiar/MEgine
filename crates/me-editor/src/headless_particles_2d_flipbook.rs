@@ -117,7 +117,7 @@ fn verify(output: &Path) -> Result {
     require(failed == 0, format!("{failed} Editor checks failed; see summary.json"))
 }
 
-fn write_json(path: &Path, value: &Value) -> Result { Ok(fs::write(path, serde_json::to_vec_pretty(value)?)?) }
+use crate::headless_canvas::write_json;
 
 struct Editor {
     app: App,

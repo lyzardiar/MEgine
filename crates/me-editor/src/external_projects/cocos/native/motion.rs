@@ -198,6 +198,7 @@ pub(super) fn save_clip(project: &Path, content: &str, relative: &str) -> Result
         .and_then(|mut f| f.write_all(content.as_bytes()))
         .map_err(super::error)?;
     meta.write(&path).map_err(super::error)?;
+    crate::inspector_anim2d::events::invalidate_clip_cache(&path);
     Ok(ClipRef {
         guid: meta.guid,
         path: relative.to_owned(),

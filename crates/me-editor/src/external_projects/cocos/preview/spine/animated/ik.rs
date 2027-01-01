@@ -26,22 +26,11 @@ struct Chain {
 }
 
 fn flag(value: &Value, key: &str, default: bool) -> Result<bool, String> {
-    match value.get(key) {
-        None => Ok(default),
-        Some(Value::Bool(v)) => Ok(*v),
-        _ => Err(format!("Invalid Spine IK flag {key}")),
-    }
+    super::json_flag(value, key, default, &format!("Invalid Spine IK flag {key}"))
 }
 
 fn checked(value: &Value, key: &str, default: f32) -> Result<f32, String> {
-    match value.get(key) {
-        None => Ok(default),
-        Some(v) => v
-            .as_f64()
-            .map(|v| v as f32)
-            .filter(|v| v.is_finite())
-            .ok_or_else(|| format!("Invalid Spine IK number {key}")),
-    }
+    super::json_f32(value, key, default, &format!("Invalid Spine IK number {key}"))
 }
 
 impl Rig {

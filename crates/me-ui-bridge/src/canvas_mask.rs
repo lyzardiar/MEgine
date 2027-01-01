@@ -38,7 +38,8 @@ pub enum CanvasImageAlphaUnavailable {
 
 impl CanvasImageAlphaSnapshot {
     pub(crate) fn probe(source: me_asset::SpriteRegion, backing: CanvasSprite, sampling: SpriteSampling, version: u64, alpha: Arc<[u8]>) -> Self {
-        let sampler = CpuMaskSampler::new(alpha, backing.texture_size, backing.rect_px, sprite_filter(source.filter_mode)).unwrap();
+        let sampler = CpuMaskSampler::new(alpha, backing.texture_size, backing.rect_px, sprite_filter(source.filter_mode))
+            .expect("valid probe Sprite Alpha bounds or payload");
         Self { source, backing, sampling, version, sampler }
     }
 
@@ -223,7 +224,7 @@ impl CanvasMasks {
 
     pub fn clear(&mut self) {
         self.shapes.clear();
-        self.visibility.get_mut().unwrap().clear();
+        self.visibility.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     pub fn source(&self, node: &CanvasNode) -> Option<&MaskShape> {
@@ -352,9 +353,9 @@ impl CanvasFrame {
     /// Used for receiver lifetime and modal reconciliation. A moved pointer alone does not invalidate a receiver.
     pub(crate) fn mask_visible(&self, node: &CanvasNode, rect: UiRect) -> bool {
         if node.hit_mask.is_none() { return true; }
-        if let Some(&visible) = self.masks.visibility.lock().unwrap().get(&node.entity) { return visible; }
+        if let Some(&visible) = self.masks.visibility.lock().unwrap_or_else(|e| e.into_inner()).get(&node.entity) { return visible; }
         let visible = self.mask_has_pixel(node, rect).unwrap_or(false);
-        self.masks.visibility.lock().unwrap().insert(node.entity, visible);
+        self.masks.visibility.lock().unwrap_or_else(|e| e.into_inner()).insert(node.entity, visible);
         visible
     }
 

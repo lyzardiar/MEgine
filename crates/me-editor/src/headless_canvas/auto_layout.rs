@@ -1,12 +1,10 @@
 //! Offscreen acceptance of the authored Canvas layout fixtures through the Editor host.
 
-use super::{DIMENSIONS, Verification, VerifyResult};
+use super::{DIMENSIONS, Verification, VerifyResult, prepare_project_dir};
 use crate::controls_ctx::{find_named_rect, hover_name};
-use crate::game_input::GameViewportMetrics;
 use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorLayout, FocusPanel, FocusedInput, GameAspect};
 use me_ecs::Entity;
-use me_render::RenderPipelineAsset;
 use me_scene::transaction::TransactionLog;
 use me_scene::{RectTransform, SceneName, UiLayoutElement, UiLayoutGroup};
 use me_ui::{UiRect, UiTree, WidgetKind};
@@ -32,15 +30,11 @@ const MENU: &str = "CompMenu_LayoutGroup";
 const CASE_COUNT: usize = 16;
 
 pub(super) fn verify(output: &Path) -> VerifyResult {
-    fs::create_dir_all(output)?;
-    let output = output.canonicalize()?;
+    let (output, project) = prepare_project_dir(output)?;
     let root = std::env::current_dir()?;
-    let project = output.join("project");
     for scene in [MAIN, OVERLAP] { copy_scene(&root, &project, scene)?; }
     let mut editor = Verification::new(&project)?;
-    let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
-    editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
-    editor.app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.0;
+    editor.calibrate_game_metrics();
     editor.state.apply_layout(EditorLayout::TwoByThree);
     editor.state.game_aspect = GameAspect::Free;
     let mut receipt = File::create(output.join("editor-result.txt"))?;
@@ -157,7 +151,7 @@ pub(crate) fn label(tree: &UiTree, id: &str) -> String {
     value
 }
 
-pub(super) fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
+pub(crate) fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
 pub(crate) fn reveal(editor: &mut Verification, id: &str) -> UiTree {
     let mut tree = editor.tree();

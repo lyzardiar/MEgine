@@ -86,173 +86,138 @@ const BUTTON: &str = "BottomCenter_SwapBtn";
 const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
+pub(crate) fn run_on_worker<T: Send>(name: &str, f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let job = std::thread::Builder::new().name(name.into()).stack_size(8 * 1024 * 1024)
+            .spawn_scoped(scope, f).unwrap_or_else(|err| panic!("spawn {name}: {err}"));
+        job.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+#[cfg(test)]
+pub(super) fn save_cropped_panel(image: &image::RgbaImage, rect: UiRect, scale: f32, path: &Path) {
+    let x = ((rect.x * scale).round().max(0.0) as u32).min(image.width().saturating_sub(1));
+    let w = ((rect.width * scale).round().max(1.0) as u32).min(image.width() - x).max(1);
+    image::imageops::crop_imm(image, x, 0, w, image.height()).to_image().save(path).unwrap();
+}
+
+pub(super) fn prepare_project_dir(output: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
+    std::fs::create_dir_all(output)?;
+    let output = output.canonicalize()?;
+    let project = output.join("project");
+    Ok((output, project))
+}
+
+pub(crate) fn write_json(path: &Path, value: &impl serde::Serialize) -> VerifyResult {
+    std::fs::write(path, serde_json::to_vec_pretty(value)?)?;
+    Ok(())
+}
+
+fn require_nographics_output<'a>(args: &'a [String], index: usize, flag: &str, what: &str) -> Result<&'a Path, String> {
+    if !args.iter().any(|arg| arg == "--nographics") { return Err(format!("{flag} requires --nographics")); }
+    args.get(index + 1).filter(|arg| !arg.starts_with("--")).map(Path::new).ok_or_else(|| format!("{flag} requires {what}"))
+}
+
+fn exit_on_err<E: std::fmt::Display>(label: &str, result: Result<(), E>) -> bool {
+    if let Err(error) = result { eprintln!("{label}: {error}"); std::process::exit(1); }
+    true
+}
+
+fn flag_index(args: &[String], flag: &str) -> Option<usize> { args.iter().position(|arg| arg == flag) }
+
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
     if let Some(result) = scene_list::run_if_requested(args).or_else(|| sorting_group::run_if_requested(args)) {
-        if let Err(error) = result {
-            eprintln!("Editor verification: {error}");
-            std::process::exit(1);
-        }
-        return true;
+        return exit_on_err("Editor verification", result);
     }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-physics-2d-one-way") { return physics_one_way::run(args, index); }
+    macro_rules! dispatch_flag {
+        ($flag:expr, $call:expr) => { if let Some(index) = flag_index(args, $flag) { return $call(index); } };
+        ($flag:expr, $label:expr, $what:expr, |$out:ident| $body:expr) => {
+            if let Some(index) = flag_index(args, $flag) {
+                let result = require_nographics_output(args, index, $flag, $what)
+                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })
+                    .and_then(|$out| $body);
+                return exit_on_err($label, result);
+            }
+        };
+        (panic $flag:expr, $what:expr, |$out:ident| $body:expr) => {
+            if let Some(index) = flag_index(args, $flag) {
+                let $out = require_nographics_output(args, index, $flag, $what).unwrap_or_else(|e| panic!("{e}"));
+                $body;
+                return true;
+            }
+        };
+    }
+    dispatch_flag!("--verify-physics-2d-one-way", |index| physics_one_way::run(args, index));
     if args.iter().any(|arg| arg == "--verify-canvas-raycast-all") {
         me_ui_bridge::verify_canvas_raycast_all(2, crate::game_input::layout_game_canvas, |_, _, _, _| {});
         println!("Editor Play CRA-01..10 passed");
         return true;
     }
-    if raw_image::dispatch(args) { return true; }
-    if event_trigger::dispatch(args) { return true; }
-    if sibling_order::dispatch(args) { return true; }
-    if drag_drop::dispatch(args) { return true; }
-    if skinning_2d_swap::dispatch(args) { return true; }
-    if let Some(index) = args.iter().position(|arg| arg == scrollbar_authoring::FLAG) {
-        let result = (|| -> VerifyResult {
-            if !args.iter().any(|arg| arg == "--nographics") { return Err("--verify-canvas-scrollbar-authoring requires --nographics".into()); }
-            let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--verify-canvas-scrollbar-authoring requires an output directory")?;
-            if let Some(index) = args.iter().position(|arg| arg == "--scrollbar-inspector-states") {
-                let fixtures = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("--scrollbar-inspector-states requires a fixture directory")?;
-                return scrollbar_authoring::verify_states(Path::new(output), Path::new(fixtures));
-            }
-            verify_scrollbar_authoring(Path::new(output))
-        })();
-        if let Err(error) = result {
-            eprintln!("Canvas Scrollbar authoring: {error}");
-            std::process::exit(1);
+    if raw_image::dispatch(args) || event_trigger::dispatch(args) || sibling_order::dispatch(args) || drag_drop::dispatch(args) || skinning_2d_swap::dispatch(args) {
+        return true;
+    }
+    dispatch_flag!(scrollbar_authoring::FLAG, "Canvas Scrollbar authoring", "an output directory", |output| {
+        if let Some(pos) = flag_index(args, "--scrollbar-inspector-states") {
+            let fixtures = args.get(pos + 1).filter(|arg| !arg.starts_with("--")).ok_or("--scrollbar-inspector-states requires a fixture directory")?;
+            scrollbar_authoring::verify_states(output, Path::new(fixtures))
+        } else {
+            verify_scrollbar_authoring(output)
         }
-        return true;
-    }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-text-links") {
-        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-text-links requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-text-links requires an output path");
-        if let Err(error) = me_ui_bridge::verify_canvas_text_links(Path::new(output)) {
-            eprintln!("Canvas text links: {error}");
-            std::process::exit(1);
-        }
-        return true;
-    }
-    if ik_2d::run_if_requested(args) { return true; }
-    if skinning_2d::run_if_requested(args) { return true; }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-group") { return canvas_group::run(args, index); }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-image-fill") { return image_fill::run(args, index); }
-    if let Some(index) = args.iter().position(|arg| arg == image_alpha_hit_authoring::FLAG) {
-        let result = (|| -> VerifyResult {
-            if !args.iter().any(|arg| arg == "--nographics") { return Err("Image Alpha authoring requires --nographics".into()); }
-            let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("Image Alpha authoring requires an output directory")?;
-            verify_canvas_image_alpha_hit_authoring(Path::new(output), args.iter().any(|arg| arg == "--canvas-image-alpha-hit-capture"))
-        })();
-        if let Err(error) = result { eprintln!("Canvas Image Alpha authoring: {error}"); std::process::exit(1); }
-        return true;
-    }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-inline-sprite-inspector") { return inline_sprite_authoring::run(args, index); }
-    if let Some(index) = args.iter().position(|arg| arg == text_overflow_authoring::FLAG) { return text_overflow_authoring::run(args, index); }
-    if let Some(index) = args.iter().position(|arg| arg == rect_mask_softness_authoring::FLAG) {
-        let result = (|| -> VerifyResult {
-            if !args.iter().any(|arg| arg == "--nographics") { return Err("--verify-canvas-rect-mask-softness-authoring requires --nographics".into()); }
-            let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or("expected an authoring output directory")?;
-            if args.iter().any(|arg| arg == "--authoring-only") {
-                rect_mask_softness_authoring::verify_authoring_only(Path::new(output))
-            } else {
-                verify_rect_mask_softness_authoring(Path::new(output))
-            }
-        })();
-        if let Err(error) = result { eprintln!("RectMask2D Softness authoring: {error}"); std::process::exit(1); }
-        return true;
-    }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-inline-sprite-game") { return inline_sprite_game::run(args, index); }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-aspect-ratio-fitter-authoring") {
-        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-aspect-ratio-fitter-authoring requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-aspect-ratio-fitter-authoring requires an output directory");
-        if let Err(error) = verify_aspect_ratio_fitter_authoring(Path::new(output)) {
-            eprintln!("Aspect Ratio Fitter authoring: {error}");
-            std::process::exit(1);
-        }
-        return true;
-    }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-content-fit") {
-        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-content-fit requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-content-fit requires an output directory");
-        if let Err(err) = content_fit::verify(Path::new(output)) {
-            eprintln!("Canvas Content Fit Editor: {err}");
-            std::process::exit(1);
-        }
-        return true;
-    }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-sprite-swap") {
+    });
+    dispatch_flag!("--verify-canvas-text-links", "Canvas text links", "an output path", |output| me_ui_bridge::verify_canvas_text_links(output).map_err(Into::into));
+    if ik_2d::run_if_requested(args) || skinning_2d::run_if_requested(args) { return true; }
+    dispatch_flag!("--verify-canvas-group", |index| canvas_group::run(args, index));
+    dispatch_flag!("--verify-canvas-image-fill", |index| image_fill::run(args, index));
+    dispatch_flag!(image_alpha_hit_authoring::FLAG, "Canvas Image Alpha authoring", "an output directory", |output| {
+        verify_canvas_image_alpha_hit_authoring(output, args.iter().any(|arg| arg == "--canvas-image-alpha-hit-capture"))
+    });
+    dispatch_flag!("--verify-inline-sprite-inspector", |index| inline_sprite_authoring::run(args, index));
+    dispatch_flag!(text_overflow_authoring::FLAG, |index| text_overflow_authoring::run(args, index));
+    dispatch_flag!(rect_mask_softness_authoring::FLAG, "RectMask2D Softness authoring", "an output directory", |output| {
+        if args.iter().any(|arg| arg == "--authoring-only") { rect_mask_softness_authoring::verify_authoring_only(output) }
+        else { verify_rect_mask_softness_authoring(output) }
+    });
+    dispatch_flag!("--verify-inline-sprite-game", |index| inline_sprite_game::run(args, index));
+    dispatch_flag!("--verify-canvas-aspect-ratio-fitter-authoring", "Aspect Ratio Fitter authoring", "an output directory", |output| verify_aspect_ratio_fitter_authoring(output));
+    dispatch_flag!("--verify-canvas-content-fit", "Canvas Content Fit Editor", "an output directory", |output| content_fit::verify(output));
+    dispatch_flag!("--verify-canvas-sprite-swap", |index| {
         assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-sprite-swap requires --nographics");
         let paths = args.get(index + 1..index + 5).expect("SpriteSwap replay requires project, scene, replay and output paths");
-        let size = args.iter().position(|arg| arg == "--canvas-sprite-swap-size").map_or([320, 180], |pos| {
+        let size = flag_index(args, "--canvas-sprite-swap-size").map_or([320, 180], |pos| {
             let dimensions = args.get(pos + 1..pos + 3).expect("SpriteSwap replay size requires width and height");
             [dimensions[0].parse().expect("SpriteSwap replay width"), dimensions[1].parse().expect("SpriteSwap replay height")]
         });
         standard_controls::sprite_swap_with_worker(paths, size).expect("Canvas SpriteSwap Editor replay");
-        return true;
-    }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-standard-controls") {
-        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-standard-controls requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-standard-controls requires an output directory");
-        standard_controls::verify_with_worker(Path::new(output));
-        return true;
-    }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-focus") {
-        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-focus requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-focus requires an output directory");
-        focus_nav::verify(Path::new(output)).expect("Canvas focus verification");
-        return true;
-    }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-sprite-swap-inspector") {
-        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-sprite-swap-inspector requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("expected an output directory");
-        std::thread::Builder::new().name("ss-04".into()).stack_size(8 * 1024 * 1024)
-            .spawn({ let output = PathBuf::from(output); move || sprite_swap::verify(&output).expect("SS-04 Inspector replay") })
-            .expect("spawn SS-04 Inspector replay").join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        return true;
-    }
+        true
+    });
+    dispatch_flag!(panic "--verify-canvas-standard-controls", "an output directory", |output| standard_controls::verify_with_worker(output));
+    dispatch_flag!(panic "--verify-canvas-focus", "an output directory", |output| focus_nav::verify(output).expect("Canvas focus verification"));
+    dispatch_flag!(panic "--verify-canvas-sprite-swap-inspector", "an output directory", |output| {
+        run_on_worker("ss-04", || sprite_swap::verify(output).expect("SS-04 Inspector replay"));
+    });
     if tilemap_verification::run_if_requested(args) { return true; }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-controls") {
-        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-controls requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-controls requires an output directory");
-        controls::verify(Path::new(output)).unwrap_or_else(|err| panic!("Canvas controls verification: {err}"));
-        return true;
-    }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-auto-layout") {
-        assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-auto-layout requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-auto-layout requires an output directory");
-        std::thread::scope(|scope| {
-            let worker = std::thread::Builder::new().name("canvas-layout-verification".into()).stack_size(8 * 1024 * 1024);
-            let job = worker.spawn_scoped(scope, || auto_layout::verify(Path::new(output)).unwrap_or_else(|err| panic!("Canvas auto layout: {err}")))
-                .expect("spawn Canvas auto layout verification");
-            if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
-        });
-        return true;
-    }
+    dispatch_flag!(panic "--verify-canvas-controls", "an output directory", |output| controls::verify(output).unwrap_or_else(|err| panic!("Canvas controls verification: {err}")));
+    dispatch_flag!(panic "--verify-canvas-auto-layout", "an output directory", |output| {
+        run_on_worker("canvas-layout-verification", || auto_layout::verify(output).unwrap_or_else(|err| panic!("Canvas auto layout: {err}")));
+    });
     if physics::run_if_requested(args) { return true; }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-render-modes") {
-        assert!(args.iter().any(|a| a == "--nographics"), "--verify-canvas-render-modes requires --nographics");
-        let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-render-modes requires an output directory");
-        modes::verify(Path::new(output)).expect("Canvas render modes editor verification");
-        return true;
-    }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-sprite-atlas-editor") {
+    dispatch_flag!(panic "--verify-canvas-render-modes", "an output directory", |output| modes::verify(output).expect("Canvas render modes editor verification"));
+    if let Some(index) = flag_index(args, "--verify-sprite-atlas-editor") {
         let output = args.get(index + 1).map_or("tmp/docs-artifacts/sprite-atlas-editor", String::as_str);
-        std::thread::scope(|scope| {
-            let worker = std::thread::Builder::new().name("sprite-atlas-editor-verification".into()).stack_size(8 * 1024 * 1024);
-            let job = worker.spawn_scoped(scope, || atlas::verify(Path::new(output)).expect("Sprite Atlas editor verification"))
-                .expect("spawn Sprite Atlas editor verification");
-            if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
-        });
+        run_on_worker("sprite-atlas-editor-verification", || atlas::verify(Path::new(output)).expect("Sprite Atlas editor verification"));
         return true;
     }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-project-sprite-slices") {
+    if let Some(index) = flag_index(args, "--verify-project-sprite-slices") {
         let output = args.get(index + 1).map_or("tmp/docs-artifacts/project-sprite-slices", String::as_str);
         atlas::project_slices::verify(Path::new(output)).expect("Project Sprite slice verification");
         return true;
     }
-    if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-narrow") {
+    if let Some(index) = flag_index(args, "--verify-canvas-narrow") {
         let output = args.get(index + 1).map_or("tmp/docs-artifacts/canvas-narrow", String::as_str);
         narrow::verify(Path::new(output)).expect("Canvas narrow editor verification");
         return true;
     }
-    let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-editor") else { return false };
+    let Some(index) = flag_index(args, "--verify-canvas-editor") else { return false };
     let output = args.get(index + 1).map_or("tmp/docs-artifacts/canvas-editor", String::as_str);
     verify(Path::new(output)).expect("Canvas editor verification");
     true
@@ -608,6 +573,12 @@ impl Verification {
         let target = OffscreenCaptureTarget::new(&gpu, dimensions[0], dimensions[1]);
         let compositor = EditorCompositor::new(gpu.clone(), target.format);
         Self { app, state, controls: EditorInputController::default(), compositor, gpu, target, dimensions }
+    }
+
+    pub(super) fn calibrate_game_metrics(&mut self) {
+        let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
+        self.app.world.insert_resource(crate::game_input::GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
+        self.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
     }
 
     pub(crate) fn tree(&mut self) -> UiTree {

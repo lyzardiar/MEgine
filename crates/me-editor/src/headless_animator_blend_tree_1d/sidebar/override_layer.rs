@@ -1,6 +1,7 @@
 //! Offscreen interaction and persistence evidence for Animator Layers.
 
-use super::{Capture, click_ssm, command, copy_fixture, doc, fs, key, open};
+use super::{Capture, click_ssm, command, doc, fs, key, open};
+use crate::headless_canvas::copy_fixture;
 use crate::{animator_override_layers::{BASE, OVERRIDE}, animator_override_preview as preview, controls::EditorInputController, keyboard::EditorKeyInput, state::{EditorState, FocusPanel}, tool_state::AnimatorSelection, workspace};
 use me_anim::{AnimatorController, anim2d::TrackProperty2D};
 use me_app::App;

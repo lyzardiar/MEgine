@@ -5,13 +5,11 @@ use super::auto_layout::{center, click, history, key, label, node, redo, select,
 use super::content_fit::set_narrow_inspector;
 use super::{Verification, VerifyResult, copy_fixture};
 use crate::controls_ctx::hover_name;
-use crate::game_input::GameViewportMetrics;
 use crate::inspector_2d::text_overflow::{PICK, RAYCAST, READ_ONLY, READ_ONLY_MESSAGE, ROW, WRAP, option, picked};
 use crate::scene_document::save_scene_document;
 use crate::state::{FocusPanel, GameAspect, OpenMenu};
 use crate::theme_ext::pk;
 use me_base::FontAssetRef;
-use me_render::RenderPipelineAsset;
 use me_scene::{InlineSpriteBinding, RectTransform, TextLinkClickBinding, UiText, UiTextLinks, UiTextOverflow as Mode, load_scene_ron};
 use me_ui::{UiRect, UiTree, WidgetKind, icons::lucide, rect_layout::{contains_pixel, intersect_rect}};
 use serde_json::{Value, json};
@@ -77,9 +75,7 @@ fn replay(output: &Path, fixture: &Path, checks: &mut Vec<Value>) -> VerifyResul
     save_scene_document(&path, SCENE, &scene)?;
     let mut editor = Verification::with_dimensions(&project, WINDOW)?;
     editor.state.open_scene_document(&path, &mut editor.app)?;
-    let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
-    editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
-    editor.app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.0;
+    editor.calibrate_game_metrics();
     editor.state.game_aspect = GameAspect::Free;
     editor.state.game_maximize_on_play = false;
     let target = select(&mut editor, TARGET);

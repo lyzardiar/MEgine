@@ -516,8 +516,6 @@ fn reset_grid(rig: &mut SpriteRig2DAsset, [cols, rows]: [u32; 2]) {
     })).collect();
 }
 
-pub(crate) fn refresh(state: &mut EditorState, app: &mut App) { super::refresh_rigs(state, app); }
-
 pub(super) fn resolved<'a>(app: &'a App, skin: &SpriteSkin2D) -> Option<Result<&'a std::sync::Arc<me_render::sprite_skin::ResolvedSpriteRig2D>, SpriteRigError>> {
     Some(app.world.get_resource::<SpriteRigAssets2D>()?.resolve(skin))
 }

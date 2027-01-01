@@ -128,7 +128,7 @@ fn parse_index(name: &str, prefix: &str) -> Option<usize> {
     name.strip_prefix(prefix)?.parse::<usize>().ok()
 }
 
-fn start_field_draft(state: &mut EditorState, field: &str, value: String) {
+pub(super) fn start_field_draft(state: &mut EditorState, field: &str, value: String) {
     state.numeric_field = Some(field.to_owned());
     state.numeric_draft = value;
     state.focused_input = FocusedInput::InspectorCanvas;

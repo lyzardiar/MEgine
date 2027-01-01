@@ -119,8 +119,3 @@ pub(super) fn boundaries(rgba: &[u8], [width, height]: [u32; 2], [left, top, w, 
     outers.truncate(me_physics::polygon2d::MAX_MULTIPOLYGON_PATHS);
     Ok(outers.into_iter().map(|(_, _, ring)| ring).collect())
 }
-
-#[cfg(test)]
-pub(super) fn boundary(rgba: &[u8], size: [u32; 2], rect: [u32; 4]) -> Result<Vec<Point>, &'static str> {
-    boundaries(rgba, size, rect)?.into_iter().next().ok_or(INVALID_BOUNDARY)
-}

@@ -218,37 +218,10 @@ pub(crate) fn wrapped_label(tree: &mut UiTree, parent: UiNodeId, id: &str, messa
 }
 
 pub(crate) fn wrapped_label_size(tree: &mut UiTree, parent: UiNodeId, id: &str, message: &str, color: [f32; 4], wrap_width: f32, size: f32) {
-    let mut line = String::new();
-    let mut index = 0;
-    let mut push = |line: &str| {
+    for (index, line) in kit::wrap_lines(message, wrap_width, size, FontKind::Sans).into_iter().enumerate() {
         let name = if index == 0 { id.to_owned() } else { format!("{id}::line_{index}") };
-        let label = kit::text(tree, name, line, size, color, FontKind::Sans, None);
-        tree.add_child(parent, label);
-        index += 1;
-    };
-    let fits = |line: &str| kit::measure(line, size, FontKind::Sans) <= wrap_width;
-    for word in message.split_whitespace() {
-        if !line.is_empty() {
-            let next = format!("{line} {word}");
-            if fits(&next) { line = next; continue; }
-            push(&line);
-            line.clear();
-        }
-        if fits(word) {
-            line.push_str(word);
-        } else {
-            for ch in word.chars() {
-                line.push(ch);
-                if !fits(&line) && line.chars().count() > 1 {
-                    line.pop();
-                    push(&line);
-                    line.clear();
-                    line.push(ch);
-                }
-            }
-        }
+        kit::text_in(tree, parent, name, &line, size, color, FontKind::Sans, None);
     }
-    if !line.is_empty() { push(&line); }
 }
 
 pub(crate) fn rotation(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: RectTransform, continuous: bool) {

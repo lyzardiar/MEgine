@@ -1,13 +1,18 @@
 //! Inspector material snapshots. Texture array layers only have meaning in the current renderer.
 use crate::{inspector_panel::script_assets, state::EditorState};
 use me_app::App;
+#[cfg(test)]
 use me_asset::AssetMeta;
 use me_base::AssetGuid;
 use me_scene::{MeshTextureRef, MeshTextureRefs};
 use me_render::{MeshRenderer, SceneRenderer};
-use me_scene::{SceneName, SceneOp, TransactionBatch, transaction::validate_mesh_material};
+#[cfg(test)]
+use me_scene::SceneName;
+use me_scene::{SceneOp, TransactionBatch, transaction::validate_mesh_material};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 #[cfg(test)]
 mod tests;
@@ -74,6 +79,7 @@ struct MaterialRonAsset {
     anisotropy_rotation: f32,
 }
 
+#[cfg(test)]
 fn texture_ref(state: &EditorState, layer: u32, normal: bool, authored: Option<&MeshTextureRefs>) -> Result<Option<Texture>, String> {
     if let Some(reference) = authored.and_then(|refs| refs.get(normal)) {
         let source = resolve_source(state, reference)?;
@@ -102,6 +108,7 @@ fn texture_ref(state: &EditorState, layer: u32, normal: bool, authored: Option<&
 }
 
 impl MaterialRonAsset {
+    #[cfg(test)]
     fn capture(state: &EditorState, mesh: &MeshRenderer, authored: Option<&MeshTextureRefs>) -> Result<Self, String> {
         validate_mesh_material(mesh).map_err(|e| e.to_string())?;
         if mesh.orm_tex != 0 || mesh.emissive_tex != 0 {
@@ -217,6 +224,7 @@ impl PreparedMap {
     }
 }
 
+#[cfg(test)]
 fn publish(state: &EditorState, name: &str, text: &str) -> std::io::Result<PathBuf> {
     let device = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
     if name.is_empty() || name.starts_with('.') || name.trim() != name || name.ends_with('.')
@@ -241,6 +249,7 @@ fn publish(state: &EditorState, name: &str, text: &str) -> std::io::Result<PathB
 }
 
 impl EditorState {
+    #[cfg(test)]
     pub(super) fn export_material(&self, app: &App) -> Result<PathBuf, String> {
         if self.is_playing { return Err("Stop Play mode before exporting a material".into()); }
         let entity = self.inspected_entity().ok_or("Select a Mesh GameObject first")?;

@@ -79,10 +79,7 @@ fn project_copy(source: &Path, folder: &Path) -> Result<PathBuf, Box<dyn std::er
     Ok(project)
 }
 
-fn write_json(path: &Path, value: &Value) -> VerifyResult {
-    fs::write(path, serde_json::to_vec_pretty(value)?)?;
-    Ok(())
-}
+use crate::headless_canvas::write_json;
 
 fn game_frames(editor: &mut Verification, project: &Path, adapter: &Value) -> VerifyResult {
     layout(editor, 260., false, "timeline");

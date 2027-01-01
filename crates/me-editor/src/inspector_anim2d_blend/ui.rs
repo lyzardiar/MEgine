@@ -4,9 +4,7 @@ use me_scene::animation_2d::AnimationRuntime2D;
 use me_ui::{FontKind, UiNodeId, UiTree, WidgetKind};
 
 fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32; 4], width: f32) -> UiNodeId {
-    let text = kit::text(tree, id, value, 11.0, color, FontKind::Sans, Some(width));
-    tree.add_child(parent, text);
-    text
+    kit::text_in(tree, parent, id, value, 11.0, color, FontKind::Sans, Some(width))
 }
 
 fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: &str, width: f32, dropdown: bool) -> UiNodeId {
@@ -33,17 +31,7 @@ fn issue(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, controls: &[&
 }
 
 fn wrapped_lines(message: &str, width: f32) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in message.split_whitespace() {
-        if !line.is_empty() && kit::measure(&format!("{line} {word}"), 11.0, FontKind::Sans) > width {
-            lines.push(std::mem::take(&mut line));
-        }
-        if !line.is_empty() { line.push(' '); }
-        line.push_str(word);
-    }
-    if !line.is_empty() { lines.push(line); }
-    lines
+    kit::wrap_lines(message, width, 11.0, FontKind::Sans)
 }
 
 pub(super) fn clip_name(clip: &ClipRef) -> &str {

@@ -73,10 +73,7 @@ fn require(condition: bool, message: impl Into<String>) -> Result {
     if condition { Ok(()) } else { Err(message.into().into()) }
 }
 
-fn write_json(path: &Path, value: &impl serde::Serialize) -> Result {
-    fs::write(path, serde_json::to_vec_pretty(value)?)?;
-    Ok(())
-}
+use crate::headless_canvas::write_json;
 
 fn output_dir(root: &Path, output: &Path) -> Result<PathBuf> {
     let evidence = root.join(EVIDENCE);

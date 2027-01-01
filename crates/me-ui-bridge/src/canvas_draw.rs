@@ -156,12 +156,38 @@ struct ImageVisuals<'a> {
 impl<'a> ImageVisuals<'a> {
     fn new(runtime: &CanvasRuntime, world: &'a World) -> Self {
         let frame = runtime.frame();
+        let visuals = world.get_resource::<QuadVisualOverrides2D>();
+        if frame.nodes.is_empty() {
+            return Self {
+                visuals,
+                slider_tints: HashMap::new(),
+                toggles: crate::canvas_toggle::ToggleVisuals::default(),
+                dropdowns: HashMap::new(),
+                drop_tints: HashMap::new(),
+            };
+        }
         let state = |entity| runtime.selectable_visual_state(world, entity);
-        Self { visuals: world.get_resource::<QuadVisualOverrides2D>(),
-            slider_tints: crate::canvas_slider::slider_tints(frame, world, |entity, _| state(entity)),
-            toggles: crate::canvas_toggle::ToggleVisuals::collect(world, frame, state),
-            dropdowns: runtime.standard.dropdown.visual_overrides(frame, world, state),
-            drop_tints: runtime.canvas_drop_tints(world) }
+        let slider_tints = if world.components().component_id::<me_scene::UiSlider>().is_some() {
+            crate::canvas_slider::slider_tints(frame, world, |entity, _| state(entity))
+        } else {
+            HashMap::new()
+        };
+        let toggles = if world.components().component_id::<me_scene::UiToggle>().is_some() {
+            crate::canvas_toggle::ToggleVisuals::collect(world, frame, state)
+        } else {
+            crate::canvas_toggle::ToggleVisuals::default()
+        };
+        let dropdowns = if world.components().component_id::<me_scene::UiDropdown>().is_some() {
+            runtime.standard.dropdown.visual_overrides(frame, world, state)
+        } else {
+            HashMap::new()
+        };
+        let drop_tints = if world.components().component_id::<me_scene::UiDropZone>().is_some() {
+            runtime.canvas_drop_tints(world)
+        } else {
+            HashMap::new()
+        };
+        Self { visuals, slider_tints, toggles, dropdowns, drop_tints }
     }
 
     fn sprite_swap(&self, world: &'a World, entity: Entity, button: Option<&'a UiButton>, state: SelectableVisualState) -> Option<(CanvasSpriteSwap<'a>, SelectableVisualState)> {
@@ -356,8 +382,12 @@ impl CanvasRuntime {
                 };
                 // OrderedQuad accepts an sRGB tint, which the shader decodes before multiplying.
                 let mut color = raw.preview_tint();
-                for rgb in &mut color[..3] {
-                    *rgb = if *rgb <= 0.0031308 { *rgb * 12.92 } else { 1.055 * rgb.powf(1.0 / 2.4) - 0.055 };
+                if color[0] != 1.0 || color[1] != 1.0 || color[2] != 1.0 {
+                    for rgb in &mut color[..3] {
+                        if *rgb != 0.0 && *rgb != 1.0 {
+                            *rgb = if *rgb <= 0.003_130_8 { *rgb * 12.92 } else { 1.055 * rgb.powf(1.0 / 2.4) - 0.055 };
+                        }
+                    }
                 }
                 commands.push(CanvasDrawCommand { gradient: None, image_source: false, mask_source: false, entity: node.entity, rect, clip,
                     color: with_alpha(color, alpha), primitive, projected, sectors: None, text_source: None, authored_font_size: None, sprite_guid: raw.texture.guid, sprite_slice_id: 0 });

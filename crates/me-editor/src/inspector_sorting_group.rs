@@ -313,16 +313,12 @@ fn renderer_names(counts: [usize; 3]) -> String {
 }
 
 fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, gap: f32) -> UiNodeId {
-    let r = kit::row(tree, id, 24.0, gap, [0.0; 2]);
-    tree.add_child(parent, r);
-    r
+    kit::row_in(tree, parent, id, 24.0, gap, [0.0; 2])
 }
 
 fn card(tree: &mut UiTree, parent: UiNodeId, id: &str, role: Role) -> UiNodeId {
-    let card = tree.spawn(id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, pad: Some([8.0, 5.0, 8.0, 5.0]), gap: 4.0, flex_shrink: 0.0,
-        border_width: 1.0, border_color: role.border, fill_color: role.fill, corner_radius: 4.0, clip_children: true, ..Default::default() });
-    tree.add_child(parent, card);
-    card
+    kit::panel_in(tree, parent, id, UiStyle { direction: FlexDir::Column, pad: Some([8.0, 5.0, 8.0, 5.0]), gap: 4.0, flex_shrink: 0.0,
+        border_width: 1.0, border_color: role.border, fill_color: role.fill, corner_radius: 4.0, clip_children: true, ..Default::default() })
 }
 
 fn hit(enabled: bool) -> WidgetKind {

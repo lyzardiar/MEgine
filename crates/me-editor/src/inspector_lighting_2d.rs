@@ -1,6 +1,6 @@
 //! PinK Inspector for authored Light2D and ShadowCaster2D components.
 
-use crate::insp_widgets::{checkbox_row, color_swatch_btn, component_header_checkable, field_box, fmt_num, inspector_available_width, picker_field, prop_row, section_body, FIELD_H};
+use crate::insp_widgets::{checkbox_row, color_swatch_btn, component_header_checkable, field_box, fmt_num, inspector_available_width, picker_field, prop_row, FIELD_H};
 use crate::kit;
 use crate::lighting_2d_actions as actions;
 use crate::state::{EditorState, FocusedInput, OpenMenu};
@@ -326,10 +326,7 @@ fn mask(tree: &mut UiTree, state: &EditorState, body: UiNodeId, prefix: &str, ma
 }
 
 fn section(tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
-    let body = section_body(tree, id);
-    tree.add_child(parent, body);
-    crate::insp_widgets::compact_inspector_section(tree, body, inspector_available_width(tree, body));
-    body
+    kit::compact_section(tree, parent, id).0
 }
 
 pub(crate) fn property(tree: &mut UiTree, body: UiNodeId, id: &str, label: &str) -> UiNodeId {
@@ -418,36 +415,13 @@ pub(crate) fn note(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, c
 }
 
 fn wrap_lines(value: &str, width: f32) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in value.split_whitespace() {
-        if kit::measure(word, 10.5, FontKind::Sans) > width {
-            if !lines.last().unwrap().is_empty() { lines.push(String::new()); }
-            for ch in word.chars() {
-                let line = lines.last_mut().unwrap();
-                line.push(ch);
-                if kit::measure(line, 10.5, FontKind::Sans) > width && line.chars().count() > 1 {
-                    line.pop();
-                    lines.push(ch.to_string());
-                }
-            }
-            continue;
-        }
-        let line = lines.last_mut().unwrap();
-        if !line.is_empty() && kit::measure(line, 10.5, FontKind::Sans) + kit::measure(word, 10.5, FontKind::Sans) + 5.0 > width {
-            lines.push(word.into());
-        } else {
-            if !line.is_empty() { line.push(' '); }
-            line.push_str(word);
-        }
-    }
-    lines
+    let lines = kit::wrap_lines(value, width, 10.5, FontKind::Sans);
+    if lines.is_empty() { vec![String::new()] } else { lines }
 }
 
 pub(crate) fn card(tree: &mut UiTree, parent: UiNodeId, id: &str, color: [f32; 4]) -> UiNodeId {
     let fill_color = if color == pk::ERR { [0.212, 0.114, 0.133, 1.0] } else if color == pk::WARN { [0.2, 0.153, 0.094, 1.0] } else { [0.106, 0.165, 0.231, 1.0] };
-    let card = tree.spawn(id, WidgetKind::Panel, UiStyle { pad: Some([6.0, 5.0, 6.0, 5.0]), gap: 3.0, flex_shrink: 0.0, corner_radius: 4.0, border_width: 1.0, border_color: color, fill_color, ..Default::default() });
-    tree.add_child(parent, card);
-    card
+    kit::panel_in(tree, parent, id, UiStyle { pad: Some([6.0, 5.0, 6.0, 5.0]), gap: 3.0, flex_shrink: 0.0, corner_radius: 4.0, border_width: 1.0, border_color: color, fill_color, ..Default::default() })
 }
 
 pub(crate) fn slider(tree: &mut UiTree, row: UiNodeId, id: &str, fraction: f32, color: [f32; 4], enabled: bool) {

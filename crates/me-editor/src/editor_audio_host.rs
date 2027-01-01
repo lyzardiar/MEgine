@@ -209,7 +209,9 @@ fn start_voice(app: &mut App, root: &Path, owner: &Owner, spatialize_preview: bo
     }
     let active = match clip { AudioClipRef::Asset { guid, .. } => Some(guid), _ => None };
     assets::retain_clips(&mut app.world, active.as_slice());
-    app.world.get_non_send_mut::<Runtime>().unwrap().preview = Some((owner.clone(), params));
+    if let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() {
+        runtime.preview = Some((owner.clone(), params));
+    }
     Ok(())
 }
 
@@ -325,14 +327,18 @@ impl AudioHost for EditorAudioHost {
                 Some(group) => audio.update_group_preview(id, params, &group),
                 None => audio.update_voice(id, params),
             }.map_err(|error| error.to_string())?;
-            app.world.get_non_send_mut::<Runtime>().unwrap().preview = Some((owner.clone(), params));
+            if let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() {
+                runtime.preview = Some((owner.clone(), params));
+            }
         }
         Ok(())
     }
 
     fn lifecycle(&self, app: &mut App, action: Lifecycle) {
-        if matches!(action, Lifecycle::SceneChanging | Lifecycle::EnterPlay | Lifecycle::ExitPlay) {
-            app.world.get_non_send_mut::<Runtime>().unwrap().preview = None;
+        if matches!(action, Lifecycle::SceneChanging | Lifecycle::EnterPlay | Lifecycle::ExitPlay)
+            && let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>()
+        {
+            runtime.preview = None;
         }
         if matches!(action, Lifecycle::SceneChanging | Lifecycle::ExitPlay) {
             me_audio::stop_all_scene_voices(&mut app.world);

@@ -3,19 +3,15 @@ use crate::{kit, theme_ext::pk};
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 
 fn line(tree: &mut UiTree, parent: UiNodeId, id: &str, height: f32) -> UiNodeId {
-    let row = kit::row(tree, id, height, 4.0, [12.0, 12.0]);
-    tree.add_child(parent, row);
-    row
+    kit::row_in(tree, parent, id, height, 4.0, [12.0, 12.0])
 }
 
 fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
-    let content = kit::text_grow(tree, id, text, 12.0, color, FontKind::Sans);
-    tree.add_child(parent, content);
+    kit::text_grow_in(tree, parent, id, text, 12.0, color, FontKind::Sans);
 }
 
 fn button(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, title: &str, active: bool) {
-    let button = kit::text_btn(tree, state, id, None, title, false, 23.0, true, active, if active { pk::HI } else { pk::TEXT });
-    tree.add_child(row, button);
+    kit::text_btn_in(tree, state, row, id, None, title, false, 23.0, true, active, if active { pk::HI } else { pk::TEXT });
 }
 
 fn summary(session: &Session, state: &EditorState, compact: bool) -> (String, bool) {

@@ -15,7 +15,8 @@ use me_scene::{
     TransactionBatch,
 };
 use me_ui::icons::lucide as ic;
-use me_ui::{FontKind, UiNodeId, UiStyle, UiTree};
+use crate::insp_widgets::compact_btn;
+use me_ui::{FontKind, UiNodeId, UiTree};
 
 pub(crate) const CREATE_NET_OBJECT: &str = "CreateNetObjectBtn";
 pub(crate) const ADD_NET_OBJECT: &str = "AddComp_NetworkObject3D";
@@ -104,20 +105,6 @@ pub(crate) fn create_entity(
             ops: vec![op],
         },
     );
-}
-
-fn compact_btn(
-    tree: &mut UiTree,
-    state: &EditorState,
-    id: &str,
-    label: &str,
-    active: bool,
-    color: [f32; 4],
-) -> UiNodeId {
-    let btn = kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color);
-    let style = tree.get(btn).unwrap().style;
-    tree.set_style(btn, UiStyle { width: Some(0.0), flex_grow: 1.0, ..style });
-    btn
 }
 
 pub(crate) fn build(

@@ -138,10 +138,7 @@ fn create(state: &mut EditorState, app: &mut App) {
 }
 
 pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if name == FOLD {
-        if !state.canvas_fields_folded.remove(FOLD) { state.canvas_fields_folded.insert(FOLD); }
-        return true;
-    }
+    if name == FOLD { return super::toggle_fold(state, FOLD); }
     if name == CREATE {
         if !state.is_playing { create(state, app); }
         return true;

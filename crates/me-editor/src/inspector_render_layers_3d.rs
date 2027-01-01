@@ -1,4 +1,4 @@
-use crate::insp_widgets::{checkbox_property, checkbox_value, compact_inspector_section, inspector_available_width, section_body, section_fold};
+use crate::insp_widgets::{checkbox_property, checkbox_value, section_fold};
 use crate::inspector_actions::components::edit_lock;
 use crate::{kit, state::{EditorState, tag_layers::layer_label}, theme_ext::pk};
 use me_app::App;
@@ -77,10 +77,7 @@ fn build_for(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId
     let enabled = targets.iter().all(|&target| edit_lock(state, target).is_empty());
     let revision = if enabled { state.render_target_layers_inspector.publish(targets) } else { 0 };
     let prefix = format!("{EDIT}{revision}@");
-    let body = section_body(tree, "RenderTargetLayers3DBody");
-    tree.add_child(parent, body);
-    let width = inspector_available_width(tree, body);
-    compact_inspector_section(tree, body, width);
+    let (body, width) = kit::compact_section(tree, parent, "RenderTargetLayers3DBody");
     if enabled { draw_buttons(tree, state, body, &prefix, width); }
     let (all, any) = targets.iter().map(|&target| current(app, target)).fold((u32::MAX, 0), |(all, any), mask| (all & mask, any | mask));
     for layer in 0..32 {

@@ -14,6 +14,10 @@ use std::{
 pub(crate) type HitClock = Arc<Mutex<Option<Instant>>>;
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[derive(serde::Serialize)]
 pub(crate) struct BridgeTiming {
     hit_to_emit_ms: f64,
@@ -85,19 +89,19 @@ impl Drop for Service {
 
 impl DebugService for Service {
     fn port(&self) -> u16 { self.server.port() }
-    fn status(&self) -> ClientStatus { self.status.lock().expect("debug status").client }
+    fn status(&self) -> ClientStatus { lock_unpoisoned(&self.status).client }
     fn detach(&self) { self.server.disconnect_client(); }
-    fn take_disconnect(&self) -> Option<Disconnect> { self.status.lock().expect("debug status").disconnect.take() }
-    fn last_hit(&self) -> Option<HitClock> { Some(self.status.lock().expect("debug status").hit.clone()) }
+    fn take_disconnect(&self) -> Option<Disconnect> { lock_unpoisoned(&self.status).disconnect.take() }
+    fn last_hit(&self) -> Option<HitClock> { Some(lock_unpoisoned(&self.status).hit.clone()) }
     fn measure_bridge_latency(&self) -> Option<mpsc::Receiver<BridgeTiming>> {
         let (tx, rx) = mpsc::channel();
-        self.status.lock().expect("debug status").timings = Some(tx);
+        lock_unpoisoned(&self.status).timings = Some(tx);
         Some(rx)
     }
 
     fn set_local_breakpoints(&self, path: String, lines: Vec<u32>) { self.send_play(Play::LocalBreakpoints(path, lines)); }
     fn local_breakpoint(&self, path: &str, line: u32) -> Option<DebugBreakpointBinding> {
-        self.status.lock().expect("debug status").local_bindings.get(path)?.iter().find(|binding| binding.requested.line == line).cloned()
+        lock_unpoisoned(&self.status).local_bindings.get(path)?.iter().find(|binding| binding.requested.line == line).cloned()
     }
     fn inspect(&self, pause_id: u64, command: ScriptDebugCommand) -> Option<mpsc::Receiver<InspectionReply>> {
         let (tx, rx) = mpsc::channel();
@@ -217,10 +221,10 @@ impl Bridge {
                         self.pending_points.clear();
                         self.pending_inspection.clear();
                         let verified = std::mem::take(&mut self.verified);
-                        let mut status = self.status.lock().expect("debug status");
+                        let mut status = lock_unpoisoned(&self.status);
                         status.client.breakpoints = 0;
                         status.local_bindings.clear();
-                        *status.hit.lock().expect("debug hit clock") = None;
+                        *lock_unpoisoned(&status.hit) = None;
                         drop(status);
                         for pending in std::mem::take(&mut self.pending).into_values() { self.reply(pending.request, Err("Play ended".into())); }
                         self.playing = false;
@@ -264,7 +268,7 @@ impl Bridge {
                 self.send(ScriptDebugCommand::Attach, None);
                 // Stops queued by the previous client precede this acknowledgement on the VM channel.
                 if !self.locally_attached { self.attach_ack = self.vm.as_ref().map(|_| self.next_request); }
-                self.status.lock().expect("debug status").client.attached = true;
+                lock_unpoisoned(&self.status).client.attached = true;
             }
             dap::EngineMessage::ClientConfigured { session } if self.session == Some(session) => {
                 self.configured = true;
@@ -288,10 +292,10 @@ impl Bridge {
                     self.send(ScriptDebugCommand::Resume(DebugResumeAction::Continue), None);
                 }
                 self.stopped = None;
-                let mut status = self.status.lock().expect("debug status");
+                let mut status = lock_unpoisoned(&self.status);
                 status.client.attached = false;
                 status.client.breakpoints = 0;
-                *status.hit.lock().expect("debug hit clock") = None;
+                *lock_unpoisoned(&status.hit) = None;
                 status.disconnect = Some(if reason == dap::DisconnectReason::ConnectionLost { Disconnect::Lost } else { Disconnect::Requested });
             }
             dap::EngineMessage::Request { id, command } if self.session == Some(id.session()) => self.request(id, command),
@@ -337,7 +341,7 @@ impl Bridge {
             Request::Terminate => ScriptDebugCommand::Stop,
         };
         let forwarded_at = (matches!(command, ScriptDebugCommand::Variables { .. })
-            && self.status.lock().expect("debug status").timings.is_some()).then(Instant::now);
+            && lock_unpoisoned(&self.status).timings.is_some()).then(Instant::now);
         self.send(command, Some(Pending { request: id, source: None, forwarded_at }));
     }
 
@@ -400,7 +404,7 @@ impl Bridge {
             }
             self.local_points.insert(path.clone(), lines.into_iter().map(|line| DebugBreakpoint { line, column: None, condition: None, hit_condition: None }).collect());
         }
-        self.status.lock().expect("debug status").local_bindings.remove(&path);
+        lock_unpoisoned(&self.status).local_bindings.remove(&path);
         self.refresh_points(path);
     }
 
@@ -414,7 +418,7 @@ impl Bridge {
     fn update_bindings(&mut self, path: &str, bindings: &[DebugBreakpointBinding]) {
         if !self.combined_points(path).iter().eq(bindings.iter().map(|binding| &binding.requested)) { return; }
         let local: Vec<_> = self.local_points.get(path).into_iter().flatten().filter_map(|point| bindings.iter().find(|binding| binding.requested == *point).cloned()).collect();
-        let mut status = self.status.lock().expect("debug status");
+        let mut status = lock_unpoisoned(&self.status);
         if local.is_empty() { status.local_bindings.remove(path); }
         else { status.local_bindings.insert(path.into(), local); }
     }
@@ -463,7 +467,7 @@ impl Bridge {
             }
             if sites.is_empty() { self.site_points.remove(path); }
             else { self.site_points.insert(path.into(), sites); }
-            self.status.lock().expect("debug status").client.breakpoints = self.verified.values().sum();
+            lock_unpoisoned(&self.status).client.breakpoints = self.verified.values().sum();
         }
         bound
     }
@@ -503,9 +507,9 @@ impl Bridge {
             ScriptDebugEvent::BreakpointsChanged { path, bindings } => self.publish_points(&path, &bindings),
             ScriptDebugEvent::Stopped(stop) if (self.session.is_some() || self.locally_attached) && self.attach_ack.is_none() => {
                 {
-                    let status = self.status.lock().expect("debug status");
+                    let status = lock_unpoisoned(&self.status);
                     self.stop_consumed_at = status.timings.is_some().then(Instant::now);
-                    *status.hit.lock().expect("debug hit clock") = Some(stop.hit_at);
+                    *lock_unpoisoned(&status.hit) = Some(stop.hit_at);
                 }
                 if self.configured { self.emit(self.stopped_event(&stop)); }
                 self.stopped = Some(stop);
@@ -529,7 +533,7 @@ impl Bridge {
     fn record_variables_timing(&self, forwarded_at: Instant) {
         let returned_at = Instant::now();
         let (Some(stop), Some(consumed_at)) = (&self.stopped, self.stop_consumed_at) else { return; };
-        if let Some(timings) = &self.status.lock().expect("debug status").timings {
+        if let Some(timings) = &lock_unpoisoned(&self.status).timings {
             let ms = |from: Instant, to: Instant| to.duration_since(from).as_secs_f64() * 1000.0;
             let _ = timings.send(BridgeTiming {
                 hit_to_emit_ms: ms(stop.hit_at, stop.emitted_at),

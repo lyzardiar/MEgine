@@ -4,7 +4,7 @@ use crate::{keyboard::EditorKeyInput, kit, menu_engine::{MenuEntry, item_ex, sub
 use me_app::App;
 use me_ecs::{World, bevy_ecs};
 use me_scene::{CanvasRenderMode, UiCanvas};
-use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind, text_edit::{TextEdit, TextMove}};
+use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind, text_edit::TextEdit};
 use me_ui_bridge::{CanvasView, SafeAreaInsets, ScreenOrientation as Orientation};
 use std::cell::Cell;
 use winit::keyboard::{KeyCode, ModifiersState};
@@ -158,9 +158,8 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
                 if let Some(input) = crate::inspector_panel::script_console::paste_text() { edit.insert(text, input.trim(), Default::default()); }
             }
             Some(KeyCode::Backspace | KeyCode::Delete) => { edit.delete(text, input.code == Some(KeyCode::Backspace), Default::default()); }
-            Some(key @ (KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End)) => {
-                let movement = match key { KeyCode::Home => TextMove::Home, KeyCode::End => TextMove::End, KeyCode::ArrowLeft => TextMove::Left, _ => TextMove::Right };
-                edit.move_caret(text, movement, mods.shift_key());
+            Some(key) if kit::text_move_from_key(key).is_some() => {
+                edit.move_caret(text, kit::text_move_from_key(key).unwrap(), mods.shift_key());
             }
             _ if !ctrl && !mods.alt_key() => {
                 if let Some(input) = input.text.filter(|value| !value.chars().any(char::is_control)) { edit.insert(text, input, Default::default()); }

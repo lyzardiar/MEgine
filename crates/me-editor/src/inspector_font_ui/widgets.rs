@@ -12,9 +12,7 @@ pub(crate) fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, c
 }
 
 pub(crate) fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, height: f32, gap: f32) -> UiNodeId {
-    let row = kit::row(tree, id, height, gap, [0.0, 0.0]);
-    tree.add_child(parent, row);
-    row
+    kit::row_in(tree, parent, id, height, gap, [0.0, 0.0])
 }
 
 pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, width: Option<f32>, enabled: bool, primary: bool) {
@@ -42,12 +40,10 @@ pub(crate) fn font_title(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &s
 }
 
 pub(crate) fn card(tree: &mut UiTree, parent: UiNodeId, id: &str, color: [f32; 4], background: [f32; 4]) -> UiNodeId {
-    let card = tree.spawn(id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 4.0, padding: 7.0,
+    let card = kit::panel_in(tree, parent, id, UiStyle { direction: FlexDir::Column, gap: 4.0, padding: 7.0,
         fill_color: background, border_width: 1.0, border_color: color, corner_radius: 3.0, flex_shrink: 0.0, ..Default::default() });
-    let stripe = tree.spawn(format!("{id}::stripe"), WidgetKind::Panel, UiStyle { width: Some(3.0), height: Some(20.0),
+    kit::panel_in(tree, card, format!("{id}::stripe"), UiStyle { width: Some(3.0), height: Some(20.0),
         absolute_pos: Some([0.0, 1.0]), corner_radius: 0.0, fill_color: color, hit_test_transparent: true, ..Default::default() });
-    tree.add_child(card, stripe);
-    tree.add_child(parent, card);
     card
 }
 

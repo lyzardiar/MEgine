@@ -88,9 +88,7 @@ fn verify(out: &Path, minimal: bool, dd01_only: bool, supplement_only: bool) -> 
         copy_fixture(Path::new(PACK), &project.join(PACK))?;
     }
     let mut editor = Verification::with_dimensions(&project, WIDE)?;
-    let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
-    editor.app.world.insert_resource(crate::game_input::GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
-    editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+    editor.calibrate_game_metrics();
     editor.state.scene_is_2d = true;
     if minimal {
         authoring(&mut editor, None)?;

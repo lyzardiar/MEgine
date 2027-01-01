@@ -19,14 +19,11 @@ pub(crate) fn page(text: &str, width: f32, height: f32) -> &str {
 }
 
 fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, height: f32) -> UiNodeId {
-    let node = kit::row(tree, id, height, 5.0, [12.0, 12.0]);
-    tree.add_child(parent, node);
-    node
+    kit::row_in(tree, parent, id, height, 5.0, [12.0, 12.0])
 }
 
 fn button(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, label: &str, active: bool) {
-    let node = kit::text_btn(tree, state, id, None, label, false, 24.0, true, active, pk::TEXT);
-    tree.add_child(row, node);
+    kit::text_btn_in(tree, state, row, id, None, label, false, 24.0, true, active, pk::TEXT);
 }
 
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32, height: f32) {

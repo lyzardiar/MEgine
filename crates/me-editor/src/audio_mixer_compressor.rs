@@ -218,25 +218,10 @@ fn edit_key(input: &EditorKeyInput<'_>, paste: bool, state: &mut EditorState, ap
 
 pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32, narrow: bool, group: &MixerGroupDef) {
     let mix = &state.mixer;
-    let body = ui::column(tree, "MixerCompressorSection", width, 0.0);
-    tree.add_child(parent, body);
-    ui::wrapped_text(tree, body, "MixerCompressorTitle", "Compressor", width, pk::TEXT);
-    ui::wrapped_text(tree, body, "MixerCompressorGroup", &format!("Group: {}", group.name), width, pk::TEXT);
-    if group.id == MixerGroupId::MASTER {
-        ui::wrapped_text(tree, body, "MixerCompressorState", "Compressor unavailable on Master", width, pk::DIM);
-        return;
-    }
-    let value = current(mix, app, state.is_playing, group.id);
-    let status = match value { None => "No Compressor", Some(value) if value.bypass => "Bypassed", _ => "Enabled" };
-    ui::wrapped_text(tree, body, "MixerCompressorState", status, width, pk::TEXT);
-    ui::wrapped_text(tree, body, "MixerCompressorShared", "Shared across all snapshots", width, pk::DIM);
+    let value = (group.id != MixerGroupId::MASTER).then(|| current(mix, app, state.is_playing, group.id)).flatten();
+    let Some(body) = super::audio_mixer_panel::insert_section_header(tree, state, parent, width, "MixerCompressor", "Compressor", group, value.is_some(), value.is_some_and(|v| v.bypass), true, false, false) else { return; };
     let live = mix.writable();
     let structural = live && !state.is_playing;
-    if let Some(reason) = mix.blocked() {
-        ui::wrapped_text(tree, body, "MixerCompressorMode", "Read-only", width, pk::WARN);
-        ui::wrapped_text(tree, body, "MixerCompressorLockReason", reason, width, pk::WARN);
-    }
-    else if state.is_playing { ui::wrapped_text(tree, body, "MixerCompressorMode", "Temporary in Play · Reverts on Stop", width, pk::PINK); }
     let Some(value) = value else {
         button(tree, state, body, ADD, "+ Add Compressor", if narrow { width } else { width.min(156.0) }, pk::PINK, structural);
         return;

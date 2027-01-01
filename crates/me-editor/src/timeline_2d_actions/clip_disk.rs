@@ -184,6 +184,7 @@ pub(crate) fn save_clip_document(state: &mut EditorState, guid: AssetGuid) -> Re
     }
     crate::scene_document::atomic_write_checked(&path, body.as_bytes(), true, || check_source(state, guid, &path, disk.hash))
         .map_err(|e| e.to_string()).inspect_err(|_| state.anim2d.invalidate_cleanup(guid))?;
+    crate::inspector_anim2d::events::invalidate_clip_cache(&path);
     state.anim2d.disk.insert(guid, Baseline { path, hash: blake3::hash(body.as_bytes()), notice: None });
     state.anim2d.documents.get_mut(&guid).unwrap().saved = body;
     Ok(())

@@ -46,21 +46,10 @@ fn prepare_project(output: &Path) -> Result<PathBuf, Box<dyn std::error::Error>>
     fs::create_dir_all(output)?;
     let project = output.canonicalize()?.join("project");
     for pack in [PACK, "assets/canvas-2d-mvp"] {
-        copy_fixture(&source.join(pack), &project.join(pack))?;
+        crate::headless_canvas::copy_fixture(&source.join(pack), &project.join(pack))?;
     }
     fs::copy(source.join(PACK).join("meproject.ron"), project.join("meproject.ron"))?;
     Ok(project)
-}
-
-fn copy_fixture(source: &Path, destination: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(destination)?;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let target = destination.join(entry.file_name());
-        if entry.file_type()?.is_dir() { copy_fixture(&entry.path(), &target)?; }
-        else { fs::copy(entry.path(), target)?; }
-    }
-    Ok(())
 }
 
 struct Replay {

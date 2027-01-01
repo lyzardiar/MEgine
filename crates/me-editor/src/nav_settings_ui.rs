@@ -21,7 +21,7 @@ const FIELD_STEP: &str = "NavSet_Field_StepHeight";
 const FIELDS: [&str; 5] = [FIELD_NAME, FIELD_RADIUS, FIELD_HEIGHT, FIELD_SLOPE, FIELD_STEP];
 
 #[derive(Clone, Copy)]
-enum NumField { Radius, Height, Slope, Step }
+pub(crate) enum NumField { Radius, Height, Slope, Step }
 
 impl NumField {
     fn from_field_id(id: &str) -> Option<Self> {

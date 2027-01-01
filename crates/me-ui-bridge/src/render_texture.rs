@@ -41,7 +41,9 @@ pub(crate) fn sample(world: &World, entity: Entity) -> Option<CanvasSample> {
 }
 
 pub(crate) fn note_feedback(world: &World, entity: Entity) {
-    if let Some(write) = world.get_resource::<ActiveWrite>() { write.visible_feedback.lock().unwrap().insert(entity); }
+    if let Some(write) = world.get_resource::<ActiveWrite>() {
+        write.visible_feedback.lock().unwrap_or_else(|e| e.into_inner()).insert(entity);
+    }
 }
 
 pub(crate) fn auxiliary_presented(world: &World, entity: Entity) -> bool {
@@ -225,21 +227,24 @@ impl RenderTextureFrame {
             self.canvas.frame().with_layout_text(|text| {
                 self.canvas.append_primitives(world, gpu, atlas, text, resolve_sprite, &mut primitives);
             });
-            let feedback = world.remove_resource::<ActiveWrite>().unwrap().visible_feedback.into_inner().unwrap();
+            let feedback = world.remove_resource::<ActiveWrite>()
+                .map(|write| write.visible_feedback.into_inner().unwrap_or_else(|e| e.into_inner()))
+                .unwrap_or_default();
             renderer.publish_render_texture(guid, &source.descriptor.name, Some((&auxiliary, CanvasDraw { primitives: &primitives, glyph_atlas: Some(atlas) })));
             self.production_serial = self.production_serial.wrapping_add(1);
             let mut state = world.resource_mut::<RenderTextureFrameState>();
-            let mut asset = state.asset(guid).unwrap().clone();
-            asset.status = if feedback.is_empty() { RenderTextureStatus::LiveProduced } else { RenderTextureStatus::CycleTruncated };
-            asset.producer = Some(entity);
-            state.set_asset(guid, asset.clone());
-            state.set_camera(entity, asset.clone());
-            if let Some(frame) = auxiliary.frame_camera(size, limit) { state.set_camera_frame(entity, frame); }
-            for (consumer, target, _) in consumers {
-                if target.guid == guid {
-                    let mut sample = asset.clone();
-                    if !feedback.contains(&consumer) { sample.status = RenderTextureStatus::LiveProduced; }
-                    state.set_consumer(consumer, sample);
+            if let Some(mut asset) = state.asset(guid).cloned() {
+                asset.status = if feedback.is_empty() { RenderTextureStatus::LiveProduced } else { RenderTextureStatus::CycleTruncated };
+                asset.producer = Some(entity);
+                state.set_asset(guid, asset.clone());
+                state.set_camera(entity, asset.clone());
+                if let Some(frame) = auxiliary.frame_camera(size, limit) { state.set_camera_frame(entity, frame); }
+                for (consumer, target, _) in consumers {
+                    if target.guid == guid {
+                        let mut sample = asset.clone();
+                        if !feedback.contains(&consumer) { sample.status = RenderTextureStatus::LiveProduced; }
+                        state.set_consumer(consumer, sample);
+                    }
                 }
             }
             for consumer in feedback { warnings.insert(format!("RenderTextureFeedbackLoop: {entity:?} -> {guid} -> {consumer:?}")); }

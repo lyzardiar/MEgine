@@ -1,6 +1,6 @@
 //! Inspector section for `PostProcessVolume3D` components.
 
-use crate::insp_widgets::{checkbox_row, component_header, prop_row, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, parse_entity_suffix as parse_entity, prop_row, section_body, slider_row, stepper_row};
 use crate::kit;
 use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::EditorState;
@@ -10,7 +10,7 @@ use me_ecs::Entity;
 use me_render::{ColorGradingSettings, PostProcessVolume3D, PostProcessVolumeShape, VignetteSettings};
 use me_scene::{SceneOp, TransactionBatch};
 use me_ui::icons::lucide as ic;
-use me_ui::{FontKind, UiNodeId, UiTree};
+use me_ui::{UiNodeId, UiTree};
 
 #[cfg(test)]
 #[path = "inspector_post_process_volume_tests.rs"]
@@ -71,26 +71,6 @@ fn shape_text(shape: PostProcessVolumeShape) -> String {
         PostProcessVolumeShape::Box { half_extents: [x, y, z] } => format!("{x:.2} x {y:.2} x {z:.2} m"),
         PostProcessVolumeShape::Sphere { radius } => format!("{radius:.2} m"),
     }
-}
-
-fn stepper_row(
-    tree: &mut UiTree,
-    state: &EditorState,
-    parent: UiNodeId,
-    row_name: &str,
-    label: &str,
-    value_name: &str,
-    value_text: &str,
-    dec_id: &str,
-    inc_id: &str,
-) {
-    let row = prop_row(tree, parent, row_name, label);
-    let dec = kit::icon_btn(tree, state, dec_id, ic::MINUS, 22.0, 11.0, false, pk::TEXT);
-    let val = kit::text_grow(tree, value_name, value_text, 11.5, pk::TEXT, FontKind::Sans);
-    let inc = kit::icon_btn(tree, state, inc_id, ic::PLUS, 22.0, 11.0, false, pk::TEXT);
-    tree.add_child(row, dec);
-    tree.add_child(row, val);
-    tree.add_child(row, inc);
 }
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, owner: Entity) {
@@ -167,11 +147,6 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let rm = kit::text_btn(tree, state, &format!("RemovePpvBtn@{bits}"), Some(ic::TRASH_2), "Remove Volume", false, 22.0, true, false, pk::ERR);
     tree.add_child(body, rm);
     tree.add_child(parent, body);
-}
-
-fn parse_entity(id: &str, prefix: &str) -> Option<Entity> {
-    let bits = id.strip_prefix(prefix)?.parse::<u64>().ok()?;
-    Entity::try_from_bits(bits)
 }
 
 fn step_shape(shape: PostProcessVolumeShape, delta: f32) -> PostProcessVolumeShape {

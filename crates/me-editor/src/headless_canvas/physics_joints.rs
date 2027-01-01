@@ -4,9 +4,8 @@ mod archive;
 mod authoring;
 mod runtime;
 
-use super::{Verification, VerifyResult, copy_fixture};
+use super::{Verification, VerifyResult, auto_layout::center, copy_fixture, prepare_project_dir, write_json};
 use crate::controls_ctx::{find_named_rect, hover_name};
-use crate::game_input::GameViewportMetrics;
 use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorLayout, GameAspect};
 use me_ecs::Entity;
@@ -39,17 +38,13 @@ pub(super) fn run(args: &[String], index: usize) -> bool {
 }
 
 fn verify(output: &Path) -> VerifyResult {
-    fs::create_dir_all(output)?;
-    let output = output.canonicalize()?;
-    let project = output.join("project");
+    let (output, project) = prepare_project_dir(output)?;
     fs::create_dir(&project)?;
     copy_fixture(Path::new(PACK), &project.join(PACK))?;
     let legacy_pack = Path::new("assets/physics-2d-mvp");
     copy_fixture(legacy_pack, &project.join(legacy_pack))?;
     let mut editor = Verification::with_dimensions(&project, WIDE)?;
-    let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
-    editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
-    editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+    editor.calibrate_game_metrics();
     editor.state.game_aspect = GameAspect::Free;
     editor.state.apply_layout(EditorLayout::TwoByThree);
     let adapter = editor.gpu.adapter.get_info();
@@ -110,11 +105,6 @@ impl Report<'_> {
     }
 }
 
-fn write_json(path: &Path, data: &impl serde::Serialize) -> VerifyResult {
-    fs::write(path, serde_json::to_vec_pretty(data)?)?;
-    Ok(())
-}
-
 fn open(editor: &mut Verification, path: &str) -> VerifyResult {
     editor.state.open_scene_document(Path::new(path), &mut editor.app)?;
     assert!(editor.state.scene_is_2d, "expected an orthographic authoring scene");
@@ -142,7 +132,6 @@ fn redo(editor: &mut Verification) { key(editor, KeyCode::KeyY, ModifiersState::
 fn history(editor: &Verification) -> usize { editor.app.world.resource::<TransactionLog>().undo_len() }
 
 fn rect(tree: &UiTree, id: &str) -> UiRect { find_named_rect(tree, id).unwrap_or_else(|| panic!("missing control {id}")) }
-fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
 fn reveal(editor: &mut Verification, id: &str) -> [f32; 2] {
     let tree = editor.tree();

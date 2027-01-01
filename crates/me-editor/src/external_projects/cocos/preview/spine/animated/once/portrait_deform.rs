@@ -20,17 +20,11 @@ fn object(value: &Value) -> Result<&Map<String, Value>, String> {
 }
 
 fn index(value: &Value) -> Result<usize, String> {
-    value
-        .as_u64()
-        .and_then(|v| usize::try_from(v).ok())
-        .ok_or_else(|| "Invalid Spine deform index".into())
+    super::super::json_index(value, "Invalid Spine deform index")
 }
 
 fn scalar(value: &Value) -> Result<f64, String> {
-    value
-        .as_f64()
-        .filter(|&v| (v as f32).is_finite())
-        .ok_or_else(|| "Invalid Spine deform coordinate".into())
+    super::super::json_f64(value, "Invalid Spine deform coordinate")
 }
 
 fn initial_key<'a>(raw: &'a Value, remaining: &mut usize) -> Result<Option<&'a Value>, String> {

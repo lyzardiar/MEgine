@@ -259,11 +259,10 @@ impl CanvasRuntime {
             output.consumption.typed_chars = true;
             output.consumption.ime = true;
             dispatch(self, world, &output);
-        } else {
+        } else if let Some(view) = self.frame().view() {
             let mut pads = input.gamepads.clone();
             me_base::sort::sort_unstable_by_key(&mut pads, |(id, _)| *id);
             self.nav.time = self.nav.time.wrapping_add(1);
-            let view = self.frame().view().unwrap();
             self.sync_focus(world, view);
             let filtered;
             let effective = if pointer_ended_edit && input.has_ime_event() {

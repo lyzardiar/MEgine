@@ -119,6 +119,7 @@ impl CanvasFrame {
     pub fn auto_sized_font_size(&self, entity: Entity) -> Option<f32> { self.auto_sizes.get(&entity).copied() }
 
     pub(crate) fn rebuild_text_links(&mut self, world: &World, inputs: crate::canvas_font::LayoutTextInputs<'_>) {
+        self.invalidate_caches();
         self.text_links.clear();
         self.auto_sizes.clear();
         let crate::canvas_font::LayoutTextInputs { has_auto_size, mut markup, overflow, overrides, displays } = inputs;
@@ -319,7 +320,7 @@ impl LinkPointer {
     pub fn capture(&self) -> Option<LinkTarget> { self.press.as_ref().map(|press| press.target) }
 
     pub fn press(&mut self, frame: &CanvasFrame, target: LinkTarget) {
-        let span = &frame.text_links[&target.receiver.entity].parsed.links()[target.span_index as usize];
+        let Some(span) = frame.text_links.get(&target.receiver.entity).and_then(|layout| layout.parsed.links().get(target.span_index as usize)) else { return; };
         self.press = Some(ActiveLinkPress { target, link_id: span.link_id.clone(), was_over: true });
     }
 
@@ -343,7 +344,11 @@ impl LinkPointer {
             else if frame.text_links.get(&entity).is_none_or(|layout| {
                 let fresh;
                 let display = crate::canvas_localization::effective_ui_text(world, entity).unwrap_or_default();
-                let parsed = if layout.source == display { &layout.parsed } else { fresh = crate::canvas_font::parse_canvas_display(text, display).unwrap(); &fresh };
+                let parsed = if layout.source == display { &layout.parsed } else {
+                    let Some(parsed) = crate::canvas_font::parse_canvas_display(text, display) else { return true; };
+                    fresh = parsed;
+                    &fresh
+                };
                 parsed.links().get(press.target.span_index as usize).is_none_or(|span| span.link_id != press.link_id)
             }) { LinkMutated }
             else if modal { ModalOccluded }
@@ -375,7 +380,7 @@ pub(crate) fn dispatch_link_click(world: &mut World, click: &CanvasLinkClick) ->
     use crate::canvas_actions::named_target;
     let changed = match &binding {
         TextLinkClickBinding::SetText { target_name, template } => named_target::<UiText>(world, target_name).is_some_and(|target| {
-            let text = world.get::<UiText>(target).unwrap();
+            let Some(text) = world.get::<UiText>(target) else { return false; };
             let span = click.span_index.to_string();
             let count = click.count.to_string();
             let link_id = if text.rich_text || text.inline_sprites_enabled { me_ui::escape_rich_text(&click.link_id) } else { click.link_id.clone() };

@@ -1,5 +1,4 @@
 use crate::*;
-use bevy_ecs::prelude::*;
 use me_script::virtual_list_api::{VirtualListScriptQueue, VirtualListScrollAlign, VirtualListScrollTarget};
 
 impl CanvasRuntime {

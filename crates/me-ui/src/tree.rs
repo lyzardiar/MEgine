@@ -1,7 +1,7 @@
 //! Retained UI node tree backed by `me_base::FlatSlotPool` + `taffy` incremental Flexbox/Grid layout.
 
 use crate::text::{FontKind, TextAlign};
-use me_base::{FlatSlotPool, Handle};
+use me_base::{FlatSlotPool, FxHashMap, Handle};
 use taffy::prelude::*;
 
 mod layout_cache;
@@ -159,6 +159,8 @@ enum LayoutEngine {
 
 pub struct UiTree {
     nodes: FlatSlotPool<UiNode>,
+    name_index: FxHashMap<String, UiNodeId>,
+    name_index_dirty: bool,
     paint_bands: Vec<UiPaintBand>,
     layout: LayoutEngine,
     sync_stack: Vec<(UiNodeId, f32, f32)>,
@@ -200,6 +202,8 @@ impl UiTree {
     fn with_engine(layout: LayoutEngine) -> Self {
         Self {
             nodes: FlatSlotPool::new(),
+            name_index: FxHashMap::default(),
+            name_index_dirty: false,
             paint_bands: Vec::new(),
             layout,
             sync_stack: Vec::new(),
@@ -236,8 +240,9 @@ impl UiTree {
             ),
             LayoutEngine::Recorded(inputs) => SolverNode::Recorded(inputs.spawn(layout_style)),
         };
-        self.nodes.insert(UiNode {
-            name: name.into(),
+        let name = name.into();
+        let id = self.nodes.insert(UiNode {
+            name: name.clone(),
             accessible_label: None,
             kind,
             style,
@@ -248,7 +253,9 @@ impl UiTree {
             solver,
             pending_style_check: false,
             layout_dirty: true,
-        })
+        });
+        self.name_index.entry(name).or_insert(id);
+        id
     }
 
     /// Paint ordered bands over the node's background and under its children.
@@ -383,6 +390,7 @@ impl UiTree {
     /// paint-only changes are discarded by the exact layout comparison before solving.
     pub fn get_mut(&mut self, id: UiNodeId) -> Option<&mut UiNode> {
         let node = self.nodes.get_mut(id)?;
+        self.name_index_dirty = true;
         if !node.pending_style_check {
             node.pending_style_check = true;
             self.pending_style_checks.push((id, LayoutStyle::from(&node.style)));
@@ -429,6 +437,27 @@ impl UiTree {
 
     pub fn iter(&self) -> impl Iterator<Item = (UiNodeId, &UiNode)> {
         self.nodes.iter()
+    }
+
+    /// O(1) lookup by node name, keeping the first-inserted node for duplicate names.
+    /// Falls back to a linear scan if the indexed entry was mutated directly via `get_mut`.
+    pub fn find_by_name(&self, name: &str) -> Option<UiNodeId> {
+        if let Some(&id) = self.name_index.get(name) {
+            if self.nodes.get(id).is_some_and(|node| node.name == name) {
+                return Some(id);
+            }
+            return self.nodes.iter().find(|(_, node)| node.name == name).map(|(id, _)| id);
+        }
+        if self.name_index_dirty {
+            return self.nodes.iter().find(|(_, node)| node.name == name).map(|(id, _)| id);
+        }
+        None
+    }
+
+    /// O(1) lookup of a node's computed rectangle by name.
+    pub fn find_rect(&self, name: &str) -> Option<UiRect> {
+        let id = self.find_by_name(name)?;
+        self.nodes.get(id).map(|node| node.computed_rect)
     }
 
     /// Run `taffy` Flexbox/Grid layout and propagate absolute pixel rectangles down the tree.
@@ -491,7 +520,7 @@ impl UiTree {
             let inset = 6.0_f32.min((rect.width - 1.0).max(0.0) * 0.5);
             let offset = inset - (caret_x + 2.0 * inset + 1.0 - rect.width).max(0.0);
             for index in 0..count {
-                let id = self.nodes.get(view).unwrap().children[index];
+                let Some(id) = self.nodes.get(view).and_then(|n| n.children.get(index).copied()) else { break };
                 let Some(mark) = self.nodes.get_mut(id) else { continue };
                 if let Some([x, _]) = mark.style.absolute_pos { mark.computed_rect.x = rect.x + x + offset; }
             }
@@ -558,7 +587,8 @@ impl UiTree {
             cur_layer
         };
         let inside = node.computed_rect.contains(px, py);
-        // For overlay/popup passes, keep descending even if parent rect doesn't clip absolute children.
+        // Clipped containers always cull descendants outside their bounds, matching `UiPainter::walk`.
+        // Otherwise, during overlay/popup passes, keep descending past unclipped lower-layer ancestors.
         if !inside && (node.style.clip_children || want_layer == 0 || layer >= want_layer) {
             return None;
         }

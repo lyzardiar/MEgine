@@ -1,6 +1,6 @@
 //! Native offscreen checks for narrow editor controls and Canvas interaction.
 
-use super::{BUTTON, Verification, VerifyResult, copy_sample};
+use super::{BUTTON, Verification, VerifyResult, auto_layout::center, copy_sample};
 use crate::compositor::GameFrameStats;
 use crate::controls_ctx::{find_named_rect, hover_name};
 use crate::keyboard::EditorKeyInput;
@@ -303,6 +303,4 @@ fn assert_label(tree: &UiTree, name: &str, expected: &str) {
     assert!(matches!(&label.kind, me_ui::WidgetKind::Label { text, .. } if text == expected));
 }
 
-fn center(rect: UiRect) -> [f32; 2] {
-    [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5]
-}
+

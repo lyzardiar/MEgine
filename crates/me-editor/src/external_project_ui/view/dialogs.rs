@@ -296,11 +296,9 @@ fn copilot_settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32) {
         ui.label(panel, &format!("{id}Label"), label, [13.0, y + 2.0, field_x - 17.0, ROW], pk::TEXT, 13.0);
         let focused = ui.ui().focus == id;
         let ime_preedit = if focused && id != "PrefApiKey" { ui.ui().ime_preedit.clone() } else { String::new() };
-        ui.ui().focus_order.borrow_mut().push(id.into());
-        let input = ui.node(panel, id, WidgetKind::TextInput { value, placeholder: placeholder.into(), focused, ime_preedit },
-            [field_x, y, width - field_x - 13.0, 28.0], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT, border_width: 1.0,
-                border_color: if focused { pk::SEL_BORDER } else { pk::LINE }, corner_radius: 3.0, padding: 7.0, ..Default::default() });
-        if let Some(node) = ui.tree.get_mut(input) { node.accessible_label = Some(label.into()); }
+        let input = ui.input(panel, id, value, placeholder, focused, ime_preedit, [field_x, y, width - field_x - 13.0, 28.0],
+            UiStyle { corner_radius: 3.0, padding: 7.0, ..Default::default() });
+        ui.accessible(input, label);
     }
     if confirm_delete {
         ui.label(panel, "PrefCopilotDeletePrompt", "Delete this profile?", [13.0, 243.0, width - 149.0, ROW], pk::WARN, 12.0);
@@ -331,18 +329,7 @@ fn native_error_lines(error: Option<&str>, width: f32) -> Vec<String> {
     let reason = message.split_once(" · ").map_or(message, |(reason, _)| reason);
     let max_width = (width - 58.0).max(40.0);
     if crate::kit::measure(reason, 12.0, FontKind::Sans) <= max_width { return vec![reason.into()]; }
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in reason.split_whitespace() {
-        let candidate = if current.is_empty() { word.to_owned() } else { format!("{current} {word}") };
-        if !current.is_empty() && crate::kit::measure(&candidate, 12.0, FontKind::Sans) > max_width {
-            lines.push(std::mem::replace(&mut current, word.to_owned()));
-        } else {
-            current = candidate;
-        }
-    }
-    if !current.is_empty() { lines.push(current); }
-    lines
+    crate::kit::wrap_lines(reason, max_width, 12.0, FontKind::Sans)
 }
 
 fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folder, native_hint: Option<&str>, native_error_lines: &[String]) {
@@ -360,12 +347,8 @@ fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folde
     let (prompt_y, prompt_height, field_y) = if compact { (37.0, 20.0, 60.0) } else { (43.0, ROW, 76.0) };
     ui.label(panel, "ExternalFolderPrompt", prompt, [13.0, prompt_y, width - 26.0, prompt_height], pk::TEXT, 13.0);
     let focused = ui.ui().focus == "ExternalPath";
-    let value = ui.ui().path.clone();
-    let ime_preedit = ui.ui().ime_preedit.clone();
-    ui.ui().focus_order.borrow_mut().push("ExternalPath".into());
-    ui.node(panel, "ExternalPath", WidgetKind::TextInput { value, placeholder: "Absolute path".into(), focused, ime_preedit },
-        [12.0, field_y, width - 124.0, 30.0], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT,
-            border_width: 1.0, border_color: if focused { pk::SEL_BORDER } else { pk::LINE }, corner_radius: 3.0, padding: 8.0, ..Default::default() });
+    ui.input(panel, "ExternalPath", ui.ui().path.clone(), "Absolute path", focused, ui.ui().ime_preedit.clone(),
+        [12.0, field_y, width - 124.0, 30.0], UiStyle { corner_radius: 3.0, padding: 8.0, ..Default::default() });
     ui.button(panel, "ExternalBrowse", "Browse…", [width - 102.0, field_y + 1.0, 89.0, 28.0], false);
     let error_y = field_y + 35.0;
     if kind == Folder::Native {
@@ -385,7 +368,7 @@ fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folde
             let title = if stacked || width >= 392.0 { "Nearby project" } else { "" };
             ui.copy_path(panel, "ExternalNativeFolderHint", title, path, [6.0, hint_y, hint_width, ROW], false);
             let fill = ui.button(panel, "ExternalUseNativeFolderHint", "Fill path", [fill_x, fill_y, 77.0, ROW], false);
-            if let Some(node) = ui.tree.get_mut(fill) { node.accessible_label = Some("Fill suggested project path".into()); }
+            ui.accessible(fill, "Fill suggested project path");
         }
     } else {
         error(ui, panel, width, error_y);

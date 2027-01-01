@@ -1,6 +1,6 @@
 use super::{package, report};
 use crate::{keyboard::EditorKeyInput, state::{ActiveModal, BuildTarget, EditorState, layout_file}};
-use me_ui::text_edit::{TextEdit, TextMove};
+use me_ui::text_edit::TextEdit;
 use serde::{Deserialize, Serialize};
 use std::{cell::Cell, collections::BTreeSet, io, path::{Path, PathBuf}, process::Command};
 use winit::{keyboard::{KeyCode, ModifiersState}, window::Window};
@@ -235,14 +235,8 @@ pub(crate) fn key(state: &mut EditorState, event: EditorKeyInput<'_>, modifiers:
             if let Some(value) = crate::inspector_panel::script_console::paste_text() { text(state, &value); }
         }
         Some(KeyCode::Backspace | KeyCode::Delete) => { draft.edit.delete(&mut draft.value, event.code == Some(KeyCode::Backspace), Default::default()); }
-        Some(code @ (KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End)) => {
-            let direction = match code {
-                KeyCode::ArrowLeft => TextMove::Left,
-                KeyCode::ArrowRight => TextMove::Right,
-                KeyCode::Home => TextMove::Home,
-                _ => TextMove::End,
-            };
-            draft.edit.move_caret(&draft.value, direction, modifiers.shift_key());
+        Some(code) if crate::kit::text_move_from_key(code).is_some() => {
+            draft.edit.move_caret(&draft.value, crate::kit::text_move_from_key(code).unwrap(), modifiers.shift_key());
         }
         _ if !ctrl && !modifiers.alt_key() => { if let Some(value) = event.text { text(state, value); } }
         _ => {}

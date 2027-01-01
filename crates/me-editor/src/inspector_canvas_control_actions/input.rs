@@ -50,12 +50,3 @@ pub(super) fn repair(state: &mut EditorState, app: &mut App, id: &str) -> bool {
     });
     true
 }
-
-pub(super) fn event_field<'i, 's>(input: &'i UiInputField, id: &'s str) -> Option<(&'i InputTextBinding, &'s str)> {
-    let (event, part) = id.strip_prefix("Input_InputEvent")?.split_once('_')?;
-    let binding = match event { "Submit" => &input.on_submit, "Changed" => &input.on_value_changed, _ => return None };
-    match (binding, part) {
-        (InputTextBinding::SyncText { .. }, "Target" | "Prefix") | (InputTextBinding::ScriptCallback { .. }, "Function") => Some((binding, part)),
-        _ => None,
-    }
-}

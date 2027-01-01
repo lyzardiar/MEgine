@@ -75,6 +75,29 @@ fn effect_editable(state: &EditorState, app: &App, entity: Entity, anchor: &str)
     }
 }
 
+fn apply_mask(state: &mut EditorState, app: &mut App, entity: Entity, mask: u32, anchor: &str) {
+    match anchor {
+        area_force::MASK => if let Some(mut f) = app.world.get::<AreaDirectionalForce2D>(entity).copied().filter(|f| f.affected_layers != mask) { f.affected_layers = mask; edit_components(state, app, entity, "Edit Affected Layers", [Edit::AreaDirectionalForce2D(Some(f))]); }
+        surface::MASK => if let Some(mut v) = surface::get(&app.world, entity).filter(|v| v.affect_layers != mask) { v.affect_layers = mask; edit_components(state, app, entity, "Edit Surface Effector Affect Layers", [Edit::SurfaceEffector2D(Some(v))]); }
+        buoyancy::MASK => if buoyancy::editable(state, entity) && let Some(mut v) = buoyancy::get(&app.world, entity).filter(|v| v.affected_layers != mask) { v.affected_layers = mask; edit_components(state, app, entity, "Edit Buoyancy Affected Layers", [Edit::BuoyancyEffector2D(Some(v))]); }
+        super::tile_collider::MASK => if super::tile_collider::editable(state, entity) && let Some(mut v) = app.world.get::<me_physics::TilemapCollider2D>(entity).copied().filter(|v| v.enabled && v.collision_mask != mask) { v.collision_mask = mask; edit_components(state, app, entity, "Edit Tilemap Collision Mask", [Edit::TilemapCollider2D(Some(v))]); }
+        composite::MASK => if let Some(mut g) = app.world.get::<CompositeCollider2D>(entity).copied().filter(|g| g.collision_mask != mask) { g.collision_mask = mask; composite::set_group(state, app, entity, Some(g), "Edit Composite Collision Mask"); }
+        _ => if let Some(mut c) = app.world.get::<Collider2D>(entity).cloned().filter(|c| c.enabled && c.collision_mask != mask) { c.collision_mask = mask; edit_components(state, app, entity, "Edit Collision Mask", [Edit::Collider2D(Some(c))]); }
+    }
+}
+
+fn read_mask(state: &EditorState, app: &App, entity: Entity, name: &str) -> Option<u32> {
+    match name {
+        "P2Mask" => app.world.get::<Collider2D>(entity).filter(|c| c.enabled).map(|c| c.collision_mask),
+        super::tile_collider::MASK => app.world.get::<me_physics::TilemapCollider2D>(entity).filter(|c| c.enabled && super::tile_collider::editable(state, entity)).map(|c| c.collision_mask),
+        composite::MASK => app.world.get::<CompositeCollider2D>(entity).map(|g| g.collision_mask),
+        area_force::MASK => app.world.get::<AreaDirectionalForce2D>(entity).map(|f| f.affected_layers),
+        surface::MASK => surface::get(&app.world, entity).map(|v| v.affect_layers),
+        buoyancy::MASK => buoyancy::get(&app.world, entity).filter(|_| buoyancy::editable(state, entity)).map(|v| v.affected_layers),
+        _ => None,
+    }
+}
+
 pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if let Some(anchor) = [area_force::MENU, surface::MENU, constant::MENU, buoyancy::MENU].into_iter().find(|anchor| *anchor == name) {
         if !state.is_playing && let Some(entity) = state.inspected_entity().filter(|&entity| effect_editable(state, app, entity, anchor)) {
@@ -129,37 +152,7 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
                 APPLY => {
                     let (entity, mask, anchor) = (popup.entity, popup.mask, popup.anchor);
                     state.close_menus();
-                    if anchor == area_force::MASK {
-                        if let (Some(mask), Some(mut force)) = (mask, app.world.get::<AreaDirectionalForce2D>(entity).copied()) && force.affected_layers != mask {
-                            force.affected_layers = mask;
-                            edit_components(state, app, entity, "Edit Affected Layers", [Edit::AreaDirectionalForce2D(Some(force))]);
-                        }
-                    } else if anchor == surface::MASK {
-                        if let (Some(mask), Some(mut value)) = (mask, surface::get(&app.world, entity)) && value.affect_layers != mask {
-                            value.affect_layers = mask;
-                            edit_components(state, app, entity, "Edit Surface Effector Affect Layers", [Edit::SurfaceEffector2D(Some(value))]);
-                        }
-                    } else if anchor == buoyancy::MASK {
-                        if buoyancy::editable(state, entity) && let (Some(mask), Some(mut value)) = (mask, buoyancy::get(&app.world, entity)) && value.affected_layers != mask {
-                            value.affected_layers = mask;
-                            edit_components(state, app, entity, "Edit Buoyancy Affected Layers", [Edit::BuoyancyEffector2D(Some(value))]);
-                        }
-                    } else if anchor == super::tile_collider::MASK {
-                        if super::tile_collider::editable(state, entity) && let Some(mask) = mask
-                            && let Some(mut value) = app.world.get::<me_physics::TilemapCollider2D>(entity).copied()
-                            && value.enabled && value.collision_mask != mask {
-                            value.collision_mask = mask;
-                            edit_components(state, app, entity, "Edit Tilemap Collision Mask", [Edit::TilemapCollider2D(Some(value))]);
-                        }
-                    } else if anchor == composite::MASK {
-                        if let (Some(mask), Some(mut group)) = (mask, app.world.get::<CompositeCollider2D>(entity).copied()) && group.collision_mask != mask {
-                            group.collision_mask = mask;
-                            composite::set_group(state, app, entity, Some(group), "Edit Composite Collision Mask");
-                        }
-                    } else if let (Some(mask), Some(mut collider)) = (mask, app.world.get::<Collider2D>(entity).cloned()) && collider.enabled && collider.collision_mask != mask {
-                        collider.collision_mask = mask;
-                        edit_components(state, app, entity, "Edit Collision Mask", [Edit::Collider2D(Some(collider))]);
-                    }
+                    if let Some(mask) = mask { apply_mask(state, app, entity, mask, anchor); }
                 }
                 _ => {}
             }
@@ -177,25 +170,10 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
         _ => return false,
     };
     let Some(entity) = state.inspected_entity().filter(|&e| state.inspected_entities().len() == 1 && has_physics(&app.world, e)) else { return name != "InspLayerPick"; };
-    let mask = if name == "P2Mask" {
-        let Some(collider) = app.world.get::<Collider2D>(entity).filter(|c| c.enabled) else { return true; };
-        Some(collider.collision_mask)
-    } else if name == super::tile_collider::MASK {
-        let Some(collider) = app.world.get::<me_physics::TilemapCollider2D>(entity).filter(|c| c.enabled && super::tile_collider::editable(state, entity)) else { return true; };
-        Some(collider.collision_mask)
-    } else if name == composite::MASK {
-        let Some(group) = app.world.get::<CompositeCollider2D>(entity) else { return true; };
-        Some(group.collision_mask)
-    } else if name == area_force::MASK {
-        let Some(force) = app.world.get::<AreaDirectionalForce2D>(entity) else { return true; };
-        Some(force.affected_layers)
-    } else if name == surface::MASK {
-        let Some(value) = surface::get(&app.world, entity) else { return true; };
-        Some(value.affect_layers)
-    } else if name == buoyancy::MASK {
-        let Some(value) = buoyancy::get(&app.world, entity).filter(|_| buoyancy::editable(state, entity)) else { return true; };
-        Some(value.affected_layers)
-    } else { None };
+    let mask = if name == "InspLayerPick" { None } else {
+        let Some(mask) = read_mask(state, app, entity, name) else { return true; };
+        Some(mask)
+    };
     if state.is_playing && anchor != surface::MASK || state.open_menu == OpenMenu::PhysicsLayers { state.close_menus(); return true; }
     let (focus, scroll) = if is_effect_mask(anchor) {
         area_force::focus(state, anchor);

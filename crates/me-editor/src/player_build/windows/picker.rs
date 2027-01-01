@@ -2,7 +2,7 @@ use super::Browse;
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
 use ::windows::{Win32::{
     Foundation::HWND,
-    System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize},
+    System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
     UI::Shell::{Common::COMDLG_FILTERSPEC, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH},
 }, core::{Error, w}};
 use winit::{raw_window_handle::{HasWindowHandle, RawWindowHandle}, window::Window};
@@ -18,11 +18,8 @@ pub(super) fn choose(window: &Window, browse: Browse) -> Result<Vec<PathBuf>, St
         Browse::Runtimes => (w!("Choose runtime DLLs to include"), w!("Windows runtime DLLs"), w!("*.dll")),
     };
     // Keep the file dialog and its COM objects on the editor window thread.
+    let _com = crate::menus::creator_import::ComGuard::init()?;
     unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().map_err(error)?;
-        struct Apartment;
-        impl Drop for Apartment { fn drop(&mut self) { unsafe { CoUninitialize() }; } }
-        let _apartment = Apartment;
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(error)?;
         let mut options = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST;
         if matches!(browse, Browse::Runtimes) { options |= FOS_ALLOWMULTISELECT; }

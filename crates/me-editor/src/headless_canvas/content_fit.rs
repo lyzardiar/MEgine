@@ -4,12 +4,10 @@ mod authoring;
 pub(crate) use authoring::set_narrow_inspector;
 pub(super) use authoring::set_inspector_width;
 
-use super::{DIMENSIONS, Verification, VerifyResult, copy_fixture};
+use super::{DIMENSIONS, Verification, VerifyResult, copy_fixture, prepare_project_dir};
 use super::auto_layout::{center, click, drag, history, key, label, node, pick, redo, select, undo};
-use crate::game_input::GameViewportMetrics;
 use crate::state::{EditorLayout, GameAspect};
 use me_ecs::Entity;
-use me_render::RenderPipelineAsset;
 use me_scene::{RectTransform, SceneActive, ScrollRect, UiText};
 use me_ui::{UiRect, UiTree, WidgetKind};
 use me_ui_bridge::{CanvasFrame, CanvasRuntime, CanvasWheelDelta, CanvasWheelSample, PointerAction};
@@ -30,14 +28,10 @@ const GREEN: [u8; 3] = [0, 255, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 
 pub(crate) fn verify(output: &Path) -> VerifyResult {
-    fs::create_dir_all(output)?;
-    let output = output.canonicalize()?;
-    let project = output.join("project");
+    let (output, project) = prepare_project_dir(output)?;
     copy_fixture(&std::env::current_dir()?.join(PACK), &project.join(PACK))?;
     let mut editor = Verification::new(&project)?;
-    let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
-    editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
-    editor.app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.0;
+    editor.calibrate_game_metrics();
 
     type Case = fn(&mut Verification, &Path) -> VerifyResult;
     let cases: [(&str, &str, Case); 11] = [

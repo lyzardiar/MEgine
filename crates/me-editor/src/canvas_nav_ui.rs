@@ -91,12 +91,10 @@ pub(crate) fn navigation(tree: &mut UiTree, state: &EditorState, app: &App, pare
 }
 
 pub(crate) fn toggle(tree: &mut UiTree, body: UiNodeId, id: &str, text: &str, checked: bool) {
-    let row = kit::row(tree, format!("{id}Row"), 24.0, 6.0, [0.0; 2]);
+    let row = kit::row_in(tree, body, format!("{id}Row"), 24.0, 6.0, [0.0; 2]);
     let checkbox = checkbox_box(tree, id, checked);
-    let caption = kit::text_grow(tree, format!("{id}Row::lbl"), text, 11.0, pk::TEXT, FontKind::Sans);
     tree.add_child(row, checkbox);
-    tree.add_child(row, caption);
-    tree.add_child(body, row);
+    kit::text_grow_in(tree, row, format!("{id}Row::lbl"), text, 11.0, pk::TEXT, FontKind::Sans);
 }
 
 fn picker_open(state: &EditorState, id: &str) -> bool {
@@ -104,9 +102,7 @@ fn picker_open(state: &EditorState, id: &str) -> bool {
 }
 
 fn actions(tree: &mut UiTree, body: UiNodeId, id: &str) -> UiNodeId {
-    let row = kit::row(tree, id, 24.0, 4.0, [0.0; 2]);
-    tree.add_child(body, row);
-    row
+    kit::row_in(tree, body, id, 24.0, 4.0, [0.0; 2])
 }
 
 fn action_min(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, caption: &str) {

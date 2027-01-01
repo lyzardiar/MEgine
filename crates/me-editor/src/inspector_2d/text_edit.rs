@@ -10,7 +10,7 @@ use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::Entity;
 use me_scene::{UiInputField, UiText};
-use me_ui::text_edit::{InputContentType, InputLineType, TextEdit, TextEditDisplay, TextEditLayout, TextEditOptions, TextMove};
+use me_ui::text_edit::{InputContentType, InputLineType, TextEdit, TextEditDisplay, TextEditLayout, TextEditOptions};
 use me_ui::{FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::cell::Cell;
 use winit::keyboard::{KeyCode, ModifiersState};
@@ -199,9 +199,8 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
         }
         Some(Home | End) if ctrl => state.canvas_controls.text_edit.as_mut().unwrap().cursor
             .move_to(&state.numeric_draft, if code == Some(Home) { 0 } else { usize::MAX }, shift),
-        Some(key @ (ArrowLeft | ArrowRight | Home | End)) => {
-            let direction = match key { ArrowLeft => TextMove::Left, ArrowRight => TextMove::Right, Home => TextMove::Home, _ => TextMove::End };
-            state.canvas_controls.text_edit.as_mut().unwrap().cursor.move_caret(&state.numeric_draft, direction, shift);
+        Some(key) if crate::kit::text_move_from_key(key).is_some() => {
+            state.canvas_controls.text_edit.as_mut().unwrap().cursor.move_caret(&state.numeric_draft, crate::kit::text_move_from_key(key).unwrap(), shift);
         }
         Some(KeyS | KeyO) if ctrl => { finish(state, app); return active(state).is_some(); }
         _ if (!ctrl || modifiers.alt_key()) && input.text.is_some() => { insert(state, input.text.unwrap()); }

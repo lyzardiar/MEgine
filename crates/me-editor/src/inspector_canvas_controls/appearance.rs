@@ -81,23 +81,7 @@ pub(crate) fn highlight_check_at(tree: &mut UiTree, widget: UiNodeId) {
 }
 
 pub(crate) fn wrap_caption(text: &str, width: f32) -> String {
-    let mut output = String::new();
-    for (i, paragraph) in text.split('\n').enumerate() {
-        if i > 0 { output.push('\n'); }
-        let mut line = String::new();
-        for word in paragraph.split_whitespace() {
-            if !line.is_empty() {
-                if kit::measure(&format!("{line} {word}"), 11.0, FontKind::Sans) + 3.0 > width {
-                    output.push_str(&line);
-                    output.push('\n');
-                    line.clear();
-                } else { line.push(' '); }
-            }
-            line.push_str(word);
-        }
-        output.push_str(&line);
-    }
-    output
+    text.split('\n').map(|paragraph| kit::wrap_lines(paragraph, width - 3.0, 11.0, FontKind::Sans).join("\n")).collect::<Vec<_>>().join("\n")
 }
 
 pub(super) fn constraint_column(tree: &mut UiTree, row: UiNodeId, label: &str, weight: f32) -> UiNodeId {

@@ -28,9 +28,7 @@ pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 }
 
 pub(super) fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, gap: f32) -> UiNodeId {
-    let node = kit::row(tree, id, 24.0, gap, [0.0; 2]);
-    tree.add_child(parent, node);
-    node
+    kit::row_in(tree, parent, id, 24.0, gap, [0.0; 2])
 }
 
 pub(super) fn parameter_slider(tree: &mut UiTree, parent: UiNodeId, id: &str, width: f32, height: f32, fraction: f32, enabled: bool) {
@@ -392,4 +390,38 @@ fn fader(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, group: MixerG
     }
     if enabled { state.mixer.focus_order.borrow_mut().push(id); }
     tree.add_child(parent, bar);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn insert_section_header(
+    tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32,
+    prefix: &str, title: &str, group: &MixerGroupDef, present: bool, bypassed: bool,
+    show_lock_reason: bool, play_mode_when_present: bool, master_lock: bool,
+) -> Option<UiNodeId> {
+    let mix = &state.mixer;
+    let body = ui::column(tree, &format!("{prefix}Section"), width, 0.0);
+    tree.add_child(parent, body);
+    ui::wrapped_text(tree, body, &format!("{prefix}Title"), title, width, pk::TEXT);
+    ui::wrapped_text(tree, body, &format!("{prefix}Group"), &format!("Group: {}", group.name), width, pk::TEXT);
+    if group.id == MixerGroupId::MASTER {
+        ui::wrapped_text(tree, body, &format!("{prefix}State"), &format!("{title} unavailable on Master"), width, pk::DIM);
+        if master_lock && !mix.writable() { ui::wrapped_text(tree, body, &format!("{prefix}Mode"), "Read-only", width, pk::WARN); }
+        return None;
+    }
+    let status = if !present { format!("No {title}") } else if bypassed { "Bypassed".into() } else { "Enabled".into() };
+    ui::wrapped_text(tree, body, &format!("{prefix}State"), &status, width, pk::TEXT);
+    ui::wrapped_text(tree, body, &format!("{prefix}Shared"), "Shared across all snapshots", width, pk::DIM);
+    if show_lock_reason {
+        if let Some(reason) = mix.blocked() {
+            ui::wrapped_text(tree, body, &format!("{prefix}Mode"), "Read-only", width, pk::WARN);
+            ui::wrapped_text(tree, body, &format!("{prefix}LockReason"), reason, width, pk::WARN);
+        } else if state.is_playing && (!play_mode_when_present || present) {
+            ui::wrapped_text(tree, body, &format!("{prefix}Mode"), "Temporary in Play · Reverts on Stop", width, pk::PINK);
+        }
+    } else if !mix.writable() {
+        ui::wrapped_text(tree, body, &format!("{prefix}Mode"), "Read-only", width, pk::WARN);
+    } else if state.is_playing && (!play_mode_when_present || present) {
+        ui::wrapped_text(tree, body, &format!("{prefix}Mode"), "Temporary in Play · Reverts on Stop", width, pk::PINK);
+    }
+    Some(body)
 }

@@ -198,12 +198,15 @@ fn build_scene_root_row(tree: &mut UiTree, state: &EditorState, label: &str, bad
 
 fn polish_scrollbar(tree: &mut UiTree, state: &EditorState, sec: UiNodeId) {
     let Some(vp) = tree.get(sec).and_then(|n| n.children.last().copied()).filter(|&id| tree.get(id).is_some_and(|n| n.name == "HierarchyViewport")) else { return };
-    let Some(track) = tree.get(vp).and_then(|n| n.children.last().copied()).filter(|&id| tree.get(id).is_some_and(|n| n.name == hierarchy_scroll::TRACK)) else { return };
-    let track_style = tree.get(track).unwrap().style;
+    let Some((track, track_style)) = tree.get(vp)
+        .and_then(|n| n.children.last().copied())
+        .and_then(|id| tree.get(id).filter(|n| n.name == hierarchy_scroll::TRACK).map(|n| (id, n.style))) else { return };
     tree.set_style(track, UiStyle { fill_color: pk::ZEBRA, ..track_style });
-    if let Some(thumb) = tree.get(track).and_then(|n| n.children.last().copied()).filter(|&id| tree.get(id).is_some_and(|n| n.name == hierarchy_scroll::THUMB)) {
+    if let Some((thumb, thumb_style)) = tree.get(track)
+        .and_then(|n| n.children.last().copied())
+        .and_then(|id| tree.get(id).filter(|n| n.name == hierarchy_scroll::THUMB).map(|n| (id, n.style)))
+    {
         let thumb_fill = if state.hovered == hierarchy_scroll::THUMB { pk::BTN_HOVER } else { pk::BTN };
-        let thumb_style = tree.get(thumb).unwrap().style;
         tree.set_style(thumb, UiStyle { fill_color: thumb_fill, corner_radius: 3.0, ..thumb_style });
     }
 }

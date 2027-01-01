@@ -1,6 +1,6 @@
 //! SS-04 replay through the native Inspector and its real Sprite asset resolver.
 
-use super::{Verification, VerifyResult, author_click as click, author_key as key, author_label as label, find_named_rect, set_narrow_inspector};
+use super::{Verification, VerifyResult, author_click as click, author_key as key, author_label as label, find_named_rect, prepare_project_dir, set_narrow_inspector};
 use me_asset::{AssetMeta, ImporterKind, SpriteMode, SpriteSlice};
 use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_scene::{BoolValueBinding, ButtonClickBinding, CanvasSpriteRef, RectTransform, RuntimeCanvasEntityBinding as Binding, SceneName,
@@ -13,9 +13,7 @@ const BUTTON: &str = "SwapButton";
 const TOGGLE: &str = "SwapToggle";
 
 pub(super) fn verify(output: &Path) -> VerifyResult {
-    fs::create_dir_all(output)?;
-    let output = output.canonicalize()?;
-    let project = output.join("project");
+    let (output, project) = prepare_project_dir(output)?;
     fs::create_dir_all(project.join("assets"))?;
     let path = project.join(PATH);
     image::RgbaImage::from_fn(16, 8, |x, _| image::Rgba(if x < 8 { [255, 50, 0, 255] } else { [0, 170, 255, 255] })).save(&path)?;

@@ -616,9 +616,14 @@ fn run(process_started: Instant) -> me_project::Result<()> {
         return me_ui_bridge::canvas_multi_touch_replay::write_canvas_multi_touch_report(Path::new(fixture), Path::new(report))
             .map_err(|error| ProjectError::new("CanvasMultiTouchVerificationFailed", error));
     }
-    if let Some(result) = physics_read_2d_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("PhysicsReadReplayFailed", error));
+    macro_rules! dispatch {
+        ($code:literal, $expr:expr) => {
+            if let Some(result) = $expr {
+                return result.map_err(|error| ProjectError::new($code, error.to_string()));
+            }
+        };
     }
+    dispatch!("PhysicsReadReplayFailed", physics_read_2d_replay::run_if_requested(&args));
     #[cfg(not(feature = "canvas-layout-replay"))]
     if args.iter().any(|arg| arg == "--verify-canvas-layout-flush") {
         return Err(ProjectError::new("InvalidArgument", "--verify-canvas-layout-flush requires the canvas-layout-replay feature"));
@@ -628,44 +633,22 @@ fn run(process_started: Instant) -> me_project::Result<()> {
         return path.map_err(str::to_owned).and_then(headless_canvas_layout_flush::run)
             .map_err(|error| ProjectError::new("CanvasLayoutFlushVerificationFailed", error));
     }
-    if let Some(result) = particle_script_emit_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("ParticleScriptEmit2DVerificationFailed", error));
-    }
-    if let Some(result) = scene_switch::additive_verification::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("AdditiveSceneVerificationFailed", error.to_string()));
-    }
-    if let Some(result) = scene_switch::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("ProjectSceneListVerificationFailed", error.to_string()));
-    }
-    if let Some(result) = virtual_camera_2d_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("VirtualCamera2DVerificationFailed", error));
-    }
-    if let Some(result) = sprite_swap_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("SpritePartReplayFailed", error));
-    }
-    if let Some(result) = line_renderer_2d_evidence::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("LineRenderer2DVerificationFailed", error));
-    }
-    if let Some(result) = trail_evidence::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("TrailRenderer2DVerificationFailed", error));
-    }
+    dispatch!("ParticleScriptEmit2DVerificationFailed", particle_script_emit_replay::run_if_requested(&args));
+    dispatch!("AdditiveSceneVerificationFailed", scene_switch::additive_verification::run_if_requested(&args));
+    dispatch!("ProjectSceneListVerificationFailed", scene_switch::run_if_requested(&args));
+    dispatch!("VirtualCamera2DVerificationFailed", virtual_camera_2d_replay::run_if_requested(&args));
+    dispatch!("SpritePartReplayFailed", sprite_swap_replay::run_if_requested(&args));
+    dispatch!("LineRenderer2DVerificationFailed", line_renderer_2d_evidence::run_if_requested(&args));
+    dispatch!("TrailRenderer2DVerificationFailed", trail_evidence::run_if_requested(&args));
     if args.iter().any(|arg| arg == "--verify-canvas-raycast-all") {
         me_ui_bridge::verify_canvas_raycast_all(1, canvas::layout_canvas, |_, _, _, _| {});
         println!("Native Player CRA-01..10 passed");
         return Ok(());
     }
-    if let Some(result) = headless_canvas_pixel_snap::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("CanvasPixelSnapVerificationFailed", error));
-    }
-    if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("CanvasImageAlphaVerificationFailed", error));
-    }
-    if let Some(result) = script_execution_priority::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("ScriptExecutionPriorityVerificationFailed", error));
-    }
-    if let Some(result) = headless_inline_sprites::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("CanvasInlineSpriteVerificationFailed", error));
-    }
+    dispatch!("CanvasPixelSnapVerificationFailed", headless_canvas_pixel_snap::run_if_requested(&args));
+    dispatch!("CanvasImageAlphaVerificationFailed", headless_canvas_alpha_hit::run_if_requested(&args));
+    dispatch!("ScriptExecutionPriorityVerificationFailed", script_execution_priority::run_if_requested(&args));
+    dispatch!("CanvasInlineSpriteVerificationFailed", headless_inline_sprites::run_if_requested(&args));
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-text-links") {
         let output = args.get(index + 1).filter(|output| !output.to_string_lossy().starts_with("--"));
         if !args.iter().any(|arg| arg == "--nographics") || output.is_none() {
@@ -677,58 +660,24 @@ fn run(process_started: Instant) -> me_project::Result<()> {
         me_project::print_engine_info(Role::Player);
         return Ok(());
     }
-    if let Some(result) = physics_3d_capture::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("Physics3DVerificationFailed", error));
-    }
-    if let Some(result) = composite_collider_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("CompositeColliderVerificationFailed", error));
-    }
-    if let Some(result) = area_force_2d_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("AreaForce2DVerificationFailed", error));
-    }
-    if let Some(result) = buoyancy_effector_2d_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("BuoyancyEffector2DVerificationFailed", error));
-    }
-    if let Some(result) = relative_joint_2d_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("RelativeJoint2DVerificationFailed", error));
-    }
-    if let Some(result) = surface_effector_2d_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("SurfaceEffector2DVerificationFailed", error));
-    }
-    if let Some(result) = constant_force_2d_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("ConstantForce2DVerificationFailed", error));
-    }
-    if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(&args, box_cast_2d_replay::run) {
-        return result.map_err(|error| ProjectError::new("BoxCast2DVerificationFailed", error));
-    }
+    dispatch!("Physics3DVerificationFailed", physics_3d_capture::run_if_requested(&args));
+    dispatch!("CompositeColliderVerificationFailed", composite_collider_replay::run_if_requested(&args));
+    dispatch!("AreaForce2DVerificationFailed", area_force_2d_replay::run_if_requested(&args));
+    dispatch!("BuoyancyEffector2DVerificationFailed", buoyancy_effector_2d_replay::run_if_requested(&args));
+    dispatch!("RelativeJoint2DVerificationFailed", relative_joint_2d_replay::run_if_requested(&args));
+    dispatch!("SurfaceEffector2DVerificationFailed", surface_effector_2d_replay::run_if_requested(&args));
+    dispatch!("ConstantForce2DVerificationFailed", constant_force_2d_replay::run_if_requested(&args));
+    dispatch!("BoxCast2DVerificationFailed", me_scene::box_cast_2d_probe::run_if_requested(&args, box_cast_2d_replay::run));
     use me_scene::capsule_overlap_2d_probe as overlap;
-    if let Some(result) = overlap::run_if_requested(&args, |project, output| capsule_cast_2d_replay::run_fixture(project, output, overlap::SCENE, overlap::LAST_STEP, overlap::Report::collect)) {
-        return result.map_err(|error| ProjectError::new("CapsuleOverlap2DVerificationFailed", error));
-    }
-    if let Some(result) = me_scene::capsule_cast_2d_probe::run_if_requested(&args, capsule_cast_2d_replay::run) {
-        return result.map_err(|error| ProjectError::new("CapsuleCast2DVerificationFailed", error));
-    }
-    if let Some(result) = me_scene::overlap_point_2d_probe::run_if_requested(&args, "cooked-player", overlap_point_2d_replay::run) {
-        return result.map_err(|error| ProjectError::new("OverlapPoint2DVerificationFailed", error));
-    }
-    if let Some(result) = me_scene::collider_distance_2d_probe::run_if_requested(&args, "cooked-player", collider_distance_2d_replay::run) {
-        return result.map_err(|error| ProjectError::new("ColliderDistance2DVerificationFailed", error));
-    }
-    if let Some(result) = particle_noise_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("ParticleNoiseVerificationFailed", error));
-    }
-    if let Some(result) = particle_limit_velocity_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("ParticleLimitVelocityVerificationFailed", error));
-    }
-    if let Some(result) = polygon_collider_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("PolygonColliderVerificationFailed", error));
-    }
-    if let Some(result) = edge_collider_replay::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("EdgeColliderVerificationFailed", error));
-    }
-    if let Some(result) = sprite_mask_evidence::run_if_requested(&args) {
-        return result.map_err(|error| ProjectError::new("SpriteMaskEvidenceFailed", error));
-    }
+    dispatch!("CapsuleOverlap2DVerificationFailed", overlap::run_if_requested(&args, |project, output| capsule_cast_2d_replay::run_fixture(project, output, overlap::SCENE, overlap::LAST_STEP, overlap::Report::collect)));
+    dispatch!("CapsuleCast2DVerificationFailed", me_scene::capsule_cast_2d_probe::run_if_requested(&args, capsule_cast_2d_replay::run));
+    dispatch!("OverlapPoint2DVerificationFailed", me_scene::overlap_point_2d_probe::run_if_requested(&args, "cooked-player", overlap_point_2d_replay::run));
+    dispatch!("ColliderDistance2DVerificationFailed", me_scene::collider_distance_2d_probe::run_if_requested(&args, "cooked-player", collider_distance_2d_replay::run));
+    dispatch!("ParticleNoiseVerificationFailed", particle_noise_replay::run_if_requested(&args));
+    dispatch!("ParticleLimitVelocityVerificationFailed", particle_limit_velocity_replay::run_if_requested(&args));
+    dispatch!("PolygonColliderVerificationFailed", polygon_collider_replay::run_if_requested(&args));
+    dispatch!("EdgeColliderVerificationFailed", edge_collider_replay::run_if_requested(&args));
+    dispatch!("SpriteMaskEvidenceFailed", sprite_mask_evidence::run_if_requested(&args));
     let Some(mut options) = Options::parse(args).map_err(|err| ProjectError::new("InvalidArgument", err))? else {
         println!("{USAGE}");
         return Ok(());

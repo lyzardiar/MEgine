@@ -292,9 +292,8 @@ fn difference_row(tree: &mut UiTree, card: UiNodeId, app: &mut App, state: &Edit
 }
 
 fn note(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str) {
-    let node = kit::text(tree, id, text, 10.5, pk::MUTED, me_ui::FontKind::Sans, Some(0.0));
+    let node = kit::text_in(tree, parent, id, text, 10.5, pk::MUTED, me_ui::FontKind::Sans, Some(0.0));
     tree.set_style(node, UiStyle { width: None, height: Some(17.0), flex_shrink: 0.0, ..tree.get(node).unwrap().style });
-    tree.add_child(parent, node);
 }
 
 fn root_placement(app: &App, root: Entity) -> Option<String> {

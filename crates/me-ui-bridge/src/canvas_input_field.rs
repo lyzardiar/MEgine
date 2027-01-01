@@ -235,7 +235,7 @@ impl CanvasInputFields {
     }
 
     pub(crate) fn replace_committed(&mut self, frame: &CanvasFrame, world: &mut World, owner: Entity, text: &str) -> CanvasTextResult {
-        let mut field = world.get_mut::<UiInputField>(owner).unwrap();
+        let Some(mut field) = world.get_mut::<UiInputField>(owner) else { return CanvasTextResult::default(); };
         let opts = options(&field);
         let mut temporary = TextEdit::default();
         let edit = self.focus.as_mut().filter(|focus| focus.receiver.entity == owner).map_or(&mut temporary, |focus| &mut focus.edit);
@@ -247,7 +247,7 @@ impl CanvasInputFields {
     pub(crate) fn confirm_editing(&mut self, frame: &CanvasFrame, world: &mut World) -> CanvasTextResult {
         let Some(mut focus) = self.take_valid_focus(frame, world) else { return CanvasTextResult::default(); };
         let owner = focus.receiver.entity;
-        let mut field = world.get_mut::<UiInputField>(owner).unwrap();
+        let Some(mut field) = world.get_mut::<UiInputField>(owner) else { return CanvasTextResult::default(); };
         let (submitted, changed) = confirm_text(&mut focus, &mut field, Modifiers::default());
         if !submitted {
             focus.blink_start = Instant::now();
@@ -320,7 +320,7 @@ impl CanvasInputFields {
         if self.focus.as_ref().is_none_or(|focus| focus.receiver != receiver) {
             self.blur(world);
             if !input_valid(frame, world, receiver) { return false; }
-            let field = world.get::<UiInputField>(receiver.entity).unwrap();
+            let Some(field) = world.get::<UiInputField>(receiver.entity) else { return false; };
             self.focus = Some(FocusedInput {
                 receiver, snapshot: field.text.clone(), edit: TextEdit::new(field.text.chars().count()),
                 scroll: [0.0; 2], blink_start: Instant::now(), read_only_flash: None, ime_guard_time: None,
@@ -373,7 +373,10 @@ impl CanvasInputFields {
             self.focus = Some(focus);
             return result;
         }
-        let mut field = world.get_mut::<UiInputField>(focus.receiver.entity).unwrap();
+        let Some(mut field) = world.get_mut::<UiInputField>(focus.receiver.entity) else {
+            self.notify(world, focus.receiver.entity, false, false, true);
+            return CanvasTextResult::default();
+        };
         let opts = options(&field);
         let line_type = field.line_type;
         let mut keep_focus = true;
@@ -464,7 +467,7 @@ impl CanvasInputFields {
         let Some(mut focus) = self.take_valid_focus(frame, world) else { return CanvasTextResult::default() };
         let owner = focus.receiver.entity;
         let changed = {
-            let mut field = world.get_mut::<UiInputField>(owner).unwrap();
+            let Some(mut field) = world.get_mut::<UiInputField>(owner) else { return CanvasTextResult::default(); };
             let opts = options(&field);
             edit(&mut focus, &mut field, opts)
         };

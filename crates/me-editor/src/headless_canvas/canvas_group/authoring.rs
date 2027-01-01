@@ -1,7 +1,7 @@
 //! CG-01–07 and CG-11 through the native Inspector, transactions and Scene overlay.
 
 use super::{MAIN, WIDE, Verification, VerifyResult, capture, open, runtime, slot};
-use crate::{controls_ctx::{find_named_rect, hover_name}, headless_canvas::auto_layout::{key, redo, undo}, state::{EditorLayout, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
+use crate::{controls_ctx::{find_named_rect, hover_name}, headless_canvas::auto_layout::{center, key, redo, undo}, state::{EditorLayout, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
 use me_ecs::{Entity, LocalTransform};
 use me_scene::{CanvasGroup, RectTransform, SceneName, TransactionLog, capture_scene_document, load_scene_ron, save_scene_ron, scene_record_id};
 use me_ui::{DockNode, DockTab, SplitAxis, UiNode, UiRect, UiTree, WidgetKind};
@@ -327,7 +327,6 @@ fn node<'a>(tree: &'a UiTree, id: &str) -> &'a UiNode {
     tree.iter().find_map(|(_, node)| (node.name == id).then_some(node)).unwrap_or_else(|| panic!("missing widget {id}"))
 }
 
-fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
 fn reveal(editor: &mut Verification, id: &str) -> UiRect {
     let tree = editor.tree();

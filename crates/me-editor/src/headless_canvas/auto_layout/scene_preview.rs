@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::dock_host::DOCK_SPLIT_PX;
+use crate::game_input::GameViewportMetrics;
 use me_base::{Vec2, Vec3};
+use me_render::RenderPipelineAsset;
 use me_scene::{CanvasScaleMode, CanvasScaler};
 use me_ui::paint::{PaintOutput, UiPainter};
 use me_ui_bridge::CanvasFrame;

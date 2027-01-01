@@ -360,44 +360,17 @@ fn reimport_button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id:
         return;
     }
     let node = button(tree, state, parent, &format!("{id}::disabled"), "Reimport", width, false, pk::MUTED);
-    let disabled = tree.get_mut(node).unwrap();
-    disabled.kind = WidgetKind::Panel;
-    disabled.accessible_label = Some("Reimport after stopping Play mode".into());
-    disabled.style.hit_test_transparent = true;
-    for child in disabled.children.clone() {
-        if let Some(child) = tree.get_mut(child) { child.style.hit_test_transparent = true; }
-    }
+    tree.get_mut(node).unwrap().accessible_label = Some("Reimport after stopping Play mode".into());
+    kit::set_disabled_panel(tree, node, true);
 }
 pub(crate) fn wrapped(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, color: [f32; 4]) {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    let fits = |text: &str| kit::measure(text, 11.0, FontKind::Sans) + 2.0 <= width;
-    for word in text.split_whitespace() {
-        if !line.is_empty() {
-            let next = format!("{line} {word}");
-            if fits(&next) { line = next; continue; }
-            lines.push(std::mem::take(&mut line));
-        }
-        for ch in word.chars() {
-            line.push(ch);
-            if !fits(&line) && line.len() > ch.len_utf8() {
-                line.pop();
-                lines.push(std::mem::take(&mut line));
-                line.push(ch);
-            }
-        }
-    }
-    if !line.is_empty() { lines.push(line); }
-    for (index, line) in lines.into_iter().enumerate() {
-        let node = kit::text(tree, format!("{id}::{index}"), &line, 11.0, color, FontKind::Sans, Some(width));
+    for (index, line) in kit::wrap_lines(text, width - 2.0, 11.0, FontKind::Sans).into_iter().enumerate() {
+        let node = kit::text_in(tree, parent, format!("{id}::{index}"), &line, 11.0, color, FontKind::Sans, Some(width));
         tree.set_style(node, UiStyle { ellipsis: false, flex_shrink: 0.0, ..tree.get(node).unwrap().style });
-        tree.add_child(parent, node);
     }
 }
 fn card(tree: &mut UiTree, parent: UiNodeId, id: &str, color: [f32; 4]) -> UiNodeId {
-    let node = tree.spawn(id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, padding: 6.0, fill_color: color, flex_shrink: 0.0, ..Default::default() });
-    tree.add_child(parent, node);
-    node
+    kit::panel_in(tree, parent, id, UiStyle { direction: FlexDir::Column, padding: 6.0, fill_color: color, flex_shrink: 0.0, ..Default::default() })
 }
 fn diagnostic(tree: &mut UiTree, parent: UiNodeId, id: &str, detail: &str, width: f32, fatal: bool) -> UiNodeId {
     let fill = if fatal { [0.28, 0.10, 0.12, 1.0] } else { pk::TITLE_BOX };
@@ -529,11 +502,7 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
         }
     }
     wrapped(tree, content, "GlbRelPath", &state.asset_rel(path), width, pk::MUTED);
-    let row = if w < 240.0 { content } else {
-        let row = kit::row(tree, "GlbActions", 26.0, 4.0, [0.0, 0.0]);
-        tree.add_child(content, row);
-        row
-    };
+    let row = if w < 240.0 { content } else { kit::row_in(tree, content, "GlbActions", 26.0, 4.0, [0.0, 0.0]) };
     let action_width = if w < 240.0 { width } else { (width - 4.0) / 2.0 };
     let labels = if (240.0..300.0).contains(&w) { ["Instantiate", "Show in Explorer"] } else { ["Instantiate in Scene", "Show in Explorer"] };
     button(tree, state, row, "AssetOpenSelectedBtn", labels[0], action_width, false, pk::PINK);
@@ -552,16 +521,12 @@ pub(crate) fn preview_controls(tree: &mut UiTree, state: &EditorState, parent: U
     let cache = state.skin_ui.importer.borrow();
     let Some((_, _, Ok(model))) = cache.as_ref() else { return };
     let Some(clip) = model.skin().and_then(|skin| skin.clips.get(model.clip)) else { return };
-    let header = kit::row(tree, "GlbPreviewClip", 18.0, 4.0, [6.0; 2]);
-    tree.add_child(parent, header);
+    let header = kit::row_in(tree, parent, "GlbPreviewClip", 18.0, 4.0, [6.0; 2]);
     let name = format!("[{}] {}", clip.source_animation_index, clip.name);
-    let title = kit::text_grow(tree, "GlbPreviewClip::name", &name, 11.0, pk::HI, FontKind::Sans);
-    tree.add_child(header, title);
+    kit::text_grow_in(tree, header, "GlbPreviewClip::name", &name, 11.0, pk::HI, FontKind::Sans);
     let value = format!("{:.2}s / {:.2}s", model.time(), model.duration());
-    let time = kit::text(tree, "Slider_GlbPrevTime::value", &value, 10.5, pk::HI, FontKind::Mono, None);
-    tree.add_child(header, time);
-    let row = kit::row(tree, "GlbPreviewControls", height - 18.0, 6.0, [6.0; 2]);
-    tree.add_child(parent, row);
+    kit::text_in(tree, header, "Slider_GlbPrevTime::value", &value, 10.5, pk::HI, FontKind::Mono, None);
+    let row = kit::row_in(tree, parent, "GlbPreviewControls", height - 18.0, 6.0, [6.0; 2]);
     let playing = model.playing_since.is_some();
     let label = if playing { "Pause" } else { "Play" };
     button(tree, state, row, "Btn_GlbPrevPlay", label, 48.0, playing, pk::OK);
@@ -570,15 +535,13 @@ pub(crate) fn preview_controls(tree: &mut UiTree, state: &EditorState, parent: U
 
 fn field(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, w: f32) -> UiNodeId {
     let row = kit::row(tree, format!("{id}::row"), 22.0, FIELD_GAP, [0.0, 0.0]);
-    let text = kit::text(tree, format!("{id}::label"), label, 11.5, pk::TEXT, FontKind::Sans, Some(if w < 260.0 { w - 20.0 } else { LABEL_W }));
-    tree.add_child(if w < 260.0 { parent } else { row }, text);
+    kit::text_in(tree, if w < 260.0 { parent } else { row }, format!("{id}::label"), label, 11.5, pk::TEXT, FontKind::Sans, Some(if w < 260.0 { w - 20.0 } else { LABEL_W }));
     tree.add_child(parent, row);
     row
 }
 fn slider(tree: &mut UiTree, row: UiNodeId, id: &str, time: f32, max: f32, text: &str, editable: bool) {
     slider_track(tree, row, id, time, max, editable);
-    let label = kit::text(tree, format!("{id}::value"), text, 10.5, pk::HI, FontKind::Mono, None);
-    tree.add_child(row, label);
+    kit::text_in(tree, row, format!("{id}::value"), text, 10.5, pk::HI, FontKind::Mono, None);
 }
 fn slider_track(tree: &mut UiTree, row: UiNodeId, id: &str, time: f32, max: f32, editable: bool) {
     let node = tree.spawn(if editable { id.to_owned() } else { format!("{id}::read") }, WidgetKind::Panel,
@@ -624,11 +587,7 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
         // Allow room for the picker's padding, border, and chevron beside its text.
         let picker_width = kit::measure(&value, 12.0, FontKind::Sans) + 26.0;
         let inline_width = LABEL_W + picker_width + locate_width + import_width + 3.0 * FIELD_GAP;
-        let actions = if w < 260.0 || width < inline_width {
-            let node = kit::row(tree, "Skin3dModelActions", 22.0, FIELD_GAP, [0.0, 0.0]);
-            tree.add_child(body, node);
-            node
-        } else { row };
+        let actions = if w < 260.0 || width < inline_width { kit::row_in(tree, body, "Skin3dModelActions", 22.0, FIELD_GAP, [0.0, 0.0]) } else { row };
         button(tree, state, actions, "Btn_Skin3dLocate", "Locate", locate_width, false, pk::TEXT);
         button(tree, state, actions, "Btn_Skin3dInspect", "Import", import_width, false, pk::TEXT);
     }
@@ -648,8 +607,7 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
         if missing { wrapped(tree, body, "Skin3dClipMissing", &format!("ClipMissing: {} · Using bind pose", skin.clip_name), width, pk::WARN); }
     }
     if editable {
-        let flags = kit::row(tree, "Skin3dPlaybackFlags", 22.0, 4.0, [0.0, 0.0]);
-        tree.add_child(body, flags);
+        let flags = kit::row_in(tree, body, "Skin3dPlaybackFlags", 22.0, 4.0, [0.0, 0.0]);
         for (id, label, checked) in [("Chk_Skin3dPlaying", "Playing", skin.playing), ("Chk_Skin3dLoop", "Loop Time", skin.looping)] {
             let toggle = kit::row(tree, id, 22.0, 2.0, [0.0; 2]);
             let target = tree.get_mut(toggle).unwrap();
@@ -660,8 +618,7 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
             let box_node = widgets::checkbox_box(tree, &format!("{id}::box"), checked);
             tree.add_child(toggle, box_node);
             let caption = if w < 200.0 && id == "Chk_Skin3dLoop" { "Loop" } else { label };
-            let text = kit::text_grow(tree, format!("{id}::lbl"), caption, 11.0, pk::TEXT, FontKind::Sans);
-            tree.add_child(toggle, text);
+            kit::text_grow_in(tree, toggle, format!("{id}::lbl"), caption, 11.0, pk::TEXT, FontKind::Sans);
             tree.add_child(flags, toggle);
         }
         let row = field(tree, body, "Skin3dSpeed", "Speed", w);

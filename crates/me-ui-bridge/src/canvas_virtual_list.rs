@@ -196,8 +196,9 @@ impl CanvasRuntime {
                 || pool.slots.values().flatten().any(|&entity| world.get_entity(entity).is_err())).then_some(owner)
         }).collect();
         for owner in stale {
-            let pool = self.virtual_lists.pools.remove(&owner).unwrap();
-            self.destroy_virtual_pool(world, pool);
+            if let Some(pool) = self.virtual_lists.pools.remove(&owner) {
+                self.destroy_virtual_pool(world, pool);
+            }
         }
         remove_foreign_rows(world, &self.virtual_lists.pools, &live);
         self.frame.virtual_contents = bindings.iter().map(|binding| (binding.content, (binding.scroll, binding.metrics.content_height()))).collect();
@@ -233,7 +234,7 @@ impl CanvasRuntime {
             changed |= moved;
             if let Some((index, slot)) = focus
                 && let Some(entity) = pool.active.iter().find(|&&row| identity(world, row).is_some_and(|row| row.index == index))
-                    .and_then(|row| pool.slots[row].get(slot)).copied()
+                    .and_then(|row| pool.slots.get(row)?.get(slot)).copied()
             { self.virtual_focus_pending = Some(entity); }
             self.virtual_lists.pools.insert(binding.owner, pool);
         }
@@ -266,7 +267,7 @@ impl CanvasRuntime {
             };
             let data = &targets[index - instantiated.start].1;
             let payload = world.get::<VirtualListRuntimeData>(binding.owner).and_then(|data_source| data_source.payload_revisions.get(&data.key)).copied().unwrap_or_default();
-            let mut instance = world.get_mut::<VirtualListRowInstance>(row).unwrap();
+            let Some(mut instance) = world.get_mut::<VirtualListRowInstance>(row) else { continue; };
             let moved = instance.bound_index != Some(index);
             if !reused { instance.generation = instance.generation.wrapping_add(1); instance.bound_key = Some(data.key.clone()); }
             if moved { instance.bound_index = Some(index); }
@@ -287,7 +288,14 @@ impl CanvasRuntime {
             let bind = pool.payloads.insert(row, payload) != Some(payload);
             if bind || moved && indexed {
                 if let VirtualListRowBinding::FormatChildText { child_name, template } = declaration {
-                    let mut matches = pool.slots[&row].iter().copied().filter(|&entity| {
+                    let Some(nodes) = pool.slots.get(&row) else {
+                        if let Some(row_id) = identity(world, row) {
+                            self.virtual_lists.events.push(CanvasVirtualListEvent::Bind { row: row_id, record: data.clone() });
+                        }
+                        pool.active.push(row);
+                        continue;
+                    };
+                    let mut matches = nodes.iter().copied().filter(|&entity| {
                         world.get::<UiText>(entity).is_some() && world.get::<SceneName>(entity).is_some_and(|name| name.0 == *child_name)
                     });
                     // Older archives store only a name. A duplicate must not silently target the first clone.
@@ -296,7 +304,9 @@ impl CanvasRuntime {
                         changed |= me_scene::localization::set_literal_text(world, target, text);
                     }
                 }
-                self.virtual_lists.events.push(CanvasVirtualListEvent::Bind { row: identity(world, row).unwrap(), record: data.clone() });
+                if let Some(row_id) = identity(world, row) {
+                    self.virtual_lists.events.push(CanvasVirtualListEvent::Bind { row: row_id, record: data.clone() });
+                }
             }
             pool.active.push(row);
         }
@@ -423,7 +433,8 @@ fn save_text(world: &World, pool: &mut ListPool, row: &CanvasVirtualRowIdentity)
 }
 
 fn restore_text(world: &mut World, pool: &ListPool, row: Entity, key: &VirtualRowKey) {
-    for (slot, &entity) in pool.slots[&row].iter().enumerate() {
+    let Some(nodes) = pool.slots.get(&row) else { return; };
+    for (slot, &entity) in nodes.iter().enumerate() {
         let Some(field) = world.get::<UiInputField>(entity) else { continue; };
         let authored = if let Some(text) = world.get::<VirtualAuthoredText>(entity) { text.0.clone() }
             else {
@@ -431,7 +442,9 @@ fn restore_text(world: &mut World, pool: &ListPool, row: Entity, key: &VirtualRo
                 world.entity_mut(entity).insert(VirtualAuthoredText(text.clone()));
                 text
             };
-        world.get_mut::<UiInputField>(entity).unwrap().text = pool.committed.get(&(key.clone(), slot)).cloned().unwrap_or(authored);
+        if let Some(mut field) = world.get_mut::<UiInputField>(entity) {
+            field.text = pool.committed.get(&(key.clone(), slot)).cloned().unwrap_or(authored);
+        }
     }
 }
 

@@ -3,6 +3,7 @@ use crate::{controls::EditorInputController, workspace::find_rect};
 use me_asset::AssetMeta;
 use me_project::StagingDir;
 use me_scene::{PrefabAsset, PrefabInstanceNode, SceneName, TransactionLog};
+use me_ui::WidgetKind;
 use std::fs;
 use winit::{event::{ElementState, MouseButton}, keyboard::ModifiersState};
 

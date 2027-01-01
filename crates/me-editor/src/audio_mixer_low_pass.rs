@@ -161,23 +161,10 @@ fn parse_cutoff(text: &str) -> Option<f32> {
 
 pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32, narrow: bool, group: &MixerGroupDef) {
     let mix = &state.mixer;
-    let body = ui::column(tree, "MixerLowPassSection", width, 0.0);
-    tree.add_child(parent, body);
-    ui::wrapped_text(tree, body, "MixerLowPassTitle", "Low Pass", width, pk::TEXT);
-    ui::wrapped_text(tree, body, "MixerLowPassGroup", &format!("Group: {}", group.name), width, pk::TEXT);
-    if group.id == MixerGroupId::MASTER {
-        ui::wrapped_text(tree, body, "MixerLowPassState", "Low Pass unavailable on Master", width, pk::DIM);
-        if !mix.writable() { ui::wrapped_text(tree, body, "MixerLowPassMode", "Read-only", width, pk::WARN); }
-        return;
-    }
-    let value = current(mix, app, state.is_playing, group.id);
-    let status = match value { None => "No Low Pass", Some(value) if value.bypass => "Bypassed", _ => "Enabled" };
-    ui::wrapped_text(tree, body, "MixerLowPassState", status, width, pk::TEXT);
-    ui::wrapped_text(tree, body, "MixerLowPassShared", "Shared across all snapshots", width, pk::DIM);
+    let value = (group.id != MixerGroupId::MASTER).then(|| current(mix, app, state.is_playing, group.id)).flatten();
+    let Some(body) = super::audio_mixer_panel::insert_section_header(tree, state, parent, width, "MixerLowPass", "Low Pass", group, value.is_some(), value.is_some_and(|v| v.bypass), false, true, true) else { return; };
     let live = mix.writable();
     let structural = live && !state.is_playing;
-    if !live { ui::wrapped_text(tree, body, "MixerLowPassMode", "Read-only", width, pk::WARN); }
-    else if state.is_playing && value.is_some() { ui::wrapped_text(tree, body, "MixerLowPassMode", "Temporary in Play · Reverts on Stop", width, pk::PINK); }
     let Some(value) = value else {
         button(tree, state, body, ADD, "+ Add Low Pass", width.min(144.0), pk::PINK, structural);
         return;

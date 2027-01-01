@@ -20,18 +20,14 @@ pub(super) struct Form<'a> {
 impl Form<'_> {
     pub(super) fn message(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
         let group = tree.spawn(id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 1.0, corner_radius: 0.0, ..Default::default() });
-        let mut line = String::new();
-        let mut i = 0;
-        for word in text.split_whitespace() {
-            let next = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-            if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > self.width - 22.0 {
-                let label = kit::text(tree, format!("{id}::{i}"), &line, 11.0, color, FontKind::Sans, None);
-                tree.add_child(group, label);
-                line = word.into(); i += 1;
-            } else { line = next; }
+        let lines = kit::wrap_lines(text, self.width - 22.0, 11.0, FontKind::Sans);
+        if lines.is_empty() {
+            kit::text_in(tree, group, format!("{id}::0"), "", 11.0, color, FontKind::Sans, None);
+        } else {
+            for (i, line) in lines.into_iter().enumerate() {
+                kit::text_in(tree, group, format!("{id}::{i}"), &line, 11.0, color, FontKind::Sans, None);
+            }
         }
-        let label = kit::text(tree, format!("{id}::{i}"), &line, 11.0, color, FontKind::Sans, None);
-        tree.add_child(group, label);
         tree.add_child(parent, group);
     }
 
@@ -136,12 +132,11 @@ impl Form<'_> {
         tree.add_child(row, group);
     }
 
-    pub(super) fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, checked: bool, allowed: bool) {
+    pub(crate) fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, checked: bool, allowed: bool) {
         let measured = kit::measure(title, 11.5, FontKind::Sans).ceil() + 2.0;
         let row = if self.entity.is_some() && measured + 26.0 <= self.width - 30.0 {
             let row = kit::row(tree, format!("{id}::row"), 24.0, 4.0, [0.0; 2]);
-            let width = crate::inspector_style::label_width(self.width).max(measured);
-            let label = kit::text(tree, format!("{id}::label"), title, 11.5, if self.editable(allowed) { pk::TEXT } else { pk::MUTED }, FontKind::Sans, Some(width));
+            let label = kit::text(tree, format!("{id}::label"), title, 11.5, if self.editable(allowed) { pk::TEXT } else { pk::MUTED }, FontKind::Sans, Some(crate::inspector_style::label_width(self.width).max(measured)));
             tree.add_child(row, label);
             tree.add_child(parent, row);
             row
@@ -151,20 +146,16 @@ impl Form<'_> {
 }
 
 pub(crate) fn make_readonly(tree: &mut UiTree, id: UiNodeId) {
-    let well = {
-        let node = tree.get(id).unwrap();
+    let well = tree.get(id).and_then(|node| {
         let well_name = format!("{}::well", node.name);
-        node.children.iter().copied().find(|&child| tree.get(child).is_some_and(|n| n.name == well_name))
-    };
-    let node = tree.get_mut(id).unwrap();
-    node.kind = WidgetKind::Panel;
-    if let Some(well_id) = well {
-        let well_node = tree.get_mut(well_id).unwrap();
-        well_node.style.fill_color = pk::INPUT;
-        well_node.style.border_color = pk::INPUT_BORDER;
-    } else {
-        node.style.fill_color = pk::INPUT;
-        node.style.border_color = pk::INPUT_BORDER;
+        node.children.iter().copied().find(|&c| tree.get(c).is_some_and(|n| n.name == well_name))
+    });
+    if let Some(node) = tree.get_mut(id) {
+        node.kind = WidgetKind::Panel;
+    }
+    if let Some(target) = tree.get_mut(well.unwrap_or(id)) {
+        target.style.fill_color = pk::INPUT;
+        target.style.border_color = pk::INPUT_BORDER;
     }
 }
 
@@ -303,11 +294,8 @@ fn telemetry(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entit
     let (contacts, overlaps) = runtime.map_or((0, 0), |runtime| runtime.interaction_counts(entity));
     let events = form.app.world.get_resource::<PhysicsEvents3D>().map_or(0, |events| events.triggers.iter().filter(|event| event.sensor == entity || event.other == entity).count());
     let kind = match body {
-        Some(body) if body.is_dynamic() => "Dynamic",
-        Some(body) if body.is_fixed() => "Fixed",
-        Some(_) => "Kinematic",
-        None if runtime.and_then(|world| world.collider_handle(entity)).is_some() => "Static collider",
-        None => "Inactive",
+        Some(b) if b.is_dynamic() => "Dynamic", Some(b) if b.is_fixed() => "Fixed", Some(_) => "Kinematic",
+        None if runtime.and_then(|w| w.collider_handle(entity)).is_some() => "Static collider", None => "Inactive",
     };
     let panel = form.section(tree, parent, "Phys3dRuntimeTelemetry");
     form.message(tree, panel, "Phys3dRuntimeTelemetry::body", &format!("Body: {kind}"), pk::TEXT);

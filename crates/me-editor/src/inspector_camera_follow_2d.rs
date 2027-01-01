@@ -248,9 +248,7 @@ impl Panel<'_> {
     }
 
     fn row(&mut self, parent: UiNodeId, id: &str, height: f32, pad: [f32; 2]) -> UiNodeId {
-        let row = kit::row(self.tree, id, height, 4.0, pad);
-        self.tree.add_child(parent, row);
-        row
+        kit::row_in(self.tree, parent, id, height, 4.0, pad)
     }
 
     fn labeled(&mut self, parent: UiNodeId, id: &str, title: &str, label: f32) -> (UiNodeId, f32) {
@@ -276,25 +274,17 @@ impl Panel<'_> {
     }
 
     fn card(&mut self, parent: UiNodeId, id: &str, color: [f32; 4]) -> UiNodeId {
-        let n = self.tree.spawn(id, WidgetKind::Panel, UiStyle { padding: 8.0, gap: 3.0, flex_shrink: 0.0, border_width: 1.0,
-            border_color: color, fill_color: [color[0], color[1], color[2], 0.12], corner_radius: 0.0, ..Default::default() });
-        self.tree.add_child(parent, n);
-        n
+        kit::panel_in(self.tree, parent, id, UiStyle { padding: 8.0, gap: 3.0, flex_shrink: 0.0, border_width: 1.0,
+            border_color: color, fill_color: [color[0], color[1], color[2], 0.12], corner_radius: 0.0, ..Default::default() })
     }
 
     fn note(&mut self, parent: UiNodeId, id: &str, text: &str, width: f32, color: [f32; 4]) {
         let group = self.tree.spawn(id, WidgetKind::Panel, UiStyle { width: Some(width.max(1.0)), gap: 0.0, flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() });
         self.tree.add_child(parent, group);
-        let mut line = String::new();
-        let mut lines = Vec::new();
-        for word in text.split_whitespace() {
-            let next = if line.is_empty() { word.into() } else { format!("{line} {word}") };
-            if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > width { lines.push(line); line = word.into(); } else { line = next; }
-        }
-        lines.push(line);
+        let lines = kit::wrap_lines(text, width, 11.0, FontKind::Sans);
+        let lines = if lines.is_empty() { vec![String::new()] } else { lines };
         for (i, text) in lines.iter().enumerate() {
-            let label = kit::text(self.tree, format!("{id}::line{i}"), text, 11.0, color, FontKind::Sans, Some(width.max(1.0)));
-            self.tree.add_child(group, label);
+            kit::text_in(self.tree, group, format!("{id}::line{i}"), text, 11.0, color, FontKind::Sans, Some(width.max(1.0)));
         }
     }
 

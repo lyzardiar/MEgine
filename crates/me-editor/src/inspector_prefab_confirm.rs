@@ -57,9 +57,8 @@ fn prefab_apply_paths_prefer_folders_and_preserve_filenames_that_fit() {
 }
 
 pub(super) fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32; 4], width: f32) -> UiNodeId {
-    let label = kit::text(tree, id, value, 11.0, color, FontKind::Sans, Some(width));
+    let label = kit::text_in(tree, parent, id, value, 11.0, color, FontKind::Sans, Some(width));
     tree.set_style(label, UiStyle { height: Some(ROW), flex_shrink: 0.0, ellipsis: false, ..tree.get(label).unwrap().style });
-    tree.add_child(parent, label);
     label
 }
 

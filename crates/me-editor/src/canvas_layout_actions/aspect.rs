@@ -2,7 +2,6 @@
 
 use super::*;
 use me_scene::{AspectRatioFitMode as Mode, AspectRatioFitter};
-use me_ui::icons::lucide as ic;
 use winit::keyboard::KeyCode;
 
 pub(crate) const TITLE: &str = "Aspect Ratio Fitter";
@@ -54,10 +53,6 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let selected = common(state, app, |f| f.mode);
     let enabled = available(state, app) && state.inspected_entities().iter().all(|&e| !crate::inspector_2d_actions::object_locked(state, &app.world, e));
     MODES.iter().enumerate().map(|(i, (mode, label))| item_ex(format!("{OPTION}{i}"), None, *label, "", enabled, Some(*mode) == selected)).collect()
-}
-
-pub(crate) fn context_entries(state: &EditorState) -> Vec<MenuEntry> {
-    vec![item_ex(REMOVE, Some(ic::TRASH_2), "Remove Component", "", state.inspected_entity().is_some_and(|e| editable(state, e)), false)]
 }
 
 fn put(state: &mut EditorState, app: &mut App, entity: Entity, label: &str, value: Option<AspectRatioFitter>) {

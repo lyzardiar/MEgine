@@ -21,6 +21,7 @@ impl Directory {
                 Err(err) if err.kind() == io::ErrorKind::NotFound && !create => return Ok(None),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {
                     check_opened(&opened)?;
+                    #[cfg_attr(not(unix), allow(unused_mut))]
                     let mut builder = DirBuilder::new();
                     #[cfg(unix)]
                     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

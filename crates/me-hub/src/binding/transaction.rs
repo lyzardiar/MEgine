@@ -39,7 +39,7 @@ pub(crate) fn recover(entry: &mut Entry) -> bool {
         journal.pending = None;
         if journal.previous.is_none() { entry.binding = None; }
     } else if revision == pending.after {
-        let pending = journal.pending.take().unwrap();
+        let Some(pending) = journal.pending.take() else { return false; };
         finish(entry, pending, &project);
     } else { return false; }
     true

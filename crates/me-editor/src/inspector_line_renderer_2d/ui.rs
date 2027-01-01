@@ -79,16 +79,13 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 }
 
 fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32; 4]) {
-    let node = kit::text(tree, id, value, 11.0, color, FontKind::Sans, None);
-    tree.add_child(parent, node);
+    kit::text_in(tree, parent, id, value, 11.0, color, FontKind::Sans, None);
 }
 
 fn labeled(tree: &mut UiTree, parent: UiNodeId, name: &str, control: UiNodeId) {
-    let row = kit::row(tree, format!("Line2D{name}Row"), 25.0, 6.0, [0.0; 2]);
-    let label = kit::text(tree, format!("Line2D{name}Label"), name, 11.0, pk::TEXT, FontKind::Sans, Some(100.0));
-    tree.add_child(row, label);
+    let row = kit::row_in(tree, parent, format!("Line2D{name}Row"), 25.0, 6.0, [0.0; 2]);
+    kit::text_in(tree, row, format!("Line2D{name}Label"), name, 11.0, pk::TEXT, FontKind::Sans, Some(100.0));
     tree.add_child(row, control);
-    tree.add_child(parent, row);
 }
 
 fn number(tree: &mut UiTree, state: &EditorState, entity: Entity, id: &str, field: Field, committed: String) -> UiNodeId {

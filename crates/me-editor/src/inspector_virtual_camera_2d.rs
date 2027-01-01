@@ -193,8 +193,7 @@ impl Panel<'_> {
     }
 
     fn label(&mut self, suffix: &str, title: &str) {
-        let label = kit::text(self.tree, &format!("{PREFIX}{suffix}"), title, 11.0, pk::TEXT, FontKind::Sans, None);
-        self.tree.add_child(self.root, label);
+        kit::text_in(self.tree, self.root, &format!("{PREFIX}{suffix}"), title, 11.0, pk::TEXT, FontKind::Sans, None);
     }
 
     fn number(&mut self, name: &str, label: &str, value: impl std::fmt::Display, enabled: bool) {

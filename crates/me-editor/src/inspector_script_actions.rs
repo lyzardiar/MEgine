@@ -13,7 +13,9 @@ use std::time::Instant;
 pub(crate) mod shared;
 #[path = "inspector_script_actions/field_metadata.rs"]
 mod field_metadata;
-pub(super) use field_metadata::{accepts_range, begin_slider, dropdown_key, range_hint, set_slider_ratio};
+pub(super) use field_metadata::{accepts_range, begin_slider, dropdown_key, range_hint};
+#[cfg(test)]
+pub(super) use field_metadata::set_slider_ratio;
 
 impl FieldTarget {
     pub(crate) fn parse(entity: Entity, id: &str, prefix: &str) -> Option<Self> {

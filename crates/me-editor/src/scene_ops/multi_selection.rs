@@ -1,5 +1,6 @@
 //! The existing single selection remains the primary handle. A group is always ordered,
 //! unique, and ends in that primary handle. Never infer a group from raw ECS indices.
+#[cfg(test)]
 use crate::selection::Selection;
 use crate::state::{EditorState, FocusPanel, audio};
 use me_app::App;

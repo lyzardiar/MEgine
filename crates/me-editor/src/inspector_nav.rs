@@ -65,9 +65,5 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 }
 
 fn section(tree: &mut UiTree, parent: UiNodeId, name: &str) -> (UiNodeId, f32) {
-    let body = widgets::section_body(tree, name);
-    tree.add_child(parent, body);
-    let width = widgets::inspector_available_width(tree, body);
-    widgets::compact_inspector_section(tree, body, width);
-    (body, width)
+    kit::compact_section(tree, parent, name)
 }

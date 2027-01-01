@@ -35,18 +35,6 @@ pub(crate) const ANCHORS: [(&str, [f32; 2], [f32; 2]); 16] = [
     ("Stretch Vertical Right", [1.0, 0.0], [1.0; 2]),
 ];
 
-pub(crate) fn anchor_caption(name: &str) -> &str {
-    match name {
-        "Stretch Horizontal Top" => "Stretch Top",
-        "Stretch Horizontal Middle" => "Stretch Middle",
-        "Stretch Horizontal Bottom" => "Stretch Bottom",
-        "Stretch Vertical Left" => "Stretch Left",
-        "Stretch Vertical Center" => "Stretch Center",
-        "Stretch Vertical Right" => "Stretch Right",
-        _ => name,
-    }
-}
-
 pub(crate) fn anchor_name(rect: &RectTransform) -> &'static str {
     ANCHORS.iter().find(|(_, min, max)| rect.anchor_min == *min && rect.anchor_max == *max).map_or("Custom", |entry| entry.0)
 }
@@ -344,6 +332,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     false
 }
 
+#[cfg(test)]
 pub(crate) fn button_add_reason(state: &EditorState, app: &App, entity: Option<Entity>) -> &'static str {
     let Some(entity) = entity else { return "Select a GameObject"; };
     let reason = crate::inspector_actions::components::blocked(state, app, entity);

@@ -4,8 +4,7 @@ mod authoring;
 mod playback;
 mod truth;
 
-use super::{Verification, VerifyResult, copy_fixture};
-use crate::game_input::GameViewportMetrics;
+use super::{Verification, VerifyResult, copy_fixture, prepare_project_dir, run_on_worker};
 use crate::state::GameAspect;
 use me_ui::UiRect;
 use me_ui_bridge::{CanvasRuntime, canvas_replay::load_event_script};
@@ -20,17 +19,12 @@ const LEGACY: [&str; 3] = ["canvas-2d-mvp", "canvas-mask-scroll-input", "canvas-
 pub(super) fn run(args: &[String], index: usize) -> bool {
     assert!(args.iter().any(|arg| arg == "--nographics"), "--verify-canvas-group requires --nographics");
     let output = args.get(index + 1).filter(|arg| !arg.starts_with("--")).expect("--verify-canvas-group requires an output directory");
-    let work = std::thread::Builder::new().name("canvas-group-verification".into()).stack_size(8 * 1024 * 1024);
-    let job = work.spawn({ let output = output.to_owned(); move || verify(Path::new(&output)).unwrap_or_else(|err| panic!("CanvasGroup Editor: {err}")) })
-        .expect("spawn CanvasGroup verification");
-    if let Err(panic) = job.join() { std::panic::resume_unwind(panic); }
+    run_on_worker("canvas-group-verification", || verify(Path::new(output)).unwrap_or_else(|err| panic!("CanvasGroup Editor: {err}")));
     true
 }
 
 fn verify(output: &Path) -> VerifyResult {
-    fs::create_dir_all(output)?;
-    let output = output.canonicalize()?;
-    let project = output.join("project");
+    let (output, project) = prepare_project_dir(output)?;
     copy_fixture(Path::new(PACK), &project.join(PACK))?;
     for name in LEGACY {
         let pack = Path::new("assets").join(name);
@@ -40,9 +34,7 @@ fn verify(output: &Path) -> VerifyResult {
     let groups = truth::read_groups(&repros)?;
     let controls = truth::read_controls(&repros)?;
     let mut editor = Verification::new(&project)?;
-    let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
-    editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
-    editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+    editor.calibrate_game_metrics();
     editor.state.game_aspect = GameAspect::Free;
 
     authoring::verify(&mut editor, &output)?;

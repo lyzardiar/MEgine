@@ -38,23 +38,7 @@ fn fault_label(error: &str) -> &'static str {
 
 fn card_line(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, color: [f32; 4]) {
     // Long unbroken filenames, GUIDs and diagnostic paths also wrap inside a 200 px Inspector.
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        let proposed = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-        if kit::measure(&proposed, 11.0, FontKind::Sans) <= width { line = proposed; continue; }
-        if !line.is_empty() { lines.push(std::mem::take(&mut line)); }
-        for ch in word.chars() {
-            line.push(ch);
-            if line.len() > ch.len_utf8() && kit::measure(&line, 11.0, FontKind::Sans) > width {
-                line.pop();
-                lines.push(std::mem::take(&mut line));
-                line.push(ch);
-            }
-        }
-    }
-    if !line.is_empty() { lines.push(line); }
-    for (n, text) in lines.into_iter().enumerate() {
+    for (n, text) in kit::wrap_lines(text, width, 11.0, FontKind::Sans).into_iter().enumerate() {
         let name = if n == 0 { id.to_owned() } else { format!("{id}::{n}") };
         crate::inspector_2d::label(tree, parent, &name, &text, color);
     }

@@ -151,7 +151,11 @@ impl TextEdit {
             self.cancel_preedit();
             return;
         }
-        let cursor = utf8_cursor.filter(|&(start, end)| start <= end && text.is_char_boundary(start) && text.is_char_boundary(end));
+        let capped_len = text.char_indices().nth(MAX_TEXT_CHARS).map_or(text.len(), |(byte, _)| byte);
+        let text = &text[..capped_len];
+        let cursor = utf8_cursor.filter(|&(start, end)| {
+            start <= end && end <= text.len() && text.is_char_boundary(start) && text.is_char_boundary(end)
+        });
         self.preedit_caret = text[..cursor.map_or(text.len(), |(_, end)| end)].chars().count();
         text.clone_into(&mut self.preedit);
     }
@@ -247,8 +251,8 @@ fn snap_caret(text: &str, index: usize) -> usize {
     let byte = byte_at(text, index);
     if byte == text.len() { return text.chars().count(); }
     let mut cursor = GraphemeCursor::new(byte, text.len(), true);
-    if cursor.is_boundary(text, 0).unwrap() { return index; }
-    let end = cursor.next_boundary(text, 0).unwrap().unwrap_or(text.len());
+    if cursor.is_boundary(text, 0).unwrap_or(true) { return index; }
+    let end = cursor.next_boundary(text, 0).ok().flatten().unwrap_or(text.len());
     index + text[byte..end].chars().count()
 }
 
@@ -256,10 +260,10 @@ fn step_caret(text: &str, index: usize, backward: bool) -> usize {
     let byte = byte_at(text, index);
     let mut cursor = GraphemeCursor::new(byte, text.len(), true);
     if backward {
-        let previous = cursor.prev_boundary(text, 0).unwrap().unwrap_or(0);
+        let previous = cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0);
         index - text[previous..byte].chars().count()
     } else {
-        let next = cursor.next_boundary(text, 0).unwrap().unwrap_or(text.len());
+        let next = cursor.next_boundary(text, 0).ok().flatten().unwrap_or(text.len());
         index + text[byte..next].chars().count()
     }
 }
@@ -376,7 +380,7 @@ impl TextEditLayout {
     }
 
     fn range_rects(&self, range: Range<usize>, underline: bool) -> Vec<UiRect> {
-        let mut rects = Vec::new();
+        let mut rects: Vec<UiRect> = Vec::new();
         for line in &self.lines {
             let start = rects.len();
             let height = if underline { PREEDIT_UNDERLINE_HEIGHT } else { line.height };
@@ -386,8 +390,7 @@ impl TextEditLayout {
             me_base::sort::sort_by(&mut spans, |a, b| a.0.total_cmp(&b.0));
             for (left, right) in spans {
                 if right <= left { continue; }
-                if rects.len() > start {
-                    let last: &mut UiRect = rects.last_mut().unwrap();
+                if rects.len() > start && let Some(last) = rects.last_mut() {
                     if left <= last.x + last.width + 0.01 {
                         last.width = (last.x + last.width).max(right) - last.x;
                         continue;

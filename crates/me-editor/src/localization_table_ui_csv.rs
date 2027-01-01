@@ -82,15 +82,12 @@ impl FileFormat {
 #[cfg(windows)]
 pub(super) fn choose_file(open: bool, title: &str, format: FileFormat, name: &'static str) -> Result<Option<PathBuf>, String> {
     use std::os::windows::ffi::OsStringExt;
-    use windows::{Win32::{Foundation::HWND, System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize},
+    use windows::{Win32::{Foundation::HWND, System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
         UI::Shell::{Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FileOpenDialog, FileSaveDialog, IFileDialog, SIGDN_FILESYSPATH}}, core::PCWSTR};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
     let error = |error: windows::core::Error| error.to_string();
+    let _com = crate::menus::creator_import::ComGuard::init()?;
     unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().map_err(error)?;
-        struct Com;
-        impl Drop for Com { fn drop(&mut self) { unsafe { CoUninitialize() }; } }
-        let _com = Com;
         let (class, flag) = if open { (&FileOpenDialog, FOS_FILEMUSTEXIST) } else { (&FileSaveDialog, FOS_OVERWRITEPROMPT) };
         let dialog: IFileDialog = CoCreateInstance(class, None, CLSCTX_INPROC_SERVER).map_err(error)?;
         dialog.SetOptions(FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | flag).map_err(error)?;

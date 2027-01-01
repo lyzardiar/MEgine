@@ -80,7 +80,7 @@ pub(crate) fn wrapped_text_with_font(tree: &mut UiTree, parent: UiNodeId, id: &s
     let column = tree.spawn(id, WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(width), flex_shrink: 0.0, ..Default::default()
     });
-    for (index, line) in wrap_lines(value, width - 2.0, font).into_iter().enumerate() {
+    for (index, line) in kit::wrap_lines(value, width - 2.0, 11.0, font).into_iter().enumerate() {
         let node = kit::text(tree, format!("{id}::line{index}"), &line, 11.0, color, font, Some(width));
         tree.get_mut(node).unwrap().style.ellipsis = false;
         tree.add_child(column, node);
@@ -91,7 +91,7 @@ pub(crate) fn wrapped_text_with_font(tree: &mut UiTree, parent: UiNodeId, id: &s
 // The text-only kit button already owns its first label. Keep all extra lines
 // under the same hit target and tab stop.
 pub(crate) fn wrap_button_label(tree: &mut UiTree, node: UiNodeId, value: &str, width: f32, color: [f32; 4]) {
-    let lines = wrap_lines(value, width - 17.0, FontKind::Sans);
+    let lines = kit::wrap_lines(value, width - 17.0, 11.0, FontKind::Sans);
     let button = tree.get(node).unwrap();
     let label = button.children[0];
     let id = button.name.clone();
@@ -104,35 +104,6 @@ pub(crate) fn wrap_button_label(tree: &mut UiTree, node: UiNodeId, value: &str, 
     for (index, line) in lines.into_iter().enumerate().skip(1) {
         text(tree, node, &format!("{id}::line{index}"), &line, color, false);
     }
-}
-
-fn wrap_lines(value: &str, width: f32, font: FontKind) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in value.split_whitespace() {
-        if !line.is_empty() {
-            let joined = format!("{line} {word}");
-            if kit::measure(&joined, 11.0, font) <= width {
-                line = joined;
-                continue;
-            }
-            lines.push(std::mem::take(&mut line));
-        }
-        if kit::measure(word, 11.0, font) <= width {
-            line.push_str(word);
-            continue;
-        }
-        for character in word.chars() {
-            line.push(character);
-            if line.len() > character.len_utf8() && kit::measure(&line, 11.0, font) > width {
-                line.pop();
-                lines.push(std::mem::take(&mut line));
-                line.push(character);
-            }
-        }
-    }
-    if !line.is_empty() { lines.push(line); }
-    lines
 }
 
 pub(crate) fn title(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str) {
@@ -148,8 +119,7 @@ pub(crate) fn offset_time(frame: u64, rate: u32, short: bool) -> String {
 }
 
 pub(crate) fn thin(tree: &mut UiTree, parent: UiNodeId, id: String, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
-    let node = tree.spawn(id, WidgetKind::Panel, UiStyle { absolute_pos: Some([x, y]), width: Some(w), height: Some(h), corner_radius: 0.0, fill_color: color, ..Default::default() });
-    tree.add_child(parent, node);
+    kit::panel_in(tree, parent, id, UiStyle { absolute_pos: Some([x, y]), width: Some(w), height: Some(h), corner_radius: 0.0, fill_color: color, ..Default::default() });
 }
 
 pub(crate) fn seek(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, w: f32, fraction: f32, peaks: Option<&[f32; 64]>, enabled: bool) {

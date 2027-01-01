@@ -263,22 +263,12 @@ impl Options {
                 "--width" => { options.width = dimension(value()?, flag)?; explicit_viewport = true; }
                 "--height" => { options.height = dimension(value()?, flag)?; explicit_viewport = true; }
                 "--frames" => frames = Some(unsigned_integer(value()?, flag)?),
-                "--particles-3d-report" => {
-                    let path = PathBuf::from(value().map_err(|_| format!("{flag} requires a .json output file"))?);
-                    if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
-                        return Err(format!("{flag} requires a .json output file"));
-                    }
-                    options.particles_3d_report = Some(path);
-                }
+                "--particles-3d-report" => options.particles_3d_report = Some(require_ext_path(value().map_err(|_| format!("{flag} requires a .json output file"))?, "json", &format!("{flag} requires a .json output file"))?),
                 "--warmup-frames" => warmup = Some(unsigned_integer(value()?, flag)?),
                 "--bench-frames" => samples = Some(dimension(value()?, flag)?),
                 "--physics-2d-joints-state" => options.physics_2d_joints_state = Some(value()?.into()),
                 "--physics-3d-joints-replay" => joint_case = Some(ReplayCase::parse(&value()?)?),
-                "--physics-3d-joints-report" => {
-                    let path = value()?;
-                    if path.is_empty() { return Err(format!("{flag} requires an output file")); }
-                    joint_report = Some(PathBuf::from(path));
-                }
+                "--physics-3d-joints-report" => joint_report = Some(non_empty_path(value()?, &format!("{flag} requires an output file"))?),
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
                 "--physics-2d-one-way-report" => options.physics_2d_one_way_report = Some(value()?.into()),
                 "--nav-state-report" => options.nav_state_report = Some(value()?.into()),
@@ -287,79 +277,46 @@ impl Options {
                 "--animator-step-events" => options.animator_step_events = Some(value()?.into()),
                 "--canvas-sprite-swap-report" => options.canvas_sprite_swap_report = Some(value()?.into()),
                 "--animator-blend-tree-1d-trace" | "--animator-blend-tree-2d-directional-trace" | "--animator-sub-state-machine-2d-trace" | "--animator-override-layer-trace" => {
-                    let dir = value()?;
-                    if dir.is_empty() || options.animator_blend_tree_1d_trace.is_some() { return Err(format!("{flag} requires one output directory")); }
-                    options.animator_blend_tree_1d_trace = Some(dir.into());
+                    let dir = non_empty_path(value()?, &format!("{flag} requires one output directory"))?;
+                    reject_if(options.animator_blend_tree_1d_trace.is_some(), format!("{flag} requires one output directory"))?;
+                    options.animator_blend_tree_1d_trace = Some(dir);
                     options.cooked_animator_override_layer = flag == "--animator-override-layer-trace";
                 }
                 "--audio-report" => options.audio_report = Some(value()?.into()),
                 "--audio-capture-actions" | "--audio-capture-report" => {
-                    let path = PathBuf::from(value()?);
+                    let path = require_ext_path(value()?, "json", &format!("{flag} requires one JSON file"))?;
                     let slot = if flag == "--audio-capture-actions" { &mut options.audio_capture_actions } else { &mut options.audio_capture_report };
-                    if slot.is_some() || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
-                        return Err(format!("{flag} requires one JSON file"));
-                    }
+                    reject_if(slot.is_some(), format!("{flag} requires one JSON file"))?;
                     *slot = Some(path);
                 }
-                "--headless-audio-capture" => {
-                    let path = PathBuf::from(value()?);
-                    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav")) {
-                        return Err(format!("{flag} requires a WAV output file"));
-                    }
-                    options.audio_capture = Some(path);
-                }
+                "--headless-audio-capture" => options.audio_capture = Some(require_ext_path(value()?, "wav", &format!("{flag} requires a WAV output file"))?),
                 "--particle-2d-prewarm-report" => options.particle_2d_prewarm_report = Some(value()?.into()),
                 "--particle-2d-collision-report" => options.particle_2d_collision_report = Some(value()?.into()),
                 "--particle-2d-gpu" => options.particle_2d_gpu.parse_arg(value()?.to_str().ok_or_else(|| format!("{flag} requires valid UTF-8"))?)?,
                 "--particle-2d-subemitters-report" => options.particle_2d_subemitters_report = Some(value()?.into()),
                 ACTIONS => {
-                    if options.particle_2d_subemitter_actions.is_some() { return Err(format!("duplicate {ACTIONS}")); }
+                    reject_if(options.particle_2d_subemitter_actions.is_some(), format!("duplicate {ACTIONS}"))?;
                     options.particle_2d_subemitter_actions = Some(value()?.into());
                 }
                 TRAIL_EVIDENCE => options.particle_2d_trail_evidence = true,
                 STEP_BUDGET | SESSION_CAPACITY | COLLISION_QUERY_BUDGET | TRAIL_BUDGET => options.particle_2d_budgets.set(flag, unsigned_integer(value()?, flag)?)?,
                 "--camera-follow-report" => options.camera_follow_report = Some(value()?.into()),
                 "--camera-polygon-replay" => options.camera_polygon_replay = Some(value()?.into()),
-                "--rigidbody-2d-interpolation-report" => {
-                    let dir = value()?;
-                    if dir.is_empty() { return Err(format!("{flag} requires an output directory")); }
-                    options.rigidbody_2d_interpolation_report = Some(dir.into());
-                }
-                "--physics-2d-mvp-report" => {
-                    let path = PathBuf::from(value()?);
-                    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
-                        return Err(format!("{flag} requires a JSON output file"));
-                    }
-                    options.physics_2d_mvp_report = Some(path);
-                }
+                "--rigidbody-2d-interpolation-report" => options.rigidbody_2d_interpolation_report = Some(non_empty_path(value()?, &format!("{flag} requires an output directory"))?),
+                "--physics-2d-mvp-report" => options.physics_2d_mvp_report = Some(require_ext_path(value()?, "json", &format!("{flag} requires a JSON output file"))?),
                 "--camera-follow-lifecycle-check" => options.camera_follow_lifecycle_check = true,
-                "--headless-capture" => {
-                    let path = value().unwrap_or_else(|_| "tmp/docs-artifacts/M1/player_pbr.png".into());
-                    options.capture = Some(path.into());
-                }
-                "--frame-debug-capture" => {
-                    let dir = value()?;
-                    if dir.is_empty() { return Err(format!("{flag} requires an output directory")); }
-                    options.frame_debug_capture = Some(dir.into());
-                }
-                "--static-mesh-lod-plan" => {
-                    let path = value()?;
-                    if path.is_empty() { return Err(format!("{flag} requires a plan file")); }
-                    options.static_mesh_lod_plan = Some(path.into());
-                }
+                "--headless-capture" => options.capture = Some(value().unwrap_or_else(|_| "tmp/docs-artifacts/M1/player_pbr.png".into()).into()),
+                "--frame-debug-capture" => options.frame_debug_capture = Some(non_empty_path(value()?, &format!("{flag} requires an output directory"))?),
+                "--static-mesh-lod-plan" => options.static_mesh_lod_plan = Some(non_empty_path(value()?, &format!("{flag} requires a plan file"))?),
                 "--replay-step" => options.replay_step = Some(unsigned_integer(value()?, flag)?),
-                "--gpu-profile-report" => {
-                    let path = value()?;
-                    if path.is_empty() { return Err(format!("{flag} requires a JSON output path")); }
-                    options.gpu_profile_report = Some(path.into());
-                }
+                "--gpu-profile-report" => options.gpu_profile_report = Some(non_empty_path(value()?, &format!("{flag} requires a JSON output path"))?),
                 "--benchmark-overhead" => options.benchmark_overhead = true,
                 "--gpu-profile-sync" => options.gpu_profile_sync = true,
                 "--gpu-profile-max-in-flight" => options.gpu_profile_max_in_flight = Some(dimension(value()?, flag)? as usize),
                 "--dark-room" => options.dark_room = true,
                 "--no-gpu-timestamps" => options.no_gpu_timestamps = true,
                 "--profiler-listen" => {
-                    if options.profiler_listen.is_some() { return Err(format!("duplicate {flag}")); }
+                    reject_if(options.profiler_listen.is_some(), format!("duplicate {flag}"))?;
                     let raw = value()?;
                     let addr = raw.to_str().map(str::trim).filter(|addr| !addr.is_empty())
                         .ok_or_else(|| format!("{flag} requires a non-empty bind address, got {raw:?}"))?;
@@ -367,11 +324,7 @@ impl Options {
                 }
                 "--nographics" => options.nographics = true,
                 "--out" => output_dir = Some(value()?.into()),
-                "--animated-tiles-report" => {
-                    let dir = value()?;
-                    if dir.is_empty() { return Err("--animated-tiles-report requires an output directory".into()); }
-                    options.animated_tiles_report = Some(dir.into());
-                }
+                "--animated-tiles-report" => options.animated_tiles_report = Some(non_empty_path(value()?, "--animated-tiles-report requires an output directory")?),
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
                 "--canvas-event-script" | "--event-script" => options.event_script = Some(value()?.into()),
                 "--canvas-replay-control" => options.canvas_replay_control = Some(value()?.into()),
@@ -575,143 +528,97 @@ impl Options {
             frames = Some(0);
         }
         if let Some(report) = &options.canvas_aspect_report {
-            if options.capture.is_none() || options.event_script.is_none() || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
-                return Err("--canvas-aspect-report requires a JSON file, --headless-capture and --canvas-event-script".into());
-            }
-            if [&options.capture, &options.event_script, &options.platformer_state_report, &options.camera_follow_report, &options.sprite_skin_report, &options.physics_2d_joints_state]
-                .into_iter().any(|path| path.as_ref() == Some(report)) {
-                return Err("--canvas-aspect-report requires a distinct output path".into());
-            }
+            reject_if(options.capture.is_none() || options.event_script.is_none() || !has_ext(report, "json"), "--canvas-aspect-report requires a JSON file, --headless-capture and --canvas-event-script")?;
+            ensure_distinct(report, &[&options.capture, &options.event_script, &options.platformer_state_report, &options.camera_follow_report, &options.sprite_skin_report, &options.physics_2d_joints_state], "--canvas-aspect-report requires a distinct output path")?;
             frames = Some(frames.unwrap_or(0));
         }
         if let Some(report) = &options.canvas_text_overflow_report {
-            if options.capture.is_none() || options.event_script.is_none() || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
-                return Err("--canvas-text-overflow-report requires a JSON file, --headless-capture and --canvas-event-script".into());
-            }
-            if options.canvas_aspect_report.is_some() || frames.is_some_and(|frames| frames != 0) {
-                return Err("Canvas text overflow replay uses --frames 0 and a single Canvas report".into());
-            }
-            if [&options.capture, &options.event_script, &options.platformer_state_report, &options.camera_follow_report,
+            reject_if(options.capture.is_none() || options.event_script.is_none() || !has_ext(report, "json"), "--canvas-text-overflow-report requires a JSON file, --headless-capture and --canvas-event-script")?;
+            reject_if(options.canvas_aspect_report.is_some() || frames.is_some_and(|frames| frames != 0), "Canvas text overflow replay uses --frames 0 and a single Canvas report")?;
+            ensure_distinct(report, &[&options.capture, &options.event_script, &options.platformer_state_report, &options.camera_follow_report,
                 &options.sprite_skin_report, &options.physics_2d_joints_state, &options.particle_2d_collision_report,
-                &options.particle_2d_subemitters_report, &options.audio_report].into_iter().any(|path| path.as_ref() == Some(report)) {
-                return Err("--canvas-text-overflow-report requires a distinct output path".into());
-            }
+                &options.particle_2d_subemitters_report, &options.audio_report], "--canvas-text-overflow-report requires a distinct output path")?;
             frames = Some(0);
         }
-        if let Some(report) = &options.canvas_rect_mask_softness_report
-            && (options.capture.is_none() || options.event_script.is_none() || !report.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")))
-        {
-            return Err("--canvas-rect-mask-softness-report requires a JSON file, --headless-capture and --canvas-event-script".into());
-        }
+        reject_if(options.canvas_rect_mask_softness_report.as_ref().is_some_and(|report| options.capture.is_none() || options.event_script.is_none() || !has_ext(report, "json")),
+            "--canvas-rect-mask-softness-report requires a JSON file, --headless-capture and --canvas-event-script")?;
         options.validate_gpu_profile(frames)?;
         if let Some(report) = &options.physics_2d_one_way_report {
-            if options.scene.is_none() { return Err("--physics-2d-one-way-report requires --scene".into()); }
-            if options.benchmark.is_some() || options.event_script.is_some() || !options.clicks.is_empty() || options.audio_capture.is_some() || options.gpu_profile_report.is_some() || options.audio_report.is_some() {
-                return Err("--physics-2d-one-way-report requires fixed scene input".into());
-            }
-            if [&options.capture, &options.platformer_state_report, &options.camera_follow_report, &options.sprite_skin_report, &options.physics_2d_joints_state].into_iter().any(|path| path.as_ref() == Some(report)) {
-                return Err("--physics-2d-one-way-report requires a distinct output path".into());
-            }
+            reject_if(options.scene.is_none(), "--physics-2d-one-way-report requires --scene")?;
+            reject_if(options.benchmark.is_some() || options.event_script.is_some() || !options.clicks.is_empty() || options.audio_capture.is_some() || options.gpu_profile_report.is_some() || options.audio_report.is_some(),
+                "--physics-2d-one-way-report requires fixed scene input")?;
+            ensure_distinct(report, &[&options.capture, &options.platformer_state_report, &options.camera_follow_report, &options.sprite_skin_report, &options.physics_2d_joints_state], "--physics-2d-one-way-report requires a distinct output path")?;
         }
         if !options.is_headless() {
             for (used, flag) in [(options.event_script.is_some(), "--canvas-event-script"), (!options.clicks.is_empty(), "--simulate-click"), (frames.is_some(), "--frames")] {
-                if used { return Err(format!("{flag} requires --headless-capture or --frame-debug-capture")); }
+                reject_if(used, format!("{flag} requires --headless-capture or --frame-debug-capture"))?;
             }
         }
-        if let (Some(report), Some(png)) = (&options.platformer_state_report, &options.capture) && report == png {
-            return Err("--platformer-state-report and --headless-capture require distinct output paths".into());
-        }
+        reject_if(options.platformer_state_report.is_some() && options.platformer_state_report == options.capture, "--platformer-state-report and --headless-capture require distinct output paths")?;
         if let Some(report) = &options.physics_2d_joints_state {
             let capture = options.capture.as_ref().ok_or("--physics-2d-joints-state requires --headless-capture")?;
-            if report == capture || options.platformer_state_report.as_ref() == Some(report) {
-                return Err("--physics-2d-joints-state requires a distinct output path".into());
-            }
-            if options.benchmark.is_some() {
-                return Err("--physics-2d-joints-state conflicts with benchmark mode".into());
-            }
+            reject_if(report == capture || options.platformer_state_report.as_ref() == Some(report), "--physics-2d-joints-state requires a distinct output path")?;
+            reject_if(options.benchmark.is_some(), "--physics-2d-joints-state conflicts with benchmark mode")?;
         }
         if let Some(report) = &options.canvas_sprite_swap_report {
-            if options.capture.is_none() || options.event_script.is_none() || frames.is_some_and(|count| count != 0) {
-                return Err("--canvas-sprite-swap-report requires --headless-capture, --canvas-event-script and --frames 0".into());
-            }
-            if options.capture.as_ref() == Some(report) {
-                return Err("--canvas-sprite-swap-report requires a directory distinct from --headless-capture".into());
-            }
+            reject_if(options.capture.is_none() || options.event_script.is_none() || frames.is_some_and(|count| count != 0), "--canvas-sprite-swap-report requires --headless-capture, --canvas-event-script and --frames 0")?;
+            reject_if(options.capture.as_ref() == Some(report), "--canvas-sprite-swap-report requires a directory distinct from --headless-capture")?;
             frames = Some(0);
         }
         if let Some(report) = &options.sprite_skin_report {
             let png = options.capture.as_ref().ok_or("--sprite-skin-report requires --headless-capture")?;
-            if report == png || options.platformer_state_report.as_ref() == Some(report) || options.physics_2d_joints_state.as_ref() == Some(report) {
-                return Err("--sprite-skin-report requires a distinct output path".into());
-            }
-            if options.benchmark.is_some() { return Err("--sprite-skin-report conflicts with benchmark mode".into()); }
+            reject_if(report == png || options.platformer_state_report.as_ref() == Some(report) || options.physics_2d_joints_state.as_ref() == Some(report), "--sprite-skin-report requires a distinct output path")?;
+            reject_if(options.benchmark.is_some(), "--sprite-skin-report conflicts with benchmark mode")?;
         }
-        if let Some(path) = &options.camera_follow_report
-            && (options.capture.as_ref() == Some(path) || options.platformer_state_report.is_some()
-                || options.physics_2d_joints_state.as_ref() == Some(path) || options.sprite_skin_report.as_ref() == Some(path))
-        {
-            return Err("--camera-follow-report requires its own output and cannot share --platformer-state-report".into());
+        if let Some(path) = &options.camera_follow_report {
+            reject_if(options.platformer_state_report.is_some() || [&options.capture, &options.physics_2d_joints_state, &options.sprite_skin_report].into_iter().any(|p| p.as_ref() == Some(path)),
+                "--camera-follow-report requires its own output and cannot share --platformer-state-report")?;
         }
-        if options.camera_follow_lifecycle_check && (options.camera_follow_report.is_none() || options.event_script.is_some() || !options.clicks.is_empty()) {
-            return Err("--camera-follow-lifecycle-check requires --camera-follow-report with fixed steps and no input replay".into());
-        }
+        reject_if(options.camera_follow_lifecycle_check && (options.camera_follow_report.is_none() || options.event_script.is_some() || !options.clicks.is_empty()),
+            "--camera-follow-lifecycle-check requires --camera-follow-report with fixed steps and no input replay")?;
         if let Some(plan) = &options.camera_polygon_replay {
             crate::camera_follow_report::validate_polygon_replay(&options, plan, frames)?;
             frames = Some(0);
         }
         if let Some((case, report)) = &options.physics_3d_joints_replay {
-            if options.scene.is_none() { return Err("--physics-3d-joints-replay requires an explicit --scene".into()); }
-            if options.capture.as_ref() == Some(report) { return Err("3D joint replay requires distinct JSON and PNG paths".into()); }
-            if options.benchmark.is_some() || options.event_script.is_some() || !options.clicks.is_empty() || options.frame_debug_capture.is_some()
+            reject_if(options.scene.is_none(), "--physics-3d-joints-replay requires an explicit --scene")?;
+            reject_if(options.capture.as_ref() == Some(report), "3D joint replay requires distinct JSON and PNG paths")?;
+            reject_if(options.benchmark.is_some() || options.event_script.is_some() || !options.clicks.is_empty() || options.frame_debug_capture.is_some()
                 || options.physics_2d_joints_state.is_some() || options.platformer_state_report.is_some()
-                || options.camera_follow_report.is_some() || options.sprite_skin_report.is_some() || options.audio_report.is_some()
-            {
-                return Err("3D joint replay conflicts with other reports, benchmarks and external input".into());
-            }
+                || options.camera_follow_report.is_some() || options.sprite_skin_report.is_some() || options.audio_report.is_some(),
+                "3D joint replay conflicts with other reports, benchmarks and external input")?;
             let checkpoints = case.checkpoints();
             if let Some(frame) = frames {
-                if !checkpoints.contains(&frame) { return Err(format!("3D joint replay {} accepts --frames {checkpoints:?}", case.name())); }
+                reject_if(!checkpoints.contains(&frame), format!("3D joint replay {} accepts --frames {checkpoints:?}", case.name()))?;
             } else {
                 frames = checkpoints.last().copied();
             }
         }
         if let Some(report) = &options.audio_report {
-            if !report.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) { return Err("--audio-report requires a JSON output file".into()); }
-            if options.capture.as_ref() == Some(report) || options.frame_debug_capture.is_some() || options.benchmark.is_some()
+            reject_if(!has_ext(report, "json"), "--audio-report requires a JSON output file")?;
+            reject_if(options.capture.as_ref() == Some(report) || options.frame_debug_capture.is_some() || options.benchmark.is_some()
                 || options.physics_2d_joints_state.is_some() || options.platformer_state_report.is_some() || options.sprite_skin_report.is_some()
-                || options.camera_follow_report.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
-                return Err("--audio-report runs a fixed audio replay and requires its own output".into());
-            }
+                || options.camera_follow_report.is_some() || options.event_script.is_some() || !options.clicks.is_empty(),
+                "--audio-report runs a fixed audio replay and requires its own output")?;
         }
         if let Some(report) = &options.particle_2d_collision_report {
-            if !report.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
-                return Err("--particle-2d-collision-report requires a JSON output file".into());
-            }
-            if options.physics_3d_joints_replay.is_some() || options.animated_tiles_report.is_some() || options.benchmark.is_some()
-                || options.audio_report.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
-                return Err("--particle-2d-collision-report requires a continuous fixed-step replay without input".into());
-            }
-            if [&options.capture, &options.physics_2d_joints_state, &options.camera_follow_report, &options.platformer_state_report, &options.sprite_skin_report]
-                .into_iter().any(|path| path.as_ref() == Some(report)) {
-                return Err("--particle-2d-collision-report requires a distinct output path".into());
-            }
+            reject_if(!has_ext(report, "json"), "--particle-2d-collision-report requires a JSON output file")?;
+            reject_if(options.physics_3d_joints_replay.is_some() || options.animated_tiles_report.is_some() || options.benchmark.is_some()
+                || options.audio_report.is_some() || options.event_script.is_some() || !options.clicks.is_empty(),
+                "--particle-2d-collision-report requires a continuous fixed-step replay without input")?;
+            ensure_distinct(report, &[&options.capture, &options.physics_2d_joints_state, &options.camera_follow_report, &options.platformer_state_report, &options.sprite_skin_report], "--particle-2d-collision-report requires a distinct output path")?;
         }
         if let Some(report) = &options.particle_2d_subemitters_report {
-            if options.scene.is_none() || !report.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
-                return Err("--particle-2d-subemitters-report requires --scene and a JSON output file".into());
-            }
-            if options.physics_3d_joints_replay.is_some() || options.animated_tiles_report.is_some() || options.benchmark.is_some()
-                || options.audio_report.is_some() || options.event_script.is_some() || !options.clicks.is_empty() {
-                return Err("--particle-2d-subemitters-report requires a continuous fixed-step replay without input".into());
-            }
-            if [&options.capture, &options.physics_2d_joints_state, &options.camera_follow_report, &options.platformer_state_report,
-                &options.sprite_skin_report, &options.particle_2d_collision_report].into_iter().any(|path| path.as_ref() == Some(report)) {
-                return Err("--particle-2d-subemitters-report requires a distinct output path".into());
-            }
+            reject_if(options.scene.is_none() || !has_ext(report, "json"), "--particle-2d-subemitters-report requires --scene and a JSON output file")?;
+            reject_if(options.physics_3d_joints_replay.is_some() || options.animated_tiles_report.is_some() || options.benchmark.is_some()
+                || options.audio_report.is_some() || options.event_script.is_some() || !options.clicks.is_empty(),
+                "--particle-2d-subemitters-report requires a continuous fixed-step replay without input")?;
+            ensure_distinct(report, &[&options.capture, &options.physics_2d_joints_state, &options.camera_follow_report,
+                &options.platformer_state_report, &options.sprite_skin_report, &options.particle_2d_collision_report], "--particle-2d-subemitters-report requires a distinct output path")?;
         } else {
-            if !options.particle_2d_budgets.is_default() { return Err("particle budget flags require --particle-2d-subemitters-report".into()); }
-            if options.particle_2d_subemitter_actions.is_some() { return Err(format!("{ACTIONS} requires --particle-2d-subemitters-report")); }
-            if options.particle_2d_trail_evidence { return Err(format!("{TRAIL_EVIDENCE} requires --particle-2d-subemitters-report")); }
+            reject_if(!options.particle_2d_budgets.is_default(), "particle budget flags require --particle-2d-subemitters-report")?;
+            reject_if(options.particle_2d_subemitter_actions.is_some(), format!("{ACTIONS} requires --particle-2d-subemitters-report"))?;
+            reject_if(options.particle_2d_trail_evidence, format!("{TRAIL_EVIDENCE} requires --particle-2d-subemitters-report"))?;
         }
         if options.static_mesh_lod_plan.is_some() {
             if options.capture.is_none() && options.frame_debug_capture.is_none() {
@@ -807,6 +714,28 @@ impl Options {
     }
 
     pub fn is_headless(&self) -> bool { self.gpu_profile_report.is_some() || self.audio_capture.is_some() || self.has_replay_output() }
+}
+
+fn reject_if(condition: bool, message: impl Into<String>) -> Result<(), String> {
+    if condition { Err(message.into()) } else { Ok(()) }
+}
+
+fn has_ext(path: &std::path::Path, ext: &str) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(ext))
+}
+
+fn non_empty_path(value: OsString, error: &str) -> Result<PathBuf, String> {
+    if value.is_empty() { Err(error.into()) } else { Ok(PathBuf::from(value)) }
+}
+
+fn require_ext_path(value: OsString, ext: &str, error: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(value);
+    reject_if(!has_ext(&path, ext), error)?;
+    Ok(path)
+}
+
+fn ensure_distinct(target: &std::path::Path, others: &[&Option<PathBuf>], error: &str) -> Result<(), String> {
+    reject_if(others.iter().any(|path| path.as_deref() == Some(target)), error)
 }
 
 fn unsigned_integer(value: OsString, flag: &str) -> Result<u32, String> {

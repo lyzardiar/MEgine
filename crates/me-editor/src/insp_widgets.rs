@@ -61,8 +61,10 @@ fn fold_header(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &st
     }
     let color = if !enabled { pk::MUTED } else if group { pk::TEXT } else { pk::HI };
     // Measure the actual fixed slots. Long asset names may elide, but cannot push the menu off screen.
-    let [pad_l, _, pad_r, _] = tree.get(parent).unwrap().style.padding_sides();
-    let slots = tree.get(h).unwrap().children.iter().map(|&item| tree.get(item).unwrap().style.width.unwrap() + 4.0).sum::<f32>();
+    let [pad_l, _, pad_r, _] = tree.get(parent).map(|n| n.style.padding_sides()).unwrap_or([0.0; 4]);
+    let slots = tree.get(h).map(|n| {
+        n.children.iter().map(|&item| tree.get(item).and_then(|c| c.style.width).unwrap_or(0.0) + 4.0).sum::<f32>()
+    }).unwrap_or(0.0);
     let available = (inspector_available_width(tree, parent) - pad_l - pad_r - left - 4.0 - slots - if action.is_some() { 26.0 } else { 0.0 }).max(1.0);
     let fits = |s: &str| kit::measure(s, 12.0, FontKind::SansSemibold) + 2.0 <= available;
     let split = if fits(title) { None } else {
@@ -171,8 +173,9 @@ pub fn checkbox_box(tree: &mut UiTree, id: &str, checked: bool) -> UiNodeId {
 
 pub(crate) fn checkbox_value(tree: &mut UiTree, id: &str, value: Option<bool>, enabled: bool) -> UiNodeId {
     let control = checkbox_control(tree, id, value == Some(true), enabled);
-    if value.is_none() {
-        let mark = tree.get(control).unwrap().children[0];
+    if value.is_none()
+        && let Some(&mark) = tree.get(control).and_then(|n| n.children.first())
+    {
         let line = tree.spawn(format!("{id}::mixed"), WidgetKind::Panel, UiStyle { width: Some(9.0), height: Some(2.0), corner_radius: 0.0, flex_shrink: 0.0,
             hit_test_transparent: true, fill_color: if enabled { pk::HI } else { pk::MUTED }, ..Default::default() });
         tree.add_child(mark, line);
@@ -203,16 +206,17 @@ pub(crate) fn checkbox_control(tree: &mut UiTree, id: &str, checked: bool, enabl
 }
 
 pub(crate) fn disable_checkbox(tree: &mut UiTree, control: UiNodeId) {
-    let node = tree.get_mut(control).unwrap();
+    let Some(node) = tree.get_mut(control) else { return };
     node.kind = WidgetKind::Panel;
     // A disabled title switch must absorb clicks so the parent does not fold.
     node.style.hit_test_transparent = false;
-    let mark = node.children[0];
-    let mark = tree.get_mut(mark).unwrap();
+    let Some(&mark) = node.children.first() else { return };
+    let Some(mark) = tree.get_mut(mark) else { return };
     mark.style.fill_color = style::GROUP;
     mark.style.border_color = style::OUTLINE;
-    if let Some(&child) = mark.children.first() {
-        let glyph = tree.get_mut(child).unwrap();
+    if let Some(&child) = mark.children.first()
+        && let Some(glyph) = tree.get_mut(child)
+    {
         if matches!(glyph.kind, WidgetKind::Icon { .. }) { glyph.style.text_color = pk::MUTED; }
         else { glyph.style.fill_color = pk::MUTED; }
     }
@@ -227,15 +231,17 @@ pub fn checkbox_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, 
 pub(crate) fn checkbox_property(tree: &mut UiTree, parent: UiNodeId, name: &str, label: &str, group_width: f32) -> UiNodeId {
     let width = inspector_available_width(tree, parent);
     compact_inspector_section(tree, parent, width);
-    let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
+    let [left, _, right, _] = tree.get(parent).map(|n| n.style.padding_sides()).unwrap_or([0.0; 4]);
     let available = width - left - right - 24.0;
     let measured = kit::measure(label, 12.0, FontKind::Sans).ceil() + 2.0;
     if measured > available { return property_rows(tree, parent, name, label, 20.0, 4.0).1; }
     let row = prop_row(tree, parent, name, label);
-    let caption = tree.get(row).unwrap().children[0];
-    let style = tree.get(caption).unwrap().style;
-    let column = style.width.unwrap_or_default().max(group_width).max(measured).min(available);
-    tree.set_style(caption, UiStyle { width: Some(column), flex_shrink: 0.0, ..style });
+    if let Some(&caption) = tree.get(row).and_then(|n| n.children.first())
+        && let Some(style) = tree.get(caption).map(|n| n.style)
+    {
+        let column = style.width.unwrap_or_default().max(group_width).max(measured).min(available);
+        tree.set_style(caption, UiStyle { width: Some(column), flex_shrink: 0.0, ..style });
+    }
     row
 }
 
@@ -537,4 +543,29 @@ pub(crate) fn sort_tab_rows(order: &mut [(String, UiRect)]) {
         order[start..end].sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
         start = end;
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stepper_row(
+    tree: &mut UiTree, state: &EditorState, parent: UiNodeId,
+    row_name: &str, label: &str, value_name: &str, value_text: &str, dec_id: &str, inc_id: &str,
+) {
+    let row = prop_row(tree, parent, row_name, label);
+    let dec = kit::icon_btn(tree, state, dec_id, ic::MINUS, 22.0, 11.0, false, pk::TEXT);
+    let val = kit::text_grow(tree, value_name, value_text, 11.5, pk::TEXT, FontKind::Sans);
+    let inc = kit::icon_btn(tree, state, inc_id, ic::PLUS, 22.0, 11.0, false, pk::TEXT);
+    tree.add_child(row, dec);
+    tree.add_child(row, val);
+    tree.add_child(row, inc);
+}
+
+pub(crate) fn compact_btn(tree: &mut UiTree, state: &EditorState, id: &str, label: &str, active: bool, color: [f32; 4]) -> UiNodeId {
+    let btn = kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color);
+    let style = tree.get(btn).unwrap().style;
+    tree.set_style(btn, UiStyle { width: Some(0.0), flex_grow: 1.0, ..style });
+    btn
+}
+
+pub(crate) fn parse_entity_suffix(id: &str, prefix: &str) -> Option<me_ecs::Entity> {
+    me_ecs::Entity::try_from_bits(id.strip_prefix(prefix)?.parse::<u64>().ok()?)
 }

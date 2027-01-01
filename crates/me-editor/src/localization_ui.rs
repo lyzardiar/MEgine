@@ -15,10 +15,8 @@ const SEARCH: &str = "LocKeyPickerSearchInput";
 const PAGE: usize = 8;
 
 pub(crate) fn column(tree: &mut UiTree, parent: UiNodeId, id: &str, color: [f32; 4]) -> UiNodeId {
-    let node = tree.spawn(id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 3.0, pad: Some([4.0; 4]), fill_color: color,
-        flex_shrink: 0.0, clip_children: true, ..Default::default() });
-    tree.add_child(parent, node);
-    node
+    kit::panel_in(tree, parent, id, UiStyle { direction: FlexDir::Column, gap: 3.0, pad: Some([4.0; 4]), fill_color: color,
+        flex_shrink: 0.0, clip_children: true, ..Default::default() })
 }
 
 pub(crate) fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) -> UiNodeId {
@@ -201,7 +199,7 @@ fn params(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &Worl
     else { button(tree, state, body, "Btn_LocParamAddCustom", "+ Add Param", pk::TEXT, editable); }
 }
 
-fn trace(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &World, binding: &Binding, result: &Resolution) {
+fn trace(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &World, _binding: &Binding, result: &Resolution) {
     let (stage, color, background) = match result.level {
         1 => ("L1 Exact Match", pk::OK, [0.086, 0.173, 0.133, 1.0]),
         2 => ("L2 Fallback Chain", pk::INFO, [0.086, 0.141, 0.212, 1.0]),

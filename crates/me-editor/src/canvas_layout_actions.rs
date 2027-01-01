@@ -355,7 +355,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, entity: Entit
     let draft = state.numeric_draft.trim();
     let mut warning = None;
     if field == "LayoutConstraintCount" {
-        let number: i64 = draft.parse().unwrap();
+        let Ok(number) = draft.parse::<i64>() else { return true; };
         if number < 1 { warning = Some("⚠ Constraint count must be ≥ 1 (clamped to 1)"); }
         apply(state, app, kind, |world, e| {
             let mut group = *world.get::<UiLayoutGroup>(e)?;
@@ -364,7 +364,8 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, entity: Entit
             Some(Value::LayoutGroup(group))
         });
     } else {
-        let mut number: f32 = draft.parse().unwrap();
+        let Ok(mut number) = draft.parse::<f32>() else { return true; };
+        if !number.is_finite() { return true; }
         if matches!(field, "LayoutCellX" | "LayoutCellY") && number <= 0.0 {
             warning = Some("⚠ Cell Size must be > 0 (clamped to 1)");
             number = 1.0;

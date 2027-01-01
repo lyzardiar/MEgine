@@ -144,10 +144,7 @@ fn verify(output: &Path) -> VerifyResult {
     Ok(())
 }
 
-fn write_json(path: &Path, value: &impl Serialize) -> VerifyResult {
-    fs::write(path, serde_json::to_vec_pretty(value)?)?;
-    Ok(())
-}
+use crate::headless_canvas::write_json;
 
 fn seed_history(editor: &mut Verification) {
     select(editor, "Camera");

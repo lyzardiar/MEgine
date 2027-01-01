@@ -49,15 +49,12 @@ pub(crate) use input::{clear_view, command, finish_sprite_click, focus, pick_bef
 pub(crate) use data::{pick_sprite, selected_sprite_contains};
 
 fn panel(tree: &mut UiTree, parent: UiNodeId, id: impl Into<String>, style: UiStyle) -> UiNodeId {
-    let node = tree.spawn(id, WidgetKind::Panel, style);
-    tree.add_child(parent, node);
-    node
+    kit::panel_in(tree, parent, id, style)
 }
 
 fn label(tree: &mut UiTree, parent: UiNodeId, id: impl Into<String>, text: &str, color: Color, width: f32) {
-    let node = kit::text(tree, id, text, 11.0, color, FontKind::Sans, Some(width.max(0.0)));
+    let node = kit::text_in(tree, parent, id, text, 11.0, color, FontKind::Sans, Some(width.max(0.0)));
     tree.set_style(node, UiStyle { ellipsis: true, ..tree.get(node).unwrap().style });
-    tree.add_child(parent, node);
 }
 
 fn button(tree: &mut UiTree, parent: UiNodeId, id: &str, state: &EditorState, style: UiStyle) -> UiNodeId {

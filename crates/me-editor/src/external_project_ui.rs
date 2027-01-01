@@ -104,18 +104,19 @@ impl State {
             .unwrap_or(true);
         let preferences = preferences::Preferences::load(registry.user_settings_dir());
         Self {
-            link: None,
-            preferences,
-            thumbnail_prefetch,
-            registry, dialog: None, underlying: None, path: String::new(), select_path: false, ime_preedit: String::new(), error: None,
-            native_folder_hint: None, notice: None, blocked: None, pending: None, retry_setting: None, effect: None, selected: None,
-            selected_scene: None, explicit_link_scene: None, startup_scene_path: None, project_scenes: false, asset_query: String::new(), asset_tree: AssetTree::default(),
-            project_open: BTreeSet::from(["assets".into()]), hierarchy_closed: BTreeSet::new(),
-            targeted_field: None, left_tab: LeftTab::Project, content: Content::Preview, references: false, pages: Pages::default(),
+            link: None, preferences, thumbnail_prefetch, registry, dialog: None, underlying: None,
+            path: String::new(), select_path: false, ime_preedit: String::new(), error: None,
+            native_folder_hint: None, notice: None, blocked: None, pending: None, retry_setting: None,
+            effect: None, selected: None, selected_scene: None, explicit_link_scene: None,
+            startup_scene_path: None, project_scenes: false, asset_query: String::new(),
+            asset_tree: AssetTree::default(), project_open: BTreeSet::from(["assets".into()]),
+            hierarchy_closed: BTreeSet::new(), targeted_field: None, left_tab: LeftTab::Project,
+            content: Content::Preview, references: false, pages: Pages::default(),
             project_scroll: Cell::new(ScrollWindow::default()), hierarchy_scroll: Cell::new(ScrollWindow::default()),
-            report_filter: "all", report_index: None, session_report: None, preview: Preview::default(), focus: String::new(),
-            focus_order: RefCell::new(Vec::new()), copy_values: RefCell::new(Default::default()), focused_value: None, last_asset_click: None, left_width: 240.0,
-            right_width: 300.0, top_ratio: 0.5, drag: None, frame_failures: 0,
+            report_filter: "all", report_index: None, session_report: None, preview: Preview::default(),
+            focus: String::new(), focus_order: RefCell::new(Vec::new()), copy_values: RefCell::new(BTreeMap::new()),
+            focused_value: None, last_asset_click: None, left_width: 240.0, right_width: 300.0,
+            top_ratio: 0.5, drag: None, frame_failures: 0,
         }
     }
 
@@ -246,35 +247,22 @@ impl State {
         self.focus(focus);
     }
 
-    fn clear_folder_error(&mut self) {
-        self.error = None;
-        self.native_folder_hint = None;
-    }
-
-    fn set_folder_path(&mut self, path: String) {
-        self.path = path;
-        self.clear_folder_error();
-        self.focus("ExternalPath");
-    }
-
+    fn clear_folder_error(&mut self) { self.error = None; self.native_folder_hint = None; }
+    fn set_folder_path(&mut self, path: String) { self.path = path; self.clear_folder_error(); self.focus("ExternalPath"); }
     pub(super) fn native_folder_hint(&self) -> Option<String> { self.native_folder_hint.clone() }
-
     fn use_native_folder_hint(&mut self) {
-        if matches!(self.dialog, Some(Dialog::Folder(Folder::Native))) && let Some(path) = self.native_folder_hint.take() {
-            self.set_folder_path(path);
-        }
+        if matches!(self.dialog, Some(Dialog::Folder(Folder::Native))) && let Some(path) = self.native_folder_hint.take() { self.set_folder_path(path); }
     }
-
-    fn choose_folder(&mut self, kind: Folder) {
-        self.path.clear();
-        self.show(Dialog::Folder(kind), "ExternalPath");
-    }
-
+    fn choose_folder(&mut self, kind: Folder) { self.path.clear(); self.show(Dialog::Folder(kind), "ExternalPath"); }
     fn preferences(&mut self) {
-        self.underlying = self.dialog.take();
-        self.retry_setting = None;
-        self.preferences.begin();
+        self.underlying = self.dialog.take(); self.retry_setting = None; self.preferences.begin();
         self.show(Dialog::Settings, "ExternalAdapter_0");
+    }
+
+    fn settings_error(&mut self, retry: RetrySetting, message: String) {
+        self.retry_setting = Some(retry);
+        self.show(Dialog::Settings, "ExternalSettingsRetry");
+        self.error = Some(message);
     }
 
     pub(crate) fn thumbnail_prefetch(&self) -> bool { self.thumbnail_prefetch }
@@ -283,13 +271,9 @@ impl State {
         self.retry_setting = None;
         if let Some(dir) = self.registry.user_settings_dir() {
             let result = std::fs::create_dir_all(dir).map_err(|error| error.to_string())
-                .and_then(|()| me_project::atomic_ron(&dir.join(PREFETCH_FILE), &enabled, true)
-                    .map_err(|error| error.to_string()));
+                .and_then(|()| me_project::atomic_ron(&dir.join(PREFETCH_FILE), &enabled, true).map_err(|error| error.to_string()));
             if let Err(error) = result {
-                self.retry_setting = Some(RetrySetting::Prefetch(enabled));
-                self.show(Dialog::Settings, "ExternalSettingsRetry");
-                self.error = Some(format!("Could not save thumbnail preference: {error}"));
-                return;
+                return self.settings_error(RetrySetting::Prefetch(enabled), format!("Could not save thumbnail preference: {error}"));
             }
         }
         self.thumbnail_prefetch = enabled;
@@ -299,10 +283,7 @@ impl State {
     fn apply_enabled(&mut self, id: &'static str, enabled: bool) {
         let had_session = self.active();
         if let Err(error) = self.registry.set_enabled(id, enabled) {
-            self.retry_setting = Some(RetrySetting::Adapter(id, enabled));
-            self.show(Dialog::Settings, "ExternalSettingsRetry");
-            self.error = Some(error);
-            return;
+            return self.settings_error(RetrySetting::Adapter(id, enabled), error);
         }
         self.retry_setting = None;
         if !enabled {
@@ -325,38 +306,19 @@ impl State {
     }
 
     fn clear_view(&mut self) {
-        self.selected = None;
-        self.selected_scene = None;
-        self.explicit_link_scene = None;
-        self.project_scenes = false;
-        self.asset_query.clear();
-        self.asset_tree = AssetTree::default();
-        self.project_open = BTreeSet::from(["assets".into()]);
-        self.hierarchy_closed.clear();
-        self.targeted_field = None;
-        self.left_tab = LeftTab::Project;
-        self.content = Content::Preview;
-        self.references = false;
-        self.pages = Pages::default();
-        self.project_scroll.set(ScrollWindow::default());
-        self.hierarchy_scroll.set(ScrollWindow::default());
-        self.report_index = None;
-        self.report_filter = "all";
-        self.session_report = None;
-        self.notice = None;
-        self.preview = Preview::default();
-        self.last_asset_click = None;
+        self.selected = None; self.selected_scene = None; self.explicit_link_scene = None;
+        self.project_scenes = false; self.asset_query.clear(); self.asset_tree = AssetTree::default();
+        self.project_open = BTreeSet::from(["assets".into()]); self.hierarchy_closed.clear();
+        self.targeted_field = None; self.left_tab = LeftTab::Project; self.content = Content::Preview;
+        self.references = false; self.pages = Pages::default();
+        self.project_scroll.set(ScrollWindow::default()); self.hierarchy_scroll.set(ScrollWindow::default());
+        self.report_index = None; self.report_filter = "all"; self.session_report = None;
+        self.notice = None; self.preview = Preview::default(); self.last_asset_click = None;
     }
 
     fn close(&mut self) {
-        self.link = None;
-        self.registry.close();
-        self.pending = None;
-        self.startup_scene_path = None;
-        self.blocked = None;
-        self.dialog = None;
-        self.underlying = None;
-        self.effect = None;
+        self.link = None; self.registry.close(); self.pending = None; self.startup_scene_path = None;
+        self.blocked = None; self.dialog = None; self.underlying = None; self.effect = None;
         self.clear_view();
         self.focus("Menu_File");
     }
@@ -369,10 +331,7 @@ impl State {
                 self.startup_scene_path = None;
                 if !self.active() { self.link = None; }
             }
-            Some(Dialog::Disable { .. }) => {
-                self.show(Dialog::Settings, "ExternalAdapter_0");
-                return;
-            }
+            Some(Dialog::Disable { .. }) => return self.show(Dialog::Settings, "ExternalAdapter_0"),
             Some(Dialog::Settings | Dialog::Folder(Folder::Export)) => {
                 self.preferences.end();
                 self.dialog = self.underlying.take();
@@ -380,10 +339,7 @@ impl State {
                 self.error = None;
                 return;
             }
-            Some(Dialog::ProbeReport) => {
-                self.show(Dialog::Rejected, "ExternalProbeReport");
-                return;
-            }
+            Some(Dialog::ProbeReport) => return self.show(Dialog::Rejected, "ExternalProbeReport"),
             _ => {}
         }
         self.clear_folder_error();
@@ -411,17 +367,21 @@ impl State {
                     if let Some(path) = self.startup_scene_path.take() {
                         self.open_scene_path(path);
                         self.project_scenes = view::scene_rows(self).count() > 1;
-                    } else if let Some(scene) = self.session().and_then(|session| (session.data.scenes.len() == 1).then(|| &session.data.scenes[0])) {
+                    } else if let Some(scene) = self.session().and_then(|s| (s.data.scenes.len() == 1).then(|| &s.data.scenes[0])) {
                         self.selected_scene = Some(scene.id.clone());
                         self.render_preview();
                     }
-                    if !settings { self.focus(if self.project_scenes { "ExternalAssetsMode" } else if self.session().is_some_and(|session| session.data.assets.entries().is_empty()) { "ExternalProjectTitle" } else { "ExternalAssetRoot" }); }
+                    if !settings {
+                        self.focus(if self.project_scenes { "ExternalAssetsMode" }
+                            else if self.session().is_some_and(|s| s.data.assets.entries().is_empty()) { "ExternalProjectTitle" }
+                            else { "ExternalAssetRoot" });
+                    }
                 }
                 JobResult::Refreshed => {
                     let path = self.startup_scene_path.take();
                     self.sync_refresh(path.is_none());
                     if let Some(path) = path {
-                        if let Some(id) = self.session().and_then(|session| session.data.scenes.iter().find(|scene| scene.path == path)).map(|scene| scene.id.clone()) {
+                        if let Some(id) = self.session().and_then(|s| s.data.scenes.iter().find(|sc| sc.path == path)).map(|sc| sc.id.clone()) {
                             self.open_scene(id);
                         } else {
                             self.unavailable_scene(format!("Prefab not found in external project: {path}"));
@@ -438,9 +398,8 @@ impl State {
                         if settings { self.underlying = Some(Dialog::Rejected); } else { self.show(Dialog::Rejected, "ExternalChooseAgain"); }
                     } else {
                         let reason = probe.issues.first().map_or_else(|| probe.status.into(), describe_issue);
-                        if let Some(path) = scene_path {
-                            self.unavailable_scene(format!("Could not open prefab {path}: {reason}"));
-                        } else { self.notice = Some(reason); }
+                        if let Some(path) = scene_path { self.unavailable_scene(format!("Could not open prefab {path}: {reason}")); }
+                        else { self.notice = Some(reason); }
                     }
                 }
                 JobResult::Choose { root, matches } => {
@@ -455,17 +414,10 @@ impl State {
             match receiver.try_recv() {
                 Ok(frame) => {
                     self.preview.receiver = None;
-                    if std::mem::take(&mut self.preview.rerender) {
-                        self.render_filtered();
-                    } else {
-                        self.preview.frame = Some(frame);
-                        self.preview.serial = self.preview.serial.wrapping_add(1);
-                    }
+                    if std::mem::take(&mut self.preview.rerender) { self.render_filtered(); }
+                    else { self.preview.frame = Some(frame); self.preview.serial = self.preview.serial.wrapping_add(1); }
                 }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.preview.receiver = None;
-                    self.preview.frame = Some(Frame::unavailable("Preview worker stopped."));
-                }
+                Err(mpsc::TryRecvError::Disconnected) => { self.preview.receiver = None; self.preview.frame = Some(Frame::unavailable("Preview worker stopped.")); }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
@@ -583,16 +535,13 @@ impl State {
     }
 
     fn render_filtered(&mut self) {
-        if self.preview.receiver.is_some() {
-            self.preview.rerender = true;
-            return;
-        }
+        if self.preview.receiver.is_some() { self.preview.rerender = true; return; }
         let Some(prepared) = self.layout_prepared().cloned() else { return; };
         let hidden = self.preview.suppressed.clone();
         let (send, receive) = mpsc::channel();
         match std::thread::Builder::new().name("external-preview".into()).spawn(move || {
             let [width, height] = prepared.preview_dimensions();
-            let frame = prepared.render_visible(width, height, 1.0, &hidden).map_or_else(|error| Frame::unavailable(error.to_string()), Frame::decoded);
+            let frame = prepared.render_visible(width, height, 1.0, &hidden).map_or_else(|e| Frame::unavailable(e.to_string()), Frame::decoded);
             let _ = send.send(frame);
         }) {
             Ok(_) => self.preview.receiver = Some(receive),

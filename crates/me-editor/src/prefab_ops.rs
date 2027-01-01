@@ -78,10 +78,6 @@ pub(crate) fn instance_editable(state: &EditorState, app: &App, root: Entity) ->
         && !apply::writing(state) && locked_members(state, app, root).next().is_none()
 }
 
-pub(crate) fn revert_all(state: &EditorState, app: &App, node: &PrefabInstanceNode) -> bool {
-    can_revert_instance(state, app, node)
-}
-
 pub(super) fn can_revert_position(
     state: &EditorState, app: &App, node: &PrefabInstanceNode, position: &SceneNestedPrefabPosition,
 ) -> bool {

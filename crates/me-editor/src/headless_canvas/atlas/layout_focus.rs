@@ -1,5 +1,6 @@
 use super::{ATLAS, MAIN, PACK, PANEL, Verification, VerifyResult, open_scene, select_entity};
 use crate::controls_ctx::{find_named_rect, hover_name};
+use crate::headless_canvas::auto_layout::center;
 use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorLayout, FocusPanel, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
@@ -295,7 +296,6 @@ fn focused(editor: &mut Verification, viewport: UiRect, id: &str) {
 }
 
 fn rect(tree: &UiTree, id: &str) -> UiRect { find_named_rect(tree, id).unwrap_or_else(|| panic!("missing {id}")) }
-fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
 fn check_width(tree: &UiTree, viewport: UiRect, ids: &[&str]) {
     for id in ids {

@@ -145,22 +145,12 @@ fn draw_two_bone_ik(
     }
 }
 
-fn constraint_is_enabled(constraint: &RigConstraint3D) -> bool {
-    match constraint {
-        RigConstraint3D::TwoBoneIk(c) => c.enabled,
-        RigConstraint3D::Aim(c) => c.enabled,
-        RigConstraint3D::Parent(c) => c.enabled,
-        RigConstraint3D::Rotation(c) => c.enabled,
-        RigConstraint3D::Position(c) => c.enabled,
-    }
-}
-
 pub(crate) fn outlines(app: &App, state: &EditorState) -> Vec<ColliderOutline3D> {
     let Some(entity) = state.selected.filter(|&e| visible(state, app, e)) else { return Vec::new(); };
     let Some(authored) = app.world.get::<SerializedRig3D>(entity) else { return Vec::new(); };
     let config = state.rig_3d.drag.as_ref().and_then(|drag| drag.config_if_current(state, app, entity)).unwrap_or(authored);
     let has_legacy = config.two_bone_ik.as_ref().is_some_and(|ik| ik.enabled);
-    let has_constraints = config.constraints.iter().any(constraint_is_enabled);
+    let has_constraints = config.constraints.iter().any(super::inspector_constraints::constraint_enabled);
     let has_foot_ik = config.foot_ik.as_ref().is_some_and(|f| f.enabled && !f.feet.is_empty());
     if !has_legacy && !has_constraints && !has_foot_ik { return Vec::new(); }
     let preview_opt = if state.is_playing || state.is_paused {
@@ -188,7 +178,7 @@ pub(crate) fn outlines(app: &App, state: &EditorState) -> Vec<ColliderOutline3D>
         .then(|| app.world.get::<Skeleton>(entity).map(joint_index_map))
         .flatten();
     if let Some(map) = joint_map.as_ref() {
-        for constraint in config.constraints.iter().filter(|c| constraint_is_enabled(c)) {
+        for constraint in config.constraints.iter().filter(|c| super::inspector_constraints::constraint_enabled(c)) {
             match constraint {
                 RigConstraint3D::TwoBoneIk(ik) => {
                     if let (Some(r), Some(m), Some(t)) = (

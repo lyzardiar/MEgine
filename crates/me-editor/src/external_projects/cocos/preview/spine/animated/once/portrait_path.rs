@@ -11,20 +11,15 @@ fn xy(v: Vec4) -> Vec2 {
 }
 
 fn scalar(v: &Value) -> Result<f32, String> {
-    v.as_f64()
-        .map(|x| x as f32)
-        .filter(|x| x.is_finite())
-        .ok_or_else(|| "Invalid Spine path number".into())
+    super::super::json_scalar(v, "Invalid Spine path number")
 }
 
 fn field(v: &Value, key: &str, default: f32) -> Result<f32, String> {
-    v.get(key).map_or(Ok(default), scalar)
+    super::super::json_f32(v, key, default, "Invalid Spine path number")
 }
 
 fn index(v: &Value) -> Result<usize, String> {
-    v.as_u64()
-        .and_then(|n| usize::try_from(n).ok())
-        .ok_or_else(|| "Invalid Spine path index".into())
+    super::super::json_index(v, "Invalid Spine path index")
 }
 
 fn vertices(

@@ -77,6 +77,7 @@ impl GitEntry {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct GitStatusSnapshot {
     pub(crate) is_repo: bool,
+    #[cfg(test)]
     pub(crate) repo_prefix: String,
     pub(crate) branch: String,
     pub(crate) ahead: u32,
@@ -153,6 +154,7 @@ fn normalize_prefix(prefix: &str) -> String {
 }
 
 /// Parse `git status --porcelain=v1 -z -b` raw bytes into a normalized snapshot.
+#[cfg(test)]
 pub(crate) fn parse_porcelain_z(bytes: &[u8]) -> GitStatusSnapshot {
     parse_porcelain_z_with_prefix(bytes, "")
 }
@@ -162,6 +164,7 @@ pub(crate) fn parse_porcelain_z_with_prefix(bytes: &[u8], repo_prefix: &str) -> 
     let prefix = normalize_prefix(repo_prefix);
     let mut snap = GitStatusSnapshot {
         is_repo: true,
+        #[cfg(test)]
         repo_prefix: prefix.clone(),
         ..Default::default()
     };

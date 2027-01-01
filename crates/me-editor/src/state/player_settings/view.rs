@@ -3,19 +3,15 @@ use crate::{kit, theme_ext::pk};
 use me_ui::{FontKind, UiNodeId, UiTree};
 
 fn row(tree: &mut UiTree, pane: UiNodeId, name: &str) -> UiNodeId {
-    let line = kit::row(tree, format!("Player::{name}"), 24.0, 5.0, [0.0; 2]);
-    tree.add_child(pane, line);
-    line
+    kit::row_in(tree, pane, format!("Player::{name}"), 24.0, 5.0, [0.0; 2])
 }
 
 fn button(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, id: &str, label: &str, active: bool) {
-    let node = kit::text_btn(tree, state, id, None, label, false, 24.0, true, active, pk::TEXT);
-    tree.add_child(parent, node);
+    kit::text_btn_in(tree, state, parent, id, None, label, false, 24.0, true, active, pk::TEXT);
 }
 
 fn caption(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str) {
-    let label = kit::text(tree, format!("Player::{id}"), value, 12.0, pk::TEXT, FontKind::Sans, None);
-    tree.add_child(parent, label);
+    kit::text_in(tree, parent, format!("Player::{id}"), value, 12.0, pk::TEXT, FontKind::Sans, None);
 }
 
 fn input(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, field: Field, hint: &str) {

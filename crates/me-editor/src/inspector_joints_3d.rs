@@ -152,38 +152,20 @@ pub(super) fn commit_joint(app: &mut App, state: &mut EditorState, entity: Entit
     if next != old { commit(app, state, entity, next.edit()); }
 }
 
-fn prefix(kind: JointKind3D) -> &'static str {
+fn meta(kind: JointKind3D) -> (&'static str, &'static str, &'static str) {
     match kind {
-        JointKind3D::Fixed => "Fj3d",
-        JointKind3D::Hinge => "Hj3d",
-        JointKind3D::Distance => "Dj3d",
-        JointKind3D::Spring => "Sj3d",
-        JointKind3D::Prismatic => "Pj3d",
-        JointKind3D::Configurable => "Cfg3D",
+        JointKind3D::Fixed => ("Fj3d", "Fold_FixedJoint3D", "Fixed Joint 3D"),
+        JointKind3D::Hinge => ("Hj3d", "Fold_HingeJoint3D", "Hinge Joint 3D"),
+        JointKind3D::Distance => ("Dj3d", "Fold_DistanceJoint3D", "Distance Joint 3D"),
+        JointKind3D::Spring => ("Sj3d", "Fold_SpringJoint3D", "Spring Joint 3D"),
+        JointKind3D::Prismatic => ("Pj3d", "Fold_PrismaticJoint3D", "Prismatic Joint 3D"),
+        JointKind3D::Configurable => ("Cfg3D", "Fold_ConfigurableJoint3D", "Configurable Joint 3D"),
     }
 }
 
-fn fold(kind: JointKind3D) -> &'static str {
-    match kind {
-        JointKind3D::Fixed => "Fold_FixedJoint3D",
-        JointKind3D::Hinge => "Fold_HingeJoint3D",
-        JointKind3D::Distance => "Fold_DistanceJoint3D",
-        JointKind3D::Spring => "Fold_SpringJoint3D",
-        JointKind3D::Prismatic => "Fold_PrismaticJoint3D",
-        JointKind3D::Configurable => "Fold_ConfigurableJoint3D",
-    }
-}
-
-fn title(kind: JointKind3D) -> &'static str {
-    match kind {
-        JointKind3D::Fixed => "Fixed Joint 3D",
-        JointKind3D::Hinge => "Hinge Joint 3D",
-        JointKind3D::Distance => "Distance Joint 3D",
-        JointKind3D::Spring => "Spring Joint 3D",
-        JointKind3D::Prismatic => "Prismatic Joint 3D",
-        JointKind3D::Configurable => "Configurable Joint 3D",
-    }
-}
+fn prefix(kind: JointKind3D) -> &'static str { meta(kind).0 }
+fn fold(kind: JointKind3D) -> &'static str { meta(kind).1 }
+fn title(kind: JointKind3D) -> &'static str { meta(kind).2 }
 
 const MENUS: [(&str, JointKind3D, &str); 6] = [
     ("Menu_Fj3d", JointKind3D::Fixed, "Btn_Fj3dRemove"),

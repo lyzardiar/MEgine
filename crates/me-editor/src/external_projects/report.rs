@@ -1,7 +1,7 @@
 use super::{Probe, SCHEMA_VERSION, source};
 use serde::Serialize;
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, io::Write, path::Path};
+use std::{collections::BTreeMap, fs, io::{BufWriter, Write}, path::{Path, PathBuf}};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,30 +85,49 @@ impl Report {
     }
 }
 
+pub(super) fn err(error: impl std::fmt::Display) -> String { error.to_string() }
+
+pub(super) fn write_json_new(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    let mut writer = BufWriter::new(fs::File::create_new(path).map_err(err)?);
+    serde_json::to_writer(&mut writer, value).map_err(err)?;
+    writer.write_all(b"\n").and_then(|_| writer.flush()).map_err(err)
+}
+
+pub(super) fn checked_destination(
+    destination: &Path,
+    roots: &[(&Path, &str)],
+    bad_parent: &str,
+    bad_file: &str,
+    link_error: &str,
+) -> Result<(PathBuf, PathBuf), String> {
+    let absolute = std::path::absolute(destination).map_err(err)?;
+    let parent = absolute.parent().ok_or(bad_parent)?;
+    source::check_chain(parent).map_err(|_| link_error.to_owned())?;
+    let parent = fs::canonicalize(parent).map_err(err)?;
+    for &(root, message) in roots {
+        let resolved = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        if parent.starts_with(&resolved) { return Err(message.into()); }
+    }
+    let name = absolute.file_name().ok_or(bad_parent)?;
+    if name.to_string_lossy().contains(':') { return Err(bad_file.into()); }
+    Ok((parent.clone(), parent.join(name)))
+}
+
 pub(super) fn export(report: &Report, root: Option<&Path>, creator_engine: Option<&Path>, destination: &Path) -> Result<(), String> {
-    let absolute = std::path::absolute(destination).map_err(|error| error.to_string())?;
-    let parent = absolute.parent().ok_or("Choose a report file.")?;
-    source::check_chain(parent).map_err(|_| "Choose an existing report folder without links.".to_owned())?;
-    let parent = fs::canonicalize(parent).map_err(|error| error.to_string())?;
-    let root = root.and_then(|root| fs::canonicalize(root).ok()).or_else(|| root.map(Path::to_path_buf));
-    if root.as_ref().is_some_and(|root| parent.starts_with(root)) {
-        return Err("Choose a destination outside the source project.".into());
-    }
-    if let Some(engine) = creator_engine {
-        let engine = fs::canonicalize(engine).map_err(|error| error.to_string())?;
-        if parent.starts_with(&engine) { return Err("Choose a destination outside the Creator installation.".into()); }
-    }
-    let name = absolute.file_name().ok_or("Choose a report file.")?;
-    if name.to_string_lossy().contains(':') { return Err("Choose an ordinary report file.".into()); }
-    let target = parent.join(name);
+    let mut roots = Vec::new();
+    if let Some(root) = root { roots.push((root, "Choose a destination outside the source project.")); }
+    if let Some(engine) = creator_engine { roots.push((engine, "Choose a destination outside the Creator installation.")); }
+    let (parent, target) = checked_destination(
+        destination, &roots, "Choose a report file.", "Choose an ordinary report file.", "Choose an existing report folder without links.",
+    )?;
     // Hold each destination ancestor through publication on Windows.
     #[cfg(windows)]
-    let _pins: Vec<_> = parent.ancestors().map(me_project::pin_plain_directory).collect::<Result<_, _>>().map_err(|error| error.to_string())?;
-    let stage = me_project::StagingDir::new(&parent).map_err(|error| error.to_string())?;
+    let _pins: Vec<_> = parent.ancestors().map(me_project::pin_plain_directory).collect::<Result<_, _>>().map_err(err)?;
+    let stage = me_project::StagingDir::new(&parent).map_err(err)?;
     let temporary = stage.path().join("report.json");
-    let mut file = fs::File::create(&temporary).map_err(|error| error.to_string())?;
-    serde_json::to_writer_pretty(&mut file, report).map_err(|error| error.to_string())?;
-    file.write_all(b"\n").and_then(|_| file.sync_all()).map_err(|error| error.to_string())?;
+    let mut file = fs::File::create(&temporary).map_err(err)?;
+    serde_json::to_writer_pretty(&mut file, report).map_err(err)?;
+    file.write_all(b"\n").and_then(|_| file.sync_all()).map_err(err)?;
     drop(file);
-    me_project::rename_exclusive(&temporary, &target).map_err(|error| error.to_string())
+    me_project::rename_exclusive(&temporary, &target).map_err(err)
 }

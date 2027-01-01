@@ -18,7 +18,15 @@ use me_base::AssetGuid;
 use me_ecs::Entity;
 use me_scene::animation_2d::{AnimationDriver2D, AnimationPlayer2D};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
-use std::{borrow::Cow, collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
+use std::{borrow::Cow, cell::RefCell, collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}, sync::Arc};
+
+thread_local! {
+    static CLIP_RON_CACHE: RefCell<super::DiskRonCache<Arc<(AnimationClip2D, Vec<ClipDiagnostic2D>)>>> = RefCell::new(super::DiskRonCache::default());
+}
+
+pub(crate) fn invalidate_clip_cache(path: &Path) {
+    CLIP_RON_CACHE.with(|cache| cache.borrow_mut().invalidate(path));
+}
 
 #[derive(Default)]
 pub(super) struct EventAssetCache {
@@ -35,18 +43,28 @@ fn motion_path(state: &EditorState, guid: AssetGuid, hint: &str, importer: Impor
     cached.index.as_ref()?.resolve(guid, hint, importer).ok().map(Path::to_owned)
 }
 
+fn read_clip_cached(path: &Path) -> Option<Arc<(AnimationClip2D, Vec<ClipDiagnostic2D>)>> {
+    CLIP_RON_CACHE.with(|cache| {
+        cache.borrow_mut().get_or_load(
+            path,
+            |source| AnimationClip2D::from_ron(source).ok().map(Arc::new).ok_or(()),
+            |_| (),
+        ).ok()
+    })
+}
+
 fn read_clip(path: &Path) -> Option<(AnimationClip2D, Vec<ClipDiagnostic2D>)> {
-    AnimationClip2D::from_ron(&std::fs::read_to_string(path).ok()?).ok()
+    read_clip_cached(path).map(|entry| (*entry).clone())
 }
 
 pub(super) fn stored_clip_available(state: &EditorState, reference: &ClipRef) -> bool {
-    motion_path(state, reference.guid, &reference.path, ImporterKind::Animation2DClip).is_some_and(|path| read_clip(&path).is_some())
+    motion_path(state, reference.guid, &reference.path, ImporterKind::Animation2DClip).is_some_and(|path| read_clip_cached(&path).is_some())
 }
 
 fn clip<'a>(state: &'a EditorState, reference: &ClipRef) -> Option<Cow<'a, AnimationClip2D>> {
     if let Some(doc) = state.anim2d.documents.get(&reference.guid) { return Some(Cow::Borrowed(&doc.value)); }
     let path = motion_path(state, reference.guid, &reference.path, ImporterKind::Animation2DClip)?;
-    read_clip(&path).map(|(clip, _)| Cow::Owned(clip))
+    read_clip_cached(&path).map(|entry| Cow::Owned(entry.0.clone()))
 }
 
 fn player_clips<'a>(state: &'a EditorState, player: &AnimationPlayer2D) -> Vec<Cow<'a, AnimationClip2D>> {
@@ -56,7 +74,7 @@ fn player_clips<'a>(state: &'a EditorState, player: &AnimationPlayer2D) -> Vec<C
             let authored = state.animator2d.docs.get(&reference.guid).map(|doc| Cow::Borrowed(&doc.value));
             let controller = authored.or_else(|| {
                 let path = motion_path(state, reference.guid, &reference.path, ImporterKind::AnimatorController)?;
-                ron::from_str::<AnimatorController>(&std::fs::read_to_string(path).ok()?).ok().map(Cow::Owned)
+                super::read_controller_cached(&path).ok().map(|(ctrl, _)| Cow::Owned((*ctrl).clone()))
             });
             controller.into_iter().flat_map(|ctrl| {
                 ctrl.states.iter().filter_map(|node| node.motion_2d.as_ref()).filter_map(|reference| clip(state, reference)).collect::<Vec<_>>()
@@ -67,8 +85,7 @@ fn player_clips<'a>(state: &'a EditorState, player: &AnimationPlayer2D) -> Vec<C
 }
 
 fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {
-    let node = kit::text(tree, id, text, 11.0, color, FontKind::Sans, Some(width.max(1.0)));
-    tree.add_child(parent, node);
+    kit::text_in(tree, parent, id, text, 11.0, color, FontKind::Sans, Some(width.max(1.0)));
 }
 
 fn sized_button(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {

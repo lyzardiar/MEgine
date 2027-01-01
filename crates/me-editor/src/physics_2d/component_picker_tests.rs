@@ -88,7 +88,7 @@ fn physics_picker_rechecks_component_lock_type_and_pinned_owner() {
 #[test]
 fn physics_inspector_pickers_accept_home_end_enter_and_recheck_lock() {
     use crate::keyboard::EditorKeyInput;
-    use me_physics::{Collider3D, ColliderShape3D};
+    use me_physics::Collider3D;
     use winit::keyboard::KeyCode;
 
     let mut app = crate::build_editor_app(true);
@@ -122,22 +122,19 @@ fn physics_inspector_pickers_accept_home_end_enter_and_recheck_lock() {
     command("ColShapePickBtn", &mut state, &mut app);
     let _ = tree(&state, &mut app);
     key(KeyCode::End, &mut state, &mut app);
-    assert_eq!(state.menu_navigation.focus.as_deref(), Some("ColShape_Capsule"));
+    assert_eq!(state.menu_navigation.focus.as_deref(), Some("ColShape_TriMesh"));
     state.locked_entities.insert(owner.to_bits());
     key(KeyCode::Enter, &mut state, &mut app);
-    assert_eq!(app.world.get::<Collider3D>(owner).unwrap().shape, Collider3D::default().shape);
+    assert!(app.world.get::<me_physics::ColliderGeometry3D>(owner).is_none());
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
     state.locked_entities.remove(&owner.to_bits());
     command("ColShapePickBtn", &mut state, &mut app);
     let _ = tree(&state, &mut app);
     key(KeyCode::End, &mut state, &mut app);
     key(KeyCode::Enter, &mut state, &mut app);
-    assert_eq!(
-        app.world.get::<Collider3D>(owner).unwrap().shape,
-        ColliderShape3D::CapsuleY {
-            half_height: 0.5,
-            radius: 0.35
-        }
-    );
+    assert!(matches!(
+        app.world.get::<me_physics::ColliderGeometry3D>(owner),
+        Some(me_physics::ColliderGeometry3D::TriMesh { .. })
+    ));
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 2);
 }

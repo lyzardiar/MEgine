@@ -37,12 +37,23 @@ struct RowCache {
     query: QueryState<CandidateQuery, hierarchy_search::SceneEntities>,
     candidates: Vec<Candidate>,
     collapsed: HashSet<u64>,
+    members: HashSet<Entity>,
+    roots: Vec<usize>,
+    stack: Vec<(usize, usize)>,
     rows: Option<Arc<Rows>>,
 }
 
 impl FromWorld for RowCache {
     fn from_world(world: &mut World) -> Self {
-        Self { query: world.query_filtered(), candidates: Vec::new(), collapsed: HashSet::new(), rows: None }
+        Self {
+            query: world.query_filtered(),
+            candidates: Vec::new(),
+            collapsed: HashSet::new(),
+            members: HashSet::new(),
+            roots: Vec::new(),
+            stack: Vec::new(),
+            rows: None,
+        }
     }
 }
 
@@ -51,64 +62,104 @@ impl RowCache {
         let candidate = |(entity, parent, index, ordinal): (Entity, Option<&ParentEntity>, Option<&SiblingIndex>, Option<&SiblingOrdinal>)| Candidate {
             entity, parent: parent.map(|parent| parent.0), index: index.copied(), ordinal: ordinal.copied(),
         };
-        if let Some(rows) = &self.rows && self.collapsed == state.collapsed_nodes
-            && self.query.iter(world).map(candidate).eq(self.candidates.iter().copied())
-        {
+        let mut candidates_changed = false;
+        let mut next_len = 0;
+        for item in self.query.iter(world) {
+            let next = candidate(item);
+            if next_len < self.candidates.len() {
+                if self.candidates[next_len] != next {
+                    self.candidates[next_len] = next;
+                    candidates_changed = true;
+                }
+            } else {
+                self.candidates.push(next);
+                candidates_changed = true;
+            }
+            next_len += 1;
+        }
+        if next_len != self.candidates.len() {
+            self.candidates.truncate(next_len);
+            candidates_changed = true;
+        }
+        let collapsed_changed = self.collapsed != state.collapsed_nodes;
+        if !candidates_changed && !collapsed_changed && let Some(rows) = &self.rows {
             return Arc::clone(rows);
         }
-        self.candidates.clear();
-        self.candidates.extend(self.query.iter(world).map(candidate));
-        self.collapsed.clone_from(&state.collapsed_nodes);
-        let rows = Arc::new(Rows {
-            entities: self.candidates.iter().map(|candidate| candidate.entity).collect(),
-            flat: tree_rows(&self.candidates, &self.collapsed),
-        });
+        if collapsed_changed {
+            self.collapsed.clone_from(&state.collapsed_nodes);
+        }
+        let entities = if !candidates_changed && let Some(prev) = &self.rows {
+            prev.entities.clone()
+        } else {
+            self.candidates.iter().map(|candidate| candidate.entity).collect()
+        };
+        let flat = tree_rows(&self.candidates, &self.collapsed, &mut self.members, &mut self.roots, &mut self.stack);
+        let rows = Arc::new(Rows { entities, flat });
         self.rows = Some(Arc::clone(&rows));
         rows
     }
 }
 
-enum Children<'a> {
-    One(&'a Candidate),
-    Many(Vec<&'a Candidate>),
+enum Children {
+    One(usize),
+    Many(Vec<usize>),
 }
 
-impl<'a> Children<'a> {
-    fn push(&mut self, entity: &'a Candidate) {
+impl Children {
+    fn push(&mut self, idx: usize) {
         match self {
             Self::One(first) => {
                 let mut siblings = Vec::with_capacity(4);
-                siblings.extend([*first, entity]);
+                siblings.extend([*first, idx]);
                 *self = Self::Many(siblings);
             }
-            Self::Many(siblings) => siblings.push(entity),
+            Self::Many(siblings) => siblings.push(idx),
         }
     }
 }
 
 fn scene_root_row() -> Row { Row { entity: None, depth: 0, has_children: false } }
 
-fn tree_rows(candidates: &[Candidate], collapsed: &HashSet<u64>) -> Vec<Row> {
-    let mut rows = vec![scene_root_row()];
-    let members: HashSet<_> = candidates.iter().map(|candidate| candidate.entity).collect();
-    let mut roots = Vec::new();
+fn tree_rows(
+    candidates: &[Candidate],
+    collapsed: &HashSet<u64>,
+    members: &mut HashSet<Entity>,
+    roots: &mut Vec<usize>,
+    stack: &mut Vec<(usize, usize)>,
+) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(candidates.len() + 1);
+    rows.push(scene_root_row());
+    roots.clear();
+    if !candidates.iter().any(|candidate| candidate.parent.is_some()) {
+        roots.extend(0..candidates.len());
+        roots.sort_unstable_by_key(|&idx| candidates[idx].sort_key());
+        rows.extend(roots.iter().map(|&idx| Row { entity: Some(candidates[idx].entity), depth: 1, has_children: false }));
+        return rows;
+    }
+    members.clear();
+    members.reserve(candidates.len().saturating_sub(members.capacity()));
+    members.extend(candidates.iter().map(|candidate| candidate.entity));
     let mut children: HashMap<Entity, Children> = HashMap::new();
-    for candidate in candidates {
+    for (idx, candidate) in candidates.iter().enumerate() {
         match candidate.parent {
-            Some(parent) if members.contains(&parent) => { children.entry(parent).and_modify(|siblings| siblings.push(candidate)).or_insert(Children::One(candidate)); }
-            _ => roots.push(candidate),
+            Some(parent) if members.contains(&parent) => {
+                children.entry(parent).and_modify(|siblings| siblings.push(idx)).or_insert(Children::One(idx));
+            }
+            _ => roots.push(idx),
         }
     }
-    roots.sort_unstable_by_key(|candidate| candidate.sort_key());
-    let mut stack: Vec<_> = roots.into_iter().rev().map(|candidate| (candidate, 1)).collect();
-    while let Some((candidate, depth)) = stack.pop() {
+    roots.sort_unstable_by_key(|&idx| candidates[idx].sort_key());
+    stack.clear();
+    stack.extend(roots.iter().rev().map(|&idx| (idx, 1)));
+    while let Some((idx, depth)) = stack.pop() {
+        let candidate = &candidates[idx];
         let descendants = children.get_mut(&candidate.entity);
         rows.push(Row { entity: Some(candidate.entity), depth, has_children: descendants.is_some() });
         if collapsed.contains(&candidate.entity.to_bits()) { continue; }
         match descendants {
             Some(Children::One(child)) => stack.push((*child, depth + 1)),
             Some(Children::Many(siblings)) => {
-                siblings.sort_unstable_by_key(|candidate| candidate.sort_key());
+                siblings.sort_unstable_by_key(|&child| candidates[child].sort_key());
                 stack.extend(siblings.iter().rev().map(|&child| (child, depth + 1)));
             }
             None => {}

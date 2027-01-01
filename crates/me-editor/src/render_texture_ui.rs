@@ -45,9 +45,7 @@ pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 }
 
 fn row(tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
-    let row = kit::row(tree, id, 24.0, 4.0, [0.0; 2]);
-    tree.add_child(parent, row);
-    row
+    kit::row_in(tree, parent, id, 24.0, 4.0, [0.0; 2])
 }
 
 fn wrap(tree: &mut UiTree, body: UiNodeId, id: &str, text: &str, color: [f32; 4]) {

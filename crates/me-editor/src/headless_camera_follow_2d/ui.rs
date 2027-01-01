@@ -348,7 +348,6 @@ impl Editor {
         const EDIT_SCENE: &str = "CamFollow2DPolygonEditScene";
         const LOCATE: &str = "CamFollow2DPolygonLocate";
         const X: &str = "CamFollow2DPolygonVertex:0:X";
-        const Y: &str = "CamFollow2DPolygonVertex:0:Y";
         let disabled = |tree: &UiTree, id: &str| tree.iter().any(|(_, node)| node.name == id && matches!(node.kind, WidgetKind::Panel));
         let focused = |editor: &Editor, id: &str| editor.state.focused_input == crate::state::FocusedInput::InspectorCanvas
             && editor.state.numeric_field.as_deref() == Some(id);

@@ -4,7 +4,6 @@ use crate::control_actions::{parse_dock_tab_id, zoom_camera};
 use crate::dock_host::DOCK_TAB_H;
 use crate::inspector_actions::comp_from_trigger;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
-use crate::theme_ext::{euler_deg_to_quat, quat_to_euler_deg};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 #[cfg(test)]
@@ -383,15 +382,6 @@ pub(crate) fn find_named_rect(tree: &UiTree, target: &str) -> Option<UiRect> {
     None
 }
 
-pub(crate) fn scale_field_axis(field: &str) -> Option<usize> {
-    match field {
-        "Scale_X" => Some(0),
-        "Scale_Y" => Some(1),
-        "Scale_Z" => Some(2),
-        _ => None,
-    }
-}
-
 pub(crate) fn edit_scale_axis<const N: usize>(initial: [f32; N], axis: usize, value: f32, locked: bool) -> Option<[f32; N]> {
     if !value.is_finite() { return None; }
     let mut scale = initial;
@@ -407,35 +397,6 @@ pub(crate) fn edit_scale_axis<const N: usize>(initial: [f32; N], axis: usize, va
     scale[axis] = value;
     Some(scale)
 }
-
-pub(crate) fn scrub_transform_value(kind: &str, dx: f32, initial: LocalTransform, uniform: bool) -> LocalTransform {
-    if dx == 0.0 { return initial; }
-    let mut tr = initial;
-    let delta = dx * 0.02;
-    let rot_delta = dx * 0.5;
-    let rot = |axis: usize| {
-        let mut deg = quat_to_euler_deg(initial.rotation);
-        deg[axis] += rot_delta;
-        euler_deg_to_quat(deg)
-    };
-    match kind {
-        "Pos_X" => tr.translation[0] += delta,
-        "Pos_Y" => tr.translation[1] += delta,
-        "Pos_Z" => tr.translation[2] += delta,
-        "Rot_X" => tr.rotation = rot(0),
-        "Rot_Y" => tr.rotation = rot(1),
-        "Rot_Z" => tr.rotation = rot(2),
-        _ => {
-            if let Some(axis) = scale_field_axis(kind)
-                && let Some(scale) = edit_scale_axis(initial.scale, axis, initial.scale[axis] + delta, uniform)
-            {
-                tr.scale = scale;
-            }
-        }
-    }
-    tr
-}
-
 
 pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
     let lines = match delta {

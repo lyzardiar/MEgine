@@ -1,7 +1,7 @@
 use super::*;
 use crate::{keyboard::EditorKeyInput, state::{ActiveModal, FocusedInput, OpenMenu}};
 use me_app::App;
-use me_ui::{UiTree, text_edit::TextMove};
+use me_ui::UiTree;
 use winit::{event::{ElementState, Ime, MouseButton}, keyboard::{KeyCode as K, ModifiersState}};
 
 enum Action { Edit(Target), Kind(usize), SetKind(usize, DataKind), Toggle(usize), Remove(usize), Add, Save, Reload }
@@ -221,9 +221,8 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
         Some(K::Backspace | K::Delete) => {
             if focus.edit.delete(value, input.code == Some(K::Backspace), options) { editor.notice = None; }
         }
-        Some(code @ (K::ArrowLeft | K::ArrowRight | K::Home | K::End)) => {
-            let direction = match code { K::ArrowLeft => TextMove::Left, K::ArrowRight => TextMove::Right, K::Home => TextMove::Home, _ => TextMove::End };
-            focus.edit.move_caret(value, direction, mods.shift_key());
+        Some(code) if crate::kit::text_move_from_key(code).is_some() => {
+            focus.edit.move_caret(value, crate::kit::text_move_from_key(code).unwrap(), mods.shift_key());
         }
         Some(K::Escape) => {
             *value = focus.original.clone();

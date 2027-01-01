@@ -1,7 +1,7 @@
 use crate::{catalog::{Catalog, Entry, Store, import_project}, cli::{add_engine, add_scan}, install::{Install, ROLES, roots}, launch_runner::{Attempt, Failure, Poll, Request, resolve_scene}};
 use me_platform::ImeState;
 use me_project::{Project, ProjectError, Result, Role};
-use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::mpsc, thread};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}, mpsc}, thread};
 
 mod new_project;
 mod retry;
@@ -136,6 +136,9 @@ pub struct State {
     verifying_engines: bool,
     verified_generation: u64,
     generation: u64,
+    refresh_in_flight: Arc<AtomicBool>,
+    refresh_pending: Arc<AtomicBool>,
+    refresh_latest_gen: Arc<AtomicU64>,
     tx: mpsc::Sender<Update>,
     rx: mpsc::Receiver<Update>,
 }
@@ -154,6 +157,9 @@ enum Update {
 impl State {
     pub fn new(store: Store, headless: bool) -> Self {
         let (tx, rx) = mpsc::channel();
+        // Keep the initial synchronous read so frame-0 callers and tests (`headless_ui.rs`,
+        // `headless_polish.rs`, `pinning_tests.rs`) observe `state_error` and `projects_loading`
+        // immediately before polling the background `load_recovering()` snapshot.
         let state_error = store.load().err();
         let projects_loading = state_error.is_none();
         let mut state = Self { store, snapshot: Snapshot::default(), page: Page::Projects, query: String::new(), selected: None,
@@ -162,7 +168,11 @@ impl State {
             active: HashSet::new(), cache: cache::Cache::default(), offline: offline::Offline::default(), online: online::Online::default(), engine_registration_running: false, binding: binding::BindingState::default(),
             timeouts: HashSet::new(), diagnostics: HashMap::new(), requests: HashMap::new(),
             attempts: HashMap::new(), scene_overrides: HashMap::new(), scene_prompt_root: None, retry_engines: HashMap::new(),
-            queued_retries: HashSet::new(), verifying_engines: false, verified_generation: 0, generation: 0, tx, rx };
+            queued_retries: HashSet::new(), verifying_engines: false, verified_generation: 0, generation: 0,
+            refresh_in_flight: Arc::new(AtomicBool::new(false)),
+            refresh_pending: Arc::new(AtomicBool::new(false)),
+            refresh_latest_gen: Arc::new(AtomicU64::new(0)),
+            tx, rx };
         state.refresh_snapshot();
         if !headless && state.state_error.is_none() { state.recover_offline(); }
         state
@@ -176,8 +186,35 @@ impl State {
 
     fn refresh_snapshot(&mut self) {
         self.generation += 1;
-        let (store, tx, generation) = (self.store.clone(), self.tx.clone(), self.generation);
-        thread::spawn(move || { let _ = tx.send(Update::Refresh(generation, Box::new(Snapshot::load(&store)))); });
+        self.refresh_latest_gen.store(self.generation, Ordering::SeqCst);
+        self.refresh_pending.store(true, Ordering::SeqCst);
+        if self.refresh_in_flight.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (store, tx, latest_gen, in_flight, pending) = (
+            self.store.clone(),
+            self.tx.clone(),
+            Arc::clone(&self.refresh_latest_gen),
+            Arc::clone(&self.refresh_in_flight),
+            Arc::clone(&self.refresh_pending),
+        );
+        thread::spawn(move || loop {
+            pending.store(false, Ordering::SeqCst);
+            let run_gen = latest_gen.load(Ordering::SeqCst);
+            let snapshot = Snapshot::load(&store);
+            if tx.send(Update::Refresh(run_gen, Box::new(snapshot))).is_err() {
+                in_flight.store(false, Ordering::SeqCst);
+                break;
+            }
+            if pending.load(Ordering::SeqCst) {
+                continue;
+            }
+            in_flight.store(false, Ordering::SeqCst);
+            if pending.load(Ordering::SeqCst) && !in_flight.swap(true, Ordering::SeqCst) {
+                continue;
+            }
+            break;
+        });
     }
 
     pub fn poll(&mut self) -> bool {
@@ -534,7 +571,8 @@ impl State {
         let compatible = self.requests.get(&root).is_some_and(|request| self.snapshot.engines(request.role).into_iter().any(|install| install.root == selection));
         let result = self.store.update(|catalog| {
             catalog.register(project);
-            let index = catalog.lookup(&project.root).expect("registered project");
+            let index = catalog.lookup(&project.root)
+                .ok_or_else(|| ProjectError::at("ProjectNotRegistered", &project.root, "failed to register project"))?;
             catalog.entries[index].engine = Some(selection.clone());
             Ok(())
         });

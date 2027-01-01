@@ -179,15 +179,7 @@ fn slider(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, amou
             height: Some(20.0), border_color: pk::PINK, border_width: 1.0, corner_radius: 0.0, hit_test_transparent: true, ..Default::default() });
         tree.add_child(control, ring);
     }
-    for (name, [x, y, width, height], fill_color, radius) in [
-        ("Track", [0.0, 7.0, w, 4.0], if mixed { crate::inspector_style::EDGE } else { pk::INPUT_BORDER }, 0.0), ("Fill", [0.0, 7.0, w * amount, 4.0], pk::PINK, 0.0),
-        ("Handle", [(w - 12.0).max(0.0) * amount, 3.0, 12.0, 12.0], pk::HI, 6.0),
-    ] {
-        if mixed && name != "Track" { continue; }
-        let part = tree.spawn(format!("{id}::{name}"), WidgetKind::Panel, UiStyle { absolute_pos: Some([x, y]), width: Some(width),
-            height: Some(height), fill_color, corner_radius: radius, hit_test_transparent: true, ..Default::default() });
-        tree.add_child(slot, part);
-    }
+    kit::bar_slider_parts(tree, slot, id, w, amount, if mixed { crate::inspector_style::EDGE } else { pk::INPUT_BORDER }, !mixed, true);
     if !editable { alpha::disable(tree, control); }
     tree.add_child(parent, control);
 }

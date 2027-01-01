@@ -10,6 +10,7 @@ use crate::{controls_ctx::{find_named_rect, hover_name}, panels::SCENE_ROOT_KEY,
 use me_app::App;
 use me_ecs::{Entity, ParentEntity, World};
 use me_render::SortingGroup;
+#[cfg(test)]
 use me_scene::{SceneOp, TransactionBatch, transaction::reparent_local_preserving_world};
 use me_ui::{UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 

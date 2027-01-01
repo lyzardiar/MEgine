@@ -1,6 +1,8 @@
 //! Mesh Filter selects authored primitives or whole glTF assets, never preview upload slots.
 use super::{EditorState, SceneRenderer, TransactionBatch, model_paths};
-use crate::{canvas_ops::edit_op, inspector_actions::components::blocked, menu_engine::{MenuEntry, item, item_ex}, state::OpenMenu};
+#[cfg(test)]
+use crate::menu_engine::item;
+use crate::{canvas_ops::edit_op, inspector_actions::components::blocked, menu_engine::{MenuEntry, item_ex}, state::OpenMenu};
 use me_app::App;
 use me_asset::{AssetMeta, ModelAssetIndex, ModelSource, gltf_skin::cached_cook_gltf_model};
 use me_ecs::Entity;
@@ -70,6 +72,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     rows
 }
 
+#[cfg(test)]
 pub(crate) fn entries(state: &EditorState, app: &App, height: f32) -> Vec<MenuEntry> {
     let entity = match target(state, app) {
         Ok(entity) => entity,

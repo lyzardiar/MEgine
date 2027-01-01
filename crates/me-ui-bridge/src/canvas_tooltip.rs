@@ -52,11 +52,12 @@ impl CanvasRuntime {
         self.tooltip.epoch = input.epoch;
         if !self.tooltip_ready(input) { self.tooltip.state = CanvasTooltipState::Hidden; return; }
         let source = input.position.and_then(|point| hover_source(&self.frame, world, point));
+        let anchor = input.position.unwrap_or_default();
         self.tooltip.state = match (state, source) {
             (state, Some((source, _))) if state.active() == Some(source) => state,
             (CanvasTooltipState::Open { .. } | CanvasTooltipState::WarmGrace { .. }, Some((source, _))) =>
-                CanvasTooltipState::Open { source, anchor: input.position.unwrap() },
-            (_, Some((source, trigger))) if trigger.delay_ms() == 0 => CanvasTooltipState::Open { source, anchor: input.position.unwrap() },
+                CanvasTooltipState::Open { source, anchor },
+            (_, Some((source, trigger))) if trigger.delay_ms() == 0 => CanvasTooltipState::Open { source, anchor },
             (_, Some((source, _))) => CanvasTooltipState::Pending { source, elapsed_ms: 0.0 },
             (CanvasTooltipState::Open { .. }, None) => CanvasTooltipState::WarmGrace { remaining_ms: WARM_MS },
             (state @ CanvasTooltipState::WarmGrace { .. }, None) => state,
@@ -82,7 +83,7 @@ impl CanvasRuntime {
                     }
                     match state {
                         CanvasTooltipState::Pending { elapsed_ms, .. } if elapsed_ms + ms >= trigger.delay_ms() as f32 =>
-                            CanvasTooltipState::Open { source, anchor: input.position.unwrap() },
+                            CanvasTooltipState::Open { source, anchor: input.position.unwrap_or_default() },
                         CanvasTooltipState::Pending { elapsed_ms, .. } => CanvasTooltipState::Pending { source, elapsed_ms: elapsed_ms + ms },
                         open => open,
                     }

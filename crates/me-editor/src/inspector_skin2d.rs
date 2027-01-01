@@ -259,21 +259,17 @@ fn weight_status(asset: &SpriteRig2DAsset, vertex: &SkinVertex2D) -> (String, [f
 }
 
 fn column(tree: &mut UiTree, parent: UiNodeId, id: &str, width: f32, gap: f32) -> UiNodeId {
-    let node = tree.spawn(id, WidgetKind::Panel, UiStyle { width: Some(width), direction: FlexDir::Column, gap, flex_shrink: 0.0, ..Default::default() });
-    tree.add_child(parent, node);
-    node
+    kit::column_in(tree, parent, id, Some(width), gap)
 }
 
 fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, width: f32) -> UiNodeId {
-    let node = kit::row(tree, id, 24.0, 4.0, [0.0; 2]);
+    let node = kit::row_in(tree, parent, id, 24.0, 4.0, [0.0; 2]);
     tree.set_style(node, UiStyle { width: Some(width), ..tree.get(node).unwrap().style });
-    tree.add_child(parent, node);
     node
 }
 
 fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {
-    let node = kit::text(tree, id, text, 11.0, color, FontKind::Sans, Some(width));
-    tree.add_child(parent, node);
+    kit::text_in(tree, parent, id, text, 11.0, color, FontKind::Sans, Some(width));
 }
 
 fn action(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {

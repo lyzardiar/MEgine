@@ -61,6 +61,11 @@ fn screen(view: UiRect, [x, y]: [f32; 2], scale: f32, flipped: bool) -> [f32; 2]
 fn down(editor: &mut Verification, point: [f32; 2]) { editor.pointer(point, ElementState::Pressed); }
 fn up(editor: &mut Verification, point: [f32; 2]) { editor.pointer(point, ElementState::Released); }
 
+fn stroke_points(editor: &mut Verification, scale: f32, flipped: bool) -> (UiRect, [f32; 2], [f32; 2]) {
+    let view = setup_projection(editor, scale);
+    (view, screen(view, START, scale, flipped), screen(view, END, scale, flipped))
+}
+
 fn ctrl(editor: &mut Verification, code: KeyCode) { key(editor, code, ModifiersState::CONTROL); }
 
 fn observe(editor: &mut Verification) -> Value {
@@ -317,9 +322,7 @@ pub(super) fn math(source: &Path, output: &Path, gpu: &std::sync::Arc<me_gpu::Gp
     ctrl(&mut edit, KeyCode::KeyZ);
     let arm = edit.entity(ARM);
     edit.app.world.get_mut::<SpriteRenderer>(arm).unwrap().flip_x = true;
-    let view = setup_projection(&mut edit, 5.);
-    let start = screen(view, START, 5., true);
-    let end = screen(view, END, 5., true);
+    let (view, start, end) = stroke_points(&mut edit, 5., true);
     down(&mut edit, start);
     edit.move_cursor(end);
     let flipped = observe(&mut edit);
@@ -390,9 +393,7 @@ pub(super) fn history(project: &Path, output: &Path, gpu: &std::sync::Arc<me_gpu
     report["assets"]["before"] = before.clone();
     let mut edit = editor(project, gpu)?;
     activate(&mut edit, 2);
-    let view = setup_projection(&mut edit, 2.5);
-    let start = screen(view, START, 2.5, false);
-    let end = screen(view, END, 2.5, false);
+    let (view, start, end) = stroke_points(&mut edit, 2.5, false);
     let initial = state(&mut edit);
     down(&mut edit, start);
     edit.move_cursor(end);
@@ -565,9 +566,7 @@ fn dirty_stroke(project: &Path, gpu: &std::sync::Arc<me_gpu::GpuDevice>) -> Resu
     let mut edit = editor(project, gpu)?;
     edit.state.game_maximize_on_play = false;
     activate(&mut edit, 2);
-    let view = setup_projection(&mut edit, 2.5);
-    let start = screen(view, START, 2.5, false);
-    let end = screen(view, END, 2.5, false);
+    let (_view, start, end) = stroke_points(&mut edit, 2.5, false);
     down(&mut edit, start);
     up(&mut edit, end);
     expected_state(&state(&mut edit), &AFTER, 1, 0, true);
@@ -578,9 +577,7 @@ fn play(project: &Path, path: &Path, clean: &[u8], gpu: &std::sync::Arc<me_gpu::
     let mut edit = dirty_stroke(project, gpu)?;
     let dirty = state(&mut edit);
     layout(&mut edit, 230., true, "timeline");
-    let view = setup_projection(&mut edit, 2.5);
-    let start = screen(view, START, 2.5, false);
-    let end = screen(view, END, 2.5, false);
+    let (_view, start, end) = stroke_points(&mut edit, 2.5, false);
     down(&mut edit, start);
     assert_eq!(observe(&mut edit)["captured"], true);
     click(&mut edit, "PlayButton");
@@ -605,9 +602,7 @@ fn play(project: &Path, path: &Path, clean: &[u8], gpu: &std::sync::Arc<me_gpu::
 fn conflict(project: &Path, path: &Path, clean: &[u8], gpu: &std::sync::Arc<me_gpu::GpuDevice>, report: &mut Value) -> VerifyResult {
     let mut edit = dirty_stroke(project, gpu)?;
     let dirty = state(&mut edit);
-    let view = setup_projection(&mut edit, 2.5);
-    let start = screen(view, START, 2.5, false);
-    let end = screen(view, END, 2.5, false);
+    let (_view, start, end) = stroke_points(&mut edit, 2.5, false);
     down(&mut edit, start);
     edit.move_cursor(end);
     assert_eq!(observe(&mut edit)["captured"], true);

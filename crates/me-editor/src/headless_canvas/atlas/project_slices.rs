@@ -3,14 +3,14 @@
 use super::{ATLAS, PACK, PANEL, SLICING, open_scene, select_asset, select_entity};
 use crate::controls::hover_name;
 use crate::controls_ctx::{find_named_rect, region_at};
-use crate::headless_canvas::{Verification, VerifyResult, copy_fixture};
+use crate::headless_canvas::{Verification, VerifyResult, auto_layout::center, copy_fixture};
 use crate::keyboard::EditorKeyInput;
 use crate::state::EditorLayout;
 use me_asset::{AssetMeta, ImporterKind, SpriteAtlas, SpriteAtlasEntry, SpriteKey, SpriteMode};
 use me_ecs::{Entity, ParentEntity};
 use me_render::SpriteRenderer;
 use me_scene::{TransactionLog, UiImage};
-use me_ui::{UiRect, UiTree, WidgetKind};
+use me_ui::{UiTree, WidgetKind};
 use std::path::Path;
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
@@ -447,9 +447,6 @@ fn slice_id(editor: &Verification, path: &Path, key: SpriteKey) -> String {
     format!("ProjSlice_{}-{}", asset_index(editor, path), key.slice_id)
 }
 
-fn center(rect: UiRect) -> [f32; 2] {
-    [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5]
-}
 
 fn point(tree: &UiTree, id: &str) -> [f32; 2] {
     let [x, y] = center(find_named_rect(tree, id).unwrap_or_else(|| panic!("missing {id}")));

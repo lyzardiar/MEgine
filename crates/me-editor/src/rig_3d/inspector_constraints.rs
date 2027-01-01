@@ -32,7 +32,7 @@ fn badge(constraint: &RigConstraint3D) -> &'static str {
     }
 }
 
-fn constraint_enabled(constraint: &RigConstraint3D) -> bool {
+pub(super) fn constraint_enabled(constraint: &RigConstraint3D) -> bool {
     match constraint {
         RigConstraint3D::TwoBoneIk(c) => c.enabled,
         RigConstraint3D::Aim(c) => c.enabled,

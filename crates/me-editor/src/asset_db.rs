@@ -477,6 +477,7 @@ impl EditorState {
         }
     }
 
+    #[cfg(test)]
     pub fn save_material_from_entity(&mut self, app: &App) {
         match self.export_material(app) {
             Ok(out) => {

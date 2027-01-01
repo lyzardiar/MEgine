@@ -37,8 +37,7 @@ impl Field {
     pub(crate) fn ids(self) -> &'static [&'static str] {
         match self {
             Self::Gravity => &["Input_Phys3dGravX", "Input_Phys3dGravY", "Input_Phys3dGravZ"],
-            Self::GravityScale => &["Input_Rb3dGravityScale"],
-            Self::LinDamp => &["Input_Rb3dLinDamp"], Self::AngDamp => &["Input_Rb3dAngDamp"],
+            Self::GravityScale => &["Input_Rb3dGravityScale"], Self::LinDamp => &["Input_Rb3dLinDamp"], Self::AngDamp => &["Input_Rb3dAngDamp"],
             Self::LinVel => &["Input_Rb3dLinVelX", "Input_Rb3dLinVelY", "Input_Rb3dLinVelZ"],
             Self::AngVel => &["Input_Rb3dAngVelX", "Input_Rb3dAngVelY", "Input_Rb3dAngVelZ"],
             Self::Half => &["Input_Col3dHalfX", "Input_Col3dHalfY", "Input_Col3dHalfZ"],
@@ -48,7 +47,7 @@ impl Field {
         }
     }
 
-    pub(crate) fn parse(id: &str) -> Option<(Self, usize)> { Self::ALL.into_iter().find_map(|field| field.ids().iter().position(|&candidate| candidate == id).map(|axis| (field, axis))) }
+    pub(crate) fn parse(id: &str) -> Option<(Self, usize)> { Self::ALL.into_iter().find_map(|f| f.ids().iter().position(|&c| c == id).map(|axis| (f, axis))) }
 
     pub(crate) fn validate(self, value: f32) -> Result<f32, &'static str> {
         if !value.is_finite() { return Err("Enter a finite number"); }
@@ -83,19 +82,16 @@ impl Field {
         let entity = entity?;
         let body = world.get::<RigidBody3D>(entity);
         if let Some(rb) = body {
-            let dynamic = rb.enabled && rb.kind == BodyKind::Dynamic;
-            let motion = rb.enabled && rb.kind != BodyKind::Fixed;
+            let (dynamic, motion) = (rb.enabled && rb.kind == BodyKind::Dynamic, rb.enabled && rb.kind != BodyKind::Fixed);
             match self {
-                Self::GravityScale => return scalar(rb.gravity_scale, dynamic),
-                Self::LinDamp => return scalar(rb.linear_damping, dynamic),
-                Self::AngDamp => return scalar(rb.angular_damping, dynamic),
-                Self::LinVel => return Some((rb.linear_velocity, [motion; 3])),
+                Self::GravityScale => return scalar(rb.gravity_scale, dynamic), Self::LinDamp => return scalar(rb.linear_damping, dynamic),
+                Self::AngDamp => return scalar(rb.angular_damping, dynamic), Self::LinVel => return Some((rb.linear_velocity, [motion; 3])),
                 Self::AngVel => return Some((rb.angular_velocity, rb.lock_rotation.map(|locked| motion && (dynamic || !locked)))),
                 _ => {}
             }
         }
         let col = world.get::<Collider3D>(entity)?;
-        let surface = world.get::<me_physics::ColliderMaterial3D>(entity).and_then(|binding| binding.effective());
+        let surface = world.get::<me_physics::ColliderMaterial3D>(entity).and_then(|b| b.effective());
         let contact = col.enabled && !col.is_sensor && surface.is_none();
         match (self, col.shape) {
             (Self::Half, ColliderShape3D::Cuboid { half_extents }) => Some((half_extents.to_array(), [col.enabled; 3])),
@@ -235,55 +231,44 @@ pub(crate) fn capsule(shape: ColliderShape3D) -> Option<(usize, f32, f32)> {
         _ => None,
     }
 }
-
 pub(super) fn capsule_shape(axis: usize, half_height: f32, radius: f32) -> ColliderShape3D {
-    match axis {
-        0 => ColliderShape3D::CapsuleX { half_height, radius },
-        1 => ColliderShape3D::CapsuleY { half_height, radius },
-        _ => ColliderShape3D::CapsuleZ { half_height, radius },
-    }
+    match axis { 0 => ColliderShape3D::CapsuleX { half_height, radius }, 1 => ColliderShape3D::CapsuleY { half_height, radius }, _ => ColliderShape3D::CapsuleZ { half_height, radius } }
 }
-
-pub(crate) fn shape_kind(shape: ColliderShape3D) -> usize {
-    match shape { ColliderShape3D::Cuboid { .. } => 0, ColliderShape3D::Ball { .. } => 1, _ => 2 }
-}
-pub(crate) fn default_shape(kind: usize) -> ColliderShape3D {
-    match kind { 0 => Collider3D::default().shape, 1 => ColliderShape3D::Ball { radius: 0.5 }, _ => capsule_shape(1, 0.5, 0.35) }
-}
+pub(crate) fn shape_kind(shape: ColliderShape3D) -> usize { match shape { ColliderShape3D::Cuboid { .. } => 0, ColliderShape3D::Ball { .. } => 1, _ => 2 } }
+pub(crate) fn default_shape(kind: usize) -> ColliderShape3D { match kind { 0 => Collider3D::default().shape, 1 => ColliderShape3D::Ball { radius: 0.5 }, _ => capsule_shape(1, 0.5, 0.35) } }
 pub(crate) fn creation_entries(playing: bool) -> impl Iterator<Item = MenuEntry> {
     CREATE.into_iter().map(move |(id, title, _)| item_ex(id, Some(ic::PACKAGE), title, if playing { "Read-only while playing" } else { "" }, !playing, false))
 }
-
 pub(crate) fn is_attachment(name: &str) -> bool { ADD.iter().any(|&(id, ..)| id == name) || super::joints::attachment(name).is_some() || crate::inspector_ragdoll_3d::is_attachment(name) }
+
+pub(super) fn toggle_fold(state: &mut EditorState, fold: &'static str) -> bool {
+    if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
+    true
+}
+fn add_hint(state: &EditorState, entity: Option<Entity>, present: bool, existing_msg: &'static str) -> &'static str {
+    if state.is_playing || state.is_paused { "Read-only while playing" } else if entity.is_none() { "Select an object" }
+    else if entity.is_some_and(|e| state.locked_entities.contains(&e.to_bits())) { "GameObject is locked" } else if present { existing_msg } else { "" }
+}
 
 pub(crate) fn component_menu(state: &EditorState, app: &App, entity: Option<Entity>) -> MenuEntry {
     let mut entries: Vec<_> = ADD.into_iter().enumerate().map(|(i, (id, icon, title))| {
-        let existing = entity.is_some_and(|entity| if i == 0 { app.world.get::<RigidBody3D>(entity).is_some() } else { app.world.get::<Collider3D>(entity).is_some() });
-        let hint = if entity.is_none() { "Select an object" } else if state.is_playing || state.is_paused { "Read-only while playing" }
-            else if entity.is_some_and(|e| state.locked_entities.contains(&e.to_bits())) { "GameObject is locked" }
-            else if existing && i == 0 { "Already added" } else if existing { "Already added · use Shape to change" } else { "" };
+        let existing = entity.is_some_and(|e| if i == 0 { app.world.get::<RigidBody3D>(e).is_some() } else { app.world.get::<Collider3D>(e).is_some() });
+        let hint = if entity.is_none() { "Select an object" } else { add_hint(state, entity, existing, if i == 0 { "Already added" } else { "Already added · use Shape to change" }) };
         item_ex(id, Some(icon), title, hint, hint.is_empty(), false)
     }).collect();
     entries.extend([
-        ("AddComp_FixedJoint3D", "Fixed Joint 3D"),
-        ("AddComp_HingeJoint3D", "Hinge Joint 3D"),
-        ("AddComp_DistanceJoint3D", "Distance Joint 3D"),
-        ("AddComp_SpringJoint3D", "Spring Joint 3D"),
-        ("AddComp_PrismaticJoint3D", "Prismatic Joint 3D"),
-        ("AddComp_ConfigurableJoint3D", "Configurable Joint 3D"),
+        ("AddComp_FixedJoint3D", "Fixed Joint 3D"), ("AddComp_HingeJoint3D", "Hinge Joint 3D"),
+        ("AddComp_DistanceJoint3D", "Distance Joint 3D"), ("AddComp_SpringJoint3D", "Spring Joint 3D"),
+        ("AddComp_PrismaticJoint3D", "Prismatic Joint 3D"), ("AddComp_ConfigurableJoint3D", "Configurable Joint 3D"),
     ].map(|(id, title)| {
-        let hint = if state.is_playing { "Read-only while playing" } else if let Some(entity) = entity {
-            if state.locked_entities.contains(&entity.to_bits()) { "GameObject is locked" }
-            else if super::joints::Joint::read(&app.world, entity, super::joints::attachment(id).unwrap()).is_some() { "Already added" } else { "" }
+        let hint = if state.is_playing { "Read-only while playing" } else if let Some(e) = entity {
+            if state.locked_entities.contains(&e.to_bits()) { "GameObject is locked" }
+            else if super::joints::Joint::read(&app.world, e, super::joints::attachment(id).unwrap()).is_some() { "Already added" } else { "" }
         } else { "Select an object" };
         item_ex(id, Some(ic::PACKAGE), title, hint, hint.is_empty(), false)
     }));
     entries.push(crate::inspector_actions::multi_components::entry(state, app, super::advanced::ADD, ic::PACKAGE, crate::state::CompKind::CharacterController3D));
-    let ragdoll_hint = if state.is_playing || state.is_paused { "Read-only while playing" }
-        else if entity.is_none() { "Select an object" }
-        else if entity.is_some_and(|e| state.locked_entities.contains(&e.to_bits())) { "GameObject is locked" }
-        else if entity.is_some_and(|e| app.world.get::<me_scene::Ragdoll3D>(e).is_some()) { "Already added" }
-        else { "" };
+    let ragdoll_hint = add_hint(state, entity, entity.is_some_and(|e| app.world.get::<me_scene::Ragdoll3D>(e).is_some()), "Already added");
     entries.push(item_ex("AddComp_Ragdoll3D", Some(ic::PACKAGE), "Ragdoll 3D", ragdoll_hint, ragdoll_hint.is_empty(), false));
     submenu("comp-physics3d", Some(ic::PACKAGE), "Physics", entries)
 }
@@ -329,7 +314,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     match name {
         "Fold_RigidBody" => { state.fold_rigidbody ^= true; return true; }
         "Fold_Collider" => { state.fold_collider ^= true; return true; }
-        "Fold_Phys3dSurface" => { if !state.canvas_fields_folded.remove("Fold_Phys3dSurface") { state.canvas_fields_folded.insert("Fold_Phys3dSurface"); } return true; }
+        "Fold_Phys3dSurface" => return toggle_fold(state, "Fold_Phys3dSurface"),
         _ => {}
     }
     super::settings::entity_command(name, state, app)

@@ -8,15 +8,7 @@ use winit::keyboard::KeyCode;
 pub(super) const MAX_MAGNITUDE: f64 = 1e12;
 
 #[derive(Clone, Copy)]
-enum Kind {
-    Name,
-    Active,
-    Coordinate,
-    Size,
-    Color,
-    Text,
-    FontSize,
-}
+enum Kind { Name, Active, Coordinate, Size, Color, Text, FontSize }
 
 impl Kind {
     fn optional(self) -> bool {
@@ -26,14 +18,9 @@ impl Kind {
     fn read(self, field: &str, value: &Value) -> Result<String, String> {
         match self {
             Self::Name | Self::Text => value.as_str().map(str::to_owned),
-            Self::Active => value.as_bool().map(|value| value.to_string()),
-            Self::Color => value
-                .as_str()
-                .filter(|hex| hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-                .map(str::to_ascii_uppercase),
-            Self::Coordinate | Self::Size | Self::FontSize => {
-                value.as_number().map(Number::to_string)
-            }
+            Self::Active => value.as_bool().map(|v| v.to_string()),
+            Self::Color => value.as_str().filter(|h| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_ascii_uppercase),
+            Self::Coordinate | Self::Size | Self::FontSize => value.as_number().map(Number::to_string),
         }
         .ok_or_else(|| format!("Invalid inspected value for {field}."))
     }
@@ -42,17 +29,12 @@ impl Kind {
         match self {
             Self::Name => {
                 if input.trim().is_empty() || input.contains(['/', '\r', '\n', '\0']) {
-                    return Err(
-                        "Node name must be nonempty and contain no slash, line break, or NUL."
-                            .into(),
-                    );
+                    return Err("Node name must be nonempty and contain no slash, line break, or NUL.".into());
                 }
                 Ok(json!(input))
             }
             Self::Text => {
-                if input.contains('\0') {
-                    return Err("Label text must not contain NUL.".into());
-                }
+                if input.contains('\0') { return Err("Label text must not contain NUL.".into()); }
                 Ok(json!(input))
             }
             Self::Active => match input {
@@ -66,31 +48,18 @@ impl Kind {
                     return Err("Color must contain six or eight hexadecimal digits, with an optional # prefix.".into());
                 }
                 let mut color = hex.to_ascii_uppercase();
-                if color.len() == 6 {
-                    // Inspection always supplies an eight-digit RRGGBBAA value.
-                    color.push_str(&original[6..]);
-                }
+                // Inspection always supplies an eight-digit RRGGBBAA value.
+                if color.len() == 6 { color.push_str(&original[6..]); }
                 Ok(json!(color))
             }
             Self::Coordinate | Self::Size | Self::FontSize => {
-                let value: f64 = input
-                    .trim()
-                    .parse()
-                    .map_err(|_| format!("{field} must be a number."))?;
+                let value: f64 = input.trim().parse().map_err(|_| format!("{field} must be a number."))?;
                 if !value.is_finite() || value.abs() > MAX_MAGNITUDE {
-                    return Err(format!(
-                        "{field} must be finite with magnitude at most {MAX_MAGNITUDE}."
-                    ));
+                    return Err(format!("{field} must be finite with magnitude at most {MAX_MAGNITUDE}."));
                 }
-                if matches!(self, Self::Size) && value < 0.0 {
-                    return Err(format!("{field} must be nonnegative."));
-                }
-                if matches!(self, Self::FontSize) && value <= 0.0 {
-                    return Err("Font size must be positive.".into());
-                }
-                Number::from_f64(value)
-                    .map(Value::Number)
-                    .ok_or_else(|| format!("{field} must be finite."))
+                if matches!(self, Self::Size) && value < 0.0 { return Err(format!("{field} must be nonnegative.")); }
+                if matches!(self, Self::FontSize) && value <= 0.0 { return Err("Font size must be positive.".into()); }
+                Number::from_f64(value).map(Value::Number).ok_or_else(|| format!("{field} must be finite."))
             }
         }
     }
@@ -137,128 +106,74 @@ pub(in crate::external_project_ui) struct Form {
 
 impl Form {
     pub fn from_inspection(value: &Value) -> Result<Self, String> {
-        let required_string = |value: &Value, name: &str| {
-            value[name]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
+        let required_string = |v: &Value, name: &str| {
+            v[name].as_str().filter(|s| !s.is_empty()).map(str::to_owned)
                 .ok_or_else(|| format!("Missing or invalid Creator inspection {name}."))
         };
         let path = required_string(value, "path")?;
         let precondition = required_string(value, "precondition")?;
-        let node = value
-            .get("node")
-            .filter(|node| node.is_object())
-            .ok_or("Missing Creator inspection node.")?;
+        let node = value.get("node").filter(|n| n.is_object()).ok_or("Missing Creator inspection node.")?;
         let uuid = required_string(node, "uuid")?;
-        let file_id = value["fileId"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned);
+        let file_id = value["fileId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned);
 
         let mut fields = Vec::new();
         for &(key, property, axis, kind) in FIELDS {
-            let mut inspected = node.get(property).filter(|value| !value.is_null());
+            let mut inspected = node.get(property).filter(|v| !v.is_null());
             if let Some(axis) = axis {
                 // Creator omits unsupported vector properties entirely. A
                 // present transform or anchor must have all its components.
-                let Some(vector) = inspected else {
-                    continue;
-                };
-                if !vector.is_object() {
-                    return Err(format!("Invalid inspected value for {property}."));
-                }
+                let Some(vector) = inspected else { continue; };
+                if !vector.is_object() { return Err(format!("Invalid inspected value for {property}.")); }
                 inspected = vector.get(axis);
             }
-            let Some(inspected) = inspected.filter(|value| !value.is_null()) else {
-                if kind.optional() {
-                    continue;
-                }
+            let Some(inspected) = inspected.filter(|v| !v.is_null()) else {
+                if kind.optional() { continue; }
                 return Err(format!("Missing inspected value for {key}."));
             };
             let original = kind.read(key, inspected)?;
-            fields.push(Field {
-                key,
-                property,
-                axis,
-                kind,
-                current: original.clone(),
-                original,
-            });
+            fields.push(Field { key, property, axis, kind, current: original.clone(), original });
         }
-        Ok(Self {
-            path,
-            uuid,
-            file_id,
-            precondition,
-            fields,
-        })
+        Ok(Self { path, uuid, file_id, precondition, fields })
     }
 
     pub fn value(&self, key: &str) -> Option<&str> {
-        self.fields
-            .iter()
-            .find(|field| field.key == key)
-            .map(|field| field.current.as_str())
+        self.fields.iter().find(|f| f.key == key).map(|f| f.current.as_str())
     }
 
     pub fn color_preview(&self) -> Option<u32> {
-        let field = self.fields.iter().find(|field| field.key == "color")?;
-        let rgba = field
-            .kind
-            .parse("color", &field.current, &field.original)
-            .ok()?;
+        let field = self.fields.iter().find(|f| f.key == "color")?;
+        let rgba = field.kind.parse("color", &field.current, &field.original).ok()?;
         u32::from_str_radix(rgba.as_str()?, 16).ok()
     }
 
     pub fn set(&mut self, key: &str, value: String) {
-        if let Some(field) = self.fields.iter_mut().find(|field| field.key == key) {
-            field.current = value;
-        }
+        if let Some(field) = self.fields.iter_mut().find(|f| f.key == key) { field.current = value; }
     }
 
-    pub fn dirty(&self) -> bool {
-        self.fields
-            .iter()
-            .any(|field| field.current != field.original)
-    }
+    pub fn dirty(&self) -> bool { self.fields.iter().any(|f| f.current != f.original) }
 
     pub fn revert(&mut self) {
-        for field in &mut self.fields {
-            field.current.clone_from(&field.original);
-        }
+        for field in &mut self.fields { field.current.clone_from(&field.original); }
     }
 
     pub fn patch(&self) -> Result<Value, String> {
         let mut edits = json!({});
-        for field in self
-            .fields
-            .iter()
-            .filter(|field| field.current != field.original)
-        {
-            let label = field.key.replace('_', " ");
-            let edited = field.kind.parse(&label, &field.current, &field.original)?;
-            if let Some(axis) = field.axis {
-                edits[field.property][axis] = edited;
-            } else {
-                edits[field.property] = edited;
-            }
+        for field in self.fields.iter().filter(|f| f.current != f.original) {
+            let edited = field.kind.parse(&field.key.replace('_', " "), &field.current, &field.original)?;
+            if let Some(axis) = field.axis { edits[field.property][axis] = edited; }
+            else { edits[field.property] = edited; }
         }
         Ok(edits)
     }
 }
 
 #[derive(Default)]
-pub(in crate::external_project_ui) struct Caret {
-    edit: TextEdit,
-}
+pub(in crate::external_project_ui) struct Caret { edit: TextEdit }
 
 impl Caret {
     pub fn reset(&mut self, value: &str, select_all: bool) {
         self.edit = TextEdit::new(value.chars().count());
-        if select_all {
-            self.edit.select_all(value);
-        }
+        if select_all { self.edit.select_all(value); }
     }
 
     pub fn insert(&mut self, value: &mut String, text: &str) {
@@ -277,29 +192,19 @@ impl Caret {
             KeyCode::ArrowRight => self.edit.move_caret(value, TextMove::Right, shift),
             KeyCode::Home => self.edit.move_to(value, 0, shift),
             KeyCode::End => self.edit.move_to(value, value.chars().count(), shift),
-            KeyCode::Backspace | KeyCode::Delete => {
-                self.edit
-                    .delete(value, code == KeyCode::Backspace, Default::default());
-            }
+            KeyCode::Backspace | KeyCode::Delete => { self.edit.delete(value, code == KeyCode::Backspace, Default::default()); }
             _ => return false,
         }
         true
     }
 
     fn selection_bytes(&self, value: &str) -> Range<usize> {
-        let selection = self.edit.selection();
-        let byte_at = |index| {
-            value
-                .char_indices()
-                .nth(index)
-                .map_or(value.len(), |(byte, _)| byte)
-        };
-        byte_at(selection.start)..byte_at(selection.end)
+        let s = self.edit.selection();
+        let byte_at = |i| value.char_indices().nth(i).map_or(value.len(), |(b, _)| b);
+        byte_at(s.start)..byte_at(s.end)
     }
 
-    pub fn selected<'a>(&self, value: &'a str) -> &'a str {
-        &value[self.selection_bytes(value)]
-    }
+    pub fn selected<'a>(&self, value: &'a str) -> &'a str { &value[self.selection_bytes(value)] }
 
     // Return the UTF-8 boundary following the active edge. A literal "|" or
     // bracket in the text must not be confused with a cursor marker.
@@ -308,26 +213,17 @@ impl Caret {
         let prefix = &value[..selection.start];
         let suffix = &value[selection.end..];
         if !preedit.is_empty() {
-            (
-                format!("{prefix}[{preedit}]|{suffix}"),
-                prefix.len() + preedit.len() + 3,
-            )
+            (format!("{prefix}[{preedit}]|{suffix}"), prefix.len() + preedit.len() + 3)
         } else if selection.is_empty() {
             (format!("{prefix}|{suffix}"), prefix.len() + 1)
         } else {
-            let active = if self.edit.caret() == self.edit.selection().start {
-                prefix.len() + 1
-            } else {
-                selection.end + 2
-            };
+            let active = if self.edit.caret() == self.edit.selection().start { prefix.len() + 1 } else { selection.end + 2 };
             (format!("{prefix}[{}]{suffix}", &value[selection]), active)
         }
     }
 
     #[cfg(test)]
-    fn display(&self, value: &str, preedit: &str) -> String {
-        self.marked_text(value, preedit).0
-    }
+    fn display(&self, value: &str, preedit: &str) -> String { self.marked_text(value, preedit).0 }
 }
 
 #[cfg(test)]
@@ -377,51 +273,34 @@ mod tests {
     fn reads_node_identity_and_preserves_unedited_numeric_precision() {
         let inspection = inspection();
         let form = Form::from_inspection(&inspection).unwrap();
-        assert_eq!(form.path, "assets/Scenes/Main.scene");
-        assert_eq!(form.uuid, "node-id");
-        assert_eq!(form.file_id, None);
-        assert_eq!(form.precondition, "inspection-id");
-        assert_eq!(form.value("name"), Some("Title"));
-        assert_eq!(form.value("active"), Some("true"));
-        assert_eq!(form.value("text"), Some("Hello\nworld"));
-        let expected = inspection["node"]["position"]["x"].to_string();
-        assert_eq!(form.value("pos_x"), Some(expected.as_str()));
-        let expected = inspection["node"]["scale"]["y"].to_string();
-        assert_eq!(form.value("scale_y"), Some(expected.as_str()));
+        assert_eq!((form.path.as_str(), form.uuid.as_str(), form.file_id.as_deref(), form.precondition.as_str()),
+            ("assets/Scenes/Main.scene", "node-id", None, "inspection-id"));
+        assert_eq!((form.value("name"), form.value("active"), form.value("text")),
+            (Some("Title"), Some("true"), Some("Hello\nworld")));
+        assert_eq!(form.value("pos_x"), Some(inspection["node"]["position"]["x"].to_string().as_str()));
+        assert_eq!(form.value("scale_y"), Some(inspection["node"]["scale"]["y"].to_string().as_str()));
         assert!(!form.dirty());
         assert_eq!(form.patch().unwrap(), json!({}));
         let mut prefab = inspection;
         prefab["fileId"] = json!("prefab-file-id");
-        assert_eq!(
-            Form::from_inspection(&prefab).unwrap().file_id.as_deref(),
-            Some("prefab-file-id")
-        );
+        assert_eq!(Form::from_inspection(&prefab).unwrap().file_id.as_deref(), Some("prefab-file-id"));
     }
 
     #[test]
     fn patches_only_edited_properties_and_axes_and_reverts() {
         let mut form = Form::from_inspection(&inspection()).unwrap();
         for (key, value) in [
-            ("name", "New Title"),
-            ("active", "false"),
-            ("pos_y", "-7.25"),
-            ("scale_z", "0"),
-            ("width", "640"),
-            ("height", "0"),
-            ("text", ""),
-            ("font_size", "18.5"),
+            ("name", "New Title"), ("active", "false"), ("pos_y", "-7.25"), ("scale_z", "0"),
+            ("width", "640"), ("height", "0"), ("text", ""), ("font_size", "18.5"),
         ] {
             form.set(key, value.into());
         }
         assert!(form.dirty());
-        assert_eq!(
-            form.patch().unwrap(),
-            json!({
-                "name": "New Title", "active": false,
-                "position": {"y": -7.25}, "scale": {"z": 0.0},
-                "size": {"width": 640.0, "height": 0.0}, "text": "", "fontSize": 18.5,
-            })
-        );
+        assert_eq!(form.patch().unwrap(), json!({
+            "name": "New Title", "active": false,
+            "position": {"y": -7.25}, "scale": {"z": 0.0},
+            "size": {"width": 640.0, "height": 0.0}, "text": "", "fontSize": 18.5,
+        }));
         form.set("text", "多行\nLabel\r\n text".into());
         assert_eq!(form.patch().unwrap()["text"], "多行\nLabel\r\n text");
         form.revert();
@@ -434,26 +313,10 @@ mod tests {
     fn omitted_optional_properties_cannot_be_edited() {
         let mut inspection = inspection();
         let node = inspection["node"].as_object_mut().unwrap();
-        node.remove("size");
-        node.remove("text");
-        node.remove("rotation");
-        node.remove("anchor");
-        node.remove("color");
+        for k in ["size", "text", "rotation", "anchor", "color"] { node.remove(k); }
         node.insert("fontSize".into(), Value::Null);
         let mut form = Form::from_inspection(&inspection).unwrap();
-        for key in [
-            "width",
-            "height",
-            "text",
-            "font_size",
-            "rot_x",
-            "rot_y",
-            "rot_z",
-            "anchor_x",
-            "anchor_y",
-            "color",
-            "unknown",
-        ] {
+        for key in ["width", "height", "text", "font_size", "rot_x", "rot_y", "rot_z", "anchor_x", "anchor_y", "color", "unknown"] {
             assert_eq!(form.value(key), None);
             form.set(key, "5".into());
         }
@@ -466,10 +329,7 @@ mod tests {
         let mut inspection = inspection();
         inspection["node"] = json!({"uuid": "root", "name": "Scene", "active": true});
         let mut form = Form::from_inspection(&inspection).unwrap();
-        for key in [
-            "pos_x", "pos_y", "pos_z", "rot_x", "rot_y", "rot_z", "scale_x", "scale_y", "scale_z",
-            "anchor_x", "anchor_y", "color",
-        ] {
+        for key in ["pos_x", "pos_y", "pos_z", "rot_x", "rot_y", "rot_z", "scale_x", "scale_y", "scale_z", "anchor_x", "anchor_y", "color"] {
             assert_eq!(form.value(key), None);
             form.set(key, "100".into());
         }
@@ -482,28 +342,12 @@ mod tests {
     fn invalid_input_cannot_be_patched() {
         let mut form = Form::from_inspection(&inspection()).unwrap();
         for (key, value) in [
-            ("name", "  "),
-            ("name", "node/name"),
-            ("name", "node\r\nname"),
-            ("name", "node\0name"),
-            ("active", "1"),
-            ("pos_x", "not a number"),
-            ("pos_x", "NaN"),
-            ("pos_x", "inf"),
-            ("pos_x", "-1e20"),
-            ("scale_x", "1e20"),
-            ("rot_x", "inf"),
-            ("anchor_x", "NaN"),
-            ("color", ""),
-            ("color", "0xABCDEF"),
-            ("color", "##ABCDEF"),
-            ("color", "#ABCDEF0"),
-            ("color", "ABCZEF"),
-            ("color", "ABCDEF7F "),
-            ("color", "＃ＡＢＣＤＥＦ"),
-            ("width", "-1"),
-            ("font_size", "0"),
-            ("text", "abc\0def"),
+            ("name", "  "), ("name", "node/name"), ("name", "node\r\nname"), ("name", "node\0name"),
+            ("active", "1"), ("pos_x", "not a number"), ("pos_x", "NaN"), ("pos_x", "inf"), ("pos_x", "-1e20"),
+            ("scale_x", "1e20"), ("rot_x", "inf"), ("anchor_x", "NaN"),
+            ("color", ""), ("color", "0xABCDEF"), ("color", "##ABCDEF"), ("color", "#ABCDEF0"),
+            ("color", "ABCZEF"), ("color", "ABCDEF7F "), ("color", "＃ＡＢＣＤＥＦ"),
+            ("width", "-1"), ("font_size", "0"), ("text", "abc\0def"),
         ] {
             form.set(key, value.into());
             assert!(form.dirty());
@@ -514,33 +358,20 @@ mod tests {
 
     #[test]
     fn rejects_incomplete_or_malformed_inspections() {
-        let mut value = inspection();
-        value["precondition"] = Value::Null;
-        assert!(Form::from_inspection(&value).is_err());
-
-        let mut value = inspection();
-        value["node"]["active"] = json!("true");
-        assert!(Form::from_inspection(&value).is_err());
-
-        let mut value = inspection();
-        value["node"]["scale"].as_object_mut().unwrap().remove("z");
-        assert!(Form::from_inspection(&value).is_err());
-
-        let mut value = inspection();
-        value["node"]["position"]["y"] = Value::Null;
-        assert!(Form::from_inspection(&value).is_err());
-
-        let mut value = inspection();
-        value["node"]["rotation"]["z"] = Value::Null;
-        assert!(Form::from_inspection(&value).is_err());
-
-        let mut value = inspection();
-        value["node"]["anchor"].as_object_mut().unwrap().remove("y");
-        assert!(Form::from_inspection(&value).is_err());
-
-        let mut value = inspection();
-        value["node"]["color"] = json!("ABCDEF");
-        assert!(Form::from_inspection(&value).is_err());
+        let cases: &[fn(&mut Value)] = &[
+            |v| v["precondition"] = Value::Null,
+            |v| v["node"]["active"] = json!("true"),
+            |v| { v["node"]["scale"].as_object_mut().unwrap().remove("z"); },
+            |v| v["node"]["position"]["y"] = Value::Null,
+            |v| v["node"]["rotation"]["z"] = Value::Null,
+            |v| { v["node"]["anchor"].as_object_mut().unwrap().remove("y"); },
+            |v| v["node"]["color"] = json!("ABCDEF"),
+        ];
+        for mutate in cases {
+            let mut value = inspection();
+            mutate(&mut value);
+            assert!(Form::from_inspection(&value).is_err());
+        }
     }
 
     #[test]
@@ -549,16 +380,11 @@ mod tests {
         let mut form = Form::from_inspection(&inspection).unwrap();
         let rotation = inspection["node"]["rotation"]["x"].to_string();
         let anchor = inspection["node"]["anchor"]["y"].to_string();
-        assert_eq!(form.value("rot_x"), Some(rotation.as_str()));
-        assert_eq!(form.value("anchor_y"), Some(anchor.as_str()));
+        assert_eq!((form.value("rot_x"), form.value("anchor_y")), (Some(rotation.as_str()), Some(anchor.as_str())));
         form.set("rot_z", "-45.125".into());
         form.set("anchor_x", "1.25".into());
-        assert_eq!(
-            form.patch().unwrap(),
-            json!({"rotation": {"z": -45.125}, "anchor": {"x": 1.25}})
-        );
-        assert_eq!(form.value("rot_x"), Some(rotation.as_str()));
-        assert_eq!(form.value("anchor_y"), Some(anchor.as_str()));
+        assert_eq!(form.patch().unwrap(), json!({"rotation": {"z": -45.125}, "anchor": {"x": 1.25}}));
+        assert_eq!((form.value("rot_x"), form.value("anchor_y")), (Some(rotation.as_str()), Some(anchor.as_str())));
         form.revert();
         assert!(!form.dirty());
     }
@@ -568,11 +394,8 @@ mod tests {
         let mut form = Form::from_inspection(&inspection()).unwrap();
         assert_eq!(form.value("color"), Some("ABCDEF7F"));
         for (input, expected) in [
-            ("#fF0000", "FF00007F"),
-            ("c0ffee", "C0FFEE7F"),
-            ("#fF000020", "FF000020"),
-            ("00aaff00", "00AAFF00"),
-            ("a1b2c3", "A1B2C37F"),
+            ("#fF0000", "FF00007F"), ("c0ffee", "C0FFEE7F"), ("#fF000020", "FF000020"),
+            ("00aaff00", "00AAFF00"), ("a1b2c3", "A1B2C37F"),
         ] {
             form.set("color", input.into());
             assert_eq!(form.patch().unwrap(), json!({"color": expected}));
@@ -595,10 +418,7 @@ mod tests {
             caret.insert(&mut value, preedit);
             form.set(key, value);
         }
-        assert_eq!(
-            form.patch().unwrap(),
-            json!({"rotation": {"y": -90.0}, "anchor": {"y": 0.75}, "color": "FF00FF7F"})
-        );
+        assert_eq!(form.patch().unwrap(), json!({"rotation": {"y": -90.0}, "anchor": {"y": 0.75}, "color": "FF00FF7F"}));
     }
 
     #[test]

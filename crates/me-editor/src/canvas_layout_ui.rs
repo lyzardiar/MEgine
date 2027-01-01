@@ -41,9 +41,7 @@ fn compact(tree: &mut UiTree, body: UiNodeId) -> bool {
 }
 
 fn row(tree: &mut UiTree, body: UiNodeId, id: &str) -> UiNodeId {
-    let row = kit::row(tree, id, 24.0, 4.0, [0.0; 2]);
-    tree.add_child(body, row);
-    row
+    kit::row_in(tree, body, id, 24.0, 4.0, [0.0; 2])
 }
 
 fn property(tree: &mut UiTree, body: UiNodeId, id: &str, title: &str) -> UiNodeId {

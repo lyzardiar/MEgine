@@ -171,14 +171,11 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, mods: Modi
 }
 
 fn row(tree: &mut UiTree, pane: UiNodeId, id: &str, height: f32) -> UiNodeId {
-    let row = kit::row(tree, id, height, 6.0, [0.0; 2]);
-    tree.add_child(pane, row);
-    row
+    kit::row_in(tree, pane, id, height, 6.0, [0.0; 2])
 }
 
 fn button(tree: &mut UiTree, row: UiNodeId, state: &EditorState, id: &str, label: &str) {
-    let node = kit::text_btn(tree, state, id, None, label, false, 24.0, true, false, pk::TEXT);
-    tree.add_child(row, node);
+    kit::text_btn_in(tree, state, row, id, None, label, false, 24.0, true, false, pk::TEXT);
 }
 
 pub(crate) fn build(tree: &mut UiTree, pane: UiNodeId, state: &EditorState) {

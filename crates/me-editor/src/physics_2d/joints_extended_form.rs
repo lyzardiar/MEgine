@@ -83,24 +83,16 @@ pub(super) fn telemetry_text(physics: Option<&PhysicsWorld2D>, owner: Entity, ki
     let Some(p) = physics else { return "Inactive".into(); };
     match kind {
         JointKind2D::Fixed if p.fixed_joint_handle(owner).is_some() => "Active".into(),
-        JointKind2D::Hinge if p.hinge_joint_handle(owner).is_some() => {
-            let angle = p.hinge_angle_deg(owner).unwrap_or_default();
-            let speed = p.hinge_angular_speed_deg(owner).unwrap_or_default();
-            format!("Angle: {angle:.1}° · Speed: {speed:.1}°/s · Active")
-        }
-        JointKind2D::Distance if p.distance_joint_handle(owner).is_some() => {
-            let d = p.joint_distance(owner, kind).unwrap_or_default();
-            format!("Distance: {d:.2} m · Active")
-        }
-        JointKind2D::Spring if p.spring_joint_handle(owner).is_some() => {
-            let d = p.joint_distance(owner, kind).unwrap_or_default();
-            format!("Distance: {d:.2} m · Active")
-        }
-        JointKind2D::Prismatic if p.prismatic_joint_handle(owner).is_some() => {
-            let pos = p.prismatic_position(owner).unwrap_or_default();
-            let speed = p.prismatic_speed(owner).unwrap_or_default();
-            format!("Pos: {pos:.2} m · Speed: {speed:.2} m/s · Active")
-        }
+        JointKind2D::Hinge if p.hinge_joint_handle(owner).is_some() => format!(
+            "Angle: {:.1}° · Speed: {:.1}°/s · Active",
+            p.hinge_angle_deg(owner).unwrap_or_default(), p.hinge_angular_speed_deg(owner).unwrap_or_default()
+        ),
+        JointKind2D::Distance if p.distance_joint_handle(owner).is_some() => format!("Distance: {:.2} m · Active", p.joint_distance(owner, kind).unwrap_or_default()),
+        JointKind2D::Spring if p.spring_joint_handle(owner).is_some() => format!("Distance: {:.2} m · Active", p.joint_distance(owner, kind).unwrap_or_default()),
+        JointKind2D::Prismatic if p.prismatic_joint_handle(owner).is_some() => format!(
+            "Pos: {:.2} m · Speed: {:.2} m/s · Active",
+            p.prismatic_position(owner).unwrap_or_default(), p.prismatic_speed(owner).unwrap_or_default()
+        ),
         _ => "Inactive".into(),
     }
 }

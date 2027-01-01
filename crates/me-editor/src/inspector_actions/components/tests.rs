@@ -1,5 +1,5 @@
 use super::*;
-use crate::{control_actions::handle_unity_command, state::OpenMenu};
+use crate::{control_actions::handle_unity_command, menu_engine::MenuEntry, state::OpenMenu};
 use me_ecs::SceneRecordId;
 use me_render::{CameraStackOverlay2D, RuntimeEntityBinding};
 use me_scene::{CameraTargetTexture, TransactionLog};

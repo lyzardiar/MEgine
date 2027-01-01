@@ -1,7 +1,7 @@
 //! Hierarchical `SubStateMachine3D` editor UI, breadcrumb navigation, and graph authoring
 //! for both the Base Layer (`AnimatorController`) and per-layer `layers_3d[i]`.
 
-use crate::{inspector_anim2d as doc, kit, state::{EditorState, FocusPanel, FocusedInput}, theme_ext::{hex, pk, with_alpha}, tool_state::AnimatorSelection};
+use crate::{inspector_anim2d as doc, kit, state::{EditorState, FocusPanel}, theme_ext::{hex, pk, with_alpha}, tool_state::AnimatorSelection};
 use me_anim::controller::{GraphEdge3D, GraphEntry3D, GraphGroup3D, GraphId3D, GraphScope3D, GraphSource3D, GraphTarget3D, SubStateMachine3D};
 use me_anim::{AnimatorController, AnimatorLayer3D, AnimatorParam, AnimatorParamValue, AnimatorStateNode, ConditionOp, ParamCondition};
 use me_app::App;
@@ -128,12 +128,7 @@ fn apply_layer<R>(ctrl: &mut AnimatorController, idx: Option<usize>, base: impl 
         Some(i) => { let p = ctrl.parameters.clone(); layer(ctrl.layers_3d.get_mut(i).ok_or("Selected 3D layer no longer exists")?, &p) }
     }
 }
-fn start_draft(state: &mut EditorState, field: &str, value: String) {
-    state.numeric_field = Some(field.to_owned());
-    state.numeric_draft = value;
-    state.focused_input = FocusedInput::InspectorCanvas;
-    state.ime_preedit.clear();
-}
+use super::animator_layers_3d::start_field_draft as start_draft;
 
 pub(crate) fn build_toolbar(tree: &mut UiTree, state: &EditorState, bar: UiNodeId, ctrl: &AnimatorController) {
     if state.animator2d.active.is_some() || ctrl.incompatible_3d_extension().is_some() { return; }

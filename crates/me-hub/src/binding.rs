@@ -123,7 +123,10 @@ fn draft(catalog: &Catalog, root: &Path, install: Option<&Path>) -> Result<(Draf
     }
     let from = match matches.len() {
         0 => return Err(ProjectError::at("EngineUnavailable", root, "the current engine must be installed and registered")),
-        1 => matches.pop().unwrap(),
+        1 => match matches.pop() {
+            Some(item) => item,
+            None => return Err(ProjectError::at("EngineUnavailable", root, "the current engine must be installed and registered")),
+        },
         _ => matches.into_iter().find(|item| entry.engine.as_ref().is_some_and(|preferred| same_directory(&item.install.root, preferred)))
             .ok_or_else(|| ProjectError::at("SelectEngine", root, "choose the current installation before switching"))?,
     };

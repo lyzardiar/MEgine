@@ -44,27 +44,21 @@ const CAPTURE_PROFILER_TAIL_FRAMES: usize = 60;
 #[path = "headless_canvas_layout_flush.rs"]
 mod headless_canvas_layout_flush;
 
+fn exit_verifier<E: std::fmt::Display>(result: Option<Result<(), E>>) -> bool {
+    let Some(result) = result else { return false };
+    if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
+    true
+}
+
 pub(crate) fn run_physics_verifier(args: &[std::ffi::OsString]) -> bool {
-    if let Some(result) = crate::headless_area_force_2d::run_if_requested(args).map(|result| result.map_err(|error| format!("Area Directional Force 2D verification failed: {error}")))
-        .or_else(|| crate::headless_buoyancy_effector_2d::run_if_requested(args).map(|result| result.map_err(|error| format!("Buoyancy Effector 2D verification failed: {error}"))))
-        .or_else(|| crate::headless_relative_joint_2d::run_if_requested(args).map(|result| result.map_err(|error| format!("Relative Joint 2D verification failed: {error}"))))
-        .or_else(|| crate::headless_constant_force_2d::run_effectors_if_requested(args)) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return true;
-    }
-    if let Some(result) = me_scene::box_cast_2d_probe::run_if_requested(args, crate::headless_box_cast_2d::run) {
-        if let Err(error) = result { eprintln!("Box Cast 2D verification failed: {error}"); std::process::exit(1); }
-        return true;
-    }
-    if let Some(result) = crate::headless_physics_queries_2d::run_if_requested(args) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return true;
-    }
-    if let Some(result) = crate::headless_physics_read_2d::run_if_requested(args) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return true;
-    }
-    false
+    let res = crate::headless_area_force_2d::run_if_requested(args).map(|r| r.map_err(|e| format!("Area Directional Force 2D verification failed: {e}")))
+        .or_else(|| crate::headless_buoyancy_effector_2d::run_if_requested(args).map(|r| r.map_err(|e| format!("Buoyancy Effector 2D verification failed: {e}"))))
+        .or_else(|| crate::headless_relative_joint_2d::run_if_requested(args).map(|r| r.map_err(|e| format!("Relative Joint 2D verification failed: {e}"))))
+        .or_else(|| crate::headless_constant_force_2d::run_effectors_if_requested(args))
+        .or_else(|| me_scene::box_cast_2d_probe::run_if_requested(args, crate::headless_box_cast_2d::run).map(|r| r.map_err(|e| format!("Box Cast 2D verification failed: {e}"))))
+        .or_else(|| crate::headless_physics_queries_2d::run_if_requested(args))
+        .or_else(|| crate::headless_physics_read_2d::run_if_requested(args));
+    exit_verifier(res)
 }
 
 pub(crate) fn run_early_verifier(args: &[std::ffi::OsString]) -> bool {
@@ -75,25 +69,18 @@ pub(crate) fn run_early_verifier(args: &[std::ffi::OsString]) -> bool {
     }
     #[cfg(feature = "canvas-layout-replay")]
     if let Some(path) = me_ui_bridge::canvas_layout_flush_replay::output_arg(args) {
-        if let Err(error) = path.map_err(str::to_owned).and_then(headless_canvas_layout_flush::run) {
-            eprintln!("CanvasLayoutFlushVerificationFailed: {error}");
-            std::process::exit(1);
-        }
-        return true;
+        return exit_verifier(Some(path.map_err(str::to_owned).and_then(headless_canvas_layout_flush::run).map_err(|e| format!("CanvasLayoutFlushVerificationFailed: {e}"))));
     }
-    if let Some(result) = chat::run_if_requested(args).map(|result| result.map_err(|error| format!("ChatVerificationFailed: {error}")))
-        .or_else(|| code_workspace::run_if_requested(args).map(|result| result.map_err(|error| format!("CodeWorkspaceVerificationFailed: {error}"))))
-        .or_else(|| inspector_number::run_if_requested(args).map(|result| result.map_err(|error| format!("InspectorNumberVerificationFailed: {error}"))))
-        .or_else(|| probe_bake::run_if_requested(args).map(|result| result.map_err(|error| format!("ReflectionProbeVerificationFailed: {error}"))))
-        .or_else(|| material_graph::run_if_requested(args).map(|result| result.map_err(|error| format!("MaterialGraphVerificationFailed: {error}"))))
-        .or_else(|| terrain::run_if_requested(args).map(|result| result.map_err(|error| format!("TerrainVerificationFailed: {error}"))))
-        .or_else(|| crate::headless_particles_2d_script_emit::run_if_requested(args).map(|result| result.map_err(|error| format!("ParticleScriptEmit2DVerificationFailed: {error}"))))
-        .or_else(|| crate::play_scene_switch::verify_additive::run_if_requested(args).map(|result| result.map_err(|error| format!("AdditiveSceneVerificationFailed: {error}"))))
-        .or_else(|| crate::play_scene_switch::run_if_requested(args).map(|result| result.map_err(|error| format!("ProjectSceneListVerificationFailed: {error}")))) {
-        if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
-        return true;
-    }
-    false
+    let res = chat::run_if_requested(args).map(|r| r.map_err(|e| format!("ChatVerificationFailed: {e}")))
+        .or_else(|| code_workspace::run_if_requested(args).map(|r| r.map_err(|e| format!("CodeWorkspaceVerificationFailed: {e}"))))
+        .or_else(|| inspector_number::run_if_requested(args).map(|r| r.map_err(|e| format!("InspectorNumberVerificationFailed: {e}"))))
+        .or_else(|| probe_bake::run_if_requested(args).map(|r| r.map_err(|e| format!("ReflectionProbeVerificationFailed: {e}"))))
+        .or_else(|| material_graph::run_if_requested(args).map(|r| r.map_err(|e| format!("MaterialGraphVerificationFailed: {e}"))))
+        .or_else(|| terrain::run_if_requested(args).map(|r| r.map_err(|e| format!("TerrainVerificationFailed: {e}"))))
+        .or_else(|| crate::headless_particles_2d_script_emit::run_if_requested(args).map(|r| r.map_err(|e| format!("ParticleScriptEmit2DVerificationFailed: {e}"))))
+        .or_else(|| crate::play_scene_switch::verify_additive::run_if_requested(args).map(|r| r.map_err(|e| format!("AdditiveSceneVerificationFailed: {e}"))))
+        .or_else(|| crate::play_scene_switch::run_if_requested(args).map(|r| r.map_err(|e| format!("ProjectSceneListVerificationFailed: {e}"))));
+    exit_verifier(res)
 }
 
 fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {

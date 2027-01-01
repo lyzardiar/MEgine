@@ -25,17 +25,14 @@ impl Form<'_> {
         let padding = tree.get(parent).and_then(|node| node.style.pad).map_or(0.0, |[left, _, right, _]| left + right);
         let width = self.width - (padding + 2.0).max(22.0);
         let line_id = |index| if index == 0 && (id.starts_with("P2Relative") || id.ends_with("::lbl")) { id.to_owned() } else { format!("{id}::{index}") };
-        let mut line = String::new();
-        let mut index = 0;
-        for word in text.split_whitespace() {
-            let next = if line.is_empty() { word.into() } else { format!("{line} {word}") };
-            if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > width {
+        let lines = kit::wrap_lines(text, width, 11.0, FontKind::Sans);
+        if lines.is_empty() {
+            label(tree, parent, &line_id(0), "", color);
+        } else {
+            for (index, line) in lines.into_iter().enumerate() {
                 label(tree, parent, &line_id(index), &line, color);
-                index += 1;
-                line = word.into();
-            } else { line = next; }
+            }
         }
-        label(tree, parent, &line_id(index), &line, color);
     }
 
     pub(super) fn section(&self, tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
@@ -349,18 +346,22 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     }
 }
 
+fn action_btn(tree: &mut UiTree, state: &EditorState, id: &str, title: &str, height: f32, active: bool, enabled: bool) -> UiNodeId {
+    let btn_id = if enabled { id.to_owned() } else { format!("{id}::readonly") };
+    let btn = kit::text_btn(tree, state, &btn_id, None, title, false, height, true, active, if enabled { pk::TEXT } else { pk::MUTED });
+    if !enabled {
+        let style = tree.get(btn).unwrap().style;
+        tree.set_style(btn, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
+    }
+    btn
+}
+
 fn build_sprite_outline(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity, replacing: bool) {
     let Some(sprite) = form.app.world.get::<me_render::SpriteRenderer>(entity) else { return; };
     let state = form.state;
     let blocked = super::sprite_outline::blocked(state, &form.app.world, entity, sprite);
     let title = if replacing { "Replace from Sprite" } else { "Add Sprite Outline" };
-    let id = if blocked.is_some() { "P2SpriteOutline::readonly" } else { super::sprite_outline::COMMAND };
-    let color = if blocked.is_some() { pk::MUTED } else { pk::TEXT };
-    let button = kit::text_btn(tree, state, id, None, title, false, 24.0, true, false, color);
-    if blocked.is_some() {
-        let style = tree.get(button).unwrap().style;
-        tree.set_style(button, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
-    }
+    let button = action_btn(tree, state, super::sprite_outline::COMMAND, title, 24.0, false, blocked.is_none());
     tree.add_child(parent, button);
     if let Some(message) = blocked {
         form.message(tree, parent, "P2SpriteOutlineHint", message, pk::MUTED);
@@ -372,65 +373,28 @@ fn build_sprite_outline(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, en
 fn build_vertex_tools(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity, open: bool) {
     let state = form.state;
     let Some(status) = crate::polygon_vertices::inspector_status(state, form.app, entity) else { return; };
-    let title = if status.active { "Editing Vertices" } else { "Edit Vertices" };
-    let id = if status.can_toggle { "P2EditVertices" } else { "P2EditVertices::readonly" };
     let row = kit::row(tree, "P2PolygonTools", 24.0, 6.0, [0.0; 2]);
     tree.add_child(parent, row);
-    let button = kit::text_btn(tree, state, id, None, title, false, 24.0, true, status.active, if status.can_toggle { pk::TEXT } else { pk::MUTED });
-    if !status.can_toggle {
-        let style = tree.get(button).unwrap().style;
-        tree.set_style(button, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
-    }
+    let button = action_btn(tree, state, "P2EditVertices", if status.active { "Editing Vertices" } else { "Edit Vertices" }, 24.0, status.active, status.can_toggle);
     tree.add_child(row, button);
-    let prefix = if open { "Vertices " } else { "" };
-    let count = format!("{prefix}{} / {MAX_POLYGON_VERTICES}", status.vertex_count);
+    let count = format!("{}{} / {MAX_POLYGON_VERTICES}", if open { "Vertices " } else { "" }, status.vertex_count);
     label(tree, if form.width < 220.0 { parent } else { row }, "P2PolygonCount", &count, pk::MUTED);
-
     if !open {
-        let path_row = kit::row(tree, "P2PolygonPaths", 24.0, 4.0, [0.0; 2]);
-        tree.add_child(parent, path_row);
         let nav_ok = status.path_count > 1;
-        for (id, text, enabled) in [
-            ("P2PrevPath", "Prev Path", nav_ok),
-            ("P2NextPath", "Next Path", nav_ok),
+        for (row_id, buttons, show_count) in [
+            ("P2PolygonPaths", [("P2PrevPath", "Prev Path", nav_ok), ("P2NextPath", "Next Path", nav_ok)], true),
+            ("P2PolygonPathActions", [("P2AddPath", "+ Add Path", status.can_add_path), ("P2RemovePath", "- Remove Path", status.can_remove_path)], false),
         ] {
-            let btn_id = if enabled { id.to_owned() } else { format!("{id}::readonly") };
-            let btn = kit::text_btn(tree, state, &btn_id, None, text, false, 22.0, true, false, if enabled { pk::TEXT } else { pk::MUTED });
-            if !enabled {
-                let style = tree.get(btn).unwrap().style;
-                tree.set_style(btn, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
-            }
-            tree.add_child(path_row, btn);
-        }
-        label(tree, path_row, "P2PathCount", &format!("{}/{}", status.active_path + 1, status.path_count), pk::MUTED);
-
-        let mod_row = kit::row(tree, "P2PolygonPathActions", 24.0, 4.0, [0.0; 2]);
-        tree.add_child(parent, mod_row);
-        for (id, text, enabled) in [
-            ("P2AddPath", "+ Add Path", status.can_add_path),
-            ("P2RemovePath", "- Remove Path", status.can_remove_path),
-        ] {
-            let btn_id = if enabled { id.to_owned() } else { format!("{id}::readonly") };
-            let btn = kit::text_btn(tree, state, &btn_id, None, text, false, 22.0, true, false, if enabled { pk::TEXT } else { pk::MUTED });
-            if !enabled {
-                let style = tree.get(btn).unwrap().style;
-                tree.set_style(btn, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
-            }
-            tree.add_child(mod_row, btn);
+            let r = kit::row(tree, row_id, 24.0, 4.0, [0.0; 2]);
+            tree.add_child(parent, r);
+            for (id, text, enabled) in buttons { let btn = action_btn(tree, state, id, text, 22.0, false, enabled); tree.add_child(r, btn); }
+            if show_count { label(tree, r, "P2PathCount", &format!("{}/{}", status.active_path + 1, status.path_count), pk::MUTED); }
         }
     }
-
-    let del_id = if status.can_delete_vertex { "P2DeleteVertex" } else { "P2DeleteVertex::readonly" };
-    let del_btn = kit::text_btn(tree, state, del_id, None, "- Delete Selected Vertex", false, 22.0, true, false, if status.can_delete_vertex { pk::TEXT } else { pk::MUTED });
-    if !status.can_delete_vertex {
-        let style = tree.get(del_btn).unwrap().style;
-        tree.set_style(del_btn, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
-    }
+    let del_btn = action_btn(tree, state, "P2DeleteVertex", "- Delete Selected Vertex", 22.0, false, status.can_delete_vertex);
     tree.add_child(parent, del_btn);
-
     for (index, message) in status.messages.iter().enumerate() {
-        let color = if message.starts_with('!') { pk::ERR } else { pk::MUTED };
-        form.message(tree, parent, &format!("P2PolygonStatus::{index}"), message, color);
+        form.message(tree, parent, &format!("P2PolygonStatus::{index}"), message, if message.starts_with('!') { pk::ERR } else { pk::MUTED });
     }
 }
 

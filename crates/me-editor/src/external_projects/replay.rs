@@ -1,4 +1,4 @@
-use super::{JobResult, Registry, Session};
+use super::{JobResult, Registry, Session, report::err};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{ffi::OsString, fs, path::{Path, PathBuf}, time::{Duration, Instant}};
@@ -277,7 +277,6 @@ fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(), String> 
     fs::write(path, serde_json::to_vec_pretty(value).map_err(err)?).map_err(err)
 }
 
-fn err(error: impl std::fmt::Display) -> String { error.to_string() }
 fn require(condition: bool, message: &str) -> Result<(), String> { if condition { Ok(()) } else { Err(message.to_owned()) } }
 
 #[cfg(test)]

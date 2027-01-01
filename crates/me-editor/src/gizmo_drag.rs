@@ -356,16 +356,6 @@ pub(crate) fn begin_gizmo_press(
     }))
 }
 
-impl GizmoDragState {
-    pub(crate) fn restore(&self, app: &mut App) {
-        if let Some(targets) = &self.targets {
-            targets.restore(app);
-        } else if let Some(mut live) = app.world.get_mut::<LocalTransform>(self.owner) {
-            *live = self.initial;
-        }
-    }
-}
-
 fn translate_delta(drag: &GizmoDragState, cursor: [f32; 2], force_snap: bool, state: &EditorState) -> Option<Vec3> {
     if let Some(vertices) = drag.vertices.as_ref().filter(|_| state.snap_vertices) {
         if let Some(delta) = translate_with(drag, cursor, state, |value| value)

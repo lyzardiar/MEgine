@@ -5,7 +5,7 @@ mod brush;
 pub(super) mod topologies;
 mod widgets;
 
-use super::{Verification, VerifyResult, copy_fixture};
+use super::{Verification, VerifyResult, auto_layout::center, copy_fixture, prepare_project_dir};
 use crate::controls_ctx::{find_named_rect, hover_name};
 use crate::keyboard::EditorKeyInput;
 use crate::state::EditorLayout;
@@ -31,9 +31,7 @@ const SWATCH: &str = "assets/tilemap-grid/Textures/Swatches.png";
 const DIMS: [u32; 2] = [1600, 900];
 
 pub(super) fn verify(output: &Path) -> VerifyResult {
-    fs::create_dir_all(output)?;
-    let output = output.canonicalize()?;
-    let project = output.join("project");
+    let (output, project) = prepare_project_dir(output)?;
     let fixture = std::env::current_dir()?.join(PACK);
     fs::create_dir(&project)?;
     copy_fixture(&fixture, &project.join(PACK))?;
@@ -246,4 +244,4 @@ impl Replay {
     }
 }
 
-fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
+

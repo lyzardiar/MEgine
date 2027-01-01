@@ -42,7 +42,7 @@ impl CanvasRuntime {
         if self.scroll_channel_busy(world, Some(sample.pointer_id), owner, canvas_scroll::ScrollAxis::Horizontal) { lines.x = 0.0; }
         if self.scroll_channel_busy(world, Some(sample.pointer_id), owner, canvas_scroll::ScrollAxis::Vertical) { lines.y = 0.0; }
         if lines == me_base::Vec2::ZERO { return CanvasWheelResult { consumed: true, ..Default::default() }; }
-        let view = self.frame.view().unwrap();
+        let Some(view) = self.frame.view() else { return CanvasWheelResult::default(); };
         let before = self.viewport_scrollbar_sample(world, geometry.target.receiver.entity);
         let layout_changed = geometry.wheel(world, &mut self.frame.fitted_scrolls, lines);
         if layout_changed && let Some(owner) = self.virtual_list_owner_for_scroll(geometry.target.receiver.entity) {

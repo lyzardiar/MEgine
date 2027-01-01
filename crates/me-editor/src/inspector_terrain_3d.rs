@@ -13,7 +13,8 @@ use me_ecs::{Entity, LocalTransform};
 use me_render::{BakedLightmap3D, TERRAIN_LAYER_COUNT, Terrain3D, TerrainBrushMode};
 use me_scene::{SceneOp, TransactionBatch};
 use me_ui::icons::lucide as ic;
-use me_ui::{FontKind, UiNodeId, UiStyle, UiTree};
+use crate::insp_widgets::compact_btn;
+use me_ui::{FontKind, UiNodeId, UiTree};
 
 pub(crate) const ADD_TERRAIN: &str = "AddComp_Terrain3D";
 pub(crate) const ADD_LIGHTMAP: &str = "AddComp_BakedLightmap3D";
@@ -151,20 +152,6 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(lightmap) = app.world.get::<BakedLightmap3D>(entity) {
         build_lightmap(tree, state, parent, lightmap);
     }
-}
-
-fn compact_btn(
-    tree: &mut UiTree,
-    state: &EditorState,
-    id: &str,
-    label: &str,
-    active: bool,
-    color: [f32; 4],
-) -> UiNodeId {
-    let btn = kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color);
-    let style = tree.get(btn).unwrap().style;
-    tree.set_style(btn, UiStyle { width: Some(0.0), flex_grow: 1.0, ..style });
-    btn
 }
 
 fn build_terrain(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, terrain: &Terrain3D) {

@@ -1,5 +1,5 @@
-use super::{Verification, VerifyResult, copy_fixture};
-use crate::game_input::{GameInputState, GameViewportMetrics};
+use super::{Verification, VerifyResult, copy_fixture, prepare_project_dir};
+use crate::game_input::GameInputState;
 use crate::keyboard::EditorKeyInput;
 use crate::state::FocusPanel;
 use me_base::Vec2;
@@ -17,14 +17,10 @@ const PACK: &str = "assets/canvas-focus-navigation";
 const WIDE: [u32; 2] = [1280, 720];
 
 pub(super) fn verify(output: &Path) -> VerifyResult {
-    fs::create_dir_all(output)?;
-    let output = output.canonicalize()?;
-    let project = output.join("project");
+    let (output, project) = prepare_project_dir(output)?;
     copy_fixture(Path::new(PACK), &project.join(PACK))?;
     let mut editor = Verification::new(&project)?;
-    let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
-    editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
-    editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
+    editor.calibrate_game_metrics();
 
     for (scene, events) in [("LegacyWake", "legacy-wake"), ("Main", "main-focus")] {
         let path = format!("{PACK}/scenes/{scene}.mscene.ron");

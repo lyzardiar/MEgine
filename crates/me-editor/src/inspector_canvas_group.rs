@@ -1,7 +1,7 @@
 //! CanvasGroup authoring and inherited-state feedback in the native Inspector.
 
 use crate::canvas_ops::rgba;
-use crate::insp_widgets::{checkbox_box, compact_inspector_section, component_header, field_box, fmt_num, inspector_available_width, section_body};
+use crate::insp_widgets::{checkbox_box, component_header, field_box, fmt_num, inspector_available_width};
 use crate::inspector_canvas_group_actions as actions;
 use crate::state::{EditorState, FocusedInput};
 use crate::theme_ext::pk;
@@ -39,10 +39,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, wo
     let title = if local.ignore_parent_groups { "Canvas Group · Exempt" } else { "Canvas Group" };
     component_header(tree, state, parent, actions::FOLD, Some((ic::LAYERS, pk::IC_CANVAS)), title, open, Some((actions::MENU, ic::MORE_VERTICAL)));
     if !open { return; }
-    let body = section_body(tree, "CanvasGroup::Body");
-    tree.add_child(parent, body);
-    let width = inspector_available_width(tree, body);
-    compact_inspector_section(tree, body, width);
+    let (body, width) = kit::compact_section(tree, parent, "CanvasGroup::Body");
     let inner = inner_width(tree, body, width);
     if group.canvas.is_none() {
         caption(tree, body, actions::FOLD, "outside", "⚠ Outside active Canvas: Effective state stays identity", pk::WARN, inner);
@@ -64,10 +61,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, wo
 }
 
 fn inherited(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, world: &World, entity: Entity, group: &Feedback) {
-    let body = section_body(tree, "CanvasGroupInherited::Body");
-    tree.add_child(parent, body);
-    let width = inspector_available_width(tree, body);
-    compact_inspector_section(tree, body, width);
+    let (body, width) = kit::compact_section(tree, parent, "CanvasGroupInherited::Body");
     let inner = inner_width(tree, body, width);
     let node = card(tree, body, BANNER);
     state_feedback(tree, state, node, world, entity, group, (width, inner), BANNER);
@@ -79,9 +73,7 @@ fn inner_width(tree: &UiTree, body: UiNodeId, width: f32) -> f32 {
 }
 
 fn card(tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
-    let card = tree.spawn(id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 4.0, flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() });
-    tree.add_child(parent, card);
-    card
+    kit::panel_in(tree, parent, id, UiStyle { direction: FlexDir::Column, gap: 4.0, flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() })
 }
 
 fn alpha_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId, entity: Entity, width: f32, inner: f32, alpha: f32, overridden: bool) {
@@ -105,18 +97,7 @@ fn slider(tree: &mut UiTree, parent: UiNodeId, width: f32, alpha: f32) {
     let w = width.max(1.0);
     let slider = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle { width: Some(w), height: Some(18.0), flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() });
-    let handle = 6.0 + (w - 12.0).max(0.0) * alpha;
-    for (name, bounds, fill_color, corner_radius) in [
-        ("Track", [0.0, 7.0, w, 4.0], pk::INPUT_BORDER, 0.0),
-        ("Fill", [0.0, 7.0, w * alpha, 4.0], pk::PINK, 0.0),
-        ("Handle", [(handle - 6.0).max(0.0), 3.0, 12.0, 12.0], pk::HI, 6.0),
-    ] {
-        let [x, y, w, h] = bounds;
-        let node = tree.spawn(format!("{id}::{name}"), WidgetKind::Panel, UiStyle {
-            absolute_pos: Some([x, y]), width: Some(w), height: Some(h), fill_color, corner_radius, ..Default::default()
-        });
-        tree.add_child(slider, node);
-    }
+    kit::bar_slider_parts(tree, slider, id, w, alpha, pk::INPUT_BORDER, true, false);
     tree.add_child(parent, slider);
 }
 

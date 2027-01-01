@@ -96,14 +96,11 @@ fn build(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, standalone: boo
 }
 
 fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, height: f32) -> UiNodeId {
-    let node = kit::row(tree, id, height, 2.0, [0.0; 2]);
-    tree.add_child(parent, node);
-    node
+    kit::row_in(tree, parent, id, height, 2.0, [0.0; 2])
 }
 
 fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32; 4]) {
-    let node = kit::text(tree, id, value, 12.0, color, FontKind::Sans, None);
-    tree.add_child(parent, node);
+    kit::text_in(tree, parent, id, value, 12.0, color, FontKind::Sans, None);
 }
 
 fn enable(tree: &mut UiTree, node: UiNodeId, title: &str, enabled: bool) {

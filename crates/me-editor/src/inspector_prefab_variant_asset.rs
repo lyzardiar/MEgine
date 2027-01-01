@@ -27,20 +27,14 @@ pub(crate) fn selected(state: &EditorState) -> Option<&Path> {
     state.selected_asset.as_deref().filter(|path| is_prefab_asset(path))
 }
 
-pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, width: f32, height: f32) -> Option<UiNodeId> {
-    let inspected = state.inspect_prefab_asset(path);
-    let entry = inspected.entry.as_ref()?;
-    let variant = entry.variant.as_ref();
-    let (direct_path, base_path) = if let Some(variant) = variant { (variant.source.relative.as_str(), variant.base.relative.as_str()) }
-        else { let issue = entry.variant_issue.as_ref()?; (issue.variant.path.as_str(), issue.base.path.as_str()) };
+pub(crate) fn shell(tree: &mut UiTree, state: &EditorState, anchor: &str, width: f32, height: f32) -> (UiNodeId, UiNodeId, UiNodeId) {
     state.prefab_ui.tab_order.borrow_mut().clear();
     let outer = tree.spawn("InspectorOuter", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(width), height: Some(height), fill_color: pk::SIDE, flex_shrink: 0.0, corner_radius: 0.0, ..Default::default()
     });
-    let header = tree.spawn(ANCHOR, WidgetKind::Panel, UiStyle {
+    let header = tree.spawn(anchor, WidgetKind::Panel, UiStyle {
         width: Some(width), height: Some(28.0), fill_color: pk::TITLE_BOX, pad: Some([5.0, 4.0, 5.0, 4.0]), flex_shrink: 0.0, corner_radius: 0.0, ..Default::default()
     });
-    confirm::text(tree, header, "InspPrefabVariantAsset::title", "Prefab Variant", pk::HI, (width - 10.0).max(1.0));
     tree.add_child(outer, header);
     let body = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle {
         width: Some(width), height: Some((height - 28.0).max(1.0)), clip_children: true, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default()
@@ -51,6 +45,17 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, width: 
         width: Some(width), gap: 3.0, pad: Some([10.0, 6.0, 10.0, 6.0]), corner_radius: 0.0, ..Default::default()
     });
     tree.add_child(body, content);
+    (outer, header, content)
+}
+
+pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, width: f32, height: f32) -> Option<UiNodeId> {
+    let inspected = state.inspect_prefab_asset(path);
+    let entry = inspected.entry.as_ref()?;
+    let variant = entry.variant.as_ref();
+    let (direct_path, base_path) = if let Some(variant) = variant { (variant.source.relative.as_str(), variant.base.relative.as_str()) }
+        else { let issue = entry.variant_issue.as_ref()?; (issue.variant.path.as_str(), issue.base.path.as_str()) };
+    let (outer, header, content) = shell(tree, state, ANCHOR, width, height);
+    confirm::text(tree, header, "InspPrefabVariantAsset::title", "Prefab Variant", pk::HI, (width - 10.0).max(1.0));
     let inner = (width - 20.0).max(1.0);
     let mut panel = Panel { tree, state, content, width: inner };
     panel.lines("VariantPathLabel", "Variant", pk::PREFAB_BLUE);

@@ -162,27 +162,51 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     compute_workspace_layout(&mut tree, width, height);
     #[cfg(test)]
     let finalize = std::time::Instant::now();
-    if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) {
+        compute_workspace_layout(&mut tree, width, height);
+    }
 
     crate::inspector_panel::script_input::register_tab_order(&mut tree, state);
-    if crate::inspector_panel::script_console::place_inspector_reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::sprite_authoring_ui::clamp_scroll(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::lighting_panel::clamp_scroll(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::urp_settings::finalize_quality(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::inspector_camera_stack_2d::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::inspector_lod_group::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::inspector_camera_follow_2d::input::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::inspector_2d::adaptive::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::rule_tile_variant::ui::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::inspector_2d::inspector_ui_mask::reveal_image(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::particle_preview::reveal_inspector(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    let prefab_reveal = if find_rect(&tree, crate::inspector_panel::nested_asset::ANCHOR).is_some() {
+    // Batch independent non-Inspector scroll clamps and sidebar layouts before Inspector reveals.
+    let mut layout_dirty = false;
+    layout_dirty |= crate::sprite_authoring_ui::clamp_scroll(&mut tree, state);
+    layout_dirty |= crate::lighting_panel::clamp_scroll(&mut tree, state);
+    layout_dirty |= crate::urp_settings::finalize_quality(&mut tree, state);
+    layout_dirty |= crate::inspector_anim2d::blend::layout(&mut tree, state);
+
+    let mut inspector_dirty = false;
+    macro_rules! inspector_pass {
+        ($expr:expr) => {{
+            if inspector_dirty {
+                compute_workspace_layout(&mut tree, width, height);
+                layout_dirty = false;
+                inspector_dirty = false;
+            }
+            if $expr {
+                inspector_dirty = true;
+                layout_dirty = true;
+            }
+        }};
+    }
+    inspector_pass!(crate::inspector_panel::script_console::place_inspector_reveal(&mut tree, state));
+    inspector_pass!(crate::inspector_camera_stack_2d::reveal(&mut tree, state));
+    inspector_pass!(crate::inspector_lod_group::reveal(&mut tree, state));
+    inspector_pass!(crate::inspector_camera_follow_2d::input::reveal(&mut tree, state));
+    inspector_pass!(crate::inspector_2d::adaptive::reveal(&mut tree, state));
+    inspector_pass!(crate::rule_tile_variant::ui::reveal(&mut tree, state));
+    inspector_pass!(crate::inspector_2d::inspector_ui_mask::reveal_image(&mut tree, state));
+    inspector_pass!(crate::particle_preview::reveal_inspector(&mut tree, state));
+    inspector_pass!(if find_rect(&tree, crate::inspector_panel::nested_asset::ANCHOR).is_some() {
         crate::inspector_panel::nested_asset::place_focus(&mut tree, state)
-    } else { crate::inspector_panel::prefab::place_focus(&mut tree, app, state) };
-    if prefab_reveal { compute_workspace_layout(&mut tree, width, height); }
-    if crate::inspector_anim2d::blend::layout(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::physics_2d::reveal_focus(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::inspector_particle_3d::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    } else {
+        crate::inspector_panel::prefab::place_focus(&mut tree, app, state)
+    });
+    inspector_pass!(crate::physics_2d::reveal_focus(&mut tree, state));
+    inspector_pass!(crate::inspector_particle_3d::reveal(&mut tree, state));
+    let _ = inspector_dirty;
+    if layout_dirty {
+        compute_workspace_layout(&mut tree, width, height);
+    }
     if let Some(rect) = find_rect(&tree, "scene_view") {
         state.lighting_view_origin.set([rect.x, rect.y]);
         if rect.width > 0.0 && rect.height > 0.0 { state.scene_view_aspect.set(rect.width / rect.height); }
@@ -254,7 +278,7 @@ fn compute_workspace_layout(tree: &mut UiTree, width: f32, height: f32) {
 }
 
 pub fn find_rect(tree: &UiTree, name: &str) -> Option<UiRect> {
-    tree.iter().find(|(_, n)| n.name == name).map(|(_, n)| n.computed_rect)
+    tree.find_rect(name)
 }
 
 pub fn h_splitter(tree: &mut UiTree, id: &str, fill: [f32; 4]) -> UiNodeId {
@@ -325,7 +349,7 @@ fn toolbar_btn(
 
 fn compact_menu_hint(tree: &mut UiTree, root: UiNodeId, state: &EditorState) -> bool {
     if state.active_modal != ActiveModal::None || !state.hovered.starts_with("Menu_") { return false; }
-    let Some((_, button)) = tree.iter().find(|(_, n)| n.name == state.hovered) else { return false; };
+    let Some(button) = tree.find_by_name(&state.hovered).and_then(|id| tree.get(id)) else { return false; };
     let Some(text) = button.accessible_label.clone() else { return false; };
     let rect = button.computed_rect;
     let width = kit::measure(&text, 12.0, FontKind::Sans) + 16.0;

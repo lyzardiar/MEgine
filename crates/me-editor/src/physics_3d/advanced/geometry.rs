@@ -125,14 +125,20 @@ pub(crate) fn pick_shape(name: &str, state: &mut EditorState, app: &mut App) -> 
     true
 }
 
-#[derive(Clone, Copy)]
-enum List { Parts, Points, Vertices, Triangles }
+macro_rules! key_enum {
+    ($name:ident { $($variant:ident => $key:literal),+ $(,)? }) => {
+        #[derive(Clone, Copy)]
+        enum $name { $($variant,)+ }
+        impl $name {
+            fn parse(key: &str) -> Option<Self> { Some(match key { $($key => Self::$variant,)+ _ => return None }) }
+            fn key(self) -> &'static str { match self { $(Self::$variant => $key,)+ } }
+        }
+    };
+}
+
+key_enum!(List { Parts => "Parts", Points => "Points", Vertices => "Vertices", Triangles => "Triangles" });
 
 impl List {
-    fn parse(key: &str) -> Option<Self> {
-        Some(match key { "Parts" => Self::Parts, "Points" => Self::Points, "Vertices" => Self::Vertices, "Triangles" => Self::Triangles, _ => return None })
-    }
-    fn key(self) -> &'static str { match self { Self::Parts => "Parts", Self::Points => "Points", Self::Vertices => "Vertices", Self::Triangles => "Triangles" } }
     fn length(self, value: &Geometry) -> Option<usize> {
         match (self, value) {
             (Self::Parts, Geometry::Compound { parts }) => Some(parts.len()),
@@ -183,25 +189,12 @@ impl List {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Property { Point, Vertex, Triangle, Translation, Rotation, Extents, Radius, HalfHeight }
+key_enum!(Property {
+    Point => "Point", Vertex => "Vertex", Triangle => "Triangle", Translation => "Translation",
+    Rotation => "Rotation", Extents => "Extents", Radius => "Radius", HalfHeight => "HalfHeight",
+});
 
 impl Property {
-    fn parse(key: &str) -> Option<Self> {
-        Some(match key {
-            "Point" => Self::Point, "Vertex" => Self::Vertex, "Triangle" => Self::Triangle,
-            "Translation" => Self::Translation, "Rotation" => Self::Rotation,
-            "Extents" => Self::Extents, "Radius" => Self::Radius, "HalfHeight" => Self::HalfHeight,
-            _ => return None,
-        })
-    }
-    fn key(self) -> &'static str {
-        match self {
-            Self::Point => "Point", Self::Vertex => "Vertex", Self::Triangle => "Triangle",
-            Self::Translation => "Translation", Self::Rotation => "Rotation",
-            Self::Extents => "Extents", Self::Radius => "Radius", Self::HalfHeight => "HalfHeight",
-        }
-    }
     fn axes(self) -> usize { match self { Self::Rotation => 4, Self::Radius | Self::HalfHeight => 1, _ => 3 } }
 }
 
@@ -368,10 +361,7 @@ pub(in super::super) fn build(tree: &mut UiTree, form: &Form<'_>, panel: UiNodeI
 }
 
 pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if name == "Fold_P3Geometry" {
-        if !state.canvas_fields_folded.remove("Fold_P3Geometry") { state.canvas_fields_folded.insert("Fold_P3Geometry"); }
-        return true;
-    }
+    if name == "Fold_P3Geometry" { return actions::toggle_fold(state, "Fold_P3Geometry"); }
     let Some(command) = name.strip_prefix(CMD) else { return false; };
     let targets = state.inspected_entities();
     if !same_structure(app, targets) { return true; }

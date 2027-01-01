@@ -178,8 +178,7 @@ fn count(app: &App, root: Entity) -> usize {
 }
 
 fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
-    let child = kit::text_grow(tree, id, text, 11.0, color, FontKind::Sans);
-    tree.add_child(parent, child);
+    kit::text_grow_in(tree, parent, id, text, 11.0, color, FontKind::Sans);
 }
 
 fn strip(tree: &mut UiTree, parent: UiNodeId, id: &str, x: f32, height: f32) -> UiNodeId {
@@ -227,8 +226,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     let banner = tree.spawn("InspPrefabBanner", WidgetKind::Panel, UiStyle { gap: 3.0, fill_color: pk::TITLE_BOX, corner_radius: 0.0, pad: Some([0.0, 3.0, 0.0, 0.0]), flex_shrink: 0.0, ..Default::default() });
     tree.add_child(content, banner);
     if node.instance_root != entity {
-        let row = kit::row(tree, "PrefabMemberRow", if narrow { 20.0 } else { 22.0 }, 4.0, [pad; 2]);
-        tree.add_child(banner, row);
+        let row = kit::row_in(tree, banner, "PrefabMemberRow", if narrow { 20.0 } else { 22.0 }, 4.0, [pad; 2]);
         let root = hierarchy_label(app, node.instance_root);
         let text = if narrow { format!("↳ {root}") } else { format!("↳ Member of '{root}' (#{})", node.instance_root_id) };
         label(tree, row, "PrefabMemberRow::lbl", &text, pk::MUTED);
@@ -260,8 +258,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     if nested_issue.is_some() {
         wrapped_notice(tree, banner, "PrefabNestedUnavailable", "Nested dependency unavailable", pk::ERR, width, pad);
     }
-    let source = kit::row(tree, "PrefabSourceRow", 22.0, 4.0, [pad; 2]);
-    tree.add_child(banner, source);
+    let source = kit::row_in(tree, banner, "PrefabSourceRow", 22.0, 4.0, [pad; 2]);
     let icon = kit::icon(tree, "PrefabSourceRow::ic", if resolved(node) { ic::PACKAGE } else { ic::TRIANGLE_ALERT }, 13.0, tint);
     tree.add_child(source, icon);
     label(tree, source, "PrefabSourceRow::lbl", &title, tint);
@@ -294,8 +291,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     }
     if state.is_playing { notice(tree, banner, "InspPrefabBanner::play", "Prefab revert/apply disabled in Play Mode", pk::MUTED, pad); }
 
-    let row = kit::row(tree, "PrefabBannerActions", 22.0, 0.0, [pad; 2]);
-    tree.add_child(banner, row);
+    let row = kit::row_in(tree, banner, "PrefabBannerActions", 22.0, 0.0, [pad; 2]);
     let total = count(app, node.instance_root);
     let confirming = state.prefab_ui.apply.session.is_some();
     let can_revert = prefab_ops::can_revert_instance(state, app, node);
@@ -352,8 +348,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
         }
     }
     if !confirming && apply::pending_reason(state, node).is_some() {
-        let pending = kit::row(tree, "PrefabApplyPendingRow", 24.0, 4.0, [pad; 2]);
-        tree.add_child(banner, pending);
+        let pending = kit::row_in(tree, banner, "PrefabApplyPendingRow", 24.0, 4.0, [pad; 2]);
         label(tree, pending, "PrefabApplyPendingRow::label", "Saved · refresh pending", pk::WARN);
         // The unresolved source banner already has a Re-scan action.
         if resolved(node) || !is_variant && !nested_parent && matches!(node.source_state, PrefabSourceState::UnsupportedVersion { .. }) {
@@ -388,8 +383,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     } else if nested_parent {
         wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {path}"), pk::MUTED, width, pad);
     }
-    let divider = kit::hline(tree, "InspPrefabBanner::divider");
-    tree.add_child(banner, divider);
+    kit::hline_in(tree, banner, "InspPrefabBanner::divider");
 }
 
 pub(super) fn nested_origin(depth: usize, target: &str) -> String {
@@ -467,20 +461,17 @@ fn wrapped_notice(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, col
 }
 
 fn wide_button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, width: f32, pad: f32, enabled: bool) {
-    let row = kit::row(tree, format!("{id}::row"), 24.0, 0.0, [pad; 2]);
-    tree.add_child(parent, row);
+    let row = kit::row_in(tree, parent, format!("{id}::row"), 24.0, 0.0, [pad; 2]);
     button(tree, state, row, id, text, None, [width - pad * 2.0, 24.0], enabled, false);
 }
 
 fn notice(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], pad: f32) {
-    let row = kit::row(tree, format!("{id}::row"), 16.0, 0.0, [pad; 2]);
-    tree.add_child(parent, row);
+    let row = kit::row_in(tree, parent, format!("{id}::row"), 16.0, 0.0, [pad; 2]);
     label(tree, row, id, text, color);
 }
 
 fn space(tree: &mut UiTree, parent: UiNodeId, id: &str, width: f32) {
-    let gap = tree.spawn(id, WidgetKind::Panel, UiStyle { width: Some(width), corner_radius: 0.0, flex_shrink: 0.0, hit_test_transparent: true, ..Default::default() });
-    tree.add_child(parent, gap);
+    kit::panel_in(tree, parent, id, UiStyle { width: Some(width), corner_radius: 0.0, flex_shrink: 0.0, hit_test_transparent: true, ..Default::default() });
 }
 
 pub(crate) fn clear_frame(state: &EditorState) {

@@ -7,36 +7,21 @@ use crate::theme_ext::pk;
 use crate::urp_settings::EditorQualityPresets;
 use me_app::App;
 use me_project::quality_settings::{
-    ProjectQualitySettings, ProjectTransparencyMode, QualityPlatform,
+    ProjectTransparencyMode, QualityPlatform,
 };
 use me_project::script_order::ScriptLifecycleStage;
 use me_ui::{FontKind, UiNodeId, UiTree};
 
 fn row(tree: &mut UiTree, parent: UiNodeId, name: &str) -> UiNodeId {
-    let line = kit::row(tree, name, 22.0, 5.0, [0.0, 0.0]);
-    tree.add_child(parent, line);
-    line
+    kit::row_in(tree, parent, name, 22.0, 5.0, [0.0, 0.0])
 }
 
 fn btn(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, id: &str, label: &str, active: bool) {
-    let node = kit::text_btn(
-        tree,
-        state,
-        id,
-        None,
-        label,
-        false,
-        20.0,
-        true,
-        active,
-        if active { pk::PINK } else { pk::TEXT },
-    );
-    tree.add_child(parent, node);
+    kit::text_btn_in(tree, state, parent, id, None, label, false, 20.0, true, active, if active { pk::PINK } else { pk::TEXT });
 }
 
 fn caption(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32; 4]) {
-    let label = kit::text(tree, id, value, 11.5, color, FontKind::Sans, None);
-    tree.add_child(parent, label);
+    kit::text_in(tree, parent, id, value, 11.5, color, FontKind::Sans, None);
 }
 
 /// Appended inside `SettingsCategory::Player` below the existing Player tabs without shifting them.
@@ -168,18 +153,9 @@ fn build_script_stage_section(tree: &mut UiTree, pane: UiNodeId, state: &EditorS
     }
 }
 
-fn current_quality_settings(app: &App, state: &EditorState) -> ProjectQualitySettings {
-    if let Some(cached) = app.world.get_resource::<EditorQualityPresets>()
-        && cached.root == state.project_root
-    {
-        return cached.settings.clone();
-    }
-    ProjectQualitySettings::load(&state.project_root).unwrap_or_default()
-}
-
 /// Appended inside `SettingsQualityContent` below `urp_settings::build_urp_project_settings`.
 pub(super) fn build_quality_extras(tree: &mut UiTree, content: UiNodeId, app: &App, state: &EditorState) {
-    let settings = current_quality_settings(app, state);
+    let settings = crate::urp_settings::load_editor_presets(app, state);
     let line = kit::hline(tree, "UrpWave8::line");
     tree.add_child(content, line);
 
@@ -273,7 +249,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
             return true;
         }
         "UrpTransparency_Sorted" | "UrpTransparency_Oit" => {
-            let mut settings = current_quality_settings(app, state);
+            let mut settings = crate::urp_settings::load_editor_presets(app, state);
             let mode = if name == "UrpTransparency_Oit" {
                 ProjectTransparencyMode::WeightedBlendedOit
             } else {
@@ -293,7 +269,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         && let Some((plat_key, value)) = rest.split_once('_')
         && let Some(platform) = parse_platform(plat_key)
     {
-        let mut settings = current_quality_settings(app, state);
+        let mut settings = crate::urp_settings::load_editor_presets(app, state);
         let level = if value == "Default" {
             None
         } else {

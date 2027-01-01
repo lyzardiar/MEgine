@@ -2,7 +2,7 @@
 use super::{EditorState, is_binary_scene};
 use crate::{asset_db::creation, keyboard::EditorKeyInput, kit, state::ActiveModal, theme_ext::pk};
 use me_app::App;
-use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic, text_edit::{TextEdit, TextMove}};
+use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic, text_edit::TextEdit};
 use std::{fs, io, path::{Path, PathBuf}};
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -198,14 +198,8 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
                 && draft.edit.delete(&mut draft.name, input.code == Some(KeyCode::Backspace), Default::default())
             { draft.error = None; }
         }
-        Some(code @ (KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End)) => {
-            let direction = match code {
-                KeyCode::ArrowLeft => TextMove::Left,
-                KeyCode::ArrowRight => TextMove::Right,
-                KeyCode::Home => TextMove::Home,
-                _ => TextMove::End,
-            };
-            if let Some(draft) = &mut state.scene_document.scene_save_as { draft.edit.move_caret(&draft.name, direction, mods.shift_key()); }
+        Some(code) if kit::text_move_from_key(code).is_some() => {
+            if let Some(draft) = &mut state.scene_document.scene_save_as { draft.edit.move_caret(&draft.name, kit::text_move_from_key(code).unwrap(), mods.shift_key()); }
         }
         _ if !ctrl && !mods.alt_key() => {
             if let Some(text) = input.text.filter(|s| !s.chars().any(char::is_control)) { insert(state, text); }

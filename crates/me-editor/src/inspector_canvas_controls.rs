@@ -161,9 +161,8 @@ impl Form<'_> {
     }
 
     fn button(&mut self, row: UiNodeId, id: &str, label: &str, grow: bool) {
-        let b = kit::text_btn(self.tree, self.state, id, None, label, false, 24.0, false, false, pk::TEXT);
+        let b = kit::text_btn_in(self.tree, self.state, row, id, None, label, false, 24.0, false, false, pk::TEXT);
         if grow { self.tree.set_style(b, UiStyle { width: Some(0.0), flex_grow: 1.0, ..self.tree.get(b).unwrap().style }); }
-        self.tree.add_child(row, b);
     }
 
     pub(crate) fn buttons(&mut self, entries: &[(&str, &str)]) {

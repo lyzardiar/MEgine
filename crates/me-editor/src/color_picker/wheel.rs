@@ -5,7 +5,6 @@ use crate::controls_ctx::{find_named_rect, hover_name};
 use crate::keyboard::EditorKeyInput;
 use crate::state::OpenMenu;
 use me_ui::icons::lucide as ic;
-use me_ui::text_edit::TextMove;
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 mod numeric;
@@ -276,14 +275,10 @@ fn edit_key(
 ) {
     use KeyCode::*;
     match input.code {
-        Some(ArrowLeft | ArrowRight | Home | End) => {
-            let direction = match input.code {
-                Some(ArrowLeft) => TextMove::Left,
-                Some(ArrowRight) => TextMove::Right,
-                Some(Home) => TextMove::Home,
-                _ => TextMove::End,
-            };
-            draft.edit.move_caret(&draft.value, direction, shift);
+        Some(code) if crate::kit::text_move_from_key(code).is_some() => {
+            if let Some(dir) = crate::kit::text_move_from_key(code) {
+                draft.edit.move_caret(&draft.value, dir, shift);
+            }
         }
         Some(KeyA) if ctrl => draft.edit.select_all(&draft.value),
         Some(KeyC | KeyX) if ctrl => {
@@ -706,6 +701,7 @@ fn attach_user_swatches(tree: &mut UiTree, state: &EditorState, pop: UiNodeId, w
 #[cfg(test)]
 mod tests {
     use super::*;
+    use me_ui::text_edit::TextMove;
 
     #[test]
     fn numeric_field_clipboard_uses_selection_and_keeps_invalid_paste_uncommitted() {

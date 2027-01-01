@@ -181,10 +181,7 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
         if !node.active_in_hierarchy { continue; }
         if node.layer & camera.visibility == 0 { continue; }
         let world = Mat4::from_translation(canvas_delta) * node.world;
-        let transform = node.components.iter().copied().find_map(|index| {
-            let component = scene.component(index)?;
-            (component.raw_type == "cc.UITransform" && component.enabled).then(|| &scene.objects[index])
-        });
+        let transform = ui_transform(scene, node);
         for index in &node.components {
             let Some(component) = scene.component(*index) else { continue; };
             if !component.enabled { continue; }
@@ -280,11 +277,15 @@ struct PreviewBranch {
 
 type CameraSetup = (PreviewCamera, PreviewBranch, Vec3, Vec2);
 
-fn prefab_camera(scene: &Scene, root: &Node, issues: &mut Vec<Issue>) -> Option<CameraSetup> {
-    let transform = root.components.iter().copied().find_map(|index| {
+fn ui_transform<'a>(scene: &'a Scene, node: &Node) -> Option<&'a Value> {
+    node.components.iter().copied().find_map(|index| {
         let component = scene.component(index)?;
         (component.raw_type == "cc.UITransform" && component.enabled).then(|| &scene.objects[index])
-    });
+    })
+}
+
+fn prefab_camera(scene: &Scene, root: &Node, issues: &mut Vec<Issue>) -> Option<CameraSetup> {
+    let transform = ui_transform(scene, root);
     let size = transform.map(ui_size).unwrap_or(Vec2::ZERO);
     if !positive(size) || !root.world.is_finite() || root.world.determinant() == 0.0 {
         issues.push(issue(scene, "PREVIEW_UNAVAILABLE", Some(&root.id), "cc.UITransform", "Prefab preview requires a valid root UI rectangle and invertible transform", None));
@@ -321,10 +322,7 @@ fn prepare_camera(scene: &Scene, issues: &mut Vec<Issue>) -> Option<CameraSetup>
         return None;
     }
     let raw_canvas = &scene.objects[canvas_index];
-    let canvas_transform = canvas_node.components.iter().copied().find_map(|index| {
-        let component = scene.component(index)?;
-        (component.raw_type == "cc.UITransform" && component.enabled).then(|| &scene.objects[index])
-    });
+    let canvas_transform = ui_transform(scene, canvas_node);
     let transform_size = canvas_transform.map(ui_size).unwrap_or(Vec2::ZERO);
     let design = scene.design_resolution.map(Vec2::from_array).filter(|value| positive(*value)).or_else(|| positive(transform_size).then_some(transform_size));
     let Some(design) = design else {

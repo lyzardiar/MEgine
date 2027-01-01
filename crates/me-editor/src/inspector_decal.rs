@@ -1,6 +1,6 @@
 //! Inspector section for `DecalProjector` components (registered with 1 line in `inspector_panel.rs`).
 
-use crate::insp_widgets::{checkbox_row, component_header, prop_row, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, parse_entity_suffix as parse_entity, prop_row, section_body, slider_row};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -67,11 +67,6 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let rm = kit::text_btn(tree, state, &format!("RemoveDecalBtn@{bits}"), Some(ic::TRASH_2), "Remove Decal", false, 22.0, true, false, pk::ERR);
     tree.add_child(body, rm);
     tree.add_child(parent, body);
-}
-
-fn parse_entity(id: &str, prefix: &str) -> Option<Entity> {
-    let bits = id.strip_prefix(prefix)?.parse::<u64>().ok()?;
-    Entity::try_from_bits(bits)
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {

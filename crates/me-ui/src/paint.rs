@@ -85,6 +85,7 @@ impl UiPainter {
                 gpu,
                 atlas,
                 text_engine,
+                scratch: String::new(),
             };
             Self::walk(tree, root, [0.0; 4], 0, Some(&mut ctx), out);
         }
@@ -213,6 +214,8 @@ impl UiPainter {
         }
 
         if paints_text && let Some(ctx) = text_ctx.as_deref_mut() {
+            let TextEmitCtx { gpu, atlas, text_engine, scratch } = ctx;
+            let gpu = *gpu;
             let target_text = match layer {
                 2 => &mut out.popup_text_quads,
                 1 => &mut out.overlay_text_quads,
@@ -225,17 +228,12 @@ impl UiPainter {
             };
             let st = &node.style;
             let [pl, _, pr, _] = st.padding_sides();
-            let inset = UiRect {
-                x: r.x + pl,
-                y: r.y,
-                width: (r.width - pl - pr).max(0.0),
-                height: r.height,
-            };
+            let inset = UiRect { x: r.x + pl, y: r.y, width: (r.width - pl - pr).max(0.0), height: r.height };
             let phys_clip = scale_clip(effective_clip, s);
             let mut run = |text: &str, font: FontKind, size: f32, align: TextAlign, rect: UiRect, color: [f32; 4], tq: &mut Vec<TextQuadInstance>| {
-                ctx.text_engine.emit_text(
-                    ctx.gpu,
-                    ctx.atlas,
+                text_engine.emit_text(
+                    gpu,
+                    atlas,
                     TextRun {
                         text,
                         font_size: size * s,
@@ -277,36 +275,35 @@ impl UiPainter {
                     run(s, FontKind::Icon, *size, TextAlign::Center, r, st.text_color, target_text);
                 }
                 WidgetKind::Toggle { label, checked } => {
-                    let display = if *checked {
-                        format!("[x] {label}")
-                    } else {
-                        format!("[ ] {label}")
-                    };
-                    run(&display, st.font, 12.0, TextAlign::Auto, r, st.text_color, target_text);
+                    scratch.clear();
+                    scratch.reserve(label.len() + 4);
+                    scratch.push_str(if *checked { "[x] " } else { "[ ] " });
+                    scratch.push_str(label);
+                    run(scratch.as_str(), st.font, 12.0, TextAlign::Auto, r, st.text_color, target_text);
                 }
-                WidgetKind::TextInput {
-                    value,
-                    placeholder,
-                    ime_preedit,
-                    focused,
-                } => {
+                WidgetKind::TextInput { value, placeholder, ime_preedit, focused } => {
                     let (shown, color) = if value.is_empty() && ime_preedit.is_empty() {
-                        (std::borrow::Cow::Borrowed(placeholder.as_str()), [0.46, 0.50, 0.58, 1.0])
+                        (placeholder.as_str(), [0.46, 0.50, 0.58, 1.0])
                     } else if *focused {
-                        (std::borrow::Cow::Owned(format!("{value}{ime_preedit}|")), st.text_color)
+                        scratch.clear();
+                        scratch.reserve(value.len() + ime_preedit.len() + 1);
+                        scratch.push_str(value);
+                        scratch.push_str(ime_preedit);
+                        scratch.push('|');
+                        (scratch.as_str(), st.text_color)
                     } else {
-                        (std::borrow::Cow::Borrowed(value.as_str()), st.text_color)
+                        (value.as_str(), st.text_color)
                     };
                     let size = if st.font_size > 0.0 { st.font_size } else { 12.5 };
                     let rect = if explicit { inset } else { r };
                     let line_h = (size * 1.35).max(size + 2.0);
                     let single_line = st.ellipsis || rect.height <= line_h * 1.9;
                     let scroll_x = if single_line && *focused {
-                        ctx.text_engine.emit_single_line_tail(
-                            ctx.gpu,
-                            ctx.atlas,
+                        text_engine.emit_single_line_tail(
+                            gpu,
+                            atlas,
                             TextRun {
-                                text: &shown,
+                                text: shown,
                                 font_size: size * s,
                                 font: st.font,
                                 color,
@@ -318,11 +315,11 @@ impl UiPainter {
                             target_text,
                         )
                     } else if single_line {
-                        ctx.text_engine.emit_text(
-                            ctx.gpu,
-                            ctx.atlas,
+                        text_engine.emit_text(
+                            gpu,
+                            atlas,
                             TextRun {
-                                text: &shown,
+                                text: shown,
                                 font_size: size * s,
                                 font: st.font,
                                 color,
@@ -335,7 +332,7 @@ impl UiPainter {
                         );
                         0.0
                     } else {
-                        run(&shown, st.font, size, st.text_align, rect, color, target_text);
+                        run(shown, st.font, size, st.text_align, rect, color, target_text);
                         0.0
                     };
                     if *focused && !ime_preedit.is_empty() {
@@ -343,14 +340,14 @@ impl UiPainter {
                         let phys_rect = scale_rect(rect, s);
                         let (prefix_w, preedit_w) = if single_line {
                             (
-                                ctx.text_engine.measure_single_line(value, phys_size, st.font),
-                                ctx.text_engine.measure_single_line(ime_preedit, phys_size, st.font),
+                                text_engine.measure_single_line(value, phys_size, st.font),
+                                text_engine.measure_single_line(ime_preedit, phys_size, st.font),
                             )
                         } else {
                             let max_w = (phys_rect.width - if explicit { 0.0 } else { 4.0 }).max(16.0);
                             (
-                                if value.is_empty() { 0.0 } else { ctx.text_engine.measure_with(value, phys_size, st.font, max_w).width },
-                                ctx.text_engine.measure_with(ime_preedit, phys_size, st.font, max_w).width,
+                                if value.is_empty() { 0.0 } else { text_engine.measure_with(value, phys_size, st.font, max_w).width },
+                                text_engine.measure_with(ime_preedit, phys_size, st.font, max_w).width,
                             )
                         };
                         let line_h = (phys_size * 1.35).max(phys_size + 2.0);
@@ -388,14 +385,7 @@ impl UiPainter {
         }
 
         for &child in &node.children {
-            Self::walk(
-                tree,
-                child,
-                child_clip,
-                layer,
-                text_ctx.as_deref_mut(),
-                out,
-            );
+            Self::walk(tree, child, child_clip, layer, text_ctx.as_deref_mut(), out);
         }
     }
 
@@ -417,9 +407,11 @@ impl UiPainter {
         let mut ak_nodes = Vec::with_capacity(tree.len());
         let mut reachable = HashSet::with_capacity(tree.len());
         reachable.insert(root);
-        let mut pending = VecDeque::from([root]);
+        let mut pending = VecDeque::with_capacity(tree.len().min(64).max(1));
+        pending.push_back(root);
+        let scale = f64::from(tree.scale_factor);
         while let Some(id) = pending.pop_front() {
-            let node = tree.get(id).expect("queued a valid UI node");
+            let Some(node) = tree.get(id) else { continue; };
             let role = match &node.kind {
                 WidgetKind::Panel => Role::GenericContainer,
                 WidgetKind::Label { .. } => Role::Label,
@@ -431,8 +423,7 @@ impl UiPainter {
                 WidgetKind::Icon { .. } => Role::Image,
             };
             let mut ak = Node::new(role);
-            ak.set_label(node.accessible_label.as_ref().unwrap_or(&node.name).clone());
-            let scale = tree.scale_factor as f64;
+            ak.set_label(node.accessible_label.as_deref().unwrap_or(&node.name));
             ak.set_bounds(AkRect::new(
                 node.computed_rect.x as f64 * scale,
                 node.computed_rect.y as f64 * scale,
@@ -489,15 +480,11 @@ struct TextEmitCtx<'a> {
     gpu: &'a GpuDevice,
     atlas: &'a mut GlyphAtlas,
     text_engine: &'a mut TextEngine,
+    scratch: String,
 }
 
 fn scale_rect(r: UiRect, s: f32) -> UiRect {
-    UiRect {
-        x: r.x * s,
-        y: r.y * s,
-        width: r.width * s,
-        height: r.height * s,
-    }
+    UiRect { x: r.x * s, y: r.y * s, width: r.width * s, height: r.height * s }
 }
 
 fn scale_clip(clip: [f32; 4], s: f32) -> [f32; 4] {

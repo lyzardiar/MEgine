@@ -6,14 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
 
 fn scalar(v: &Value, key: &str, default: f32) -> Result<f32, String> {
-    match v.get(key) {
-        None => Ok(default),
-        Some(n) => n
-            .as_f64()
-            .map(|n| n as f32)
-            .filter(|n| n.is_finite())
-            .ok_or_else(|| format!("Invalid transform constraint number {key}.")),
-    }
+    super::super::json_f32(v, key, default, &format!("Invalid transform constraint number {key}."))
 }
 
 fn xy(v: Vec4) -> Vec2 {

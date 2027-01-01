@@ -78,10 +78,8 @@ impl Form<'_> {
 
     fn card(&mut self, parent: UiNodeId, id: &str, diag: bool) -> UiNodeId {
         let pad = if diag { 7.0 } else { 6.0 };
-        let card = self.tree.spawn(id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 4.0, pad: Some([pad, 5.0, pad, 5.0]),
-            border_width: 1.0, border_color: pk::LINE, fill_color: pk::INPUT, corner_radius: 4.0, ..Default::default() });
-        self.tree.add_child(parent, card);
-        card
+        kit::panel_in(self.tree, parent, id, UiStyle { direction: FlexDir::Column, gap: 4.0, pad: Some([pad, 5.0, pad, 5.0]),
+            border_width: 1.0, border_color: pk::LINE, fill_color: pk::INPUT, corner_radius: 4.0, ..Default::default() })
     }
 
     fn buttons(&mut self, parent: UiNodeId, group: &str, buttons: &[(&str, &str)], diag: bool) {

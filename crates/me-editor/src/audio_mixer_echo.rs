@@ -26,7 +26,9 @@ impl Field {
         let ratio = match self { Self::Delay => return echo.delay_ms.to_string(), Self::Feedback => echo.feedback, Self::Wet => echo.wet };
         let decimal = ratio.to_string();
         let precision = decimal.split_once('.').map_or(0, |(_, digits)| digits.len().saturating_sub(2));
-        format!("{:.*}", precision, decimal.parse::<f64>().unwrap() * 100.0)
+        let Ok(value) = decimal.parse::<f64>() else { return decimal; };
+        if !value.is_finite() { return decimal; }
+        format!("{:.*}", precision, value * 100.0)
     }
     fn set(self, echo: &mut MixerEchoDef, displayed: f64) {
         match self {
@@ -189,7 +191,8 @@ pub(super) fn key(input: &EditorKeyInput<'_>, state: &mut EditorState, app: &mut
     }
     if matches!(input.code, Some(KeyCode::ArrowLeft | KeyCode::ArrowRight)) {
         let delta = if input.code == Some(KeyCode::ArrowLeft) { -1.0 } else { 1.0 };
-        let old = field.display(before).parse::<f64>().unwrap();
+        let Ok(old) = field.display(before).parse::<f64>() else { return true; };
+        if !old.is_finite() { return true; }
         let next = (old + delta).clamp(min, max);
         if old != next {
             let mut value = before;
@@ -207,24 +210,8 @@ pub(super) fn key(input: &EditorKeyInput<'_>, state: &mut EditorState, app: &mut
 
 pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32, narrow: bool, group: &MixerGroupDef) {
     let mix = &state.mixer;
-    let body = ui::column(tree, "MixerEchoSection", width, 0.0);
-    tree.add_child(parent, body);
-    ui::wrapped_text(tree, body, "MixerEchoTitle", "Echo", width, pk::TEXT);
-    ui::wrapped_text(tree, body, "MixerEchoGroup", &format!("Group: {}", group.name), width, pk::TEXT);
-    if group.id == MixerGroupId::MASTER {
-        ui::wrapped_text(tree, body, "MixerEchoState", "Echo unavailable on Master", width, pk::DIM);
-        return;
-    }
-    let value = current(mix, app, state.is_playing, group.id);
-    let status = match value { None => "No Echo", Some(value) if value.bypass => "Bypassed", _ => "Enabled" };
-    ui::wrapped_text(tree, body, "MixerEchoState", status, width, pk::TEXT);
-    ui::wrapped_text(tree, body, "MixerEchoShared", "Shared across all snapshots", width, pk::DIM);
-    if let Some(reason) = mix.blocked() {
-        ui::wrapped_text(tree, body, "MixerEchoMode", "Read-only", width, pk::WARN);
-        ui::wrapped_text(tree, body, "MixerEchoLockReason", reason, width, pk::WARN);
-    } else if state.is_playing && value.is_some() {
-        ui::wrapped_text(tree, body, "MixerEchoMode", "Temporary in Play · Reverts on Stop", width, pk::PINK);
-    }
+    let value = (group.id != MixerGroupId::MASTER).then(|| current(mix, app, state.is_playing, group.id)).flatten();
+    let Some(body) = super::audio_mixer_panel::insert_section_header(tree, state, parent, width, "MixerEcho", "Echo", group, value.is_some(), value.is_some_and(|v| v.bypass), true, true, false) else { return; };
     let live = mix.writable();
     let structural = live && !state.is_playing;
     let control_width = if narrow { width } else { width.min(144.0) };

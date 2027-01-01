@@ -85,17 +85,10 @@ pub(crate) fn press(name: &str, state: &mut EditorState, app: &mut App) -> bool 
     if state.is_playing || inspected != Some(entity) { dismiss(state); return true; }
     if let Some(index) = name.strip_prefix("Mask3dRow_").or_else(|| name.strip_prefix("Layer3dRow_")).and_then(|i| i.parse::<u8>().ok()).filter(|&i| i < 32) {
         popup.focus = index;
-        if let Some(mask) = popup.mask.as_mut() { *mask ^= 1u32 << index; }
-        else {
-            dismiss(state);
-            super::set_layer(state, app, entity, index);
-        }
+        if let Some(mask) = popup.mask.as_mut() { *mask ^= 1u32 << index; } else { dismiss(state); super::set_layer(state, app, entity, index); }
         return true;
     }
-    let Some(mask) = popup.mask.as_mut() else {
-        if !matches!(name, PANEL | LAYER_PANEL | LIST) { dismiss(state); }
-        return true;
-    };
+    let Some(mask) = popup.mask.as_mut() else { if !matches!(name, PANEL | LAYER_PANEL | LIST) { dismiss(state); } return true; };
     match name {
         ALL => { *mask = u32::MAX; popup.focus = 32; }
         NONE => { *mask = 0; popup.focus = 33; }
@@ -234,8 +227,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app
 }
 
 fn position(anchor: UiRect, window: [f32; 2], width: f32, height: f32) -> [f32; 2] {
-    let preferred_y = if anchor.y + anchor.height + height <= window[1] { anchor.y + anchor.height } else { anchor.y - height };
-    [anchor.x.clamp(0.0, (window[0] - width).max(0.0)), preferred_y.clamp(0.0, (window[1] - height).max(0.0))]
+    [anchor.x.clamp(0.0, (window[0] - width).max(0.0)), (if anchor.y + anchor.height + height <= window[1] { anchor.y + anchor.height } else { anchor.y - height }).clamp(0.0, (window[1] - height).max(0.0))]
 }
 
 fn buttons(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, focus: u8, entries: &[(&str, &str, u8)]) {

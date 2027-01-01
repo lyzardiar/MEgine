@@ -2,7 +2,7 @@
 
 use crate::{kit, menu_engine::{MenuEntry, item_ex}, state::{EditorState, OpenMenu}};
 use me_app::App;
-use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind, text_edit::{TextEdit, TextMove}};
+use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind, text_edit::TextEdit};
 use winit::keyboard::KeyCode;
 
 pub(crate) const INPUT: &str = "AddCompSearchInput";
@@ -275,11 +275,9 @@ pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt:
             let search = &mut state.component_search;
             if search.edit.delete(&mut search.query, code == Some(KeyCode::Backspace), Default::default()) { edited(state); }
         }
-        Some(code @ (KeyCode::Home | KeyCode::End | KeyCode::ArrowLeft | KeyCode::ArrowRight)) if !list_edge => {
+        Some(code) if !list_edge && kit::text_move_from_key(code).is_some() => {
             state.component_search.navigating = false;
-            let direction = match code { KeyCode::ArrowLeft => TextMove::Left, KeyCode::ArrowRight => TextMove::Right,
-                KeyCode::Home => TextMove::Home, _ => TextMove::End };
-            state.component_search.edit.move_caret(&state.component_search.query, direction, shift);
+            state.component_search.edit.move_caret(&state.component_search.query, kit::text_move_from_key(code).unwrap(), shift);
         }
         Some(KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End | KeyCode::Enter | KeyCode::NumpadEnter) => {
             let results = results(state, app);

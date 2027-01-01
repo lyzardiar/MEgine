@@ -154,10 +154,11 @@ impl CanvasRuntime {
     pub(crate) fn select_focus(&mut self, world: &mut World, entity: Entity, editing: bool) {
         let Some(target) = candidate(self.frame(), world, entity, true) else { return; };
         if self.focused_entity() != Some(entity) || !editing { self.clear_focus(world); }
-        self.focus.snapshot = Some(snapshot(self.frame(), world, target));
+        let snap = snapshot(self.frame(), world, target);
+        let receiver = snap.receiver;
+        self.focus.snapshot = Some(snap);
         self.focus.pointer_edit = false;
         self.focus.ordinary_pointer = false;
-        let receiver = self.focus.snapshot.unwrap().receiver;
         if let Some(view) = self.frame().view() && canvas_scroll::reveal(&mut self.frame, world, entity, view, &self.inputs) {
             self.nav.layout_changed = true;
             self.refresh_pointers(world, view.id);

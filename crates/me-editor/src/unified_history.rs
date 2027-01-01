@@ -540,6 +540,7 @@ fn file_hash_matches(project_root: &Path, path: &Path, expected: [u8; 32]) -> bo
 }
 
 /// Restores validated file-backed entries into a fresh `TransactionLog`.
+#[cfg(test)]
 pub(crate) fn restore_persistent_history_into_log(
     project_root: &Path, journal: &PersistentHistoryJournal, log: &mut TransactionLog,
 ) -> usize {

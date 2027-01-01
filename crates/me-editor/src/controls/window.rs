@@ -126,34 +126,6 @@ impl EditorInputController {
         }
     }
 
-    pub(crate) fn cancel_prefab_transform_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        use crate::{controls::ActiveDrag, rect_tool::RectDrag};
-        use me_ecs::LocalTransform;
-        use me_scene::PrefabInstanceNode;
-
-        let restore_local = |app: &mut App, owner, initial: LocalTransform| {
-            if app.world.get::<PrefabInstanceNode>(owner).is_none() { return false; }
-            let Some(mut live) = app.world.get_mut::<LocalTransform>(owner) else { return false; };
-            *live = initial;
-            true
-        };
-        let restored = match self.active_drag.as_ref() {
-            Some(ActiveDrag::Gizmo(drag)) => { drag.restore(app); true }
-            Some(ActiveDrag::ScrubTransform(drag)) => drag.restore(app),
-            Some(ActiveDrag::Rect(RectDrag::Sprite { entity, initial, .. })) => restore_local(app, *entity, *initial),
-            Some(ActiveDrag::Rect(drag @ RectDrag::Ui { entity, .. })) if app.world.get::<PrefabInstanceNode>(*entity).is_some() => {
-                crate::rect_tool::cancel(drag, app);
-                true
-            }
-            _ => false,
-        };
-        if restored {
-            self.active_drag = None;
-            state.sync_after_scene_edit(app);
-        }
-        restored
-    }
-
     pub(crate) fn cancel_timeline_preview_scrub(&mut self) {
         if matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. }) if matches!(id.as_str(), "Slider_TlPreview" | "Slider_TlScrub")) {
             self.active_drag = None;

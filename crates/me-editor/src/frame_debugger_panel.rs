@@ -54,9 +54,7 @@ impl Default for FrameDebuggerUiState {
 }
 
 fn node(tree: &mut UiTree, parent: UiNodeId, id: impl Into<String>, style: UiStyle) -> UiNodeId {
-    let node = tree.spawn(id, WidgetKind::Panel, style);
-    tree.add_child(parent, node);
-    node
+    kit::panel_in(tree, parent, id, style)
 }
 
 fn bar(tree: &mut UiTree, parent: UiNodeId, id: &str, h: f32, fill: [f32; 4]) -> UiNodeId {
@@ -65,9 +63,8 @@ fn bar(tree: &mut UiTree, parent: UiNodeId, id: &str, h: f32, fill: [f32; 4]) ->
 }
 
 fn caption(tree: &mut UiTree, parent: UiNodeId, id: impl Into<String>, text: &str, color: [f32; 4], width: Option<f32>, font: FontKind) {
-    let label = if let Some(width) = width { kit::text(tree, id, text, 11.0, color, font, Some(width)) }
-        else { kit::text_grow(tree, id, text, 11.0, color, font) };
-    tree.add_child(parent, label);
+    if let Some(width) = width { kit::text_in(tree, parent, id, text, 11.0, color, font, Some(width)); }
+    else { kit::text_grow_in(tree, parent, id, text, 11.0, color, font); }
 }
 
 #[derive(Clone, Copy)]
@@ -438,19 +435,10 @@ fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, app: &App, 
 }
 
 fn wrap_details(lines: &[String], width: f32) -> Vec<String> {
-    let mut out = Vec::new();
-    for text in lines {
-        let mut line = String::new();
-        for word in text.split_whitespace() {
-            let next = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-            if !line.is_empty() && kit::measure(&next, 11.0, FontKind::Sans) > width {
-                out.push(std::mem::take(&mut line));
-                line.push_str(word);
-            } else { line = next; }
-        }
-        out.push(line);
-    }
-    out
+    lines.iter().flat_map(|text| {
+        let wrapped = kit::wrap_lines(text, width, 11.0, FontKind::Sans);
+        if wrapped.is_empty() { vec![String::new()] } else { wrapped }
+    }).collect()
 }
 
 fn list(values: &[String]) -> String { if values.is_empty() { "—".into() } else { values.join(", ") } }

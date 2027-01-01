@@ -250,10 +250,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         state.open_menu = crate::state::OpenMenu::CompContext;
         return true;
     }
-    if name == FOLD {
-        if !state.canvas_fields_folded.remove(FOLD) { state.canvas_fields_folded.insert(FOLD); }
-        return true;
-    }
+    if name == FOLD { return super::actions::toggle_fold(state, FOLD); }
     if let Some(field) = toggle_field(name) {
         let targets = state.inspected_entities();
         if writable(state, targets, CompKind::CharacterController3D) {

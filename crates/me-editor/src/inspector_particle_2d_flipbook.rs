@@ -63,22 +63,18 @@ pub(super) fn build(form: &mut Form<'_>, particle: &ParticleSystem2D) {
 }
 
 fn row(tree: &mut UiTree, parent: UiNodeId, id: &str, height: f32, gap: f32) -> UiNodeId {
-    let node = kit::row(tree, id, height, gap, [0.0, 0.0]);
-    tree.add_child(parent, node);
-    node
+    kit::row_in(tree, parent, id, height, gap, [0.0, 0.0])
 }
 
 fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32; 4], width: Option<f32>) {
-    let label = if let Some(width) = width { kit::text(tree, id, value, 11.0, color, FontKind::Sans, Some(width)) }
-        else { kit::text_grow(tree, id, value, 11.0, color, FontKind::Sans) };
-    tree.add_child(parent, label);
+    if let Some(width) = width { kit::text_in(tree, parent, id, value, 11.0, color, FontKind::Sans, Some(width)); }
+    else { kit::text_grow_in(tree, parent, id, value, 11.0, color, FontKind::Sans); }
 }
 
-fn disable(tree: &mut UiTree, id: UiNodeId) { tree.get_mut(id).unwrap().kind = WidgetKind::Panel; }
+fn disable(tree: &mut UiTree, id: UiNodeId) { kit::disable_kind(tree, id); }
 
 fn line(tree: &mut UiTree, parent: UiNodeId, id: &str) {
-    let line = tree.spawn(id, WidgetKind::Panel, UiStyle { height: Some(1.0), flex_shrink: 0.0, fill_color: pk::INPUT_BORDER, corner_radius: 0.0, ..Default::default() });
-    tree.add_child(parent, line);
+    kit::panel_in(tree, parent, id, UiStyle { height: Some(1.0), flex_shrink: 0.0, fill_color: pk::INPUT_BORDER, corner_radius: 0.0, ..Default::default() });
 }
 
 fn button(form: &mut Form<'_>, parent: UiNodeId, id: &str, label: &str, [width, height]: [f32; 2], enabled: bool) {

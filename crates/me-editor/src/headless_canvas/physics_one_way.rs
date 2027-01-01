@@ -1,7 +1,7 @@
 mod authoring;
 mod trace;
 
-use super::{Verification, VerifyResult, copy_fixture};
+use super::{Verification, VerifyResult, copy_fixture, prepare_project_dir};
 use crate::state::EditorLayout;
 use me_app::Time;
 use me_physics::{OneWayPlatform2D, PhysicsWorld2D};
@@ -33,9 +33,7 @@ pub(super) fn run(args: &[String], index: usize) -> bool {
 }
 
 fn verify(output: &Path) -> VerifyResult {
-    fs::create_dir_all(output)?;
-    let output = output.canonicalize()?;
-    let project = output.join("project");
+    let (output, project) = prepare_project_dir(output)?;
     fs::create_dir(&project)?;
     copy_fixture(Path::new(PACK), &project.join(PACK))?;
     for dependency in ["assets/tilemap-grid/Tiles/Red.tile.ron", "assets/tilemap-grid/Textures/Swatches.png"] {

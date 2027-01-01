@@ -152,10 +152,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if !open {
         return;
     }
-    let body = widgets::section_body(tree, "Fold_Ragdoll3DBody");
-    tree.add_child(parent, body);
-    let width = widgets::inspector_available_width(tree, body);
-    widgets::compact_inspector_section(tree, body, width);
+    let (body, width) = kit::compact_section(tree, parent, "Fold_Ragdoll3DBody");
 
     widgets::checkbox_row(tree, body, &id("Ragdoll3dStartToggle"), "Start As Ragdoll", ragdoll.start_as_ragdoll);
     step_row(tree, state, body, "Mass / Bone (kg)", &format!("{:.1}", ragdoll.default_mass_per_bone), &id("Ragdoll3dMassDown"), &id("Ragdoll3dMassUp"), editable);

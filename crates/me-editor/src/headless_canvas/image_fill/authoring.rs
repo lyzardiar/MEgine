@@ -3,7 +3,7 @@
 use super::{FULL, Verification, VerifyResult, history, image, node, open, select};
 use crate::{
     controls_ctx::{find_named_rect, hover_name},
-    headless_canvas::auto_layout::{key, redo, undo},
+    headless_canvas::auto_layout::{center, key, redo, undo},
     inspector_image_fill_actions as actions,
     menu_engine::MenuEntry,
     state::FocusedInput,
@@ -191,7 +191,6 @@ fn amount_keys(editor: &mut Verification, owner: Entity) {
     println!("CIFU-05 PASS invalid draft, clamped finite text, focused key isolation, Tab, Shift+Tab and slider keys");
 }
 
-fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
 fn reveal(editor: &mut Verification, id: &str) -> UiRect {
     let tree = editor.tree();

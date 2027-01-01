@@ -35,22 +35,17 @@ struct Panel<'a> { tree: &'a mut UiTree, state: &'a EditorState, outer: f32 }
 
 impl Panel<'_> {
     fn column(&mut self, parent: UiNodeId, id: &str, style: UiStyle) -> UiNodeId {
-        let node = self.tree.spawn(id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 3.0, flex_shrink: 0.0, ..style });
-        self.tree.add_child(parent, node);
-        node
+        kit::panel_in(self.tree, parent, id, UiStyle { direction: FlexDir::Column, gap: 3.0, flex_shrink: 0.0, ..style })
     }
 
     fn row(&mut self, parent: UiNodeId, id: &str, width: f32) -> UiNodeId {
-        let node = self.tree.spawn(id, WidgetKind::Panel, UiStyle { width: Some(width), direction: FlexDir::Row, height: Some(24.0), gap: 4.0,
-            align_items: Some(Align::Center), flex_shrink: 0.0, ..Default::default() });
-        self.tree.add_child(parent, node);
-        node
+        kit::panel_in(self.tree, parent, id, UiStyle { width: Some(width), direction: FlexDir::Row, height: Some(24.0), gap: 4.0,
+            align_items: Some(Align::Center), flex_shrink: 0.0, ..Default::default() })
     }
 
     fn label(&mut self, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {
         let id = if id.starts_with("Lbl_Ik") && !id.contains("::") { format!("{id}::lbl") } else { id.to_owned() };
-        let node = kit::text(self.tree, id, text, 11.0, color, FontKind::Sans, Some(width));
-        self.tree.add_child(parent, node);
+        kit::text_in(self.tree, parent, id, text, 11.0, color, FontKind::Sans, Some(width));
     }
 
     fn button(&mut self, parent: UiNodeId, id: &str, text: &str, width: f32, enabled: bool) -> UiNodeId {
@@ -78,9 +73,8 @@ impl Panel<'_> {
     }
 
     fn separator(&mut self, parent: UiNodeId, width: f32) {
-        let line = self.tree.spawn("SpriteIk2D::separator", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(1.0),
+        kit::panel_in(self.tree, parent, "SpriteIk2D::separator", UiStyle { width: Some(width), height: Some(1.0),
             fill_color: pk::INPUT_BORDER, corner_radius: 0.0, ..Default::default() });
-        self.tree.add_child(parent, line);
     }
 
     fn banner(&mut self, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) -> UiNodeId {

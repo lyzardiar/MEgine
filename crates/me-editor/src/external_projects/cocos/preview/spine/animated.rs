@@ -5,6 +5,33 @@ use super::*;
 mod ik;
 mod once;
 
+pub(in crate::external_projects::cocos::preview::spine::animated) fn json_f64(v: &Value, err: &str) -> Result<f64, String> {
+    v.as_f64().filter(|&n| (n as f32).is_finite()).ok_or_else(|| err.to_owned())
+}
+
+pub(in crate::external_projects::cocos::preview::spine::animated) fn json_scalar(v: &Value, err: &str) -> Result<f32, String> {
+    v.as_f64().map(|n| n as f32).filter(|n| n.is_finite()).ok_or_else(|| err.to_owned())
+}
+
+pub(in crate::external_projects::cocos::preview::spine::animated) fn json_f32(v: &Value, key: &str, default: f32, err: &str) -> Result<f32, String> {
+    match v.get(key) {
+        None => Ok(default),
+        Some(n) => json_scalar(n, err),
+    }
+}
+
+pub(in crate::external_projects::cocos::preview::spine::animated) fn json_index(v: &Value, err: &str) -> Result<usize, String> {
+    v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| err.to_owned())
+}
+
+pub(in crate::external_projects::cocos::preview::spine::animated) fn json_flag(v: &Value, key: &str, default: bool, err: &str) -> Result<bool, String> {
+    match v.get(key) {
+        None => Ok(default),
+        Some(Value::Bool(b)) => Ok(*b),
+        _ => Err(err.to_owned()),
+    }
+}
+
 // Each sampling mode consumes its own supported channels. The lower-level
 // bone sampler still rejects every unconsumed constraint and timeline.
 struct Clip {

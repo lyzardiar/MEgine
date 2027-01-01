@@ -21,11 +21,11 @@ pub(crate) fn append(clipped: &CanvasFrame, ghost: &mut CanvasRuntime, world: &m
         let root = clipped.node(entity).and_then(|node| clipped.root(node.canvas));
         (image.clip_children && root.is_none_or(|root| root.mode != CanvasRenderMode::ScreenSpaceOverlay)).then_some(entity)
     }).collect();
-    for &e in &masks { world.get_mut::<RectMask2D>(e).unwrap().bypass_change_detection().enabled = false; }
-    for &e in &images { world.get_mut::<UiImage>(e).unwrap().bypass_change_detection().clip_children = false; }
+    for &e in &masks { if let Some(mut mask) = world.get_mut::<RectMask2D>(e) { mask.bypass_change_detection().enabled = false; } }
+    for &e in &images { if let Some(mut image) = world.get_mut::<UiImage>(e) { image.bypass_change_detection().clip_children = false; } }
     ghost.layout_scene_image_mask_ghost(world, view);
-    for e in masks { world.get_mut::<RectMask2D>(e).unwrap().bypass_change_detection().enabled = true; }
-    for e in images { world.get_mut::<UiImage>(e).unwrap().bypass_change_detection().clip_children = true; }
+    for e in masks { if let Some(mut mask) = world.get_mut::<RectMask2D>(e) { mask.bypass_change_detection().enabled = true; } }
+    for e in images { if let Some(mut image) = world.get_mut::<UiImage>(e) { image.bypass_change_detection().clip_children = true; } }
 
     let frame = ghost.frame();
     let mut glyphs = Vec::new();

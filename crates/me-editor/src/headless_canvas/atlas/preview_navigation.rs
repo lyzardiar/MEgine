@@ -3,6 +3,7 @@
 use super::{ATLAS, PACK, PANEL, Verification, VerifyResult, find_named_rect, open_scene, select_asset};
 use crate::canvas_preview::{PreviewCamera, PreviewTransform};
 use crate::game_input::GameViewportMetrics;
+use crate::headless_canvas::auto_layout::center;
 use me_asset::{SpriteAtlasCatalog, SpriteAtlasManifest, SpriteAtlasRegion, SpriteKey};
 use me_render::sprite_assets::SpriteReference;
 use me_ui::UiRect;
@@ -29,7 +30,6 @@ fn view(editor: &mut Verification, name: &str) -> UiRect {
     find_named_rect(&editor.tree(), name).unwrap_or_else(|| panic!("missing {name}"))
 }
 
-fn center(view: UiRect) -> [f32; 2] { [view.x + view.width * 0.5, view.y + view.height * 0.5] }
 
 fn atlas_transform(editor: &mut Verification) -> PreviewTransform {
     let view = view(editor, ATLAS_VIEW);

@@ -279,13 +279,32 @@ fn browse(pick: Pick) -> Result<Option<PathBuf>, String> {
     dialog::choose(kind, title)
 }
 
+/// RAII guard for a thread-local COM apartment (`COINIT_APARTMENTTHREADED`).
+#[cfg(windows)]
+pub(crate) struct ComGuard(());
+
+#[cfg(windows)]
+impl ComGuard {
+    pub(crate) fn init() -> Result<Self, String> {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
+            .ok()
+            .map(|()| Self(()))
+            .map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        unsafe { windows::Win32::System::Com::CoUninitialize() };
+    }
+}
+
 #[cfg(windows)]
 fn browse(pick: Pick) -> Result<Option<PathBuf>, String> {
     use std::os::windows::ffi::OsStringExt;
-    use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-        CoTaskMemFree, CoUninitialize,
-    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::{
         Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
         FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
@@ -293,17 +312,8 @@ fn browse(pick: Pick) -> Result<Option<PathBuf>, String> {
     use windows::core::w;
     let error = |e: windows::core::Error| e.to_string();
     // Each modal shell dialog runs on the import worker's own STA.
+    let _com = ComGuard::init()?;
     unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
-            .ok()
-            .map_err(error)?;
-        struct Apartment;
-        impl Drop for Apartment {
-            fn drop(&mut self) {
-                unsafe { CoUninitialize() };
-            }
-        }
-        let _apartment = Apartment;
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(error)?;
         let folder = !matches!(pick, Pick::Selection);

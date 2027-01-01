@@ -302,8 +302,7 @@ fn axis_fields(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: &Re
         let Some(app) = grid else { return number(tree, state, fields, id, title, read(rect, axis)); };
         let row = tree.spawn(format!("{id}Row"), WidgetKind::Panel, UiStyle { gap: 0.0, flex_shrink: 0.0, ..Default::default() });
         tree.add_child(fields, row);
-        let label = kit::text(tree, format!("{id}Row::lbl"), title, 11.0, pk::TEXT, FontKind::Sans, None);
-        tree.add_child(row, label);
+        kit::text_in(tree, row, format!("{id}Row::lbl"), title, 11.0, pk::TEXT, FontKind::Sans, None);
         let value = selection::rect_value(state, app, |r| read(r, axis)).map(fmt_num);
         field_in_row(tree, state, row, id, value.as_deref().unwrap_or("—"), 19.0);
         if !selection::enabled(state, app, id) { selection::disable_last(tree, row); }
@@ -364,8 +363,7 @@ pub(crate) fn attach_anchor_presets(tree: &mut UiTree, root: UiNodeId, state: &E
     // Keep preset indices stable for keyboard and recorded pointer actions.
     for (row_index, indices) in crate::inspector_2d_actions::ANCHOR_ROWS.into_iter().enumerate() {
         let row = kit::row(tree, format!("RectAnchorPresetPopover::row_{row_index}"), 43.0, 4.0, [0.0, 0.0]);
-        let axis = kit::text(tree, format!("RectAnchorPresetPopover::axis_{row_index}"), ["top", "middle", "bottom", "stretch"][row_index], 11.0, pk::TEXT, FontKind::Sans, Some(48.0));
-        tree.add_child(row, axis);
+        kit::text_in(tree, row, format!("RectAnchorPresetPopover::axis_{row_index}"), ["top", "middle", "bottom", "stretch"][row_index], 11.0, pk::TEXT, FontKind::Sans, Some(48.0));
         for index in indices {
             let (name, min, max) = crate::inspector_2d_actions::ANCHORS[index];
             let id = format!("CanvasPick_RectAnchorPresetBtn_{index}");
@@ -577,8 +575,7 @@ pub(crate) fn section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, 
 }
 
 pub(crate) fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32; 4]) {
-    let node = kit::text(tree, id, value, 11.0, color, FontKind::Sans, None);
-    tree.add_child(parent, node);
+    kit::text_in(tree, parent, id, value, 11.0, color, FontKind::Sans, None);
 }
 
 pub(crate) fn action(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: &str) {
@@ -699,8 +696,7 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
         UiStyle { width: None, height: Some(height), flex_grow: 0.0, flex_shrink: 0.0, ..style }
     } else { UiStyle { height: Some(height), ..style } };
     let style = if let Some(prefix) = prefix {
-        let marker = kit::text(tree, format!("{id}::axis"), prefix, 10.5, pk::IC_CANVAS, FontKind::Sans, Some(9.0));
-        tree.add_child(button, marker);
+        kit::text_in(tree, button, format!("{id}::axis"), prefix, 10.5, pk::IC_CANVAS, FontKind::Sans, Some(9.0));
         UiStyle { width: Some(78.0), flex_shrink: 0.0, gap: 3.0, ..style }
     } else { style };
     let style = if state.script_ui.flashing(&id) { UiStyle { border_color: pk::ERR, ..style } } else { style };

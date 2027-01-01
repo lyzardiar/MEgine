@@ -34,8 +34,9 @@ pub(super) fn finish(ui: &mut Ui<'_>, size: [u32; 2]) -> Option<DetailScroll> {
     let rect = ui.tree.get(viewport)?.computed_rect;
     let inner_node = ui.tree.get(inner)?;
     let blocks = &inner_node.children;
-    let mut starts = blocks.iter().map(|id| ui.tree.get(*id).unwrap().computed_rect.y).collect::<Vec<_>>();
+    let mut starts = blocks.iter().filter_map(|id| ui.tree.get(*id).map(|node| node.computed_rect.y)).collect::<Vec<_>>();
     let end = bottom(ui.tree.get(*blocks.last()?)?.computed_rect);
+    if starts.is_empty() { return None; }
     let visible = (rect.height - END_INSET * ui.scale).max(0.0);
     let actions = ui.actions.iter().filter_map(|(name, id)| {
         let target = ui.tree.get(*id)?;

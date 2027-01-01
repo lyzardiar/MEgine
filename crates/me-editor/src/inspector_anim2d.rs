@@ -7,8 +7,75 @@ use me_base::AssetGuid;
 use me_ecs::Entity;
 use me_scene::animation_2d::{AnimationDriver2D, AnimationPlayer2D};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
-use std::{borrow::Cow, collections::HashMap, path::Path};
+use std::{borrow::Cow, cell::RefCell, collections::{HashMap, VecDeque}, path::{Path, PathBuf}, sync::Arc, time::UNIX_EPOCH};
 use crate::animator_override_layers as layers;
+
+const DISK_RON_CACHE_CAP: usize = 64;
+
+struct DiskRonCache<V> {
+    entries: HashMap<PathBuf, (u64, u128, V)>,
+    order: VecDeque<PathBuf>,
+}
+
+impl<V> Default for DiskRonCache<V> {
+    fn default() -> Self { Self { entries: HashMap::new(), order: VecDeque::new() } }
+}
+
+impl<V: Clone> DiskRonCache<V> {
+    fn get_or_load<E>(&mut self, path: &Path, load: impl FnOnce(&str) -> Result<V, E>, mut map_err: impl FnMut(std::io::Error) -> E) -> Result<V, E> {
+        let meta = std::fs::metadata(path).map_err(&mut map_err)?;
+        let stamp = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| (meta.len(), d.as_nanos()));
+        if let Some((len, modified_ns)) = stamp
+            && let Some((c_len, c_mod, val)) = self.entries.get(path)
+            && *c_len == len && *c_mod == modified_ns
+        {
+            return Ok(val.clone());
+        }
+        let source = std::fs::read_to_string(path).map_err(&mut map_err)?;
+        let value = load(&source)?;
+        if let Some((len, modified_ns)) = stamp {
+            if let Some(entry) = self.entries.get_mut(path) {
+                *entry = (len, modified_ns, value.clone());
+            } else {
+                while self.entries.len() >= DISK_RON_CACHE_CAP {
+                    let Some(oldest) = self.order.pop_front() else { break };
+                    self.entries.remove(&oldest);
+                }
+                let key = path.to_path_buf();
+                self.order.push_back(key.clone());
+                self.entries.insert(key, (len, modified_ns, value.clone()));
+            }
+        }
+        Ok(value)
+    }
+
+    fn invalidate(&mut self, path: &Path) {
+        if self.entries.remove(path).is_some() {
+            self.order.retain(|p| p != path);
+        }
+    }
+}
+
+thread_local! {
+    static CONTROLLER_RON_CACHE: RefCell<DiskRonCache<(Arc<AnimatorController>, blake3::Hash)>> = RefCell::new(DiskRonCache::default());
+}
+
+pub(crate) fn invalidate_controller_cache(path: &Path) {
+    CONTROLLER_RON_CACHE.with(|cache| cache.borrow_mut().invalidate(path));
+}
+
+fn read_controller_cached(path: &Path) -> Result<(Arc<AnimatorController>, blake3::Hash), String> {
+    CONTROLLER_RON_CACHE.with(|cache| {
+        cache.borrow_mut().get_or_load(
+            path,
+            |source| {
+                let controller: AnimatorController = ron::from_str(source).map_err(|e| e.to_string())?;
+                Ok((Arc::new(controller), blake3::hash(source.as_bytes())))
+            },
+            |e| e.to_string(),
+        )
+    })
+}
 
 #[path = "inspector_anim2d_events.rs"]
 pub(crate) mod events;
@@ -78,10 +145,10 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
     let Some(reference) = state.animator2d.active.clone() else { return };
     let load = || -> Result<(tl::History<AnimatorController>, blake3::Hash), String> {
         let path = tl::motion_path(state, reference.guid, &reference.path, ImporterKind::AnimatorController)?;
-        let source = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let controller = ron::from_str(&source).map_err(|e| e.to_string())?;
+        let (controller, fingerprint) = read_controller_cached(&path)?;
+        let controller = (*controller).clone();
         let saved = serialize(&controller)?;
-        Ok((tl::History::new(controller, saved), blake3::hash(source.as_bytes())))
+        Ok((tl::History::new(controller, saved), fingerprint))
     };
     match load() {
         Ok((doc, fingerprint)) => {
@@ -288,6 +355,7 @@ pub(crate) fn save_controller_document(state: &mut EditorState, guid: AssetGuid)
         }
         Ok(())
     }).map_err(|e| e.to_string())?;
+    invalidate_controller_cache(&path);
     *baseline = blake3::hash(text.as_bytes());
     doc.saved = text;
     Ok(())

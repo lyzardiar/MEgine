@@ -240,6 +240,7 @@ pub(crate) fn write_json(path: &Path, value: &Value) -> Result {
     fs::write(path, data).map_err(|error| format!("write {}: {error}", path.display()))
 }
 
+#[allow(dead_code)] // Used by me-editor verifiers; unused in me-player's #[path] include.
 pub(crate) fn sha256(mut input: impl std::io::Read) -> Result<String> {
     use std::process::{Command, Stdio};
     #[cfg(windows)]

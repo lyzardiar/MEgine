@@ -228,21 +228,17 @@ impl Form<'_> {
     }
 
     fn row(&mut self, parent: UiNodeId, id: &str) -> UiNodeId {
-        let row = kit::row(self.tree, id, 22.0, ROW_GAP, [0.0; 2]);
-        self.tree.add_child(parent, row);
-        row
+        kit::row_in(self.tree, parent, id, 22.0, ROW_GAP, [0.0; 2])
     }
 
     fn field_row(&mut self, id: &str, title: &str) -> UiNodeId {
         let row = self.row(self.body, &format!("{id}Row"));
-        let label = kit::text(self.tree, format!("{id}::label"), title, 11.0, pk::TEXT, FontKind::Sans, Some(self.label_width));
-        self.tree.add_child(row, label);
+        kit::text_in(self.tree, row, format!("{id}::label"), title, 11.0, pk::TEXT, FontKind::Sans, Some(self.label_width));
         row
     }
 
     fn heading(&mut self, id: &str, caption: &str) {
-        let line = kit::hline(self.tree, format!("{id}::line"));
-        self.tree.add_child(self.body, line);
+        kit::hline_in(self.tree, self.body, format!("{id}::line"));
         self.caption(id, caption, pk::HI);
     }
 
@@ -251,9 +247,8 @@ impl Form<'_> {
     }
 
     fn card_label(&mut self, parent: UiNodeId, id: &str, value: &str, size: f32, color: [f32; 4], font: FontKind) {
-        let label = kit::text(self.tree, id, value, size, color, font, None);
+        let label = kit::text_in(self.tree, parent, id, value, size, color, font, None);
         self.tree.set_style(label, UiStyle { width: None, ..self.tree.get(label).unwrap().style });
-        self.tree.add_child(parent, label);
     }
 
     fn card_detail(&mut self, parent: UiNodeId, id: &str, message: &str, color: [f32; 4]) {

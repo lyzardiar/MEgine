@@ -127,14 +127,11 @@ struct Form<'a> { tree: &'a mut UiTree, app: &'a App, state: &'a EditorState, bo
 
 impl Form<'_> {
     fn row(&mut self, id: &str, height: f32) -> UiNodeId {
-        let row = kit::row(self.tree, id, height, 4.0, [0.0; 2]);
-        self.tree.add_child(self.body, row);
-        row
+        kit::row_in(self.tree, self.body, id, height, 4.0, [0.0; 2])
     }
 
     fn label(&mut self, row: UiNodeId, id: &str, name: &str) {
-        let label = kit::text_grow(self.tree, id, name, 11.0, pk::MUTED, FontKind::Sans);
-        self.tree.add_child(row, label);
+        kit::text_grow_in(self.tree, row, id, name, 11.0, pk::MUTED, FontKind::Sans);
     }
 
     fn caption(&mut self, id: &str, title: &str, color: [f32; 4]) { self.caption_in(self.body, id, title, color, self.width); }

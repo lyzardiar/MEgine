@@ -11,12 +11,7 @@ mod source;
 mod tests;
 
 pub(crate) fn supports(path: &Path) -> bool {
-    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
-        ext.eq_ignore_ascii_case("glb")
-            || ext.eq_ignore_ascii_case("gltf")
-            || ext.eq_ignore_ascii_case("obj")
-            || ext.eq_ignore_ascii_case("fbx")
-    })
+    crate::inspector_skinned_3d::is_model(path)
 }
 
 pub(super) fn supports_external_buffers(path: &Path) -> bool {

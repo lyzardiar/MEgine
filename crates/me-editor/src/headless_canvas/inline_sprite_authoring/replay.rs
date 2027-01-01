@@ -1,5 +1,5 @@
 use super::{CLEAR, CONTROLS, EDIT_ALT, EDIT_HEIGHT, EDIT_WIDTH, LOCATE, REBIND, Report, TARGET, Verification, VerifyResult, WIDTH, WINDOW};
-use crate::{controls_ctx::{find_named_rect, hover_name}, keyboard::EditorKeyInput, menu_engine::MenuEntry, state::{FocusedInput, OpenMenu}};
+use crate::{controls_ctx::{find_named_rect, hover_name}, headless_canvas::auto_layout::center, keyboard::EditorKeyInput, menu_engine::MenuEntry, state::{FocusedInput, OpenMenu}};
 use me_render::sprite_assets::InlineSpriteState;
 use me_scene::{InlineSpriteRef, TransactionLog, UiText};
 use me_ui::{DockNode, DockTab, FontKind, SplitAxis, UiRect, UiTree, WidgetKind};
@@ -230,5 +230,4 @@ impl<'a> Replay<'a> {
 fn rect(tree: &UiTree, id: &str) -> Result<UiRect, Box<dyn std::error::Error>> {
     find_named_rect(tree, id).ok_or_else(|| format!("missing layout node {id}").into())
 }
-fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 fn bottom(rect: UiRect) -> f32 { rect.y + rect.height }

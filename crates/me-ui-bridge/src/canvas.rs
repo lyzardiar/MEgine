@@ -260,6 +260,10 @@ pub struct CanvasLocalPoint {
     pub in_clip: bool,
 }
 
+type ScriptNodeEntry = (usize, CanvasRect, CanvasRect, Option<Mat3>);
+type ScriptNodesCache = (std::sync::Arc<[CanvasProjection]>, std::sync::Arc<[(Entity, ScriptNodeEntry)]>);
+type ScriptFilteredCache = (bevy_ecs::world::WorldId, Box<[bool]>, std::sync::Arc<HashMap<Entity, ScriptNodeEntry>>);
+
 #[derive(Default)]
 pub struct CanvasFrame {
     pub roots: Vec<CanvasRoot>,
@@ -288,6 +292,9 @@ pub struct CanvasFrame {
     pub(crate) auto_sizes: HashMap<Entity, f32>,
     pub(crate) text_links: HashMap<Entity, crate::canvas_text_links::LinkLayout>,
     pub(crate) script_geometry_key: Option<CanvasGeometryKey>,
+    picking_cache: std::sync::OnceLock<std::sync::Arc<Self>>,
+    script_nodes_cache: std::sync::OnceLock<ScriptNodesCache>,
+    script_filtered_cache: parking_lot::Mutex<Option<ScriptFilteredCache>>,
 }
 
 impl CanvasRoot {
@@ -310,24 +317,57 @@ impl CanvasFrame {
         world.insert_resource(coordinates);
     }
 
-    /// Copy the data read by picking so repaints and runtime mutations cannot change a publication.
-    fn picking_snapshot(&self) -> Self {
-        Self {
-            roots: self.roots.clone(), nodes: self.nodes.clone(), view: self.view,
-            clips: self.clips.clone(), masks: self.masks.picking_snapshot(), image_alpha_hits: self.image_alpha_hits.clone(),
-            node_indices: self.node_indices.clone(), scrollbars: self.scrollbars.clone(), scrollbar_handles: self.scrollbar_handles.clone(),
-            text_links: self.text_links.clone(), ..Self::default()
-        }
+    pub(crate) fn invalidate_caches(&mut self) {
+        self.picking_cache.take();
+        self.script_nodes_cache.take();
+        *self.script_filtered_cache.get_mut() = None;
+    }
+
+    /// Return a cached `Arc` snapshot of the data read by picking so repaints and runtime
+    /// mutations cannot change a publication, and repeated snapshots within a frame are O(1).
+    fn picking_snapshot(&self) -> std::sync::Arc<Self> {
+        self.picking_cache.get_or_init(|| {
+            std::sync::Arc::new(Self {
+                roots: self.roots.clone(), nodes: self.nodes.clone(), view: self.view,
+                clips: self.clips.clone(), masks: self.masks.picking_snapshot(), image_alpha_hits: self.image_alpha_hits.clone(),
+                node_indices: self.node_indices.clone(), scrollbars: self.scrollbars.clone(), scrollbar_handles: self.scrollbar_handles.clone(),
+                text_links: self.text_links.clone(), ..Self::default()
+            })
+        }).clone()
     }
 
     pub(crate) fn script_coordinates(&self, world: &World, viewport: CanvasViewport, key: Option<CanvasGeometryKey>) -> me_script::ScriptCanvasCoordinates {
-        let projections: Vec<_> = self.roots.iter().map(|root| root.projection).collect();
-        let nodes: HashMap<_, _> = self.nodes.iter().filter_map(|node| {
-            world.get::<RectTransform>(node.entity)?;
-            let inverse = node.plane_from_local.try_inverse().filter(|matrix| !node.scale_collapsed && matrix.is_finite());
-            Some((node.entity, (node.root_index, node.local_rect, node.effective_parent_rect, inverse)))
-        }).collect();
-        let nodes = std::sync::Arc::new(nodes);
+        let (projections, all_nodes) = self.script_nodes_cache.get_or_init(|| {
+            let projections: std::sync::Arc<[CanvasProjection]> = self.roots.iter().map(|root| root.projection).collect();
+            let all_nodes: std::sync::Arc<[(Entity, ScriptNodeEntry)]> = self.nodes.iter().map(|node| {
+                let inverse = node.plane_from_local.try_inverse().filter(|matrix| !node.scale_collapsed && matrix.is_finite());
+                (node.entity, (node.root_index, node.local_rect, node.effective_parent_rect, inverse))
+            }).collect();
+            (projections, all_nodes)
+        }).clone();
+        let world_id = world.id();
+        let nodes = {
+            let mut cache = self.script_filtered_cache.lock();
+            if let Some((cached_world, present, cached)) = cache.as_ref()
+                && *cached_world == world_id
+                && all_nodes.iter().zip(present.iter()).all(|((entity, _), &had)| world.get::<RectTransform>(*entity).is_some() == had)
+            {
+                std::sync::Arc::clone(cached)
+            } else {
+                let mut present = Vec::with_capacity(all_nodes.len());
+                let mut filtered = HashMap::new();
+                for &(entity, entry) in all_nodes.iter() {
+                    let has_rect = world.get::<RectTransform>(entity).is_some();
+                    present.push(has_rect);
+                    if has_rect {
+                        filtered.insert(entity, entry);
+                    }
+                }
+                let filtered = std::sync::Arc::new(filtered);
+                *cache = Some((world_id, present.into_boxed_slice(), std::sync::Arc::clone(&filtered)));
+                filtered
+            }
+        };
         let point_nodes = nodes.clone();
         let to_tuple = |rect: CanvasRect| [rect.min[0], rect.min[1], rect.size().x, rect.size().y];
         let snapshot = me_script::ScriptCanvasCoordinates::with_layout(move |entity, point| {
@@ -562,6 +602,7 @@ impl CanvasFrame {
             node.button = None;
             node.input = None;
         }
+        self.invalidate_caches();
     }
 
     pub(crate) fn rebuild_paint_only(&mut self, world: &mut World, view: CanvasView) {
@@ -589,6 +630,7 @@ impl CanvasFrame {
     }
 
     pub(crate) fn prepare_geometry(&mut self, world: &World, view: CanvasView, cached: Option<std::sync::Arc<CanvasHierarchy>>) -> std::sync::Arc<CanvasHierarchy> {
+        self.invalidate_caches();
         self.nodes.clear();
         self.roots.clear();
         self.owners.clear();

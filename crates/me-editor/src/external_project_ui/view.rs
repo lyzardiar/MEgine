@@ -98,14 +98,42 @@ impl Ui<'_> {
             if open { "Collapse" } else { "Expand" });
     }
 
+    fn accessible(&mut self, id: UiNodeId, label: impl Into<String>) {
+        if let Some(node) = self.tree.get_mut(id) { node.accessible_label = Some(label.into()); }
+    }
+
+    fn placed_icon(&mut self, parent: UiNodeId, id: impl Into<String>, glyph: char, size: f32, color: [f32; 4], pos: [f32; 2], transparent: bool) {
+        let icon = crate::kit::icon(self.tree, id, glyph, size, color);
+        if let Some(node) = self.tree.get_mut(icon) {
+            node.style.absolute_pos = Some(pos);
+            if transparent { node.style.hit_test_transparent = true; }
+        }
+        self.tree.add_child(parent, icon);
+    }
+
+    fn input(&mut self, parent: UiNodeId, id: &str, value: String, placeholder: &str, focused: bool, ime_preedit: String, rect: Rect, style: UiStyle) -> UiNodeId {
+        self.ui().focus_order.borrow_mut().push(id.into());
+        self.node(parent, id, WidgetKind::TextInput { value, placeholder: placeholder.into(), focused, ime_preedit }, rect, UiStyle {
+            fill_color: pk::INPUT, text_color: pk::TEXT, border_width: 1.0,
+            border_color: if focused { pk::SEL_BORDER } else { pk::LINE }, ..style
+        })
+    }
+
     fn chrome_icon(&mut self, parent: UiNodeId, id: &str, glyph: char, [x, y, width, height]: Rect) {
         let button = self.button(parent, id, "", [x, y, width, height], false);
-        let icon = crate::kit::icon(self.tree, format!("{id}::icon"), glyph, 13.0, pk::TEXT);
-        if let Some(node) = self.tree.get_mut(icon) {
-            node.style.absolute_pos = Some([(width - 13.0) * 0.5, (height - 13.0) * 0.5]);
-            node.style.hit_test_transparent = true;
+        self.placed_icon(button, format!("{id}::icon"), glyph, 13.0, pk::TEXT, [(width - 13.0) * 0.5, (height - 13.0) * 0.5], true);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn checker_swatch(&mut self, parent: UiNodeId, id: &str, rect: Rect, base_color: [f32; 4], tile_color: [f32; 4], tile_w: f32, count: usize, tile_prefix: &str, fill_id: &str, color: [f32; 4]) -> UiNodeId {
+        let [_, _, w, h] = rect;
+        let base = self.panel(parent, id, rect, base_color, true);
+        let tile_h = h * 0.5;
+        for i in 0..count {
+            self.panel(base, &format!("{tile_prefix}{i}"), [i as f32 * tile_w, (i % 2) as f32 * tile_h, tile_w, tile_h], tile_color, false);
         }
-        self.tree.add_child(button, icon);
+        self.panel(base, fill_id, [0., 0., w, h], color, false);
+        base
     }
 
     fn scroll_bar(&mut self, parent: UiNodeId, id: &str, width: f32, height: f32, total: usize, start: usize, visible: usize) {
@@ -234,9 +262,7 @@ fn actions(ui: &mut Ui<'_>, root: UiNodeId, width: f32) {
         linked::toolbar(ui,bar,width,&name,&root_text,stale,busy);
         return;
     }
-    let lock = crate::kit::icon(ui.tree, "ExternalReadOnlyIcon", ic::LOCK, 14.0, pk::TEXT);
-    if let Some(node) = ui.tree.get_mut(lock) { node.style.absolute_pos = Some([12.0, 8.0]); }
-    ui.tree.add_child(bar, lock);
+    ui.placed_icon(bar, "ExternalReadOnlyIcon", ic::LOCK, 14.0, pk::TEXT, [12.0, 8.0], false);
     let has_notice = ui.ui().notice.is_some();
     let top_reserve = if top_link { 120.0 } else { 0.0 };
     ui.label(bar, "ExternalTitle", format!("{name}   {adapter} {version}   Read-only"), [32.0, 5.0, (width - top_reserve - if busy || stale || has_notice { 350.0 } else { 45.0 }).max(0.0), 24.0], pk::HI, 13.0);
@@ -333,11 +359,8 @@ fn project(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
     let search_width = width - 44.0;
     let preedit = if search_focused { ui.ui().ime_preedit.as_str() } else { "" };
     let (query, ime_preedit) = search_display(&ui.ui().asset_query, preedit, search_focused, search_width - 10.0);
-    ui.ui().focus_order.borrow_mut().push("ExternalAssetSearch".into());
-    ui.node(list, "ExternalAssetSearch", WidgetKind::TextInput { value: query, placeholder: "Search assets by path".into(), focused: search_focused, ime_preedit },
-        [5.0, ROW, search_width, ROW], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT, border_width: 1.0,
-            border_color: if search_focused { pk::SEL_BORDER } else { pk::LINE }, padding: 4.0, font_size: 12.0,
-            text_align: TextAlign::Left, ellipsis: true, ..Default::default() });
+    ui.input(list, "ExternalAssetSearch", query, "Search assets by path", search_focused, ime_preedit, [5.0, ROW, search_width, ROW],
+        UiStyle { padding: 4.0, font_size: 12.0, text_align: TextAlign::Left, ellipsis: true, ..Default::default() });
     if searching { ui.button(list, "ExternalClearAssetSearch", "×", [width - 37.0, ROW, 29.0, ROW], false); }
     let (total, start, count, rows) = {
         let rows = asset_rows(ui.ui());
@@ -360,9 +383,7 @@ fn project(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
         let title = if searching { fit_tail(&title, width - indent - 58.0) } else { title };
         ui.row(list, &format!("ExternalAsset_{index}"), title,
             [indent + 32.0, y, width - indent - 42.0, ROW], selected, pk::TEXT);
-        let icon = crate::kit::icon(ui.tree, format!("ExternalAssetIcon_{index}"), glyph, 12.0, color);
-        if let Some(node) = ui.tree.get_mut(icon) { node.style.absolute_pos = Some([indent + 21.0, y + 6.0]); node.style.hit_test_transparent = true; }
-        ui.tree.add_child(list, icon);
+        ui.placed_icon(list, format!("ExternalAssetIcon_{index}"), glyph, 12.0, color, [indent + 21.0, y + 6.0], true);
     }
     if start + count < total && count > 0 {
         ui.row(list, "ExternalAssetMore", "More assets…", [5.0, (count + 2) as f32 * ROW, width - 13.0, ROW], false, pk::INFO);

@@ -428,9 +428,8 @@ fn property(tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, width: f
 }
 
 pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, enabled: bool) {
-    let btn = kit::text_btn(tree, state, id, None, title, false, 24.0, false, false, if enabled { pk::TEXT } else { pk::DIM });
-    if !enabled { tree.get_mut(btn).unwrap().kind = WidgetKind::Panel; }
-    tree.add_child(parent, btn);
+    let btn = kit::text_btn_in(tree, state, parent, id, None, title, false, 24.0, false, false, if enabled { pk::TEXT } else { pk::DIM });
+    if !enabled { kit::disable_kind(tree, btn); }
 }
 
 pub(super) fn swatch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32, id: &str, title: &str, rgba: [f32; 4], editable: bool) {
@@ -494,33 +493,12 @@ pub(super) fn numeric_input(tree: &mut UiTree, state: &EditorState, field: &str,
 
 pub(crate) fn note(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, color: [f32; 4], error: bool) {
     let width = (width - 16.0 - if error { 18.0 } else { 0.0 }).max(32.0);
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        if !line.is_empty() && kit::measure(&format!("{line} {word}"), 11.0, FontKind::Sans) > width { lines.push(std::mem::take(&mut line)); }
-        if !line.is_empty() { line.push(' '); }
-        if kit::measure(word, 11.0, FontKind::Sans) <= width {
-            line.push_str(word);
-            continue;
-        }
-        for character in word.chars() {
-            line.push(character);
-            if kit::measure(&line, 11.0, FontKind::Sans) > width {
-                line.pop();
-                lines.push(std::mem::take(&mut line));
-                line.push(character);
-            }
-        }
-    }
-    if !line.is_empty() { lines.push(line); }
-    for (index, line) in lines.iter().enumerate() {
-        let row = kit::row(tree, format!("{id}::line-{index}"), 17.0, 3.0, [8.0, 8.0]);
+    for (index, line) in kit::wrap_lines(text, width, 11.0, FontKind::Sans).iter().enumerate() {
+        let row = kit::row_in(tree, parent, format!("{id}::line-{index}"), 17.0, 3.0, [8.0, 8.0]);
         if error {
             let icon = if index == 0 { kit::icon(tree, format!("{id}::icon"), ic::CIRCLE_X, 11.0, color) } else { kit::fixed(tree, format!("{id}::pad-{index}"), 15.0, 1.0) };
             tree.add_child(row, icon);
         }
-        let label = kit::text_grow(tree, format!("{id}::text-{index}"), line, 11.0, color, FontKind::Sans);
-        tree.add_child(row, label);
-        tree.add_child(parent, row);
+        kit::text_grow_in(tree, row, format!("{id}::text-{index}"), line, 11.0, color, FontKind::Sans);
     }
 }

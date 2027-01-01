@@ -47,7 +47,6 @@ pub(crate) struct PolygonSnapshot {
     pub entity: Entity,
     pub open: bool,
     pub active_path: usize,
-    pub path_count: usize,
     pub vertices: Vec<[f32; 2]>,
     pub screen_vertices: Vec<Option<[f32; 2]>>,
     pub other_screen_paths: Vec<Vec<Option<[f32; 2]>>>,
@@ -76,7 +75,7 @@ pub(crate) struct InspectorStatus {
     pub active: bool,
     pub selected: Option<usize>,
     pub error: Option<VertexError>,
-    pub rejected: bool,
+    #[cfg(test)]
     pub locked: Option<&'static str>,
     pub messages: Vec<String>,
 }
@@ -411,7 +410,7 @@ pub(crate) fn inspector_status(state: &EditorState, app: &App, entity: Entity) -
         active,
         selected,
         error,
-        rejected: rejected.is_some(),
+        #[cfg(test)]
         locked,
         messages,
     })
@@ -491,7 +490,6 @@ pub(crate) fn snapshot(state: &EditorState, app: &App, viewport: UiRect) -> Opti
         entity,
         open,
         active_path,
-        path_count,
         vertices: points.to_vec(),
         screen_vertices,
         other_screen_paths,

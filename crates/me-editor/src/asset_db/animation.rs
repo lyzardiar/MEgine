@@ -36,6 +36,9 @@ impl EditorState {
         };
         match save() {
             Ok(path) => {
+                if kind == Kind::Animator {
+                    crate::inspector_anim2d::invalidate_controller_cache(&path);
+                }
                 self.refresh_assets();
                 self.log("INFO", format!("Saved {} '{}'", kind.label(), self.asset_rel(&path)));
                 self.selected_asset = Some(path);

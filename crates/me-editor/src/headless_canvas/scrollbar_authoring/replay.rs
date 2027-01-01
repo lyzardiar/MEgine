@@ -1,5 +1,6 @@
 use super::{Verification, VerifyResult, WIDTH, WINDOW};
 use crate::{controls_ctx::{find_named_rect, hover_name}, keyboard::EditorKeyInput, state::{GameAspect, OpenMenu}};
+pub(super) use crate::headless_canvas::auto_layout::center;
 use me_ecs::Entity;
 use me_scene::{SceneAsset, TransactionLog, capture_scene_document, scene_record_id};
 use me_ui::{DockNode, DockTab, SplitAxis, UiRect, UiTree, WidgetKind};
@@ -199,4 +200,3 @@ pub(super) fn geometry(tree: &UiTree, id: &str) -> Result<(UiRect, UiRect), Box<
 pub(super) fn coords(rect: UiRect) -> [f32; 4] { [rect.x, rect.y, rect.width, rect.height] }
 pub(super) fn right(rect: UiRect) -> f32 { rect.x + rect.width }
 pub(super) fn bottom(rect: UiRect) -> f32 { rect.y + rect.height }
-pub(super) fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }

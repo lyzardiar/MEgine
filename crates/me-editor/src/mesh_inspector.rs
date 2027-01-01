@@ -243,6 +243,7 @@ fn mesh_statistics(tree: &mut UiTree, parent: UiNodeId, meta: Option<&MeshMetada
     }
 }
 
+#[cfg(test)]
 pub fn build_mesh_telemetry_card(tree: &mut UiTree, id: &str, meta: Option<&MeshMetadata>) -> UiNodeId {
     let card = tree.spawn(id, WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, gap: 3.0, pad: Some([10.0, 7.0, 10.0, 7.0]), corner_radius: 5.0,

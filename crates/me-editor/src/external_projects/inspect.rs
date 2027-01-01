@@ -1,14 +1,12 @@
 mod prefab_audit;
 
-use super::{JobResult, Registry, Scene, source};
-use serde::Serialize;
+use super::{JobResult, Registry, Scene, report::{checked_destination, err}};
+pub(super) use super::report::write_json_new as write_json;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
     fs,
-    io::BufWriter,
-    io::Write,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -165,19 +163,11 @@ fn wait(registry: &mut Registry, refresh: bool) -> Result<()> {
 }
 
 pub(super) fn output_path(root: &Path, dest: &Path) -> Result<PathBuf> {
-    let dest = std::path::absolute(dest).map_err(err)?;
-    let parent = dest.parent().ok_or("Missing output parent")?;
-    source::check_chain(parent).map_err(|_| "Choose an existing output parent without links")?;
-    let parent = fs::canonicalize(parent).map_err(err)?;
     let root = fs::canonicalize(root).map_err(err)?;
-    if parent.starts_with(&root) {
-        return Err("Output must be outside the source project".into());
-    }
-    let name = dest.file_name().ok_or("Missing output directory name")?;
-    if name.to_string_lossy().contains(':') {
-        return Err("Invalid output directory name".into());
-    }
-    let target = parent.join(name);
+    let (_, target) = checked_destination(
+        dest, &[(&root, "Output must be outside the source project")],
+        "Missing output parent", "Invalid output directory name", "Choose an existing output parent without links",
+    )?;
     match fs::symlink_metadata(&target) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(target),
         Err(e) => Err(err(e)),
@@ -185,24 +175,9 @@ pub(super) fn output_path(root: &Path, dest: &Path) -> Result<PathBuf> {
     }
 }
 
-fn err(error: impl std::fmt::Display) -> String {
-    error.to_string()
-}
-
-pub(super) fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
-    let mut writer = BufWriter::new(fs::File::create_new(path).map_err(err)?);
-    serde_json::to_writer(&mut writer, value).map_err(err)?;
-    writer
-        .write_all(b"\n")
-        .and_then(|_| writer.flush())
-        .map_err(err)
-}
-
 fn counts<'a>(keys: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
     let mut counts = BTreeMap::new();
-    for key in keys {
-        *counts.entry(key).or_default() += 1;
-    }
+    for key in keys { *counts.entry(key).or_default() += 1; }
     counts
 }
 

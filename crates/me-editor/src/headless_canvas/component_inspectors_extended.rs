@@ -1,20 +1,12 @@
 //! Offscreen verification for extended Inspector components and 1.5x HiDPI rendering.
-use super::{Verification, auto_layout::node, find_named_rect};
+use super::{Verification, auto_layout::node, find_named_rect, run_on_worker, save_cropped_panel};
 use crate::state::{FocusPanel, FocusedInput};
-use me_ui::{DockNode, DockTab, SplitAxis, UiRect};
+use me_ui::{DockNode, DockTab, SplitAxis};
 use std::path::Path;
 
 #[test]
 #[ignore = "offscreen extended component Inspector & HiDPI screenshots require a GPU"]
-fn component_inspectors_extended_offscreen() {
-    std::thread::Builder::new()
-        .name("component-inspectors-extended".into())
-        .stack_size(8 * 1024 * 1024)
-        .spawn(verify_extended_and_hidpi)
-        .unwrap()
-        .join()
-        .unwrap();
-}
+fn component_inspectors_extended_offscreen() { run_on_worker("component-inspectors-extended", verify_extended_and_hidpi); }
 
 pub(super) fn inspector_width(editor: &mut Verification, width: f32) {
     let tabs = |id| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
@@ -26,17 +18,6 @@ pub(super) fn inspector_width(editor: &mut Verification, width: f32) {
         first: tabs("scene_view"),
         second: tabs("inspector"),
     };
-}
-
-fn crop_panel(image: &image::RgbaImage, rect: UiRect, scale: f32, out: &Path) {
-    let x = (rect.x * scale).round().max(0.0) as u32;
-    let w = (rect.width * scale).round().max(1.0) as u32;
-    let x = x.min(image.width().saturating_sub(1));
-    let w = w.min(image.width() - x).max(1);
-    image::imageops::crop_imm(image, x, 0, w, image.height())
-        .to_image()
-        .save(out)
-        .unwrap();
 }
 
 fn verify_extended_and_hidpi() {
@@ -288,7 +269,7 @@ fn verify_extended_and_hidpi() {
             width_checks += 1;
             let panel_path = output.join(format!("{name}-{width}.png"));
             let frame = editor.capture_tree(&tree, None, &panel_path).unwrap();
-            crop_panel(&frame, outer, tree.scale_factor, &panel_path);
+            save_cropped_panel(&frame, outer, tree.scale_factor, &panel_path);
             panel_captures += 1;
         }
     }
@@ -357,7 +338,7 @@ fn verify_extended_and_hidpi() {
     let hidpi_ime_panel_path = output.join("HiDPI-150pct-IME-SpotLight-panel.png");
     let ime_img = hidpi.capture_tree(&ime_tree, None, &hidpi_ime_path).unwrap();
     assert_eq!(ime_img.dimensions(), (2400, 1350));
-    crop_panel(&ime_img, ime_outer, 1.5, &hidpi_ime_panel_path);
+    save_cropped_panel(&ime_img, ime_outer, 1.5, &hidpi_ime_panel_path);
 
     println!(
         "Extended Inspector: {} cases, {} width checks passed, {} panel PNGs saved; HiDPI: {}, {}, {}",

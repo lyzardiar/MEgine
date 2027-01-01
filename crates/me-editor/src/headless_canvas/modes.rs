@@ -1,14 +1,13 @@
 //! Editor transaction, layout and Game replay for the shared Canvas render modes.
 
-use super::{Verification, VerifyResult};
+use super::{Verification, VerifyResult, auto_layout::center, prepare_project_dir};
 use crate::canvas_binding_ui::issue;
 use crate::canvas_ops::edit_components;
 use crate::controls_ctx::{find_named_rect, hover_name};
-use crate::game_input::GameViewportMetrics;
 use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorLayout, FocusPanel};
 use me_ecs::{Entity, LocalTransform, WorldTransform};
-use me_render::{Camera3D, RenderPipelineAsset};
+use me_render::Camera3D;
 use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{CanvasRenderMode as Mode, RectTransform, RuntimeCanvasCameraBinding as Binding, SceneName, UiCanvas, load_scene_ron};
 use me_ui::{UiRect, UiTree};
@@ -27,9 +26,7 @@ const SCENE: &str = "assets/canvas-render-modes/scenes/Main.mscene.ron";
 const MISSING: &str = "assets/canvas-render-modes/scenes/MissingCamera.mscene.ron";
 
 pub(super) fn verify(output: &Path) -> VerifyResult {
-    fs::create_dir_all(output)?;
-    let output = output.canonicalize()?;
-    let project = output.join("project");
+    let (output, project) = prepare_project_dir(output)?;
     let source = std::env::current_dir()?.join(SCENE);
     let main = project.join(SCENE);
     let missing = project.join(MISSING);
@@ -40,9 +37,7 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     fs::write(sidecar(&main), &original_meta)?;
 
     let mut editor = Verification::new(&project)?;
-    let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
-    editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
-    editor.app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.0;
+    editor.calibrate_game_metrics();
     editor.state.open_scene_document(&main, &mut editor.app)?;
     editor.state.apply_layout(EditorLayout::TwoByThree);
     editor.state.console_auto_clear.play = false;
@@ -120,7 +115,6 @@ fn key(editor: &mut Verification, code: KeyCode, modifiers: ModifiersState) {
     editor.controls.modifiers = ModifiersState::empty();
 }
 
-fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
 fn scroll_into_view(editor: &mut Verification, id: &str) -> UiRect {
     let tree = editor.tree();

@@ -118,38 +118,19 @@ impl Ui<'_> {
     }
 
     fn column(&mut self, parent: UiNodeId, id: &str, width: f32, gap: f32) -> UiNodeId {
-        self.add(parent, id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(width), gap, flex_shrink: 0.0, ..Default::default() })
+        kit::column_in(self.tree, parent, id, Some(width), gap)
     }
 
     fn text(&mut self, parent: UiNodeId, id: &str, text: &str, width: f32, color: [f32; 4]) {
-        let node = kit::text(self.tree, id, text, 11.0, color, FontKind::Sans, Some(width.max(1.0)));
-        self.tree.add_child(parent, node);
+        kit::text_in(self.tree, parent, id, text, 11.0, color, FontKind::Sans, Some(width.max(1.0)));
     }
 
     fn wrap(&mut self, parent: UiNodeId, id: &str, text: &str, width: f32, color: [f32; 4]) {
         let width = (width - 4.0).max(1.0);
         let parent = self.column(parent, id, width, 0.0);
-        let mut line = String::new();
-        let mut index = 0;
-        for word in text.split_whitespace() {
-            let next = if line.is_empty() { word.into() } else { format!("{line} {word}") };
-            if kit::measure(&next, 11.0, FontKind::Sans) <= width {
-                line = next;
-            } else {
-                if !line.is_empty() { self.text(parent, &format!("{id}::line{index}"), &line, width, color); index += 1; line.clear(); }
-                for ch in word.chars() {
-                    line.push(ch);
-                    if line.chars().count() > 1 && kit::measure(&line, 11.0, FontKind::Sans) > width {
-                        line.pop();
-                        self.text(parent, &format!("{id}::line{index}"), &line, width, color);
-                        index += 1;
-                        line.clear();
-                        line.push(ch);
-                    }
-                }
-            }
+        for (index, line) in kit::wrap_lines(text, width, 11.0, FontKind::Sans).iter().enumerate() {
+            self.text(parent, &format!("{id}::line{index}"), line, width, color);
         }
-        if !line.is_empty() { self.text(parent, &format!("{id}::line{index}"), &line, width, color); }
     }
 
     fn button(&mut self, parent: UiNodeId, id: &str, label: &str, [w, h]: [f32; 2], disabled: bool, border: [f32; 4], centered: bool) -> UiNodeId {

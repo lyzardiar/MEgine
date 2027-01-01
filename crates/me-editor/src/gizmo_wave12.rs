@@ -28,7 +28,7 @@ const CUBE_EDGES: [(usize, usize); 12] = [
     (0, 4), (1, 5), (2, 6), (3, 7),
 ];
 
-fn push_circle(
+pub(super) fn push_circle(
     out: &mut Vec<OverlayLine>,
     center: Vec3,
     axis_u: Vec3,
@@ -62,7 +62,7 @@ fn push_diamond(out: &mut Vec<OverlayLine>, center: Vec3, r: f32, color: [f32; 4
     out.push(OverlayLine { from: pz, to: nz, color });
 }
 
-fn push_box(out: &mut Vec<OverlayLine>, model: Mat4, half: Vec3, color: [f32; 4]) {
+pub(super) fn push_box(out: &mut Vec<OverlayLine>, model: Mat4, half: Vec3, color: [f32; 4]) {
     let corners = [
         Vec3::new(-half.x, -half.y, -half.z),
         Vec3::new( half.x, -half.y, -half.z),

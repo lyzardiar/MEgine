@@ -1,7 +1,6 @@
 //! Native Inspector component commands. The same transactions track live Prefab overrides.
 use crate::{
     canvas_ops::edit_op,
-    menu_engine::{MenuEntry, item_ex},
     state::{CompKind, EditorState},
 };
 use me_app::App;
@@ -119,26 +118,6 @@ pub(crate) fn add_reason(state: &EditorState, app: &App, entity: Entity, kind: &
             || app.world.get::<PointLight>(entity).is_some() || app.world.get::<me_render::SpotLight>(entity).is_some() => "Already has a light",
         _ => "",
     }
-}
-
-pub(crate) fn entry(state: &EditorState, app: &App, target: Option<Entity>, kind: &str, id: &str, icon: char, title: &str) -> MenuEntry {
-    let reason = target.map_or("Select a GameObject", |entity| add_reason(state, app, entity, kind));
-    item_ex(id, Some(icon), title, reason, reason.is_empty(), false)
-}
-
-pub(crate) fn add(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) -> bool {
-    let (edit, label) = match kind {
-        "mesh" => (Edit::MeshRenderer(Some(Default::default()), None, None), "Add Mesh Filter + Mesh Renderer"),
-        "camera" => (Edit::Camera(Some(Camera3D { active: false, ..Default::default() })), "Add Camera"),
-        "dir_light" => (Edit::DirectionalLight(Some(Default::default())), "Add Directional Light"),
-        "spot_light" => (Edit::SpotLight(Some(Default::default())), "Add Spot Light"),
-        "point_light" | "light" => (Edit::PointLight(Some(Default::default())), "Add Point Light"),
-        _ => return false,
-    };
-    let reason = add_reason(state, app, entity, kind);
-    if !reason.is_empty() { state.log("WARN", reason); return true; }
-    crate::canvas_ops::edit_components(state, app, entity, label, [edit]);
-    true
 }
 
 pub(crate) fn remove_reason(state: &EditorState, app: &App, entity: Entity, kind: CompKind) -> &'static str {

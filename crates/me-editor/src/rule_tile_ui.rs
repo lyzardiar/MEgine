@@ -105,7 +105,7 @@ impl Ui<'_> {
     }
 
     fn column(&mut self, parent: UiNodeId, id: &str, width: f32, gap: f32) -> UiNodeId {
-        self.add(parent, id, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(width), gap, flex_shrink: 0.0, ..Default::default() })
+        kit::column_in(self.tree, parent, id, Some(width), gap)
     }
 
     pub(crate) fn add(&mut self, parent: UiNodeId, id: &str, kind: WidgetKind, style: UiStyle) -> UiNodeId {
@@ -115,8 +115,7 @@ impl Ui<'_> {
     }
 
     pub(crate) fn text(&mut self, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {
-        let node = kit::text(self.tree, id, text, 11.0, color, FontKind::Sans, Some(width));
-        self.tree.add_child(parent, node);
+        kit::text_in(self.tree, parent, id, text, 11.0, color, FontKind::Sans, Some(width));
     }
 
     pub(crate) fn control(&mut self, parent: UiNodeId, id: &str, label: &str, [w, h]: [f32; 2], disabled: bool, color: [f32; 4], border: [f32; 4], centered: bool) -> UiNodeId {
@@ -147,31 +146,17 @@ impl Ui<'_> {
 
     pub(crate) fn warning(&mut self, parent: UiNodeId, id: &str, message: &str, width: f32, color: [f32; 4]) {
         let box_id = self.column(parent, id, width, 0.0);
-        let mut line = String::new();
         let accent = color == pk::WARN || color == pk::ERR;
         let available = (width - if accent { 12.0 } else { 6.0 }).max(12.0);
         if accent {
             self.tree.set_style(box_id, UiStyle { pad: Some([6.0, 0.0, 0.0, 0.0]), ..self.tree.get(box_id).unwrap().style });
         }
-        let mut n = 0;
-        for word in message.split_whitespace() {
-            let full = if line.is_empty() { word.into() } else { format!("{line} {word}") };
-            if kit::measure(&full, 11.0, FontKind::Sans) <= available { line = full; continue; }
-            if !line.is_empty() { self.text(box_id, &format!("{id}::line{n}"), &line, color, available); n += 1; line.clear(); }
-            for ch in word.chars() {
-                line.push(ch);
-                if kit::measure(&line, 11.0, FontKind::Sans) > available {
-                    line.pop();
-                    self.text(box_id, &format!("{id}::line{n}"), &line, color, available);
-                    n += 1;
-                    line.clear();
-                    line.push(ch);
-                }
-            }
+        let lines = kit::wrap_lines(message, available, 11.0, FontKind::Sans);
+        for (n, line) in lines.iter().enumerate() {
+            self.text(box_id, &format!("{id}::line{n}"), line, color, available);
         }
-        if !line.is_empty() { self.text(box_id, &format!("{id}::line{n}"), &line, color, available); n += 1; }
         if accent {
-            self.add(box_id, &format!("{id}::accent"), WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(2.0), height: Some(n as f32 * 16.0), corner_radius: 0.0, fill_color: color, ..Default::default() });
+            self.add(box_id, &format!("{id}::accent"), WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(2.0), height: Some(lines.len() as f32 * 16.0), corner_radius: 0.0, fill_color: color, ..Default::default() });
         }
     }
 

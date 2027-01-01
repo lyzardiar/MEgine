@@ -21,24 +21,13 @@ pub(super) const KINDS: [JointKind2D; 5] = [
 ];
 
 pub(super) fn prefix(kind: JointKind2D) -> &'static str {
-    match kind {
-        JointKind2D::Fixed => "Fixed", JointKind2D::Hinge => "Hinge",
-        JointKind2D::Distance => "Distance", JointKind2D::Spring => "Spring", JointKind2D::Prismatic => "Prismatic",
-    }
+    match kind { JointKind2D::Fixed => "Fixed", JointKind2D::Hinge => "Hinge", JointKind2D::Distance => "Distance", JointKind2D::Spring => "Spring", JointKind2D::Prismatic => "Prismatic" }
 }
-
 pub(super) fn title(kind: JointKind2D) -> &'static str {
-    match kind {
-        JointKind2D::Fixed => "Fixed Joint 2D", JointKind2D::Hinge => "Hinge Joint 2D",
-        JointKind2D::Distance => "Distance Joint 2D", JointKind2D::Spring => "Spring Joint 2D", JointKind2D::Prismatic => "Prismatic Joint 2D",
-    }
+    match kind { JointKind2D::Fixed => "Fixed Joint 2D", JointKind2D::Hinge => "Hinge Joint 2D", JointKind2D::Distance => "Distance Joint 2D", JointKind2D::Spring => "Spring Joint 2D", JointKind2D::Prismatic => "Prismatic Joint 2D" }
 }
-
 pub(super) fn control(kind: JointKind2D, suffix: &str) -> String { format!("P2{}{suffix}", prefix(kind)) }
-
-pub(super) fn body_slot(name: &str) -> Option<JointKind2D> {
-    KINDS.into_iter().find(|&kind| name == control(kind, "BodyPick"))
-}
+pub(super) fn body_slot(name: &str) -> Option<JointKind2D> { KINDS.into_iter().find(|&kind| name == control(kind, "BodyPick")) }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Number {
@@ -240,10 +229,7 @@ pub(crate) fn is_joint_control(name: &str) -> bool {
 }
 
 pub(super) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if let Some(fold) = KINDS.into_iter().map(fold_id).find(|&fold| fold == name) {
-        if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
-        return true;
-    }
+    if let Some(fold) = KINDS.into_iter().map(fold_id).find(|&fold| fold == name) { return super::toggle_fold(state, fold); }
     if let Some(kind) = KINDS.into_iter().find(|&k| name == add_id(k)) {
         let owner = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
         state.close_menus();

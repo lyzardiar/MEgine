@@ -16,15 +16,20 @@ const CONTROLLER: &str = "assets/animator-blend-tree-1d/Animations/BlendTree.con
 mod override_layer;
 pub(super) use override_layer::run as run_override_layer;
 
+fn stage_fixture(project: &Path, output: &Path, fixture: &str) -> Result<(me_project::StagingDir, PathBuf), String> {
+    let scratch = me_project::StagingDir::new(output).map_err(|e| e.to_string())?;
+    let root = scratch.path().canonicalize().map_err(|e| e.to_string())?;
+    crate::headless_canvas::copy_fixture(&project.join(fixture), &root.join(fixture)).map_err(|e| e.to_string())?;
+    Ok((scratch, root))
+}
+
 pub(super) fn run(project: &Path, output: &Path) -> Result<(), String> {
     fs::create_dir_all(output).map_err(|e| e.to_string())?;
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|e| e.to_string())?;
     for width in [228, 200] {
         let path = output.join(width.to_string());
         fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-        let scratch = me_project::StagingDir::new(output).map_err(|e| e.to_string())?;
-        let root = scratch.path().canonicalize().map_err(|e| e.to_string())?;
-        copy_fixture(&project.join(FIXTURE), &root.join(FIXTURE)).map_err(|e| e.to_string())?;
+        let (_scratch, root) = stage_fixture(project, output, FIXTURE)?;
         let mut capture = Capture::new(gpu.clone(), path, width);
         let (mut state, mut app) = open_sidebar(&root, SCENES[0])?;
         author(&mut capture, &mut state, &mut app, &root.join(CONTROLLER))?;
@@ -47,9 +52,7 @@ pub(super) fn run_directional(project: &Path, output: &Path) -> Result<(), Strin
     for width in [228, 200] {
         let dir = output.join(width.to_string());
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let scratch = me_project::StagingDir::new(output).map_err(|e| e.to_string())?;
-        let root = scratch.path().canonicalize().map_err(|e| e.to_string())?;
-        copy_fixture(&project.join(FIXTURE), &root.join(FIXTURE)).map_err(|e| e.to_string())?;
+        let (_scratch, root) = stage_fixture(project, output, FIXTURE)?;
         let (mut state, mut app) = open_sidebar(&root, DIRECTIONAL_SCENES[0])?;
         let mut capture = Capture::new(gpu.clone(), dir, width);
         let mut input = EditorInputController::default();
@@ -246,17 +249,6 @@ fn check_tooltip(frame: &Value, trigger: &str, expected: &str) -> Result<(), Str
     let tip = &frame["tooltip"];
     if tip["node"] != "AnimBt::tooltip" || tip["text"] != expected || tip["ellipsis"] != false || tip["visible"] != true || tip["hit_test_transparent"] != true {
         return Err(format!("{trigger}: expected a visible full-name tooltip {expected:?}, got {tip}"));
-    }
-    Ok(())
-}
-
-fn copy_fixture(source: &Path, target: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(target)?;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let dst = target.join(entry.file_name());
-        if entry.file_type()?.is_dir() { copy_fixture(&entry.path(), &dst)?; }
-        else { fs::copy(entry.path(), dst)?; }
     }
     Ok(())
 }
@@ -538,9 +530,7 @@ pub(super) fn run_sub_state_machine(project: &Path, output: &Path) -> Result<(),
     const FIXTURE: &str = "assets/animator-sub-state-machine-2d";
     let scene = SUB_STATE_MACHINE_SCENES[0];
     fs::create_dir_all(output).map_err(|error| error.to_string())?;
-    let scratch = me_project::StagingDir::new(output).map_err(|error| error.to_string())?;
-    let root = scratch.path().canonicalize().map_err(|error| error.to_string())?;
-    copy_fixture(&project.join(FIXTURE), &root.join(FIXTURE)).map_err(|error| error.to_string())?;
+    let (_scratch, root) = stage_fixture(project, output, FIXTURE)?;
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|error| error.to_string())?;
     let (mut state, mut app) = open_sidebar(&root, scene)?;
     let mut capture = Capture::with_height(gpu, output.to_owned(), 200, 740);

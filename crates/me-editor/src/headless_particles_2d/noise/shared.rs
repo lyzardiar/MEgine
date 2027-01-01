@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 
 pub(crate) type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+#[allow(dead_code)] // Used by me-editor; unused in me-player's #[path] include.
 pub(crate) const PROJECT: &str = "assets/particles-2d-noise";
+#[allow(dead_code)] // Used by me-editor; unused in me-player's #[path] include.
 pub(crate) const SCENE: &str = "assets/scenes/Noise.mscene.ron";
 pub(crate) const COOKED: &str = "assets/scenes/Noise.mscene.bin";
 pub(crate) const LEGACY: &str = "witness/Legacy44.mscene.bin";

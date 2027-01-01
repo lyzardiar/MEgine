@@ -2,7 +2,7 @@ use super::{prefab::{self, prefab_ops}, script};
 use crate::{keyboard::EditorKeyInput, kit, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
 use me_app::App;
 use me_scene::{EntityRecord, PrefabAsset, PrefabSourceRef, prefab_diff::{PrefabFieldId, PrefabFieldValue}, prefab_instance::nested::{NestedPositionImpact, NestedPrefabWorkspace, NestedRevertScope, RegisteredNestedPrefab}};
-use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{UiNodeId, UiStyle, UiTree};
 use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
 use winit::keyboard::KeyCode;
 
@@ -107,24 +107,8 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, width: f32, height: 
     let inspection = active.is_none().then(|| state.inspect_prefab_asset(path));
     let entry = inspection.as_ref().and_then(|inspection| inspection.entry.as_ref());
     if active.is_none() && !entry.is_some_and(|entry| entry.variant.is_none() && entry.variant_issue.is_none() && (entry.nested_issue.is_some() || entry.template.is_some())) { return None; }
-    state.prefab_ui.tab_order.borrow_mut().clear();
-    let outer = tree.spawn("InspectorOuter", WidgetKind::Panel, UiStyle {
-        direction: FlexDir::Column, width: Some(width), height: Some(height), fill_color: pk::SIDE, flex_shrink: 0.0, corner_radius: 0.0, ..Default::default()
-    });
-    let header = tree.spawn(ANCHOR, WidgetKind::Panel, UiStyle {
-        width: Some(width), height: Some(28.0), fill_color: pk::TITLE_BOX, pad: Some([5.0, 4.0, 5.0, 4.0]), flex_shrink: 0.0, corner_radius: 0.0, ..Default::default()
-    });
+    let (outer, header, content) = prefab::variant_asset::shell(tree, state, ANCHOR, width, height);
     script::wrapped(tree, header, "InspPrefabNestedAsset::title", "Prefab Asset", pk::HI, (width - 10.0).max(1.0));
-    tree.add_child(outer, header);
-    let body = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle {
-        width: Some(width), height: Some((height - 28.0).max(1.0)), clip_children: true, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default()
-    });
-    tree.add_child(outer, body);
-    let content = tree.spawn("InspectorContent", WidgetKind::Panel, UiStyle {
-        direction: FlexDir::Column, absolute_pos: Some([0.0, -state.prefab_ui.reveal_scroll.get().unwrap_or(state.insp_scroll).max(0.0)]),
-        width: Some(width), gap: 3.0, pad: Some([10.0, 6.0, 10.0, 6.0]), corner_radius: 0.0, ..Default::default()
-    });
-    tree.add_child(body, content);
     let mut panel = Panel { tree, state, content, width: (width - 20.0).max(1.0) };
     panel.lines("ParentPath", &state.rel_path(path), pk::HI);
     if !editable(state) { panel.lines("ReadOnly", "Prefab editing is unavailable during Play or a source write.", pk::WARN); }

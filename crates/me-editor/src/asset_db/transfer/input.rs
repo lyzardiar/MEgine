@@ -1,6 +1,6 @@
 use super::{Phase, Session, command};
 use crate::{keyboard::EditorKeyInput, kit, state::EditorState};
-use me_ui::{UiTree, text_edit::{MAX_TEXT_CHARS, TextEdit, TextMove}};
+use me_ui::{UiTree, text_edit::{MAX_TEXT_CHARS, TextEdit}};
 use std::cell::Cell;
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -77,14 +77,8 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
                 && s.field.edit.delete(&mut s.field.path, input.code == Some(KeyCode::Backspace), Default::default())
             { s.set(Phase::Input); }
         }
-        Some(code @ (KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End)) => {
-            let direction = match code {
-                KeyCode::ArrowLeft => TextMove::Left,
-                KeyCode::ArrowRight => TextMove::Right,
-                KeyCode::Home => TextMove::Home,
-                _ => TextMove::End,
-            };
-            if let Some(s) = editing(state) { s.field.edit.move_caret(&s.field.path, direction, mods.shift_key()); }
+        Some(code) if kit::text_move_from_key(code).is_some() => {
+            if let Some(s) = editing(state) { s.field.edit.move_caret(&s.field.path, kit::text_move_from_key(code).unwrap(), mods.shift_key()); }
         }
         _ if !ctrl && !mods.alt_key() => {
             if let Some(text) = input.text.filter(|s| !s.chars().any(char::is_control)) { insert(state, text); }

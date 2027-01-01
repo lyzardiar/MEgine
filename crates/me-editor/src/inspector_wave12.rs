@@ -1,7 +1,7 @@
 //! Inspector UI builders for Wave 12 components:
 //! `BehaviorTreeAgent3D`, `AiPerception3D`, `AiStimulusSource3D`, `Vehicle3D`, `Cloth3D`, `SoftBody3D`.
 
-use crate::insp_widgets::{checkbox_row, component_header, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, compact_btn, component_header, section_body, slider_row};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -14,21 +14,7 @@ use me_scene::{
     BehaviorTreeRuntime3D,
 };
 use me_ui::icons::lucide as ic;
-use me_ui::{FontKind, UiNodeId, UiStyle, UiTree};
-
-fn compact_btn(
-    tree: &mut UiTree,
-    state: &EditorState,
-    id: &str,
-    label: &str,
-    active: bool,
-    color: [f32; 4],
-) -> UiNodeId {
-    let btn = kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color);
-    let style = tree.get(btn).unwrap().style;
-    tree.set_style(btn, UiStyle { width: Some(0.0), flex_grow: 1.0, ..style });
-    btn
-}
+use me_ui::{FontKind, UiNodeId, UiTree};
 
 fn format_bb_value(val: &BlackboardValue) -> String {
     match val {

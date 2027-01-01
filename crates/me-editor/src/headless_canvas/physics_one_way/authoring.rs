@@ -1,5 +1,6 @@
 use super::{GYM, Verification, VerifyResult, history, open, run_steps};
 use crate::controls_ctx::{find_named_rect, hover_name};
+use crate::headless_canvas::auto_layout::center;
 use crate::keyboard::EditorKeyInput;
 use crate::physics_2d as physics;
 use crate::state::{FocusPanel, ViewportTab};
@@ -36,7 +37,6 @@ fn key(editor: &mut Verification, code: KeyCode, modifiers: ModifiersState) {
 }
 
 fn rect(tree: &UiTree, name: &str) -> UiRect { find_named_rect(tree, name).unwrap_or_else(|| panic!("missing {name}")) }
-fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 
 fn reveal(editor: &mut Verification, name: &str) -> UiRect {
     let tree = editor.tree();
