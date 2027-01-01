@@ -721,6 +721,9 @@ export interface ScriptHostApi {
   addComponent(target: ScriptEntityTarget, kind: ScriptRuntimeComponent): ScriptEntityCommandResult;
   /** Queue removal of a controlled component. A missing component has no effect. */
   removeComponent(target: ScriptEntityTarget, kind: ScriptRuntimeComponent): ScriptEntityCommandResult;
+  /** Check whether a live or pending entity has a controlled component. Throws RangeError for an unknown component name. */
+  hasComponent(kind: ScriptRuntimeComponent): boolean;
+  hasComponent(target: ScriptEntityTarget | null, kind: ScriptRuntimeComponent): boolean;
   /** Find the first live scene entity with an exact, case-sensitive tag. Includes inactive entities. */
   findEntityWithTag(tag: string): EntityId | null;
   /** Find live scene entities with an exact, case-sensitive tag in deterministic order. Includes inactive entities. */
@@ -1268,20 +1271,41 @@ type ScriptFieldDefaults = Omit<ScriptFieldTypes, "entity" | "asset" | "entity[]
   "asset[]": readonly (Partial<ScriptAssetRef> | null)[];
 };
 type TypedAssetFieldDefault = {guid: string; path?: string} | {guid?: null; path?: ""} | null;
+export type ScriptFieldOption<T extends string | number = string | number> = T | {
+  label: string;
+  value: T;
+};
 /** Optional presentation and editing rules for the desktop Inspector. */
 export interface ScriptFieldInspector {
   label?: string;
+  /** Slash-separated group path (up to 3 levels, e.g. "Combat/Damage"). */
   group?: string;
   tooltip?: string;
   readOnly?: boolean;
+  /** Section header rendered above the field. */
+  header?: string;
+  /** Vertical spacing in logical pixels before the field (0–64). */
+  space?: number;
 }
 type NumericFieldInspector = ScriptFieldInspector & {
   /** Inclusive bounds. The declared default must be within the range. */
   min?: number;
   max?: number;
+  /** Render as a slider. Requires both min and max with min < max. */
+  slider?: boolean;
+  /** Positive step increment (integer >= 1 for i32). */
+  step?: number;
+  /** Optional dropdown choices (1–64 entries, unique values). */
+  options?: readonly ScriptFieldOption<number>[];
+};
+type StringFieldInspector = ScriptFieldInspector & {
+  /** Render as a multi-line text input. */
+  multiline?: boolean;
+  /** Optional dropdown choices (1–64 entries, unique values). */
+  options?: readonly ScriptFieldOption<string>[];
 };
 type ValueFieldSchema =
-  | {[K in keyof ScriptFieldDefaults]: {type: K; default?: ScriptFieldDefaults[K]; dataSchema?: never; componentType?: never; inspector?: K extends "i32" | "f32" ? NumericFieldInspector : ScriptFieldInspector}}[keyof ScriptFieldDefaults]
+  | {[K in keyof ScriptFieldDefaults]: {type: K; default?: ScriptFieldDefaults[K]; dataSchema?: never; componentType?: never; inspector?: K extends "i32" | "f32" ? NumericFieldInspector : K extends "string" ? StringFieldInspector : ScriptFieldInspector}}[keyof ScriptFieldDefaults]
   | {type: "asset"; default?: Partial<ScriptAssetRef> | null; dataSchema?: never; componentType?: never; inspector?: ScriptFieldInspector}
   | {type: "asset"; dataSchema: string; default?: TypedAssetFieldDefault; componentType?: never; inspector?: ScriptFieldInspector};
 export type ScriptFieldSchema = ValueFieldSchema
@@ -1351,9 +1375,67 @@ export interface ScriptLanTransport {
   address(): string;
 }
 
+export interface ScriptHttpRequestOptions {
+  readonly url: string;
+  readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body?: string | Uint8Array;
+  readonly timeoutMs?: number;
+  readonly maxRedirects?: number;
+}
+
+export interface ScriptHttpResponse {
+  readonly id: number;
+  readonly ok: boolean;
+  readonly status: number;
+  readonly statusText: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string;
+  readonly error: string | null;
+  readonly cancelled: boolean;
+}
+
+export interface ScriptHttpClient {
+  request(options: ScriptHttpRequestOptions): number;
+  poll(): readonly ScriptHttpResponse[];
+  poll(requestId: number): ScriptHttpResponse | null;
+  cancel(requestId: number): boolean;
+  activeCount(): number;
+}
+
+export interface ScriptWebSocketOptions {
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly timeoutMs?: number;
+}
+
+export type ScriptWebSocketState = "connecting" | "open" | "closing" | "closed";
+
+export type ScriptWebSocketEvent =
+  | { readonly socketId: number; readonly type: "open" }
+  | { readonly socketId: number; readonly type: "message"; readonly isBinary: false; readonly data: string }
+  | { readonly socketId: number; readonly type: "message"; readonly isBinary: true; readonly data: Uint8Array }
+  | { readonly socketId: number; readonly type: "close"; readonly code: number; readonly reason: string }
+  | { readonly socketId: number; readonly type: "error"; readonly error: string };
+
+export interface ScriptWebSocketClient {
+  connect(url: string, options?: ScriptWebSocketOptions): number;
+  send(socketId: number, data: string | Uint8Array): boolean;
+  close(socketId: number, code?: number, reason?: string): boolean;
+  poll(socketId?: number): readonly ScriptWebSocketEvent[];
+  state(socketId: number): ScriptWebSocketState;
+  activeCount(): number;
+}
+
+export interface ScriptNetClient {
+  readonly http: ScriptHttpClient;
+  readonly websocket: ScriptWebSocketClient;
+}
+
 declare global {
   /** Available in desktop players built with the lan feature. */
   var MELan: ScriptLanTransport | undefined;
+  /** Available in native desktop hosts for non-blocking HTTP/HTTPS and WebSocket requests. */
+  var MENet: ScriptNetClient | undefined;
   const ME: ScriptGlobalHostApi;
   const Localization: ScriptLocalization;
   const me: ScriptGlobalHostApi;

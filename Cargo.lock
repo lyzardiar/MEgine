@@ -2521,6 +2521,7 @@ dependencies = [
 name = "me-script"
 version = "2.0.0-alpha.0"
 dependencies = [
+ "base64 0.22.1",
  "bevy_ecs",
  "blake3",
  "bytemuck",
@@ -2539,6 +2540,8 @@ dependencies = [
  "ron",
  "rquickjs",
  "rquickjs-sys",
+ "rustls",
+ "rustls-pki-types",
  "scoped-tls-hkt",
  "serde",
  "sha2",
@@ -2547,7 +2550,9 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-javascript",
  "tree-sitter-typescript",
+ "ureq",
  "wasm-bindgen",
+ "webpki-roots",
  "windows-sys 0.61.2",
 ]
 

@@ -155,7 +155,7 @@ pub use joints_2d_extended::{
     ScriptDistanceJoint2D, ScriptJoint2DExtendedCommand, ScriptPrismaticJoint2D,
     ScriptSpringJoint2D,
 };
-pub use schema::{ScriptComponentType, ScriptFieldInspector, ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};
+pub use schema::{ScriptComponentType, ScriptFieldInspector, ScriptFieldOption, ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};
 #[cfg(not(target_arch = "wasm32"))]
 pub use schema::{ScriptSchemaCache, query_script_schema};
 mod drag_drop;
@@ -488,6 +488,10 @@ mod tests {
         assert!(dts.contains("export interface EntityId"));
     }
 }
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) mod net;
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+mod net_tests;
 mod local_storage;
 mod scene_switch;
 pub use scene_switch::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget};
