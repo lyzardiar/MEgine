@@ -92,6 +92,20 @@ impl EditorInputController {
                 state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
                 return;
             }
+            for tab_id in ["inspector#2", "inspector#3", "inspector#4"] {
+                let body_name = format!("InspectorBody_{tab_id}");
+                if crate::controls_ctx::region_at(tree, x, y, &[body_name.as_str()]).is_some()
+                    && let Some(body_id) = tree.find_by_name(&body_name)
+                    && let Some(body) = tree.get(body_id)
+                {
+                    let content_h = body.children.first().and_then(|&cid| tree.get(cid)).map_or(0.0, |c| c.computed_rect.height);
+                    let max_scroll = (content_h - body.computed_rect.height).max(0.0);
+                    let step = scroll * 3.0 * 22.0;
+                    let tab = state.inspector_pro.secondary_mut(tab_id);
+                    tab.scroll = (tab.scroll - step).clamp(0.0, max_scroll);
+                    return;
+                }
+            }
         }
         if state.tile_brush.mode().is_some() && tree.is_some_and(|tree| hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "scene_view") {
             state.tile_brush.begin_scroll();

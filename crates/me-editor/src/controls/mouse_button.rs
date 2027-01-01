@@ -151,6 +151,12 @@ impl EditorInputController {
             }
             return;
         }
+        if self.value_scrub_dragging && button == MouseButton::Right && btn_state.is_pressed() {
+            self.finish_value_scrub(state, app, false);
+            self.ignore_left_release();
+            self.ignored_button_releases.insert(button);
+            return;
+        }
         if state.project_split.dragging() {
             if button == MouseButton::Left && !btn_state.is_pressed() {
                 crate::project_panel::split::finish(state, self.cursor_px[0]);

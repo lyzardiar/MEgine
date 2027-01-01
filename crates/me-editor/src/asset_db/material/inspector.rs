@@ -543,7 +543,24 @@ impl Target {
     }
 }
 
+/// Note: kept returning `Some(Target::Mesh(..))` for any non-empty entity selection because
+/// `controls/mouse_button/left_press.rs` currently routes multi-select Transform scrubs and `*_Val`
+/// edits through this helper. Use `has_mesh_target` or `target_mesh` for mesh-only checks.
 pub(crate) fn target(state: &EditorState) -> Option<Target> {
     if let Some(path) = path(state) { return active(state).then(|| Target::Asset(path.into())); }
     (!state.inspected_entities().is_empty()).then(|| Target::Mesh(state.inspected_entities().into()))
+}
+
+/// Returns `true` only when inspecting a live Material asset or entities that all have `MeshRenderer`.
+#[cfg(test)]
+pub(crate) fn has_mesh_target(state: &EditorState, app: &App) -> bool {
+    target_mesh(state, app).is_some()
+}
+
+/// Strict variant of `target` that refuses to claim non-mesh entities as `Target::Mesh`.
+pub(crate) fn target_mesh(state: &EditorState, app: &App) -> Option<Target> {
+    if let Some(path) = path(state) { return active(state).then(|| Target::Asset(path.into())); }
+    let entities = state.inspected_entities();
+    (!entities.is_empty() && entities.iter().all(|&e| app.world.get::<MeshRenderer>(e).is_some()))
+        .then(|| Target::Mesh(entities.into()))
 }

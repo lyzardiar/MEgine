@@ -2,7 +2,7 @@
 //! `Terrain3D` (with live 3D brush tool controls) and `BakedLightmap3D`.
 
 use crate::controls::terrain_brush::{self, BrushToolKind};
-use crate::insp_widgets::{checkbox_row, component_header, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, section_body, slider_row_editable as slider_row};
 use crate::kit;
 use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::{EditorState, FocusPanel, OpenMenu};
@@ -164,7 +164,7 @@ fn build_terrain(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, terra
         Some((ic::GLOBE, pk::OK)),
         "Terrain 3D",
         open,
-        None,
+        Some(("CompMenu_Terrain3D", ic::MORE_VERTICAL)),
     );
     if !open {
         return;
@@ -196,12 +196,12 @@ fn build_terrain(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, terra
     checkbox_row(tree, sec, "TerrainRecvShadowsToggle", "Receive Shadows", terrain.receive_shadows);
     checkbox_row(tree, sec, "TerrainCollisionToggle", "Collision Enabled", terrain.collision_enabled);
 
-    slider_row(tree, sec, "Slider_TerrainSizeX", "Size X", terrain.size_x, 4.0, 256.0);
-    slider_row(tree, sec, "Slider_TerrainSizeZ", "Size Z", terrain.size_z, 4.0, 256.0);
-    slider_row(tree, sec, "Slider_TerrainMaxH", "Max Height", terrain.max_height, 1.0, 128.0);
-    slider_row(tree, sec, "Slider_TerrainLodDist", "LOD Distance", terrain.lod_distance_scale, 0.25, 8.0);
-    slider_row(tree, sec, "Slider_TerrainSkirt", "Skirt Depth", terrain.skirt_depth, 0.0, 8.0);
-    slider_row(tree, sec, "Slider_TerrainMaxLod", "Max LOD Depth", terrain.max_lod_depth as f32, 0.0, 5.0);
+    slider_row(tree, state, sec, "Slider_TerrainSizeX", "Size X", terrain.size_x, 4.0, 256.0);
+    slider_row(tree, state, sec, "Slider_TerrainSizeZ", "Size Z", terrain.size_z, 4.0, 256.0);
+    slider_row(tree, state, sec, "Slider_TerrainMaxH", "Max Height", terrain.max_height, 1.0, 128.0);
+    slider_row(tree, state, sec, "Slider_TerrainLodDist", "LOD Distance", terrain.lod_distance_scale, 0.25, 8.0);
+    slider_row(tree, state, sec, "Slider_TerrainSkirt", "Skirt Depth", terrain.skirt_depth, 0.0, 8.0);
+    slider_row(tree, state, sec, "Slider_TerrainMaxLod", "Max LOD Depth", terrain.max_lod_depth as f32, 0.0, 5.0);
 
     let res_row = kit::row(tree, "TerrainResPresetsRow", 24.0, 4.0, [0.0; 2]);
     let res_lbl = kit::text(tree, "TerrainResPresetsLbl", "Res", 11.0, pk::MUTED, FontKind::Sans, Some(34.0));
@@ -283,9 +283,9 @@ fn build_brush_section(tree: &mut UiTree, state: &EditorState, sec: UiNodeId, te
         tree.add_child(sec, row);
     }
 
-    slider_row(tree, sec, "Slider_TerrainBrushRadius", "Radius", brush.radius, 0.5, 32.0);
-    slider_row(tree, sec, "Slider_TerrainBrushStrength", "Strength", brush.strength, 0.05, 4.0);
-    slider_row(tree, sec, "Slider_TerrainBrushFalloff", "Falloff", brush.falloff, 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_TerrainBrushRadius", "Radius", brush.radius, 0.5, 32.0);
+    slider_row(tree, state, sec, "Slider_TerrainBrushStrength", "Strength", brush.strength, 0.05, 4.0);
+    slider_row(tree, state, sec, "Slider_TerrainBrushFalloff", "Falloff", brush.falloff, 0.0, 1.0);
 
     if matches!(brush.active_mode, Some(TerrainBrushMode::PaintSplat { .. })) {
         let lrow = kit::row(tree, "TerrainBrushLayerRow", 24.0, 4.0, [0.0; 2]);
@@ -298,7 +298,7 @@ fn build_brush_section(tree: &mut UiTree, state: &EditorState, sec: UiNodeId, te
         tree.add_child(sec, lrow);
     }
     if matches!(brush.active_mode, Some(TerrainBrushMode::PaintFoliage { .. })) {
-        slider_row(tree, sec, "Slider_TerrainBrushDensity", "Density", brush.foliage_density, 0.05, 2.0);
+        slider_row(tree, state, sec, "Slider_TerrainBrushDensity", "Density", brush.foliage_density, 0.05, 2.0);
         let clear = kit::text_btn(
             tree,
             state,
@@ -325,7 +325,7 @@ fn build_lightmap(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, lm: 
         Some((ic::SUN, pk::IC_LIGHT)),
         "Baked Lightmap 3D",
         open,
-        None,
+        Some(("CompMenu_BakedLightmap3D", ic::MORE_VERTICAL)),
     );
     if !open {
         return;
@@ -334,8 +334,8 @@ fn build_lightmap(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, lm: 
     tree.add_child(parent, sec);
 
     checkbox_row(tree, sec, "LightmapEnabledToggle", "Enabled", lm.enabled);
-    slider_row(tree, sec, "Slider_LightmapSlice", "Slice", lm.slice as f32, 0.0, 15.0);
-    slider_row(tree, sec, "Slider_LightmapIntensity", "Intensity", lm.intensity, 0.0, 4.0);
+    slider_row(tree, state, sec, "Slider_LightmapSlice", "Slice", lm.slice as f32, 0.0, 15.0);
+    slider_row(tree, state, sec, "Slider_LightmapIntensity", "Intensity", lm.intensity, 0.0, 4.0);
 
     let mode_row = kit::row(tree, "LightmapModeRow", 24.0, 4.0, [0.0; 2]);
     for (id, label, mode) in [
@@ -348,10 +348,10 @@ fn build_lightmap(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, lm: 
     }
     tree.add_child(sec, mode_row);
 
-    slider_row(tree, sec, "Slider_LightmapUvScaleX", "UV Scale X", lm.uv_scale[0], 0.01, 8.0);
-    slider_row(tree, sec, "Slider_LightmapUvScaleY", "UV Scale Y", lm.uv_scale[1], 0.01, 8.0);
-    slider_row(tree, sec, "Slider_LightmapUvOffX", "UV Offset X", lm.uv_offset[0], -4.0, 4.0);
-    slider_row(tree, sec, "Slider_LightmapUvOffY", "UV Offset Y", lm.uv_offset[1], -4.0, 4.0);
+    slider_row(tree, state, sec, "Slider_LightmapUvScaleX", "UV Scale X", lm.uv_scale[0], 0.01, 8.0);
+    slider_row(tree, state, sec, "Slider_LightmapUvScaleY", "UV Scale Y", lm.uv_scale[1], 0.01, 8.0);
+    slider_row(tree, state, sec, "Slider_LightmapUvOffX", "UV Offset X", lm.uv_offset[0], -4.0, 4.0);
+    slider_row(tree, state, sec, "Slider_LightmapUvOffY", "UV Offset Y", lm.uv_offset[1], -4.0, 4.0);
 
     let rem = kit::text_btn(
         tree,

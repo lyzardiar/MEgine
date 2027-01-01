@@ -115,11 +115,26 @@ impl EditorInputController {
         true
     }
 
+    pub(crate) fn ignore_left_release(&mut self) {
+        self.ignored_button_releases.insert(MouseButton::Left);
+    }
+
+    pub(crate) fn finish_value_scrub(&mut self, state: &mut EditorState, app: &mut App, commit: bool) -> bool {
+        let was_scrub = state.inspector_pro.value_scrub.take().is_some();
+        let was_dragging = std::mem::take(&mut self.value_scrub_dragging);
+        if was_dragging {
+            crate::prefab_input::finish(app, state, commit);
+            state.inspector_pro.bump_cache();
+            return true;
+        }
+        was_scrub && !commit
+    }
+
     pub(crate) fn finish_transform_scrub(&mut self, state: &mut EditorState, app: &mut App, commit: bool) {
         if !matches!(self.active_drag, Some(ActiveDrag::ScrubTransform(_))) { return; }
         if let Some(ActiveDrag::ScrubTransform(drag)) = self.active_drag.take() {
             if commit && state.code.debugger.paused.is_none() {
-                drag.finish(state, app, self.cursor_px[0]);
+                drag.finish_with_modifiers(state, app, self.cursor_px[0], self.modifiers.shift_key(), self.modifiers.alt_key(), self.modifiers.control_key());
             } else if drag.restore(app) {
                 state.sync_after_scene_edit(app);
             }
@@ -146,6 +161,7 @@ impl EditorInputController {
         self.cancel_rect_drag(state, app);
         self.finish_gizmo_drag(state, app, false);
         self.finish_transform_scrub(state, app, false);
+        self.finish_value_scrub(state, app, false);
         if crate::inspector_actions::material::dragging(state) {
             crate::inspector_actions::material::cancel(state, app);
             self.active_drag = None;
@@ -155,6 +171,7 @@ impl EditorInputController {
                 || crate::inspector_actions::material::uv_field(field)) {
             crate::keyboard::finish_text_focus(state, app);
         }
+        crate::inspector_actions::clear_stale_number_draft(state);
         self.cancel_camera_fly();
         if self.ignored_button_releases.contains(&MouseButton::Left)
             && matches!(self.active_drag, Some(ActiveDrag::Pan { .. } | ActiveDrag::SceneAltZoom | ActiveDrag::AnimRmb { .. }))

@@ -134,6 +134,14 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
     }
     if !settings_focus(state) && crate::inspector_canvas_control_actions::inspector_key(key, reverse, state, app) { return true; }
     if key == KeyCode::Tab {
+        if !settings_focus(state)
+            && !area_focus_active(state)
+            && !state.inspected_entity().is_some_and(|e| super::has_physics(&app.world, e))
+            && state.physics_ui.keyboard_target.as_deref() != Some(super::sprite_outline::COMMAND)
+            && state.canvas_controls.focus.as_deref().is_some_and(crate::insp_widgets::shared_tab_control)
+        {
+            return false;
+        }
         let is_check = crate::inspector_canvas_control_actions::is_check;
         let numeric = state.numeric_field.as_ref().map(|field| if crate::inspector_canvas_control_actions::is_field(field) { field.clone() } else { format!("CanvasEdit_{field}") });
         let current = numeric.as_deref().or(state.canvas_controls.focus.as_deref()).or(state.physics_ui.keyboard_target.as_deref());

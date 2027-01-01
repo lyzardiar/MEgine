@@ -295,6 +295,7 @@ pub struct EditorState {
     pub(crate) component_menu_owner: Option<crate::inspector_actions::components::MenuOwner>,
     pub(crate) inspector_folds: crate::inspector_actions::folds::State,
     pub(crate) inspector_order: crate::inspector_actions::components::order::State,
+    pub(crate) inspector_pro: crate::inspector_pro::state_ext::InspectorProState,
     pub copied_entity: Option<SceneSubtree>,
     pub copied_transform: Option<LocalTransform>,
     pub(crate) copied_component: Option<crate::inspector_actions::components::Clipboard>,
@@ -689,6 +690,7 @@ impl EditorState {
             component_menu_owner: None,
             inspector_folds: Default::default(),
             inspector_order: crate::inspector_actions::components::order::State::load(&root),
+            inspector_pro: Default::default(),
             copied_entity: None,
             copied_transform: None,
             copied_component: None,
@@ -833,6 +835,11 @@ impl EditorState {
             s.expanded_dirs.insert(scenes_sub);
         }
         s.font_settings.reload(&s.project_root);
+        #[cfg(not(test))]
+        if s.project_root.is_dir() {
+            crate::inspector_actions::folds::load_folds(&mut s);
+            s.inspector_pro.load_recent(&s.project_root);
+        }
         if windowed {
             s.start_initial_asset_scan();
         } else {

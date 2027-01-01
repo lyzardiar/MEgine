@@ -449,7 +449,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     let editable = crate::inspector_actions::components::edit_lock(state, entity).is_empty();
     let check_id = if editable { "Chk_Skin2dEnabled" } else { "Chk_Skin2dEnabled::readonly" };
     let check = crate::insp_widgets::component_header_checkable(tree, state, parent, "Fold_SpriteSkin2D", check_id, skin.enabled,
-        Some((me_ui::icons::lucide::IMAGE, pk::IC_CANVAS)), "Sprite Skin 2D", !folded, "");
+        Some((me_ui::icons::lucide::IMAGE, pk::IC_CANVAS)), "Sprite Skin 2D", !folded, "CompMenu_SpriteSkin2D");
     if editable && state.focus_panel == crate::state::FocusPanel::Inspector && state.canvas_controls.focus.as_deref() == Some(check_id) {
         let style = &mut tree.get_mut(check).unwrap().style;
         style.border_width = 1.0;

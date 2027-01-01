@@ -59,6 +59,7 @@ pub struct EditorInputController {
     tile_brush_left_held: bool,
     weight_brush_left_held: bool,
     tile_brush_has_pointer: bool,
+    pub(crate) value_scrub_dragging: bool,
 }
 
 impl Default for EditorInputController {
@@ -77,6 +78,7 @@ impl Default for EditorInputController {
             tile_brush_left_held: false,
             weight_brush_left_held: false,
             tile_brush_has_pointer: false,
+            value_scrub_dragging: false,
         }
     }
 }
@@ -233,7 +235,8 @@ impl EditorInputController {
         }
         if self.move_gizmo_to_cursor(state, app) { return; }
         if let Some(ActiveDrag::ScrubTransform(drag)) = self.active_drag.as_mut() {
-            if state.code.debugger.paused.is_some() || !drag.preview(state, app, x) {
+            let (shift, alt, ctrl) = (self.modifiers.shift_key(), self.modifiers.alt_key(), self.modifiers.control_key());
+            if state.code.debugger.paused.is_some() || !drag.preview_with_modifiers(state, app, x, shift, alt, ctrl) {
                 self.finish_transform_scrub(state, app, false);
             }
             return;
@@ -256,7 +259,40 @@ impl EditorInputController {
         if crate::state::audio::input::update_drag(state, app, x) { return; }
         if state.canvas_nav.pick.is_some() { state.canvas_nav.cursor = tree.and_then(|tree| crate::canvas_nav_gizmos::scene_point(tree, [x, y])); }
         if self.move_sprite_preview(state) { return; }
-        if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
+        if crate::inspector_panel::script_actions::move_scrub_with_mods(state, app, x, self.modifiers.shift_key(), self.modifiers.alt_key(), self.modifiers.control_key()) { return; }
+        if let Some((field, base_val, start_x)) = state.inspector_pro.value_scrub.clone() {
+            let delta = x - start_x;
+            if delta.abs() >= 3.0 || self.value_scrub_dragging {
+                if !self.value_scrub_dragging {
+                    self.value_scrub_dragging = true;
+                    crate::prefab_input::begin(state, app);
+                }
+                if state.focused_input == FocusedInput::InspectorNumber {
+                    crate::name_edit::clear(state);
+                    state.focused_input = FocusedInput::None;
+                    state.numeric_field = None;
+                    state.numeric_draft.clear();
+                    state.canvas_replace_draft = false;
+                }
+                if delta.abs() >= 3.0 {
+                    crate::inspector_actions::fields::scrub_numeric_field_delta(
+                        state,
+                        app,
+                        &field,
+                        base_val,
+                        delta,
+                        self.modifiers.shift_key(),
+                        self.modifiers.alt_key(),
+                        self.modifiers.control_key(),
+                    );
+                } else {
+                    let bare = field.strip_prefix("Scrub_").unwrap_or(&field);
+                    crate::inspector_actions::fields::set(state, app, bare, base_val, false);
+                }
+                state.inspector_pro.bump_cache();
+                return;
+            }
+        }
         if crate::inspector_particle_2d::pointer_move([x, y], state) { return; }
         if state.sprite_normal_preview.point(self.cursor_px) || crate::inspector_2d::inspector_sprite_shape_2d::fields::Slider::motion(state, app, self.cursor_px[0]) || self.motion_scene_handles(state, app) { return; }
         if state.tools.terrain_brush.dragging() && terrain_brush::drag(state, app, tree, self.cursor_px) { return; }
@@ -388,16 +424,20 @@ impl EditorInputController {
                 state.left_split_ratio = ((y - origin_y) / available).clamp(0.2, 0.8);
             }
             ActiveDrag::ScrubUv { owner, kind, start_x, initial } => {
+                let (shift, alt, ctrl) = (self.modifiers.shift_key(), self.modifiers.alt_key(), self.modifiers.control_key());
+                let mult = if alt { 10.0 } else if shift { 0.1 } else { 1.0 };
+                let raw_px = x - start_x;
                 if let Some(owner) = owner {
                     if owner.valid(state) {
-                        let delta = if (x - start_x).abs() < 3.0 { 0.0 } else { (x - start_x) * 0.01 };
-                        crate::inspector_actions::fields::scrub_uv(state, app, &kind, initial, delta);
+                        let delta = if raw_px.abs() < 3.0 { 0.0 } else { raw_px * 0.01 * mult };
+                        crate::inspector_actions::fields::scrub_uv_with_modifiers(state, app, &kind, initial, delta, ctrl);
                     } else {
                         crate::prefab_input::finish(app, state, false);
                         self.active_drag = None;
                     }
                 } else {
-                    material::scrub_uv(state, app, &kind, x - start_x);
+                    let scaled = if raw_px.abs() < 3.0 { 0.0 } else { raw_px * mult };
+                    material::scrub_uv(state, app, &kind, scaled);
                 }
             }
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
@@ -547,5 +587,60 @@ mod dock_capture_tests {
             assert_eq!(state.dock.total_main_tabs(), 2);
             assert!(state.dock.floating.is_empty());
         }
+    }
+
+    #[test]
+    fn value_scrub_commits_single_undo_and_escape_or_blur_rolls_back() {
+        use me_ecs::LocalTransform;
+        use me_render::DirectionalLight;
+        use me_scene::TransactionLog;
+
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        let e = app.world.spawn((LocalTransform::IDENTITY, DirectionalLight { intensity: 2.0, ..Default::default() })).id();
+        state.select_entity(Some(e), &app);
+        let tree = UiTree::new();
+
+        // 20 horizontal mouse moves -> 0 Undo commits during drag, 1 Undo batch on release.
+        let h0 = app.world.resource::<TransactionLog>().undo_len();
+        let mut controls = EditorInputController { cursor_px: [100.0, 50.0], ..Default::default() };
+        state.inspector_pro.value_scrub = Some(("Slider_DirLightIntensity_Val".into(), 2.0, 100.0));
+        for step in 1..=20 {
+            controls.handle_cursor_moved(100.0 + step as f32 * 4.0, 50.0, Some(&tree), &mut state, &mut app);
+            assert_eq!(app.world.resource::<TransactionLog>().undo_len(), h0);
+        }
+        let live_after_drag = app.world.get::<DirectionalLight>(e).unwrap().intensity;
+        assert!(live_after_drag > 2.0);
+        controls.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), h0 + 1);
+        assert!(state.inspector_pro.value_scrub.is_none());
+        assert!(!controls.value_scrub_dragging);
+        assert!((app.world.get::<DirectionalLight>(e).unwrap().intensity - live_after_drag).abs() < 1e-4);
+
+        // Escape restores original value with 0 Undo batches.
+        let h1 = app.world.resource::<TransactionLog>().undo_len();
+        let before_esc = app.world.get::<DirectionalLight>(e).unwrap().intensity;
+        state.inspector_pro.value_scrub = Some(("Slider_DirLightIntensity_Val".into(), before_esc, 100.0));
+        controls.cursor_px = [100.0, 50.0];
+        controls.handle_cursor_moved(140.0, 50.0, Some(&tree), &mut state, &mut app);
+        assert!(controls.value_scrub_dragging);
+        assert!(app.world.get::<DirectionalLight>(e).unwrap().intensity > before_esc);
+        let esc = crate::keyboard::EditorKeyInput { code: Some(KeyCode::Escape), pressed: true, repeat: false, text: None };
+        controls.route_key(esc, &mut state, &mut app, None);
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), h1);
+        assert!(state.inspector_pro.value_scrub.is_none());
+        assert!(!controls.value_scrub_dragging);
+        assert!((app.world.get::<DirectionalLight>(e).unwrap().intensity - before_esc).abs() < 1e-4);
+
+        // Window focus loss also restores original value with 0 Undo batches.
+        state.inspector_pro.value_scrub = Some(("Slider_DirLightIntensity_Val".into(), before_esc, 100.0));
+        controls.cursor_px = [100.0, 50.0];
+        controls.handle_cursor_moved(140.0, 50.0, Some(&tree), &mut state, &mut app);
+        assert!(controls.value_scrub_dragging);
+        controls.handle_window_focus_lost(&mut state, &mut app);
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), h1);
+        assert!(state.inspector_pro.value_scrub.is_none());
+        assert!(!controls.value_scrub_dragging);
+        assert!((app.world.get::<DirectionalLight>(e).unwrap().intensity - before_esc).abs() < 1e-4);
     }
 }

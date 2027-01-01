@@ -80,7 +80,7 @@ pub(crate) fn build(
         Some((ic::ACTIVITY, pk::IC_ANIM)),
         "Humanoid Avatar",
         open,
-        None,
+        Some(("CompMenu_HumanoidAvatar3D", ic::MORE_VERTICAL)),
     );
     if !open {
         return;

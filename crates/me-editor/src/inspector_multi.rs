@@ -35,6 +35,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         (Kind::DirectionalLight, "Fold_DirLight", "CompMenu_DirLight", state.fold_directional_light, ic::SUN, pk::IC_LIGHT),
         (Kind::PointLight, "Fold_PointLight", "CompMenu_PointLight", state.fold_point_light, ic::LIGHTBULB, pk::IC_LIGHT),
         (Kind::SpotLight, "Fold_SpotLight", "CompMenu_SpotLight", state.fold_light, ic::LIGHTBULB, pk::IC_LIGHT),
+        (Kind::Light2D, "Fold_Light2D", "", folded("Fold_Light2D"), ic::SUN, pk::IC_LIGHT),
         (Kind::Camera, "Fold_Camera", "CompMenu_Camera", state.fold_camera, ic::VIDEO, pk::IC_CAMERA),
         (Kind::RigidBody, "Fold_RigidBody", "CompMenu_RigidBody", state.fold_rigidbody, ic::BOX, pk::IC_PHYSICS),
         (Kind::Collider, "Fold_Collider", "CompMenu_Collider", state.fold_collider, ic::HEXAGON, pk::IC_PHYSICS),
@@ -61,6 +62,10 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         if let Some(flag) = flags.next_if(|flag| flag.id.ends_with("Enabled") || matches!(flag.id, "MrEnabledToggle" | "SpriteEnableToggle" | "SpotEnabledToggle")) {
             let value = header::common(state, app, flag.read).flatten();
             let cb = crate::insp_widgets::component_header_checkable(tree, state, content, fold, flag.id, value, Some((icon, tint)), label, !closed, menu);
+            if !enabled { crate::insp_widgets::disable_checkbox(tree, cb); }
+        } else if kind == Kind::Light2D {
+            let value = header::common(state, app, |a, e| a.world.get::<me_render::Light2D>(e).map(|l| l.enabled)).flatten();
+            let cb = crate::insp_widgets::component_header_checkable(tree, state, content, fold, "MultiLight2DEnabled", value, Some((icon, tint)), label, !closed, menu);
             if !enabled { crate::insp_widgets::disable_checkbox(tree, cb); }
         } else {
             component_header(tree, state, content, fold, Some((icon, tint)), label, !closed, Some((menu, ic::MORE_VERTICAL)));
@@ -94,6 +99,8 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
     crate::inspector_particle_3d::build_shared(tree, app, state, content, width);
     crate::inspector_lod_group::build_shared(tree, app, state, content, width);
     crate::inspector_tilemap::build_shared(tree, app, state, content, width);
+    build_sorting_group_shared(tree, app, state, content);
+    build_unsupported_shared(tree, app, state, content);
     super::script::build_shared(tree, app, state, content, width);
 }
 
@@ -210,10 +217,20 @@ impl Form<'_> {
                 self.picker(tree, "ShadowModePickBtn", "Cast Shadows", mode.map(|v| v.label()), OpenMenu::ShadowModePick);
             }
             Kind::Decal => {
-                use crate::inspector_decal::{albedo_text, channels, size_text};
-                use me_render::DecalProjector;
-                let size = header::common(state, app, |app, e| app.world.get::<DecalProjector>(e).unwrap().size);
-                summary(tree, sec, "MultiDecalSize", "Box Size", size.map(size_text));
+                use crate::inspector_decal::{albedo_text, channels};
+                use me_render::{DecalBlendMode, DecalProjector};
+                if self.enabled {
+                    let row = property_rows(tree, sec, "MultiDecalSizeRow", "Box Size", 120.0, 4.0).1;
+                    for (axis_lbl, id) in [("X", "Slider_MultiDecalSizeX_Val"), ("Y", "Slider_MultiDecalSizeY_Val"), ("Z", "Slider_MultiDecalSizeZ_Val")] {
+                        let lbl = kit::text(tree, format!("{id}::axis"), axis_lbl, 11.0, pk::MUTED, FontKind::SansSemibold, Some(10.0));
+                        tree.add_child(row, lbl);
+                        let val = fields::read(state, app, id).map_or_else(|| "—".to_owned(), crate::insp_widgets::fmt_num);
+                        crate::insp_widgets::number_text(tree, state, row, &format!("Scrub_{id}"), val, false, None);
+                    }
+                } else {
+                    let size = header::common(state, app, |app, e| app.world.get::<DecalProjector>(e).unwrap().size);
+                    summary(tree, sec, "MultiDecalSize", "Box Size", size.map(crate::inspector_decal::size_text));
+                }
                 let albedo = header::common(state, app, |app, e| {
                     let decal = app.world.get::<DecalProjector>(e).unwrap();
                     albedo_text(&decal.albedo_path, decal.albedo_tex)
@@ -230,7 +247,19 @@ impl Form<'_> {
                 });
                 summary(tree, sec, "MultiDecalOrm", "ORM", orm);
                 let blend = header::common(state, app, |app, e| app.world.get::<DecalProjector>(e).unwrap().blend_mode);
-                summary(tree, sec, "MultiDecalBlendMode", "Blend Mode", blend.map(|m| channels::blend_mode_label(m).to_owned()));
+                if self.enabled {
+                    let blend_row = property_rows(tree, sec, "MultiDecalBlendModeRow", "Blend Mode", 132.0, 3.0).1;
+                    for (id, label, mode) in [
+                        ("MultiDecalBlendAlpha", "Alpha", DecalBlendMode::Alpha),
+                        ("MultiDecalBlendMultiply", "Multiply", DecalBlendMode::Multiply),
+                        ("MultiDecalBlendAdditive", "Additive", DecalBlendMode::Additive),
+                    ] {
+                        let btn = kit::text_btn(tree, state, id, None, label, false, 20.0, true, blend == Some(mode), pk::TEXT);
+                        tree.add_child(blend_row, btn);
+                    }
+                } else {
+                    summary(tree, sec, "MultiDecalBlendMode", "Blend Mode", blend.map(|m| channels::blend_mode_label(m).to_owned()));
+                }
                 let mask = header::common(state, app, |app, e| app.world.get::<DecalProjector>(e).unwrap().channel_mask);
                 summary(tree, sec, "MultiDecalChannels", "Channels", mask.map(channels::channel_mask_text));
                 slider(tree, "Slider_MultiDecalOpacity", "Opacity");
@@ -239,7 +268,13 @@ impl Form<'_> {
                 slider(tree, "Slider_MultiDecalRoughness", "Roughness");
                 slider(tree, "Slider_MultiDecalMetallic", "Metallic");
                 let order = header::common(state, app, |app, e| app.world.get::<DecalProjector>(e).unwrap().sort_order);
-                summary(tree, sec, "MultiDecalOrder", "Sort Order", order.map(|value| value.to_string()));
+                if self.enabled {
+                    let row = property_rows(tree, sec, "MultiDecalOrderRow", "Sort Order", 80.0, 4.0).1;
+                    let text = order.map_or_else(|| "—".to_owned(), |v| v.to_string());
+                    crate::insp_widgets::number_text(tree, state, row, "Scrub_Slider_MultiDecalOrder_Val", text, false, None);
+                } else {
+                    summary(tree, sec, "MultiDecalOrder", "Sort Order", order.map(|value| value.to_string()));
+                }
             }
             Kind::Material => {
                 let shader = header::common(state, app, |a, e| a.world.get::<MeshRenderer>(e).unwrap().shading_model);
@@ -263,6 +298,17 @@ impl Form<'_> {
                         summary(tree, sec, &format!("Readonly{prefix}"), label, Some(format!("X {x}  Y {y}")));
                     }
                 }
+            }
+            Kind::Light2D => {
+                let shadows = header::common(state, app, |a, e| a.world.get::<me_render::Light2D>(e).map(|l| l.shadows_enabled)).flatten();
+                let srow = crate::insp_widgets::checkbox_property(tree, sec, "MultiLight2DShadowsRow", "Cast Shadows", 88.0);
+                let scb = checkbox_value(tree, "MultiLight2DShadows", shadows, self.enabled);
+                tree.add_child(srow, scb);
+                slider(tree, "Slider_MultiLight2DIntensity", "Intensity");
+                slider(tree, "Slider_MultiLight2DOuterRadius", "Outer Radius");
+                slider(tree, "Slider_MultiLight2DRed", "Color R");
+                slider(tree, "Slider_MultiLight2DGreen", "Color G");
+                slider(tree, "Slider_MultiLight2DBlue", "Color B");
             }
             Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight => {
                 let (id, name, color, target, intensity) = match kind {
@@ -342,4 +388,82 @@ fn summary(tree: &mut UiTree, sec: UiNodeId, id: &str, label: &str, value: Optio
     let row = property_rows(tree, sec, &format!("{id}Row"), label, 70.0, 4.0).1;
     let text = kit::text_grow(tree, id, value.as_deref().unwrap_or("—"), 12.0, pk::MUTED, FontKind::Sans);
     tree.add_child(row, text);
+}
+
+fn build_sorting_group_shared(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId) {
+    use me_render::{SortingGroup, SORTING_LAYERS_2D};
+    let targets = state.inspected_entities();
+    if targets.len() < 2 || !targets.iter().all(|&e| app.world.get::<SortingGroup>(e).is_some()) { return; }
+    let fold = "Fold_SortingGroup";
+    let closed = state.canvas_fields_folded.contains(fold);
+    let enabled = !state.is_playing && targets.iter().all(|&e| !state.locked_entities.contains(&e.to_bits()));
+    let active = header::common(state, app, |a, e| a.world.get::<SortingGroup>(e).map(|g| g.enabled)).flatten();
+    let cb = crate::insp_widgets::component_header_checkable(tree, state, content, fold, "MultiSortingGroupEnabled", active, Some((ic::LAYERS, pk::IC_IMAGE)), "Sorting Group", !closed, "");
+    if !enabled { crate::insp_widgets::disable_checkbox(tree, cb); }
+    if closed { return; }
+    let sec = section_body(tree, "Fold_SortingGroupBody");
+    tree.add_child(content, sec);
+    let layer = header::common(state, app, |a, e| a.world.get::<SortingGroup>(e).map(|g| g.sorting_layer.as_str())).flatten();
+    if enabled {
+        let lrow = property_rows(tree, sec, "MultiSortingGroupLayerRow", "Sorting Layer", 140.0, 3.0).1;
+        for (idx, &(name, _)) in SORTING_LAYERS_2D.iter().enumerate() {
+            let btn = kit::text_btn(tree, state, &format!("MultiSortingGroupLayer_{idx}"), None, name, false, 20.0, true, layer == Some(name), pk::TEXT);
+            tree.add_child(lrow, btn);
+        }
+    } else {
+        summary(tree, sec, "MultiSortingGroupLayer", "Sorting Layer", layer.map(str::to_owned));
+    }
+    let order = header::common(state, app, |a, e| a.world.get::<SortingGroup>(e).map(|g| g.order_in_layer)).flatten();
+    if enabled {
+        let orow = property_rows(tree, sec, "MultiSortingGroupOrderRow", "Order in Layer", 116.0, 3.0).1;
+        let dec = kit::text_btn(tree, state, "MultiSortingGroupOrderDecBtn", None, "−", false, 20.0, true, false, pk::TEXT);
+        tree.add_child(orow, dec);
+        let text = order.map_or_else(|| "—".to_owned(), |v| v.to_string());
+        crate::insp_widgets::number_text(tree, state, orow, "Scrub_MultiSortingGroupOrder_Val", text, false, None);
+        let inc = kit::text_btn(tree, state, "MultiSortingGroupOrderIncBtn", None, "+", false, 20.0, true, false, pk::TEXT);
+        tree.add_child(orow, inc);
+    } else {
+        summary(tree, sec, "MultiSortingGroupOrder", "Order in Layer", order.map(|v| v.to_string()));
+    }
+    let root = header::common(state, app, |a, e| a.world.get::<SortingGroup>(e).map(|g| g.sort_at_root)).flatten();
+    let rrow = crate::insp_widgets::checkbox_property(tree, sec, "MultiSortingGroupSortAtRootRow", "Sort at Root", 88.0);
+    let rcb = checkbox_value(tree, "MultiSortingGroupSortAtRoot", root, enabled);
+    tree.add_child(rrow, rcb);
+}
+
+fn build_unsupported_shared(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId) {
+    let targets = state.inspected_entities();
+    if targets.len() < 2 { return; }
+    let world = &app.world;
+    let items: &[(&str, &str, bool)] = &[
+        ("SkinnedMesh3D", "Skinned Mesh 3D", targets.iter().all(|&e| world.get::<me_render::SkinnedMesh3D>(e).is_some())),
+        ("Terrain3D", "Terrain 3D", targets.iter().all(|&e| world.get::<me_render::Terrain3D>(e).is_some())),
+        ("Cloth3D", "Cloth 3D", targets.iter().all(|&e| world.get::<me_physics::Cloth3D>(e).is_some())),
+        ("SoftBody3D", "Soft Body 3D", targets.iter().all(|&e| world.get::<me_physics::SoftBody3D>(e).is_some())),
+        ("Vehicle3D", "Vehicle 3D", targets.iter().all(|&e| world.get::<me_physics::Vehicle3D>(e).is_some())),
+        ("BehaviorTreeAgent3D", "Behavior Tree Agent 3D", targets.iter().all(|&e| world.get::<me_scene::ai_runtime::BehaviorTreeAgent3D>(e).is_some())),
+        ("AiPerception3D", "AI Perception 3D", targets.iter().all(|&e| world.get::<me_scene::ai_runtime::AiPerception3D>(e).is_some())),
+        ("NetworkObject3D", "Network Object 3D", targets.iter().all(|&e| world.get::<me_scene::net_runtime::NetworkObject3D>(e).is_some())),
+        ("ParticleSystem2D", "Particle System 2D", targets.iter().all(|&e| world.get::<me_vfx::ParticleSystem2D>(e).is_some())),
+        ("TrailRenderer2D", "Trail Renderer 2D", targets.iter().all(|&e| world.get::<me_render::TrailRenderer2D>(e).is_some())),
+        ("LineRenderer2D", "Line Renderer 2D", targets.iter().all(|&e| world.get::<me_render::LineRenderer2D>(e).is_some())),
+        ("ReflectionProbe3D", "Reflection Probe 3D", targets.iter().all(|&e| world.get::<me_render::ReflectionProbe3D>(e).is_some())),
+        ("PostProcessVolume3D", "Post Process Volume 3D", targets.iter().all(|&e| world.get::<me_render::PostProcessVolume3D>(e).is_some())),
+        ("AnimationPlayer2D", "Animation Player 2D", targets.iter().all(|&e| world.get::<me_scene::AnimationPlayer2D>(e).is_some())),
+        ("NavMeshSurface3D", "NavMesh Surface 3D", targets.iter().all(|&e| world.get::<me_scene::NavMeshSurface3D>(e).is_some())),
+        ("NavAgent3D", "NavMesh Agent 3D", targets.iter().all(|&e| world.get::<me_scene::NavAgent3D>(e).is_some())),
+        ("VirtualCamera2D", "Virtual Camera 2D", targets.iter().all(|&e| world.get::<me_render::VirtualCamera2D>(e).is_some())),
+        ("CameraFollow2D", "Camera Follow 2D", targets.iter().all(|&e| world.get::<me_render::CameraFollow2D>(e).is_some())),
+        ("SpriteSkin2D", "Sprite Skin 2D", targets.iter().all(|&e| world.get::<me_render::SpriteSkin2D>(e).is_some())),
+        ("SpriteIk2D", "Sprite IK 2D", targets.iter().all(|&e| world.get::<me_render::SpriteIk2D>(e).is_some())),
+    ];
+    for &(key, label, present) in items {
+        if !present { continue; }
+        let fold = format!("Fold_MultiUnsupported_{key}");
+        component_header(tree, state, content, &fold, Some((ic::INFO, pk::MUTED)), label, true, None);
+        let sec = section_body(tree, &format!("{fold}Body"));
+        let msg = kit::text_grow(tree, format!("{fold}::msg"), "Multi-object editing not supported.", 11.0, pk::MUTED, FontKind::Sans);
+        tree.add_child(sec, msg);
+        tree.add_child(content, sec);
+    }
 }

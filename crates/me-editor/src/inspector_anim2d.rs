@@ -491,7 +491,7 @@ fn player_picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
     let Some(player) = app.world.get::<AnimationPlayer2D>(entity) else { return };
     let folded = state.canvas_fields_folded.contains("Fold_AnimPlayer2D");
-    let toggle = widgets::component_header_checkable(tree, state, parent, "Fold_AnimPlayer2D", "Chk_Anim2dEnabled", player.enabled, Some((ic::HISTORY, pk::IC_ANIM)), "Animation Player 2D", !folded, "");
+    let toggle = widgets::component_header_checkable(tree, state, parent, "Fold_AnimPlayer2D", "Chk_Anim2dEnabled", player.enabled, Some((ic::HISTORY, pk::IC_ANIM)), "Animation Player 2D", !folded, "CompMenu_AnimationPlayer2D");
     if !crate::inspector_actions::components::edit_lock(state, entity).is_empty() { widgets::disable_checkbox(tree, toggle); }
     if folded { return; }
     let body = section_body(tree, "Anim2dInspector");

@@ -58,7 +58,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if let Some(tilemap) = world.get::<Tilemap>(entity) {
         let open = !state.canvas_fields_folded.contains(TILEMAP_FOLD);
         let enabled = if disabled { "TilemapEnabledToggle::readonly" } else { "TilemapEnabledToggle" };
-        component_header_checkable(tree, state, parent, TILEMAP_FOLD, enabled, tilemap.enabled, Some((ic::LAYERS, pk::IC_CANVAS)), "Tilemap", open, "");
+        component_header_checkable(tree, state, parent, TILEMAP_FOLD, enabled, tilemap.enabled, Some((ic::LAYERS, pk::IC_CANVAS)), "Tilemap", open, "CompMenu_Tilemap");
         if !open { return; }
         let body = section_body(tree, "Fold_TilemapBody");
         tree.add_child(parent, body);

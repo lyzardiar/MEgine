@@ -41,6 +41,12 @@ pub(crate) struct Session {
     sample: Option<Sample>,
 }
 
+impl Session {
+    pub(crate) fn is_active(&self) -> bool {
+        self.playing.is_some() || !self.path.as_os_str().is_empty()
+    }
+}
+
 fn stamps(path: &Path) -> (Option<FileStamp>, Option<FileStamp>) {
     (FileStamp::observe(path), FileStamp::observe(&me_asset::AssetMeta::sidecar_path(path)))
 }

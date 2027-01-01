@@ -167,6 +167,7 @@ mod wave12_editor_tests;
 #[cfg(test)]
 mod wave13_editor_tests;
 mod inspector_panel;
+pub(crate) mod inspector_pro;
 mod inspector_style;
 mod input_actions_panel;
 mod inspector_skinned_3d;

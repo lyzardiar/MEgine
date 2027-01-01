@@ -87,7 +87,7 @@ fn seg_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId, row_name: &st
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, owner: Entity) {
     let Some(probe) = app.world.get::<ReflectionProbe3D>(owner).copied() else { return; };
     let open = !state.canvas_fields_folded.contains(FOLD);
-    component_header(tree, state, parent, FOLD, Some((ic::GLOBE, pk::IC_IMAGE)), "Reflection Probe", open, None);
+    component_header(tree, state, parent, FOLD, Some((ic::GLOBE, pk::IC_IMAGE)), "Reflection Probe", open, Some(("CompMenu_ReflectionProbe3D", ic::MORE_VERTICAL)));
     if !open { return; }
     let body = section_body(tree, "ReflectionProbe3DBody");
     let bits = owner.to_bits();

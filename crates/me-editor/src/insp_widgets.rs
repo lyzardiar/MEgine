@@ -51,6 +51,7 @@ fn fold_header(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &st
         let node = tree.get_mut(cb).unwrap();
         node.accessible_label = Some(format!("Enable {title}"));
         node.style.hit_test_transparent = false;
+        tree.set_tooltip(cb, "Enable / Disable Component");
         tree.add_child(h, cb);
         cb
     });
@@ -83,7 +84,12 @@ fn fold_header(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &st
     if let Some((key, glyph)) = action {
         let color = if state.hovered == key { pk::HI } else { pk::MUTED };
         let button = kit::icon_btn(tree, state, key, glyph, 22.0, 13.0, false, color);
+        tree.set_tooltip(button, "Component Options (Reset / Copy / Paste / Preset / Remove)");
         tree.add_child(h, button);
+    }
+    if !group {
+        let help = crate::inspector_pro::toolbar::component_help_text(title);
+        if !help.is_empty() { tree.set_tooltip(h, help); }
     }
     tree.add_child(parent, h);
     toggle
@@ -395,20 +401,37 @@ pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, va
         format!("{id}_Val"),
         WidgetKind::Label { text, font_size: 12.0 },
         UiStyle {
-            width: Some(width),
-            height: Some(FIELD_H),
-            corner_radius: 4.0,
-            border_width: 1.0,
-            border_color: pk::INPUT_BORDER,
-            fill_color: pk::INPUT,
-            text_color: pk::HI,
-            text_align: TextAlign::Right,
-            pad: Some([4.0, 0.0, 6.0, 0.0]),
-            flex_shrink: 0.0,
-            ..Default::default()
+            width: Some(width), height: Some(FIELD_H), corner_radius: 4.0, border_width: 1.0,
+            border_color: pk::INPUT_BORDER, fill_color: pk::INPUT, text_color: pk::HI,
+            text_align: TextAlign::Right, pad: Some([4.0, 0.0, 6.0, 0.0]), flex_shrink: 0.0, ..Default::default()
         },
     );
     tree.add_child(r, num);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn slider_row_editable(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) {
+    let r = slider_track(tree, parent, id, label, value, min, max);
+    let (text, width) = slider_readout(value, min, max);
+    let field = format!("{id}_Val");
+    let editing = state.focused_input == crate::state::FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(field.as_str());
+    let hovered = state.hovered == field;
+    let box_node = tree.spawn(&field, WidgetKind::Button { label: String::new(), hovered, pressed: false }, UiStyle {
+        direction: FlexDir::Row, width: Some(width), height: Some(FIELD_H), align_items: Some(Align::Center),
+        corner_radius: 2.0, border_width: 1.0, clip_children: true, flex_shrink: 0.0,
+        border_color: if editing { pk::PINK } else if hovered { pk::MUTED } else { style::OUTLINE },
+        fill_color: style::INPUT, pad: Some([4.0, 0.0, 5.0, 0.0]), ..Default::default()
+    });
+    let content = if editing {
+        number_display::line(tree, &field, "inp", "0", crate::name_edit::display(state), 20.0, 12.0)
+    } else {
+        let lbl = kit::text_grow(tree, format!("{field}::v"), &text, 12.0, pk::HI, FontKind::Sans);
+        tree.set_style(lbl, UiStyle { text_align: TextAlign::Right, hit_test_transparent: true, ..tree.get(lbl).unwrap().style });
+        lbl
+    };
+    tree.add_child(box_node, content);
+    tree.set_tooltip(box_node, format!("Range: {min:.2} .. {max:.2}"));
+    tree.add_child(r, box_node);
 }
 
 pub(crate) fn inspector_slider(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: f32) {

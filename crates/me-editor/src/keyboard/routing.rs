@@ -44,6 +44,7 @@ impl EditorInputController {
             self.finish_gizmo_drag(state, app, false);
             self.cancel_rect_drag(state, app);
             self.finish_transform_scrub(state, app, false);
+            self.finish_value_scrub(state, app, false);
             self.cancel_sprite_asset_drag(state);
             self.cancel_camera_fly();
             self.space_held = false;
@@ -99,16 +100,24 @@ impl EditorInputController {
             }
             return;
         }
-        if input.pressed && matches!(self.active_drag, Some(ActiveDrag::Gizmo(_) | ActiveDrag::ScrubTransform(_) | ActiveDrag::Rect(crate::rect_tool::RectDrag::Sprite { .. })))
+        if input.pressed && input.code == Some(KeyCode::Escape) && !self.value_scrub_dragging {
+            state.inspector_pro.value_scrub = None;
+        }
+        if input.pressed && (self.value_scrub_dragging || matches!(self.active_drag, Some(ActiveDrag::Gizmo(_) | ActiveDrag::ScrubTransform(_) | ActiveDrag::Rect(crate::rect_tool::RectDrag::Sprite { .. }))))
             && let Some(key) = input.code
             && !matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight | KeyCode::ShiftLeft | KeyCode::ShiftRight
                 | KeyCode::AltLeft | KeyCode::AltRight | KeyCode::SuperLeft | KeyCode::SuperRight)
         {
             if input.repeat { return; }
             // Saving, duplicating and changing tools must see the committed scene.
+            let was_value_scrub = self.value_scrub_dragging;
             self.finish_gizmo_drag(state, app, false);
             self.cancel_rect_drag(state, app);
             self.finish_transform_scrub(state, app, false);
+            if was_value_scrub {
+                self.finish_value_scrub(state, app, false);
+                self.ignore_left_release();
+            }
             if key == KeyCode::Escape {
                 self.editor_shortcut_keys.insert(key);
                 return;
@@ -581,6 +590,18 @@ impl EditorInputController {
                     if state.ime_preedit.is_empty() { hierarchy_search::navigate(state, app, key); }
                     return;
                 }
+                Some(KeyCode::Escape) if state.focused_input == FocusedInput::InspectorSearch => {
+                    let tab = state.inspector_pro.active_tab.clone();
+                    let q = state.inspector_pro.search_query_mut(&tab);
+                    if !q.is_empty() {
+                        q.clear();
+                        state.inspector_pro.search_match_count.set(None);
+                    } else {
+                        state.focused_input = FocusedInput::None;
+                    }
+                    state.inspector_pro.bump_cache();
+                    return;
+                }
                 Some(KeyCode::Escape) if crate::lighting_panel::probe::clear_field(state) => { crate::name_edit::clear(state); return; }
                 Some(KeyCode::Escape) if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_transform_axis(field) || crate::inspector_actions::material::uv_field(field) || field == "OrderInLayer") => {
                     self.dismiss_editor_escape(state, app);
@@ -603,6 +624,11 @@ impl EditorInputController {
                         FocusedInput::ConsolePath => { state.console_io.path.pop(); }
                         FocusedInput::GitCommitMessage => { state.git_vcs.commit_message.pop(); }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); crate::console_panel::reset_scroll(state); }
+                        FocusedInput::InspectorSearch => {
+                            let tab = state.inspector_pro.active_tab.clone();
+                            state.inspector_pro.search_query_mut(&tab).pop();
+                            state.inspector_pro.bump_cache();
+                        }
                         FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::ProfRemoteAddr | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::PhysicsMaterialSearch | FocusedInput::RenderTextureSearch => {}
                     }
                     crate::inspector_ik2d::preview_field(state, app);

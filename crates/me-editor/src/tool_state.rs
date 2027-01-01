@@ -262,6 +262,7 @@ pub enum FocusedInput {
     InspectorNumber,
     InspectorCanvas,
     InspectorScript,
+    InspectorSearch,
     ScriptMenuSearch,
     CameraFollowTargetSearch,
     RenderTextureSearch,

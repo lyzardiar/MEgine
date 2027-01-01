@@ -96,7 +96,7 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity
     let open = !form.state.canvas_fields_folded.contains(FOLD);
     let allowed = editable(form.state, entity);
     let check = if allowed { ENABLED } else { "P2TileEnabled::readonly" };
-    component_header_checkable(tree, form.state, parent, FOLD, check, collider.enabled, Some((ic::PACKAGE, super::SOLID)), TITLE, open, "");
+    component_header_checkable(tree, form.state, parent, FOLD, check, collider.enabled, Some((ic::PACKAGE, super::SOLID)), TITLE, open, "CompMenu_TilemapCollider2D");
     if !open { return; }
     let body = form.section(tree, parent, "Fold_TilemapCollider2DBody");
     let enabled = allowed && collider.enabled;

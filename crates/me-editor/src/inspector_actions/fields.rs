@@ -35,12 +35,16 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         }
         Value::Sprite(v) => set!(me_render::SpriteRenderer, *v),
         Value::Decal(v) => if let Some(mut live) = app.world.get_mut::<me_render::DecalProjector>(e) {
+            live.size = v.size;
+            live.blend_mode = v.blend_mode;
+            live.sort_order = v.sort_order;
             live.opacity = v.opacity;
             live.fade_angle = v.fade_angle;
             live.normal_strength = v.normal_strength;
             live.roughness = v.roughness;
             live.metallic = v.metallic;
         },
+        Value::Light2D(v) => set!(me_render::Light2D, *v),
         Value::Image(v) => set!(me_scene::UiImage, *v),
         Value::LayoutElement(v) => set!(me_scene::UiLayoutElement, v),
         Value::LayoutGroup(v) => set!(me_scene::UiLayoutGroup, v),
@@ -245,6 +249,7 @@ fn number(id: &str, duration: f32) -> Option<Number> {
         (Directional) => { me_render::DirectionalLight };
         (Point) => { me_render::PointLight };
         (Spot) => { me_render::SpotLight };
+        (Light2D) => { me_render::Light2D };
         (Camera) => { me_render::Camera3D };
         (Timeline) => { me_anim::TimelinePlayer };
         (AudioSource) => { me_audio::AudioSource };
@@ -269,6 +274,15 @@ fn number(id: &str, duration: f32) -> Option<Number> {
         "Slider_MultiDecalNormalStrength" => bind!(Decal, Decal.normal_strength, 0.0, 2.0),
         "Slider_MultiDecalRoughness" => bind!(Decal, Decal.roughness, 0.04, 1.0),
         "Slider_MultiDecalMetallic" => bind!(Decal, Decal.metallic, 0.0, 1.0),
+        "Slider_MultiDecalSizeX" => bind!(Decal, Decal.size[0], 0.01, 1000.0),
+        "Slider_MultiDecalSizeY" => bind!(Decal, Decal.size[1], 0.01, 1000.0),
+        "Slider_MultiDecalSizeZ" => bind!(Decal, Decal.size[2], 0.01, 1000.0),
+        "Slider_MultiDecalOrder" => bind!(Decal, Decal.sort_order, -10000.0, 10000.0),
+        "Slider_MultiLight2DIntensity" => bind!(Light2D, Light2D.intensity, 0.0, 10.0),
+        "Slider_MultiLight2DOuterRadius" => bind!(Light2D, Light2D.outer_radius, 0.05, 50.0),
+        "Slider_MultiLight2DRed" => bind!(Light2D, Light2D.color[0], 0.0, 1.0),
+        "Slider_MultiLight2DGreen" => bind!(Light2D, Light2D.color[1], 0.0, 1.0),
+        "Slider_MultiLight2DBlue" => bind!(Light2D, Light2D.color[2], 0.0, 1.0),
         "Slider_MultiGroupAlpha" => bind!(CanvasGroup, CanvasGroup.alpha, 0.0, 1.0),
         "Slider_MultiMaskCutoff" => bind!(UiMask, UiMask.alpha_cutoff, 0.0, 1.0),
         "Multi_SliderMin" => bind!(Standard(Control::Slider), Slider.min_value, -f32::MAX, f32::MAX),
@@ -331,9 +345,13 @@ fn control(field: &str) -> &str {
     }
 }
 
-pub(crate) fn supports(field: &str) -> bool { super::light3d::shadow_number(field).is_some() || number(control(field), 0.0).is_some() }
+pub(crate) fn supports(field: &str) -> bool {
+    field == "MultiSortingGroupOrder_Val" || super::light3d::shadow_number(field).is_some() || number(control(field), 0.0).is_some()
+}
 
-pub(crate) fn whole_number(field: &str) -> bool { control(field) == "Slider_MultiPriority" }
+pub(crate) fn whole_number(field: &str) -> bool {
+    matches!(control(field), "Slider_MultiPriority" | "Slider_MultiDecalOrder" | "MultiSortingGroupOrder")
+}
 
 pub(crate) fn read(state: &EditorState, app: &App, field: &str) -> Option<f32> {
     let n = number(control(field), 0.0)?;
@@ -356,16 +374,59 @@ pub(super) fn draft(state: &EditorState, app: &App, field: &str) -> Option<Strin
     Some(read(state, app, field).map_or_else(|| super::transforms::MIXED.to_owned(), |v| v.to_string()))
 }
 
-pub(crate) fn scrub_uv(state: &mut EditorState, app: &mut App, field: &str, initial: Option<f32>, delta: f32) {
+pub(crate) fn scrub_uv_with_modifiers(state: &mut EditorState, app: &mut App, field: &str, initial: Option<f32>, delta: f32, snap: bool) {
+    let snap_val = |v: f32| if snap && delta != 0.0 { (v / 0.1).round() * 0.1 } else { v };
     if let Some(initial) = initial {
-        set(state, app, field, initial + delta, false);
+        set(state, app, field, snap_val(initial + delta), false);
     } else if let Some(n) = number(field, 0.0).filter(|n| n.kind == Kind::Material) {
         // Each frame starts at the captured values, including transient edits in Play.
         state.prefab_drag.get_or_insert_default();
         edit_selection(state, app, n.kind, |value| {
-            let next = (n.get)(value) + delta;
+            let next = snap_val((n.get)(value) + delta);
             if next.is_finite() { (n.write)(value, next); }
         });
+    }
+}
+
+/// Scrub a numeric field horizontally with `Shift` (0.1x), `Alt` (10x), and `Ctrl` (snap) modifiers.
+pub(crate) fn scrub_numeric_field_delta(
+    state: &mut EditorState,
+    app: &mut App,
+    field: &str,
+    base_val: f32,
+    delta_px: f32,
+    shift: bool,
+    alt: bool,
+    ctrl: bool,
+) {
+    if delta_px.abs() < 3.0 || !base_val.is_finite() || !delta_px.is_finite() { return; }
+    let mult = if alt { 10.0 } else if shift { 0.1 } else { 1.0 };
+    let bare = field.strip_prefix("Scrub_").unwrap_or(field);
+    if let Some(axis) = super::transforms::Axis::parse(bare) {
+        let [row, _] = axis.indices();
+        let base_rate = if row == 1 { 0.5 } else { 0.02 };
+        let raw = base_val + delta_px * base_rate * mult;
+        let next = if ctrl {
+            let step = match row { 0 => 1.0, 1 => 15.0, _ => 0.25 };
+            (raw / step).round() * step
+        } else {
+            raw
+        };
+        if next.is_finite() { axis.apply(state, app, &super::NumberEdit::Set(next)); }
+        return;
+    }
+    let rate = range(bare)
+        .map(|(lo, hi)| ((hi - lo).abs()).max(1.0) * 0.005)
+        .unwrap_or_else(|| base_val.abs().max(1.0) * 0.01);
+    let raw = base_val + delta_px * rate * mult;
+    let next = if ctrl {
+        let step = if whole_number(bare) { 1.0 } else { 0.1 };
+        (raw / step).round() * step
+    } else {
+        raw
+    };
+    if next.is_finite() {
+        apply_number(state, app, bare, super::NumberEdit::Set(next), false);
     }
 }
 
@@ -380,16 +441,16 @@ pub(super) fn apply_number(state: &mut EditorState, app: &mut App, field: &str, 
     if n.kind == Kind::Decal && state.inspected_entities().len() < 2 { return true; }
     if n.kind == Kind::Standard(Control::Scrollbar) && !standard::selection::independent(state, app) { return true; }
     if distance(id) && !distances_enabled(state, app) { return true; }
-    let change = |value: &mut Value| {
+    let change = |value: &mut Value, index: usize, count: usize, seed: u64| {
         let current = match value {
             Value::Slider(slider) if id == "Slider_MultiSliderValue" => slider.effective_values().effective_value,
             _ => (n.get)(value),
         };
-        let input = edit.resolve(current)?;
+        let input = edit.resolve_for(current, index, count, seed)?;
         if !fraction && current == input { return Some(()); }
         if !fraction && (whole_number(id) && input.fract() != 0.0
             || (id == "Slider_MultiMaskCutoff" && !(0.0..=1.0).contains(&input))
-            || (n.kind == Kind::Decal && !(n.min..=n.max).contains(&input))) { return None; }
+            || (n.kind == Kind::Decal && id != "Slider_MultiDecalOrder" && !(n.min..=n.max).contains(&input))) { return None; }
         if id == "Slider_MultiSliderValue" && let Value::Slider(slider) = value {
             slider.value = if fraction { standard::value_at(slider, input) } else { input };
             slider.normalize_values();
@@ -403,8 +464,9 @@ pub(super) fn apply_number(state: &mut EditorState, app: &mut App, field: &str, 
                 "Slider_CamFov" => input.clamp(15.0, 140.0),
                 "Slider_CamOrtho" => input.clamp(0.01, 10000.0),
                 "Slider_CamNear" | "Slider_CamFar" => input,
-                "Slider_DirLightIntensity" | "Slider_LightIntensity" => input.max(0.0),
-                "Slider_LightRange" => input.max(0.05),
+                "Slider_DirLightIntensity" | "Slider_LightIntensity" | "Slider_MultiLight2DIntensity" => input.max(0.0),
+                "Slider_LightRange" | "Slider_MultiLight2DOuterRadius" => input.max(0.05),
+                "Slider_MultiDecalOrder" => input.round().clamp(i32::MIN as f32, i32::MAX as f32),
                 "Slider_TlDur" => input.max(0.5),
                 "Slider_TlTime" | "Slider_MultiMinDistance" | "Slider_MultiMaxDistance" => input,
                 _ if n.kind == Kind::SpotLight => input,
@@ -434,14 +496,18 @@ pub(super) fn apply_number(state: &mut EditorState, app: &mut App, field: &str, 
     if n.kind == Kind::Material && material_inspector::active(state) {
         material_inspector::edit_mesh(state, |mesh| {
             let mut value = Value::Mesh(*mesh, MaterialMaps::default());
-            invalid = change(&mut value).is_none();
+            invalid = change(&mut value, 0, 1, 0).is_none();
             if !invalid && let Value::Mesh(next, _) = value { *mesh = next; }
         });
     } else {
         let targets = state.inspected_entities().to_vec();
         if targets.is_empty() { return false; }
+        let count = targets.len();
         edit_targets(state, app, &targets, n.kind, |_, values| {
-            let result = values.iter_mut().try_for_each(change);
+            let result = values.iter_mut().enumerate().try_for_each(|(idx, v)| {
+                let seed = targets[idx].to_bits();
+                change(v, idx, count, seed)
+            });
             invalid = result.is_none();
             result
         });

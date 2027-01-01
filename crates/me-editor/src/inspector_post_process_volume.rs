@@ -76,7 +76,7 @@ fn shape_text(shape: PostProcessVolumeShape) -> String {
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, owner: Entity) {
     let Some(vol) = app.world.get::<PostProcessVolume3D>(owner).copied() else { return; };
     let open = !state.canvas_fields_folded.contains(FOLD);
-    component_header(tree, state, parent, FOLD, Some((ic::SPARKLES, pk::IC_IMAGE)), "Post-Process Volume 3D", open, None);
+    component_header(tree, state, parent, FOLD, Some((ic::SPARKLES, pk::IC_IMAGE)), "Post-Process Volume 3D", open, Some(("CompMenu_PostProcessVolume3D", ic::MORE_VERTICAL)));
     if !open {
         return;
     }

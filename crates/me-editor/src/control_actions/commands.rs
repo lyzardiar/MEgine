@@ -31,6 +31,7 @@ pub(super) fn run_command(
     }
     if let Some((path, index)) = parse_dock_tab_id(name, "DockClose_")
         && (state.dock.maximized.is_some() || !state.dock.can_close_tab(&path, index)) { return true; }
+    if crate::inspector_pro::actions::is_command(name) && crate::inspector_pro::actions::command(name, state, app) { return true; }
     if crate::inspector_actions::folds::command(name, state, app)
         || crate::inspector_actions::components::reject_command(name, state, app)
         || crate::inspector_actions::components::order::command(name, state, app) { return true; }

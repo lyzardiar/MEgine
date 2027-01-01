@@ -6,6 +6,13 @@ use me_scene::{CanvasComponentEdit as Edit, SceneActive, SceneLayer, SceneOp, Sc
 
 pub(crate) fn active(app: &App, e: Entity) -> bool { app.world.get::<SceneActive>(e).is_none_or(|v| v.0) }
 pub(crate) fn is_static(app: &App, e: Entity) -> bool { app.world.get::<SceneStatic>(e).is_some_and(|v| v.0) }
+pub(crate) fn is_static_all(app: &App, e: Entity) -> bool {
+    if let Some(flags) = app.world.get::<me_scene::SceneStaticFlags>(e) {
+        flags.is_all()
+    } else {
+        is_static(app, e)
+    }
+}
 pub(crate) fn tag(app: &App, e: Entity) -> &str { app.world.get::<SceneTag>(e).filter(|t| !t.0.is_empty()).map_or("Untagged", |t| &t.0) }
 pub(crate) fn layer(app: &App, e: Entity) -> u8 { app.world.get::<SceneLayer>(e).map_or(0, |l| l.0) }
 
@@ -30,7 +37,7 @@ pub(crate) fn apply(state: &mut EditorState, app: &mut App, change: Change, hier
     }
     let (label, enabled) = match change {
         Change::ToggleActive => ("Set Active", !targets.iter().all(|&e| active(app, e))),
-        Change::ToggleStatic => ("Set Static", !targets.iter().all(|&e| is_static(app, e))),
+        Change::ToggleStatic => ("Set Static", !targets.iter().all(|&e| is_static_all(app, e))),
         Change::Tag(_) => ("Set Tag", false),
         Change::Layer(_) => ("Set Layer", false),
     };
@@ -42,7 +49,15 @@ pub(crate) fn apply(state: &mut EditorState, app: &mut App, change: Change, hier
                 if state.is_playing && !enabled { deactivate.push(e); }
                 edit_op(e, Edit::Active(Some(SceneActive(enabled))))
             }
-            Change::ToggleStatic if is_static(app, e) != enabled => edit_op(e, Edit::Static(Some(SceneStatic(enabled)))),
+            Change::ToggleStatic => {
+                let already_matches = if enabled {
+                    is_static_all(app, e)
+                } else {
+                    !is_static(app, e) && app.world.get::<me_scene::SceneStaticFlags>(e).is_none_or(|f| f.is_empty())
+                };
+                if already_matches { continue; }
+                edit_op(e, Edit::Static(Some(SceneStatic(enabled))))
+            }
             Change::Tag(next) if tag(app, e) != next => edit_op(e, Edit::Tag(Some(SceneTag(next.into())))),
             Change::Layer(next) if layer(app, e) != next => {
                 let physics_3d = crate::inspector_components::physics_3d::has_physics(&app.world, e);
@@ -58,5 +73,34 @@ pub(crate) fn apply(state: &mut EditorState, app: &mut App, change: Change, hier
     }
     if !ops.is_empty() && state.commit_tx(app, TransactionBatch { label: label.into(), ops }).is_some() {
         for e in deactivate { me_scene::SceneScriptHost::invalidate_deactivated_particle_targets(&mut app.world, e); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_scene::SceneStaticFlags;
+
+    #[test]
+    fn multi_select_toggle_static_promotes_partial_flags_to_everything() {
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        let a = app.world.spawn((
+            SceneStatic(true),
+            SceneStaticFlags(SceneStaticFlags::CONTRIBUTE_GI),
+        )).id();
+        let b = app.world.spawn((
+            SceneStatic(false),
+            SceneStaticFlags(SceneStaticFlags::NOTHING),
+        )).id();
+        state.select_entities(crate::selection::Selection::group(vec![a, b]), &app);
+
+        apply(&mut state, &mut app, Change::ToggleStatic, false);
+        assert_eq!(app.world.get::<SceneStaticFlags>(a).copied(), Some(SceneStaticFlags(SceneStaticFlags::EVERYTHING)));
+        assert_eq!(app.world.get::<SceneStaticFlags>(b).copied(), Some(SceneStaticFlags(SceneStaticFlags::EVERYTHING)));
+
+        apply(&mut state, &mut app, Change::ToggleStatic, false);
+        assert_eq!(app.world.get::<SceneStaticFlags>(a).copied(), Some(SceneStaticFlags(SceneStaticFlags::NOTHING)));
+        assert_eq!(app.world.get::<SceneStaticFlags>(b).copied(), Some(SceneStaticFlags(SceneStaticFlags::NOTHING)));
     }
 }

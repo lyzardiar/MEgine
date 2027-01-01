@@ -54,11 +54,25 @@ fn asset_kind(path: &Path) -> Option<&'static str> {
     if crate::inspector_skinned_3d::is_model(path) {
         return Some("glTF model");
     }
+    if crate::state::audio::is_audio(path) { return Some("Audio clip"); }
+    if crate::render_texture_actions::is_asset(path) { return Some("Render Texture"); }
+    if crate::localization_actions::is_table(path) { return Some("Localization Table"); }
+    if crate::sprite_atlas_ui::is_atlas(path) { return Some("Sprite Atlas"); }
+    if crate::rule_tile_actions::is_asset(path) || crate::rule_tile_variant::is_asset(path) { return Some("Rule Tile"); }
+    if crate::inspector_panel::tile_inspector_actions::is_tile_path(path) { return Some("Tile"); }
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
     if name.ends_with(".mscene.ron") || name.ends_with(".mscene") || name.ends_with(".mscene.bin") {
         Some("MEngine scene")
     } else if name.ends_with(".mat.ron") || name.ends_with(".mmat.ron") || name.ends_with(".mmat") {
         Some("Material")
+    } else if name.ends_with(".wgsl") || name.ends_with(".mgraph.ron") {
+        Some("Shader")
+    } else if name.ends_with(".js") || name.ends_with(".ts") {
+        Some("Script")
+    } else if name.ends_with(".inputactions.ron") {
+        None
+    } else if name.ends_with(".data.ron") || name.ends_with(".mdata.ron") || name.ends_with(".ron") {
+        Some("Data asset")
     } else {
         None
     }
@@ -68,17 +82,19 @@ pub(crate) fn disabled_reason(state: &EditorState) -> Option<&'static str> {
     if state.inspector_locked {
         return None;
     }
+    let dirty_audio = state.audio.draft.as_ref().is_some_and(|draft| draft.dirty());
+    let dirty_atlas = state.sprite_atlas.as_ref().is_some_and(|draft| draft.dirty());
+    let dirty_rule = state.rule_tile.author_dirty();
+    let dirty_tile = state.tile_asset_draft.dirty();
     if state.audio.deferred.is_some()
+        || dirty_audio
+        || dirty_atlas
+        || dirty_rule
+        || dirty_tile
         || state.pending_sprite_leave.is_some()
         || state.sprite_import.as_ref().is_some_and(|draft| draft.dirty())
         || state.font_import.dirty_under(&state.assets_root)
         || crate::state::input_actions_editor::inspector_selected(state)
-        || crate::inspector_skin2d::swap::asset_selected(state)
-        || crate::inspector_skin2d::selected(state)
-        || crate::inspector_panel::tile_inspector_actions::is_selected(state)
-        || crate::rule_tile_actions::is_selected(state)
-        || crate::rule_tile_variant::is_selected(state)
-        || crate::inspector_panel::prefab::variant_asset::selected(state).is_some()
         || selected_preview(state).is_some_and(|path| asset_kind(path).is_none())
     {
         Some(LIVE_ASSET)
@@ -270,16 +286,23 @@ mod tests {
         let (_temp, mut state) = stage();
         let mut app = App::new();
         state.selected = Some(app.world.spawn_empty().id());
-        for name in ["Clip.wav", "Atlas.spriteatlas.ron", "Data.inputactions.ron"] {
+        // Clean audio & atlas editors are lockable now; Input Actions remains blocked.
+        for name in ["Clip.wav", "Atlas.spriteatlas.ron"] {
             let path = state.assets_root.join(name);
             fs::write(&path, []).unwrap();
             state.selected_asset = Some(path.clone());
             lock(&mut state, &mut app);
-            assert!(!state.inspector_locked);
-            assert!(state.locked_asset.is_none());
-            assert_eq!(state.selected_asset.as_ref(), Some(&path));
-            assert_eq!(state.status_message, LIVE_ASSET);
+            assert!(state.inspector_locked, "{name} should be lockable when clean");
+            lock(&mut state, &mut app);
         }
+        let blocked = state.assets_root.join("Data.inputactions.ron");
+        fs::write(&blocked, []).unwrap();
+        state.selected_asset = Some(blocked.clone());
+        lock(&mut state, &mut app);
+        assert!(!state.inspector_locked);
+        assert!(state.locked_asset.is_none());
+        assert_eq!(state.selected_asset.as_ref(), Some(&blocked));
+        assert_eq!(state.status_message, LIVE_ASSET);
         state.create_asset_file("material");
         lock(&mut state, &mut app);
         let (_other_temp, other) = stage();

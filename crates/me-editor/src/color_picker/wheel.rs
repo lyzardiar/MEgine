@@ -422,7 +422,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         apply(state, app, sw, RGBA);
     }
     let Some(rect) = find_named_rect(tree, &id) else { return true };
-    let Some(drag) = drag_for_id(&id, rect, x, y, state.color_target.as_ref()) else { return true };
+    let Some(drag) = drag_for_id(&id, rect, x, y, super::hdr::is_hdr_target_in(state, app)) else { return true };
     crate::prefab_input::begin(state, app);
     crate::timeline_2d_actions::begin_color_drag(state);
     begin_input_color_drag(app, state);
@@ -431,14 +431,14 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
     true
 }
 
-fn drag_for_id(id: &str, rect: UiRect, x: f32, y: f32, target: Option<&ColorTarget>) -> Option<Drag> {
+fn drag_for_id(id: &str, rect: UiRect, x: f32, y: f32, hdr_enabled: bool) -> Option<Drag> {
     if id == "ColorWheel" {
         let u = (x - rect.x) / rect.width - 0.5;
         let v = (y - rect.y) / rect.height - 0.5;
         if u.abs().max(v.abs()) <= 0.28 { Some(Drag::Square) }
         else if (0.38..=0.51).contains(&u.hypot(v)) { Some(Drag::Hue) }
         else { None }
-    } else if id == super::hdr::EV_SLIDER && super::hdr::is_hdr_target(target) {
+    } else if id == super::hdr::EV_SLIDER && hdr_enabled {
         Some(Drag::HdrEv)
     } else {
         TRACKS.iter().position(|key| *key == id).map(Drag::Channel)
@@ -570,7 +570,8 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
     let w = (win[0] - 12.0).clamp(160.0, 256.0);
     let row_h = (win[1] / 14.0).clamp(16.0, 20.0);
     let gap = 4.0;
-    let fixed = 60.0 + 8.0 * row_h + 10.0 * gap + 16.0 + if super::hdr::is_hdr_target(state.color_target.as_ref()) { 48.0 } else { 0.0 };
+    let hdr_enabled = super::hdr::is_hdr_target_in(state, app);
+    let fixed = 60.0 + 8.0 * row_h + 10.0 * gap + 16.0 + if hdr_enabled { 48.0 } else { 0.0 };
     let size = (w - 16.0).min((win[1] - fixed - gap - 12.0).max(0.0));
     let show_wheel = size >= 64.0;
     let h = fixed + if show_wheel { size + gap } else { 0.0 };
@@ -644,7 +645,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
     tree.add_child(line, tag);
     field(tree, state, line, rgba, 4, mixed.contains(&true));
     tree.add_child(pop, line);
-    if super::hdr::is_hdr_target(state.color_target.as_ref()) {
+    if hdr_enabled {
         super::hdr::attach_ev_bar(tree, state, pop, [rgba[0], rgba[1], rgba[2]], w - 16.0);
     }
     let error = field_error.or(wheel_state.notice).or(wheel_state.palette.read_error());
@@ -752,8 +753,8 @@ mod tests {
     #[test]
     fn wheel_drag_forwards_hdr_ev_slider_motion() {
         let rect = UiRect { x: 10.0, y: 20.0, width: 120.0, height: 18.0 };
-        assert_eq!(drag_for_id(super::super::hdr::EV_SLIDER, rect, 40.0, 29.0, Some(&ColorTarget::Emissive)), Some(Drag::HdrEv));
-        assert_eq!(drag_for_id(super::super::hdr::EV_SLIDER, rect, 40.0, 29.0, Some(&ColorTarget::BaseColor)), None);
+        assert_eq!(drag_for_id(super::super::hdr::EV_SLIDER, rect, 40.0, 29.0, super::super::hdr::is_hdr_target(Some(&ColorTarget::Emissive))), Some(Drag::HdrEv));
+        assert_eq!(drag_for_id(super::super::hdr::EV_SLIDER, rect, 40.0, 29.0, super::super::hdr::is_hdr_target(Some(&ColorTarget::BaseColor))), None);
 
         let mut app = crate::build_editor_app(true);
         let entity = app.world.spawn((me_ecs::LocalTransform::IDENTITY, MeshRenderer { emissive: [1.0, 0.5, 0.25], ..Default::default() })).id();

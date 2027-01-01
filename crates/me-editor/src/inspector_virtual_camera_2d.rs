@@ -266,7 +266,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let (title, check_id, enabled) = if let Some(rig) = rig { ("Virtual Camera Rig 2D", "Virtual2D_RigEnabled", rig.enabled) }
         else { ("Virtual Camera 2D", "Virtual2D_CameraEnabled", camera.is_some_and(|camera| camera.enabled)) };
     let fold = "Virtual2D_Fold";
-    let check = insp_widgets::component_header_checkable(tree, state, parent, fold, check_id, enabled, Some((me_ui::icons::lucide::VIDEO, pk::IC_CAMERA)), title, open, "");
+    let menu_id = if camera.is_some() { "CompMenu_VirtualCamera2D" } else { "" };
+    let check = insp_widgets::component_header_checkable(tree, state, parent, fold, check_id, enabled, Some((me_ui::icons::lucide::VIDEO, pk::IC_CAMERA)), title, open, menu_id);
     if !editable { insp_widgets::disable_checkbox(tree, check); }
     else if focused && state.virtual_camera.focus.as_deref() == Some(check_id) {
         let style = &mut tree.get_mut(check).unwrap().style;

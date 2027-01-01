@@ -141,6 +141,7 @@ impl MenuOwner {
                     world.get::<me_scene::UiOutline>(entity).is_some()
                 }
                 CompKind::ScriptSlot(_) => false, // Script slots have their own owner and command path.
+                other => crate::inspector_pro::extended_menu::has_component(world, entity, other),
             },
             Source::Named(_, anchor) => match anchor {
                 crate::inspector_camera_follow_2d::MENU => world.get::<me_render::CameraFollow2D>(entity).is_some(),

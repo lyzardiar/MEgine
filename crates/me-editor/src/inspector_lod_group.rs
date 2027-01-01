@@ -60,6 +60,7 @@ impl State {
     }
 
     pub(crate) fn has_focus(&self) -> bool { self.focus.is_some() }
+    pub(crate) fn is_active(&self) -> bool { self.draft.is_some() || self.error.is_some() || self.chooser.is_some() || self.focus.is_some() }
     pub(crate) fn cancel(&mut self) { *self = Self::default(); }
 }
 

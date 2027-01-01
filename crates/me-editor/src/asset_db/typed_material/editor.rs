@@ -1,6 +1,6 @@
 //! Editable commercial Inspector state and UI for typed `.mmat.ron` material assets.
 use crate::{
-    insp_widgets::{checkbox_row, property_message, section_body, slider_row},
+    insp_widgets::{checkbox_row, color_swatch_btn, prop_row, property_message, section_body, slider_row_editable},
     inspector_skinned_3d::button,
     kit,
     state::EditorState,
@@ -424,21 +424,33 @@ pub(crate) fn build_mmat_ron(
         button(tree, state, r2, "TypedMat_CullMode", &format!("{:?}", asset.cull_mode), bw, false, pk::TEXT);
         checkbox_row(tree, sec, "TypedMat_DoubleSided", "Double Sided", asset.double_sided);
         crate::insp_widgets::stepper_row(tree, state, sec, "TypedMat_QueueRow", "Render Queue", "TypedMat_QueueVal", &asset.render_queue.to_string(), "TypedMat_QueueDec", "TypedMat_QueueInc");
-        slider_row(tree, sec, "Slider_TypedMat_AlphaCutoff", "Alpha Cutoff", asset.alpha_cutoff, 0.0, 1.0);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_AlphaCutoff", "Alpha Cutoff", asset.alpha_cutoff, 0.0, 1.0);
 
-        slider_row(tree, sec, "Slider_TypedMat_BaseR", "Base R", asset.base_color[0], 0.0, 1.0);
-        slider_row(tree, sec, "Slider_TypedMat_BaseG", "Base G", asset.base_color[1], 0.0, 1.0);
-        slider_row(tree, sec, "Slider_TypedMat_BaseB", "Base B", asset.base_color[2], 0.0, 1.0);
-        slider_row(tree, sec, "Slider_TypedMat_BaseA", "Base Alpha", asset.base_color[3], 0.0, 1.0);
-        slider_row(tree, sec, "Slider_TypedMat_Metallic", "Metallic", asset.metallic, 0.0, 1.0);
-        slider_row(tree, sec, "Slider_TypedMat_Roughness", "Roughness", asset.roughness, 0.04, 1.0);
-        slider_row(tree, sec, "Slider_TypedMat_NormalScale", "Normal Scale", asset.normal_scale, 0.0, 2.0);
-        slider_row(tree, sec, "Slider_TypedMat_Occlusion", "Occlusion", asset.occlusion_strength, 0.0, 1.0);
+        let bc_row = prop_row(tree, sec, "TypedMat_BaseColorRow", "Base Color");
+        let bc_sw = color_swatch_btn(tree, state, "TypedMat_BaseColorSwatch", asset.base_color);
+        let bc_hex = asset.base_color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let bc_lbl = kit::text(tree, "TypedMat_BaseColorHex", &format!("#{:02X}{:02X}{:02X}{:02X}", bc_hex[0], bc_hex[1], bc_hex[2], bc_hex[3]), 10.0, pk::HI, FontKind::Mono, Some(60.0));
+        tree.add_child(bc_row, bc_sw);
+        tree.add_child(bc_row, bc_lbl);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_BaseR", "  R", asset.base_color[0], 0.0, 1.0);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_BaseG", "  G", asset.base_color[1], 0.0, 1.0);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_BaseB", "  B", asset.base_color[2], 0.0, 1.0);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_BaseA", "  A", asset.base_color[3], 0.0, 1.0);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_Metallic", "Metallic", asset.metallic, 0.0, 1.0);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_Roughness", "Roughness", asset.roughness, 0.04, 1.0);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_NormalScale", "Normal Scale", asset.normal_scale, 0.0, 2.0);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_Occlusion", "Occlusion", asset.occlusion_strength, 0.0, 1.0);
 
-        slider_row(tree, sec, "Slider_TypedMat_EmisR", "Emissive R", asset.emissive[0], 0.0, 1.0);
-        slider_row(tree, sec, "Slider_TypedMat_EmisG", "Emissive G", asset.emissive[1], 0.0, 1.0);
-        slider_row(tree, sec, "Slider_TypedMat_EmisB", "Emissive B", asset.emissive[2], 0.0, 1.0);
-        slider_row(tree, sec, "Slider_TypedMat_EmisStrength", "HDR Strength", asset.emissive_strength, 0.0, 16.0);
+        let em_row = prop_row(tree, sec, "TypedMat_EmissiveRow", "Emissive");
+        let em_rgb = crate::color_picker::hdr::normalize_rgb(asset.emissive);
+        let em_sw = color_swatch_btn(tree, state, "TypedMat_EmissiveSwatch", [em_rgb[0], em_rgb[1], em_rgb[2], 1.0]);
+        let em_badge = kit::text(tree, "TypedMat_EmissiveHdr", &format!("HDR ×{:.1}", asset.emissive_strength), 10.0, pk::INFO, FontKind::Mono, Some(60.0));
+        tree.add_child(em_row, em_sw);
+        tree.add_child(em_row, em_badge);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_EmisR", "  R", asset.emissive[0], 0.0, 1.0);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_EmisG", "  G", asset.emissive[1], 0.0, 1.0);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_EmisB", "  B", asset.emissive[2], 0.0, 1.0);
+        slider_row_editable(tree, state, sec, "Slider_TypedMat_EmisStrength", "HDR Strength", asset.emissive_strength, 0.0, 16.0);
 
         let sr = crate::insp_widgets::prop_row(tree, sec, "TypedMat_ShaderRow", "Surface Shader");
         let label = asset.surface_shader.as_deref().filter(|s| !s.is_empty()).unwrap_or("None");
@@ -453,13 +465,13 @@ pub(crate) fn build_mmat_ron(
         let adv_open = !state.typed_material_editor.fold_adv;
         crate::insp_widgets::section_fold(tree, state, sec, "TypedMat_FoldAdv", "Advanced PBR", adv_open);
         if adv_open {
-            slider_row(tree, sec, "Slider_TypedMat_Clearcoat", "Clearcoat", asset.clearcoat, 0.0, 1.0);
-            slider_row(tree, sec, "Slider_TypedMat_ClearcoatRough", "Coat Roughness", asset.clearcoat_roughness, 0.04, 1.0);
-            slider_row(tree, sec, "Slider_TypedMat_Aniso", "Anisotropy", asset.anisotropy, -1.0, 1.0);
-            slider_row(tree, sec, "Slider_TypedMat_AnisoRot", "Aniso Rotation", asset.anisotropy_rotation, 0.0, TAU);
-            slider_row(tree, sec, "Slider_TypedMat_SssStrength", "SSS Strength", asset.subsurface_strength, 0.0, 1.0);
-            slider_row(tree, sec, "Slider_TypedMat_SssWrap", "SSS Wrap", asset.subsurface_wrap, 0.0, 1.0);
-            slider_row(tree, sec, "Slider_TypedMat_SssThick", "SSS Thickness", asset.subsurface_thickness, 0.05, 10.0);
+            slider_row_editable(tree, state, sec, "Slider_TypedMat_Clearcoat", "Clearcoat", asset.clearcoat, 0.0, 1.0);
+            slider_row_editable(tree, state, sec, "Slider_TypedMat_ClearcoatRough", "Coat Roughness", asset.clearcoat_roughness, 0.04, 1.0);
+            slider_row_editable(tree, state, sec, "Slider_TypedMat_Aniso", "Anisotropy", asset.anisotropy, -1.0, 1.0);
+            slider_row_editable(tree, state, sec, "Slider_TypedMat_AnisoRot", "Aniso Rotation", asset.anisotropy_rotation, 0.0, TAU);
+            slider_row_editable(tree, state, sec, "Slider_TypedMat_SssStrength", "SSS Strength", asset.subsurface_strength, 0.0, 1.0);
+            slider_row_editable(tree, state, sec, "Slider_TypedMat_SssWrap", "SSS Wrap", asset.subsurface_wrap, 0.0, 1.0);
+            slider_row_editable(tree, state, sec, "Slider_TypedMat_SssThick", "SSS Thickness", asset.subsurface_thickness, 0.05, 10.0);
         }
         if asset.is_variant() && !asset.overridden_fields.is_empty() {
             let fields: Vec<_> = asset.overridden_fields.iter().cloned().collect();

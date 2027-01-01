@@ -1,7 +1,7 @@
 //! Inspector UI and TransactionLog actions for Wave 8 3D environment components:
 //! `WaterSurface3D`, `FoliageSway3D`, and `InstancedFoliage3D`.
 
-use crate::insp_widgets::{checkbox_row, component_header, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, section_body, slider_row_editable as slider_row};
 use crate::kit;
 use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::EditorState;
@@ -70,54 +70,54 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 
 fn build_water(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, water: &WaterSurface3D) {
     let open = !state.canvas_fields_folded.contains("Fold_WaterSurface3D");
-    component_header(tree, state, parent, "Fold_WaterSurface3D", Some((ic::GLOBE, pk::INFO)), "Water Surface 3D", open, None);
+    component_header(tree, state, parent, "Fold_WaterSurface3D", Some((ic::GLOBE, pk::INFO)), "Water Surface 3D", open, Some(("CompMenu_WaterSurface3D", ic::MORE_VERTICAL)));
     if !open { return; }
     let sec = section_body(tree, "InspWater3DBody");
     tree.add_child(parent, sec);
     checkbox_row(tree, sec, "WaterEnabledToggle", "Enabled", water.enabled);
-    slider_row(tree, sec, "Slider_WaterShallowR", "Shallow R", water.shallow_color[0], 0.0, 1.0);
-    slider_row(tree, sec, "Slider_WaterShallowG", "Shallow G", water.shallow_color[1], 0.0, 1.0);
-    slider_row(tree, sec, "Slider_WaterShallowB", "Shallow B", water.shallow_color[2], 0.0, 1.0);
-    slider_row(tree, sec, "Slider_WaterDeepR", "Deep R", water.deep_color[0], 0.0, 1.0);
-    slider_row(tree, sec, "Slider_WaterDeepG", "Deep G", water.deep_color[1], 0.0, 1.0);
-    slider_row(tree, sec, "Slider_WaterDeepB", "Deep B", water.deep_color[2], 0.0, 1.0);
-    slider_row(tree, sec, "Slider_WaterDepthFade", "Depth Fade", water.depth_fade_distance, 0.05, 50.0);
-    slider_row(tree, sec, "Slider_WaterWaveSpeed", "Wave Speed", water.wave_speed, 0.0, 10.0);
-    slider_row(tree, sec, "Slider_WaterWaveScale", "Wave Scale", water.wave_scale, 0.05, 10.0);
-    slider_row(tree, sec, "Slider_WaterWaveAmp", "Wave Amp", water.wave_amplitude, 0.0, 2.0);
-    slider_row(tree, sec, "Slider_WaterNormalStr", "Normal Strength", water.normal_strength, 0.0, 3.0);
-    slider_row(tree, sec, "Slider_WaterRefract", "Refraction", water.refraction_strength, 0.0, 0.25);
-    slider_row(tree, sec, "Slider_WaterFresnel", "Fresnel Power", water.fresnel_power, 0.5, 12.0);
-    slider_row(tree, sec, "Slider_WaterRoughness", "Roughness", water.specular_roughness, 0.02, 1.0);
-    slider_row(tree, sec, "Slider_WaterFoamDepth", "Foam Depth", water.foam_depth, 0.0, 5.0);
-    slider_row(tree, sec, "Slider_WaterFoamR", "Foam R", water.foam_color[0], 0.0, 1.0);
-    slider_row(tree, sec, "Slider_WaterFoamG", "Foam G", water.foam_color[1], 0.0, 1.0);
-    slider_row(tree, sec, "Slider_WaterFoamB", "Foam B", water.foam_color[2], 0.0, 1.0);
-    slider_row(tree, sec, "Slider_WaterSizeX", "Plane Size X", water.plane_size[0], 0.5, 200.0);
-    slider_row(tree, sec, "Slider_WaterSizeZ", "Plane Size Z", water.plane_size[1], 0.5, 200.0);
-    slider_row(tree, sec, "Slider_WaterSubdiv", "Subdivisions", water.subdivisions as f32, 2.0, 128.0);
+    slider_row(tree, state, sec, "Slider_WaterShallowR", "Shallow R", water.shallow_color[0], 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_WaterShallowG", "Shallow G", water.shallow_color[1], 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_WaterShallowB", "Shallow B", water.shallow_color[2], 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_WaterDeepR", "Deep R", water.deep_color[0], 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_WaterDeepG", "Deep G", water.deep_color[1], 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_WaterDeepB", "Deep B", water.deep_color[2], 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_WaterDepthFade", "Depth Fade", water.depth_fade_distance, 0.05, 50.0);
+    slider_row(tree, state, sec, "Slider_WaterWaveSpeed", "Wave Speed", water.wave_speed, 0.0, 10.0);
+    slider_row(tree, state, sec, "Slider_WaterWaveScale", "Wave Scale", water.wave_scale, 0.05, 10.0);
+    slider_row(tree, state, sec, "Slider_WaterWaveAmp", "Wave Amp", water.wave_amplitude, 0.0, 2.0);
+    slider_row(tree, state, sec, "Slider_WaterNormalStr", "Normal Strength", water.normal_strength, 0.0, 3.0);
+    slider_row(tree, state, sec, "Slider_WaterRefract", "Refraction", water.refraction_strength, 0.0, 0.25);
+    slider_row(tree, state, sec, "Slider_WaterFresnel", "Fresnel Power", water.fresnel_power, 0.5, 12.0);
+    slider_row(tree, state, sec, "Slider_WaterRoughness", "Roughness", water.specular_roughness, 0.02, 1.0);
+    slider_row(tree, state, sec, "Slider_WaterFoamDepth", "Foam Depth", water.foam_depth, 0.0, 5.0);
+    slider_row(tree, state, sec, "Slider_WaterFoamR", "Foam R", water.foam_color[0], 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_WaterFoamG", "Foam G", water.foam_color[1], 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_WaterFoamB", "Foam B", water.foam_color[2], 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_WaterSizeX", "Plane Size X", water.plane_size[0], 0.5, 200.0);
+    slider_row(tree, state, sec, "Slider_WaterSizeZ", "Plane Size Z", water.plane_size[1], 0.5, 200.0);
+    slider_row(tree, state, sec, "Slider_WaterSubdiv", "Subdivisions", water.subdivisions as f32, 2.0, 128.0);
     let rem = kit::text_btn(tree, state, "Remove_WaterSurface3D", None, "Remove Water Surface", false, 22.0, true, false, pk::MUTED);
     tree.add_child(sec, rem);
 }
 
 fn build_sway(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, sway: &FoliageSway3D) {
     let open = !state.canvas_fields_folded.contains("Fold_FoliageSway3D");
-    component_header(tree, state, parent, "Fold_FoliageSway3D", Some((ic::SPARKLES, pk::OK)), "Foliage Sway 3D", open, None);
+    component_header(tree, state, parent, "Fold_FoliageSway3D", Some((ic::SPARKLES, pk::OK)), "Foliage Sway 3D", open, Some(("CompMenu_FoliageSway3D", ic::MORE_VERTICAL)));
     if !open { return; }
     let sec = section_body(tree, "InspFoliageSwayBody");
     tree.add_child(parent, sec);
     checkbox_row(tree, sec, "FoliageSwayEnabledToggle", "Enabled", sway.enabled);
-    slider_row(tree, sec, "Slider_SwayBend", "Bend Amplitude", sway.bend_amplitude, 0.0, 2.0);
-    slider_row(tree, sec, "Slider_SwayFlutter", "Flutter Amplitude", sway.flutter_amplitude, 0.0, 1.0);
-    slider_row(tree, sec, "Slider_SwayPivotY", "Pivot Y", sway.height_pivot_y, -10.0, 10.0);
-    slider_row(tree, sec, "Slider_SwayPhase", "Phase Offset", sway.phase_offset, -10.0, 10.0);
+    slider_row(tree, state, sec, "Slider_SwayBend", "Bend Amplitude", sway.bend_amplitude, 0.0, 2.0);
+    slider_row(tree, state, sec, "Slider_SwayFlutter", "Flutter Amplitude", sway.flutter_amplitude, 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_SwayPivotY", "Pivot Y", sway.height_pivot_y, -10.0, 10.0);
+    slider_row(tree, state, sec, "Slider_SwayPhase", "Phase Offset", sway.phase_offset, -10.0, 10.0);
     let rem = kit::text_btn(tree, state, "Remove_FoliageSway3D", None, "Remove Foliage Sway", false, 22.0, true, false, pk::MUTED);
     tree.add_child(sec, rem);
 }
 
 fn build_foliage(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, foliage: &InstancedFoliage3D) {
     let open = !state.canvas_fields_folded.contains("Fold_InstancedFoliage3D");
-    component_header(tree, state, parent, "Fold_InstancedFoliage3D", Some((ic::LAYERS, pk::OK)), "Instanced Foliage 3D", open, None);
+    component_header(tree, state, parent, "Fold_InstancedFoliage3D", Some((ic::LAYERS, pk::OK)), "Instanced Foliage 3D", open, Some(("CompMenu_InstancedFoliage3D", ic::MORE_VERTICAL)));
     if !open { return; }
     let sec = section_body(tree, "InspInstancedFoliageBody");
     tree.add_child(parent, sec);

@@ -75,91 +75,220 @@ fn light_type(tree: &mut UiTree, state: &EditorState, sec: UiNodeId, id: &str, v
 }
 
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
-    if !asset_lock::selected_preview(state).is_some_and(crate::timeline_2d_actions::is_clip) {
-        state.asset_preview.clip.take();
+    build_inspector_for_tab(tree, app, state, "inspector", w, h)
+}
+
+fn has_asset_editor(state: &EditorState, tab_id: &str, effective_locked: bool) -> bool {
+    let is_primary = tab_id == "inspector";
+    state.audio.deferred.is_some()
+        || (!is_primary && effective_locked && state.inspector_pro.secondary_locked_asset_path(tab_id).is_some())
+        || (is_primary && state.inspector_locked && state.locked_asset.is_some())
+        || crate::asset_db::material_inspector::path(state).is_some()
+        || crate::state::input_actions_editor::inspector_selected(state)
+        || (state.code.debugger.paused.is_none() && crate::inspector_skin2d::swap::asset_selected(state))
+        || (state.code.debugger.paused.is_none() && crate::inspector_skin2d::selected(state))
+        || (state.code.debugger.paused.is_none() && crate::inspector_panel::tile_inspector_actions::is_selected(state))
+        || (state.code.debugger.paused.is_none() && crate::rule_tile_actions::is_selected(state))
+        || crate::rule_tile_variant::is_selected(state)
+        || prefab::variant_asset::selected(state).is_some()
+        || asset_lock::selected_preview(state).is_some()
+}
+
+fn disable_secondary_controls(tree: &mut UiTree, content: UiNodeId, start: usize) {
+    let Some(children) = tree.get(content).map(|n| n.children[start.min(n.children.len())..].to_vec()) else {
+        return;
+    };
+    let mut stack = children;
+    while let Some(id) = stack.pop() {
+        let Some(node) = tree.get(id) else { continue };
+        let keep_interactive = node.name.starts_with("Fold_")
+            || node.name == "InspTransformSpaceBtn"
+            || matches!(
+                node.name.as_str(),
+                "Virtual2D_Fold" | "Line2DFold" | "Particle2DFoldComponent" | "Particle3DFoldComponent"
+            );
+        let child_ids = node.children.clone();
+        if !keep_interactive
+            && matches!(
+                node.kind,
+                WidgetKind::Button { .. }
+                    | WidgetKind::Toggle { .. }
+                    | WidgetKind::TextInput { .. }
+                    | WidgetKind::Slider { .. }
+            )
+            && let Some(n) = tree.get_mut(id)
+        {
+            n.kind = WidgetKind::Panel;
+        }
+        stack.extend(child_ids);
     }
-    state.inspector_folds.clear_layout();
-    state.inspector_order.clear_layout();
-    state.render_target_layers_inspector.begin_layout();
-    state.texture_inspector.begin_layout();
-    state.script_ui.focus_order.borrow_mut().clear();
-    crate::inspector_camera_follow_2d::clear_layout(state);
-    crate::inspector_camera_stack_2d::clear_layout(state);
-    state.lod_inspector.clear_layout();
-    state.audio.focus_order.borrow_mut().clear();
+}
+
+pub fn build_inspector_for_tab(tree: &mut UiTree, app: &App, state: &EditorState, tab_id: &str, w: f32, h: f32) -> UiNodeId {
+    let is_primary = tab_id == "inspector";
+    let (targets_slice, effective_locked, effective_scroll, locked_asset_path) = if is_primary {
+        let scroll = state.prefab_ui.reveal_scroll.get().or(state.script_ui.reveal_scroll.get()).unwrap_or(state.insp_scroll);
+        (
+            state.inspected_entities().to_vec(),
+            state.inspector_locked,
+            scroll,
+            state.locked_asset.as_ref().map(|a| a.path.clone()),
+        )
+    } else if let Some((locked, entities, asset_path, scroll)) = state.inspector_pro.with_secondary(tab_id, |t| {
+        (t.locked, t.locked_entities.clone(), t.locked_asset_path.clone(), t.scroll)
+    }) {
+        let targets = if locked && asset_path.is_none() {
+            entities
+        } else if locked {
+            Vec::new()
+        } else {
+            state.inspected_entities().to_vec()
+        };
+        (targets, locked, scroll, asset_path)
+    } else {
+        (state.inspected_entities().to_vec(), false, 0.0, None)
+    };
+    let effective_debug = state.inspector_pro.debug_mode_for(tab_id);
+    let effective_query = state.inspector_pro.search_query_for(tab_id);
+    let asset_active = has_asset_editor(state, tab_id, effective_locked);
+    let selected_asset = if !is_primary && effective_locked {
+        locked_asset_path.clone()
+    } else {
+        asset_lock::selected_preview(state).map(std::path::Path::to_path_buf)
+    };
+    let read_only_secondary = !is_primary && effective_locked && targets_slice.as_slice() != state.inspected_entities();
+    let cache_view = crate::inspector_pro::cache::TabCacheView {
+        tab_id,
+        targets: &targets_slice,
+        selected_asset,
+        locked_asset: locked_asset_path,
+        inspector_locked: effective_locked,
+        read_only_secondary,
+        scroll: effective_scroll,
+        debug_mode: effective_debug,
+        search_query: &effective_query,
+    };
+    if !asset_active
+        && let Some(cached) = crate::inspector_pro::cache::try_splice_cached(tree, app, state, &cache_view, w, h)
+    {
+        return cached;
+    }
+    if is_primary {
+        crate::inspector_pro::cache::invalidate_last_slot();
+        if !asset_lock::selected_preview(state).is_some_and(crate::timeline_2d_actions::is_clip) {
+            state.asset_preview.clip.take();
+        }
+        state.inspector_folds.clear_layout();
+        state.inspector_order.clear_layout();
+        state.render_target_layers_inspector.begin_layout();
+        state.texture_inspector.begin_layout();
+        state.script_ui.focus_order.borrow_mut().clear();
+        crate::inspector_camera_follow_2d::clear_layout(state);
+        crate::inspector_camera_stack_2d::clear_layout(state);
+        state.lod_inspector.clear_layout();
+        state.audio.focus_order.borrow_mut().clear();
+    }
+    let (root, is_asset_early_return) = build_inspector_uncached(tree, app, state, tab_id, &targets_slice, effective_locked, effective_scroll, effective_debug, &effective_query, w, h);
+    if !asset_active && !is_asset_early_return {
+        crate::inspector_pro::cache::store_built_subtree(tree, root, app, state, &cache_view, w, h);
+    }
+    root
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_inspector_uncached(
+    tree: &mut UiTree,
+    app: &App,
+    state: &EditorState,
+    tab_id: &str,
+    tab_targets: &[me_ecs::Entity],
+    effective_locked: bool,
+    effective_scroll: f32,
+    effective_debug: bool,
+    effective_query: &str,
+    w: f32,
+    h: f32,
+) -> (UiNodeId, bool) {
+    let is_primary = tab_id == "inspector";
     if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
-        return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
+        return (crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h), true);
     }
-    if state.inspector_locked && let Some(asset) = &state.locked_asset {
-        return asset_lock::build(tree, state, asset, w, h);
+    if !is_primary && effective_locked && let Some(path) = state.inspector_pro.secondary_locked_asset_path(tab_id) {
+        return (build_asset_inspector(tree, state, &path, w, h), true);
+    }
+    if is_primary && state.inspector_locked && let Some(asset) = &state.locked_asset {
+        return (asset_lock::build(tree, state, asset, w, h), true);
     }
     if let Some(path) = crate::asset_db::material_inspector::path(state) {
-        return crate::asset_db::material_inspector::build(tree, app, state, path, w, h);
+        return (crate::asset_db::material_inspector::build(tree, app, state, path, w, h), true);
     }
     if crate::state::input_actions_editor::inspector_selected(state) {
         use crate::state::input_actions_editor::{Surface, build};
-        return build(tree, app, state, Surface::Inspector, w, h);
+        return (build(tree, app, state, Surface::Inspector, w, h), true);
     }
     if state.code.debugger.paused.is_none() && crate::inspector_skin2d::swap::asset_selected(state) && let Some(path) = &state.selected_asset
-        && let Some(body) = crate::inspector_skin2d::swap::asset(tree, state, path, w, h) { return body; }
+        && let Some(body) = crate::inspector_skin2d::swap::asset(tree, state, path, w, h) { return (body, true); }
     if state.code.debugger.paused.is_none() && crate::inspector_skin2d::selected(state) && let Some(path) = &state.selected_asset {
-        return crate::inspector_skin2d::asset(tree, state, path, w, h);
+        return (crate::inspector_skin2d::asset(tree, state, path, w, h), true);
     }
     if state.code.debugger.paused.is_none() && crate::inspector_panel::tile_inspector_actions::is_selected(state) && let Some(path) = &state.selected_asset {
-        return crate::inspector_panel::tile_inspector_ui::build(tree, state, path, w, h);
+        return (crate::inspector_panel::tile_inspector_ui::build(tree, state, path, w, h), true);
     }
     if state.code.debugger.paused.is_none() && crate::rule_tile_actions::is_selected(state) && let Some(path) = &state.selected_asset {
-        return crate::rule_tile_ui::build(tree, state, path, w, h);
+        return (crate::rule_tile_ui::build(tree, state, path, w, h), true);
     }
     if crate::rule_tile_variant::is_selected(state) && let Some(path) = &state.selected_asset {
-        return crate::rule_tile_variant::ui::build(tree, state, path, w, h);
+        return (crate::rule_tile_variant::ui::build(tree, state, path, w, h), true);
     }
     if let Some(path) = prefab::variant_asset::selected(state)
         && let Some(panel) = prefab::variant_asset::build(tree, state, path, w, h)
     {
-        return panel;
+        return (panel, true);
     }
-    if let Some(panel) = nested_asset::build(tree, state, w, h) { return panel; }
+    if let Some(panel) = nested_asset::build(tree, state, w, h) { return (panel, true); }
     if let Some(asset_path) = asset_lock::selected_preview(state) {
         if data_asset::is_asset(state, asset_path) {
-            return data_asset::build(tree, state, asset_path, w, h);
+            return (data_asset::build(tree, state, asset_path, w, h), true);
         }
         if me_asset::physics_material_2d::is_material_path(asset_path) {
-            return crate::physics_material_2d::asset::build(tree, app, state, asset_path, w, h);
+            return (crate::physics_material_2d::asset::build(tree, app, state, asset_path, w, h), true);
         }
         if crate::state::audio::is_audio(asset_path) || crate::state::audio::unsupported(asset_path) {
-            return crate::state::audio::importer_ui::build(tree, app, state, asset_path, w, h);
+            return (crate::state::audio::importer_ui::build(tree, app, state, asset_path, w, h), true);
         }
         if crate::timeline_2d_actions::is_clip(asset_path) {
-            return crate::inspector_anim2d::asset(tree, state, asset_path, w, h);
+            return (crate::inspector_anim2d::asset(tree, state, asset_path, w, h), true);
         }
         if crate::canvas_ops::image_asset(asset_path) {
-            if let Some(panel) = crate::texture_inspector::build(tree, app, state, asset_path, w, h) { return panel; }
-            return crate::sprite_importer::build(tree, state, asset_path, w, h);
+            if let Some(panel) = crate::texture_inspector::build(tree, app, state, asset_path, w, h) { return (panel, true); }
+            return (crate::sprite_importer::build(tree, state, asset_path, w, h), true);
         }
-        if crate::render_texture_actions::is_asset(asset_path) { return crate::render_texture_ui::build_asset(tree, app, state, asset_path, w, h); }
+        if crate::render_texture_actions::is_asset(asset_path) { return (crate::render_texture_ui::build_asset(tree, app, state, asset_path, w, h), true); }
         if crate::sprite_atlas_ui::is_atlas(asset_path) {
-            return crate::sprite_atlas_ui::build(tree, state, asset_path, w, h);
+            return (crate::sprite_atlas_ui::build(tree, state, asset_path, w, h), true);
         }
-        if crate::font_importer::recognizes(asset_path) { return crate::font_importer::build(tree, app, state, asset_path, w, h); }
-        if crate::localization_actions::is_table(asset_path) { return crate::localization_table_ui::build(tree, app, state, asset_path, w, h); }
+        if crate::font_importer::recognizes(asset_path) { return (crate::font_importer::build(tree, app, state, asset_path, w, h), true); }
+        if crate::localization_actions::is_table(asset_path) { return (crate::localization_table_ui::build(tree, app, state, asset_path, w, h), true); }
         if crate::asset_db::typed_material::is_asset(asset_path) {
-            return crate::asset_db::typed_material::build(tree, app, state, asset_path, w, h);
+            return (crate::asset_db::typed_material::build(tree, app, state, asset_path, w, h), true);
         }
         if crate::surface_preview::supports(asset_path) {
-            return crate::surface_preview::build(tree, state, asset_path, w, h);
+            return (crate::surface_preview::build(tree, state, asset_path, w, h), true);
         }
-        return build_asset_inspector(tree, state, asset_path, w, h);
+        return (build_asset_inspector(tree, state, asset_path, w, h), true);
     }
 
-    let targets = state.inspected_entities();
+    let targets = tab_targets;
     let multiple = targets.len() > 1;
     let sel = if multiple {
         targets.first().copied().filter(|e| app.world.get_entity(*e).is_ok())
-    } else {
+    } else if is_primary {
         state.inspected_entity().filter(|e| app.world.get_entity(*e).is_ok())
+    } else {
+        targets.first().copied().filter(|e| app.world.get_entity(*e).is_ok())
     };
-    let locked = targets.iter().any(|e| state.locked_entities.contains(&e.to_bits()));
+    let read_only_secondary = !is_primary && effective_locked && targets != state.inspected_entities();
+    let locked = read_only_secondary || targets.iter().any(|e| state.locked_entities.contains(&e.to_bits()));
     let mesh_comp = sel.filter(|_| !multiple).and_then(|e| app.world.get::<MeshRenderer>(e).copied());
     let outer = tree.spawn(
         "InspectorOuter",
@@ -173,10 +302,25 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         let preview_header = mesh_comp.map_or(0.0, |_| PreviewDrawerLayout::new(state, w, 0.0, false).height());
         room -= play_notice(tree, outer, state, w, room - preview_header);
     }
+    let show_toolbar = sel.is_some() && room >= 180.0 && w >= 240.0;
+    if show_toolbar {
+        let summary = if effective_query.is_empty() {
+            None
+        } else if is_primary {
+            state.inspector_pro.search_match_count.get()
+        } else {
+            state.inspector_pro.secondary_search_match_count(tab_id)
+        };
+        let focused = state.focused_input == FocusedInput::InspectorSearch
+            && (state.inspector_pro.active_tab == tab_id || (is_primary && state.inspector_pro.active_tab.is_empty()));
+        crate::inspector_pro::toolbar::build_filter_bar(tree, state, outer, tab_id, effective_query, focused, summary, w);
+        room -= crate::inspector_pro::toolbar::TOOLBAR_H;
+    }
     let preview = mesh_comp.map(|_| PreviewDrawerLayout::new(state, w, room - 80.0, false));
     let scroll_h = (room - preview.map_or(0.0, PreviewDrawerLayout::height)).max(1.0);
+    let body_name = if is_primary { "InspectorBody".to_owned() } else { format!("InspectorBody_{tab_id}") };
     let body = tree.spawn(
-        "InspectorBody",
+        body_name,
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(scroll_h), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
@@ -193,14 +337,20 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             tree.add_child(body, t);
         }
         tree.add_child(outer, body);
-        return outer;
+        return (outer, false);
     };
 
     let content = tree.spawn(
         "InspectorContent",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -state.prefab_ui.reveal_scroll.get().or(state.script_ui.reveal_scroll.get()).unwrap_or(state.insp_scroll).max(0.0)]), width: Some(w), ..Default::default() },
+        UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -effective_scroll.max(0.0)]), width: Some(w), ..Default::default() },
     );
+    if effective_debug {
+        crate::inspector_pro::debug_view::build_debug_inspector_filtered(tree, app, state, content, e, w, effective_query);
+        tree.add_child(body, content);
+        tree.add_child(outer, body);
+        return (outer, false);
+    }
     if !multiple {
         prefab::build_banner(tree, app, state, content, e, w);
         crate::inspector_virtual_list::banner(tree, app, state, content, e, w);
@@ -208,8 +358,13 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     // Unity Header Row 1: [x] Active | Icon | Editable Name | [ ] Static
     let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
-    let active = header::common(state, app, header::active);
-    let is_static = header::common(state, app, header::is_static);
+    let active = header::common_for(targets, app, header::active);
+    let static_mask = crate::inspector_pro::actions::common_static_flags_for(targets, app);
+    let is_static = match static_mask {
+        Some(m) if m == me_scene::SceneStaticFlags::EVERYTHING => Some(true),
+        Some(0) => Some(false),
+        _ => None,
+    };
     let start = tree.get(content).unwrap().children.len();
     let hdr = kit::row(tree, "InspNameRow", 34.0, 3.0, [8.0, 10.0]);
     tree.get_mut(hdr).unwrap().style.fill_color = crate::inspector_style::HEADER;
@@ -224,7 +379,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         let label = if w < 260.0 { format!("{} selected", targets.len()) } else { format!("{} GameObjects", targets.len()) };
         let count = kit::text_grow(tree, "InspSelectionCount", &label, 12.0, pk::HI, FontKind::SansSemibold);
         tree.add_child(hdr, count);
-    } else if state.focused_input == FocusedInput::InspectorName && state.name_edit.inspector_target.is_none_or(|target| target == e) {
+    } else if !read_only_secondary && state.focused_input == FocusedInput::InspectorName && state.name_edit.inspector_target.is_none_or(|target| target == e) {
         let inp = crate::name_edit::field(tree, state, crate::name_edit::INSPECTOR, "Name", w - 106.0, UiStyle {
             flex_grow: 1.0, width: Some(0.0), height: Some(FIELD_H), corner_radius: 2.0, border_width: 1.0,
             border_color: pk::PINK, fill_color: crate::inspector_style::INPUT,
@@ -232,7 +387,10 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         });
         tree.add_child(hdr, inp);
     } else {
-        let field = field_box(tree, "InspEntityName", state.hovered == "InspEntityName");
+        let field = field_box(tree, "InspEntityName", !read_only_secondary && state.hovered == "InspEntityName");
+        if read_only_secondary {
+            tree.get_mut(field).unwrap().kind = WidgetKind::Panel;
+        }
         tree.get_mut(field).unwrap().accessible_label = Some(name.clone());
         let t = kit::text_grow(tree, "InspEntityName::lbl", &name, 12.5, pk::HI, FontKind::SansSemibold);
         tree.add_child(field, t);
@@ -244,11 +402,17 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     tree.add_child(hdr, st_cb);
     let st_lbl = kit::text(tree, "InspStaticToggle::lbl", "Static", 11.5, if locked { pk::MUTED } else { pk::TEXT }, FontKind::Sans, None);
     tree.add_child(hdr, st_lbl);
+    if w >= 240.0 && !locked {
+        let sf_open = state.open_menu == OpenMenu::StaticFlagsPick;
+        let sf_btn = kit::icon_btn(tree, state, "InspStaticFlagsBtn", ic::CHEVRON_DOWN, 16.0, 10.5, sf_open, pk::MUTED);
+        tree.set_tooltip(sf_btn, "Static Editor Flags");
+        tree.add_child(hdr, sf_btn);
+    }
     tree.add_child(content, hdr);
 
     // Unity Header Row 2: Tag dropdown | Layer dropdown
-    let tag_str = header::common(state, app, header::tag).unwrap_or(transforms::MIXED);
-    let layer = header::common(state, app, header::layer);
+    let tag_str = header::common_for(targets, app, header::tag).unwrap_or(transforms::MIXED);
+    let layer = header::common_for(targets, app, header::layer);
     let physics_3d = !multiple && crate::inspector_components::physics_3d::has_physics(&app.world, e);
     let physics = targets.iter().any(|&t| crate::inspector_components::physics_3d::has_physics(&app.world, t) || crate::physics_2d::has_physics(&app.world, t));
     let layer_str = match layer {
@@ -285,7 +449,12 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
 
     // Transform component (with Unity `⋮` kebab menu!)
-    if locked { crate::insp_widgets::property_message(tree, content, "InspSelectionLocked", "Locked in Hierarchy", pk::MUTED); }
+    if read_only_secondary {
+        crate::insp_widgets::property_message(tree, content, "InspSelectionLocked", "Locked Secondary Inspector (read-only)", pk::MUTED);
+    } else if locked {
+        crate::insp_widgets::property_message(tree, content, "InspSelectionLocked", "Locked in Hierarchy", pk::MUTED);
+    }
+    let sections_start = tree.get(content).unwrap().children.len();
     if targets.iter().all(|&t| transforms::visible(state, app, t)) {
         let open = !state.fold_transform;
         component_header(
@@ -298,7 +467,22 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             open,
             Some(("CompMenu_Transform", ic::MORE_VERTICAL)),
         );
-        if open && let Some([position, rotation, scale]) = transforms::common(state, app) {
+        if let Some(&hdr_id) = tree.get(content).and_then(|n| n.children.last()) {
+            let ws = state.inspector_pro.transform_world_space;
+            let sp_lbl = if ws { "World" } else { "Local" };
+            let sp_btn = kit::text_btn(tree, state, "InspTransformSpaceBtn", None, sp_lbl, false, 18.0, true, ws, if ws { pk::HI } else { pk::MUTED });
+            tree.set_tooltip(sp_btn, "Switch Transform Readout Between Local and World Space");
+            tree.add_child(hdr_id, sp_btn);
+            if let Some(mut order) = tree.get(hdr_id).map(|n| n.children.clone())
+                && order.len() >= 2
+            {
+                let insert_at = order.len() - 2;
+                let last = order.pop().unwrap();
+                order.insert(insert_at, last);
+                tree.reorder_children(hdr_id, &order);
+            }
+        }
+        if open && let Some([position, rotation, scale]) = transforms::common_in_space_for(targets, app, state.inspector_pro.transform_world_space) {
             let sec = section_body(tree, "InspTransformBody");
             tree.add_child(content, sec);
             vec3_row(tree, state, sec, "Pos", "Position", position, locked);
@@ -310,11 +494,16 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     if multiple {
         multi::build(tree, app, state, content, w);
         crate::inspector_style::sections(tree, content, start);
-        state.inspector_folds.publish(tree, content, targets);
+        if is_primary {
+            state.inspector_folds.publish(tree, content, targets);
+        }
         add_button(tree, state, content, w);
+        if read_only_secondary {
+            disable_secondary_controls(tree, content, sections_start);
+        }
         tree.add_child(body, content);
         tree.add_child(outer, body);
-        return outer;
+        return (outer, false);
     }
 
     crate::inspector_sorting_group::build(tree, app, state, content, e, w);
@@ -429,12 +618,31 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::state::audio::ui::build(tree, app, state, content, e, w);
     script::build(tree, app, state, content, e, w);
 
-    state.inspector_order.publish(tree, content, e, state);
+    if is_primary {
+        state.inspector_order.publish(tree, content, e, state);
+    }
     crate::inspector_style::sections(tree, content, start);
-    state.inspector_folds.publish(tree, content, targets);
-    prefab::decorate(tree, app, state, content, e, w);
+    if is_primary {
+        state.inspector_folds.publish(tree, content, targets);
+        prefab::decorate(tree, app, state, content, e, w);
+    }
+    if !effective_query.is_empty() {
+        let counts = crate::inspector_pro::toolbar::filter_inspector_sections(tree, content, sections_start, effective_query);
+        if is_primary {
+            state.inspector_pro.search_match_count.set(Some(counts));
+        } else {
+            state.inspector_pro.set_secondary_search_match_count(tab_id, Some(counts));
+        }
+    } else if is_primary {
+        state.inspector_pro.search_match_count.set(None);
+    } else {
+        state.inspector_pro.set_secondary_search_match_count(tab_id, None);
+    }
 
     add_button(tree, state, content, w);
+    if read_only_secondary {
+        disable_secondary_controls(tree, content, sections_start);
+    }
     tree.add_child(body, content);
     tree.add_child(outer, body);
 
@@ -443,7 +651,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         let preview = preview.with_renderer(&mr, app.world.get::<me_render::SkinnedMesh3D>(e));
         attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), preview);
     }
-    outer
+    (outer, false)
 }
 
 fn play_notice(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, room: f32) -> f32 {

@@ -24,6 +24,7 @@ const SECTIONS: &[(CompKind, &str, &str)] = &[
         "InspMeshFilterBody",
     ),
     (CompKind::MeshRenderer, "Fold_Mesh", "InspMeshRendererBody"),
+    (CompKind::Decal, "Fold_DecalProjector", "DecalProjectorBody"),
     (CompKind::Material, "Fold_Material", "InspMaterialBody"),
     (
         CompKind::DirectionalLight,
@@ -91,8 +92,8 @@ fn defaults() -> Vec<usize> {
 
 fn decode(text: &str) -> Option<Vec<usize>> {
     let keys: Vec<String> = ron::from_str(text).ok()?;
-    if keys.len() != SECTIONS.len() && keys.len() + 1 != SECTIONS.len() { return None; }
-    let mut order = Vec::with_capacity(keys.len());
+    if keys.is_empty() || keys.len() > SECTIONS.len() { return None; }
+    let mut order = Vec::with_capacity(SECTIONS.len());
     for id in keys {
         let key = SECTIONS.iter().position(|s| s.1 == id)?;
         if order.contains(&key) {
@@ -100,11 +101,15 @@ fn decode(text: &str) -> Option<Vec<usize>> {
         }
         order.push(key);
     }
-    if order.len() != SECTIONS.len() {
-        let controller = SECTIONS.iter().position(|(kind, ..)| *kind == CompKind::CharacterController3D)?;
-        if order.contains(&controller) { return None; }
-        let collider = order.iter().position(|i| SECTIONS[*i].0 == CompKind::Collider)?;
-        order.insert(collider + 1, controller);
+    // Backward-compatible: insert any newly added section keys missing from older layout files.
+    for key in 0..SECTIONS.len() {
+        if !order.contains(&key) {
+            let insert_at = key
+                .checked_sub(1)
+                .and_then(|prev| order.iter().position(|&k| k == prev).map(|p| p + 1))
+                .unwrap_or(order.len());
+            order.insert(insert_at, key);
+        }
     }
     Some(order)
 }
@@ -330,12 +335,45 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &App) -> bool {
         Ok(()) => {
             state.inspector_order.priority = next;
             state.inspector_order.clear_layout();
+            state.inspector_pro.bump_cache();
             state.status_message =
                 "Inspector display order saved for this project. Execution order unchanged.".into();
         }
         Err(error) => state.status_message = format!("Could not save Inspector order. {error}"),
     }
     true
+}
+
+/// Reset the project-wide Inspector display order directly from the panel menu,
+/// bypassing the component context-menu ownership gate.
+pub(crate) fn reset_project_order(state: &mut EditorState) {
+    let next = defaults();
+    let names: Vec<_> = next.iter().map(|&key| SECTIONS[key].1).collect();
+    #[cfg(test)]
+    let skip_disk = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .ok()
+        .is_some_and(|repo| state.project_root.canonicalize().ok().as_ref() == Some(&repo));
+    #[cfg(not(test))]
+    let skip_disk = false;
+    let result = if skip_disk {
+        Ok(())
+    } else {
+        ron::ser::to_string(&names)
+            .map_err(std::io::Error::other)
+            .and_then(|s| layout_file::write(&state.project_root, PATH, &s))
+    };
+    match result {
+        Ok(()) => {
+            state.inspector_order.priority = next;
+            state.inspector_order.clear_layout();
+            state.inspector_pro.bump_cache();
+            state.status_message =
+                "Inspector display order reset to default for this project.".into();
+        }
+        Err(error) => state.status_message = format!("Could not reset Inspector order. {error}"),
+    }
 }
 
 #[cfg(test)]

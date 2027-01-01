@@ -168,7 +168,9 @@ pub(crate) fn entries(state: &EditorState, app: &App) -> (Vec<MenuEntry>, Option
     if stale_targets(state) { return (vec![item_ex("AddComp_Unavailable", None, "Inspector target changed", "", false, false)], None); }
     if state.open_menu == OpenMenu::AddComponent && !filtering(search) {
         let enabled = state.inspected_entity().is_some() || state.inspected_entities().len() > 1;
-        return (crate::menus::build_component_menu_tree(state, app, enabled), None);
+        let mut tree = crate::menus::build_component_menu_tree(state, app, enabled);
+        prepend_recent_group(state, &mut tree);
+        return (tree, None);
     }
     let results = results(state, app);
     if results.is_empty() {
@@ -256,8 +258,42 @@ fn dispatch(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&
         state.close_menus();
         crate::inspector_panel::script_input::press(state, app, id, cursor, false);
     } else {
+        if id.starts_with("AddComp_") || id.starts_with("Add2D_") || id.starts_with("P2Add") {
+            state.inspector_pro.record_recent(&state.project_root, id);
+        }
         crate::control_actions::handle_unity_command(id, state, app, renderer);
         if active(state.open_menu) { state.close_menus(); }
+    }
+}
+
+fn prepend_recent_group(state: &EditorState, tree: &mut Vec<MenuEntry>) {
+    if state.inspector_pro.recent_components.is_empty() {
+        return;
+    }
+    let find_item = |target_id: &str| -> Option<MenuEntry> {
+        fn walk(list: &[MenuEntry], id: &str) -> Option<MenuEntry> {
+            for entry in list {
+                match entry {
+                    MenuEntry::Item { id: eid, .. } if eid == id => return Some(entry.clone()),
+                    MenuEntry::Submenu { children, .. } => {
+                        if let Some(found) = walk(children, id) { return Some(found); }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+        walk(tree, target_id)
+    };
+    let items: Vec<MenuEntry> = state
+        .inspector_pro
+        .recent_components
+        .iter()
+        .filter_map(|id| find_item(id))
+        .collect();
+    if !items.is_empty() {
+        tree.insert(0, MenuEntry::Separator);
+        tree.insert(0, crate::menu_engine::submenu("add-recent", Some(me_ui::icons::lucide::HISTORY), "Recent", items));
     }
 }
 

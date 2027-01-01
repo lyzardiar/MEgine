@@ -277,13 +277,23 @@ impl EditorInputController {
                 crate::inspector_actions::begin_number_edit(state, app, kind);
                 return;
             }
-            if let Some(owner) = material_inspector::target(state) {
+            if kind.ends_with("_Val") {
+                if let Some(owner) = material_inspector::target_mesh(state, app) && !owner.valid(state) { return; }
+                if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
+                state.close_menus();
+                state.focus_panel = FocusPanel::Inspector;
+                if let Some(base_val) = crate::inspector_actions::fields::read(state, app, kind) {
+                    self.value_scrub_dragging = false;
+                    state.inspector_pro.value_scrub = Some((kind.to_owned(), base_val, self.cursor_px[0]));
+                }
+                crate::inspector_actions::begin_number_edit(state, app, kind);
+                return;
+            }
+            if let Some(owner) = material_inspector::target_mesh(state, app) {
                 if !owner.valid(state) || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
                 state.close_menus();
                 state.focus_panel = FocusPanel::Inspector;
-                if kind.ends_with("_Val") {
-                    crate::inspector_actions::begin_number_edit(state, app, kind);
-                } else if kind.starts_with("Uv") {
+                if kind.starts_with("Uv") {
                     if matches!(owner, material_inspector::Target::Asset(_)) || state.inspected_entities().len() > 1 {
                         let initial = if matches!(owner, material_inspector::Target::Asset(_)) { crate::inspector_actions::fields::read(state, app, kind) } else { None };
                         crate::prefab_input::begin(state, app);
@@ -303,18 +313,20 @@ impl EditorInputController {
                 return;
             }
         }
-        if let Some(kind) = name.strip_prefix("Scrub_") && let Some(e) = state.inspected_entity() {
+        if let Some(kind) = name.strip_prefix("Scrub_") && !state.inspected_entities().is_empty() {
             if crate::insp_widgets::is_transform_axis(kind) || kind.starts_with("Uv") {
                 if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
                 crate::keyboard::finish_text_focus(state, app);
             }
             state.close_menus();
             state.focus_panel = FocusPanel::Inspector;
-            if kind.starts_with("Pos_") && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
+            if kind.starts_with("Pos_") && let Some(e) = state.inspected_entity()
+                && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation")
+            {
                 state.status_message = "Nested placement is locked in the scene".into(); return;
             }
             if kind.starts_with("Uv") {
-                if material::begin_uv(state, app, e, kind) {
+                if let Some(e) = state.inspected_entity() && material::begin_uv(state, app, e, kind) {
                     self.active_drag = Some(ActiveDrag::ScrubUv { owner: None, kind: kind.to_owned(), start_x: self.cursor_px[0], initial: None });
                 }
             } else {
@@ -476,8 +488,11 @@ impl EditorInputController {
         if crate::inspector_actions::folds::is_command(&name)
             || crate::inspector_components::physics_3d::is_joint_menu_anchor(&name)
             || matches!(name.as_str(), crate::inspector_lod_group::RESET | crate::inspector_lod_group::REMOVE)
-            || state.open_menu == OpenMenu::ColorPicker && (name.starts_with("ColorSwatch_") || name.starts_with("ColorHdrEv_"))
-                && (state.canvas_color_owner.is_some() || state.skin_ui.mesh_menu_owner.is_some_and(|(menu, _)| menu == OpenMenu::ColorPicker))
+            || state.open_menu == OpenMenu::ColorPicker && (
+                name.starts_with("ColorHdrEv_")
+                || name.starts_with("ColorSwatch_")
+                    && (state.canvas_color_owner.is_some() || state.skin_ui.mesh_menu_owner.is_some_and(|(menu, _)| menu == OpenMenu::ColorPicker))
+            )
             || crate::inspector_particle_2d::flipbook_actions::keep_menu(state, &name)
             || crate::inspector_ik2d::keep_picker_open(state, &name) || crate::inspector_panel::line_renderer_2d::keep_color_menu(state, &name) || crate::inspector_raw_image::keep_menu(state, &name) || crate::inspector_2d::inspector_sprite_shape_2d::actions::keep_menu(state, &name) {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());

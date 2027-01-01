@@ -1,6 +1,6 @@
 //! Inspector UI and TransactionLog actions for multi-track `TimelineDirector` (`.mtimeline.ron`).
 
-use crate::insp_widgets::{checkbox_row, component_header, prop_row, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, prop_row, section_body, slider_row_editable as slider_row};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -81,7 +81,7 @@ fn asset_duration(director: &TimelineDirector) -> f32 {
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let Some(director) = app.world.get::<TimelineDirector>(entity) else { return; };
     let open = !state.canvas_fields_folded.contains(FOLD_ID);
-    component_header(tree, state, parent, FOLD_ID, Some((ic::HISTORY, pk::IC_ANIM)), "Timeline Director", open, None);
+    component_header(tree, state, parent, FOLD_ID, Some((ic::HISTORY, pk::IC_ANIM)), "Timeline Director", open, Some(("CompMenu_TimelineDirector", ic::MORE_VERTICAL)));
     if !open { return; }
     let sec = section_body(tree, "InspTimelineDirectorBody");
     tree.add_child(parent, sec);
@@ -92,14 +92,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     tree.add_child(path_row, path_lbl);
 
     checkbox_row(tree, sec, PLAY_ON_AWAKE_TOGGLE, "Play On Awake", director.play_on_awake);
-    slider_row(tree, sec, SPEED_SLIDER, "Speed", director.speed.clamp(0.0, MAX_SPEED), 0.0, MAX_SPEED);
+    slider_row(tree, state, sec, SPEED_SLIDER, "Speed", director.speed.clamp(0.0, MAX_SPEED), 0.0, MAX_SPEED);
 
     let wrap_row = prop_row(tree, sec, "TimelineWrapRow", "Wrap Mode");
     let wrap_btn = kit::text_btn(tree, state, WRAP_MODE_BTN, None, wrap_mode_label(director.wrap_mode_override), false, 22.0, true, false, pk::TEXT);
     tree.add_child(wrap_row, wrap_btn);
 
     let dur = asset_duration(director);
-    slider_row(tree, sec, SCRUB_SLIDER, "Scrub Time", director.time.clamp(0.0, dur), 0.0, dur);
+    slider_row(tree, state, sec, SCRUB_SLIDER, "Scrub Time", director.time.clamp(0.0, dur), 0.0, dur);
 
     let actions = kit::row(tree, "TimelineDirectorActions", 24.0, 6.0, [0.0; 2]);
     tree.add_child(sec, actions);

@@ -50,6 +50,12 @@ pub(crate) struct RuleTileState {
     pub(crate) play_inspector: bool,
 }
 
+impl RuleTileState {
+    pub(crate) fn author_dirty(&self) -> bool {
+        self.drafts.values().any(RuleTileDraft::dirty)
+    }
+}
+
 impl RuleTileDraft {
     pub(crate) fn dirty(&self) -> bool { self.author != self.applied }
 }

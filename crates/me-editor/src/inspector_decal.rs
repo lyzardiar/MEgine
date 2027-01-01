@@ -1,6 +1,6 @@
 //! Inspector section for `DecalProjector` components (registered with 1 line in `inspector_panel.rs`).
 
-use crate::insp_widgets::{checkbox_row, component_header, parse_entity_suffix as parse_entity, prop_row, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, parse_entity_suffix as parse_entity, prop_row, section_body, slider_row_editable as slider_row};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -41,7 +41,7 @@ pub(crate) fn edit(state: &mut EditorState, app: &mut App, owner: Entity, decal:
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, owner: Entity) {
     let Some(decal) = app.world.get::<DecalProjector>(owner) else { return; };
     let open = !state.canvas_fields_folded.contains(FOLD);
-    component_header(tree, state, parent, FOLD, Some((ic::LAYERS, pk::IC_IMAGE)), "Decal Projector", open, None);
+    component_header(tree, state, parent, FOLD, Some((ic::LAYERS, pk::IC_IMAGE)), "Decal Projector", open, Some(("CompMenu_Decal", ic::MORE_VERTICAL)));
     if !open { return; }
     let body = section_body(tree, "DecalProjectorBody");
     let bits = owner.to_bits();
@@ -59,8 +59,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         tree.add_child(tex_row, clear);
     }
     channels::build(tree, state, body, owner, decal);
-    slider_row(tree, body, &format!("Slider_DecalOpacity@{bits}"), "Opacity", decal.opacity, 0.0, 1.0);
-    slider_row(tree, body, &format!("Slider_DecalFadeAngle@{bits}"), "Angle Fade", decal.fade_angle, 0.0, 1.0);
+    slider_row(tree, state, body, &format!("Slider_DecalOpacity@{bits}"), "Opacity", decal.opacity, 0.0, 1.0);
+    slider_row(tree, state, body, &format!("Slider_DecalFadeAngle@{bits}"), "Angle Fade", decal.fade_angle, 0.0, 1.0);
     let sort_row = prop_row(tree, body, "DecalSortRow", "Sort Order");
     let sort_lbl = kit::text_grow(tree, "DecalSortValue", &decal.sort_order.to_string(), 11.5, pk::TEXT, FontKind::Sans);
     tree.add_child(sort_row, sort_lbl);

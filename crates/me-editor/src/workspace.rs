@@ -233,7 +233,12 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     let hierarchy_overlay = crate::hierarchy_reparent::overlay(&mut tree, root, state, app, [width, height]);
     let hierarchy_tooltip = !hierarchy_overlay && !lighting_tooltip && state.open_menu == OpenMenu::None && crate::hierarchy_reparent::attach_tooltip(&mut tree, root, app, state, [width, height]);
     let debugger_menu = crate::tool_state::frame_debugger_panel::attach_target_menu(&mut tree, state);
-    if debugger_menu || hierarchy_overlay || hierarchy_tooltip || crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || camera_stack_feedback || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
+    let any_special_tooltip = lighting_tooltip || animator_tooltip || tile_tooltip || audio_tooltip
+        || rule_tooltip || atlas_tooltip || palette_tooltip || canvas_tooltip || locale_tooltip || hierarchy_tooltip;
+    let fd_tooltip = crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]);
+    let native_tooltip = !any_special_tooltip && !fd_tooltip && !hierarchy_overlay && state.open_menu == OpenMenu::None
+        && crate::inspector_pro::tooltip::attach_native_hover_tooltip(&mut tree, root, state, [width, height]);
+    if debugger_menu || hierarchy_overlay || hierarchy_tooltip || fd_tooltip || native_tooltip || camera_stack_feedback || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
         || locale_tooltip || animator_tooltip || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
         || compact_menu_hint(&mut tree, root, state)
     {

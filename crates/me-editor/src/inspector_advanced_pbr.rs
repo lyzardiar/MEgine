@@ -1,7 +1,7 @@
 //! Inspector UI and TransactionLog actions for `AdvancedPbr3D`
 //! (Clearcoat, Subsurface Scattering, and Anisotropy).
 
-use crate::insp_widgets::{component_header, section_body, slider_row};
+use crate::insp_widgets::{component_header, section_body, slider_row_editable as slider_row};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -57,7 +57,7 @@ pub(crate) fn build(
         Some((ic::SPARKLES, pk::PINK)),
         "Advanced PBR (Clearcoat / SSS / Anisotropy)",
         open,
-        None,
+        Some(("CompMenu_AdvancedPbr3D", ic::MORE_VERTICAL)),
     );
     if !open {
         return;
@@ -88,9 +88,9 @@ pub(crate) fn build(
     let Some(pbr) = pbr else {
         return;
     };
-    slider_row(tree, sec, "Slider_AdvPbr_Clearcoat", "Clearcoat", pbr.clearcoat, 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_AdvPbr_Clearcoat", "Clearcoat", pbr.clearcoat, 0.0, 1.0);
     slider_row(
-        tree,
+        tree, state,
         sec,
         "Slider_AdvPbr_ClearcoatRoughness",
         "Clearcoat Roughness",
@@ -98,9 +98,9 @@ pub(crate) fn build(
         0.04,
         1.0,
     );
-    slider_row(tree, sec, "Slider_AdvPbr_Anisotropy", "Anisotropy", pbr.anisotropy, -1.0, 1.0);
+    slider_row(tree, state, sec, "Slider_AdvPbr_Anisotropy", "Anisotropy", pbr.anisotropy, -1.0, 1.0);
     slider_row(
-        tree,
+        tree, state,
         sec,
         "Slider_AdvPbr_AnisotropyRotation",
         "Anisotropy Rotation",
@@ -109,7 +109,7 @@ pub(crate) fn build(
         TAU,
     );
     slider_row(
-        tree,
+        tree, state,
         sec,
         "Slider_AdvPbr_SssStrength",
         "Subsurface Strength",
@@ -118,7 +118,7 @@ pub(crate) fn build(
         1.0,
     );
     slider_row(
-        tree,
+        tree, state,
         sec,
         "Slider_AdvPbr_SssWrap",
         "Subsurface Wrap",
@@ -127,7 +127,7 @@ pub(crate) fn build(
         1.0,
     );
     slider_row(
-        tree,
+        tree, state,
         sec,
         "Slider_AdvPbr_SssThickness",
         "Subsurface Thickness",
@@ -136,7 +136,7 @@ pub(crate) fn build(
         10.0,
     );
     slider_row(
-        tree,
+        tree, state,
         sec,
         "Slider_AdvPbr_SssColorR",
         "Subsurface R",
@@ -145,7 +145,7 @@ pub(crate) fn build(
         1.0,
     );
     slider_row(
-        tree,
+        tree, state,
         sec,
         "Slider_AdvPbr_SssColorG",
         "Subsurface G",
@@ -154,7 +154,7 @@ pub(crate) fn build(
         1.0,
     );
     slider_row(
-        tree,
+        tree, state,
         sec,
         "Slider_AdvPbr_SssColorB",
         "Subsurface B",

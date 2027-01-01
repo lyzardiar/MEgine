@@ -1,7 +1,7 @@
 //! Inspector UI builders for Wave 12 components:
 //! `BehaviorTreeAgent3D`, `AiPerception3D`, `AiStimulusSource3D`, `Vehicle3D`, `Cloth3D`, `SoftBody3D`.
 
-use crate::insp_widgets::{checkbox_row, compact_btn, component_header, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, compact_btn, component_header, section_body, slider_row_editable as slider_row};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -65,13 +65,13 @@ fn build_bt_agent(
     runtime: Option<&BehaviorTreeRuntime3D>,
 ) {
     let open = !state.canvas_fields_folded.contains("Fold_BehaviorTreeAgent3D");
-    component_header(tree, state, parent, "Fold_BehaviorTreeAgent3D", Some((ic::GIT_BRANCH, pk::INFO)), "Behavior Tree Agent 3D", open, None);
+    component_header(tree, state, parent, "Fold_BehaviorTreeAgent3D", Some((ic::GIT_BRANCH, pk::INFO)), "Behavior Tree Agent 3D", open, Some(("CompMenu_BehaviorTreeAgent3D", ic::MORE_VERTICAL)));
     if !open { return; }
     let sec = section_body(tree, "InspW12BtBody");
     tree.add_child(parent, sec);
 
     checkbox_row(tree, sec, "W12BtEnabledToggle", "Enabled", bt.enabled);
-    slider_row(tree, sec, "W12BtTickInterval", "Tick Interval", bt.tick_interval_secs, 0.0, 0.5);
+    slider_row(tree, state, sec, "W12BtTickInterval", "Tick Interval", bt.tick_interval_secs, 0.0, 0.5);
 
     let asset_lbl = if bt.asset_path.is_empty() {
         "Asset: (inline preset)".to_string()
@@ -151,7 +151,7 @@ fn build_perception(
     runtime: Option<&AiPerceptionRuntime3D>,
 ) {
     let open = !state.canvas_fields_folded.contains("Fold_AiPerception3D");
-    component_header(tree, state, parent, "Fold_AiPerception3D", Some((ic::EYE, pk::INFO)), "AI Perception 3D", open, None);
+    component_header(tree, state, parent, "Fold_AiPerception3D", Some((ic::EYE, pk::INFO)), "AI Perception 3D", open, Some(("CompMenu_AiPerception3D", ic::MORE_VERTICAL)));
     if !open { return; }
     let sec = section_body(tree, "InspW12PercBody");
     tree.add_child(parent, sec);
@@ -159,11 +159,11 @@ fn build_perception(
     let cfg = &perc.config;
     checkbox_row(tree, sec, "W12PercEnabledToggle", "Enabled", perc.enabled);
     checkbox_row(tree, sec, "W12PercRequireLosToggle", "Require LOS", cfg.require_line_of_sight);
-    slider_row(tree, sec, "W12PercVisionRange", "Vision Range", cfg.vision_range, 1.0, 60.0);
-    slider_row(tree, sec, "W12PercVisionHalfAngle", "Vision Half Angle", cfg.vision_half_angle_deg, 5.0, 180.0);
-    slider_row(tree, sec, "W12PercPeripheralRange", "Peripheral Range", cfg.peripheral_range, 0.0, 15.0);
-    slider_row(tree, sec, "W12PercHearingRange", "Hearing Range", cfg.hearing_range, 0.0, 60.0);
-    slider_row(tree, sec, "W12PercMemoryDuration", "Memory Duration", cfg.memory_duration_secs, 0.5, 30.0);
+    slider_row(tree, state, sec, "W12PercVisionRange", "Vision Range", cfg.vision_range, 1.0, 60.0);
+    slider_row(tree, state, sec, "W12PercVisionHalfAngle", "Vision Half Angle", cfg.vision_half_angle_deg, 5.0, 180.0);
+    slider_row(tree, state, sec, "W12PercPeripheralRange", "Peripheral Range", cfg.peripheral_range, 0.0, 15.0);
+    slider_row(tree, state, sec, "W12PercHearingRange", "Hearing Range", cfg.hearing_range, 0.0, 60.0);
+    slider_row(tree, state, sec, "W12PercMemoryDuration", "Memory Duration", cfg.memory_duration_secs, 0.5, 30.0);
 
     if let Some(rt) = runtime {
         let (summary, color) = if let Some(target) = &rt.state.primary_target {
@@ -190,16 +190,16 @@ fn build_perception(
 
 fn build_stimulus(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, stim: &AiStimulusSource3D) {
     let open = !state.canvas_fields_folded.contains("Fold_AiStimulusSource3D");
-    component_header(tree, state, parent, "Fold_AiStimulusSource3D", Some((ic::ACTIVITY, pk::OK)), "AI Stimulus Source 3D", open, None);
+    component_header(tree, state, parent, "Fold_AiStimulusSource3D", Some((ic::ACTIVITY, pk::OK)), "AI Stimulus Source 3D", open, Some(("CompMenu_AiStimulusSource3D", ic::MORE_VERTICAL)));
     if !open { return; }
     let sec = section_body(tree, "InspW12StimBody");
     tree.add_child(parent, sec);
 
     checkbox_row(tree, sec, "W12StimEnabledToggle", "Enabled", stim.enabled);
     checkbox_row(tree, sec, "W12StimVisibleToggle", "Visible", stim.visible);
-    slider_row(tree, sec, "W12StimVisMult", "Visibility Mult", stim.visibility_multiplier, 0.0, 3.0);
-    slider_row(tree, sec, "W12StimNoiseRadius", "Noise Radius", stim.noise_radius, 0.0, 40.0);
-    slider_row(tree, sec, "W12StimNoiseLoudness", "Noise Loudness", stim.noise_loudness, 0.0, 2.0);
+    slider_row(tree, state, sec, "W12StimVisMult", "Visibility Mult", stim.visibility_multiplier, 0.0, 3.0);
+    slider_row(tree, state, sec, "W12StimNoiseRadius", "Noise Radius", stim.noise_radius, 0.0, 40.0);
+    slider_row(tree, state, sec, "W12StimNoiseLoudness", "Noise Loudness", stim.noise_loudness, 0.0, 2.0);
 
     let team_row = kit::row(tree, "W12StimTeamRow", 24.0, 4.0, [0.0; 2]);
     let lbl = kit::text(tree, "W12StimTeamLbl", "Team", 11.0, pk::MUTED, FontKind::Sans, Some(40.0));
@@ -227,24 +227,24 @@ fn build_vehicle(
     runtime: Option<&VehicleRuntime3D>,
 ) {
     let open = !state.canvas_fields_folded.contains("Fold_Vehicle3D");
-    component_header(tree, state, parent, "Fold_Vehicle3D", Some((ic::BOX, pk::WARN)), "Vehicle 3D", open, None);
+    component_header(tree, state, parent, "Fold_Vehicle3D", Some((ic::BOX, pk::WARN)), "Vehicle 3D", open, Some(("CompMenu_Vehicle3D", ic::MORE_VERTICAL)));
     if !open { return; }
     let sec = section_body(tree, "InspW12VehBody");
     tree.add_child(parent, sec);
 
     checkbox_row(tree, sec, "W12VehEnabledToggle", "Enabled", veh.enabled);
-    slider_row(tree, sec, "W12VehEngineForce", "Engine Force", veh.engine_force_max, 1000.0, 30000.0);
-    slider_row(tree, sec, "W12VehBrakeForce", "Brake Force", veh.brake_force_max, 1000.0, 40000.0);
-    slider_row(tree, sec, "W12VehMaxSteer", "Max Steer (deg)", veh.max_steer_angle_deg, 5.0, 60.0);
-    slider_row(tree, sec, "W12VehAckermann", "Ackermann", veh.ackermann_factor, 0.0, 1.0);
-    slider_row(tree, sec, "W12VehAntiRoll", "Anti-Roll", veh.anti_roll_stiffness, 0.0, 15000.0);
-    slider_row(tree, sec, "W12VehMaxSpeed", "Max Speed (m/s)", veh.max_speed_mps, 5.0, 100.0);
+    slider_row(tree, state, sec, "W12VehEngineForce", "Engine Force", veh.engine_force_max, 1000.0, 30000.0);
+    slider_row(tree, state, sec, "W12VehBrakeForce", "Brake Force", veh.brake_force_max, 1000.0, 40000.0);
+    slider_row(tree, state, sec, "W12VehMaxSteer", "Max Steer (deg)", veh.max_steer_angle_deg, 5.0, 60.0);
+    slider_row(tree, state, sec, "W12VehAckermann", "Ackermann", veh.ackermann_factor, 0.0, 1.0);
+    slider_row(tree, state, sec, "W12VehAntiRoll", "Anti-Roll", veh.anti_roll_stiffness, 0.0, 15000.0);
+    slider_row(tree, state, sec, "W12VehMaxSpeed", "Max Speed (m/s)", veh.max_speed_mps, 5.0, 100.0);
 
     let drive_hdr = kit::text(tree, "W12VehDriveHdr", "Live Drive Controls", 11.0, pk::HI, FontKind::SansSemibold, None);
     tree.add_child(sec, drive_hdr);
-    slider_row(tree, sec, "W12VehThrottle", "Throttle", veh.throttle, -1.0, 1.0);
-    slider_row(tree, sec, "W12VehSteer", "Steer", veh.steer, -1.0, 1.0);
-    slider_row(tree, sec, "W12VehBrake", "Brake", veh.brake, 0.0, 1.0);
+    slider_row(tree, state, sec, "W12VehThrottle", "Throttle", veh.throttle, -1.0, 1.0);
+    slider_row(tree, state, sec, "W12VehSteer", "Steer", veh.steer, -1.0, 1.0);
+    slider_row(tree, state, sec, "W12VehBrake", "Brake", veh.brake, 0.0, 1.0);
     checkbox_row(tree, sec, "W12VehHandbrake", "Handbrake", veh.handbrake);
 
     if let Some(rt) = runtime {
@@ -275,24 +275,24 @@ fn pin_mode_label(mode: ClothPinMode) -> &'static str {
 
 fn build_cloth(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, cloth: &Cloth3D) {
     let open = !state.canvas_fields_folded.contains("Fold_Cloth3D");
-    component_header(tree, state, parent, "Fold_Cloth3D", Some((ic::SHAPES, pk::INFO)), "Cloth 3D", open, None);
+    component_header(tree, state, parent, "Fold_Cloth3D", Some((ic::SHAPES, pk::INFO)), "Cloth 3D", open, Some(("CompMenu_Cloth3D", ic::MORE_VERTICAL)));
     if !open { return; }
     let sec = section_body(tree, "InspW12ClothBody");
     tree.add_child(parent, sec);
 
     checkbox_row(tree, sec, "W12ClothEnabledToggle", "Enabled", cloth.enabled);
-    slider_row(tree, sec, "W12ClothWidth", "Width", cloth.width, 0.5, 10.0);
-    slider_row(tree, sec, "W12ClothHeight", "Height", cloth.height, 0.5, 10.0);
+    slider_row(tree, state, sec, "W12ClothWidth", "Width", cloth.width, 0.5, 10.0);
+    slider_row(tree, state, sec, "W12ClothHeight", "Height", cloth.height, 0.5, 10.0);
 
     let pin_btn = kit::text_btn(tree, state, "W12ClothPinCycle", None, pin_mode_label(cloth.pin_mode), false, 22.0, true, false, pk::TEXT);
     tree.add_child(sec, pin_btn);
 
-    slider_row(tree, sec, "W12ClothStretchComp", "Stretch Comp.", cloth.stretch_compliance, 0.0, 0.05);
-    slider_row(tree, sec, "W12ClothBendComp", "Bend Comp.", cloth.bend_compliance, 0.0, 0.5);
-    slider_row(tree, sec, "W12ClothDamping", "Damping", cloth.damping, 0.0, 0.2);
-    slider_row(tree, sec, "W12ClothWindX", "Wind X", cloth.wind_velocity[0], -10.0, 10.0);
-    slider_row(tree, sec, "W12ClothWindZ", "Wind Z", cloth.wind_velocity[2], -10.0, 10.0);
-    slider_row(tree, sec, "W12ClothWindTurb", "Turbulence", cloth.wind_turbulence, 0.0, 2.0);
+    slider_row(tree, state, sec, "W12ClothStretchComp", "Stretch Comp.", cloth.stretch_compliance, 0.0, 0.05);
+    slider_row(tree, state, sec, "W12ClothBendComp", "Bend Comp.", cloth.bend_compliance, 0.0, 0.5);
+    slider_row(tree, state, sec, "W12ClothDamping", "Damping", cloth.damping, 0.0, 0.2);
+    slider_row(tree, state, sec, "W12ClothWindX", "Wind X", cloth.wind_velocity[0], -10.0, 10.0);
+    slider_row(tree, state, sec, "W12ClothWindZ", "Wind Z", cloth.wind_velocity[2], -10.0, 10.0);
+    slider_row(tree, state, sec, "W12ClothWindTurb", "Turbulence", cloth.wind_turbulence, 0.0, 2.0);
     checkbox_row(tree, sec, "W12ClothCollideToggle", "Collide Scene", cloth.collide_with_scene);
     checkbox_row(tree, sec, "W12ClothDoubleSidedToggle", "Double Sided", cloth.double_sided);
     checkbox_row(tree, sec, "W12ClothCastShadowsToggle", "Cast Shadows", cloth.cast_shadows);
@@ -303,7 +303,7 @@ fn build_cloth(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, cloth: 
 
 fn build_soft_body(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, soft: &SoftBody3D) {
     let open = !state.canvas_fields_folded.contains("Fold_SoftBody3D");
-    component_header(tree, state, parent, "Fold_SoftBody3D", Some((ic::CIRCLE, pk::INFO)), "Soft Body 3D", open, None);
+    component_header(tree, state, parent, "Fold_SoftBody3D", Some((ic::CIRCLE, pk::INFO)), "Soft Body 3D", open, Some(("CompMenu_SoftBody3D", ic::MORE_VERTICAL)));
     if !open { return; }
     let sec = section_body(tree, "InspW12SoftBody");
     tree.add_child(parent, sec);
@@ -316,11 +316,11 @@ fn build_soft_body(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, sof
     let shape_btn = kit::text_btn(tree, state, "W12SoftShapeToggle", None, shape_lbl, false, 22.0, true, false, pk::TEXT);
     tree.add_child(sec, shape_btn);
 
-    slider_row(tree, sec, "W12SoftMass", "Total Mass", soft.total_mass, 0.5, 50.0);
-    slider_row(tree, sec, "W12SoftStretchComp", "Stretch Comp.", soft.stretch_compliance, 0.0, 0.05);
-    slider_row(tree, sec, "W12SoftVolumeComp", "Volume Comp.", soft.volume_compliance, 0.0, 0.02);
-    slider_row(tree, sec, "W12SoftDamping", "Damping", soft.damping, 0.0, 0.2);
-    slider_row(tree, sec, "W12SoftFriction", "Friction", soft.friction, 0.0, 1.0);
+    slider_row(tree, state, sec, "W12SoftMass", "Total Mass", soft.total_mass, 0.5, 50.0);
+    slider_row(tree, state, sec, "W12SoftStretchComp", "Stretch Comp.", soft.stretch_compliance, 0.0, 0.05);
+    slider_row(tree, state, sec, "W12SoftVolumeComp", "Volume Comp.", soft.volume_compliance, 0.0, 0.02);
+    slider_row(tree, state, sec, "W12SoftDamping", "Damping", soft.damping, 0.0, 0.2);
+    slider_row(tree, state, sec, "W12SoftFriction", "Friction", soft.friction, 0.0, 1.0);
     checkbox_row(tree, sec, "W12SoftCollideToggle", "Collide Scene", soft.collide_with_scene);
     checkbox_row(tree, sec, "W12SoftCastShadowsToggle", "Cast Shadows", soft.cast_shadows);
 

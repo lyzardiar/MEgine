@@ -114,6 +114,16 @@ fn identity(path: &Path) -> Result<AssetGuid, String> {
     Ok(meta.guid)
 }
 
+impl TileAssetState {
+    pub(crate) fn dirty(&self) -> bool {
+        self.drafts.values().any(Draft::dirty)
+    }
+}
+
+pub(crate) fn is_tile_path(path: &Path) -> bool {
+    TileAsset::is_asset_path(path)
+}
+
 pub(crate) fn is_selected(state: &EditorState) -> bool {
     !state.inspector_locked && (state.tile_asset_draft.show || matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets))
         && state.selected_asset.as_deref().is_some_and(TileAsset::is_asset_path)

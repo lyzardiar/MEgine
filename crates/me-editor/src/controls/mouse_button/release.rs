@@ -16,6 +16,13 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
             let released = self.active_drag.take();
+            if button == MouseButton::Left {
+                self.finish_value_scrub(state, app, true);
+            } else if button == MouseButton::Right && self.value_scrub_dragging {
+                self.finish_value_scrub(state, app, false);
+                self.ignored_button_releases.insert(MouseButton::Left);
+                return;
+            }
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == "Slider_ProjZoom") {
                 crate::project_panel::split::save_view(state);
             }

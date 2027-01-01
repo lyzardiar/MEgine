@@ -7,7 +7,7 @@
 use crate::agent_panel::build_docked_chat_panel;
 use crate::animator_panel::build_animator_body;
 use crate::console_panel::build_console_body;
-use crate::inspector_panel::build_inspector;
+use crate::inspector_panel::{build_inspector, build_inspector_for_tab};
 use crate::kit;
 use crate::lighting_panel::build_lighting_panel;
 use crate::panels::build_hierarchy_pane;
@@ -49,6 +49,7 @@ pub fn panel_icon(id: &str) -> (char, [f32; 4]) {
         "git_vcs" => (ic::GIT_BRANCH, pk::ACCENT),
         "code_editor" => (ic::FILE_CODE_2, pk::IC_DB),
         "copilot" => (ic::SPARKLES, pk::ACCENT),
+        other if me_ui::is_inspector_tab_id(other) => (ic::SETTINGS, pk::TEXT),
         other if other.starts_with("ext:") => (ic::PACKAGE, pk::ACCENT),
         _ => (ic::BOX, pk::TEXT),
     }
@@ -65,6 +66,7 @@ pub fn build_dock_area(
 ) {
     state.dock_leaf_rects.borrow_mut().clear();
     state.dock_split_rects.borrow_mut().clear();
+    state.inspector_pro.prune_closed(&state.dock);
 
     if let Some(ref max_tab) = state.dock.maximized {
         let leaf = build_tabs_group(
@@ -234,7 +236,8 @@ fn build_tabs_group(
     let active = active_idx.min(tabs.len().saturating_sub(1));
     let active_id = tabs.get(active).map(|t| t.id.as_str()).unwrap_or("scene_view");
     let bg = match active_id {
-        "hierarchy" | "inspector" | "lighting" | "copilot" => pk::SIDE,
+        "hierarchy" | "lighting" | "copilot" => pk::SIDE,
+        id if me_ui::is_inspector_tab_id(id) => pk::SIDE,
         _ => pk::EDITOR,
     };
 
@@ -299,7 +302,12 @@ fn build_tabs_group(
         let width = (40.0 + text_width + if can_close { 18.0 } else { 4.0 }).clamp(72.0, 172.0);
         (title, width, can_close, text_width + 8.0)
     }).collect();
-    let toolbar_width = match active_id { "copilot" => 84.0, "inspector" | "project" => 62.0, _ => 42.0 };
+    let toolbar_width = match active_id {
+        "copilot" => 84.0,
+        "project" => 62.0,
+        id if me_ui::is_inspector_tab_id(id) => 102.0,
+        _ => 42.0,
+    };
     let tabs_width = (rect.width - 4.0 - toolbar_width - tabs.len() as f32).max(1.0);
     let compact_width = tabs_width / (tabs.len().max(1) as f32);
     let shrink = headers.iter().map(|(_, width, _, _)| width).sum::<f32>() > tabs_width;
@@ -320,9 +328,9 @@ fn build_tabs_group(
         let close_id = format!("DockClose_{path}_{i}");
         let (glyph, ic_col) = panel_icon(&tab.id);
         let tw = if compact_chat { chat_widths[i] } else if shrink { compact_width } else { width };
-        let tight = compact_chat || tw < 62.0 || (active_id == "inspector" && shrink);
+        let tight = compact_chat || tw < 62.0 || (me_ui::is_inspector_tab_id(active_id) && shrink);
         let font = if is_act { FontKind::SansSemibold } else { FontKind::Sans };
-        let icon_only = if compact_chat { tw < title_width } else { active_id == "inspector" && tw < 62.0 };
+        let icon_only = if compact_chat { tw < title_width } else { me_ui::is_inspector_tab_id(active_id) && tw < 62.0 };
         let hov = state.hovered == tab_node_id || state.hovered == close_id;
 
         let b = tree.spawn(
@@ -400,19 +408,58 @@ fn build_tabs_group(
 
     // Contextual right-side Unity tab-bar tools
     match active_id {
-        "inspector" => {
-            let disabled = crate::inspector_panel::asset_lock::disabled_reason(state).is_some();
+        id if me_ui::is_inspector_tab_id(id) => {
+            let is_primary = id == "inspector";
+            let is_locked = if is_primary {
+                state.inspector_locked
+            } else {
+                state.inspector_pro.secondary_locked(id)
+            };
+            let disabled = is_primary && crate::inspector_panel::asset_lock::disabled_reason(state).is_some();
+            let lock_id = if is_primary { "InspLockBtn".to_owned() } else { format!("InspSecondaryLockBtn_{id}") };
             let lock = kit::icon_btn(
                 tree,
                 state,
-                "InspLockBtn",
-                if state.inspector_locked { ic::LOCK } else { ic::LOCK_OPEN },
+                &lock_id,
+                if is_locked { ic::LOCK } else { ic::LOCK_OPEN },
                 20.0,
                 12.0,
-                state.inspector_locked,
-                if state.inspector_locked { pk::ACCENT } else if disabled { pk::DIM } else { pk::MUTED },
+                is_locked,
+                if is_locked { pk::ACCENT } else if disabled { pk::DIM } else { pk::MUTED },
             );
+            tree.set_tooltip(lock, if is_locked { "Unlock Inspector" } else { "Lock Inspector" });
             tree.add_child(bar, lock);
+
+            let is_debug = state.inspector_pro.debug_mode_for(id);
+            let dbg_id = if is_primary { "InspDebugModeBtn".to_owned() } else { format!("InspDebugModeBtn_{id}") };
+            let dbg = kit::icon_btn(
+                tree,
+                state,
+                &dbg_id,
+                ic::TERMINAL,
+                20.0,
+                11.5,
+                is_debug,
+                if is_debug { pk::ACCENT } else { pk::MUTED },
+            );
+            tree.set_tooltip(dbg, "Toggle Inspector Debug Mode (Normal / Debug)");
+            tree.add_child(bar, dbg);
+
+            let panel_menu_open = state.open_menu == OpenMenu::InspectorPanelMenu
+                && (state.inspector_pro.active_tab == id || (is_primary && state.inspector_pro.active_tab.is_empty()));
+            let pmenu_id = if is_primary { "InspPanelMenuBtn".to_owned() } else { format!("InspPanelMenuBtn_{id}") };
+            let pmenu = kit::icon_btn(
+                tree,
+                state,
+                &pmenu_id,
+                ic::MORE_VERTICAL,
+                18.0,
+                12.0,
+                panel_menu_open,
+                pk::MUTED,
+            );
+            tree.set_tooltip(pmenu, "Inspector Options (Add Tab / Debug / Fold / Order)");
+            tree.add_child(bar, pmenu);
         }
         "project" => {
             let col = kit::icon_btn(
@@ -499,7 +546,11 @@ pub fn build_panel_content(
         "frame_debugger" => crate::tool_state::frame_debugger_panel::build(tree, app, state, w, h),
         "timeline" => build_timeline_body(tree, app, state, w, h),
         "animator" => build_animator_body(tree, app, state, w, h),
-        "inspector" => profiler_cpu::measure(Scope::InspectorPanel, || build_inspector(tree, app, state, w, h)),
+        id if me_ui::is_inspector_tab_id(id) => profiler_cpu::measure(Scope::InspectorPanel, || {
+            let root = build_inspector_for_tab(tree, app, state, id, w, h);
+            crate::inspector_pro::cache::seal_built_tick(app, id);
+            root
+        }),
         crate::state::input_actions_editor::ID => crate::state::input_actions_editor::build(tree, app, state, crate::state::input_actions_editor::Surface::Dock, w, h),
         "sprite_editor" => crate::sprite_importer::build_editor(tree, app, state, w, h),
         "lighting" => build_lighting_panel(tree, app, state, w, h),

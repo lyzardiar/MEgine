@@ -1,7 +1,7 @@
 //! Inspector UI, menus, commands, sliders, and Undo/Redo transactions for Wave 13
 //! multiplayer components: `NetworkObject3D` and `NetworkTransform3D`.
 
-use crate::insp_widgets::{checkbox_row, component_header, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, section_body, slider_row_editable as slider_row};
 use crate::kit;
 use crate::menu_engine::{MenuEntry, item_ex, submenu};
 use crate::state::EditorState;
@@ -138,7 +138,7 @@ fn build_net_object(
         Some((ic::GLOBE, pk::ACCENT)),
         "Network Object 3D",
         open,
-        None,
+        Some(("CompMenu_NetworkObject3D", ic::MORE_VERTICAL)),
     );
     if !open {
         return;
@@ -197,7 +197,7 @@ fn build_net_object(
     tree.add_child(auth_row, own_btn);
     tree.add_child(sec, auth_row);
 
-    slider_row(tree, sec, "Slider_W13NetObjSyncInterval", "Sync Interval (s)", obj.sync_interval_secs, 0.01, 1.0);
+    slider_row(tree, state, sec, "Slider_W13NetObjSyncInterval", "Sync Interval (s)", obj.sync_interval_secs, 0.01, 1.0);
     checkbox_row(tree, sec, "W13NetObjReplicateProps", "Replicate Props", obj.replicate_props);
 
     if let Some(net) = app.world.get_resource::<NetworkWorld3D>() {
@@ -230,7 +230,7 @@ fn build_net_transform(
         Some((ic::GLOBE, pk::IC_PHYSICS)),
         "Network Transform 3D",
         open,
-        None,
+        Some(("CompMenu_NetworkTransform3D", ic::MORE_VERTICAL)),
     );
     if !open {
         return;
@@ -243,9 +243,9 @@ fn build_net_transform(
     checkbox_row(tree, sec, "W13NetTfSyncRot", "Sync Rotation", tf.sync_rotation);
     checkbox_row(tree, sec, "W13NetTfSyncScale", "Sync Scale", tf.sync_scale);
     checkbox_row(tree, sec, "W13NetTfInterpolate", "Interpolate", tf.interpolate);
-    slider_row(tree, sec, "Slider_W13NetTfInterpDelay", "Interp Delay (s)", tf.interpolation_delay_secs, 0.0, 0.5);
+    slider_row(tree, state, sec, "Slider_W13NetTfInterpDelay", "Interp Delay (s)", tf.interpolation_delay_secs, 0.0, 0.5);
     checkbox_row(tree, sec, "W13NetTfPredictOwner", "Predict Owner", tf.predict_owner);
-    slider_row(tree, sec, "Slider_W13NetTfReconThresh", "Reconcile Thresh", tf.reconciliation_threshold, 0.0, 1.0);
+    slider_row(tree, state, sec, "Slider_W13NetTfReconThresh", "Reconcile Thresh", tf.reconciliation_threshold, 0.0, 1.0);
 
     let rm_btn = kit::text_btn(tree, state, "Remove_NetworkTransform3D", None, "Remove Network Transform 3D", false, 22.0, true, false, pk::ERR);
     tree.add_child(sec, rm_btn);

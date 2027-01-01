@@ -258,6 +258,7 @@ fn reload_card(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
 }
 
 fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32, entity: Entity, slot: &ScriptSlot, field: &ScriptFieldSchema) {
+    if field.inspector.hide_in_inspector { return; }
     let id = slot.slot_id;
     let name = &field.name;
     let old = actions::saved(slot, name);
@@ -280,6 +281,7 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
     } else {
         let narrow = width < 260.0;
         let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), field.inspector_label(), kind, narrow, changed, drawers::value_height(state, &target, field, value, editable, narrow));
+        if let Some(help) = &field.inspector.tooltip { tree.set_tooltip(row, help.clone()); }
         build_value(tree, app, state, row, width, narrow, field, target.clone(), value, editable);
         button(tree, state, row, &format!("ScriptFieldReset_{id}_{name}"), "", Some(ic::ROTATE_CCW), Some(22.0), authored && changed);
         drawers::after_property(tree, state, parent, width, narrow, field, &target, value, editable);
@@ -325,14 +327,17 @@ fn build_value(tree: &mut UiTree, app: &App, state: &EditorState, row: UiNodeId,
             Value::F32(value) => input_box(tree, state, row, DraftTarget::Field(target), &fmt_num(*value), None, false, editable),
             Value::Str(value) => input_box(tree, state, row, DraftTarget::Field(target), value, None, true, editable),
             Value::Color(color) => {
-                let swatch = crate::insp_widgets::color_swatch_btn(tree, state, &input, *color);
+                let is_hdr = field.inspector.hdr;
+                let shown = if is_hdr { let rgb = crate::color_picker::hdr::normalize_rgb([color[0], color[1], color[2]]); [rgb[0], rgb[1], rgb[2], color[3]] } else { *color };
+                let swatch = crate::insp_widgets::color_swatch_btn(tree, state, &input, shown);
                 let style = tree.get(swatch).unwrap().style;
                 tree.set_style(swatch, UiStyle { direction: FlexDir::Row, gap: 4.0, align_items: Some(Align::Center), ..style });
-                let rgba = color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+                let rgba = shown.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
                 let hex = format!("#{:02X}{:02X}{:02X}{:02X}", rgba[0], rgba[1], rgba[2], rgba[3]);
                 let label = kit::text(tree, format!("{input}::hex"), &hex, 10.0, pk::HI, FontKind::Mono, Some(58.0));
                 tree.add_child(swatch, label);
                 tree.add_child(row, swatch);
+                if is_hdr { let hdr = kit::text(tree, format!("{input}::hdr"), "HDR", 9.5, pk::INFO, FontKind::Mono, Some(24.0)); tree.add_child(row, hdr); }
                 focus(tree, state, swatch, editable);
             }
             Value::EntityRef(reference) => {

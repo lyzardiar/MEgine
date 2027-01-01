@@ -423,7 +423,13 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
             return;
         }
         match prefix {
-            "Fold_Script" => { if !state.script_ui.folded_slots.remove(&key) { state.script_ui.folded_slots.insert(key); } return; }
+            "Fold_Script" => {
+                if !state.script_ui.folded_slots.remove(&key) {
+                    state.script_ui.folded_slots.insert(key);
+                }
+                state.inspector_pro.bump_fold();
+                return;
+            }
             "Fold_ScriptOrphans" => {
                 let initial = actions::slot(app, entity, slot).and_then(|s| actions::schema(state, s).map(|sc| s.fields.iter().filter(|f| !sc.fields.iter().any(|d| d.name == f.name)).count() <= 4)).unwrap_or(false);
                 let expanded = state.script_ui.orphans.entry(key).or_insert(initial);

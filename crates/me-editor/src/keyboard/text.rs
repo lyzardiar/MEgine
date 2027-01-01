@@ -34,6 +34,12 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::inspector_2d::text_edit::insert(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
+        FocusedInput::InspectorSearch => {
+            let tab = state.inspector_pro.active_tab.clone();
+            let q = state.inspector_pro.search_query_mut(&tab);
+            q.extend(s.chars().filter(|ch| !ch.is_control()));
+            state.inspector_pro.bump_cache();
+        }
         FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }
         FocusedInput::RenderTextureSearch => { crate::render_texture_actions::text(state, s); }
         FocusedInput::CameraFollowTargetSearch => { crate::inspector_camera_follow_2d::picker::text(state, s); }
@@ -142,4 +148,5 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
         state.ime_preedit.clear();
     }
     state.focused_input = FocusedInput::None;
+    crate::inspector_actions::clear_stale_number_draft(state);
 }

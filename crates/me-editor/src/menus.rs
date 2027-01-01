@@ -382,6 +382,17 @@ fn attach_local_popover(
             }
         }
         OpenMenu::InspectorFolds => ("__CONTEXT__", crate::inspector_actions::folds::entries(state, app).into()),
+        OpenMenu::StaticFlagsPick => ("InspStaticFlagsBtn", crate::inspector_pro::actions::build_static_flags_menu(state, app)),
+        OpenMenu::FieldContext => ("__CONTEXT__", crate::inspector_pro::actions::build_field_context_menu(state, app)),
+        OpenMenu::ComponentPresets => ("__ANCHOR__", Vec::new()),
+        OpenMenu::InspectorPanelMenu => {
+            let anchor_id = if state.inspector_pro.active_tab.is_empty() || state.inspector_pro.active_tab == "inspector" {
+                "InspPanelMenuBtn"
+            } else {
+                "__ANCHOR__"
+            };
+            (anchor_id, crate::inspector_pro::actions::build_panel_menu(state))
+        }
         OpenMenu::SceneContext => ("__CONTEXT__", build_scene_context_menu(app, state)),
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),

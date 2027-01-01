@@ -26,7 +26,19 @@ pub(super) fn has_slider(field: &ScriptFieldSchema, value: &Value) -> bool {
 }
 
 pub(super) fn is_multiline(field: &ScriptFieldSchema, value: &Value) -> bool {
-    field.inspector.multiline && matches!(value, Value::Str(_)) && !has_options(field, value)
+    (field.inspector.multiline || field.inspector.text_area.is_some())
+        && matches!(value, Value::Str(_))
+        && !has_options(field, value)
+}
+
+fn text_area_bounds(field: &ScriptFieldSchema) -> (f32, f32, usize) {
+    if let Some((min_l, max_l)) = field.inspector.text_area {
+        let min_h = (min_l as f32 * 18.0 + 12.0).clamp(48.0, 260.0);
+        let max_h = (max_l.max(min_l) as f32 * 18.0 + 12.0).clamp(min_h, 260.0);
+        (min_h, max_h, min_l.max(1) as usize)
+    } else {
+        (MULTILINE_MIN_H, MULTILINE_MAX_H, 1)
+    }
 }
 
 /// Renders schema fields inside up to 3 levels of collapsible `/`-delimited group sections.
@@ -43,6 +55,7 @@ pub(super) fn build_grouped_fields(
     let id = slot.slot_id;
     let mut parent_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
     for field in &schema.fields {
+        if field.inspector.hide_in_inspector { continue; }
         let Some(raw_group) = field.inspector.group.as_deref() else { continue };
         let segs: Vec<&str> = raw_group.split('/').map(str::trim).filter(|s| !s.is_empty()).take(MAX_GROUP_DEPTH).collect();
         let mut p = String::new();
@@ -55,6 +68,7 @@ pub(super) fn build_grouped_fields(
     // Maps normalized group path (e.g. "Combat/Damage") to Some(body_id) when expanded, None when folded.
     let mut groups: HashMap<String, Option<UiNodeId>> = HashMap::new();
     for field in &schema.fields {
+        if field.inspector.hide_in_inspector { continue; }
         let Some(raw_group) = field.inspector.group.as_deref() else {
             build_field(tree, app, state, body, width, entity, slot, field);
             continue;
@@ -201,22 +215,24 @@ pub(super) fn value_height(
     narrow: bool,
 ) -> f32 {
     if is_multiline(field, value) {
+        let (min_h, max_h, min_lines) = text_area_bounds(field);
+        let line_h = if field.inspector.text_area.is_some() { 18.0 } else { 15.0 };
         let draft_target = super::DraftTarget::Field(target.clone());
         let draft = state.script_ui.draft.as_ref()
             .filter(|d| editable && d.target == draft_target && state.focused_input == FocusedInput::InspectorScript);
         if let Some(d) = draft {
             let lines = if state.ime_preedit.is_empty() {
-                d.text.split('\n').count().max(1) as f32
+                d.text.split('\n').count().max(min_lines) as f32
             } else {
-                format!("{}{}", d.text, state.ime_preedit).split('\n').count().max(1) as f32
+                format!("{}{}", d.text, state.ime_preedit).split('\n').count().max(min_lines) as f32
             };
-            return (lines * 15.0 + 12.0).clamp(MULTILINE_MIN_H, MULTILINE_MAX_H);
+            return (lines * line_h + 12.0).clamp(min_h, max_h);
         }
         if let Value::Str(text) = value {
-            let lines = text.split('\n').count().max(1) as f32;
-            return (lines * 15.0 + 12.0).clamp(MULTILINE_MIN_H, MULTILINE_MAX_H);
+            let lines = text.split('\n').count().max(min_lines) as f32;
+            return (lines * line_h + 12.0).clamp(min_h, max_h);
         }
-        return MULTILINE_MIN_H;
+        return min_h;
     }
     super::value_height(value, narrow)
 }
@@ -233,7 +249,6 @@ pub(super) fn build_value(
     value: &Value,
     editable: bool,
 ) -> bool {
-    if target.element.is_some() { return false; }
     let suffix = target.suffix();
     if has_options(field, value) {
         build_dropdown_trigger(tree, state, row, field, target, value, editable);
@@ -255,7 +270,7 @@ pub(super) fn build_value(
     }
     if is_multiline(field, value) {
         if let Value::Str(text) = value {
-            build_multiline(tree, state, row, width, target, text, editable);
+            build_multiline(tree, state, row, width, field, target, text, editable);
             return true;
         }
     }
@@ -274,7 +289,6 @@ pub(super) fn after_property(
     value: &Value,
     editable: bool,
 ) {
-    if target.element.is_some() { return; }
     let suffix = target.suffix();
     if has_options(field, value) && editable {
         let key = actions::dropdown_key(target);
@@ -447,10 +461,13 @@ fn build_multiline(
     state: &EditorState,
     row: UiNodeId,
     width: f32,
+    field: &ScriptFieldSchema,
     target: &super::FieldTarget,
     value: &str,
     editable: bool,
 ) {
+    let (min_h, max_h, min_lines) = text_area_bounds(field);
+    let line_h = if field.inspector.text_area.is_some() { 18.0 } else { 15.0 };
     let id = target.id();
     let draft_target = super::DraftTarget::Field(target.clone());
     let draft = state.script_ui.draft.as_ref().filter(|d| editable && d.target == draft_target && state.focused_input == FocusedInput::InspectorScript);
@@ -459,8 +476,8 @@ fn build_multiline(
         Some(d) => std::borrow::Cow::Borrowed(d.text.as_str()),
         None => std::borrow::Cow::Borrowed(value),
     };
-    let lines = display.split('\n').count().max(1) as f32;
-    let height = (lines * 15.0 + 12.0).clamp(MULTILINE_MIN_H, MULTILINE_MAX_H);
+    let lines = display.split('\n').count().max(min_lines) as f32;
+    let height = (lines * line_h + 12.0).clamp(min_h, max_h);
     let hovered = state.hovered == id;
     let box_node = tree.spawn(
         &id,
@@ -491,4 +508,59 @@ fn build_multiline(
     }
     tree.add_child(row, box_node);
     focus(tree, state, box_node, editable);
+}
+
+#[cfg(test)]
+mod wave2c_tests {
+    use super::*;
+    use crate::workspace::find_rect;
+    use me_script::ScriptComponents;
+    use std::{path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../tmp/docs-artifacts/{tag}-{}-{stamp}", std::process::id()));
+            std::fs::create_dir_all(root.join("assets")).unwrap();
+            Self(root.canonicalize().unwrap())
+        }
+    }
+    impl Drop for TempDir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+
+    #[test]
+    fn hide_in_inspector_hdr_color_and_text_area_sizing() {
+        let dir = TempDir::new("w2c-drawers");
+        std::fs::write(dir.0.join("assets/W2c.mjs"), r#"export default { fields: {
+            secret: { type: 'i32', default: 7, inspector: { hideInInspector: true, group: 'HiddenGrp' } },
+            glow: { type: 'color', default: [1, 0.5, 0.2, 1], inspector: { hdr: true } },
+            bio: { type: 'string', default: 'hi', inspector: { textArea: [4, 8] } }
+        } };"#).unwrap();
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::for_project(dir.0.clone(), dir.0.join("assets"));
+        let entity = app.world.spawn((
+            me_ecs::LocalTransform::IDENTITY,
+            me_scene::SceneName("W2C".into()),
+            ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: "assets/W2c.mjs".into(), ..Default::default() }], 2),
+        )).id();
+        state.selected = Some(entity);
+        let mut tree = UiTree::new();
+        let root = tree.spawn("InspectorContent", WidgetKind::Panel, UiStyle { width: Some(400.0), height: Some(800.0), ..Default::default() });
+        tree.set_root(root);
+        super::super::build(&mut tree, &app, &state, root, entity, 400.0);
+        tree.compute_layout(400.0, 800.0);
+
+        assert!(!tree.iter().any(|(_, n)| n.name.contains("secret") || n.name.contains("HiddenGrp")));
+        assert!(tree.iter().any(|(_, n)| n.name == "ScriptField_1_glow::hdr"));
+        let bio = find_rect(&tree, "ScriptField_1_bio").expect("missing textArea box");
+        let expected_min = (4.0_f32 * 18.0 + 12.0).clamp(48.0, 260.0);
+        assert!((bio.height - expected_min).abs() < 0.01, "expected {expected_min}, got {}", bio.height);
+
+        assert!(actions::trigger_field(&mut state, &mut app, entity, "ScriptField_1_glow"));
+        actions::apply_color(&mut state, &mut app, [4.0, 2.0, 0.5, 1.0]);
+        assert_eq!(actions::color(&state, &app), [4.0, 2.0, 0.5, 1.0]);
+        assert!(actions::finish_preview(&mut state, &mut app, false));
+        assert_eq!(actions::saved(actions::slot(&app, entity, 1).unwrap(), "glow"), Some(&Value::Color([4.0, 2.0, 0.5, 1.0])));
+    }
 }

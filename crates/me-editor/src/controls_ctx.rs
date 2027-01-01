@@ -227,6 +227,7 @@ pub(crate) fn dispatch_right_click(
         return;
     }
     if crate::inspector_actions::folds::right_click(state, app, name) { return; }
+    if crate::inspector_pro::actions::open_field_context(state, app, name, cursor_px) { return; }
     if name.starts_with("ProjSlice_") {
         if let Some((path, key)) = state.project_slice_at(name) {
             Context::slice(path.to_owned(), key, cursor_px).open(state, app);
@@ -685,7 +686,7 @@ pub(crate) fn finish_text_focus_on_press(name: &str, state: &mut EditorState, ap
     }
     if !(name == "scene_view" && (crate::physics_2d::relative_draft_active(state) || crate::physics_2d::buoyancy_draft_active(state))) && !matches!(
         name,
-        "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ConsolePathInput" | crate::git_vcs_ui::COMMIT_INPUT_ID | "QuickSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
+        "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "InspSearchBox" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ConsolePathInput" | crate::git_vcs_ui::COMMIT_INPUT_ID | "QuickSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
     ) && !(state.focused_input == FocusedInput::InspectorNumber && crate::insp_widgets::number_control(name).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         && !crate::inspector_components::physics_3d::same_group(state, name) && !crate::physics_2d::same_draft_group(state, name) && !crate::inspector_raw_image::same_group(state, name) && !crate::inspector_anim2d::blend::same_direction_group(state, name) && !crate::inspector_particle_2d::keep_text_focus(state, name)
         && !crate::inspector_particle_3d::keep_text_focus(state, name)

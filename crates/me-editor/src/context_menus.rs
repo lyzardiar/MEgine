@@ -306,6 +306,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         MenuEntry::Separator,
     ];
     components::order::append(&mut entries, state, app);
+    crate::inspector_pro::actions::append_component_extras(&mut entries, state, app, kind, editable);
     entries.extend(crate::inspector_actions::folds::entries(state, app));
     if let CompKind::CanvasControl(control) = kind && let &[owner] = targets
         && let Some(moves) = canvas_menu::context_move_entries(state, app, owner, control) {

@@ -8,7 +8,7 @@ use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_physics::{Collider2D, Collider3D, RigidBody2D, RigidBody3D};
-use me_render::{Camera3D, DecalProjector, DirectionalLight, MeshRenderer, PointLight, SpotLight, SpriteRenderer};
+use me_render::{Camera3D, DecalProjector, DirectionalLight, Light2D, MeshRenderer, PointLight, SpotLight, SpriteRenderer};
 use me_scene::{CanvasComponentEdit as Edit, MaterialMaps, SceneOp, SerializedAudioListener, SerializedAudioSource, TransactionBatch, UiButton, UiImage, UiText, UiTextOverflow};
 
 #[path = "components/selection.rs"]
@@ -45,6 +45,7 @@ pub(crate) enum Value {
     Directional(DirectionalLight),
     Point(PointLight),
     Spot(SpotLight),
+    Light2D(Box<Light2D>),
     Camera(Camera3D),
     Body3D(RigidBody3D),
     Collider3D(Collider3D),
@@ -100,6 +101,7 @@ impl Value {
             Kind::DirectionalLight => Self::Directional(*world.get(e)?),
             Kind::PointLight => Self::Point(*world.get(e)?),
             Kind::SpotLight => Self::Spot(*world.get(e)?),
+            Kind::Light2D => Self::Light2D(Box::new(world.get::<Light2D>(e)?.clone())),
             Kind::Camera => Self::Camera(*world.get(e)?),
             Kind::RigidBody => Self::Body3D(*world.get(e)?),
             Kind::Collider => Self::Collider3D(*world.get(e)?),
@@ -143,6 +145,7 @@ impl Value {
             Kind::DirectionalLight => Self::Directional(Default::default()),
             Kind::PointLight => Self::Point(Default::default()),
             Kind::SpotLight => Self::Spot(Default::default()),
+            Kind::Light2D => Self::Light2D(Box::default()),
             Kind::Camera => Self::Camera(Camera3D { active: false, ..Default::default() }),
             Kind::RigidBody => Self::Body3D(Default::default()),
             Kind::Collider => Self::Collider3D(Default::default()),
@@ -208,6 +211,7 @@ impl Value {
             Self::Directional(v) => Edit::DirectionalLight(Some(v)),
             Self::Point(v) => Edit::PointLight(Some(v)),
             Self::Spot(v) => Edit::SpotLight(Some(v)),
+            Self::Light2D(v) => return SceneOp::UpdateLight2D { entity_bits: e.to_bits(), light: *v },
             Self::Camera(v) => Edit::Camera(Some(v)),
             Self::Body3D(body) => return SceneOp::SetRigidBody3D { entity_bits: e.to_bits(), body: Some(body) },
             Self::Collider3D(collider) => return SceneOp::SetCollider3D { entity_bits: e.to_bits(), collider: Some(collider) },
@@ -263,6 +267,7 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::DirectionalLight => app.world.get::<DirectionalLight>(e).is_some(),
         Kind::PointLight => app.world.get::<PointLight>(e).is_some(),
         Kind::SpotLight => app.world.get::<SpotLight>(e).is_some(),
+        Kind::Light2D => app.world.get::<Light2D>(e).is_some(),
         Kind::Timeline => app.world.get::<TimelinePlayer>(e).is_some(),
         Kind::Animator => app.world.get::<AnimatorController>(e).is_some(),
         Kind::Transform => app.world.get::<LocalTransform>(e).is_some(),
@@ -276,7 +281,7 @@ pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
     if state.locked_entities.contains(&e.to_bits()) { return false; }
     if !state.is_playing && !state.is_paused { return true; }
     if kind == Kind::AspectRatioFitter { return !state.is_paused && state.inspected_entities() == [e]; }
-    !requires_rect(kind) && !matches!(kind, Kind::Standard(_) | Kind::Sprite | Kind::Decal | Kind::RigidBody | Kind::Collider | Kind::CharacterController3D | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener)
+    !requires_rect(kind) && !matches!(kind, Kind::Standard(_) | Kind::Sprite | Kind::Decal | Kind::Light2D | Kind::RigidBody | Kind::Collider | Kind::CharacterController3D | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener)
 }
 
 pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
@@ -429,6 +434,7 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::DirectionalLight => Edit::DirectionalLight(None),
         Kind::PointLight => Edit::PointLight(None),
         Kind::SpotLight => Edit::SpotLight(None),
+        Kind::Light2D => return Some(SceneOp::RemoveLight2D { entity_bits: e.to_bits() }),
         Kind::Camera => return Some(SceneOp::RemoveCamera3D { entity_bits: e.to_bits() }),
         Kind::RigidBody => return Some(SceneOp::SetRigidBody3D { entity_bits: e.to_bits(), body: None }),
         Kind::Collider => return Some(SceneOp::SetCollider3D { entity_bits: e.to_bits(), collider: None }),

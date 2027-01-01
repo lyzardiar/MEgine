@@ -202,7 +202,7 @@ fn write_field(state: &mut EditorState, app: &mut App, target: &FieldTarget, dec
 }
 
 #[derive(Clone, Copy)]
-enum ListEdit { Add, Remove, Up, Down }
+enum ListEdit { Add, Remove, Duplicate, Up, Down }
 
 fn edit_list(state: &mut EditorState, app: &mut App, target: &FieldTarget, edit: ListEdit) {
     let Some(element) = target.element else { return };
@@ -216,6 +216,16 @@ fn edit_list(state: &mut EditorState, app: &mut App, target: &FieldTarget, edit:
             let Some(element_type) = declared.field_type.element_type() else { return; };
             (list.list_push(element_type.empty_value()), "add_script_list_item")
         }
+        ListEdit::Duplicate if index < len && len < me_script::MAX_SCRIPT_LIST_LEN => {
+            let Some(clone) = list.list_get(index) else { return; };
+            let pushed = list.list_push(clone);
+            if pushed {
+                for pos in (index + 2..=len).rev() {
+                    list.list_swap(pos, pos - 1);
+                }
+            }
+            (pushed, "duplicate_script_list_item")
+        }
         ListEdit::Remove => (list.list_remove(index), "remove_script_list_item"),
         ListEdit::Up if index < len && index > 0 => (list.list_swap(index, index - 1), "move_script_list_item"),
         ListEdit::Down if index < len && index + 1 < len => (list.list_swap(index, index + 1), "move_script_list_item"),
@@ -224,17 +234,30 @@ fn edit_list(state: &mut EditorState, app: &mut App, target: &FieldTarget, edit:
     if changed { write_field(state, app, target, &declared, Some(list), label); }
 }
 
+fn eval_number_expr(input: &str, current: f32) -> Option<f32> {
+    let trimmed = input.trim();
+    if let Ok(v) = trimmed.parse::<f32>() {
+        return v.is_finite().then_some(v);
+    }
+    let ctx = crate::inspector_pro::expr::EvalContext { current, index: 0, count: 1, seed: 0 };
+    crate::inspector_pro::expr::eval_expr(trimmed, ctx)
+}
+
 fn parse_text(current: Value, axis: Option<usize>, input: &str, clamp_i32: bool) -> Option<(Value, bool)> {
-    let number = || input.trim().parse::<f32>().ok().filter(|value| value.is_finite());
+    let number = |cur: f32| eval_number_expr(input, cur);
     let value = match current {
-        Value::I32(_) => {
-            let number = input.trim().parse::<f64>().ok().filter(|value| value.is_finite())?.trunc();
-            let clamped = number.clamp(i32::MIN as f64, i32::MAX as f64);
-            return (clamp_i32 || clamped == number).then_some((Value::I32(clamped as i32), clamped != number));
+        Value::I32(cur) => {
+            let evaluated = input.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+                .or_else(|| {
+                    let ctx = crate::inspector_pro::expr::EvalContext { current: cur as f32, index: 0, count: 1, seed: 0 };
+                    crate::inspector_pro::expr::eval_expr(input.trim(), ctx).map(f64::from)
+                })?.trunc();
+            let clamped = evaluated.clamp(i32::MIN as f64, i32::MAX as f64);
+            return (clamp_i32 || clamped == evaluated).then_some((Value::I32(clamped as i32), clamped != evaluated));
         }
-        Value::F32(_) => Value::F32(number()?),
-        Value::Vec2(mut value) => { *value.get_mut(axis?)? = number()?; Value::Vec2(value) }
-        Value::Vec3(mut value) => { *value.get_mut(axis?)? = number()?; Value::Vec3(value) }
+        Value::F32(cur) => Value::F32(number(cur)?),
+        Value::Vec2(mut value) => { let slot = value.get_mut(axis?)?; *slot = number(*slot)?; Value::Vec2(value) }
+        Value::Vec3(mut value) => { let slot = value.get_mut(axis?)?; *slot = number(*slot)?; Value::Vec3(value) }
         Value::Str(_) if input.len() <= 16_384 => Value::Str(input.to_owned()),
         _ => return None,
     };
@@ -363,7 +386,12 @@ fn preview_value(state: &mut EditorState, app: &mut App, value: Value) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn move_scrub(state: &mut EditorState, app: &mut App, x: f32) -> bool {
+    move_scrub_with_mods(state, app, x, false, false, false)
+}
+
+pub(crate) fn move_scrub_with_mods(state: &mut EditorState, app: &mut App, x: f32, shift: bool, alt: bool, ctrl: bool) -> bool {
     if field_metadata::move_slider(state, app, x) { return true; }
     let Some(preview) = &state.script_ui.preview else { return false };
     let Some(start) = preview.start_x else { return false };
@@ -373,12 +401,18 @@ pub(crate) fn move_scrub(state: &mut EditorState, app: &mut App, x: f32) -> bool
         preview_value(state, app, preview.initial.clone());
         return true;
     }
-    let delta_f32 = delta * 0.02;
+    let scale = if shift { 0.1 } else if alt { 10.0 } else { 1.0 };
+    let delta_f32 = delta * 0.02 * scale;
+    let snap_f = |v: f32| if ctrl { (v * 4.0).round() * 0.25 } else { v };
     let value = match preview.initial {
-        Value::I32(value) => Value::I32(value.saturating_add((delta / 4.0).round() as i32)),
-        Value::F32(value) => Value::F32(value + delta_f32),
-        Value::Vec2(mut value) => { value[preview.target.axis.unwrap()] += delta_f32; Value::Vec2(value) }
-        Value::Vec3(mut value) => { value[preview.target.axis.unwrap()] += delta_f32; Value::Vec3(value) }
+        Value::I32(value) => {
+            let step = (delta * scale / 4.0).round() as i32;
+            let raw = value.saturating_add(step);
+            Value::I32(if ctrl { ((raw as f32 / 5.0).round() * 5.0) as i32 } else { raw })
+        }
+        Value::F32(value) => Value::F32(snap_f(value + delta_f32)),
+        Value::Vec2(mut value) => { let a = preview.target.axis.unwrap(); value[a] = snap_f(value[a] + delta_f32); Value::Vec2(value) }
+        Value::Vec3(mut value) => { let a = preview.target.axis.unwrap(); value[a] = snap_f(value[a] + delta_f32); Value::Vec3(value) }
         _ => return false,
     };
     preview_value(state, app, value);
@@ -429,8 +463,31 @@ pub(crate) fn color(state: &EditorState, app: &App) -> [f32; 4] {
     }
 }
 
+pub(crate) fn is_hdr_color_field(state: &EditorState, app: &App, slot_id: u32, field_name: &str) -> bool {
+    if let Some(preview) = state.script_ui.preview.as_ref()
+        && preview.target.slot == slot_id
+        && preview.target.name == field_name
+    {
+        return field(state, app, &preview.target).is_some_and(|(declared, _)| declared.inspector.hdr);
+    }
+    let Some(entity) = state.inspected_entity() else { return false };
+    let target = FieldTarget { entity, slot: slot_id, name: field_name.to_owned(), axis: None, element: None };
+    field(state, app, &target).is_some_and(|(declared, _)| declared.inspector.hdr)
+}
+
 pub(crate) fn apply_color(state: &mut EditorState, app: &mut App, color: [f32; 4]) {
-    if color.iter().all(|channel| channel.is_finite()) { preview_value(state, app, Value::Color(color.map(|channel| channel.clamp(0.0, 1.0)))); }
+    let is_hdr = state.script_ui.preview.as_ref()
+        .and_then(|preview| field(state, app, &preview.target))
+        .is_some_and(|(declared, _)| declared.inspector.hdr);
+    let rgb_max = if is_hdr { 64.0 } else { 1.0 };
+    if color.iter().all(|channel| channel.is_finite()) {
+        preview_value(state, app, Value::Color([
+            color[0].clamp(0.0, rgb_max),
+            color[1].clamp(0.0, rgb_max),
+            color[2].clamp(0.0, rgb_max),
+            color[3].clamp(0.0, 1.0),
+        ]));
+    }
 }
 
 pub(crate) fn begin_color(state: &mut EditorState, app: &App, target: FieldTarget, color: [f32; 4]) {
@@ -563,7 +620,15 @@ pub(crate) fn entity_name(app: &App, entity: Entity) -> String {
 
 pub(crate) fn trigger_field(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) -> bool {
     if field_metadata::trigger_drawer(state, app, entity, id) { return true; }
-    for (prefix, edit) in [("ScriptListAdd_", ListEdit::Add), ("ScriptListRemove_", ListEdit::Remove), ("ScriptListUp_", ListEdit::Up), ("ScriptListDown_", ListEdit::Down)] {
+    if let Some(target) = FieldTarget::parse(entity, id, "ScriptListFold_") {
+        let key = (entity, target.slot, format!("__list__{}", target.name));
+        if !state.script_ui.folded_groups.remove(&key) {
+            state.script_ui.folded_groups.insert(key);
+        }
+        state.inspector_pro.bump_fold();
+        return true;
+    }
+    for (prefix, edit) in [("ScriptListAdd_", ListEdit::Add), ("ScriptListDup_", ListEdit::Duplicate), ("ScriptListRemove_", ListEdit::Remove), ("ScriptListUp_", ListEdit::Up), ("ScriptListDown_", ListEdit::Down)] {
         if let Some(target) = FieldTarget::parse(entity, id, prefix) {
             edit_list(state, app, &target, edit);
             return true;
@@ -575,12 +640,13 @@ pub(crate) fn trigger_field(state: &mut EditorState, app: &mut App, entity: Enti
             return true;
         }
     }
-    for (prefix, action) in [("ScriptFieldReset_", "reset"), ("ScriptListReset_", "list_reset"), ("ScriptFieldAdopt_", "adopt"), ("ScriptFieldPing_", "locate"), ("ScriptInc_", "+"), ("ScriptDec_", "-")] {
+    for (prefix, action) in [("ScriptFieldReset_", "reset"), ("ScriptListReset_", "list_reset"), ("ScriptListClear_", "list_clear"), ("ScriptFieldAdopt_", "adopt"), ("ScriptFieldPing_", "locate"), ("ScriptInc_", "+"), ("ScriptDec_", "-")] {
         let Some(target) = FieldTarget::parse(entity, id, prefix) else { continue };
         let Some((declared, value)) = field(state, app, &target) else { return true };
         match (action, value) {
             ("reset", _) => set_field(state, app, &target, None, "reset_script_field"),
             ("list_reset", _) if target.element.is_none() && declared.field_type.element_type().is_some() && list_editable(state, app, entity) => set_field(state, app, &target, None, "reset_script_field"),
+            ("list_clear", _) if target.element.is_none() && declared.field_type.element_type().is_some() && list_editable(state, app, entity) => set_field(state, app, &target, Some(declared.field_type.empty_value()), "clear_script_list"),
             ("adopt", _) if !state.is_playing => set_field(state, app, &target, None, "adopt_script_field"),
             ("locate", Value::EntityRef(reference)) => if let Some(entity) = reference_entity(app, reference) { super::script_console::reveal_entity(state, app, entity, None); },
             ("locate", Value::AssetRef { guid, path }) => if let Some(path) = super::script_data::resolve(state, declared.data_schema.as_deref(), guid, &path) { assets::locate(state, &state.rel_path(&path)); },
@@ -598,4 +664,58 @@ pub(crate) fn trigger_field(state: &mut EditorState, app: &mut App, entity: Enti
         value => begin_draft(state, target, &value),
     }
     true
+}
+
+#[cfg(test)]
+mod wave2c_tests {
+    use super::*;
+
+    #[test]
+    fn script_numeric_parse_evaluates_math_expressions() {
+        assert_eq!(parse_text(Value::F32(10.0), None, "10+5*2", false), Some((Value::F32(20.0), false)));
+        assert_eq!(parse_text(Value::I32(10), None, "10+5*2", true), Some((Value::I32(20), false)));
+        assert_eq!(parse_text(Value::F32(10.0), None, "+=5", false), Some((Value::F32(15.0), false)));
+        assert_eq!(parse_text(Value::Vec2([1.0, 4.0]), Some(1), "sqrt(16)*2", false), Some((Value::Vec2([1.0, 8.0]), false)));
+        assert_eq!(parse_text(Value::F32(1.0), None, "1/0", false), None);
+    }
+
+    #[test]
+    fn script_list_fold_bumps_fold_and_cache_revisions() {
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        let entity = app.world.spawn(LocalTransform::IDENTITY).id();
+        let fold_before = state.inspector_pro.fold_revision;
+        let cache_before = state.inspector_pro.cache_revision;
+        assert!(trigger_field(&mut state, &mut app, entity, "ScriptListFold_1_items"));
+        assert!(state.inspector_pro.fold_revision > fold_before);
+        assert!(state.inspector_pro.cache_revision > cache_before);
+    }
+
+    #[test]
+    fn script_hdr_color_keeps_alpha_unit_and_allows_rgb_above_one() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../tmp/docs-artifacts/hdr-script-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        let root = root.canonicalize().unwrap();
+        std::fs::write(root.join("assets/Glow.mjs"), r#"export default { fields: {
+            tint: { type: 'color', default: [1.0, 0.5, 0.25, 1.0], inspector: { hdr: true } }
+        } };"#).unwrap();
+        let mut app = crate::build_editor_app(true);
+        let entity = app.world.spawn((
+            LocalTransform::IDENTITY,
+            me_scene::SceneName("GlowObj".into()),
+            ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: "assets/Glow.mjs".into(), ..Default::default() }], 2),
+        )).id();
+        let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+        state.select_entity(Some(entity), &app);
+        let target = FieldTarget { entity, slot: 1, name: "tint".into(), axis: None, element: None };
+        begin_color(&mut state, &app, target, [1.0, 0.5, 0.25, 1.0]);
+        assert!(crate::color_picker::hdr::is_hdr_target_in(&state, &app));
+        apply_color(&mut state, &mut app, [4.0, 2.0, 0.5, 3.5]);
+        assert_eq!(color(&state, &app), [4.0, 2.0, 0.5, 1.0]);
+        crate::inspector_actions::apply_inspector_slider("Slider_ColorA", 0.75, &mut state, &mut app);
+        assert_eq!(color(&state, &app), [4.0, 2.0, 0.5, 0.75]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -82,6 +82,16 @@ pub(crate) struct Inspector {
     pub(crate) gpu_preview: crate::particle_gpu_preview::Selection,
 }
 
+impl Inspector {
+    pub(crate) fn fold_bits(&self) -> u64 {
+        self.folds.iter().enumerate().fold(u64::from(self.trails_open) << 63, |acc, (i, &open)| acc | (u64::from(open) << i))
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.focus.is_some() || self.curve.is_some() || self.color.is_some() || self.issue.is_some() || self.limit_errors.iter().any(Option::is_some)
+    }
+}
+
 impl Default for Inspector {
     fn default() -> Self {
         Self {

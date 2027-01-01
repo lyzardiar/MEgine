@@ -24,7 +24,7 @@ const COMPONENT_ACTIONS: [&str; 2] = [RESET, REMOVE];
 const REMOVE: &str = "RemoveTrail2D";
 const APPLY_COLOR: &str = "Trail2DColorApply";
 const CANCEL_COLOR: &str = "Trail2DColorCancel";
-const COLOR_ERROR: &str = "RGBA 各分量须为 0–1 的有限数值。";
+const COLOR_ERROR: &str = "Each RGBA channel must be a finite number in 0–1.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Field { Distance, Lifetime, Teleport, Samples, HeadWidth, TailWidth, HeadColor, TailColor, Layer, Order }
@@ -61,14 +61,14 @@ impl Field {
 
     fn error(self, value: &TrailRenderer2D) -> String {
         match self {
-            Self::Distance => "请输入 0.0001–1000000 的有限数值。".into(),
-            Self::Lifetime => "请输入 0.0001–600 秒的有限数值。".into(),
-            Self::Teleport => format!("请输入 0 或 {}–1000000 的有限数值。", value.min_sample_distance),
-            Self::Samples => "请输入 2–4096 的整数。".into(),
-            Self::HeadWidth | Self::TailWidth => "请输入 0–1000000 的有限数值。".into(),
-            Self::Order => "请输入 −2147483648 至 2147483647 的整数。".into(),
+            Self::Distance => "Enter a finite number between 0.0001 and 1000000.".into(),
+            Self::Lifetime => "Enter a finite number between 0.0001 and 600 seconds.".into(),
+            Self::Teleport => format!("Enter 0 or a finite number between {} and 1000000.", value.min_sample_distance),
+            Self::Samples => "Enter an integer between 2 and 4096.".into(),
+            Self::HeadWidth | Self::TailWidth => "Enter a finite number between 0 and 1000000.".into(),
+            Self::Order => "Enter an integer between -2147483648 and 2147483647.".into(),
             Self::HeadColor | Self::TailColor => COLOR_ERROR.into(),
-            Self::Layer => "请选择世界 2D 排序层。".into(),
+            Self::Layer => "Select a world 2D sorting layer.".into(),
         }
     }
 
@@ -97,7 +97,7 @@ impl Field {
 fn validation(field: Field, value: &TrailRenderer2D) -> Result<(), String> {
     value.validate().map_err(|invalid| {
         if field == Field::Distance && invalid == "teleport_distance" {
-            format!("最小采样间距不能大于瞬移距离 {}，除非关闭自动断段。", value.teleport_distance)
+            format!("Min sample distance cannot exceed teleport distance ({}) unless auto-split is disabled.", value.teleport_distance)
         } else { field.error(value) }
     })
 }

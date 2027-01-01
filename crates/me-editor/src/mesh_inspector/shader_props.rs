@@ -1,5 +1,5 @@
 //! Reflected Blackboard properties for `MeshSurfaceShaderRef` written O(1) to `MaterialPropertyBlock`.
-use crate::insp_widgets::{checkbox_row, prop_row, section_fold, slider_row};
+use crate::insp_widgets::{checkbox_row, color_swatch_btn, prop_row, section_fold, slider_row_editable};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -123,36 +123,22 @@ pub(crate) fn build_section(tree: &mut UiTree, app: &App, state: &EditorState, p
                     } else {
                         [val[0], val[1], val[2]]
                     };
-                    let sw = tree.spawn(
-                        format!("ShdPropColor_{}", prop.name),
-                        me_ui::WidgetKind::Panel,
-                        me_ui::UiStyle {
-                            flex_grow: 1.0,
-                            width: Some(0.0),
-                            height: Some(crate::insp_widgets::FIELD_H),
-                            padding: 3.0,
-                            corner_radius: 4.0,
-                            border_width: 1.0,
-                            border_color: pk::INPUT_BORDER,
-                            fill_color: pk::INPUT,
-                            ..Default::default()
-                        },
+                    let sw = color_swatch_btn(
+                        tree,
+                        state,
+                        &format!("ShdPropColor_{}", prop.name),
+                        [display_rgb[0], display_rgb[1], display_rgb[2], if is_hdr { 1.0 } else { val[3] }],
                     );
-                    let sw_fill = tree.spawn(
-                        format!("ShdPropColor_{}::fill", prop.name),
-                        me_ui::WidgetKind::Panel,
-                        me_ui::UiStyle {
-                            flex_grow: 1.0,
-                            corner_radius: 2.0,
-                            fill_color: [display_rgb[0], display_rgb[1], display_rgb[2], 1.0],
-                            ..Default::default()
-                        },
-                    );
-                    tree.add_child(sw, sw_fill);
+                    if !prop.tooltip.is_empty() { tree.set_tooltip(sw, prop.tooltip.clone()); }
                     tree.add_child(r, sw);
                     if is_hdr {
                         let badge = crate::color_picker::hdr::format_badge([val[0], val[1], val[2]]);
                         let hlbl = kit::text(tree, format!("{row_id}::hdr"), &badge, 10.0, pk::INFO, FontKind::Mono, None);
+                        tree.add_child(r, hlbl);
+                    } else {
+                        let rgba = val.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                        let hex = format!("#{:02X}{:02X}{:02X}{:02X}", rgba[0], rgba[1], rgba[2], rgba[3]);
+                        let hlbl = kit::text(tree, format!("{row_id}::hex"), &hex, 10.0, pk::HI, FontKind::Mono, None);
                         tree.add_child(r, hlbl);
                     }
                     let rbtn = kit::icon_btn(tree, state, &reset_id, ic::ROTATE_CCW, 20.0, 11.0, false, pk::MUTED);
@@ -166,7 +152,7 @@ pub(crate) fn build_section(tree: &mut UiTree, app: &App, state: &EditorState, p
                         } else {
                             val[ci]
                         };
-                        slider_row(tree, parent, &format!("Slider_ShdProp_{}_C{ci}", prop.name), &format!("  {ch}"), shown, 0.0, max);
+                        slider_row_editable(tree, state, parent, &format!("Slider_ShdProp_{}_C{ci}", prop.name), &format!("  {ch}"), shown, 0.0, max);
                     }
                 }
                 GraphPropertyKind::Vec2(_) | GraphPropertyKind::Vec3(_) | GraphPropertyKind::Vec4(_) => {
@@ -178,7 +164,7 @@ pub(crate) fn build_section(tree: &mut UiTree, app: &App, state: &EditorState, p
                     tree.add_child(hdr, rbtn);
                     tree.add_child(parent, hdr);
                     for (ci, ch) in ["X", "Y", "Z", "W"].iter().take(count).enumerate() {
-                        slider_row(tree, parent, &format!("Slider_ShdProp_{}_C{ci}", prop.name), &format!("  {ch}"), val[ci], -10.0, 10.0);
+                        slider_row_editable(tree, state, parent, &format!("Slider_ShdProp_{}_C{ci}", prop.name), &format!("  {ch}"), val[ci], -10.0, 10.0);
                     }
                 }
             }
@@ -307,5 +293,18 @@ mod tests {
         assert_eq!(recovered, [4.0, 4.0, 4.0, 1.0]);
         let tinted = update_hdr_channel([4.0, 2.0, 0.0, 1.0], 1, 0.75);
         assert_eq!(tinted, [4.0, 3.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn slider_row_editable_renders_editable_number_box_with_range_tooltip() {
+        let state = EditorState::default();
+        let mut tree = UiTree::new();
+        let root = tree.spawn("Root", me_ui::WidgetKind::Panel, me_ui::UiStyle { width: Some(320.0), ..Default::default() });
+        tree.set_root(root);
+        slider_row_editable(&mut tree, &state, root, "Slider_Demo", "Demo", 0.5, 0.0, 2.0);
+        let val_node = tree.iter().map(|(_, n)| n).find(|n| n.name == "Slider_Demo_Val").expect("missing _Val box");
+        assert!(matches!(val_node.kind, me_ui::WidgetKind::Button { .. }));
+        assert_eq!(val_node.tooltip.as_deref(), Some("Range: 0.00 .. 2.00"));
+        assert!(tree.iter().any(|(_, n)| n.name == "Slider_Demo_Val::v" && matches!(&n.kind, me_ui::WidgetKind::Label { text, .. } if text == "0.50")));
     }
 }

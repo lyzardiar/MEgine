@@ -691,7 +691,7 @@ pub fn attach_color_picker(
     let w = if particle || trail { (win[0] - 16.0).clamp(176.0, 248.0) } else { 248.0 };
     let rgb_only = matches!(state.color_target, Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)
         | ColorTarget::LightColor(..) | ColorTarget::DirectionalColor | ColorTarget::SpotColor | ColorTarget::SunColor(_) | ColorTarget::Emissive));
-    let hdr_ev = hdr::is_hdr_target(state.color_target.as_ref());
+    let hdr_ev = hdr::is_hdr_target_in(state, app);
     let line = state.color_target == Some(ColorTarget::LineRenderer2D);
     let h = if gradient { 328.0 } else if numeric_channels { 296.0 } else if particle || line || raw_image { 264.0 } else if hdr_ev { 258.0 } else if rgb_only { 206.0 } else { 232.0 };
     let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);

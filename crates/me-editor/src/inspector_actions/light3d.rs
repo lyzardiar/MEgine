@@ -230,7 +230,7 @@ pub(crate) fn color(app: &App, entity: Entity, kind: LightKind) -> Option<[f32; 
 
 pub(crate) fn set_color(state: &mut EditorState, app: &mut App, entity: Entity, kind: LightKind, rgba: [f32; 4]) {
     let rgb = [rgba[0], rgba[1], rgba[2]];
-    if !rgb.into_iter().all(|channel| (0.0..=1.0).contains(&channel)) { return; }
+    if !rgb.into_iter().all(|channel| (0.0..=256.0).contains(&channel)) { return; }
     let value = match kind {
         LightKind::Directional => Light3DEdit::DirectionalColor(rgb),
         LightKind::Point => Light3DEdit::PointColor(rgb),

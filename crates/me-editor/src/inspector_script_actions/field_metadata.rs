@@ -140,6 +140,7 @@ pub(super) fn trigger_drawer(state: &mut EditorState, app: &mut App, entity: Ent
         if !state.script_ui.folded_groups.remove(&key) {
             state.script_ui.folded_groups.insert(key);
         }
+        state.inspector_pro.bump_fold();
         return true;
     }
     if let Some(target) = FieldTarget::parse(entity, id, "ScriptOptBtn_") {

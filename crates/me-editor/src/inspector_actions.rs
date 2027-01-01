@@ -11,7 +11,6 @@ use crate::state::{
 use crate::inspector_components::animator;
 use header::Change;
 use me_app::App;
-use me_ecs::LocalTransform;
 use me_render::{Camera3D, SceneRenderer, ShadowCastingMode};
 use me_scene::{SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch, transaction::CanvasComponentEdit};
 use multi_components::Value;
@@ -24,6 +23,7 @@ pub(crate) mod light3d;
 pub(crate) mod mesh_renderer;
 pub(crate) mod material;
 pub(crate) mod fields;
+pub(crate) mod field_ops;
 pub(crate) mod header;
 pub(crate) mod physics;
 pub(crate) mod transforms;
@@ -71,7 +71,8 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_NavAgent3D" | "Fold_NavAgent3D" => Some(CompKind::NavAgent3D),
         "CompMenu_NavLink3D" | "Fold_NavLink3D" => Some(CompKind::NavLink3D),
         "CompMenu_NavObstacle3D" | "Fold_NavObstacle3D" => Some(CompKind::NavObstacle3D),
-        _ => crate::inspector_standard_control_actions::Kind::ALL.into_iter().find(|k| name == k.header().0 || name == k.header().3).map(CompKind::Standard)
+        _ => crate::inspector_pro::extended_menu::comp_from_trigger(name)
+            .or_else(|| crate::inspector_standard_control_actions::Kind::ALL.into_iter().find(|k| name == k.header().0 || name == k.header().3).map(CompKind::Standard))
             .or_else(|| crate::inspector_canvas_control_actions::Control::ALL.into_iter().find(|k| name == k.fold_id() || name == k.menu_id()).map(CompKind::CanvasControl)),
     }
 }
@@ -83,12 +84,12 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
     if matches!(id, "Slider_ColorR" | "Slider_ColorG" | "Slider_ColorB" | "Slider_ColorA") {
         let mut c = current_color(app, state);
         let channel = match id { "Slider_ColorR" => 0, "Slider_ColorG" => 1, "Slider_ColorB" => 2, _ => 3 };
-        let scale = if state.color_target == Some(ColorTarget::Emissive) {
+        let scale = if channel < 3 && crate::color_picker::hdr::is_hdr_target_in(state, app) {
             c[0].max(c[1]).max(c[2]).max(1.0)
         } else {
             1.0
         };
-        c[channel] = t * scale;
+        c[channel] = if channel == 3 { t.clamp(0.0, 1.0) } else { t * scale };
         if !crate::color_picker::apply_selection(app, state, c, crate::color_picker::only_channel(channel)) { apply_color(app, state, c); }
         return true;
     }
@@ -144,6 +145,7 @@ pub fn handle_inspector_command(
     renderer: Option<&mut SceneRenderer>,
 ) -> bool {
     let mut renderer = renderer;
+    if crate::inspector_pro::actions::command(name, state, app) { return true; }
     if crate::inspector_2d::sprite_browser::texture_command(state, app, name, renderer.as_deref_mut()) { return true; }
     if components::paste_as_new::command(name, state, app) { return true; }
     if crate::inspector_environment_3d::command(name, state, app) { return true; }
@@ -427,8 +429,13 @@ pub fn handle_inspector_command(
         }
     }
     if name.starts_with("LightType_") { multi_components::change_light(name, state, app); return true; }
+    if field_ops::handle_multi_command(name, state, app) { return true; }
     if state.context_comp == Some(CompKind::NavSurface3D) && matches!(name, "CompCtx_Reset" | "CompCtx_Remove") {
-        if let Some(current) = app.world.get::<me_scene::NavMeshSurface3D>(e) {
+        if multiple {
+            state.status_message = "Multi-object editing not supported for NavMesh Surface 3D.".into();
+            return true;
+        }
+        if state.inspected_entity() == Some(e) && let Some(current) = app.world.get::<me_scene::NavMeshSurface3D>(e) {
             let (surface, label) = if name == "CompCtx_Remove" {
                 (None, "Remove NavMesh Surface 3D")
             } else {
@@ -441,6 +448,9 @@ pub fn handle_inspector_command(
         }
         return true;
     }
+    if !multiple && let Some(kind) = state.context_comp
+        && crate::inspector_pro::extended_menu::context_action(name, state, app, e, kind)
+    { return true; }
     if !multiple && components::context(state, app, e, name) { return true; }
     if !multiple && name == "CamActiveToggle" && !camera::editable(state, app, e) { return true; }
     if !multiple && (mesh_renderer::command(state, app, e, name) || material::command(state, app, e, name)) { return true; }
@@ -623,16 +633,11 @@ pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {
     let _ = state.commit_tx(app, batch);
 }
 
-fn transform_number(app: &App, entity: me_ecs::Entity, field: &str) -> Option<f32> {
-    let transform = app.world.get::<LocalTransform>(entity)?;
+fn transform_number(app: &App, entity: me_ecs::Entity, field: &str, world_space: bool) -> Option<f32> {
     let (kind, axis) = field.split_once('_')?;
+    let row = match kind { "Pos" => 0, "Rot" => 1, "Scale" => 2, _ => return None };
     let axis = match axis { "X" => 0, "Y" => 1, "Z" => 2, _ => return None };
-    match kind {
-        "Pos" => Some(transform.translation[axis]),
-        "Rot" => Some(crate::state::quat_to_euler_deg(transform.rotation)[axis]),
-        "Scale" => Some(transform.scale[axis]),
-        _ => None,
-    }
+    transforms::common_in_space_for(&[entity], app, world_space)?[row][axis]
 }
 
 pub(crate) fn begin_transform_edit(state: &mut EditorState, app: &App, field: &str) {
@@ -641,7 +646,7 @@ pub(crate) fn begin_transform_edit(state: &mut EditorState, app: &App, field: &s
         state.status_message = "Nested placement is locked in the scene".into();
         return;
     }
-    let Some(value) = transform_number(app, entity, field) else { return; };
+    let Some(value) = transform_number(app, entity, field, state.inspector_pro.transform_world_space) else { return; };
     state.transform_number_owner = Some(entity);
     crate::name_edit::begin_number(state, field, crate::insp_widgets::fmt_num(value), false);
 }
@@ -654,6 +659,12 @@ pub(crate) fn begin_number_edit(state: &mut EditorState, app: &App, field: &str)
     let draft = if let Some(axis) = transforms::Axis::parse(field) {
         state.transform_number_owner = state.inspected_entity();
         axis.draft(state, app)
+    } else if field == "MultiSortingGroupOrder_Val" {
+        if state.inspected_entities().is_empty() || state.is_playing
+            || state.inspected_entities().iter().any(|&e| app.world.get::<me_render::SortingGroup>(e).is_none())
+        { return; }
+        header::common(state, app, |a, e| a.world.get::<me_render::SortingGroup>(e).map(|g| g.order_in_layer)).flatten()
+            .map_or_else(|| Some(transforms::MIXED.into()), |v| Some(v.to_string()))
     } else if let Some(param) = animator::number(field) { param.read(state, app) }
         else if let Some(number) = physics::Number::parse(field) { number.draft(state, app) }
         else { fields::draft(state, app, field) };
@@ -665,30 +676,49 @@ pub(crate) fn finite_number(input: &str) -> Option<f32> {
     input.trim().parse::<f32>().ok().filter(|value| value.is_finite())
 }
 
-#[derive(Clone, Copy)]
-enum NumberEdit { Set(f32), Add(f32), Multiply(f32), Divide(f32) }
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum NumberEdit { Set(f32), Add(f32), Multiply(f32), Divide(f32), Expr(String) }
 
 impl NumberEdit {
-    fn parse(input: &str) -> Option<Self> {
-        let Some((operator, operand)) = input.trim().split_once('=') else { return finite_number(input).map(Self::Set); };
-        let value = finite_number(operand)?;
-        match operator {
-            "+" => Some(Self::Add(value)),
-            "-" => Some(Self::Add(-value)),
-            "*" => Some(Self::Multiply(value)),
-            "/" if value != 0.0 => Some(Self::Divide(value)),
-            _ => None,
+    pub(crate) fn parse(input: &str) -> Option<Self> {
+        let trimmed = input.trim();
+        if trimmed.is_empty() { return None; }
+        if let Some((operator, operand)) = trimmed.split_once('=') {
+            if let Some(value) = finite_number(operand) {
+                return match operator.trim() {
+                    "+" => Some(Self::Add(value)),
+                    "-" => Some(Self::Add(-value)),
+                    "*" => Some(Self::Multiply(value)),
+                    "/" if value != 0.0 => Some(Self::Divide(value)),
+                    _ => None,
+                };
+            }
+            return crate::inspector_pro::expr::is_valid_expr(trimmed).then(|| Self::Expr(trimmed.to_owned()));
         }
+        if let Some(value) = finite_number(trimmed) {
+            return Some(Self::Set(value));
+        }
+        crate::inspector_pro::expr::is_valid_expr(trimmed).then(|| Self::Expr(trimmed.to_owned()))
     }
 
-    fn resolve(self, current: f32) -> Option<f32> {
+    pub(crate) fn resolve_for(&self, current: f32, index: usize, count: usize, seed: u64) -> Option<f32> {
         let next = match self {
-            Self::Set(v) => v,
-            Self::Add(v) => current + v,
-            Self::Multiply(v) => current * v,
-            Self::Divide(v) => current / v,
+            Self::Set(v) => *v,
+            Self::Add(v) => current + *v,
+            Self::Multiply(v) => current * *v,
+            Self::Divide(v) => if *v == 0.0 { return None; } else { current / *v },
+            Self::Expr(expr) => {
+                return crate::inspector_pro::expr::eval_expr(
+                    expr,
+                    crate::inspector_pro::expr::EvalContext { current, index, count, seed },
+                );
+            }
         };
         next.is_finite().then_some(next)
+    }
+
+    pub(crate) fn resolve(&self, current: f32) -> Option<f32> {
+        self.resolve_for(current, 0, 1, 0)
     }
 }
 
@@ -701,18 +731,32 @@ pub(crate) fn valid_number(field: &str, state: &EditorState) -> bool {
     if crate::timeline_curves::is_number_field(field) { return crate::timeline_curves::valid_number(field, input); }
     if crate::lighting_panel::probe::is_field(field) { return crate::lighting_panel::probe::valid_field(field, input); }
     if light3d::shadow_number(field).is_some() {
-        return state.canvas_replace_draft && input == light3d::SHADOW_DEFAULT_TEXT || finite_number(input).is_some();
+        return state.canvas_replace_draft && input == light3d::SHADOW_DEFAULT_TEXT || NumberEdit::parse(input).is_some();
     }
     if input == transforms::MIXED && state.canvas_replace_draft { return true; }
     if input.contains('=') {
         return (transforms::Axis::parse(field).is_some() || physics::Number::parse(field).is_some() || fields::supports(field))
             && NumberEdit::parse(input).is_some();
     }
-    if field == "Slider_MultiMaskCutoff_Val" { return crate::inspector_2d::inspector_ui_mask_actions::parse_cutoff(input).is_some(); }
-    if let Some(number) = physics::Number::parse(field) { return number.validate(input).is_ok(); }
-    if fields::whole_number(field) { return crate::state::audio::actions::parse_number("AudioEdit_Priority", input).is_some() && finite_number(input).is_some(); }
-    if matches!(animator::number(field), Some(animator::Number::Int(_))) { input.trim().parse::<i32>().is_ok() }
-    else { finite_number(input).is_some() }
+    let is_plain = finite_number(input).is_some();
+    let is_expr = !is_plain && crate::inspector_pro::expr::is_valid_expr(input);
+    if field == "Slider_MultiMaskCutoff_Val" {
+        return crate::inspector_2d::inspector_ui_mask_actions::parse_cutoff(input).is_some() || is_expr;
+    }
+    if let Some(number) = physics::Number::parse(field) {
+        return number.validate(input).is_ok() || is_expr;
+    }
+    if fields::whole_number(field) {
+        return if is_plain {
+            crate::state::audio::actions::parse_number("AudioEdit_Priority", input).is_some()
+        } else {
+            is_expr
+        };
+    }
+    if matches!(animator::number(field), Some(animator::Number::Int(_))) {
+        return input.trim().parse::<i32>().is_ok() || is_expr;
+    }
+    is_plain || is_expr
 }
 
 pub(crate) fn scaled_axes(scale: [f32; 3], axis: usize, value: f32, linked: bool) -> [f32; 3] {
@@ -720,8 +764,21 @@ pub(crate) fn scaled_axes(scale: [f32; 3], axis: usize, value: f32, linked: bool
     crate::controls_ctx::edit_scale_axis(scale, axis, value, linked && scale[axis] != 0.0).unwrap_or(scale)
 }
 
+pub(crate) fn clear_stale_number_draft(state: &mut EditorState) {
+    if state.focused_input == FocusedInput::None && state.numeric_field.is_some() {
+        state.numeric_field = None;
+        state.numeric_draft.clear();
+        state.canvas_replace_draft = false;
+        state.ime_preedit.clear();
+        state.transform_number_owner = None;
+    }
+}
+
 pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
-    if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_number_field(field) && !valid_number(field, state)) { return; }
+    if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_number_field(field) && !valid_number(field, state)) {
+        state.status_message = format!("Invalid numeric expression: '{}'", state.numeric_draft.trim());
+        return;
+    }
     crate::name_edit::clear(state);
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
@@ -729,7 +786,9 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
     if crate::timeline_curves::commit_number(state, app, &field) { return; }
     if crate::lighting_panel::probe::commit_field(state, &field) { return; }
     if let Some(field) = light3d::shadow_number(&field) {
-        if let Some(value) = finite_number(&state.numeric_draft) { light3d::set_shadow_number(state, app, field, value); }
+        if let Some(value) = NumberEdit::parse(&state.numeric_draft).and_then(|e| e.resolve(0.0)) {
+            light3d::set_shadow_number(state, app, field, value);
+        }
         return;
     }
     let value = NumberEdit::parse(&state.numeric_draft);
@@ -739,6 +798,10 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
     }
     if let Some(param) = animator::number(&field) { param.commit(state, app); return; }
     let Some(val) = value else { return };
+    if field == "MultiSortingGroupOrder_Val" {
+        field_ops::apply_multi_sorting_group_order(state, app, &val);
+        return;
+    }
     if let Some(number) = physics::Number::parse(&field) { number.commit(state, app, val); return; }
     if let Some(axis) = transforms::Axis::parse(&field) {
         if state.inspected_entities().len() == 1
@@ -748,7 +811,7 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
             return;
         }
         state.transform_number_owner = None;
-        axis.apply(state, app, val);
+        axis.apply(state, app, &val);
     } else {
         fields::apply_number(state, app, &field, val, false);
     }
