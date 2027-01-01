@@ -302,6 +302,9 @@ pub(crate) fn spawn_record_with_id(
     if let Some(obstacle) = rec.navmesh_obstacle_3d { cmd.insert(obstacle); }
     if let Some(decal) = &rec.decal_projector { cmd.insert(super::decals::normalized(decal)); }
     if let Some(probe) = rec.reflection_probe { cmd.insert(probe.normalized()); }
+    if let Some(water) = rec.water_surface_3d { cmd.insert(water); }
+    if let Some(sway) = rec.foliage_sway_3d { cmd.insert(sway); }
+    if let Some(foliage) = &rec.instanced_foliage_3d { cmd.insert(foliage.clone()); }
     if let Some(mask) = rec.render_target_layers_3d { cmd.insert(mask); }
     if let Some(volume) = rec.post_process_volume_3d { cmd.insert(me_render::PostProcessVolume3D::from(volume)); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }

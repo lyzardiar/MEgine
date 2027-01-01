@@ -10,8 +10,8 @@ use crate::format::*;
 use crate::mesh_textures::MeshTextureRefsV93;
 
 archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91]
-    SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
-    [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D,
+    [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV89, SceneV89,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>,
     navmesh_link_3d: Option<crate::NavMeshLink3D>,
@@ -52,7 +52,7 @@ fn physics_material_mscene89_keeps_inline_bits_mesh_and_audio_tracking() {
                 name: "inline".into(),
                 collider_2d: Some(Collider2D {
                     friction: 0.75, restitution: 0.1, material, ..Default::default()
-                }),
+                }.into()),
                 tilemap_collider_2d: Some(SerializedTilemapCollider2D {
                     friction: 0.375, restitution: -0.0, material, ..Default::default()
                 }),

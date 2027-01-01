@@ -40,6 +40,7 @@ mod ragdoll_3d;
 mod decals;
 mod reflection_probes;
 mod post_process_volume;
+mod wave8_transaction;
 #[path = "trail_2d_transaction.rs"]
 mod trail_2d_transaction;
 #[path = "sprite_shape_transaction.rs"]
@@ -150,6 +151,9 @@ pub enum SceneOp {
     SetRagdoll3D { entity_bits: u64, ragdoll: Option<Box<crate::Ragdoll3D>> },
     SetDecalProjector { entity_bits: u64, decal: Option<Box<me_render::DecalProjector>> },
     SetReflectionProbe { entity_bits: u64, probe: Option<Box<me_render::ReflectionProbe3D>> },
+    SetWaterSurface3D { entity_bits: u64, water: Option<Box<me_render::WaterSurface3D>> },
+    SetFoliageSway3D { entity_bits: u64, sway: Option<Box<me_render::FoliageSway3D>> },
+    SetInstancedFoliage3D { entity_bits: u64, foliage: Option<Box<me_render::InstancedFoliage3D>> },
     SetPostProcessVolume3D { entity_bits: u64, volume: Option<Box<me_render::PostProcessVolume3D>> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
@@ -357,6 +361,9 @@ enum InverseOp {
     RestoreRagdoll3D(Entity, Option<crate::Ragdoll3D>),
     RestoreDecalProjector(Entity, Option<Box<me_render::DecalProjector>>),
     RestoreReflectionProbe(Entity, Option<Box<me_render::ReflectionProbe3D>>),
+    RestoreWaterSurface3D(Entity, Option<Box<me_render::WaterSurface3D>>),
+    RestoreFoliageSway3D(Entity, Option<Box<me_render::FoliageSway3D>>),
+    RestoreInstancedFoliage3D(Entity, Option<Box<me_render::InstancedFoliage3D>>),
     RestorePostProcessVolume3D(Entity, Option<Box<me_render::PostProcessVolume3D>>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreSpriteShape2D(Entity, Option<Box<me_render::SpriteShape2D>>),

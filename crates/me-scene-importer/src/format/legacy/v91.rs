@@ -153,10 +153,10 @@ impl From<UiText> for TextV91 {
     }
 }
 
-archive_scene!(@controls @material [physics_material::WithMaterial]
+archive_scene!(@controls @material [super::v108_types::WithMaterialV108]
     [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91]
-    SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
-    [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D,
+    [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV91, SceneV91,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>,
     navmesh_link_3d: Option<crate::NavMeshLink3D>,

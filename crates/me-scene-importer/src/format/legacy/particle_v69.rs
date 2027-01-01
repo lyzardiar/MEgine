@@ -77,6 +77,7 @@ impl From<ParticleV69> for SerializedParticleSystem2D {
             ring_buffer: Default::default(),
             prewarm: false,
             trails: None, limit_velocity: Default::default(),
+            simulation_backend: Default::default(),
         }
     }
 }

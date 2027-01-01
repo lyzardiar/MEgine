@@ -14,7 +14,7 @@ archived_scene!(NavEntityV64, NavSceneV64, UiImageBeforeGradient, SerializedAudi
     navmesh_surface_3d: Option<super::v104::NavMeshSurface3DV104>,
     nav_agent_3d: Option<super::v104::NavAgent3DV104>);
 
-archived_scene!(@collider [Collider2D] EdgeEntityV64, EdgeSceneV64, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, None,
+archived_scene!(@collider [super::v108_types::Collider2DV108] EdgeEntityV64, EdgeSceneV64, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, None,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -44,7 +44,7 @@ fn archive_migrates_both_mscene64_parent_layouts() {
     };
     let edge_scene = EdgeSceneV64 {
         schema_version: 64, name: "Edge".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
-        entities: vec![EdgeEntityV64 { stable_id: 1, collider_2d: Some(edge.clone()),
+        entities: vec![EdgeEntityV64 { stable_id: 1, collider_2d: Some(edge.clone().into()),
             line_renderer_2d: Some(line.clone()), sprite_ik_2d: Some(ik.clone()), ..Default::default() }],
     };
     let decode = |payload: &[u8]| {

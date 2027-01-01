@@ -40,6 +40,7 @@ fn authored_shape() -> SerializedSpriteShape2D {
         sorting_layer: "Terrain".into(),
         order_in_layer: -4,
         light_mode: LightMode2D::Unlit,
+        ..Default::default()
     }
 }
 

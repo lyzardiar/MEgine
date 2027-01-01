@@ -8,8 +8,10 @@ const COMPONENT: &str = "sprite_shape_2d";
 const CONTROL_POINTS: &str = "sprite_shape_2d.control_points";
 const FILL: &str = "sprite_shape_2d.fill_sprite";
 const EDGE: &str = "sprite_shape_2d.edge_sprite";
-const FIELDS: [&str; 18] = [
+const FIELDS: [&str; 23] = [
     CONTROL_POINTS, FILL, EDGE, "sprite_shape_2d.enabled", "sprite_shape_2d.spline_detail_tolerance",
+    "sprite_shape_2d.is_closed", "sprite_shape_2d.end_cap_mode", "sprite_shape_2d.end_cap_length",
+    "sprite_shape_2d.collider_sync", "sprite_shape_2d.collider_simplify_tolerance",
     "sprite_shape_2d.fill_enabled", "sprite_shape_2d.fill_color", "sprite_shape_2d.fill_pixels_per_unit_scale", "sprite_shape_2d.fill_uv_offset",
     "sprite_shape_2d.edge_enabled", "sprite_shape_2d.edge_color", "sprite_shape_2d.edge_width", "sprite_shape_2d.edge_offset",
     "sprite_shape_2d.edge_uv_mode", "sprite_shape_2d.miter_limit", "sprite_shape_2d.sorting_layer", "sprite_shape_2d.order_in_layer", "sprite_shape_2d.light_mode",
@@ -32,7 +34,10 @@ fn sprite_shape_prefab_all_keys_read_and_revert_independently() {
         ..Default::default()
     }));
     let mut edited = SpriteShape2D {
-        enabled: false, spline_detail_tolerance: 0.02, fill_enabled: false, fill_color: [0.5, 0.6, 0.7, 1.0],
+        enabled: false, spline_detail_tolerance: 0.02, is_closed: false,
+        end_cap_mode: me_base::spline_shape_2d::SplineEndCapMode2D::Square, end_cap_length: 0.4,
+        collider_sync: me_render::SpriteShapeColliderSync::Edge, collider_simplify_tolerance: 0.12,
+        fill_enabled: false, fill_color: [0.5, 0.6, 0.7, 1.0],
         fill_sprite_guid: Some(AssetGuid([3; 16])), fill_sprite_path: "missing/local-fill.png".into(), fill_sprite_slice_id: 993,
         fill_pixels_per_unit_scale: 2.0, fill_uv_offset: [0.25, 0.5], edge_enabled: false, edge_color: [0.2, 0.3, 0.4, 1.0],
         edge_sprite_guid: Some(AssetGuid([4; 16])), edge_sprite_path: "missing/local-edge.png".into(), edge_sprite_slice_id: 994,

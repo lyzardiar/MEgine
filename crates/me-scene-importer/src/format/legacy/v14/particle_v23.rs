@@ -154,6 +154,7 @@ impl<C> ParticleV23<C> {
             flipbook: old.flipbook.into(), collision: collision(old.collision),
             prewarm: false, trigger_only: false, sub_emitters: Default::default(), noise: Default::default(), ring_buffer: Default::default(),
             trails: None, limit_velocity: Default::default(),
+            simulation_backend: Default::default(),
         }
     }
 }

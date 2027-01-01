@@ -140,11 +140,11 @@ impl From<crate::SerializedNavAgent3D> for NavAgent3DV104 {
     }
 }
 
-archive_scene!(@controls @material [physics_material::WithMaterial]
+archive_scene!(@controls @material [super::v108_types::WithMaterialV108]
     @particle_3d [SerializedParticleSystem3D, SerializedDirLight]
     [SerializedUiInputField] [UiImage] [super::v107_types::UiTextV107]
-    SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
-    [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D,
+    [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV104, SceneV104,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>,
     navmesh_link_3d: Option<crate::NavMeshLink3D>,

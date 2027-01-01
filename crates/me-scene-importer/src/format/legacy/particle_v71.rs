@@ -77,6 +77,7 @@ impl From<ParticleV71> for SerializedParticleSystem2D {
             noise: old.noise,
             prewarm: false,
             trails: None, limit_velocity: Default::default(),
+            simulation_backend: Default::default(),
         }
     }
 }

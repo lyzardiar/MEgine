@@ -1,6 +1,7 @@
 //! Frozen v107 scene layout matching `MSCEN107` bit-for-bit.
 
 use super::v107_types::{DecalProjectorV107, Light2DV107, UiShadowV107, UiTextV107};
+use super::v108_types::{Collider2DV108, ParticleSystem2DV108, SpriteShape2DV108, WithMaterialV108};
 use super::v57::entity_array_reaches_root;
 use crate::format::*;
 
@@ -36,8 +37,8 @@ struct EntityV107 {
     ui_outline: Option<UiOutline>,
     ui_button: Option<SerializedUiButton>,
     rigid_body_2d: Option<RigidBody2D>,
-    #[rkyv(with = rkyv::with::Map<physics_material::WithMaterial>)]
-    collider_2d: Option<Collider2D>,
+    #[rkyv(with = rkyv::with::Map<WithMaterialV108>)]
+    collider_2d: Option<Collider2DV108>,
     #[rkyv(with = rkyv::with::Map<physics_material::WithMaterial>)]
     tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     animation_player_2d: Option<SerializedAnimationPlayer2D>,
@@ -54,7 +55,7 @@ struct EntityV107 {
     scripts_next_slot_id: Option<u32>,
     light_2d: Option<Light2DV107>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
-    particle_system_2d: Option<SerializedParticleSystem2D>,
+    particle_system_2d: Option<ParticleSystem2DV108>,
     particle_system_3d: Option<SerializedParticleSystem3D>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
@@ -73,7 +74,7 @@ struct EntityV107 {
     hinge_joint_3d: Option<SerializedHingeJoint3D>,
     audio_source: Option<SerializedAudioSource>,
     audio_listener: Option<SerializedAudioListener>,
-    sprite_shape_2d: Option<SerializedSpriteShape2D>,
+    sprite_shape_2d: Option<SpriteShape2DV108>,
     #[rkyv(with = rkyv::with::Skip)]
     snapshot_record_id: Option<u64>,
     prefab_link: Option<crate::SerializedPrefabLink>,
@@ -182,7 +183,7 @@ impl From<EntityV107> for EntityRecord {
             ui_outline: row.ui_outline,
             ui_button: row.ui_button,
             rigid_body_2d: row.rigid_body_2d,
-            collider_2d: row.collider_2d,
+            collider_2d: row.collider_2d.map(Into::into),
             tilemap_collider_2d: row.tilemap_collider_2d,
             animation_player_2d: row.animation_player_2d,
             layout_group: row.layout_group,
@@ -198,7 +199,7 @@ impl From<EntityV107> for EntityRecord {
             scripts_next_slot_id: row.scripts_next_slot_id,
             light_2d: row.light_2d.map(Into::into),
             shadow_caster_2d: row.shadow_caster_2d,
-            particle_system_2d: row.particle_system_2d,
+            particle_system_2d: row.particle_system_2d.map(Into::into),
             particle_system_3d: row.particle_system_3d,
             content_size_fitter: row.content_size_fitter,
             ui_slider: row.ui_slider,
@@ -217,7 +218,7 @@ impl From<EntityV107> for EntityRecord {
             hinge_joint_3d: row.hinge_joint_3d,
             audio_source: row.audio_source,
             audio_listener: row.audio_listener,
-            sprite_shape_2d: row.sprite_shape_2d,
+            sprite_shape_2d: row.sprite_shape_2d.map(Into::into),
             snapshot_record_id: row.snapshot_record_id,
             prefab_link: row.prefab_link,
             ui_mask: row.ui_mask,
@@ -283,6 +284,9 @@ impl From<EntityV107> for EntityRecord {
             prismatic_joint_3d: row.prismatic_joint_3d,
             configurable_joint_3d: row.configurable_joint_3d,
             reflection_probe: None,
+            water_surface_3d: None,
+            foliage_sway_3d: None,
+            instanced_foliage_3d: None,
         }
     }
 }

@@ -4,11 +4,12 @@ use super::SceneScriptHost;
 use me_ecs::World;
 use me_project::quality_settings::{
     MAX_RENDER_SCALE, MAX_SHADOW_DISTANCE, MIN_RENDER_SCALE, MIN_SHADOW_DISTANCE,
-    ProjectQualitySettings, QualityAnisotropicFiltering, QualityAntiAliasing, QualityPresetDef,
-    QualityTier,
+    ProjectQualitySettings, ProjectTransparencyMode, QualityAnisotropicFiltering,
+    QualityAntiAliasing, QualityPresetDef, QualityTier,
 };
 use me_render::{
-    AnisotropicMode, AntiAliasingMode, RenderPipelineAsset, ShadowResolution, UrpQualityTier,
+    AnisotropicMode, AntiAliasingMode, ExtractedScene, RenderPipelineAsset, SceneEnvironment,
+    ShadowResolution, TransparencyMode, UrpQualityTier,
 };
 
 fn to_urp_tier(tier: QualityTier) -> UrpQualityTier {
@@ -61,6 +62,13 @@ fn from_aniso(mode: AnisotropicMode) -> QualityAnisotropicFiltering {
     }
 }
 
+fn to_transparency_mode(mode: ProjectTransparencyMode) -> TransparencyMode {
+    match mode {
+        ProjectTransparencyMode::SortedAlpha => TransparencyMode::SortedAlpha,
+        ProjectTransparencyMode::WeightedBlendedOit => TransparencyMode::WeightedBlendedOit,
+    }
+}
+
 fn to_shadow_resolution(resolution: u32) -> ShadowResolution {
     match resolution {
         1024 => ShadowResolution::Res1024,
@@ -81,6 +89,14 @@ impl SceneScriptHost {
         next.hdr_enabled = preset.hdr_enabled;
         next.anisotropic_filtering = to_aniso(preset.anisotropic_filtering);
         *pipeline = next;
+    }
+
+    /// Apply a `QualityPresetDef`'s environment-facing overrides onto `SceneEnvironment`.
+    pub fn apply_quality_preset_to_environment(
+        environment: &mut SceneEnvironment,
+        preset: &QualityPresetDef,
+    ) {
+        environment.transparency_mode = to_transparency_mode(preset.transparency_mode);
     }
 
     /// Construct a `RenderPipelineAsset` directly from a `QualityPresetDef`.
@@ -117,6 +133,7 @@ impl SceneScriptHost {
             bloom_enabled: existing.bloom_enabled,
             hdr_enabled: pipeline.hdr_enabled,
             anisotropic_filtering: from_aniso(pipeline.anisotropic_filtering),
+            transparency_mode: existing.transparency_mode,
         }
     }
 }
@@ -144,18 +161,26 @@ pub(super) fn prepare(world: &mut World, project: &std::path::Path) {
     {
         settings.active_level = index;
     }
-    if has_file
-        && let Some(mut pipeline) = world.get_resource_mut::<RenderPipelineAsset>()
-    {
-        SceneScriptHost::apply_quality_preset(&mut pipeline, settings.active_preset());
+    if has_file {
+        let preset = settings.active_preset();
+        if let Some(mut pipeline) = world.get_resource_mut::<RenderPipelineAsset>() {
+            SceneScriptHost::apply_quality_preset(&mut pipeline, preset);
+        }
+        if let Some(mut extracted) = world.get_resource_mut::<ExtractedScene>() {
+            SceneScriptHost::apply_quality_preset_to_environment(&mut extracted.env, preset);
+        }
     }
     world.insert_resource(QualityRuntime(settings));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn apply_level(world: &mut World, settings: &ProjectQualitySettings) {
+    let preset = settings.active_preset();
     if let Some(mut pipeline) = world.get_resource_mut::<RenderPipelineAsset>() {
-        SceneScriptHost::apply_quality_preset(&mut pipeline, settings.active_preset());
+        SceneScriptHost::apply_quality_preset(&mut pipeline, preset);
+    }
+    if let Some(mut extracted) = world.get_resource_mut::<ExtractedScene>() {
+        SceneScriptHost::apply_quality_preset_to_environment(&mut extracted.env, preset);
     }
 }
 

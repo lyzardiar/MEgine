@@ -200,10 +200,10 @@ macro_rules! archive_v94_layout {
     ($version:literal, $entity:ident, $scene:ident, $archive:ty, $decode:ident, $preview:ident, $animator:ty $(, $particle_3d:ty, $skipped:ident: $skipped_ty:ty $(, $dir_light:ty)?)?
         $(=> [$material_extra:ident: $material_extra_ty:ty])?
         $(; [$($extra:ident: $extra_ty:ty),+] $row:ident, $visible:ident => $extra_mesh:expr)?) => {
-        archive_scene!(@controls @material [physics_material::WithMaterial] $(@particle_3d [$particle_3d $(, $dir_light)?])?
+        archive_scene!(@controls @material [super::v108_types::WithMaterialV108] $(@particle_3d [$particle_3d $(, $dir_light)?])?
             [SerializedUiInputField] [UiImage] [super::v107_types::UiTextV107]
-            SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
-            [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+            SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D,
+            [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
             [spot_light: Option<me_render::SpotLight>,], $entity, $scene,
             buoyancy_effector_2d: Option<BuoyancyEffector2D>,
             navmesh_link_3d: Option<crate::NavMeshLink3D>,

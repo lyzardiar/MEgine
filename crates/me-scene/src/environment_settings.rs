@@ -33,6 +33,28 @@ pub fn project_scene_environment(cfg: &ProjectEnvironmentSettings) -> SceneEnvir
         roundness: v.roundness,
         color: v.color,
     }.validated());
+    let procedural_sky = me_render::ProceduralSkySettings {
+        enabled: cfg.procedural_sky.enabled,
+        zenith_color: cfg.procedural_sky.zenith_color,
+        horizon_color: cfg.procedural_sky.horizon_color,
+        ground_color: cfg.procedural_sky.ground_color,
+        rayleigh_strength: cfg.procedural_sky.rayleigh_strength,
+        mie_strength: cfg.procedural_sky.mie_strength,
+        mie_anisotropy: cfg.procedural_sky.mie_anisotropy,
+        sun_disc_size_deg: cfg.procedural_sky.sun_disc_size_deg,
+        sun_disc_intensity: cfg.procedural_sky.sun_disc_intensity,
+        exposure: cfg.procedural_sky.exposure,
+    };
+    let foliage_wind = me_render::FoliageWindSettings {
+        direction_xz: cfg.foliage_wind.direction_xz,
+        speed: cfg.foliage_wind.speed,
+        gust_strength: cfg.foliage_wind.gust_strength,
+        turbulence: cfg.foliage_wind.turbulence,
+    };
+    let transparency_mode = match cfg.transparency_mode {
+        me_project::quality_settings::ProjectTransparencyMode::SortedAlpha => me_render::TransparencyMode::SortedAlpha,
+        me_project::quality_settings::ProjectTransparencyMode::WeightedBlendedOit => me_render::TransparencyMode::WeightedBlendedOit,
+    };
     SceneEnvironment {
         ambient_intensity: cfg.ambient_intensity,
         ibl_intensity: cfg.ibl_intensity,
@@ -52,6 +74,9 @@ pub fn project_scene_environment(cfg: &ProjectEnvironmentSettings) -> SceneEnvir
         motion_blur,
         color_grading,
         vignette,
+        procedural_sky,
+        foliage_wind,
+        transparency_mode,
         ..Default::default()
     }
 }

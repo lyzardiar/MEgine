@@ -56,7 +56,7 @@ macro_rules! archive_scene {
         archive_scene!(@controls [super::input_field_v84::InputFieldV84] $($layout)*);
     };
     (@controls $(@material [$material:ty])? $(@particle_3d [$particle_3d:ty $(, $dir_light:ty)?])? [$input:ty] [$image:ty] [$text:ty] $sprite:ty, $particle:ty, $camera:ty, [$($before_snapshot:tt)*], $([$($after_point:tt)*],)? $entity:ident, $scene:ident $(, $(#[$extra_attr:meta])* $extra:ident: $ty:ty)*) => {
-        archived_scene!(@with_input [$input] [$text] [$camera] [$sprite] [Collider2D $(, $material)?] [$particle $(, $particle_3d $(, $dir_light)?)?]
+        archived_scene!(@with_input [$input] [$text] [$camera] [$sprite] [super::v108_types::Collider2DV108 $(, $material)?] [$particle $(, $particle_3d $(, $dir_light)?)?]
             [$($before_snapshot)*] $([$($after_point)*])? $entity, $scene, $image, SerializedAudioListener,
             row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
             camera_target_texture: Option<crate::CameraTargetTexture>,
@@ -80,53 +80,53 @@ macro_rules! archive_scene {
 
 pub(super) use archive_scene;
 
-archive_scene!(LegacySpriteRenderer, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV73, SceneV73);
+archive_scene!(LegacySpriteRenderer, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], EntityV73, SceneV73);
 archive_scene!(LegacySpriteRenderer, TrailParticle, CameraFollowV72, [], TrailEntityV73, TrailSceneV73);
-archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV74, SceneV74);
-archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], NavEntityV75, NavSceneV75,
+archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], EntityV74, SceneV74);
+archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], NavEntityV75, NavSceneV75,
     navmesh_link_3d: Option<crate::NavMeshLink3D>);
-archive_scene!(SpriteRendererV74, TrailParticle, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailEntityV75, TrailSceneV75);
-archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV76, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], CameraEntityV76, CameraSceneV76,
+archive_scene!(SpriteRendererV74, TrailParticle, CameraFollowV72, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], TrailEntityV75, TrailSceneV75);
+archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV76, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], CameraEntityV76, CameraSceneV76,
     navmesh_link_3d: Option<crate::NavMeshLink3D>);
-archive_scene!(SpriteRendererV74, TrailParticle, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailEntityV76, TrailSceneV76,
+archive_scene!(SpriteRendererV74, TrailParticle, CameraFollowV72, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], TrailEntityV76, TrailSceneV76,
     navmesh_link_3d: Option<crate::NavMeshLink3D>);
 
-archive_scene!(LegacySpriteRenderer, LimitParticle, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], LimitEntityV74, LimitSceneV74);
-archive_scene!(SpriteRendererV74, LimitParticle, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], LimitEntityV75, LimitSceneV75);
-archive_scene!(SpriteRendererV74, TrailParticle, CameraFollowV76, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailEntityV77, TrailSceneV77,
+archive_scene!(LegacySpriteRenderer, LimitParticle, CameraFollowV72, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], LimitEntityV74, LimitSceneV74);
+archive_scene!(SpriteRendererV74, LimitParticle, CameraFollowV72, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], LimitEntityV75, LimitSceneV75);
+archive_scene!(SpriteRendererV74, TrailParticle, CameraFollowV76, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], TrailEntityV77, TrailSceneV77,
     navmesh_link_3d: Option<crate::NavMeshLink3D>);
-archive_scene!(SpriteRendererV74, LimitParticle, CameraFollowV76, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], LimitEntityV77, LimitSceneV77,
+archive_scene!(SpriteRendererV74, LimitParticle, CameraFollowV76, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], LimitEntityV77, LimitSceneV77,
     navmesh_link_3d: Option<crate::NavMeshLink3D>);
 
 archive_scene!(LegacySpriteRenderer, ParticleV72, CameraFollowV72, [], BuoyancyEntityV73, BuoyancySceneV73,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>);
-archive_scene!(LegacySpriteRenderer, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], BuoyancyEntityV74, BuoyancySceneV74,
+archive_scene!(LegacySpriteRenderer, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], BuoyancyEntityV74, BuoyancySceneV74,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>);
-archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], BuoyancyEntityV75, BuoyancySceneV75,
+archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], BuoyancyEntityV75, BuoyancySceneV75,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>);
-archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], BuoyancyEntityV76, BuoyancySceneV76,
+archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], BuoyancyEntityV76, BuoyancySceneV76,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>);
-archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV76, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], BuoyancyEntityV77, BuoyancySceneV77,
+archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV76, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], BuoyancyEntityV77, BuoyancySceneV77,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>);
 
-archive_scene!(SpriteRendererV74, LimitParticle, CameraFollowV76, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], BuoyancyEntityV78, BuoyancySceneV78,
+archive_scene!(SpriteRendererV74, LimitParticle, CameraFollowV76, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], BuoyancyEntityV78, BuoyancySceneV78,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>);
-archive_scene!(SpriteRendererV74, TrailLimitParticle, CameraFollowV76, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailLimitEntityV78, TrailLimitSceneV78,
+archive_scene!(SpriteRendererV74, TrailLimitParticle, CameraFollowV76, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], TrailLimitEntityV78, TrailLimitSceneV78,
     navmesh_link_3d: Option<crate::NavMeshLink3D>);
 
-archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV79, SceneV79,
+archive_scene!(SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], EntityV79, SceneV79,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>);
 
 // The spot-light merge inserted an inline field without changing the v80 magic.
 // Keep both layouts and validate the entity array boundary before accepting either.
-archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV80, SceneV80,
+archive_scene!(SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,], EntityV80, SceneV80,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>);
-archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], SpotEntityV80, SpotSceneV80,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>);
 
 // V81 retained the spot layout and appended these three fields after the skipped repair copy.
-archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV81, SceneV81,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayerV103>, animator_controller: Option<SerializedAnimatorControllerV98>,
@@ -139,7 +139,7 @@ pub(in crate::format) fn decode_bin_v81(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE81 entity layout".into()))
 }
 
-archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV82, SceneV82,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayerV103>, animator_controller: Option<SerializedAnimatorControllerV98>,
@@ -152,7 +152,7 @@ pub(in crate::format) fn decode_bin_v82(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE82 entity layout".into()))
 }
 
-archive_scene!(@graphics [ImageV91] [super::v33::TextV83] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(@graphics [ImageV91] [super::v33::TextV83] SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV83, SceneV83,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayerV103>, animator_controller: Option<SerializedAnimatorControllerV98>,
@@ -165,7 +165,7 @@ pub(in crate::format) fn decode_bin_v83(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE83 entity layout".into()))
 }
 
-archive_scene!(@graphics [ImageV91] [super::v33::TextV85] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(@graphics [ImageV91] [super::v33::TextV85] SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV84, SceneV84,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayerV103>, animator_controller: Option<SerializedAnimatorControllerV98>,
@@ -178,7 +178,7 @@ pub(in crate::format) fn decode_bin_v84(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE84 entity layout".into()))
 }
 
-archive_scene!(@controls [super::input_field_v84::InputFieldV86] [ImageV91] [super::v33::TextV85] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(@controls [super::input_field_v84::InputFieldV86] [ImageV91] [super::v33::TextV85] SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV85, SceneV85,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayerV103>, animator_controller: Option<SerializedAnimatorControllerV98>,
@@ -191,7 +191,7 @@ pub(in crate::format) fn decode_bin_v85(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE85 entity layout".into()))
 }
 
-archive_scene!(@controls [super::input_field_v84::InputFieldV86] [ImageV91] [TextV91] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(@controls [super::input_field_v84::InputFieldV86] [ImageV91] [TextV91] SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV86, SceneV86,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayerV103>, animator_controller: Option<SerializedAnimatorControllerV98>,
@@ -204,7 +204,7 @@ pub(in crate::format) fn decode_bin_v86(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE86 entity layout".into()))
 }
 
-archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91] SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV87, SceneV87,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayerV103>, animator_controller: Option<SerializedAnimatorControllerV98>,
@@ -217,7 +217,7 @@ pub(in crate::format) fn decode_bin_v87(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE87 entity layout".into()))
 }
 
-archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91] SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D, [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV88, SceneV88,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayerV103>, animator_controller: Option<SerializedAnimatorControllerV98>,
@@ -591,7 +591,7 @@ pub(in crate::format) fn encode_particle_limit_legacy_fixture(scene: SceneAsset)
     let entities = scene.entities.into_iter().map(|row| EntityV73 {
         stable_id: row.stable_id, name: row.name, tag: row.tag, active: row.active, parent_id: row.parent_id, sibling_index: row.sibling_index,
         translation: row.translation, rotation: row.rotation, scale: row.scale, particle_system_2d: row.particle_system_2d.map(Into::into),
-        sprite_shape_2d: row.sprite_shape_2d, relative_joint_2d: row.relative_joint_2d, constant_force_2d: row.constant_force_2d, ..Default::default()
+        sprite_shape_2d: row.sprite_shape_2d.map(Into::into), relative_joint_2d: row.relative_joint_2d, constant_force_2d: row.constant_force_2d, ..Default::default()
     }).collect();
     let old = SceneV73 { schema_version: 73, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         audio_startup_snapshot: scene.audio_startup_snapshot, entities };
@@ -709,11 +709,11 @@ fn sprite_adaptive_archive_migrates_v73_and_v74_with_sprite_shape() {
     let shape = SerializedSpriteShape2D { edge_sprite_path: "Sprites/Edge.png".into(), edge_sprite_slice_id: 15, ..Default::default() };
     let particle = SerializedParticleSystem2D { prewarm: true, ..Default::default() };
     let old = SceneV73 { schema_version: 73, entities: vec![
-        EntityV73 { stable_id: 1, sprite: Some(sprite.clone().into()), sprite_shape_2d: Some(shape.clone()), particle_system_2d: Some(particle.clone().into()), ..Default::default() },
+        EntityV73 { stable_id: 1, sprite: Some(sprite.clone().into()), sprite_shape_2d: Some(shape.clone().into()), particle_system_2d: Some(particle.clone().into()), ..Default::default() },
         EntityV73 { stable_id: 2, parent_id: Some(1), ..Default::default() },
     ], ..Default::default() };
     let current = SceneV74 { schema_version: 74, entities: vec![
-        EntityV74 { stable_id: 1, sprite: Some(adaptive.clone().into()), sprite_shape_2d: Some(shape.clone()), particle_system_2d: Some(particle.clone().into()), ..Default::default() },
+        EntityV74 { stable_id: 1, sprite: Some(adaptive.clone().into()), sprite_shape_2d: Some(shape.clone().into()), particle_system_2d: Some(particle.clone().into()), ..Default::default() },
         EntityV74 { stable_id: 2, parent_id: Some(1), ..Default::default() },
     ], ..Default::default() };
     let old_bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap();
@@ -846,10 +846,10 @@ fn buoyancy_effector_archive_tests_migrate_both_v74_layouts() {
         tile_mode: me_base::SpriteTileMode::Adaptive, adaptive_threshold: 0.25, ..Default::default() };
     let particle = SerializedParticleSystem2D { prewarm: true, ..Default::default() };
     let old = BuoyancySceneV74 { schema_version: 74, entities: vec![BuoyancyEntityV74 {
-        stable_id: 1, sprite_shape_2d: Some(shape.clone()), buoyancy_effector_2d: Some(buoyancy), ..Default::default()
+        stable_id: 1, sprite_shape_2d: Some(shape.clone().into()), buoyancy_effector_2d: Some(buoyancy), ..Default::default()
     }], ..Default::default() };
     let adaptive = SceneV74 { schema_version: 74, entities: vec![EntityV74 {
-        stable_id: 2, sprite_shape_2d: Some(shape.clone()), sprite: Some(sprite.clone().into()), particle_system_2d: Some(particle.clone().into()), ..Default::default()
+        stable_id: 2, sprite_shape_2d: Some(shape.clone().into()), sprite: Some(sprite.clone().into()), particle_system_2d: Some(particle.clone().into()), ..Default::default()
     }], ..Default::default() };
     let decode = |payload: &[u8]| {
         let mut bytes = b"MSCENE74".to_vec();

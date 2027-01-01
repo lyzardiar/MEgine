@@ -10,7 +10,7 @@ use super::{
     particle_2d_transaction, particle_3d, physics_3d_transaction, physics_material_2d,
     post_process_volume, prefab_transaction, ragdoll_3d, script_transaction, sorting_group_transaction, spot_light,
     sprite_ik_transaction, sprite_shape_transaction, sprite_skin_2d_transaction,
-    tilemap_transaction, trail_2d_transaction,
+    tilemap_transaction, trail_2d_transaction, wave8_transaction,
 };
 use bevy_ecs::prelude::*;
 
@@ -135,6 +135,9 @@ pub(super) fn apply_single_op(
         SceneOp::SetRagdoll3D { entity_bits, ragdoll } => ragdoll_3d::apply(world, *entity_bits, ragdoll.as_deref()),
         SceneOp::SetDecalProjector { entity_bits, decal } => decals::apply(world, *entity_bits, decal.as_deref()),
         SceneOp::SetReflectionProbe { entity_bits, probe } => reflection_probes::apply(world, *entity_bits, probe.as_deref()),
+        SceneOp::SetWaterSurface3D { entity_bits, water } => wave8_transaction::apply_water(world, *entity_bits, water.as_deref()),
+        SceneOp::SetFoliageSway3D { entity_bits, sway } => wave8_transaction::apply_foliage_sway(world, *entity_bits, sway.as_deref()),
+        SceneOp::SetInstancedFoliage3D { entity_bits, foliage } => wave8_transaction::apply_instanced_foliage(world, *entity_bits, foliage.as_deref()),
         SceneOp::SetPostProcessVolume3D { entity_bits, volume } => post_process_volume::apply(world, *entity_bits, volume.as_deref()),
         SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SpawnSpriteShape2D { local, sibling_index } => Ok(sprite_shape_transaction::spawn(world, *local, *sibling_index, spawned)),

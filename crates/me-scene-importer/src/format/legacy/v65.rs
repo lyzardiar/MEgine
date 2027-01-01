@@ -2,7 +2,7 @@
 use super::{UiImageBeforeGradient, v57::{archived_scene, entity_array_reaches_root}, v62::decode_scene_layout};
 use crate::format::*;
 
-archived_scene!(@collider [Collider2D] EntityV65, SceneV65, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
+archived_scene!(@collider [super::v108_types::Collider2DV108] EntityV65, SceneV65, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -12,7 +12,7 @@ archived_scene!(@collider [Collider2D] EntityV65, SceneV65, UiImageBeforeGradien
     navmesh_surface_3d: Option<super::v104::NavMeshSurface3DV104>,
     nav_agent_3d: Option<super::v104::NavAgent3DV104>);
 
-archived_scene!(@collider [Collider2D] GradientEntityV66, GradientSceneV66, super::image_v82::ImageV82, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
+archived_scene!(@collider [super::v108_types::Collider2DV108] GradientEntityV66, GradientSceneV66, super::image_v82::ImageV82, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -22,7 +22,7 @@ archived_scene!(@collider [Collider2D] GradientEntityV66, GradientSceneV66, supe
     navmesh_surface_3d: Option<super::v104::NavMeshSurface3DV104>,
     nav_agent_3d: Option<super::v104::NavAgent3DV104>);
 
-archived_scene!(@collider [Collider2D] EventEntityV66, EventSceneV66, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
+archived_scene!(@collider [super::v108_types::Collider2DV108] EventEntityV66, EventSceneV66, UiImageBeforeGradient, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -78,7 +78,7 @@ fn canvas_event_trigger_reads_frozen_mscene65_layout() {
     let agent = crate::NavAgent3D { speed: 4.5, ..Default::default() };
     let old = SceneV65 {
         schema_version: 65, name: "Before EventTrigger".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
-        entities: vec![EntityV65 { stable_id: 23, collider_2d: Some(edge.clone()), ..Default::default() },
+        entities: vec![EntityV65 { stable_id: 23, collider_2d: Some(edge.clone().into()), ..Default::default() },
             EntityV65 { stable_id: 27, nav_agent_3d: Some(agent.clone().into()), ..Default::default() }],
     };
     let mut bytes = b"MSCENE65".to_vec();

@@ -11,10 +11,10 @@ use crate::mesh_textures::MeshTextureRefsV93;
 
 // MSCENE90 stores a GUID next to each archived 2D collider. Applying this
 // adapter to any earlier layout would change the offsets of subsequent fields.
-archive_scene!(@controls @material [physics_material::WithMaterial]
+archive_scene!(@controls @material [super::v108_types::WithMaterialV108]
     [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91]
-    SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
-    [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    SerializedSpriteRenderer, super::v108_types::ParticleSystem2DV108, SerializedCameraFollow2D,
+    [sprite_shape_2d: Option<super::v108_types::SpriteShape2DV108>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV90, SceneV90,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>,
     navmesh_link_3d: Option<crate::NavMeshLink3D>,
@@ -76,7 +76,7 @@ fn canvas_renderer_mscene90_preserves_materials_and_omits_implicit_settings() {
                 collider_2d: Some(Collider2D {
                     material,
                     ..Default::default()
-                }),
+                }.into()),
                 tilemap_collider_2d: Some(SerializedTilemapCollider2D {
                     material: tile_material,
                     ..Default::default()
