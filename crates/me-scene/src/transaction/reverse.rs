@@ -1,7 +1,7 @@
 use super::sorting_group_transaction::{restore_group, restore_peers, set_parent};
 use super::mesh_textures;
 use me_ecs::{LocalTransform, WorldTransform};
-use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, decals, reflection_probes, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, post_process_volume, prefab_transaction, ragdoll_3d, record_id, replace_animator_motion, restore_legacy_component, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction, wave8_transaction};
+use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, decals, reflection_probes, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, post_process_volume, prefab_transaction, ragdoll_3d, record_id, replace_animator_motion, restore_legacy_component, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction, wave8_transaction, wave9_transaction};
 use bevy_ecs::prelude::{Entity, World};
 use crate::SceneName;
 use me_ecs::{ParentEntity, tilemap::{Grid2D, Tilemap}};
@@ -144,6 +144,7 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreWaterSurface3D(entity, previous) => wave8_transaction::restore_water(world, entity, previous.map(|v| *v)),
         InverseOp::RestoreFoliageSway3D(entity, previous) => wave8_transaction::restore_foliage_sway(world, entity, previous.map(|v| *v)),
         InverseOp::RestoreInstancedFoliage3D(entity, previous) => wave8_transaction::restore_instanced_foliage(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreAdvancedPbr3D(entity, previous) => wave9_transaction::restore_advanced_pbr(world, entity, previous.map(|v| *v)),
         InverseOp::RestorePostProcessVolume3D(entity, previous) => post_process_volume::restore(world, entity, previous.map(|v| *v)),
         InverseOp::RestoreLineRenderer2D(entity, previous) => restore_line_renderer_2d(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),

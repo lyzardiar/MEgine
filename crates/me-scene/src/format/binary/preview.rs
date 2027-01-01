@@ -175,6 +175,7 @@ fn read_current(
                 || row.water_surface_3d.is_some()
                 || row.foliage_sway_3d.is_some()
                 || row.instanced_foliage_3d.is_some()
+                || row.advanced_pbr_3d.is_some()
                 || (visible_mesh && row.mesh_surface_shader.is_some())
                 || row.trail_renderer_2d.is_some()
                 || row.line_renderer_2d.is_some()

@@ -344,6 +344,7 @@ const CORE: &[Component] = &[
         normal_strength, refraction_strength, fresnel_power, specular_roughness, foam_depth, foam_color, plane_size, subdivisions;),
     component!(foliage_sway_3d: enabled, bend_amplitude, flutter_amplitude, height_pivot_y, phase_offset;),
     component!(instanced_foliage_3d: enabled, instances;),
+    component!(advanced_pbr_3d: clearcoat, clearcoat_roughness, clearcoat_normal_tex, subsurface_color, subsurface_strength, subsurface_wrap, subsurface_thickness, anisotropy, anisotropy_rotation;),
     component!(render_target_layers_3d: mask;),
     component!(post_process_volume_3d: enabled, is_global, shape, blend_distance, weight, priority, exposure_ev, bloom_intensity, color_grading, vignette;),
     component!(grid_2d: layout, cell_size;),

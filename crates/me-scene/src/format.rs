@@ -142,7 +142,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 109;
+pub const SCENE_SCHEMA_VERSION: u32 = 110;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -423,6 +423,8 @@ pub struct EntityRecord {
     pub foliage_sway_3d: Option<me_render::FoliageSway3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instanced_foliage_3d: Option<me_render::InstancedFoliage3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advanced_pbr_3d: Option<me_render::AdvancedPbr3D>,
 }
 
 #[derive(

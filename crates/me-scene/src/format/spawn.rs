@@ -305,6 +305,7 @@ pub(crate) fn spawn_record_with_id(
     if let Some(water) = rec.water_surface_3d { cmd.insert(water); }
     if let Some(sway) = rec.foliage_sway_3d { cmd.insert(sway); }
     if let Some(foliage) = &rec.instanced_foliage_3d { cmd.insert(foliage.clone()); }
+    if let Some(pbr) = rec.advanced_pbr_3d { cmd.insert(pbr); }
     if let Some(mask) = rec.render_target_layers_3d { cmd.insert(mask); }
     if let Some(volume) = rec.post_process_volume_3d { cmd.insert(me_render::PostProcessVolume3D::from(volume)); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }

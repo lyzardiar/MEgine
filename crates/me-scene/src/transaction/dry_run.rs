@@ -42,6 +42,7 @@ impl TransactionLog {
         let mut staged_water = HashMap::<Entity, Option<me_render::WaterSurface3D>>::new();
         let mut staged_foliage_sway = HashMap::<Entity, Option<me_render::FoliageSway3D>>::new();
         let mut staged_instanced_foliage = HashMap::<Entity, Option<me_render::InstancedFoliage3D>>::new();
+        let mut staged_advanced_pbr = HashMap::<Entity, Option<me_render::AdvancedPbr3D>>::new();
         let mut staged_post_volumes = HashMap::<Entity, Option<me_render::PostProcessVolume3D>>::new();
         let mut staged_ik = HashMap::<Entity, Option<crate::SerializedSpriteIk2D>>::new();
         let mut staged_rigs = HashMap::<Entity, Option<std::borrow::Cow<'_, crate::SerializedRig3D>>>::new();
@@ -390,6 +391,18 @@ impl TransactionLog {
                         let previous = staged_instanced_foliage.entry(entity).or_insert_with(|| world.get::<me_render::InstancedFoliage3D>(entity).cloned());
                         mutations += usize::from(wave8_transaction::changed_instanced_foliage(previous.as_ref(), foliage.as_deref()));
                         *previous = foliage.as_deref().cloned();
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetAdvancedPbr3D { entity_bits, pbr } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || !crate::format::authored_scene_entity(world, entity) {
+                            return Err(TxError::UnknownEntity(*entity_bits));
+                        }
+                        let previous = staged_advanced_pbr.entry(entity).or_insert_with(|| world.get::<me_render::AdvancedPbr3D>(entity).copied());
+                        mutations += usize::from(wave9_transaction::changed_advanced_pbr(previous.as_ref(), pbr.as_deref())?);
+                        *previous = pbr.as_deref().copied();
                         Ok(())
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }

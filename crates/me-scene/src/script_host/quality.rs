@@ -35,6 +35,7 @@ fn to_anti_aliasing(mode: QualityAntiAliasing) -> AntiAliasingMode {
         QualityAntiAliasing::Disabled => AntiAliasingMode::Disabled,
         QualityAntiAliasing::FxaaQuality => AntiAliasingMode::FxaaQuality,
         QualityAntiAliasing::Msaa4x => AntiAliasingMode::Msaa4x,
+        QualityAntiAliasing::Taa => AntiAliasingMode::Taa,
     }
 }
 
@@ -43,6 +44,7 @@ fn from_anti_aliasing(mode: AntiAliasingMode) -> QualityAntiAliasing {
         AntiAliasingMode::Disabled => QualityAntiAliasing::Disabled,
         AntiAliasingMode::FxaaQuality => QualityAntiAliasing::FxaaQuality,
         AntiAliasingMode::Msaa4x => QualityAntiAliasing::Msaa4x,
+        AntiAliasingMode::Taa => QualityAntiAliasing::Taa,
     }
 }
 

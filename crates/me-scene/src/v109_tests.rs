@@ -131,7 +131,7 @@ fn v109_binary_and_ron_round_trip_wave8_components() {
     assert_eq!(doc.entities[0].instanced_foliage_3d.as_ref(), Some(&foliage));
 
     let bin = encode_scene_bin(&doc).expect("encode v109 bin");
-    assert!(bin.starts_with(b"MSCEN109"));
+    assert!(bin.starts_with(crate::format::SCENE_BIN_MAGIC));
     let decoded_bin = decode_scene_bin(&bin).expect("decode v109 bin");
     assert_eq!(decoded_bin.entities[0].water_surface_3d, Some(water));
     assert_eq!(decoded_bin.entities[0].foliage_sway_3d, Some(sway));

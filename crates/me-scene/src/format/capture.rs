@@ -223,6 +223,7 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         water_surface_3d: world.get::<me_render::WaterSurface3D>(e).copied(),
         foliage_sway_3d: world.get::<me_render::FoliageSway3D>(e).copied(),
         instanced_foliage_3d: world.get::<me_render::InstancedFoliage3D>(e).cloned(),
+        advanced_pbr_3d: world.get::<me_render::AdvancedPbr3D>(e).copied(),
         render_target_layers_3d: world.get::<me_render::RenderTargetLayers3D>(e).copied(),
         post_process_volume_3d: world.get::<me_render::PostProcessVolume3D>(e).map(super::SerializedPostProcessVolume3D::from),
         one_way_platform_2d: world.get::<OneWayPlatform2D>(e).copied(),

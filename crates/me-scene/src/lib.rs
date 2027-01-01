@@ -62,6 +62,8 @@ mod v107_tests;
 mod v108_tests;
 #[cfg(test)]
 mod v109_tests;
+#[cfg(test)]
+mod v110_tests;
 mod environment_settings;
 pub use environment_settings::{apply_main_light_shadows, normalized_background_intensity, project_scene_environment};
 pub mod format;
@@ -249,6 +251,7 @@ impl Plugin for ScenePlugin {
         app.world.register_component::<me_render::WaterSurface3D>();
         app.world.register_component::<me_render::FoliageSway3D>();
         app.world.register_component::<me_render::InstancedFoliage3D>();
+        app.world.register_component::<me_render::AdvancedPbr3D>();
         app.world.register_component::<me_render::PostProcessVolume3D>();
         use me_render::trail_2d::{TrailRenderer2D, TrailRuntime2D, prune_trail_history, sample_trails_fixed};
         app.add_systems(Stage::FixedUpdate, (me_ecs::propagate_transforms_system.run_if(any_with_component::<TrailRenderer2D>), sample_trails_fixed)

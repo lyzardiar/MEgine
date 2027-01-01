@@ -41,6 +41,7 @@ mod decals;
 mod reflection_probes;
 mod post_process_volume;
 mod wave8_transaction;
+mod wave9_transaction;
 #[path = "trail_2d_transaction.rs"]
 mod trail_2d_transaction;
 #[path = "sprite_shape_transaction.rs"]
@@ -154,6 +155,7 @@ pub enum SceneOp {
     SetWaterSurface3D { entity_bits: u64, water: Option<Box<me_render::WaterSurface3D>> },
     SetFoliageSway3D { entity_bits: u64, sway: Option<Box<me_render::FoliageSway3D>> },
     SetInstancedFoliage3D { entity_bits: u64, foliage: Option<Box<me_render::InstancedFoliage3D>> },
+    SetAdvancedPbr3D { entity_bits: u64, pbr: Option<Box<me_render::AdvancedPbr3D>> },
     SetPostProcessVolume3D { entity_bits: u64, volume: Option<Box<me_render::PostProcessVolume3D>> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
@@ -364,6 +366,7 @@ enum InverseOp {
     RestoreWaterSurface3D(Entity, Option<Box<me_render::WaterSurface3D>>),
     RestoreFoliageSway3D(Entity, Option<Box<me_render::FoliageSway3D>>),
     RestoreInstancedFoliage3D(Entity, Option<Box<me_render::InstancedFoliage3D>>),
+    RestoreAdvancedPbr3D(Entity, Option<Box<me_render::AdvancedPbr3D>>),
     RestorePostProcessVolume3D(Entity, Option<Box<me_render::PostProcessVolume3D>>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreSpriteShape2D(Entity, Option<Box<me_render::SpriteShape2D>>),

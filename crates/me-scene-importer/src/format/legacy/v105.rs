@@ -276,6 +276,7 @@ impl From<EntityV105> for EntityRecord {
             water_surface_3d: None,
             foliage_sway_3d: None,
             instanced_foliage_3d: None,
+        advanced_pbr_3d: None,
         }
     }
 }

@@ -55,6 +55,26 @@ pub fn project_scene_environment(cfg: &ProjectEnvironmentSettings) -> SceneEnvir
         me_project::quality_settings::ProjectTransparencyMode::SortedAlpha => me_render::TransparencyMode::SortedAlpha,
         me_project::quality_settings::ProjectTransparencyMode::WeightedBlendedOit => me_render::TransparencyMode::WeightedBlendedOit,
     };
+    let ssr = me_render::SsrSettings {
+        enabled: cfg.ssr.enabled,
+        intensity: cfg.ssr.intensity,
+        max_distance: cfg.ssr.max_distance,
+        max_roughness: cfg.ssr.max_roughness,
+        thickness: cfg.ssr.thickness,
+        max_steps: cfg.ssr.max_steps,
+    }.sanitized();
+    let volumetric_fog = me_render::VolumetricFogSettings {
+        enabled: cfg.volumetric_fog.enabled,
+        density: cfg.volumetric_fog.density,
+        anisotropy: cfg.volumetric_fog.anisotropy,
+        height_falloff: cfg.volumetric_fog.height_falloff,
+        base_height: cfg.volumetric_fog.base_height,
+        max_distance: cfg.volumetric_fog.max_distance,
+        step_count: cfg.volumetric_fog.step_count,
+        scatter_color: cfg.volumetric_fog.scatter_color,
+        ambient_intensity: cfg.volumetric_fog.ambient_intensity,
+        shadow_strength: cfg.volumetric_fog.shadow_strength,
+    }.sanitized();
     SceneEnvironment {
         ambient_intensity: cfg.ambient_intensity,
         ibl_intensity: cfg.ibl_intensity,
@@ -77,6 +97,8 @@ pub fn project_scene_environment(cfg: &ProjectEnvironmentSettings) -> SceneEnvir
         procedural_sky,
         foliage_wind,
         transparency_mode,
+        ssr,
+        volumetric_fog,
         ..Default::default()
     }
 }

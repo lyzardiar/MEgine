@@ -66,6 +66,8 @@ pub enum TxError {
     InvalidDecalProjector,
     #[error("invalid reflection probe settings")]
     InvalidReflectionProbe,
+    #[error("invalid advanced PBR settings")]
+    InvalidAdvancedPbr3D,
     #[error("invalid post-process volume settings")]
     InvalidPostProcessVolume3D,
     #[error("a joint cannot connect to its own entity")]
