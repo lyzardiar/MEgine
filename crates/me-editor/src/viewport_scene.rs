@@ -89,6 +89,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
                 }));
             }
             crate::gizmo_wave7::append_lines(&mut lines, app, state, sel, selected_transform);
+            crate::controls::terrain_brush::append_overlay_lines(&mut lines, app, state);
             lines.into()
         },
         camera_pos: cam_pos,

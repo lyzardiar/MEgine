@@ -3,6 +3,7 @@
 use me_render::reflection_probe::{MAX_REFLECTION_PROBES, ReflectionProbe, reflection_probe_paths};
 use std::{path::Path, sync::atomic::AtomicBool};
 
+pub mod gi_lightmaps;
 mod lightmap;
 
 pub fn run(args: &[String]) -> Result<(), String> {

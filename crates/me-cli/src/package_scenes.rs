@@ -131,13 +131,26 @@ impl PackageScenes {
         let source = project.join(&self.scene_dir);
         if source.is_dir() { copy_scene_extras(&source, &output.join(&self.scene_dir))?; }
         for (path, scene) in self.iter() {
-            crate::build_cmd::copy_asset_with_meta(&self.inputs.join(path), &output.join(path))?;
+            let src_scene = self.inputs.join(path);
+            let dst_scene = output.join(path);
+            crate::build_cmd::copy_asset_with_meta(&src_scene, &dst_scene)?;
             if is_scene(path, ".mscene.ron") && self.rewritten.contains(path) {
-                me_scene::save_scene_ron(&output.join(path), scene).map_err(|error| format!("{}: {error}", path.display()))?;
+                me_scene::save_scene_ron(&dst_scene, scene).map_err(|error| format!("{}: {error}", path.display()))?;
             }
             if is_scene(path, ".mscene.ron") || self.rewritten.contains(path) {
-                save_scene_bin(&output.join(path).with_extension("bin"), scene)
+                save_scene_bin(&dst_scene.with_extension("bin"), scene)
                     .map_err(|error| format!("{}: {error}", path.display()))?;
+            }
+            let src_sidecar = me_scene::lightmap_bake::lightmap_sidecar_path(&src_scene);
+            if src_sidecar.is_file() {
+                let dst_sidecar = me_scene::lightmap_bake::lightmap_sidecar_path(&dst_scene);
+                copy_sidecar(&src_sidecar, &dst_sidecar)?;
+                if is_scene(path, ".mscene.ron") {
+                    let dst_bin_sidecar = me_scene::lightmap_bake::lightmap_sidecar_path(&dst_scene.with_extension("bin"));
+                    if dst_bin_sidecar != dst_sidecar {
+                        copy_sidecar(&src_sidecar, &dst_bin_sidecar)?;
+                    }
+                }
             }
         }
         let cache = output.join("Library/Cache");
@@ -186,7 +199,7 @@ fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
         let kind = entry.file_type().map_err(|error| format!("{}: {error}", path.display()))?;
         if kind.is_dir() {
             copy_scene_extras(&path, &target)?;
-        } else if kind.is_file() && !crate::physics_material_pack::loose_source(&path) && !crate::mesh_texture_pkg::is_map(&path) && !crate::surface_shader_pack::is_file(&path) && !staged_by_sprite_payload(&path) && !is_loose_font(&path) && !is_navmesh_payload(&path) && !crate::render_texture_pkg::loose_render_texture(&path) && !is_reflection_probe_payload(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
+        } else if kind.is_file() && !crate::physics_material_pack::loose_source(&path) && !crate::mesh_texture_pkg::is_map(&path) && !crate::surface_shader_pack::is_file(&path) && !staged_by_sprite_payload(&path) && !is_loose_font(&path) && !is_navmesh_payload(&path) && !crate::render_texture_pkg::loose_render_texture(&path) && !is_reflection_probe_payload(&path) && !is_scene(&path, ".lightmaps.melm") && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
             ".ruletile.ron", ".ruletile.ron.meta", ".ruletilevariant.ron", ".ruletilevariant.ron.meta",
             ".spriteskeleton.ron", ".spriteskeleton.ron.meta", ".spriteparts.ron", ".spriteparts.ron.meta"]
             .iter().any(|suffix| is_scene(&path, suffix))
@@ -233,6 +246,15 @@ pub(crate) fn is_scene(path: &Path, suffix: &str) -> bool {
 pub(crate) fn is_reflection_probe_payload(path: &Path) -> bool {
     [".mscene.lighting.ron", ".mscene.lighting.ron.meta", ".mscene.lighting.hdr", ".mscene.lighting.hdr.meta"]
         .into_iter().any(|suffix| is_scene(path, suffix))
+}
+
+fn copy_sidecar(src: &Path, dst: &Path) -> Result<(), String> {
+    if src == dst { return Ok(()); }
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    fs::copy(src, dst).map_err(|error| format!("{}: {error}", dst.display()))?;
+    Ok(())
 }
 
 pub(crate) fn prefab_files(dir: &Path) -> Result<BTreeSet<PathBuf>, String> {

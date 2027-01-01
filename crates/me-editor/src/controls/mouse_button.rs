@@ -246,6 +246,10 @@ impl EditorInputController {
         if crate::controls_ctx::inspector_pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if btn_state == ElementState::Pressed && crate::canvas_nav_gizmos::scene_press(state, app, tree, self.cursor_px, button) { return; }
         if crate::inspector_particle_2d::pointer_button(button, btn_state, tree, self.cursor_px, state, app) { return; }
+        if button == MouseButton::Left && btn_state == ElementState::Released && state.tools.terrain_brush.dragging() {
+            super::terrain_brush::release(state, app);
+            return;
+        }
         if button == MouseButton::Left && btn_state == ElementState::Released && (self.tile_brush_left_held || state.tile_brush.captured()) {
             self.tile_brush_left_held = false;
             tile_brush::release(state, app);

@@ -148,11 +148,14 @@ mod inspector_standard_control_actions;
 mod inspector_components;
 mod inspector_advanced_pbr;
 mod inspector_environment_3d;
+mod inspector_terrain_3d;
 mod inspector_humanoid;
 mod inspector_morph_targets;
 mod inspector_timeline_director;
 #[cfg(test)]
 mod wave10_editor_tests;
+#[cfg(test)]
+mod wave11_editor_tests;
 mod inspector_panel;
 mod inspector_style;
 mod input_actions_panel;

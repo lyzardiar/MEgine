@@ -18,7 +18,12 @@ const PAGE_SIZE: usize = 4;
 
 fn geometry(app: &App, entity: Entity) -> Option<&Geometry> { app.world.get(entity) }
 fn complex_kind(geometry: &Geometry) -> usize {
-    match geometry { Geometry::Compound { .. } => 3, Geometry::ConvexHull { .. } => 4, Geometry::TriMesh { .. } => 5 }
+    match geometry {
+        Geometry::Compound { .. } => 3,
+        Geometry::ConvexHull { .. } => 4,
+        Geometry::TriMesh { .. } => 5,
+        Geometry::HeightField { .. } => 6,
+    }
 }
 
 pub(crate) fn shape(app: &App, entity: Entity) -> Option<usize> {
@@ -26,7 +31,9 @@ pub(crate) fn shape(app: &App, entity: Entity) -> Option<usize> {
     Some(geometry(app, entity).map_or_else(|| actions::shape_kind(col.shape), complex_kind))
 }
 
-pub(crate) fn shape_label(app: &App, targets: &[Entity]) -> Option<&'static str> { common(targets, |e| shape(app, e)).map(|kind| SHAPES[kind].1) }
+pub(crate) fn shape_label(app: &App, targets: &[Entity]) -> Option<&'static str> {
+    common(targets, |e| shape(app, e)).map(|kind| SHAPES.get(kind).map_or("Height Field", |s| s.1))
+}
 
 pub(crate) fn has_any(app: &App, targets: &[Entity]) -> bool { targets.iter().any(|&e| geometry(app, e).is_some()) }
 
@@ -40,6 +47,7 @@ fn compatible(a: &Geometry, b: &Geometry) -> bool {
         (Geometry::Compound { parts: a }, Geometry::Compound { parts: b }) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| std::mem::discriminant(&a.shape) == std::mem::discriminant(&b.shape)),
         (Geometry::ConvexHull { points: a }, Geometry::ConvexHull { points: b }) => a.len() == b.len(),
         (Geometry::TriMesh { vertices: v_a, indices: i_a }, Geometry::TriMesh { vertices: v_b, indices: i_b }) => v_a.len() == v_b.len() && i_a == i_b,
+        (Geometry::HeightField { nrows: r_a, ncols: c_a, .. }, Geometry::HeightField { nrows: r_b, ncols: c_b, .. }) => r_a == r_b && c_a == c_b,
         _ => false,
     }
 }
@@ -336,10 +344,21 @@ pub(in super::super) fn build(tree: &mut UiTree, form: &Form<'_>, panel: UiNodeI
         return;
     }
     let value = geometry(form.app, first).unwrap();
+    if let Geometry::HeightField { nrows, ncols, scale, .. } = value {
+        form.message(
+            tree,
+            panel,
+            "P3GeometryHeightField",
+            &format!("HeightField ({ncols}x{nrows}, {:.1}x{:.1}x{:.1}m) managed by Terrain 3D.", scale[0], scale[1], scale[2]),
+            pk::MUTED,
+        );
+        return;
+    }
     let lists: &[_] = match value {
         Geometry::Compound { .. } => &[List::Parts],
         Geometry::ConvexHull { .. } => &[List::Points],
         Geometry::TriMesh { .. } => &[List::Vertices, List::Triangles],
+        Geometry::HeightField { .. } => &[],
     };
     let folded = form.state.canvas_fields_folded.contains("Fold_P3Geometry");
     crate::insp_widgets::section_fold(tree, form.state, panel, "Fold_P3Geometry", "Geometry Data", !folded);

@@ -715,6 +715,7 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
                     add("AddComp_SpotLight", ic::LIGHTBULB, CompKind::SpotLight),
                 ];
                 render_items.extend(crate::inspector_environment_3d::component_menu_entries(app, state, target, enabled));
+                render_items.extend(crate::inspector_terrain_3d::component_menu_entries(app, state, target, enabled));
                 render_items
             },
         ),

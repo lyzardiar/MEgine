@@ -61,9 +61,10 @@ impl NativeEditorRunner {
 
     pub(crate) fn run_scheduled_wake(&mut self, event_loop: &ActiveEventLoop, play_advanced: bool) {
         self.editor_state.poll_reflection_probe_bake();
+        self.editor_state.poll_lightmap_gi_bake();
         let terrain_ready = crate::sprite_importer::terrain::poll(&mut self.editor_state);
         let player_logs_ready = crate::console_panel::io::poll(&mut self.editor_state);
-        if (self.editor_state.tools.reflection_probe.take_redraw() || terrain_ready || player_logs_ready) && let Some(window) = &self.window { window.request_redraw(); }
+        if (self.editor_state.tools.reflection_probe.take_redraw() || self.editor_state.tools.lightmap_gi.take_redraw() || terrain_ready || player_logs_ready) && let Some(window) = &self.window { window.request_redraw(); }
         if let Some(window) = &self.window && crate::scene_recovery::tick(&mut self.editor_state, &mut self.app, Instant::now(), self.controls.active_drag.is_some()) { window.request_redraw(); }
         if self.wake_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             self.wake_deadline = None;

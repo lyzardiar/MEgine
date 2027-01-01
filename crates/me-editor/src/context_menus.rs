@@ -24,6 +24,7 @@ pub fn create_3d_object_entries(playing: bool) -> Vec<MenuEntry> {
         item("CreateCylinderBtn", Some(ic::DATABASE), "Cylinder", ""),
         item("CreatePlaneBtn", Some(ic::SQUARE), "Plane", ""),
         item("CreateQuadBtn", Some(ic::MAXIMIZE_2), "Quad", ""),
+        item(crate::inspector_terrain_3d::CREATE_TERRAIN, Some(ic::GLOBE), "Terrain", ""),
         MenuEntry::Separator,
     ];
     entries.extend(crate::inspector_components::physics_3d::creation_entries(playing));

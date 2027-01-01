@@ -57,6 +57,7 @@ impl EditorCompositor {
     pub(crate) fn prepare_views(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
         state.sync_environment_hdr(&mut self.scene_renderer);
         state.sync_reflection_probe(app, &mut self.scene_renderer);
+        state.sync_lightmap_gi(app, &mut self.scene_renderer);
         self.project_thumbnails.revision = state.asset_index_revision;
         self.project_thumbnails.set_project_root(&state.project_root);
         self.project_thumbnails.set_disk_cache(state.asset_refresh.native);
@@ -112,6 +113,7 @@ impl EditorCompositor {
     pub(crate) fn prepare_viewports(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
         state.sync_environment_hdr(&mut self.scene_renderer);
         state.sync_reflection_probe(app, &mut self.scene_renderer);
+        state.sync_lightmap_gi(app, &mut self.scene_renderer);
         self.prepare_capture_maps(app, state);
         self.project_thumbnails.revision = state.asset_index_revision;
         self.project_thumbnails.set_project_root(&state.project_root);

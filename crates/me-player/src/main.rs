@@ -74,6 +74,7 @@ mod scene_switch;
 mod tilemap_capture;
 mod remote_profiler;
 mod remote_profiler_loop;
+mod wave11_runtime;
 
 use args::{Options, USAGE};
 use canvas::PlayerCanvas;
@@ -118,6 +119,7 @@ fn new_player_app_with_audio(audio: impl me_app::Plugin) -> App {
     me_scene::register_ragdoll_3d_systems(&mut app);
     app.add_plugin(me_scene::SceneParticlePlugin3D);
     app.add_systems(me_app::Stage::First, scene_switch::frame_boundary);
+    app.add_systems(me_app::Stage::First, wave11_runtime::terrain_collider_sync_system);
     me_render::tilemap::register_tile_animation_clock(&mut app);
     app
 }
@@ -205,6 +207,7 @@ fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: 
     me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, project, 0);
     app.world.insert_resource(physics_layers);
     sync_bodies_and_colliders_2d(&mut app.world);
+    wave11_runtime::sync_terrain_colliders(&mut app.world);
     me_physics::sync_bodies_and_colliders_3d(&mut app.world);
     audio_session::begin(app, project, audio_copy)?;
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
@@ -229,6 +232,7 @@ fn initialize_player_session(app: &mut App, scripts: me_script::ScriptSessionOpt
     me_scene::format::start_scene_timelines(&mut app.world);
     // Commit startup script and Canvas writes to the initial physics poses.
     sync_bodies_and_colliders_2d(&mut app.world);
+    wave11_runtime::sync_terrain_colliders(&mut app.world);
     me_physics::sync_bodies_and_colliders_3d(&mut app.world);
     if app.world.query_filtered::<me_ecs::Entity, Or<(me_ecs::With<me_vfx::ParticleSystem2D>, me_ecs::With<me_vfx::ParticleSystem3D>)>>().iter(&app.world).next().is_some() {
         app.world.run_system_once(me_ecs::propagate_transforms_system).map_err(|error| error.to_string())?;

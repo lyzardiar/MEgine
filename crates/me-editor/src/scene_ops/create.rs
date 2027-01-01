@@ -18,6 +18,7 @@ pub(crate) fn menu_kind(id: &str) -> Option<&'static str> {
         "CreateCylinderBtn" => "cylinder",
         "CreatePlaneBtn" => "plane",
         "CreateQuadBtn" => "quad",
+        crate::inspector_terrain_3d::CREATE_TERRAIN => "terrain",
         "CreateDirLightBtn" => "dir_light",
         "CreateLightBtn" => "point_light",
         "CreateSpotLightBtn" => "spot_light",
@@ -79,6 +80,10 @@ impl EditorState {
     }
 
     pub fn spawn_gameobject(&mut self, kind: &str, parent: Option<Entity>, app: &mut App) {
+        if kind == "terrain" {
+            crate::inspector_terrain_3d::create_terrain_entity(self, app, parent);
+            return;
+        }
         if self.is_playing && matches!(kind, "child" | "dir_light" | "camera" | "timeline_director") { return; }
         if kind == "child" && parent.is_none() || !self.can_create_under(app, parent) { return; }
         let (name, mesh) = match kind {

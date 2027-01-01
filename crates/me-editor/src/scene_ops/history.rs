@@ -49,6 +49,7 @@ pub(super) fn cancel_preview(state: &mut EditorState, app: &mut App) -> bool {
     crate::inspector_particle_3d::discard(state);
     crate::polygon_vertices::before_history(state);
     crate::inspector_camera_follow_2d::polygon::discard(state, false);
+    if crate::controls::terrain_brush::cancel(&mut state.tools.terrain_brush, Some(&mut app.world)) { return true; }
     if crate::rig_3d::finish_field(state, app, true) { return true; }
     if crate::color_picker::finish_input_color_drag(app, state, false) { return true; }
     if crate::controls::scene_2d_gizmo_input::cancel_transaction_previews(state, app) { return true; }

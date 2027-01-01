@@ -116,6 +116,7 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         if material::slider(state, app, e, id, t) { return true; }
     }
     if crate::inspector_environment_3d::slider(id, t, state, app) { return true; }
+    if crate::inspector_terrain_3d::slider(id, t, state, app) { return true; }
     if crate::inspector_advanced_pbr::slider(id, t, state, app) { return true; }
     if crate::inspector_morph_targets::slider(id, t, state, app) { return true; }
     if crate::inspector_timeline_director::slider(id, t, state, app) { return true; }
@@ -132,6 +133,7 @@ pub fn handle_inspector_command(
     if crate::inspector_2d::sprite_browser::texture_command(state, app, name, renderer.as_deref_mut()) { return true; }
     if components::paste_as_new::command(name, state, app) { return true; }
     if crate::inspector_environment_3d::command(name, state, app) { return true; }
+    if crate::inspector_terrain_3d::command(name, state, app) { return true; }
     if crate::inspector_advanced_pbr::command(name, state, app) { return true; }
     if crate::inspector_morph_targets::command(name, state, app) { return true; }
     if crate::inspector_humanoid::command(name, state, app) { return true; }

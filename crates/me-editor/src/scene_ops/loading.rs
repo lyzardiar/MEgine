@@ -245,6 +245,10 @@ impl EditorState {
     pub(crate) fn sync_opened_scene_document(&mut self, scene_path: &std::path::Path, app: &mut App, mut renderer: Option<&mut SceneRenderer>) {
         let mut timer = crate::project_startup::LoadTimer::start();
         let abs_scene = self.active_scene_path.clone().unwrap_or_else(|| self.absolute_scene_path(scene_path));
+        me_scene::terrain_runtime::sync_terrain_colliders(&mut app.world);
+        if abs_scene.starts_with(&self.project_root) {
+            self.tools.lightmap_gi.queue_scene_load(abs_scene.clone());
+        }
         self.apply_project_environment_for_scene(&abs_scene, renderer.as_deref_mut());
         timer.mark("project_environment");
         let skin_changed = self.sync_skinning_3d(app, renderer.as_deref_mut());

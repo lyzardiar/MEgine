@@ -159,6 +159,7 @@ impl EditorInputController {
         if !multi {
             if !self.space_held && !alt && self.active_drag.is_none() && bounds::scene_press(state, app, self.cursor_px, rect) { return; }
             if !self.space_held && !alt && self.active_drag.is_none() && crate::polygon_vertices::press(state, app, self.cursor_px, rect) { return; }
+            if !self.space_held && !alt && self.active_drag.is_none() && crate::controls::terrain_brush::press(state, app, self.cursor_px, rect) { return; }
             if !self.space_held && !alt && self.active_drag.is_none() && tile_brush::press(state, app, self.cursor_px, rect) {
                 self.tile_brush_left_held = state.tile_brush.captured();
                 return;

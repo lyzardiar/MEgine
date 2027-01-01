@@ -118,6 +118,8 @@ impl Filter {
             component!(LodGroup);
             component!(LineRenderer2D, "linerenderer", "renderer");
             component!(TrailRenderer2D, "trailrenderer", "renderer");
+            component!(Terrain3D, "terrain");
+            component!(BakedLightmap3D, "lightmap", "bakedlightmap");
         }
         {
             use me_scene::*;

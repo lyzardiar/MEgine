@@ -90,6 +90,7 @@ impl EditorState {
         ops.reverse();
         let before = self.capture_selection();
         crate::color_picker::cancel_canvas_picker(app, self);
+        crate::controls::terrain_brush::cancel(&mut self.tools.terrain_brush, Some(&mut app.world));
         let host = crate::scene_ik2d_overlay::host_for_deleted_target(self, app, active);
         if self.commit_tx(app, TransactionBatch { label: "delete_entity".into(), ops }).is_none() { return false; }
         audio::importer::invalidate_preview(self, app);

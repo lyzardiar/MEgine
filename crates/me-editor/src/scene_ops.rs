@@ -210,6 +210,8 @@ impl EditorState {
         crate::inspector_skin2d::swap::leave_binding(self);
         self.close_menus();
         self.tile_brush.deactivate("Play Mode");
+        crate::controls::terrain_brush::cancel(&mut self.tools.terrain_brush, Some(&mut app.world));
+        self.tools.lightmap_gi.cancel_for_play();
         self.tile_preview_clock.hold();
         crate::tile_palette::cancel_create_for_play(self);
         let t0 = std::time::Instant::now();
@@ -234,6 +236,7 @@ impl EditorState {
         me_scene::ragdoll_3d::clear_ragdoll_3d_runtime(&mut app.world);
         me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, &self.project_root, self.asset_index_revision);
         sync_bodies_and_colliders_2d(&mut app.world);
+        me_scene::terrain_runtime::sync_terrain_colliders(&mut app.world);
         sync_bodies_and_colliders_3d(&mut app.world);
         self.play_restore.edit_snapshot = Some((snapshot, authored_ids));
         self.play_restore.edit_transactions = app.world.remove_resource::<TransactionLog>();
@@ -402,6 +405,7 @@ impl EditorState {
         let step_dt = app.world.resource::<Time>().fixed_dt;
         self.flush_game_step(app, step_dt);
         audio::lifecycle(app, Lifecycle::BeforeStep);
+        me_scene::terrain_runtime::sync_terrain_colliders(&mut app.world);
         tick(self, app);
         audio::lifecycle(app, Lifecycle::AfterStep);
         if self.code.debugger.action == Some(crate::script_debug_ui::DebugAction::Stop) { return; }

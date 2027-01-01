@@ -6,6 +6,7 @@
 
 #[path = "tile_brush.rs"]
 pub(crate) mod tile_brush;
+pub(crate) mod terrain_brush;
 mod drag;
 mod mouse_button;
 mod chat_drop;
@@ -258,6 +259,10 @@ impl EditorInputController {
         if crate::inspector_panel::script_actions::move_scrub(state, app, x) { return; }
         if crate::inspector_particle_2d::pointer_move([x, y], state) { return; }
         if state.sprite_normal_preview.point(self.cursor_px) || crate::inspector_2d::inspector_sprite_shape_2d::fields::Slider::motion(state, app, self.cursor_px[0]) || self.motion_scene_handles(state, app) { return; }
+        if state.tools.terrain_brush.dragging() && terrain_brush::drag(state, app, tree, self.cursor_px) { return; }
+        if self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tools.terrain_brush.active() {
+            terrain_brush::update_hover(state, app, tree, self.cursor_px);
+        }
         self.tile_brush_has_pointer = true;
         if self.active_drag.is_some() || self.space_held {
             state.tile_brush.pointer_left();

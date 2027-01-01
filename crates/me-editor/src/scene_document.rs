@@ -428,6 +428,7 @@ impl EditorState {
         crate::prefab_input::finish(app, self, false);
         crate::color_picker::cancel_linked_color_drag(app, self);
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
+        crate::controls::terrain_brush::cancel(&mut self.tools.terrain_brush, Some(&mut app.world));
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         self.close_frame_debugger(Some("Scene changed"));
         if self.scene_dirty {
@@ -436,6 +437,8 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        self.tools.lightmap_gi.reset_for_scene_change();
+        crate::controls::terrain_brush::cancel(&mut self.tools.terrain_brush, None);
         crate::lighting_panel::probe::clear_document(self);
         crate::rig_3d::reset(self);
         crate::scene_recovery::clear(self);

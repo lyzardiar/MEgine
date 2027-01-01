@@ -50,6 +50,7 @@ fn print_usage() {
     println!("  {}", packages::USAGE);
     for usage in project_checks::USAGE { println!("  {usage}"); }
     println!("  {}", bake_lighting::USAGE);
+    println!("  {}", bake_lighting::gi_lightmaps::USAGE);
     println!("  me-cli export-log <player|editor> <new-file>");
     println!("  me-cli cook <project> [--clean]       Parallel texture, glTF and audio cook into Library/Cache");
     println!("  me-cli build <project> [--target windows|linux|macos|web-wasm|android-apk] --out <dir>");
@@ -189,6 +190,7 @@ fn main() {
 
     let result: Result<(), String> = match cmd {
         "bake-lighting" => bake_lighting::run(&args[1..]),
+        "bake-lightmaps" => bake_lighting::gi_lightmaps::run(&args[1..]),
         "export-log" => export_log(&args[1..]),
         "cook" => {
             let dir = args

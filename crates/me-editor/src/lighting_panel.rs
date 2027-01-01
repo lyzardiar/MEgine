@@ -16,6 +16,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub(crate) mod probe;
+pub(crate) mod lightmap_gi;
 pub(crate) mod wave9;
 #[path = "lighting_postfx_grading.rs"]
 pub mod postfx_grading;
@@ -218,6 +219,7 @@ fn build_env_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorSta
     build_wave8_env_sections(tree, body, state);
     wave9::build_sections(tree, body, state);
     probe::build(tree, body, state);
+    lightmap_gi::build(tree, body, state);
 }
 
 fn build_wave8_env_sections(tree: &mut UiTree, body: UiNodeId, state: &EditorState) {
