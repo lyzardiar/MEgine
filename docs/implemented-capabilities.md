@@ -42,7 +42,7 @@
 
 | 能力 | 已确认的结果 | 验证边界 |
 | --- | --- | --- |
-| Windows 启动 | 仓库根目录的 [`start-fast.bat`](../start-fast.bat) 按文件大小和修改时间将 `target/debug/me-editor.exe` 同步至 `target/editor-quick` 并启动，不调用 Cargo。新克隆或改源码后运行 [`start-dev.bat`](../start-dev.bat)。它构建编辑器再调用快速入口。两者都透传参数。 | 开发入口锁定依赖，默认 3 个编译任务。Cargo 开发配置保留断言和源码行表，对图形、物理、脚本和文字等依赖单独启用优化。首次构建或依赖组合变化会耗时。构建失败即停止。更新正被占用的快速副本前需关闭旧窗口。修改时间和大小同时不变时，快速入口不会识别内容差异。 |
+| Windows 启动 | 仓库根目录的 [`start-fast.bat`](../start-fast.bat) 按文件大小和修改时间将 `target/debug/me-editor.exe` 同步至 `target/editor-quick` 并启动，不调用 Cargo。新克隆或改源码后运行 [`start-dev.bat`](../start-dev.bat)。它构建编辑器再调用快速入口。两者都透传参数。Windows x64 已用 Rust 和 Cargo 1.97.1 从空 `target` 构建，`start-dev.bat --engine-info` 返回 `role:Editor`。 | 开发入口锁定依赖，默认 3 个编译任务。Cargo 开发配置保留断言和源码行表，对图形、物理、脚本和文字等依赖单独启用优化。首次构建或依赖组合变化会耗时。构建失败即停止。更新正被占用的快速副本前需关闭旧窗口。修改时间和大小同时不变时，快速入口不会识别内容差异。 |
 | Windows Debug 构建符号 | 工作区开发配置使用 `line-tables-only` 保留源码位置，关闭增量编译及非成员依赖调试符号。单次交互开发可设 `CARGO_INCREMENTAL=1`。需要查看完整变量和类型时，可单次设置 `CARGO_PROFILE_DEV_DEBUG=2` 重建。 | B25 Windows 双端构建相对同候选 `debug=2` 对照，Editor／Player PDB 分别减小 52.15%／54.47%，按 NTFS 文件 ID 去重的选定产物合计减小 52.95%，双端源码行核对一致。[渲染批次](testing-batches.md#render-profiler-batches) |
 | Windows 构建缓存 | `npm run cache:build` 预览 `target/debug/{build,incremental}`，`npm run cache:stages` 预览已完成阶段清单。`npm run validate` 或 `npm run validate:gate -- cargo test -p me-anim` 在验证后维护缓存，阶段清单仅在验证通过后处理。 | 每个 crate 在两处各保留最新一组可识别缓存及近 6 小时内的缓存。进程或锁冲突时跳过，保留未知内容、重解析点及硬链接。阶段清理只删除完成清单内经身份和内容核验的中间文件，保留回执和截图。已清理配置下次使用时会重建。[维护脚本](../scripts/run-validation-gate.py) |
 | 原生窗口启动 | 编辑器在初始化 GPU 时预读资产目录、场景和字体，按需创建 PBR 管线。进程启动至主窗口首次记录呈现的中位数，默认场景 2.49→0.76 s、内置 PBR 3.22→1.25 s、TPS 编辑态 4.53→2.02 s。 | Windows Debug，RX 6800 XT，Vulkan，1600×900，开启 Profiler。每场每版预热一次再交替各测 4 次。工程缓存可读，未清空驱动缓存。首次编译、冷导入和显示器实际出屏时间另计。 |
