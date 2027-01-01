@@ -41,6 +41,7 @@ pub enum ImporterKind {
     NavMesh3D,
     PhysicsMaterial2D,
     Timeline,
+    BehaviorTree,
 }
 
 pub const ASSET_META_SCHEMA_VERSION: u32 = 2;
@@ -67,6 +68,7 @@ pub fn expected_importer(path: &Path) -> Option<ImporterKind> {
         (&[".navmesh.bin"], NavMesh3D),
         (&[".pmat2d.ron"], PhysicsMaterial2D),
         (&[".mtimeline.ron"], Timeline),
+        (&[".mbt.ron"], BehaviorTree),
         (&[".rendertexture.ron"], RenderTexture),
         (&[".mgraph.ron"], Shader),
         (&[".glb", ".gltf", ".obj", ".fbx"], GltfMesh),
@@ -565,6 +567,8 @@ mod tests {
     fn expected_importer_maps_timeline_and_extended_models() {
         assert_eq!(expected_importer(Path::new("assets/Cutscene.mtimeline.ron")), Some(ImporterKind::Timeline));
         assert_eq!(expected_importer(Path::new("assets/Legacy.timeline.ron")), None);
+        assert_eq!(expected_importer(Path::new("assets/Guard.mbt.ron")), Some(ImporterKind::BehaviorTree));
+        assert_eq!(expected_importer(Path::new("assets/Legacy.bt.ron")), None);
         for model in ["a.glb", "b.GLTF", "c.obj", "d.FBX"] {
             assert_eq!(expected_importer(Path::new(model)), Some(ImporterKind::GltfMesh), "{model}");
         }

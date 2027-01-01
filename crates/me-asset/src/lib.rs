@@ -11,9 +11,11 @@
 
 mod animation_index;
 mod audio_index;
+mod bt_index;
 mod timeline_index;
 pub use animation_index::AnimationAssetIndex;
 pub use audio_index::{AudioAssetIndex, AudioAssetSource, audio_stream_path, invalidate_audio_backing, resolve_audio_backing};
+pub use bt_index::{BehaviorTreeAssetIndex, is_behavior_tree_path};
 pub use timeline_index::TimelineAssetIndex;
 
 pub mod cooker;

@@ -2020,6 +2020,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "me-ai"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "rkyv",
+ "ron",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "me-android-player"
 version = "2.0.0-alpha.0"
 dependencies = [
@@ -2156,6 +2167,7 @@ dependencies = [
  "image",
  "libdeflater",
  "me-agent",
+ "me-ai",
  "me-anim",
  "me-app",
  "me-asset",
@@ -2225,6 +2237,7 @@ dependencies = [
  "gltf",
  "image",
  "me-agent",
+ "me-ai",
  "me-anim",
  "me-app",
  "me-asset",
@@ -2466,6 +2479,7 @@ dependencies = [
  "bevy_ecs",
  "blake3",
  "image",
+ "me-ai",
  "me-anim",
  "me-app",
  "me-asset",
