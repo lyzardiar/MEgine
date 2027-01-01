@@ -135,6 +135,19 @@ pub(crate) fn resolve_record_bindings<'a>(
             }
             player
         });
+        let director = rec.timeline_director.as_ref().map(|cfg| {
+            let mut director = cfg.resolve(resolve_target);
+            if restoring_snapshot || document_ids.is_some() || external_binding_ids.is_some() {
+                for &(slot, id) in &cfg.bindings {
+                    if let Some(&RuntimeAnimationTarget2D::Entity { entity, .. }) = director.bindings.get(&slot) {
+                        director.set_binding(slot, Some(RuntimeAnimationTarget2D::Entity { entity, stable_id: record_id(world, entity) }));
+                    } else if let Some(&stable_id) = external_binding_ids.and_then(|ids| ids.get(&id)) {
+                        director.set_binding(slot, Some(RuntimeAnimationTarget2D::Missing(stable_id)));
+                    }
+                }
+            }
+            director
+        });
         let stable_target = |id| resolve_target(id).map(|target| (target, record_id(world, target)));
         let missing_id = |id| external_binding_ids.and_then(|ids| ids.get(&id)).copied().unwrap_or(id);
         let canvas = canvas_bindings::resolve(rec, stable_target, missing_id);
@@ -183,6 +196,7 @@ pub(crate) fn resolve_record_bindings<'a>(
         if let Some(stack) = stack { owner.insert(stack); }
         if let Some(lod) = lod { owner.insert(lod); }
         if let Some(member) = composite_member { owner.insert(member); }
+        if let Some(director) = director { owner.insert(director); }
         if let Some(player) = player { owner.insert(player); }
         if let Some(scripts) = scripts { owner.insert(scripts); }
     }
@@ -306,6 +320,8 @@ pub(crate) fn spawn_record_with_id(
     if let Some(sway) = rec.foliage_sway_3d { cmd.insert(sway); }
     if let Some(foliage) = &rec.instanced_foliage_3d { cmd.insert(foliage.clone()); }
     if let Some(pbr) = rec.advanced_pbr_3d { cmd.insert(pbr); }
+    if let Some(morph) = &rec.morph_targets_3d { cmd.insert(morph.sanitized()); }
+    if let Some(avatar) = &rec.humanoid_avatar_3d { cmd.insert(avatar.clone()); }
     if let Some(mask) = rec.render_target_layers_3d { cmd.insert(mask); }
     if let Some(volume) = rec.post_process_volume_3d { cmd.insert(me_render::PostProcessVolume3D::from(volume)); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }

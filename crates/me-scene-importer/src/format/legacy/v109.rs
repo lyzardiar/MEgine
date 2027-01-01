@@ -287,7 +287,7 @@ impl From<EntityV109> for EntityRecord {
             water_surface_3d: row.water_surface_3d,
             foliage_sway_3d: row.foliage_sway_3d,
             instanced_foliage_3d: row.instanced_foliage_3d,
-            advanced_pbr_3d: None,
+            advanced_pbr_3d: None, morph_targets_3d: None, humanoid_avatar_3d: None, timeline_director: None,
         }
     }
 }

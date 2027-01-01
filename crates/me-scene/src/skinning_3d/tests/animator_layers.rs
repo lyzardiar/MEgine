@@ -25,7 +25,7 @@ fn translation_track(joint_index: usize, value: [f32; 3]) -> CookedJointTrack {
 }
 
 fn clip(index: usize, name: &str, tracks: Vec<CookedJointTrack>) -> CookedAnimClip {
-    CookedAnimClip { source_animation_index: index, name: name.into(), duration: 1.0, tracks, cubic_spline_downgraded: false }
+    CookedAnimClip { source_animation_index: index, name: name.into(), duration: 1.0, tracks, cubic_spline_downgraded: false, morph_tracks: Vec::new() }
 }
 
 fn rig_fixture() -> (Fixture, ModelSource, App) {

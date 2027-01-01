@@ -68,6 +68,12 @@ pub enum TxError {
     InvalidReflectionProbe,
     #[error("invalid advanced PBR settings")]
     InvalidAdvancedPbr3D,
+    #[error("invalid morph targets settings")]
+    InvalidMorphTargets3D,
+    #[error("invalid humanoid avatar settings")]
+    InvalidHumanoidAvatar3D,
+    #[error("invalid timeline director settings")]
+    InvalidTimelineDirector,
     #[error("invalid post-process volume settings")]
     InvalidPostProcessVolume3D,
     #[error("a joint cannot connect to its own entity")]

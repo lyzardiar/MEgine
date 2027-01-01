@@ -379,6 +379,7 @@ impl Assets {
         let mut runtime = None;
         let invalid_controller = world.get::<AnimatorController>(entity).and_then(AnimatorController::incompatible_3d_extension);
         if let Some(field) = invalid_controller { assembly.issue(stable_id, "InvalidAnimatorController", format!("{field} requires a 2D Animator"), true); }
+        let mut morph_default: Option<me_anim::MorphTargets3D> = None;
         match source {
             Ok(source) => {
                 let key = mesh_key(&source, binding.skin_index);
@@ -418,6 +419,16 @@ impl Assets {
                         for warning in &model.warnings {
                             assembly.issue(stable_id, format!("{:?}", warning.code), warning.to_string(), false);
                         }
+                        if !model.morph_targets.is_empty() {
+                            let names = model.morph_targets.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+                            let mut default_weights = model.morph_default_weights.clone();
+                            default_weights.resize(names.len(), 0.0);
+                            morph_default = Some(me_anim::MorphTargets3D {
+                                names,
+                                weights: default_weights.clone(),
+                                default_weights,
+                            }.sanitized());
+                        }
                         match &model.skin {
                             Some(Ok(_)) if invalid_controller.is_some() => {}
                             Some(Ok(skin)) => {
@@ -444,6 +455,9 @@ impl Assets {
         if let Some((skeleton, matrices, animator, missing)) = runtime {
             row.insert((skeleton, matrices, animator));
             if missing { row.insert(SkinBindPose3D); }
+        }
+        if let Some(morph) = morph_default && !row.contains::<me_anim::MorphTargets3D>() {
+            row.insert(morph);
         }
         let legacy_modifiers = row.contains::<RootMotion3D>() || row.contains::<TwoBoneIk3D>() || row.contains::<AnimationLayers3D>() || row.contains::<AimConstraint3D>();
         if !self.sync_authored_rig(world, entity) && legacy_modifiers {
@@ -629,7 +643,17 @@ fn convert_clip(clip: &CookedAnimClip, name: String, looping: bool) -> Animation
         track.rotation.as_ref().map(|channel| convert_channel(channel, Quat::from_array)),
         track.scale.as_ref().map(|channel| convert_channel(channel, Vec3::from_array)),
     )).collect();
-    AnimationClip { name, duration: clip.duration, looping, tracks }
+    let morph_tracks = clip.morph_tracks.iter().map(|track| me_anim::MorphWeightTrack {
+        target_index: track.target_index,
+        channel: JointChannel {
+            mode: match track.interpolation {
+                CookedAnimInterpolation::Step => CurveInterpMode::Stepped,
+                CookedAnimInterpolation::Linear => CurveInterpMode::Linear,
+            },
+            keys: track.times.iter().copied().zip(track.weights.iter().copied()).collect(),
+        },
+    }).collect();
+    AnimationClip { name, duration: clip.duration, looping, tracks, morph_tracks }
 }
 
 fn convert_channel<T, const N: usize>(channel: &CookedAnimChannel<N>, value: impl Fn([f32; N]) -> T) -> JointChannel<T> {

@@ -42,12 +42,11 @@ fn v110_binary_and_ron_round_trip_advanced_pbr_some_and_none() {
 
     let doc = capture_scene_document(&mut world, "v110-roundtrip");
     assert_eq!(doc.schema_version, SCENE_SCHEMA_VERSION);
-    assert_eq!(doc.schema_version, 110);
     assert_eq!(doc.entities[0].advanced_pbr_3d, Some(pbr));
     assert_eq!(doc.entities[1].advanced_pbr_3d, None);
 
     let bin = encode_scene_bin(&doc).expect("encode v110 bin");
-    assert!(bin.starts_with(b"MSCEN110"));
+    assert!(bin.starts_with(crate::format::SCENE_BIN_MAGIC));
     let decoded_bin = decode_scene_bin(&bin).expect("decode v110 bin");
     assert_eq!(decoded_bin.entities[0].advanced_pbr_3d, Some(pbr));
     assert_eq!(decoded_bin.entities[1].advanced_pbr_3d, None);

@@ -76,6 +76,11 @@ pub fn start_scene_timelines(world: &mut World) {
     for mut timeline in world.query::<&mut TimelinePlayer>().iter_mut(world) {
         timeline.playing = true;
     }
+    for mut director in world.query::<&mut crate::TimelineDirector>().iter_mut(world) {
+        if director.play_on_awake {
+            director.playing = true;
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]

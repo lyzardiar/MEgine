@@ -70,6 +70,15 @@ pub fn apply_record_patch(
         }
         player
     });
+    let director = after.timeline_director.as_ref().filter(|_| before.timeline_director != after.timeline_director).map(|cfg| {
+        let mut director = cfg.resolve(resolve);
+        for &(slot, stable_id) in &cfg.bindings {
+            if let Some(&RuntimeAnimationTarget2D::Entity { entity, .. }) = director.bindings.get(&slot) {
+                director.set_binding(slot, Some(RuntimeAnimationTarget2D::Entity { entity, stable_id }));
+            }
+        }
+        director
+    });
     let scripts_changed = before.scripts != after.scripts || before.scripts_next_slot_id != after.scripts_next_slot_id;
     let scripts = scripts_changed.then(|| after.resolve_scripts(|id| {
         resolve(id).map_or(ScriptEntityRef::Missing(id), |target| ScriptEntityRef::bind_stable(target, id))
@@ -140,6 +149,11 @@ pub fn apply_record_patch(
     component!(foliage_sway_3d);
     component!(instanced_foliage_3d);
     component!(advanced_pbr_3d);
+    component!(morph_targets_3d);
+    component!(humanoid_avatar_3d);
+    if before.timeline_director != after.timeline_director {
+        put(&mut owner, director);
+    }
     component!(render_target_layers_3d);
     if before.post_process_volume_3d != after.post_process_volume_3d {
         put(&mut owner, after.post_process_volume_3d.map(me_render::PostProcessVolume3D::from));

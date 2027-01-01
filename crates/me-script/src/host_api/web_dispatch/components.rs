@@ -210,6 +210,15 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
         }
         "setAnimationPaused" => AnimationPaused(boolean(value)?),
         "replayAnimation" => ReplayAnimation,
+        "playTimeline" => PlayTimeline,
+        "stopTimeline" => StopTimeline,
+        "setTimelineTime" => {
+            let seconds = scalar(value)?;
+            if !seconds.is_finite() || seconds < 0.0 {
+                return Err(range_error("timeline time must be finite and >= 0"));
+            }
+            SetTimelineTime(seconds)
+        }
         "setLightIntensity2D" => LightIntensity2D(interval(0.0, 64.0)?),
         "setLightOuterRadius2D" => LightOuterRadius2D(interval(0.0, 1024.0)?),
         "setLightShadows2D" => LightShadows2D(boolean(value)?),

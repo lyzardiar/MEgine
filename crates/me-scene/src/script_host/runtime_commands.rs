@@ -182,6 +182,21 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
         }
         ReplayAnimation => AnimationRuntime2D::restart_player(world, entity),
         ReplayAnimationTracked(run) => AnimationRuntime2D::restart_tracked_once(world, entity, run),
+        PlayTimeline => {
+            if let Some(mut director) = world.get_mut::<crate::TimelineDirector>(entity) {
+                director.play();
+            }
+        }
+        StopTimeline => {
+            if let Some(mut director) = world.get_mut::<crate::TimelineDirector>(entity) {
+                director.stop();
+            }
+        }
+        SetTimelineTime(seconds) => {
+            if let Some(mut director) = world.get_mut::<crate::TimelineDirector>(entity) {
+                director.set_time(seconds);
+            }
+        }
         LightIntensity2D(intensity) => {
             if let Some(mut light) = world.get_mut::<Light2D>(entity) { light.intensity = intensity; }
         }

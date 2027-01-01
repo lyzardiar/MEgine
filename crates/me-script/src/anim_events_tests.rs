@@ -12,6 +12,9 @@ struct OverrideWrites(Vec<(Entity, f64)>);
 #[derive(Resource, Default)]
 struct LayerWrites(Vec<(Entity, u32, f64)>);
 
+#[derive(Resource, Default)]
+struct TimelineCommands(Vec<(Entity, ScriptRuntimeCommand)>);
+
 struct AnimationAdapter;
 
 impl ScriptHostAdapter for AnimationAdapter {
@@ -22,6 +25,9 @@ impl ScriptHostAdapter for AnimationAdapter {
             ScriptRuntimeCommand::ReplayAnimation => world.get_resource_or_init::<Replays>().0.push(entity),
             ScriptRuntimeCommand::AnimatorOverrideWeight(weight) => world.get_resource_or_init::<OverrideWrites>().0.push((entity, weight)),
             ScriptRuntimeCommand::AnimatorLayerWeight3D { layer_index, weight } => world.get_resource_or_init::<LayerWrites>().0.push((entity, layer_index, weight)),
+            cmd @ (ScriptRuntimeCommand::PlayTimeline | ScriptRuntimeCommand::StopTimeline | ScriptRuntimeCommand::SetTimelineTime(_)) => {
+                world.get_resource_or_init::<TimelineCommands>().0.push((entity, cmd));
+            }
             _ => {}
         }
     }
@@ -307,4 +313,51 @@ fn activation_commit_reconciles_before_the_next_slot() {
     assert_eq!(result.slots[1].outcome, SlotOutcome::SkippedInactive);
     assert!(!app.world.get::<SceneActive>(target).unwrap().0);
     assert_eq!(trace(&mut app.world), ["disable 1", "disable 22"]);
+}
+
+#[test]
+fn timeline_commands_queue_and_reject_negative_or_nan_time() {
+    let project = Project::new();
+    project.write("assets/tl.js", r#"
+        export default {
+            play(_, event, ctx) {
+                ctx.playTimeline();
+                ME.playTimeline(event.playerEntityId);
+                ctx.setTimelineTime(1.25);
+                ME.setTimelineTime(event.playerEntityId, 0.0);
+                ctx.stopTimeline(event.playerEntityId);
+            },
+            badNeg(_, _event, ctx) {
+                ctx.setTimelineTime(-0.1);
+            },
+            badNan(_, _event, ctx) {
+                ctx.setTimelineTime(NaN);
+            },
+            badInf(_, _event, ctx) {
+                ctx.setTimelineTime(Infinity);
+            },
+        };
+    "#);
+    let mut app = app();
+    let player = app.world.spawn(LocalTransform::IDENTITY).id();
+    let target = actor(&mut app.world, vec![slot(1, "assets/tl.js")]);
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(AnimationAdapter)).unwrap();
+
+    let ok = dispatch(&mut app.world, target, player, "play");
+    assert_eq!(ok.outcome, EventOutcome::Dispatched);
+    assert_eq!(ok.slots[0].outcome, SlotOutcome::Committed { ops: 5 });
+    let cmds = &app.world.resource::<TimelineCommands>().0;
+    assert_eq!(cmds.len(), 5);
+    assert!(matches!(cmds[0], (e, ScriptRuntimeCommand::PlayTimeline) if e == target));
+    assert!(matches!(cmds[1], (e, ScriptRuntimeCommand::PlayTimeline) if e == player));
+    assert!(matches!(cmds[2], (e, ScriptRuntimeCommand::SetTimelineTime(t)) if e == target && (t - 1.25).abs() < 1e-6));
+    assert!(matches!(cmds[3], (e, ScriptRuntimeCommand::SetTimelineTime(t)) if e == player && t == 0.0));
+    assert!(matches!(cmds[4], (e, ScriptRuntimeCommand::StopTimeline) if e == player));
+
+    for bad_hook in ["badNeg", "badNan", "badInf"] {
+        let bad_target = actor(&mut app.world, vec![slot(1, "assets/tl.js")]);
+        let res = dispatch(&mut app.world, bad_target, player, bad_hook);
+        assert!(matches!(res.slots[0].outcome, SlotOutcome::RolledBack { .. }), "{bad_hook} should reject: {res:?}");
+    }
+    assert_eq!(app.world.resource::<TimelineCommands>().0.len(), 5);
 }

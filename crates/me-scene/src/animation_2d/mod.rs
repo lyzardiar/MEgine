@@ -6,7 +6,7 @@ pub mod blend_tree_evidence;
 mod events;
 mod pose;
 mod property;
-mod property_generic;
+pub(crate) mod property_generic;
 mod runtime;
 
 pub use assets::*;

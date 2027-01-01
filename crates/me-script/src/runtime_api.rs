@@ -166,6 +166,9 @@ pub enum ScriptRuntimeCommand {
     AnimationPaused(bool),
     ReplayAnimation,
     ReplayAnimationTracked(u64),
+    PlayTimeline,
+    StopTimeline,
+    SetTimelineTime(f32),
     LightIntensity2D(f32),
     LightOuterRadius2D(f32),
     LightShadows2D(bool),
@@ -510,6 +513,15 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
         }
         "setAnimationPaused" => AnimationPaused(boolean(&value)?),
         "replayAnimation" => ReplayAnimation,
+        "playTimeline" => PlayTimeline,
+        "stopTimeline" => StopTimeline,
+        "setTimelineTime" => {
+            let seconds = value.as_number().ok_or_else(|| Exception::throw_type(ctx, "expected a number"))? as f32;
+            if !seconds.is_finite() || seconds < 0.0 {
+                return Err(Exception::throw_range(ctx, "timeline time must be finite and >= 0"));
+            }
+            SetTimelineTime(seconds)
+        }
         "setLightIntensity2D" => LightIntensity2D(number(&value, 0.0, 64.0)?),
         "setLightOuterRadius2D" => LightOuterRadius2D(number(&value, 0.0, 1024.0)?),
         "setLightShadows2D" => LightShadows2D(boolean(&value)?),

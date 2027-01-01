@@ -43,6 +43,9 @@ impl TransactionLog {
         let mut staged_foliage_sway = HashMap::<Entity, Option<me_render::FoliageSway3D>>::new();
         let mut staged_instanced_foliage = HashMap::<Entity, Option<me_render::InstancedFoliage3D>>::new();
         let mut staged_advanced_pbr = HashMap::<Entity, Option<me_render::AdvancedPbr3D>>::new();
+        let mut staged_morph_targets = HashMap::<Entity, Option<me_anim::MorphTargets3D>>::new();
+        let mut staged_humanoid_avatars = HashMap::<Entity, Option<crate::HumanoidAvatar3D>>::new();
+        let mut staged_directors = HashMap::<Entity, Option<crate::SerializedTimelineDirector>>::new();
         let mut staged_post_volumes = HashMap::<Entity, Option<me_render::PostProcessVolume3D>>::new();
         let mut staged_ik = HashMap::<Entity, Option<crate::SerializedSpriteIk2D>>::new();
         let mut staged_rigs = HashMap::<Entity, Option<std::borrow::Cow<'_, crate::SerializedRig3D>>>::new();
@@ -403,6 +406,42 @@ impl TransactionLog {
                         let previous = staged_advanced_pbr.entry(entity).or_insert_with(|| world.get::<me_render::AdvancedPbr3D>(entity).copied());
                         mutations += usize::from(wave9_transaction::changed_advanced_pbr(previous.as_ref(), pbr.as_deref())?);
                         *previous = pbr.as_deref().copied();
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetMorphTargets3D { entity_bits, morph } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || !crate::format::authored_scene_entity(world, entity) {
+                            return Err(TxError::UnknownEntity(*entity_bits));
+                        }
+                        let previous = staged_morph_targets.entry(entity).or_insert_with(|| world.get::<me_anim::MorphTargets3D>(entity).cloned());
+                        mutations += usize::from(wave10_transaction::changed_morph_targets(previous.as_ref(), morph.as_deref())?);
+                        *previous = morph.as_deref().cloned();
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetHumanoidAvatar3D { entity_bits, avatar } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || !crate::format::authored_scene_entity(world, entity) {
+                            return Err(TxError::UnknownEntity(*entity_bits));
+                        }
+                        let previous = staged_humanoid_avatars.entry(entity).or_insert_with(|| world.get::<crate::HumanoidAvatar3D>(entity).cloned());
+                        mutations += usize::from(wave10_transaction::changed_humanoid_avatar(previous.as_ref(), avatar.as_deref())?);
+                        *previous = avatar.as_deref().cloned();
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetTimelineDirector { entity_bits, director } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || !crate::format::authored_scene_entity(world, entity) {
+                            return Err(TxError::UnknownEntity(*entity_bits));
+                        }
+                        let previous = staged_directors.entry(entity).or_insert_with(|| wave10_transaction::capture_serialized_director(world, entity));
+                        mutations += usize::from(wave10_transaction::changed_timeline_director(previous.as_ref(), director.as_deref())?);
+                        *previous = director.as_deref().cloned();
                         Ok(())
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }

@@ -131,7 +131,8 @@ fn skin_playback_dispatches_real_markers_after_root_motion_and_drops_disabled_de
     let mut animator = AnimatorStateMachine::new("Walk");
     animator.add_clip(AnimationClip { name: "Walk".into(), duration: 1.0, looping: false,
         tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(),
-            JointPose { translation: Vec3::X * 4.0, scale: Vec3::splat(5.0), ..Default::default() }])] });
+            JointPose { translation: Vec3::X * 4.0, scale: Vec3::splat(5.0), ..Default::default() }])],
+        morph_tracks: Vec::new() });
     let mut controller = AnimatorController::idle();
     controller.current_state = "Moving".into();
     controller.default_state = "Moving".into();

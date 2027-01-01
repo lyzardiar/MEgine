@@ -1034,6 +1034,13 @@ export interface ScriptHostApi {
   replayAnimation(target?: EntityId | null): void;
   /** Reserve a ticket for replay of a native Once clip. It becomes observable on a successful callback commit. */
   replayAnimationTracked(target?: EntityId | null): string;
+  /** Start playing the target's TimelineDirector when this callback commits. */
+  playTimeline(target?: EntityId | null): void;
+  /** Stop playing the target's TimelineDirector when this callback commits. */
+  stopTimeline(target?: EntityId | null): void;
+  /** Seek the target's TimelineDirector to a non-negative time in seconds. */
+  setTimelineTime(target: EntityId | null, seconds: number): void;
+  setTimelineTime(seconds: number): void;
   setLightIntensity2D(target: EntityId | null, intensity: number): void;
   setLightOuterRadius2D(target: EntityId | null, radius: number): void;
   setLightShadows2D(target: EntityId | null, enabled: boolean): void;

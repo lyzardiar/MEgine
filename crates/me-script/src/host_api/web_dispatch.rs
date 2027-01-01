@@ -336,7 +336,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             ]);
         }
         let body_motion = crate::runtime_api::is_body_motion_write(&op);
-        let writing = op.starts_with("set") || body_motion || matches!(op.as_str(), "moveCharacter3D" | "enableRagdoll" | "disableRagdoll" | "applyRagdollImpulse" | "replayAnimation" | "replayAnimationTracked" | "requestReflectionProbeRender" | "snapCameraFollow" | "consumeCanvasInput");
+        let writing = op.starts_with("set") || body_motion || matches!(op.as_str(), "moveCharacter3D" | "enableRagdoll" | "disableRagdoll" | "applyRagdollImpulse" | "replayAnimation" | "replayAnimationTracked" | "playTimeline" | "stopTimeline" | "setTimelineTime" | "requestReflectionProbeRender" | "snapCameraFollow" | "consumeCanvasInput");
         let scoped = crate::drag_drop::is_write(&op) || matches!(op.as_str(), "getDragSource" | "getDropZone") || op.contains("CanvasGroup") || op.contains("ImageFill") || op.contains("CameraFollow") || matches!(op.as_str(), "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions");
         let parsed = if scoped && token == 0 && target.is_undefined() {
             Err(type_error("ME API requires an explicit entity target"))

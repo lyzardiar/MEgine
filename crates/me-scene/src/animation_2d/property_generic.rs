@@ -70,7 +70,7 @@ fn same_value(a: &AnimationValue2D, b: &AnimationValue2D) -> bool {
     }
 }
 
-pub(super) fn write(world: &mut World, target: Entity, prop: GenericProperty, value: &AnimationValue2D) {
+pub(crate) fn write(world: &mut World, target: Entity, prop: GenericProperty, value: &AnimationValue2D) {
     use AnimationValue2D::*;
     use GenericProperty::*;
     let Some(clamped) = clamp_value(prop, value) else { return };

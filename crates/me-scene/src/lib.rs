@@ -64,6 +64,12 @@ mod v108_tests;
 mod v109_tests;
 #[cfg(test)]
 mod v110_tests;
+#[cfg(test)]
+mod v111_tests;
+pub mod humanoid_retarget;
+pub use humanoid_retarget::{HumanoidAvatar3D, build_avatar, retarget_clip_into_animator};
+pub mod timeline_director;
+pub use timeline_director::{SerializedTimelineDirector, TimelineDirector, TimelineDirectorPlugin, evaluate_timeline_director_at, step_timeline_directors_system};
 mod environment_settings;
 pub use environment_settings::{apply_main_light_shadows, normalized_background_intensity, project_scene_environment};
 pub mod format;
@@ -235,6 +241,7 @@ impl Plugin for ScenePlugin {
 
     fn build(&self, app: &mut App) {
         app.add_plugin(NavigationPlugin3D);
+        app.add_plugin(TimelineDirectorPlugin);
         #[cfg(all(feature = "script", feature = "animation"))]
         skinning_3d::events::install(app);
         #[cfg(all(not(feature = "script"), feature = "physics-3d", feature = "animation"))]

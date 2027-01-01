@@ -42,6 +42,7 @@ mod reflection_probes;
 mod post_process_volume;
 mod wave8_transaction;
 mod wave9_transaction;
+mod wave10_transaction;
 #[path = "trail_2d_transaction.rs"]
 mod trail_2d_transaction;
 #[path = "sprite_shape_transaction.rs"]
@@ -156,6 +157,9 @@ pub enum SceneOp {
     SetFoliageSway3D { entity_bits: u64, sway: Option<Box<me_render::FoliageSway3D>> },
     SetInstancedFoliage3D { entity_bits: u64, foliage: Option<Box<me_render::InstancedFoliage3D>> },
     SetAdvancedPbr3D { entity_bits: u64, pbr: Option<Box<me_render::AdvancedPbr3D>> },
+    SetMorphTargets3D { entity_bits: u64, morph: Option<Box<me_anim::MorphTargets3D>> },
+    SetHumanoidAvatar3D { entity_bits: u64, avatar: Option<Box<crate::HumanoidAvatar3D>> },
+    SetTimelineDirector { entity_bits: u64, director: Option<Box<crate::SerializedTimelineDirector>> },
     SetPostProcessVolume3D { entity_bits: u64, volume: Option<Box<me_render::PostProcessVolume3D>> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
@@ -367,6 +371,9 @@ enum InverseOp {
     RestoreFoliageSway3D(Entity, Option<Box<me_render::FoliageSway3D>>),
     RestoreInstancedFoliage3D(Entity, Option<Box<me_render::InstancedFoliage3D>>),
     RestoreAdvancedPbr3D(Entity, Option<Box<me_render::AdvancedPbr3D>>),
+    RestoreMorphTargets3D(Entity, Option<Box<me_anim::MorphTargets3D>>),
+    RestoreHumanoidAvatar3D(Entity, Option<Box<crate::HumanoidAvatar3D>>),
+    RestoreTimelineDirector(Entity, Option<Box<crate::SerializedTimelineDirector>>),
     RestorePostProcessVolume3D(Entity, Option<Box<me_render::PostProcessVolume3D>>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreSpriteShape2D(Entity, Option<Box<me_render::SpriteShape2D>>),
