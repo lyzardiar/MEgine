@@ -49,6 +49,118 @@ fn set_hinge_joint_body(world: &mut World, entity: Entity, binding: RuntimeBodyB
     }
 }
 
+pub(super) fn get_material_base_color(world: &World, entity: Entity) -> Option<[f32; 4]> {
+    let mr = world.get::<me_render::MeshRenderer>(entity)?;
+    let Some(mpb) = world.get::<me_render::MaterialPropertyBlock>(entity) else { return Some(mr.base_color); };
+    let mut draw = probe_draw(entity, mr.base_color);
+    mpb.apply_to_draw(&mut draw);
+    Some(draw.base_color)
+}
+
+fn probe_draw(entity: Entity, base_color: [f32; 4]) -> me_render::ExtractedMeshDraw {
+    me_render::ExtractedMeshDraw {
+        entity, stable_id: None, dynamic_occlusion: false, static_occlusion: false,
+        mesh_id: 0, model: me_base::Mat4::IDENTITY, base_color,
+        metallic_roughness_model: [0.0; 4], emissive: [0.0; 4], uv_scale_offset: [0.0; 4],
+        render_flags: [0.0; 4], tex_extra: [0.0; 4], wind_sway: [0.0; 4],
+        clearcoat_aniso: [0.0; 4], subsurface_color: [0.0; 4], subsurface_params: [0.0; 4],
+        skin: None, morph_weights: Vec::new(), custom_params: [[0.0; 4]; 4],
+    }
+}
+
+fn mpb_override_pair(entity: Entity, mpb: &me_render::MaterialPropertyBlock) -> (me_render::ExtractedMeshDraw, me_render::ExtractedMeshDraw) {
+    let mut a = probe_draw(entity, [0.0; 4]);
+    a.metallic_roughness_model = [0.0, 0.25, 0.0, 0.0];
+    a.emissive = [0.0; 4];
+    a.tex_extra = [0.0; 4];
+    a.uv_scale_offset = [0.0; 4];
+    let mut b = probe_draw(entity, [1.0; 4]);
+    b.metallic_roughness_model = [1.0, 0.75, 0.0, 0.0];
+    b.emissive = [1.0, 1.0, 1.0, 0.0];
+    b.tex_extra = [0.0, 0.0, 1.0, 0.0];
+    b.uv_scale_offset = [1.0; 4];
+    mpb.apply_to_draw(&mut a);
+    mpb.apply_to_draw(&mut b);
+    (a, b)
+}
+
+fn apply_material(world: &mut World, entity: Entity, command: me_script::ScriptMaterialCommand) {
+    use me_render::{MaterialPropertyBlock, MeshRenderer};
+    use me_script::ScriptMaterialCommand::*;
+    match command {
+        BaseColor(color) => {
+            if let Some(mut mr) = world.get_mut::<MeshRenderer>(entity) && mr.base_color != color { mr.base_color = color; }
+            if let Some(mut mpb) = world.get_mut::<MaterialPropertyBlock>(entity) {
+                let (a, b) = mpb_override_pair(entity, &mpb);
+                if a.base_color == b.base_color && a.base_color != color { mpb.set_base_color(color); }
+            }
+        }
+        Metallic(value) => {
+            let value = value.clamp(0.0, 1.0);
+            if let Some(mut mr) = world.get_mut::<MeshRenderer>(entity) && mr.metallic != value { mr.metallic = value; }
+            if let Some(mut mpb) = world.get_mut::<MaterialPropertyBlock>(entity) {
+                let (a, b) = mpb_override_pair(entity, &mpb);
+                if a.metallic_roughness_model[0] == b.metallic_roughness_model[0] && a.metallic_roughness_model[0] != value { mpb.set_metallic(value); }
+            }
+        }
+        Roughness(value) => {
+            let value = value.clamp(0.04, 1.0);
+            if let Some(mut mr) = world.get_mut::<MeshRenderer>(entity) && mr.roughness != value { mr.roughness = value; }
+            if let Some(mut mpb) = world.get_mut::<MaterialPropertyBlock>(entity) {
+                let (a, b) = mpb_override_pair(entity, &mpb);
+                if a.metallic_roughness_model[1] == b.metallic_roughness_model[1] && a.metallic_roughness_model[1] != value { mpb.set_roughness(value); }
+            }
+        }
+        Emissive { color, intensity } => {
+            let emissive = [color[0] * intensity, color[1] * intensity, color[2] * intensity];
+            if let Some(mut mr) = world.get_mut::<MeshRenderer>(entity) && mr.emissive != emissive { mr.emissive = emissive; }
+            if let Some(mut mpb) = world.get_mut::<MaterialPropertyBlock>(entity) {
+                let (a, b) = mpb_override_pair(entity, &mpb);
+                if a.emissive[..3] == b.emissive[..3] && a.emissive[..3] != emissive { mpb.set_emissive(emissive); }
+            }
+        }
+        AlphaCutoff(value) => {
+            let value = value.clamp(0.0, 1.0);
+            if let Some(mut mr) = world.get_mut::<MeshRenderer>(entity) && mr.alpha_cutoff != value { mr.alpha_cutoff = value; }
+            if let Some(mut mpb) = world.get_mut::<MaterialPropertyBlock>(entity) {
+                let (a, b) = mpb_override_pair(entity, &mpb);
+                if a.tex_extra[2] == b.tex_extra[2] && a.tex_extra[2] != value { mpb.set_alpha_cutoff(value); }
+            }
+        }
+        UvTransform { tiling, offset } => {
+            if let Some(mut mr) = world.get_mut::<MeshRenderer>(entity) && (mr.uv_tiling != tiling || mr.uv_offset != offset) {
+                mr.uv_tiling = tiling;
+                mr.uv_offset = offset;
+            }
+            if let Some(mut mpb) = world.get_mut::<MaterialPropertyBlock>(entity) {
+                let (a, b) = mpb_override_pair(entity, &mpb);
+                let target = [tiling[0], tiling[1], offset[0], offset[1]];
+                if a.uv_scale_offset == b.uv_scale_offset && a.uv_scale_offset != target { mpb.set_uv_transform(tiling, offset); }
+            }
+        }
+        PropertyFloat { id, value } => {
+            if let Ok(mut e) = world.get_entity_mut(entity) {
+                e.entry::<MaterialPropertyBlock>().or_default().into_mut().set_float(id.raw(), value);
+            }
+        }
+        PropertyColor { id, value } => {
+            if let Ok(mut e) = world.get_entity_mut(entity) {
+                e.entry::<MaterialPropertyBlock>().or_default().into_mut().set_color(id.raw(), value);
+            }
+        }
+        PropertyVec4 { id, value } => {
+            if let Ok(mut e) = world.get_entity_mut(entity) {
+                e.entry::<MaterialPropertyBlock>().or_default().into_mut().set_vec4(id.raw(), value);
+            }
+        }
+        ClearPropertyBlock => {
+            if let Ok(mut e) = world.get_entity_mut(entity) && e.contains::<MaterialPropertyBlock>() {
+                e.remove::<MaterialPropertyBlock>();
+            }
+        }
+    }
+}
+
 pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
     use ScriptRuntimeCommand::*;
     match command {
@@ -242,6 +354,7 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
         MeshRendererEnabled(enabled) => {
             if let Some(mut renderer) = world.get_mut::<me_render::MeshRenderer>(entity) && renderer.enabled != enabled { renderer.enabled = enabled; }
         }
+        Material(command) => apply_material(world, entity, command),
         TextColor(color) => {
             if let Some(mut text) = world.get_mut::<UiText>(entity) { text.color = color; }
         }
@@ -291,4 +404,114 @@ fn is_canvas_descendant(world: &World, mut entity: Entity, canvas: Entity) -> bo
         entity = parent.0;
     }
     false
+}
+
+#[cfg(test)]
+mod material_tests {
+    use super::super::SceneScriptHost;
+    use me_ecs::{Changed, Entity, World};
+    use me_render::{MaterialPropertyBlock, MeshRenderer};
+    use me_script::{ScriptHostAdapter, ScriptMaterialCommand, ScriptRuntimeCommand, property_id_from_name};
+
+    #[test]
+    fn material_commands_and_base_color_cover_all_11_apis() {
+        let host = SceneScriptHost;
+        let mut world = World::new();
+        let plain = world.spawn_empty().id();
+        let entity = world.spawn(MeshRenderer { base_color: [0.1, 0.2, 0.3, 1.0], ..Default::default() }).id();
+        let ghost = world.spawn_empty().id();
+        world.despawn(ghost);
+
+        assert_eq!(host.get_material_base_color(&world, plain), None);
+        assert_eq!(host.get_material_base_color(&world, entity), Some([0.1, 0.2, 0.3, 1.0]));
+
+        // All 10 commands execute safely against a despawned entity.
+        let hit_id = property_id_from_name("HitFlash");
+        let tint_id = property_id_from_name("Tint");
+        let extra_id = property_id_from_name("Extra");
+        for cmd in [
+            ScriptMaterialCommand::BaseColor([1.0, 0.0, 0.5, 0.75]),
+            ScriptMaterialCommand::Metallic(0.8),
+            ScriptMaterialCommand::Roughness(0.35),
+            ScriptMaterialCommand::Emissive { color: [1.0, 0.5, 0.25], intensity: 4.0 },
+            ScriptMaterialCommand::AlphaCutoff(0.45),
+            ScriptMaterialCommand::UvTransform { tiling: [2.0, -3.0], offset: [0.1, 0.2] },
+            ScriptMaterialCommand::PropertyFloat { id: hit_id, value: 0.9 },
+            ScriptMaterialCommand::PropertyColor { id: tint_id, value: [2.0, 1.5, 0.5, 1.0] },
+            ScriptMaterialCommand::PropertyVec4 { id: extra_id, value: [1.0, 2.0, 3.0, 4.0] },
+            ScriptMaterialCommand::ClearPropertyBlock,
+        ] {
+            host.apply_runtime_command(&mut world, ghost, ScriptRuntimeCommand::Material(cmd));
+        }
+
+        // Standard MeshRenderer updates.
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::BaseColor([1.0, 0.0, 0.5, 0.75])));
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::Metallic(0.8)));
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::Roughness(0.35)));
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::Emissive { color: [1.0, 0.5, 0.25], intensity: 4.0 }));
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::AlphaCutoff(0.45)));
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::UvTransform { tiling: [2.0, -3.0], offset: [0.1, 0.2] }));
+
+        let mr = *world.get::<MeshRenderer>(entity).unwrap();
+        assert_eq!(mr.base_color, [1.0, 0.0, 0.5, 0.75]);
+        assert_eq!(mr.metallic, 0.8);
+        assert_eq!(mr.roughness, 0.35);
+        assert_eq!(mr.emissive, [4.0, 2.0, 1.0]);
+        assert_eq!(mr.alpha_cutoff, 0.45);
+        assert_eq!(mr.uv_tiling, [2.0, -3.0]);
+        assert_eq!(mr.uv_offset, [0.1, 0.2]);
+        assert_eq!(host.get_material_base_color(&world, entity), Some([1.0, 0.0, 0.5, 0.75]));
+
+        // No-op write preserves change tick.
+        world.clear_trackers();
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::BaseColor([1.0, 0.0, 0.5, 0.75])));
+        assert_eq!(world.query_filtered::<Entity, Changed<MeshRenderer>>().iter(&world).count(), 0);
+
+        // MPB overrides take precedence in get_material_base_color and sync when overwritten.
+        let mut seeded = MaterialPropertyBlock::new();
+        seeded.set_base_color([0.2, 0.3, 0.4, 1.0]);
+        world.entity_mut(entity).insert(seeded);
+        assert_eq!(host.get_material_base_color(&world, entity), Some([0.2, 0.3, 0.4, 1.0]));
+
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::BaseColor([0.9, 0.8, 0.7, 0.6])));
+        assert_eq!(world.get::<MeshRenderer>(entity).unwrap().base_color, [0.9, 0.8, 0.7, 0.6]);
+        assert_eq!(host.get_material_base_color(&world, entity), Some([0.9, 0.8, 0.7, 0.6]));
+
+        // PropertyFloat / PropertyColor / PropertyVec4 write into MaterialPropertyBlock.
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::PropertyFloat { id: hit_id, value: 0.9 }));
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::PropertyColor { id: tint_id, value: [2.0, 1.5, 0.5, 1.0] }));
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::PropertyVec4 { id: extra_id, value: [1.0, 2.0, 3.0, 4.0] }));
+
+        let mpb = world.get::<MaterialPropertyBlock>(entity).expect("mpb inserted");
+        assert!(mpb.has_id_overrides());
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use me_asset::surface_shader::{GraphProperty, GraphPropertyKind, PropertyLayout};
+            let prop = |name: &str, kind| GraphProperty { name: name.into(), display_name: name.into(), group: String::new(), tooltip: String::new(), exposed: true, kind };
+            let layout = PropertyLayout::build(&[
+                prop("Tint", GraphPropertyKind::Color([0.0; 4])),
+                prop("Extra", GraphPropertyKind::Vec4([0.0; 4])),
+                prop("HitFlash", GraphPropertyKind::Float(0.0)),
+            ]).unwrap();
+            let packed = mpb.pack_custom_params(layout.pack_defaults(), Some(&layout));
+            let tint = layout.slot_by_name("Tint").unwrap();
+            let extra = layout.slot_by_name("Extra").unwrap();
+            let hit = layout.slot_by_name("HitFlash").unwrap();
+            assert_eq!(packed[usize::from(tint.vec4_index)], [2.0, 1.5, 0.5, 1.0]);
+            assert_eq!(packed[usize::from(extra.vec4_index)], [1.0, 2.0, 3.0, 4.0]);
+            assert_eq!(packed[usize::from(hit.vec4_index)][usize::from(hit.component)], 0.9);
+        }
+
+        // ClearPropertyBlock removes MPB and restores MeshRenderer base color.
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::ClearPropertyBlock));
+        assert!(world.get::<MaterialPropertyBlock>(entity).is_none());
+        assert_eq!(host.get_material_base_color(&world, entity), Some([0.9, 0.8, 0.7, 0.6]));
+
+        // Roughness clamps to 0.04..=1.0 to match MaterialPropertyBlock::apply_to_draw.
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::Roughness(0.0)));
+        assert_eq!(world.get::<MeshRenderer>(entity).unwrap().roughness, 0.04);
+        host.apply_runtime_command(&mut world, entity, ScriptRuntimeCommand::Material(ScriptMaterialCommand::Roughness(2.0)));
+        assert_eq!(world.get::<MeshRenderer>(entity).unwrap().roughness, 1.0);
+    }
 }

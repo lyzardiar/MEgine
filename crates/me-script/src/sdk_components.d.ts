@@ -103,6 +103,18 @@ export declare abstract class ParticleSystem3D extends NativeComponent<"Particle
 export declare abstract class MeshRenderer extends NativeComponent<"MeshRenderer"> {
   /** Local rendering flag. A write takes effect after a successful callback. */
   enabled: boolean;
+  /** Read the local base color tint in normalized RGBA, or null if unavailable. */
+  getBaseColor(): Readonly<ScriptRgba> | null;
+  setBaseColor(r: number, g: number, b: number, a: number): void;
+  setMetallic(value: number): void;
+  setRoughness(value: number): void;
+  setEmissive(r: number, g: number, b: number, intensity: number): void;
+  setAlphaCutoff(value: number): void;
+  setUvTransform(tileX: number, tileY: number, offX: number, offY: number): void;
+  setFloat(nameOrId: ShaderPropertyIdInput, value: number): void;
+  setColor(nameOrId: ShaderPropertyIdInput, r: number, g: number, b: number, a: number): void;
+  setVec4(nameOrId: ShaderPropertyIdInput, x: number, y: number, z: number, w: number): void;
+  clearPropertyBlock(): void;
 }
 export declare abstract class Canvas extends NativeComponent<"Canvas"> {
   /** The logical Game view size, or null until layout or a fixed design size is available. */

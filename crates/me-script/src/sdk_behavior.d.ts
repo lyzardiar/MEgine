@@ -1107,6 +1107,30 @@ export interface ScriptHostApi {
   getMeshRendererEnabled(target?: EntityId | null): boolean | null;
   /** Stage the local flag for the attached renderer. */
   setMeshRendererEnabled(target: EntityId | null, enabled: boolean): void;
+  /** Read the local MeshRenderer base color tint in normalized RGBA, or null if unavailable. */
+  getMaterialBaseColor(target?: EntityId | null): Readonly<ScriptRgba> | null;
+  /** Stage the local MeshRenderer base color tint (finite values clamped to [0, 1]). */
+  setMaterialBaseColor(target: EntityId | null, r: number, g: number, b: number, a: number): void;
+  /** Stage the local MeshRenderer metallic factor (finite value clamped to [0, 1]). */
+  setMaterialMetallic(target: EntityId | null, value: number): void;
+  /** Stage the local MeshRenderer roughness factor (finite value clamped to [0, 1]). */
+  setMaterialRoughness(target: EntityId | null, value: number): void;
+  /** Stage the local MeshRenderer HDR emissive RGB and intensity (finite values clamped >= 0). */
+  setMaterialEmissive(target: EntityId | null, r: number, g: number, b: number, intensity: number): void;
+  /** Stage the local MeshRenderer alpha cutout threshold (finite value clamped to [0, 1]). */
+  setMaterialAlphaCutoff(target: EntityId | null, value: number): void;
+  /** Stage the local MeshRenderer UV tiling and offset. */
+  setMaterialUvTransform(target: EntityId | null, tileX: number, tileY: number, offX: number, offY: number): void;
+  /** Write a float property override into the entity's MaterialPropertyBlock. */
+  setMaterialFloat(target: EntityId | null, nameOrId: ShaderPropertyIdInput, value: number): void;
+  /** Write an HDR RGBA color property override into the entity's MaterialPropertyBlock. */
+  setMaterialColor(target: EntityId | null, nameOrId: ShaderPropertyIdInput, r: number, g: number, b: number, a: number): void;
+  /** Write a Vec4 property override into the entity's MaterialPropertyBlock. */
+  setMaterialVec4(target: EntityId | null, nameOrId: ShaderPropertyIdInput, x: number, y: number, z: number, w: number): void;
+  /** Clear all per-entity MaterialPropertyBlock overrides. */
+  clearMaterialPropertyBlock(target?: EntityId | null): void;
+  readonly Shader: ScriptShaderApi;
+  readonly Material: ScriptMaterialApi;
   setTextColor(target: EntityId | null, color: ScriptRgba): void;
   /** Frozen local Image tint before inherited opacity. Null means the target has no Image. */
   getImageColor(target: EntityId | null): Readonly<ScriptRgba> | null;
@@ -1538,4 +1562,28 @@ export interface DropZoneState {
   readonly acceptedChannels: readonly string[];
   readonly allowSelfDrop: boolean;
   readonly dropCount: number;
+}
+
+/** Exact 64-bit FNV-1a property handle returned by `Shader.propertyToId` as a decimal string. */
+export type ShaderPropertyId = string;
+/** Property name, precomputed decimal handle, bigint u64, or safe non-negative integer. */
+export type ShaderPropertyIdInput = string | bigint | number;
+
+export interface ScriptShaderApi {
+  /** Compute the exact 64-bit FNV-1a UTF-8 property ID matching `me_asset::PropertyId::from_name`. */
+  propertyToId(name: string): ShaderPropertyId;
+}
+
+export interface ScriptMaterialApi {
+  getBaseColor(target?: EntityId | null): Readonly<ScriptRgba> | null;
+  setBaseColor(target: EntityId | null, r: number, g: number, b: number, a: number): void;
+  setMetallic(target: EntityId | null, value: number): void;
+  setRoughness(target: EntityId | null, value: number): void;
+  setEmissive(target: EntityId | null, r: number, g: number, b: number, intensity: number): void;
+  setAlphaCutoff(target: EntityId | null, value: number): void;
+  setUvTransform(target: EntityId | null, tileX: number, tileY: number, offX: number, offY: number): void;
+  setFloat(target: EntityId | null, nameOrId: ShaderPropertyIdInput, value: number): void;
+  setColor(target: EntityId | null, nameOrId: ShaderPropertyIdInput, r: number, g: number, b: number, a: number): void;
+  setVec4(target: EntityId | null, nameOrId: ShaderPropertyIdInput, x: number, y: number, z: number, w: number): void;
+  clearPropertyBlock(target?: EntityId | null): void;
 }

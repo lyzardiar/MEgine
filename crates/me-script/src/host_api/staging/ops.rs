@@ -337,6 +337,7 @@ impl StagedOp {
                     let refresh_image_color = matches!(command, ImageColor(_));
                     let refresh_button = matches!(command, ButtonInteractable(_));
                     let refresh_mesh_renderer = matches!(command, MeshRendererEnabled(_));
+                    let refresh_material_color = matches!(command, Material(crate::ScriptMaterialCommand::BaseColor(_)));
                     let refresh_text_color = matches!(command, TextColor(_));
                     let refresh_animation = matches!(command, ReplayAnimation | ReplayAnimationTracked(_));
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
@@ -350,6 +351,7 @@ impl StagedOp {
                         if refresh_image_color { snapshot.image_color = adapter.get_image_color(world, entity); }
                         if refresh_button { snapshot.button_interactable = adapter.get_button_interactable(world, entity); }
                         if refresh_mesh_renderer { snapshot.mesh_renderer_enabled = adapter.get_mesh_renderer_enabled(world, entity); }
+                        if refresh_material_color { snapshot.material_base_color = adapter.get_material_base_color(world, entity); }
                         if refresh_text_color { snapshot.text_color = adapter.get_text_color(world, entity); }
                         if refresh_animation { snapshot.animation = adapter.get_animation_run(world, entity); }
                         if refresh_motion { snapshot.body_motion = adapter.get_body_motion_2d(world, entity); }

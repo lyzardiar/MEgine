@@ -181,6 +181,8 @@ pub trait ScriptHostAdapter {
     /// Local UiButton flag before inherited CanvasGroup interactability.
     fn get_button_interactable(&self, _world: &World, _entity: Entity) -> Option<bool> { None }
     fn get_mesh_renderer_enabled(&self, _world: &World, _entity: Entity) -> Option<bool> { None }
+    /// Local MeshRenderer base color tint in normalized RGBA, or None if unavailable.
+    fn get_material_base_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
     /// Local UiText tint before inherited opacity or rich-text styles, in normalized RGBA.
     fn get_text_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
     /// Local UiImage tint in normalized RGBA, before any inherited CanvasGroup opacity.

@@ -433,6 +433,7 @@ fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
         "getText" => or_null(state.and_then(|entry| entry.text.as_deref())),
         "getButtonInteractable" => or_null(state.and_then(|entry| entry.button_interactable)),
         "getMeshRendererEnabled" => or_null(state.and_then(|entry| entry.mesh_renderer_enabled)),
+        "getMaterialBaseColor" => or_null(state.and_then(|entry| entry.material_base_color).map(array)),
         "getImageColor" => or_null(state.and_then(|entry| entry.image_color).map(array)),
         "getSpriteOrder" => or_null(state.and_then(|entry| entry.sprite_order)),
         "getSpriteColor" => or_null(state.and_then(|entry| entry.sprite_color).map(array)),

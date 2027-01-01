@@ -349,14 +349,11 @@ impl ScriptHostAdapter for SceneScriptHost {
         true
     }
     fn set_text(&self, world: &mut World, entity: Entity, value: String) { crate::localization::set_literal_text(world, entity, value); }
-    fn set_sprite_order(&self, world: &mut World, entity: Entity, order: i32) {
-        if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.order_in_layer = order; }
-    }
-    fn set_sprite_color(&self, world: &mut World, entity: Entity, rgba: [f32; 4]) {
-        if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.color = rgba; }
-    }
+    fn set_sprite_order(&self, world: &mut World, entity: Entity, order: i32) { if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.order_in_layer = order; } }
+    fn set_sprite_color(&self, world: &mut World, entity: Entity, rgba: [f32; 4]) { if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.color = rgba; } }
     fn get_button_interactable(&self, world: &World, entity: Entity) -> Option<bool> { Some(world.get::<crate::UiButton>(entity)?.interactable) }
     fn get_mesh_renderer_enabled(&self, world: &World, entity: Entity) -> Option<bool> { Some(world.get::<me_render::MeshRenderer>(entity)?.enabled) }
+    fn get_material_base_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> { runtime_commands::get_material_base_color(world, entity) }
     fn get_image_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> { Some(crate::normalize_state_color(world.get::<UiImage>(entity)?.color, [1.0; 4])) }
     fn get_text_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> { Some(crate::normalize_state_color(world.get::<UiText>(entity)?.color, [1.0; 4])) }
     fn get_image_fill(&self, world: &World, entity: Entity) -> Option<ScriptImageFillState> {

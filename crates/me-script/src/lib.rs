@@ -56,6 +56,8 @@ mod hot_reload;
 pub use hot_reload::*;
 mod image_fill;
 mod image_sprite;
+mod material_api;
+pub use material_api::{ScriptMaterialCommand, property_id_from_name};
 mod physics_2d;
 mod physics_3d;
 #[cfg(not(target_arch = "wasm32"))]

@@ -240,6 +240,7 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
         "requestReflectionProbeRender" => RequestReflectionProbeRender,
         "setButtonInteractable" => ButtonInteractable(boolean(value)?),
         "setMeshRendererEnabled" => MeshRendererEnabled(boolean(value)?),
+        op if crate::material_api::is_write(op) => Material(crate::material_api::parse_write_web(op, value)?),
         "setTextColor" => TextColor(vector(value)?.map(|component| component.clamp(0.0, 1.0))),
         "setImageColor" => ImageColor(vector(value)?.map(|component| component.clamp(0.0, 1.0))),
         "setGridColumns" => GridColumns(u32_value(value)?),

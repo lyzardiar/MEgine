@@ -113,6 +113,17 @@ export class ParticleSystem3D extends NativeComponent {
 export class MeshRenderer extends NativeComponent {
     get enabled() { return readNativeComponent(this, "getMeshRendererEnabled"); }
     set enabled(value) { callNativeComponent(this, "setMeshRendererEnabled", value); }
+    getBaseColor() { return callNativeComponent(this, "getMaterialBaseColor"); }
+    setBaseColor(r, g, b, a) { callNativeComponent(this, "setMaterialBaseColor", r, g, b, a); }
+    setMetallic(value) { callNativeComponent(this, "setMaterialMetallic", value); }
+    setRoughness(value) { callNativeComponent(this, "setMaterialRoughness", value); }
+    setEmissive(r, g, b, intensity) { callNativeComponent(this, "setMaterialEmissive", r, g, b, intensity); }
+    setAlphaCutoff(value) { callNativeComponent(this, "setMaterialAlphaCutoff", value); }
+    setUvTransform(tileX, tileY, offX, offY) { callNativeComponent(this, "setMaterialUvTransform", tileX, tileY, offX, offY); }
+    setFloat(nameOrId, value) { callNativeComponent(this, "setMaterialFloat", nameOrId, value); }
+    setColor(nameOrId, r, g, b, a) { callNativeComponent(this, "setMaterialColor", nameOrId, r, g, b, a); }
+    setVec4(nameOrId, x, y, z, w) { callNativeComponent(this, "setMaterialVec4", nameOrId, x, y, z, w); }
+    clearPropertyBlock() { callNativeComponent(this, "clearMaterialPropertyBlock"); }
 }
 export class Canvas extends NativeComponent {
     get size() { return Object.freeze(callNativeComponent(this, "getCanvasSize")); }

@@ -15,6 +15,65 @@
     const ownKeys = Reflect.ownKeys;
     const getProto = Object.getPrototypeOf;
     const plainObject = Object.prototype;
+    const FNV64_OFFSET_BASIS = 0xcbf29ce484222325n;
+    const FNV64_PRIME = 0x00000100000001b3n;
+    const FNV64_MASK = 0xffffffffffffffffn;
+    const DECIMAL_U64_RE = /^(?:0|[1-9][0-9]*)$/;
+    const fnv1a64Byte = (hash, byte) => ((hash ^ BigInt(byte)) * FNV64_PRIME) & FNV64_MASK;
+    const fnv1a64Hash = (name) => {
+        if (typeof name !== "string") throw TypeError("shader property name must be a string");
+        let hash = FNV64_OFFSET_BASIS;
+        for (let i = 0; i < name.length; ++i) {
+            let code = charCodeAt(name, i);
+            if (code >= 0xd800 && code <= 0xdbff && i + 1 < name.length) {
+                const low = charCodeAt(name, i + 1);
+                if (low >= 0xdc00 && low <= 0xdfff) {
+                    code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+                    ++i;
+                } else {
+                    code = 0xfffd;
+                }
+            } else if (code >= 0xd800 && code <= 0xdfff) {
+                code = 0xfffd;
+            }
+            if (code < 0x80) {
+                hash = fnv1a64Byte(hash, code);
+            } else if (code < 0x800) {
+                hash = fnv1a64Byte(fnv1a64Byte(hash, 0xc0 | (code >> 6)), 0x80 | (code & 0x3f));
+            } else if (code < 0x10000) {
+                hash = fnv1a64Byte(fnv1a64Byte(fnv1a64Byte(hash, 0xe0 | (code >> 12)), 0x80 | ((code >> 6) & 0x3f)), 0x80 | (code & 0x3f));
+            } else {
+                hash = fnv1a64Byte(
+                    fnv1a64Byte(
+                        fnv1a64Byte(fnv1a64Byte(hash, 0xf0 | (code >> 18)), 0x80 | ((code >> 12) & 0x3f)),
+                        0x80 | ((code >> 6) & 0x3f)
+                    ),
+                    0x80 | (code & 0x3f)
+                );
+            }
+        }
+        return hash;
+    };
+    const propertyToId = (name) => fnv1a64Hash(name).toString();
+    const encodePropertyId = (nameOrId) => {
+        if (typeof nameOrId === "bigint") {
+            if (nameOrId < 0n || nameOrId > FNV64_MASK) throw RangeError("shader property id out of u64 range");
+            return nameOrId.toString();
+        }
+        if (typeof nameOrId === "number") {
+            if (!Number.isSafeInteger(nameOrId) || nameOrId < 0) throw RangeError("shader property id number must be a safe non-negative integer");
+            return BigInt(nameOrId).toString();
+        }
+        if (typeof nameOrId === "string") {
+            if (DECIMAL_U64_RE.test(nameOrId)) {
+                if (BigInt(nameOrId) > FNV64_MASK) throw RangeError("shader property id out of u64 range");
+                return nameOrId;
+            }
+            return propertyToId(nameOrId);
+        }
+        throw TypeError("shader property id must be a string, bigint, or safe non-negative integer");
+    };
+    const Shader = freeze({ propertyToId });
     const dataObject = (patch, minFields, maxFields) => {
         if (patch === null || typeof patch !== "object" || isArray(patch)) return null;
         try {
@@ -747,6 +806,7 @@
             getImageColor: frozenRead("getImageColor"),
             getButtonInteractable: read("getButtonInteractable"),
             getMeshRendererEnabled: read("getMeshRendererEnabled"),
+            getMaterialBaseColor: frozenRead("getMaterialBaseColor"),
             setImageFill: scopedWrite("setImageFill"),
             setImageFillAmount: scopedWrite("setImageFillAmount"),
             getDragSource: frozenRead("getDragSource"),
@@ -1051,6 +1111,30 @@
             requestReflectionProbeRender: (target = entity) => call(token, "requestReflectionProbeRender", target, true),
             setButtonInteractable: write("setButtonInteractable"),
             setMeshRendererEnabled: write("setMeshRendererEnabled"),
+            setMaterialBaseColor: (target, r, g, b, a) => call(token, "setMaterialBaseColor", target, [r, g, b, a]),
+            setMaterialMetallic: (target, value) => call(token, "setMaterialMetallic", target, value),
+            setMaterialRoughness: (target, value) => call(token, "setMaterialRoughness", target, value),
+            setMaterialEmissive: (target, r, g, b, intensity) => call(token, "setMaterialEmissive", target, { color: [r, g, b], intensity }),
+            setMaterialAlphaCutoff: (target, value) => call(token, "setMaterialAlphaCutoff", target, value),
+            setMaterialUvTransform: (target, tileX, tileY, offX, offY) => call(token, "setMaterialUvTransform", target, { tiling: [tileX, tileY], offset: [offX, offY] }),
+            setMaterialFloat: (target, nameOrId, value) => call(token, "setMaterialFloat", target, { id: encodePropertyId(nameOrId), value }),
+            setMaterialColor: (target, nameOrId, r, g, b, a) => call(token, "setMaterialColor", target, { id: encodePropertyId(nameOrId), value: [r, g, b, a] }),
+            setMaterialVec4: (target, nameOrId, x, y, z, w) => call(token, "setMaterialVec4", target, { id: encodePropertyId(nameOrId), value: [x, y, z, w] }),
+            clearMaterialPropertyBlock: (target = entity) => call(token, "clearMaterialPropertyBlock", target, true),
+            Shader,
+            Material: freeze({
+                setBaseColor: (target, r, g, b, a) => call(token, "setMaterialBaseColor", target, [r, g, b, a]),
+                getBaseColor: frozenRead("getMaterialBaseColor"),
+                setMetallic: (target, value) => call(token, "setMaterialMetallic", target, value),
+                setRoughness: (target, value) => call(token, "setMaterialRoughness", target, value),
+                setEmissive: (target, r, g, b, intensity) => call(token, "setMaterialEmissive", target, { color: [r, g, b], intensity }),
+                setAlphaCutoff: (target, value) => call(token, "setMaterialAlphaCutoff", target, value),
+                setUvTransform: (target, tileX, tileY, offX, offY) => call(token, "setMaterialUvTransform", target, { tiling: [tileX, tileY], offset: [offX, offY] }),
+                setFloat: (target, nameOrId, value) => call(token, "setMaterialFloat", target, { id: encodePropertyId(nameOrId), value }),
+                setColor: (target, nameOrId, r, g, b, a) => call(token, "setMaterialColor", target, { id: encodePropertyId(nameOrId), value: [r, g, b, a] }),
+                setVec4: (target, nameOrId, x, y, z, w) => call(token, "setMaterialVec4", target, { id: encodePropertyId(nameOrId), value: [x, y, z, w] }),
+                clearPropertyBlock: (target = entity) => call(token, "clearMaterialPropertyBlock", target, true),
+            }),
             setTextColor: write("setTextColor"),
             setImageColor: write("setImageColor"),
             ...(nativeHost ? { setImageSprite: scopedWrite("setImageSprite") } : {}),

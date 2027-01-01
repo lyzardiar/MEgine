@@ -2,15 +2,46 @@
 use crate::{MaterialMap, MaterialMaps, SceneAsset, TextureReference};
 use me_asset::{AssetMeta, CookKey, ImporterKind, mesh_texture::{material_settings, prepare_material_pixels, read_selected}};
 use me_base::AssetGuid;
-use me_ecs::{QueryState, World, bevy_ecs::{archetype::ArchetypeGeneration, entity_disabling::{DefaultQueryFilters, Disabled}, world::WorldId}};
+use me_ecs::{
+    Entity, QueryState, World,
+    bevy_ecs::{
+        archetype::ArchetypeGeneration,
+        change_detection::{DetectChanges, MAX_CHANGE_AGE, Tick},
+        component::ComponentId,
+        entity_disabling::{DefaultQueryFilters, Disabled},
+        world::{Ref, WorldId},
+    },
+};
 use me_render::{MeshRenderer, SceneRenderer};
 use std::{collections::HashMap, fs, io::Read, path::{Path, PathBuf}, sync::Weak, time::SystemTime};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 mod cold;
 
+/// Matches `me-render` `textures/layout.rs` max texture array layer cap (320).
+const MAX_TRACKED_LAYERS: usize = 320;
+
 type GuidIndex = HashMap<AssetGuid, Option<PathBuf>>;
-type MaterialQuery = QueryState<(&'static MaterialMaps, &'static mut MeshRenderer)>;
+type MaterialQuery = QueryState<(Entity, &'static MaterialMaps, &'static mut MeshRenderer)>;
+type MaterialProbeQuery = QueryState<(Entity, Ref<'static, MaterialMaps>, Ref<'static, MeshRenderer>)>;
+
+fn fold_entity_fingerprint(fp: &mut (u64, u64), entity: Entity) {
+    let bits = entity.to_bits();
+    fp.0 ^= bits;
+    fp.1 = fp.1.wrapping_add(bits.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+}
+
+#[derive(Default)]
+struct SyncCache {
+    world: Option<WorldId>,
+    arch_gen: Option<ArchetypeGeneration>,
+    components: Option<(ComponentId, Option<ComponentId>)>,
+    change_tick: u32,
+    entity_count: usize,
+    entity_fingerprint: (u64, u64),
+    had_warnings: bool,
+    dirty: bool,
+}
 
 #[derive(PartialEq, Eq, Clone, Copy, Hash)]
 struct Stamp { guid: Option<AssetGuid>, bytes: u64, modified: Option<SystemTime>, sidecar: Option<CookKey> }
@@ -30,6 +61,10 @@ pub struct ProjectTextures {
     layers: [HashMap<PathBuf, (Stamp, u32)>; 4],
     bindings: [HashMap<TextureReference, u32>; 4],
     material_query: Option<((WorldId, ArchetypeGeneration), MaterialQuery)>,
+    probe_query: Option<((WorldId, ArchetypeGeneration), MaterialProbeQuery)>,
+    sync_cache: SyncCache,
+    #[cfg(test)]
+    scan_runs: usize,
 }
 
 pub fn texture_extension(ext: &str) -> bool { matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "tga") }
@@ -125,6 +160,7 @@ impl ProjectTextures {
         self.sources.clear();
         self.by_guid = None;
         for bindings in &mut self.bindings { bindings.clear(); }
+        self.sync_cache.dirty = true;
     }
 
     pub fn attach(&mut self, project: &Path, renderer: Option<&SceneRenderer>) {
@@ -176,6 +212,7 @@ impl ProjectTextures {
         let layer = write(source)?;
         if layer == 0 { return Err(format!("No {map:?} texture layer available for '{}'", source.reference.path)); }
         layers.insert(source.file.clone(), (source.stamp, layer));
+        self.sync_cache.dirty = true;
         Ok(layer)
     }
 
@@ -183,22 +220,23 @@ impl ProjectTextures {
         self.attach(project, renderer.as_deref());
         let layer = self.load_source_with(&reference, map, |source| upload(renderer, project, source, map))?;
         self.bindings[map as usize].insert(reference.clone(), layer);
+        self.sync_cache.dirty = true;
         Ok((layer, self.resolved(&reference).clone()))
     }
 
     /// Only entities with project bindings participate. A failed channel stays unbound until refresh.
     pub fn sync(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer) -> (bool, Vec<String>) {
-        self.sync_with::<false>(world, project, renderer, |_, _| true, true)
+        self.sync_with::<false>(world, project, renderer, |_, _| true, true, true)
     }
 
     pub fn sync_selected(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool) -> (bool, Vec<String>) {
-        self.sync_with::<false>(world, project, renderer, select, false)
+        self.sync_with::<false>(world, project, renderer, select, false, false)
     }
 
     /// The selector must return the same result for an equal map and reference throughout one scan.
     /// Use `sync_selected` when every selector call must be observed.
     pub fn sync_selected_stable(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool) -> (bool, Vec<String>) {
-        self.sync_with::<true>(world, project, renderer, select, false)
+        self.sync_with::<true>(world, project, renderer, select, false, false)
     }
 
     fn bind_source(&mut self, reference: &TextureReference, map: MaterialMap, warnings: &mut Vec<String>, write: impl FnOnce(&Source) -> Result<u32, String>) -> u32 {
@@ -210,24 +248,105 @@ impl ProjectTextures {
         layer
     }
 
-    fn sync_with<const STABLE_SELECTION: bool>(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool, _prepare: bool) -> (bool, Vec<String>) {
+    fn cacheable_filters(world: &World) -> bool {
+        world.get_resource::<DefaultQueryFilters>()
+            .is_some_and(|filters| filters.disabling_ids().eq(world.component_id::<Disabled>()))
+    }
+
+    fn can_skip_sync(&mut self, world: &mut World) -> bool {
+        if self.sync_cache.dirty || self.sync_cache.had_warnings { return false; }
+        let Some(maps_id) = world.component_id::<MaterialMaps>() else { return true; };
+        let mesh_id = world.component_id::<MeshRenderer>();
+        let query_key = (world.id(), world.archetypes().generation());
+        if self.sync_cache.world != Some(query_key.0)
+            || self.sync_cache.arch_gen != Some(query_key.1)
+            || self.sync_cache.components != Some((maps_id, mesh_id))
+        {
+            return false;
+        }
+        if mesh_id.is_none() { return self.sync_cache.entity_count == 0; }
+        if !Self::cacheable_filters(world) { return false; }
+        let this_tick = world.read_change_tick();
+        if this_tick.get().wrapping_sub(self.sync_cache.change_tick) >= MAX_CHANGE_AGE { return false; }
+        let last_tick = Tick::new(self.sync_cache.change_tick);
+        let mut query = self.probe_query.take().filter(|(key, _)| *key == query_key)
+            .map_or_else(|| world.query(), |(_, query)| query);
+        let mut count = 0usize;
+        let mut fp = (0u64, 0u64);
+        let mut unchanged = true;
+        for (entity, maps, mesh) in query.iter(world) {
+            count += 1;
+            fold_entity_fingerprint(&mut fp, entity);
+            if maps.last_changed().is_newer_than(last_tick, this_tick)
+                || mesh.last_changed().is_newer_than(last_tick, this_tick)
+            {
+                unchanged = false;
+                break;
+            }
+        }
+        self.probe_query = Some((query_key, query));
+        unchanged && count == self.sync_cache.entity_count && fp == self.sync_cache.entity_fingerprint
+    }
+
+    fn sync_with<const STABLE_SELECTION: bool>(
+        &mut self,
+        world: &mut World,
+        project: &Path,
+        renderer: &mut SceneRenderer,
+        select: impl Fn(MaterialMap, &TextureReference) -> bool,
+        _prepare: bool,
+        allow_fast_path: bool,
+    ) -> (bool, Vec<String>) {
         if world.component_id::<MaterialMaps>().is_none() { return (false, Vec::new()); }
         self.attach(project, Some(renderer));
-        let mut changed = false;
-        let mut warnings = Vec::new();
+        if allow_fast_path && self.can_skip_sync(world) { return (false, Vec::new()); }
+        let mut cold_warnings = Vec::new();
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
         if _prepare && self.sources.is_empty() && self.layers.iter().all(HashMap::is_empty) && self.bindings.iter().all(HashMap::is_empty) {
-            cold::prepare(self, world, project, renderer, &mut warnings);
+            cold::prepare(self, world, project, renderer, &mut cold_warnings);
         }
+        let (changed, mut warnings) = self.sync_entities_with::<STABLE_SELECTION>(
+            world,
+            allow_fast_path,
+            select,
+            |source, map| upload(Some(renderer), project, source, map),
+        );
+        if !cold_warnings.is_empty() {
+            for error in warnings {
+                if !cold_warnings.contains(&error) { cold_warnings.push(error); }
+            }
+            warnings = cold_warnings;
+            self.sync_cache.had_warnings = true;
+        }
+        (changed, warnings)
+    }
+
+    fn sync_entities_with<const STABLE_SELECTION: bool>(
+        &mut self,
+        world: &mut World,
+        allow_fast_path: bool,
+        select: impl Fn(MaterialMap, &TextureReference) -> bool,
+        mut write_layer: impl FnMut(&Source, MaterialMap) -> Result<u32, String>,
+    ) -> (bool, Vec<String>) {
+        let Some(maps_id) = world.component_id::<MaterialMaps>() else { return (false, Vec::new()); };
+        if allow_fast_path && self.can_skip_sync(world) { return (false, Vec::new()); }
+        #[cfg(test)]
+        { self.scan_runs += 1; }
+        let mut changed = false;
+        let mut warnings = Vec::new();
+        let mesh_id = world.component_id::<MeshRenderer>();
         // Keep fresh-query order when new archetypes can change cold layer assignment.
         let query_key = (world.id(), world.archetypes().generation());
-        let cacheable = world.get_resource::<DefaultQueryFilters>()
-            .is_some_and(|filters| filters.disabling_ids().eq(world.component_id::<Disabled>()));
+        let cacheable = Self::cacheable_filters(world);
         let mut query = self.material_query.take().filter(|(key, _)| cacheable && *key == query_key)
             .map_or_else(|| world.query(), |(_, query)| query);
         // Bindings stay valid until the next scan. Check the full reference because a layer can be shared.
-        let mut checked_layers = [[None::<&TextureReference>; 64]; MaterialMap::ALL.len()];
-        for (maps, mut mesh) in query.iter_mut(world) {
+        let mut checked_layers = vec![[None::<&TextureReference>; MAX_TRACKED_LAYERS]; MaterialMap::ALL.len()];
+        let mut entity_count = 0usize;
+        let mut entity_fingerprint = (0u64, 0u64);
+        for (entity, maps, mut mesh) in query.iter_mut(world) {
+            entity_count += 1;
+            fold_entity_fingerprint(&mut entity_fingerprint, entity);
             for map in MaterialMap::ALL {
                 let Some(reference) = maps.get_map(map) else { continue; };
                 if !STABLE_SELECTION && !select(map, reference) { continue; }
@@ -239,7 +358,7 @@ impl ProjectTextures {
                     continue;
                 }
                 let layer = if let Some(&layer) = self.bindings[map.slot()].get(reference) { layer } else {
-                    self.bind_source(reference, map, &mut warnings, |source| upload(Some(renderer), project, source, map))
+                    self.bind_source(reference, map, &mut warnings, |source| write_layer(source, map))
                 };
                 if current != layer {
                     map.set(&mut mesh, layer);
@@ -250,6 +369,182 @@ impl ProjectTextures {
             }
         }
         if cacheable { self.material_query = Some((query_key, query)); }
+        if allow_fast_path && cacheable {
+            let prev_tick = if mesh_id.is_some() {
+                world.increment_change_tick().get()
+            } else {
+                world.read_change_tick().get()
+            };
+            self.sync_cache = SyncCache {
+                world: Some(query_key.0),
+                arch_gen: Some(query_key.1),
+                components: Some((maps_id, mesh_id)),
+                change_tick: prev_tick,
+                entity_count,
+                entity_fingerprint,
+                had_warnings: !warnings.is_empty(),
+                dirty: false,
+            };
+        } else {
+            self.sync_cache.dirty = true;
+        }
         (changed, warnings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn make_ref(name: &str) -> TextureReference {
+        TextureReference { path: format!("assets/textures/{name}.png"), guid: None }
+    }
+
+    #[test]
+    fn sync_entities_tracks_160_layers_and_skips_unchanged_steady_state() {
+        const LAYER_COUNT: usize = 160;
+        let mut textures = ProjectTextures::default();
+        let mut world = World::new();
+        let mut entities = Vec::with_capacity(LAYER_COUNT * 2);
+
+        // Pre-populate 160 distinct textures mapped to layers 1..=160 (> old 64-layer cap).
+        for i in 1..=LAYER_COUNT {
+            let reference = make_ref(&format!("tex_{i:03}"));
+            let mut maps = MaterialMaps::default();
+            maps.set_map(MaterialMap::Base, Some(reference.clone()));
+            textures.bindings[MaterialMap::Base.slot()].insert(reference, i as u32);
+            entities.push(world.spawn((maps, MeshRenderer::default())).id());
+        }
+        let mut calls = 0usize;
+        let cold_start = Instant::now();
+        let (changed, warnings) = textures.sync_entities_with::<false>(&mut world, true, |_, _| true, |_, _| {
+            calls += 1;
+            Err("unexpected upload".into())
+        });
+        let cold_us = cold_start.elapsed().as_micros();
+        assert!(changed);
+        assert!(warnings.is_empty());
+        assert_eq!(calls, 0);
+        assert_eq!(textures.scan_runs, 1);
+        assert_eq!(world.get::<MeshRenderer>(entities[159]).unwrap().albedo_tex, 160);
+
+        // Steady-state unfiltered sync skips entity scan entirely (O(1) fast path).
+        let steady_start = Instant::now();
+        for _ in 0..100 {
+            let (changed, warnings) = textures.sync_entities_with::<false>(&mut world, true, |_, _| true, |_, _| {
+                calls += 1;
+                Err("unexpected upload".into())
+            });
+            assert!(!changed);
+            assert!(warnings.is_empty());
+        }
+        let steady_us = steady_start.elapsed().as_micros();
+        assert_eq!(textures.scan_runs, 1);
+        assert_eq!(calls, 0);
+        println!("ProjectTextures 160 entities: cold={cold_us}us, 100x steady={steady_us}us ({:.2}us/frame)", steady_us as f64 / 100.0);
+
+        // Mutating one entity invalidates the fast path immediately (even without incrementing change tick).
+        let extra = make_ref("tex_099");
+        world.get_mut::<MaterialMaps>(entities[0]).unwrap().set_map(MaterialMap::Base, Some(extra));
+        let (changed, _) = textures.sync_entities_with::<false>(&mut world, true, |_, _| true, |_, _| Err("unexpected".into()));
+        assert!(changed);
+        assert_eq!(textures.scan_runs, 2);
+        assert_eq!(world.get::<MeshRenderer>(entities[0]).unwrap().albedo_tex, 99);
+
+        // Filtered sync bypasses fast path and marks cache dirty for the next unfiltered sync.
+        let (changed, _) = textures.sync_entities_with::<false>(&mut world, false, |_, _| true, |_, _| Err("unexpected".into()));
+        assert!(!changed);
+        assert_eq!(textures.scan_runs, 3);
+        let (changed, _) = textures.sync_entities_with::<false>(&mut world, true, |_, _| true, |_, _| Err("unexpected".into()));
+        assert!(!changed);
+        assert_eq!(textures.scan_runs, 4);
+
+        // Verify layers 64..=160 hit checked_layers cache directly when bindings are absent:
+        // two entities sharing layer 160 only invoke write_layer once (for the first miss).
+        let shared = make_ref("shared_layer_160");
+        textures.sources.insert(shared.clone(), Ok(Source {
+            file: PathBuf::from("assets/textures/shared_layer_160.png"),
+            reference: shared.clone(),
+            stamp: Stamp { guid: None, bytes: 1, modified: None, sidecar: None },
+        }));
+        textures.bindings[MaterialMap::Base.slot()].clear();
+        let mut pair_maps = MaterialMaps::default();
+        pair_maps.set_map(MaterialMap::Base, Some(shared));
+        let pair_mesh = MeshRenderer { albedo_tex: 160, ..Default::default() };
+        let e1 = world.spawn((pair_maps.clone(), pair_mesh)).id();
+        let e2 = world.spawn((pair_maps, pair_mesh)).id();
+        // Force a fresh scan where only e1/e2 trigger a lookup on layer 160.
+        let seen = std::cell::Cell::new(0usize);
+        let (changed, _) = textures.sync_entities_with::<true>(
+            &mut world,
+            false,
+            |map, reference| {
+                if map == MaterialMap::Base && reference.path.ends_with("shared_layer_160.png") {
+                    seen.set(seen.get() + 1);
+                    return false;
+                }
+                false
+            },
+            |_, _| Err("unused".into()),
+        );
+        assert!(!changed);
+        assert_eq!(seen.get(), 1, "layer 160 must hit checked_layers cache for second entity ({e1:?}, {e2:?})");
+    }
+
+    #[test]
+    fn sync_entities_does_not_skip_when_previous_scan_had_warnings() {
+        let mut textures = ProjectTextures::default();
+        let mut world = World::new();
+        let missing = make_ref("missing");
+        textures.sources.insert(missing.clone(), Err("missing texture".into()));
+        let mut maps = MaterialMaps::default();
+        maps.set_map(MaterialMap::Base, Some(missing));
+        world.spawn((maps, MeshRenderer::default()));
+
+        let (_, w1) = textures.sync_entities_with::<false>(&mut world, true, |_, _| true, |_, _| unreachable!());
+        assert_eq!(w1, vec!["missing texture".to_string()]);
+        assert_eq!(textures.scan_runs, 1);
+
+        let (_, w2) = textures.sync_entities_with::<false>(&mut world, true, |_, _| true, |_, _| unreachable!());
+        assert_eq!(textures.scan_runs, 2);
+        assert!(w2.is_empty());
+
+        // Once warnings cleared, subsequent steady-state frame hits the fast path.
+        let (_, w3) = textures.sync_entities_with::<false>(&mut world, true, |_, _| true, |_, _| unreachable!());
+        assert_eq!(textures.scan_runs, 2);
+        assert!(w3.is_empty());
+    }
+
+    #[test]
+    fn sync_entities_invalidates_when_disabled_swap_preserves_entity_count() {
+        let mut textures = ProjectTextures::default();
+        let mut world = World::new();
+        let ref_a = make_ref("tex_a");
+        let ref_b = make_ref("tex_b");
+        textures.bindings[MaterialMap::Base.slot()].insert(ref_a.clone(), 11);
+        textures.bindings[MaterialMap::Base.slot()].insert(ref_b.clone(), 22);
+        let mut maps_a = MaterialMaps::default();
+        maps_a.set_map(MaterialMap::Base, Some(ref_a));
+        let mut maps_b = MaterialMaps::default();
+        maps_b.set_map(MaterialMap::Base, Some(ref_b));
+
+        let a = world.spawn((maps_a, MeshRenderer::default())).id();
+        let b = world.spawn((maps_b, MeshRenderer::default(), Disabled)).id();
+        let (changed, _) = textures.sync_entities_with::<false>(&mut world, true, |_, _| true, |_, _| unreachable!());
+        assert!(changed);
+        assert_eq!(textures.scan_runs, 1);
+        assert_eq!(world.get::<MeshRenderer>(a).unwrap().albedo_tex, 11);
+        assert_eq!(world.get::<MeshRenderer>(b).unwrap().albedo_tex, 0);
+
+        // Swap Disabled so active entity count and archetype generation both stay identical.
+        world.entity_mut(a).insert(Disabled);
+        world.entity_mut(b).remove::<Disabled>();
+        // Advance cached change_tick to prove the entity fingerprint alone catches the swap.
+        textures.sync_cache.change_tick = world.read_change_tick().get();
+        let (changed, _) = textures.sync_entities_with::<false>(&mut world, true, |_, _| true, |_, _| unreachable!());
+        assert!(changed);
+        assert_eq!(textures.scan_runs, 2);
+        assert_eq!(world.get::<MeshRenderer>(b).unwrap().albedo_tex, 22);
     }
 }

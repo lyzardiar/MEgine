@@ -24,6 +24,7 @@ pub(super) fn is_runtime_action_write(op: &str) -> bool {
             | "requestReflectionProbeRender"
             | "snapCameraFollow"
             | "consumeCanvasInput"
+            | "clearMaterialPropertyBlock"
     )
 }
 

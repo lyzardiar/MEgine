@@ -409,6 +409,8 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         }
         "getButtonInteractable" => or_null(ctx, state.and_then(|entry| entry.button_interactable)),
         "getMeshRendererEnabled" => or_null(ctx, state.and_then(|entry| entry.mesh_renderer_enabled)),
+        "getMaterialBaseColor" => state.and_then(|entry| entry.material_base_color)
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |color| array(ctx, color).map(Array::into_value)),
         "getImageColor" => state.and_then(|entry| entry.image_color)
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |color| array(ctx, color).map(Array::into_value)),
         "getSpriteOrder" => or_null(ctx, pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.order).or_else(|| state.and_then(|entry| entry.sprite_order))),
