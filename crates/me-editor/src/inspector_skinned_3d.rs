@@ -51,7 +51,13 @@ impl Importer {
         let cache = skinning_3d::gltf_cook_cache(&state.project_root.join("Library/Cache"))?;
         let cooked = cached_cook_gltf_model(&cache, &source.path, 0).map_err(|error| error.to_string())?;
         let pose = cooked.skin.as_ref().and_then(|skin| skin.as_ref().ok()).map(skinning_3d::prepare_indexed_skin_preview);
-        let materials = gltf_material_summaries(&source.path).map_err(|error| error.to_string());
+        let materials = if source.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("obj")) {
+            me_asset::obj_import::obj_material_summaries(&source.path).map_err(|error| error.to_string())
+        } else if source.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("fbx")) {
+            me_asset::fbx_import::fbx_material_summaries(&source.path).map_err(|error| error.to_string())
+        } else {
+            gltf_material_summaries(&source.path).map_err(|error| error.to_string())
+        };
         let mut importer = Self { source, cooked, materials, pose, clip: 0, playing_since: None,
             mesh_id: None, gpu_generation: None, albedo_layer: 0, preview_sections: None, texture_error: None };
         importer.select_clip(0);
@@ -94,7 +100,12 @@ impl Importer {
     }
 }
 pub(crate) fn is_model(path: &Path) -> bool {
-    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf"))
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("glb")
+            || ext.eq_ignore_ascii_case("gltf")
+            || ext.eq_ignore_ascii_case("obj")
+            || ext.eq_ignore_ascii_case("fbx")
+    })
 }
 pub(crate) fn selected_model(state: &EditorState) -> Option<&Path> {
     (!state.inspector_locked && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets))

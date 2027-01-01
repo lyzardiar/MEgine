@@ -171,6 +171,7 @@ pub fn build_unity_mesh_sections(
         tree.add_child(row, field);
     }
     crate::inspector_advanced_pbr::build(tree, app, state, content, e);
+    crate::inspector_morph_targets::build(tree, app, state, content, e);
 }
 
 pub(crate) fn shader_name(model: u32) -> &'static str {

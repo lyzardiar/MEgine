@@ -186,7 +186,7 @@ fn inspector_preview_pointer_orbit_clamps_pitch_and_survives_a_mesh_selection_ch
     assert_eq!(ui.state.preview_pitch, 1.35);
     let yaw = ui.state.preview_yaw;
 
-    let draw = build_preview_scene(&ui.app, &ui.state, 1.0).draws[0];
+    let draw = build_preview_scene(&ui.app, &ui.state, 1.0).draws[0].clone();
     assert_eq!(draw.mesh_id, 0);
     let pitch = ui.state.preview_pitch;
     let expected = Vec3::new(yaw.sin(), -pitch.sin() * yaw.cos(), pitch.cos() * yaw.cos());
@@ -196,7 +196,7 @@ fn inspector_preview_pointer_orbit_clamps_pitch_and_survives_a_mesh_selection_ch
     ui.move_to(&tree, [x, y]);
     assert_eq!([ui.state.preview_yaw, ui.state.preview_pitch], [yaw, pitch]);
     ui.select(b);
-    let next = build_preview_scene(&ui.app, &ui.state, 1.0).draws[0];
+    let next = build_preview_scene(&ui.app, &ui.state, 1.0).draws[0].clone();
     assert_eq!(next.mesh_id, 5);
     assert!(direction(next).abs_diff_eq(expected, 1e-5));
     assert_eq!((ui.state.cam_yaw, ui.state.cam_pitch, ui.state.cam_distance), scene_camera);

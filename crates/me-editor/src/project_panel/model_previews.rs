@@ -10,10 +10,13 @@ mod source;
 #[cfg(test)]
 mod tests;
 
-pub(super) fn supports(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf"))
+pub(crate) fn supports(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("glb")
+            || ext.eq_ignore_ascii_case("gltf")
+            || ext.eq_ignore_ascii_case("obj")
+            || ext.eq_ignore_ascii_case("fbx")
+    })
 }
 
 pub(super) fn supports_external_buffers(path: &Path) -> bool {

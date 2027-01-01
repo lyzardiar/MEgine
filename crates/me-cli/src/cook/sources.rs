@@ -2,7 +2,7 @@ use me_asset::{ImporterKind, SpriteAtlas, TextureImportSettings, meta::read_text
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
-pub(super) enum SourceItem {
+pub(crate) enum SourceItem {
     Texture { path: PathBuf, relative: String, settings: TextureImportSettings },
     Sprite { path: PathBuf, relative: String },
     Mesh { path: PathBuf },
@@ -16,7 +16,7 @@ impl SourceItem {
     }
 }
 
-pub(super) fn collect_sources(project: &Path, dir: &Path, strict: bool, audio_mount: &Path, native: bool, out: &mut Vec<SourceItem>) -> std::io::Result<()> {
+pub(crate) fn collect_sources(project: &Path, dir: &Path, strict: bool, audio_mount: &Path, native: bool, out: &mut Vec<SourceItem>) -> std::io::Result<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) if strict => return Err(err),
@@ -56,7 +56,7 @@ pub(super) fn collect_sources(project: &Path, dir: &Path, strict: bool, audio_mo
                     let relative = p.strip_prefix(project).expect("source is under project").to_string_lossy().replace('\\', "/");
                     out.push(SourceItem::Audio { path: p, relative });
                 }
-                "glb" | "gltf" => {
+                "glb" | "gltf" | "obj" | "fbx" => {
                     out.push(SourceItem::Mesh { path: p });
                 }
                 "ron" if SpriteAtlas::is_asset_path(&p) => {

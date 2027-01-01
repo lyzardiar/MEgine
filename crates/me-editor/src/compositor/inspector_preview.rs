@@ -35,6 +35,7 @@ struct Packet {
     model: me_base::Mat4,
     material: [[f32; 4]; 6],
     advanced_pbr: [[f32; 4]; 3],
+    morph_weights: Vec<f32>,
 }
 
 impl Packet {
@@ -59,15 +60,16 @@ impl Packet {
         let me_render::ExtractedMeshDraw {
             entity: _, stable_id: _, skin: _, mesh_id, dynamic_occlusion, static_occlusion: _, model, base_color,
             metallic_roughness_model, emissive, uv_scale_offset, render_flags, tex_extra, wind_sway: _,
-            clearcoat_aniso, subsurface_color, subsurface_params,
-        } = *draw;
+            clearcoat_aniso, subsurface_color, subsurface_params, morph_weights,
+        } = draw;
         Some(Self {
             camera: scene.camera, aspect: scene.aspect, environment: scene.env, pipeline: scene.pipeline,
             sun: (sun.direction, sun.color, sun.intensity, sun.cast_shadows),
             points: [a, b].map(|p| (p.position, p.range, p.color, p.intensity)),
-            mesh: mesh_id, dynamic_occlusion, model,
-            material: [base_color, metallic_roughness_model, emissive, uv_scale_offset, render_flags, tex_extra],
-            advanced_pbr: [clearcoat_aniso, subsurface_color, subsurface_params],
+            mesh: *mesh_id, dynamic_occlusion: *dynamic_occlusion, model: *model,
+            material: [*base_color, *metallic_roughness_model, *emissive, *uv_scale_offset, *render_flags, *tex_extra],
+            advanced_pbr: [*clearcoat_aniso, *subsurface_color, *subsurface_params],
+            morph_weights: morph_weights.clone(),
         })
     }
 }
@@ -146,7 +148,7 @@ mod tests {
         scene.debug_mode = DebugViewMode::Wireframe;
         assert!(Packet::extract(&scene).is_none());
         scene.debug_mode = DebugViewMode::Lit;
-        scene.draws.push(scene.draws[0]);
+        scene.draws.push(scene.draws[0].clone());
         assert!(Packet::extract(&scene).is_none());
         scene.draws.pop();
         scene.set_preview_skin_palette(&scene.skin_matrices.clone());

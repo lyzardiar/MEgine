@@ -171,6 +171,7 @@ impl Importer<'_> {
             ImporterKind::SpriteRig2D => { ron::from_str::<me_asset::SpriteRig2DAsset>(fs::read_to_string(path)?.trim_start_matches('\u{feff}'))?.validate()?; }
             ImporterKind::RenderTexture => { me_asset::RenderTextureAsset::parse_bytes(&fs::read(path)?)?.validate()?; }
             ImporterKind::PhysicsMaterial2D => { me_asset::physics_material_2d::load(path)?; }
+            ImporterKind::Timeline => { me_anim::TimelineAsset::from_bytes(&fs::read(path)?)?; }
             ImporterKind::SpriteSkeleton2D => { me_asset::SpriteSkeleton2DAsset::read_draft(path)?.validate()?; }
             ImporterKind::SpriteParts2D => { me_asset::SpriteParts2DAsset::read_draft(path)?.validate_ids()?; }
             ImporterKind::Prefab => {

@@ -205,6 +205,7 @@ pub fn run_benchmark(scene_dir: Option<&Path>, out_path: &Path) -> Result<BenchR
                 duration: 1.0,
                 looping: true,
                 tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose::default()])],
+                morph_tracks: Vec::new(),
             });
             sim_app.world.entity_mut(e).insert((
                 Skeleton {
@@ -270,7 +271,10 @@ fn collect_glbs(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
                 collect_glbs(&p, out);
             }
         } else if let Some(ext) = p.extension().and_then(|e| e.to_str())
-            && (ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf"))
+            && (ext.eq_ignore_ascii_case("glb")
+                || ext.eq_ignore_ascii_case("gltf")
+                || ext.eq_ignore_ascii_case("obj")
+                || ext.eq_ignore_ascii_case("fbx"))
         {
             out.push(p);
         }

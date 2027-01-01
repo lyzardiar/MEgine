@@ -445,6 +445,13 @@ impl EditorState {
             "prefab" => ("NewPrefab", "prefab.ron", ""),
             "physmat" => ("NewPhysicsMaterial", "physmat.ron", "(\n    dynamic_friction: 0.6,\n    static_friction: 0.6,\n    bounciness: 0.1,\n)\n"),
             "timeline" => ("NewTimeline", "timeline.ron", "(\n    duration: 4.0,\n    looping: true,\n    translation_keys: [],\n    rotation_keys: [],\n    scale_keys: [],\n    curve_mode: Smooth,\n)\n"),
+            "mtimeline" => {
+                shader = match me_anim::TimelineAsset::default().to_ron() {
+                    Ok(ron) => ron,
+                    Err(error) => { self.log("ERR", error); return; }
+                };
+                ("NewTimeline", "mtimeline.ron", shader.as_str())
+            }
             _ => return,
         };
         match creation::template(self, base, stem, ext, content) {
@@ -555,7 +562,7 @@ impl EditorState {
         } else if let Some(kind) = animation::kind(path) {
             let Some(e) = self.inspected_entity() else { self.log("WARN", format!("Select a GameObject first to attach '{name}'")); return; };
             if let Err(err) = self.apply_animation(e, kind, path, app, animation::Destination::Open) { self.log("ERR", format!("Apply '{name}' failed: {err}")); }
-        } else if ext == "glb" || ext == "gltf" {
+        } else if matches!(ext.as_str(), "glb" | "gltf" | "obj" | "fbx") {
             if let Some(renderer) = renderer { self.instantiate_model_3d(app, renderer, path, None); }
         } else if ext == "hdr" {
             if let Some(r) = renderer {

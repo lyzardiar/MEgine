@@ -21,7 +21,10 @@ mod audio_previews;
 pub(crate) mod favorites;
 pub(crate) mod folders;
 pub(crate) mod material_previews;
+#[cfg(not(test))]
 mod model_previews;
+#[cfg(test)]
+pub(crate) mod model_previews;
 pub(crate) mod pathnav;
 pub(crate) mod preview_stamp;
 pub(crate) mod rows;

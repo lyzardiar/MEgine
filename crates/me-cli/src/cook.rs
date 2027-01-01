@@ -1,6 +1,6 @@
 //! Parallel project asset cooker (`me-cli cook`) powered by `me_jobs` and `me_asset::CookCache`.
 
-mod sources;
+pub(crate) mod sources;
 mod rule_tile_variants;
 
 use crate::audio_assets::{self, CookedAudio};

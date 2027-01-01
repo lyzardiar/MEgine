@@ -36,6 +36,7 @@ mod package_abi;
 mod native_screen_reader;
 mod screen_reader_tree;
 mod presentation;
+mod timeline_assets;
 mod window_settings;
 mod platformer_benchmark;
 mod platformer_capture;
@@ -165,6 +166,7 @@ fn restore_player_scene_profiled(app: &mut App, project: &Path, path: &Path, sce
     audio_session::reset_for_scene(&mut app.world, project, scene.audio_startup_snapshot)?;
     profile.mark("materials_audio");
     me_scene::format::try_restore_scene_snapshot(&mut app.world, scene).map_err(|error| error.to_string())?;
+    timeline_assets::load_timeline_directors(&mut app.world, project);
     materials.apply(&mut app.world, project);
     me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
     profile.mark("ecs_restore");

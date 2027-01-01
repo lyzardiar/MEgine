@@ -28,10 +28,11 @@ fn fixture() -> (me_project::StagingDir, EditorState, App, Entity, SerializedRig
     let tracks = vec![CookedJointTrack { translation: Some(CookedAnimChannel { times: vec![0.0, 1.0], values: vec![[0.0; 3], [0.6, 0.0, 0.0]],
         interpolation: CookedAnimInterpolation::Linear }), ..Default::default() }, CookedJointTrack::default(), CookedJointTrack::default()];
     let clips = [4, 6].map(|source_animation_index| CookedAnimClip { name: if source_animation_index == 4 { "Move" } else { "Layer" }.into(), duration: 1.0,
-        source_animation_index, tracks: tracks.clone(), cubic_spline_downgraded: false }).to_vec();
+        source_animation_index, tracks: tracks.clone(), cubic_spline_downgraded: false, morph_tracks: Vec::new() }).to_vec();
     let model = CookedGltfModel { material: Default::default(), materials: Vec::new(), sections: Vec::new(),
         mesh: CookedMesh { vertices: Vec::new(), indices: Vec::new(), aabb_min: [0.0; 3], aabb_max: [2.0, 1.0, 0.0], sphere_center: [1.0, 0.0, 0.0], sphere_radius: 1.0 },
-        skin: Some(Ok(CookedSkin { vertices: Vec::new(), joints, clips })), warnings: Vec::new() };
+        skin: Some(Ok(CookedSkin { vertices: Vec::new(), joints, clips })), warnings: Vec::new(),
+        morph_targets: Vec::new(), morph_default_weights: Vec::new() };
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();
     state.project_root = project.to_owned();

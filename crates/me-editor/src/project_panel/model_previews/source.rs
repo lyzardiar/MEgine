@@ -19,6 +19,12 @@ pub(super) fn load(
     if !meta.is_file() || meta.len() > FILE_LIMIT {
         return None;
     }
+    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("obj")) {
+        return primitives_from_cooked(me_asset::obj_import::cook_obj_model(path).ok()?);
+    }
+    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("fbx")) {
+        return primitives_from_cooked(me_asset::fbx_import::cook_fbx_model(path).ok()?);
+    }
     let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
     fs::File::open(path)
         .ok()?
@@ -34,6 +40,53 @@ pub(super) fn load(
 #[cfg(test)]
 pub(super) fn parse(bytes: Vec<u8>) -> Option<Vec<Primitive>> {
     parse_with_buffers(bytes, |_, _| None)
+}
+
+fn primitives_from_cooked(cooked: me_asset::gltf_skin::CookedGltfModel) -> Option<Vec<Primitive>> {
+    let vertices: Vec<Vertex> = cooked
+        .mesh
+        .vertices
+        .iter()
+        .map(|v| Vertex {
+            position: Vec3::from_array(v.position),
+            normal: Vec3::from_array(v.normal),
+        })
+        .collect();
+    if vertices.is_empty() || cooked.mesh.indices.is_empty() {
+        return None;
+    }
+    let color_of = |slot: Option<usize>| -> Vec3 {
+        let factor = slot
+            .and_then(|i| cooked.materials.get(i))
+            .map_or(cooked.material.base_color, |m| m.base_color);
+        Vec3::new(factor[0], factor[1], factor[2])
+            .clamp(Vec3::ZERO, Vec3::ONE)
+            .sqrt()
+    };
+    if cooked.sections.is_empty() {
+        return Some(vec![Primitive {
+            vertices,
+            indices: cooked.mesh.indices,
+            color: color_of(None),
+            surface: None,
+        }]);
+    }
+    let mut primitives = Vec::with_capacity(cooked.sections.len());
+    for section in &cooked.sections {
+        let start = section.first_index as usize;
+        let end = start.checked_add(section.index_count as usize)?;
+        let indices = cooked.mesh.indices.get(start..end)?.to_vec();
+        if indices.is_empty() || indices.len() % 3 != 0 {
+            continue;
+        }
+        primitives.push(Primitive {
+            vertices: vertices.clone(),
+            indices,
+            color: color_of(Some(section.material_slot as usize)),
+            surface: None,
+        });
+    }
+    (!primitives.is_empty()).then_some(primitives)
 }
 
 fn parse_with_buffers(

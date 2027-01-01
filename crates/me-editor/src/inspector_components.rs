@@ -35,6 +35,8 @@ fn animation_picker(tree: &mut UiTree, state: &EditorState, id: &str, value: &st
 pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, e: Entity) {
     let width = crate::insp_widgets::inspector_available_width(tree, content);
     crate::inspector_environment_3d::build(tree, app, state, content, e);
+    crate::inspector_humanoid::build(tree, app, state, content, e);
+    crate::inspector_timeline_director::build(tree, app, state, content, e);
     physics_3d::build_inspector(tree, app, state, content, e, width);
 
     if let Some(tl) = crate::legacy_animation::timeline(state, app, e) {
@@ -91,7 +93,7 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     let metadata = checked.as_ref().ok();
     let is_file = metadata.is_some_and(Metadata::is_file);
     let script = is_file && crate::inspector_panel::script_assets::is_script(path);
-    if matches!(ext.as_str(), "glb" | "gltf") && is_file {
+    if matches!(ext.as_str(), "glb" | "gltf" | "obj" | "fbx") && is_file {
         return build_glb_model_inspector(tree, state, path, w, h);
     }
 

@@ -12,7 +12,7 @@ fn mesh(ui: &Inspector, entity: Entity) -> MeshRenderer {
 }
 
 fn draw(ui: &Inspector, entity: Entity) -> Option<ExtractedMeshDraw> {
-    ui.app.world.resource::<ExtractedScene>().draws.iter().find(|draw| draw.entity == entity).copied()
+    ui.app.world.resource::<ExtractedScene>().draws.iter().find(|draw| draw.entity == entity).cloned()
 }
 
 fn click(ui: &mut Inspector, tree: &UiTree, id: &str) {

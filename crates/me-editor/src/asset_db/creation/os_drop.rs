@@ -8,6 +8,22 @@ use me_app::App;
 use me_ui::UiTree;
 use std::{collections::VecDeque, fs::File, path::PathBuf, thread::JoinHandle, time::{Duration, Instant}};
 
+#[cfg(test)]
+pub(crate) fn prepare_for_test(state: &EditorState, paths: Vec<PathBuf>) -> (usize, Vec<String>) {
+    let batch = Batch {
+        sources: paths,
+        destination: state.assets_root.clone(),
+        received: Instant::now(),
+        selection: None,
+        current_dir: state.current_dir.clone(),
+        focus: state.focus_panel,
+        search: String::new(),
+    };
+    let pins = super::pin_asset_parents(state, &batch.destination.join("incoming.asset")).unwrap();
+    let prepared = files::prepare(batch, &state.project_root, pins, &Default::default()).unwrap();
+    (prepared.assets.len(), prepared.errors)
+}
+
 #[derive(Default)]
 pub(crate) struct Imports {
     queue: VecDeque<Batch>,

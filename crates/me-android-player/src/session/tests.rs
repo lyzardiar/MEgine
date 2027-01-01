@@ -229,7 +229,7 @@ fn packaged_ragdoll_assembles_at_startup_and_drives_skin_on_fixed_steps() {
     let mesh = CookedMesh { vertices, indices: vec![0, 1, 2], aabb_min: [0.0; 3], aabb_max: [1.0, 1.0, 0.0],
         sphere_center: [0.5, 0.5, 0.0], sphere_radius: 0.71 };
     let skin = CookedSkin { joints, clips: Vec::new(), vertices: vec![SkinVertexData { joints: [0; 4], weights: [1.0, 0.0, 0.0, 0.0] }; 3] };
-    let model = CookedGltfModel { material: Default::default(), materials: Vec::new(), sections: Vec::new(), mesh, skin: Some(Ok(skin)), warnings: Vec::new() };
+    let model = CookedGltfModel { material: Default::default(), materials: Vec::new(), sections: Vec::new(), mesh, skin: Some(Ok(skin)), warnings: Vec::new(), morph_targets: Vec::new(), morph_default_weights: Vec::new() };
     let mut authored = World::new();
     authored.spawn((SceneName("Actor".into()), LocalTransform::from_translation(Vec3::Y * 2.0),
         Ragdoll3D { start_as_ragdoll: true, ..Default::default() }));

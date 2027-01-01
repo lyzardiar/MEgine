@@ -102,7 +102,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
 /// interpolated camera. Avoid cloning UI, sprites, tilemaps and particle snapshots here.
 pub(crate) fn build_mesh_pick_scene(app: &App, state: &EditorState, aspect: f32) -> ExtractedScene {
     let extracted = AuthoritativeScene::get(&app.world);
-    let draws = extracted.draws.iter().copied().filter(|draw| {
+    let draws = extracted.draws.iter().cloned().filter(|draw| {
         EditorState::is_entity_active(app, draw.entity) && !state.hidden_entities.contains(&draw.entity.to_bits())
             && app.world.get::<MeshRenderer>(draw.entity).is_some_and(|mesh| mesh.enabled && mesh.mesh_id == draw.mesh_id)
     }).collect();

@@ -158,7 +158,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut me_app::App
     }
     let Some(path) = state.selected_asset.clone() else { return true; };
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    if !matches!(ext.as_str(), "glb" | "gltf") { return true; }
+    if !matches!(ext.as_str(), "glb" | "gltf" | "obj" | "fbx") { return true; }
 
     if name == "Btn_MeshImpRevert" {
         clear_draft_for_path(&path);

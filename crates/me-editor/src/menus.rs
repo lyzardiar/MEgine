@@ -727,6 +727,8 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
             "Animation",
             vec![
                 add("AddComp_Timeline", ic::HISTORY, CompKind::Timeline),
+                item_ex(crate::inspector_timeline_director::ADD_COMP_BTN, Some(ic::HISTORY), "Timeline Director", "",
+                    !state.is_playing && target.is_some_and(|e| !state.locked_entities.contains(&e.to_bits()) && app.world.get::<me_scene::TimelineDirector>(e).is_none()), false),
                 item_ex("AddComp_AnimationPlayer2D", Some(ic::HISTORY), "Animation Player 2D", "",
                     !state.is_playing && target.is_some_and(|e| !state.locked_entities.contains(&e.to_bits()) && app.world.get::<me_scene::AnimationPlayer2D>(e).is_none()), false),
                 add("AddComp_Animator", ic::GIT_BRANCH, CompKind::Animator),

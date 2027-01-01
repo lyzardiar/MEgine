@@ -15,7 +15,7 @@ mod tests;
 const COMPOUND: &[(&str, Option<Kind>)] = &[
     (".mscene.ron", Some(Kind::Scene)), (".mscene.bin", Some(Kind::Scene)),
     (".prefab.ron", Some(Kind::Prefab)), (".mat.ron", Some(Kind::Material)), (".mmat.ron", Some(Kind::Material)),
-    (".physmat.ron", Some(Kind::Raw)), (".timeline.ron", Some(Kind::Raw)),
+    (".physmat.ron", Some(Kind::Raw)), (".timeline.ron", Some(Kind::Raw)), (".mtimeline.ron", Some(Kind::Timeline)),
     (me_asset::physics_material_2d::PHYSICS_MATERIAL_2D_EXTENSION, Some(Kind::PhysicsMaterial2D)),
     (".anim2d.ron", Some(Kind::Animation2DClip)), (".controller.ron", Some(Kind::AnimatorController)),
     (".spriteatlas.ron", Some(Kind::SpriteAtlas)), (".spriterig.ron", Some(Kind::SpriteRig2D)),
@@ -25,6 +25,11 @@ const COMPOUND: &[(&str, Option<Kind>)] = &[
     (".navmesh.bin", Some(Kind::NavMesh3D)), (".sprite.json", None), (".d.ts", None),
     (me_asset::surface_shader::SUBGRAPH_EXTENSION, Some(Kind::Shader)),
 ];
+
+#[cfg(test)]
+pub(crate) fn classify_for_test(path: &Path) -> Result<Option<Kind>> {
+    Ok(classify(path)?.2)
+}
 
 pub(super) fn classify(path: &Path) -> Result<(&str, &str, Option<Kind>)> {
     let name = path.file_name().and_then(|s| s.to_str()).ok_or_else(|| Error::other("Invalid asset name"))?;
@@ -42,7 +47,7 @@ pub(super) fn classify(path: &Path) -> Result<(&str, &str, Option<Kind>)> {
         ".prefab" => Some(Kind::Prefab),
         ".mat" | ".mmat" | ".minst" => Some(Kind::Material),
         ".wgsl" | ".mshader" => Some(Kind::Shader),
-        ".glb" | ".gltf" => Some(Kind::GltfMesh),
+        ".glb" | ".gltf" | ".obj" | ".fbx" => Some(Kind::GltfMesh),
         ".png" | ".jpg" | ".jpeg" | ".webp" | ".tga" => Some(Kind::Sprite),
         ".hdr" | ".dds" | ".ktx2" | ".bmp" | ".exr" => Some(Kind::TextureColor),
         _ if me_asset::cooker::audio::AudioSourceKind::from_path(path).is_some() => Some(Kind::Audio),

@@ -187,7 +187,7 @@ impl NativeAssets {
                     let path = checked_asset_path(&model.relative).map_err(&context)?;
                     let source = required_source(project, &path).map_err(&context)?;
                     let bytes = read(&source).map_err(&context)?;
-                    let dependencies = model_dependencies(&path, &bytes).map_err(&context)?;
+                    let dependencies = model_dependencies(project, &path, &bytes).map_err(&context)?;
                     assets.insert(&path, source, blake3::hash(&bytes).to_hex().to_string()).map_err(&context)?;
                     assets.add_sidecar(project, &path).map_err(&context)?;
                     for dependency in dependencies {
@@ -295,13 +295,29 @@ pub(crate) fn validate_splash_logo(project_dir: &Path, guid: me_base::AssetGuid)
 pub(crate) fn validate_model_dependencies(root: &Path, source: &Path, raw: &[u8]) -> Result<(), String> {
     let relative = source.strip_prefix(root).map_err(|_| format!("Model is outside the project: {}", source.display()))?;
     let relative = checked_asset_path(&slash(relative))?;
-    for dependency in model_dependencies(&relative, raw)? {
+    for dependency in model_dependencies(root, &relative, raw)? {
         required_source(root, &dependency)?;
     }
     Ok(())
 }
 
-fn model_dependencies(model: &Path, bytes: &[u8]) -> Result<Vec<PathBuf>, String> {
+fn model_dependencies(root: &Path, model: &Path, bytes: &[u8]) -> Result<Vec<PathBuf>, String> {
+    if has_extension(model.file_name().and_then(|n| n.to_str()).unwrap_or(""), "fbx") {
+        return Ok(Vec::new());
+    }
+    if has_extension(model.file_name().and_then(|n| n.to_str()).unwrap_or(""), "obj") {
+        let abs = root.join(model);
+        let canon_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let mut deps = Vec::new();
+        for companion in me_asset::obj_import::obj_companion_files(&abs) {
+            let rel = companion
+                .strip_prefix(&canon_root)
+                .or_else(|_| companion.strip_prefix(root))
+                .map_err(|_| format!("{}: OBJ companion escapes project: {}", model.display(), companion.display()))?;
+            deps.push(checked_asset_path(&slash(rel))?);
+        }
+        return Ok(deps);
+    }
     let invalid = || format!("Invalid GLB JSON chunk: {}", model.display());
     let json = if bytes.starts_with(b"glTF") {
         let len = u32::from_le_bytes(bytes.get(12..16).ok_or_else(invalid)?.try_into().map_err(|_| invalid())?) as usize;
@@ -381,3 +397,5 @@ fn copy_file(source: &Path, target: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wave10_tests;

@@ -2,10 +2,36 @@ use super::disk;
 use std::{fs::File, io::Read, path::Path};
 
 pub(super) fn supports(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("gltf") || ext.eq_ignore_ascii_case("glb"))
+    path.extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("gltf")
+            || ext.eq_ignore_ascii_case("glb")
+            || ext.eq_ignore_ascii_case("obj")
+            || ext.eq_ignore_ascii_case("fbx")
+    })
 }
 
 pub(super) fn visit(name: &str, path: &Path, remaining: &mut u64, mut emit: impl FnMut(&str, &str) -> Result<(), String>) -> Result<(), String> {
+    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("fbx")) {
+        return Ok(());
+    }
+    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("obj")) {
+        let base_dir = path.parent().ok_or("Missing model folder")?;
+        let canon_base = std::fs::canonicalize(base_dir).unwrap_or_else(|_| base_dir.to_path_buf());
+        let mut prefix = name.split('/').collect::<Vec<_>>();
+        prefix.pop();
+        for companion in me_asset::obj_import::obj_companion_files(path) {
+            let rel_tail = companion
+                .strip_prefix(&canon_base)
+                .or_else(|_| companion.strip_prefix(base_dir))
+                .map_err(|_| super::contextual("OBJ companion", "Companion escapes model directory"))?;
+            let mut parts = prefix.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+            for part in rel_tail.components() {
+                parts.push(part.as_os_str().to_string_lossy().into_owned());
+            }
+            emit("OBJ companion", &parts.join("/"))?;
+        }
+        return Ok(());
+    }
     let doc = if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("glb")) {
         read_glb(path, remaining)?
     } else {

@@ -41,8 +41,8 @@ fn replay_sample_selects_duplicate_names_and_reads_hierarchy_without_mutating() 
 fn replay_sample_reads_actual_skinned_clip_and_controller_parameter() {
     let mut world = World::new();
     let mut player = AnimatorStateMachine::new("Clip-A");
-    player.add_clip(AnimationClip { name: "Clip-A".into(), duration: 1.0, looping: true, tracks: Vec::new() });
-    player.add_clip(AnimationClip { name: "Clip-B".into(), duration: 2.0, looping: true, tracks: Vec::new() });
+    player.add_clip(AnimationClip { name: "Clip-A".into(), duration: 1.0, looping: true, tracks: Vec::new(), morph_tracks: Vec::new() });
+    player.add_clip(AnimationClip { name: "Clip-B".into(), duration: 2.0, looping: true, tracks: Vec::new(), morph_tracks: Vec::new() });
     player.transition_to("Clip-B", 0.1);
     let mut controller = AnimatorController::idle();
     controller.parameters.push(AnimatorParam { name: "Motion".into(), value: AnimatorParamValue::Int(7) });

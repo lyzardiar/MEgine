@@ -381,11 +381,12 @@ mod tests {
             rest_pose: CookedJointPose { translation: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3] } };
         let track = CookedJointTrack { translation: Some(CookedAnimChannel { times: vec![0.0, 1.0], values: vec![[0.0; 3], [1.0, 0.0, 0.0]],
             interpolation: CookedAnimInterpolation::Linear }), ..Default::default() };
-        let clip = CookedAnimClip { name: "Move".into(), duration: 1.0, tracks: vec![track], source_animation_index: 0, cubic_spline_downgraded: false };
+        let clip = CookedAnimClip { name: "Move".into(), duration: 1.0, tracks: vec![track], source_animation_index: 0, cubic_spline_downgraded: false, morph_tracks: Vec::new() };
         let model = CookedGltfModel {
             material: Default::default(), materials: Vec::new(), sections: Vec::new(),
             mesh: CookedMesh { vertices: Vec::new(), indices: Vec::new(), aabb_min: [0.0; 3], aabb_max: [0.0; 3], sphere_center: [0.0; 3], sphere_radius: 0.0 },
             skin: Some(Ok(CookedSkin { vertices: Vec::new(), joints: vec![joint], clips: vec![clip] })), warnings: Vec::new(),
+            morph_targets: Vec::new(), morph_default_weights: Vec::new(),
         };
         let mut app = crate::build_editor_app(true);
         let mut edit = EditorState::default();

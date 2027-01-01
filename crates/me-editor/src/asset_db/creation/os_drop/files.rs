@@ -55,12 +55,12 @@ fn prepare_file(source: &Path, folder: &Path, project: &Path, stage: &Path, inde
     let ext = name.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
     let importer = match ext.as_str() {
         _ if me_asset::cooker::audio::AudioSourceKind::from_path(&name).is_some() => ImporterKind::Audio,
-        "png" | "jpg" | "jpeg" | "webp" | "tga" | "glb" => {
+        "png" | "jpg" | "jpeg" | "webp" | "tga" | "glb" | "obj" | "fbx" => {
             super::super::classify(&name)?.2.ok_or_else(|| Error::other("Missing importer for this file"))?
         }
-        "gltf" | "obj" | "fbx" => return Err(Error::other("Dependency sets are unsupported. Export a self-contained GLB.")),
+        "gltf" => return Err(Error::other("Dependency sets are unsupported. Export a self-contained GLB.")),
         "meta" => return Err(Error::other("External sidecars are excluded. Imported files receive a new GUID.")),
-        _ => return Err(Error::other("Supported files: PNG, JPEG, WebP, TGA, WAV, OGG Vorbis, MP3, FLAC, ADTS AAC-LC and self-contained GLB")),
+        _ => return Err(Error::other("Supported files: PNG, JPEG, WebP, TGA, WAV, OGG Vorbis, MP3, FLAC, ADTS AAC-LC, GLB, OBJ and FBX")),
     };
     // Keep the real extension for the image and audio importers.
     let staged = stage.join(format!("incoming-{index}.{ext}"));
@@ -81,7 +81,17 @@ fn prepare_file(source: &Path, folder: &Path, project: &Path, stage: &Path, inde
             let probe = me_asset::probe_audio_file(&staged).map_err(Error::other)?;
             meta.audio = me_asset::AudioImportSettings::for_source(probe.total_frames, probe.sample_rate_hz);
         }
-        ImporterKind::GltfMesh => validate_glb(&staged)?,
+        ImporterKind::GltfMesh => match ext.as_str() {
+            "obj" => {
+                let bytes = std::fs::read(&staged)?;
+                me_asset::obj_import::cook_obj_bytes(&bytes, None).map_err(Error::other)?;
+            }
+            "fbx" => {
+                let bytes = std::fs::read(&staged)?;
+                me_asset::fbx_import::cook_fbx_bytes(&bytes).map_err(Error::other)?;
+            }
+            _ => validate_glb(&staged)?,
+        },
         _ => {
             let expected = image::ImageFormat::from_extension(&ext).ok_or_else(|| Error::other("Unsupported image extension"))?;
             let mut input = image::ImageReader::new(BufReader::new(File::open(&staged)?)).with_guessed_format()?;

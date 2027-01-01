@@ -318,6 +318,7 @@ pub(super) fn run_command(
         "AssetCreate_PhysMat" => state.create_asset_file("physmat"),
         crate::asset_db::creation::physics_material_2d::COMMAND => crate::asset_db::creation::physics_material_2d::create_and_select(state, app),
         "AssetCreate_Timeline" => state.create_asset_file("timeline"),
+        "AssetCreate_MultiTimeline" => state.create_asset_file("mtimeline"),
         "AssetDupBtn" => state.duplicate_selected_asset_live(app),
         "AssetDelBtn" => state.delete_selected_asset(app),
         "AssetRestoreBtn" => crate::asset_db::trash::restore(state, app),
@@ -442,6 +443,7 @@ pub(super) fn run_command(
             state.close_menus();
         }
         "AddComp_Timeline" => state.add_component_selected(app, "timeline"),
+        crate::inspector_timeline_director::ADD_COMP_BTN => { crate::inspector_timeline_director::command(name, state, app); }
         "AddComp_Animator" => state.add_component_selected(app, "animator"),
         "TimelinePickBtn" | "AnimatorPickBtn" => {
             let kind = if name == "AnimatorPickBtn" { crate::state::CompKind::Animator } else { crate::state::CompKind::Timeline };
