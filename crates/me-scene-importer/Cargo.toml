@@ -7,19 +7,19 @@ authors.workspace = true
 description = "Editor and toolchain importer for legacy MEngine scene archives (< v96) and Orca JSON scenes"
 
 [dependencies]
-me-scene.workspace = true
+me-scene = { workspace = true, default-features = true }
 me-base.workspace = true
 me-ecs.workspace = true
 me-app.workspace = true
-me-render.workspace = true
-me-project.workspace = true
-me-asset.workspace = true
-me-audio.workspace = true
-me-physics.workspace = true
-me-vfx.workspace = true
-me-anim.workspace = true
-me-script.workspace = true
-me-ui.workspace = true
+me-render = { workspace = true, default-features = true }
+me-project = { workspace = true, default-features = true }
+me-asset = { workspace = true, default-features = true }
+me-audio = { workspace = true, default-features = true }
+me-physics = { workspace = true, default-features = true }
+me-vfx = { workspace = true, default-features = true }
+me-anim = { workspace = true, default-features = true }
+me-script = { workspace = true, default-features = true }
+me-ui = { workspace = true, default-features = true }
 bevy_ecs.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 rkyv.workspace = true
@@ -30,4 +30,4 @@ sha2 = "0.10"
 tracing.workspace = true
 
 [dev-dependencies]
-me-platform.workspace = true
+me-platform = { workspace = true, default-features = true }

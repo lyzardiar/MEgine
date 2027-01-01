@@ -41,7 +41,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 me-gpu = { workspace = true, features = ["canvas-layout-replay"] }
-me-script = { workspace = true, features = ["canvas-layout-replay"] }
+me-script = { workspace = true, default-features = true, features = ["canvas-layout-replay"] }
 me-scene-importer.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

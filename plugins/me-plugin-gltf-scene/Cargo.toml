@@ -8,9 +8,9 @@ license.workspace = true
 me-base    = { workspace = true }
 me-jobs    = { workspace = true }
 me-app     = { workspace = true }
-me-asset   = { workspace = true }
-me-render  = { workspace = true }
-me-scene   = { workspace = true }
+me-asset   = { workspace = true, default-features = true }
+me-render  = { workspace = true, default-features = true }
+me-scene   = { workspace = true, default-features = true }
 me-agent   = { workspace = true }
 serde_json = { workspace = true }
 tracing    = { workspace = true }

@@ -6,11 +6,11 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-me-platform.workspace = true
-me-project.workspace = true
+me-platform = { workspace = true, default-features = true }
+me-project = { workspace = true, default-features = true }
 me-distribution.workspace = true
 me-gpu.workspace = true
-me-ui.workspace = true
+me-ui = { workspace = true, default-features = true }
 ron.workspace = true
 serde.workspace = true
 semver = "1.0.28"

@@ -13,24 +13,24 @@ lan = ["me-script/lan"]
 [dependencies]
 accesskit = { workspace = true, features = ["serde"] }
 blake3.workspace = true
-me-project.workspace = true
+me-project = { workspace = true, default-features = true }
 me-base.workspace = true
 me-ecs.workspace = true
 me-app.workspace = true
-me-asset.workspace = true
+me-asset = { workspace = true, default-features = true }
 me-distribution.workspace = true
-me-anim.workspace = true
-me-audio.workspace = true
+me-anim = { workspace = true, default-features = true }
+me-audio = { workspace = true, default-features = true }
 me-gpu.workspace = true
-me-physics.workspace = true
-me-platform.workspace = true
-me-render.workspace = true
-me-scene.workspace = true
+me-physics = { workspace = true, default-features = true }
+me-platform = { workspace = true, default-features = true }
+me-render = { workspace = true, default-features = true }
+me-scene = { workspace = true, default-features = true }
 me-scene-importer.workspace = true
-me-script.workspace = true
-me-ui.workspace = true
-me-ui-bridge = { workspace = true, features = ["legacy-scene-import"] }
-me-vfx.workspace = true
+me-script = { workspace = true, default-features = true }
+me-ui = { workspace = true, default-features = true }
+me-ui-bridge = { workspace = true, default-features = true, features = ["legacy-scene-import"] }
+me-vfx = { workspace = true, default-features = true }
 image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 ron.workspace = true
 serde.workspace = true

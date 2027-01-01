@@ -19,30 +19,30 @@ cosmic-text.workspace = true
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2"
 accesskit = { workspace = true, features = ["serde"] }
-me-project.workspace = true
+me-project = { workspace = true, default-features = true }
 me-base.workspace = true
 me-nav.workspace = true
-me-ai.workspace = true
-me-vfx.workspace = true
+me-ai = { workspace = true, default-features = true }
+me-vfx = { workspace = true, default-features = true }
 me-ecs.workspace = true
 me-app.workspace = true
-me-platform.workspace = true
-me-asset.workspace = true
+me-platform = { workspace = true, default-features = true }
+me-asset = { workspace = true, default-features = true }
 me-gpu.workspace = true
 pollster.workspace = true
-me-ui.workspace = true
-me-ui-bridge = { workspace = true, features = ["legacy-scene-import"] }
-me-render.workspace = true
-me-scene = { workspace = true, features = ["probe-baking"] }
+me-ui = { workspace = true, default-features = true }
+me-ui-bridge = { workspace = true, default-features = true, features = ["legacy-scene-import"] }
+me-render = { workspace = true, default-features = true }
+me-scene = { workspace = true, default-features = true, features = ["probe-baking"] }
 me-scene-importer.workspace = true
 me-agent.workspace = true
-me-physics.workspace = true
-me-audio.workspace = true
+me-physics = { workspace = true, default-features = true }
+me-audio = { workspace = true, default-features = true }
 # Short Creator effects are converted to native PCM once during import.
 symphonia-core = "0.6.0"
 symphonia-bundle-mp3 = { version = "0.6.0", default-features = false, features = ["mp3"] }
-me-anim.workspace = true
-me-script = { workspace = true, features = ["editor-extensions"] }
+me-anim = { workspace = true, default-features = true }
+me-script = { workspace = true, default-features = true, features = ["editor-extensions"] }
 me-script-dap.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 base64.workspace = true

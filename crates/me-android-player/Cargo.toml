@@ -14,25 +14,25 @@ ktx2 = ["me-render/ktx2"]
 
 [dependencies]
 me-base.workspace = true
-me-platform.workspace = true
-me-project.workspace = true
+me-platform = { workspace = true, default-features = true }
+me-project = { workspace = true, default-features = true }
 blake3.workspace = true
 ron.workspace = true
 serde.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 me-app.workspace = true
-me-asset.workspace = true
+me-asset = { workspace = true, default-features = true }
 me-gpu.workspace = true
-me-render.workspace = true
-me-scene.workspace = true
-me-script.workspace = true
+me-render = { workspace = true, default-features = true }
+me-scene = { workspace = true, default-features = true }
+me-script = { workspace = true, default-features = true }
 me-ecs.workspace = true
-me-ui-bridge.workspace = true
-me-physics.workspace = true
-me-audio.workspace = true
-me-anim.workspace = true
-me-vfx.workspace = true
+me-ui-bridge = { workspace = true, default-features = true }
+me-physics = { workspace = true, default-features = true }
+me-audio = { workspace = true, default-features = true }
+me-anim = { workspace = true, default-features = true }
+me-vfx = { workspace = true, default-features = true }
 image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 serde_json.workspace = true
 tracing.workspace = true
@@ -43,11 +43,11 @@ ndk-sys = "0.6.0"
 jni = "0.22.4"
 
 [dev-dependencies]
-me-anim.workspace = true
-me-asset.workspace = true
+me-anim = { workspace = true, default-features = true }
+me-asset = { workspace = true, default-features = true }
 me-app.workspace = true
-me-scene.workspace = true
+me-scene = { workspace = true, default-features = true }
 me-ecs.workspace = true
-me-script.workspace = true
-me-physics.workspace = true
-me-render.workspace = true
+me-script = { workspace = true, default-features = true }
+me-physics = { workspace = true, default-features = true }
+me-render = { workspace = true, default-features = true }

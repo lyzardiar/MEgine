@@ -45,30 +45,31 @@ authors = ["MiYu"]
 
 [workspace.dependencies]
 # Internal workspace crates
+# Cargo before 1.99 requires workspace opt-out for Web builds. Desktop and Android consumers opt back in.
 me-base     = { path = "crates/me-base" }
 me-nav      = { path = "crates/me-nav" }
-me-ai       = { path = "crates/me-ai" }
+me-ai       = { path = "crates/me-ai", default-features = false }
 me-net      = { path = "crates/me-net" }
 me-jobs     = { path = "crates/me-jobs" }
 me-ecs      = { path = "crates/me-ecs" }
 me-app      = { path = "crates/me-app" }
-me-platform = { path = "crates/me-platform" }
-me-project  = { path = "crates/me-project" }
+me-platform = { path = "crates/me-platform", default-features = false }
+me-project  = { path = "crates/me-project", default-features = false }
 me-distribution = { path = "crates/me-distribution" }
-me-asset    = { path = "crates/me-asset" }
+me-asset    = { path = "crates/me-asset", default-features = false }
 me-gpu      = { path = "crates/me-gpu" }
-me-ui       = { path = "crates/me-ui" }
-me-ui-bridge = { path = "crates/me-ui-bridge" }
-me-render   = { path = "crates/me-render" }
-me-scene    = { path = "crates/me-scene" }
+me-ui       = { path = "crates/me-ui", default-features = false }
+me-ui-bridge = { path = "crates/me-ui-bridge", default-features = false }
+me-render   = { path = "crates/me-render", default-features = false }
+me-scene    = { path = "crates/me-scene", default-features = false }
 me-scene-importer = { path = "crates/me-scene-importer" }
 me-agent    = { path = "crates/me-agent" }
-me-script   = { path = "crates/me-script" }
+me-script   = { path = "crates/me-script", default-features = false }
 me-script-dap = { path = "crates/me-script-dap" }
-me-physics  = { path = "crates/me-physics" }
-me-audio    = { path = "crates/me-audio" }
-me-anim     = { path = "crates/me-anim" }
-me-vfx      = { path = "crates/me-vfx" }
+me-physics  = { path = "crates/me-physics", default-features = false }
+me-audio    = { path = "crates/me-audio", default-features = false }
+me-anim     = { path = "crates/me-anim", default-features = false }
+me-vfx      = { path = "crates/me-vfx", default-features = false }
 
 # Locked Dependency Version Matrix (M0 + M1)
 glam               = { version = "0.33.2", features = ["serde", "bytemuck"] }
