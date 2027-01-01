@@ -77,6 +77,8 @@ struct GpuDrawObject {
     subsurface_color: vec4<f32>,  // rgb=linear subsurface tint, w=subsurface_strength
     subsurface_params: vec4<f32>, // x=wrap, y=thickness, z=clearcoat_normal_tex_layer, w=reserved
     morph_info: vec4<u32>,        // x=delta_base, y=vertex_count, z=weight_offset, w=target_count
+    lightmap_uv_st: vec4<f32>,    // xy=uv2 scale, zw=uv2 offset
+    lightmap_params: vec4<f32>,   // x=enabled(0/1), y=slice, z=mode(0=IndirectOnly,1=FullBaked), w=intensity
 };
 
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
@@ -98,6 +100,7 @@ struct GpuDrawObject {
 @group(0) @binding(16) var<storage, read> cluster_indices: array<u32>;
 @group(0) @binding(17) var<storage, read> morph_deltas: array<MorphDeltaGpu>;
 @group(0) @binding(18) var<storage, read> morph_weights: array<f32>;
+@group(0) @binding(19) var lightmap_array: texture_2d_array<f32>;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -106,6 +109,7 @@ struct VsOut {
     @location(2) uv: vec2<f32>,
     @location(3) @interpolate(flat) obj_idx: u32,
     @location(4) world_tangent: vec4<f32>,
+    @location(5) uv2: vec2<f32>,
 };
 
 fn apply_foliage_wind(
@@ -161,6 +165,7 @@ fn pack_vout(world: vec4<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f
     out.uv = uv * uv_st.xy + uv_st.zw;
     out.obj_idx = inst;
     out.world_tangent = tangent;
+    out.uv2 = uv;
     return out;
 }
 
@@ -174,6 +179,21 @@ fn vs_main(
     @builtin(instance_index) inst: u32,
 ) -> VsOut {
     return build_vout(pos, normal, uv, tangent, inst, vid);
+}
+
+@vertex
+fn vs_main_lightmapped(
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
+    @location(6) uv2: vec2<f32>,
+    @builtin(vertex_index) vid: u32,
+    @builtin(instance_index) inst: u32,
+) -> VsOut {
+    var out = build_vout(pos, normal, uv, tangent, inst, vid);
+    out.uv2 = uv2;
+    return out;
 }
 
 @vertex
@@ -967,8 +987,15 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     var env_irradiance = sample_env_hdr(n, irr_mip);
     var env_spec = sample_env_specular(r_dir, env_mips.x);
     var mapped = false;
-    // Bit 3 is a linear probe capture. Never feed an old lightmap back into its source.
-    if emissive_layer > 0 && model_id == 0u && (globals.params.w & 8u) == 0u && all(obj.emissive.rgb == vec3<f32>(0.0)) && graph.emission.x < 0.0 {
+    let lm_active = obj.lightmap_params.x >= 1.0 && (globals.params.w & 8u) == 0u;
+    let lm_full_baked = lm_active && obj.lightmap_params.z >= 0.5;
+    if (lm_active) {
+        let lm_uv = clamp(in.uv2 * obj.lightmap_uv_st.xy + obj.lightmap_uv_st.zw, vec2<f32>(0.0), vec2<f32>(1.0));
+        let lm_slice = i32(obj.lightmap_params.y + 0.5);
+        let lm_rgb = textureSampleLevel(lightmap_array, env_sampler, lm_uv, lm_slice, 0.0).rgb * max(obj.lightmap_params.w, 0.0);
+        env_irradiance = lm_rgb;
+        mapped = true;
+    } else if emissive_layer > 0 && model_id == 0u && (globals.params.w & 8u) == 0u && all(obj.emissive.rgb == vec3<f32>(0.0)) && graph.emission.x < 0.0 {
         let baked = static_irradiance(in.uv, emissive_layer);
         mapped = baked.a >= 0.0;
         if mapped { env_irradiance = mix(env_irradiance, baked.rgb, baked.a); }
@@ -1000,7 +1027,9 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
             env_spec = mix(env_spec, probe_spec, weight);
         }
     }
-    let ibl_diffuse = kd_ibl * albedo * env_irradiance * globals.amb_ibl.x * total_ao;
+    let live_diff_scale = select(1.0, 0.0, lm_full_baked);
+    let diff_scale = select(globals.amb_ibl.x, 1.0, lm_active);
+    let ibl_diffuse = kd_ibl * albedo * env_irradiance * diff_scale * total_ao;
     let ibl_spec = env_spec * (f0 * dfg.x + vec3<f32>(dfg.y)) * energy_comp * globals.amb_ibl.y * spec_ao;
     var cc_atten = 1.0;
     var cc_ibl = vec3<f32>(0.0);
@@ -1025,7 +1054,7 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
         cc_atten = 1.0 - clearcoat * cc_f_ibl;
     }
 
-    var lit = radiance + (ibl_diffuse + ibl_spec) * cc_atten + cc_ibl + emissive;
+    var lit = radiance * live_diff_scale + (ibl_diffuse + ibl_spec) * cc_atten + cc_ibl + emissive;
     let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
     // Dampen SSAO influence on thin alpha-cutout foliage to avoid gritty soot inside canopies & grass.
     let indirect_ratio = clamp(dot(ibl_diffuse, luma_w) / max(dot(lit, luma_w), 1e-4), 0.0, 1.0)

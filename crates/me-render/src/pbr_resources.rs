@@ -11,7 +11,7 @@ use crate::pbr_pipeline::frame_debug_3d::DebugPipeline;
 use crate::passes::{create_aux_bind_group_layouts, create_bloom_prefilter_bind_group_layout, create_pbr_bind_group_layout};
 use bytemuck::{Pod, Zeroable};
 use me_base::CookedVertex;
-use me_gpu::resources::SKIN_VERTEX_STRIDE;
+use me_gpu::resources::{SKIN_VERTEX_STRIDE, UV2_VERTEX_STRIDE};
 use me_gpu::{wgpu, GpuDevice};
 
 pub(crate) const MAX_LIGHTS: usize = 1024;
@@ -153,10 +153,12 @@ pub(crate) struct GpuDrawObject {
     pub(crate) subsurface_color: [f32; 4],  // rgb=linear subsurface tint, w=subsurface_strength
     pub(crate) subsurface_params: [f32; 4], // x=wrap, y=thickness, z=clearcoat_normal_tex_layer, w=reserved
     pub(crate) morph_info: [u32; 4],        // x=delta_base, y=vertex_count, z=weight_offset, w=target_count
+    pub(crate) lightmap_uv_st: [f32; 4],    // xy=uv2 scale, zw=uv2 offset
+    pub(crate) lightmap_params: [f32; 4],   // x=enabled(0/1), y=slice, z=mode(0=IndirectOnly,1=FullBaked), w=intensity
 }
 const _: () = {
     assert!(std::mem::size_of::<CookedVertex>() == 48);
-    assert!(std::mem::size_of::<GpuDrawObject>() == 272);
+    assert!(std::mem::size_of::<GpuDrawObject>() == 304);
     assert!(std::mem::offset_of!(GpuDrawObject, skin_info) == 160);
     assert!(std::mem::offset_of!(GpuDrawObject, lod_fade) == 176);
     assert!(std::mem::offset_of!(GpuDrawObject, wind_sway) == 192);
@@ -164,6 +166,8 @@ const _: () = {
     assert!(std::mem::offset_of!(GpuDrawObject, subsurface_color) == 224);
     assert!(std::mem::offset_of!(GpuDrawObject, subsurface_params) == 240);
     assert!(std::mem::offset_of!(GpuDrawObject, morph_info) == 256);
+    assert!(std::mem::offset_of!(GpuDrawObject, lightmap_uv_st) == 272);
+    assert!(std::mem::offset_of!(GpuDrawObject, lightmap_params) == 288);
 };
 
 const SHADOW_CORE_WGSL: &str = include_str!("shaders/shadow.wgsl");
@@ -445,6 +449,23 @@ fn mesh_vertex_layouts(skinned: bool) -> &'static [Option<wgpu::VertexBufferLayo
     &VERTEX_LAYOUTS[..1 + usize::from(skinned)]
 }
 
+fn mesh_vertex_layouts_uv2() -> &'static [Option<wgpu::VertexBufferLayout<'static>>] {
+    const MESH_ATTRS: [wgpu::VertexAttribute; 4] = [
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 24, shader_location: 2 },
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 32, shader_location: 3 },
+    ];
+    const UV2_ATTRS: [wgpu::VertexAttribute; 1] = [
+        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: 0, shader_location: 6 },
+    ];
+    static LAYOUTS: [Option<wgpu::VertexBufferLayout<'static>>; 2] = [
+        Some(wgpu::VertexBufferLayout { array_stride: std::mem::size_of::<CookedVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &MESH_ATTRS }),
+        Some(wgpu::VertexBufferLayout { array_stride: UV2_VERTEX_STRIDE, step_mode: wgpu::VertexStepMode::Vertex, attributes: &UV2_ATTRS }),
+    ];
+    &LAYOUTS
+}
+
 const DIRECTIONAL_SHADOW_SLOPE_SCALE: f32 = 1.25;
 
 fn make_shadow_pipeline(gpu: &GpuDevice, label: &'static str, shadow_pl: &wgpu::PipelineLayout, shadow_shader: &wgpu::ShaderModule, cull_mode: Option<wgpu::Face>, skinned: bool, slope_scale: f32) -> DebugPipeline {
@@ -529,6 +550,7 @@ pub(crate) struct SharedPipelines {
     decal_pipelines: [std::sync::OnceLock<crate::passes::DecalPipelines>; 2],
     water_pipelines: std::sync::OnceLock<crate::passes::WaterPipelines>,
     wboit_pipelines: std::sync::OnceLock<crate::passes::WboitPipelines>,
+    terrain_pipelines: std::sync::OnceLock<crate::passes::TerrainPipelines>,
     pub(crate) ssao_pipeline: DebugPipeline,
     pub(crate) ssao_blur_pipeline: DebugPipeline,
     pub(crate) bloom_prefilter_pipeline: DebugPipeline,
@@ -655,6 +677,14 @@ impl SharedPipelines {
 
     pub(crate) fn wboit(&self, gpu: &GpuDevice) -> &crate::passes::WboitPipelines {
         self.wboit_pipelines.get_or_init(|| crate::passes::WboitPipelines::new(gpu))
+    }
+
+    pub(crate) fn terrain(&self, gpu: &GpuDevice) -> &crate::passes::TerrainPipelines {
+        self.terrain_pipelines.get_or_init(|| crate::passes::TerrainPipelines::new(gpu))
+    }
+
+    pub(crate) fn terrain_if_init(&self) -> Option<&crate::passes::TerrainPipelines> {
+        self.terrain_pipelines.get()
     }
 
     pub(crate) fn overdraw_pipelines(&self, gpu: &GpuDevice) -> &[[DebugPipeline; 2]; 2] {
@@ -927,6 +957,7 @@ impl SharedPipelines {
             decal_pipelines: Default::default(),
             water_pipelines: std::sync::OnceLock::new(),
             wboit_pipelines: std::sync::OnceLock::new(),
+            terrain_pipelines: std::sync::OnceLock::new(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, post_pl, post_shader,
             shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,

@@ -210,7 +210,7 @@ mod tests {
         let mesh = MeshAllocation { vertex_offset_bytes: 0, vertex_count: 3, index_offset_bytes: 0, index_count: 3 };
         DrawPacket {
             obj_idx, entity: me_ecs::Entity::PLACEHOLDER, mesh_id: obj_idx, surface_pipeline: None, texture_layers: [0; 4], mesh, wire: mesh,
-            skin_mesh: None, skin_info: [0; 4], morphed: false, cast_shadows: 1, shadow_mask: 1 << (MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES),
+            skin_mesh: None, uv2_mesh: None, skin_info: [0; 4], morphed: false, cast_shadows: 1, shadow_mask: 1 << (MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES),
             double_sided: false, alpha_cutout: false, dither_fade: false, transparent: false, instanceable: true, color_visible: true,
             lod_source: None, hiz_arg_index: None, sort_depth: 0.0, geometry_source: None,
         }

@@ -46,6 +46,7 @@ struct ForwardBgKey {
     cluster_indices_buf: wgpu::Buffer,
     morph_deltas: wgpu::Buffer,
     morph_weights: wgpu::Buffer,
+    lightmap_array: wgpu::TextureView,
 }
 
 struct SsaoBgKey {
@@ -214,6 +215,7 @@ impl PbrBindGroupCache {
         cluster_indices_buf: &wgpu::Buffer,
         morph_deltas: &wgpu::Buffer,
         morph_weights: &wgpu::Buffer,
+        lightmap_array: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         let matches = |k: &ForwardBgKey| {
             &k.globals_buf == globals_buf
@@ -235,6 +237,7 @@ impl PbrBindGroupCache {
                 && &k.cluster_indices_buf == cluster_indices_buf
                 && &k.morph_deltas == morph_deltas
                 && &k.morph_weights == morph_weights
+                && &k.lightmap_array == lightmap_array
         };
         if let Some(hit) = lru_hit(&mut cache.lock().unwrap().forward, matches) {
             return hit;
@@ -262,6 +265,7 @@ impl PbrBindGroupCache {
                 wgpu::BindGroupEntry { binding: 16, resource: cluster_indices_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 17, resource: morph_deltas.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 18, resource: morph_weights.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::TextureView(lightmap_array) },
             ],
         });
         let key = ForwardBgKey {
@@ -284,6 +288,7 @@ impl PbrBindGroupCache {
             cluster_indices_buf: cluster_indices_buf.clone(),
             morph_deltas: morph_deltas.clone(),
             morph_weights: morph_weights.clone(),
+            lightmap_array: lightmap_array.clone(),
         };
         lru_store(&mut cache.lock().unwrap().forward, MAX_FORWARD_BG_CACHE, matches, key, bg)
     }

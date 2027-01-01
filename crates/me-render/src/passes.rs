@@ -4,7 +4,7 @@
 use crate::pbr_resources::{SharedPipelines, MAX_LOCAL_SHADOWS};
 use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugMeshDraw, DebugPass, DebugPipeline, FrameDebug3d, begin_pass, close_pass, elapsed_us, encode_draw, record_clear};
 use me_base::CookedVertex;
-use me_gpu::resources::SkinMeshAllocation;
+use me_gpu::resources::{SkinMeshAllocation, Uv2MeshAllocation};
 use me_gpu::{wgpu, GraphResourceId, MegaBuffer, MeshAllocation, RenderNode, RenderPassContext};
 use std::sync::Arc;
 
@@ -18,6 +18,7 @@ pub(crate) struct DrawPacket {
     pub mesh: MeshAllocation,
     pub wire: MeshAllocation,
     pub skin_mesh: Option<SkinMeshAllocation>,
+    pub uv2_mesh: Option<Uv2MeshAllocation>,
     pub skin_info: [u32; 4],
     pub morphed: bool,
     pub cast_shadows: u8, // 0=Off, 1=On, 2=TwoSided, 3=ShadowsOnly
@@ -98,6 +99,7 @@ pub(crate) struct SceneTextureViews {
     pub emissive: wgpu::TextureView,
     pub env_hdr: wgpu::TextureView,
     pub reflection_probe: wgpu::TextureView,
+    pub lightmap_array: wgpu::TextureView,
     pub material_sampler: wgpu::Sampler,
 }
 
@@ -110,6 +112,7 @@ mod motion_blur;
 mod post;
 mod ssr;
 mod taa;
+mod terrain;
 mod volumetric_fog;
 mod water;
 mod wboit;
@@ -120,6 +123,9 @@ pub(crate) use geometry::{ForwardPbrPassNode, ForwardTransparentPassNode, Indexe
 pub(crate) use motion_blur::{MotionBlurPassNode, MotionBlurPipelines};
 pub(crate) use ssr::{SsrPassNode, SsrPipelines};
 pub(crate) use taa::{TaaPassNode, TaaPipelines};
+pub(crate) use terrain::TerrainPipelines;
+#[cfg(test)]
+pub(crate) use terrain::terrain_forward_wgsl;
 pub(crate) use volumetric_fog::{VolumetricFogPassNode, VolumetricFogPipelines};
 pub(crate) use water::{WaterPassNode, WaterPipelines};
 pub(crate) use wboit::{WboitPassNode, WboitPipelines};

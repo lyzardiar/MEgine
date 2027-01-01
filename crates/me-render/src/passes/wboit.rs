@@ -118,6 +118,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for WboitPassNode {
             &self.pipelines.clustered_lights.indices_buf,
             &self.morph_deltas,
             &self.morph_weights,
+            &self.views.lightmap_array,
         );
 
         let accum_desc = wgpu::RenderPassDescriptor {

@@ -15,6 +15,7 @@ pub struct MeshAllocation {
 }
 
 pub const SKIN_VERTEX_STRIDE: u64 = 24;
+pub const UV2_VERTEX_STRIDE: u64 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SkinMeshAllocation {
@@ -25,6 +26,18 @@ pub struct SkinMeshAllocation {
 impl SkinMeshAllocation {
     pub fn byte_range(self) -> std::ops::Range<u64> {
         self.vertex_offset_bytes..self.vertex_offset_bytes + u64::from(self.vertex_count) * SKIN_VERTEX_STRIDE
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Uv2MeshAllocation {
+    pub vertex_offset_bytes: u64,
+    pub vertex_count: u32,
+}
+
+impl Uv2MeshAllocation {
+    pub fn byte_range(self) -> std::ops::Range<u64> {
+        self.vertex_offset_bytes..self.vertex_offset_bytes + u64::from(self.vertex_count) * UV2_VERTEX_STRIDE
     }
 }
 
@@ -40,6 +53,8 @@ pub struct MegaBuffer {
     index_capacity: u64,
     skin_vertex_buffer: Option<wgpu::Buffer>,
     skin_vertex_cursor: u64,
+    uv2_vertex_buffer: Option<wgpu::Buffer>,
+    uv2_vertex_cursor: u64,
 }
 
 impl MegaBuffer {
@@ -69,6 +84,8 @@ impl MegaBuffer {
             index_capacity: index_bytes,
             skin_vertex_buffer: None,
             skin_vertex_cursor: 0,
+            uv2_vertex_buffer: None,
+            uv2_vertex_cursor: 0,
         }
     }
 
@@ -173,6 +190,44 @@ impl MegaBuffer {
     pub fn skin_vertex_bytes_used(&self) -> u64 {
         self.skin_vertex_cursor
     }
+
+    /// Allocate base vertices, optional UV2 lightmap stream, and both index ranges together.
+    pub fn allocate_uv2_mesh(
+        &mut self, gpu: &GpuDevice, vertices: &[CookedVertex], uv2: &[[f32; 2]], indices: &[u32], wire_indices: &[u32],
+    ) -> Option<(MeshAllocation, Uv2MeshAllocation, MeshAllocation)> {
+        let count = u32::try_from(vertices.len()).ok()?;
+        if count == 0 || uv2.len() != vertices.len() { return None; }
+        let uv2_alloc = Uv2MeshAllocation { vertex_offset_bytes: self.uv2_vertex_cursor, vertex_count: count };
+        let vertex_stride = std::mem::size_of::<CookedVertex>();
+        let limit = (self.vertex_capacity / vertex_stride as u64 * UV2_VERTEX_STRIDE).min(gpu.device.limits().max_buffer_size) & !3;
+        let end = uv2_alloc.byte_range().end;
+        let index_end = self.index_cursor.checked_add(std::mem::size_of_val(indices) as u64)?.checked_add(std::mem::size_of_val(wire_indices) as u64)?;
+        if end > limit || index_end > self.index_capacity { return None; }
+        let mesh = self.allocate_mesh(gpu, bytemuck::cast_slice(vertices), vertex_stride, indices)?;
+        let wire = self.allocate_mesh(gpu, &[], vertex_stride, wire_indices).expect("wire index capacity was reserved");
+        if self.uv2_vertex_buffer.as_ref().is_none_or(|b| end > b.size()) {
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("me-gpu-mega-uv2-vertex"),
+                size: end.max(16 * 1024).next_power_of_two().min(limit),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            if let Some(old) = self.uv2_vertex_buffer.take() {
+                let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("grow uv2 vertex buffer") });
+                encoder.copy_buffer_to_buffer(&old, 0, &buffer, 0, self.uv2_vertex_cursor);
+                gpu.queue.submit([encoder.finish()]);
+            }
+            self.uv2_vertex_buffer = Some(buffer);
+        }
+        gpu.queue.write_buffer(self.uv2_vertex_buffer.as_ref().unwrap(), uv2_alloc.vertex_offset_bytes, bytemuck::cast_slice(uv2));
+        self.uv2_vertex_cursor = end;
+        Some((mesh, uv2_alloc, wire))
+    }
+
+    pub fn uv2_vertex_buffer(&self) -> Option<&wgpu::Buffer> { self.uv2_vertex_buffer.as_ref() }
+    pub fn uv2_vertex_bytes_used(&self) -> u64 { self.uv2_vertex_cursor }
+    pub fn clear_uv2_vertices(&mut self) { self.uv2_vertex_buffer = None; self.uv2_vertex_cursor = 0; }
+    pub fn rewind_uv2_allocations(&mut self, uv2_cursor: u64) { self.uv2_vertex_cursor = self.uv2_vertex_cursor.min(uv2_cursor); }
 
     /// All auxiliary streams are custom assets.
     pub fn clear_skin_vertices(&mut self) {

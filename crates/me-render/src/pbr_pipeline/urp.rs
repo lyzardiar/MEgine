@@ -626,6 +626,20 @@ impl SceneRenderer {
             None
         };
 
+        let terrain_dirty = if !overdraw && (!scene.terrains.is_empty() || pipelines.terrain_if_init().is_some()) {
+            pipelines.terrain(&self.gpu).prepare_terrains(
+                &self.gpu,
+                &scene.terrains,
+                &scene.render_receiver_layers_3d,
+                camera.position,
+                view_proj_mat,
+            )
+        } else {
+            false
+        };
+        if terrain_dirty {
+            self.shadow_cache.invalidate();
+        }
         let views = SceneTextureViews {
             albedo: self.textures.albedo_view.clone(),
             normal: self.textures.normal_view.clone(),
@@ -633,6 +647,7 @@ impl SceneRenderer {
             emissive: self.textures.emissive_view.clone(),
             env_hdr: self.textures.env_hdr_view.clone(),
             reflection_probe: probe_view,
+            lightmap_array: self.lightmap_bank.view().clone(),
             material_sampler: self.material_sampler(urp.anisotropic_filtering).clone(),
         };
         // A sun-only viewport does not import or write any persistent local layer.

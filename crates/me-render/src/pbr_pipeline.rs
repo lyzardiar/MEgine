@@ -116,6 +116,7 @@ pub struct SceneRenderer {
     #[cfg(feature = "surface-shader")]
     surface_preview: Option<surface_preview::SurfacePreview>,
     textures: MaterialTextureBank,
+    pub(crate) lightmap_bank: crate::lightmap_gpu::LightmapTextureBank,
     pub(crate) environment_revision: u64,
     material_sampler_off: OnceLock<wgpu::Sampler>,
     material_sampler_8x: OnceLock<wgpu::Sampler>,
@@ -125,6 +126,7 @@ pub struct SceneRenderer {
     builtin_mega_cursors: (u64, u64),
     meshes: Vec<MeshAllocation>,
     wire_meshes: Vec<MeshAllocation>,
+    uv2_meshes: Vec<Option<me_gpu::resources::Uv2MeshAllocation>>,
     mesh_meta: Vec<MeshMetadata>,
     mesh_index_fingerprints: Vec<[u8; 32]>,
     pick_meshes: Vec<crate::gizmo::PickMeshData>,
@@ -278,6 +280,7 @@ impl SceneRenderer {
         let builtin_mega_cursors = mega.cursors();
 
         let textures = create_textures(&gpu);
+        let lightmap_bank = crate::lightmap_gpu::LightmapTextureBank::new(&gpu);
         let environment_revision = textures.has_custom_environment_hdr as u64;
         #[cfg(all(feature = "anim", feature = "assets"))]
         let skin_palette = SkinPaletteBuffer::new(&gpu);
@@ -302,6 +305,7 @@ impl SceneRenderer {
             #[cfg(feature = "surface-shader")]
             surface_preview: None,
             textures,
+            lightmap_bank,
             reflection_probe: None,
             reflection_probe_scene: None,
             realtime_probes: Default::default(),
@@ -314,6 +318,7 @@ impl SceneRenderer {
             builtin_mega_cursors,
             meshes,
             wire_meshes,
+            uv2_meshes: vec![None; builtin_mesh_count],
             mesh_meta,
             mesh_index_fingerprints,
             pick_meshes,
@@ -392,9 +397,11 @@ impl SceneRenderer {
         self.invalidate_frame_debug_resources();
         self.hiz_cull.invalidate();
         self.bind_group_cache.lock().unwrap().clear();
+        self.lightmap_bank.clear();
         if let Some(mega) = Arc::get_mut(&mut self.mega_buffer) {
             mega.reset_cursors(self.builtin_mega_cursors.0, self.builtin_mega_cursors.1);
             mega.clear_skin_vertices();
+            mega.clear_uv2_vertices();
         }
         #[cfg(all(feature = "anim", feature = "assets"))]
         { self.skin_meshes = skinning::SkinMeshes::default(); }
@@ -403,6 +410,7 @@ impl SceneRenderer {
         self.reset_model_materials();
         self.meshes.truncate(self.builtin_mesh_count);
         self.wire_meshes.truncate(self.builtin_mesh_count);
+        self.uv2_meshes.truncate(self.builtin_mesh_count);
         self.mesh_meta.truncate(self.builtin_mesh_count);
         self.mesh_index_fingerprints.truncate(self.builtin_mesh_count);
         self.pick_meshes.truncate(self.builtin_mesh_count);
@@ -580,6 +588,52 @@ impl SceneRenderer {
         self.morph.register_deltas(&self.gpu, mesh_id, vertex_count, targets)
     }
 
+    pub fn upload_lightmap_atlas(&mut self, resolution: u32, slices_rgba16f: &[Vec<u16>]) {
+        self.bind_group_cache.lock().unwrap().clear();
+        self.lightmap_bank.upload_rgba16f(&self.gpu, resolution, slices_rgba16f);
+    }
+
+    pub fn clear_lightmap_atlas(&mut self) {
+        self.bind_group_cache.lock().unwrap().clear();
+        self.lightmap_bank.clear();
+    }
+
+    pub fn lightmap_slice_count(&self) -> u32 {
+        self.lightmap_bank.slice_count()
+    }
+
+    /// Uploads a static mesh with a secondary UV2 lightmap coordinate stream.
+    pub fn upload_lightmapped_mesh(&mut self, vertices: &[CookedVertex], uv2: &[[f32; 2]], indices: &[u32]) -> Option<u32> {
+        let mega = Arc::get_mut(&mut self.mega_buffer)?;
+        let wire_indices = if indices.len() <= 12_000 { extract_wireframe_indices(indices) } else { Vec::new() };
+        let (alloc, uv2_alloc, wire) = mega.allocate_uv2_mesh(&self.gpu, vertices, uv2, indices, &wire_indices)?;
+        let id = self.meshes.len() as u32;
+        let (mut bmin, mut bmax) = (me_base::Vec3::splat(f32::INFINITY), me_base::Vec3::splat(f32::NEG_INFINITY));
+        for v in vertices {
+            let p = me_base::Vec3::from_array(v.position);
+            bmin = bmin.min(p);
+            bmax = bmax.max(p);
+        }
+        if !bmin.is_finite() { bmin = me_base::Vec3::ZERO; bmax = me_base::Vec3::ZERO; }
+        let center = (bmin + bmax) * 0.5;
+        let radius = vertices.iter().map(|v| (me_base::Vec3::from_array(v.position) - center).length()).fold(0.0f32, f32::max);
+        let mesh = CookedMesh {
+            vertices: vertices.to_vec(), indices: indices.to_vec(),
+            aabb_min: bmin.to_array(), aabb_max: bmax.to_array(),
+            sphere_center: center.to_array(), sphere_radius: radius,
+        };
+        self.meshes.push(alloc);
+        self.wire_meshes.push(wire);
+        self.uv2_meshes.push(Some(uv2_alloc));
+        self.mesh_meta.push(MeshMetadata::from_cooked(id, format!("Lightmapped Mesh #{id}"), None, false, &mesh));
+        #[cfg(feature = "editor-gizmos")]
+        self.mesh_index_fingerprints.push(crate::lod_draw_evidence::index_fingerprint(indices));
+        #[cfg(not(feature = "editor-gizmos"))]
+        self.mesh_index_fingerprints.push([0u8; 32]);
+        self.pick_meshes.push(crate::gizmo::PickMeshData::from_cooked(&mesh));
+        Some(id)
+    }
+
     pub fn upload_mesh(&mut self, mesh: &CookedMesh) -> Option<u32> {
         let next = self.meshes.len();
         self.upload_named_mesh(format!("Mesh #{next}"), None, mesh)
@@ -617,6 +671,7 @@ impl SceneRenderer {
         let id = self.meshes.len() as u32;
         self.meshes.push(alloc);
         self.wire_meshes.push(wire_alloc);
+        self.uv2_meshes.push(None);
         let meta = MeshMetadata::from_cooked(id, name, source_path, false, mesh);
         self.mesh_meta.push(if skin.is_some() { meta.with_skin_stream() } else { meta });
         #[cfg(feature = "editor-gizmos")]

@@ -61,6 +61,8 @@ pub struct ExtractedScene {
     pub draws: Vec<ExtractedMeshDraw>,
     pub decals: Vec<crate::ExtractedDecal>,
     pub water_surfaces: Vec<crate::ExtractedWaterSurface>,
+    pub terrains: Vec<crate::terrain::ExtractedTerrain3D>,
+    pub lightmaps: HashMap<Entity, crate::lightmap_gpu::BakedLightmap3D>,
     pub reflection_probes: Vec<crate::reflection_probe::ExtractedReflectionProbe>,
     pub render_target_layers_3d: HashMap<Entity, RenderTargetLayers3D>,
     pub render_receiver_layers_3d: HashMap<Entity, SceneLayer>,
@@ -100,7 +102,7 @@ impl Default for ExtractedScene {
         Self {
             camera: ExtractedCamera::default(), active_camera: None, camera_cut: false, uses_runtime_display: false, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), post_process_volumes: Vec::new(), pipeline: RenderPipelineAsset::default(),
-            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), decals: Vec::new(), water_surfaces: Vec::new(), reflection_probes: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
+            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), decals: Vec::new(), water_surfaces: Vec::new(), terrains: Vec::new(), lightmaps: HashMap::new(), reflection_probes: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
             render_target_layers_3d: HashMap::new(), render_receiver_layers_3d: HashMap::new(),
             #[cfg(feature = "assets")]
             preview_model_sections: None,
@@ -145,12 +147,12 @@ impl ExtractedScene {
         self.render_receiver_layers_3d.get(&entity).copied().unwrap_or_default().mask()
     }
 
-    /// Whether the extracted output requires 3D drawing, including live 3D particles or water.
+    /// Whether the extracted output requires 3D drawing, including live 3D particles, terrain, or water.
     pub fn has_3d_draws(&self) -> bool {
         #[cfg(feature = "vfx")]
-        { return !self.draws.is_empty() || !self.water_surfaces.is_empty() || !self.particle_draws_3d.is_empty(); }
+        { return !self.draws.is_empty() || !self.water_surfaces.is_empty() || !self.terrains.is_empty() || !self.particle_draws_3d.is_empty(); }
         #[cfg(not(feature = "vfx"))]
-        { !self.draws.is_empty() || !self.water_surfaces.is_empty() }
+        { !self.draws.is_empty() || !self.water_surfaces.is_empty() || !self.terrains.is_empty() }
     }
 
     /// Clears extracted 3D particle draws when 3D VFX is enabled.
@@ -221,6 +223,8 @@ pub struct SceneQueries<'w, 's> {
     meshes: MeshQueries<'w, 's>,
     decals: crate::decal::DecalQuery<'w, 's>,
     water_surfaces: Query<'w, 's, (Entity, &'static crate::WaterSurface3D, &'static WorldTransform)>,
+    terrains: Query<'w, 's, (Entity, &'static crate::terrain::Terrain3D, &'static WorldTransform, Option<&'static crate::terrain::TerrainRuntimeTextures3D>, Option<&'static crate::terrain::TerrainFoliageMeshes3D>)>,
+    lightmaps: Query<'w, 's, (Entity, &'static crate::lightmap_gpu::BakedLightmap3D)>,
     reflection_probes: Query<'w, 's, (Entity, &'static crate::reflection_probe::ReflectionProbe3D, &'static WorldTransform)>,
     targets_3d: Query<'w, 's, (Entity, &'static RenderTargetLayers3D)>,
     receivers_3d: Query<'w, 's, (Entity, &'static SceneLayer), With<MeshRenderer>>,
@@ -249,7 +253,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
     let display = display.as_deref();
     extract_view(&mut out, &mut queries, display, rigs.as_deref());
     queries.tilemaps.extract(&mut out.tilemaps, &queries.hierarchy, display);
-    let authority = authority.as_deref_mut().and_then(|authority| {
+    let mut authority = authority.as_deref_mut().and_then(|authority| {
         if display.is_none() {
             authority.0 = None;
             return None;
@@ -263,7 +267,8 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
         queries.tilemaps.restore_authoritative_geometry(&mut scene.tilemaps);
         Some(scene)
     });
-    extract_meshes(&mut out, authority, &queries.meshes, &queries.hierarchy, display);
+    extract_meshes(&mut out, authority.as_deref_mut(), &queries.meshes, &queries.hierarchy, display);
+    crate::terrain::extract_terrains(&mut out, authority, &queries.terrains, &queries.hierarchy, display);
 }
 
 #[cfg(not(all(feature = "anim", feature = "assets")))]
@@ -278,7 +283,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
     extract_view(&mut out, &mut queries, display);
     #[cfg(feature = "assets")]
     queries.tilemaps.extract(&mut out.tilemaps, &queries.hierarchy, display);
-    let authority = authority.as_deref_mut().and_then(|authority| {
+    let mut authority = authority.as_deref_mut().and_then(|authority| {
         if display.is_none() {
             authority.0 = None;
             return None;
@@ -295,7 +300,8 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
         }
         Some(scene)
     });
-    extract_meshes(&mut out, authority, &queries.meshes, &queries.hierarchy, display);
+    extract_meshes(&mut out, authority.as_deref_mut(), &queries.meshes, &queries.hierarchy, display);
+    crate::terrain::extract_terrains(&mut out, authority, &queries.terrains, &queries.hierarchy, display);
 }
 
 fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, #[cfg(all(feature = "anim", feature = "assets"))] rigs: Option<&SpriteRigAssets2D>) {
@@ -329,6 +335,12 @@ fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: O
                 model: display_transform(display, entity, wt).to_mat4(),
                 settings: *water,
             });
+        }
+    }
+    out.lightmaps.clear();
+    for (entity, lm) in queries.lightmaps.iter() {
+        if lm.enabled && hierarchy.is_active(entity) {
+            out.lightmaps.insert(entity, *lm);
         }
     }
     out.reflection_probes.clear();

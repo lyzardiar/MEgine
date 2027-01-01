@@ -208,6 +208,18 @@ impl SceneRenderer {
                 let fade_factor = lod.map_or(0.0, |(source, _)| source.fade_factor);
                 let dither_fade = fade_factor != 0.0;
                 let obj_idx = gpu_objs.len() as u32;
+                let uv2_mesh = if skin_mesh.is_none() && !morphed {
+                    self.uv2_meshes.get(d.mesh_id as usize).copied().flatten()
+                } else {
+                    None
+                };
+                let (lightmap_uv_st, lightmap_params) = scene
+                    .lightmaps
+                    .get(&d.entity)
+                    .filter(|_| uv2_mesh.is_some() || self.lightmap_bank.slice_count() > 0)
+                    .map_or(([1.0, 1.0, 0.0, 0.0], [0.0; 4]), |lm| {
+                        (lm.gpu_uv_st(), lm.gpu_params(self.lightmap_bank.slice_count()))
+                    });
                 gpu_objs.push(GpuDrawObject {
                     model: d.model.to_cols_array_2d(),
                     base_color: d.base_color,
@@ -223,6 +235,8 @@ impl SceneRenderer {
                     subsurface_color: d.subsurface_color,
                     subsurface_params: d.subsurface_params,
                     morph_info,
+                    lightmap_uv_st,
+                    lightmap_params,
                 });
                 #[cfg(feature = "editor-gizmos")]
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
@@ -273,6 +287,7 @@ impl SceneRenderer {
                     mesh,
                     wire,
                     skin_mesh,
+                    uv2_mesh,
                     skin_info,
                     morphed,
                     cast_shadows,
@@ -287,9 +302,9 @@ impl SceneRenderer {
                         #[cfg(not(feature = "assets"))]
                         let single_section = true;
                         #[cfg(all(feature = "anim", feature = "assets"))]
-                        { single_section && !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !morphed && !transparent }
+                        { single_section && !individual_draws && d.skin.is_none() && skin_mesh.is_none() && uv2_mesh.is_none() && !morphed && !transparent }
                         #[cfg(not(all(feature = "anim", feature = "assets")))]
-                        { single_section && !individual_draws && skin_mesh.is_none() && !morphed && !transparent }
+                        { single_section && !individual_draws && skin_mesh.is_none() && uv2_mesh.is_none() && !morphed && !transparent }
                     },
                     color_visible,
                     lod_source: lod.map(|(source, _)| source),
@@ -299,6 +314,7 @@ impl SceneRenderer {
                         && !transparent
                         && !animated
                         && !dither_fade
+                        && uv2_mesh.is_none()
                         && (d.dynamic_occlusion || d.static_occlusion)
                         && let Some(b) = bounds
                         && let Some(args) = crate::passes::prefix_indirect_args(&self.mega_buffer, mesh, false, obj_idx, 1)

@@ -80,6 +80,22 @@ pub mod water;
 pub use water::{
     ExtractedWaterSurface, WaterSurface3D, build_water_plane_mesh,
 };
+pub mod terrain;
+pub use terrain::{
+    DEFAULT_TERRAIN_RESOLUTION, ExtractedTerrain3D, MAX_TERRAIN_FOLIAGE_INSTANCES,
+    MAX_TERRAIN_RESOLUTION, MIN_TERRAIN_RESOLUTION, TERRAIN_LAYER_COUNT, Terrain3D,
+    TerrainBrush3D, TerrainBrushMode, TerrainChunkInstance, TerrainFoliageInstance3D,
+    TerrainFoliageMeshes3D, TerrainFoliagePrototype3D, TerrainLayer3D, TerrainRayHit,
+    TerrainRuntimeTextures3D, apply_terrain_brush, build_terrain_patch_mesh, select_terrain_chunks,
+};
+pub mod lightmap_gpu;
+pub use lightmap_gpu::{BakedLightmap3D, LightmapTextureBank};
+pub mod lightmap_baker;
+pub use lightmap_baker::{
+    BakeLightInput, BakeLightKind, BakeMeshInput, BakeProgress, BakeSceneInput, BakeSkyInput,
+    BakedEntityLightmap, BakedLightmapAtlas, LightmapBakeMode, LightmapBakeSettings,
+    bake_scene_lightmaps, decode_melm01, encode_melm01,
+};
 pub mod post_fx_settings;
 pub use post_fx_settings::{
     ColorGradingGpuUniforms, ColorGradingSettings, DofSettings, MotionBlurSettings,

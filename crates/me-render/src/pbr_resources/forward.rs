@@ -1,5 +1,5 @@
 //! Compile a forward variant on its first visible draw, sharing the module and layout across sample counts.
-use super::{DebugPipeline, mesh_vertex_layouts, pbr_forward_wgsl};
+use super::{DebugPipeline, mesh_vertex_layouts, mesh_vertex_layouts_uv2, pbr_forward_wgsl};
 use crate::render_cpu_profile::Phase;
 use me_gpu::{GpuDevice, wgpu};
 use std::sync::OnceLock;
@@ -51,6 +51,7 @@ pub(crate) struct ForwardPipelines {
     layout: wgpu::PipelineLayout,
     variants: [[[OnceLock<DebugPipeline>; 2]; 8]; 2],
     receiver_variants: [[[OnceLock<DebugPipeline>; 2]; 8]; 2],
+    lightmapped_variants: [[[OnceLock<DebugPipeline>; 8]; 2]; 2],
     wboit_variants: [OnceLock<DebugPipeline>; 2],
     #[cfg(feature = "surface-shader")]
     pub(crate) surfaces: surface_shader::SurfacePipelines,
@@ -76,6 +77,7 @@ impl ForwardPipelines {
         });
         Self {
             shader, layout, variants: Default::default(), receiver_variants: Default::default(),
+            lightmapped_variants: Default::default(),
             wboit_variants: Default::default(),
             #[cfg(feature = "surface-shader")]
             surfaces: Default::default(),
@@ -91,6 +93,47 @@ impl ForwardPipelines {
     pub(crate) fn get_with_receiver(&self, gpu: &GpuDevice, msaa: bool, mode: ForwardMode, skinned: bool, receiver: bool) -> &DebugPipeline {
         let slot = if receiver { &self.receiver_variants[usize::from(msaa)][mode as usize][usize::from(skinned)] } else { self.slot(msaa, mode, skinned) };
         slot.get_or_init(|| Phase::UrpForwardPsoCreate.measure(|| self.create(gpu, &self.shader, msaa, mode, skinned, receiver, mode.label(skinned))))
+    }
+
+    pub(crate) fn get_lightmapped_with_receiver(&self, gpu: &GpuDevice, msaa: bool, mode: ForwardMode, receiver: bool) -> &DebugPipeline {
+        let slot = &self.lightmapped_variants[usize::from(msaa)][usize::from(receiver)][mode as usize];
+        slot.get_or_init(|| Phase::UrpForwardPsoCreate.measure(|| self.create_lightmapped(gpu, msaa, mode, receiver)))
+    }
+
+    fn create_lightmapped(&self, gpu: &GpuDevice, msaa: bool, mode: ForwardMode, receiver: bool) -> DebugPipeline {
+        use ForwardMode::*;
+        let fragment = match mode {
+            Wire => "fs_wire",
+            Cutout | CutoutDouble if receiver => "fs_main_a2c_receiver",
+            Cutout | CutoutDouble => "fs_main_a2c",
+            Opaque | OpaqueDouble if msaa && receiver => "fs_opaque_msaa_receiver",
+            Opaque | OpaqueDouble if msaa => "fs_opaque_msaa",
+            Opaque | OpaqueDouble | Dithered | DitheredDouble if receiver => "fs_main_receiver",
+            _ => "fs_main",
+        };
+        let mut targets = vec![Some(wgpu::ColorTargetState {
+            format: wgpu::TextureFormat::Rgba16Float,
+            blend: matches!(mode, Transparent | Wire).then_some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        if receiver { targets.push(Some(wgpu::ColorTargetState { format: crate::passes::DECAL_RECEIVER_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })); }
+        DebugPipeline::new(gpu, "me-render-pbr-lightmapped-pipe", wgpu::RenderPipelineDescriptor {
+            label: None, layout: Some(&self.layout),
+            vertex: wgpu::VertexState { module: &self.shader, entry_point: Some("vs_main_lightmapped"), compilation_options: Default::default(), buffers: mesh_vertex_layouts_uv2() },
+            primitive: wgpu::PrimitiveState {
+                topology: if mode == Wire { wgpu::PrimitiveTopology::LineList } else { wgpu::PrimitiveTopology::TriangleList },
+                cull_mode: matches!(mode, Opaque | Cutout | Dithered).then_some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: Some(mode != Transparent),
+                depth_compare: Some(if mode == Wire { wgpu::CompareFunction::LessEqual } else { wgpu::CompareFunction::Less }),
+                stencil: Default::default(), bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: if msaa { 4 } else { 1 }, ..Default::default() },
+            fragment: Some(wgpu::FragmentState { module: &self.shader, entry_point: Some(fragment), compilation_options: Default::default(), targets: &targets }),
+            multiview_mask: None, cache: None,
+        })
     }
 
     pub(crate) fn wboit(&self, gpu: &GpuDevice, skinned: bool) -> &DebugPipeline {

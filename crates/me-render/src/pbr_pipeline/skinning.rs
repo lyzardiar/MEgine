@@ -189,6 +189,7 @@ impl SceneRenderer {
                     .rewind_mesh_allocations(cursors, skin_cursor);
                 self.meshes.truncate(first_new);
                 self.wire_meshes.truncate(first_new);
+                self.uv2_meshes.truncate(first_new);
                 self.mesh_meta.truncate(first_new);
                 self.mesh_index_fingerprints.truncate(first_new);
                 self.pick_meshes.truncate(first_new);

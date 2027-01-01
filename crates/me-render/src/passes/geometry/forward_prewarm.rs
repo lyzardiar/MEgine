@@ -133,7 +133,7 @@ mod tests {
         let mesh = MeshAllocation { vertex_offset_bytes: 0, vertex_count: 3, index_offset_bytes: 0, index_count: 3 };
         let packet = DrawPacket {
             obj_idx: 0, entity: me_ecs::World::new().spawn_empty().id(), mesh_id: 0, surface_pipeline: None,
-            texture_layers: [0; 4], mesh, wire: mesh, skin_mesh: None, skin_info: [0; 4], morphed: false, cast_shadows: 0,
+            texture_layers: [0; 4], mesh, wire: mesh, skin_mesh: None, uv2_mesh: None, skin_info: [0; 4], morphed: false, cast_shadows: 0,
             shadow_mask: 0, double_sided: false, alpha_cutout: false, dither_fade: false, transparent: false, instanceable: false,
             color_visible: true, lod_source: None, hiz_arg_index: None, sort_depth: 0.0, #[cfg(feature = "editor-gizmos")] geometry_source: None,
         };

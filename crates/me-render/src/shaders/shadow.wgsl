@@ -18,6 +18,8 @@ struct GpuDrawObject {
     subsurface_color: vec4<f32>,
     subsurface_params: vec4<f32>,
     morph_info: vec4<u32>,
+    lightmap_uv_st: vec4<f32>,
+    lightmap_params: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> shadow_u: ShadowPassUniform;

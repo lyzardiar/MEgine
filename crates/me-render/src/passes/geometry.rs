@@ -12,7 +12,7 @@ pub(super) const FORWARD_BINDINGS: &[&str] = &[
     "frame globals", "objects", "point lights", "shadow_csm_depth", "shadow comparison sampler",
     "albedo texture array", "normal texture array", "material sampler", "ORM texture array",
     "emissive texture array", "environment HDR", "environment sampler", "local shadow array", "skin matrices",
-    "reflection probe", "cluster grid", "cluster indices", "morph deltas", "morph weights",
+    "reflection probe", "cluster grid", "cluster indices", "morph deltas", "morph weights", "lightmap array",
 ];
 
 impl DrawPacket {
@@ -240,7 +240,7 @@ pub(crate) fn prefix_indirect_args(mega: &MegaBuffer, mesh: MeshAllocation, skin
 
 pub(super) fn bind_mesh_streams(pass: &mut wgpu::RenderPass<'_>, mega: &MegaBuffer, packet: &DrawPacket, indices: MeshAllocation, mut prefixes: Option<&mut PassMeshPrefixes>) -> (u32, i32) {
     let mesh = packet.mesh;
-    let local_base = packet.skin_mesh.is_some() || packet.morphed;
+    let local_base = packet.skin_mesh.is_some() || packet.morphed || packet.uv2_mesh.is_some();
     let base_vertex = if let Some(prefixes) = prefixes.as_deref_mut()
         && let Some((base, bind)) = prefixes.select_vertices(mesh, local_base)
     {
@@ -253,6 +253,8 @@ pub(super) fn bind_mesh_streams(pass: &mut wgpu::RenderPass<'_>, mega: &MegaBuff
     };
     if let Some(skin) = packet.skin_mesh {
         pass.set_vertex_buffer(1, mega.skin_vertex_buffer().expect("resident skin stream").slice(skin.byte_range()));
+    } else if let Some(uv2) = packet.uv2_mesh {
+        pass.set_vertex_buffer(1, mega.uv2_vertex_buffer().expect("resident uv2 stream").slice(uv2.byte_range()));
     }
     if let Some(prefixes) = prefixes
         && let Some((first, bind)) = prefixes.select_indices(indices)
@@ -350,7 +352,7 @@ impl ShadowPassNode {
             });
             for (pkt, count, (want_two_sided, depth_only)) in mesh_runs(&self.draws, variant) {
                 let skinned = pkt.skin_mesh.is_some();
-                let local_base = skinned || pkt.morphed;
+                let local_base = skinned || pkt.morphed || pkt.uv2_mesh.is_some();
                 let state = (want_two_sided, skinned, depth_only);
                 let queued = indirect.as_mut().is_some_and(|batch| {
                     let args = prefixes.as_ref().and_then(|prefix| prefix.indirect_args(pkt.mesh, local_base, pkt.obj_idx, count));
@@ -381,6 +383,9 @@ impl ShadowPassNode {
             }
             // Keep the queued draws inside this tile's viewport, scissor and bind group.
             if let Some(batch) = indirect.as_mut() { batch.flush(&mut pass, totals); }
+            if directional && let Some(tp) = self.pipelines.terrain_if_init() {
+                tp.draw_shadow(ctx.gpu, vp_buf, &mut pass, ci);
+            }
         }
         if !drew && info.is_some() {
             record_clear(ctx.data, "shadow depth clear", clear_encode_us);
@@ -504,8 +509,15 @@ fn draw_transparent_particles_wire(
         let mut current = None;
         for pkt in sorted {
             let skinned = pkt.skin_mesh.is_some();
-            let state = (skinned, pkt.surface_pipeline);
-            let pipeline = pkt.surface_pipeline.map_or_else(|| pipelines.forward.get(gpu, msaa, ForwardMode::Transparent, skinned), |index| surface_pipelines[index].as_ref());
+            let lightmapped = !skinned && pkt.uv2_mesh.is_some();
+            let state = (skinned, lightmapped, pkt.surface_pipeline);
+            let pipeline = pkt.surface_pipeline.map_or_else(|| {
+                if lightmapped {
+                    pipelines.forward.get_lightmapped_with_receiver(gpu, msaa, ForwardMode::Transparent, false)
+                } else {
+                    pipelines.forward.get(gpu, msaa, ForwardMode::Transparent, skinned)
+                }
+            }, |index| surface_pipelines[index].as_ref());
             if current != Some(state) {
                 pass.set_pipeline(&pipeline.raw);
                 current = Some(state);
@@ -581,6 +593,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             &self.pipelines.clustered_lights.indices_buf,
             &self.morph_deltas,
             &self.morph_weights,
+            &self.views.lightmap_array,
         );
         let (color_target, resolve_target, pass_depth_view) = if let Some((hm, dm)) = msaa_views {
             (hm, Some(hdr_view), dm)
@@ -668,18 +681,25 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 let mut current = None;
                 for (pkt, count, (mode, surface)) in mesh_runs(&self.draws, |packet| packet.opaque_forward(msaa)) {
                     let skinned = pkt.skin_mesh.is_some();
-                    let state = (mode, skinned, surface);
+                    let lightmapped = !skinned && pkt.uv2_mesh.is_some();
+                    let state = (mode, skinned, lightmapped, surface);
                     let hiz_arg = self.hiz_indirect.as_ref().zip(pkt.hiz_arg_index);
                     let queued = if hiz_arg.is_some() {
                         if let Some(batch) = indirect.as_mut() { batch.flush(&mut pass, &mut totals); }
                         false
                     } else {
                         indirect.as_mut().is_some_and(|batch| {
-                            let args = prefixes.as_ref().and_then(|prefix| prefix.indirect_args(pkt.mesh, skinned || pkt.morphed, pkt.obj_idx, count));
+                            let args = prefixes.as_ref().and_then(|prefix| prefix.indirect_args(pkt.mesh, skinned || pkt.morphed || lightmapped, pkt.obj_idx, count));
                             batch.push(&mut pass, &mut totals, current != Some(state), args)
                         })
                     };
-                    let pipeline = surface.map_or_else(|| self.pipelines.forward.get_with_receiver(ctx.gpu, msaa, mode, skinned, receiver_view.is_some()), |index| self.surface_pipelines[index].as_ref());
+                    let pipeline = surface.map_or_else(|| {
+                        if lightmapped {
+                            self.pipelines.forward.get_lightmapped_with_receiver(ctx.gpu, msaa, mode, receiver_view.is_some())
+                        } else {
+                            self.pipelines.forward.get_with_receiver(ctx.gpu, msaa, mode, skinned, receiver_view.is_some())
+                        }
+                    }, |index| self.surface_pipelines[index].as_ref());
                     if current != Some(state) {
                         pass.set_pipeline(&pipeline.raw);
                         current = Some(state);
@@ -695,6 +715,12 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     }
                 }
                 if let Some(batch) = indirect.as_mut() { batch.flush(&mut pass, &mut totals); }
+
+                if let Some(tp) = self.pipelines.terrain_if_init() {
+                    let t_chunks = tp.draw_forward(ctx.gpu, &self.pipelines, &self.views, shadow_view, &mut pass, msaa, receiver_view.is_some());
+                    if t_chunks > 0 { drew = true; }
+                    pass.set_bind_group(0, &bg, &[]);
+                }
 
                 // The Depth view ends with the last depth-writing surface (including cutouts).
                 if self.debug_mode == crate::DebugViewMode::Depth as u32 { break 'geometry; }
@@ -784,7 +810,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardTransparentPassNode {
             &self.views.orm, &self.views.emissive, &self.views.env_hdr, &self.views.reflection_probe,
             &self.pipelines.env_sampler, &self.pipelines.local_shadow_array_view, &self.skin_palette,
             &self.pipelines.clustered_lights.grid_buf, &self.pipelines.clustered_lights.indices_buf,
-            &self.morph_deltas, &self.morph_weights,
+            &self.morph_deltas, &self.morph_weights, &self.views.lightmap_array,
         );
         let desc = wgpu::RenderPassDescriptor {
             label: Some("forward_transparent_pass"),
