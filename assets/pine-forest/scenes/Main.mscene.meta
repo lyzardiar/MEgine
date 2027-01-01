@@ -1,5 +1,5 @@
-{
-  "schemaVersion": 1,
-  "guid": "6ba21864-945c-5035-a7e5-6bf1ef5a9b17",
-  "importer": "scene"
-}
+(
+    schema_version: 2,
+    guid: ((107, 162, 24, 100, 148, 92, 80, 53, 167, 229, 107, 241, 239, 90, 155, 23)),
+    importer: Scene,
+)

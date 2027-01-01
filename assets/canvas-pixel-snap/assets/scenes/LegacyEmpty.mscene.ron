@@ -1,4 +1,39 @@
-(schema_version: 68, name: "LegacyEmpty", entities: [
-    (stable_id: 1, name: "Camera", tag: "", parent_id: None, sibling_index: 1, translation: (0,0,10), rotation: (0,0,0,1), scale: (1,1,1),
-        camera: Some((projection: Orthographic, orthographic_size: 0.9, fov_y_degrees: 60, near: 0.1, far: 100, clear_flags: SolidColor, clear_color: (0,0,0,1), active: true))),
-])
+(
+    schema_version: 114,
+    name: "LegacyEmpty",
+    physics_2d: (
+        gravity: (0.0, -9.81),
+    ),
+    physics_3d: (
+        gravity: (0.0, -9.81, 0.0),
+    ),
+    entities: [
+        (
+            stable_id: 1,
+            name: "Camera",
+            tag: "",
+            active: true,
+            layer: 0,
+            is_static: false,
+            parent_id: None,
+            sibling_index: 1,
+            translation: (0.0, 0.0, 10.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            mesh: None,
+            camera: Some((
+                projection: Orthographic,
+                orthographic_size: 0.9,
+                clear_flags: SolidColor,
+                pixel_perfect_2d: None,
+                fov_y_degrees: 60.0,
+                near: 0.1,
+                far: 100.0,
+                clear_color: (0.0, 0.0, 0.0, 1.0),
+                active: true,
+            )),
+            dir_light: None,
+            point_light: None,
+        ),
+    ],
+)

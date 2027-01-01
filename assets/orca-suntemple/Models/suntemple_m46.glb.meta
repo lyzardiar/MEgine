@@ -1,5 +1,5 @@
-{
-  "schemaVersion": 1,
-  "guid": "94971f23-2ee8-52b1-a06d-2e61d1226cd2",
-  "importer": "model"
-}
+(
+    schema_version: 2,
+    guid: ((148, 151, 31, 35, 46, 232, 82, 177, 160, 109, 46, 97, 209, 34, 108, 210)),
+    importer: GltfMesh,
+)

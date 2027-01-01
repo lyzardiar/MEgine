@@ -1,3 +1,48 @@
-(schema_version:66,name:"GradientPrefab",entities:[
-    (stable_id:10,name:"Gradient Image",tag:"",parent_id:None,sibling_index:10,translation:(0,0,0),rotation:(0,0,0,1),scale:(1,1,1),rect_transform:Some((anchor_min:(0,1),anchor_max:(0,1),pivot:(0,1),anchored_position:(8,-8),size_delta:(24,24),rotation_degrees:0)),ui_image:Some((color:(1,1,1,1),linear_gradient:Some((direction:Horizontal,reverse:false,start_color:(1,0,0,1),end_color:(0,0,1,1)))))),
-])
+(
+    schema_version: 114,
+    name: "GradientPrefab",
+    entities: [
+        (
+            stable_id: 10,
+            name: "Gradient Image",
+            tag: "",
+            active: true,
+            layer: 0,
+            is_static: false,
+            parent_id: None,
+            sibling_index: 10,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            mesh: None,
+            camera: None,
+            dir_light: None,
+            point_light: None,
+            rect_transform: Some((
+                anchor_min: (0.0, 1.0),
+                anchor_max: (0.0, 1.0),
+                pivot: (0.0, 1.0),
+                anchored_position: (8.0, -8.0),
+                size_delta: (24.0, 24.0),
+                rotation_degrees: 0.0,
+            )),
+            ui_image: Some((
+                sprite_guid: None,
+                sprite_path: "",
+                sprite_slice_id: 0,
+                draw_mode: Simple,
+                color: (1.0, 1.0, 1.0, 1.0),
+                preserve_aspect: false,
+                corner_radius: 0.0,
+                clip_children: false,
+                raycast_target: true,
+                linear_gradient: Some((
+                    direction: Horizontal,
+                    reverse: false,
+                    start_color: (1.0, 0.0, 0.0, 1.0),
+                    end_color: (0.0, 0.0, 1.0, 1.0),
+                )),
+            )),
+        ),
+    ],
+)

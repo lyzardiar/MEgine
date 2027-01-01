@@ -1,5 +1,5 @@
 (
-    schema_version: 1,
+    schema_version: 8,
     default_snapshot: ((75, 234, 27, 18, 237, 230, 83, 213, 165, 213, 24, 112, 85, 19, 59, 144)),
     scene_load_policy: ResetToStartupSnapshot,
     groups: [

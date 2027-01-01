@@ -1,5 +1,10 @@
-{
-  "schemaVersion": 1,
-  "guid": "4f3f4999-3fef-5494-9273-dbf364b0fef3",
-  "importer": "texture"
-}
+(
+    schema_version: 2,
+    guid: ((79, 63, 73, 153, 63, 239, 84, 148, 146, 115, 219, 243, 100, 176, 254, 243)),
+    importer: TextureColor,
+    texture: (
+        srgb: false,
+        normal_map: false,
+        generate_mips: true,
+    ),
+)

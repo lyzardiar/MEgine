@@ -1,5 +1,5 @@
-{
-  "schemaVersion": 1,
-  "guid": "16cb2519-1dff-5fcc-84ec-8db6dcf225b7",
-  "importer": "material"
-}
+(
+    schema_version: 2,
+    guid: ((22, 203, 37, 25, 29, 255, 95, 204, 132, 236, 141, 182, 220, 242, 37, 183)),
+    importer: Material,
+)

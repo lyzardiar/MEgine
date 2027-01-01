@@ -1,8 +1,11 @@
 (
-    schema_version: 18,
+    schema_version: 114,
     name: "Frozen MSCENE17 Canvas controls",
     physics_2d: (
         gravity: (0.0, -9.81),
+    ),
+    physics_3d: (
+        gravity: (0.0, -9.81, 0.0),
     ),
     entities: [
         (
@@ -492,6 +495,7 @@
                 lock_rotation: false,
                 ccd_enabled: false,
                 can_sleep: true,
+                interpolation: r#None,
             )),
             collider_2d: Some((
                 enabled: true,
@@ -588,6 +592,7 @@
                 lock_rotation: true,
                 ccd_enabled: true,
                 can_sleep: true,
+                interpolation: r#None,
             )),
             collider_2d: Some((
                 enabled: true,
@@ -642,6 +647,7 @@
                 lock_rotation: true,
                 ccd_enabled: false,
                 can_sleep: true,
+                interpolation: r#None,
             )),
             collider_2d: Some((
                 enabled: true,
@@ -696,6 +702,7 @@
                 lock_rotation: true,
                 ccd_enabled: false,
                 can_sleep: true,
+                interpolation: r#None,
             )),
             collider_2d: Some((
                 enabled: true,
@@ -750,6 +757,7 @@
                 lock_rotation: false,
                 ccd_enabled: false,
                 can_sleep: true,
+                interpolation: r#None,
             )),
             collider_2d: Some((
                 enabled: true,
