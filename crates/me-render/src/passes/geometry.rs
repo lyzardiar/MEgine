@@ -8,7 +8,7 @@ mod forward_prewarm;
 pub(crate) use forward_prewarm::ForwardPrewarm;
 
 const SHADOW_BINDINGS: &[&str] = &["light view-projection", "objects", "albedo texture array", "material sampler", "skin matrices"];
-const FORWARD_BINDINGS: &[&str] = &[
+pub(super) const FORWARD_BINDINGS: &[&str] = &[
     "frame globals", "objects", "point lights", "shadow_csm_depth", "shadow comparison sampler",
     "albedo texture array", "normal texture array", "material sampler", "ORM texture array",
     "emissive texture array", "environment HDR", "environment sampler", "local shadow array", "skin matrices",
@@ -177,7 +177,7 @@ impl IndexedMeshBatch<'_> {
 }
 
 #[derive(Default)]
-struct PassMeshPrefixes {
+pub(super) struct PassMeshPrefixes {
     index_bytes: u64,
     vertex_bytes: u64,
     index_bound: bool,
@@ -237,7 +237,7 @@ pub(crate) fn prefix_indirect_args(mega: &MegaBuffer, mesh: MeshAllocation, skin
         .and_then(|prefixes| prefixes.indirect_args(mesh, skinned, first_instance, instance_count))
 }
 
-fn bind_mesh_streams(pass: &mut wgpu::RenderPass<'_>, mega: &MegaBuffer, packet: &DrawPacket, indices: MeshAllocation, mut prefixes: Option<&mut PassMeshPrefixes>) -> (u32, i32) {
+pub(super) fn bind_mesh_streams(pass: &mut wgpu::RenderPass<'_>, mega: &MegaBuffer, packet: &DrawPacket, indices: MeshAllocation, mut prefixes: Option<&mut PassMeshPrefixes>) -> (u32, i32) {
     let mesh = packet.mesh;
     let base_vertex = if let Some(prefixes) = prefixes.as_deref_mut()
         && let Some((base, bind)) = prefixes.select_vertices(mesh, packet.skin_mesh.is_some())
@@ -276,6 +276,8 @@ pub(crate) struct ShadowPassNode {
     pub(crate) reuse: crate::pbr_pipeline::shadow_cache::ShadowReuse,
     pub(crate) cascade_count: usize,
     pub(crate) dir_shadow_vps: [[[f32; 4]; 4]; MAX_CSM_CASCADES],
+    pub(crate) shadow_wind_params: [f32; 4],
+    pub(crate) shadow_wind_extra: [f32; 4],
     pub(crate) shadow_size: u32,
     pub(crate) local_shadow_ids: [Option<GraphResourceId>; MAX_LOCAL_SHADOWS],
     pub(crate) local_face_counts: [usize; MAX_LOCAL_SHADOWS],
@@ -397,7 +399,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
         } else {
             let vp_bufs = &self.pipelines.dir_shadow_vp_bufs[..self.cascade_count];
             for (buffer, &light_vp) in vp_bufs.iter().zip(&self.dir_shadow_vps) {
-                let vp = ShadowPassUniform { light_vp };
+                let vp = ShadowPassUniform { light_vp, wind_params: self.shadow_wind_params, wind_extra: self.shadow_wind_extra };
                 ctx.gpu.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&vp));
             }
             self.render_shadow_target(
@@ -453,8 +455,10 @@ pub(crate) struct ForwardPbrPassNode {
     pub(crate) hdr_ms_id: Option<GraphResourceId>,
     pub(crate) depth_ms_id: Option<GraphResourceId>,
     pub(crate) clear: [f32; 4],
+    pub(crate) load_hdr_color: bool,
     pub(crate) debug_mode: u32,
     pub(crate) receiver_layers_id: Option<GraphResourceId>,
+    pub(crate) split_transparent: bool,
     pub(crate) counters: Arc<GeometryCounters>,
     pub(crate) indirect: Option<Arc<IndexedMeshIndirect>>,
     pub(crate) hiz_indirect: Option<wgpu::Buffer>,
@@ -473,13 +477,25 @@ fn draw_transparent_particles_wire(
     #[cfg(feature = "vfx")] particles: &Option<crate::particle_3d_frame::ParticleSubmission3D>,
     msaa: bool,
     debug_mode: u32,
+    skip_standard_transparents: bool,
     drew: &mut bool,
     totals: &mut MeshTotals,
 ) {
     if debug_mode != 4 {
+        let mut sorted: Vec<&DrawPacket> = draws
+            .iter()
+            .filter(|pkt| pkt.draws_transparent() && (!skip_standard_transparents || pkt.surface_pipeline.is_some()))
+            .collect();
+        if sorted.len() > 1 {
+            sorted.sort_by(|a, b| {
+                b.sort_depth
+                    .total_cmp(&a.sort_depth)
+                    .then_with(|| a.entity.to_bits().cmp(&b.entity.to_bits()))
+                    .then_with(|| a.obj_idx.cmp(&b.obj_idx))
+            });
+        }
         let mut current = None;
-        for pkt in draws.iter() {
-            if !pkt.draws_transparent() { continue; }
+        for pkt in sorted {
             let skinned = pkt.skin_mesh.is_some();
             let state = (skinned, pkt.surface_pipeline);
             let pipeline = pkt.surface_pipeline.map_or_else(|| pipelines.forward.get(gpu, msaa, ForwardMode::Transparent, skinned), |index| surface_pipelines[index].as_ref());
@@ -566,12 +582,16 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 depth_slice: None,
                 resolve_target,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: self.clear[0] as f64,
-                        g: self.clear[1] as f64,
-                        b: self.clear[2] as f64,
-                        a: self.clear[3] as f64,
-                    }),
+                    load: if self.load_hdr_color && msaa_views.is_none() {
+                        wgpu::LoadOp::Load
+                    } else {
+                        wgpu::LoadOp::Clear(wgpu::Color {
+                            r: self.clear[0] as f64,
+                            g: self.clear[1] as f64,
+                            b: self.clear[2] as f64,
+                            a: self.clear[3] as f64,
+                        })
+                    },
                     store: wgpu::StoreOp::Store,
                 },
             }), receiver_view.map(|view| wgpu::RenderPassColorAttachment {
@@ -667,14 +687,14 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
 
                 // The Depth view ends with the last depth-writing surface (including cutouts).
                 if self.debug_mode == crate::DebugViewMode::Depth as u32 { break 'geometry; }
-                // Projected decals read opaque depth and layer coverage before transparents.
-                if receiver_view.is_some() { break 'geometry; }
+                // Projected decals, water, WBOIT, or mid-frame custom passes split opaque from transparent draws.
+                if receiver_view.is_some() || self.split_transparent { break 'geometry; }
             }
 
             let mut skip_noop = drew;
             draw_transparent_particles_wire(
                 &mut pass, ctx.data, ctx.gpu, &self.pipelines, &self.surface_pipelines, &self.mega, &self.draws, &bg,
-                #[cfg(feature = "vfx")] &self.particles, msaa, self.debug_mode, &mut skip_noop, &mut totals,
+                #[cfg(feature = "vfx")] &self.particles, msaa, self.debug_mode, false, &mut skip_noop, &mut totals,
             );
             drew = skip_noop;
         }
@@ -730,6 +750,7 @@ pub(crate) struct ForwardTransparentPassNode {
     pub(crate) depth_id: GraphResourceId,
     pub(crate) hdr_id: GraphResourceId,
     pub(crate) debug_mode: u32,
+    pub(crate) skip_standard_transparents: bool,
     pub(crate) counters: Arc<GeometryCounters>,
 }
 
@@ -776,9 +797,9 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardTransparentPassNode {
         let mut totals = MeshTotals::default();
         draw_transparent_particles_wire(
             &mut pass, ctx.data, ctx.gpu, &self.pipelines, &self.surface_pipelines, &self.mega, &self.draws, &bg,
-            #[cfg(feature = "vfx")] &self.particles, false, self.debug_mode, &mut drew, &mut totals,
+            #[cfg(feature = "vfx")] &self.particles, false, self.debug_mode, self.skip_standard_transparents, &mut drew, &mut totals,
         );
-        let _ = self.counters.transparent.set(totals);
+        self.counters.add_transparent(&totals);
         close_pass(pass, info.as_ref());
         finish_pass(ctx, info);
     }

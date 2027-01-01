@@ -124,3 +124,13 @@ fn urp_msaa_4x_a2c_and_4cascade_csm_render_without_validation_errors() {
     assert_eq!(stats.draw_count, 14);
     assert!(stats.mean_luma > 0.05, "expected lit MSAA 4x + CSM frame, got luma={}", stats.mean_luma);
 }
+
+#[test]
+fn transparent_msaa_disabled_when_mid_pass_splits_frame() {
+    assert!(use_transparent_msaa(true, should_split_for_mid(false, false, false, false)));
+    assert!(!use_transparent_msaa(false, should_split_for_mid(false, false, false, false)));
+    assert!(!use_transparent_msaa(true, should_split_for_mid(true, false, false, false)));
+    assert!(!use_transparent_msaa(true, should_split_for_mid(false, true, false, false)));
+    assert!(!use_transparent_msaa(true, should_split_for_mid(false, false, true, false)));
+    assert!(!use_transparent_msaa(true, should_split_for_mid(false, false, false, true)));
+}

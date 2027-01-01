@@ -12,6 +12,9 @@ pub(super) struct Vertex {
 pub(super) type Triangle = [Vertex; 3];
 
 pub(super) fn fill_mesh(shape: &PreparedSplineShape2D, tile: Option<DVec2>, phase: DVec2) -> (Vec<Triangle>, bool) {
+    if !shape.is_closed || shape.fill_triangles.is_empty() {
+        return (Vec::new(), false);
+    }
     let triangles = || shape.fill_triangles.iter().map(|indices| indices.map(|i| shape.ring[i].position));
     let Some(tile) = tile else {
         return (triangles().map(|points| points.map(|position| Vertex { position, corner: [0.0; 2] })).collect(), false);
@@ -100,7 +103,9 @@ fn clip_plane(input: &[DVec2], axis: usize, bound: f64, keep_above: bool) -> Vec
 fn area2([a, b, c]: [DVec2; 3]) -> f64 { (b - a).perp_dot(c - a) }
 
 pub(super) fn edge_mesh(shape: &PreparedSplineShape2D, tile: f64, mode: EdgeUvMode) -> (Vec<Triangle>, bool) {
-    let length = shape.arc_lengths[shape.stroke_edges.len()];
+    if shape.stroke_edges.is_empty() { return (Vec::new(), false); }
+    let Some(&length) = shape.arc_lengths.get(shape.stroke_edges.len()) else { return (Vec::new(), false); };
+    if length <= 0.0 || !length.is_finite() { return (Vec::new(), false); }
     let physical = length / tile;
     let max = MAX_EDGE_PERIODS as f64;
     let mut periods = match mode {
@@ -112,8 +117,10 @@ pub(super) fn edge_mesh(shape: &PreparedSplineShape2D, tile: f64, mode: EdgeUvMo
     loop {
         if let Some(mesh) = build_edge(shape, periods, length) { return (mesh, limited); }
         // Each additional period cuts at most one strip per ring. Leave room for every
-        // unsplit strip and both patches at each corner, while retaining integral closure.
-        let safe_periods = MAX_EDGE_SUB_TRIANGLES / 2 - 2 * shape.stroke_edges.len();
+        // unsplit strip and both patches at each corner (plus open start/end caps),
+        // while retaining integral closure.
+        let cap_reserve = if shape.is_closed { 0 } else { 2 };
+        let safe_periods = (MAX_EDGE_SUB_TRIANGLES / 2).saturating_sub(2 * shape.stroke_edges.len() + cap_reserve);
         periods = safe_periods as f64;
         limited = true;
     }
@@ -122,7 +129,18 @@ pub(super) fn edge_mesh(shape: &PreparedSplineShape2D, tile: f64, mode: EdgeUvMo
 fn build_edge(shape: &PreparedSplineShape2D, total: f64, length: f64) -> Option<Vec<Triangle>> {
     let mut out = Vec::new();
     let count = shape.stroke_edges.len();
-    let arc_u = |index: usize| if index == count { total } else { shape.arc_lengths[index] / length * total };
+    let max_arc_index = shape.arc_lengths.len().saturating_sub(1);
+    let arc_u = |index: usize| {
+        if index >= count { total } else { shape.arc_lengths[index.min(max_arc_index)] / length * total }
+    };
+    if !shape.is_closed
+        && let Some(patches) = shape.corner_joins.first().and_then(|join| join.patches)
+    {
+        for patch in patches {
+            out.push(std::array::from_fn(|i| Vertex { position: patch.positions[i], corner: [0.0, patch.v[i]] }));
+        }
+        if out.len() > MAX_EDGE_SUB_TRIANGLES { return None; }
+    }
     for (index, edge) in shape.stroke_edges.iter().enumerate() {
         let (start, end) = (arc_u(index), arc_u(index + 1));
         let mut a = start;
@@ -133,11 +151,25 @@ fn build_edge(shape: &PreparedSplineShape2D, total: f64, length: f64) -> Option<
         }
         if end > a { incoming_u = append_strip(&mut out, a, end, start, end, edge.start, edge.end); }
         let next = index + 1;
-        if let Some(patches) = shape.corner_joins[next % count].patches {
-            let outgoing_start = if next == count { 0.0 } else { end };
-            let outgoing_end = arc_u(if next == count { 1 } else { next + 1 });
-            let first_cut = (outgoing_start + 1.0e-6).floor() + 1.0;
-            let outgoing_u = tile_uv(outgoing_start, outgoing_end.min(first_cut))[0];
+        if shape.is_closed {
+            if let Some(patches) = shape.corner_joins[next % count].patches {
+                let outgoing_start = if next == count { 0.0 } else { end };
+                let outgoing_end = arc_u(if next == count { 1 } else { next + 1 });
+                let first_cut = (outgoing_start + 1.0e-6).floor() + 1.0;
+                let outgoing_u = tile_uv(outgoing_start, outgoing_end.min(first_cut))[0];
+                for (patch, u) in patches.into_iter().zip([incoming_u, outgoing_u]) {
+                    out.push(std::array::from_fn(|i| Vertex { position: patch.positions[i], corner: [u, patch.v[i]] }));
+                }
+            }
+        } else if let Some(patches) = shape.corner_joins.get(next).and_then(|join| join.patches) {
+            let outgoing_u = if next < count {
+                let outgoing_start = end;
+                let outgoing_end = arc_u(next + 1);
+                let first_cut = (outgoing_start + 1.0e-6).floor() + 1.0;
+                tile_uv(outgoing_start, outgoing_end.min(first_cut))[0]
+            } else {
+                incoming_u
+            };
             for (patch, u) in patches.into_iter().zip([incoming_u, outgoing_u]) {
                 out.push(std::array::from_fn(|i| Vertex { position: patch.positions[i], corner: [u, patch.v[i]] }));
             }

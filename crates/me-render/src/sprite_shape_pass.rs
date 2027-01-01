@@ -189,7 +189,7 @@ impl ShapeEntry {
         }
         let mesh = self.mesh.as_mut().expect("shape mesh initialized");
         let geometry = mesh.geometry.as_ref().map_err(|error| *error)?;
-        validate_sprite_shape_transform(model, Some(geometry.area))?;
+        validate_sprite_shape_transform(model, geometry.is_closed.then_some(geometry.area))?;
         let fill = FillUv::new(bindings[0], shape);
         let edge = bindings[1].texture().map(|texture| EdgeUv { width: texture.rect_px[2], ppu: texture.pixels_per_unit.max(1.0), mode: shape.edge_uv_mode });
         *rebuilds += u64::from(mesh.update_uv(LocalShapeUvKey2D { fill, edge }));
@@ -224,7 +224,10 @@ impl ShapeCache {
             let shape = &item.shape;
             let entry = self.entries.entry(item.entity).or_default();
             let mut notices = HashSet::new();
-            let mut bindings = [if shape.fill_enabled && shape.fill_color[3] > 0.0 { Binding::Solid } else { Binding::Hidden }, Binding::Hidden];
+            let mut bindings = [
+                if shape.is_closed && shape.fill_enabled && shape.fill_color[3] > 0.0 { Binding::Solid } else { Binding::Hidden },
+                Binding::Hidden,
+            ];
             for (channel, reference) in shape.sprite_references() {
                 let index = usize::from(channel == "edge");
                 if [shape.fill_color[3], shape.edge_color[3]][index] <= 0.0 { continue; }

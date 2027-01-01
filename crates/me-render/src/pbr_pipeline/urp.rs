@@ -4,7 +4,7 @@ use super::visibility::{Bounds, Frustum};
 use crate::passes::{
     BloomPyramidPassNode, DecalPassNode, DofPassNode, DrawPacket, ForwardPbrPassNode,
     ForwardTransparentPassNode, MotionBlurPassNode, PostResolvePassNode, SceneTextureViews,
-    ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
+    ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode, WaterPassNode, WboitPassNode,
 };
 use crate::pbr_resources::{
     FrameGlobals, ShadowPassUniform, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, MAX_DRAWS,
@@ -36,6 +36,20 @@ pub(super) struct UrpOutput {
 
 #[cfg(test)]
 mod tests;
+
+pub(super) fn should_split_for_mid(
+    decals_active: bool,
+    waters_active: bool,
+    wboit_active: bool,
+    custom_mid_active: bool,
+) -> bool {
+    decals_active || waters_active || wboit_active || custom_mid_active
+}
+
+#[cfg(any(test, feature = "vfx", feature = "surface-shader"))]
+pub(super) fn use_transparent_msaa(msaa_4x: bool, split_for_mid: bool) -> bool {
+    msaa_4x && !split_for_mid
+}
 
 fn directional_shadow_size(scene: &ExtractedScene, software: bool) -> Option<u32> {
     if scene.debug_mode == crate::DebugViewMode::Overdraw || !scene.dir_light.is_some_and(|light| {
@@ -261,16 +275,35 @@ impl SceneRenderer {
             ..Default::default()
         });
         let sun_layers = scene.target_layers_3d(dir_light.source);
+        let env = scene.effective_env();
+        let env = &env;
+        let allow_custom_passes = !linear_capture && scene.debug_mode == crate::DebugViewMode::Lit;
+        let snap = |point| {
+            if allow_custom_passes { self.custom_passes.snapshot_for(point) } else { Vec::new() }
+        };
+        let custom_before_opaque = snap(crate::RenderPassInjectionPoint::BeforeOpaque);
+        let custom_after_opaque = snap(crate::RenderPassInjectionPoint::AfterOpaque);
+        let custom_before_transparent = snap(crate::RenderPassInjectionPoint::BeforeTransparent);
+        let custom_after_transparent = snap(crate::RenderPassInjectionPoint::AfterTransparent);
+        let custom_before_post = snap(crate::RenderPassInjectionPoint::BeforePostProcess);
+        let custom_after_post = snap(crate::RenderPassInjectionPoint::AfterPostProcess);
         let decals_active = !unfiltered_debug && !linear_capture && scene.debug_mode != crate::DebugViewMode::Wireframe
             && self.gpu.caps.backend != wgpu::Backend::Gl && scene.decals.iter().any(|decal| scene.target_layers_3d(Some(decal.entity)) != 0);
+        let waters_active = allow_custom_passes && !scene.water_surfaces.is_empty();
+        let wboit_requested = allow_custom_passes
+            && env.transparency_mode == crate::TransparencyMode::WeightedBlendedOit
+            && self.gpu.caps.backend != wgpu::Backend::Gl;
+        let custom_mid_active = !custom_after_opaque.is_empty() || !custom_before_transparent.is_empty();
+        let split_for_mid = should_split_for_mid(decals_active, waters_active, wboit_requested, custom_mid_active);
         let msaa_4x = urp.anti_aliasing == AntiAliasingMode::Msaa4x
             && !unfiltered_debug
+            && custom_before_opaque.is_empty()
             && self.gpu.caps.supports_msaa_4x
             && !self.gpu.caps.is_software
             && (!decals_active || self.gpu.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING));
-        // Projectors resolve the opaque samples before the single-sample transparent pass.
+        // Mid-frame passes resolve opaque samples before the single-sample transparent pass.
         #[cfg(any(feature = "vfx", feature = "surface-shader"))]
-        let transparent_msaa = msaa_4x && !decals_active;
+        let transparent_msaa = use_transparent_msaa(msaa_4x, split_for_mid);
         let csm = sun_resolution.map(|size| super::csm::CsmPlan::build(camera, [width, height], dir_light.direction, urp.shadow_distance, dir_light.shadow_distance, size, draw_count)).unwrap_or_default();
 
         let local_lights = (!overdraw).then(|| crate::local_lights::LocalLightPlan::for_camera(scene, camera));
@@ -309,8 +342,6 @@ impl SceneRenderer {
         }
         let inv_view_proj_mat = view_proj_mat.inverse();
 
-        let env = scene.effective_env();
-        let env = &env;
         let srgb_to_lin = |c: f32| {
             let x = c.clamp(0.0, 1.0);
             if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
@@ -346,6 +377,10 @@ impl SceneRenderer {
             scene.camera_cut || linear_capture,
             !linear_capture && !unfiltered_debug,
         );
+        let (sky_params, sky_zenith, sky_horizon, sky_ground) = env.procedural_sky.to_gpu_uniforms();
+        let (wind_params, wind_extra) = env.foliage_wind.to_gpu_uniforms();
+        let surface_time = if scene.surface_time.is_finite() { scene.surface_time.max(0.0) } else { 0.0 };
+        let shadow_wind_extra = [wind_extra[0], surface_time, 0.0, 0.0];
         let globals = FrameGlobals {
             view_proj: view_proj_mat.to_cols_array_2d(),
             inv_view_proj: inv_view_proj_mat.to_cols_array_2d(),
@@ -421,11 +456,14 @@ impl SceneRenderer {
             reflection_probe_boxes_max,
             // GLES cannot query the level count in the shader. Both views span their full mip chains.
             environment_mip_counts: [self.textures.env_hdr_texture.mip_level_count(), probe_view.texture().mip_level_count()],
-            #[cfg(feature = "surface-shader")]
-            surface_time: if scene.surface_time.is_finite() { scene.surface_time.max(0.0) } else { 0.0 },
-            #[cfg(not(feature = "surface-shader"))]
-            surface_time: 0.0,
+            surface_time,
             emissive_scale: env.emissive_scale,
+            sky_params,
+            sky_zenith,
+            sky_horizon,
+            sky_ground,
+            wind_params,
+            wind_extra,
         };
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
@@ -533,7 +571,7 @@ impl SceneRenderer {
         for (slot, &count) in local_face_counts.iter().enumerate() {
             for face in 0..count {
                 if reuse.local_faces[slot] & (1 << face) != 0 { continue; }
-                let vp = ShadowPassUniform { light_vp: local_vps[slot][face] };
+                let vp = ShadowPassUniform { light_vp: local_vps[slot][face], wind_params, wind_extra: shadow_wind_extra };
                 self.gpu.queue.write_buffer(&pipelines.local_shadow_vp_bufs[slot][face], 0, bytemuck::bytes_of(&vp));
             }
         }
@@ -543,6 +581,10 @@ impl SceneRenderer {
             self.geometry_indirect.get_or_init(|| crate::passes::IndexedMeshIndirect::for_gpu(&self.gpu)).clone()
         } else { None };
         let packets_arc = Arc::new(packets);
+        let has_standard_transparents = packets_arc
+            .iter()
+            .any(|p| p.color_visible && p.cast_shadows != 3 && p.transparent && p.surface_pipeline.is_none());
+        let wboit_active = wboit_requested && has_standard_transparents;
         // Match fs_tonemap's intensity cutoff. An unused binding can alias HDR without a mip chain.
         let bloom_active = !unfiltered_debug && globals.env_post[1] > 0.001;
         let bloom_mip_views = bloom_active.then(|| self.ensure_bloom_pyramid(width, height));
@@ -574,6 +616,8 @@ impl SceneRenderer {
                 reuse,
                 cascade_count: csm.cascade_count,
                 dir_shadow_vps: csm.light_vps,
+                shadow_wind_params: wind_params,
+                shadow_wind_extra,
                 shadow_size,
                 local_face_counts,
                 bloom_mip_views: bloom_mip_views.as_ref(),
@@ -587,6 +631,16 @@ impl SceneRenderer {
                     let mask = scene.target_layers_3d(Some(decal.entity));
                     (mask != 0).then_some((*decal, mask))
                 }).collect())),
+                waters: waters_active.then(|| Arc::new(scene.water_surfaces.clone())),
+                wboit_active,
+                split_for_mid,
+                surface_time,
+                custom_before_opaque,
+                custom_after_opaque,
+                custom_before_transparent,
+                custom_after_transparent,
+                custom_before_post,
+                custom_after_post,
                 msaa_4x,
                 linear_capture,
                 clear: if depth_view { [1.0; 4] } else if solid_clear || overdraw { [0.0; 4] } else { clear_color },
@@ -657,13 +711,13 @@ impl SceneRenderer {
         } else {
             cpu_occluded
         };
-        let transparent = counters.transparent.get();
+        let (t_draws, t_instances, t_triangles) = counters.transparent_totals();
         counters.forward.get().map(|forward| crate::GeometryFrameStats {
-            mesh_draws: forward.draws + transparent.map_or(0, |t| t.draws),
-            mesh_mdi_calls: forward.mdi_calls + transparent.map_or(0, |t| t.mdi_calls),
-            mesh_mdi_draws: forward.mdi_draws + transparent.map_or(0, |t| t.mdi_draws),
-            mesh_instances: forward.instances + transparent.map_or(0, |t| t.instances),
-            mesh_triangles: forward.triangles + transparent.map_or(0, |t| t.triangles),
+            mesh_draws: forward.draws + t_draws,
+            mesh_mdi_calls: forward.mdi_calls,
+            mesh_mdi_draws: forward.mdi_draws,
+            mesh_instances: forward.instances + t_instances,
+            mesh_triangles: forward.triangles + t_triangles,
             culled_meshes: culled_meshes + if hiz_eligible { occluded_meshes } else { 0 },
             occluded_meshes,
             shadow_draws: shadow.draws,

@@ -71,7 +71,9 @@ fn reconstruct_view_z(uv: vec2<f32>, depth: f32) -> f32 {
 fn compute_signed_coc(view_z: f32) -> f32 {
     let focus = max(globals.dof_params.x, 0.1);
     let f_stop = max(globals.dof_params.y, 1.0);
-    let focal_scale = 2.8 / f_stop;
+    // Camera FOV-aware focal scale normalized against 60 deg vertical FOV (cot(30 deg) = 1.73205).
+    let fov_scale = clamp(abs(globals.view_proj[1][1]) / 1.7320508, 0.35, 3.0);
+    let focal_scale = (2.8 / f_stop) * fov_scale;
     return clamp(((view_z - focus) / max(view_z, 0.05)) * focal_scale, -1.0, 1.0);
 }
 
@@ -99,13 +101,39 @@ fn fs_dof_coc_gl(_in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(0.0, 0.0, 10000.0, 1.0);
 }
 
+// 5x5 max near-CoC dilation so out-of-focus foreground objects bleed softly onto background pixels.
+// Output channels: (signed_coc, dilated_near_coc, view_z, abs_coc).
+@fragment
+fn fs_dof_coc_dilate(in: VsOut) -> @location(0) vec4<f32> {
+    let dims = vec2<i32>(textureDimensions(coc_tex));
+    let max_px = dims - vec2<i32>(1);
+    let center_px = clamp(vec2<i32>(in.uv * vec2<f32>(dims)), vec2<i32>(0), max_px);
+    let center = textureLoad(coc_tex, center_px, 0);
+    var max_near = max(-center.r, 0.0);
+    for (var dy = -2; dy <= 2; dy++) {
+        for (var dx = -2; dx <= 2; dx++) {
+            let spx = clamp(center_px + vec2<i32>(dx, dy), vec2<i32>(0), max_px);
+            let s = textureLoad(coc_tex, spx, 0);
+            max_near = max(max_near, max(-s.r, 0.0));
+        }
+    }
+    return vec4<f32>(center.r, max_near, center.b, center.g);
+}
+
+fn karis_weight(rgb: vec3<f32>) -> f32 {
+    let luma = dot(max(rgb, vec3<f32>(0.0)), vec3<f32>(0.2126, 0.7152, 0.0722));
+    return 1.0 / (1.0 + luma);
+}
+
 @fragment
 fn fs_dof_gather(in: VsOut) -> @location(0) vec4<f32> {
     let hdr_dims = vec2<f32>(textureDimensions(hdr_tex));
     let inv_dims = 1.0 / max(hdr_dims, vec2<f32>(1.0));
     let solid = globals.urp_extra.z > 0.5;
-    let center_coc = textureSampleLevel(coc_tex, linear_sampler, in.uv, 0.0).r;
-    let center_abs = abs(center_coc);
+    let coc_sample = textureSampleLevel(coc_tex, linear_sampler, in.uv, 0.0);
+    let center_coc = coc_sample.r;
+    let dilated_near = coc_sample.g;
+    let center_abs = coc_sample.a;
     let center_hdr = textureSampleLevel(hdr_tex, linear_sampler, in.uv, 0.0);
     let max_blur_px = globals.dof_params.z;
     let radius_uv = max_blur_px * inv_dims;
@@ -123,10 +151,18 @@ fn fs_dof_gather(in: VsOut) -> @location(0) vec4<f32> {
     );
 
     let center_valid = select(1.0, 0.0, !solid && center_hdr.a <= 0.0);
-    var sum_rgb = center_hdr.rgb * center_valid;
-    var sum_w = center_valid;
-    var fg_bleed = 0.0;
-    let gather_scale = max(center_abs, 0.25);
+    let c_karis = karis_weight(center_hdr.rgb);
+    var far_rgb = center_hdr.rgb * center_valid * c_karis;
+    var far_w = center_valid * c_karis;
+    var near_rgb = vec3<f32>(0.0);
+    var near_w = 0.0;
+    var near_cov = select(0.0, max(-center_coc, 0.0), center_valid > 0.5);
+    if (near_cov > 0.05) {
+        let nw = near_cov * c_karis;
+        near_rgb = center_hdr.rgb * nw;
+        near_w = nw;
+    }
+    let gather_scale = max(max(center_abs, dilated_near), 0.25);
 
     for (var i = 0; i < 16; i++) {
         let tap = taps[i];
@@ -134,23 +170,28 @@ fn fs_dof_gather(in: VsOut) -> @location(0) vec4<f32> {
         let suv = clamp(in.uv + tap * radius_uv * gather_scale, vec2<f32>(0.001), vec2<f32>(0.999));
         let s_hdr = textureSampleLevel(hdr_tex, linear_sampler, suv, 0.0);
         if (!solid && s_hdr.a <= 0.0) { continue; }
-        let s_coc = textureSampleLevel(coc_tex, linear_sampler, suv, 0.0).r;
-        let s_abs = abs(s_coc);
-        // Allow blurred foreground to bleed over background; reject sharp foreground bleeding onto blurred background.
-        let fg_tap = s_coc < -0.05 && s_abs >= tap_r * gather_scale * 0.45;
-        let bg_tap = s_coc >= -0.05 && center_abs > 0.05 && s_abs >= tap_r * center_abs * 0.35;
-        if (fg_tap || bg_tap) {
-            let w = select(clamp(s_abs, 0.1, 1.0), clamp(s_abs * 1.25, 0.15, 1.25), fg_tap);
-            sum_rgb += s_hdr.rgb * w;
-            sum_w += w;
-            if (fg_tap) {
-                fg_bleed = max(fg_bleed, s_abs);
-            }
+        let s_info = textureSampleLevel(coc_tex, linear_sampler, suv, 0.0);
+        let s_coc = s_info.r;
+        let s_abs = s_info.a;
+        let kw = karis_weight(s_hdr.rgb);
+
+        if (s_coc < -0.05 && s_abs >= tap_r * gather_scale * 0.40) {
+            let w = clamp(s_abs * 1.25, 0.15, 1.25) * kw;
+            near_rgb += s_hdr.rgb * w;
+            near_w += w;
+            near_cov = max(near_cov, s_abs);
+        } else if (s_coc >= -0.05 && center_abs > 0.05 && s_abs >= tap_r * center_abs * 0.35) {
+            let w = clamp(s_abs, 0.1, 1.0) * kw;
+            far_rgb += s_hdr.rgb * w;
+            far_w += w;
         }
     }
 
-    let blurred = select(center_hdr.rgb, sum_rgb / max(sum_w, 1e-4), sum_w > 1e-4);
-    return vec4<f32>(blurred, clamp(fg_bleed, 0.0, 1.0));
+    let far_col = select(center_hdr.rgb, far_rgb / max(far_w, 1e-4), far_w > 1e-4);
+    let near_alpha = select(0.0, clamp(max(near_cov, dilated_near * 0.85), 0.0, 1.0), near_w > 1e-4);
+    let near_col = select(far_col, near_rgb / max(near_w, 1e-4), near_w > 1e-4);
+    let combined = mix(far_col, near_col, near_alpha);
+    return vec4<f32>(combined, near_alpha);
 }
 
 @fragment
@@ -162,10 +203,13 @@ fn fs_dof_composite(in: VsOut) -> @location(0) vec4<f32> {
     if (!solid && sharp.a <= 0.0) {
         return sharp;
     }
-    let abs_coc = textureSampleLevel(coc_tex, linear_sampler, in.uv, 0.0).g;
+    let coc_info = textureSampleLevel(coc_tex, linear_sampler, in.uv, 0.0);
+    let dilated_near = coc_info.g;
+    let abs_coc = coc_info.a;
     let gathered = textureSampleLevel(gather_tex, linear_sampler, in.uv, 0.0);
-    let effective_coc = max(abs_coc, gathered.a * 0.85);
-    let blend = smoothstep(0.06, 0.35, effective_coc);
-    let out_rgb = mix(sharp.rgb, gathered.rgb, blend);
+    let far_blend = smoothstep(0.06, 0.35, abs_coc);
+    let base_rgb = mix(sharp.rgb, gathered.rgb, far_blend);
+    let near_blend = smoothstep(0.05, 0.32, max(dilated_near, gathered.a));
+    let out_rgb = mix(base_rgb, gathered.rgb, near_blend);
     return vec4<f32>(out_rgb, sharp.a);
 }

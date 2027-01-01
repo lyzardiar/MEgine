@@ -108,7 +108,7 @@ fn directional_csm_uploads_only_when_depth_is_rebuilt() {
         readback.unmap();
         bytes
     };
-    let sentinel = ShadowPassUniform { light_vp: Mat4::from_translation(Vec3::X * 10_000.0).to_cols_array_2d() };
+    let sentinel = ShadowPassUniform { light_vp: Mat4::from_translation(Vec3::X * 10_000.0).to_cols_array_2d(), wind_params: [0.0; 4], wind_extra: [0.0; 4] };
     let sentinels = [sentinel; MAX_CSM_CASCADES];
     let poison_vps = || {
         for buffer in &pipelines.dir_shadow_vp_bufs {
@@ -137,7 +137,9 @@ fn directional_csm_uploads_only_when_depth_is_rebuilt() {
         let sun = scene.dir_light.unwrap();
         let csm = CsmPlan::build(&scene.camera, SIZE, sun.direction, scene.pipeline.shadow_distance, sun.shadow_distance, ATLAS, scene.draws.len());
         assert_eq!(csm.cascade_count, MAX_CSM_CASCADES);
-        csm.light_vps
+        let (wind_params, mut wind_extra) = scene.env.foliage_wind.to_gpu_uniforms();
+        wind_extra[1] = if scene.surface_time.is_finite() { scene.surface_time.max(0.0) } else { 0.0 };
+        csm.light_vps.map(|light_vp| ShadowPassUniform { light_vp, wind_params, wind_extra })
     };
     let mut render = |scene: &ExtractedScene, passes_only| {
         let mut trace = Trace { passes_only, directional_depth: Some(&depth), ..Default::default() };

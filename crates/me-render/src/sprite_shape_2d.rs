@@ -1,12 +1,29 @@
 use crate::{LightMode2D, sprite_assets::SpriteReference};
 use me_base::AssetGuid;
 use me_base::spline_shape_2d::{SplineControlPoint2D, SplineTangentMode};
+pub use me_base::spline_shape_2d::SplineEndCapMode2D;
 use me_ecs::{Component, LocalTransform, WorldTransform};
 
 pub const MAX_FILL_GRID_CELLS: usize = 16_384;
 pub const MAX_FILL_SUB_TRIANGLES: usize = 8_192;
 pub const MAX_EDGE_PERIODS: usize = 4_096;
 pub const MAX_EDGE_SUB_TRIANGLES: usize = 8_192;
+
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Hash,
+    serde::Serialize, serde::Deserialize,
+    rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
+)]
+pub enum SpriteShapeColliderSync {
+    #[default]
+    None,
+    Edge,
+    Polygon,
+}
+
+impl SpriteShapeColliderSync {
+    pub fn is_none(&self) -> bool { *self == Self::None }
+}
 
 #[derive(
     Clone, Copy, Debug, Default, Eq, PartialEq, Hash,
@@ -20,6 +37,12 @@ pub enum EdgeUvMode {
 }
 
 pub fn default_sprite_shape_true() -> bool { true }
+pub fn is_true(value: &bool) -> bool { *value }
+pub fn is_zero_f32(value: &f32) -> bool { *value == 0.0 }
+pub fn default_collider_simplify_tolerance() -> f32 { 0.05 }
+pub fn is_default_collider_simplify_tolerance(value: &f32) -> bool {
+    (*value - default_collider_simplify_tolerance()).abs() <= f32::EPSILON
+}
 pub fn default_spline_detail_tolerance() -> f32 { 0.01 }
 pub fn default_white_rgba() -> [f32; 4] { [1.0, 1.0, 1.0, 1.0] }
 pub fn default_ppu_scale() -> f32 { 1.0 }
@@ -55,6 +78,16 @@ pub struct SpriteShape2D {
     pub control_points: Vec<SplineControlPoint2D>,
     #[serde(default = "default_spline_detail_tolerance")]
     pub spline_detail_tolerance: f32,
+    #[serde(default = "default_sprite_shape_true", skip_serializing_if = "is_true")]
+    pub is_closed: bool,
+    #[serde(default, skip_serializing_if = "SplineEndCapMode2D::is_none")]
+    pub end_cap_mode: SplineEndCapMode2D,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub end_cap_length: f32,
+    #[serde(default, skip_serializing_if = "SpriteShapeColliderSync::is_none")]
+    pub collider_sync: SpriteShapeColliderSync,
+    #[serde(default = "default_collider_simplify_tolerance", skip_serializing_if = "is_default_collider_simplify_tolerance")]
+    pub collider_simplify_tolerance: f32,
 
     #[serde(default = "default_sprite_shape_true")]
     pub fill_enabled: bool,
@@ -104,6 +137,11 @@ impl Default for SpriteShape2D {
             enabled: true,
             control_points: default_square_control_points(),
             spline_detail_tolerance: 0.01,
+            is_closed: true,
+            end_cap_mode: SplineEndCapMode2D::None,
+            end_cap_length: 0.0,
+            collider_sync: SpriteShapeColliderSync::None,
+            collider_simplify_tolerance: default_collider_simplify_tolerance(),
             fill_enabled: true,
             fill_sprite_guid: None,
             fill_sprite_path: String::new(),
@@ -130,7 +168,7 @@ impl SpriteShape2D {
     /// Enabled, nonempty draw references for resource binding and Player preflight.
     pub fn sprite_references(&self) -> impl Iterator<Item = (&'static str, SpriteReference)> + '_ {
         [
-            (self.fill_enabled, "fill", self.fill_sprite_guid, self.fill_sprite_path.as_str(), self.fill_sprite_slice_id),
+            (self.is_closed && self.fill_enabled, "fill", self.fill_sprite_guid, self.fill_sprite_path.as_str(), self.fill_sprite_slice_id),
             (self.edge_enabled, "edge", self.edge_sprite_guid, self.edge_sprite_path.as_str(), self.edge_sprite_slice_id),
         ].into_iter().filter_map(|(enabled, channel, guid, path, slice_id)| {
             (self.enabled && enabled && (guid.is_some() || !path.is_empty() || slice_id != 0))
@@ -145,7 +183,23 @@ impl SpriteShape2D {
             edge_width: self.edge_width,
             edge_offset: self.edge_offset,
             miter_limit: self.miter_limit,
+            is_closed: self.is_closed,
+            end_cap_mode: self.end_cap_mode,
+            end_cap_length: self.end_cap_length,
         }
+    }
+
+    /// Sample and simplify contour vertices in entity-local XY for collider synchronization.
+    pub fn sample_collider_vertices(&self, max_vertices: usize) -> Option<Vec<[f32; 2]>> {
+        let prepared = me_base::spline_shape_2d::prepare_spline_shape_2d(&self.control_points, self.spline_params()).ok()?;
+        let pts: Vec<[f32; 2]> = prepared.ring.iter().map(|vertex| [vertex.position.x as f32, vertex.position.y as f32]).collect();
+        let simplified = me_base::spline_shape_2d::simplify_polyline_rdp_2d(
+            &pts,
+            self.collider_simplify_tolerance.max(0.0),
+            max_vertices,
+            self.is_closed,
+        );
+        (!simplified.is_empty()).then_some(simplified)
     }
 
     /// Checks the numeric values stored in the component. Geometry preparation diagnoses the contour.

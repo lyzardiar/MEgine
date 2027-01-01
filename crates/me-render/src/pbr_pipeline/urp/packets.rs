@@ -210,6 +210,7 @@ impl SceneRenderer {
                     tex_extra,
                     skin_info: [skin_info[0], skin_info[1], skin_info[2], scene.receiver_layer_3d(d.entity)],
                     lod_fade: [fade_factor, 0.0, 0.0, 0.0],
+                    wind_sway: d.wind_sway,
                 });
                 #[cfg(feature = "editor-gizmos")]
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
@@ -294,6 +295,7 @@ impl SceneRenderer {
                     } else {
                         None
                     },
+                    sort_depth: -(camera_view * d.model.w_axis).z,
                     #[cfg(feature = "editor-gizmos")]
                     geometry_source,
                 });

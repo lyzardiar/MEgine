@@ -60,6 +60,7 @@ pub struct ExtractedScene {
     pub spot_lights: Vec<ExtractedSpotLight>,
     pub draws: Vec<ExtractedMeshDraw>,
     pub decals: Vec<crate::ExtractedDecal>,
+    pub water_surfaces: Vec<crate::ExtractedWaterSurface>,
     pub reflection_probes: Vec<crate::reflection_probe::ExtractedReflectionProbe>,
     pub render_target_layers_3d: HashMap<Entity, RenderTargetLayers3D>,
     pub render_receiver_layers_3d: HashMap<Entity, SceneLayer>,
@@ -68,7 +69,6 @@ pub struct ExtractedScene {
     #[cfg(feature = "surface-shader")]
     pub surface_shaders: Option<std::sync::Arc<SurfaceShaderAssignments>>,
     /// Simulation time is snapshotted with the view, including during pause and fixed steps.
-    #[cfg(feature = "surface-shader")]
     pub surface_time: f32,
     /// Per-frame member ownership and availability candidates, shared by viewport snapshots.
     pub lod_groups: ExtractedLodGroups,
@@ -100,13 +100,12 @@ impl Default for ExtractedScene {
         Self {
             camera: ExtractedCamera::default(), active_camera: None, camera_cut: false, uses_runtime_display: false, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), post_process_volumes: Vec::new(), pipeline: RenderPipelineAsset::default(),
-            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), decals: Vec::new(), reflection_probes: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
+            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), decals: Vec::new(), water_surfaces: Vec::new(), reflection_probes: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
             render_target_layers_3d: HashMap::new(), render_receiver_layers_3d: HashMap::new(),
             #[cfg(feature = "assets")]
             preview_model_sections: None,
             #[cfg(feature = "surface-shader")]
             surface_shaders: None,
-            #[cfg(feature = "surface-shader")]
             surface_time: 0.0,
             #[cfg(feature = "assets")]
             sprite_masks: Vec::new(),
@@ -146,12 +145,12 @@ impl ExtractedScene {
         self.render_receiver_layers_3d.get(&entity).copied().unwrap_or_default().mask()
     }
 
-    /// Whether the extracted output requires 3D drawing, including live 3D particles.
+    /// Whether the extracted output requires 3D drawing, including live 3D particles or water.
     pub fn has_3d_draws(&self) -> bool {
         #[cfg(feature = "vfx")]
-        { return !self.draws.is_empty() || !self.particle_draws_3d.is_empty(); }
+        { return !self.draws.is_empty() || !self.water_surfaces.is_empty() || !self.particle_draws_3d.is_empty(); }
         #[cfg(not(feature = "vfx"))]
-        { !self.draws.is_empty() }
+        { !self.draws.is_empty() || !self.water_surfaces.is_empty() }
     }
 
     /// Clears extracted 3D particle draws when 3D VFX is enabled.
@@ -165,9 +164,9 @@ impl ExtractedScene {
 #[doc(hidden)]
 pub struct MeshQueries<'w, 's> {
     #[cfg(all(feature = "anim", feature = "assets"))]
-    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>)>,
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>)>,
     #[cfg(not(all(feature = "anim", feature = "assets")))]
-    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>)>,
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>)>,
     lod: LodQueries<'w, 's>,
 }
 
@@ -204,7 +203,6 @@ pub fn display_transform<'a>(display: Option<&'a RuntimeDisplayTransforms>, enti
 #[doc(hidden)]
 pub struct SceneQueries<'w, 's> {
     hierarchy: SceneHierarchy<'w, 's>,
-    #[cfg(feature = "surface-shader")]
     time: Option<Res<'w, me_app::Time>>,
     #[cfg(feature = "assets")]
     shapes: crate::sprite_shape_pass::ShapeQuery<'w, 's>,
@@ -220,6 +218,7 @@ pub struct SceneQueries<'w, 's> {
     post_process_volumes: Query<'w, 's, (Entity, &'static WorldTransform, &'static crate::PostProcessVolume3D)>,
     meshes: MeshQueries<'w, 's>,
     decals: crate::decal::DecalQuery<'w, 's>,
+    water_surfaces: Query<'w, 's, (Entity, &'static crate::WaterSurface3D, &'static WorldTransform)>,
     reflection_probes: Query<'w, 's, (Entity, &'static crate::reflection_probe::ReflectionProbe3D, &'static WorldTransform)>,
     targets_3d: Query<'w, 's, (Entity, &'static RenderTargetLayers3D)>,
     receivers_3d: Query<'w, 's, (Entity, &'static SceneLayer), With<MeshRenderer>>,
@@ -298,9 +297,8 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
 }
 
 fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, #[cfg(all(feature = "anim", feature = "assets"))] rigs: Option<&SpriteRigAssets2D>) {
-    #[cfg(feature = "surface-shader")]
-    { out.surface_time = queries.time.as_ref().map_or(0.0, |clock| clock.elapsed_seconds as f32); }
-    let SceneQueries { hierarchy, cameras, lights_3d, post_process_volumes, decals, reflection_probes, sprites, adaptive_preview, lighting, trails, lines, trail_runtime, sorting_groups, .. } = queries;
+    out.surface_time = queries.time.as_ref().map_or(0.0, |clock| clock.elapsed_seconds as f32);
+    let SceneQueries { hierarchy, cameras, lights_3d, post_process_volumes, decals, water_surfaces, reflection_probes, sprites, adaptive_preview, lighting, trails, lines, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
     let active_camera = cameras.iter().find(|(entity, cam, _, _, virtual_camera)| {
@@ -321,6 +319,16 @@ fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: O
     }
     lights_3d.extract(out, hierarchy, display);
     decals.extract(&mut out.decals, hierarchy, display);
+    out.water_surfaces.clear();
+    for (entity, water, wt) in water_surfaces.iter() {
+        if water.enabled && hierarchy.is_active(entity) {
+            out.water_surfaces.push(crate::ExtractedWaterSurface {
+                entity,
+                model: display_transform(display, entity, wt).to_mat4(),
+                settings: *water,
+            });
+        }
+    }
     out.reflection_probes.clear();
     for (entity, probe, wt) in reflection_probes.iter() {
         if probe.enabled && hierarchy.is_active(entity) {
@@ -377,8 +385,37 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
     }
     let mut ordinary_draws = 0;
     #[cfg(all(feature = "anim", feature = "assets"))]
-    for (entity, mr, wt, skin, matrices, skeleton, stable_id, is_static) in &meshes.renderers {
+    for (entity, mr, wt, skin, matrices, skeleton, stable_id, is_static, sway, instanced) in &meshes.renderers {
         if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
+            continue;
+        }
+        let base_sway = sway.map_or([0.0; 4], crate::FoliageSway3D::to_gpu_vec4);
+        if let Some(inst) = instanced.filter(|c| c.enabled && !c.instances.is_empty()) {
+            let parent_disp = display_transform(display, entity, wt).to_mat4();
+            let parent_auth = wt.to_mat4();
+            for item in inst.effective_instances() {
+                let local = item.to_local_mat4();
+                let mut wind_sway = base_sway;
+                wind_sway[3] += item.phase_offset;
+                let draw = ExtractedMeshDraw {
+                    entity,
+                    stable_id: stable_id.map(|id| id.0),
+                    dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
+                    static_occlusion: mr.dynamic_occlusion && is_static.is_some_and(|flag| flag.0),
+                    mesh_id: mr.mesh_id,
+                    skin: None,
+                    model: parent_disp * local,
+                    base_color: mr.base_color,
+                    metallic_roughness_model: [mr.metallic.clamp(0.0, 1.0), mr.roughness.clamp(0.04, 1.0), mr.shading_model as f32, mr.albedo_tex as f32],
+                    emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], mr.normal_tex as f32],
+                    uv_scale_offset: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
+                    render_flags: [if mr.receive_shadows { 1.0 } else { 0.0 }, mr.normal_scale, mr.cast_shadows as u8 as f32, if mr.transparent { 1.0 } else { 0.0 }],
+                    tex_extra: [mr.orm_tex as f32, mr.emissive_tex as f32, mr.alpha_cutoff, if mr.double_sided { 1.0 } else { 0.0 }],
+                    wind_sway,
+                };
+                if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: parent_auth * local, ..draw }); }
+                out.draws.push(draw);
+            }
             continue;
         }
         let skin = skin.filter(|_| ordinary_draws < MAX_DRAWS).map(|binding| {
@@ -416,16 +453,45 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
                 mr.alpha_cutoff,
                 if mr.double_sided { 1.0 } else { 0.0 },
             ],
+            wind_sway: base_sway,
         };
         if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: wt.to_mat4(), ..draw }); }
         out.draws.push(draw);
     }
     #[cfg(not(all(feature = "anim", feature = "assets")))]
-    for (entity, mr, wt, stable_id, is_static) in &meshes.renderers {
+    for (entity, mr, wt, stable_id, is_static, sway, instanced) in &meshes.renderers {
         if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
             continue;
         }
         let _ = &mut ordinary_draws;
+        let base_sway = sway.map_or([0.0; 4], crate::FoliageSway3D::to_gpu_vec4);
+        if let Some(inst) = instanced.filter(|c| c.enabled && !c.instances.is_empty()) {
+            let parent_disp = display_transform(display, entity, wt).to_mat4();
+            let parent_auth = wt.to_mat4();
+            for item in inst.effective_instances() {
+                let local = item.to_local_mat4();
+                let mut wind_sway = base_sway;
+                wind_sway[3] += item.phase_offset;
+                let draw = ExtractedMeshDraw {
+                    entity,
+                    stable_id: stable_id.map(|id| id.0),
+                    dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
+                    static_occlusion: mr.dynamic_occlusion && is_static.is_some_and(|flag| flag.0),
+                    mesh_id: mr.mesh_id,
+                    model: parent_disp * local,
+                    base_color: mr.base_color,
+                    metallic_roughness_model: [mr.metallic.clamp(0.0, 1.0), mr.roughness.clamp(0.04, 1.0), mr.shading_model as f32, mr.albedo_tex as f32],
+                    emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], mr.normal_tex as f32],
+                    uv_scale_offset: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
+                    render_flags: [if mr.receive_shadows { 1.0 } else { 0.0 }, mr.normal_scale, mr.cast_shadows as u8 as f32, if mr.transparent { 1.0 } else { 0.0 }],
+                    tex_extra: [mr.orm_tex as f32, mr.emissive_tex as f32, mr.alpha_cutoff, if mr.double_sided { 1.0 } else { 0.0 }],
+                    wind_sway,
+                };
+                if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: parent_auth * local, ..draw }); }
+                out.draws.push(draw);
+            }
+            continue;
+        }
         let draw = ExtractedMeshDraw {
             entity,
             stable_id: stable_id.map(|id| id.0),
@@ -454,6 +520,7 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
                 mr.alpha_cutoff,
                 if mr.double_sided { 1.0 } else { 0.0 },
             ],
+            wind_sway: base_sway,
         };
         if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: wt.to_mat4(), ..draw }); }
         out.draws.push(draw);
@@ -463,7 +530,7 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
     if let Some(scene) = authority { scene.skin_matrices.clone_from(&out.skin_matrices); }
 }
 
-#[cfg(all(test, feature = "surface-shader"))]
+#[cfg(test)]
 mod surface_time_tests;
 
 #[cfg(test)]

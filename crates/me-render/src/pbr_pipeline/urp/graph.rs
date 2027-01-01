@@ -21,6 +21,8 @@ pub(super) struct UrpGraphParams<'a> {
     pub(super) reuse: super::super::shadow_cache::ShadowReuse,
     pub(super) cascade_count: usize,
     pub(super) dir_shadow_vps: [[[f32; 4]; 4]; MAX_CSM_CASCADES],
+    pub(super) shadow_wind_params: [f32; 4],
+    pub(super) shadow_wind_extra: [f32; 4],
     pub(super) shadow_size: u32,
     pub(super) local_face_counts: [usize; MAX_LOCAL_SHADOWS],
     pub(super) bloom_mip_views: Option<&'a [wgpu::TextureView; 4]>,
@@ -31,6 +33,16 @@ pub(super) struct UrpGraphParams<'a> {
     pub(super) dof_active: bool,
     pub(super) motion_blur_active: bool,
     pub(super) decals: Option<Arc<Vec<(crate::ExtractedDecal, u32)>>>,
+    pub(super) waters: Option<Arc<Vec<crate::ExtractedWaterSurface>>>,
+    pub(super) wboit_active: bool,
+    pub(super) split_for_mid: bool,
+    pub(super) surface_time: f32,
+    pub(super) custom_before_opaque: Vec<Arc<dyn crate::CustomRenderPass>>,
+    pub(super) custom_after_opaque: Vec<Arc<dyn crate::CustomRenderPass>>,
+    pub(super) custom_before_transparent: Vec<Arc<dyn crate::CustomRenderPass>>,
+    pub(super) custom_after_transparent: Vec<Arc<dyn crate::CustomRenderPass>>,
+    pub(super) custom_before_post: Vec<Arc<dyn crate::CustomRenderPass>>,
+    pub(super) custom_after_post: Vec<Arc<dyn crate::CustomRenderPass>>,
     pub(super) msaa_4x: bool,
     pub(super) linear_capture: bool,
     pub(super) clear: [f32; 4],
@@ -68,6 +80,8 @@ pub(super) fn build_urp_graph<'a, 'd>(
         reuse,
         cascade_count,
         dir_shadow_vps,
+        shadow_wind_params,
+        shadow_wind_extra,
         shadow_size,
         local_face_counts,
         bloom_mip_views,
@@ -78,6 +92,16 @@ pub(super) fn build_urp_graph<'a, 'd>(
         dof_active,
         motion_blur_active,
         decals,
+        waters,
+        wboit_active,
+        split_for_mid,
+        surface_time,
+        custom_before_opaque,
+        custom_after_opaque,
+        custom_before_transparent,
+        custom_after_transparent,
+        custom_before_post,
+        custom_after_post,
         msaa_4x,
         linear_capture,
         clear,
@@ -129,12 +153,14 @@ pub(super) fn build_urp_graph<'a, 'd>(
     let bloom_active = bloom_mip_views.is_some();
     let (dof_targets, mut post_hdr_id) = if dof_active {
         let coc_id = graph.create_transient(tex_desc(half_w, half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
+        let coc_dilated_id = graph.create_transient(tex_desc(half_w, half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
         let gather_id = graph.create_transient(tex_desc(half_w, half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
         let out_hdr_id = graph.create_transient(tex_desc(width, height, wgpu::TextureFormat::Rgba16Float, color_usage));
         graph.label_resource(coc_id, "dof_coc_half");
+        graph.label_resource(coc_dilated_id, "dof_coc_dilated_half");
         graph.label_resource(gather_id, "dof_gather_half");
         graph.label_resource(out_hdr_id, "dof_color");
-        (Some((coc_id, gather_id, out_hdr_id)), out_hdr_id)
+        (Some((coc_id, coc_dilated_id, gather_id, out_hdr_id)), out_hdr_id)
     } else {
         (None, hdr_id)
     };
@@ -237,20 +263,23 @@ pub(super) fn build_urp_graph<'a, 'd>(
             reuse,
             cascade_count,
             dir_shadow_vps,
+            shadow_wind_params,
+            shadow_wind_extra,
             shadow_size,
             local_shadow_ids,
             local_face_counts,
         }),
         &shadow_access,
     );
-    let split_for_decals = decals.is_some();
-    let (forward_surface, transparent_surface) = if split_for_decals {
+    let (forward_surface, transparent_surface) = if split_for_mid {
         (surface_pipelines.clone(), surface_pipelines)
     } else {
         (surface_pipelines, Vec::new())
     };
     #[cfg(feature = "vfx")]
-    let (forward_particles, transparent_particles) = if split_for_decals { (None, particles) } else { (particles, None) };
+    let (forward_particles, transparent_particles) = if split_for_mid { (None, particles) } else { (particles, None) };
+    let load_hdr_color = !custom_before_opaque.is_empty();
+    push_custom_pass(&mut graph, "custom_before_opaque", custom_before_opaque, &pipelines.globals_buf, hdr_id, None, Some(clear), [width, height], surface_time);
     graph.add_pass(
         wrap_forward(ForwardPbrPassNode {
             indirect,
@@ -270,8 +299,10 @@ pub(super) fn build_urp_graph<'a, 'd>(
             hdr_ms_id,
             depth_ms_id,
             clear,
+            load_hdr_color,
             debug_mode,
             receiver_layers_id,
+            split_transparent: split_for_mid,
             counters: Arc::clone(&counters),
         }),
         &forward_access,
@@ -293,6 +324,53 @@ pub(super) fn build_urp_graph<'a, 'd>(
             }),
             &decal_access,
         );
+    }
+    if let Some(waters) = waters {
+        let water_copy_id = graph.create_transient(tex_desc(
+            width, height, wgpu::TextureFormat::Rgba16Float,
+            wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+        ));
+        graph.label_resource(water_copy_id, "water_opaque_copy");
+        graph.add_pass(
+            Box::new(WaterPassNode {
+                pipelines: Arc::clone(pipelines),
+                env_hdr_view: views.env_hdr.clone(),
+                waters,
+                depth_id,
+                hdr_id,
+                water_copy_id,
+            }),
+            &[PassAccess::Read(depth_id), PassAccess::Write(water_copy_id), PassAccess::Write(hdr_id)],
+        );
+    }
+    push_custom_pass(&mut graph, "custom_after_opaque", custom_after_opaque, &pipelines.globals_buf, hdr_id, Some(depth_id), None, [width, height], surface_time);
+    push_custom_pass(&mut graph, "custom_before_transparent", custom_before_transparent, &pipelines.globals_buf, hdr_id, Some(depth_id), None, [width, height], surface_time);
+    if wboit_active {
+        let wboit_accum_id = graph.create_transient(tex_desc(width, height, wgpu::TextureFormat::Rgba16Float, color_usage));
+        let wboit_reveal_id = graph.create_transient(tex_desc(width, height, wgpu::TextureFormat::R8Unorm, color_usage));
+        graph.label_resource(wboit_accum_id, "wboit_accum");
+        graph.label_resource(wboit_reveal_id, "wboit_reveal");
+        let mut wboit_access = vec![PassAccess::Read(shadow_id), PassAccess::Read(depth_id), PassAccess::Write(wboit_accum_id), PassAccess::Write(wboit_reveal_id), PassAccess::Write(hdr_id)];
+        for id in local_shadow_ids.iter().flatten() { wboit_access.push(PassAccess::Read(*id)); }
+        graph.add_pass(
+            Box::new(WboitPassNode {
+                pipelines: Arc::clone(pipelines),
+                bind_group_cache: Arc::clone(bind_group_cache),
+                views: views.clone(),
+                mega: Arc::clone(mega),
+                skin_palette: skin_palette.clone(),
+                draws: Arc::clone(packets),
+                shadow_id,
+                depth_id,
+                accum_id: wboit_accum_id,
+                reveal_id: wboit_reveal_id,
+                hdr_id,
+                counters: Arc::clone(&counters),
+            }),
+            &wboit_access,
+        );
+    }
+    if split_for_mid {
         let mut transparent_access = vec![PassAccess::Read(shadow_id), PassAccess::Read(depth_id), PassAccess::Write(hdr_id)];
         for id in local_shadow_ids.iter().flatten() { transparent_access.push(PassAccess::Read(*id)); }
         graph.add_pass(
@@ -310,11 +388,14 @@ pub(super) fn build_urp_graph<'a, 'd>(
                 depth_id,
                 hdr_id,
                 debug_mode,
+                skip_standard_transparents: wboit_active,
                 counters: Arc::clone(&counters),
             }),
             &transparent_access,
         );
     }
+    push_custom_pass(&mut graph, "custom_after_transparent", custom_after_transparent, &pipelines.globals_buf, hdr_id, Some(depth_id), None, [width, height], surface_time);
+    push_custom_pass(&mut graph, "custom_before_post", custom_before_post, &pipelines.globals_buf, hdr_id, Some(depth_id), None, [width, height], surface_time);
     graph.add_pass(
         Box::new(SsaoPassNode {
             pipelines: Arc::clone(pipelines),
@@ -334,17 +415,18 @@ pub(super) fn build_urp_graph<'a, 'd>(
         }),
         &[PassAccess::Read(ssao_raw_id), PassAccess::Write(ssao_id)],
     );
-    if let Some((coc_id, gather_id, out_hdr_id)) = dof_targets {
+    if let Some((coc_id, coc_dilated_id, gather_id, out_hdr_id)) = dof_targets {
         graph.add_pass(
             Box::new(DofPassNode {
                 pipelines: Arc::clone(pipelines),
                 hdr_id,
                 depth_id,
                 coc_id,
+                coc_dilated_id,
                 gather_id,
                 out_id: out_hdr_id,
             }),
-            &[PassAccess::Read(hdr_id), PassAccess::Read(depth_id), PassAccess::Write(coc_id), PassAccess::Write(gather_id), PassAccess::Write(out_hdr_id)],
+            &[PassAccess::Read(hdr_id), PassAccess::Read(depth_id), PassAccess::Write(coc_id), PassAccess::Write(coc_dilated_id), PassAccess::Write(gather_id), PassAccess::Write(out_hdr_id)],
         );
     }
     if let Some(out_id) = mb_out_id {
@@ -445,6 +527,79 @@ pub(super) fn build_urp_graph<'a, 'd>(
         );
         graph.mark_output(hiz_id);
     }
+    push_custom_pass(&mut graph, "custom_after_post", custom_after_post, &pipelines.globals_buf, out_id, None, None, [width, height], surface_time);
     graph.mark_output(out_id);
     UrpGraph { graph, ext, shadow_id, counters }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_custom_pass<'d>(
+    graph: &mut RenderGraph<Option<&'d mut dyn FrameDebug3d>>,
+    label: &'static str,
+    passes: Vec<Arc<dyn crate::CustomRenderPass>>,
+    globals_buffer: &wgpu::Buffer,
+    color_id: GraphResourceId,
+    depth_id: Option<GraphResourceId>,
+    clear_color: Option<[f32; 4]>,
+    size: [u32; 2],
+    surface_time: f32,
+) {
+    if passes.is_empty() { return; }
+    let node = Box::new(CustomInjectPassNode {
+        label, passes, globals_buffer: globals_buffer.clone(),
+        color_id, depth_id, clear_color, size, surface_time,
+    });
+    if let Some(depth_id) = depth_id {
+        graph.add_pass(node, &[PassAccess::Read(depth_id), PassAccess::Write(color_id)]);
+    } else {
+        graph.add_pass(node, &[PassAccess::Write(color_id)]);
+    }
+}
+
+struct CustomInjectPassNode {
+    label: &'static str,
+    passes: Vec<Arc<dyn crate::CustomRenderPass>>,
+    globals_buffer: wgpu::Buffer,
+    color_id: GraphResourceId,
+    depth_id: Option<GraphResourceId>,
+    clear_color: Option<[f32; 4]>,
+    size: [u32; 2],
+    surface_time: f32,
+}
+
+impl me_gpu::RenderNode<Option<&mut dyn FrameDebug3d>> for CustomInjectPassNode {
+    fn name(&self) -> &str {
+        self.label
+    }
+
+    fn execute(&self, ctx: &mut me_gpu::RenderPassContext<'_, Option<&mut dyn FrameDebug3d>>) {
+        let Some(color_view) = ctx.view(self.color_id) else { return };
+        if let Some(clear) = self.clear_color {
+            let color = wgpu::Color { r: clear[0] as f64, g: clear[1] as f64, b: clear[2] as f64, a: clear[3] as f64 };
+            let _ = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("custom_before_opaque_clear"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: color_view, depth_slice: None, resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(color), store: wgpu::StoreOp::Store },
+                })],
+                ..Default::default()
+            });
+        }
+        let depth_view = self.depth_id.and_then(|id| ctx.view(id));
+        for pass in &self.passes {
+            if !pass.is_enabled() {
+                continue;
+            }
+            let mut custom_ctx = crate::CustomRenderPassContext {
+                gpu: ctx.gpu,
+                encoder: ctx.encoder,
+                color_view,
+                depth_view,
+                size: self.size,
+                globals_buffer: &self.globals_buffer,
+                surface_time: self.surface_time,
+            };
+            pass.execute(&mut custom_ctx);
+        }
+    }
 }

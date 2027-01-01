@@ -52,10 +52,26 @@ mod pixel_perfect;
 #[cfg(feature = "assets")]
 mod quad_visuals;
 pub mod post_fx;
+pub mod custom_pass;
+pub use custom_pass::{
+    CustomRenderPass, CustomRenderPassContext, CustomRenderPassRegistry, RenderPassInjectionPoint,
+};
 pub mod decal;
 pub use decal::{
     DECAL_CHANNEL_ALBEDO, DECAL_CHANNEL_ALL, DECAL_CHANNEL_METALLIC, DECAL_CHANNEL_NORMAL,
     DECAL_CHANNEL_ROUGHNESS, DecalBlendMode, DecalProjector, ExtractedDecal, project_decal_uv,
+};
+pub mod foliage;
+pub use foliage::{
+    FoliageInstance3D, FoliageSway3D, InstancedFoliage3D, MAX_FOLIAGE_INSTANCES,
+};
+pub mod sky;
+pub use sky::{
+    FoliageWindSettings, ProceduralSkySettings, TransparencyMode, evaluate_procedural_sky_cpu,
+};
+pub mod water;
+pub use water::{
+    ExtractedWaterSurface, WaterSurface3D, build_water_plane_mesh,
 };
 pub mod post_fx_settings;
 pub use post_fx_settings::{
@@ -89,7 +105,7 @@ mod sprite_shape_mesh;
 #[cfg(feature = "assets")]
 mod sprite_shape_pass;
 #[cfg(feature = "assets")]
-pub use sprite_shape_2d::{EdgeUvMode, SpriteShape2D};
+pub use sprite_shape_2d::{EdgeUvMode, SplineEndCapMode2D, SpriteShape2D, SpriteShapeColliderSync};
 #[cfg(feature = "assets")]
 pub use sprite_shape_pass::{ExtractedSpriteShape2D, validate_sprite_shape_transform};
 #[cfg(feature = "assets")]

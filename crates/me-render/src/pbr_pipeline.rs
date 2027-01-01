@@ -148,11 +148,32 @@ pub struct SceneRenderer {
     idle_bloom_pyramid: Option<BloomMipPyramid>,
     prev_cameras: Vec<PrevCameraState>,
     reuse_viewport_attachments: bool,
+    custom_passes: crate::CustomRenderPassRegistry,
     #[cfg(feature = "assets")]
     pub(crate) render_textures: crate::render_texture::RenderTexturePool,
 }
 
 impl SceneRenderer {
+    /// Registers an injected custom render pass, replacing any existing pass with the same name.
+    pub fn register_custom_pass(&self, pass: Arc<dyn crate::CustomRenderPass>) {
+        self.custom_passes.register(pass);
+    }
+
+    /// Removes an injected custom render pass by name.
+    pub fn unregister_custom_pass(&self, name: &str) -> bool {
+        self.custom_passes.unregister(name)
+    }
+
+    /// Removes all injected custom render passes.
+    pub fn clear_custom_passes(&self) {
+        self.custom_passes.clear();
+    }
+
+    /// Returns registered custom passes sorted by `(injection_point, priority, order)`.
+    pub fn custom_pass_names(&self) -> Vec<(crate::RenderPassInjectionPoint, i32, String)> {
+        self.custom_passes.names()
+    }
+
     /// Clear cached previous camera matrices so motion blur resets on the next frame.
     pub fn reset_motion_history(&mut self) {
         self.prev_cameras.clear();
@@ -311,6 +332,7 @@ impl SceneRenderer {
             idle_bloom_pyramid: None,
             prev_cameras: Vec::new(),
             reuse_viewport_attachments: false,
+            custom_passes: crate::CustomRenderPassRegistry::new(),
             #[cfg(feature = "assets")]
             render_textures: Default::default(),
         };

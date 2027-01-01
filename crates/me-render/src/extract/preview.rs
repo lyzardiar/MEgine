@@ -81,6 +81,7 @@ impl ExtractedScene {
             active_camera: None,
             camera_cut: false,
             decals: Vec::new(),
+            water_surfaces: Vec::new(),
             reflection_probes: Vec::new(),
             render_target_layers_3d: Default::default(),
             render_receiver_layers_3d: Default::default(),
@@ -145,7 +146,6 @@ impl ExtractedScene {
             preview_model_sections: None,
             #[cfg(feature = "surface-shader")]
             surface_shaders: None,
-            #[cfg(feature = "surface-shader")]
             surface_time: 0.0,
             lod_groups: Default::default(),
             draws: vec![ExtractedMeshDraw {
@@ -178,6 +178,7 @@ impl ExtractedScene {
                     mat.alpha_cutoff,
                     if mat.double_sided { 1.0 } else { 0.0 },
                 ],
+                wind_sway: [0.0; 4],
             }],
         }
     }

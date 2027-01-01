@@ -28,7 +28,11 @@ pub(crate) const LOCAL_SHADOW_SIZE_SW: u32 = 512;
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct ShadowPassUniform {
     pub(crate) light_vp: [[f32; 4]; 4],
+    pub(crate) wind_params: [f32; 4],
+    pub(crate) wind_extra: [f32; 4],
 }
+
+const _: () = assert!(std::mem::size_of::<ShadowPassUniform>() == 96);
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -69,6 +73,12 @@ pub(crate) struct FrameGlobals {
     pub(crate) vignette_color: [f32; 4], // r, g, b, aspect
     pub(crate) reflection_probe_boxes_min: [[f32; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES], // xyz=box_min, w=box_projection
     pub(crate) reflection_probe_boxes_max: [[f32; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES], // xyz=box_max, w=blend_distance
+    pub(crate) sky_params: [f32; 4],  // enabled(0/1), rayleigh_strength, mie_strength, mie_anisotropy
+    pub(crate) sky_zenith: [f32; 4],  // r, g, b, sun_disc_cos
+    pub(crate) sky_horizon: [f32; 4], // r, g, b, sun_disc_intensity
+    pub(crate) sky_ground: [f32; 4],  // r, g, b, sky_exposure
+    pub(crate) wind_params: [f32; 4], // dir_x, dir_z, speed, gust_strength
+    pub(crate) wind_extra: [f32; 4],  // turbulence, 0, 0, 0
 }
 
 const _: () = {
@@ -84,7 +94,13 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameGlobals, vignette_color) == 3936);
     assert!(std::mem::offset_of!(FrameGlobals, reflection_probe_boxes_min) == 3952);
     assert!(std::mem::offset_of!(FrameGlobals, reflection_probe_boxes_max) == 4016);
-    assert!(std::mem::size_of::<FrameGlobals>() == 4080);
+    assert!(std::mem::offset_of!(FrameGlobals, sky_params) == 4080);
+    assert!(std::mem::offset_of!(FrameGlobals, sky_zenith) == 4096);
+    assert!(std::mem::offset_of!(FrameGlobals, sky_horizon) == 4112);
+    assert!(std::mem::offset_of!(FrameGlobals, sky_ground) == 4128);
+    assert!(std::mem::offset_of!(FrameGlobals, wind_params) == 4144);
+    assert!(std::mem::offset_of!(FrameGlobals, wind_extra) == 4160);
+    assert!(std::mem::size_of::<FrameGlobals>() == 4176);
     assert!(std::mem::size_of::<FrameGlobals>() % 16 == 0);
 };
 
@@ -112,12 +128,14 @@ pub(crate) struct GpuDrawObject {
     pub(crate) tex_extra: [f32; 4],
     pub(crate) skin_info: [u32; 4], // w = scene layer bit, read only by the forward fragment shader
     pub(crate) lod_fade: [f32; 4],  // x = cross-fade factor (0=solid, >0=outgoing keep, <0=incoming complement)
+    pub(crate) wind_sway: [f32; 4], // x=bend_amp, y=flutter_amp, z=height_pivot_y, w=phase_offset
 }
 const _: () = {
     assert!(std::mem::size_of::<CookedVertex>() == 48);
-    assert!(std::mem::size_of::<GpuDrawObject>() == 192);
+    assert!(std::mem::size_of::<GpuDrawObject>() == 208);
     assert!(std::mem::offset_of!(GpuDrawObject, skin_info) == 160);
     assert!(std::mem::offset_of!(GpuDrawObject, lod_fade) == 176);
+    assert!(std::mem::offset_of!(GpuDrawObject, wind_sway) == 192);
 };
 
 const SHADOW_CORE_WGSL: &str = include_str!("shaders/shadow.wgsl");
@@ -126,6 +144,7 @@ const PBR_FORWARD_CORE_WGSL: &str = include_str!("shaders/pbr_forward.wgsl");
 const PBR_REFLECTION_PROBES_WGSL: &str = include_str!("shaders/pbr_reflection_probes.wgsl");
 const PBR_ALPHA_COVERAGE_WGSL: &str = include_str!("shaders/pbr_alpha_coverage.wgsl");
 const PBR_DECAL_RECEIVERS_WGSL: &str = include_str!("shaders/pbr_decal_receivers.wgsl");
+const PBR_WBOIT_WGSL: &str = include_str!("shaders/pbr_wboit.wgsl");
 const PBR_POINT_SHADOW_COMPARE_WGSL: &str = include_str!("shaders/pbr_point_shadow_compare.wgsl");
 #[cfg(not(target_arch = "wasm32"))]
 const PBR_POINT_SHADOW_GATHER_WGSL: &str = include_str!("shaders/pbr_point_shadow_gather.wgsl");
@@ -165,7 +184,8 @@ fn compose_forward(backend: wgpu::Backend, surface: &str) -> String {
         PBR_POINT_SHADOW_COMPARE_WGSL
     };
     let receivers = if backend == wgpu::Backend::Gl { "" } else { PBR_DECAL_RECEIVERS_WGSL };
-    [PBR_FORWARD_CORE_WGSL, PBR_REFLECTION_PROBES_WGSL, SKIN_PALETTE_WGSL, tail, surface, PBR_ALPHA_COVERAGE_WGSL, receivers].join("\n")
+    let wboit = if backend == wgpu::Backend::Gl { "" } else { PBR_WBOIT_WGSL };
+    [PBR_FORWARD_CORE_WGSL, PBR_REFLECTION_PROBES_WGSL, SKIN_PALETTE_WGSL, tail, surface, PBR_ALPHA_COVERAGE_WGSL, receivers, wboit].join("\n")
 }
 
 #[cfg(test)]
@@ -248,6 +268,7 @@ mod tests {
             ("post_dof", include_str!("shaders/post_dof.wgsl")),
             ("post_motion_blur", include_str!("shaders/post_motion_blur.wgsl")),
             ("decal_box", include_str!("shaders/decal_box.wgsl")),
+            ("water_surface", include_str!("shaders/water_surface.wgsl")),
         ];
         for (name, source) in sources {
             let module = wgsl::parse_str(source).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
@@ -274,6 +295,15 @@ mod tests {
             assert_eq!(offset_of("color_grading_gain"), std::mem::offset_of!(super::FrameGlobals, color_grading_gain), "{name}");
             assert_eq!(offset_of("vignette_params"), std::mem::offset_of!(super::FrameGlobals, vignette_params), "{name}");
             assert_eq!(offset_of("vignette_color"), std::mem::offset_of!(super::FrameGlobals, vignette_color), "{name}");
+            if matches!(name, "tonemap_agx" | "water_surface") {
+                assert_eq!(*span as usize, std::mem::size_of::<super::FrameGlobals>(), "{name}: FrameGlobals byte size mismatch");
+                assert_eq!(offset_of("sky_params"), std::mem::offset_of!(super::FrameGlobals, sky_params), "{name}");
+                assert_eq!(offset_of("sky_zenith"), std::mem::offset_of!(super::FrameGlobals, sky_zenith), "{name}");
+                assert_eq!(offset_of("sky_horizon"), std::mem::offset_of!(super::FrameGlobals, sky_horizon), "{name}");
+                assert_eq!(offset_of("sky_ground"), std::mem::offset_of!(super::FrameGlobals, sky_ground), "{name}");
+                assert_eq!(offset_of("wind_params"), std::mem::offset_of!(super::FrameGlobals, wind_params), "{name}");
+                assert_eq!(offset_of("wind_extra"), std::mem::offset_of!(super::FrameGlobals, wind_extra), "{name}");
+            }
         }
         let fwd_src = pbr_forward_wgsl(wgpu::Backend::Vulkan);
         let fwd_mod = wgsl::parse_str(&fwd_src).unwrap_or_else(|e| panic!("pbr_forward: {}", e.emit_to_string(&fwd_src)));
@@ -287,6 +317,15 @@ mod tests {
         };
         assert_eq!(fwd_offset("reflection_probe_boxes_min"), std::mem::offset_of!(super::FrameGlobals, reflection_probe_boxes_min));
         assert_eq!(fwd_offset("reflection_probe_boxes_max"), std::mem::offset_of!(super::FrameGlobals, reflection_probe_boxes_max));
+        assert_eq!(fwd_offset("sky_params"), std::mem::offset_of!(super::FrameGlobals, sky_params));
+        assert_eq!(fwd_offset("wind_extra"), std::mem::offset_of!(super::FrameGlobals, wind_extra));
+        assert!(fwd_mod.entry_points.iter().any(|e| e.stage == ShaderStage::Fragment && e.name == "fs_wboit"));
+        let wboit_comp = include_str!("shaders/wboit_composite.wgsl");
+        let comp_mod = wgsl::parse_str(wboit_comp).unwrap_or_else(|e| panic!("wboit_composite: {}", e.emit_to_string(wboit_comp)));
+        Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&comp_mod)
+            .unwrap_or_else(|e| panic!("wboit_composite: {}", e.emit_to_string(wboit_comp)));
+        let dof_mod = wgsl::parse_str(include_str!("shaders/post_dof.wgsl")).unwrap();
+        assert!(dof_mod.entry_points.iter().any(|e| e.stage == ShaderStage::Fragment && e.name == "fs_dof_coc_dilate"));
     }
 
     #[test]
@@ -314,6 +353,17 @@ mod tests {
             let offset = members.iter().find(|m| m.name.as_deref() == Some("lod_fade"))
                 .unwrap_or_else(|| panic!("{name}: missing GpuDrawObject.lod_fade")).offset as usize;
             assert_eq!(offset, std::mem::offset_of!(super::GpuDrawObject, lod_fade), "{name}: lod_fade offset mismatch");
+            let sway_offset = members.iter().find(|m| m.name.as_deref() == Some("wind_sway"))
+                .unwrap_or_else(|| panic!("{name}: missing GpuDrawObject.wind_sway")).offset as usize;
+            assert_eq!(sway_offset, std::mem::offset_of!(super::GpuDrawObject, wind_sway), "{name}: wind_sway offset mismatch");
+            if name == "shadow" {
+                let (_, su) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("ShadowPassUniform")).expect("ShadowPassUniform");
+                let wgpu::naga::TypeInner::Struct { members, span } = &su.inner else { panic!("ShadowPassUniform not struct"); };
+                assert_eq!(*span as usize, std::mem::size_of::<super::ShadowPassUniform>());
+                let su_off = |f: &str| members.iter().find(|m| m.name.as_deref() == Some(f)).unwrap().offset as usize;
+                assert_eq!(su_off("wind_params"), std::mem::offset_of!(super::ShadowPassUniform, wind_params));
+                assert_eq!(su_off("wind_extra"), std::mem::offset_of!(super::ShadowPassUniform, wind_extra));
+            }
         }
     }
 
@@ -445,6 +495,8 @@ pub(crate) struct SharedPipelines {
     dof_pipelines: std::sync::OnceLock<crate::passes::DofPipelines>,
     motion_blur_pipelines: std::sync::OnceLock<crate::passes::MotionBlurPipelines>,
     decal_pipelines: [std::sync::OnceLock<crate::passes::DecalPipelines>; 2],
+    water_pipelines: std::sync::OnceLock<crate::passes::WaterPipelines>,
+    wboit_pipelines: std::sync::OnceLock<crate::passes::WboitPipelines>,
     pub(crate) ssao_pipeline: DebugPipeline,
     pub(crate) ssao_blur_pipeline: DebugPipeline,
     pub(crate) bloom_prefilter_pipeline: DebugPipeline,
@@ -550,6 +602,14 @@ impl SharedPipelines {
 
     pub(crate) fn decals(&self, gpu: &GpuDevice, msaa: bool) -> &crate::passes::DecalPipelines {
         self.decal_pipelines[usize::from(msaa)].get_or_init(|| crate::passes::DecalPipelines::new(gpu, msaa))
+    }
+
+    pub(crate) fn water(&self, gpu: &GpuDevice) -> &crate::passes::WaterPipelines {
+        self.water_pipelines.get_or_init(|| crate::passes::WaterPipelines::new(gpu))
+    }
+
+    pub(crate) fn wboit(&self, gpu: &GpuDevice) -> &crate::passes::WboitPipelines {
+        self.wboit_pipelines.get_or_init(|| crate::passes::WboitPipelines::new(gpu))
     }
 
     pub(crate) fn overdraw_pipelines(&self, gpu: &GpuDevice) -> &[[DebugPipeline; 2]; 2] {
@@ -816,6 +876,8 @@ impl SharedPipelines {
             dof_pipelines: std::sync::OnceLock::new(),
             motion_blur_pipelines: std::sync::OnceLock::new(),
             decal_pipelines: Default::default(),
+            water_pipelines: std::sync::OnceLock::new(),
+            wboit_pipelines: std::sync::OnceLock::new(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, post_pl, post_shader,
             shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,

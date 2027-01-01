@@ -306,6 +306,7 @@ pub struct ExtractedMeshDraw {
     pub uv_scale_offset: [f32; 4],
     pub render_flags: [f32; 4], // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode, w=transparent(1/0)
     pub tex_extra: [f32; 4],    // x=orm_tex, y=emissive_tex, z=alpha_cutoff, w=double_sided(1/0)
+    pub wind_sway: [f32; 4],    // x=bend_amp, y=flutter_amp, z=height_pivot_y, w=phase_offset
     #[cfg(all(feature = "anim", feature = "assets"))]
     pub skin: Option<ExtractedSkin>,
 }
@@ -368,6 +369,12 @@ pub struct SceneEnvironment {
     pub color_grading: crate::ColorGradingSettings,
     #[serde(default, skip_serializing_if = "crate::VignetteSettings::is_default")]
     pub vignette: crate::VignetteSettings,
+    #[serde(default, skip_serializing_if = "crate::ProceduralSkySettings::is_default")]
+    pub procedural_sky: crate::ProceduralSkySettings,
+    #[serde(default, skip_serializing_if = "crate::FoliageWindSettings::is_default")]
+    pub foliage_wind: crate::FoliageWindSettings,
+    #[serde(default, skip_serializing_if = "crate::TransparencyMode::is_default")]
+    pub transparency_mode: crate::TransparencyMode,
 }
 
 fn default_enabled() -> bool { true }
@@ -414,6 +421,9 @@ impl Default for SceneEnvironment {
             motion_blur: crate::MotionBlurSettings::default(),
             color_grading: crate::ColorGradingSettings::default(),
             vignette: crate::VignetteSettings::default(),
+            procedural_sky: crate::ProceduralSkySettings::default(),
+            foliage_wind: crate::FoliageWindSettings::default(),
+            transparency_mode: crate::TransparencyMode::default(),
         }
     }
 }

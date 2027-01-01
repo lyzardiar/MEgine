@@ -51,6 +51,7 @@ pub(crate) struct ForwardPipelines {
     layout: wgpu::PipelineLayout,
     variants: [[[OnceLock<DebugPipeline>; 2]; 8]; 2],
     receiver_variants: [[[OnceLock<DebugPipeline>; 2]; 8]; 2],
+    wboit_variants: [OnceLock<DebugPipeline>; 2],
     #[cfg(feature = "surface-shader")]
     pub(crate) surfaces: surface_shader::SurfacePipelines,
     #[cfg(feature = "surface-shader")]
@@ -75,6 +76,7 @@ impl ForwardPipelines {
         });
         Self {
             shader, layout, variants: Default::default(), receiver_variants: Default::default(),
+            wboit_variants: Default::default(),
             #[cfg(feature = "surface-shader")]
             surfaces: Default::default(),
             #[cfg(feature = "surface-shader")]
@@ -89,6 +91,52 @@ impl ForwardPipelines {
     pub(crate) fn get_with_receiver(&self, gpu: &GpuDevice, msaa: bool, mode: ForwardMode, skinned: bool, receiver: bool) -> &DebugPipeline {
         let slot = if receiver { &self.receiver_variants[usize::from(msaa)][mode as usize][usize::from(skinned)] } else { self.slot(msaa, mode, skinned) };
         slot.get_or_init(|| Phase::UrpForwardPsoCreate.measure(|| self.create(gpu, &self.shader, msaa, mode, skinned, receiver, mode.label(skinned))))
+    }
+
+    pub(crate) fn wboit(&self, gpu: &GpuDevice, skinned: bool) -> &DebugPipeline {
+        self.wboit_variants[usize::from(skinned)].get_or_init(|| {
+            Phase::UrpForwardPsoCreate.measure(|| {
+                let label = if skinned { "me-render-wboit-skinned-pipe" } else { "me-render-wboit-pipe" };
+                let accum_blend = wgpu::BlendState {
+                    color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+                    alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
+                };
+                let reveal_blend = wgpu::BlendState {
+                    color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrc, operation: wgpu::BlendOperation::Add },
+                    alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add },
+                };
+                DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
+                    label: None,
+                    layout: Some(&self.layout),
+                    vertex: wgpu::VertexState {
+                        module: &self.shader,
+                        entry_point: Some(if skinned { "vs_main_skinned" } else { "vs_main" }),
+                        compilation_options: Default::default(),
+                        buffers: mesh_vertex_layouts(skinned),
+                    },
+                    primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: Default::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &self.shader,
+                        entry_point: Some("fs_wboit"),
+                        compilation_options: Default::default(),
+                        targets: &[
+                            Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: Some(accum_blend), write_mask: wgpu::ColorWrites::ALL }),
+                            Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::R8Unorm, blend: Some(reveal_blend), write_mask: wgpu::ColorWrites::ALL }),
+                        ],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            })
+        })
     }
 
     #[cfg(not(target_arch = "wasm32"))]

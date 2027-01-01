@@ -35,6 +35,14 @@ struct FrameGlobals {
     color_grading_gain: vec4<f32>,   // xyz=gain, w=0
     vignette_params: vec4<f32>,      // x=intensity, y=smoothness, z=roundness, w=enabled
     vignette_color: vec4<f32>,       // rgb=color, w=aspect
+    reflection_probe_boxes_min: array<vec4<f32>, 4>,
+    reflection_probe_boxes_max: array<vec4<f32>, 4>,
+    sky_params: vec4<f32>,
+    sky_zenith: vec4<f32>,
+    sky_horizon: vec4<f32>,
+    sky_ground: vec4<f32>,
+    wind_params: vec4<f32>,
+    wind_extra: vec4<f32>,
 };
 
 @group(0) @binding(0) var hdr_tex: texture_2d<f32>;
@@ -134,6 +142,31 @@ fn dir_to_equirect_uv(dir: vec3<f32>) -> vec2<f32> {
     let u = atan2(d.z, d.x) * INV_TAU + 0.5;
     let v = acos(clamp(d.y, -1.0, 1.0)) * INV_PI;
     return vec2<f32>(u, v);
+}
+
+fn evaluate_procedural_sky(ray_dir: vec3<f32>) -> vec3<f32> {
+    let d = normalize(ray_dir);
+    let s = normalize(-globals.dir_light_dir.xyz);
+    let rayleigh = globals.sky_params.y;
+    let mie_strength = globals.sky_params.z;
+    let g = clamp(globals.sky_params.w, 0.0, 0.99);
+    let y = clamp(d.y, -1.0, 1.0);
+    let horizon_t = pow(1.0 - max(y, 0.0), 2.6);
+    var col = mix(globals.sky_zenith.rgb, globals.sky_horizon.rgb, horizon_t) * rayleigh;
+    let mu = clamp(dot(d, s), -1.0, 1.0);
+    let g2 = g * g;
+    let hg = (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * mu, 1e-4), 1.5));
+    let sun_vis = smoothstep(-0.08, 0.08, s.y);
+    let mie_tint = vec3<f32>(1.0, 0.95, 0.85);
+    col += mie_tint * (mie_strength * min(hg, 8.0) * sun_vis);
+    let disc_cos = globals.sky_zenith.w;
+    let disc = smoothstep(disc_cos - 0.0008, disc_cos + 0.0002, mu);
+    col += mie_tint * (disc * globals.sky_horizon.w * smoothstep(-0.04, 0.02, y) * sun_vis);
+    if (y < 0.0) {
+        let ground_t = smoothstep(0.0, -0.35, y);
+        col = mix(globals.sky_horizon.rgb * rayleigh, globals.sky_ground.rgb * max(rayleigh, 0.25), ground_t);
+    }
+    return col * globals.sky_ground.w;
 }
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -270,7 +303,12 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
         let inverse_depth_axis = globals.inv_view_proj[2];
         let ray_dir = normalize(select(wp.xyz / max(abs(wp.w), 1e-5) - globals.camera_pos.xyz, inverse_depth_axis.xyz, inverse_depth_axis.w == 0.0));
         let sky_exp = globals.amb_ibl.w;
-        var sky = textureSampleLevel(env_hdr_tex, env_sampler, dir_to_equirect_uv(ray_dir), 0.0).rgb * sky_exp;
+        var sky: vec3<f32>;
+        if (globals.sky_params.x > 0.5) {
+            sky = evaluate_procedural_sky(ray_dir);
+        } else {
+            sky = textureSampleLevel(env_hdr_tex, env_sampler, dir_to_equirect_uv(ray_dir), 0.0).rgb * sky_exp;
+        }
         if (fog_d > 0.0001) {
             let hz_band = exp(-max(ray_dir.y, 0.0) * 7.5);
             let dense_veil = clamp(fog_d * 4.0, 0.0, 0.85);

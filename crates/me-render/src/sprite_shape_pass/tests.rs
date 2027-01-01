@@ -177,3 +177,96 @@ fn fill_clipping_and_edge_seamless_stretch_preserve_first_level_cache_on_rebake(
     assert_eq!(renderer.sprite_shape_local_mesh_rebuild_count(), rebuilds);
     assert!(packed == fallback, "nearest pixels changed after fallback to source");
 }
+
+#[test]
+fn open_contour_two_point_and_curved_with_end_caps_and_collider_sync() {
+    use crate::sprite_shape_2d::{SplineEndCapMode2D, SpriteShapeColliderSync};
+    use me_base::spline_shape_2d::SplineTangentMode;
+
+    // Default closed contour omits new default fields in RON and deserializes legacy RON.
+    #[cfg(feature = "ron-format")]
+    {
+        let closed_default = SpriteShape2D::default();
+        let ron_text = ron::to_string(&closed_default).unwrap();
+        assert!(!ron_text.contains("is_closed"));
+        assert!(!ron_text.contains("end_cap_mode"));
+        assert!(!ron_text.contains("end_cap_length"));
+        assert!(!ron_text.contains("collider_sync"));
+        assert!(!ron_text.contains("collider_simplify_tolerance"));
+        let round_tripped: SpriteShape2D = ron::from_str(&ron_text).unwrap();
+        assert!(round_tripped.is_closed);
+        assert_eq!(round_tripped.end_cap_mode, SplineEndCapMode2D::None);
+        assert_eq!(round_tripped.collider_sync, SpriteShapeColliderSync::None);
+        assert!((round_tripped.collider_simplify_tolerance - 0.05).abs() <= f32::EPSILON);
+    }
+
+    // 2-point open contour with None / Square / Bevel end caps.
+    let mut open_line = shape_with_points(&[[0.0, 0.0], [4.0, 0.0]]);
+    open_line.is_closed = false;
+    open_line.fill_enabled = true;
+    open_line.fill_sprite_path = "ignored_fill.png".into();
+    open_line.edge_sprite_path = "edge.png".into();
+    open_line.collider_sync = SpriteShapeColliderSync::Edge;
+    assert_eq!(open_line.sprite_references().map(|(channel, _)| channel).collect::<Vec<_>>(), ["edge"]);
+
+    let geo_none = prepare_spline_shape_2d(&open_line.control_points, open_line.spline_params()).unwrap();
+    assert!(!geo_none.is_closed);
+    assert!(geo_none.fill_triangles.is_empty());
+    let (fill_none, _) = fill_mesh(&geo_none, Some(DVec2::ONE), DVec2::ZERO);
+    assert!(fill_none.is_empty());
+    let (edge_none, _) = edge_mesh(&geo_none, 2.0, EdgeUvMode::ContinuousArcLength);
+    assert!(!edge_none.is_empty());
+
+    let mut open_square = open_line.clone();
+    open_square.end_cap_mode = SplineEndCapMode2D::Square;
+    open_square.end_cap_length = 0.25;
+    let geo_square = prepare_spline_shape_2d(&open_square.control_points, open_square.spline_params()).unwrap();
+    let (edge_square, _) = edge_mesh(&geo_square, 2.0, EdgeUvMode::ContinuousArcLength);
+    assert_eq!(edge_square.len(), edge_none.len() + 4);
+    for (join_idx, expected_u) in [(0, 0.0_f32), (geo_square.corner_joins.len() - 1, 1.0_f32)] {
+        for patch in geo_square.corner_joins[join_idx].patches.unwrap() {
+            assert!(edge_square.iter().any(|tri| {
+                tri.map(|v| v.position) == patch.positions
+                    && tri.map(|v| v.corner[1]) == patch.v
+                    && tri.iter().all(|v| (v.corner[0] - expected_u).abs() < 1.0e-6)
+            }));
+        }
+    }
+
+    let mut open_bevel = open_line.clone();
+    open_bevel.end_cap_mode = SplineEndCapMode2D::Bevel;
+    open_bevel.end_cap_length = 0.3;
+    let geo_bevel = prepare_spline_shape_2d(&open_bevel.control_points, open_bevel.spline_params()).unwrap();
+    let (edge_bevel, _) = edge_mesh(&geo_bevel, 2.0, EdgeUvMode::ContinuousArcLength);
+    assert_eq!(edge_bevel.len(), edge_none.len() + 4);
+
+    // Curved open contour + collider vertex simplification.
+    let curved = SpriteShape2D {
+        is_closed: false,
+        end_cap_mode: SplineEndCapMode2D::Square,
+        collider_sync: SpriteShapeColliderSync::Edge,
+        collider_simplify_tolerance: 0.05,
+        control_points: vec![
+            SplineControlPoint2D { position: [0.0, 0.0], mode: SplineTangentMode::Broken, left_tangent: [0.0, 0.0], right_tangent: [0.5, 1.5], edge_scale: 1.0 },
+            SplineControlPoint2D { position: [2.0, 0.0], mode: SplineTangentMode::Continuous, left_tangent: [-0.5, -1.5], right_tangent: [0.5, 1.5], edge_scale: 1.0 },
+            SplineControlPoint2D { position: [4.0, 0.5], mode: SplineTangentMode::Broken, left_tangent: [-0.5, 0.5], right_tangent: [0.0, 0.0], edge_scale: 1.0 },
+        ],
+        ..Default::default()
+    };
+    let geo_curved = prepare_spline_shape_2d(&curved.control_points, curved.spline_params()).unwrap();
+    assert!(!geo_curved.is_closed);
+    assert!(fill_mesh(&geo_curved, None, DVec2::ZERO).0.is_empty());
+    let (edge_curved, _) = edge_mesh(&geo_curved, 1.0, EdgeUvMode::SeamlessStretch);
+    assert!(edge_curved.len() > geo_curved.stroke_edges.len());
+    let verts = curved.sample_collider_vertices(12).unwrap();
+    assert!(verts.len() >= 2 && verts.len() <= 12);
+
+    // ShapeCache accepts open contours (area == 0.0) without DegenerateContour and skips fill.
+    let mut world = World::new();
+    let entity = world.spawn_empty().id();
+    let mut cache = ShapeCache::default();
+    let draws = cache.project(&[extracted(entity, open_square, Mat4::IDENTITY)], Mat4::IDENTITY, &HashMap::new(), false);
+    assert_eq!(cache.entries[&entity].geometry_error, None);
+    assert_eq!(draws.len(), 1);
+    assert_eq!(draws[0].light_mode, LightMode2D::Unlit);
+}

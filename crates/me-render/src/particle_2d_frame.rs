@@ -79,7 +79,7 @@ pub(crate) fn extract_particles_2d(mut out: ResMut<ExtractedParticles2D>, runtim
 }
 
 #[derive(Clone, Default)]
-pub struct ParticleDrawFrame2D(Option<Arc<ParticleDrawData2D>>, Option<GpuDraw>);
+pub struct ParticleDrawFrame2D(Option<Arc<ParticleDrawData2D>>, Vec<GpuDraw>);
 
 #[derive(Clone)]
 struct GpuDraw { order: World2dOrder, packet: Arc<me_gpu::particle_compute::ParticleGpuDrawPacket> }
@@ -204,7 +204,7 @@ impl ParticleDrawFrame2D {
             stats.trail_segments = emitter.ribbons.as_ref().map_or(0, |ribbons| ribbons.triangles.len() / 2);
             data.stats.push(stats);
         }
-        Ok(Self(Some(Arc::new(data)), None))
+        Ok(Self(Some(Arc::new(data)), Vec::new()))
     }
 
     /// Draw an independent paused or playing Scene preview with the same slot resolution as Game.
@@ -235,7 +235,7 @@ impl ParticleDrawFrame2D {
             data.append(ParticleDrawInput { order, blend: system.blend_mode, light_mode: system.light_mode,
                 samples, sprites: &ParticleSprites::from(system), sort_mode: system.sort_mode, ribbons: ribbons.as_ref() }, &mut resolver)?;
         }
-        Ok(Self(Some(Arc::new(data)), None))
+        Ok(Self(Some(Arc::new(data)), Vec::new()))
     }
 
     /// Adapt preview quads with the default unlit particle mode.
@@ -247,7 +247,7 @@ impl ParticleDrawFrame2D {
     pub fn from_preview_with_light_mode(quads: Vec<OrderedQuad>, order: World2dOrder, blend: QuadBlend, light_mode: ParticleLightMode2D) -> Self {
         if quads.is_empty() { return Self::default(); }
         let range = 0..quads.len();
-        Self(Some(Arc::new(ParticleDrawData2D { quads, groups: vec![ParticleDrawGroup2D { order, geometry: ParticleDrawRange::Quads(range), blend, light_mode }], ..Default::default() })), None)
+        Self(Some(Arc::new(ParticleDrawData2D { quads, groups: vec![ParticleDrawGroup2D { order, geometry: ParticleDrawRange::Quads(range), blend, light_mode }], ..Default::default() })), Vec::new())
     }
 
     pub fn stats(&self) -> &[ParticleEmitterDrawStats2D] { self.0.as_ref().map_or(&[], |data| data.stats.as_slice()) }
@@ -275,17 +275,59 @@ impl ParticleDrawFrame2D {
     /// Frame Debugger, camera stacks and any other unsupported presentation.
     pub fn attach_gpu_draw(&mut self, order: World2dOrder, packet: Arc<me_gpu::particle_compute::ParticleGpuDrawPacket>) -> bool {
         if !self.stats().iter().any(|stats| stats.entity.to_bits() == order.entity_bits()) { return false; }
-        self.1 = Some(GpuDraw { order, packet });
+        let entity_bits = order.entity_bits();
+        if let Some(existing) = self.1.iter_mut().find(|draw| draw.order.entity_bits() == entity_bits) {
+            existing.order = order;
+            existing.packet = packet;
+        } else {
+            self.1.push(GpuDraw { order, packet });
+        }
+        self.1.sort_by_key(|draw| draw.order);
         true
     }
 
-    pub(crate) fn draws_for_view(&self, use_gpu: bool) -> impl Iterator<Item = World2dDraw<'_>> {
-        let gpu = self.1.as_ref().filter(|_| use_gpu);
-        self.draws().filter(move |draw| gpu.is_none_or(|gpu| gpu.order.entity_bits() != draw.order.entity_bits()))
-            .chain(gpu.map(|gpu| World2dDraw::new(gpu.order, OrderedQuadDraw::Particle(gpu.packet.draw())).with_light_mode(LightMode2D::Unlit)))
+    /// Attach multiple concurrent GPU particle draws, replacing any existing entry per emitter.
+    /// Entries are kept sorted by `World2dOrder`. Returns the number of matching emitters attached.
+    pub fn attach_gpu_draws(&mut self, draws: impl IntoIterator<Item = (World2dOrder, Arc<me_gpu::particle_compute::ParticleGpuDrawPacket>)>) -> usize {
+        let mut attached = 0;
+        for (order, packet) in draws {
+            if !self.stats().iter().any(|stats| stats.entity.to_bits() == order.entity_bits()) { continue; }
+            let entity_bits = order.entity_bits();
+            if let Some(existing) = self.1.iter_mut().find(|draw| draw.order.entity_bits() == entity_bits) {
+                existing.order = order;
+                existing.packet = packet;
+            } else {
+                self.1.push(GpuDraw { order, packet });
+            }
+            attached += 1;
+        }
+        if attached > 0 { self.1.sort_by_key(|draw| draw.order); }
+        attached
     }
 
-    pub(crate) fn has_gpu_draw(&self) -> bool { self.1.is_some() }
+    pub fn gpu_draw_count(&self) -> usize { self.1.len() }
+
+    pub fn clear_gpu_draws(&mut self) { self.1.clear(); }
+
+    pub(crate) fn draws_for_view(&self, allow_gpu: bool) -> impl Iterator<Item = World2dDraw<'_>> {
+        let gpu = if allow_gpu { self.1.as_slice() } else { &[] };
+        let mut cpu_iter = self.draws()
+            .filter(move |draw| !gpu.iter().any(|entry| entry.order.entity_bits() == draw.order.entity_bits()))
+            .peekable();
+        let mut gpu_iter = gpu.iter()
+            .map(|entry| World2dDraw::new(entry.order, OrderedQuadDraw::Particle(entry.packet.draw())).with_light_mode(LightMode2D::Unlit))
+            .peekable();
+        std::iter::from_fn(move || {
+            match (cpu_iter.peek(), gpu_iter.peek()) {
+                (Some(cpu), Some(gpu_draw)) if cpu.order <= gpu_draw.order => cpu_iter.next(),
+                (_, Some(_)) => gpu_iter.next(),
+                (Some(_), None) => cpu_iter.next(),
+                (None, None) => None,
+            }
+        })
+    }
+
+    pub(crate) fn has_gpu_draw(&self) -> bool { !self.1.is_empty() }
 }
 
 impl SceneRenderer {
@@ -358,6 +400,113 @@ mod tests {
         reset_particle_simulation_2d(&mut app.world);
         app.tick_edit_only();
         assert!(app.world.resource::<ExtractedParticles2D>().emitters().is_empty());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn multi_emitter_gpu_draws_interleave_and_preserve_cpu_emitters_in_painter_order() {
+        use me_gpu::{GpuDevice, GpuDeviceConfig, OrderedQuad};
+        use me_gpu::particle_compute::{
+            ParticleGpuBudget, ParticleGpuConfig, ParticleGpuOptions, ParticleGpuPlane,
+            ParticleGpuRender, ParticleGpuSession, ParticleGpuShape, ParticleGpuStep,
+        };
+        use me_vfx::{ParticleFlipbook2D, ParticleSimulationBackend2D};
+
+        let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+        let mut renderer = SceneRenderer::new(Arc::clone(&gpu), me_gpu::wgpu::TextureFormat::Rgba8Unorm);
+
+        let mut app = App::new();
+        app.add_plugin(crate::RenderPlugin).add_plugin(ParticlePlugin2D);
+        let spawn = |app: &mut App, order_in_layer, light_mode, flipbook_enabled| {
+            app.world.spawn((
+                ParticleSystem2D {
+                    order_in_layer,
+                    rate_per_second: 0.0,
+                    bursts: vec![ParticleBurst { time_seconds: 0.0, count: 1 }],
+                    light_mode,
+                    flipbook: ParticleFlipbook2D { enabled: flipbook_enabled, ..Default::default() },
+                    simulation_backend: if light_mode == ParticleLightMode2D::Unlit && !flipbook_enabled {
+                        ParticleSimulationBackend2D::Gpu
+                    } else {
+                        ParticleSimulationBackend2D::Cpu
+                    },
+                    ..Default::default()
+                },
+                LocalTransform::IDENTITY,
+                WorldTransform::IDENTITY,
+            )).id()
+        };
+        let gpu_a = spawn(&mut app, 0, ParticleLightMode2D::Unlit, false);
+        let cpu_lit = spawn(&mut app, 1, ParticleLightMode2D::Lit, false);
+        let gpu_b = spawn(&mut app, 2, ParticleLightMode2D::Unlit, false);
+        let cpu_flipbook = spawn(&mut app, 3, ParticleLightMode2D::Unlit, true);
+
+        app.tick_edit_only();
+        initialize_particle_simulation_2d(&mut app.world).unwrap();
+        app.tick_fixed_once();
+
+        let extracted = app.world.resource::<ExtractedParticles2D>();
+        let mut frame = ParticleDrawFrame2D::prepare(extracted, &mut renderer, &mut None, Path::new("."), ParticleSpritePolicy::Editor, |_| true).unwrap();
+        let order_of = |entity: Entity| extracted.emitters().iter().find(|e| e.stats.entity == entity).unwrap().order;
+
+        let mut session = ParticleGpuSession::new(Arc::clone(&gpu), 1, ParticleGpuOptions::default());
+        let mut encoder = gpu.device.create_command_encoder(&me_gpu::wgpu::CommandEncoderDescriptor { label: Some("test-multi-gpu-draws") });
+        let cfg = ParticleGpuConfig {
+            seed: 1,
+            shape: ParticleGpuShape::Point,
+            world_space: false,
+            youngest_first: false,
+            direction_degrees: [0.0; 2],
+            start_speed: [0.0; 2],
+            lifetime: [1.0; 2],
+            acceleration: [0.0; 2],
+            start_size: [1.0; 2],
+            start_color: [1.0; 4],
+            size_curve: &[],
+            color_gradient: &[],
+        };
+        let Ok(em_a) = session.allocate(&mut encoder, 4, &cfg) else { return; };
+        let Ok(em_b) = session.allocate(&mut encoder, 4, &cfg) else { return; };
+        session.encode_step(&mut encoder, 1.0 / 60.0, ParticleGpuBudget::default(), &[
+            ParticleGpuStep { emitter: em_a, plane: ParticleGpuPlane::default(), request_count: 1, request_base_ordinal: 0, cpu_demand_before: 0 },
+            ParticleGpuStep { emitter: em_b, plane: ParticleGpuPlane::default(), request_count: 1, request_base_ordinal: 0, cpu_demand_before: 1 },
+        ]).unwrap();
+        let template = OrderedQuad::solid([0.0, 0.0, 1.0, 1.0], [1.0; 4], 0.0, None);
+        session.encode_instances(&mut encoder, renderer.particle_gpu_textures(), &[
+            ParticleGpuRender { emitter: em_a, plane: ParticleGpuPlane::default(), material: &template },
+            ParticleGpuRender { emitter: em_b, plane: ParticleGpuPlane::default(), material: &template },
+        ]).unwrap();
+        let pkt_a = Arc::new(session.indirect(em_a, QuadBlend::Alpha, None).unwrap().retain_for_frame());
+        let pkt_b = Arc::new(session.indirect(em_b, QuadBlend::Alpha, None).unwrap().retain_for_frame());
+        me_gpu::submit_render_commands(&gpu.queue, Some(encoder.finish()));
+
+        // Attach out of order to verify deterministic World2dOrder sorting.
+        assert_eq!(frame.attach_gpu_draws([(order_of(gpu_b), Arc::clone(&pkt_b)), (order_of(gpu_a), Arc::clone(&pkt_a))]), 2);
+        assert_eq!(frame.gpu_draw_count(), 2);
+        assert!(frame.has_gpu_draw());
+        // Replacing an existing emitter updates in place without duplicating.
+        assert!(frame.attach_gpu_draw(order_of(gpu_a), Arc::clone(&pkt_a)));
+        assert_eq!(frame.gpu_draw_count(), 2);
+
+        let gpu_view: Vec<_> = frame.draws_for_view(true).map(|draw| (Entity::from_bits(draw.order.entity_bits()), matches!(draw.draw, OrderedQuadDraw::Particle(_)), draw.light_mode)).collect();
+        assert_eq!(gpu_view, vec![
+            (gpu_a, true, Some(LightMode2D::Unlit)),
+            (cpu_lit, false, Some(LightMode2D::Lit)),
+            (gpu_b, true, Some(LightMode2D::Unlit)),
+            (cpu_flipbook, false, Some(LightMode2D::Unlit)),
+        ]);
+
+        let cpu_view: Vec<_> = frame.draws_for_view(false).map(|draw| (Entity::from_bits(draw.order.entity_bits()), matches!(draw.draw, OrderedQuadDraw::Particle(_)))).collect();
+        assert_eq!(cpu_view, vec![
+            (gpu_a, false),
+            (cpu_lit, false),
+            (gpu_b, false),
+            (cpu_flipbook, false),
+        ]);
+
+        frame.clear_gpu_draws();
+        assert_eq!(frame.gpu_draw_count(), 0);
+        assert!(!frame.has_gpu_draw());
     }
 }
 

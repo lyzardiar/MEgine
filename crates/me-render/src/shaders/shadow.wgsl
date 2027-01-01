@@ -1,5 +1,7 @@
 struct ShadowPassUniform {
     light_vp: mat4x4<f32>,
+    wind_params: vec4<f32>, // xy = dir_xz, z = speed, w = gust_strength
+    wind_extra: vec4<f32>,  // x = turbulence, y = surface_time, zw = reserved
 };
 struct GpuDrawObject {
     model: mat4x4<f32>,
@@ -11,6 +13,7 @@ struct GpuDrawObject {
     tex_extra: vec4<f32>, // x=orm_layer, y=emissive_layer, z=alpha_cutoff, w=double_sided
     skin_info: vec4<u32>,
     lod_fade: vec4<f32>,
+    wind_sway: vec4<f32>, // x=bend_amp, y=flutter_amp, z=height_pivot_y, w=phase_offset
 };
 
 @group(0) @binding(0) var<uniform> shadow_u: ShadowPassUniform;
@@ -31,6 +34,33 @@ fn vs_shadow_clear(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec
     return vec4<f32>(corner * 2.0 - 1.0, 1.0, 1.0);
 }
 
+fn apply_foliage_wind(
+    world_pos: vec3<f32>,
+    local_pos: vec3<f32>,
+    wind_sway: vec4<f32>,
+    wind_params: vec4<f32>,
+    wind_extra: vec4<f32>,
+) -> vec3<f32> {
+    if (wind_sway.x == 0.0 && wind_sway.y == 0.0) {
+        return world_pos;
+    }
+    let h = max(local_pos.y - wind_sway.z, 0.0);
+    let bend_mask = min(h * h, 4.0);
+    let dir_xz = wind_params.xy;
+    let speed = wind_params.z;
+    let gust = wind_params.w;
+    let turb = wind_extra.x;
+    let t = wind_extra.y;
+    let phase = dot(world_pos.xz, vec2<f32>(0.73, 0.41)) + wind_sway.w;
+    let primary = sin(t * speed * 1.45 + phase);
+    let gust_wave = sin(t * speed * 0.55 + dot(world_pos.xz, dir_xz) * 0.25 + wind_sway.w * 0.5) * gust;
+    let bend = (primary + gust_wave) * wind_sway.x * bend_mask;
+    let flutter = sin(t * speed * 5.2 + dot(local_pos, vec3<f32>(3.7, 2.3, 4.1)) + phase) * wind_sway.y * turb * min(h, 2.0);
+    let side = vec2<f32>(-dir_xz.y, dir_xz.x);
+    let disp_xz = dir_xz * bend + side * (flutter * 0.6);
+    return world_pos + vec3<f32>(disp_xz.x, flutter * 0.35, disp_xz.y);
+}
+
 @vertex
 fn vs_shadow(
     @location(0) pos: vec3<f32>,
@@ -38,7 +68,9 @@ fn vs_shadow(
     @builtin(instance_index) inst: u32,
 ) -> ShadowVsOut {
     let obj = objects[inst];
-    return shadow_vout(obj.model * vec4<f32>(pos, 1.0), uv, inst, obj.uv_st);
+    let world = obj.model * vec4<f32>(pos, 1.0);
+    let swayed = apply_foliage_wind(world.xyz, pos, obj.wind_sway, shadow_u.wind_params, shadow_u.wind_extra);
+    return shadow_vout(vec4<f32>(swayed, 1.0), uv, inst, obj.uv_st);
 }
 
 @vertex
@@ -49,7 +81,9 @@ fn vs_shadow_skinned(
 ) -> ShadowVsOut {
     let obj = objects[inst];
     let world_skin = obj.model * compute_skin_mat(obj.skin_info, joints, weights);
-    return shadow_vout(world_skin * vec4<f32>(pos, 1.0), uv, inst, obj.uv_st);
+    let world = world_skin * vec4<f32>(pos, 1.0);
+    let swayed = apply_foliage_wind(world.xyz, pos, obj.wind_sway, shadow_u.wind_params, shadow_u.wind_extra);
+    return shadow_vout(vec4<f32>(swayed, 1.0), uv, inst, obj.uv_st);
 }
 
 fn shadow_vout(world: vec4<f32>, uv: vec2<f32>, inst: u32, uv_st: vec4<f32>) -> ShadowVsOut {

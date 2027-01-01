@@ -29,6 +29,7 @@ pub(crate) struct DrawPacket {
     pub color_visible: bool,
     pub lod_source: Option<crate::LodDrawSource>,
     pub hiz_arg_index: Option<u32>,
+    pub sort_depth: f32,
     #[cfg(feature = "editor-gizmos")]
     pub geometry_source: Option<crate::lod_draw_evidence::GeometrySourceEvidence>,
 }
@@ -38,8 +39,28 @@ type PassContext<'a, 'debug> = RenderPassContext<'a, Option<&'debug mut dyn Fram
 #[derive(Default)]
 pub(crate) struct GeometryCounters {
     pub forward: std::sync::OnceLock<MeshTotals>,
-    pub transparent: std::sync::OnceLock<MeshTotals>,
+    transparent_draws: std::sync::atomic::AtomicUsize,
+    transparent_instances: std::sync::atomic::AtomicUsize,
+    transparent_triangles: std::sync::atomic::AtomicU64,
     pub shadow: std::sync::OnceLock<(MeshTotals, usize)>,
+}
+
+impl GeometryCounters {
+    pub(crate) fn add_transparent(&self, totals: &MeshTotals) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.transparent_draws.fetch_add(totals.draws, Relaxed);
+        self.transparent_instances.fetch_add(totals.instances, Relaxed);
+        self.transparent_triangles.fetch_add(totals.triangles, Relaxed);
+    }
+
+    pub(crate) fn transparent_totals(&self) -> (usize, usize, u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (
+            self.transparent_draws.load(Relaxed),
+            self.transparent_instances.load(Relaxed),
+            self.transparent_triangles.load(Relaxed),
+        )
+    }
 }
 
 #[derive(Default)]
@@ -86,11 +107,15 @@ mod geometry;
 mod layouts;
 mod motion_blur;
 mod post;
+mod water;
+mod wboit;
 
 pub(crate) use decal::{DecalPassNode, DecalPipelines};
 pub(crate) use dof::{DofPassNode, DofPipelines};
 pub(crate) use geometry::{ForwardPbrPassNode, ForwardTransparentPassNode, IndexedMeshIndirect, ShadowPassNode, prefix_indirect_args};
 pub(crate) use motion_blur::{MotionBlurPassNode, MotionBlurPipelines};
+pub(crate) use water::{WaterPassNode, WaterPipelines};
+pub(crate) use wboit::{WboitPassNode, WboitPipelines};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use geometry::ForwardPrewarm;
 pub(crate) use layouts::{create_aux_bind_group_layouts, create_bloom_prefilter_bind_group_layout, create_pbr_bind_group_layout};

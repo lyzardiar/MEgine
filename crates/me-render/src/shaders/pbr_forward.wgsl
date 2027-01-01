@@ -38,6 +38,12 @@ struct FrameGlobals {
     vignette_color: vec4<f32>,
     reflection_probe_boxes_min: array<vec4<f32>, 4>,
     reflection_probe_boxes_max: array<vec4<f32>, 4>,
+    sky_params: vec4<f32>,
+    sky_zenith: vec4<f32>,
+    sky_horizon: vec4<f32>,
+    sky_ground: vec4<f32>,
+    wind_params: vec4<f32>,
+    wind_extra: vec4<f32>,
 };
 struct GpuLocalLight {
     pos_range: vec4<f32>,
@@ -56,6 +62,7 @@ struct GpuDrawObject {
     tex_extra: vec4<f32>, // x=orm_tex_layer, y=emissive_tex_layer, z=alpha_cutoff, w=double_sided
     skin_info: vec4<u32>,
     lod_fade: vec4<f32>,  // x=cross-fade factor (0=solid, >0=outgoing keep, <0=incoming complement)
+    wind_sway: vec4<f32>, // x=bend_amp, y=flutter_amp, z=height_pivot_y, w=phase_offset
 };
 
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
@@ -83,9 +90,38 @@ struct VsOut {
     @location(4) world_tangent: vec4<f32>,
 };
 
+fn apply_foliage_wind(
+    world_pos: vec3<f32>,
+    local_pos: vec3<f32>,
+    wind_sway: vec4<f32>,
+    wind_params: vec4<f32>,
+    wind_extra: vec4<f32>,
+) -> vec3<f32> {
+    if (wind_sway.x == 0.0 && wind_sway.y == 0.0) {
+        return world_pos;
+    }
+    let h = max(local_pos.y - wind_sway.z, 0.0);
+    let bend_mask = min(h * h, 4.0);
+    let dir_xz = wind_params.xy;
+    let speed = wind_params.z;
+    let gust = wind_params.w;
+    let turb = wind_extra.x;
+    let t = wind_extra.y;
+    let phase = dot(world_pos.xz, vec2<f32>(0.73, 0.41)) + wind_sway.w;
+    let primary = sin(t * speed * 1.45 + phase);
+    let gust_wave = sin(t * speed * 0.55 + dot(world_pos.xz, dir_xz) * 0.25 + wind_sway.w * 0.5) * gust;
+    let bend = (primary + gust_wave) * wind_sway.x * bend_mask;
+    let flutter = sin(t * speed * 5.2 + dot(local_pos, vec3<f32>(3.7, 2.3, 4.1)) + phase) * wind_sway.y * turb * min(h, 2.0);
+    let side = vec2<f32>(-dir_xz.y, dir_xz.x);
+    let disp_xz = dir_xz * bend + side * (flutter * 0.6);
+    return world_pos + vec3<f32>(disp_xz.x, flutter * 0.35, disp_xz.y);
+}
+
 fn build_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f32>, inst: u32) -> VsOut {
     let obj = objects[inst];
-    let world = obj.model * vec4<f32>(pos, 1.0);
+    let world_raw = obj.model * vec4<f32>(pos, 1.0);
+    let wind_extra = vec4<f32>(globals.wind_extra.x, globals.surface_time, 0.0, 0.0);
+    let world = vec4<f32>(apply_foliage_wind(world_raw.xyz, pos, obj.wind_sway, globals.wind_params, wind_extra), 1.0);
     let a = obj.model[0].xyz;
     let b = obj.model[1].xyz;
     let c = obj.model[2].xyz;
@@ -149,7 +185,10 @@ fn build_skinned_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent:
     // After normalization only the determinant sign of the inverse transpose remains.
     let n = safe_skin_direction((cofactors * normal) * select(1.0, -1.0, dot(a, bc) < 0.0), normal);
     let t = safe_skin_direction((world_skin * vec4<f32>(tangent.xyz, 0.0)).xyz, tangent.xyz);
-    return pack_vout(world_skin * vec4<f32>(pos, 1.0), n, uv, vec4<f32>(t, tangent.w), inst, obj.uv_st);
+    let world_raw = world_skin * vec4<f32>(pos, 1.0);
+    let wind_extra = vec4<f32>(globals.wind_extra.x, globals.surface_time, 0.0, 0.0);
+    let world = vec4<f32>(apply_foliage_wind(world_raw.xyz, pos, obj.wind_sway, globals.wind_params, wind_extra), 1.0);
+    return pack_vout(world, n, uv, vec4<f32>(t, tangent.w), inst, obj.uv_st);
 }
 
 @vertex
