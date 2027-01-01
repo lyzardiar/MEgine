@@ -54,6 +54,7 @@ fn custom_single_and_multiline_let_compile_and_round_trip() {
         nodes: vec![node(1, Kind::Color([0.2, 0.4, 0.8])), node(2, Kind::Float(0.5)), node(3, Kind::Custom(spec)), node(4, Kind::Tint)],
         links: vec![link(1, 3, 0), link(2, 3, 1), link(3, 4, 0)],
         render_state: RenderState::default(),
+        ..Default::default()
     };
     let compiled = compile_graph(&graph).unwrap();
     assert!(compiled.source.starts_with("// me-surface-graph v3 "));
@@ -81,7 +82,8 @@ fn custom_multiple_instances_avoid_local_name_collisions_and_work_with_pbr() {
             node(5, Kind::Pbr),
         ],
         links: vec![link(2, 3, 0), link(2, 4, 0), link(1, 5, 0), link(3, 5, 1), link(4, 5, 2)],
-        render_state: RenderState { blend: BlendMode::AlphaBlend, cull: CullMode::None, depth_write: false, alpha_cutoff: 0.25 },
+        render_state: RenderState { blend: BlendMode::AlphaBlend, cull: CullMode::None, depth_write: false, alpha_cutoff: 0.25, ..Default::default() },
+        ..Default::default()
     };
     let compiled = compile_graph(&graph).unwrap();
     assert!(compiled.source.contains("mg3_l0"));
@@ -116,7 +118,7 @@ fn custom_rejects_invalid_identifiers_escapes_control_flow_and_type_mismatches()
         let graph = Graph {
             nodes: vec![node(1, Kind::Float(1.0)), node(3, Kind::Custom(spec)), node(2, Kind::Rgb), node(4, Kind::Tint)],
             links: vec![link(1, 3, 0), link(3, 2, 0), link(3, 2, 1), link(3, 2, 2), link(2, 4, 0)],
-            render_state: RenderState::default(),
+            ..Default::default()
         };
         let err = compile_graph(&graph).err().expect("invalid custom node accepted");
         assert!(err.contains(expected), "expected '{expected}' in '{err}'");
@@ -126,6 +128,7 @@ fn custom_rejects_invalid_identifiers_escapes_control_flow_and_type_mismatches()
         nodes: vec![node(1, Kind::Custom(CustomFunctionSpec::default_preset())), node(2, Kind::Rgb), node(3, Kind::Tint)],
         links: vec![link(1, 2, 0), link(1, 2, 1), link(1, 2, 2), link(2, 3, 0)],
         render_state: RenderState::default(),
+        ..Default::default()
     };
     assert!(compile_graph(&disconnected).err().unwrap().contains("Connect a on Custom node 1"));
 }
@@ -202,6 +205,7 @@ fn subgraph_asset_ron_validation_and_preview_graph() {
         nodes: vec![node(1, Kind::SubGraphInput(0)), node(2, Kind::Tint)],
         links: Vec::new(),
         render_state: RenderState::default(),
+        ..Default::default()
     };
     assert!(compile_graph(&main_with_sg_in).err().unwrap().contains("only allowed inside a SubGraph"));
 
@@ -209,6 +213,7 @@ fn subgraph_asset_ron_validation_and_preview_graph() {
         nodes: vec![node(1, Kind::SubGraphOutput)],
         links: Vec::new(),
         render_state: RenderState::default(),
+        ..Default::default()
     };
     assert!(compile_graph(&main_with_sg_out).err().unwrap().contains("only allowed inside a SubGraph"));
 }
@@ -289,6 +294,7 @@ fn nested_subgraphs_multi_instance_and_cycles_and_depth() {
         ],
         links: vec![link(1, 2, 0), link(1, 3, 0), link(2, 4, 0), link(3, 4, 1), link(4, 5, 0)],
         render_state: RenderState::default(),
+        ..Default::default()
     };
     let compiled = compile_graph_with(&parent, Some(&resolver)).unwrap();
     assert!(compiled.source.starts_with("// me-surface-graph v3 "));
@@ -321,6 +327,7 @@ fn nested_subgraphs_multi_instance_and_cycles_and_depth() {
         nodes: vec![node(1, Kind::Color([1.0; 3])), node(2, Kind::SubGraph(self_ref)), node(3, Kind::Tint)],
         links: vec![link(1, 2, 0), link(2, 3, 0)],
         render_state: RenderState::default(),
+        ..Default::default()
     };
     let err = compile_graph_with(&call_a, Some(&cycle_r)).err().unwrap();
     assert!(err.contains("cycle") && err.contains("assets/a.mgraph.ron"), "{err}");
@@ -348,6 +355,7 @@ fn nested_subgraphs_multi_instance_and_cycles_and_depth() {
         nodes: vec![node(1, Kind::Color([1.0; 3])), node(2, Kind::SubGraph(prev.reference(None, "assets/d0.mgraph.ron", String::new()))), node(3, Kind::Tint)],
         links: vec![link(1, 2, 0), link(2, 3, 0)],
         render_state: RenderState::default(),
+        ..Default::default()
     };
     let err = compile_graph_with(&deep, Some(&depth_r)).err().unwrap();
     assert!(err.contains("depth"), "{err}");
@@ -372,6 +380,7 @@ fn vfs_index_hot_reloads_nested_subgraphs_and_detects_parent_drift() {
         ],
         links: vec![link(1, 2, 0), link(2, 3, 0)],
         render_state: RenderState::default(),
+        ..Default::default()
     };
 
     let mount = Arc::new(MemoryMount::new());
@@ -444,6 +453,7 @@ fn empty_subgraph_hash_cannot_bypass_drift_check() {
         ],
         links: vec![link(1, 2, 0), link(2, 3, 0)],
         render_state: RenderState::default(),
+        ..Default::default()
     };
     let mut mem_r = MemorySubGraphResolver::new();
     mem_r.insert(sub_path, Some(sub_meta.guid), &sub).unwrap();
@@ -489,6 +499,7 @@ fn validate_with_rejects_rebuilt_subgraph_over_expression_limit() {
         ],
         links: vec![link(1, 2, 0), link(2, 3, 0)],
         render_state: RenderState::default(),
+        ..Default::default()
     };
     let compiled = compile_graph_with(&parent, Some(&resolver)).unwrap();
     validate_with(&compiled.source, &resolver).unwrap();
@@ -502,18 +513,18 @@ fn validate_with_rejects_rebuilt_subgraph_over_expression_limit() {
         links: Vec::new(),
     };
     let mut prev = 3;
-    for id in 4..13 {
+    for id in 4..120 {
         heavy.nodes.push(node(id, Kind::ValueNoise));
         heavy.links.extend([link(2, id, 0), link(prev, id, 1)]);
         prev = id;
     }
-    heavy.nodes.extend([node(20, Kind::Scale), node(21, Kind::SubGraphOutput)]);
-    heavy.links.extend([link(1, 20, 0), link(prev, 20, 1), link(20, 21, 0)]);
+    heavy.nodes.extend([node(200, Kind::Scale), node(201, Kind::SubGraphOutput)]);
+    heavy.links.extend([link(1, 200, 0), link(prev, 200, 1), link(200, 201, 0)]);
     resolver.insert(sub_path, None, &heavy).unwrap();
 
     let err_validate = validate_with(&compiled.source, &resolver).err().unwrap();
     let err_compile = Program::compile_with(&compiled.source, &resolver).err().unwrap();
-    assert!(err_validate.contains("256"), "{err_validate}");
+    assert!(err_validate.contains("4096"), "{err_validate}");
     assert_eq!(err_validate, err_compile);
 }
 
@@ -529,6 +540,7 @@ fn custom_expr_crlf_and_cr_and_hex_float_round_trip() {
         nodes: vec![node(1, Kind::Float(0.5)), node(2, Kind::Custom(crlf_spec)), node(3, Kind::Rgb), node(4, Kind::Tint)],
         links: vec![link(1, 2, 0), link(2, 3, 0), link(2, 3, 1), link(2, 3, 2), link(3, 4, 0)],
         render_state: RenderState::default(),
+        ..Default::default()
     };
     let compiled = compile_graph(&graph).unwrap();
     let body = compiled.source.split_once('\n').unwrap().1;
@@ -587,4 +599,29 @@ fn compile_subgraph_preview_with_blocks_direct_and_indirect_self_cycles() {
 
     let err_indirect = compile_subgraph_preview_with(&a_calls_b, Some("assets/a.mgraph.ron"), Some(&resolver)).err().unwrap();
     assert!(err_indirect.contains("cycle") && err_indirect.contains("assets/b.mgraph.ron"), "{err_indirect}");
+}
+
+#[test]
+fn compile_subgraph_preview_with_preserves_vec4_and_bool_outputs() {
+    let vec4_sg = SubGraphAsset {
+        schema_version: SUBGRAPH_SCHEMA_VERSION,
+        name: "Vec4Out".into(),
+        inputs: vec![port("In", Port::Vec4)],
+        output: Port::Vec4,
+        nodes: vec![node(1, Kind::SubGraphInput(0)), node(2, Kind::SubGraphOutput)],
+        links: vec![link(1, 2, 0)],
+    };
+    let compiled_vec4 = compile_subgraph_preview_with(&vec4_sg, None, None).expect("Vec4 subgraph preview");
+    assert!(compiled_vec4.source.contains(".xyz"), "{}", compiled_vec4.source);
+
+    let bool_sg = SubGraphAsset {
+        schema_version: SUBGRAPH_SCHEMA_VERSION,
+        name: "BoolOut".into(),
+        inputs: vec![port("Flag", Port::Bool)],
+        output: Port::Bool,
+        nodes: vec![node(1, Kind::SubGraphInput(0)), node(2, Kind::SubGraphOutput)],
+        links: vec![link(1, 2, 0)],
+    };
+    let compiled_bool = compile_subgraph_preview_with(&bool_sg, None, None).expect("Bool subgraph preview");
+    assert!(compiled_bool.source.contains("select(0.0f, 1.0f,"), "{}", compiled_bool.source);
 }

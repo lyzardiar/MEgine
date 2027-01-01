@@ -89,7 +89,10 @@ pub use me_base::{CookedMesh, CookedTexture, CookedTextureFormat, CookedVertex, 
 pub use cooker::{KTX2_IDENTIFIER, Ktx2Target, transcode_ktx2};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use cooker::{cook_texture_bc5_normal, cook_texture_bc7};
-pub use material::{AlphaMode, MaterialAsset, ShadingModel};
+pub use material::{
+    AlphaMode, MaterialAsset, MaterialBlendMode, MaterialCullMode, MaterialDepthCompare,
+    MaterialPreset, MaterialPropertyValue, PropertyId, ShadingModel,
+};
 #[cfg(all(not(any(target_arch = "wasm32", target_os = "android")), feature = "audio-decode"))]
 pub use cooker::audio::{cook_audio, cook_audio_portable, import_audio};
 #[cfg(feature = "audio-decode")]

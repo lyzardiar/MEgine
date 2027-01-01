@@ -9,13 +9,23 @@ mod index;
 #[cfg(feature = "surface-shader")]
 mod program;
 #[cfg(feature = "surface-shader")]
+mod properties;
+#[cfg(feature = "surface-shader")]
 mod render_state;
 #[cfg(feature = "surface-shader")]
 pub use index::{Index, Source, SubGraphDependency};
 #[cfg(feature = "surface-shader")]
 pub use program::{MAX_BYTES, Program, validate, validate_with};
 #[cfg(feature = "surface-shader")]
-pub use render_state::{BlendMode, CullMode, RenderState};
+pub use properties::{
+    CompileStats, GraphDiagnostic, GraphGroup, GraphKeyword, GraphProperty, GraphPropertyKind,
+    MAX_PROPERTY_FLOATS, PropertyId, PropertyLayout, PropertySlot, StickyNote,
+};
+#[cfg(feature = "surface-shader")]
+pub use render_state::{
+    BlendMode, CullMode, DepthCompare, QUEUE_ALPHA_TEST, QUEUE_BACKGROUND, QUEUE_GEOMETRY,
+    QUEUE_OVERLAY, QUEUE_TRANSPARENT, RenderState,
+};
 
 pub const SUBGRAPH_EXTENSION: &str = ".mgraph.ron";
 

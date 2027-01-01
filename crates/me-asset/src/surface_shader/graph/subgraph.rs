@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const SUBGRAPH_SCHEMA_VERSION: u32 = 1;
 pub const MAX_SUBGRAPH_INPUTS: usize = 6;
 pub const MAX_SUBGRAPH_DEPTH: usize = 8;
-pub const MAX_EXPANDED_NODES: usize = 256;
+pub const MAX_EXPANDED_NODES: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,7 +93,7 @@ impl SubGraphAsset {
     pub fn from_ron(source: &str) -> Result<Self, String> {
         let text = source.strip_prefix('\u{feff}').unwrap_or(source);
         if text.len() > MAX_BYTES {
-            return Err("SubGraph source exceeds 16 KiB.".into());
+            return Err("SubGraph source exceeds 256 KiB.".into());
         }
         let asset: Self = ron::from_str(text).map_err(|e| format!("Invalid SubGraph RON: {e}"))?;
         asset.validate()?;
@@ -112,7 +112,15 @@ impl SubGraphAsset {
     }
 
     pub fn to_graph(&self) -> Graph {
-        Graph { nodes: self.nodes.clone(), links: self.links.clone(), render_state: RenderState::default() }
+        Graph {
+            nodes: self.nodes.clone(),
+            links: self.links.clone(),
+            render_state: RenderState::default(),
+            properties: Vec::new(),
+            keywords: Vec::new(),
+            groups: Vec::new(),
+            notes: Vec::new(),
+        }
     }
 
     pub fn apply_graph(&mut self, graph: &Graph) {
@@ -175,7 +183,15 @@ impl SubGraphAsset {
             }
         }
         wrap_preview_nodes(&self.inputs, self.output, self.nodes.clone(), self.links.clone())
-            .unwrap_or_else(|_| Graph { nodes: self.nodes.clone(), links: self.links.clone(), render_state: RenderState::default() })
+            .unwrap_or_else(|_| Graph {
+                nodes: self.nodes.clone(),
+                links: self.links.clone(),
+                render_state: RenderState::default(),
+                properties: Vec::new(),
+                keywords: Vec::new(),
+                groups: Vec::new(),
+                notes: Vec::new(),
+            })
     }
 }
 
@@ -206,6 +222,8 @@ fn wrap_preview_nodes(
                     Port::Float => Kind::Float(0.5),
                     Port::Vec2 => Kind::Uv,
                     Port::Rgb => Kind::Color([0.2, 0.55, 0.9]),
+                    Port::Vec4 => Kind::Vec4Const([0.2, 0.55, 0.9, 1.0]),
+                    Port::Bool => Kind::BoolConst(true),
                 };
             }
             Kind::SubGraphOutput => {
@@ -216,13 +234,13 @@ fn wrap_preview_nodes(
         }
     }
     if let Some(out_id) = output_node_id
-        && output != Port::Rgb
+        && matches!(output, Port::Float | Port::Vec2 | Port::Bool)
         && let Some(pos) = links.iter().position(|l| l.to == out_id && l.input == 0)
     {
         let from = links.remove(pos).from;
         let at = nodes.iter().find(|n| n.id == out_id).map_or([0.0, 0.0], |n| n.at);
         match output {
-            Port::Float => {
+            Port::Float | Port::Bool => {
                 let rgb = alloc_id(&mut used)?;
                 nodes.push(Node { id: rgb, at, kind: Kind::Rgb });
                 links.extend([
@@ -252,10 +270,18 @@ fn wrap_preview_nodes(
                     Link { from: rgb, to: out_id, input: 0 },
                 ]);
             }
-            Port::Rgb => {}
+            Port::Rgb | Port::Vec4 => unreachable!(),
         }
     }
-    Ok(Graph { nodes, links, render_state: RenderState::default() })
+    Ok(Graph {
+        nodes,
+        links,
+        render_state: RenderState::default(),
+        properties: Vec::new(),
+        keywords: Vec::new(),
+        groups: Vec::new(),
+        notes: Vec::new(),
+    })
 }
 
 #[derive(Clone, Debug)]

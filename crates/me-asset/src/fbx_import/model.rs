@@ -14,6 +14,11 @@ pub(super) struct FbxIndex<'a> {
     geometries: Vec<(i64, &'a FbxNode)>,
     materials: HashMap<i64, ModelMaterial>,
     material_order: Vec<i64>,
+    material_normal_scales: HashMap<i64, f32>,
+    material_textures: HashMap<i64, Vec<(&'static str, usize)>>,
+    textures: HashMap<i64, TextureInfo>,
+    texture_order: Vec<i64>,
+    layered_textures: Vec<i64>,
     pub(super) models: HashMap<i64, ModelInfo>,
     pub(super) clusters: HashMap<i64, ClusterInfo>,
     pub(super) anim_stacks: Vec<(i64, String)>,
@@ -22,6 +27,20 @@ pub(super) struct FbxIndex<'a> {
     pub(super) oo_children: HashMap<i64, Vec<i64>>,
     pub(super) oo_parents: HashMap<i64, Vec<i64>>,
     pub(super) op_links: Vec<(i64, i64, String)>,
+}
+
+struct TextureInfo {
+    relative_filename: Option<String>,
+    filename: Option<String>,
+}
+
+impl TextureInfo {
+    fn display_name(&self) -> Option<&str> {
+        self.relative_filename
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.filename.as_deref().filter(|s| !s.is_empty()))
+    }
 }
 
 pub(super) struct ModelInfo {
@@ -41,8 +60,8 @@ pub(super) fn material_summaries(nodes: &[FbxNode]) -> Vec<GltfMaterialSummary> 
     let idx = index_nodes(nodes);
     idx.material_order
         .iter()
-        .filter_map(|id| idx.materials.get(id))
-        .map(|m| GltfMaterialSummary {
+        .filter_map(|id| idx.materials.get(id).map(|m| (id, m)))
+        .map(|(id, m)| GltfMaterialSummary {
             name: m.name.clone(),
             base_color: m.base_color,
             metallic: m.metallic,
@@ -51,8 +70,8 @@ pub(super) fn material_summaries(nodes: &[FbxNode]) -> Vec<GltfMaterialSummary> 
             double_sided: m.double_sided,
             transparent: m.blend,
             alpha_cutoff: m.alpha_cutoff,
-            normal_scale: 1.0,
-            textures: Vec::new(),
+            normal_scale: idx.material_normal_scales.get(id).copied().unwrap_or(1.0),
+            textures: idx.material_textures.get(id).cloned().unwrap_or_default(),
         })
         .collect()
 }
@@ -124,9 +143,26 @@ fn index_nodes(nodes: &[FbxNode]) -> FbxIndex<'_> {
             match obj.name.as_str() {
                 "Geometry" => idx.geometries.push((id, obj)),
                 "Material" => {
-                    idx.materials.insert(id, parse_material(name, obj));
+                    let (mat, normal_scale) = parse_material(name, obj);
+                    idx.materials.insert(id, mat);
+                    idx.material_normal_scales.insert(id, normal_scale);
                     idx.material_order.push(id);
                 }
+                "Texture" => {
+                    let relative_filename = obj
+                        .child("RelativeFilename")
+                        .and_then(|n| n.props.first())
+                        .and_then(|p| p.as_str())
+                        .map(str::to_owned);
+                    let filename = obj
+                        .child("FileName")
+                        .and_then(|n| n.props.first())
+                        .and_then(|p| p.as_str())
+                        .map(str::to_owned);
+                    idx.textures.insert(id, TextureInfo { relative_filename, filename });
+                    idx.texture_order.push(id);
+                }
+                "LayeredTexture" => idx.layered_textures.push(id),
                 "Model" => {
                     let (t, r, s) = parse_model_trs(obj);
                     idx.models.insert(id, ModelInfo { name, translation: t, rotation_deg: r, scale: s });
@@ -169,7 +205,65 @@ fn index_nodes(nodes: &[FbxNode]) -> FbxIndex<'_> {
             }
         }
     }
+    resolve_material_textures(&mut idx);
     idx
+}
+
+fn resolve_material_textures(idx: &mut FbxIndex<'_>) {
+    let texture_slot_index: HashMap<i64, usize> = idx
+        .texture_order
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, i))
+        .collect();
+    for (child, parent, prop) in &idx.op_links {
+        if !idx.materials.contains_key(parent) {
+            continue;
+        }
+        let Some(slot) = fbx_texture_slot(prop) else { continue };
+        let tex_ids: Vec<i64> = if idx.textures.contains_key(child) {
+            vec![*child]
+        } else if idx.layered_textures.contains(child) {
+            idx.oo_children
+                .get(child)
+                .map(|kids| kids.iter().copied().filter(|k| idx.textures.contains_key(k)).collect())
+                .unwrap_or_default()
+        } else {
+            continue;
+        };
+        for tex_id in tex_ids {
+            let Some(&tex_idx) = texture_slot_index.get(&tex_id) else { continue };
+            let entry = idx.material_textures.entry(*parent).or_default();
+            if !entry.contains(&(slot, tex_idx)) {
+                entry.push((slot, tex_idx));
+            }
+            if let Some(info) = idx.textures.get(&tex_id)
+                && let Some(file) = info.display_name()
+                && let Some(mat) = idx.materials.get_mut(parent)
+            {
+                let note = format!("FBX texture [{slot}]: {file}");
+                if !mat.notes.contains(&note) {
+                    mat.notes.push(note);
+                }
+            }
+        }
+    }
+}
+
+fn fbx_texture_slot(prop: &str) -> Option<&'static str> {
+    let lower = prop.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "diffusecolor" | "diffuse" | "basecolor" => Some("Base Color"),
+        "normalmap" | "normal" => Some("Normal"),
+        "bump" | "bumpmap" => Some("Bump"),
+        "emissivecolor" | "emissive" => Some("Emissive"),
+        "roughness" | "roughnessmap" => Some("Roughness"),
+        "metallic" | "metallicmap" | "metalness" => Some("Metallic"),
+        "specularcolor" | "specular" => Some("Specular"),
+        "transparencyfactor" | "opacity" => Some("Opacity"),
+        "ambientocclusion" | "ao" => Some("Occlusion"),
+        _ => None,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -307,23 +401,73 @@ fn read_mat_layer(node: Option<&FbxNode>) -> Option<MatLayer> {
     Some(MatLayer { all_same: mapping == "AllSame", data })
 }
 
-fn parse_material(name: String, node: &FbxNode) -> ModelMaterial {
+fn parse_material(name: String, node: &FbxNode) -> (ModelMaterial, f32) {
     let mut mat = ModelMaterial { name, metallic: 0.0, roughness: 0.8, ..ModelMaterial::default() };
-    let Some(props) = node.child("Properties70") else { return mat };
+    let mut normal_scale = 1.0f32;
+    let mut emissive_factor = 1.0f32;
+    let mut has_emissive_factor = false;
+    let mut explicit_metallic = false;
+    let mut specular_hint: Option<f32> = None;
+    let Some(props) = node.child("Properties70") else { return (mat, normal_scale) };
     for p in props.children_named("P") {
         let key = p.props.first().and_then(|v| v.as_str()).unwrap_or("");
         let f = |i: usize| p.props.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
         match key {
             "DiffuseColor" | "Diffuse" => mat.base_color = [f(4).clamp(0.0, 1.0), f(5).clamp(0.0, 1.0), f(6).clamp(0.0, 1.0), mat.base_color[3]],
             "EmissiveColor" | "Emissive" => mat.emissive = [f(4).max(0.0), f(5).max(0.0), f(6).max(0.0)],
+            "EmissiveFactor" => {
+                emissive_factor = f(4).max(0.0);
+                has_emissive_factor = true;
+            }
             "Roughness" => mat.roughness = f(4).clamp(0.04, 1.0),
-            "Metallic" | "ReflectionFactor" => mat.metallic = f(4).clamp(0.0, 1.0),
+            "Metallic" | "ReflectionFactor" => {
+                mat.metallic = f(4).clamp(0.0, 1.0);
+                explicit_metallic = true;
+            }
+            "SpecularColor" | "Specular" => {
+                let s = ((f(4) + f(5) + f(6)) / 3.0).clamp(0.0, 1.0);
+                specular_hint = Some(s);
+            }
+            "SpecularFactor" => {
+                specular_hint = Some(f(4).clamp(0.0, 1.0));
+            }
+            "BumpFactor" => {
+                let v = f(4);
+                if v.is_finite() {
+                    normal_scale = v.max(0.0);
+                }
+            }
+            "TwoSided" | "DoubleSided" => {
+                mat.double_sided = p.props.get(4).and_then(|v| v.as_i64()).map(|v| v != 0).unwrap_or(false)
+                    || matches!(p.props.get(4), Some(super::FbxProp::Bool(true)));
+            }
+            "Culling" => {
+                if let Some(val) = p.props.get(4).and_then(|v| v.as_str()) {
+                    if val.eq_ignore_ascii_case("CullingOff") || val.eq_ignore_ascii_case("Off") {
+                        mat.double_sided = true;
+                    }
+                }
+            }
             "Opacity" => { let a = f(4).clamp(0.0, 1.0); mat.base_color[3] = a; mat.blend = a < 0.999; }
             "TransparencyFactor" => { let a = (1.0 - f(4)).clamp(0.0, 1.0); mat.base_color[3] = a; mat.blend = a < 0.999; }
             _ => {}
         }
     }
-    mat
+    if has_emissive_factor {
+        mat.emissive = [
+            mat.emissive[0] * emissive_factor,
+            mat.emissive[1] * emissive_factor,
+            mat.emissive[2] * emissive_factor,
+        ];
+    }
+    if !explicit_metallic
+        && let Some(spec) = specular_hint
+        && spec > 0.5
+        && mat.roughness < 0.35
+    {
+        mat.metallic = ((spec - 0.5) * 2.0).clamp(0.0, 1.0);
+    }
+    (mat, normal_scale)
 }
 
 fn parse_model_trs(node: &FbxNode) -> ([f32; 3], [f32; 3], [f32; 3]) {
@@ -349,4 +493,78 @@ fn strip_fbx_name(raw: &str) -> String {
 fn norm3(v: [f32; 3]) -> [f32; 3] {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     if l > 1e-6 { [v[0] / l, v[1] / l, v[2] / l] } else { [0.0, 1.0, 0.0] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_fbx_texture_op_links_and_material_properties() {
+        let ascii = r#"; FBX 7.4.0 project file
+Objects:  {
+    Geometry: 10, "Geometry::Mesh", "Mesh" {
+        Vertices: *9 {
+            a: 0,0,0, 1,0,0, 0,1,0
+        }
+        PolygonVertexIndex: *3 {
+            a: 0,1,-3
+        }
+        LayerElementMaterial: 0 {
+            MappingInformationType: "AllSame"
+            Materials: *1 {
+                a: 0
+            }
+        }
+    }
+    Material: 20, "Material::Armor", "" {
+        Properties70:  {
+            P: "DiffuseColor", "Color", "", "A",0.7,0.6,0.5
+            P: "EmissiveColor", "Color", "", "A",0.5,0.2,0.1
+            P: "EmissiveFactor", "double", "Number", "",2.0
+            P: "Roughness", "double", "Number", "",0.25
+            P: "BumpFactor", "double", "Number", "",1.4
+            P: "TwoSided", "bool", "", "",1
+        }
+    }
+    Model: 30, "Model::MeshNode", "Mesh" {
+    }
+    Texture: 100, "Texture::Albedo", "" {
+        RelativeFilename: "textures/armor_albedo.png"
+        FileName: "C:/abs/armor_albedo.png"
+    }
+    Texture: 101, "Texture::Normal", "" {
+        FileName: "textures/armor_normal.png"
+    }
+    Texture: 102, "Texture::Emissive", "" {
+        RelativeFilename: "textures/armor_emissive.png"
+    }
+}
+Connections:  {
+    C: "OO",10,30
+    C: "OO",20,30
+    C: "OP",100,20, "DiffuseColor"
+    C: "OP",101,20, "NormalMap"
+    C: "OP",102,20, "EmissiveColor"
+}
+"#;
+        let nodes = super::super::ascii::parse(ascii).unwrap();
+        let summaries = material_summaries(&nodes);
+        assert_eq!(summaries.len(), 1);
+        let s = &summaries[0];
+        assert_eq!(s.name, "Armor");
+        assert!(s.double_sided);
+        assert!((s.normal_scale - 1.4).abs() < 1e-5);
+        assert_eq!(s.emissive, [1.0, 0.4, 0.2]);
+        assert_eq!(
+            s.textures,
+            vec![("Base Color", 0), ("Normal", 1), ("Emissive", 2)]
+        );
+
+        let model = build_model(&nodes).unwrap();
+        assert!(model.material.double_sided);
+        assert!(model.material.notes.iter().any(|n| n.contains("textures/armor_albedo.png")));
+        assert!(model.material.notes.iter().any(|n| n.contains("textures/armor_normal.png")));
+        assert!(model.material.notes.iter().any(|n| n.contains("textures/armor_emissive.png")));
+    }
 }

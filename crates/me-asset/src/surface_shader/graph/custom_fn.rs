@@ -100,6 +100,8 @@ pub(super) fn validate_spec(spec: &CustomFunctionSpec, node_id: u32) -> Result<(
             Port::Float => "me_cf_uv.x",
             Port::Vec2 => "me_cf_uv",
             Port::Rgb => "vec3<f32>(me_cf_uv, 0.5)",
+            Port::Vec4 => "vec4<f32>(me_cf_uv, 0.5, 1.0)",
+            Port::Bool => "(me_cf_uv.x > 0.5)",
         };
         writeln!(wrapped, "    let {}: {} = {};", input.name, input.port.wgsl_type(), dummy).unwrap();
     }
@@ -113,6 +115,8 @@ pub(super) fn validate_spec(spec: &CustomFunctionSpec, node_id: u32) -> Result<(
         Port::Float => "vec3<f32>(me_cf_out)",
         Port::Vec2 => "vec3<f32>(me_cf_out, 0.0)",
         Port::Rgb => "me_cf_out",
+        Port::Vec4 => "me_cf_out.xyz",
+        Port::Bool => "vec3<f32>(select(0.0, 1.0, me_cf_out))",
     };
     writeln!(wrapped, "    let me_cf_out: {} = ({});", spec.output.wgsl_type(), body.tail).unwrap();
     writeln!(wrapped, "    return vec4<f32>({out_vec3}, 1.0);\n}}").unwrap();

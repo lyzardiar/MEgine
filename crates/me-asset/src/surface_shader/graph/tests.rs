@@ -154,8 +154,8 @@ fn verifies_the_entire_graph_including_unreachable_components() {
     graph.nodes.extend([node(3, Kind::Add), node(4, Kind::Multiply)]);
     graph.links.extend([link(3, 4, 0), link(4, 3, 0)]);
     compile_error(&graph, "cycle");
-    graph.nodes.extend((5..=97).map(|id| node(id, Kind::Uv)));
-    compile_error(&graph, "at most 96 nodes");
+    graph.nodes.extend((5..=513).map(|id| node(id, Kind::Uv)));
+    compile_error(&graph, "at most 512 nodes");
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn full_source_byte_budget_counts_bom_and_comment() {
     assert!(Program::compile(&at_limit).is_ok());
     let over_limit = format!("\u{feff}{header}{spaces} \r\n{body}");
     assert_eq!(over_limit.len(), MAX_BYTES + 1);
-    assert!(read_graph(&over_limit).unwrap_err().contains("16 KiB"));
+    assert!(read_graph(&over_limit).unwrap_err().contains("256 KiB"));
     assert!(Program::compile(&over_limit).is_err());
     assert!(crate::surface_shader::validate(&over_limit).is_err());
 }
@@ -441,19 +441,19 @@ fn mounted_shader_with_binary_metadata_rebuilds_the_same_plan_and_rejects_edited
 
 #[test]
 fn dynamic_graph_enforces_the_naga_expression_budget() {
-    let mut graph = Graph::default();
-    graph.nodes.extend([node(3, Kind::Uv), node(4, Kind::U)]);
-    graph.links = vec![link(3, 4, 0)];
-    let mut prior = 1;
-    for id in (5..MAX_NODES as u32).step_by(2) {
-        let value = id as f32;
-        graph.nodes.extend([node(id, Kind::Color([value + 0.125, value + 0.25, value + 0.5])), node(id + 1, Kind::Mix)]);
-        graph.links.extend([link(prior, id + 1, 0), link(id, id + 1, 1), link(4, id + 1, 2)]);
-        prior = id + 1;
+    let mut graph = Graph {
+        nodes: vec![node(1, Kind::Uv), node(2, Kind::Float(2.0)), node(3, Kind::Rgb), node(4, Kind::Tint)],
+        links: Vec::new(),
+        ..Default::default()
+    };
+    let mut prev = 2;
+    for id in 5..150 {
+        graph.nodes.push(node(id, Kind::ValueNoise));
+        graph.links.extend([link(1, id, 0), link(prev, id, 1)]);
+        prev = id;
     }
-    graph.links.push(link(prior, 2, 0));
-    assert_eq!(graph.nodes.len(), MAX_NODES);
-    compile_error(&graph, "256 scalar/vector expressions");
+    graph.links.extend([link(prev, 3, 0), link(prev, 3, 1), link(prev, 3, 2), link(3, 4, 0)]);
+    compile_error(&graph, "4096 scalar/vector expressions");
 }
 
 #[test]
@@ -474,7 +474,7 @@ fn render_state_omits_default_round_trips_and_salts_program_keys() {
     ];
     let mut keys = BTreeSet::from([default_compiled.program.key()]);
     for state in states {
-        let graph = Graph { render_state: state, ..default_graph.clone() };
+        let graph = Graph { render_state: state.clone(), ..default_graph.clone() };
         let compiled = compile_graph(&graph).unwrap();
         assert!(compiled.source.contains("\"render_state\""));
         assert_eq!(compiled.program.render_state(), state);
@@ -508,7 +508,7 @@ fn render_state_works_with_v2_pbr_graphs_and_legacy_headers() {
     assert!(!legacy.source.contains("render_state"));
     assert_eq!(read_graph(&legacy.source).unwrap().unwrap().render_state, RenderState::default());
 
-    graph.render_state = RenderState { blend: BlendMode::AlphaBlend, cull: CullMode::None, depth_write: false, alpha_cutoff: 0.25 };
+    graph.render_state = RenderState { blend: BlendMode::AlphaBlend, cull: CullMode::None, depth_write: false, alpha_cutoff: 0.25, ..Default::default() };
     let compiled = compile_graph(&graph).unwrap();
     assert!(compiled.source.starts_with("// me-surface-graph v2 "));
     assert_ne!(compiled.program.key(), legacy.program.key());
@@ -555,6 +555,11 @@ fn pbr_advanced_ports_compile_clamp_and_round_trip() {
             clearcoat_roughness: Some("me_clearcoat_roughness"),
             anisotropy: Some("me_anisotropy"),
             subsurface: Some("me_subsurface"),
+            alpha: None,
+            alpha_clip: None,
+            specular: None,
+            anisotropy_rotation: None,
+            subsurface_color: None,
         }
     );
     for line in [
@@ -566,6 +571,6 @@ fn pbr_advanced_ports_compile_clamp_and_round_trip() {
     ] {
         assert!(compiled.source.contains(line), "missing {line} in:\n{}", compiled.source);
     }
-    assert_eq!(Kind::Pbr.inputs().len(), 10);
-    assert!((6..=9).all(|i| !Kind::Pbr.required(i)));
+    assert_eq!(Kind::Pbr.inputs().len(), 16);
+    assert!((6..=15).all(|i| !Kind::Pbr.required(i)));
 }
