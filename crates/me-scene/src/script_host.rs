@@ -27,7 +27,6 @@ mod audio_voice;
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
 mod native_audio;
 mod drag_drop;
-#[cfg(not(target_arch = "wasm32"))]
 mod entity_edits;
 mod physics_2d_queries;
 mod physics_3d;
@@ -118,9 +117,7 @@ impl ScriptHostAdapter for SceneScriptHost {
     fn validate_runtime_reparent(&self, world: &World, target: Entity, parent: Option<Entity>) -> Result<(), &'static str> { entity_edits::validate_reparent(world, target, parent) }
     #[cfg(not(target_arch = "wasm32"))]
     fn reparent_runtime_entity(&self, world: &mut World, target: Entity, parent: Option<Entity>) -> Result<bool, String> { entity_edits::reparent(world, target, parent) }
-    #[cfg(not(target_arch = "wasm32"))]
     fn supports_runtime_component(&self, component: me_script::ScriptRuntimeComponent) -> bool { entity_edits::supports_component(component) }
-    #[cfg(not(target_arch = "wasm32"))]
     fn has_runtime_component(&self, world: &World, target: Entity, component: me_script::ScriptRuntimeComponent) -> bool { entity_edits::has_component(world, target, component) }
     #[cfg(not(target_arch = "wasm32"))]
     fn edit_runtime_component(&self, world: &mut World, target: Entity, component: me_script::ScriptRuntimeComponent, add: bool) -> Result<(), String> {

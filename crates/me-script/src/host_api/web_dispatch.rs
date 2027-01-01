@@ -136,6 +136,19 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         if super::runtime_entities::handles(&op) && super::runtime_entities::is_write(&op) {
             return object([("ok", false.into()), ("reason", JsValue::from_str("UnsupportedHost"))]);
         }
+        if op == "hasComponent" {
+            let Some(kind) = value.as_string().and_then(|name| crate::ScriptRuntimeComponent::parse(&name)) else {
+                return Err(range_error("UnsupportedComponent"));
+            };
+            if target.is_object() {
+                let owner = get(&target, "__meWorld")?;
+                if !owner.is_undefined() && !owner.as_string().is_some_and(|tag| snapshot.matches_world(&tag)) {
+                    return Ok(false.into());
+                }
+            }
+            let entity = parse_entity(&target, entity).ok().flatten();
+            return Ok(entity.is_some_and(|e| raycast_scope.read(|w, a| a.is_runtime_scene_entity(w, e) && a.supports_runtime_component(kind) && a.has_runtime_component(w, e, kind)).unwrap_or(false)).into());
+        }
         if op == "findEntitiesWithTag" { return Ok(js_sys::Array::new().into()); }
         if super::runtime_entities::handles(&op) { return Ok(JsValue::NULL); }
         if op == "audio.playOneShot2D" {

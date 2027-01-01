@@ -6,23 +6,23 @@ use me_script::{LoadedScriptModule, ScriptComponents, ScriptError, ScriptFieldEn
     ScriptSourceLoader, begin_play_session, call_canvas_entity_click, end_play_session, sync_play_session};
 use std::{path::Path, sync::Arc};
 
-struct Source(&'static str);
+struct Source(String);
 
 impl ScriptSourceLoader for Source {
     fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
-        Ok(LoadedScriptModule { module_specifier: path.into(), executable_js: self.0.into(), source_map_v3: None, content_blake3: [1; 32] })
+        Ok(LoadedScriptModule { module_specifier: path.into(), executable_js: self.0.clone(), source_map_v3: None, content_blake3: [1; 32] })
     }
 }
 
 fn slot() -> ScriptSlot { ScriptSlot { slot_id: 1, script_path: "assets/EntityEdits.js".into(), ..Default::default() } }
 
-fn script_app(source: &'static str) -> (App, Entity) {
+fn script_app(source: impl Into<String>) -> (App, Entity) {
     let mut app = App::new();
     app.add_plugin(ScriptPlugin);
     let script = ScriptComponents::from_slots(vec![slot()], 2);
     let actor = app.world.spawn((SceneName("Actor".into()), LocalTransform::IDENTITY, WorldTransform::IDENTITY, script)).id();
     let mut options = ScriptSessionOptions::editor(Path::new(env!("CARGO_MANIFEST_DIR")), None).with_adapter(SceneScriptHost);
-    options.loader = Some(Arc::new(Source(source)));
+    options.loader = Some(Arc::new(Source(source.into())));
     begin_play_session(&mut app.world, options).unwrap();
     (app, actor)
 }
@@ -126,4 +126,100 @@ fn runtime_entity_clone_rebinds_fields_and_preserves_scene_ownership() {
     assert_eq!(world.get::<LocalTransform>(clone_child).unwrap().translation, [1.0, 0.0, 0.0]);
     assert!(reparent(&mut world, clone_child, None).unwrap());
     assert_eq!(world.get::<LocalTransform>(clone_child).unwrap().translation, [1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn runtime_entity_supports_all_18_controlled_components_and_has_component() {
+    let all = ScriptRuntimeComponent::ALL;
+    assert_eq!(all.len(), 18);
+    let mut world = World::new();
+    let entity = create(&mut world, None, None, ScriptEntityCreate { name: "All".into(), tag: String::new() }).unwrap();
+    for &kind in &all {
+        assert_eq!(ScriptRuntimeComponent::parse(kind.as_str()), Some(kind));
+        assert!(!has_component(&world, entity, kind));
+        if supports_component(kind) {
+            edit_component(&mut world, entity, kind, true).unwrap();
+            assert!(has_component(&world, entity, kind), "missing after add: {kind:?}");
+            // Idempotent re-add
+            edit_component(&mut world, entity, kind, true).unwrap();
+            assert!(has_component(&world, entity, kind));
+            edit_component(&mut world, entity, kind, false).unwrap();
+            assert!(!has_component(&world, entity, kind), "present after remove: {kind:?}");
+            // Idempotent re-remove
+            edit_component(&mut world, entity, kind, false).unwrap();
+        } else {
+            assert_eq!(edit_component(&mut world, entity, kind, true), Err("UnsupportedComponent".into()));
+        }
+    }
+
+    let js_list = |items: &[&str]| items.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(", ");
+    let supported: Vec<&str> = all.iter().copied().filter(|&k| supports_component(k)).map(|k| k.as_str()).collect();
+    let unsupported: Vec<&str> = all.iter().copied().filter(|&k| !supports_component(k)).map(|k| k.as_str()).collect();
+    let js_source = format!(r#"
+        const check = (cond, msg) => {{ if (!cond) throw Error(msg); }};
+        const supported = [{supported}];
+        const unsupported = [{unsupported}];
+        let pending;
+        export default {{ onCanvasClick(ctx, count) {{
+            if (count === 1) {{
+                for (const name of supported) {{
+                    check(ctx.hasComponent(name) === false, 'expected absent ' + name);
+                    check(ME.hasComponent(ctx.entity, name) === false, 'ME expected absent ' + name);
+                    check(ctx.addComponent(ctx.entity, name).ok, 'add failed ' + name);
+                    check(ctx.hasComponent(name) === false, 'live snapshot must stay isolated for ' + name);
+                }}
+                for (const name of unsupported) {{
+                    check(ctx.hasComponent(name) === false, 'expected absent unsupported ' + name);
+                    check(ME.hasComponent(ctx.entity, name) === false, 'ME expected absent unsupported ' + name);
+                    check(ctx.addComponent(ctx.entity, name).reason === 'UnsupportedComponent', 'expected UnsupportedComponent for ' + name);
+                    check(ctx.hasComponent(name) === false, 'unsupported must stay absent ' + name);
+                }}
+                pending = ctx.createEntity({{ name: 'Tmp' }});
+                check(ctx.hasComponent(pending.pending, 'PointLight') === false, 'pending initially absent');
+                check(ctx.addComponent(pending.pending, 'PointLight').ok, 'pending add');
+                check(ctx.hasComponent(pending.pending, 'PointLight') === true, 'pending staged add visible');
+                check(ctx.removeComponent(pending.pending, 'PointLight').ok, 'pending remove');
+                check(ctx.hasComponent(pending.pending, 'PointLight') === false, 'pending staged remove visible');
+                check(ctx.addComponent(pending.pending, 'MeshRenderer').ok, 'pending add mesh');
+                let threwRange = false;
+                try {{ ctx.hasComponent('NoSuchComponent'); }} catch (e) {{ threwRange = e instanceof RangeError; }}
+                check(threwRange, 'unknown component name must throw RangeError');
+                check(ctx.addComponent(ctx.entity, 'NoSuchComponent').reason === 'UnsupportedComponent', 'bad add');
+                check(ctx.removeComponent(ctx.entity, 'NoSuchComponent').reason === 'UnsupportedComponent', 'bad remove');
+            }} else if (count === 2) {{
+                const tmp = ctx.getEntityCreateResult(pending.requestId).entity;
+                check(ctx.hasComponent(tmp, 'MeshRenderer') === true, 'committed pending mesh');
+                check(ctx.hasComponent(tmp, 'PointLight') === false, 'removed pending light');
+                for (const name of supported) {{
+                    check(ctx.hasComponent(name) === true, 'expected attached ' + name);
+                    check(ME.hasComponent(name) === true, 'ME 1-arg expected attached ' + name);
+                    check(ctx.removeComponent(ctx.entity, name).ok, 'remove failed ' + name);
+                }}
+                for (const name of unsupported) {{
+                    check(ctx.hasComponent(name) === false, 'expected absent unsupported step 2 ' + name);
+                    check(ME.hasComponent(name) === false, 'ME expected absent unsupported step 2 ' + name);
+                    check(ctx.removeComponent(ctx.entity, name).reason === 'UnsupportedComponent', 'expected UnsupportedComponent remove ' + name);
+                }}
+            }} else if (count === 3) {{
+                for (const name of supported.concat(unsupported)) check(ctx.hasComponent(name) === false, 'expected removed ' + name);
+                check(ctx.addComponent(ctx.entity, 'PointLight').ok, 'stage rollback add');
+                throw Error('rollback components');
+            }}
+        }}}};
+    "#, supported = js_list(&supported), unsupported = js_list(&unsupported));
+    let (mut app, actor) = script_app(js_source);
+    let w = &mut app.world;
+    let logs1 = click(w, actor, 1);
+    assert!(logs1.iter().all(|l| l.fault_kind.is_none()), "step 1: {logs1:?}");
+    for &kind in &all {
+        if supports_component(kind) { assert!(has_component(w, actor, kind), "step 1 missing {kind:?}"); }
+        else { assert!(!has_component(w, actor, kind), "step 1 unexpected unsupported {kind:?}"); }
+    }
+    let logs2 = click(w, actor, 2);
+    assert!(logs2.iter().all(|l| l.fault_kind.is_none()), "step 2: {logs2:?}");
+    for &kind in &all { assert!(!has_component(w, actor, kind), "step 2 still has {kind:?}"); }
+    let logs3 = click(w, actor, 3);
+    assert!(logs3.iter().any(|l| l.fault_kind.is_some() && l.message.contains("rollback components")), "step 3: {logs3:?}");
+    assert!(!has_component(w, actor, ScriptRuntimeComponent::PointLight));
+    end_play_session(w);
 }

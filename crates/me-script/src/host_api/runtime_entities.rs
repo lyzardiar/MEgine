@@ -9,16 +9,53 @@ pub struct ScriptEntityCreate {
     pub tag: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ScriptRuntimeComponent { SpriteRenderer, AudioSource, NavAgent3D, Rigidbody2D, Rigidbody3D }
+macro_rules! runtime_components {
+    ($($variant:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum ScriptRuntimeComponent { $($variant,)+ }
+
+        impl ScriptRuntimeComponent {
+            pub const ALL: [Self; 18] = [$(Self::$variant,)+];
+
+            pub fn as_str(self) -> &'static str {
+                match self { $(Self::$variant => stringify!($variant),)+ }
+            }
+
+            pub fn parse(name: &str) -> Option<Self> {
+                match name { $(stringify!($variant) => Some(Self::$variant),)+ _ => None }
+            }
+        }
+    };
+}
+
+runtime_components!(
+    SpriteRenderer,
+    AudioSource,
+    NavAgent3D,
+    Rigidbody2D,
+    Rigidbody3D,
+    Collider2D,
+    Collider3D,
+    MeshRenderer,
+    DirectionalLight,
+    PointLight,
+    SpotLight,
+    Light2D,
+    Camera3D,
+    PostProcessVolume3D,
+    RectTransform,
+    UiImage,
+    UiText,
+    UiButton,
+);
 
 pub(super) fn handles(op: &str) -> bool {
     matches!(op, "instantiatePrefab" | "getPrefabSpawnResult" | "destroyEntity" | "createEntity" | "cloneEntity" | "getEntityCreateResult"
-        | "setEntityParent" | "addComponent" | "removeComponent" | "findEntityWithTag" | "findEntitiesWithTag")
+        | "setEntityParent" | "addComponent" | "removeComponent" | "hasComponent" | "findEntityWithTag" | "findEntitiesWithTag")
 }
 
 pub(super) fn is_write(op: &str) -> bool {
-    !matches!(op, "getPrefabSpawnResult" | "getEntityCreateResult" | "findEntityWithTag" | "findEntitiesWithTag")
+    !matches!(op, "getPrefabSpawnResult" | "getEntityCreateResult" | "hasComponent" | "findEntityWithTag" | "findEntitiesWithTag")
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -27,7 +64,7 @@ mod native {
     use crate::host_api::{Invocation, StagedOp, entity_object};
     use crate::physics_3d::{RaycastScope, SCRIPT_ENTITY_WORLD};
     use me_ecs::{HierarchyOrder, ParentEntity, Resource};
-    use rquickjs::{Array, Ctx, Object, Value, object::Property};
+    use rquickjs::{Array, Ctx, Exception, IntoJs, Object, Value, object::Property};
     use std::{cell::RefCell, collections::{HashMap, HashSet, VecDeque}, sync::atomic::{AtomicU32, Ordering}};
 
     const MAX_OPERATIONS: usize = 1024;
@@ -131,6 +168,7 @@ mod native {
                 }
             };
         }
+        if op == "hasComponent" { return has_component(ctx, current, scope, a, b, caller); }
         if matches!(op, "findEntityWithTag" | "findEntitiesWithTag") { return find_tag(ctx, current, scope, op, a); }
         let command = match parse_request(ctx, op, a, b, caller) { Ok(command) => command, Err(reason) => return failure(ctx, reason) };
         let mut active = current.borrow_mut();
@@ -214,6 +252,80 @@ mod native {
         LAST_REQUEST.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)).map(|id| id + 1).map_err(|_| "RequestLimit")
     }
 
+    fn resolve_pending_component(
+        world: &World,
+        adapter: &dyn crate::ScriptHostAdapter,
+        commands: &[&RuntimeEntityCommand],
+        target: RuntimeEntityTarget,
+        component: ScriptRuntimeComponent,
+        depth: usize,
+    ) -> bool {
+        if depth >= 64 { return false; }
+        for (idx, cmd) in commands.iter().enumerate().rev() {
+            match cmd {
+                RuntimeEntityCommand::Component(other, kind, add) if *other == target && *kind == component => return *add,
+                RuntimeEntityCommand::Clone(id, source, ..) if RuntimeEntityTarget::Pending(*id) == target => {
+                    return resolve_pending_component(world, adapter, &commands[..idx], *source, component, depth + 1);
+                }
+                RuntimeEntityCommand::Create(id, ..) if RuntimeEntityTarget::Pending(*id) == target => return false,
+                _ => {}
+            }
+        }
+        match target.resolve(world, adapter) {
+            Some(entity) => adapter.has_runtime_component(world, entity, component),
+            None => false,
+        }
+    }
+
+    fn pending_or_ancestor_destroyed(world: &World, commands: &[&RuntimeEntityCommand], target: RuntimeEntityTarget) -> bool {
+        let parents: HashMap<_, _> = commands.iter().filter_map(|cmd| cmd.parent_change()).collect();
+        let mut cursor = Some(target);
+        let mut steps = 0usize;
+        while let Some(node) = cursor {
+            if steps >= 256 { break; }
+            if commands.iter().any(|cmd| matches!(cmd, RuntimeEntityCommand::Destroy(other) if *other == node)) {
+                return true;
+            }
+            cursor = parents.get(&node).copied().unwrap_or_else(|| match node {
+                RuntimeEntityTarget::Live(entity) => world.get::<ParentEntity>(entity).map(|parent| RuntimeEntityTarget::Live(parent.0)),
+                RuntimeEntityTarget::Pending(_) => None,
+            });
+            steps += 1;
+        }
+        false
+    }
+
+    fn has_component<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, scope: &RaycastScope, a: Value<'js>, b: Option<Value<'js>>, caller: Option<Entity>) -> rquickjs::Result<Value<'js>> {
+        if current.borrow().as_ref().expect("active script invocation").reload.is_some() {
+            return Err(Exception::throw_type(ctx, "UnavailableDuringReload"));
+        }
+        let component_name = b.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+        let Some(component) = bounded_string(&component_name, 32).and_then(|name| ScriptRuntimeComponent::parse(&name)) else {
+            return Err(Exception::throw_range(ctx, "UnsupportedComponent"));
+        };
+        let active = current.borrow();
+        let invocation = active.as_ref().expect("active script invocation");
+        let Ok(Some(target)) = target(ctx, a, caller) else {
+            return false.into_js(ctx);
+        };
+        let found = scope.read(|world, adapter| {
+            if !adapter.supports_runtime_component(component) { return false; }
+            match target.resolve(world, adapter) {
+                Some(entity) => adapter.has_runtime_component(world, entity, component),
+                None => {
+                    let RuntimeEntityTarget::Pending(id) = target else { return false; };
+                    let Some(queue) = world.get_resource::<RuntimeEntityQueue>() else { return false; };
+                    let commands: Vec<_> = queued_and_staged(queue, &invocation.ops).collect();
+                    if !commands.iter().any(|cmd| cmd.creates(id)) || pending_or_ancestor_destroyed(world, &commands, target) {
+                        return false;
+                    }
+                    resolve_pending_component(world, adapter, &commands, target, component, 0)
+                }
+            }
+        }).unwrap_or(false);
+        found.into_js(ctx)
+    }
+
     fn find_tag<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, scope: &RaycastScope, op: &str, tag: Value<'js>) -> rquickjs::Result<Value<'js>> {
         let all = op == "findEntitiesWithTag";
         let matches: Vec<Entity> = tag.as_string().and_then(|tag| tag.to_string().ok()).and_then(|tag| scope.read(|world, adapter| {
@@ -249,7 +361,6 @@ mod native {
     }
 
     fn parse_request<'js>(ctx: &Ctx<'js>, op: &str, a: Value<'js>, b: Option<Value<'js>>, caller: Option<Entity>) -> Result<Request, &'static str> {
-        use ScriptRuntimeComponent::*;
         let target_only = |value| target(ctx, value, caller).and_then(|target| target.ok_or("InvalidTarget"));
         let value = |value: Option<Value<'js>>| value.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
         match op {
@@ -273,14 +384,7 @@ mod native {
                 Ok(Request::Reparent(target_only(a)?, target(ctx, parent, None).map_err(|_| "InvalidParent")?))
             }
             "addComponent" | "removeComponent" => {
-                let component = match bounded_string(&value(b), 32).as_deref() {
-                    Some("SpriteRenderer") => SpriteRenderer,
-                    Some("AudioSource") => AudioSource,
-                    Some("NavAgent3D") => NavAgent3D,
-                    Some("Rigidbody2D") => Rigidbody2D,
-                    Some("Rigidbody3D") => Rigidbody3D,
-                    _ => return Err("UnsupportedComponent"),
-                };
+                let component = bounded_string(&value(b), 32).and_then(|name| ScriptRuntimeComponent::parse(&name)).ok_or("UnsupportedComponent")?;
                 Ok(Request::Component(target_only(a)?, component, op == "addComponent"))
             }
             _ => unreachable!("runtime entity operation"),
@@ -345,3 +449,117 @@ mod native {
 pub(crate) use native::{RuntimeEntityCommand, RuntimeEntityQueue, RuntimeEntityTarget};
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use native::{dispatch, pending_destruction};
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::host_api::{HostBridge, entity_object};
+
+    struct StubAdapter;
+    impl crate::ScriptHostAdapter for StubAdapter {
+        fn is_runtime_scene_entity(&self, _: &World, _: Entity) -> bool { true }
+        fn supports_runtime_entity_edits(&self) -> bool { true }
+        fn supports_runtime_component(&self, kind: ScriptRuntimeComponent) -> bool { kind != ScriptRuntimeComponent::NavAgent3D }
+        fn has_runtime_component(&self, _: &World, _: Entity, kind: ScriptRuntimeComponent) -> bool { kind == ScriptRuntimeComponent::PointLight }
+    }
+
+    #[test]
+    fn pending_has_component_inherits_clone_and_respects_ancestor_destroy() {
+        let mut world = World::new();
+        world.insert_resource(RuntimeEntityQueue::default());
+        let live_parent = world.spawn_empty().id();
+        let live_child = world.spawn(me_ecs::ParentEntity(live_parent)).id();
+        let adapter = StubAdapter;
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+
+        let mut host = HostBridge::default();
+        host.begin(&mut world, &adapter, Some(live_child));
+        host.raycast_scope.run(&world, &adapter, || context.with(|ctx| {
+            let _bridge = host.install(&ctx).unwrap();
+            ctx.globals().set("liveParent", entity_object(&ctx, live_parent).unwrap()).unwrap();
+            ctx.globals().set("liveChild", entity_object(&ctx, live_child).unwrap()).unwrap();
+            assert!(ctx.eval::<bool, _>(r#"
+                // Clone from live entity inherits PointLight from world
+                const fromLive = ME.cloneEntity(liveChild);
+                const liveInherited = ME.hasComponent(fromLive.pending, 'PointLight') === true
+                    && ME.hasComponent(fromLive.pending, 'MeshRenderer') === false;
+
+                // Clone from pending entity inherits staged component before subsequent removal
+                const src = ME.createEntity({ name: 'Src' });
+                ME.addComponent(src.pending, 'MeshRenderer');
+                const copy1 = ME.cloneEntity(src.pending);
+                ME.removeComponent(src.pending, 'MeshRenderer');
+                const copy2 = ME.cloneEntity(copy1.pending);
+                ME.addComponent(copy1.pending, 'UiText');
+                const pendingInherited = ME.hasComponent(src.pending, 'MeshRenderer') === false
+                    && ME.hasComponent(copy1.pending, 'MeshRenderer') === true
+                    && ME.hasComponent(copy2.pending, 'MeshRenderer') === true
+                    && ME.hasComponent(copy2.pending, 'UiText') === false;
+
+                // Destroying pending parent invalidates child pending hasComponent
+                const p = ME.createEntity({ name: 'P' });
+                const c = ME.createEntity({ name: 'C', parent: p.pending });
+                ME.addComponent(c.pending, 'MeshRenderer');
+                const beforeDestroy = ME.hasComponent(c.pending, 'MeshRenderer') === true;
+                ME.destroyEntity(p.pending);
+                const afterDestroy = ME.hasComponent(c.pending, 'MeshRenderer') === false;
+
+                // Destroying live ancestor of pending child invalidates pending hasComponent
+                const underLive = ME.createEntity({ name: 'UnderLive', parent: liveChild });
+                ME.addComponent(underLive.pending, 'MeshRenderer');
+                const beforeLiveDestroy = ME.hasComponent(underLive.pending, 'MeshRenderer') === true;
+                ME.destroyEntity(liveParent);
+                const afterLiveDestroy = ME.hasComponent(underLive.pending, 'MeshRenderer') === false;
+
+                liveInherited && pendingInherited && beforeDestroy && afterDestroy && beforeLiveDestroy && afterLiveDestroy
+            "#).unwrap());
+        }));
+        host.finish();
+    }
+
+    #[test]
+    fn controlled_components_round_trip_and_has_component_respects_read_only_and_reload() {
+        assert_eq!(ScriptRuntimeComponent::ALL.len(), 18);
+        for &kind in &ScriptRuntimeComponent::ALL {
+            assert_eq!(ScriptRuntimeComponent::parse(kind.as_str()), Some(kind));
+        }
+        assert!(handles("hasComponent") && !is_write("hasComponent"));
+
+        let mut world = World::new();
+        world.insert_resource(RuntimeEntityQueue::default());
+        let entity = world.spawn_empty().id();
+        let adapter = StubAdapter;
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+
+        let mut host = HostBridge::default();
+        host.read_only.set(true);
+        host.begin(&mut world, &adapter, Some(entity));
+        host.raycast_scope.run(&world, &adapter, || context.with(|ctx| {
+            let _bridge = host.install(&ctx).unwrap();
+            ctx.globals().set("target", entity_object(&ctx, entity).unwrap()).unwrap();
+            assert!(ctx.eval::<bool, _>(r#"
+                ME.hasComponent('PointLight') === true &&
+                ME.hasComponent(target, 'PointLight') === true &&
+                ME.hasComponent('NavAgent3D') === false &&
+                ME.hasComponent(null, 'PointLight') === false &&
+                ME.hasComponent('MeshRenderer') === false &&
+                (() => { try { ME.hasComponent('Bogus'); return false; } catch (e) { return e instanceof RangeError; } })()
+            "#).unwrap());
+        }));
+        host.finish();
+
+        host.read_only.set(false);
+        host.begin(&mut world, &adapter, Some(entity));
+        host.current.borrow_mut().as_mut().unwrap().reload = Some(crate::host_api::reload::ReloadAccess::Retirement);
+        host.raycast_scope.run(&world, &adapter, || context.with(|ctx| {
+            assert!(ctx.eval::<bool, _>(r#"
+                (() => { try { ME.hasComponent('PointLight'); return false; } catch (e) { return e.message.includes('UnavailableDuringReload'); } })() &&
+                (() => { try { ME.hasComponent('Bogus'); return false; } catch (e) { return !(e instanceof RangeError) && e.message.includes('UnavailableDuringReload'); } })()
+            "#).unwrap());
+        }));
+        assert!(host.current.borrow().as_ref().unwrap().invalid().is_some());
+        host.finish();
+    }
+}

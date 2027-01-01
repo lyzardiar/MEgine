@@ -541,6 +541,9 @@
             setEntityParent: (target, parent) => freeze(call(token, "setEntityParent", runtimeTarget(target), runtimeTarget(parent))),
             addComponent: (target, kind) => freeze(call(token, "addComponent", runtimeTarget(target), kind)),
             removeComponent: (target, kind) => freeze(call(token, "removeComponent", runtimeTarget(target), kind)),
+            hasComponent: (...args) => args.length === 1
+                ? call(token, "hasComponent", entity, args[0])
+                : call(token, "hasComponent", runtimeTarget(args[0]), args[1]),
             findEntityWithTag(tag) {
                 const result = call(token, "findEntityWithTag", tag);
                 return result === null ? null : freeze(result);

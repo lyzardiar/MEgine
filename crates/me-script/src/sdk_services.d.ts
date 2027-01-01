@@ -71,7 +71,11 @@ export interface ScriptEntityCloneOptions { readonly name?: string; readonly par
 export interface ScriptEntityCreateOptions extends ScriptEntityCloneOptions { readonly tag?: string; }
 export type ScriptEntityCreateRequest = { readonly ok: true; readonly requestId: number; readonly pending: ScriptPendingEntity } | Extract<ScriptEntityCommandResult, { readonly ok: false }>;
 export type ScriptEntityCreateResult = ScriptPrefabSpawnResult;
-export type ScriptRuntimeComponent = "SpriteRenderer" | "AudioSource" | "NavAgent3D" | "Rigidbody2D" | "Rigidbody3D";
+export type ScriptRuntimeComponent =
+  | "SpriteRenderer" | "AudioSource" | "NavAgent3D" | "Rigidbody2D" | "Rigidbody3D"
+  | "Collider2D" | "Collider3D" | "MeshRenderer" | "DirectionalLight" | "PointLight"
+  | "SpotLight" | "Light2D" | "Camera3D" | "PostProcessVolume3D"
+  | "RectTransform" | "UiImage" | "UiText" | "UiButton";
 
 export type AnimationEventParam = number | boolean | string | undefined;
 export interface AnimationEventContext {

@@ -1,21 +1,30 @@
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{SceneName, SceneTag, format::authored_scene_entity, record_keys::{assign_document_ids, record_id}, scene_switch::{self, SceneInstance}};
-use me_ecs::{Entity, LocalTransform, ParentEntity, SceneActive, SceneLayer, SceneStatic, SiblingIndex, SiblingOrdinal, With, World, WorldTransform};
-use me_script::{ScriptEntityCreate, ScriptRuntimeComponent};
+#[cfg(not(target_arch = "wasm32"))]
+use me_ecs::{LocalTransform, ParentEntity, SceneActive, SceneLayer, SceneStatic, SiblingIndex, SiblingOrdinal, With, WorldTransform};
+use me_ecs::{Entity, World};
+#[cfg(not(target_arch = "wasm32"))]
+use me_script::ScriptEntityCreate;
+use me_script::ScriptRuntimeComponent;
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashSet;
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn owner(world: &World, entity: Option<Entity>) -> Option<u64> {
     entity.and_then(|entity| world.get::<SceneInstance>(entity)).map(|instance| instance.generation).or_else(|| scene_switch::main_generation(world))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn append_sibling(world: &mut World, parent: Option<Entity>) -> u32 {
     world.query_filtered::<(Option<&ParentEntity>, Option<&SiblingIndex>), With<LocalTransform>>().iter(world)
         .filter_map(|(link, index)| (link.map(|link| link.0) == parent).then_some(index.map_or(0, |index| index.0)))
         .max().map_or(0, |index| index.saturating_add(1))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn check_parent(world: &World, parent: Option<Entity>, generation: Option<u64>) -> Result<(), &'static str> {
     let Some(parent) = parent else { return Ok(()); };
     if !authored_scene_entity(world, parent) { return Err("ParentMissing"); }
@@ -23,6 +32,7 @@ fn check_parent(world: &World, parent: Option<Entity>, generation: Option<u64>) 
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn mark_owner(world: &mut World, entities: &[Entity], generation: Option<u64>) {
     assign_document_ids(world);
     if let Some(generation) = generation {
@@ -33,6 +43,7 @@ fn mark_owner(world: &mut World, entities: &[Entity], generation: Option<u64>) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn create(world: &mut World, generation: Option<u64>, parent: Option<Entity>, options: ScriptEntityCreate) -> Result<Entity, String> {
     check_parent(world, parent, generation)?;
     let sibling = append_sibling(world, parent);
@@ -44,6 +55,7 @@ pub(super) fn create(world: &mut World, generation: Option<u64>, parent: Option<
     Ok(entity)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn clone_subtree(world: &mut World, generation: Option<u64>, source: Entity, parent: Option<Entity>, name: Option<String>) -> Result<Entity, String> {
     check_parent(world, parent, generation)?;
     let subtree = crate::capture_scene_subtree(world, source).ok_or("TargetMissing")?;
@@ -55,6 +67,7 @@ pub(super) fn clone_subtree(world: &mut World, generation: Option<u64>, source: 
     Ok(root)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn validate_reparent(world: &World, target: Entity, parent: Option<Entity>) -> Result<(), &'static str> {
     if !authored_scene_entity(world, target) { return Err("TargetMissing"); }
     check_parent(world, parent, owner(world, Some(target)))?;
@@ -67,6 +80,7 @@ pub(super) fn validate_reparent(world: &World, target: Entity, parent: Option<En
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn reparent(world: &mut World, target: Entity, parent: Option<Entity>) -> Result<bool, String> {
     validate_reparent(world, target, parent)?;
     if world.get::<ParentEntity>(target).map(|link| link.0) == parent { return Ok(false); }
@@ -80,7 +94,8 @@ pub(super) fn reparent(world: &mut World, target: Entity, parent: Option<Entity>
 pub(super) fn supports_component(component: ScriptRuntimeComponent) -> bool {
     match component {
         ScriptRuntimeComponent::NavAgent3D => cfg!(feature = "navigation"),
-        ScriptRuntimeComponent::Rigidbody3D => cfg!(feature = "physics-3d"),
+        ScriptRuntimeComponent::Rigidbody2D | ScriptRuntimeComponent::Collider2D => cfg!(feature = "physics-2d"),
+        ScriptRuntimeComponent::Rigidbody3D | ScriptRuntimeComponent::Collider3D => cfg!(feature = "physics-3d"),
         _ => true,
     }
 }
@@ -93,9 +108,23 @@ pub(super) fn has_component(world: &World, target: Entity, component: ScriptRunt
         NavAgent3D => world.get::<crate::NavAgent3D>(target).is_some(),
         Rigidbody2D => world.get::<me_physics::RigidBody2D>(target).is_some(),
         Rigidbody3D => world.get::<me_physics::RigidBody3D>(target).is_some(),
+        Collider2D => world.get::<me_physics::Collider2D>(target).is_some(),
+        Collider3D => world.get::<me_physics::Collider3D>(target).is_some(),
+        MeshRenderer => world.get::<me_render::MeshRenderer>(target).is_some(),
+        DirectionalLight => world.get::<me_render::DirectionalLight>(target).is_some(),
+        PointLight => world.get::<me_render::PointLight>(target).is_some(),
+        SpotLight => world.get::<me_render::SpotLight>(target).is_some(),
+        Light2D => world.get::<me_render::Light2D>(target).is_some(),
+        Camera3D => world.get::<me_render::Camera3D>(target).is_some(),
+        PostProcessVolume3D => world.get::<me_render::PostProcessVolume3D>(target).is_some(),
+        RectTransform => world.get::<crate::RectTransform>(target).is_some(),
+        UiImage => world.get::<crate::UiImage>(target).is_some(),
+        UiText => world.get::<crate::UiText>(target).is_some(),
+        UiButton => world.get::<crate::UiButton>(target).is_some(),
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn edit_component(world: &mut World, target: Entity, component: ScriptRuntimeComponent, add: bool) -> Result<(), String> {
     use ScriptRuntimeComponent::*;
     if !authored_scene_entity(world, target) { return Err("TargetMissing".into()); }
@@ -117,6 +146,19 @@ pub(super) fn edit_component(world: &mut World, target: Entity, component: Scrip
         }
         Rigidbody2D => edit!(me_physics::RigidBody2D),
         Rigidbody3D => edit!(me_physics::RigidBody3D),
+        Collider2D => edit!(me_physics::Collider2D),
+        Collider3D => edit!(me_physics::Collider3D),
+        MeshRenderer => edit!(me_render::MeshRenderer),
+        DirectionalLight => edit!(me_render::DirectionalLight),
+        PointLight => edit!(me_render::PointLight),
+        SpotLight => edit!(me_render::SpotLight),
+        Light2D => edit!(me_render::Light2D),
+        Camera3D => edit!(me_render::Camera3D),
+        PostProcessVolume3D => edit!(me_render::PostProcessVolume3D),
+        RectTransform => edit!(crate::RectTransform),
+        UiImage => edit!(crate::UiImage),
+        UiText => edit!(crate::UiText),
+        UiButton => edit!(crate::UiButton),
     }
     Ok(())
 }
