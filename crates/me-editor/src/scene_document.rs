@@ -404,6 +404,7 @@ impl EditorState {
         if !self.scene_dirty {
             self.scene_document.scene_savepoint = savepoint::Savepoint::loaded(app);
         }
+        crate::unified_history::restore_persistent_history_if_enabled(self, app);
         timer.mark("document_savepoint");
     }
 
@@ -490,6 +491,8 @@ impl EditorState {
         self.composite_scene = Default::default();
         self.close_frame_debugger(Some("Scene changed"));
         app.world.insert_resource(TransactionLog::default());
+        crate::unified_history::clear_for_scene_switch(app);
+        self.project_selection.batch.sync_top(app);
         self.release_game_input();
         app.world.insert_resource(me_ui_bridge::CanvasRuntime::default());
         let defer_mask_warnings = self.game_input.pending_mask_checks.is_some();

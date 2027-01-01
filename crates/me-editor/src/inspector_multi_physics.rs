@@ -47,7 +47,7 @@ impl Form<'_> {
             let shape = header::common(state, app, |a, e| match a.world.get::<Collider2D>(e).unwrap().shape {
                 ColliderShape2D::Cuboid { .. } => "Box", ColliderShape2D::Ball { .. } => "Circle",
                 ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. } => "Capsule",
-                ColliderShape2D::Polygon { .. } => "Polygon", ColliderShape2D::Edge { .. } => "Edge",
+                ColliderShape2D::Polygon { .. } | ColliderShape2D::MultiPolygon { .. } => "Polygon", ColliderShape2D::Edge { .. } => "Edge",
             });
             form.picker(tree, "P2Shape", "Shape", shape, OpenMenu::CanvasPicker);
             if shape == Some("Capsule") {

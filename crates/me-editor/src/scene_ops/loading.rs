@@ -113,6 +113,7 @@ impl EditorState {
         self.active_scene_name = loaded.title.clone();
         self.active_scene_path = None;
         self.scene_dirty = false;
+        crate::unified_history::restore_persistent_history_if_enabled(self, app);
         // Keep the root `assets` directory mounted whenever it already encloses the loaded scene;
         // only re-root if opening an external folder outside `assets/`.
         let browse_assets = self.project_root.canonicalize().ok()

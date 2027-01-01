@@ -32,9 +32,37 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
         },
         _ => None,
     };
-    let samples = sample_spline_segments_2d(points, shape.spline_detail_tolerance);
     let contour_ok = matches!(error, None | Some(SplineShapeError::SelfIntersecting { .. }));
-    if contour_ok && let Ok(samples) = samples {
+    if !shape.is_closed && contour_ok && points.len() >= 2 {
+        let crossing = match error {
+            Some(SplineShapeError::SelfIntersecting { first_segment, second_segment }) => Some((first_segment, second_segment)),
+            _ => None,
+        };
+        for seg_idx in 0..points.len() - 1 {
+            let (color, thickness, name) = match crossing {
+                Some((a, b)) if seg_idx == a || seg_idx == b => (pk::ERR, 2.5, "scene_view::sprite_shape_stroke::crossing"),
+                Some(_) => (DIM_CONFLICT, 1.5, "scene_view::sprite_shape_stroke::dim"),
+                None => (CENTER_LINE, 1.5, STROKE_PREFIX),
+            };
+            let curve = spline_segment_2d(&points[seg_idx], &points[seg_idx + 1]);
+            let [c0, c1, c2, c3] = curve.control_points;
+            let eval = |t: f64| {
+                let u = 1.0 - t;
+                c0 * (u * u * u) + c1 * (3.0 * u * u * t) + c2 * (3.0 * u * t * t) + c3 * (t * t * t)
+            };
+            let steps = if curve.is_linear { 1usize } else { 12usize };
+            let mut phase = 0.0;
+            for step in 0..steps {
+                let t0 = step as f64 / steps as f64;
+                let t1 = (step + 1) as f64 / steps as f64;
+                let line = [eval(t0), eval(t1)].map(|p| project(p.as_vec2()));
+                let pattern = crossing.map(|_| [6.0, 6.0]);
+                phased_stroke_segment(guide.tree, guide.parent, viewport, line, color, thickness, pattern, phase, name);
+                let length = line[0].distance(line[1]);
+                if length.is_finite() { phase = (phase + length) % 12.0; }
+            }
+        }
+    } else if contour_ok && let Ok(samples) = sample_spline_segments_2d(points, shape.spline_detail_tolerance) {
         let crossing = match error {
             Some(SplineShapeError::SelfIntersecting { first_segment, second_segment }) => Some((first_segment, second_segment)),
             _ => None,
@@ -63,7 +91,8 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
             }
         }
     } else {
-        for i in 0..points.len() {
+        let seg_count = if shape.is_closed { points.len() } else { points.len().saturating_sub(1) };
+        for i in 0..seg_count {
             let line = [points[i].position, points[(i + 1) % points.len()].position].map(|point| project(Vec2::from_array(point)));
             guide.line(line, pk::ERR, 2.0, true, "scene_view::sprite_shape_stroke::invalid");
         }

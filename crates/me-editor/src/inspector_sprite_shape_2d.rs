@@ -1,8 +1,8 @@
 use crate::{insp_widgets as widgets, kit, state::{EditorState, FocusedInput, OpenMenu}, theme_ext::pk};
 use me_app::App;
-use me_base::spline_shape_2d::{SplineShapeError, SplineTangentMode, prepare_spline_shape_2d};
+use me_base::spline_shape_2d::{MIN_OPEN_SPLINE_CONTROL_POINTS, SplineEndCapMode2D, SplineShapeError, SplineTangentMode, prepare_spline_shape_2d};
 use me_ecs::Entity;
-use me_render::{EdgeUvMode, SpriteShape2D};
+use me_render::{EdgeUvMode, SpriteShape2D, SpriteShapeColliderSync};
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 
 #[path = "inspector_sprite_shape_2d/actions.rs"]
@@ -23,6 +23,10 @@ pub(crate) const POINT: &str = "Pick_ShapePoint";
 pub(crate) const LAYER: &str = "ShapeSortingLayerPickBtn";
 pub(crate) const LIGHT: &str = "Pick_ShapeLightMode";
 pub(crate) const UV_MODE: &str = "Pick_ShapeEdgeUvMode";
+pub(crate) const CLOSED: &str = "Chk_ShapeClosed";
+pub(crate) const END_CAP: &str = "Pick_ShapeEndCap";
+pub(crate) const COLLIDER_SYNC: &str = "Pick_ShapeColliderSync";
+pub(crate) const REBUILD_COLLIDER: &str = "Btn_ShapeRebuildCollider";
 
 const NUMBER_WIDTH: f32 = 68.0;
 const AXIS_WIDTH: f32 = 9.0;
@@ -66,6 +70,16 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     form.spline(app, owner, shape, vertices);
     form.channel(state, app, shape, sprites::Slot::Fill);
     form.channel(state, app, shape, sprites::Slot::Edge);
+    form.heading("ShapeColliderSection", "Collider Sync");
+    let sync_label = match shape.collider_sync {
+        SpriteShapeColliderSync::None => "None",
+        SpriteShapeColliderSync::Edge => "Edge",
+        SpriteShapeColliderSync::Polygon => "Polygon",
+    };
+    form.pick(COLLIDER_SYNC, "Collider Sync", sync_label);
+    form.number("Input_ShapeSimplifyTol", "Simplify Tolerance", shape.collider_simplify_tolerance);
+    let rebuild_row = form.row(body, "ShapeRebuildColliderRow");
+    form.button(rebuild_row, REBUILD_COLLIDER, "Rebuild Collider", None, shape.collider_sync != SpriteShapeColliderSync::None, false);
     form.heading("ShapeSortingSection", "Sorting & Lighting");
     form.pick(LAYER, "Sorting Layer", &shape.sorting_layer);
     let row = if label_width + NUMBER_WIDTH + 40.0 + 3.0 * ROW_GAP + REVERT_SPACE > inner_width {
@@ -88,9 +102,22 @@ impl Form<'_> {
         let edit_row = self.row(self.body, "ShapeEditSplineRow");
         self.button(edit_row, EDIT, caption, None, true, editing);
         self.buttons("ShapePresets", &[("Btn_ShapePresetSquare", "Square"), ("Btn_ShapePresetOctagon", "Octagon"), ("Btn_ShapePresetArch", "Arch")]);
+        let closed_row = self.row(self.body, "ShapeClosedRow");
+        self.button(closed_row, CLOSED, if shape.is_closed { "✓ Closed" } else { "□ Closed (Open)" }, None, true, shape.is_closed);
+        if !shape.is_closed {
+            let cap_label = match shape.end_cap_mode {
+                SplineEndCapMode2D::None => "None",
+                SplineEndCapMode2D::Square => "Square",
+                SplineEndCapMode2D::Bevel => "Bevel",
+            };
+            self.pick(END_CAP, "End Cap", cap_label);
+            self.number("Input_ShapeCapLength", "Cap Length", shape.end_cap_length);
+        }
+        let min_points = if shape.is_closed { 3 } else { MIN_OPEN_SPLINE_CONTROL_POINTS };
         let count = shape.control_points.len();
         let (summary, color) = match (self.error, vertices) {
             (Some(SplineShapeError::SelfIntersecting { .. }), _) => (format!("{count}/64 pts · Self-Intersecting"), pk::ERR),
+            (None, Some(vertices)) if !shape.is_closed => (format!("{count}/64 pts · Open · {vertices}/512 verts"), pk::MUTED),
             (None, Some(vertices)) => (format!("{count}/64 pts · CCW · {vertices}/512 verts"), pk::MUTED),
             _ => (format!("{count}/64 pts · Invalid Contour"), pk::ERR),
         };
@@ -102,8 +129,8 @@ impl Form<'_> {
         self.button(row, "Btn_ShapePrevPoint", "‹", Some(20.0), n > 0, false);
         self.button(row, POINT, &selection.map_or("Point ▾".into(), |i| format!("Pt #{i}/{n} ▾")), None, n > 0, false);
         self.button(row, "Btn_ShapeNextPoint", "›", Some(20.0), n > 0, false);
-        self.button(row, "Btn_ShapeInsertMidpoint", "+", Some(20.0), selection.is_some() && (3..64).contains(&n), false);
-        self.button(row, "Btn_ShapeDeletePoint", "×", Some(20.0), selection.is_some() && n > 3, false);
+        self.button(row, "Btn_ShapeInsertMidpoint", "+", Some(20.0), selection.is_some() && (min_points..64).contains(&n), false);
+        self.button(row, "Btn_ShapeDeletePoint", "×", Some(20.0), selection.is_some() && n > min_points, false);
         let Some(point) = selection.and_then(|i| shape.control_points.get(i)) else { return };
         self.pair("Position", ["Input_ShapePtPosX", "Input_ShapePtPosY"], ["X", "Y"], point.position);
         let row = self.row(self.body, "ShapeTangentMode");

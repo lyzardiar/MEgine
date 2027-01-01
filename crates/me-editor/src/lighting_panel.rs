@@ -214,7 +214,160 @@ fn build_env_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorSta
         slider_row(tree, fog, "Slider_FogDensity", "Fog Density", state.tools.fog_density, 0.0, 0.15);
         tree.add_child(body, fog);
     }
+    build_wave8_env_sections(tree, body, state);
     probe::build(tree, body, state);
+}
+
+fn build_wave8_env_sections(tree: &mut UiTree, body: UiNodeId, state: &EditorState) {
+    let sky = state.tools.procedural_sky;
+    let open_sky = !state.tools.light_folded.contains("LightSec_ProceduralSky");
+    component_header(tree, state, body, "LightSec_ProceduralSky", Some((ic::SUN, pk::IC_LIGHT)), "Procedural Sky", open_sky, None);
+    if open_sky {
+        let sec = section_body(tree, "LightProceduralSkyBody");
+        checkbox_row(tree, sec, "LightSkyEnabledToggle", "Procedural Sky Enabled", sky.enabled);
+        slider_row(tree, sec, "Slider_SkyRayleigh", "Rayleigh", sky.rayleigh_strength, 0.0, 4.0);
+        slider_row(tree, sec, "Slider_SkyMie", "Mie", sky.mie_strength, 0.0, 4.0);
+        slider_row(tree, sec, "Slider_SkyAnisotropy", "Mie Anisotropy", sky.mie_anisotropy, 0.0, 0.99);
+        slider_row(tree, sec, "Slider_SkySunSize", "Sun Disc Size", sky.sun_disc_size_deg, 0.05, 10.0);
+        slider_row(tree, sec, "Slider_SkySunIntensity", "Sun Disc Intensity", sky.sun_disc_intensity, 0.0, 50.0);
+        slider_row(tree, sec, "Slider_SkyExposure", "Sky Exposure", sky.exposure, 0.0, 4.0);
+        for (prefix, label, color) in [
+            ("Zenith", "Zenith", sky.zenith_color),
+            ("Horizon", "Horizon", sky.horizon_color),
+            ("Ground", "Ground", sky.ground_color),
+        ] {
+            for (ch, val) in ["R", "G", "B"].into_iter().zip(color) {
+                slider_row(tree, sec, &format!("Slider_Sky{prefix}{ch}"), &format!("{label} {ch}"), val, 0.0, 2.0);
+            }
+        }
+        tree.add_child(body, sec);
+    }
+
+    let wind = state.tools.foliage_wind;
+    let open_wind = !state.tools.light_folded.contains("LightSec_FoliageWind");
+    component_header(tree, state, body, "LightSec_FoliageWind", Some((ic::SPARKLES, pk::OK)), "Foliage Wind", open_wind, None);
+    if open_wind {
+        let sec = section_body(tree, "LightFoliageWindBody");
+        slider_row(tree, sec, "Slider_WindDirX", "Dir X", wind.direction_xz[0], -1.0, 1.0);
+        slider_row(tree, sec, "Slider_WindDirZ", "Dir Z", wind.direction_xz[1], -1.0, 1.0);
+        slider_row(tree, sec, "Slider_WindSpeed", "Speed", wind.speed, 0.0, 10.0);
+        slider_row(tree, sec, "Slider_WindGust", "Gust", wind.gust_strength, 0.0, 4.0);
+        slider_row(tree, sec, "Slider_WindTurbulence", "Turbulence", wind.turbulence, 0.0, 4.0);
+        tree.add_child(body, sec);
+    }
+
+    let open_tr = !state.tools.light_folded.contains("LightSec_Transparency");
+    component_header(tree, state, body, "LightSec_Transparency", Some((ic::LAYERS, pk::INFO)), "Transparency Mode", open_tr, None);
+    if open_tr {
+        let sec = section_body(tree, "LightTransparencyBody");
+        let row = kit::row(tree, "LightTransparencyRow", 26.0, 4.0, [0.0; 2]);
+        for (id, label, mode) in [
+            ("Btn_TransparencySortedAlpha", "Sorted Alpha", me_render::TransparencyMode::SortedAlpha),
+            ("Btn_TransparencyWboit", "Weighted Blended OIT", me_render::TransparencyMode::WeightedBlendedOit),
+        ] {
+            let active = state.tools.transparency_mode == mode;
+            let btn = kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, if active { pk::PINK } else { pk::TEXT });
+            let style = tree.get(btn).unwrap().style;
+            tree.set_style(btn, UiStyle { width: Some(0.0), flex_grow: 1.0, ..style });
+            tree.add_child(row, btn);
+        }
+        tree.add_child(sec, row);
+        tree.add_child(body, sec);
+    }
+}
+
+pub(crate) fn apply_env_slider(id: &str, t: f32, tools: &mut crate::tool_state::ToolWindowState) -> bool {
+    let t = t.clamp(0.0, 1.0);
+    match id {
+        "Slider_SkyRayleigh" => tools.procedural_sky.rayleigh_strength = t * 4.0,
+        "Slider_SkyMie" => tools.procedural_sky.mie_strength = t * 4.0,
+        "Slider_SkyAnisotropy" => tools.procedural_sky.mie_anisotropy = t * 0.99,
+        "Slider_SkySunSize" => tools.procedural_sky.sun_disc_size_deg = 0.05 + t * 9.95,
+        "Slider_SkySunIntensity" => tools.procedural_sky.sun_disc_intensity = t * 50.0,
+        "Slider_SkyExposure" => tools.procedural_sky.exposure = t * 4.0,
+        "Slider_SkyZenithR" => tools.procedural_sky.zenith_color[0] = t * 2.0,
+        "Slider_SkyZenithG" => tools.procedural_sky.zenith_color[1] = t * 2.0,
+        "Slider_SkyZenithB" => tools.procedural_sky.zenith_color[2] = t * 2.0,
+        "Slider_SkyHorizonR" => tools.procedural_sky.horizon_color[0] = t * 2.0,
+        "Slider_SkyHorizonG" => tools.procedural_sky.horizon_color[1] = t * 2.0,
+        "Slider_SkyHorizonB" => tools.procedural_sky.horizon_color[2] = t * 2.0,
+        "Slider_SkyGroundR" => tools.procedural_sky.ground_color[0] = t * 2.0,
+        "Slider_SkyGroundG" => tools.procedural_sky.ground_color[1] = t * 2.0,
+        "Slider_SkyGroundB" => tools.procedural_sky.ground_color[2] = t * 2.0,
+        "Slider_WindDirX" => tools.foliage_wind.direction_xz[0] = -1.0 + t * 2.0,
+        "Slider_WindDirZ" => tools.foliage_wind.direction_xz[1] = -1.0 + t * 2.0,
+        "Slider_WindSpeed" => tools.foliage_wind.speed = t * 10.0,
+        "Slider_WindGust" => tools.foliage_wind.gust_strength = t * 4.0,
+        "Slider_WindTurbulence" => tools.foliage_wind.turbulence = t * 4.0,
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn handle_env_command(id: &str, tools: &mut crate::tool_state::ToolWindowState) -> bool {
+    match id {
+        "LightSkyEnabledToggle" => tools.procedural_sky.enabled = !tools.procedural_sky.enabled,
+        "Btn_TransparencySortedAlpha" => tools.transparency_mode = me_render::TransparencyMode::SortedAlpha,
+        "Btn_TransparencyWboit" => tools.transparency_mode = me_render::TransparencyMode::WeightedBlendedOit,
+        _ => return false,
+    }
+    true
+}
+
+#[allow(dead_code)]
+pub(crate) fn sync_to_project_environment(settings: &mut me_project::environment_settings::ProjectEnvironmentSettings, tools: &crate::tool_state::ToolWindowState) {
+    let sky = tools.procedural_sky;
+    settings.procedural_sky = me_project::environment_settings::ProceduralSkyConfig {
+        enabled: sky.enabled,
+        zenith_color: sky.zenith_color,
+        horizon_color: sky.horizon_color,
+        ground_color: sky.ground_color,
+        rayleigh_strength: sky.rayleigh_strength,
+        mie_strength: sky.mie_strength,
+        mie_anisotropy: sky.mie_anisotropy,
+        sun_disc_size_deg: sky.sun_disc_size_deg,
+        sun_disc_intensity: sky.sun_disc_intensity,
+        exposure: sky.exposure,
+    };
+    let wind = tools.foliage_wind;
+    settings.foliage_wind = me_project::environment_settings::FoliageWindConfig {
+        direction_xz: wind.direction_xz,
+        speed: wind.speed,
+        gust_strength: wind.gust_strength,
+        turbulence: wind.turbulence,
+    };
+    settings.transparency_mode = match tools.transparency_mode {
+        me_render::TransparencyMode::SortedAlpha => me_project::quality_settings::ProjectTransparencyMode::SortedAlpha,
+        me_render::TransparencyMode::WeightedBlendedOit => me_project::quality_settings::ProjectTransparencyMode::WeightedBlendedOit,
+    };
+}
+
+#[allow(dead_code)]
+pub(crate) fn apply_from_project_environment(tools: &mut crate::tool_state::ToolWindowState, settings: &me_project::environment_settings::ProjectEnvironmentSettings) {
+    let sky = settings.procedural_sky;
+    tools.procedural_sky = me_render::ProceduralSkySettings {
+        enabled: sky.enabled,
+        zenith_color: sky.zenith_color,
+        horizon_color: sky.horizon_color,
+        ground_color: sky.ground_color,
+        rayleigh_strength: sky.rayleigh_strength,
+        mie_strength: sky.mie_strength,
+        mie_anisotropy: sky.mie_anisotropy,
+        sun_disc_size_deg: sky.sun_disc_size_deg,
+        sun_disc_intensity: sky.sun_disc_intensity,
+        exposure: sky.exposure,
+    };
+    let wind = settings.foliage_wind;
+    tools.foliage_wind = me_render::FoliageWindSettings {
+        direction_xz: wind.direction_xz,
+        speed: wind.speed,
+        gust_strength: wind.gust_strength,
+        turbulence: wind.turbulence,
+    };
+    tools.transparency_mode = match settings.transparency_mode {
+        me_project::quality_settings::ProjectTransparencyMode::SortedAlpha => me_render::TransparencyMode::SortedAlpha,
+        me_project::quality_settings::ProjectTransparencyMode::WeightedBlendedOit => me_render::TransparencyMode::WeightedBlendedOit,
+    };
 }
 
 fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorState) {

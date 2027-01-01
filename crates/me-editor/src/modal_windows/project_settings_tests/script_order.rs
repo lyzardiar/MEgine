@@ -43,7 +43,10 @@ fn project_script_order_uses_selection_filters_edits_multiple_scripts_and_tracks
     editor.text("-80");
     editor.key(KeyCode::Enter);
     let saved = ProjectScriptOrder::load(&root).unwrap();
-    assert_eq!(saved.entries, [ScriptOrderEntry { guid: last, priority: -80 }, ScriptOrderEntry { guid: first, priority: 35 }]);
+    assert_eq!(saved.entries, [
+        ScriptOrderEntry { guid: last, priority: -80, stage_priorities: Default::default() },
+        ScriptOrderEntry { guid: first, priority: 35, stage_priorities: Default::default() },
+    ]);
     assert!(!root.join(me_project::player_settings::PLAYER_SETTINGS_PATH).exists());
     assert_eq!(fs::read(AssetMeta::sidecar_path(&original)).unwrap(), original_bytes);
     let moved = root.join("assets/Renamed.ts");
@@ -84,7 +87,7 @@ fn project_script_order_guards_external_edits_missing_scripts_and_invalid_values
     }
     editor.click("PlayerSetApply");
     let saved = fs::read(&config).unwrap();
-    assert_eq!(ProjectScriptOrder::load(&root).unwrap().entries, [ScriptOrderEntry { guid, priority: -2 }]);
+    assert_eq!(ProjectScriptOrder::load(&root).unwrap().entries, [ScriptOrderEntry { guid, priority: -2, stage_priorities: Default::default() }]);
     editor.click("PlayerSetPriority");
     editor.text("7");
     let external = [saved.as_slice(), b"\n"].concat();
@@ -114,7 +117,7 @@ fn project_script_order_cancel_restores_selection_and_reset_removes_an_explicit_
     let first = script(&root, "assets/A.js");
     let last = script(&root, "assets/Z.js");
     let mut order = ProjectScriptOrder::default();
-    order.entries.push(ScriptOrderEntry { guid: first, priority: 0 });
+    order.entries.push(ScriptOrderEntry { guid: first, priority: 0, stage_priorities: Default::default() });
     let config = root.join(SCRIPT_ORDER_PATH);
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     fs::write(&config, ron::to_string(&order).unwrap()).unwrap();
@@ -132,5 +135,29 @@ fn project_script_order_cancel_restores_selection_and_reset_removes_an_explicit_
     editor.click("PlayerSetPriority");
     editor.text("9");
     editor.click("PlayerSetApply");
-    assert_eq!(ProjectScriptOrder::load(&root).unwrap().entries, [ScriptOrderEntry { guid: last, priority: 9 }]);
+    assert_eq!(ProjectScriptOrder::load(&root).unwrap().entries, [ScriptOrderEntry { guid: last, priority: 9, stage_priorities: Default::default() }]);
+}
+
+#[test]
+fn project_script_order_edits_per_stage_lifecycle_priorities() {
+    use me_project::script_order::ScriptLifecycleStage;
+    let mut editor = Editor::new([1000.0, 700.0]);
+    let root = editor.state.project_root.clone();
+    let guid = script(&root, "assets/Stage.ts");
+    editor.settings("SettingsCat_Player");
+    editor.click("PlayerSetScripts");
+    editor.click("PlayerSetPriority");
+    editor.text("10");
+    editor.click("PlayerSetScriptStage_FixedUpdate");
+    editor.click("PlayerSetPriority");
+    editor.text("-25");
+    editor.click("PlayerSetScriptStage_Awake");
+    editor.click("PlayerSetPriority");
+    editor.text("-5");
+    editor.click("PlayerSetApply");
+
+    let saved = ProjectScriptOrder::load(&root).unwrap();
+    assert_eq!(saved.priority_for_stage(guid, ScriptLifecycleStage::Update), 10);
+    assert_eq!(saved.priority_for_stage(guid, ScriptLifecycleStage::FixedUpdate), -25);
+    assert_eq!(saved.priority_for_stage(guid, ScriptLifecycleStage::Awake), -5);
 }

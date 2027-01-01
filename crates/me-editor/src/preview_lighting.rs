@@ -89,6 +89,12 @@ struct EnvironmentOverrides {
     color_grading: Option<me_render::ColorGradingSettings>,
     #[serde(skip_serializing_if = "Option::is_none")]
     vignette: Option<me_render::VignetteSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    procedural_sky: Option<me_render::ProceduralSkySettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    foliage_wind: Option<me_render::FoliageWindSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transparency_mode: Option<me_render::TransparencyMode>,
 }
 
 impl EnvironmentOverrides {
@@ -108,6 +114,9 @@ impl EnvironmentOverrides {
         record_field(&mut self.motion_blur, before.settings.motion_blur, after.settings.motion_blur);
         record_field(&mut self.color_grading, before.settings.color_grading, after.settings.color_grading);
         record_field(&mut self.vignette, before.settings.vignette, after.settings.vignette);
+        record_field(&mut self.procedural_sky, before.settings.procedural_sky, after.settings.procedural_sky);
+        record_field(&mut self.foliage_wind, before.settings.foliage_wind, after.settings.foliage_wind);
+        record_field(&mut self.transparency_mode, before.settings.transparency_mode, after.settings.transparency_mode);
     }
 
     fn apply(self, scene: PreviewEnvironment) -> PreviewEnvironment {
@@ -128,6 +137,9 @@ impl EnvironmentOverrides {
             motion_blur: self.motion_blur.unwrap_or(scene.settings.motion_blur),
             color_grading: self.color_grading.unwrap_or(scene.settings.color_grading),
             vignette: self.vignette.unwrap_or(scene.settings.vignette),
+            procedural_sky: self.procedural_sky.unwrap_or(scene.settings.procedural_sky),
+            foliage_wind: self.foliage_wind.unwrap_or(scene.settings.foliage_wind),
+            transparency_mode: self.transparency_mode.unwrap_or(scene.settings.transparency_mode),
             ..scene.settings
         };
         PreviewEnvironment { settings, fog_alpha }
@@ -151,7 +163,16 @@ impl EnvironmentOverrides {
     }
 
     fn without_post_fx(self) -> Self {
-        Self { ambient_intensity: self.ambient_intensity, fog_enabled: self.fog_enabled, fog_color: self.fog_color, fog_density: self.fog_density, ..Default::default() }
+        Self {
+            ambient_intensity: self.ambient_intensity,
+            fog_enabled: self.fog_enabled,
+            fog_color: self.fog_color,
+            fog_density: self.fog_density,
+            procedural_sky: self.procedural_sky,
+            foliage_wind: self.foliage_wind,
+            transparency_mode: self.transparency_mode,
+            ..Default::default()
+        }
     }
 
     fn is_valid(self) -> bool {
@@ -204,6 +225,9 @@ impl PreviewEnvironment {
                 motion_blur: tools.motion_blur,
                 color_grading: tools.color_grading,
                 vignette: tools.vignette,
+                procedural_sky: tools.procedural_sky,
+                foliage_wind: tools.foliage_wind,
+                transparency_mode: tools.transparency_mode,
                 ..state.preview_lighting.scene_environment.map_or_else(SceneEnvironment::default, |scene| scene.settings)
             },
             fog_alpha,
@@ -233,6 +257,9 @@ impl PreviewEnvironment {
         tools.motion_blur = env.motion_blur;
         tools.color_grading = env.color_grading;
         tools.vignette = env.vignette;
+        tools.procedural_sky = env.procedural_sky;
+        tools.foliage_wind = env.foliage_wind;
+        tools.transparency_mode = env.transparency_mode;
     }
 }
 
@@ -498,6 +525,12 @@ pub(crate) fn is_slider(id: &str) -> bool {
         | "Slider_MotionBlurIntensity" | "Slider_MotionBlurSamples"
         | "Slider_ColorTemp" | "Slider_ColorTint" | "Slider_ColorContrast" | "Slider_ColorSaturation"
         | "Slider_VignetteIntensity" | "Slider_VignetteSmoothness" | "Slider_VignetteRoundness"
+        | "Slider_SkyRayleigh" | "Slider_SkyMie" | "Slider_SkyAnisotropy"
+        | "Slider_SkySunSize" | "Slider_SkySunIntensity" | "Slider_SkyExposure"
+        | "Slider_SkyZenithR" | "Slider_SkyZenithG" | "Slider_SkyZenithB"
+        | "Slider_SkyHorizonR" | "Slider_SkyHorizonG" | "Slider_SkyHorizonB"
+        | "Slider_SkyGroundR" | "Slider_SkyGroundG" | "Slider_SkyGroundB"
+        | "Slider_WindDirX" | "Slider_WindDirZ" | "Slider_WindSpeed" | "Slider_WindGust" | "Slider_WindTurbulence"
         | "Slider_UrpRenderScale" | "Slider_UrpCasSharp" | "Slider_UrpMipBias"
         | "Slider_UrpShadowDist" | "Slider_UrpShadowSoftness" | "Slider_UrpSsaoIntensity" | "Slider_UrpSsaoDirect")
 }
@@ -533,7 +566,9 @@ pub(crate) fn slider(state: &mut EditorState, app: &mut App, id: &str, t: f32) -
         "Slider_MotionBlurSamples" => state.tools.motion_blur.sample_count = (2.0 + t * 14.0).round() as u32,
         "Slider_UrpShadowDist" => state.preview_lighting.shadow_distance_override = Some(t * MAX_SHADOW_DISTANCE),
         _ => {
-            if !crate::lighting_panel::postfx_grading::apply_slider_to_tools(id, t, &mut state.tools) {
+            if !crate::lighting_panel::apply_env_slider(id, t, &mut state.tools)
+                && !crate::lighting_panel::postfx_grading::apply_slider_to_tools(id, t, &mut state.tools)
+            {
                 crate::urp_settings::apply_urp_slider(id, t, app);
             }
         }
@@ -579,6 +614,11 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
         "LightColorGradingToggle" | "ResetColorGradingBtn" | "LightVignetteToggle" | "ResetVignetteBtn" => {
             change(state, app, |state, _| {
                 crate::lighting_panel::postfx_grading::handle_command_on_tools(id, &mut state.tools);
+            });
+        }
+        "LightSkyEnabledToggle" | "Btn_TransparencySortedAlpha" | "Btn_TransparencyWboit" => {
+            change(state, app, |state, _| {
+                crate::lighting_panel::handle_env_command(id, &mut state.tools);
             });
         }
         "UseSceneEnvironment" => {

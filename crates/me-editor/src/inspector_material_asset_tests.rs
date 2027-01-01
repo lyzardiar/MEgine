@@ -61,7 +61,7 @@ fn material_asset_without_selection_edits_numbers_shader_color_and_history() {
     p.click("MatDoubleSidedToggle");
     p.click("MaterialAssetRevert");
     assert_eq!(value(&p), changed);
-    assert_eq!(p.history(), log);
+    assert_eq!(p.history(), (log.0 + 1, 0));
     assert!(!p.state.scene_dirty && p.state.selected.is_none());
 }
 

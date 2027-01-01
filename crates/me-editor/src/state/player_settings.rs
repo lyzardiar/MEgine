@@ -9,7 +9,11 @@ use crate::keyboard::EditorKeyInput;
 use me_base::AssetGuid;
 use me_project::{
     frame_pacing::{FRAME_PACING_PATH, MAX_TARGET_FRAME_RATE, ProjectFramePacing},
-    player_settings::{MAX_APPLICATION_ID_BYTES, MAX_TITLE_CHARS, MAX_VERSION_BYTES, MAX_WINDOW_DIMENSION, PLAYER_SETTINGS_PATH, ProjectPlayerSettings, WindowMode},
+    player_settings::{
+        MAX_APPLICATION_ID_BYTES, MAX_SPLASH_DURATION_SECONDS, MAX_SPLASH_FADE_OUT_SECONDS,
+        MAX_TITLE_CHARS, MAX_VERSION_BYTES, MAX_WINDOW_DIMENSION, PLAYER_SETTINGS_PATH,
+        ProjectPlayerSettings, SplashSettings, WindowMode,
+    },
 };
 use std::path::PathBuf;
 use storage::FileState;
@@ -19,7 +23,10 @@ use winit::keyboard::{KeyCode, ModifiersState};
 enum Tab { #[default] Window, Identity, Pacing, Scripts }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Field { Title, Width, Height, Rate, ApplicationId, Version, Search, Priority }
+enum Field {
+    Title, Width, Height, Rate, ApplicationId, Version, Search, Priority,
+    SplashDuration, SplashFadeOut, SplashBgR, SplashBgG, SplashBgB,
+}
 
 impl Field {
     fn id(self) -> &'static str {
@@ -27,6 +34,8 @@ impl Field {
             Self::Title => "PlayerSetTitle", Self::Width => "PlayerSetWidth", Self::Height => "PlayerSetHeight",
             Self::Rate => "PlayerSetRate", Self::ApplicationId => "PlayerSetApplicationId", Self::Version => "PlayerSetVersion",
             Self::Search => "PlayerSetScriptSearch", Self::Priority => "PlayerSetPriority",
+            Self::SplashDuration => "PlayerSetSplashDuration", Self::SplashFadeOut => "PlayerSetSplashFadeOut",
+            Self::SplashBgR => "PlayerSetSplashBgR", Self::SplashBgG => "PlayerSetSplashBgG", Self::SplashBgB => "PlayerSetSplashBgB",
         }
     }
 }
@@ -38,8 +47,11 @@ pub(crate) struct Settings {
     window: FileState<ProjectPlayerSettings>,
     pacing: FileState<ProjectFramePacing>,
     scripts: scripts::Scripts,
-    text: [String; 8],
+    text: [String; 13],
     window_icon: Option<AssetGuid>,
+    splash_enabled: bool,
+    splash_logo: Option<AssetGuid>,
+    splash_alpha: f32,
     mode: WindowMode,
     fixed_size: bool,
     resizable: bool,
@@ -66,6 +78,14 @@ impl Settings {
                 self.text[Field::ApplicationId as usize] = saved.application_id.clone().unwrap_or_default();
                 self.text[Field::Version as usize] = saved.version.clone().unwrap_or_default();
                 self.window_icon = saved.window_icon;
+                self.splash_enabled = saved.splash.enabled;
+                self.splash_logo = saved.splash.logo_guid;
+                self.splash_alpha = saved.splash.background_color[3];
+                self.text[Field::SplashDuration as usize] = format_float(saved.splash.duration_seconds);
+                self.text[Field::SplashFadeOut as usize] = format_float(saved.splash.fade_out_seconds);
+                self.text[Field::SplashBgR as usize] = format_float(saved.splash.background_color[0]);
+                self.text[Field::SplashBgG as usize] = format_float(saved.splash.background_color[1]);
+                self.text[Field::SplashBgB as usize] = format_float(saved.splash.background_color[2]);
                 let [w, h] = saved.resolution.unwrap_or([1280, 720]);
                 self.text[Field::Width as usize] = w.to_string();
                 self.text[Field::Height as usize] = h.to_string();
@@ -94,6 +114,29 @@ impl Settings {
             .ok_or_else(|| format!("{label} must be a whole number from 1 to {max}."))
     }
 
+    fn splash_value(&self) -> Result<SplashSettings, String> {
+        let parse_range = |field: Field, max: f32, label: &str| -> Result<f32, String> {
+            let text = self.text[field as usize].trim();
+            text.parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite() && (0.0..=max).contains(v))
+                .ok_or_else(|| format!("{label} must be a number from 0 to {max}."))
+        };
+        let duration_seconds = parse_range(Field::SplashDuration, MAX_SPLASH_DURATION_SECONDS, "Splash duration")?;
+        let fade_out_seconds = parse_range(Field::SplashFadeOut, MAX_SPLASH_FADE_OUT_SECONDS, "Splash fade out")?;
+        let r = parse_range(Field::SplashBgR, 1.0, "Splash background R")?;
+        let g = parse_range(Field::SplashBgG, 1.0, "Splash background G")?;
+        let b = parse_range(Field::SplashBgB, 1.0, "Splash background B")?;
+        let a = if self.splash_alpha.is_finite() { self.splash_alpha.clamp(0.0, 1.0) } else { 1.0 };
+        Ok(SplashSettings {
+            enabled: self.splash_enabled,
+            logo_guid: self.splash_logo,
+            background_color: [r, g, b, a],
+            duration_seconds,
+            fade_out_seconds,
+        })
+    }
+
     fn window_value(&self) -> Result<ProjectPlayerSettings, String> {
         let resolution = if self.fixed_size {
             Some([self.number(Field::Width, MAX_WINDOW_DIMENSION, "Width")?, self.number(Field::Height, MAX_WINDOW_DIMENSION, "Height")?])
@@ -105,6 +148,7 @@ impl Settings {
         let value = ProjectPlayerSettings {
             title: self.text[Field::Title as usize].clone(), mode: self.mode, resizable: self.resizable, resolution,
             application_id: optional(Field::ApplicationId), version: optional(Field::Version), window_icon: self.window_icon,
+            splash: self.splash_value()?,
             schema_version: self.window.saved.schema_version,
         };
         value.validate().map_err(|e| e.message)?;
@@ -131,6 +175,9 @@ impl Settings {
                 if let Some(guid) = next.window_icon {
                     me_asset::window_icon::from_project(&self.root, guid).map_err(|e| format!("Check the icon or clear it. {e}"))?;
                 }
+                if let Some(guid) = next.splash.logo_guid {
+                    me_asset::window_icon::from_project(&self.root, guid).map_err(|e| format!("Check the splash logo or clear it. {e}"))?;
+                }
                 self.window.apply(&self.root, PLAYER_SETTINGS_PATH, next)?;
             }
             Tab::Pacing => {
@@ -147,12 +194,49 @@ impl Settings {
         match self.tab {
             Tab::Window if self.fixed_size => &[Field::Title, Field::Width, Field::Height],
             Tab::Window => &[Field::Title],
-            Tab::Identity => &[Field::ApplicationId, Field::Version],
+            Tab::Identity => &[
+                Field::ApplicationId, Field::Version,
+                Field::SplashDuration, Field::SplashFadeOut,
+                Field::SplashBgR, Field::SplashBgG, Field::SplashBgB,
+            ],
             Tab::Pacing if self.limited => &[Field::Rate],
             Tab::Pacing => &[],
             Tab::Scripts if self.scripts.current().is_some() => &[Field::Search, Field::Priority],
             Tab::Scripts => &[Field::Search],
         }
+    }
+
+    pub(crate) fn is_identity_tab(&self) -> bool { self.tab == Tab::Identity }
+    pub(crate) fn is_scripts_tab(&self) -> bool { self.tab == Tab::Scripts }
+    pub(crate) fn splash_enabled(&self) -> bool { self.splash_enabled }
+    pub(crate) fn splash_logo(&self) -> Option<AssetGuid> { self.splash_logo }
+    pub(crate) fn splash_text(&self, index: usize) -> &str {
+        match index {
+            0 => &self.text[Field::SplashDuration as usize],
+            1 => &self.text[Field::SplashFadeOut as usize],
+            2 => &self.text[Field::SplashBgR as usize],
+            3 => &self.text[Field::SplashBgG as usize],
+            _ => &self.text[Field::SplashBgB as usize],
+        }
+    }
+    pub(crate) fn splash_focused(&self, index: usize) -> bool {
+        let target = match index {
+            0 => Field::SplashDuration,
+            1 => Field::SplashFadeOut,
+            2 => Field::SplashBgR,
+            3 => Field::SplashBgG,
+            _ => Field::SplashBgB,
+        };
+        self.focus == Some(target)
+    }
+    pub(crate) fn script_stage(&self) -> Option<me_project::script_order::ScriptLifecycleStage> {
+        self.scripts.stage
+    }
+    pub(crate) fn has_current_script(&self) -> bool {
+        self.scripts.current().is_some()
+    }
+    pub(crate) fn current_script_default_priority(&self) -> i32 {
+        self.scripts.current().and_then(|c| c.original).unwrap_or(0)
     }
 
     fn focus(&mut self, field: Field) {
@@ -173,6 +257,28 @@ pub(crate) fn active(state: &EditorState) -> bool {
 fn writable(state: &EditorState) -> bool {
     !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && state.project_root == state.player_settings.root && state.player_settings.read_error().is_none()
+}
+
+pub(crate) fn is_writable(state: &EditorState) -> bool { writable(state) }
+
+fn format_float(v: f32) -> String {
+    let s = format!("{v:.2}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() { "0".into() } else { s.into() }
+}
+
+fn select_image_guid<'a>(
+    root: &std::path::Path,
+    selected: Option<&std::path::Path>,
+    lookup: impl FnOnce(&AssetGuid) -> Option<&'a std::path::Path>,
+) -> Result<AssetGuid, String> {
+    let relative = selected.and_then(|path| path.strip_prefix(root).ok())
+        .ok_or("Select a square color image in Project first.")?;
+    let guid = me_asset::window_icon::validate_selected(root, relative)?;
+    if lookup(&guid) != Some(relative) {
+        return Err("Image GUID is missing or duplicated. Refresh Project and check the image.".to_owned());
+    }
+    Ok(guid)
 }
 
 pub(crate) fn open(state: &mut EditorState) {
@@ -215,19 +321,32 @@ pub(crate) fn command(state: &mut EditorState, name: &str) -> bool {
         }
         "PlayerSetUseIcon" if ui.tab == Tab::Identity => {
             ui.focus = None;
-            let select = || {
-                let relative = state.selected_asset.as_deref().and_then(|path| path.strip_prefix(&ui.root).ok())
-                    .ok_or("Select a square color image in Project first.")?;
-                let guid = me_asset::window_icon::validate_selected(&ui.root, relative)?;
-                if state.asset_refresh.preview_paths.get(&guid).and_then(Option::as_deref) != Some(relative) {
-                    return Err("Icon GUID is missing or duplicated. Refresh Project and check the image.".to_owned());
-                }
-                Ok(guid)
-            };
-            match select() {
+            let result = select_image_guid(
+                &ui.root,
+                state.selected_asset.as_deref(),
+                |guid| state.asset_refresh.preview_paths.get(guid).and_then(Option::as_deref),
+            );
+            match result {
                 Ok(guid) => { ui.window_icon = Some(guid); ui.feedback = None; }
                 Err(error) => ui.feedback = Some(Err(error)),
             }
+        }
+        "PlayerSetSplashUseLogo" if ui.tab == Tab::Identity => {
+            ui.focus = None;
+            let result = select_image_guid(
+                &ui.root,
+                state.selected_asset.as_deref(),
+                |guid| state.asset_refresh.preview_paths.get(guid).and_then(Option::as_deref),
+            );
+            match result {
+                Ok(guid) => { ui.splash_logo = Some(guid); ui.feedback = None; }
+                Err(error) => ui.feedback = Some(Err(error)),
+            }
+        }
+        _ if ui.tab == Tab::Scripts && name.starts_with("PlayerSetScriptStage_") => {
+            ui.set_script_stage(name.strip_prefix("PlayerSetScriptStage_").unwrap_or("All"));
+            ui.focus = None;
+            ui.feedback = None;
         }
         _ if let Some(field) = ui.fields().iter().find(|f| f.id() == name) => ui.focus(*field),
         _ => {
@@ -238,12 +357,26 @@ pub(crate) fn command(state: &mut EditorState, name: &str) -> bool {
                 (Tab::Window, "PlayerSetFixed") => ui.fixed_size = !ui.fixed_size,
                 (Tab::Window, "PlayerSetResizable") => ui.resizable = !ui.resizable,
                 (Tab::Identity, "PlayerSetClearIcon") => ui.window_icon = None,
+                (Tab::Identity, "PlayerSetSplashToggle") => ui.splash_enabled = !ui.splash_enabled,
+                (Tab::Identity, "PlayerSetSplashClearLogo") => ui.splash_logo = None,
+                (Tab::Identity, "PlayerSetSplashBg_Dark") => {
+                    ui.text[Field::SplashBgR as usize] = "0.06".into();
+                    ui.text[Field::SplashBgG as usize] = "0.07".into();
+                    ui.text[Field::SplashBgB as usize] = "0.09".into();
+                }
+                (Tab::Identity, "PlayerSetSplashBg_Slate") => {
+                    ui.text[Field::SplashBgR as usize] = "0.14".into();
+                    ui.text[Field::SplashBgG as usize] = "0.16".into();
+                    ui.text[Field::SplashBgB as usize] = "0.2".into();
+                }
+                (Tab::Identity, "PlayerSetSplashBg_Light") => {
+                    ui.text[Field::SplashBgR as usize] = "0.95".into();
+                    ui.text[Field::SplashBgG as usize] = "0.95".into();
+                    ui.text[Field::SplashBgB as usize] = "0.96".into();
+                }
                 (Tab::Pacing, "PlayerSetLimit") => ui.limited = !ui.limited,
                 (Tab::Pacing, "PlayerSetVsync") => ui.vsync = !ui.vsync,
-                (Tab::Scripts, "PlayerSetScriptReset") => {
-                    ui.text[Field::Priority as usize] = "0".into();
-                    ui.edit_script_field(Field::Priority);
-                }
+                (Tab::Scripts, "PlayerSetScriptReset") => ui.reset_script_priority(),
                 _ => return true,
             }
             ui.focus = None;

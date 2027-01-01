@@ -27,6 +27,14 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
         paint.labels(&[], [None; 2]);
         return;
     }
+    // Draw non-active MultiPolygon paths dimmed behind the active editable contour.
+    for other in &model.other_screen_paths {
+        for (&a, &b) in topology_pairs(other, false) {
+            if let Some((a, b)) = a.zip(b) {
+                paint.line(a.into(), b.into(), pk::MUTED, 1.0, false, "scene_view::polygon_inactive_path");
+            }
+        }
+    }
     let restored_error = model.rejected.as_ref().filter(|_| model.open).map(|rejected| rejected.error);
     let saved_invalid = model.error.is_some() && !model.dragging;
     let crossing = if !replace_outline || model.dragging || restored_error.is_some() || state.polygon_vertices.source.is_some() && (saved_invalid || model.mapping_degenerate) {

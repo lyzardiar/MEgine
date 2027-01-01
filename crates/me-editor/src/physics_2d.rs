@@ -728,7 +728,7 @@ pub(crate) fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<
             let same = matches!((&co.shape, &shape),
                 (ColliderShape2D::Cuboid { .. }, ColliderShape2D::Cuboid { .. }) | (ColliderShape2D::Ball { .. }, ColliderShape2D::Ball { .. })
                     | (ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. }, ColliderShape2D::CapsuleY { .. })
-                    | (ColliderShape2D::Polygon { .. }, ColliderShape2D::Polygon { .. })
+                    | (ColliderShape2D::Polygon { .. } | ColliderShape2D::MultiPolygon { .. }, ColliderShape2D::Polygon { .. })
                     | (ColliderShape2D::Edge { .. }, ColliderShape2D::Edge { .. }));
             if same && current.is_some() { return None; }
             co.shape = shape;
@@ -786,6 +786,11 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         crate::polygon_vertices::toggle(state, app, e);
         return true;
     }
+    if name == "P2PrevPath" { crate::polygon_vertices::select_path(state, app, e, -1); return true; }
+    if name == "P2NextPath" { crate::polygon_vertices::select_path(state, app, e, 1); return true; }
+    if name == "P2AddPath" { crate::polygon_vertices::add_path(state, app, e); return true; }
+    if name == "P2RemovePath" { crate::polygon_vertices::remove_path(state, app, e); return true; }
+    if name == "P2DeleteVertex" { crate::polygon_vertices::delete_selected_vertex(state, app, e); return true; }
     if name == sprite_outline::COMMAND {
         sprite_outline::generate(state, app, e);
         return true;

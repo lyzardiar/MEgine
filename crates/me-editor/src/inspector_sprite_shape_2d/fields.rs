@@ -15,7 +15,7 @@ const SLIDERS: [(&str, &str, f32, f32); 5] = [
 ];
 
 #[derive(Clone, Copy)]
-enum Field { Detail, Position(usize), Left(usize), Right(usize), Scale, Ppu, Uv(usize), Width, Offset, Miter, Order }
+enum Field { Detail, Position(usize), Left(usize), Right(usize), Scale, Ppu, Uv(usize), Width, Offset, Miter, Order, CapLength, SimplifyTol }
 
 impl Field {
     fn named(id: &str) -> Option<Self> {
@@ -27,7 +27,10 @@ impl Field {
             "Input_ShapePtEdgeScale" => Self::Scale, "Input_ShapeFillPpuScale" => Self::Ppu,
             "Input_ShapeFillUvOffX" => Self::Uv(0), "Input_ShapeFillUvOffY" => Self::Uv(1),
             "Input_ShapeEdgeWidth" => Self::Width, "Input_ShapeEdgeOffset" => Self::Offset,
-            "Input_ShapeMiterLimit" => Self::Miter, ORDER => Self::Order, _ => return None,
+            "Input_ShapeMiterLimit" => Self::Miter, ORDER => Self::Order,
+            "Input_ShapeCapLength" => Self::CapLength,
+            "Input_ShapeSimplifyTol" => Self::SimplifyTol,
+            _ => return None,
         })
     }
 
@@ -38,6 +41,8 @@ impl Field {
             Self::Left(axis) => point()?.left_tangent[axis], Self::Right(axis) => point()?.right_tangent[axis],
             Self::Scale => point()?.edge_scale, Self::Ppu => shape.fill_pixels_per_unit_scale, Self::Uv(axis) => shape.fill_uv_offset[axis],
             Self::Width => shape.edge_width, Self::Offset => shape.edge_offset, Self::Miter => shape.miter_limit,
+            Self::CapLength => shape.end_cap_length,
+            Self::SimplifyTol => shape.collider_simplify_tolerance,
             Self::Order => return Some(shape.order_in_layer.to_string()),
         };
         Some(value.to_string())
@@ -68,6 +73,8 @@ impl Field {
             Self::Width => shape.edge_width = value.clamp(0.001, 64.0),
             Self::Offset => shape.edge_offset = value.clamp(-1.0, 1.0),
             Self::Miter => shape.miter_limit = value.clamp(1.0, 8.0),
+            Self::CapLength => shape.end_cap_length = value.clamp(0.0, 16.0),
+            Self::SimplifyTol => shape.collider_simplify_tolerance = value.clamp(0.0, 4.0),
             Self::Order => {}
         }
     }

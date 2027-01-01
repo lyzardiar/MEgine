@@ -8,7 +8,7 @@ use crate::{asset_db::{project_refs, trash}, menu_engine::{MenuEntry, item_ex, s
 use me_app::App;
 use me_ui::FontKind;
 use operations::{Asset, Step, execute};
-use std::{cell::RefCell, io::{Error, Result}, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
+use std::{cell::{Cell, RefCell}, io::{Error, Result}, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
 use winit::keyboard::KeyCode;
 
 const RENAME: &str = "ProjBatchRename";
@@ -21,18 +21,42 @@ const ACTIONS: [(&str, char, &str, &str); 3] = [
     (DELETE, ic::TRASH_2, "Delete files…", "Del"),
 ];
 
+pub(crate) struct BatchSteps(Vec<Step>);
+
+impl BatchSteps {
+    pub(crate) fn execute(&mut self, state: &mut EditorState, app: &mut App) -> Result<Self> {
+        execute(state, app, &mut self.0).map(Self)
+    }
+
+    pub(crate) fn is_delete(&self) -> bool {
+        matches!(self.0.first(), Some(Step::Delete(..)))
+    }
+}
+
 #[derive(Default)]
-pub(super) struct State {
+pub(crate) struct State {
     pending: RefCell<Option<Review>>,
     undo: Option<History>,
 }
 
 impl State {
     pub(super) fn cancel(&self) { self.pending.borrow_mut().take(); }
+    pub(crate) fn clear_undo_matching(&mut self, batch_id: u64) {
+        if self.undo.as_ref().is_some_and(|h| h.id == batch_id) {
+            self.undo = None;
+        }
+    }
+    pub(crate) fn sync_top(&self, app: &App) {
+        if let Some(history) = &self.undo {
+            let top = history.local_steps.is_some() || crate::unified_history::is_top_batch(app, history.id);
+            history.is_top.set(top);
+        }
+    }
 }
 
 struct Review {
     id: u64,
+    batch_id: Option<u64>,
     steps: Vec<Step>,
     index: usize,
     undo_copy: bool,
@@ -47,19 +71,21 @@ struct History {
     id: u64,
     project: PathBuf,
     assets: PathBuf,
-    steps: Vec<Step>,
+    action: &'static str,
+    count: usize,
+    local_steps: Option<Vec<Step>>,
+    is_top: Cell<bool>,
 }
 
 impl History {
     fn command(&self) -> String { format!("ProjBatchUndo_{}", self.id) }
     fn current(&self, state: &EditorState) -> bool { self.project == state.project_root && self.assets == state.assets_root }
-    fn label(&self) -> String {
-        let action = match self.steps.first() {
-            Some(Step::Rename(..)) => "rename",
-            Some(Step::Restore(..)) => "delete",
-            _ => "duplicate",
-        };
-        format!("Undo {action} ({} files)", self.steps.len())
+    fn label(&self) -> String { format!("Undo {} ({} files)", self.action, self.count) }
+    fn is_delete(&self, app: &App) -> bool {
+        if let Some(steps) = &self.local_steps {
+            return matches!(steps.first(), Some(Step::Delete(..)));
+        }
+        crate::unified_history::with_batch_inverse(app, self.id, |steps| matches!(steps.0.first(), Some(Step::Delete(..)))).unwrap_or(false)
     }
 }
 
@@ -90,17 +116,64 @@ fn begin(state: &mut EditorState, app: &mut App, action: &str) -> Result<()> {
     } else {
         state.status_message = format!("Move {} files and metadata to Project Trash? References may break.", steps.len());
     }
-    state.project_selection.batch.pending.replace(Some(Review { id: serial(), steps, index: 0, undo_copy: false }));
+    state.project_selection.batch.pending.replace(Some(Review { id: serial(), batch_id: None, steps, index: 0, undo_copy: false }));
     Ok(())
 }
 
 fn commit(state: &mut EditorState, app: &mut App, mut steps: Vec<Step>) -> Result<()> {
     let inverse = execute(state, app, &mut steps)?;
+    let (action, title) = match inverse.first() {
+        Some(Step::Rename(..)) => ("rename", "Rename"),
+        Some(Step::Restore(..)) => ("delete", "Delete"),
+        _ => ("duplicate", "Duplicate"),
+    };
+    let count = inverse.len();
+    let id = serial();
+    let label = format!("Batch {title} ({count} files)");
+    let local_steps = match crate::unified_history::record_project_batch(state, app, id, label, BatchSteps(inverse)) {
+        Ok(_) => None,
+        Err(BatchSteps(unrecorded)) => Some(unrecorded),
+    };
     state.project_selection.batch.undo = Some(History {
-        id: serial(), project: state.project_root.clone(), assets: state.assets_root.clone(), steps: inverse,
+        id,
+        project: state.project_root.clone(),
+        assets: state.assets_root.clone(),
+        action,
+        count,
+        local_steps,
+        is_top: Cell::new(true),
     });
     state.log("INFO", format!("Changed {} files. Use Undo in Project to revert this batch.", steps.len()));
     Ok(())
+}
+
+pub(crate) fn request_copy_undo_review(state: &mut EditorState, app: &App, batch_id: u64) -> bool {
+    state.project_selection.batch.cancel();
+    let Some((_, steps)) = crate::unified_history::take_batch_inverse(app, batch_id) else {
+        state.log("WARN", "Project undo changed. Review the current batch.");
+        return false;
+    };
+    let reviewed = operations::review_copies(state, app, &steps.0).map(|review_steps| {
+        state.project_selection.batch.pending.replace(Some(Review {
+            id: serial(),
+            batch_id: Some(batch_id),
+            steps: review_steps,
+            index: 0,
+            undo_copy: true,
+        }));
+    });
+    crate::unified_history::restore_batch_inverse(app, batch_id, steps);
+    match reviewed {
+        Ok(()) => {
+            state.focus_panel = FocusPanel::Project;
+            state.status_message = "Review duplicated copies before moving them to Project Trash.".into();
+            true
+        }
+        Err(error) => {
+            state.log("WARN", format!("Undo copy blocked: {error}"));
+            false
+        }
+    }
 }
 
 fn undo(state: &mut EditorState, app: &mut App, id: &str) -> Result<()> {
@@ -111,17 +184,50 @@ fn undo(state: &mut EditorState, app: &mut App, id: &str) -> Result<()> {
         state.project_selection.batch.undo = Some(history);
         return Err(Error::other("Project undo changed. Review the current batch."));
     }
-    let result = if matches!(history.steps.first(), Some(Step::Delete(..))) {
-        // Removing copies is destructive too. Reuse the same review and confirmation.
-        operations::review_copies(state, app, &history.steps).map(|steps| {
-            state.project_selection.batch.pending.replace(Some(Review { id: serial(), steps, index: 0, undo_copy: true }));
-        })
-    } else {
-        execute(state, app, &mut history.steps).map(|_| {
-            state.log("INFO", format!("Undid Project batch ({} files)", history.steps.len()));
-        })
+    let is_delete = history.is_delete(app);
+    let local = history.local_steps.take();
+    let (tx_id, mut steps) = match local {
+        Some(steps) => (None, steps),
+        None => match crate::unified_history::take_batch_inverse(app, history.id) {
+            Some((tx_id, wrapped)) => (Some(tx_id), wrapped.0),
+            None => {
+                state.project_selection.batch.undo = Some(history);
+                return Err(Error::other("Project undo changed. Review the current batch."));
+            }
+        },
     };
-    if result.is_err() || matches!(history.steps.first(), Some(Step::Delete(..))) {
+    let result = if is_delete {
+        // Removing copies is destructive too. Reuse the same review and confirmation.
+        let reviewed = operations::review_copies(state, app, &steps).map(|review_steps| {
+            state.project_selection.batch.pending.replace(Some(Review { id: serial(), batch_id: Some(history.id), steps: review_steps, index: 0, undo_copy: true }));
+        });
+        if let Some(tx_id) = tx_id {
+            let _ = tx_id;
+            crate::unified_history::restore_batch_inverse(app, history.id, BatchSteps(steps));
+        } else {
+            history.local_steps = Some(steps);
+        }
+        reviewed
+    } else {
+        match execute(state, app, &mut steps) {
+            Ok(redo_steps) => {
+                if let Some(tx_id) = tx_id {
+                    crate::unified_history::complete_batch_undo(app, history.id, tx_id, Some(BatchSteps(redo_steps)));
+                }
+                state.log("INFO", format!("Undid Project batch ({} files)", steps.len()));
+                Ok(())
+            }
+            Err(error) => {
+                if tx_id.is_some() {
+                    crate::unified_history::restore_batch_inverse(app, history.id, BatchSteps(steps));
+                } else {
+                    history.local_steps = Some(steps);
+                }
+                Err(error)
+            }
+        }
+    };
+    if result.is_err() || is_delete {
         state.project_selection.batch.undo = Some(history);
     }
     result
@@ -146,15 +252,29 @@ fn review(state: &mut EditorState, app: &mut App, id: &str) -> Result<()> {
             }
         }
         if pending.undo_copy {
-            if let Err(error) = execute(state, app, &mut pending.steps) {
-                // A copy restored by rollback has a fresh change stamp. A retry
-                // must still verify all other files against the original review.
-                if let Some(history) = &mut state.project_selection.batch.undo { history.steps = pending.steps; }
-                return Err(error);
+            match execute(state, app, &mut pending.steps) {
+                Ok(redo_steps) => {
+                    let completed_id = state.project_selection.batch.undo.take().map(|h| h.id).or(pending.batch_id);
+                    if let Some(batch_id) = completed_id {
+                        crate::unified_history::complete_batch_undo_if_top(app, batch_id, Some(BatchSteps(redo_steps)));
+                    }
+                    state.log("INFO", format!("Moved {} copies to Project Trash", pending.steps.len()));
+                    return Ok(());
+                }
+                Err(error) => {
+                    // A copy restored by rollback has a fresh change stamp. A retry
+                    // must still verify all other files against the original review.
+                    if let Some(history) = &mut state.project_selection.batch.undo {
+                        if history.local_steps.is_some() {
+                            history.local_steps = Some(pending.steps);
+                        } else {
+                            let _ = crate::unified_history::take_batch_inverse(app, history.id);
+                            crate::unified_history::restore_batch_inverse(app, history.id, BatchSteps(pending.steps));
+                        }
+                    }
+                    return Err(error);
+                }
             }
-            state.project_selection.batch.undo = None;
-            state.log("INFO", format!("Moved {} copies to Project Trash", pending.steps.len()));
-            return Ok(());
         }
         return commit(state, app, pending.steps);
     }
@@ -240,7 +360,7 @@ pub(super) fn footer(tree: &mut UiTree, foot: UiNodeId, state: &EditorState, cou
             width += 26.0;
         }
     }
-    if let Some(history) = &state.project_selection.batch.undo && history.current(state) {
+    if let Some(history) = &state.project_selection.batch.undo && history.current(state) && history.is_top.get() {
         icon(tree, foot, state, &history.command(), ic::UNDO_2, &history.label());
         width += 26.0;
     }

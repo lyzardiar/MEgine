@@ -92,9 +92,10 @@ fn attach_local_popover(
     let history_label = |redo| {
         let action = if redo { "Redo" } else { "Undo" };
         if let Some((undo, forward)) = crate::asset_db::material_inspector::history(state)
+            && (if redo { forward } else { undo })
             && !crate::asset_db::relocation::has_project_history(state, app, redo)
         {
-            return (format!("{action} Material Edit"), !state.is_playing && if redo { forward } else { undo });
+            return (format!("{action} Material Edit"), !state.is_playing);
         }
         let label = tx_log.and_then(|log| if redo { log.last_redo_label() } else { log.last_undo_label() });
         (label.map_or_else(|| action.into(), |label| format!("{action} {label}")), !state.is_playing && label.is_some())
@@ -700,18 +701,22 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
             "comp-render",
             Some(ic::SUN),
             "Rendering",
-            vec![
-                add("AddComp_Camera", ic::VIDEO, CompKind::Camera),
-                item_ex(crate::inspector_lod_group::ADD_COMPONENT, Some(ic::LAYERS), "LOD Group", "",
-                    target.is_some_and(|entity| crate::inspector_actions::components::blocked(state, app, entity).is_empty()
-                        && app.world.get::<me_render::LodGroup>(entity).is_none()), false),
-                crate::inspector_post_process_volume::add_entry(state, app, target),
-                crate::inspector_reflection_probe::add_entry(state, app, target),
-                crate::inspector_camera_follow_2d::actions::entry(state, app, target),
-                add("AddComp_DirLight", ic::SUN, CompKind::DirectionalLight),
-                add("AddComp_Light", ic::LIGHTBULB, CompKind::PointLight),
-                add("AddComp_SpotLight", ic::LIGHTBULB, CompKind::SpotLight),
-            ],
+            {
+                let mut render_items = vec![
+                    add("AddComp_Camera", ic::VIDEO, CompKind::Camera),
+                    item_ex(crate::inspector_lod_group::ADD_COMPONENT, Some(ic::LAYERS), "LOD Group", "",
+                        target.is_some_and(|entity| crate::inspector_actions::components::blocked(state, app, entity).is_empty()
+                            && app.world.get::<me_render::LodGroup>(entity).is_none()), false),
+                    crate::inspector_post_process_volume::add_entry(state, app, target),
+                    crate::inspector_reflection_probe::add_entry(state, app, target),
+                    crate::inspector_camera_follow_2d::actions::entry(state, app, target),
+                    add("AddComp_DirLight", ic::SUN, CompKind::DirectionalLight),
+                    add("AddComp_Light", ic::LIGHTBULB, CompKind::PointLight),
+                    add("AddComp_SpotLight", ic::LIGHTBULB, CompKind::SpotLight),
+                ];
+                render_items.extend(crate::inspector_environment_3d::component_menu_entries(app, state, target, enabled));
+                render_items
+            },
         ),
         crate::nav_actions::component_menu(app, state, target),
         crate::inspector_components::physics_3d::component_menu(state, app, target),

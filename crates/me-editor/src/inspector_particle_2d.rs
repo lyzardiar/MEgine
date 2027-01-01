@@ -29,7 +29,7 @@ use me_ecs::Entity;
 use me_render::sprite_assets::SpriteReference;
 use me_scene::transaction::ParticleEdit;
 use me_ui::{UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
-use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleLightMode2D, ParticleRingBuffer2D, ParticleSeed, ParticleShape, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D, ParticleValidationError};
+use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleLightMode2D, ParticleRingBuffer2D, ParticleSeed, ParticleShape, ParticleSimulationBackend2D, ParticleSimulationSpace, ParticleSortMode, ParticleSystem2D, ParticleValidationError};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use ui::{button, field_group, note};
@@ -325,6 +325,7 @@ fn choices(id: &str) -> Option<&'static [&'static str]> {
         "Particle2DLayer" => &crate::canvas_ops::SORTING_LAYERS,
         "Particle2DSort" => &["Oldest First", "Youngest First"],
         "Particle2DBlend" => &["Alpha", "Additive"],
+        "Particle2DSimBackend" => &["CPU", "Auto", "GPU"],
         _ => return None,
     })
 }
@@ -387,9 +388,10 @@ fn select_option(state: &mut EditorState, app: &mut App, field: &str, value: &st
         "Particle2DLayer" => settings.sorting_layer = label.into(),
         "Particle2DSort" => settings.sort_mode = [ParticleSortMode::OldestFirst, ParticleSortMode::YoungestFirst][index],
         "Particle2DBlend" => settings.blend_mode = [ParticleBlendMode::Alpha, ParticleBlendMode::Additive][index],
+        "Particle2DSimBackend" => settings.simulation_backend = [ParticleSimulationBackend2D::Cpu, ParticleSimulationBackend2D::Auto, ParticleSimulationBackend2D::Gpu][index],
         _ => {}
     });
-    if matches!(field, "Particle2DSort" | "Particle2DBlend") { state.status_message = label.into(); }
+    if matches!(field, "Particle2DSort" | "Particle2DBlend" | "Particle2DSimBackend") { state.status_message = label.into(); }
 }
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -433,9 +435,9 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     if !owner_writable(state) && !matches!(command, "GpuPreview" | "RepairCancel") { return true; }
     match command {
         "GpuPreview" => {
-            let selected = state.particle_inspector.gpu_preview.emitter == Some(entity);
+            let selected = state.particle_inspector.gpu_preview.is_selected(entity);
             if selected || settings(state, app).is_some_and(|config| config.validate().is_ok() && me_vfx::gpu_mirror_block_reason(config).is_none()) {
-                state.particle_inspector.gpu_preview.emitter = (!selected).then_some(entity);
+                state.particle_inspector.gpu_preview.toggle(entity);
                 state.particle_inspector.gpu_preview.status.clear();
             }
         }

@@ -4,11 +4,12 @@ use std::{cell::{Cell, RefCell}, collections::HashMap};
 
 use me_app::App;
 use me_base::{Mat2, Mat4, Vec2};
-use me_base::spline_shape_2d::{MAX_SPLINE_CONTROL_POINTS as MAX_POINTS, SplineControlPoint2D, SplineShapeError, SplineTangentMode,
+use me_base::spline_shape_2d::{MAX_SPLINE_CONTROL_POINTS as MAX_POINTS, MIN_OPEN_SPLINE_CONTROL_POINTS, SplineControlPoint2D, SplineShapeError, SplineTangentMode,
     TANGENT_LINEAR_EPSILON, effective_tangents_2d, prepare_spline_shape_2d, spline_segment_2d};
 use me_ecs::{Entity, WorldTransform};
-use me_render::{SpriteShape2D, validate_sprite_shape_transform};
-use me_scene::{SceneOp, TransactionBatch};
+use me_physics::Collider2D;
+use me_render::{SpriteShape2D, SpriteShapeColliderSync, validate_sprite_shape_transform};
+use me_scene::{SceneOp, TransactionBatch, transaction::CanvasComponentEdit};
 use me_ui::UiRect;
 
 use crate::{rect_tool::{screen_at, world_at}, state::{EditorState, FocusPanel}};
@@ -92,12 +93,40 @@ fn model(app: &App, entity: Entity) -> Option<Mat4> {
 fn local_diagnosis(shape: &SpriteShape2D, model: Mat4) -> Result<(), SplineShapeError> {
     shape.validate_params()?;
     let area = prepare_spline_shape_2d(&shape.control_points, shape.spline_params())?.area;
-    validate_sprite_shape_transform(model, Some(area))
+    validate_sprite_shape_transform(model, shape.is_closed.then_some(area))
 }
 
 fn record_valid(state: &EditorState, entity: Entity, shape: &SpriteShape2D) {
     let mut cache = state.tools.sprite_shape.last_valid_points.borrow_mut();
     if cache.get(&entity) != Some(&shape.control_points) { cache.insert(entity, shape.control_points.clone()); }
+}
+
+fn min_points(shape: &SpriteShape2D) -> usize {
+    if shape.is_closed { 3 } else { MIN_OPEN_SPLINE_CONTROL_POINTS }
+}
+
+fn synced_collider_op(app: &App, entity: Entity, shape: &SpriteShape2D) -> Option<SceneOp> {
+    if shape.collider_sync == SpriteShapeColliderSync::None { return None; }
+    let next_shape = me_scene::sprite_shape_collider::build_sprite_shape_collider_shape(shape)?;
+    let existing = app.world.get::<Collider2D>(entity);
+    if existing.is_some_and(|c| c.shape == next_shape) { return None; }
+    let mut collider = existing.cloned().unwrap_or_default();
+    collider.shape = next_shape;
+    Some(crate::canvas_ops::edit_op(entity, CanvasComponentEdit::Collider2D(Some(collider))))
+}
+
+pub(crate) fn rebuild_collider(state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
+    if !owned(state, entity) || dragging(state) { return false; }
+    let Some(shape) = app.world.get::<SpriteShape2D>(entity).cloned() else { return false };
+    let Some(op) = synced_collider_op(app, entity, &shape) else {
+        state.status_message = if shape.collider_sync == SpriteShapeColliderSync::None {
+            "Set Collider Sync mode to Edge or Polygon first".into()
+        } else {
+            "Collider already matches SpriteShape2D".into()
+        };
+        return false;
+    };
+    state.commit_tx(app, TransactionBatch { label: "Rebuild SpriteShape2D Collider".into(), ops: vec![op] }).is_some()
 }
 
 pub(crate) fn commit(state: &mut EditorState, app: &mut App, entity: Entity, shape: SpriteShape2D) -> bool {
@@ -106,8 +135,12 @@ pub(crate) fn commit(state: &mut EditorState, app: &mut App, entity: Entity, sha
     if before == &shape { return false; }
     if let Err(error) = shape.validate_params() { state.status_message = error.to_string(); return false; }
     diagnose(state, app, entity);
-    let committed = state.commit_tx(app, TransactionBatch { label: "Edit SpriteShape2D".into(),
-        ops: vec![SceneOp::UpdateSpriteShape2D { entity_bits: entity.to_bits(), shape: Box::new(shape) }] }).is_some();
+    let mut ops = Vec::with_capacity(2);
+    if let Some(collider_op) = synced_collider_op(app, entity, &shape) {
+        ops.push(collider_op);
+    }
+    ops.insert(0, SceneOp::UpdateSpriteShape2D { entity_bits: entity.to_bits(), shape: Box::new(shape) });
+    let committed = state.commit_tx(app, TransactionBatch { label: "Edit SpriteShape2D".into(), ops }).is_some();
     if committed { diagnose(state, app, entity); }
     committed
 }
@@ -150,13 +183,16 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, publish: bool) -> b
 
 pub(crate) fn set_mode(state: &mut EditorState, app: &mut App, entity: Entity, index: usize, mode: SplineTangentMode) -> bool {
     let Some(mut shape) = app.world.get::<SpriteShape2D>(entity).cloned() else { return false };
+    let closed = shape.is_closed;
     let points = &mut shape.control_points;
     let count = points.len();
     let Some(before) = points.get(index).copied() else { return false };
     let new_tangents = before.mode == SplineTangentMode::Linear && mode != SplineTangentMode::Linear
         && [before.left_tangent, before.right_tangent].iter().all(|&t| Vec2::from_array(t).length() <= TANGENT_LINEAR_EPSILON as f32);
-    if new_tangents {
-        let [prev, at, next] = [points[(index + count - 1) % count].position, before.position, points[(index + 1) % count].position].map(Vec2::from_array);
+    if new_tangents && count >= 2 {
+        let prev_idx = if closed { (index + count - 1) % count } else { index.saturating_sub(1) };
+        let next_idx = if closed { (index + 1) % count } else { (index + 1).min(count - 1) };
+        let [prev, at, next] = [points[prev_idx].position, before.position, points[next_idx].position].map(Vec2::from_array);
         let direction = (next - prev).normalize_or_zero() / 3.0;
         points[index].left_tangent = (-direction * at.distance(prev)).to_array();
         points[index].right_tangent = (direction * at.distance(next)).to_array();
@@ -168,8 +204,10 @@ pub(crate) fn set_mode(state: &mut EditorState, app: &mut App, entity: Entity, i
 pub(crate) fn insert_midpoint(state: &mut EditorState, app: &mut App, entity: Entity, segment: usize) -> bool {
     let Some(mut shape) = app.world.get::<SpriteShape2D>(entity).cloned() else { return false };
     let count = shape.control_points.len();
+    let min = min_points(&shape);
     if count >= MAX_POINTS { state.status_message = "Max 64 control points reached".into(); return false; }
-    if count < 3 || segment >= count { return false; }
+    let seg_count = if shape.is_closed { count } else { count.saturating_sub(1) };
+    if count < min || segment >= seg_count { return false; }
     split_midpoint(&mut shape.control_points, segment);
     commit(state, app, entity, shape) && select(state, app, entity, Some(segment + 1))
 }
@@ -203,7 +241,8 @@ fn split_midpoint(points: &mut Vec<SplineControlPoint2D>, start: usize) {
 pub(crate) fn delete_point(state: &mut EditorState, app: &mut App, entity: Entity, index: usize) -> bool {
     let Some(mut shape) = app.world.get::<SpriteShape2D>(entity).cloned() else { return false };
     let count = shape.control_points.len();
-    if count <= 3 { state.status_message = "SpriteShape2D requires at least 3 control points".into(); return false; }
+    let min = min_points(&shape);
+    if count <= min { state.status_message = format!("SpriteShape2D requires at least {min} control points"); return false; }
     if index >= count { return false; }
     shape.control_points.remove(index);
     commit(state, app, entity, shape) && select(state, app, entity, Some(index.min(count - 2)))
@@ -217,9 +256,11 @@ pub(super) fn delete_key(state: &mut EditorState, app: &mut App) -> bool {
     };
     let Some(entity) = entity.filter(|&entity| !state.is_playing && app.world.get::<SpriteShape2D>(entity).is_some()) else { return false };
     let Some(index) = selected_point(state, app, entity) else {
-        let count = app.world.get::<SpriteShape2D>(entity).unwrap().control_points.len();
+        let shape = app.world.get::<SpriteShape2D>(entity).unwrap();
+        let count = shape.control_points.len();
+        let min = min_points(shape);
         if count == 0 || state.tools.sprite_shape.edit_owner == Some(entity) {
-            if count <= 3 { state.status_message = "SpriteShape2D requires at least 3 control points".into(); }
+            if count <= min { state.status_message = format!("SpriteShape2D requires at least {min} control points"); }
             return true;
         }
         return false;
@@ -246,8 +287,10 @@ fn handles(state: &EditorState, app: &App, entity: Entity, shape: &SpriteShape2D
             (Handle::Right(index), project(at + Vec2::from_array(point.right_tangent)))])
     }).unwrap_or_default();
     let anchors = points.iter().take(MAX_POINTS).enumerate().map(|(i, point)| (Handle::Point(i), project(point.position.into()))).collect();
-    let midpoints = if (3..MAX_POINTS).contains(&points.len()) {
-        (0..points.len()).map(|i| {
+    let min = min_points(shape);
+    let midpoints = if (min..MAX_POINTS).contains(&points.len()) {
+        let seg_count = if shape.is_closed { points.len() } else { points.len().saturating_sub(1) };
+        (0..seg_count).map(|i| {
             let [left, _] = spline_segment_2d(&points[i], &points[(i + 1) % points.len()]).split_at_midpoint();
             (Handle::Mid(i), project(left.control_points[3].as_vec2()))
         }).collect()

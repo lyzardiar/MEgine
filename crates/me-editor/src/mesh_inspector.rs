@@ -515,6 +515,7 @@ pub fn build_glb_model_inspector(tree: &mut UiTree, state: &EditorState, path: &
     tree.add_child(content, hdr);
 
     crate::inspector_skinned_3d::importer_contents(tree, state, content, hdr, path, meta.as_ref(), w);
+    crate::mesh_import_inspector::build(tree, state, content, path, w - 20.0);
 
     if state.show_material_preview && preview.controls_height == 0.0
         && crate::inspector_skinned_3d::has_preview_controls(state)

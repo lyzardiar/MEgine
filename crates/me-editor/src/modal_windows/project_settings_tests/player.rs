@@ -184,3 +184,36 @@ fn player_settings_protect_external_changes_invalid_files_and_play_mode() {
     assert_eq!(saved.title, "Restored");
     assert!(!saved.resizable);
 }
+
+#[test]
+fn player_settings_splash_screen_round_trips_and_validates() {
+    use me_asset::{AssetMeta, ImporterKind};
+    use me_project::player_settings::{PLAYER_SETTINGS_PATH, ProjectPlayerSettings};
+    let mut editor = Editor::new([1000.0, 700.0]);
+    let root = editor.state.project_root.clone();
+    let logo = root.join("assets/logo.png");
+    let meta = AssetMeta::for_path("assets/logo.png", ImporterKind::TextureColor);
+    image::RgbaImage::new(32, 32).save(&logo).unwrap();
+    meta.write(&logo).unwrap();
+    editor.state.refresh_assets();
+    editor.state.selected_asset = Some(logo);
+
+    editor.settings("SettingsCat_Player");
+    editor.click("PlayerSetIdentity");
+    editor.click("PlayerSetSplashToggle");
+    editor.click("PlayerSetSplashDuration");
+    editor.text("2.5");
+    editor.click("PlayerSetSplashFadeOut");
+    editor.text("0.75");
+    editor.click("PlayerSetSplashBg_Slate");
+    editor.click("PlayerSetSplashUseLogo");
+    editor.click("PlayerSetApply");
+
+    assert!(root.join(PLAYER_SETTINGS_PATH).is_file());
+    let saved = ProjectPlayerSettings::load(&root).unwrap();
+    assert!(saved.splash.enabled);
+    assert_eq!(saved.splash.logo_guid, Some(meta.guid));
+    assert_eq!(saved.splash.duration_seconds, 2.5);
+    assert_eq!(saved.splash.fade_out_seconds, 0.75);
+    assert_eq!(saved.splash.background_color, [0.14, 0.16, 0.2, 1.0]);
+}

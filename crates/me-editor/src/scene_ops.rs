@@ -550,6 +550,7 @@ impl EditorState {
             | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. })) { return None; }
         crate::controls::scene_2d_gizmo_input::cancel_transaction_previews(self, app);
         let label = batch.label.clone();
+        let journal_ops = batch.ops.clone();
         let keep = self.play_restore.edit_snapshot.as_ref().filter(|_| self.is_playing)
             .map(|(_, authored)| play_keep::capture(&app.world, &batch.ops, authored)).unwrap_or_default();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
@@ -563,8 +564,11 @@ impl EditorState {
             Ok((tx_id, spawned)) => {
                 if !discarded.is_empty() { self.play_restore.keep_edits.retain(|(id, _)| !discarded.contains(id)); }
                 if !keep.is_empty() { self.play_restore.keep_edits.push((tx_id, keep)); }
+                crate::unified_history::record_scene_commit(app, tx_id, &label, &journal_ops);
                 self.scene_dirty = true;
                 self.sync_after_scene_edit(app);
+                crate::unified_history::save_persistent_history_if_enabled(self, app);
+                self.project_selection.batch.sync_top(app);
                 self.log("INFO", format!("Applied `{label}` (tx #{tx_id})"));
                 Some(spawned)
             }
@@ -592,8 +596,16 @@ impl EditorState {
         crate::inspector_particle_2d::cancel_module_drafts(self);
         if history::cancel_preview(self, app) || !redo && self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
-        if let Some((id, movement, targets)) = app.world.get_resource::<TransactionLog>()?.editor_history::<crate::asset_db::relocation::ProjectMove>(redo) {
-            return movement.replay(self, app, id, targets, redo);
+        if let Some(replayed) = crate::unified_history::replay_unified_entry(self, app, redo) {
+            if replayed {
+                crate::unified_history::save_persistent_history_if_enabled(self, app);
+                self.project_selection.batch.sync_top(app);
+                let label = app.world.get_resource::<TransactionLog>()
+                    .and_then(|log| if redo { log.last_undo_label() } else { log.last_redo_label() })
+                    .map(str::to_owned);
+                return label;
+            }
+            return None;
         }
         let effectors = crate::physics_2d::EffectorPresence::capture(self, app);
         let mut log = app.world.remove_resource::<TransactionLog>()?;
@@ -631,6 +643,8 @@ impl EditorState {
         crate::inspector_particle_2d::discard_for_history(self, app, &label);
         crate::inspector_panel::prefab::apply::history_published(self, &label);
         self.check_scene_savepoint(app);
+        crate::unified_history::save_persistent_history_if_enabled(self, app);
+        self.project_selection.batch.sync_top(app);
         Some(label)
     }
 

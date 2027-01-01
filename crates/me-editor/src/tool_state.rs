@@ -376,6 +376,9 @@ pub struct ToolWindowState {
     pub motion_blur: me_render::MotionBlurSettings,
     pub color_grading: me_render::ColorGradingSettings,
     pub vignette: me_render::VignetteSettings,
+    pub procedural_sky: me_render::ProceduralSkySettings,
+    pub foliage_wind: me_render::FoliageWindSettings,
+    pub transparency_mode: me_render::TransparencyMode,
     pub exposure_ev: f32,
     pub play_backup: Option<PlayModeRuntimeBackup>,
 }
@@ -466,6 +469,9 @@ impl Default for ToolWindowState {
             motion_blur: env.motion_blur,
             color_grading: env.color_grading,
             vignette: env.vignette,
+            procedural_sky: env.procedural_sky,
+            foliage_wind: env.foliage_wind,
+            transparency_mode: env.transparency_mode,
             exposure_ev: env.exposure_ev,
             play_backup: None,
         }

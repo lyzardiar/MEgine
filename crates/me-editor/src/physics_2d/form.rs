@@ -316,11 +316,13 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     }
     if body.is_none_or(|b| !b.enabled) { form.message(tree, section, "P2Standalone", "Standalone static collider", pk::MUTED); }
     if !EditorState::is_entity_active(form.app, entity) { form.message(tree, section, "P2Inactive", "Inactive in Hierarchy", pk::MUTED); }
-    let shape = match co.shape { ColliderShape2D::Cuboid { .. } => "Box", ColliderShape2D::Ball { .. } => "Circle",
-        ColliderShape2D::Polygon { .. } => "Polygon", ColliderShape2D::Edge { .. } => "Edge",
-        ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. } => "Capsule" };
-    form.picker(tree, section, "P2Shape", "Shape", shape, co.enabled);
-    if matches!(co.shape, ColliderShape2D::Polygon { .. } | ColliderShape2D::Edge { .. }) {
+    let shape = match &co.shape { ColliderShape2D::Cuboid { .. } => "Box".into(), ColliderShape2D::Ball { .. } => "Circle".into(),
+        ColliderShape2D::Polygon { .. } => "Polygon".into(),
+        ColliderShape2D::MultiPolygon { paths } => format!("Polygon ({} paths)", paths.len()),
+        ColliderShape2D::Edge { .. } => "Edge".into(),
+        ColliderShape2D::CapsuleX { .. } | ColliderShape2D::CapsuleY { .. } => "Capsule".into() };
+    form.picker(tree, section, "P2Shape", "Shape", &shape, co.enabled);
+    if matches!(co.shape, ColliderShape2D::Polygon { .. } | ColliderShape2D::MultiPolygon { .. } | ColliderShape2D::Edge { .. }) {
         build_vertex_tools(tree, form, section, entity, edge);
     } else if let Some((_, message)) = collider_issue(form.app, entity, co) {
         form.message(tree, section, "P2ColliderIssue", message, pk::ERR);
@@ -383,6 +385,48 @@ fn build_vertex_tools(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, enti
     let prefix = if open { "Vertices " } else { "" };
     let count = format!("{prefix}{} / {MAX_POLYGON_VERTICES}", status.vertex_count);
     label(tree, if form.width < 220.0 { parent } else { row }, "P2PolygonCount", &count, pk::MUTED);
+
+    if !open {
+        let path_row = kit::row(tree, "P2PolygonPaths", 24.0, 4.0, [0.0; 2]);
+        tree.add_child(parent, path_row);
+        let nav_ok = status.path_count > 1;
+        for (id, text, enabled) in [
+            ("P2PrevPath", "Prev Path", nav_ok),
+            ("P2NextPath", "Next Path", nav_ok),
+        ] {
+            let btn_id = if enabled { id.to_owned() } else { format!("{id}::readonly") };
+            let btn = kit::text_btn(tree, state, &btn_id, None, text, false, 22.0, true, false, if enabled { pk::TEXT } else { pk::MUTED });
+            if !enabled {
+                let style = tree.get(btn).unwrap().style;
+                tree.set_style(btn, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
+            }
+            tree.add_child(path_row, btn);
+        }
+        label(tree, path_row, "P2PathCount", &format!("{}/{}", status.active_path + 1, status.path_count), pk::MUTED);
+
+        let mod_row = kit::row(tree, "P2PolygonPathActions", 24.0, 4.0, [0.0; 2]);
+        tree.add_child(parent, mod_row);
+        for (id, text, enabled) in [
+            ("P2AddPath", "+ Add Path", status.can_add_path),
+            ("P2RemovePath", "- Remove Path", status.can_remove_path),
+        ] {
+            let btn_id = if enabled { id.to_owned() } else { format!("{id}::readonly") };
+            let btn = kit::text_btn(tree, state, &btn_id, None, text, false, 22.0, true, false, if enabled { pk::TEXT } else { pk::MUTED });
+            if !enabled {
+                let style = tree.get(btn).unwrap().style;
+                tree.set_style(btn, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
+            }
+            tree.add_child(mod_row, btn);
+        }
+    }
+
+    let del_id = if status.can_delete_vertex { "P2DeleteVertex" } else { "P2DeleteVertex::readonly" };
+    let del_btn = kit::text_btn(tree, state, del_id, None, "- Delete Selected Vertex", false, 22.0, true, false, if status.can_delete_vertex { pk::TEXT } else { pk::MUTED });
+    if !status.can_delete_vertex {
+        let style = tree.get(del_btn).unwrap().style;
+        tree.set_style(del_btn, UiStyle { fill_color: pk::INPUT, hit_test_transparent: true, ..style });
+    }
+    tree.add_child(parent, del_btn);
 
     for (index, message) in status.messages.iter().enumerate() {
         let color = if message.starts_with('!') { pk::ERR } else { pk::MUTED };

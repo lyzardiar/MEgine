@@ -1,36 +1,87 @@
-//! Opt-in Editor presentation of one CPU-admitted particle emitter using GPU compute.
+//! Editor presentation of CPU-admitted 2D particle emitters using GPU compute.
 
 use crate::{ViewportSceneSlot, state::EditorState, tool_state::frame_debugger_actions::Status};
 use me_app::App;
 use me_ecs::Entity;
 use me_gpu::GpuDevice;
-use me_render::{SceneRenderer, particle_gpu_2d::{GpuParticleMirror2D, mirror_world_order}};
+use me_render::{SceneRenderer, particle_gpu_2d::GpuParticleMirror2D};
 use me_vfx::ParticleRuntime2D;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[derive(Default)]
 pub(crate) struct Selection {
     pub(crate) emitter: Option<Entity>,
+    pub(crate) emitters: BTreeSet<Entity>,
     pub(crate) status: String,
+}
+
+impl Selection {
+    pub(crate) fn is_selected(&self, entity: Entity) -> bool {
+        self.emitters.contains(&entity) || self.emitter == Some(entity)
+    }
+
+    pub(crate) fn toggle(&mut self, entity: Entity) -> bool {
+        let was_selected = self.is_selected(entity);
+        if was_selected {
+            self.emitters.remove(&entity);
+            if self.emitter == Some(entity) {
+                self.emitter = self.emitters.iter().next().copied();
+            }
+        } else {
+            self.emitters.insert(entity);
+            self.emitter = Some(entity);
+        }
+        !was_selected
+    }
+
+    fn explicit_keys(&self) -> BTreeSet<u64> {
+        let mut keys: BTreeSet<u64> = self.emitters.iter().map(|e| e.to_bits()).collect();
+        if let Some(e) = self.emitter {
+            keys.insert(e.to_bits());
+        }
+        keys
+    }
 }
 
 pub(crate) fn begin_play(state: &mut EditorState, app: &mut App, replay: bool) {
     let selection = &mut state.particle_inspector.gpu_preview;
-    let Some(entity) = selection.emitter else { return };
-    let result = if replay { Err("Replay uses the CPU renderer") }
-        else if let Some(mut runtime) = app.world.get_resource_mut::<ParticleRuntime2D>() {
-            runtime.simulation_mut().enable_gpu_mirror(entity.to_bits())
-        } else { Err("Particle runtime unavailable") };
-    selection.status = match result {
-        Ok(()) => "CPU · waiting for first fixed step".into(),
-        Err(reason) => format!("CPU · {reason}"),
+    let explicit = selection.explicit_keys();
+    if replay {
+        if !explicit.is_empty() {
+            selection.status = "CPU · Replay uses the CPU renderer".into();
+        }
+        return;
+    }
+    let Some(mut runtime) = app.world.get_resource_mut::<ParticleRuntime2D>() else {
+        if !explicit.is_empty() {
+            selection.status = "CPU · Particle runtime unavailable".into();
+        }
+        return;
+    };
+    let simulation = runtime.simulation_mut();
+    let mut keys = simulation.gpu_eligible_keys(false);
+    keys.extend(explicit);
+    if keys.is_empty() {
+        return;
+    }
+    simulation.sync_gpu_mirrors(&keys);
+    let registered = simulation.gpu_mirror_keys().len();
+    selection.status = if registered > 0 {
+        if registered == 1 {
+            "CPU · waiting for first fixed step".into()
+        } else {
+            format!("CPU · waiting for first fixed step ({registered} emitters)")
+        }
+    } else {
+        "CPU · No eligible GPU particle emitters".into()
     };
 }
 
 #[derive(Default)]
 pub(crate) struct Preview {
     mirror: GpuParticleMirror2D,
-    blocked: Option<(u64, String)>,
+    blocked: BTreeMap<u64, String>,
     drawn: [bool; 2],
 }
 
@@ -39,36 +90,28 @@ impl Preview {
         app: &mut App, state: &mut EditorState, views: [&mut ViewportSceneSlot; 2], game_single: bool, evidence: bool,
     ) {
         self.drawn = [false; 2];
-        if !state.is_playing || state.particle_inspector.gpu_preview.emitter.is_none() {
+        if !state.is_playing {
             *self = Self::default();
             return;
         }
         let selection = &mut state.particle_inspector.gpu_preview;
         let Some(mut runtime) = app.world.get_resource_mut::<ParticleRuntime2D>() else {
-            if self.mirror.telemetry().is_some() { selection.status = "CPU · Particle runtime unavailable".into(); }
+            if self.mirror.active_count() > 0 { selection.status = "CPU · Particle runtime unavailable".into(); }
             self.mirror = Default::default();
+            self.blocked.clear();
             return;
         };
         let simulation = runtime.simulation_mut();
-        let fixed_dt = simulation.fixed_dt();
-        let Some(journal) = simulation.gpu_mirror() else {
-            if self.mirror.telemetry().is_some() { selection.status = "CPU · GPU preview ended on scene change".into(); }
+        let active_keys = simulation.gpu_mirror_keys();
+        if active_keys.is_empty() {
+            if self.mirror.active_count() > 0 { selection.status = "CPU · GPU preview ended on scene change".into(); }
             self.mirror = Default::default();
-            return;
-        };
-        let id = journal.id;
-        if let Some((_, reason)) = self.blocked.as_ref().filter(|(blocked, _)| *blocked == id) {
-            selection.status.clone_from(reason);
+            self.blocked.clear();
             return;
         }
-        self.blocked = None;
-        let order = match mirror_world_order(simulation, journal) {
-            Ok(order) => order,
-            Err(reason) => { self.fail(id, reason, selection); return; }
-        };
-        let entity = Entity::from_bits(order.entity_bits());
+        let fixed_dt = simulation.fixed_dt();
         let fd = &state.tools.frame_dbg;
-        let compatible = |view: &ViewportSceneSlot, id, single: bool| {
+        let view_entities = |view: &ViewportSceneSlot, id, single: bool| {
             let (scene, w, h) = view.as_ref().ok_or("Viewport unavailable")?;
             if evidence || (fd.target.id() == id && matches!(fd.status, Status::Armed | Status::Frozen)) {
                 return Err("Frame capture uses CPU");
@@ -78,39 +121,53 @@ impl Preview {
             if !scene.pixel_perfect_layout([*w, *h], gpu.device.limits().max_texture_dimension_2d).is_ok_and(|layout| layout.is_none()) {
                 return Err("Pixel Perfect uses CPU");
             }
-            if !scene.particle_draws_2d.stats().iter().any(|stats| stats.entity == entity) {
-                return Err("Emitter is outside this view's particle set");
-            }
-            Ok(())
+            Ok(scene.particle_draws_2d.stats().iter().map(|s| s.entity).collect::<BTreeSet<_>>())
         };
-        let modes = [compatible(&*views[0], 0, true), compatible(&*views[1], 2, game_single)];
-        let visible = modes.map(|mode| mode.is_ok());
-        if !visible.into_iter().any(|value| value) {
-            selection.status = format!("CPU · Scene: {} · Game: {}", modes[0].unwrap_err(), modes[1].unwrap_err());
+        let modes = [view_entities(&*views[0], 0, true), view_entities(&*views[1], 2, game_single)];
+        let any_view_compatible = modes.iter().any(Result::is_ok);
+        if !any_view_compatible {
+            selection.status = format!("CPU · Scene: {} · Game: {}", modes[0].as_ref().unwrap_err(), modes[1].as_ref().unwrap_err());
             return;
         }
-        let journal = simulation.gpu_mirror_mut().unwrap();
-        match self.mirror.advance(gpu, generation, renderer, fixed_dt, journal, order) {
-            Ok(Some(packet)) => {
-                selection.status = "CPU · No indirect view submitted".into();
-                for (slot, visible) in views.into_iter().zip(visible) {
-                    if visible && let Some((scene, _, _)) = slot {
-                        scene.particle_draws_2d.attach_gpu_draw(order, Arc::clone(&packet));
+
+        let results = self.mirror.advance_all(gpu, generation, renderer, fixed_dt, simulation);
+        let mut scene_draws = Vec::new();
+        let mut game_draws = Vec::new();
+        let mut errors = Vec::new();
+        for (key, res) in results {
+            match res {
+                Ok((order, packet)) => {
+                    self.blocked.remove(&key);
+                    let entity = Entity::from_bits(order.entity_bits());
+                    if let Ok(set) = &modes[0] && set.contains(&entity) {
+                        scene_draws.push((order, Arc::clone(&packet)));
+                    }
+                    if let Ok(set) = &modes[1] && set.contains(&entity) {
+                        game_draws.push((order, Arc::clone(&packet)));
                     }
                 }
-            }
-            Ok(None) => selection.status = "CPU · waiting for first fixed step".into(),
-            Err(reason) => {
-                self.fail(id, &reason, selection);
-                simulation.disable_gpu_mirror();
+                Err(reason) => {
+                    simulation.remove_gpu_mirror(key);
+                    self.blocked.insert(key, reason.clone());
+                    errors.push(reason);
+                }
             }
         }
-    }
-
-    fn fail(&mut self, id: u64, reason: &str, selection: &mut Selection) {
-        self.mirror = Default::default();
-        selection.status = format!("CPU · {reason}");
-        self.blocked = Some((id, selection.status.clone()));
+        let attached_scene = if !scene_draws.is_empty() && let Some((scene, _, _)) = views[0].as_mut() {
+            scene.particle_draws_2d.attach_gpu_draws(scene_draws)
+        } else { 0 };
+        let attached_game = if !game_draws.is_empty() && let Some((scene, _, _)) = views[1].as_mut() {
+            scene.particle_draws_2d.attach_gpu_draws(game_draws)
+        } else { 0 };
+        if attached_scene + attached_game == 0 {
+            selection.status = if let Some(err) = errors.first() {
+                format!("CPU · {err}")
+            } else if self.mirror.active_count() > 0 {
+                "CPU · No indirect view submitted".into()
+            } else {
+                "CPU · waiting for first fixed step".into()
+            };
+        }
     }
 
     pub(crate) fn drawn(&mut self, viewport: u32, indirect: bool) {
@@ -119,17 +176,24 @@ impl Preview {
 
     pub(crate) fn publish(&self, state: &mut EditorState) {
         if !state.is_playing { return; }
-        let Some((dispatches, stats)) = self.mirror.telemetry() else { return };
+        let count = self.mirror.active_count();
+        if count == 0 { return; }
         let views = match self.drawn {
             [true, true] => "Scene + Game",
             [true, false] => "Scene",
             [false, true] => "Game",
             _ => return,
         };
-        let counters = stats.map_or_else(|| "counts pending".into(), |(frame, alive, quads)| {
-            format!("F{frame} · {alive} alive · {quads} quads")
-        });
-        state.particle_inspector.gpu_preview.status = format!("GPU Compute · {views} · {dispatches} dispatches · {counters}");
+        let dispatches = self.mirror.total_dispatches();
+        let counters = self.mirror.telemetry().and_then(|(_, stats)| stats).map_or_else(
+            || "counts pending".into(),
+            |(frame, alive, quads)| format!("F{frame} · {alive} alive · {quads} quads"),
+        );
+        state.particle_inspector.gpu_preview.status = if count == 1 {
+            format!("GPU Compute · {views} · {dispatches} dispatches · {counters}")
+        } else {
+            format!("GPU Compute · {count} emitters · {views} · {dispatches} dispatches · {counters}")
+        };
     }
 }
 

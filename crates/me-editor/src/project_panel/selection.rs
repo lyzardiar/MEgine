@@ -10,7 +10,7 @@ use winit::keyboard::KeyCode;
 pub(crate) struct Selection {
     committed: RefCell<SelectionState>,
     pub(super) marquee: RefCell<Option<super::marquee::Marquee>>,
-    pub(super) batch: super::batch::State,
+    pub(crate) batch: super::batch::State,
 }
 
 #[derive(Default)]

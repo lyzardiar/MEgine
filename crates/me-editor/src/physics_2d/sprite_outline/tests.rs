@@ -23,22 +23,54 @@ fn sprite_outline_crops_and_maps_concavity_with_pivot_offset_and_flips() {
 }
 
 #[test]
-fn sprite_outline_reports_alpha_topology_and_corner_limit() {
+fn sprite_outline_extracts_multi_islands_diagonals_and_simplifies_over_64_corners() {
     let extract = |rows: &[&str]| {
         let [w, h] = [rows[0].len() as u32, rows.len() as u32];
-        contours::boundary(&rgba(rows), [w, h], [0, 0, w, h])
+        contours::boundaries(&rgba(rows), [w, h], [0, 0, w, h])
     };
-    assert_eq!(extract(&["##", "##"]).unwrap(), [[0, 0], [2, 0], [2, 2], [0, 2]]);
+    assert_eq!(extract(&["##", "##"]).unwrap(), vec![vec![[0, 0], [2, 0], [2, 2], [0, 2]]]);
     assert!(extract(&["..", ".."]).unwrap_err().contains("transparent"));
-    assert!(extract(&["#.#"]).unwrap_err().contains("disconnected islands"));
-    assert!(extract(&["###", "#.#", "###"]).unwrap_err().contains("enclosed holes"));
-    assert!(extract(&["#.", ".#"]).unwrap_err().contains("diagonal"));
-    let comb = |teeth: usize| {
+
+    // Two disconnected islands produce two deterministically ordered outer contours.
+    let islands = extract(&["#.#"]).unwrap();
+    assert_eq!(islands.len(), 2);
+    assert_eq!(islands[0], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    assert_eq!(islands[1], [[2, 0], [3, 0], [3, 1], [2, 1]]);
+
+    // Larger island sorts before smaller island.
+    let sized = extract(&["#.###", "..###"]).unwrap();
+    assert_eq!(sized.len(), 2);
+    assert_eq!(sized[0], [[2, 0], [5, 0], [5, 2], [2, 2]]);
+    assert_eq!(sized[1], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+
+    // Enclosed hole is ignored while preserving the outer contour.
+    assert_eq!(extract(&["###", "#.#", "###"]).unwrap(), vec![vec![[0, 0], [3, 0], [3, 3], [0, 3]]]);
+
+    // Diagonal pixel touch separates deterministically into two clean contours.
+    let diagonal = extract(&["#.", ".#"]).unwrap();
+    assert_eq!(diagonal.len(), 2);
+    assert_eq!(diagonal[0], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    assert_eq!(diagonal[1], [[1, 1], [2, 1], [2, 2], [1, 2]]);
+
+    // High-detail >64-corner contour extracts cleanly and simplifies to <= 64 valid vertices.
+    let comb_rows = |teeth: usize| {
         let top = format!("{}#", "#.".repeat(teeth - 1));
-        extract(&[&top, &"#".repeat(top.len())])
+        vec![top.clone(), "#".repeat(top.len())]
     };
-    assert_eq!(comb(16).unwrap().len(), 64);
-    assert!(comb(17).unwrap_err().contains("exceeds 64"));
+    let rows17 = comb_rows(17);
+    let refs17: Vec<&str> = rows17.iter().map(String::as_str).collect();
+    assert_eq!(extract(&refs17).unwrap()[0].len(), 68);
+    let region17 = SpriteRegion { rect_px: [0, 0, rows17[0].len() as u32, 2], pixels_per_unit: 1.0, pivot: [0.5, 0.5], border: [0.0; 4], filter_mode: Default::default() };
+    let simplified = local_paths(&rgba(&refs17), [rows17[0].len() as u32, 2], region17, [false; 2], [0.0; 2]).unwrap();
+    assert_eq!(simplified.len(), 1);
+    assert!(simplified[0].len() <= MAX_POLYGON_VERTICES);
+    assert!(validate_polygon(&simplified[0]).is_ok());
+
+    // Multi-island sprite maps to MultiPolygon via ColliderShape2D::from_polygon_paths.
+    let region_two = SpriteRegion { rect_px: [0, 0, 3, 1], pixels_per_unit: 1.0, pivot: [0.5, 0.5], border: [0.0; 4], filter_mode: Default::default() };
+    let multi = local_paths(&rgba(&["#.#"]), [3, 1], region_two, [false; 2], [0.0; 2]).unwrap();
+    assert_eq!(multi.len(), 2);
+    assert!(matches!(ColliderShape2D::from_polygon_paths(multi), ColliderShape2D::MultiPolygon { paths } if paths.len() == 2));
 }
 
 #[test]

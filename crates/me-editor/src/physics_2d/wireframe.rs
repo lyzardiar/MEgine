@@ -49,7 +49,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         if !live_sensor.map_or_else(|| EditorState::is_entity_active(app, entity), |(_, active)| active) { continue; }
         let force = if selected && state.show_gizmos && collider.is_sensor { app.world.get::<AreaDirectionalForce2D>(entity) } else { None };
         let open = matches!(collider.shape, ColliderShape2D::Edge { .. });
-        let author_outline = (open || matches!(collider.shape, ColliderShape2D::Polygon { .. })) && crate::polygon_vertices::shows_author_outline(state, entity, open);
+        let author_outline = (open || matches!(collider.shape, ColliderShape2D::Polygon { .. } | ColliderShape2D::MultiPolygon { .. })) && crate::polygon_vertices::shows_author_outline(state, entity, open);
         if author_outline && !collider.is_sensor { continue; }
         // In Play, frame scripts can edit the ECS transform before the next physics commit.
         let effective = if state.is_playing {
@@ -64,6 +64,19 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
             arrow = projected_direction(matrix, viewport, effective.center, z, direction).map(|(origin, unit)| (origin, unit, area_force::stopped_reason(*force).is_none()));
         }
         let open = matches!(effective.shape, ColliderShape2D::Edge { .. });
+        if let ColliderShape2D::MultiPolygon { paths } = &effective.shape {
+            for path in paths {
+                let points = path.iter().map(|&p| {
+                    let position = effective.center + Vec2::from_angle(effective.angle).rotate(Vec2::from_array(p));
+                    project(matrix, viewport, position, z)
+                }).collect::<Option<Vec<_>>>();
+                if let Some(points) = points {
+                    replaces_author_outline |= author_outline;
+                    outlines.push((selected, entity, collider.is_sensor, false, points));
+                }
+            }
+            continue;
+        }
         let points = boundary(effective.shape).into_iter().map(|point| {
             let position = effective.center + Vec2::from_angle(effective.angle).rotate(point);
             project(matrix, viewport, position, z)
@@ -215,6 +228,7 @@ pub(crate) fn boundary(shape: ColliderShape2D) -> Vec<Vec2> {
         ColliderShape2D::Cuboid { half_extents: [x, y] } => vec![Vec2::new(-x, -y), Vec2::new(x, -y), Vec2::new(x, y), Vec2::new(-x, y)],
         ColliderShape2D::Ball { radius } => (0..64).map(|i| Vec2::from_angle(TAU * i as f32 / 64.0) * radius).collect(),
         ColliderShape2D::Polygon { vertices } | ColliderShape2D::Edge { vertices } => vertices.into_iter().map(Vec2::from_array).collect(),
+        ColliderShape2D::MultiPolygon { paths } => paths.into_iter().next().unwrap_or_default().into_iter().map(Vec2::from_array).collect(),
         ColliderShape2D::CapsuleX { half_height, radius } | ColliderShape2D::CapsuleY { half_height, radius } => {
             let axis = if matches!(shape, ColliderShape2D::CapsuleX { .. }) { -FRAC_PI_2 } else { 0.0 };
             let mut points = Vec::with_capacity(66);

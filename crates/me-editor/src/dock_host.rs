@@ -483,7 +483,10 @@ pub fn build_panel_content(
             build_game_pane(tree, app, state, w, h)
         }
         "hierarchy" => profiler_cpu::measure(Scope::HierarchyPanel, || build_hierarchy_pane(tree, app, state, w, h)),
-        "project" => build_project_body(tree, state, w, h),
+        "project" => {
+            state.project_selection.batch.sync_top(app);
+            build_project_body(tree, state, w, h)
+        }
         crate::tile_palette::ID => crate::tile_palette::build(tree, app, state, w, h),
         "console" => build_console_body(tree, app, state, w, h),
         "profiler" => {

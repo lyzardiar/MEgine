@@ -57,7 +57,7 @@ impl Packet {
         { return None; }
         let me_render::ExtractedMeshDraw {
             entity: _, stable_id: _, skin: _, mesh_id, dynamic_occlusion, static_occlusion: _, model, base_color,
-            metallic_roughness_model, emissive, uv_scale_offset, render_flags, tex_extra,
+            metallic_roughness_model, emissive, uv_scale_offset, render_flags, tex_extra, wind_sway: _,
         } = *draw;
         Some(Self {
             camera: scene.camera, aspect: scene.aspect, environment: scene.env, pipeline: scene.pipeline,

@@ -151,7 +151,7 @@ fn sprite_shape_inspector_prefab_fields_have_independent_hits() {
     let mut source: me_scene::EntityRecord = ron::from_str(r#"(stable_id: 10, name: "Shape", tag: "", translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))"#).unwrap();
     source.sprite_shape_2d = Some(SpriteShape2D::default());
     let keys = me_scene::prefab_diff::prefab_field_ids(&source).into_iter().filter(|id| id.as_str().starts_with("sprite_shape_2d.")).map(|id| id.to_string()).collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(keys.len(), 18);
+    assert_eq!(keys.len(), 23);
     let prefab = me_scene::PrefabAsset { schema_version: me_scene::format::SCENE_SCHEMA_VERSION, name: "Shape".into(), entities: vec![source] };
     let source_ref = me_scene::PrefabSourceRef { guid: None, path: "assets/Shape.prefab.ron".into() };
     let owner = me_scene::instantiate_linked_prefab(&mut app.world, &prefab, source_ref, Vec3::ZERO).unwrap()[0];
@@ -164,6 +164,8 @@ fn sprite_shape_inspector_prefab_fields_have_independent_hits() {
     assert!(state.undo(&mut app).is_some());
     assert_eq!(app.world.get::<SpriteShape2D>(owner).unwrap().edge_width, 0.5);
 
+    // Open the spline so End Cap and Cap Length controls render alongside all other 21 fields.
+    app.world.get_mut::<SpriteShape2D>(owner).unwrap().is_closed = false;
     app.world.get_mut::<me_scene::PrefabInstanceNode>(owner).unwrap().overridden_fields = keys.clone();
     let tree = ui(&state, &app);
     let hits = state.prefab_ui.field_hits.borrow();

@@ -1,9 +1,9 @@
-use super::{EDIT, FOLD, LAYER, LIGHT, MENU, POINT, UV_MODE, fields, sprites};
+use super::{CLOSED, COLLIDER_SYNC, EDIT, END_CAP, FOLD, LAYER, LIGHT, MENU, POINT, REBUILD_COLLIDER, UV_MODE, fields, sprites};
 use crate::{controls::scene_2d_gizmo_input::sprite_shape_gizmo as gizmo, menu_engine::{MenuEntry, item, item_ex}, state::{EditorState, FocusPanel, OpenMenu}};
 use me_app::App;
-use me_base::{Vec2, Vec3, spline_shape_2d::{SplineControlPoint2D, SplineShapeError, SplineTangentMode}};
+use me_base::{Vec2, Vec3, spline_shape_2d::{SplineControlPoint2D, SplineEndCapMode2D, SplineShapeError, SplineTangentMode}};
 use me_ecs::{Entity, LocalTransform};
-use me_render::{EdgeUvMode, LightMode2D, SpriteShape2D};
+use me_render::{EdgeUvMode, LightMode2D, SpriteShape2D, SpriteShapeColliderSync};
 use me_scene::transaction::{SceneOp, TransactionBatch};
 use me_ui::icons::lucide as ic;
 use std::cell::Cell;
@@ -95,7 +95,7 @@ pub(super) fn open_picker(state: &mut EditorState, owner: Entity, id: &str) {
     state.focus_panel = FocusPanel::Inspector;
 }
 
-fn picker(id: &str) -> bool { matches!(id, MENU | POINT | UV_MODE | LAYER | LIGHT) || sprites::Slot::for_picker(id).is_some() }
+fn picker(id: &str) -> bool { matches!(id, MENU | POINT | UV_MODE | LAYER | LIGHT | END_CAP | COLLIDER_SYNC) || sprites::Slot::for_picker(id).is_some() }
 
 pub(crate) fn keep_menu(state: &EditorState, id: &str) -> bool {
     id == ADD && state.open_menu == OpenMenu::Component || state.open_menu == OpenMenu::CanvasPicker
@@ -113,6 +113,8 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
             item_ex("ShapePick_paste", None, "Paste", "", state.canvas_controls.sprite_shape.clipboard.is_some(), false), choice("remove", "Remove Component")],
         POINT => sprites::page(state, (0..shape.control_points.len().min(64)).map(|i| choice(&i.to_string(), &format!("Point #{i}"))).collect()),
         UV_MODE => vec![choice("0", "Seamless Stretch"), choice("1", "Continuous Arc Length")],
+        END_CAP => vec![choice("0", "None"), choice("1", "Square"), choice("2", "Bevel")],
+        COLLIDER_SYNC => vec![choice("0", "None"), choice("1", "Edge"), choice("2", "Polygon")],
         LIGHT => vec![choice("0", "Lit"), choice("1", "Unlit")],
         LAYER => crate::inspector_2d_actions::world_sorting_layer_entries("ShapePick_", Some(&shape.sorting_layer)),
         _ => sprites::entries(state, sprites::Slot::for_picker(id).unwrap()),
@@ -142,6 +144,12 @@ fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, v
         }
         LIGHT if index.is_some_and(|i| i < 2) => edit(state, app, owner, |shape| shape.light_mode = if index == Some(0) { LightMode2D::Lit } else { LightMode2D::Unlit }),
         UV_MODE if index.is_some_and(|i| i < 2) => edit(state, app, owner, |shape| shape.edge_uv_mode = if index == Some(0) { EdgeUvMode::SeamlessStretch } else { EdgeUvMode::ContinuousArcLength }),
+        END_CAP if index.is_some_and(|i| i < 3) => edit(state, app, owner, |shape| {
+            shape.end_cap_mode = match index { Some(1) => SplineEndCapMode2D::Square, Some(2) => SplineEndCapMode2D::Bevel, _ => SplineEndCapMode2D::None };
+        }),
+        COLLIDER_SYNC if index.is_some_and(|i| i < 3) => edit(state, app, owner, |shape| {
+            shape.collider_sync = match index { Some(1) => SpriteShapeColliderSync::Edge, Some(2) => SpriteShapeColliderSync::Polygon, _ => SpriteShapeColliderSync::None };
+        }),
         _ => { if let Some(slot) = sprites::Slot::for_picker(id) { sprites::pick(state, app, owner, slot, value); } }
     }
 }
@@ -156,7 +164,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         return true;
     }
     let control = id.starts_with("Input_Shape") || id.starts_with("Btn_Shape") || id.starts_with("Chk_Shape")
-        || id.starts_with("Seg_ShapeMode_") || id.starts_with("ShapePick_") || picker(id) || sprites::Slot::owns(id) || matches!(id, EDIT | super::ENABLE);
+        || id.starts_with("Seg_ShapeMode_") || id.starts_with("ShapePick_") || picker(id) || sprites::Slot::owns(id) || matches!(id, EDIT | super::ENABLE | CLOSED | REBUILD_COLLIDER);
     if !control { return false; }
     let Some(owner) = state.inspected_entity().filter(|&owner| editable(state, owner)) else { return true; };
     let Some(shape) = app.world.get::<SpriteShape2D>(owner).cloned() else { return true; };
@@ -202,6 +210,8 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             }
         }
         super::ENABLE => edit(state, app, owner, |shape| shape.enabled = !shape.enabled),
+        CLOSED => edit(state, app, owner, |shape| shape.is_closed = !shape.is_closed),
+        REBUILD_COLLIDER => { gizmo::rebuild_collider(state, app, owner); }
         "Chk_ShapeFillEnabled" => edit(state, app, owner, |shape| shape.fill_enabled = !shape.fill_enabled),
         "Chk_ShapeEdgeEnabled" => edit(state, app, owner, |shape| shape.edge_enabled = !shape.edge_enabled),
         "Btn_ShapeOrderDown" => edit(state, app, owner, |shape| shape.order_in_layer = shape.order_in_layer.saturating_sub(1)),

@@ -53,7 +53,7 @@ impl Editor {
 
     fn model(&self) -> PolygonSnapshot { snapshot(&self.state, &self.app, VIEW).unwrap() }
     fn status(&self) -> InspectorStatus { inspector_status(&self.state, &self.app, self.entity).unwrap() }
-    fn points(&self) -> &[[f32; 2]] { vertices(self.app.world.get::<Collider2D>(self.entity).unwrap()).unwrap() }
+    fn points(&self) -> &[[f32; 2]] { path_slices(self.app.world.get::<Collider2D>(self.entity).unwrap()).unwrap()[0] }
     fn history(&self) -> (usize, usize, bool) {
         let history = self.app.world.resource::<TransactionLog>();
         (history.undo_len(), history.redo_len(), self.state.scene_dirty)

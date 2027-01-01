@@ -38,3 +38,28 @@ fn quality_presets_ui_switches_applies_saves_and_resets() {
     assert_eq!(reset.render_scale, 1.25);
     assert_eq!(editor.app.world.resource::<crate::urp_settings::EditorQualityPresets>().settings.active_level, 3);
 }
+
+#[test]
+fn quality_transparency_mode_and_platform_overrides_save_to_project() {
+    use me_project::quality_settings::{ProjectTransparencyMode, QualityPlatform};
+    let mut editor = Editor::new([1000.0, 760.0]);
+    crate::preview_lighting::restore(&mut editor.state, &mut editor.app);
+    let root = editor.state.project_root.clone();
+
+    editor.settings("SettingsCat_Quality");
+    assert!(crate::control_actions::handle_unity_command("UrpTransparency_Oit", &mut editor.state, &mut editor.app, None));
+    assert!(crate::control_actions::handle_unity_command("UrpPlatOverride_Android_0", &mut editor.state, &mut editor.app, None));
+    assert!(crate::control_actions::handle_unity_command("UrpPlatOverride_Web_1", &mut editor.state, &mut editor.app, None));
+    editor.click("UrpQualitySaveBtn");
+
+    let saved = ProjectQualitySettings::load(&root).unwrap();
+    assert_eq!(saved.active_preset().transparency_mode, ProjectTransparencyMode::WeightedBlendedOit);
+    assert_eq!(saved.active_level_for_platform(QualityPlatform::Android), 0);
+    assert_eq!(saved.active_level_for_platform(QualityPlatform::Web), 1);
+    assert_eq!(saved.active_level_for_platform(QualityPlatform::Ios), saved.active_level);
+
+    assert!(crate::control_actions::handle_unity_command("UrpPlatOverride_Web_Default", &mut editor.state, &mut editor.app, None));
+    editor.click("UrpQualitySaveBtn");
+    let updated = ProjectQualitySettings::load(&root).unwrap();
+    assert_eq!(updated.active_level_for_platform(QualityPlatform::Web), updated.active_level);
+}

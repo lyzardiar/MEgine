@@ -15,6 +15,12 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 #[path = "nav_settings_ui.rs"]
 pub(crate) mod nav_settings_ui;
 
+mod project_settings_wave8;
+
+pub(crate) fn handle_wave8_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    project_settings_wave8::handle_command(name, state, app)
+}
+
 #[cfg(test)]
 mod project_settings_tests;
 
@@ -262,7 +268,9 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             direction: FlexDir::Column,
             width: Some(if input_wide { mw } else { (mw - nav_w - 1.0).max(180.0) }),
             height: Some(if input_wide { h - nav_h - 1.0 } else { h }),
-            gap: if matches!(state.settings_category, SettingsCategory::Editor | SettingsCategory::Player) && h < 300.0 { 4.0 } else { 10.0 },
+            gap: if matches!(state.settings_category, SettingsCategory::Editor | SettingsCategory::Player) && h < 300.0 { 4.0 }
+                else if state.settings_category == SettingsCategory::Player { 6.0 }
+                else { 10.0 },
             pad: Some(if input_wide { [0.0, 0.0, 0.0, 0.0] } else { [18.0, 14.0, 18.0, 14.0] }),
             clip_children: true,
             flex_shrink: 0.0,
@@ -271,7 +279,10 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
     );
 
     match state.settings_category {
-        SettingsCategory::Player => crate::state::player_settings::build(tree, pane, state, mw - nav_w - 37.0, h - 28.0),
+        SettingsCategory::Player => {
+            crate::state::player_settings::build(tree, pane, state, mw - nav_w - 37.0, h - 28.0);
+            project_settings_wave8::build_player_extras(tree, pane, state, h - 28.0);
+        }
         SettingsCategory::InputActions => {
             use crate::state::input_actions_editor::{Surface, build};
             let (width, height) = if input_wide { (mw, h - nav_h - 1.0) } else { ((mw - nav_w - 37.0).max(144.0), h - 28.0) };
@@ -293,6 +304,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             });
             tree.add_child(pane, content);
             crate::urp_settings::build_urp_project_settings(tree, content, app, state);
+            project_settings_wave8::build_quality_extras(tree, content, app, state);
         }
         SettingsCategory::Physics => {
             let width = (mw - nav_w - 37.0).max(144.0);
@@ -597,6 +609,33 @@ fn build_undo_history(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &Edito
     tree.add_child(bar, rb);
     tree.add_child(pane, bar);
 
+    let persist_bar = kit::row(tree, "UndoHistPersistBar", 24.0, 8.0, [0.0, 0.0]);
+    let persist_btn = kit::text_btn(
+        tree,
+        state,
+        "UndoHistPersistToggle",
+        None,
+        if state.persist_editor_history { "Persist History: ON" } else { "Persist History: OFF" },
+        false,
+        20.0,
+        true,
+        state.persist_editor_history,
+        if state.persist_editor_history { pk::PINK } else { pk::TEXT },
+    );
+    let scene_key = crate::unified_history::scene_history_key(state.active_scene_path.as_deref(), &state.active_scene_name);
+    let saved_count = crate::unified_history::saved_entry_count(app, &state.project_root, &scene_key);
+    let saved_badge = kit::text_grow(
+        tree,
+        "UndoHistSavedBadge",
+        &format!("Saved: {saved_count} / {}", crate::unified_history::MAX_PERSISTED_ENTRIES),
+        11.0,
+        pk::MUTED,
+        FontKind::Mono,
+    );
+    tree.add_child(persist_bar, persist_btn);
+    tree.add_child(persist_bar, saved_badge);
+    tree.add_child(pane, persist_bar);
+
     let list = tree.spawn(
         "UndoHistList",
         WidgetKind::Panel,
@@ -626,7 +665,11 @@ fn build_undo_history(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &Edito
             let can_jump = !locked;
             let current = !redo && stack_index + 1 == undo_labels.len();
             let direction = if current { "CURRENT" } else if redo { "REDO" } else { "UNDO" };
-            let label = format!("{direction}  #{tx_id}  {label}");
+            let tag = app
+                .world
+                .get_resource::<TransactionLog>()
+                .map_or("[Scene]", |log| crate::unified_history::entry_category_tag(log, redo, stack_index));
+            let label = format!("{direction}  {tag}  #{tx_id}  {label}");
             let row = tree.spawn(command.clone(), WidgetKind::Button { label, hovered: state.hovered == command, pressed: false }, UiStyle {
                 height: Some(24.0), flex_grow: 1.0, corner_radius: 4.0,
                 fill_color: if current { pk::SEL } else if state.hovered == command { pk::HOVER } else { pk::CLEAR },

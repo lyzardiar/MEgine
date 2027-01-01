@@ -373,8 +373,14 @@ fn rendering(form: &mut Form, value: &ParticleSystem2D) {
     light_mode(form, value, missing);
     form.pick("Particle2DSort", "Sort Mode", if value.sort_mode == ParticleSortMode::OldestFirst { "Oldest First" } else { "Youngest First" }, None);
     form.pick("Particle2DBlend", "Blend", if value.blend_mode == ParticleBlendMode::Alpha { "Alpha" } else { "Additive" }, None);
+    let backend_label = match value.simulation_backend {
+        me_vfx::ParticleSimulationBackend2D::Cpu => "CPU",
+        me_vfx::ParticleSimulationBackend2D::Auto => "Auto",
+        me_vfx::ParticleSimulationBackend2D::Gpu => "GPU",
+    };
+    form.pick("Particle2DSimBackend", "Simulation Backend", backend_label, None);
     let gpu = &form.state.particle_inspector.gpu_preview;
-    let selected = gpu.emitter == Some(form.entity);
+    let selected = gpu.is_selected(form.entity);
     let disabled = me_vfx::gpu_mirror_block_reason(value);
     let label = if selected { "GPU Preview for Play · On" } else { "GPU Preview for Play · Off" };
     button(form.tree, form.state, form.body, "Particle2DGpuPreview", label, !form.state.is_playing && (selected || form.editable && disabled.is_none()));

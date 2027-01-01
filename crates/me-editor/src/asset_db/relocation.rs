@@ -44,7 +44,7 @@ struct TextureChange {
 
 pub(crate) fn has_project_history(state: &EditorState, app: &App, redo: bool) -> bool {
     matches!(state.focus_panel, crate::state::FocusPanel::Project | crate::state::FocusPanel::Assets)
-        && app.world.get_resource::<TransactionLog>().is_some_and(|log| log.is_editor_history::<ProjectMove>(redo))
+        && crate::unified_history::has_unified_entry(app, redo)
 }
 
 struct Recovery {

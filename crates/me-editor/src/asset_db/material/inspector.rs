@@ -209,6 +209,16 @@ pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
 
 pub(crate) fn refresh(state: &mut EditorState) { reload(state, true); }
 
+pub(crate) fn force_reload_path(state: &mut EditorState, path: &Path) {
+    if state.material_assets.drag.as_ref().is_some_and(|(owner, _)| owner == path) {
+        state.material_assets.drag = None;
+    }
+    if state.selected_asset.as_deref() == Some(path) {
+        let entry = Draft::read(state, path);
+        state.material_assets.entries.insert(path.to_owned(), entry);
+    }
+}
+
 fn reload(state: &mut EditorState, refresh: bool) {
     let assets = &mut state.material_assets;
     assets.entries.retain(|file, entry| {
@@ -311,18 +321,30 @@ pub(crate) fn undo(state: &mut EditorState, redo: bool) -> bool {
 
 pub(crate) fn shortcut(state: &mut EditorState, app: &mut App, key: KeyCode) -> bool {
     if !active(state) || !matches!(key, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY) { return false; }
-    if key != KeyCode::KeyS && crate::asset_db::relocation::has_project_history(state, app, key == KeyCode::KeyY) { return false; }
+    let redo = key == KeyCode::KeyY;
+    if key != KeyCode::KeyS
+        && (crate::asset_db::relocation::has_project_history(state, app, redo)
+            || history(state).is_some_and(|(u, r)| if redo { !r } else { !u })
+            && crate::unified_history::has_unified_entry(app, redo))
+    {
+        return false;
+    }
     if state.focused_input == FocusedInput::InspectorNumber {
         if key == KeyCode::KeyS { crate::inspector_actions::commit_inspector_number(state, app); }
         else { state.numeric_field = None; state.focused_input = FocusedInput::None; return true; }
         if state.numeric_field.is_some() { return true; }
     } else if state.focused_input != FocusedInput::None { return false; }
-    if key != KeyCode::KeyS { return undo(state, key == KeyCode::KeyY); }
+    if key != KeyCode::KeyS {
+        if history(state).is_some_and(|(u, r)| if redo { !r } else { !u }) {
+            return false;
+        }
+        return undo(state, redo);
+    }
     let action = if path(state).is_some_and(legacy) { "MaterialAssetSaveAs" } else { "MaterialAssetApply" };
     command(state, app, action, None)
 }
 
-fn save(state: &mut EditorState, file: &Path, copy: bool) -> Result<(), String> {
+fn save(state: &mut EditorState, app: &mut App, file: &Path, copy: bool) -> Result<(), String> {
     let draft = draft(state).ok_or("Select a material")?;
     let mat = draft.data.asset(state);
     mat.validate()?;
@@ -352,21 +374,35 @@ fn save(state: &mut EditorState, file: &Path, copy: bool) -> Result<(), String> 
     if source.keys().any(|key| !target.keys().any(|known| known == key)) {
         return Err("Unknown material properties. Use Save As.".into());
     }
+    let before_bytes = draft.original.as_bytes().to_vec();
+    let after_bytes = text.as_bytes().to_vec();
+    let guid = crate::inspector_panel::script_assets::safe_meta(state, file).map(|meta| meta.guid);
     crate::scene_document::atomic_write(file, text.as_bytes()).map_err(|err| err.to_string())?;
+    let rel = state.asset_rel(file);
+    crate::unified_history::record_material_edit(state, app, &rel, file.to_owned(), guid, before_bytes, after_bytes);
     if let Some(Ok(draft)) = state.material_assets.entries.get_mut(file) {
         draft.original = text;
         draft.data = Data::from_asset(&mat);
         draft.saved = draft.data.clone();
+        draft.undo.clear();
+        draft.redo.clear();
         draft.error = None;
     }
-    state.log("INFO", format!("Saved '{}'", state.asset_rel(file)));
+    state.log("INFO", format!("Saved '{}'", rel));
     Ok(())
 }
 
 pub(crate) fn command(state: &mut EditorState, app: &mut App, name: &str, renderer: Option<&mut SceneRenderer>) -> bool {
+    if crate::modal_windows::handle_wave8_command(name, state, app) {
+        return true;
+    }
     if matches!(name, "UndoButton" | "RedoButton") {
         let redo = name == "RedoButton";
-        return !state.is_playing && !crate::asset_db::relocation::has_project_history(state, app, redo) && undo(state, redo);
+        let has_draft = history(state).is_some_and(|(u, r)| if redo { r } else { u });
+        return !state.is_playing
+            && has_draft
+            && !crate::asset_db::relocation::has_project_history(state, app, redo)
+            && undo(state, redo);
     }
     let Some(file) = path(state).map(Path::to_owned) else { return false; };
     if name == "MaterialAssetRevert" {
@@ -379,7 +415,7 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, name: &str, render
     }
     let Some(draft) = draft(state) else { return false; };
     let result = match name {
-        "MaterialAssetApply" | "MaterialAssetSaveAs" => save(state, &file, name.ends_with("SaveAs")),
+        "MaterialAssetApply" | "MaterialAssetSaveAs" => save(state, app, &file, name.ends_with("SaveAs")),
         "MaterialAssetUse" => {
             let targets = state.inspected_entities().to_vec();
             let mat = if legacy(&file) && !draft.dirty() { MaterialRonAsset::read(state, &file, &draft.original) } else { Ok(draft.data.asset(state)) };

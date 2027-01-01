@@ -246,7 +246,7 @@ fn quality_scroll_respects_the_new_viewport_after_resize() {
     assert!((pane.y + pane.height - thumb.y - thumb.height - 6.0).abs() < 0.1);
     let small_offset = editor.state.preview_lighting.quality_scroll.get();
     assert!(small_offset > 0.0 && small_offset < 10000.0);
-    hit(&small, "UrpAniso_8x", Some("SettingsPane"), 0.5);
+    hit(&small, "UrpPlatOverride_Ios_0", Some("SettingsPane"), 0.5);
     editor.size = [1000.0, 700.0];
     let large = editor.tree();
     let pane = rect(&large, "SettingsPane");
@@ -255,7 +255,7 @@ fn quality_scroll_respects_the_new_viewport_after_resize() {
     assert!(max < small_offset);
     assert_eq!(editor.state.preview_lighting.quality_scroll.get(), max);
     assert!((content.y - pane.y - 12.0 + max).abs() < 0.1);
-    hit(&large, "UrpAniso_8x", Some("SettingsPane"), 0.5);
+    hit(&large, "UrpPlatOverride_Ios_0", Some("SettingsPane"), 0.5);
 }
 
 #[test]
