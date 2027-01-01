@@ -31,6 +31,7 @@ pub enum QualityAntiAliasing {
     FxaaQuality,
     #[default]
     Msaa4x,
+    Taa,
 }
 
 /// Anisotropic texture filtering policy matching `me_render::AnisotropicMode`.
@@ -525,5 +526,18 @@ mod tests {
 
         settings.set_platform_override(QualityPlatform::Ios, None).unwrap();
         settings.validate().unwrap();
+    }
+
+    #[test]
+    fn quality_settings_taa_roundtrips_and_validates() {
+        let mut settings = ProjectQualitySettings::default();
+        settings.presets[2].anti_aliasing = QualityAntiAliasing::Taa;
+        settings.validate().unwrap();
+
+        let ron_text = ron::to_string(&settings).unwrap();
+        assert!(ron_text.contains("Taa"));
+        let decoded = ProjectQualitySettings::from_ron(ron_text.as_bytes()).unwrap();
+        assert_eq!(decoded, settings);
+        assert_eq!(decoded.presets[2].anti_aliasing, QualityAntiAliasing::Taa);
     }
 }

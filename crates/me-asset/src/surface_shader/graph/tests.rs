@@ -315,7 +315,18 @@ fn v2_round_trip_keeps_bindings_and_distinguishes_the_same_handwritten_fragment(
         assert_eq!(program.key(), compiled.program.key());
         let plan = program.graph().unwrap();
         assert!(plan.timed_uv_preview().unwrap().contains("me_preview_clock.x"));
-        assert!(matches!(plan.output(), GraphOutput::Pbr { roughness: Some("me_roughness"), metallic: None, .. }));
+        assert!(matches!(
+            plan.output(),
+            GraphOutput::Pbr {
+                roughness: Some("me_roughness"),
+                metallic: None,
+                clearcoat: None,
+                clearcoat_roughness: None,
+                anisotropy: None,
+                subsurface: None,
+                ..
+            }
+        ));
     }
     let body = compiled.source.split_once('\n').unwrap().1;
     assert_eq!(read_graph(body).unwrap(), None);
@@ -389,7 +400,7 @@ fn v2_order_and_layout_are_inert_but_channel_and_slot_changes_invalidate_the_cac
 fn v2_checks_optional_ports_and_rejects_invalid_drafts_atomically() {
     let mut graph = animated_pbr();
     let before = graph.clone();
-    for bad in [link(5, 2, 0), link(1, 2, 6), link(5, 1, 0), link(3, 2, 1), link(6, 6, 0), link(99, 7, 0)] {
+    for bad in [link(5, 2, 0), link(1, 2, 6), link(1, 2, 10), link(5, 1, 0), link(3, 2, 1), link(6, 6, 0), link(99, 7, 0)] {
         assert!(graph.connect(bad).is_err());
         assert_eq!(graph, before);
     }
@@ -503,4 +514,58 @@ fn render_state_works_with_v2_pbr_graphs_and_legacy_headers() {
     assert_ne!(compiled.program.key(), legacy.program.key());
     assert_eq!(read_graph(&compiled.source).unwrap(), Some(graph.clone()));
     assert_eq!(Program::compile(&compiled.source).unwrap().render_state(), graph.render_state);
+}
+
+#[test]
+fn pbr_advanced_ports_compile_clamp_and_round_trip() {
+    let graph = Graph {
+        nodes: vec![
+            node(1, Kind::Color([0.8, 0.2, 0.1])),
+            node(2, Kind::Float(0.9)),
+            node(3, Kind::Float(0.15)),
+            node(4, Kind::Float(-0.75)),
+            node(5, Kind::Float(0.4)),
+            node(6, Kind::Pbr),
+        ],
+        links: vec![
+            link(1, 6, 0),
+            link(2, 6, 6),
+            link(3, 6, 7),
+            link(4, 6, 8),
+            link(5, 6, 9),
+        ],
+        ..Default::default()
+    };
+    let compiled = compile_graph(&graph).unwrap();
+    assert!(compiled.source.starts_with("// me-surface-graph v2 "));
+    let restored = read_graph(&compiled.source).unwrap().unwrap();
+    assert_eq!(restored, graph);
+    let program = Program::compile(&compiled.source).unwrap();
+    assert_eq!(program.key(), compiled.program.key());
+    assert_eq!(
+        program.graph().unwrap().output(),
+        GraphOutput::Pbr {
+            base: "me_base",
+            metallic: None,
+            roughness: None,
+            normal: None,
+            emission: None,
+            occlusion: None,
+            clearcoat: Some("me_clearcoat"),
+            clearcoat_roughness: Some("me_clearcoat_roughness"),
+            anisotropy: Some("me_anisotropy"),
+            subsurface: Some("me_subsurface"),
+        }
+    );
+    for line in [
+        "let n4v = -7.5e-1f;",
+        "let me_clearcoat = clamp(n2v, 0.0, 1.0);",
+        "let me_clearcoat_roughness = clamp(n3v, 0.04, 1.0);",
+        "let me_anisotropy = clamp(n4v, -1.0, 1.0);",
+        "let me_subsurface = clamp(n5v, 0.0, 1.0);",
+    ] {
+        assert!(compiled.source.contains(line), "missing {line} in:\n{}", compiled.source);
+    }
+    assert_eq!(Kind::Pbr.inputs().len(), 10);
+    assert!((6..=9).all(|i| !Kind::Pbr.required(i)));
 }

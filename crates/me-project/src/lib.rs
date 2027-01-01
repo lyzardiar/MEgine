@@ -29,7 +29,7 @@ mod scene_list;
 mod startup;
 pub mod web_bundle;
 
-pub use environment_settings::{MAX_BACKGROUND_INTENSITY, MainLightShadows, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings};
+pub use environment_settings::{MAX_BACKGROUND_INTENSITY, MainLightShadows, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings, ProjectSsrSettings, ProjectVolumetricFogSettings};
 #[cfg(all(feature = "ron-format", any(unix, windows)))]
 pub use environment_settings::EnvironmentRevision;
 pub use font_settings::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, ProjectFontSettingsState};

@@ -204,6 +204,8 @@ impl Kind {
             Self::Pbr => borrow(&[
                 ("Base Color", Port::Rgb), ("Metallic", Port::Float), ("Roughness", Port::Float),
                 ("Normal", Port::Rgb), ("Emission", Port::Rgb), ("Occlusion", Port::Float),
+                ("Clearcoat", Port::Float), ("Clearcoat Roughness", Port::Float),
+                ("Anisotropy", Port::Float), ("Subsurface", Port::Float),
             ]),
             Self::Custom(spec) => spec.inputs.iter().map(|p| (Cow::Borrowed(p.name.as_str()), p.port)).collect(),
             Self::SubGraph(r) => r.inputs.iter().map(|p| (Cow::Borrowed(p.name.as_str()), p.port)).collect(),

@@ -39,6 +39,11 @@ pub enum AlphaMode {
     Blend,
 }
 
+fn default_clearcoat_roughness() -> f32 { 0.1 }
+fn default_subsurface_color() -> [f32; 3] { [1.0, 0.35, 0.25] }
+fn default_subsurface_wrap() -> f32 { 0.5 }
+fn default_subsurface_thickness() -> f32 { 1.0 }
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MaterialAsset {
     pub schema_version: u32,
@@ -58,6 +63,22 @@ pub struct MaterialAsset {
     pub metallic_roughness_texture: Option<AssetGuid>,
     pub emissive_texture: Option<AssetGuid>,
     pub surface_shader: Option<String>,
+    #[serde(default)]
+    pub clearcoat: f32,
+    #[serde(default = "default_clearcoat_roughness")]
+    pub clearcoat_roughness: f32,
+    #[serde(default = "default_subsurface_color")]
+    pub subsurface_color: [f32; 3],
+    #[serde(default)]
+    pub subsurface_strength: f32,
+    #[serde(default = "default_subsurface_wrap")]
+    pub subsurface_wrap: f32,
+    #[serde(default = "default_subsurface_thickness")]
+    pub subsurface_thickness: f32,
+    #[serde(default)]
+    pub anisotropy: f32,
+    #[serde(default)]
+    pub anisotropy_rotation: f32,
 }
 
 impl Default for MaterialAsset {
@@ -80,6 +101,14 @@ impl Default for MaterialAsset {
             metallic_roughness_texture: None,
             emissive_texture: None,
             surface_shader: None,
+            clearcoat: 0.0,
+            clearcoat_roughness: default_clearcoat_roughness(),
+            subsurface_color: default_subsurface_color(),
+            subsurface_strength: 0.0,
+            subsurface_wrap: default_subsurface_wrap(),
+            subsurface_thickness: default_subsurface_thickness(),
+            anisotropy: 0.0,
+            anisotropy_rotation: 0.0,
         }
     }
 }
@@ -96,5 +125,61 @@ impl MaterialAsset {
             self,
             ron::ser::PrettyConfig::default(),
         )?)
+    }
+}
+
+#[cfg(all(test, feature = "ron-format"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_mmat_ron_deserializes_with_advanced_pbr_defaults() {
+        let legacy = r#"(
+            schema_version: 2,
+            shading_model: Pbr,
+            base_color: (1.0, 1.0, 1.0, 1.0),
+            metallic: 0.0,
+            roughness: 0.5,
+            emissive: (0.0, 0.0, 0.0),
+            emissive_strength: 1.0,
+            normal_scale: 1.0,
+            occlusion_strength: 1.0,
+            alpha_mode: Opaque,
+            alpha_cutoff: 0.5,
+            double_sided: false,
+            base_color_texture: None,
+            normal_texture: None,
+            metallic_roughness_texture: None,
+            emissive_texture: None,
+            surface_shader: None,
+        )"#;
+        let parsed = MaterialAsset::from_ron(legacy).unwrap();
+        assert_eq!(parsed, MaterialAsset::default());
+        assert_eq!(parsed.clearcoat, 0.0);
+        assert_eq!(parsed.clearcoat_roughness, 0.1);
+        assert_eq!(parsed.subsurface_color, [1.0, 0.35, 0.25]);
+        assert_eq!(parsed.subsurface_strength, 0.0);
+        assert_eq!(parsed.subsurface_wrap, 0.5);
+        assert_eq!(parsed.subsurface_thickness, 1.0);
+        assert_eq!(parsed.anisotropy, 0.0);
+        assert_eq!(parsed.anisotropy_rotation, 0.0);
+    }
+
+    #[test]
+    fn advanced_pbr_fields_round_trip_ron() {
+        let mat = MaterialAsset {
+            clearcoat: 0.85,
+            clearcoat_roughness: 0.22,
+            subsurface_color: [0.9, 0.2, 0.15],
+            subsurface_strength: 0.6,
+            subsurface_wrap: 0.75,
+            subsurface_thickness: 1.8,
+            anisotropy: -0.6,
+            anisotropy_rotation: 1.25,
+            ..Default::default()
+        };
+        let ron = mat.to_ron_pretty().unwrap();
+        let restored = MaterialAsset::from_ron(&ron).unwrap();
+        assert_eq!(restored, mat);
     }
 }

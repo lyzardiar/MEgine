@@ -11,6 +11,8 @@ mod revision;
 pub use revision::EnvironmentRevision;
 mod sky_wind;
 pub use sky_wind::{FoliageWindConfig, ProceduralSkyConfig};
+mod wave9;
+pub use wave9::{ProjectSsrSettings, ProjectVolumetricFogSettings};
 
 pub const PROJECT_ENVIRONMENT_SETTINGS_REL_PATH: &str = "ProjectSettings/EnvironmentSettings.ron";
 pub const MAX_BACKGROUND_INTENSITY: f32 = 16.0;
@@ -250,6 +252,10 @@ pub struct ProjectEnvironmentSettings {
     pub procedural_sky: ProceduralSkyConfig,
     #[serde(default, skip_serializing_if = "FoliageWindConfig::is_default")]
     pub foliage_wind: FoliageWindConfig,
+    #[serde(default, skip_serializing_if = "ProjectSsrSettings::is_default")]
+    pub ssr: ProjectSsrSettings,
+    #[serde(default, skip_serializing_if = "ProjectVolumetricFogSettings::is_default")]
+    pub volumetric_fog: ProjectVolumetricFogSettings,
     #[serde(default, skip_serializing_if = "crate::quality_settings::ProjectTransparencyMode::is_default")]
     pub transparency_mode: crate::quality_settings::ProjectTransparencyMode,
 }
@@ -279,6 +285,8 @@ impl Default for ProjectEnvironmentSettings {
             vignette: None,
             procedural_sky: ProceduralSkyConfig::default(),
             foliage_wind: FoliageWindConfig::default(),
+            ssr: ProjectSsrSettings::default(),
+            volumetric_fog: ProjectVolumetricFogSettings::default(),
             transparency_mode: crate::quality_settings::ProjectTransparencyMode::default(),
         }
     }
@@ -311,6 +319,12 @@ impl ProjectEnvironmentSettings {
         }
         if !settings.foliage_wind.is_valid() {
             return Err(invalid("Foliage wind settings out of range".into()));
+        }
+        if !settings.ssr.is_valid() {
+            return Err(invalid("SSR settings out of range".into()));
+        }
+        if !settings.volumetric_fog.is_valid() {
+            return Err(invalid("Volumetric fog settings out of range".into()));
         }
         if !settings.is_valid() { return Err(invalid("Environment settings out of range".into())); }
         Ok(settings)
@@ -471,6 +485,8 @@ mod tests {
                 vignette: None,
                 procedural_sky: ProceduralSkyConfig::default(),
                 foliage_wind: FoliageWindConfig::default(),
+                ssr: ProjectSsrSettings::default(),
+                volumetric_fog: ProjectVolumetricFogSettings::default(),
                 transparency_mode: crate::quality_settings::ProjectTransparencyMode::default(),
             }
         );

@@ -247,7 +247,7 @@ impl Topology {
                 }
                 Kind::Tint if legacy => return Ok((None, Some((a.to_owned(), None)))),
                 Kind::Tint | Kind::Pbr => {
-                    let arr = [get(0), get(1), get(2), get(3), get(4), get(5)];
+                    let arr = [get(0), get(1), get(2), get(3), get(4), get(5), get(6), get(7), get(8), get(9)];
                     let output = GraphOutput::write(code, matches!(kind, Kind::Pbr), arr);
                     return Ok((None, Some((String::new(), Some(output)))));
                 }
@@ -301,18 +301,25 @@ pub enum GraphOutput {
     Pbr {
         base: &'static str, metallic: Option<&'static str>, roughness: Option<&'static str>,
         normal: Option<&'static str>, emission: Option<&'static str>, occlusion: Option<&'static str>,
+        clearcoat: Option<&'static str>, clearcoat_roughness: Option<&'static str>,
+        anisotropy: Option<&'static str>, subsurface: Option<&'static str>,
     },
 }
 
 impl GraphOutput {
-    fn write(code: &mut String, is_pbr: bool, inputs: [&str; 6]) -> Self {
+    fn write(code: &mut String, is_pbr: bool, inputs: [&str; 10]) -> Self {
         let base = if is_pbr { "me_base" } else { "me_tint" };
-        let names = [base, "me_metallic", "me_roughness", "me_normal", "me_emission", "me_occlusion"];
-        let mut outputs = [None; 6];
+        let names = [
+            base, "me_metallic", "me_roughness", "me_normal", "me_emission", "me_occlusion",
+            "me_clearcoat", "me_clearcoat_roughness", "me_anisotropy", "me_subsurface",
+        ];
+        let mut outputs = [None; 10];
         for (index, value) in inputs.into_iter().enumerate().filter(|(_, value)| !value.is_empty()) {
             let (lo, hi) = match index {
                 0 | 3 => ("vec3<f32>(0.0)", "vec3<f32>(1.0)"),
                 4 => ("vec3<f32>(0.0)", "vec3<f32>(65504.0)"),
+                7 => ("0.04", "1.0"),
+                8 => ("-1.0", "1.0"),
                 _ => ("0.0", "1.0"),
             };
             let name = names[index];
@@ -320,8 +327,8 @@ impl GraphOutput {
             outputs[index] = Some(name);
         }
         if !is_pbr { return Self::Tint(base); }
-        let [_, metallic, roughness, normal, emission, occlusion] = outputs;
-        Self::Pbr { base, metallic, roughness, normal, emission, occlusion }
+        let [_, metallic, roughness, normal, emission, occlusion, clearcoat, clearcoat_roughness, anisotropy, subsurface] = outputs;
+        Self::Pbr { base, metallic, roughness, normal, emission, occlusion, clearcoat, clearcoat_roughness, anisotropy, subsurface }
     }
 }
 
