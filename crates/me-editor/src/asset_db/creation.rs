@@ -16,6 +16,7 @@ const COMPOUND: &[(&str, Option<Kind>)] = &[
     (".mscene.ron", Some(Kind::Scene)), (".mscene.bin", Some(Kind::Scene)),
     (".prefab.ron", Some(Kind::Prefab)), (".mat.ron", Some(Kind::Material)), (".mmat.ron", Some(Kind::Material)),
     (".physmat.ron", Some(Kind::Raw)), (".timeline.ron", Some(Kind::Raw)), (".mtimeline.ron", Some(Kind::Timeline)),
+    (".mbt.ron", Some(Kind::BehaviorTree)),
     (me_asset::physics_material_2d::PHYSICS_MATERIAL_2D_EXTENSION, Some(Kind::PhysicsMaterial2D)),
     (".anim2d.ron", Some(Kind::Animation2DClip)), (".controller.ron", Some(Kind::AnimatorController)),
     (".spriteatlas.ron", Some(Kind::SpriteAtlas)), (".spriterig.ron", Some(Kind::SpriteRig2D)),

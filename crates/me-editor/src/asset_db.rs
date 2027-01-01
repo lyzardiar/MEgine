@@ -452,6 +452,13 @@ impl EditorState {
                 };
                 ("NewTimeline", "mtimeline.ron", shader.as_str())
             }
+            "mbt" => {
+                shader = match me_ai::BehaviorTreeAsset::patrol_and_chase_preset().to_ron_string() {
+                    Ok(ron) => ron,
+                    Err(error) => { self.log("ERR", error.to_string()); return; }
+                };
+                ("NewBehaviorTree", "mbt.ron", shader.as_str())
+            }
             _ => return,
         };
         match creation::template(self, base, stem, ext, content) {

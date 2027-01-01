@@ -405,6 +405,9 @@ impl NativeEditorRunner {
                     state::audio::inspection::poll(&mut self.editor_state, &mut self.app);
                     state::audio::production::report_listener_warning(&mut self.editor_state, &mut self.app);
                     me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
+                    if let Some(mut registry) = self.app.world.get_resource_mut::<me_scene::BehaviorTreeRegistry3D>() {
+                        registry.set_project_root(self.editor_state.project_root.clone());
+                    }
                     let mut close = false;
                     let mut native = script_debug_ui::NativePauseFrame { window: self.window.as_ref(), gpu, surface, config: cfg, compositor: comp, close: &mut close, #[cfg(windows)] acquire_retry: &mut self.primary_acquire_retry };
                     let input_frame = self.app.world.resource::<me_app::Time>().frame_count;

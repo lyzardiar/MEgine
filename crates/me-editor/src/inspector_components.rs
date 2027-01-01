@@ -36,6 +36,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
     let width = crate::insp_widgets::inspector_available_width(tree, content);
     crate::inspector_environment_3d::build(tree, app, state, content, e);
     crate::inspector_terrain_3d::build(tree, app, state, content, e);
+    crate::inspector_wave12::build(tree, app, state, content, e);
     crate::inspector_humanoid::build(tree, app, state, content, e);
     crate::inspector_timeline_director::build(tree, app, state, content, e);
     physics_3d::build_inspector(tree, app, state, content, e, width);

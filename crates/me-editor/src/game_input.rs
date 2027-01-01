@@ -329,7 +329,10 @@ impl EditorState {
             me_scene::rebind_navmesh_editor_surface_3d(&mut app.world);
         }
         crate::nav_actions::link::reconcile(self, app);
-        if !self.is_playing { crate::physics_2d::refresh_auto_anchors(&mut app.world); }
+        if !self.is_playing {
+            crate::physics_2d::refresh_auto_anchors(&mut app.world);
+            me_scene::sync_cloth_softbody_preview(&mut app.world);
+        }
         self.refresh_canvas_reference(app);
         self.log_canvas_diagnostics(app);
         crate::physics_2d::report_diagnostics(self, app);

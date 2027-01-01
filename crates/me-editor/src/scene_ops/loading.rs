@@ -246,6 +246,11 @@ impl EditorState {
         let mut timer = crate::project_startup::LoadTimer::start();
         let abs_scene = self.active_scene_path.clone().unwrap_or_else(|| self.absolute_scene_path(scene_path));
         me_scene::terrain_runtime::sync_terrain_colliders(&mut app.world);
+        if let Some(mut registry) = app.world.get_resource_mut::<me_scene::BehaviorTreeRegistry3D>() {
+            registry.clear();
+            registry.set_project_root(self.project_root.clone());
+        }
+        me_scene::sync_cloth_softbody_preview(&mut app.world);
         if abs_scene.starts_with(&self.project_root) {
             self.tools.lightmap_gi.queue_scene_load(abs_scene.clone());
         }

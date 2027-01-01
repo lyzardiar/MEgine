@@ -27,6 +27,8 @@ pub fn create_3d_object_entries(playing: bool) -> Vec<MenuEntry> {
         item(crate::inspector_terrain_3d::CREATE_TERRAIN, Some(ic::GLOBE), "Terrain", ""),
         MenuEntry::Separator,
     ];
+    entries.extend(crate::inspector_wave12_actions::creation_entries(playing));
+    entries.push(MenuEntry::Separator);
     entries.extend(crate::inspector_components::physics_3d::creation_entries(playing));
     entries
 }
@@ -82,6 +84,9 @@ pub fn create_asset_entries(is_playing: bool) -> Vec<MenuEntry> {
         submenu("assets-create-animation", Some(ic::HISTORY), "Animation", vec![
             item_ex("ProjCreate_Anim2dClip", Some(ic::HISTORY), "Animation 2D Clip", if is_playing { "Read-only while playing" } else { "" }, !is_playing, false),
             item_ex("AssetCreate_MultiTimeline", Some(ic::HISTORY), "Multi-Track Timeline (.mtimeline.ron)", if is_playing { "Read-only while playing" } else { "" }, !is_playing, false),
+        ]),
+        submenu("assets-create-ai", Some(ic::SPARKLES), "AI", vec![
+            item_ex("AssetCreate_BehaviorTree", Some(ic::GIT_BRANCH), "Behavior Tree (.mbt.ron)", if is_playing { "Read-only while playing" } else { "" }, !is_playing, false),
         ]),
     ]
 }

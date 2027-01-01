@@ -1,5 +1,5 @@
 use crate::font_pack::regular_source;
-use me_asset::{AssetMeta, ModelAssetIndex};
+use me_asset::{AssetMeta, BehaviorTreeAssetIndex, ModelAssetIndex, is_behavior_tree_path};
 use me_project::{PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings, ProjectError, open_plain_file};
 use me_render::reflection_probe::{reflection_probe_paths, validate_reflection_probe};
 use me_scene::SceneAsset;
@@ -14,6 +14,7 @@ mod player_abi;
 mod vc_runtime;
 
 const PLAYER_NAME: &str = "me-player.exe";
+const MAX_BT_ASSET_BYTES: u64 = 1024 * 1024;
 
 #[derive(Default)]
 pub(crate) struct WindowsBuildOptions {
@@ -158,9 +159,49 @@ impl NativeAssets {
     pub(super) fn collect<'a>(project: &Path, inputs: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<Self, ProjectError> {
         let mut assets = Self::default();
         let mut index = None;
+        let mut bt_index = None;
         let mut models = BTreeSet::new();
+        let mut behavior_trees = BTreeSet::new();
+        let canon_project = fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
         for (scene_path, scene) in scenes {
             for row in &scene.entities {
+                if let Some(bt) = row.behavior_tree_3d.as_ref() {
+                    let guid = bt.asset_guid.filter(|guid| !guid.is_zero());
+                    let hint = bt.asset_path.trim();
+                    if guid.is_some() || !hint.is_empty() {
+                        let context = |error: String| {
+                            ProjectError::at("NativeBehaviorTreePreflightFailed", scene_path, format!("entity {} ({}) behavior tree {hint:?}: {error}", row.stable_id, row.name))
+                        };
+                        if !hint.is_empty() {
+                            if !is_behavior_tree_path(hint) {
+                                return Err(context(format!("expected a .mbt.ron behavior tree asset path, got {hint:?}")));
+                            }
+                            checked_asset_path(hint).map_err(&context)?;
+                        }
+                        let relative = if let Some(guid) = guid {
+                            let bt_index = bt_index
+                                .get_or_insert_with(|| BehaviorTreeAssetIndex::scan(project))
+                                .as_ref()
+                                .map_err(|e| context(e.clone()))?;
+                            let resolved = bt_index.resolve(guid).map_err(&context)?;
+                            let rel = resolved
+                                .strip_prefix(&canon_project)
+                                .or_else(|_| resolved.strip_prefix(project))
+                                .map_err(|_| context(format!("behavior tree escapes project: {}", resolved.display())))?;
+                            checked_asset_path(&slash(rel)).map_err(&context)?
+                        } else {
+                            checked_asset_path(hint).map_err(&context)?
+                        };
+                        let key = slash(&relative);
+                        if behavior_trees.insert(key) {
+                            let source = required_source(project, &relative).map_err(&context)?;
+                            let bytes = read_capped(&source, MAX_BT_ASSET_BYTES).map_err(&context)?;
+                            me_ai::BehaviorTreeAsset::from_ron_bytes(&bytes).map_err(|error| context(error.to_string()))?;
+                            assets.insert(&relative, source, blake3::hash(&bytes).to_hex().to_string()).map_err(&context)?;
+                            assets.add_sidecar(project, &relative).map_err(&context)?;
+                        }
+                    }
+                }
                 let particle = row.particle_system_3d.as_ref().and(row.particle_modules_3d.as_ref()).filter(|modules| modules.mesh_is_bound());
                 let bindings = row
                     .skinned_mesh_3d
@@ -376,6 +417,20 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn read_capped(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let file = open(path)?;
+    let len = file.metadata().map_err(|error| format!("{}: {error}", path.display()))?.len();
+    if len > max_bytes {
+        return Err(format!("{}: behavior tree exceeds {max_bytes} byte limit ({len} bytes)", path.display()));
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes + 1).read_to_end(&mut bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!("{}: behavior tree exceeds {max_bytes} byte limit", path.display()));
+    }
+    Ok(bytes)
+}
+
 fn digest(path: &Path) -> Result<String, String> {
     let mut hash = blake3::Hasher::new();
     hash.update_reader(open(path)?).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -399,3 +454,5 @@ fn copy_file(source: &Path, target: &Path) -> Result<String, String> {
 mod tests;
 #[cfg(test)]
 mod wave10_tests;
+#[cfg(test)]
+mod wave12_tests;

@@ -68,7 +68,7 @@ pub(super) fn run_command(
     if crate::render_texture_actions::command(name, state, app) { return true; }
     if crate::texture_inspector::command(name, state, app) { return true; }
     if crate::nav_actions::command(name, state, app, renderer.as_deref()) { return true; }
-    if crate::inspector_environment_3d::command(name, state, app) || crate::inspector_terrain_3d::command(name, state, app) || crate::mesh_import_inspector::command(name, state, app) { return true; }
+    if crate::inspector_environment_3d::command(name, state, app) || crate::inspector_terrain_3d::command(name, state, app) || crate::inspector_wave12_actions::command(name, state, app) || crate::mesh_import_inspector::command(name, state, app) { return true; }
     if crate::inspector_decal::command(name, state, app) || crate::inspector_reflection_probe::command(name, state, app) || crate::inspector_render_layers_3d::command(name, state, app) || crate::inspector_post_process_volume::command(name, state, app) { return true; }
     if crate::inspector_panel::line_renderer_2d::command(name, state, app) || crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
     if crate::sprite_importer::blocks_slice_command(name, state) { return true; }
@@ -319,6 +319,7 @@ pub(super) fn run_command(
         crate::asset_db::creation::physics_material_2d::COMMAND => crate::asset_db::creation::physics_material_2d::create_and_select(state, app),
         "AssetCreate_Timeline" => state.create_asset_file("timeline"),
         "AssetCreate_MultiTimeline" => state.create_asset_file("mtimeline"),
+        "AssetCreate_BehaviorTree" => state.create_asset_file("mbt"),
         "AssetDupBtn" => state.duplicate_selected_asset_live(app),
         "AssetDelBtn" => state.delete_selected_asset(app),
         "AssetRestoreBtn" => crate::asset_db::trash::restore(state, app),
@@ -349,6 +350,9 @@ pub(super) fn run_command(
                     Err(error) => state.log("ERR", format!("Model reimport failed: {error}")),
                 }
             } else if state.reimport_selected_asset() {
+                if let Some(mut registry) = app.world.get_resource_mut::<me_scene::BehaviorTreeRegistry3D>() {
+                    registry.clear();
+                }
                 audio::importer::invalidate_preview(state, app);
                 audio::input::index_project(state, app);
             }

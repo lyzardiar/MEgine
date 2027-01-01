@@ -720,7 +720,9 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
             },
         ),
         crate::nav_actions::component_menu(app, state, target),
+        crate::inspector_wave12_actions::ai_component_menu(app, state, target, enabled),
         crate::inspector_components::physics_3d::component_menu(state, app, target),
+        submenu("comp-physics-w12", Some(ic::BOX), "Physics (Advanced)", crate::inspector_wave12_actions::physics_component_entries(app, state, target)),
         audio,
         submenu(
             "comp-anim",

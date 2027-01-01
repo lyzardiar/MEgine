@@ -235,6 +235,10 @@ impl EditorState {
         reset_physics_3d(&mut app.world, snapshot.physics_3d);
         me_scene::ragdoll_3d::clear_ragdoll_3d_runtime(&mut app.world);
         me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, &self.project_root, self.asset_index_revision);
+        if let Some(mut registry) = app.world.get_resource_mut::<me_scene::BehaviorTreeRegistry3D>() {
+            registry.clear();
+            registry.set_project_root(self.project_root.clone());
+        }
         sync_bodies_and_colliders_2d(&mut app.world);
         me_scene::terrain_runtime::sync_terrain_colliders(&mut app.world);
         sync_bodies_and_colliders_3d(&mut app.world);
@@ -536,6 +540,7 @@ impl EditorState {
         crate::inspector_skin2d::refresh_rigs(self, app);
         if std::mem::take(&mut self.pending_prefab_reload) { self.reload_prefab_sources(app); }
         me_scene::physics_material_2d::end_editor_play(&mut app.world);
+        me_scene::sync_cloth_softbody_preview(&mut app.world);
         crate::physics_material_2d::refresh(self, app);
         crate::timeline_2d_actions::refresh_shared_parts(self, app);
         app.tick_edit_only();

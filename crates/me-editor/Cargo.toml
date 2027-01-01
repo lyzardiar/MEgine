@@ -22,6 +22,7 @@ accesskit = { workspace = true, features = ["serde"] }
 me-project.workspace = true
 me-base.workspace = true
 me-nav.workspace = true
+me-ai.workspace = true
 me-vfx.workspace = true
 me-ecs.workspace = true
 me-app.workspace = true

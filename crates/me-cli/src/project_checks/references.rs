@@ -1,11 +1,27 @@
 use super::{assets::Inventory, project_file, record};
 use crate::{font_pack::FontPack, mesh_texture_pkg::MeshTexturePack, navmesh_pack::NavMeshPack,
     physics_material_pack::PhysicsMaterialPack, render_texture_pkg::{self, RenderTexturePack}, sprite_normals::{AuthoredSprites, Collection}};
-use me_asset::{AudioAssetIndex, ModelAssetIndex, SpriteAssetIndex, TileAssetIndex, color_texture::ColorTextureIndex};
+use me_asset::{AudioAssetIndex, BehaviorTreeAssetIndex, ModelAssetIndex, SpriteAssetIndex, TileAssetIndex, color_texture::ColorTextureIndex, is_behavior_tree_path};
 use me_audio::AudioClipRef;
 use me_project::Project;
 use me_scene::SceneAsset;
-use std::{collections::HashMap, path::{Path, PathBuf}};
+use std::{collections::HashMap, io::Read, path::{Path, PathBuf}};
+
+const MAX_BT_ASSET_BYTES: u64 = 1024 * 1024;
+
+fn read_capped_plain_bt(path: &Path) -> Result<Vec<u8>, String> {
+    let file = me_project::open_plain_file(path, false, false).map_err(|error| error.to_string())?;
+    let len = file.metadata().map_err(|error| error.to_string())?.len();
+    if len > MAX_BT_ASSET_BYTES {
+        return Err(format!("behavior tree exceeds {MAX_BT_ASSET_BYTES} byte limit ({len} bytes)"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BT_ASSET_BYTES + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_BT_ASSET_BYTES {
+        return Err(format!("behavior tree exceeds {MAX_BT_ASSET_BYTES} byte limit"));
+    }
+    Ok(bytes)
+}
 
 pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf, SceneAsset)], issues: &mut Vec<String>) {
     let root = &project.root;
@@ -35,6 +51,8 @@ pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf
         record(tiles.validate_rule_tile_sprite_dependencies(&sprites), issues);
     }
     let mut audio = None;
+    let mut behavior_trees = None;
+    let mut bt_validated = HashMap::<PathBuf, Result<(), String>>::new();
     let mut models = None;
     let mut textures = None;
     let mut texture_decodes = HashMap::new();
@@ -45,6 +63,39 @@ pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf
                 let index = audio.get_or_insert_with(|| AudioAssetIndex::scan(root)).as_ref().map_err(ToString::to_string);
                 record(index.and_then(|index| index.resolve(*guid, path).map_err(|error| error.to_string()))
                     .map_err(|error| context("AudioSource", error)), issues);
+            }
+            if let Some(bt) = entity.behavior_tree_3d.as_ref() {
+                if let Some(inline) = bt.inline_tree.as_ref() {
+                    record(inline.validate().map_err(|error| context("BehaviorTreeAgent3D", error.to_string())), issues);
+                }
+                let guid = bt.asset_guid.filter(|guid| !guid.is_zero());
+                let hint = bt.asset_path.trim();
+                let hint_check = if !hint.is_empty() {
+                    if !is_behavior_tree_path(hint) {
+                        Err(format!("expected a .mbt.ron behavior tree asset path, got {hint:?}"))
+                    } else {
+                        me_project::relative_path(Path::new(hint)).map(drop).map_err(|error| error.to_string())
+                    }
+                } else {
+                    Ok(())
+                };
+                if let Err(error) = hint_check {
+                    record::<(), _>(Err(context("BehaviorTreeAgent3D", error)), issues);
+                } else if guid.is_some() || !hint.is_empty() {
+                    let resolved = if let Some(guid) = guid {
+                        let index = behavior_trees.get_or_insert_with(|| BehaviorTreeAssetIndex::scan(root)).as_ref().map_err(ToString::to_string);
+                        index.and_then(|index| index.resolve(guid).map(Path::to_path_buf))
+                    } else {
+                        project_file(root, Path::new(hint))
+                    };
+                    let result = resolved.and_then(|bt_path| {
+                        bt_validated.entry(bt_path.clone()).or_insert_with(|| {
+                            let bytes = read_capped_plain_bt(&bt_path)?;
+                            me_ai::BehaviorTreeAsset::from_ron_bytes(&bytes).map(drop).map_err(|error| error.to_string())
+                        }).clone()
+                    });
+                    record(result.map_err(|error| context("BehaviorTreeAgent3D", error)), issues);
+                }
             }
             let static_mesh = entity.static_mesh_3d.iter().map(|mesh| ("Model", mesh.model_guid, &mesh.model_path));
             let skinned_mesh = entity.skinned_mesh_3d.iter().map(|mesh| ("Model", mesh.model_guid, &mesh.model_path));

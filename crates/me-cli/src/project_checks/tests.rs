@@ -435,3 +435,43 @@ fn validate_texture_import_decodes_resolved_raw_image_sources() {
     references::check(&project, &files, &mut scenes, &mut issues);
     assert!(issues.is_empty(), "{issues:?}");
 }
+
+#[test]
+fn validate_checks_behavior_tree_agent_references_and_ron() {
+    let (_folder, project) = fixture();
+    let rel = "assets/ai/Guard.mbt.ron";
+    let bt_path = project.root.join(rel);
+    fs::create_dir_all(bt_path.parent().unwrap()).unwrap();
+    let meta = AssetMeta::for_path(rel, ImporterKind::BehaviorTree);
+    meta.write(&bt_path).unwrap();
+    fs::write(&bt_path, "(schema_version: 1, name: \"Broken\", root: 9, nodes: [])").unwrap();
+    let mut issues = Vec::new();
+    let files = assets::Inventory::scan(&project, &mut issues);
+    assert!(issues.is_empty(), "{issues:?}");
+
+    let mut scene = load_scene(&project, Path::new(SCENE), &mut None).unwrap();
+    scene.entities[0].behavior_tree_3d = Some(me_scene::BehaviorTreeAgent3D {
+        asset_guid: Some(meta.guid),
+        ..Default::default()
+    });
+    let mut scenes = [(PathBuf::from(SCENE), scene)];
+    references::check(&project, &files, &mut scenes, &mut issues);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(issues[0].contains("BehaviorTreeAgent3D"), "{issues:?}");
+
+    let valid = me_ai::BehaviorTreeAsset::patrol_and_chase_preset().to_ron_string().unwrap();
+    fs::write(&bt_path, valid).unwrap();
+    issues.clear();
+    references::check(&project, &files, &mut scenes, &mut issues);
+    assert!(issues.is_empty(), "{issues:?}");
+
+    scenes[0].1.entities[0].behavior_tree_3d = Some(me_scene::BehaviorTreeAgent3D {
+        asset_guid: None,
+        asset_path: "assets/ai/Old.bt.ron".into(),
+        ..Default::default()
+    });
+    issues.clear();
+    references::check(&project, &files, &mut scenes, &mut issues);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(issues[0].contains(".mbt.ron"), "{issues:?}");
+}
