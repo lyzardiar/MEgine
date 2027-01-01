@@ -23,6 +23,7 @@ pub(crate) struct Sample {
 enum Metric { Bytes(Option<u64>), Count(Option<u64>) }
 
 pub(crate) fn sample_visible(state: &mut crate::state::EditorState, app: &App, renderer: &SceneRenderer) {
+    if state.tools.remote_profiler.is_connected() { return; }
     if state.tools.gpu_profiler.memory_tab && crate::dock_host::panel_visible(state, "profiler") {
         state.tools.gpu_profiler.memory_sample = Some(Sample {
             mesh_bytes: renderer.all_meshes().iter().map(|mesh| mesh.vram_bytes).sum(),

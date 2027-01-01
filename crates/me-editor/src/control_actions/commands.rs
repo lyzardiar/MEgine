@@ -87,7 +87,7 @@ pub(super) fn run_command(
     if crate::audio_mixer_input::command(name, state, app) { return true; }
     if audio::importer::command(name, state, app, renderer.as_deref_mut()) || audio::actions::command(name, state, app) { return true; }
     if crate::state::input_actions_editor::command(name, state, app) { return true; }
-    if name == "ProfMod_Audio" { return crate::gpu_profiler_ui::command(name, state); }
+    if name == "ProfMod_Audio" || name.starts_with("ProfRemote") { return crate::gpu_profiler_ui::command(name, state); }
     if crate::font_settings_ui::command(name, state, app) || crate::font_importer::command(name, state, app, renderer.as_deref_mut()) || crate::inspector_font_ui::command(name, state, app) { return true; }
     if crate::localization_table_ui::leave_command(name, state, app, renderer.as_deref_mut()) || crate::localization_actions::command(name, state, app) { return true; }
     if crate::project_panel::pathnav::command(name, state, app) { return true; }

@@ -52,8 +52,12 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     tree.set_style(bar, UiStyle { fill_color: pk::SUB_BAR, ..tree.get(bar).unwrap().style });
     let fps = state.frame_timing.profiler_target_fps.max(1.0);
     let budget_ms = 1000.0 / fps;
+    let show_remote_bar = !compact && !single_pane && h >= 238.0;
     if narrow { narrow_toolbar(tree, bar, state, w, single_pane); }
     else { toolbar(tree, bar, state, compact, single_pane); }
+    if !show_remote_bar {
+        crate::tool_state::remote_profiler_client::build_compact_controls(tree, bar, state);
+    }
     if w >= 510.0 && !single_pane {
         gpu_ui::button(tree, bar, state, "ProfTargetBtn", &format!("{fps:.0} FPS budget"), 94.0, 22.0, false);
     }
@@ -67,8 +71,12 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     tree.add_child(root, bar);
     let bar_line = kit::hline(tree, "ProfilerBar::line");
     tree.add_child(root, bar_line);
+    let remote_h = if show_remote_bar {
+        crate::tool_state::remote_profiler_client::build_remote_bar(tree, state, root);
+        crate::tool_state::remote_profiler_client::REMOTE_BAR_HEIGHT
+    } else { 0.0 };
 
-    let content_h = (h - BAR_H - 1.0).max(0.0);
+    let content_h = (h - BAR_H - 1.0 - remote_h).max(0.0);
     let left_w = if w < 520.0 || single_pane { 0.0 } else if compact { 168.0 } else { MOD_W };
     let right_w = w - if left_w > 0.0 { left_w + 1.0 } else { 0.0 };
     let split = tree.spawn("ProfilerSplit", WidgetKind::Panel, UiStyle {

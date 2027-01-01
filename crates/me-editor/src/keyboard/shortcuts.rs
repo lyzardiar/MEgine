@@ -155,6 +155,7 @@ impl EditorInputController {
         if crate::inspector_panel::script_input::cancel(state, app) { return true; }
         if state.focused_input == FocusedInput::FrameDebugGraphSearch { return frame_debugger_graph::search_key(Some(KeyCode::Escape), state); }
         if state.focused_input == FocusedInput::FrameDebugSearch { return frame_debugger::search_key(Some(KeyCode::Escape), state); }
+        if state.focused_input == FocusedInput::ProfRemoteAddr { crate::tool_state::remote_profiler_client::addr_cancel(state); return true; }
         if state.focus_panel == FocusPanel::FrameDebugger && frame_debugger::key(KeyCode::Escape, state, self.modifiers.control_key(), self.modifiers.shift_key(), self.modifiers.alt_key()) { return true; }
         if state.focus_panel == FocusPanel::Profiler && state.focused_input == FocusedInput::None
             && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None

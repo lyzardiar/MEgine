@@ -10,6 +10,7 @@ pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N]]
                  [--gpu-profile-report JSON [--gpu-profile-sync | --gpu-profile-max-in-flight N | --benchmark-overhead]] [--no-gpu-timestamps]
+                 [--profiler-listen ADDR]
                  [--animator-step-events JSON]
                  [--nographics --scene FIXTURE --animator-blend-tree-1d-trace DIR]
                  [--nographics --animator-override-layer-trace DIR (cooked startup)]
@@ -111,6 +112,7 @@ pub struct Options {
     pub replay_step: Option<u32>,
     pub dark_room: bool,
     pub no_gpu_timestamps: bool,
+    pub profiler_listen: Option<String>,
     pub nographics: bool,
     pub animated_tiles_report: Option<PathBuf>,
     pub rigidbody_2d_interpolation_report: Option<PathBuf>,
@@ -192,6 +194,7 @@ impl Options {
             replay_step: None,
             dark_room: false,
             no_gpu_timestamps: false,
+            profiler_listen: None,
             nographics: false,
             animated_tiles_report: None,
             rigidbody_2d_interpolation_report: None,
@@ -360,6 +363,13 @@ impl Options {
                 "--gpu-profile-max-in-flight" => options.gpu_profile_max_in_flight = Some(dimension(value()?, flag)? as usize),
                 "--dark-room" => options.dark_room = true,
                 "--no-gpu-timestamps" => options.no_gpu_timestamps = true,
+                "--profiler-listen" => {
+                    if options.profiler_listen.is_some() { return Err(format!("duplicate {flag}")); }
+                    let raw = value()?;
+                    let addr = raw.to_str().map(str::trim).filter(|addr| !addr.is_empty())
+                        .ok_or_else(|| format!("{flag} requires a non-empty bind address, got {raw:?}"))?;
+                    options.profiler_listen = Some(addr.to_owned());
+                }
                 "--nographics" => options.nographics = true,
                 "--out" => output_dir = Some(value()?.into()),
                 "--animated-tiles-report" => {
@@ -758,6 +768,9 @@ impl Options {
         if options.particle_2d_gpu.is_some() && (options.nographics || options.is_headless()) {
             return Err("--particle-2d-gpu requires a desktop window".into());
         }
+        if options.profiler_listen.is_some() && (options.nographics || options.is_headless()) {
+            return Err("--profiler-listen requires a desktop window".into());
+        }
         options.explicit_viewport = explicit_viewport;
         Ok(Some(options))
     }
@@ -845,6 +858,41 @@ mod audio_report_args_tests {
     fn audio_report_rejects_incompatible_modes_and_non_report_destinations() {
         for args in [["--audio-report", "scene.mscene.ron", "--project", "."], ["--audio-report", "audio.json", "--frame-debug-capture", "debug"]] {
             assert!(Options::parse_with_audio_report(args.map(OsString::from), None).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod remote_profiler_args_tests {
+    use super::*;
+
+    #[test]
+    fn profiler_listen_parses_address_and_rejects_headless_modes() {
+        let cli = Options::parse_with_audio_report(["--profiler-listen", "127.0.0.1:19870"].map(OsString::from), None).unwrap().unwrap();
+        assert_eq!(cli.profiler_listen.as_deref(), Some("127.0.0.1:19870"));
+        assert!(!cli.is_headless());
+        assert!(!cli.plain_capture);
+
+        for args in [
+            ["--headless-capture", "out.png", "--profiler-listen", "127.0.0.1:19870"].as_slice(),
+            ["--nographics", "--out", "tmp", "--profiler-listen", "127.0.0.1:19870"].as_slice(),
+        ] {
+            let Err(err) = Options::parse_with_audio_report(args.iter().copied().map(OsString::from), None) else {
+                panic!("expected error for {args:?}");
+            };
+            assert_eq!(err, "--profiler-listen requires a desktop window", "unexpected error for {args:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn profiler_listen_rejects_missing_empty_and_duplicate_values() {
+        for args in [
+            &["--profiler-listen"][..],
+            &["--profiler-listen", "   "][..],
+            &["--profiler-listen", "127.0.0.1:19870", "--profiler-listen", "127.0.0.1:19871"][..],
+            &["--profiler-listen", "--nographics"][..],
+        ] {
+            assert!(Options::parse_with_audio_report(args.iter().copied().map(OsString::from), None).is_err(), "accepted {args:?}");
         }
     }
 }

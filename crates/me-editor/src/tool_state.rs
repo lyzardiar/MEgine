@@ -274,6 +274,7 @@ pub enum FocusedInput {
     ConsolePath,
     FrameDebugSearch,
     FrameDebugGraphSearch,
+    ProfRemoteAddr,
     TilePaletteSearch,
     TileCreateName,
     RuleTileCreateName,
@@ -313,6 +314,11 @@ pub(crate) mod frame_debugger_graph_actions;
 mod frame_debugger_input;
 #[path = "frame_debugger_pixel_history.rs"]
 pub(crate) mod frame_debugger_pixel_history;
+#[path = "remote_profiler_client.rs"]
+pub(crate) mod remote_profiler_client;
+#[cfg(test)]
+#[path = "remote_profiler_tests.rs"]
+mod remote_profiler_tests;
 
 pub struct ToolWindowState {
     pub(crate) layout_profiles: Option<Box<crate::state::game_layout::profiles::Manager>>,
@@ -327,6 +333,7 @@ pub struct ToolWindowState {
     pub prof_selected_frame_no: Option<u64>,
     pub(crate) gpu_profiler: crate::gpu_profiler_ui::View,
     pub(crate) live_gpu_profiler: me_render::gpu_profiler::LiveGpuProfiler,
+    pub(crate) remote_profiler: remote_profiler_client::RemoteProfilerClient,
     pub prof_view: ProfilerViewMode,
     pub prof_collapsed: HashSet<String>,
 
@@ -375,6 +382,17 @@ pub struct ToolWindowState {
 
 impl ToolWindowState {
     pub(crate) fn push_profiler_frame(&mut self, sample: ProfilerFrameSample) {
+        if self.remote_profiler.is_connected() {
+            return;
+        }
+        self.push_profiler_frame_inner(sample);
+    }
+
+    pub(crate) fn push_remote_profiler_frame(&mut self, sample: ProfilerFrameSample) {
+        self.push_profiler_frame_inner(sample);
+    }
+
+    fn push_profiler_frame_inner(&mut self, sample: ProfilerFrameSample) {
         if self.prof_frames.len() >= MAX_PROFILER_FRAMES {
             self.prof_frames.pop_front();
         }
@@ -411,6 +429,7 @@ impl Default for ToolWindowState {
             prof_selected_frame_no: None,
             gpu_profiler: Default::default(),
             live_gpu_profiler: Default::default(),
+            remote_profiler: Default::default(),
             prof_view: ProfilerViewMode::Hierarchy,
             prof_collapsed: HashSet::new(),
             legacy_animation: Default::default(),

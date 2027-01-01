@@ -57,6 +57,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         }
         FocusedInput::FrameDebugSearch => state.tools.frame_dbg.insert_search(s),
         FocusedInput::FrameDebugGraphSearch => state.tools.frame_dbg.graph.insert_search(s),
+        FocusedInput::ProfRemoteAddr => crate::tool_state::remote_profiler_client::addr_insert(state, s),
         FocusedInput::None | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup => {}
     }
 }
@@ -119,6 +120,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
         FocusedInput::InspectorNumber => commit_inspector_number(state, app),
         FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::commit_draft(state, app),
+        FocusedInput::ProfRemoteAddr => crate::tool_state::remote_profiler_client::addr_cancel(state),
         _ => {}
     }
     let rect_scale = state.numeric_field.as_deref().and_then(crate::inspector_2d::rect_scale::axis).is_some();

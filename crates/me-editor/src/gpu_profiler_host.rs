@@ -41,6 +41,8 @@ fn session_open(state: &EditorState) -> bool {
 }
 
 pub(crate) fn prepare(state: &mut EditorState, generation: u64, draws: &Draws<'_>, paint: &PaintOutput, output: [u32; 2], capture: Option<u32>, replay: Option<u32>) -> Submission {
+    crate::tool_state::remote_profiler_client::poll(state);
+    let remote_active = state.tools.remote_profiler.is_connected();
     let game = visible(draws, paint, output, 2).is_some();
     let scene = visible(draws, paint, output, 0).is_some();
     let requested = state.tools.gpu_profiler.requested;
@@ -56,7 +58,7 @@ pub(crate) fn prepare(state: &mut EditorState, generation: u64, draws: &Draws<'_
     let id = target.id();
     let disposition = disposition(if target == Target::Game { game } else { scene }, capture == Some(id), replay == Some(id));
     Submission { target, frame_no: state.tools.prof_frame_counter, disposition,
-        open: session_open(state), recording: state.frame_timing.profiler_recording }
+        open: !remote_active && session_open(state), recording: !remote_active && state.frame_timing.profiler_recording }
 }
 
 fn shared_target(target: Target) -> TargetViewport {
@@ -78,25 +80,32 @@ pub(crate) fn begin<'a>(live: &'a mut LiveGpuProfiler, gpu: &GpuDevice, generati
 }
 
 pub(crate) fn poll_idle(state: &mut EditorState, gpu: &GpuDevice) -> bool {
+    let remote_changed = crate::tool_state::remote_profiler_client::poll(state);
+    if state.tools.remote_profiler.is_connected() {
+        let live = &mut state.tools.live_gpu_profiler;
+        if live.has_gpu_pool() || live.is_recording() { live.close(gpu); }
+        return remote_changed;
+    }
     let open = session_open(state);
     let tools = &mut state.tools;
     let live = &mut tools.live_gpu_profiler;
     if !open {
-        if !live.has_gpu_pool() && !live.is_recording() { return false; }
+        if !live.has_gpu_pool() && !live.is_recording() { return remote_changed; }
         live.close(gpu);
     } else {
-        let Some(generation) = tools.gpu_profiler.device_generation else { return false };
+        let Some(generation) = tools.gpu_profiler.device_generation else { return remote_changed };
         live.set_recording(state.frame_timing.profiler_recording);
-        if live.in_flight_count() == 0 { return false; }
+        if live.in_flight_count() == 0 { return remote_changed; }
         // Readbacks are harvested at most once per host frame. Idle ticks submit no samples.
         let frame_no = tools.prof_frame_counter;
         tools.prof_frame_counter += 1;
         live.tick(gpu, frame_no, generation);
     }
-    sync(tools, gpu)
+    sync(tools, gpu) || remote_changed
 }
 
 pub(crate) fn sync(tools: &mut ToolWindowState, gpu: &GpuDevice) -> bool {
+    if tools.remote_profiler.is_connected() { return false; }
     let live = &tools.live_gpu_profiler;
     let view = &mut tools.gpu_profiler;
     let before = (view.mode, view.late);

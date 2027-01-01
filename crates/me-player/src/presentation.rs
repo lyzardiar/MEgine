@@ -737,13 +737,21 @@ impl Presentation {
         sink: &mut me_render::gpu_profiler::LiveGpuTimingSink<'_>,
     ) -> Result<me_render::Frame2dStats, String> {
         self.prepare_frame(app, gpu)?;
-        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
-        if let Some(screen) = &self.screen {
-            let scene = app.world.resource::<ExtractedScene>();
-            return screen.with_draws(scene, canvas.primitives, &self.spans, canvas.glyph_atlas, |input| self.renderer.render_camera_stack_2d_profiled(input, target, sink, None))
-                .map(|stats| stats.frame_2d()).map_err(|err| err.to_string());
+        if let Some(mirror) = &mut self.window_particle_gpu
+            && let Err(reason) = mirror.prepare(&mut app.world, &self.gpu, &mut self.renderer)
+        {
+            self.end_window_particle_gpu(app, &reason);
         }
-        Ok(self.renderer.render_frame_with_live_gpu_timings(app.world.resource::<ExtractedScene>(), target, canvas, me_render::Lighting2DPreview::Enabled, sink))
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
+        let stats = if let Some(screen) = &self.screen {
+            let scene = app.world.resource::<ExtractedScene>();
+            screen.with_draws(scene, canvas.primitives, &self.spans, canvas.glyph_atlas, |input| self.renderer.render_camera_stack_2d_profiled(input, target, sink, None))
+                .map(|stats| stats.frame_2d()).map_err(|err| err.to_string())?
+        } else {
+            self.renderer.render_frame_with_live_gpu_timings(app.world.resource::<ExtractedScene>(), target, canvas, me_render::Lighting2DPreview::Enabled, sink)
+        };
+        if let Some(mirror) = &mut self.window_particle_gpu { mirror.report_draw(stats.gpu_particle_indirect); }
+        Ok(stats)
     }
 
     pub(crate) fn begin_window_particle_gpu(&mut self, app: &mut App, record_id: u64, window_capture: bool) {

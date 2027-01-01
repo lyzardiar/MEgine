@@ -568,6 +568,7 @@ impl EditorInputController {
             if !ctrl && !alt && !modifiers.super_key && code.is_some_and(|code| crate::inspector_virtual_list::input::template_key(state, code)) { return; }
             if state.focused_input == FocusedInput::FrameDebugGraphSearch && frame_debugger_graph::search_key(code, state) { return; }
             if state.focused_input == FocusedInput::FrameDebugSearch && frame_debugger::search_key(code, state) { return; }
+            if state.focused_input == FocusedInput::ProfRemoteAddr && crate::tool_state::remote_profiler_client::addr_key(code, ctrl, state) { return; }
             if ctrl && code == Some(KeyCode::KeyS) && crate::timeline_2d_actions::events::has_field_focus(state) {
                 crate::inspector_2d_actions::commit_field(state, app);
                 crate::timeline_2d_actions::command("Btn_Tl2dSave", state, app);
@@ -601,7 +602,7 @@ impl EditorInputController {
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.reset_project_scroll(); }
                         FocusedInput::ConsolePath => { state.console_io.path.pop(); }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); crate::console_panel::reset_scroll(state); }
-                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::PhysicsMaterialSearch | FocusedInput::RenderTextureSearch => {}
+                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::ProfRemoteAddr | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::PhysicsMaterialSearch | FocusedInput::RenderTextureSearch => {}
                     }
                     crate::inspector_ik2d::preview_field(state, app);
                     return;
@@ -625,7 +626,7 @@ impl EditorInputController {
                 let clean: String = text.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
                     push_text(state, &clean);
-                    if matches!(state.focused_input, FocusedInput::ConsoleSearch | FocusedInput::ConsolePath) { return; }
+                    if matches!(state.focused_input, FocusedInput::ConsoleSearch | FocusedInput::ConsolePath | FocusedInput::ProfRemoteAddr) { return; }
                     if state.focused_input == FocusedInput::HierarchySearch { return; }
                     if state.focused_input == FocusedInput::ProjectSearch { return; }
                     crate::inspector_ik2d::preview_field(state, app);

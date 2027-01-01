@@ -10,6 +10,7 @@ fn freeze(state: &mut EditorState, frame: u64) {
     }
     state.frame_timing.profiler_recording = false;
     state.tools.prof_selected_frame_no = Some(frame);
+    crate::tool_state::remote_profiler_client::sync_recording(state);
 }
 
 fn adjacent_frame(state: &EditorState, delta: isize) -> Option<u64> {
@@ -33,6 +34,7 @@ fn step(state: &mut EditorState, delta: isize) {
 fn follow(state: &mut EditorState) {
     state.tools.prof_selected_frame_no = None;
     state.frame_timing.profiler_recording = true;
+    crate::tool_state::remote_profiler_client::sync_recording(state);
 }
 
 fn close_popup(view: &mut View) -> bool {
@@ -42,6 +44,9 @@ fn close_popup(view: &mut View) -> bool {
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState) -> bool {
+    if crate::tool_state::remote_profiler_client::handle_command(name, state) {
+        return true;
+    }
     if let Some(frame) = name.strip_prefix("ProfCpuBar_").or_else(|| name.strip_prefix("ProfGpuBar_")).and_then(|s| s.parse::<u64>().ok())
         && state.tools.prof_frames.iter().any(|cpu| cpu.frame_no == frame) {
         freeze(state, frame);
@@ -56,7 +61,14 @@ pub(crate) fn command(name: &str, state: &mut EditorState) -> bool {
     }
     let view = &mut state.tools.gpu_profiler;
     match name {
-        "ProfRecordBtn" => if state.frame_timing.profiler_recording { state.frame_timing.profiler_recording = false; } else { follow(state); },
+        "ProfRecordBtn" => {
+            if state.frame_timing.profiler_recording {
+                state.frame_timing.profiler_recording = false;
+                crate::tool_state::remote_profiler_client::sync_recording(state);
+            } else {
+                follow(state);
+            }
+        }
         "ProfCurrentBtn" => follow(state),
         "ProfPrevFrameBtn" => step(state, -1),
         "ProfNextFrameBtn" => step(state, 1),
@@ -104,7 +116,11 @@ pub(crate) fn press(tree: &UiTree, [x, y]: [f32; 2], name: &str, state: &mut Edi
         if state.focus_panel == FocusPanel::Profiler { state.focus_panel = FocusPanel::Hierarchy; }
         return false;
     }
-    if state.focused_input != FocusedInput::None { crate::keyboard::finish_text_focus(state, app); }
+    if state.focused_input != FocusedInput::None
+        && !(name == "ProfRemoteAddr" && state.focused_input == FocusedInput::ProfRemoteAddr)
+    {
+        crate::keyboard::finish_text_focus(state, app);
+    }
     state.close_menus();
     state.focus_panel = FocusPanel::Profiler;
     let view = &mut state.tools.gpu_profiler;

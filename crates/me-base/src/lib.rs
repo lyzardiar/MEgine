@@ -21,6 +21,7 @@ pub mod physics_material_2d;
 pub mod pod_ring;
 pub mod rect_layout;
 pub mod reflect;
+pub mod remote_profiler;
 mod script_hooks;
 pub mod shadow_2d;
 pub mod slider_math;

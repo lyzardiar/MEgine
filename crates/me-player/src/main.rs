@@ -71,6 +71,8 @@ mod trail_evidence;
 mod script_execution_priority;
 mod scene_switch;
 mod tilemap_capture;
+mod remote_profiler;
+mod remote_profiler_loop;
 
 use args::{Options, USAGE};
 use canvas::PlayerCanvas;
@@ -83,7 +85,7 @@ use me_ecs::bevy_ecs::query::Or;
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
 use me_physics::{PhysicsPlugin, sync_bodies_and_colliders_2d};
 use me_render::{
-    Camera3D, DirectionalLight, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
+    Camera3D, DirectionalLight, MeshRenderer, PointLight, RenderPlugin,
 };
 use me_project::{Project, ProjectError, Role, StartupReporter};
 use me_project::frame_pacing::ProjectFramePacing;
@@ -355,6 +357,7 @@ struct PlayerWindowApp {
     legacy_scene: Option<PathBuf>,
     script_entry: Option<String>,
     no_gpu_timestamps: bool,
+    profiler_loop: remote_profiler_loop::RemoteProfilerLoop,
     particle_2d_gpu: Option<u64>,
     launch_window: window_settings::LaunchWindow,
     canvas: Option<PlayerCanvas>,
@@ -453,6 +456,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
             window.set_visible(true);
         }
         self.canvas_input.attach(&window);
+        self.profiler_loop.bind(&gpu, self.legacy_scene.as_deref());
         window.request_redraw();
         self.canvas = Some(canvas);
         self.window = Some(window);
@@ -523,55 +527,17 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                     let now = Instant::now();
                     if !self.redraw_pacer.can_draw(now) { return; }
                     let delta = self.last_frame.replace(now).map_or(0.0, |last| now.duration_since(last).as_secs_f32());
-                    match presentation.advance_scene(&mut self.app) {
-                        Ok(true) => canvas.refresh(&mut self.app),
-                        Ok(false) => {}
-                        Err(error) => return self.fail_graphics(event_loop, error),
-                    }
-                    #[cfg(windows)]
-                    let reader = &mut self.screen_reader;
-                    if let Err(err) = self.canvas_input.flush_frame(window, canvas, &mut self.app, delta, |_runtime, _world| {
-                        #[cfg(windows)]
-                        if let Some(reader) = reader { reader.dispatch_pending(window, _runtime, _world); }
-                    }) {
-                        return self.fail_graphics(event_loop, err);
-                    }
-                    if window.is_minimized() == Some(true) {
-                        #[cfg(windows)]
-                        if let Some(reader) = &mut self.screen_reader { reader.suspend_view(); }
-                        self.last_frame = None;
-                        self.redraw_pacer.reset(event_loop);
-                        return;
-                    }
-                    let [width, height] = canvas.target_size();
-                    if width == 0 || height == 0 { self.last_frame = None; self.redraw_pacer.reset(event_loop); return; }
-                    let mode = if self.app.world.resource::<FramePacingRuntime>().0.vsync { self.vsync_mode } else { wgpu::PresentMode::AutoNoVsync };
-                    if [cfg.width, cfg.height] != [width, height] || cfg.present_mode != mode {
-                        cfg.width = width;
-                        cfg.height = height;
-                        cfg.present_mode = mode;
-                        native_surface::configure(gpu, surface, cfg);
-                    }
-                    canvas.tick(&mut self.app, delta, |app| { presentation.sync_canvas_mask_assets(app); });
-                    if let Err(error) = action_input::flush(&mut self.app.world) { tracing::warn!("{error}"); }
-                    #[cfg(windows)]
-                    if let Some(reader) = &mut self.screen_reader { reader.publish(window, &self.app); }
-                    canvas.report_focus(&self.app);
-                    self.canvas_input.sync_window(window, &mut self.app);
-                    let frame_opt = match native_surface::acquire(gpu, surface) {
-                        wgpu::CurrentSurfaceTexture::Success(f)
-                        | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
-                        _ => None,
-                    };
-                    if let Some(frame) = frame_opt {
-                        let view = frame.texture.create_view(&Default::default());
-                        let target = FrameTarget { color: &view, depth: None, size: [cfg.width, cfg.height], format: cfg.format };
-                        if let Err(err) = presentation.render_window(&mut self.app, gpu, target) {
-                            return self.fail_graphics(event_loop, err);
+                    match self.profiler_loop.step_redraw(
+                        window, gpu, surface, cfg, presentation, canvas, &mut self.canvas_input,
+                        #[cfg(windows)] self.screen_reader.as_mut(),
+                        &mut self.app, self.vsync_mode, self.window_capture.as_mut(), now, delta,
+                    ) {
+                        Ok(remote_profiler_loop::RedrawOutcome::Suspended) => {
+                            self.last_frame = None;
+                            self.redraw_pacer.reset(event_loop);
+                            return;
                         }
-                        if let Some(capture) = &mut self.window_capture { capture.capture_if_requested(gpu, &frame.texture); }
-                        gpu.queue.present(frame);
-                        if self.reporter.requested() {
+                        Ok(remote_profiler_loop::RedrawOutcome::Presented) if self.reporter.requested() => {
                             let proxy = self.event_proxy.clone();
                             if let Err(err) = self.reporter.window_ready(move || { let _ = proxy.send_event(PlayerUserEvent::StartupFailed); }) {
                                 self.error.get_or_insert(err);
@@ -579,6 +545,8 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                                 return;
                             }
                         }
+                        Ok(_) => {}
+                        Err(err) => return self.fail_graphics(event_loop, err),
                     }
                     self.redraw_pacer.next(event_loop, window, now, self.app.world.resource::<FramePacingRuntime>().0.frame_period());
                 }
@@ -831,6 +799,7 @@ fn run(process_started: Instant) -> me_project::Result<()> {
     let mut runner = PlayerWindowApp {
         launch_window,
         no_gpu_timestamps: options.no_gpu_timestamps,
+        profiler_loop: remote_profiler_loop::RemoteProfilerLoop::new(options.profiler_listen),
         particle_2d_gpu: options.particle_2d_gpu,
         app, project, legacy_scene: legacy, script_entry, reporter,
         canvas: None, canvas_input: NativeCanvasInput::default(), window: None, gpu: None,

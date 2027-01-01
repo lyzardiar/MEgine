@@ -126,6 +126,7 @@ pub(crate) fn editor_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 
         FocusedInput::ConsolePath => rect_of(tree, "ConsolePathInput"),
         FocusedInput::FrameDebugSearch => rect_of(tree, "Input_FdSearch"),
         FocusedInput::FrameDebugGraphSearch => rect_of(tree, "Input_FdRgSearch"),
+        FocusedInput::ProfRemoteAddr => rect_of(tree, "ProfRemoteAddr"),
         FocusedInput::TilePaletteSearch => rect_of(tree, "TilePaletteSearch"),
         FocusedInput::TileCreateName => rect_of(tree, "TileCreateName"),
         FocusedInput::RuleTileCreateName
