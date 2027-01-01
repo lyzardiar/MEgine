@@ -29,7 +29,7 @@ pub use device::{GpuCapabilities, GpuDevice, GpuDeviceConfig, submit_render_comm
 pub use capture::NativeWindowCapture;
 pub use draw_truncate::{DrawTruncateCursor, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedParticleDrawInfo, OrderedParticleQuad2D, OrderedQuadKind, OrderedQuadSource};
 pub use glyph_atlas::{GlyphAtlas, GlyphRegion};
-pub use lightmap_2d::{LIGHTMAP_2D_FORMAT, LIGHTMAP_2D_PASS, LightMap2D, LightMap2DDirectionalFrame, LightMap2DDirectionalPoint, LightMap2DDirectionalSlice, LightMap2DEvent, LightMap2DEventKind, LightMap2DFrame, LightMap2DObserver, LightMap2DPassInfo, LightMap2DPoint, LightMap2DRenderer, LightMap2DShadow, LightMap2DSlice};
+pub use lightmap_2d::{LIGHTMAP_2D_FORMAT, LIGHTMAP_2D_PASS, LightMap2D, LightMap2DDirectionalFrame, LightMap2DDirectionalPoint, LightMap2DDirectionalSlice, LightMap2DEvent, LightMap2DEventKind, LightMap2DFrame, LightMap2DFrameExt, LightMap2DFreeform, LightMap2DFreeformVertex, LightMap2DObserver, LightMap2DPassInfo, LightMap2DPoint, LightMap2DRenderer, LightMap2DShadow, LightMap2DSlice, LightMap2DSliceExt, LightMap2DSoftVertex};
 pub use graph::{
     CompiledGraph, GraphCullReason, GraphDependencyEdge, GraphEdgeKind, GraphError, GraphInspection,
     GraphNodeId, GraphNodeRecord, GraphNodeStatus, GraphResourceDescRecord, GraphResourceId, GraphResourceKind,
@@ -37,7 +37,7 @@ pub use graph::{
     TransientSlotRecord, TransientTexturePool, UnusedResourceReason,
 };
 pub use particle_compute::OrderedParticleIndirect;
-pub use ordered_quad::{needs_srgb_encoding, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass, QuadBlend, QuadFilter, QuadNormal};
+pub use ordered_quad::{needs_srgb_encoding, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadBuffer, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass, QuadBlend, QuadFilter, QuadNormal, SdfGlyphParams};
 pub use ordered_quad::{CanvasEffect, CanvasEffectSource, CanvasEffectStats, MAX_CANVAS_EFFECT_BYTES, MAX_CANVAS_EFFECT_SAMPLES};
 pub use ordered_quad::{CanvasMask, CanvasMaskStencil, CanvasStencilState};
 pub use projected_quad::{CanvasSoftClip, OrientedClip, ProjectedQuad, ProjectedTriangle, WorldProjectedTriangle};

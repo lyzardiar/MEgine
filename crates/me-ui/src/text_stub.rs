@@ -52,6 +52,19 @@ pub struct ShapedTextMetrics {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct SdfGlyphQuad {
+    pub bounds: [f32; 4],
+    pub uv_rect: [f32; 4],
+    pub uv_clamp: [f32; 4],
+    pub color: [f32; 4],
+    pub clip_rect: [f32; 4],
+    pub px_range: f32,
+    pub font_size: f32,
+    pub em_scale: f32,
+    pub is_sdf: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct TextRun<'a> {
     pub text: &'a str,
     pub font_size: f32,
@@ -325,6 +338,28 @@ impl TextEngine {
         _visible: &CanvasVisibleText,
         _raster_scale: f32,
         _emit: impl FnMut(CanvasRichTextItem<'a>),
+        _paint: impl FnMut(&RichTextGlyph, [f32; 4]) -> [f32; 4],
+    ) {}
+    pub fn set_canvas_font_sdf_config(&mut self, _key: CanvasFontFaceKey, _glyph_size: u32, _spread: u32) {}
+    pub fn layout_canvas_sdf_glyphs(
+        &mut self,
+        _gpu: &GpuDevice,
+        _atlas: &mut GlyphAtlas,
+        _run: TextRun<'_>,
+        _style: CanvasTextStyle<'_>,
+        _edit: bool,
+        _out: &mut Vec<SdfGlyphQuad>,
+    ) {}
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_shaped_canvas_sdf_glyphs(
+        &mut self,
+        _gpu: &GpuDevice,
+        _atlas: &mut GlyphAtlas,
+        _run: TextRun<'_>,
+        _canvas: CanvasTextLayout,
+        _layout: &CachedLayout,
+        _raster_scale: f32,
+        _out: &mut Vec<SdfGlyphQuad>,
         _paint: impl FnMut(&RichTextGlyph, [f32; 4]) -> [f32; 4],
     ) {}
 }

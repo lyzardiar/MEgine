@@ -9,16 +9,22 @@ mod canvas;
 pub(crate) mod characters;
 mod inline;
 mod layout_cache;
+#[cfg(feature = "font")]
+mod msdf;
 mod overflow;
 #[cfg_attr(not(feature = "font"), path = "text/browser.rs")]
 mod raster;
 mod rich;
+mod sdf_cache;
 mod widget;
 
 pub use canvas::CanvasTextStyle;
 pub use inline::{CanvasInlineSprite, CanvasRichTextItem};
 pub use overflow::{CanvasVisibleAtom, CanvasVisibleAtomKind, CanvasVisibleLine, CanvasVisibleOverflow, CanvasVisibleText};
 pub use rich::RichTextGlyph;
+pub use sdf_cache::SdfGlyphQuad;
+#[cfg(feature = "font")]
+pub use msdf::{CANONICAL_EM_HEIGHT, SDF_PADDING, SDF_PX_RANGE, SdfGlyphBitmap, generate_mtsdf_glyph};
 pub(crate) use rich::RichShape;
 use self::raster::RasterCache;
 #[cfg(feature = "font")]
@@ -149,7 +155,11 @@ struct SceneRasters {
     atlas_id: u64,
     #[cfg(feature = "font")]
     registered: RasterCache,
+    #[cfg(feature = "font")]
+    registered_sdf: sdf_cache::SdfGlyphCache,
     legacy: RasterCache,
+    #[cfg(feature = "font")]
+    legacy_sdf: sdf_cache::SdfGlyphCache,
 }
 
 pub struct TextEngine {
@@ -163,7 +173,11 @@ pub struct TextEngine {
     editor_raster: RasterCache,
     legacy_canvas_raster: RasterCache,
     #[cfg(feature = "font")]
+    legacy_canvas_sdf: sdf_cache::SdfGlyphCache,
+    #[cfg(feature = "font")]
     canvas_raster: RasterCache,
+    #[cfg(feature = "font")]
+    canvas_sdf: sdf_cache::SdfGlyphCache,
     scene_rasters: Option<Box<SceneRasters>>,
     layout_cache: LayoutCache,
     measure_cache: MeasureCache,
@@ -243,7 +257,11 @@ impl TextEngine {
             editor_raster: RasterCache::new(),
             legacy_canvas_raster: RasterCache::new(),
             #[cfg(feature = "font")]
+            legacy_canvas_sdf: sdf_cache::SdfGlyphCache::new(),
+            #[cfg(feature = "font")]
             canvas_raster: RasterCache::new(),
+            #[cfg(feature = "font")]
+            canvas_sdf: sdf_cache::SdfGlyphCache::new(),
             scene_rasters: None,
             layout_cache: LayoutCache::default(),
             measure_cache: MeasureCache::default(),

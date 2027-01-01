@@ -98,6 +98,10 @@ fn quad_output(position: vec4<f32>, corner: vec2<f32>, quad: QuadMaterial, tange
     } else if (out.kind == 7u) {
         // LineRenderer2D already stores straight-alpha linear RGBA.
         out.color = quad.color;
+    } else if (out.kind == 8u) {
+        // Carry linear outline_color and shadow_color as flat varyings for SDF glyphs.
+        out.normal_uv_clamp = quad.normal_uv_rect;
+        out.tangent_basis = quad.normal_uv_clamp;
     } else if ((out.filter_light & CANVAS_GRADIENT) != 0u) {
         // Carry the unclamped coordinate through perspective interpolation, including clipped vertices.
         let axis = select(corner.x, corner.y, (quad.normal_params.z & 1u) != 0u);
@@ -174,7 +178,26 @@ fn projected_output(vid: u32, geometry: ProjectedGeometry, quad: QuadMaterial) -
     if ((quad.kind_texture_filter.z & WORLD_TRIANGLE) != 0u) {
         position = u.view_proj * position;
     }
-    return quad_output(position, corners[vid], quad, vec4<f32>(1.0, 0.0, 0.0, 1.0));
+    var tangent_basis = vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    if ((quad.kind_texture_filter.z & CANVAS_GRADIENT) == 0u && (quad.normal_params.y & 0x100u) != 0u) {
+        let dp1 = positions[1].xy - positions[0].xy;
+        let dp2 = positions[2].xy - positions[0].xy;
+        let dc1 = corners[1] - corners[0];
+        let dc2 = corners[2] - corners[0];
+        let det = dc1.x * dc2.y - dc1.y * dc2.x;
+        if (abs(det) > 1e-12) {
+            let inv_det = 1.0 / det;
+            let tx = (dp1 * dc2.y - dp2 * dc1.y) * inv_det;
+            let ty = (dp2 * dc1.x - dp1 * dc2.x) * inv_det;
+            let sx = select(1.0, -1.0, (quad.normal_params.y & 0x200u) != 0u);
+            let sy = select(1.0, -1.0, (quad.normal_params.y & 0x400u) != 0u);
+            tangent_basis = vec4<f32>(
+                tangent_unit(sx * tx, vec2<f32>(1.0, 0.0)),
+                tangent_unit(-sy * ty, vec2<f32>(0.0, 1.0)),
+            );
+        }
+    }
+    return quad_output(position, corners[vid], quad, tangent_basis);
 }
 
 const NORMAL_NEUTRAL_U8: f32 = 128.0 / 255.0;
@@ -300,6 +323,10 @@ fn fs_mask_soft(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(color.rgb, color.a * soft_clip_coverage(in));
 }
 
+fn median3(a: f32, b: f32, c: f32) -> f32 {
+    return max(min(a, b), min(max(a, b), c));
+}
+
 fn quad_color(in: VsOut) -> vec4<f32> {
     let normal_dx = dpdx(in.normal_uv);
     let normal_dy = dpdy(in.normal_uv);
@@ -340,6 +367,60 @@ fn quad_color(in: VsOut) -> vec4<f32> {
         color.a *= textureSampleLevel(canvas_outline, linear_clamp, clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw), 0.0).r;
     } else if (in.kind == 6u) {
         color = mix(in.color, in.normal_uv_clamp, in.corner.x);
+    } else if (in.kind == 8u) {
+        let atlas_dims = vec2<f32>(textureDimensions(glyph_atlas));
+        let texel_deriv = max(
+            vec2<f32>(
+                length(vec2<f32>(uv_dx.x, uv_dy.x)),
+                length(vec2<f32>(uv_dx.y, uv_dy.y)),
+            ) * atlas_dims,
+            vec2<f32>(1e-5),
+        );
+        let screen_px_range = max(in.rect_size_radius.x / max(texel_deriv.x, texel_deriv.y), 1.0);
+        let dilation = in.rect_size_radius.y;
+        let edge_softness = in.rect_size_radius.z;
+        let outline_color = in.normal_uv_clamp;
+        let shadow_color = in.tangent_basis;
+        let outline_width_sdf = bitcast<f32>(in.normal_params.x);
+        let shadow_softness_sdf = bitcast<f32>(in.normal_params.y);
+        let shadow_uv_offset = vec2<f32>(bitcast<f32>(in.normal_params.z), bitcast<f32>(in.normal_params.w));
+
+        let px_range = max(in.rect_size_radius.x, 1e-4);
+        let clamped_uv = clamp(in.uv, in.uv_clamp.xy, in.uv_clamp.zw);
+        let uv_out = max(max(in.uv_clamp.xy - in.uv, in.uv - in.uv_clamp.zw), vec2<f32>(0.0));
+        let outside_sd = length(uv_out * atlas_dims) / px_range;
+        let msdf = textureSampleLevel(glyph_atlas, linear_clamp, clamped_uv, 0.0);
+        let raw_med = median3(msdf.r, msdf.g, msdf.b);
+        let sd_sharp = raw_med - 0.5 - outside_sd + dilation;
+        let aa = max(0.5 / screen_px_range + max(edge_softness, 0.0), 1e-4);
+        let eff_outline = select(0.0, max(outline_width_sdf, 0.0), outline_color.a > 0.0);
+        let fg_floor = smoothstep(0.0, 2.0 / 255.0, raw_med);
+        let face_a = smoothstep(-aa, aa, sd_sharp) * fg_floor * in.color.a;
+        var accum_rgb = in.color.rgb * face_a;
+        var accum_a = face_a;
+
+        if (eff_outline > 0.0 && outline_color.a > 0.0) {
+            let out_a = smoothstep(-aa, aa, sd_sharp + eff_outline) * fg_floor * outline_color.a;
+            let inv_face = 1.0 - accum_a;
+            accum_rgb += outline_color.rgb * out_a * inv_face;
+            accum_a += out_a * inv_face;
+        }
+        if (shadow_color.a > 0.0) {
+            let sh_raw_uv = in.uv - shadow_uv_offset;
+            let sh_clamped = clamp(sh_raw_uv, in.uv_clamp.xy, in.uv_clamp.zw);
+            let sh_uv_out = max(max(in.uv_clamp.xy - sh_raw_uv, sh_raw_uv - in.uv_clamp.zw), vec2<f32>(0.0));
+            let sh_outside_sd = length(sh_uv_out * atlas_dims) / px_range;
+            let msdf_sh = textureSampleLevel(glyph_atlas, linear_clamp, sh_clamped, 0.0);
+            let sd_sh = msdf_sh.a - 0.5 - sh_outside_sd + dilation + eff_outline;
+            let sh_aa = max(aa, max(shadow_softness_sdf, 0.0));
+            let sh_floor = smoothstep(0.0, 2.0 / 255.0, msdf_sh.a);
+            let sh_a = smoothstep(-sh_aa, sh_aa, sd_sh) * sh_floor * shadow_color.a;
+            let inv_fg = 1.0 - accum_a;
+            accum_rgb += shadow_color.rgb * sh_a * inv_fg;
+            accum_a += sh_a * inv_fg;
+        }
+        let out_rgb = select(vec3<f32>(0.0), accum_rgb / max(accum_a, 1e-5), accum_a > 1e-5);
+        color = vec4<f32>(out_rgb, accum_a);
     } else if (in.rect_size_radius.z > 0.0) {
         let half_size = in.rect_size_radius.xy * 0.5;
         let radius = min(in.rect_size_radius.z, min(half_size.x, half_size.y));

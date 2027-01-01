@@ -13,6 +13,7 @@ mod normal;
 #[path = "ordered_mask.rs"]
 mod ordered_mask;
 mod primitive;
+mod sdf_glyph;
 mod soft_clip;
 mod stream;
 use crate::particle_compute::OrderedParticleIndirect;
@@ -23,6 +24,7 @@ use normal::{DynamicQuadPool, NormalPages, flat_normal_group};
 pub use ordered_mask::{CanvasMask, CanvasMaskStencil, CanvasStencilState};
 use ordered_mask::StencilPipelines;
 pub use primitive::OrderedPrimitive;
+pub use sdf_glyph::SdfGlyphParams;
 pub use stream::OrderedQuadBuffer;
 use stream::{create_ordered_pipeline, draw_instances};
 use std::sync::OnceLock;
@@ -72,6 +74,7 @@ pub(super) struct QuadMaterial {
 impl QuadMaterial {
     pub(super) const WORLD_TRAIL: u32 = 6;
     const WORLD_LINE: u32 = 7;
+    const SDF_GLYPH: u32 = 8;
     const SPRITE: u32 = 1;
     const GLYPH: u32 = 2;
     const MISSING_SPRITE: u32 = 3;
@@ -110,12 +113,14 @@ impl QuadMaterial {
     pub(super) fn texture(&self) -> Option<u16> {
         (self.kind_texture_filter[0] == Self::SPRITE).then_some(self.kind_texture_filter[1] as u16)
     }
-    pub(super) fn is_glyph(&self) -> bool { self.kind_texture_filter[0] == Self::GLYPH }
+    pub(super) fn is_glyph(&self) -> bool {
+        matches!(self.kind_texture_filter[0], Self::GLYPH | Self::SDF_GLYPH)
+    }
 
     fn kind(&self) -> OrderedQuadKind {
         match self.kind_texture_filter[0] {
             Self::SPRITE => OrderedQuadKind::Sprite,
-            Self::GLYPH => OrderedQuadKind::Glyph,
+            Self::GLYPH | Self::SDF_GLYPH => OrderedQuadKind::Glyph,
             Self::MISSING_SPRITE => OrderedQuadKind::Missing,
             Self::WORLD_TRAIL => OrderedQuadKind::Trail,
             Self::WORLD_LINE => OrderedQuadKind::LineRenderer2D,
@@ -144,6 +149,11 @@ impl OrderedQuad {
     /// Texture and glyph coverage are applied later and do not affect this test.
     pub fn canvas_vertices_transparent(&self) -> bool {
         let material = &self.instance.material;
+        if material.kind_texture_filter[0] == QuadMaterial::SDF_GLYPH {
+            let outline_a = if f32::from_bits(material.normal_params[0]) > 0.0 { material.normal_uv_rect[3] } else { 0.0 };
+            let shadow_a = material.normal_uv_clamp[3];
+            return material.color[3] <= 0.0 && outline_a <= 0.0 && shadow_a <= 0.0;
+        }
         if material.color[3] <= 0.0 { return true; }
         if material.kind_texture_filter[2] & QuadMaterial::CANVAS_GRADIENT == 0 { return false; }
         let (start, end) = if material.normal_params[2] & 2 == 0 {

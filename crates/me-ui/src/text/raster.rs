@@ -77,13 +77,16 @@ impl RasterCache {
 // Swash applies the weight axis of variable fonts. A static regular face has
 // no such axis, so extend its monochrome coverage without changing the advance.
 // CacheKey includes both requested weight and raster size, including scaled paints.
-pub(super) fn mask_rgba(fonts: &mut FontSystem, key: CacheKey, width: u32, alpha: &[u8]) -> (u32, Vec<u8>) {
-    let synthesize = key.font_weight.0 >= Weight::BOLD.0
+pub(super) fn is_synthetic_bold(fonts: &mut FontSystem, key: CacheKey) -> bool {
+    key.font_weight.0 >= Weight::BOLD.0
         && fonts.db().face(key.font_id).is_some_and(|face| face.weight.0 < Weight::BOLD.0)
         && fonts.get_font(key.font_id, key.font_weight).is_some_and(|font| {
             font.as_swash().variations().find_by_tag(u32::from_be_bytes(*b"wght")).is_none()
-        });
-    if !synthesize {
+        })
+}
+
+pub(super) fn mask_rgba(fonts: &mut FontSystem, key: CacheKey, width: u32, alpha: &[u8]) -> (u32, Vec<u8>) {
+    if !is_synthetic_bold(fonts, key) {
         let mut rgba = Vec::with_capacity(alpha.len() * 4);
         for &a in alpha { rgba.extend_from_slice(&[255, 255, 255, a]); }
         return (width, rgba);

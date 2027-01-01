@@ -9,16 +9,57 @@ use ttf_parser::{Face, Tag, name_id};
 
 pub const MAX_FONT_ASSET_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_FONT_COLLECTION_FACES: u32 = 256;
+pub const DEFAULT_SDF_GLYPH_SIZE: u32 = 48;
+pub const MIN_SDF_GLYPH_SIZE: u32 = 24;
+pub const MAX_SDF_GLYPH_SIZE: u32 = 96;
+pub const DEFAULT_SDF_SPREAD: u32 = 8;
+pub const MIN_SDF_SPREAD: u32 = 2;
+pub const MAX_SDF_SPREAD: u32 = 16;
 pub(crate) const MAX_FONT_SIDECAR_BYTES: usize = 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+fn default_sdf_glyph_size() -> u32 { DEFAULT_SDF_GLYPH_SIZE }
+fn default_sdf_spread() -> u32 { DEFAULT_SDF_SPREAD }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+#[serde(default)]
 pub struct FontImportSettings {
-    #[serde(default)]
     pub face_index: u32,
+    pub sdf_enabled: bool,
+    #[serde(default = "default_sdf_glyph_size")]
+    pub sdf_glyph_size: u32,
+    #[serde(default = "default_sdf_spread")]
+    pub sdf_spread: u32,
+}
+
+impl Default for FontImportSettings {
+    fn default() -> Self {
+        Self {
+            face_index: 0,
+            sdf_enabled: false,
+            sdf_glyph_size: DEFAULT_SDF_GLYPH_SIZE,
+            sdf_spread: DEFAULT_SDF_SPREAD,
+        }
+    }
 }
 
 impl FontImportSettings {
-    pub fn is_default(&self) -> bool { self.face_index == 0 }
+    pub fn is_default(&self) -> bool { *self == Self::default() }
+
+    pub(crate) fn has_sdf_overrides(&self) -> bool {
+        self.sdf_enabled
+            || self.sdf_glyph_size != DEFAULT_SDF_GLYPH_SIZE
+            || self.sdf_spread != DEFAULT_SDF_SPREAD
+    }
+
+    pub fn effective_sdf_glyph_size(&self) -> u32 {
+        let size = if self.sdf_glyph_size == 0 { DEFAULT_SDF_GLYPH_SIZE } else { self.sdf_glyph_size };
+        size.clamp(MIN_SDF_GLYPH_SIZE, MAX_SDF_GLYPH_SIZE)
+    }
+
+    pub fn effective_sdf_spread(&self) -> u32 {
+        let spread = if self.sdf_spread == 0 { DEFAULT_SDF_SPREAD } else { self.sdf_spread };
+        spread.clamp(MIN_SDF_SPREAD, MAX_SDF_SPREAD)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -80,7 +121,9 @@ impl FontImportError {
 }
 
 type Result<T> = std::result::Result<T, FontImportError>;
-use FontImportError::{CorruptFontData, FontFileTooLarge, UnsupportedFontFormat};
+#[cfg(feature = "font")]
+use FontImportError::CorruptFontData;
+use FontImportError::{FontFileTooLarge, UnsupportedFontFormat};
 
 fn collection_extension(path: &Path) -> Result<bool> {
     match path.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase).as_deref() {
@@ -330,4 +373,95 @@ pub(crate) fn import_path(asset: &Path, relative: &str, settings: Option<FontImp
     meta.font = chosen;
     me_project::atomic_ron(&AssetMeta::sidecar_path(asset), &meta, replace)?;
     Ok((meta, summary))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn font_import_settings_defaults_and_clamping() {
+        let defaults = FontImportSettings::default();
+        assert!(defaults.is_default());
+        assert!(!defaults.has_sdf_overrides());
+        assert_eq!(
+            (defaults.face_index, defaults.sdf_enabled, defaults.sdf_glyph_size, defaults.sdf_spread),
+            (0, false, 48, 8)
+        );
+        assert_eq!(defaults.effective_sdf_glyph_size(), 48);
+        assert_eq!(defaults.effective_sdf_spread(), 8);
+
+        let zero = FontImportSettings { sdf_glyph_size: 0, sdf_spread: 0, ..defaults };
+        assert_eq!(zero.effective_sdf_glyph_size(), 48);
+        assert_eq!(zero.effective_sdf_spread(), 8);
+
+        let low = FontImportSettings { sdf_glyph_size: 8, sdf_spread: 1, ..defaults };
+        assert_eq!(low.effective_sdf_glyph_size(), 24);
+        assert_eq!(low.effective_sdf_spread(), 2);
+
+        let high = FontImportSettings { sdf_glyph_size: 256, sdf_spread: 64, ..defaults };
+        assert_eq!(high.effective_sdf_glyph_size(), 96);
+        assert_eq!(high.effective_sdf_spread(), 16);
+
+        let face_only = FontImportSettings { face_index: 2, ..defaults };
+        assert!(!face_only.is_default());
+        assert!(!face_only.has_sdf_overrides());
+    }
+
+    #[cfg(feature = "ron-format")]
+    #[test]
+    fn font_import_settings_legacy_ron_and_custom_roundtrip() {
+        let legacy: FontImportSettings = ron::from_str("(face_index: 3)").unwrap();
+        assert_eq!(legacy, FontImportSettings { face_index: 3, ..Default::default() });
+        assert_eq!((legacy.sdf_enabled, legacy.sdf_glyph_size, legacy.sdf_spread), (false, 48, 8));
+
+        let empty: FontImportSettings = ron::from_str("()").unwrap();
+        assert!(empty.is_default());
+
+        let mut meta = AssetMeta::for_path("assets/Fonts/Ui.ttf", ImporterKind::Font);
+        let default_ron = ron::to_string(&meta).unwrap();
+        assert!(!default_ron.contains("font:"));
+
+        meta.font = FontImportSettings {
+            face_index: 1,
+            sdf_enabled: true,
+            sdf_glyph_size: 64,
+            sdf_spread: 12,
+        };
+        let encoded = ron::to_string(&meta).unwrap();
+        let decoded: AssetMeta = ron::from_str(&encoded).unwrap();
+        assert_eq!(decoded.font, meta.font);
+    }
+
+    #[test]
+    fn font_import_settings_binary_meta_preserves_legacy_and_sdf_layouts() {
+        let mut meta = AssetMeta::for_path("assets/Fonts/Ui.ttf", ImporterKind::Font);
+        let default_bin = meta.encode_bin().unwrap();
+        assert!(!default_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMeta"));
+        assert_eq!(AssetMeta::parse_bytes(&default_bin).unwrap().font, FontImportSettings::default());
+
+        meta.font.face_index = 2;
+        let face_bin = meta.encode_bin().unwrap();
+        assert!(!face_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMeta"));
+        assert_eq!(AssetMeta::parse_bytes(&face_bin).unwrap().font, meta.font);
+
+        meta.font = FontImportSettings {
+            face_index: 1,
+            sdf_enabled: true,
+            sdf_glyph_size: 72,
+            sdf_spread: 10,
+        };
+        let sdf_bin = meta.encode_bin().unwrap();
+        assert!(sdf_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMetaFont\x04"));
+        let decoded = AssetMeta::parse_bytes(&sdf_bin).unwrap();
+        assert_eq!(decoded.guid, meta.guid);
+        assert_eq!(decoded.font, meta.font);
+
+        meta.texture.anisotropy = 8;
+        let combined_bin = meta.encode_bin().unwrap();
+        assert!(combined_bin[me_base::MEBIN_MAGIC.len()..].starts_with(b"\xffAssetMetaFont\x04"));
+        let decoded = AssetMeta::parse_bytes(&combined_bin).unwrap();
+        assert_eq!(decoded.texture, meta.texture);
+        assert_eq!(decoded.font, meta.font);
+    }
 }

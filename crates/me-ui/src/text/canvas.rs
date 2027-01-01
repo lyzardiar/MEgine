@@ -89,6 +89,11 @@ impl TextEngine {
         self.visible_canvas_cache.clear();
         self.legacy_canvas_raster = RasterCache::new();
         self.canvas_raster = RasterCache::new();
+        #[cfg(feature = "font")]
+        {
+            self.legacy_canvas_sdf = super::sdf_cache::SdfGlyphCache::new();
+            self.canvas_sdf = super::sdf_cache::SdfGlyphCache::new();
+        }
         self.scene_rasters = None;
         true
     }
@@ -226,7 +231,11 @@ impl TextEngine {
             atlas_id,
             #[cfg(feature = "font")]
             registered: RasterCache::new(),
+            #[cfg(feature = "font")]
+            registered_sdf: super::sdf_cache::SdfGlyphCache::new(),
             legacy: RasterCache::new(),
+            #[cfg(feature = "font")]
+            legacy_sdf: super::sdf_cache::SdfGlyphCache::new(),
         }));
     }
 

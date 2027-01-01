@@ -52,7 +52,9 @@ pub use paint::{PaintOutput, UiPainter, ViewportSlotRect};
 pub use pointer::SelectableVisualState;
 pub use rich_text::{MAX_LINK_ID_BYTES, ParsedLinkSpan, ParsedRichText, RichTextDiagnostic, RichTextDiagnosticCode, RichTextRun, RichTextStyle, escape_rich_text, parse_rich_text, rich_text_wrappers};
 pub use rich_text::{InlineSpriteBinding, MAX_INLINE_SPRITE_ALT_BYTES, MAX_INLINE_SPRITE_BINDINGS, MAX_INLINE_SPRITE_KEY_BYTES, MAX_INLINE_SPRITES, ParsedInlineSprite, parse_inline_sprites, parse_rich_text_with_sprites};
-pub use text::{CachedLayout, CanvasTextLayout, CanvasTextStyle, FontKind, RichTextGlyph, ShapedTextMetrics, TextAlign, TextAlignV, TextEngine, TextRun};
+pub use text::{CachedLayout, CanvasTextLayout, CanvasTextStyle, FontKind, RichTextGlyph, SdfGlyphQuad, ShapedTextMetrics, TextAlign, TextAlignV, TextEngine, TextRun};
+#[cfg(feature = "font")]
+pub use text::{CANONICAL_EM_HEIGHT, SDF_PADDING, SDF_PX_RANGE, SdfGlyphBitmap, generate_mtsdf_glyph};
 pub use text::{CanvasInlineSprite, CanvasRichTextItem};
 pub use text::{CanvasVisibleAtom, CanvasVisibleAtomKind, CanvasVisibleLine, CanvasVisibleOverflow, CanvasVisibleText};
 pub use text_edit::{CharSpan, TextEditLayout, TextEditLine};

@@ -150,6 +150,8 @@ pub(crate) struct CanvasFontRegistry {
     system_clusters: HashMap<String, Option<usize>>,
     reported: HashSet<(u64, char)>,
     pub diagnostics: Vec<MissingGlyphDiagnostic>,
+    sdf_configs: HashMap<CanvasFontFaceKey, (u32, u32)>,
+    pub(crate) sdf_configs_by_id: HashMap<fontdb::ID, (u32, u32)>,
 }
 
 impl CanvasFontRegistry {
@@ -180,6 +182,17 @@ impl CanvasFontRegistry {
             snapshot, system, faces, builtin, sentinel, by_key, system_ids,
             stacks: HashMap::new(), system_faces: HashMap::new(), system_clusters: HashMap::new(),
             reported: HashSet::new(), diagnostics: Vec::new(),
+            sdf_configs: HashMap::new(), sdf_configs_by_id: HashMap::new(),
+        }
+    }
+
+    /// Store per-face SDF generation metrics `(glyph_size, spread)` (0 selects defaults `(48, 8)`).
+    pub fn set_sdf_config(&mut self, key: CanvasFontFaceKey, glyph_size: u32, spread: u32) {
+        let size = if glyph_size == 0 { 48 } else { glyph_size.clamp(24, 96) };
+        let px_range = if spread == 0 { 8 } else { spread.clamp(2, 16) };
+        self.sdf_configs.insert(key, (size, px_range));
+        if let Some(&slot) = self.by_key.get(&key) {
+            self.sdf_configs_by_id.insert(self.faces[slot].id, (size, px_range));
         }
     }
 

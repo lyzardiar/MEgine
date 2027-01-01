@@ -135,7 +135,7 @@ fn generate_canvas_font_fixtures() -> Result<(), Box<dyn std::error::Error>> {
         for index in 0..=face_index { check_fixture_font(path, &bytes, index)?; }
         let mut meta = AssetMeta::for_path(&format!("assets/Fonts/{name}"), ImporterKind::Font);
         meta.guid = guid.parse()?;
-        meta.font = FontImportSettings { face_index };
+        meta.font = FontImportSettings { face_index, ..Default::default() };
         let text = ron::ser::to_string_pretty(&meta, ron::ser::PrettyConfig::default().new_line("\n"))?;
         write(path, &bytes)?;
         write(&AssetMeta::sidecar_path(path), format!("{text}\n").as_bytes())?;
@@ -146,7 +146,7 @@ fn generate_canvas_font_fixtures() -> Result<(), Box<dyn std::error::Error>> {
 
 fn check_fixture_font(path: &Path, bytes: &[u8], face_index: u32) -> Result<(), Box<dyn std::error::Error>> {
     if bytes.len() >= 16_000 { return Err(format!("fixture exceeds size limit: {}", path.display()).into()); }
-    let font = FontSummary::from_bytes(path, bytes, FontImportSettings { face_index })?;
+    let font = FontSummary::from_bytes(path, bytes, FontImportSettings { face_index, ..Default::default() })?;
     if (font.fs_type, font.units_per_em, font.ascender, font.descender, font.line_gap, font.weight) != (0, 1000, 800, -200, 0, 400) {
         return Err(format!("unexpected embedding flag or font metrics: {} face {face_index}", path.display()).into());
     }
@@ -160,13 +160,13 @@ fn reference(path: &str, guid: Option<AssetGuid>) -> FontAssetRef { FontAssetRef
 fn font_import_summary_and_ordered_failures() {
     let bytes = collection();
     let path = Path::new("Fonts.OTC");
-    let settings = FontImportSettings { face_index: 1 };
+    let settings = FontImportSettings { face_index: 1, ..Default::default() };
     let summary = FontSummary::from_bytes(path, &bytes, settings).unwrap();
     assert_eq!((summary.family_name.as_str(), summary.postscript_name.as_deref()), ("Second Face", Some("Fixture-Regular")));
     assert_eq!((summary.face_index, summary.num_faces, summary.fs_type, summary.weight, summary.style), (1, 2, 2, 650, FontStyle::Italic));
     assert_eq!((summary.outline_kind, summary.glyph_count, summary.units_per_em, summary.ascender, summary.descender, summary.line_gap), (FontOutlineKind::TrueType, 2, 1000, 800, -200, 50));
     let reject = |file: &str, data: &[u8], face_index, expected| {
-        assert_eq!(FontSummary::from_bytes(Path::new(file), data, FontImportSettings { face_index }).unwrap_err().code(), expected);
+        assert_eq!(FontSummary::from_bytes(Path::new(file), data, FontImportSettings { face_index, ..Default::default() }).unwrap_err().code(), expected);
     };
     reject("test.woff", b"", 0, "UnsupportedFontFormat");
     reject("test.ttf", b"wOFF", 9, "CorruptFontData");
@@ -209,10 +209,10 @@ fn font_import_keeps_identity_and_never_creates_a_sidecar_on_failure() {
     let new_file = root.join(moved);
     fs::rename(&file, &new_file).unwrap();
     fs::rename(&meta_path, AssetMeta::sidecar_path(&new_file)).unwrap();
-    let saved = import_font(root, moved, FontImportSettings { face_index: 1 }).unwrap();
+    let saved = import_font(root, moved, FontImportSettings { face_index: 1, ..Default::default() }).unwrap();
     assert_eq!((saved.0.guid, saved.1.face_index), (guid, 1));
     let stored = fs::read(AssetMeta::sidecar_path(&new_file)).unwrap();
-    assert!(import_font(root, moved, FontImportSettings { face_index: 2 }).is_err());
+    assert!(import_font(root, moved, FontImportSettings { face_index: 2, ..Default::default() }).is_err());
     assert_eq!(fs::read(AssetMeta::sidecar_path(&new_file)).unwrap(), stored);
     fs::write(&file, collection()).unwrap();
     let index = FontAssetIndex::scan(root).unwrap();
@@ -281,7 +281,7 @@ fn font_v1_disk_guid_migrates_only_when_settings_change() {
     fs::write(&sidecar, &legacy).unwrap();
     assert_eq!(AssetMeta::load_or_create(&file, relative, ImporterKind::Font).unwrap().guid, guid);
     assert_eq!(fs::read_to_string(&sidecar).unwrap(), legacy);
-    import_font(root, relative, FontImportSettings { face_index: 1 }).unwrap();
+    import_font(root, relative, FontImportSettings { face_index: 1, ..Default::default() }).unwrap();
     let stored = AssetMeta::read(&file, relative, ImporterKind::Font).unwrap();
     assert_eq!((stored.schema_version, stored.guid, stored.font.face_index), (2, guid, 1));
     let texture = AssetMeta::for_path("assets/example.png", ImporterKind::TextureColor);
