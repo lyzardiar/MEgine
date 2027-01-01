@@ -34,7 +34,7 @@ pub fn encode_ppw_v70(scene: SceneAsset) -> Result<Vec<u8>, SceneFormatError> {
     }).collect();
     let legacy = RingSceneV70 { schema_version: 70, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d,
         audio_startup_snapshot: None, entities };
-    let payload = rkyv::to_bytes::<rkyv::rancor::Error>(&legacy).map_err(|err| SceneFormatError::Binary(err.to_string()))?;
+    let payload = rkyv::to_bytes::<rkyv::rancor::Error>(&legacy).map_err(super::common::binary_error)?;
     let mut bytes = b"MSCENE70".to_vec();
     bytes.extend_from_slice(&payload);
     Ok(bytes)

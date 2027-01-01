@@ -11,13 +11,13 @@ archived_scene!(EntityV60, SceneV60, UiImageBeforeGradient, super::common::Audio
 
 pub(in crate::format) fn decode_bin_v60(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     use rkyv::rancor::Error;
-    let root = rkyv::access::<ArchivedSceneV60, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    let root = rkyv::access::<ArchivedSceneV60, Error>(payload).map_err(super::common::binary_error)?;
     let version = u32::from(root.schema_version);
     if version != 60 { return Err(SceneFormatError::UnsupportedVersion(version)); }
     if !entity_array_reaches_root(root.entities.as_slice(), root) {
         return Err(SceneFormatError::Binary("payload is not the MSCENE60 entity layout".into()));
     }
-    let row: SceneV60 = rkyv::deserialize::<_, Error>(root).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    let row: SceneV60 = rkyv::deserialize::<_, Error>(root).map_err(super::common::binary_error)?;
     Ok(SceneAsset {
         schema_version: row.schema_version, name: row.name, physics_2d: row.physics_2d, physics_3d: row.physics_3d,
         audio_startup_snapshot: row.audio_startup_snapshot, entities: row.entities.into_iter().map(Into::into).collect(),

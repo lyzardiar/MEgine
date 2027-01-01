@@ -112,18 +112,18 @@ impl DynTransport {
 
 impl NetTransport for DynTransport {
     fn local_addr(&self) -> String {
-        self.0.lock().expect("transport lock poisoned").local_addr()
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).local_addr()
     }
 
     fn send(&mut self, addr: &str, bytes: &[u8]) -> Result<(), me_net::NetError> {
         self.0
             .lock()
-            .expect("transport lock poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .send(addr, bytes)
     }
 
     fn recv(&mut self) -> Option<(String, Vec<u8>)> {
-        self.0.lock().expect("transport lock poisoned").recv()
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).recv()
     }
 }
 

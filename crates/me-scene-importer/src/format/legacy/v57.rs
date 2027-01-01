@@ -140,95 +140,43 @@ macro_rules! archived_scene {
         impl From<$entity> for EntityRecord {
             fn from($row: $entity) -> Self {
                 Self {
-                    stable_id: $row.stable_id,
-                    name: $row.name,
-                    tag: $row.tag,
-                    active: $row.active,
-                    layer: $row.layer,
-                    is_static: $row.is_static,
-                    parent_id: $row.parent_id,
-                    sibling_index: $row.sibling_index,
-                    translation: $row.translation,
-                    rotation: $row.rotation,
-                    scale: $row.scale,
-                    mesh: $row.mesh,
-                    camera: $row.camera,
-                    dir_light: $row.dir_light.map(Into::into),
-                    spot_light: None, point_light: $row.point_light,
-                    sprite: $row.sprite.map(Into::into),
-                    rect_transform: $row.rect_transform,
-                    ui_canvas: $row.ui_canvas,
-                    canvas_scaler: $row.canvas_scaler,
-                    ui_image: $row.ui_image.map(Into::into),
-                    ui_text: $row.ui_text.map(Into::into),
-                    ui_shadow: $row.ui_shadow.map(Into::into),
-                    ui_outline: $row.ui_outline,
-                    ui_button: $row.ui_button,
-                    rigid_body_2d: $row.rigid_body_2d,
-                    collider_2d: $row.collider_2d.map(Into::into),
-                    tilemap_collider_2d: $row.tilemap_collider_2d,
-                    animation_player_2d: $row.animation_player_2d,
-                    layout_group: $row.layout_group,
-                    layout_element: $row.layout_element,
-                    grid_2d: $row.grid_2d,
-                    tilemap: $row.tilemap,
-                    ui_rect_mask_2d: $row.ui_rect_mask_2d,
-                    ui_scroll_rect: $row.ui_scroll_rect,
-                    ui_scrollbar: $row.ui_scrollbar,
-                    ui_input_field: $row.ui_input_field.map(Into::into),
-                    ui_navigation: $row.ui_navigation,
-                    scripts: $row.scripts,
-                    scripts_next_slot_id: $row.scripts_next_slot_id,
-                    light_2d: $row.light_2d.map(Into::into),
+                    stable_id: $row.stable_id, name: $row.name, tag: $row.tag, active: $row.active, layer: $row.layer,
+                    is_static: $row.is_static, parent_id: $row.parent_id, sibling_index: $row.sibling_index,
+                    translation: $row.translation, rotation: $row.rotation, scale: $row.scale, mesh: $row.mesh,
+                    camera: $row.camera, dir_light: $row.dir_light.map(Into::into), point_light: $row.point_light,
+                    sprite: $row.sprite.map(Into::into), rect_transform: $row.rect_transform, ui_canvas: $row.ui_canvas,
+                    canvas_scaler: $row.canvas_scaler, ui_image: $row.ui_image.map(Into::into),
+                    ui_text: $row.ui_text.map(Into::into), ui_shadow: $row.ui_shadow.map(Into::into),
+                    ui_outline: $row.ui_outline, ui_button: $row.ui_button, rigid_body_2d: $row.rigid_body_2d,
+                    collider_2d: $row.collider_2d.map(Into::into), tilemap_collider_2d: $row.tilemap_collider_2d,
+                    animation_player_2d: $row.animation_player_2d, layout_group: $row.layout_group,
+                    layout_element: $row.layout_element, grid_2d: $row.grid_2d, tilemap: $row.tilemap,
+                    ui_rect_mask_2d: $row.ui_rect_mask_2d, ui_scroll_rect: $row.ui_scroll_rect,
+                    ui_scrollbar: $row.ui_scrollbar, ui_input_field: $row.ui_input_field.map(Into::into),
+                    ui_navigation: $row.ui_navigation, scripts: $row.scripts,
+                    scripts_next_slot_id: $row.scripts_next_slot_id, light_2d: $row.light_2d.map(Into::into),
                     shadow_caster_2d: $row.shadow_caster_2d,
                     particle_system_2d: $row.particle_system_2d.map(Into::into),
                     particle_system_3d: $row.particle_system_3d.map(Into::into),
-                    content_size_fitter: $row.content_size_fitter,
-                    ui_slider: $row.ui_slider,
-                    ui_toggle: $row.ui_toggle,
-                    ui_toggle_group: $row.ui_toggle_group,
-                    ui_dropdown: $row.ui_dropdown,
-                    ui_canvas_group: $row.ui_canvas_group,
-                    fixed_joint_2d: $row.fixed_joint_2d,
-                    hinge_joint_2d: $row.hinge_joint_2d,
-                    skinned_mesh_3d: $row.skinned_mesh_3d,
-                    sprite_skin_2d: $row.sprite_skin_2d,
-                    camera_follow_2d: $row.camera_follow_2d.map(Into::into),
-                    rigid_body_3d: $row.rigid_body_3d,
-                    collider_3d: $row.collider_3d,
-                    fixed_joint_3d: $row.fixed_joint_3d,
-                    hinge_joint_3d: $row.hinge_joint_3d,
-                    audio_source: $row.audio_source,
-                    audio_listener: $row.audio_listener.map(Into::into),
-                    snapshot_record_id: $row.snapshot_record_id,
-                    prefab_link: $row.prefab_link,
-                    ui_mask: $row.ui_mask,
-                    sprite_mask_2d: $row.sprite_mask_2d,
-                    ui_text_links: $row.ui_text_links,
-                    camera_stack_2d: $row.camera_stack_2d,
-                    aspect_ratio_fitter: $row.aspect_ratio_fitter,
-                    lod_group: $row.lod_group.map(Into::into),
-                    ui_text_overflow: $row.ui_text_overflow,
-                    composite_collider_2d: $row.composite_collider_2d,
-                    composite_member_2d: $row.composite_member_2d,
+                    content_size_fitter: $row.content_size_fitter, ui_slider: $row.ui_slider, ui_toggle: $row.ui_toggle,
+                    ui_toggle_group: $row.ui_toggle_group, ui_dropdown: $row.ui_dropdown,
+                    ui_canvas_group: $row.ui_canvas_group, fixed_joint_2d: $row.fixed_joint_2d,
+                    hinge_joint_2d: $row.hinge_joint_2d, skinned_mesh_3d: $row.skinned_mesh_3d,
+                    sprite_skin_2d: $row.sprite_skin_2d, camera_follow_2d: $row.camera_follow_2d.map(Into::into),
+                    rigid_body_3d: $row.rigid_body_3d, collider_3d: $row.collider_3d,
+                    fixed_joint_3d: $row.fixed_joint_3d, hinge_joint_3d: $row.hinge_joint_3d,
+                    audio_source: $row.audio_source, audio_listener: $row.audio_listener.map(Into::into),
+                    snapshot_record_id: $row.snapshot_record_id, prefab_link: $row.prefab_link, ui_mask: $row.ui_mask,
+                    sprite_mask_2d: $row.sprite_mask_2d, ui_text_links: $row.ui_text_links,
+                    camera_stack_2d: $row.camera_stack_2d, aspect_ratio_fitter: $row.aspect_ratio_fitter,
+                    lod_group: $row.lod_group.map(Into::into), ui_text_overflow: $row.ui_text_overflow,
+                    composite_collider_2d: $row.composite_collider_2d, composite_member_2d: $row.composite_member_2d,
                     line_renderer_2d: $line, trail_renderer_2d: $row.trail_renderer_2d,
-                    sorting_group: $row.sorting_group,
-                    area_directional_force_2d: $row.area_directional_force_2d,
-                    virtual_camera_2d: $row.virtual_camera_2d,
-                    virtual_camera_rig_2d: $row.virtual_camera_rig_2d,
-                    shared_sprite_skeleton_2d: $row.shared_sprite_skeleton_2d,
-                    localized_text: $row.localized_text,
-                    camera_target_texture: $target,
-                    ui_virtual_list: $list,
-                    sprite_ik_2d: $ik,
-                    ui_drag_source: $source,
-                    ui_drop_zone: $zone,
-                    navmesh_surface_3d: None,
-                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, buoyancy_effector_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
-                    timeline_player: None, animator_controller: None, collider_material_3d: None, static_mesh_3d: None, prefab_audio_tracked: false, mesh_textures: None,
-                    collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None, rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None, reflection_probe: None, water_surface_3d: None, foliage_sway_3d: None, instanced_foliage_3d: None, advanced_pbr_3d: None, morph_targets_3d: None, humanoid_avatar_3d: None, timeline_director: None, terrain_3d: None, baked_lightmap_3d: None, behavior_tree_3d: None, ai_perception_3d: None, ai_stimulus_3d: None, vehicle_3d: None, cloth_3d: None, soft_body_3d: None, network_object_3d: None, network_transform_3d: None, ui_safe_area: None, ui_tooltip: None, physics_combine_3d: None, render_target_layers_3d: None, post_process_volume_3d: None, distance_joint_2d: None, spring_joint_2d: None, prismatic_joint_2d: None, distance_joint_3d: None, spring_joint_3d: None, prismatic_joint_3d: None, configurable_joint_3d: None,
-                    collider_2d_material_path: String::new(), tilemap_collider_2d_material_path: String::new(),
-                    canvas_renderer: None,
+                    sorting_group: $row.sorting_group, area_directional_force_2d: $row.area_directional_force_2d,
+                    virtual_camera_2d: $row.virtual_camera_2d, virtual_camera_rig_2d: $row.virtual_camera_rig_2d,
+                    shared_sprite_skeleton_2d: $row.shared_sprite_skeleton_2d, localized_text: $row.localized_text,
+                    camera_target_texture: $target, ui_virtual_list: $list, sprite_ik_2d: $ik, ui_drag_source: $source,
+                    ui_drop_zone: $zone, ..EntityRecord::default()
                 }
             }
         }
@@ -266,7 +214,7 @@ pub(in crate::format) fn decode_bin_v58(payload: &[u8]) -> Result<SceneAsset, Sc
         ($archived:ty, $scene:ty) => {
             if let Ok(root) = rkyv::access::<$archived, Error>(payload) {
                 if u32::from(root.schema_version) == 58 && entity_array_reaches_root(root.entities.as_slice(), root) {
-                    let scene: $scene = rkyv::deserialize::<_, Error>(root).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+                    let scene: $scene = rkyv::deserialize::<_, Error>(root).map_err($crate::format::legacy::common::binary_error)?;
                     return Ok(SceneAsset { schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d,
                         physics_3d: scene.physics_3d, audio_startup_snapshot: scene.audio_startup_snapshot,
                         entities: scene.entities.into_iter().map(Into::into).collect() });
@@ -280,9 +228,7 @@ pub(in crate::format) fn decode_bin_v58(payload: &[u8]) -> Result<SceneAsset, Sc
 }
 
 pub(in crate::format) fn decode_bin_v57(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let row = rkyv::from_bytes::<SceneV57, rkyv::rancor::Error>(payload)
-        .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    if row.schema_version != 57 { return Err(SceneFormatError::UnsupportedVersion(row.schema_version)); }
+    let row = super::common::from_bytes_checked!(payload, SceneV57, 57);
     Ok(SceneAsset {
         schema_version: row.schema_version, name: row.name, physics_2d: row.physics_2d, physics_3d: row.physics_3d,
         audio_startup_snapshot: row.audio_startup_snapshot, entities: row.entities.into_iter().map(Into::into).collect(),
@@ -290,9 +236,7 @@ pub(in crate::format) fn decode_bin_v57(payload: &[u8]) -> Result<SceneAsset, Sc
 }
 
 pub(in crate::format) fn decode_bin_v59(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let row = rkyv::from_bytes::<DragDropSceneV59, rkyv::rancor::Error>(payload)
-        .map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    if row.schema_version != 59 { return Err(SceneFormatError::UnsupportedVersion(row.schema_version)); }
+    let row = super::common::from_bytes_checked!(payload, DragDropSceneV59, 59);
     Ok(SceneAsset {
         schema_version: row.schema_version, name: row.name, physics_2d: row.physics_2d, physics_3d: row.physics_3d,
         audio_startup_snapshot: row.audio_startup_snapshot, entities: row.entities.into_iter().map(Into::into).collect(),

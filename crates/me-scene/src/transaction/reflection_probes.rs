@@ -1,33 +1,20 @@
 //! Transaction helpers for `ReflectionProbe3D`.
 
-use super::{InverseOp, TxError, entity_from_bits};
+use super::component_op::{apply_component, restore_component, validate_if_changed};
+use super::{InverseOp, TxError};
 use me_ecs::{Entity, World};
 use me_render::ReflectionProbe3D;
 
 pub(super) fn changed(previous: Option<&ReflectionProbe3D>, next: Option<&ReflectionProbe3D>) -> Result<bool, TxError> {
-    if previous == next { return Ok(false); }
-    if next.is_some_and(|value| !value.is_valid()) {
-        return Err(TxError::InvalidReflectionProbe);
-    }
-    Ok(true)
+    validate_if_changed(previous, next, ReflectionProbe3D::is_valid, TxError::InvalidReflectionProbe)
 }
 
 pub(super) fn apply(world: &mut World, bits: u64, probe: Option<&ReflectionProbe3D>) -> Result<InverseOp, TxError> {
-    let entity = entity_from_bits(bits)?;
-    if !crate::format::authored_scene_entity(world, entity) {
-        return Err(TxError::UnknownEntity(bits));
-    }
-    let previous = world.get::<ReflectionProbe3D>(entity);
-    if !changed(previous, probe)? { return Ok(InverseOp::Noop); }
-    let previous = previous.copied().map(Box::new);
-    restore(world, entity, probe.copied());
-    Ok(InverseOp::RestoreReflectionProbe(entity, previous))
+    apply_component(world, bits, probe, changed, restore, |e, p| InverseOp::RestoreReflectionProbe(e, p.map(Box::new)))
 }
 
 pub(super) fn restore(world: &mut World, entity: Entity, probe: Option<ReflectionProbe3D>) {
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(probe) = probe { owner.insert(probe); } else { owner.remove::<ReflectionProbe3D>(); }
-    }
+    restore_component(world, entity, probe);
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, tilemap::{CellCoord, Gr
 use me_physics::{RigidBody2D, RigidBody3D, RuntimeBodyBinding, SerializedBodyBinding};
 use me_render::{DirectionalLight, LightMode2D, MeshRenderer, PointLight};
 use me_script::model::{ScriptComponents, ScriptEntityRef};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub fn capture_document_record(world: &World, entity: Entity) -> Option<EntityRecord> {
     // A dry-run cannot register components. An optional component may never have existed in this World.
@@ -32,14 +32,34 @@ pub(crate) fn prepare_map_patch(world: &World, entity: Entity, before: &EntityRe
     let Some(record) = &after.tilemap else { return Ok(Some(None)); };
     let target = record.to_component().map_err(convert_error)?;
     let Some(existing) = world.get::<Tilemap>(entity) else { return Ok(Some(Some(target))); };
+    let mut edits = Vec::new();
+    for (chunk_coord, existing_chunk) in existing.chunks() {
+        let target_chunk = target.chunk(chunk_coord);
+        for index in 0..=u8::MAX {
+            let before = existing_chunk.tile_at(index);
+            let after = target_chunk.and_then(|c| c.tile_at(index));
+            if before != after && let Some(coord) = CellCoord::from_chunk_index(chunk_coord, index) {
+                edits.push(TileCellEdit { coord, before: before.cloned(), after: after.cloned() });
+            }
+        }
+    }
+    for (chunk_coord, target_chunk) in target.chunks() {
+        if existing.chunk(chunk_coord).is_some() { continue; }
+        for (index, tile) in target_chunk.cells() {
+            if let Some(coord) = CellCoord::from_chunk_index(chunk_coord, index) {
+                edits.push(TileCellEdit { coord, before: None, after: Some(tile.clone()) });
+            }
+        }
+    }
+    let style_unchanged = existing.enabled == target.enabled
+        && existing.sorting_layer == target.sorting_layer
+        && existing.order_in_layer == target.order_in_layer
+        && existing.color == target.color;
+    if edits.is_empty() && style_unchanged { return Ok(None); }
     let mut map = existing.clone();
-    let cells = |map: &Tilemap| map.chunks().flat_map(|(chunk, data)| data.cells()
-        .filter_map(move |(index, _)| CellCoord::from_chunk_index(chunk, index))).collect::<HashSet<_>>();
-    let edits: Vec<_> = cells(&map).union(&cells(&target)).filter_map(|&coord| {
-        let (before, after) = (map.tile_at(coord), target.tile_at(coord));
-        (before != after).then(|| TileCellEdit { coord, before: before.cloned(), after: after.cloned() })
-    }).collect();
-    map.apply_patch(&edits).map_err(|error| convert_error(error.to_string()))?;
+    if !edits.is_empty() {
+        map.apply_patch(&edits).map_err(|error| convert_error(error.to_string()))?;
+    }
     map.enabled = target.enabled;
     map.sorting_layer = target.sorting_layer;
     map.order_in_layer = target.order_in_layer;
@@ -105,8 +125,9 @@ pub fn apply_record_patch(
     if before.sibling_index != after.sibling_index { owner.insert(SiblingIndex(after.sibling_index)); }
     if before.parent_id != after.parent_id { put(&mut owner, after.parent_id.and_then(resolve).map(ParentEntity)); }
     if (before.translation, before.rotation, before.scale) != (after.translation, after.rotation, after.scale) {
-        let mut local = owner.get_mut::<LocalTransform>().expect("record has a transform");
-        (local.translation, local.rotation, local.scale) = (after.translation, after.rotation, after.scale);
+        if let Some(mut local) = owner.get_mut::<LocalTransform>() {
+            (local.translation, local.rotation, local.scale) = (after.translation, after.rotation, after.scale);
+        }
     }
     if before.mesh != after.mesh || before.static_mesh_3d != after.static_mesh_3d
         || before.mesh_textures != after.mesh_textures

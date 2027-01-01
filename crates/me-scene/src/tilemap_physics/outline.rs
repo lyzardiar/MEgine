@@ -34,11 +34,12 @@ impl Outlines {
             }
         }
         for component in old_components {
-            let previous = self.components.remove(&component).unwrap();
+            let Some(previous) = self.components.remove(&component) else { continue; };
             for owner in previous.owners {
-                let rings = self.by_owner.get_mut(&owner).unwrap();
-                rings.remove(&component);
-                if rings.is_empty() { self.by_owner.remove(&owner); }
+                if let Some(rings) = self.by_owner.get_mut(&owner) {
+                    rings.remove(&component);
+                    if rings.is_empty() { self.by_owner.remove(&owner); }
+                }
                 dirty_owners.insert(owner);
             }
             for cell in previous.cells {
@@ -55,7 +56,7 @@ impl Outlines {
             let mut index = 0;
             while let Some(&cell) = cells.get(index) {
                 index += 1;
-                let chunk = cell.split().unwrap().0;
+                let Some((chunk, _)) = cell.split() else { continue; };
                 for neighbor in layout.face_neighbors(cell).filter(|&next| is_solid(next)) {
                     if let std::collections::hash_map::Entry::Vacant(entry) = self.membership.entry(neighbor) {
                         entry.insert(seed);
@@ -64,7 +65,8 @@ impl Outlines {
                 }
                 // Cancel opposite half-edges, including those shared across chunks.
                 let point = |LatticeVertex(x, y)| [x as i32, y as i32];
-                for edge in layout.cell_lattice_polygon(cell).unwrap().edges() {
+                let Some(polygon) = layout.cell_lattice_polygon(cell) else { continue; };
+                for edge in polygon.edges() {
                     let (a, b) = (point(edge.from), point(edge.to));
                     if edges.remove(&(b, a)).is_none() { edges.insert((a, b), chunk); }
                 }
@@ -115,31 +117,47 @@ fn closed_rings(edges: BTreeMap<Edge, ChunkCoord>, layout: GridLayout2D) -> Vec<
             // out the closed path at the repeated vertex and resume the outer walk.
             if let Some(&from) = positions.get(&end) {
                 for (point, _) in &ring[from..] { positions.remove(point); }
-                rings.push(simplify_ring(&ring[from..]));
+                if let Some(simplified) = simplify_ring(&ring[from..]) { rings.push(simplified); }
                 ring.truncate(from);
             }
             if layout.is_hexagonal() {
                 // Only three cells meet at each vertex, so there is one outgoing boundary edge.
-                edge = *edges.range((end, [i32::MIN; 2])..=(end, [i32::MAX; 2])).next().unwrap().0;
+                let Some((&next_edge, _)) = edges.range((end, [i32::MIN; 2])..=(end, [i32::MAX; 2])).next() else {
+                    break;
+                };
+                edge = next_edge;
                 continue;
             }
-            let [dx, dy] = [end[0] - start[0], end[1] - start[1]];
+            let [dx, dy] = [
+                i64::from(end[0]) - i64::from(start[0]),
+                i64::from(end[1]) - i64::from(start[1]),
+            ];
             // Directed edges keep solid cells on the left. At a diagonal
             // junction take the left turn, so touching corners don't cross.
-            let next = [[-dy, dx], [dx, dy], [dy, -dx]].into_iter()
-                .map(|[x, y]| [end[0] + x, end[1] + y])
+            let Some(next) = [[-dy, dx], [dx, dy], [dy, -dx]].into_iter()
+                .filter_map(|[ox, oy]| {
+                    let nx = i32::try_from(i64::from(end[0]) + ox).ok()?;
+                    let ny = i32::try_from(i64::from(end[1]) + oy).ok()?;
+                    Some([nx, ny])
+                })
                 .find(|&next| edges.contains_key(&(end, next)))
-                .expect("closed boundary of unit cells");
+            else {
+                break;
+            };
             edge = (end, next);
         }
         debug_assert_eq!(edge, first);
-        if !ring.is_empty() { rings.push(simplify_ring(&ring)); }
+        if !ring.is_empty() {
+            if let Some(simplified) = simplify_ring(&ring) {
+                rings.push(simplified);
+            }
+        }
     }
     rings
 }
 
-fn simplify_ring(ring: &[(Point, ChunkCoord)]) -> (ChunkCoord, Ring) {
-    let owner = ring.iter().map(|&(_, chunk)| chunk).min_by_key(|&[x, y]| (y, x)).expect("nonempty boundary");
+fn simplify_ring(ring: &[(Point, ChunkCoord)]) -> Option<(ChunkCoord, Ring)> {
+    let owner = ring.iter().map(|&(_, chunk)| chunk).min_by_key(|&[x, y]| (y, x))?;
     let corners = (0..ring.len()).filter_map(|index| {
         let previous = ring[(index + ring.len() - 1) % ring.len()].0;
         let point = ring[index].0;
@@ -148,7 +166,7 @@ fn simplify_ring(ring: &[(Point, ChunkCoord)]) -> (ChunkCoord, Ring) {
         let [bx, by] = std::array::from_fn(|axis| i64::from(next[axis]) - i64::from(point[axis]));
         (ax * by != ay * bx).then_some(point)
     }).collect();
-    (owner, corners)
+    Some((owner, corners))
 }
 
 #[test]

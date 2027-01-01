@@ -88,27 +88,28 @@ pub(super) fn publish_display(world: &mut World, alpha: f32, latest: bool) {
         Some((entity, display_body(physics, entity, sample, transform.to_mat4(), fraction, interpolating)))
     }).collect();
     let tree = RuntimeDisplayTransforms::sample(world, alpha, &bodies, &HashMap::new());
-    let mut cameras = world.query::<(Entity, Option<&Camera3D>, Option<&me_render::VirtualCamera2D>, &CameraFollow2D, &CameraCenterHistory)>();
+    let mut cameras = world.query::<(Entity, Option<&Camera3D>, Option<&me_render::VirtualCamera2D>, &CameraFollow2D, &CameraCenterHistory, Option<&WorldTransform>)>();
     let viewport = *world.resource::<CameraFollowViewport2D>();
     let virtual_viewport = crate::virtual_camera_2d::follow_viewport(world, viewport);
-    let has_bounds = cameras.iter(world).any(|(_, _, _, follow, _)| follow.bounds_enabled);
+    let has_bounds = cameras.iter(world).any(|(_, _, _, follow, _, _)| follow.bounds_enabled);
     let has_draws = has_bounds && scene_has_3d_draws(world);
-    let centers: HashMap<_, _> = cameras.iter(world).filter_map(|(entity, camera, virtual_camera, follow, history)| {
+    let centers: HashMap<_, _> = cameras.iter(world).filter_map(|(entity, camera, virtual_camera, follow, history, world_transform)| {
         let virtual_camera = virtual_camera.filter(|virtual_camera| virtual_camera.supplies_follow(camera.is_some()));
         let camera = virtual_camera.map(|camera| camera.follow_camera()).or(camera.copied())?;
         let camera = &camera;
         if !camera.active || !follow.enabled || camera.projection != CameraProjection::Orthographic { return None; }
+        let transform = tree.get(entity).or(world_transform)?;
         let mut center = history.center(&tree, latest, follow.target);
         // Polygon confinement is the last screen-plan operation, after selecting the
         // real camera, final target and optional virtual override.
         if let Some(bounds) = follow.active_bounds(camera) {
-            let pose = Affine3A::from_mat4(tree.get(entity)?.to_mat4());
+            let pose = Affine3A::from_mat4(transform.to_mat4());
             let viewport = if virtual_camera.is_some() { virtual_viewport } else { viewport };
             let half = viewport.half_extents(camera, pose, has_draws)?;
             center = bounds.clamp_center(center, half);
         }
         let center = Vec2::new(center[0] as f32, center[1] as f32);
-        (center != tree.get(entity)?.translation().truncate()).then_some((entity, center))
+        (center != transform.translation().truncate()).then_some((entity, center))
     }).collect();
     let tree = if centers.is_empty() { tree } else { RuntimeDisplayTransforms::sample(world, alpha, &bodies, &centers) };
     world.insert_resource(tree);

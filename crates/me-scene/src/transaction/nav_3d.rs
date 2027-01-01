@@ -1,3 +1,4 @@
+use super::component_op::{apply_component, restore_component};
 use super::{InverseOp, TxError, entity_from_bits};
 use crate::{NavAgent3D, NavAgentRuntime3D, NavMeshLink3D, NavMeshObstacle3D, NavMeshSurface3D, record_keys::{assign_document_ids, scene_record_id}};
 use me_ecs::{Entity, World};
@@ -13,14 +14,14 @@ pub(super) fn apply_surface(world: &mut World, bits: u64, surface: &Option<NavMe
 }
 
 pub(super) fn apply_link(world: &mut World, bits: u64, link: Option<NavMeshLink3D>) -> Result<InverseOp, TxError> {
-    let entity = entity_from_bits(bits)?;
-    if !crate::format::authored_scene_entity(world, entity) { return Err(TxError::UnknownEntity(bits)); }
-    let previous = world.get::<NavMeshLink3D>(entity).copied();
-    if previous == link || previous.map(crate::prefab_diff::nav_link_bits) == link.map(crate::prefab_diff::nav_link_bits) {
-        return Ok(InverseOp::Noop);
-    }
-    restore_link(world, entity, link);
-    Ok(InverseOp::RestoreNavMeshLink3D(entity, previous))
+    apply_component(
+        world,
+        bits,
+        link.as_ref(),
+        |prev, next| Ok(prev != next && prev.copied().map(crate::prefab_diff::nav_link_bits) != next.copied().map(crate::prefab_diff::nav_link_bits)),
+        restore_link,
+        InverseOp::RestoreNavMeshLink3D,
+    )
 }
 
 pub(super) fn obstacle_changed(previous: Option<NavMeshObstacle3D>, next: Option<NavMeshObstacle3D>) -> Result<bool, TxError> {
@@ -31,18 +32,11 @@ pub(super) fn obstacle_changed(previous: Option<NavMeshObstacle3D>, next: Option
 }
 
 pub(super) fn apply_obstacle(world: &mut World, bits: u64, obstacle: Option<NavMeshObstacle3D>) -> Result<InverseOp, TxError> {
-    let entity = entity_from_bits(bits)?;
-    if !crate::format::authored_scene_entity(world, entity) { return Err(TxError::UnknownEntity(bits)); }
-    let previous = world.get::<NavMeshObstacle3D>(entity).copied();
-    if !obstacle_changed(previous, obstacle)? { return Ok(InverseOp::Noop); }
-    restore_obstacle(world, entity, obstacle);
-    Ok(InverseOp::RestoreNavMeshObstacle3D(entity, previous))
+    apply_component(world, bits, obstacle.as_ref(), |p, n| obstacle_changed(p.copied(), n.copied()), restore_obstacle, InverseOp::RestoreNavMeshObstacle3D)
 }
 
 pub(super) fn restore_obstacle(world: &mut World, entity: Entity, obstacle: Option<NavMeshObstacle3D>) {
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(obstacle) = obstacle { owner.insert(obstacle); } else { owner.remove::<NavMeshObstacle3D>(); }
-    }
+    restore_component(world, entity, obstacle);
 }
 
 pub(super) fn assign_link_ids(world: &mut World, inverse_ops: &[InverseOp]) {
@@ -55,9 +49,7 @@ pub(super) fn assign_link_ids(world: &mut World, inverse_ops: &[InverseOp]) {
 }
 
 pub(super) fn restore_link(world: &mut World, entity: Entity, link: Option<NavMeshLink3D>) {
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(link) = link { owner.insert(link); } else { owner.remove::<NavMeshLink3D>(); }
-    }
+    restore_component(world, entity, link);
 }
 
 pub(super) fn agent_changed(previous: Option<NavAgent3D>, agent: Option<NavAgent3D>) -> Result<bool, TxError> {
@@ -75,13 +67,13 @@ pub(super) fn apply_agent(world: &mut World, bits: u64, agent: Option<NavAgent3D
 }
 
 pub(super) fn restore_surface(world: &mut World, entity: Entity, surface: Option<NavMeshSurface3D>) {
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(surface) = surface { owner.insert(surface); } else { owner.remove::<NavMeshSurface3D>(); }
-    }
+    restore_component(world, entity, surface);
 }
 
 pub(super) fn restore_agent(world: &mut World, entity: Entity, agent: Option<NavAgent3D>) {
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(agent) = agent { owner.insert(agent); } else { owner.remove::<(NavAgent3D, NavAgentRuntime3D)>(); }
+    if agent.is_some() {
+        restore_component(world, entity, agent);
+    } else if let Ok(mut owner) = world.get_entity_mut(entity) {
+        owner.remove::<(NavAgent3D, NavAgentRuntime3D)>();
     }
 }

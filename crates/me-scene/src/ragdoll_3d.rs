@@ -116,6 +116,8 @@ pub struct RagdollRuntime3D {
     pub last_blend_weight: Option<f32>,
     built_config: Option<Ragdoll3D>,
     built_joint_count: usize,
+    cached_parents: Vec<Option<usize>>,
+    cached_inverse_binds: Vec<Mat4>,
     previous_world_poses: Vec<RagdollBonePose>,
     last_local_poses: Vec<RagdollLocalPose>,
     auto_started: bool,
@@ -133,9 +135,18 @@ impl RagdollRuntime3D {
         self.last_blend_weight = None;
         self.built_config = None;
         self.built_joint_count = 0;
+        self.cached_parents.clear();
+        self.cached_inverse_binds.clear();
         self.previous_world_poses.clear();
         self.last_local_poses.clear();
     }
+}
+
+fn skeleton_cache(skeleton: &Skeleton) -> (Vec<Option<usize>>, Vec<Mat4>) {
+    (
+        skeleton.joints.iter().map(|j| j.parent).collect(),
+        skeleton.joints.iter().map(|j| j.inverse_bind_matrix).collect(),
+    )
 }
 
 #[derive(Resource, Default)]
@@ -284,9 +295,19 @@ fn local_poses_from_models(skeleton: &Skeleton, models: &[Mat4]) -> Vec<RagdollL
         .iter()
         .enumerate()
         .map(|(i, joint)| {
+            let Some(&model) = models.get(i) else {
+                return RagdollLocalPose {
+                    translation: Vec3::ZERO,
+                    rotation: Quat::IDENTITY,
+                    scale: joint.rest_pose.scale,
+                };
+            };
             let local_mat = match joint.parent {
-                Some(p) if p < i && p < models.len() => models[p].inverse() * models[i],
-                _ => models[i],
+                Some(p) if p < i => match models.get(p) {
+                    Some(&pm) => pm.inverse() * model,
+                    None => model,
+                },
+                _ => model,
             };
             let pose = pose_from_matrix_3d(local_mat).unwrap_or_default();
             RagdollLocalPose {
@@ -331,26 +352,40 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
 
     for entity in entities {
         let Some(ragdoll) = world.get::<Ragdoll3D>(entity).cloned() else { continue; };
-        if !ragdoll.enabled { continue; }
-        let skeleton = world.get::<Skeleton>(entity).unwrap().clone();
-        if skeleton.joints.is_empty() { continue; }
+        if !ragdoll.enabled {
+            if let Some(old) = world.resource_mut::<RagdollRegistry3D>().handles.remove(&entity) {
+                world.resource_mut::<PhysicsWorld3D>().remove_ragdoll(old);
+            }
+            if let Some(mut rt) = world.get_mut::<RagdollRuntime3D>(entity) {
+                rt.clear_binding();
+            }
+            continue;
+        }
+        let Some(joint_count) = world.get::<Skeleton>(entity).map(|s| s.joints.len()) else {
+            continue;
+        };
+        if joint_count == 0 { continue; }
         if world.get::<RagdollRuntime3D>(entity).is_none() {
             world.entity_mut(entity).insert(RagdollRuntime3D::default());
         }
 
         let needs_rebuild = {
-            let rt = world.get::<RagdollRuntime3D>(entity).unwrap();
+            let Some(rt) = world.get::<RagdollRuntime3D>(entity) else { continue; };
             rt.handle.is_none()
                 || rt.built_config.as_ref() != Some(&ragdoll)
-                || rt.built_joint_count != skeleton.joints.len()
+                || rt.built_joint_count != joint_count
         };
         if needs_rebuild {
             if let Some(old) = world.get::<RagdollRuntime3D>(entity).and_then(|rt| rt.handle) {
                 world.resource_mut::<PhysicsWorld3D>().remove_ragdoll(old);
                 world.resource_mut::<RagdollRegistry3D>().handles.remove(&entity);
-                world.get_mut::<RagdollRuntime3D>(entity).unwrap().clear_binding();
+                if let Some(mut rt) = world.get_mut::<RagdollRuntime3D>(entity) {
+                    rt.clear_binding();
+                }
             }
-            let sources = build_ragdoll_sources_from_skeleton(&skeleton, &ragdoll);
+            let Some(sources) = world.get::<Skeleton>(entity).map(|s| build_ragdoll_sources_from_skeleton(s, &ragdoll)) else {
+                continue;
+            };
             let Ok(def) = build_ragdoll_definition(&sources, &ragdoll.to_build_config()) else {
                 continue;
             };
@@ -358,30 +393,51 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
                 continue;
             };
             world.resource_mut::<RagdollRegistry3D>().handles.insert(entity, handle);
-            let mut rt = world.get_mut::<RagdollRuntime3D>(entity).unwrap();
-            rt.handle = Some(handle);
-            rt.mode = RagdollMode::Animated;
-            rt.body_count = 0;
-            rt.joint_count = 0;
-            rt.built_config = Some(ragdoll.clone());
-            rt.built_joint_count = skeleton.joints.len();
-            rt.previous_world_poses.clear();
+            let cached = world.get::<Skeleton>(entity).map(skeleton_cache);
+            if let Some(mut rt) = world.get_mut::<RagdollRuntime3D>(entity) {
+                rt.handle = Some(handle);
+                rt.mode = RagdollMode::Animated;
+                rt.body_count = 0;
+                rt.joint_count = 0;
+                rt.built_config = Some(ragdoll.clone());
+                rt.built_joint_count = joint_count;
+                if let Some((parents, inverse_binds)) = cached {
+                    rt.cached_parents = parents;
+                    rt.cached_inverse_binds = inverse_binds;
+                }
+                rt.previous_world_poses.clear();
+            }
         }
 
-        let handle = world.get::<RagdollRuntime3D>(entity).unwrap().handle.unwrap();
+        let Some(handle) = world.get::<RagdollRuntime3D>(entity).and_then(|rt| rt.handle) else {
+            continue;
+        };
         let root_world = entity_world_matrix(world, entity);
-        let models = current_model_matrices(&skeleton, world.get::<SkinMatrices>(entity));
+        let Some(models) = world.get::<Skeleton>(entity).map(|s| current_model_matrices(s, world.get::<SkinMatrices>(entity))) else {
+            continue;
+        };
         let bone_world_poses: Vec<RagdollBonePose> = {
             let physics = world.resource::<PhysicsWorld3D>();
             let Some(def) = physics.ragdoll_definition(handle) else { continue; };
             def.bones
                 .iter()
-                .map(|b| pose_from_matrix_3d(root_world * models[b.bone_index]).unwrap_or_default())
+                .map(|b| {
+                    models
+                        .get(b.bone_index)
+                        .and_then(|&m| pose_from_matrix_3d(root_world * m))
+                        .unwrap_or_default()
+                })
                 .collect()
         };
 
+        let Some(need_captured_locals) = world.get::<RagdollRuntime3D>(entity).map(|rt| rt.last_local_poses.len() != joint_count) else {
+            continue;
+        };
+        let fallback_locals = need_captured_locals
+            .then(|| world.get::<Skeleton>(entity).map(|s| local_poses_from_models(s, &models)))
+            .flatten();
         let (do_enable, disable_blend, impulses, prev_poses, captured_locals) = {
-            let mut rt = world.get_mut::<RagdollRuntime3D>(entity).unwrap();
+            let Some(mut rt) = world.get_mut::<RagdollRuntime3D>(entity) else { continue; };
             let auto_enable = ragdoll.start_as_ragdoll && !rt.auto_started;
             if auto_enable { rt.auto_started = true; }
             let do_enable = rt.pending_enable || auto_enable;
@@ -389,10 +445,10 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
             let disable_blend = rt.pending_disable_blend.take();
             let impulses = std::mem::take(&mut rt.pending_impulses);
             let prev = std::mem::replace(&mut rt.previous_world_poses, bone_world_poses.clone());
-            let captured = if rt.last_local_poses.len() == skeleton.joints.len() {
+            let captured = if rt.last_local_poses.len() == joint_count {
                 rt.last_local_poses.clone()
             } else {
-                local_poses_from_models(&skeleton, &models)
+                fallback_locals.unwrap_or_default()
             };
             (do_enable, disable_blend, impulses, prev, captured)
         };
@@ -407,8 +463,8 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
                 .resource_mut::<PhysicsWorld3D>()
                 .enable_ragdoll(handle, &bone_world_poses, &velocities)
                 .is_ok()
+                && let Some(mut rt) = world.get_mut::<RagdollRuntime3D>(entity)
             {
-                let mut rt = world.get_mut::<RagdollRuntime3D>(entity).unwrap();
                 rt.last_local_poses = captured_locals.clone();
             }
         }
@@ -422,7 +478,9 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
         for pending in impulses {
             let bone_index = match pending.target {
                 RagdollImpulseTarget::BoneIndex(idx) => Some(idx),
-                RagdollImpulseTarget::BoneName(name) => skeleton.joints.iter().position(|j| j.name == name),
+                RagdollImpulseTarget::BoneName(name) => world
+                    .get::<Skeleton>(entity)
+                    .and_then(|s| s.joints.iter().position(|j| j.name == name)),
             };
             if let Some(idx) = bone_index {
                 world.resource_mut::<PhysicsWorld3D>().apply_ragdoll_impulse(
@@ -441,10 +499,11 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
                 physics.ragdoll_joint_count(handle),
             )
         };
-        let mut rt = world.get_mut::<RagdollRuntime3D>(entity).unwrap();
-        rt.mode = mode;
-        rt.body_count = bodies;
-        rt.joint_count = joints;
+        if let Some(mut rt) = world.get_mut::<RagdollRuntime3D>(entity) {
+            rt.mode = mode;
+            rt.body_count = bodies;
+            rt.joint_count = joints;
+        }
     }
 }
 
@@ -460,22 +519,46 @@ pub fn sync_ragdoll_3d_after_physics(world: &mut World) {
         let Some(handle) = world.get::<RagdollRuntime3D>(entity).and_then(|rt| rt.handle) else {
             continue;
         };
-        let skeleton = world.get::<Skeleton>(entity).unwrap().clone();
-        let parents: Vec<Option<usize>> = skeleton.joints.iter().map(|j| j.parent).collect();
-        let inverse_binds: Vec<Mat4> = skeleton.joints.iter().map(|j| j.inverse_bind_matrix).collect();
-        let models = current_model_matrices(&skeleton, world.get::<SkinMatrices>(entity));
+        let Some(joint_count) = world.get::<Skeleton>(entity).map(|s| s.joints.len()) else {
+            continue;
+        };
+        if joint_count == 0 { continue; }
+        let mode = world.resource::<PhysicsWorld3D>().ragdoll_mode(handle).unwrap_or(RagdollMode::Animated);
+        if mode == RagdollMode::Animated {
+            continue;
+        }
+
+        let cache_stale = world
+            .get::<RagdollRuntime3D>(entity)
+            .is_none_or(|rt| rt.cached_parents.len() != joint_count || rt.cached_inverse_binds.len() != joint_count);
+        if cache_stale {
+            let refreshed = world.get::<Skeleton>(entity).map(skeleton_cache);
+            if let (Some((parents, inverse_binds)), Some(mut rt)) = (refreshed, world.get_mut::<RagdollRuntime3D>(entity)) {
+                rt.cached_parents = parents;
+                rt.cached_inverse_binds = inverse_binds;
+            }
+        }
+        let Some((parents, inverse_binds)) = world.get::<RagdollRuntime3D>(entity).map(|rt| {
+            (rt.cached_parents.clone(), rt.cached_inverse_binds.clone())
+        }) else {
+            continue;
+        };
+        let Some(models) = world.get::<Skeleton>(entity).map(|s| current_model_matrices(s, world.get::<SkinMatrices>(entity))) else {
+            continue;
+        };
         let root_world = entity_world_matrix(world, entity);
         let root_inv = root_world.inverse();
         let root_rot = pose_from_matrix_3d(root_world).map_or(Quat::IDENTITY, |p| p.rotation);
 
-        let mode = world.resource::<PhysicsWorld3D>().ragdoll_mode(handle).unwrap_or(RagdollMode::Animated);
-        let mut local_poses = {
-            let rt = world.get::<RagdollRuntime3D>(entity).unwrap();
-            if rt.last_local_poses.len() == skeleton.joints.len() {
-                rt.last_local_poses.clone()
-            } else {
-                local_poses_from_models(&skeleton, &models)
-            }
+        let fallback_locals = world
+            .get::<RagdollRuntime3D>(entity)
+            .is_some_and(|rt| rt.last_local_poses.len() != joint_count)
+            .then(|| world.get::<Skeleton>(entity).map(|s| local_poses_from_models(s, &models)))
+            .flatten();
+        let mut local_poses = match world.get::<RagdollRuntime3D>(entity) {
+            Some(rt) if rt.last_local_poses.len() == joint_count => rt.last_local_poses.clone(),
+            Some(_) => fallback_locals.unwrap_or_default(),
+            None => continue,
         };
         let mut blend_weight = None;
         let updated = match mode {
@@ -497,7 +580,9 @@ pub fn sync_ragdoll_3d_after_physics(world: &mut World) {
                 }
             }
             RagdollMode::BlendingToAnimated => {
-                let animated = local_poses_from_models(&skeleton, &models);
+                let Some(animated) = world.get::<Skeleton>(entity).map(|s| local_poses_from_models(s, &models)) else {
+                    continue;
+                };
                 let mut out = animated.clone();
                 blend_weight = world
                     .resource_mut::<PhysicsWorld3D>()
@@ -526,10 +611,11 @@ pub fn sync_ragdoll_3d_after_physics(world: &mut World) {
                 });
             }
             let next_mode = world.resource::<PhysicsWorld3D>().ragdoll_mode(handle).unwrap_or(RagdollMode::Animated);
-            let mut rt = world.get_mut::<RagdollRuntime3D>(entity).unwrap();
-            rt.mode = next_mode;
-            rt.last_local_poses = local_poses;
-            rt.last_blend_weight = blend_weight;
+            if let Some(mut rt) = world.get_mut::<RagdollRuntime3D>(entity) {
+                rt.mode = next_mode;
+                rt.last_local_poses = local_poses;
+                rt.last_blend_weight = blend_weight;
+            }
         }
     }
 }

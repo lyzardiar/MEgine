@@ -162,7 +162,10 @@ fn changed(path: &Path) -> io::Error { io::Error::other(format!("{} changed duri
 
 fn publish(path: &Path, bytes: &[u8], directories: &[PinnedDirectory], previous: Option<&Revision>) -> io::Result<()> {
     check_directories(directories)?;
-    atomic_bytes_checked(path, path.parent().unwrap(), bytes, previous.is_some(), || {
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(ErrorKind::InvalidInput, format!("{} has no parent directory", path.display()))
+    })?;
+    atomic_bytes_checked(path, parent, bytes, previous.is_some(), || {
         check_directories(directories).and_then(|()| previous.map_or(Ok(()), |file| file.check_replace(path)))
             .map_err(|error| ProjectError::at("WriteFailed", path, error))
     }).map_err(io::Error::other)

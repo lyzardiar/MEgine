@@ -178,7 +178,7 @@ fn cartesian_scene_and_history_preserve_points_and_reject_bad_edits() {
     log.apply(&mut world, change(&graph)).unwrap();
     let mut scene = capture_scene_document(&mut world, "Cartesian");
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert!(bytes.starts_with(b"MSCEN104"));
+    assert!(bytes.starts_with(crate::format::SCENE_BIN_MAGIC));
     for loaded in [decode_scene_bin(&bytes).unwrap(), decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap()] {
         assert_eq!(loaded, scene);
         let mut restored = World::new();

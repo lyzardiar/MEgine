@@ -1,6 +1,7 @@
 //! Transaction helpers for Wave 9 3D rendering components: `AdvancedPbr3D`.
 
-use super::{InverseOp, TxError, entity_from_bits};
+use super::component_op::{apply_component, restore_component, validate_if_some};
+use super::{InverseOp, TxError};
 use me_ecs::{Entity, World};
 use me_render::AdvancedPbr3D;
 
@@ -20,10 +21,7 @@ pub(super) fn changed_advanced_pbr(
     previous: Option<&AdvancedPbr3D>,
     next: Option<&AdvancedPbr3D>,
 ) -> Result<bool, TxError> {
-    if next.is_some_and(|value| !is_valid_advanced_pbr(value)) {
-        return Err(TxError::InvalidAdvancedPbr3D);
-    }
-    Ok(previous != next)
+    validate_if_some(previous, next, is_valid_advanced_pbr, TxError::InvalidAdvancedPbr3D)
 }
 
 pub(super) fn apply_advanced_pbr(
@@ -31,29 +29,16 @@ pub(super) fn apply_advanced_pbr(
     bits: u64,
     pbr: Option<&AdvancedPbr3D>,
 ) -> Result<InverseOp, TxError> {
-    let entity = entity_from_bits(bits)?;
-    if !crate::format::authored_scene_entity(world, entity) {
-        return Err(TxError::UnknownEntity(bits));
-    }
-    let previous = world.get::<AdvancedPbr3D>(entity);
-    if !changed_advanced_pbr(previous, pbr)? {
-        return Ok(InverseOp::Noop);
-    }
-    let previous = previous.copied().map(Box::new);
-    restore_advanced_pbr(world, entity, pbr.copied());
-    Ok(InverseOp::RestoreAdvancedPbr3D(entity, previous))
+    apply_component(
+        world,
+        bits,
+        pbr,
+        changed_advanced_pbr,
+        restore_advanced_pbr,
+        |e, prev| InverseOp::RestoreAdvancedPbr3D(e, prev.map(Box::new)),
+    )
 }
 
-pub(super) fn restore_advanced_pbr(
-    world: &mut World,
-    entity: Entity,
-    pbr: Option<AdvancedPbr3D>,
-) {
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(pbr) = pbr {
-            owner.insert(pbr);
-        } else {
-            owner.remove::<AdvancedPbr3D>();
-        }
-    }
+pub(super) fn restore_advanced_pbr(world: &mut World, entity: Entity, pbr: Option<AdvancedPbr3D>) {
+    restore_component(world, entity, pbr);
 }

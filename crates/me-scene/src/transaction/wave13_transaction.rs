@@ -1,17 +1,10 @@
 //! Transaction helpers for Wave 13 components: `NetworkObject3D`, `NetworkTransform3D`.
 
-use super::{InverseOp, TxError, entity_from_bits};
+use super::component_op::{apply_component, dry_component, restore_component, validate_if_some};
+use super::{InverseOp, TxError};
 use crate::{NetworkObject3D, NetworkTransform3D};
 use me_ecs::{Entity, World};
 use std::collections::{HashMap, HashSet};
-
-fn check_authored(world: &World, bits: u64) -> Result<Entity, TxError> {
-    let entity = entity_from_bits(bits)?;
-    if !crate::format::authored_scene_entity(world, entity) {
-        return Err(TxError::UnknownEntity(bits));
-    }
-    Ok(entity)
-}
 
 fn is_valid_net_object(obj: &NetworkObject3D) -> bool {
     obj.sync_interval_secs.is_finite() && obj.sync_interval_secs > 0.0
@@ -28,108 +21,24 @@ fn is_valid_net_transform(nt: &NetworkTransform3D) -> bool {
         && (0.0..=180.0).contains(&nt.rotation_threshold_deg)
 }
 
-pub(super) fn dry_network_object(
-    world: &World,
-    despawned: &HashSet<Entity>,
-    staged: &mut HashMap<Entity, Option<NetworkObject3D>>,
-    bits: u64,
-    next: Option<&NetworkObject3D>,
-) -> Result<bool, TxError> {
-    let entity = check_authored(world, bits)?;
-    if despawned.contains(&entity) {
-        return Err(TxError::UnknownEntity(bits));
-    }
-    if next.is_some_and(|v| !is_valid_net_object(v)) {
-        return Err(TxError::InvalidNetworkObject3D);
-    }
-    let prev = staged
-        .entry(entity)
-        .or_insert_with(|| world.get::<NetworkObject3D>(entity).cloned());
-    let changed = prev.as_ref() != next;
-    *prev = next.cloned();
-    Ok(changed)
-}
-
-pub(super) fn apply_network_object(
-    world: &mut World,
-    bits: u64,
-    next: Option<&NetworkObject3D>,
-) -> Result<InverseOp, TxError> {
-    let entity = check_authored(world, bits)?;
-    if next.is_some_and(|v| !is_valid_net_object(v)) {
-        return Err(TxError::InvalidNetworkObject3D);
-    }
-    let prev = world.get::<NetworkObject3D>(entity).cloned();
-    if prev.as_ref() == next {
-        return Ok(InverseOp::Noop);
-    }
-    restore_network_object(world, entity, next.cloned());
-    Ok(InverseOp::RestoreNetworkObject3D(entity, prev.map(Box::new)))
-}
-
-pub(super) fn restore_network_object(
-    world: &mut World,
-    entity: Entity,
-    value: Option<NetworkObject3D>,
-) {
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(v) = value {
-            owner.insert(v);
-        } else {
-            owner.remove::<NetworkObject3D>();
+macro_rules! wave13_ops {
+    ($dry_fn:ident, $apply_fn:ident, $restore_fn:ident, $ty:ty, $inv:ident, $err:expr, $valid:expr) => {
+        pub(super) fn $dry_fn(
+            world: &World, despawned: &HashSet<Entity>, staged: &mut HashMap<Entity, Option<$ty>>,
+            bits: u64, next: Option<&$ty>,
+        ) -> Result<bool, TxError> {
+            dry_component(world, despawned, staged, bits, next, |p, n| validate_if_some(p, n, $valid, $err))
         }
-    }
-}
 
-pub(super) fn dry_network_transform(
-    world: &World,
-    despawned: &HashSet<Entity>,
-    staged: &mut HashMap<Entity, Option<NetworkTransform3D>>,
-    bits: u64,
-    next: Option<&NetworkTransform3D>,
-) -> Result<bool, TxError> {
-    let entity = check_authored(world, bits)?;
-    if despawned.contains(&entity) {
-        return Err(TxError::UnknownEntity(bits));
-    }
-    if next.is_some_and(|v| !is_valid_net_transform(v)) {
-        return Err(TxError::InvalidNetworkTransform3D);
-    }
-    let prev = staged
-        .entry(entity)
-        .or_insert_with(|| world.get::<NetworkTransform3D>(entity).cloned());
-    let changed = prev.as_ref() != next;
-    *prev = next.cloned();
-    Ok(changed)
-}
-
-pub(super) fn apply_network_transform(
-    world: &mut World,
-    bits: u64,
-    next: Option<&NetworkTransform3D>,
-) -> Result<InverseOp, TxError> {
-    let entity = check_authored(world, bits)?;
-    if next.is_some_and(|v| !is_valid_net_transform(v)) {
-        return Err(TxError::InvalidNetworkTransform3D);
-    }
-    let prev = world.get::<NetworkTransform3D>(entity).cloned();
-    if prev.as_ref() == next {
-        return Ok(InverseOp::Noop);
-    }
-    restore_network_transform(world, entity, next.cloned());
-    Ok(InverseOp::RestoreNetworkTransform3D(entity, prev.map(Box::new)))
-}
-
-pub(super) fn restore_network_transform(
-    world: &mut World,
-    entity: Entity,
-    value: Option<NetworkTransform3D>,
-) {
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(v) = value {
-            owner.insert(v);
-        } else {
-            owner.remove::<NetworkTransform3D>();
+        pub(super) fn $apply_fn(world: &mut World, bits: u64, next: Option<&$ty>) -> Result<InverseOp, TxError> {
+            apply_component(world, bits, next, |p, n| validate_if_some(p, n, $valid, $err), $restore_fn, |e, p| InverseOp::$inv(e, p.map(Box::new)))
         }
-    }
+
+        pub(super) fn $restore_fn(world: &mut World, entity: Entity, value: Option<$ty>) {
+            restore_component(world, entity, value);
+        }
+    };
 }
+
+wave13_ops!(dry_network_object, apply_network_object, restore_network_object, NetworkObject3D, RestoreNetworkObject3D, TxError::InvalidNetworkObject3D, is_valid_net_object);
+wave13_ops!(dry_network_transform, apply_network_transform, restore_network_transform, NetworkTransform3D, RestoreNetworkTransform3D, TxError::InvalidNetworkTransform3D, is_valid_net_transform);

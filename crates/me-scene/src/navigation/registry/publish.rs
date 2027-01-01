@@ -4,7 +4,6 @@ use super::{
     NavMesh3D, NavMeshLinkDiagnostic3D, NavMeshLookup3D,
     NavMeshRegistry3D, NavMeshSurface3D, PublishedNavSlot3D, geometry, slots,
 };
-use crate::navigation::links::SurfaceIdentity;
 use crate::navigation::obstacles::ObstacleSnapshot;
 use crate::navigation::NavLinkEdge3D;
 use bevy_ecs::{prelude::Resource, system::SystemState};
@@ -24,8 +23,6 @@ pub(crate) struct PublishedNavigation3D {
     pub mesh: Option<Arc<NavMesh3D>>,
     pub edges: Arc<[NavLinkEdge3D]>,
     pub diagnostics: Arc<HashMap<Entity, NavMeshLinkDiagnostic3D>>,
-    pub(in crate::navigation) surface: Option<SurfaceIdentity>,
-    pub revision: u64,
     pub(in crate::navigation) obstacles: ObstacleSnapshot,
     pub slots: BTreeMap<u32, PublishedNavSlot3D>,
 }
@@ -64,8 +61,6 @@ impl From<&NavMeshRegistry3D> for PublishedNavigation3D {
             mesh: primary.mesh,
             edges: primary.edges,
             diagnostics: primary.diagnostics,
-            surface: primary.surface,
-            revision: primary.revision,
             obstacles: primary.obstacles,
             slots,
         }

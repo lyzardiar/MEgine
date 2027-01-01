@@ -87,15 +87,13 @@ struct SceneV30<C> {
 }
 
 pub(in crate::format) fn decode_bin_v30(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let scene = rkyv::from_bytes::<SceneV30<()>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    if scene.schema_version != 30 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    let scene = super::common::from_bytes_checked!(payload, SceneV30<()>, 30);
     Ok(into_current(scene))
 }
 
 pub(in crate::format) fn decode_bin_v31_particles(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let scene = rkyv::from_bytes::<SceneV30<ParticleCollisionV31>, Error>(payload).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
-    if scene.schema_version != 31 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
-    let encoded = rkyv::to_bytes::<Error>(&scene).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+    let scene = super::common::from_bytes_checked!(payload, SceneV30<ParticleCollisionV31>, 31);
+    let encoded = rkyv::to_bytes::<Error>(&scene).map_err(super::common::binary_error)?;
     if encoded.as_slice() != payload { return Err(SceneFormatError::Binary("invalid MSCENE31 particle layout".into())); }
     Ok(into_current(scene))
 }
@@ -103,77 +101,30 @@ pub(in crate::format) fn decode_bin_v31_particles(payload: &[u8]) -> Result<Scen
 fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<SerializedParticleSystem2D> {
     SceneAsset {
         schema_version: scene.schema_version, name: scene.name, physics_2d: scene.physics_2d, physics_3d: scene.physics_3d, audio_startup_snapshot: None,
-        entities: scene.entities.into_iter().map(|row| EntityRecord { line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
-            stable_id: row.stable_id,
-            name: row.name,
-            tag: row.tag,
-            active: row.active,
-            layer: row.layer,
-            is_static: row.is_static,
-            parent_id: row.parent_id,
-            sibling_index: row.sibling_index,
-            translation: row.translation,
-            rotation: row.rotation,
-            scale: row.scale,
-            mesh: row.mesh,
-            camera: row.camera,
-            dir_light: row.dir_light.map(Into::into),
-            spot_light: None, point_light: row.point_light,
-            sprite: row.sprite.map(Into::into),
-            rect_transform: row.rect_transform,
-            ui_canvas: row.ui_canvas,
-            canvas_scaler: row.canvas_scaler,
-            ui_image: row.ui_image.map(Into::into),
-            ui_text: row.ui_text.map(Into::into),
-            ui_button: row.ui_button.map(Into::into),
-            rigid_body_2d: row.rigid_body_2d.map(Into::into),
-            collider_2d: row.collider_2d.map(Into::into),
-            tilemap_collider_2d: row.tilemap_collider_2d,
-            animation_player_2d: row.animation_player_2d,
-            layout_group: row.layout_group,
-            layout_element: row.layout_element,
-            grid_2d: row.grid_2d.map(Into::into),
-            tilemap: row.tilemap,
-            ui_rect_mask_2d: row.ui_rect_mask_2d,
-            ui_scroll_rect: row.ui_scroll_rect,
-            ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None,
-            ui_input_field: row.ui_input_field.map(Into::into),
-            ui_navigation: row.ui_navigation,
-            scripts: row.scripts.into_iter().map(Into::into).collect(),
-            scripts_next_slot_id: row.scripts_next_slot_id,
-            light_2d: row.light_2d.map(Into::into),
-            shadow_caster_2d: row.shadow_caster_2d,
-            particle_system_2d: row.particle_system_2d.map(Into::into),
-            content_size_fitter: row.content_size_fitter,
-            ui_slider: row.ui_slider,
-            ui_toggle: row.ui_toggle.map(Into::into),
-            ui_toggle_group: row.ui_toggle_group,
-            ui_dropdown: row.ui_dropdown.map(Into::into),
-            ui_canvas_group: row.ui_canvas_group,
-            fixed_joint_2d: row.fixed_joint_2d,
-            hinge_joint_2d: row.hinge_joint_2d,
-            skinned_mesh_3d: row.skinned_mesh_3d,
-            sprite_skin_2d: row.sprite_skin_2d.map(Into::into),
-            camera_follow_2d: row.camera_follow_2d.map(Into::into),
-            rigid_body_3d: row.rigid_body_3d,
-            collider_3d: row.collider_3d,
-            fixed_joint_3d: row.fixed_joint_3d,
-            hinge_joint_3d: row.hinge_joint_3d,
-            audio_source: row.audio_source.map(Into::into),
-            audio_listener: row.audio_listener.map(Into::into),
-            snapshot_record_id: row.snapshot_record_id,
-            prefab_link: row.prefab_link,
-            ui_shadow: None,
-            ui_outline: None,
-            ui_mask: None,
-            sprite_mask_2d: None,
-            ui_text_links: None, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, buoyancy_effector_2d: None, sprite_shape_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
-            timeline_player: None, animator_controller: None, collider_material_3d: None, static_mesh_3d: None, prefab_audio_tracked: false, mesh_textures: None,
-            collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None, rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None, reflection_probe: None, water_surface_3d: None, foliage_sway_3d: None, instanced_foliage_3d: None, advanced_pbr_3d: None, morph_targets_3d: None, humanoid_avatar_3d: None, timeline_director: None, terrain_3d: None, baked_lightmap_3d: None, behavior_tree_3d: None, ai_perception_3d: None, ai_stimulus_3d: None, vehicle_3d: None, cloth_3d: None, soft_body_3d: None, network_object_3d: None, network_transform_3d: None, ui_safe_area: None, ui_tooltip: None, physics_combine_3d: None, render_target_layers_3d: None, post_process_volume_3d: None, distance_joint_2d: None, spring_joint_2d: None, prismatic_joint_2d: None, distance_joint_3d: None, spring_joint_3d: None, prismatic_joint_3d: None, configurable_joint_3d: None,
-            collider_2d_material_path: String::new(), tilemap_collider_2d_material_path: String::new(),
-            canvas_renderer: None,
-            camera_stack_2d: None,
+        entities: scene.entities.into_iter().map(|row| EntityRecord {
+            stable_id: row.stable_id, name: row.name, tag: row.tag, active: row.active, layer: row.layer,
+            is_static: row.is_static, parent_id: row.parent_id, sibling_index: row.sibling_index,
+            translation: row.translation, rotation: row.rotation, scale: row.scale, mesh: row.mesh, camera: row.camera,
+            dir_light: row.dir_light.map(Into::into), point_light: row.point_light, sprite: row.sprite.map(Into::into),
+            rect_transform: row.rect_transform, ui_canvas: row.ui_canvas, canvas_scaler: row.canvas_scaler,
+            ui_image: row.ui_image.map(Into::into), ui_text: row.ui_text.map(Into::into),
+            ui_button: row.ui_button.map(Into::into), rigid_body_2d: row.rigid_body_2d.map(Into::into),
+            collider_2d: row.collider_2d.map(Into::into), tilemap_collider_2d: row.tilemap_collider_2d,
+            animation_player_2d: row.animation_player_2d, layout_group: row.layout_group,
+            layout_element: row.layout_element, grid_2d: row.grid_2d.map(Into::into), tilemap: row.tilemap,
+            ui_rect_mask_2d: row.ui_rect_mask_2d, ui_scroll_rect: row.ui_scroll_rect,
+            ui_input_field: row.ui_input_field.map(Into::into), ui_navigation: row.ui_navigation,
+            scripts: row.scripts.into_iter().map(Into::into).collect(), scripts_next_slot_id: row.scripts_next_slot_id,
+            light_2d: row.light_2d.map(Into::into), shadow_caster_2d: row.shadow_caster_2d,
+            particle_system_2d: row.particle_system_2d.map(Into::into), content_size_fitter: row.content_size_fitter,
+            ui_slider: row.ui_slider, ui_toggle: row.ui_toggle.map(Into::into), ui_toggle_group: row.ui_toggle_group,
+            ui_dropdown: row.ui_dropdown.map(Into::into), ui_canvas_group: row.ui_canvas_group,
+            fixed_joint_2d: row.fixed_joint_2d, hinge_joint_2d: row.hinge_joint_2d,
+            skinned_mesh_3d: row.skinned_mesh_3d, sprite_skin_2d: row.sprite_skin_2d.map(Into::into),
+            camera_follow_2d: row.camera_follow_2d.map(Into::into), rigid_body_3d: row.rigid_body_3d,
+            collider_3d: row.collider_3d, fixed_joint_3d: row.fixed_joint_3d, hinge_joint_3d: row.hinge_joint_3d,
+            audio_source: row.audio_source.map(Into::into), audio_listener: row.audio_listener.map(Into::into),
+            snapshot_record_id: row.snapshot_record_id, prefab_link: row.prefab_link, ..EntityRecord::default()
         }).collect(),
     }
 }

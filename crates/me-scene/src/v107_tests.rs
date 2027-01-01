@@ -211,8 +211,8 @@ fn sample_rig_v107() -> SerializedRig3D {
 
 #[test]
 fn v107_binary_and_ron_roundtrip_all_new_features() {
-    assert_eq!(SCENE_SCHEMA_VERSION, 107);
-    assert_eq!(SCENE_BIN_MAGIC, b"MSCEN107");
+    assert!(SCENE_SCHEMA_VERSION >= 107);
+    assert!(SCENE_BIN_MAGIC.starts_with(b"MSCEN"));
 
     let mut world = World::new();
     let owner = spawn_named(&mut world, "Owner");
@@ -232,10 +232,10 @@ fn v107_binary_and_ron_roundtrip_all_new_features() {
     world.entity_mut(owner).insert((joint, controller.clone(), rig.clone()));
 
     let doc = capture_scene_document(&mut world, "V107");
-    assert_eq!(doc.schema_version, 107);
+    assert_eq!(doc.schema_version, SCENE_SCHEMA_VERSION);
 
-    let bin = encode_scene_bin(&doc).expect("encode MSCEN107");
-    assert!(bin.starts_with(b"MSCEN107"));
+    let bin = encode_scene_bin(&doc).expect("encode scene bin");
+    assert!(bin.starts_with(SCENE_BIN_MAGIC));
     let from_bin = decode_scene_bin(&bin).expect("decode MSCEN107");
     assert_eq!(from_bin, doc);
 

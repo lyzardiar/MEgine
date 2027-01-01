@@ -1,33 +1,20 @@
 //! Transaction helpers for `DecalProjector`.
 
-use super::{InverseOp, TxError, entity_from_bits};
+use super::component_op::{apply_component, restore_component, validate_if_changed};
+use super::{InverseOp, TxError};
 use me_ecs::{Entity, World};
 use me_render::DecalProjector;
 
 pub(super) fn changed(previous: Option<&DecalProjector>, next: Option<&DecalProjector>) -> Result<bool, TxError> {
-    if previous == next { return Ok(false); }
-    if next.is_some_and(|value| !value.is_valid()) {
-        return Err(TxError::InvalidDecalProjector);
-    }
-    Ok(true)
+    validate_if_changed(previous, next, DecalProjector::is_valid, TxError::InvalidDecalProjector)
 }
 
 pub(super) fn apply(world: &mut World, bits: u64, decal: Option<&DecalProjector>) -> Result<InverseOp, TxError> {
-    let entity = entity_from_bits(bits)?;
-    if !crate::format::authored_scene_entity(world, entity) {
-        return Err(TxError::UnknownEntity(bits));
-    }
-    let previous = world.get::<DecalProjector>(entity);
-    if !changed(previous, decal)? { return Ok(InverseOp::Noop); }
-    let previous = previous.cloned().map(Box::new);
-    restore(world, entity, decal.cloned());
-    Ok(InverseOp::RestoreDecalProjector(entity, previous))
+    apply_component(world, bits, decal, changed, restore, |e, p| InverseOp::RestoreDecalProjector(e, p.map(Box::new)))
 }
 
 pub(super) fn restore(world: &mut World, entity: Entity, decal: Option<DecalProjector>) {
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(decal) = decal { owner.insert(decal); } else { owner.remove::<DecalProjector>(); }
-    }
+    restore_component(world, entity, decal);
 }
 
 #[cfg(test)]

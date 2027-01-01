@@ -76,6 +76,27 @@ pub fn step_ai_perception_3d_system(world: &mut World) {
         .map(|mut q| q.drain_all())
         .unwrap_or_default();
 
+    let observers: Vec<(Entity, AiPerception3D, Vec3, Quat, Vec3)> = {
+        let mut state: SystemState<(
+            Query<(Entity, &AiPerception3D, Option<&WorldTransform>, Option<&LocalTransform>)>,
+            SceneHierarchy,
+        )> = SystemState::new(world);
+        let (query, hierarchy) = state.get(world).expect("perception query state");
+        let mut out = Vec::new();
+        for (entity, perception, wt, local) in query.iter() {
+            if !perception.enabled || !hierarchy.is_active(entity) {
+                continue;
+            }
+            let (pos, rot, forward) = entity_world_pos_rot_forward(wt, local);
+            out.push((entity, perception.clone(), pos, rot, forward));
+        }
+        out.sort_by_key(|(e, _, _, _, _)| e.to_bits());
+        out
+    };
+    if observers.is_empty() {
+        return;
+    }
+
     let candidates: Vec<StimulusCandidate> = {
         let mut state: SystemState<(
             Query<(Entity, &AiStimulusSource3D, Option<&WorldTransform>, Option<&LocalTransform>)>,
@@ -102,100 +123,95 @@ pub fn step_ai_perception_3d_system(world: &mut World) {
         out.sort_by_key(|c| c.entity_id);
         out
     };
-
-    let observers: Vec<(Entity, AiPerception3D, Vec3, Quat, Vec3)> = {
-        let mut state: SystemState<(
-            Query<(Entity, &AiPerception3D, Option<&WorldTransform>, Option<&LocalTransform>)>,
-            SceneHierarchy,
-        )> = SystemState::new(world);
-        let (query, hierarchy) = state.get(world).expect("perception query state");
-        let mut out = Vec::new();
-        for (entity, perception, wt, local) in query.iter() {
-            if !perception.enabled || !hierarchy.is_active(entity) {
-                continue;
-            }
-            let (pos, rot, forward) = entity_world_pos_rot_forward(wt, local);
-            out.push((entity, perception.clone(), pos, rot, forward));
-        }
-        out.sort_by_key(|(e, _, _, _, _)| e.to_bits());
-        out
-    };
+    let no_inputs = candidates.is_empty() && noises.is_empty();
 
     for (observer_entity, perception, obs_pos, obs_rot, obs_fwd) in observers {
-        let mut runtime = world
-            .get::<AiPerceptionRuntime3D>(observer_entity)
-            .cloned()
-            .unwrap_or_default();
+        let has_runtime = world.get::<AiPerceptionRuntime3D>(observer_entity).is_some();
+        let mut runtime = if let Some(mut rt_mut) = world.get_mut::<AiPerceptionRuntime3D>(observer_entity) {
+            std::mem::take(&mut *rt_mut)
+        } else {
+            AiPerceptionRuntime3D::default()
+        };
         runtime.elapsed += dt;
-        let elapsed = runtime.elapsed;
-        let mut sense_cfg = perception.config.clone();
-        sense_cfg.eye_offset = (obs_rot * Vec3::from_array(sense_cfg.eye_offset)).to_array();
+        let idle = no_inputs
+            && runtime.state.records.is_empty()
+            && runtime.state.primary_target.is_none()
+            && runtime.state.last_noise_pos.is_none();
+        if !idle {
+            let elapsed = runtime.elapsed;
+            let mut sense_cfg = perception.config.clone();
+            sense_cfg.eye_offset = (obs_rot * Vec3::from_array(sense_cfg.eye_offset)).to_array();
 
-        #[cfg(feature = "physics-3d")]
-        {
-            let physics = world.get_resource::<me_physics::PhysicsWorld3D>();
-            let los_mask = perception.los_layer_mask;
-            step_perception(
-                obs_pos.to_array(),
-                obs_fwd.to_array(),
-                observer_entity.to_bits(),
-                &sense_cfg,
-                &candidates,
-                &noises,
-                |eye, target, target_id| {
-                    let Some(physics) = physics else {
-                        return true;
-                    };
-                    let eye_v = Vec3::from_array(eye);
-                    let target_v = Vec3::from_array(target);
-                    let delta = target_v - eye_v;
-                    let dist = delta.length();
-                    if !dist.is_finite() || dist <= 1e-5 {
-                        return true;
-                    }
-                    let dir = delta / dist;
-                    let filter = me_physics::QueryFilter3D {
-                        layer_mask: los_mask,
-                        include_sensors: false,
-                        include_solids: true,
-                        exclude_entity: Some(observer_entity),
-                    };
-                    let hit = physics.raycast_filtered(eye_v, dir, dist, true, filter);
-                    match hit {
-                        None => true,
-                        Some(h) => {
-                            let target_entity = Entity::from_bits(target_id);
-                            h.entity
-                                .is_some_and(|hit_entity| is_same_or_descendant(world, hit_entity, target_entity))
+            #[cfg(feature = "physics-3d")]
+            {
+                let physics = world.get_resource::<me_physics::PhysicsWorld3D>();
+                let los_mask = perception.los_layer_mask;
+                step_perception(
+                    obs_pos.to_array(),
+                    obs_fwd.to_array(),
+                    observer_entity.to_bits(),
+                    &sense_cfg,
+                    &candidates,
+                    &noises,
+                    |eye, target, target_id| {
+                        let Some(physics) = physics else {
+                            return true;
+                        };
+                        let eye_v = Vec3::from_array(eye);
+                        let target_v = Vec3::from_array(target);
+                        let delta = target_v - eye_v;
+                        let dist = delta.length();
+                        if !dist.is_finite() || dist <= 1e-5 {
+                            return true;
                         }
-                    }
-                },
-                dt,
-                elapsed,
-                &mut runtime.state,
-            );
-        }
+                        let dir = delta / dist;
+                        let filter = me_physics::QueryFilter3D {
+                            layer_mask: los_mask,
+                            include_sensors: false,
+                            include_solids: true,
+                            exclude_entity: Some(observer_entity),
+                        };
+                        let hit = physics.raycast_filtered(eye_v, dir, dist, true, filter);
+                        match hit {
+                            None => true,
+                            Some(h) => {
+                                let target_entity = Entity::from_bits(target_id);
+                                h.entity
+                                    .is_some_and(|hit_entity| is_same_or_descendant(world, hit_entity, target_entity))
+                            }
+                        }
+                    },
+                    dt,
+                    elapsed,
+                    &mut runtime.state,
+                );
+            }
 
-        #[cfg(not(feature = "physics-3d"))]
-        {
-            step_perception(
-                obs_pos.to_array(),
-                obs_fwd.to_array(),
-                observer_entity.to_bits(),
-                &sense_cfg,
-                &candidates,
-                &noises,
-                |_eye, _target, _target_id| true,
-                dt,
-                elapsed,
-                &mut runtime.state,
-            );
-        }
+            #[cfg(not(feature = "physics-3d"))]
+            {
+                step_perception(
+                    obs_pos.to_array(),
+                    obs_fwd.to_array(),
+                    observer_entity.to_bits(),
+                    &sense_cfg,
+                    &candidates,
+                    &noises,
+                    |_eye, _target, _target_id| true,
+                    dt,
+                    elapsed,
+                    &mut runtime.state,
+                );
+            }
 
-        if let Some(mut bt_rt) = world.get_mut::<BehaviorTreeRuntime3D>(observer_entity) {
-            sync_perception_to_blackboard(&runtime.state, &mut bt_rt.blackboard);
+            if let Some(mut bt_rt) = world.get_mut::<BehaviorTreeRuntime3D>(observer_entity) {
+                sync_perception_to_blackboard(&runtime.state, &mut bt_rt.blackboard);
+            }
         }
-        if let Ok(mut em) = world.get_entity_mut(observer_entity) {
+        if has_runtime {
+            if let Some(mut rt_mut) = world.get_mut::<AiPerceptionRuntime3D>(observer_entity) {
+                *rt_mut = runtime;
+            }
+        } else if let Ok(mut em) = world.get_entity_mut(observer_entity) {
             em.insert(runtime);
         }
     }

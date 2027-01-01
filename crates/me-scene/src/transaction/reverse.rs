@@ -34,7 +34,9 @@ pub(super) fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = 
         inverse.rebind(&remapped, &stable_ids);
         if let InverseOp::PatchTileCells(entity, edits) = inverse {
             if let Some(effects) = &mut effects {
-                effects.write_inverse(world, entity, &edits).expect("preflighted inverse Tilemap patch");
+                if let Err(error) = effects.write_inverse(world, entity, &edits) {
+                    tracing::error!(?entity, %error, "preflighted inverse Tilemap patch failed");
+                }
             }
             continue;
         }
@@ -71,16 +73,18 @@ pub(super) fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = 
             effects.removed_particle_emitters(world, removed_emitters);
         }
     }
-    stable_ids.retain(|_, &mut entity| world.get_entity(entity).is_ok());
-    super::sprite_ik_transaction::reconnect(world, &ik_targets, &stable_ids);
-    super::sprite_ik_transaction::rebind_world(world, &remapped, &stable_ids);
-    joint_bindings::rebind_world(world, &remapped, &stable_ids);
-    script_transaction::rebind_world_scripts(world, &remapped);
-    camera_follow::rebind_world(world, &remapped);
-    camera_stack::rebind_world(world, &remapped);
-    crate::format::virtual_camera::rebind_world(world, &remapped);
-    crate::format::lod_group::rebind_world(world, &remapped);
-    crate::format::composite_2d::rebind_world(world, &remapped);
+    if !remapped.is_empty() || !ik_targets.is_empty() {
+        stable_ids.retain(|_, &mut entity| world.get_entity(entity).is_ok());
+        super::sprite_ik_transaction::reconnect(world, &ik_targets, &stable_ids);
+        super::sprite_ik_transaction::rebind_world(world, &remapped, &stable_ids);
+        joint_bindings::rebind_world(world, &remapped, &stable_ids);
+        script_transaction::rebind_world_scripts(world, &remapped);
+        camera_follow::rebind_world(world, &remapped);
+        camera_stack::rebind_world(world, &remapped);
+        crate::format::virtual_camera::rebind_world(world, &remapped);
+        crate::format::lod_group::rebind_world(world, &remapped);
+        crate::format::composite_2d::rebind_world(world, &remapped);
+    }
     remapped
 }
 

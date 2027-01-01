@@ -1,7 +1,8 @@
 //! Transaction helpers for Wave 10 animation/timeline components:
 //! `MorphTargets3D`, `HumanoidAvatar3D`, and `TimelineDirector`.
 
-use super::{InverseOp, TxError, entity_from_bits};
+use super::component_op::{apply_component, check_authored, restore_component, validate_if_some};
+use super::{InverseOp, TxError};
 use crate::record_keys::record_id;
 use crate::{HumanoidAvatar3D, SerializedTimelineDirector, TimelineDirector};
 use me_anim::MorphTargets3D;
@@ -21,109 +22,45 @@ pub(super) fn changed_morph_targets(
     previous: Option<&MorphTargets3D>,
     next: Option<&MorphTargets3D>,
 ) -> Result<bool, TxError> {
-    if next.is_some_and(|v| !is_valid_morph_targets(v)) {
-        return Err(TxError::InvalidMorphTargets3D);
-    }
-    Ok(previous != next)
+    validate_if_some(previous, next, is_valid_morph_targets, TxError::InvalidMorphTargets3D)
 }
 
-pub(super) fn apply_morph_targets(
-    world: &mut World,
-    bits: u64,
-    morph: Option<&MorphTargets3D>,
-) -> Result<InverseOp, TxError> {
-    let entity = entity_from_bits(bits)?;
-    if !crate::format::authored_scene_entity(world, entity) {
-        return Err(TxError::UnknownEntity(bits));
-    }
-    let previous = world.get::<MorphTargets3D>(entity);
-    if !changed_morph_targets(previous, morph)? {
-        return Ok(InverseOp::Noop);
-    }
-    let previous = previous.cloned().map(Box::new);
-    restore_morph_targets(world, entity, morph.cloned());
-    Ok(InverseOp::RestoreMorphTargets3D(entity, previous))
+pub(super) fn apply_morph_targets(world: &mut World, bits: u64, morph: Option<&MorphTargets3D>) -> Result<InverseOp, TxError> {
+    apply_component(world, bits, morph, changed_morph_targets, restore_morph_targets, |e, p| InverseOp::RestoreMorphTargets3D(e, p.map(Box::new)))
 }
 
-pub(super) fn restore_morph_targets(
-    world: &mut World,
-    entity: Entity,
-    morph: Option<MorphTargets3D>,
-) {
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(morph) = morph {
-            owner.insert(morph);
-        } else {
-            owner.remove::<MorphTargets3D>();
-        }
-    }
+pub(super) fn restore_morph_targets(world: &mut World, entity: Entity, morph: Option<MorphTargets3D>) {
+    restore_component(world, entity, morph);
 }
 
 pub(super) fn changed_humanoid_avatar(
     previous: Option<&HumanoidAvatar3D>,
     next: Option<&HumanoidAvatar3D>,
 ) -> Result<bool, TxError> {
-    if next.is_some_and(|v| !v.is_valid()) {
-        return Err(TxError::InvalidHumanoidAvatar3D);
-    }
-    Ok(previous != next)
+    validate_if_some(previous, next, HumanoidAvatar3D::is_valid, TxError::InvalidHumanoidAvatar3D)
 }
 
-pub(super) fn apply_humanoid_avatar(
-    world: &mut World,
-    bits: u64,
-    avatar: Option<&HumanoidAvatar3D>,
-) -> Result<InverseOp, TxError> {
-    let entity = entity_from_bits(bits)?;
-    if !crate::format::authored_scene_entity(world, entity) {
-        return Err(TxError::UnknownEntity(bits));
-    }
-    let previous = world.get::<HumanoidAvatar3D>(entity);
-    if !changed_humanoid_avatar(previous, avatar)? {
-        return Ok(InverseOp::Noop);
-    }
-    let previous = previous.cloned().map(Box::new);
-    restore_humanoid_avatar(world, entity, avatar.cloned());
-    Ok(InverseOp::RestoreHumanoidAvatar3D(entity, previous))
+pub(super) fn apply_humanoid_avatar(world: &mut World, bits: u64, avatar: Option<&HumanoidAvatar3D>) -> Result<InverseOp, TxError> {
+    apply_component(world, bits, avatar, changed_humanoid_avatar, restore_humanoid_avatar, |e, p| InverseOp::RestoreHumanoidAvatar3D(e, p.map(Box::new)))
 }
 
-pub(super) fn restore_humanoid_avatar(
-    world: &mut World,
-    entity: Entity,
-    avatar: Option<HumanoidAvatar3D>,
-) {
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(avatar) = avatar {
-            owner.insert(avatar);
-        } else {
-            owner.remove::<HumanoidAvatar3D>();
-        }
-    }
+pub(super) fn restore_humanoid_avatar(world: &mut World, entity: Entity, avatar: Option<HumanoidAvatar3D>) {
+    restore_component(world, entity, avatar);
 }
 
 pub(super) fn changed_timeline_director(
     previous: Option<&SerializedTimelineDirector>,
     next: Option<&SerializedTimelineDirector>,
 ) -> Result<bool, TxError> {
-    if next.is_some_and(|v| !v.is_valid()) {
-        return Err(TxError::InvalidTimelineDirector);
-    }
-    Ok(previous != next)
+    validate_if_some(previous, next, SerializedTimelineDirector::is_valid, TxError::InvalidTimelineDirector)
 }
 
 pub(super) fn capture_serialized_director(world: &World, entity: Entity) -> Option<SerializedTimelineDirector> {
     world.get::<TimelineDirector>(entity).map(|d| d.serialize_with(|target| world.get_entity(target).ok().map(|_| record_id(world, target))))
 }
 
-pub(super) fn apply_timeline_director(
-    world: &mut World,
-    bits: u64,
-    director: Option<&SerializedTimelineDirector>,
-) -> Result<InverseOp, TxError> {
-    let entity = entity_from_bits(bits)?;
-    if !crate::format::authored_scene_entity(world, entity) {
-        return Err(TxError::UnknownEntity(bits));
-    }
+pub(super) fn apply_timeline_director(world: &mut World, bits: u64, director: Option<&SerializedTimelineDirector>) -> Result<InverseOp, TxError> {
+    let entity = check_authored(world, bits)?;
     let previous = capture_serialized_director(world, entity);
     if !changed_timeline_director(previous.as_ref(), director)? {
         return Ok(InverseOp::Noop);
@@ -132,11 +69,7 @@ pub(super) fn apply_timeline_director(
     Ok(InverseOp::RestoreTimelineDirector(entity, previous.map(Box::new)))
 }
 
-pub(super) fn restore_timeline_director(
-    world: &mut World,
-    entity: Entity,
-    director: Option<SerializedTimelineDirector>,
-) {
+pub(super) fn restore_timeline_director(world: &mut World, entity: Entity, director: Option<SerializedTimelineDirector>) {
     let preserved = world.get::<TimelineDirector>(entity).map(|prev| {
         (prev.asset_guid, prev.asset_path.clone(), prev.loaded_asset.clone(), prev.time)
     });
@@ -157,11 +90,5 @@ pub(super) fn restore_timeline_director(
         }
         next
     });
-    if let Ok(mut owner) = world.get_entity_mut(entity) {
-        if let Some(director) = resolved {
-            owner.insert(director);
-        } else {
-            owner.remove::<TimelineDirector>();
-        }
-    }
+    restore_component(world, entity, resolved);
 }

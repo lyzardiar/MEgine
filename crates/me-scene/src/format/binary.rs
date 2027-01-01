@@ -63,16 +63,7 @@ pub fn decode_scene_bin_with_diagnostics(
     bytes: &[u8],
     diagnostics: &mut SceneLoadDiagnostics,
 ) -> Result<SceneAsset, SceneFormatError> {
-    // VFS callers can provide a slice with arbitrary alignment.
-    let mut aligned = rkyv::util::AlignedVec::<16>::new();
-    let bytes = if bytes.as_ptr().align_offset(16) == 0 {
-        bytes
-    } else {
-        aligned.extend_from_slice(bytes);
-        aligned.as_slice()
-    };
-
-    let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC) else {
+    let Some(raw_payload) = bytes.strip_prefix(SCENE_BIN_MAGIC) else {
         if let Some(rest) = bytes.strip_prefix(b"MSCENE")
             && rest.len() >= 2
             && rest[0].is_ascii_digit()
@@ -92,6 +83,15 @@ pub fn decode_scene_bin_with_diagnostics(
             }
         }
         return Err(SceneFormatError::Binary("unknown MSCENE archive header".into()));
+    };
+    // Check 16-byte alignment AFTER stripping the 8-byte magic header so aligned
+    // buffers aren't misclassified and unaligned payloads are copied cleanly.
+    let mut aligned = rkyv::util::AlignedVec::<16>::new();
+    let payload = if raw_payload.as_ptr().align_offset(16) == 0 {
+        raw_payload
+    } else {
+        aligned.extend_from_slice(raw_payload);
+        aligned.as_slice()
     };
     let archived = rkyv::access::<ArchivedSceneAsset, rkyv::rancor::Error>(payload)
         .map_err(|e| SceneFormatError::Binary(e.to_string()))?;

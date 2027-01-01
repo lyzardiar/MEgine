@@ -36,7 +36,7 @@ macro_rules! decode_scene_layout {
     ($payload:expr, $version:literal, $archived:ty, $scene:ty $(, $field:ident)+) => {
         if let Ok(root) = rkyv::access::<$archived, rkyv::rancor::Error>($payload) {
             if u32::from(root.schema_version) == $version && entity_array_reaches_root(root.entities.as_slice(), root) {
-                let row: $scene = rkyv::deserialize::<_, rkyv::rancor::Error>(root).map_err(|error| SceneFormatError::Binary(error.to_string()))?;
+                let row: $scene = rkyv::deserialize::<_, rkyv::rancor::Error>(root).map_err($crate::format::legacy::common::binary_error)?;
                 return Ok(SceneAsset {
                     schema_version: row.schema_version, name: row.name, physics_2d: row.physics_2d, physics_3d: row.physics_3d,
                     audio_startup_snapshot: row.audio_startup_snapshot,

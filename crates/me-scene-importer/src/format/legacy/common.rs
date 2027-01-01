@@ -1,11 +1,29 @@
 //! Shared payload layouts for frozen scene archives.
 
 use me_audio::{AudioBus, AudioClipRef};
-use super::super::{SerializedDirLight, SerializedMeshRenderer, SerializedPointLight};
+use super::super::{SceneFormatError, SerializedDirLight, SerializedMeshRenderer, SerializedPointLight};
 use crate::{ButtonClickBinding, CanvasScaleMode, CanvasScaler, UiButton, UiText, UiTextAlignH, UiTextAlignV};
 use me_base::SpriteDrawMode;
 use me_render::{CameraClearFlags, CameraProjection};
 use rkyv::{Archive, Deserialize, Serialize};
+
+pub(super) fn binary_error(error: impl std::fmt::Display) -> SceneFormatError {
+    SceneFormatError::Binary(error.to_string())
+}
+
+pub(super) fn require_schema_version(actual: u32, expected: u32) -> Result<(), SceneFormatError> {
+    if actual == expected { Ok(()) } else { Err(SceneFormatError::UnsupportedVersion(actual)) }
+}
+
+macro_rules! from_bytes_checked {
+    ($payload:expr, $scene:ty, $version:expr) => {{
+        let scene = rkyv::from_bytes::<$scene, rkyv::rancor::Error>($payload)
+            .map_err($crate::format::legacy::common::binary_error)?;
+        $crate::format::legacy::common::require_schema_version(scene.schema_version, $version)?;
+        scene
+    }};
+}
+pub(super) use from_bytes_checked;
 
 /// Listener payload used through MSCENE60. Keep the archived Option's unit layout.
 #[derive(Archive, Deserialize, Serialize)]

@@ -34,6 +34,7 @@ pub use reverse::HistoryChange;
 #[path = "audio_transaction.rs"] mod audio_transaction;
 #[path = "particle_2d_transaction.rs"] pub(crate) mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
+mod component_op;
 mod particle_3d;
 mod nav_3d;
 mod ragdoll_3d;

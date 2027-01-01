@@ -157,6 +157,7 @@ mod particle_v72;
 mod v72;
 pub(super) use v72::decode_bin_v72;
 mod input_field_v84;
+mod v105_macro;
 mod v109;
 pub(crate) use v109::preview_v109;
 pub(super) use v109::decode_bin_v109;
@@ -318,74 +319,19 @@ struct SceneV2 {
 }
 
 pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let scene = rkyv::from_bytes::<SceneV2, rkyv::rancor::Error>(bytes).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
-    if scene.schema_version != 2 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    let scene = common::from_bytes_checked!(bytes, SceneV2, 2);
     Ok(SceneAsset {
         schema_version: 2,
         name: scene.name,
         physics_2d: Default::default(),
         physics_3d: Default::default(), audio_startup_snapshot: None,
-        entities: scene.entities.into_iter().map(|entity| EntityRecord { line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None, sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
-            stable_id: entity.stable_id,
-            name: entity.name,
-            tag: entity.tag,
-            active: entity.active,
-            layer: entity.layer,
-            is_static: entity.is_static,
-            parent_id: entity.parent_id,
-            sibling_index: 0,
-            translation: entity.translation,
-            rotation: entity.rotation,
-            scale: entity.scale,
-            mesh: entity.mesh.map(Into::into),
-            camera: entity.camera.map(|camera| SerializedCamera3D {
-                fov_y_degrees: camera.fov_y_degrees,
-                near: camera.near,
-                far: camera.far,
-                clear_color: camera.clear_color,
-                active: camera.active,
-                ..SerializedCamera3D::default()
-            }),
-            camera_follow_2d: None,
-            dir_light: entity.dir_light.map(Into::into),
-            spot_light: None, point_light: entity.point_light.map(Into::into),
-            sprite: None,
-            rect_transform: None,
-            ui_canvas: None,
-            canvas_scaler: None,
-            ui_image: None,
-            ui_text: None,
-            ui_button: None,
-            rigid_body_2d: None,
-            collider_2d: None,
-            tilemap_collider_2d: None,
-            animation_player_2d: None,
-            layout_group: None,
-            layout_element: None,
-            grid_2d: None,
-            tilemap: None,
-            ui_rect_mask_2d: None, ui_scroll_rect: None, ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None, ui_input_field: None,
-            scripts: Vec::new(), scripts_next_slot_id: None,
-            ui_navigation: None, particle_system_2d: None, content_size_fitter: None, light_2d: None, shadow_caster_2d: None,
-            ui_slider: None, ui_toggle: None, ui_toggle_group: None, ui_dropdown: None,
-            ui_canvas_group: None,
-            ui_shadow: None,
-            ui_outline: None,
-            ui_mask: None,
-            sprite_mask_2d: None,
-            ui_text_links: None, localized_text: None, camera_target_texture: None,
-            ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, buoyancy_effector_2d: None, sprite_shape_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
-            timeline_player: None, animator_controller: None, collider_material_3d: None, static_mesh_3d: None, prefab_audio_tracked: false, mesh_textures: None,
-            collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None, rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None, reflection_probe: None, water_surface_3d: None, foliage_sway_3d: None, instanced_foliage_3d: None, advanced_pbr_3d: None, morph_targets_3d: None, humanoid_avatar_3d: None, timeline_director: None, terrain_3d: None, baked_lightmap_3d: None, behavior_tree_3d: None, ai_perception_3d: None, ai_stimulus_3d: None, vehicle_3d: None, cloth_3d: None, soft_body_3d: None, network_object_3d: None, network_transform_3d: None, ui_safe_area: None, ui_tooltip: None, physics_combine_3d: None, render_target_layers_3d: None, post_process_volume_3d: None, distance_joint_2d: None, spring_joint_2d: None, prismatic_joint_2d: None, distance_joint_3d: None, spring_joint_3d: None, prismatic_joint_3d: None, configurable_joint_3d: None,
-            collider_2d_material_path: String::new(), tilemap_collider_2d_material_path: String::new(),
-            canvas_renderer: None,
-            camera_stack_2d: None,
-            fixed_joint_2d: None,
-            hinge_joint_2d: None,
-            skinned_mesh_3d: None,
-            sprite_skin_2d: None,
-            audio_source: None, audio_listener: None, rigid_body_3d: None, collider_3d: None, fixed_joint_3d: None, hinge_joint_3d: None, snapshot_record_id: None, prefab_link: None,
+        entities: scene.entities.into_iter().map(|entity| EntityRecord {
+            stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
+            is_static: entity.is_static, parent_id: entity.parent_id, translation: entity.translation,
+            rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into),
+            camera: entity.camera.map(|camera| SerializedCamera3D { fov_y_degrees: camera.fov_y_degrees, near: camera.near, far: camera.far, clear_color: camera.clear_color, active: camera.active, ..SerializedCamera3D::default() }),
+            dir_light: entity.dir_light.map(Into::into), point_light: entity.point_light.map(Into::into),
+            ..EntityRecord::default()
         }).collect(),
     })
 }

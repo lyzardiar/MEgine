@@ -121,41 +121,20 @@ struct EntityV9 {
 impl From<EntityV9> for EntityRecord {
     fn from(entity: EntityV9) -> Self {
         Self {
-            line_renderer_2d: None, trail_renderer_2d: None, particle_system_3d: None,
-            sorting_group: None, shared_sprite_skeleton_2d: None, virtual_camera_2d: None, virtual_camera_rig_2d: None, area_directional_force_2d: None,
             stable_id: entity.stable_id, name: entity.name, tag: entity.tag, active: entity.active, layer: entity.layer,
-            is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index, translation: entity.translation,
-            rotation: entity.rotation, scale: entity.scale, mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into),
-            dir_light: entity.dir_light.map(Into::into), spot_light: None, point_light: entity.point_light.map(Into::into), sprite: entity.sprite.map(Into::into),
-            rect_transform: entity.rect_transform.map(Into::into), ui_canvas: entity.ui_canvas.map(Into::into),
-            canvas_scaler: entity.canvas_scaler.map(Into::into), ui_image: entity.ui_image.map(Into::into), ui_text: entity.ui_text.map(Into::into),
+            is_static: entity.is_static, parent_id: entity.parent_id, sibling_index: entity.sibling_index,
+            translation: entity.translation, rotation: entity.rotation, scale: entity.scale,
+            mesh: entity.mesh.map(Into::into), camera: entity.camera.map(Into::into),
+            dir_light: entity.dir_light.map(Into::into), point_light: entity.point_light.map(Into::into),
+            sprite: entity.sprite.map(Into::into), rect_transform: entity.rect_transform.map(Into::into),
+            ui_canvas: entity.ui_canvas.map(Into::into), canvas_scaler: entity.canvas_scaler.map(Into::into),
+            ui_image: entity.ui_image.map(Into::into), ui_text: entity.ui_text.map(Into::into),
             ui_button: entity.ui_button.map(Into::into), rigid_body_2d: entity.rigid_body_2d.map(Into::into),
-            collider_2d: entity.collider_2d.map(Into::into), tilemap_collider_2d: entity.tilemap_collider_2d.map(Into::into),
-            animation_player_2d: entity.animation_player_2d.map(Into::into), layout_group: entity.layout_group.map(Into::into), layout_element: entity.layout_element.map(Into::into),
-            grid_2d: entity.grid_2d.map(Into::into), tilemap: entity.tilemap.map(Into::into),
-            ui_rect_mask_2d: None, ui_scroll_rect: None, ui_scrollbar: None, aspect_ratio_fitter: None, lod_group: None, ui_text_overflow: None, composite_collider_2d: None, composite_member_2d: None, ui_input_field: None,
-            scripts: Vec::new(), scripts_next_slot_id: None,
-            ui_navigation: None, particle_system_2d: None, content_size_fitter: None, light_2d: None, shadow_caster_2d: None,
-            ui_slider: None, ui_toggle: None, ui_toggle_group: None, ui_dropdown: None,
-            ui_canvas_group: None,
-            ui_shadow: None,
-            ui_outline: None,
-            ui_mask: None,
-            sprite_mask_2d: None,
-            ui_text_links: None, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
-            sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, buoyancy_effector_2d: None, sprite_shape_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
-            timeline_player: None, animator_controller: None, collider_material_3d: None, static_mesh_3d: None, prefab_audio_tracked: false, mesh_textures: None,
-            collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None, rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None, reflection_probe: None, water_surface_3d: None, foliage_sway_3d: None, instanced_foliage_3d: None, advanced_pbr_3d: None, morph_targets_3d: None, humanoid_avatar_3d: None, timeline_director: None, terrain_3d: None, baked_lightmap_3d: None, behavior_tree_3d: None, ai_perception_3d: None, ai_stimulus_3d: None, vehicle_3d: None, cloth_3d: None, soft_body_3d: None, network_object_3d: None, network_transform_3d: None, ui_safe_area: None, ui_tooltip: None, physics_combine_3d: None, render_target_layers_3d: None, post_process_volume_3d: None, distance_joint_2d: None, spring_joint_2d: None, prismatic_joint_2d: None, distance_joint_3d: None, spring_joint_3d: None, prismatic_joint_3d: None, configurable_joint_3d: None,
-            collider_2d_material_path: String::new(), tilemap_collider_2d_material_path: String::new(),
-            canvas_renderer: None,
-            camera_stack_2d: None,
-            fixed_joint_2d: None,
-            hinge_joint_2d: None,
-            skinned_mesh_3d: None,
-            sprite_skin_2d: None,
-            camera_follow_2d: None,
-            audio_source: None, audio_listener: None,
-            rigid_body_3d: None, collider_3d: None, fixed_joint_3d: None, hinge_joint_3d: None, snapshot_record_id: None, prefab_link: None,
+            collider_2d: entity.collider_2d.map(Into::into),
+            tilemap_collider_2d: entity.tilemap_collider_2d.map(Into::into),
+            animation_player_2d: entity.animation_player_2d.map(Into::into),
+            layout_group: entity.layout_group.map(Into::into), layout_element: entity.layout_element.map(Into::into),
+            grid_2d: entity.grid_2d.map(Into::into), tilemap: entity.tilemap.map(Into::into), ..EntityRecord::default()
         }
     }
 }
@@ -169,8 +148,7 @@ struct SceneV9 {
 }
 
 pub(in crate::format) fn decode_bin_v9(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    let scene = rkyv::from_bytes::<SceneV9, rkyv::rancor::Error>(payload).map_err(|e| SceneFormatError::Binary(e.to_string()))?;
-    if scene.schema_version != 9 { return Err(SceneFormatError::UnsupportedVersion(scene.schema_version)); }
+    let scene = super::common::from_bytes_checked!(payload, SceneV9, 9);
     Ok(SceneAsset {
         audio_startup_snapshot: None,
         schema_version: 9, name: scene.name, physics_2d: PhysicsSettings2D { gravity: scene.physics_2d.gravity },
