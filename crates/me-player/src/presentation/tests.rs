@@ -813,3 +813,30 @@ fn player_mesh_textures_survive_failed_and_successful_scene_switches() {
     assert_eq!(draw.metallic_roughness_model[3] as u32, main_layer);
     crate::end_player_session(&mut app);
 }
+
+#[test]
+fn player_drains_pending_reflection_probe_renders_and_steps_realtime_probes() {
+    use me_render::{ReflectionProbe3D, ReflectionProbeMode, ReflectionProbeRefreshMode, ReflectionProbeTimeSlicing};
+    use me_scene::PendingReflectionProbeRenders;
+
+    let mut app = crate::new_player_app(true);
+    let probe = app.world.spawn(ReflectionProbe3D {
+        mode: ReflectionProbeMode::Realtime,
+        refresh_mode: ReflectionProbeRefreshMode::ViaScripting,
+        time_slicing: ReflectionProbeTimeSlicing::NoTimeSlicing,
+        resolution: 32,
+        ..Default::default()
+    }).id();
+    app.tick_edit_only();
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let mut renderer = SceneRenderer::with_project_startup(gpu, HEADLESS_FORMAT, None);
+
+    step_realtime_reflection_probes(&mut app.world, &mut renderer);
+    assert_eq!(renderer.realtime_probe_stats().total_commits, 0);
+
+    app.world.insert_resource(PendingReflectionProbeRenders(vec![probe]));
+    step_realtime_reflection_probes(&mut app.world, &mut renderer);
+    assert!(app.world.resource::<PendingReflectionProbeRenders>().0.is_empty());
+    assert_eq!(renderer.realtime_probe_stats().total_commits, 1);
+}

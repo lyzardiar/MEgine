@@ -136,7 +136,7 @@ fn snapshot_font(root: &Path, source: &FontAssetSource, for_distribution: bool) 
         // A collection is copied whole, so its unselected faces are distributed too.
         for face_index in 0..source.summary.num_faces {
             let fs_type = if face_index == source.key.face_index { source.summary.fs_type } else {
-                FontSummary::from_bytes(relative, &source.bytes, FontImportSettings { face_index })
+                FontSummary::from_bytes(relative, &source.bytes, FontImportSettings { face_index, ..Default::default() })
                     .map_err(|error| format!("{}: {} face {face_index}: {error}", error.code(), source.path))?.fs_type
             };
             if (fs_type & 0x000f) == 0x0002 || (fs_type & 0x0200) != 0 {

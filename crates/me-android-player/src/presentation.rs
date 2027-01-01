@@ -136,6 +136,12 @@ impl Presentation {
         let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
         let frame = self.app.world.resource::<me_app::Time>().frame_count;
         let scene = self.app.world.resource::<ExtractedScene>().clone();
+        if let Some(mut pending) = self.app.world.get_resource_mut::<me_scene::PendingReflectionProbeRenders>() {
+            for entity in pending.take() {
+                self.renderer.request_reflection_probe_render(entity);
+            }
+        }
+        self.renderer.step_realtime_reflection_probes(&scene);
         let sprites = &self.sprites;
         self.render_textures.prepare(&mut self.app.world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
             |guid, path, slice_id| sprites.get(&SpriteReference { guid, path: path.into(), slice_id }).copied(), &self.render_texture_index, frame, true, None, viewport);

@@ -304,17 +304,28 @@ impl GameFrame {
         } else { ParticleDrawFrame3D::default() };
         let sprites = &self.sprites;
         let world = &mut self.app.world;
+        if let Some(mut pending) = world.get_resource_mut::<me_scene::PendingReflectionProbeRenders>() {
+            for entity in pending.take() {
+                self.renderer.request_reflection_probe_render(entity);
+            }
+        }
         #[cfg(feature = "ui")]
         world.resource_scope(|world, mut scene: me_ecs::Mut<ExtractedScene>| {
             #[cfg(feature = "vfx")]
             { scene.particle_draws_3d = particle_draws; }
+            self.renderer.step_realtime_reflection_probes(&scene);
             self.render_textures.prepare(world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
                 |guid, path, slice| sprites.get(guid, path, slice), &self.render_texture_index, frame, true, None, view.viewport);
         });
         #[cfg(all(not(feature = "ui"), feature = "vfx"))]
         { world.resource_mut::<ExtractedScene>().particle_draws_3d = particle_draws; }
         #[cfg(not(feature = "ui"))]
-        let _ = (sprites, world);
+        {
+            if let Some(scene) = world.get_resource::<ExtractedScene>() {
+                self.renderer.step_realtime_reflection_probes(scene);
+            }
+            let _ = sprites;
+        }
         publish_canvas_layout(&mut self.app, view, max_texture_side);
         Ok(())
     }

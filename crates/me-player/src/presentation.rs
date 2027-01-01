@@ -78,6 +78,17 @@ fn sync_reflection_probe(app: &App, renderer: &mut SceneRenderer, project: &Path
     if let Err(error) = renderer.set_scene_reflection_probe(scene) { tracing::warn!(%error, "Scene reflection probe unavailable"); }
 }
 
+pub(super) fn step_realtime_reflection_probes(world: &mut me_ecs::World, renderer: &mut SceneRenderer) {
+    if let Some(mut pending) = world.get_resource_mut::<me_scene::PendingReflectionProbeRenders>() {
+        for entity in pending.take() {
+            renderer.request_reflection_probe_render(entity);
+        }
+    }
+    if let Some(scene) = world.get_resource::<ExtractedScene>() {
+        renderer.step_realtime_reflection_probes(scene);
+    }
+}
+
 fn scene_revision(app: &App) -> u64 { app.world.get_resource::<me_script::SceneSwitchQueue>().map_or(0, |queue| queue.revision) }
 
 fn has_component<T: me_ecs::bevy_ecs::prelude::Component>(world: &me_ecs::World) -> bool {
@@ -595,6 +606,7 @@ impl Presentation {
             scene.particle_draws_3d = particles_3d;
             scene.tilemaps.set_animation_clock(Some(clock));
         }
+        step_realtime_reflection_probes(&mut app.world, &mut self.renderer);
         let render_textures = profile.enter_detail(Phase::PresentationRenderTextures);
         let has_rt = needs_render_textures(&mut app.world);
         if has_rt || app.world.contains_resource::<me_render::RenderTextureFrameState>() {

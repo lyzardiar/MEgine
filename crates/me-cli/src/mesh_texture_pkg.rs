@@ -4,7 +4,7 @@ use crate::{font_pack::regular_source, package_output::hash_payload_file};
 use me_asset::mesh_texture::{Index, Source};
 use me_base::AssetGuid;
 use me_project::ProjectError;
-use me_scene::SceneAsset;
+use me_scene::{MaterialMap, SceneAsset};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs,
@@ -43,8 +43,17 @@ impl MeshTexturePack {
         let mut decals = BTreeSet::new();
         for (scene_path, scene) in scenes {
             for row in &scene.entities {
-                if let Some(decal) = &row.decal_projector && !decal.albedo_path.trim().is_empty() {
-                    decals.insert(decal.albedo_path.trim());
+                if let Some(decal) = &row.decal_projector {
+                    for (map, raw) in [
+                        (MaterialMap::Base, decal.albedo_path.as_str()),
+                        (MaterialMap::Normal, decal.normal_path.as_str()),
+                        (MaterialMap::Orm, decal.orm_path.as_str()),
+                    ] {
+                        let path = raw.trim();
+                        if !path.is_empty() {
+                            decals.insert((map, path));
+                        }
+                    }
                 }
                 let Some(refs) = &row.mesh_textures else { continue };
                 for (channel, reference) in [
@@ -85,7 +94,7 @@ impl MeshTexturePack {
                 }
             }
         }
-        for path in decals {
+        for (map, path) in decals {
             if pack.0.contains_key(path) { continue; }
             let result = index.get_or_insert_with(|| Index::scan(root)).as_ref().map_err(Clone::clone)
                 .and_then(|db| db.resolve(None, path))
@@ -98,7 +107,14 @@ impl MeshTexturePack {
                     }
                     Ok(())
                 });
-            if let Err(error) = result { tracing::warn!("Decal albedo '{path}': {error}"); }
+            if let Err(error) = result {
+                let label = match map {
+                    MaterialMap::Normal => "normal",
+                    MaterialMap::Orm => "orm",
+                    _ => "albedo",
+                };
+                tracing::warn!("Decal {label} '{path}': {error}");
+            }
         }
         Ok(pack)
     }
@@ -156,4 +172,75 @@ pub(crate) fn is_map(path: &Path) -> bool {
             .iter()
             .any(|ext| suffix.eq_ignore_ascii_case(ext))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_asset::{AssetMeta, ImporterKind};
+
+    #[test]
+    fn decal_collects_and_stages_albedo_normal_and_orm_textures() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/phase2b2/mesh-texture-pkg");
+        fs::create_dir_all(&base).unwrap();
+        let work = me_project::StagingDir::new(&base.canonicalize().unwrap()).unwrap();
+        let root = work.path().join("source");
+        fs::create_dir_all(root.join("assets")).unwrap();
+
+        let albedo = "assets/decal_albedo.png";
+        let normal = "assets/decal_normal.png";
+        let orm = "assets/decal_orm.png";
+        for (path, color, kind) in [
+            (albedo, [200, 120, 80, 255], ImporterKind::TextureColor),
+            (normal, [128, 128, 255, 255], ImporterKind::TextureNormal),
+            (orm, [255, 180, 20, 255], ImporterKind::TextureColor),
+        ] {
+            image::RgbaImage::from_pixel(4, 4, image::Rgba(color)).save(root.join(path)).unwrap();
+            AssetMeta::for_path(path, kind).write(&root.join(path)).unwrap();
+        }
+
+        let mut world = me_ecs::World::new();
+        world.spawn((
+            me_ecs::SceneRecordId(1),
+            me_scene::SceneName("DecalAllChannels".into()),
+            me_ecs::LocalTransform::default(),
+            me_render::DecalProjector {
+                albedo_path: albedo.into(),
+                normal_path: normal.into(),
+                orm_path: orm.into(),
+                ..Default::default()
+            },
+        ));
+        world.spawn((
+            me_ecs::SceneRecordId(2),
+            me_scene::SceneName("DecalMissingChannels".into()),
+            me_ecs::LocalTransform::default(),
+            me_render::DecalProjector {
+                albedo_path: "assets/missing_albedo.png".into(),
+                normal_path: "assets/missing_normal.png".into(),
+                orm_path: "assets/missing_orm.png".into(),
+                ..Default::default()
+            },
+        ));
+        let scene = me_scene::capture_scene_document(&mut world, "Decals");
+
+        let pack = MeshTexturePack::collect(&root, [(Path::new("assets/Main.mscene.ron"), &scene)]).unwrap();
+        let stage = work.path().join("stage");
+        let hashes = pack.stage(&root, &stage).unwrap();
+
+        let mut expected = vec![
+            albedo.to_owned(),
+            format!("{albedo}.meta"),
+            normal.to_owned(),
+            format!("{normal}.meta"),
+            orm.to_owned(),
+            format!("{orm}.meta"),
+        ];
+        expected.sort();
+        let actual: Vec<_> = hashes.keys().cloned().collect();
+        assert_eq!(actual, expected);
+        for rel in expected {
+            assert_eq!(fs::read(stage.join(&rel)).unwrap(), fs::read(root.join(&rel)).unwrap());
+        }
+    }
 }
