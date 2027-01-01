@@ -136,3 +136,31 @@ fn linked_material_directory_cannot_redirect_publication() {
     assert!(publish(&state, "Material", "()").is_err());
     assert!(!other.assets_root.join("Material.mat.ron").exists());
 }
+
+#[test]
+fn material_ron_preserves_advanced_pbr_roundtrip() {
+    let mut state = project();
+    let mut app = crate::build_editor_app(true);
+    let adv = me_render::AdvancedPbr3D {
+        clearcoat: 0.9,
+        clearcoat_roughness: 0.08,
+        clearcoat_normal_tex: 0,
+        subsurface_color: [0.8, 0.25, 0.15],
+        subsurface_strength: 0.55,
+        subsurface_wrap: 0.65,
+        subsurface_thickness: 1.4,
+        anisotropy: 0.4,
+        anisotropy_rotation: 0.75,
+    };
+    let src = app.world.spawn((LocalTransform::IDENTITY, SceneName("Coat".into()), MeshRenderer::default(), adv)).id();
+    state.select_entity(Some(src), &app);
+    let saved = state.export_material(&app).unwrap();
+    let text = fs::read_to_string(&saved).unwrap();
+    let decoded = roundtrip_for_test(&text).unwrap();
+    assert_eq!(decoded, adv);
+
+    let dst = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default())).id();
+    state.select_entity(Some(dst), &app);
+    state.open_asset(&saved, &mut app, None);
+    assert_eq!(app.world.get::<me_render::AdvancedPbr3D>(dst), Some(&adv));
+}

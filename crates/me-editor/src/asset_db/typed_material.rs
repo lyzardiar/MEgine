@@ -18,6 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod editor;
 mod legacy;
 
 const MAX_BYTES: u64 = 64 * 1024;
@@ -92,23 +93,8 @@ pub(crate) fn parse(text: &str) -> Result<MaterialAsset, String> {
         ));
     }
     if let Some(path) = &asset.surface_shader { me_asset::surface_shader::validate_reference(None, path)?; }
-    if [
-        asset.base_color_texture,
-        asset.normal_texture,
-        asset.metallic_roughness_texture,
-        asset.emissive_texture,
-    ]
-    .iter()
-    .any(Option::is_some)
-    {
-        return Err(
-            "GUID texture maps cannot be stored as typed Mesh Renderer material references.".into(),
-        );
-    }
-    if asset.occlusion_strength != 1.0 {
-        return Err(
-            "The Mesh Renderer requires Occlusion Strength 1 for this material format.".into(),
-        );
+    if !asset.occlusion_strength.is_finite() || !(0.0..=1.0).contains(&asset.occlusion_strength) {
+        return Err("Occlusion strength must be finite and within 0..=1.".into());
     }
     if !asset
         .base_color
@@ -229,7 +215,7 @@ fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Ent
             .copied()
             .ok_or("The target has no Mesh Renderer.")?;
         let (text, stamp) = read_text(state, path)?;
-        let (next, shader) = if let Some(command) = explicit {
+        let (next, shader, adv) = if let Some(command) = explicit {
             let digest = blake3::hash(text.as_bytes());
             let confirmed = state.material_asset_inspection.borrow().as_ref().is_some_and(|displayed| {
                 displayed.matches(state, path) && matches!(displayed.scope,
@@ -240,26 +226,45 @@ fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Ent
             }
             let factors = legacy::inspect(&text)?;
             if !factors.mapped()? { return Err("Source texture slots changed.".into()); }
-            (factors.merge(current)?, None)
+            (factors.merge(current)?, None, None)
         } else if legacy {
-            (legacy::parse(&text)?.merge(current)?, None)
+            (legacy::parse(&text)?.merge(current)?, None, None)
         } else {
             let asset = parse(&text)?;
             let shader = asset.surface_shader.as_deref().map(|path| crate::inspector_actions::material::resolve_surface_shader(state, path)).transpose()?;
-            (material(&asset, current), shader)
+            let adv = me_render::AdvancedPbr3D {
+                clearcoat: asset.clearcoat,
+                clearcoat_roughness: asset.clearcoat_roughness,
+                clearcoat_normal_tex: 0,
+                subsurface_color: asset.subsurface_color,
+                subsurface_strength: asset.subsurface_strength,
+                subsurface_wrap: asset.subsurface_wrap,
+                subsurface_thickness: asset.subsurface_thickness,
+                anisotropy: asset.anisotropy,
+                anisotropy_rotation: asset.anisotropy_rotation,
+            }.sanitized();
+            let adv = (adv != me_render::AdvancedPbr3D::default()).then_some(adv);
+            (material(&asset, current), shader, adv)
         };
-        Ok::<_, String>((entity, next, shader))
+        Ok::<_, String>((entity, next, shader, adv))
     })();
     if explicit.is_some() && result.is_err() { state.material_asset_inspection.take(); }
     match result {
-        Ok((entity, material, shader)) => {
+        Ok((entity, material, shader, adv)) => {
             let op = SceneOp::SetMeshMaterial {
                 entity_bits: entity.to_bits(),
                 material: Box::new(material),
                 textures: app.world.get::<me_scene::MeshTextureRefs>(entity).cloned(),
             };
             let mut ops = vec![op];
-            if !legacy { ops.push(crate::canvas_ops::edit_op(entity, me_scene::CanvasComponentEdit::MeshSurfaceShader(shader))); }
+            if !legacy {
+                ops.push(crate::canvas_ops::edit_op(entity, me_scene::CanvasComponentEdit::MeshSurfaceShader(shader)));
+                if let Some(pbr) = adv {
+                    ops.push(SceneOp::SetAdvancedPbr3D { entity_bits: entity.to_bits(), pbr: Some(Box::new(pbr)) });
+                } else if app.world.get::<me_render::AdvancedPbr3D>(entity).is_some() {
+                    ops.push(SceneOp::SetAdvancedPbr3D { entity_bits: entity.to_bits(), pbr: None });
+                }
+            }
             let _ = state.commit_tx(
                 app,
                 TransactionBatch {
@@ -287,6 +292,9 @@ fn factors_id(path: &Path, target: Entity, digest: blake3::Hash) -> String {
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if editor::command(name, state, app) {
+        return true;
+    }
     let explicit = name.starts_with(FACTORS_ONLY);
     if !explicit && !name.starts_with(APPLY) {
         return false;
@@ -345,6 +353,9 @@ pub(crate) fn build(
     width: f32,
     height: f32,
 ) -> UiNodeId {
+    if !legacy::supports(path) {
+        return editor::build_mmat_ron(tree, app, state, path, width, height);
+    }
     let panel = tree.spawn(
         "InspectorBody",
         WidgetKind::Panel,

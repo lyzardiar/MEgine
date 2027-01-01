@@ -252,6 +252,7 @@ pub(super) fn handle_click(doc: &mut Document, name: &str, canvas: Option<UiRect
             _ => None,
         };
         if let Some((guid, path)) = target { bind_subgraph_from_disk(doc, guid, &path); }
+        doc.queue();
         return true;
     }
     if !commit_text(doc) { return true; }

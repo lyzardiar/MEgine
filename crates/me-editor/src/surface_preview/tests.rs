@@ -25,8 +25,8 @@ fn preview_validates_the_explicit_uv_fragment_contract() {
     assert!(validate(&function).is_err());
     let array = GOOD.replace("return", "let large = array(0.0, 0.5); return");
     assert!(validate(&array).is_err());
-    let oversized = format!("//{}\n{GOOD}", "x".repeat(MAX_BYTES as usize));
-    assert!(validate(&oversized).unwrap_err().contains("16 KiB"));
+    let oversized = format!("//{}\n{GOOD}", "x".repeat(me_asset::surface_shader::MAX_BYTES));
+    assert!(validate(&oversized).unwrap_err().contains("256 KiB"));
 }
 
 pub(super) fn stage() -> me_project::StagingDir {

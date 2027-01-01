@@ -193,8 +193,9 @@ pub(crate) fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -
         .or(instance);
     let glb_focus = crate::inspector_skinned_3d::preview_model(state);
     let material = crate::inspector_skinned_3d::preview_mode(state) == PreviewMode::Material;
+    let prim_id = if material { state.preview_primitive } else { 1 };
     let meta = if material {
-        resolve_mesh_meta(state, 1)
+        resolve_mesh_meta(state, prim_id).or_else(|| resolve_mesh_meta(state, 1))
     } else if let Some(path) = glb_focus {
         crate::inspector_skinned_3d::metadata(state, path)
     } else {
@@ -210,19 +211,75 @@ pub(crate) fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -
         else { state.inspected_entity().and_then(|e| crate::inspector_skinned_3d::instance_palette(app, state, e, &meta)) };
     let posed = meta.skin_bounds.as_ref().and_then(|bounds| bounds.transformed(me_base::Mat4::IDENTITY, palette?));
     let (center, size) = posed.unwrap_or_else(|| (Vec3::from_array(meta.local_center()), Vec3::from_array(meta.local_size())));
-    let sphere = material || (meta.is_builtin && mesh_id == 1);
-    let mut scene = ExtractedScene::interactive_preview(
-        mesh_id,
-        if glb_focus.is_some() { crate::inspector_skinned_3d::material_preview(state).or_else(|| crate::inspector_skinned_3d::preview_material(state, mesh_id)) } else { mr },
-        state.preview_yaw,
-        state.preview_pitch,
-        state.preview_zoom,
-        if sphere { meta.sphere_radius } else { size.length() * 0.5 },
-        center,
-        state.preview_debug,
-        aspect,
-    );
+    let sphere = (material && mesh_id == 1) || (meta.is_builtin && mesh_id == 1);
+    let effective_mr = if glb_focus.is_some() {
+        crate::inspector_skinned_3d::material_preview(state).or_else(|| crate::inspector_skinned_3d::preview_material(state, mesh_id))
+    } else { mr };
+    let mut scene = if material {
+        let mut s = ExtractedScene::material_preview_with_options(
+            effective_mr,
+            me_render::MaterialPreviewOptions {
+                mesh_id,
+                light_preset: state.preview_light_preset,
+                light_yaw: state.preview_light_yaw,
+                light_pitch: state.preview_light_pitch,
+                debug_mode: state.preview_debug,
+                ibl_intensity: 0.85,
+            },
+            aspect,
+        );
+        let radius = if sphere { meta.sphere_radius } else { size.length() * 0.5 };
+        let norm_scale = 0.58 * aspect.clamp(0.25, 1.0) / radius.max(0.05);
+        s.draws[0].model = me_base::Mat4::from_scale(Vec3::splat(norm_scale))
+            * me_base::Mat4::from_rotation_x(state.preview_pitch)
+            * me_base::Mat4::from_rotation_y(state.preview_yaw)
+            * me_base::Mat4::from_translation(-center);
+        let dist = (2.25 * state.preview_zoom).clamp(0.9, 8.0);
+        let eye = Vec3::new(0.0, 0.16, dist);
+        s.camera.position = eye;
+        s.camera.view = glam::camera::rh::view::look_at_mat4(eye, Vec3::ZERO, Vec3::Y);
+        s
+    } else {
+        ExtractedScene::interactive_preview(
+            mesh_id,
+            effective_mr,
+            state.preview_yaw,
+            state.preview_pitch,
+            state.preview_zoom,
+            if sphere { meta.sphere_radius } else { size.length() * 0.5 },
+            center,
+            state.preview_debug,
+            aspect,
+        )
+    };
     if !sphere { scene.fit_preview_bounds(size); }
+    if let Some(entity) = state.inspected_entity() {
+        let compiled_shader = if app.world.get::<me_scene::MeshSurfaceShaderRef>(entity).is_some() {
+            crate::mesh_inspector::shader_props::resolve_program(app, state, entity)
+        } else {
+            None
+        };
+        if let Some(adv) = app.world.get::<me_render::AdvancedPbr3D>(entity) && let Some(draw) = scene.draws.first_mut() {
+            let (cc, sc, sp) = adv.to_gpu_vecs();
+            draw.clearcoat_aniso = cc;
+            draw.subsurface_color = sc;
+            draw.subsurface_params = sp;
+        }
+        if let Some(mpb) = app.world.get::<me_render::MaterialPropertyBlock>(entity) && let Some(draw) = scene.draws.first_mut() {
+            mpb.apply_to_draw(draw);
+            if let Some(prog) = compiled_shader.as_ref() {
+                draw.custom_params = mpb.pack_custom_params(prog.default_custom_params(), prog.property_layout());
+            }
+        }
+        if let Some(prog) = compiled_shader && scene.draws.first().is_some_and(|d| d.entity == Entity::PLACEHOLDER) {
+            if let Some(mpb) = app.world.get::<me_render::MaterialPropertyBlock>(entity) {
+                scene.property_blocks.insert(Entity::PLACEHOLDER, std::sync::Arc::new(mpb.clone()));
+            }
+            let mut map = std::collections::HashMap::new();
+            map.insert(Entity::PLACEHOLDER, prog);
+            scene.surface_shaders = Some(std::sync::Arc::new(map));
+        }
+    }
     if meta.vertex_count == 0 {
         scene.draws.clear();
     } else if glb_focus.is_some() && !material {

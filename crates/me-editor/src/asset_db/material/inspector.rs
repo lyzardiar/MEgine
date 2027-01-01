@@ -33,7 +33,27 @@ pub(crate) fn build(tree: &mut me_ui::UiTree, app: &App, state: &EditorState, pa
     if let Some(draft) = draft {
         if let Some(error) = &draft.error { property_message(tree, sec, "MaterialAssetError", error, pk::ERR); }
         if legacy(path) { property_message(tree, sec, "MaterialLegacy", "Legacy material. Save As creates a project material.", pk::MUTED); }
+        crate::asset_db::typed_material::editor::preset_strip(tree, state, sec, "MatAssetPreset_", w);
         material_properties(tree, state, sec, &draft.preview(), Some(&draft.data.maps));
+        let sr = crate::insp_widgets::prop_row(tree, sec, "SurfaceShaderRow", "Custom Surface Shader");
+        let sv = draft.data.surface_shader.as_deref().filter(|s| !s.is_empty()).unwrap_or("None");
+        let sf = crate::insp_widgets::picker_field(tree, state, "SurfaceShaderPickBtn", Some((ic::FILE_CODE_2, pk::IC_MESH)), sv, state.open_menu == crate::state::OpenMenu::SurfaceShaderPick);
+        tree.add_child(sr, sf);
+        let adv_open = !state.canvas_fields_folded.contains("MatAssetAdvPbr");
+        if crate::insp_widgets::section_fold(tree, state, sec, "MatAssetAdvPbr", "Advanced PBR", adv_open) {
+            let pbr = draft.data.advanced.unwrap_or_default();
+            for (id, label, val, min, max) in [
+                ("Slider_MatAssetAdv_Clearcoat", "Clearcoat", pbr.clearcoat, 0.0, 1.0),
+                ("Slider_MatAssetAdv_ClearcoatRoughness", "Coat Roughness", pbr.clearcoat_roughness, 0.04, 1.0),
+                ("Slider_MatAssetAdv_Anisotropy", "Anisotropy", pbr.anisotropy, -1.0, 1.0),
+                ("Slider_MatAssetAdv_AnisotropyRotation", "Aniso Rotation", pbr.anisotropy_rotation, 0.0, std::f32::consts::TAU),
+                ("Slider_MatAssetAdv_SssStrength", "SSS Strength", pbr.subsurface_strength, 0.0, 1.0),
+                ("Slider_MatAssetAdv_SssWrap", "SSS Wrap", pbr.subsurface_wrap, 0.0, 1.0),
+                ("Slider_MatAssetAdv_SssThickness", "SSS Thickness", pbr.subsurface_thickness, 0.05, 10.0),
+            ] {
+                crate::insp_widgets::slider_row(tree, sec, id, label, val, min, max);
+            }
+        }
     } else if let Some(Err(error)) = state.material_assets.entries.get(path) {
         property_message(tree, sec, "MaterialAssetError", &format!("Cannot read material. {error}"), pk::ERR);
     }
@@ -68,6 +88,8 @@ struct Data {
     mesh: MeshRenderer,
     maps: MaterialMaps,
     preserve: [bool; 4],
+    advanced: Option<me_render::AdvancedPbr3D>,
+    surface_shader: Option<String>,
 }
 
 impl Data {
@@ -78,11 +100,18 @@ impl Data {
                 maps.set_map(map, Some(TextureReference { path: path.clone(), guid: *guid }));
             }
         }
-        Self { mesh: mat.parameters(MeshRenderer::default()), maps, preserve: mat.maps().map(|slot| matches!(slot, TextureSlot::Preserve)) }
+        Self {
+            mesh: mat.parameters(MeshRenderer::default()),
+            maps,
+            preserve: mat.maps().map(|slot| matches!(slot, TextureSlot::Preserve)),
+            advanced: mat.authored_advanced(),
+            surface_shader: mat.surface_shader.clone(),
+        }
     }
 
     fn asset(&self, state: &EditorState) -> MaterialRonAsset {
-        let mut mat = MaterialRonAsset::capture(state, &self.mesh, Some(&self.maps));
+        let mut mat = MaterialRonAsset::capture(state, &self.mesh, Some(&self.maps), self.advanced.as_ref());
+        mat.surface_shader = self.surface_shader.clone();
         for (keep, slot) in self.preserve.into_iter().zip([&mut mat.base_map, &mut mat.normal_map, &mut mat.orm_map, &mut mat.emission_map]) {
             if keep { *slot = TextureSlot::Preserve; }
         }
@@ -300,6 +329,35 @@ pub(crate) fn edit_mesh(state: &mut EditorState, change: impl FnOnce(&mut MeshRe
     edit(state, |data| change(&mut data.mesh));
 }
 
+pub(crate) fn surface_shader(state: &EditorState) -> Option<&str> {
+    draft(state)?.data.surface_shader.as_deref()
+}
+
+pub(crate) fn set_surface_shader(state: &mut EditorState, shader: Option<String>) {
+    edit(state, |data| data.surface_shader = shader);
+}
+
+pub(crate) fn slider(id: &str, t: f32, state: &mut EditorState) -> bool {
+    if !id.starts_with("Slider_MatAssetAdv_") || !t.is_finite() { return false; }
+    let u = t.clamp(0.0, 1.0);
+    edit(state, |data| {
+        let mut pbr = data.advanced.unwrap_or_default();
+        match id {
+            "Slider_MatAssetAdv_Clearcoat" => pbr.clearcoat = u,
+            "Slider_MatAssetAdv_ClearcoatRoughness" => pbr.clearcoat_roughness = 0.04 + u * 0.96,
+            "Slider_MatAssetAdv_Anisotropy" => pbr.anisotropy = -1.0 + u * 2.0,
+            "Slider_MatAssetAdv_AnisotropyRotation" => pbr.anisotropy_rotation = u * std::f32::consts::TAU,
+            "Slider_MatAssetAdv_SssStrength" => pbr.subsurface_strength = u,
+            "Slider_MatAssetAdv_SssWrap" => pbr.subsurface_wrap = u,
+            "Slider_MatAssetAdv_SssThickness" => pbr.subsurface_thickness = 0.05 + u * 9.95,
+            _ => {}
+        }
+        let s = pbr.sanitized();
+        data.advanced = (s != me_render::AdvancedPbr3D::default()).then_some(s);
+    });
+    true
+}
+
 pub(crate) fn set_map(state: &mut EditorState, map: MaterialMap, reference: Option<TextureReference>) {
     edit(state, |data| {
         data.maps.set_map(map, reference);
@@ -430,7 +488,26 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, name: &str, render
         }
         "MatTransparentToggle" => { edit_mesh(state, |mesh| mesh.transparent = !mesh.transparent); return true; }
         "MatDoubleSidedToggle" => { edit_mesh(state, |mesh| mesh.double_sided = !mesh.double_sided); return true; }
+        "MatAssetAdvPbr" => {
+            if !state.canvas_fields_folded.remove("MatAssetAdvPbr") { state.canvas_fields_folded.insert("MatAssetAdvPbr"); }
+            return true;
+        }
         _ => {
+            if let Some(preset) = crate::asset_db::typed_material::editor::preset_from_id(name, "MatAssetPreset_") {
+                edit(state, |data| data.advanced = crate::asset_db::typed_material::editor::apply_preset_to_mesh(preset, &mut data.mesh));
+                return true;
+            }
+            if let Some(key) = name.strip_prefix("SurfaceShaderAsset_") {
+                let shader = if key == "None" {
+                    None
+                } else {
+                    let Some(asset) = key.parse::<usize>().ok().and_then(|i| state.asset_index.get(i))
+                        .filter(|a| !a.is_dir && a.ext.eq_ignore_ascii_case("wgsl")) else { return true };
+                    Some(state.rel_path(&asset.path))
+                };
+                set_surface_shader(state, shader);
+                return true;
+            }
             if let Some(id) = name.strip_prefix("Shader_").and_then(|n| n.parse().ok()).filter(|&id| me_asset::ShadingModel::is_valid_id(id)) {
                 edit_mesh(state, |mesh| mesh.shading_model = id);
                 return true;

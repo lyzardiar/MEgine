@@ -272,3 +272,64 @@ fn mesh_group_headers_toggle_real_controls_and_bulk_fold_keeps_subgroups() {
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), undo);
     assert!(!state.scene_dirty);
 }
+
+#[test]
+fn material_inspector_alpha_bar_presets_preview_modes_and_blackboard_mpb() {
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    let entity = app.world.spawn((
+        me_ecs::LocalTransform::IDENTITY,
+        WorldTransform::IDENTITY,
+        MeshRenderer { base_color: [0.8, 0.4, 0.2, 0.5], ..Default::default() },
+    )).id();
+    state.select_entity(Some(entity), &app);
+    state.fold_material = false;
+    state.show_material_preview = true;
+    assert!(handle_unity_command("PreviewMode_Mat", &mut state, &mut app, None));
+
+    let mut tree = UiTree::new();
+    let root = crate::inspector_panel::build_inspector(&mut tree, &app, &state, 340.0, 900.0);
+    tree.set_root(root);
+    tree.compute_layout(340.0, 900.0);
+    assert!(tree.iter().any(|(_, n)| n.name == "OpenColor_Base::alpha"));
+
+    // Verify all 5 primitives & 4 light presets cycle cleanly and match builtin_mesh_metadata.
+    assert_eq!(state.preview_primitive, 1);
+    let mut seen_prims = vec![state.preview_primitive];
+    for _ in 0..4 {
+        assert!(handle_unity_command("PrevPrimBtn", &mut state, &mut app, None));
+        seen_prims.push(state.preview_primitive);
+    }
+    assert_eq!(seen_prims, [1, 0, 2, 4, 3]);
+    assert!(handle_unity_command("PrevLightBtn", &mut state, &mut app, None));
+    assert_eq!(state.preview_light_preset, me_render::PreviewLightPreset::Outdoor);
+    for (id, mode) in [
+        ("PrevShade_Rough", DebugViewMode::Roughness),
+        ("PrevShade_Metal", DebugViewMode::Metallic),
+        ("PrevShade_AO", DebugViewMode::AmbientOcclusion),
+        ("PrevShade_Emis", DebugViewMode::Emission),
+    ] {
+        assert!(handle_unity_command(id, &mut state, &mut app, None));
+        assert_eq!(state.preview_debug, mode);
+    }
+    assert!(handle_unity_command("MatPreset_CarPaint", &mut state, &mut app, None));
+    assert_eq!(app.world.get::<me_render::AdvancedPbr3D>(entity).unwrap().clearcoat, 1.0);
+    assert!((app.world.get::<MeshRenderer>(entity).unwrap().metallic - 0.85).abs() < 1e-4);
+
+    // Verify Blackboard property reflection updates MaterialPropertyBlock O(1).
+    let mut graph = me_asset::surface_shader::graph::Graph::default();
+    graph.properties.push(me_asset::surface_shader::GraphProperty {
+        name: "Glow".into(),
+        display_name: "Glow".into(),
+        group: "FX".into(),
+        tooltip: "Glow amount".into(),
+        exposed: true,
+        kind: me_asset::surface_shader::GraphPropertyKind::Range { value: 0.25, min: 0.0, max: 2.0, power: 1.0 },
+    });
+    let prog = std::sync::Arc::new(me_asset::surface_shader::graph::compile_graph(&graph).unwrap().program);
+    app.world.resource_mut::<me_render::ExtractedScene>().surface_shaders =
+        Some(std::sync::Arc::new([(entity, prog)].into_iter().collect()));
+    assert!(crate::mesh_inspector::shader_props::slider("Slider_ShdProp_Glow", 0.5, &mut state, &mut app));
+    let mpb = app.world.get::<me_render::MaterialPropertyBlock>(entity).unwrap();
+    assert!(!mpb.is_empty());
+}

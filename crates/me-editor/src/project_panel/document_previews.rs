@@ -77,7 +77,7 @@ pub(super) fn decode_indexed(
             return sprite_atlas::decode(&mut assets, relative, edge.min(MAX_EDGE), &cancelled);
         }
         if super::material_previews::supports(path) {
-            return super::material_previews::decode_mapped(&mut assets, path, edge, &cancelled);
+            return super::material_previews::decode_mapped_cached(Some(project), &mut assets, path, edge, &cancelled);
         }
         let format = format(path)?;
         if format == Format::ClipRon {

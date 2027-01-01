@@ -1,22 +1,42 @@
-//! Full-window editor for the typed graph embedded in a project surface shader.
+//! Full-window editor for the typed v4 graph embedded in a project surface shader.
 use crate::{code_editor::ShaderSource, state::{EditorState, FocusedInput, WindowAction}};
-use me_asset::surface_shader::graph::{
-    Channel, CompiledGraph, CustomPort, Graph, Kind, Link, MAX_CUSTOM_EXPR_BYTES, MAX_CUSTOM_NAME_BYTES,
-    MAX_NODES, Node, Port, SUBGRAPH_SCHEMA_VERSION, Slot, SubGraphAsset, SubGraphResolver,
-    compile_graph_with, compile_subgraph_preview_with, read_graph, read_graph_with,
+use me_asset::surface_shader::{
+    CompileStats, GraphDiagnostic,
+    graph::{
+        Channel, CompiledGraph, CustomPort, Graph, Kind, Link, MAX_CUSTOM_EXPR_BYTES,
+        MAX_CUSTOM_NAME_BYTES, MAX_NODES, Node, Port, SUBGRAPH_SCHEMA_VERSION, Slot,
+        SubGraphAsset, SubGraphResolver, compile_graph_detailed, compile_subgraph_preview_with,
+        read_graph_with,
+    },
 };
+#[cfg(test)]
+use me_asset::surface_shader::graph::read_graph;
 use me_base::AssetGuid;
 use me_ui::{UiRect, UiTree, WidgetKind};
-use std::{borrow::Cow, cell::Cell, path::{Path, PathBuf}, time::Instant};
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
 
+pub(crate) mod bezier;
+pub(crate) mod blackboard_ui;
+mod doc_io;
 pub(crate) mod ext_input;
 pub(crate) mod ext_ui;
 pub(crate) mod input;
+pub(crate) mod layout_ops;
 mod preview;
 mod render_state_ui;
+pub(crate) mod search_menu;
 mod view;
+pub(crate) mod wgsl_drawer;
+use doc_io::{action, is_layout_only_diff, navigate_back, open_subgraph_drilldown};
 
-use preview::{LastGood, PreviewMode};
+use preview::{LastGood, PreviewChannel, PreviewMode, PreviewShape};
 pub(super) use preview::Preview;
 pub(crate) use preview::preview_state;
 #[cfg(test)]
@@ -24,7 +44,11 @@ mod ext_regression_tests;
 #[cfg(test)]
 mod ext_tests;
 #[cfg(test)]
+mod preview_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod v4_tests;
 
 const ADD: [Kind; 23] = [
     Kind::Uv, Kind::U, Kind::V, Kind::Float(0.5), Kind::Color([0.8, 0.3, 0.15]), Kind::Rgb,
@@ -35,7 +59,7 @@ const ADD: [Kind; 23] = [
 const ADD_CUSTOM_INDEX: usize = 23;
 const ADD_SUBGRAPH_INDEX: usize = 24;
 const SLOTS: [Slot; 4] = [Slot::Albedo, Slot::Normal, Slot::Orm, Slot::Emissive];
-const CHANNELS: [Channel; 3] = [Channel::R, Channel::G, Channel::B];
+const CHANNELS: [Channel; 4] = [Channel::R, Channel::G, Channel::B, Channel::A];
 const HISTORY: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,10 +123,13 @@ pub(super) struct TextField {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Confirm { Close, Reload, Quit }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Drag {
     Wire { from: u32, cursor: [f32; 2] },
-    Move { id: u32, origin: [f32; 2], start: [f32; 2] },
+    Move { primary: u32, origins: Vec<(u32, [f32; 2])>, start: [f32; 2] },
+    GroupMove { group_id: u32, group_origin: [f32; 2], members: Vec<(u32, [f32; 2])>, start: [f32; 2] },
+    NoteMove { note_id: u32, origin: [f32; 2], start: [f32; 2] },
+    OrbitPreview { origin: [f32; 2], start: [f32; 2] },
     Pan { origin: [f32; 2], start: [f32; 2] },
     Value { axis: usize, initial: f32, start: f32 },
 }
@@ -117,10 +144,21 @@ pub(super) struct Document {
     graph: Graph,
     subgraph: Option<SubGraphMeta>,
     saved: Snapshot,
+    cached_index: Option<(u64, Arc<me_asset::surface_shader::Index>)>,
+    asset_revision: u64,
     available_subgraphs: Vec<(Option<AssetGuid>, String)>,
     subgraph_pick_page: usize,
     depth_write_override: bool,
     selection: Option<u32>,
+    selected_nodes: HashSet<u32>,
+    snap_to_grid: bool,
+    show_blackboard: bool,
+    show_wgsl: bool,
+    wgsl_scroll: usize,
+    search_menu: Option<search_menu::SearchMenu>,
+    clipboard: Option<layout_ops::SubgraphClipboard>,
+    nav_stack: Vec<PathBuf>,
+    last_click: Option<(Instant, u32)>,
     pan: [f32; 2],
     zoom: f32,
     canvas: Cell<Option<UiRect>>,
@@ -132,8 +170,18 @@ pub(super) struct Document {
     confirm: Option<Confirm>,
     notice: String,
     error: Option<String>,
+    diagnostic: Option<GraphDiagnostic>,
+    last_stats: Option<CompileStats>,
+    last_wgsl: String,
+    last_pipeline_key: Option<[u8; 32]>,
+    pub(super) pipeline_rebuilds: usize,
+    pub(super) param_hot_updates: usize,
+    pub(super) compile_count: usize,
     pending: bool,
     mode: PreviewMode,
+    channel: PreviewChannel,
+    shape: PreviewShape,
+    orbit: [f32; 2],
     seconds: f32,
     playing_since: Option<Instant>,
     last: Option<LastGood>,
@@ -143,13 +191,13 @@ pub(super) struct Document {
 impl Document {
     fn load(state: &EditorState, path: &Path) -> Result<Self, String> {
         let source = ShaderSource::load(state, path)?;
+        let scanned = me_asset::surface_shader::Index::scan(&state.project_root).ok().map(Arc::new);
         let (graph, subgraph) = if super::is_subgraph_path(path) {
             let asset = SubGraphAsset::from_ron(source.text())?;
             let meta = SubGraphMeta { name: asset.name.clone(), inputs: asset.inputs.clone(), output: asset.output };
             (asset.to_graph(), Some(meta))
         } else {
-            let index = me_asset::surface_shader::Index::scan(&state.project_root).ok();
-            let resolver = index.as_ref().map(|i| i as &dyn SubGraphResolver);
+            let resolver = scanned.as_deref().map(|i| i as &dyn SubGraphResolver);
             let parsed = match read_graph_with(source.text(), resolver) {
                 Ok(graph) => graph,
                 Err(err) if resolver.is_some()
@@ -162,15 +210,26 @@ impl Document {
             (parsed.ok_or("This shader has no Material Graph. Use Edit WGSL to edit the source.")?, None)
         };
         let selection = graph.nodes.iter().find(|node| matches!(node.kind, Kind::Color(_) | Kind::Float(_))).map(|node| node.id);
+        let mut selected_nodes = HashSet::new();
+        if let Some(id) = selection { selected_nodes.insert(id); }
         let depth_write_override = render_state_ui::inferred_depth_override(&graph.render_state);
         let saved = Snapshot { graph: graph.clone(), subgraph: subgraph.clone() };
+        let rev = state.asset_index_revision;
+        let cached_index = scanned.map(|idx| (rev, idx));
         let mut doc = Self {
             path: path.to_owned(), project: state.project_root.clone(), mount: state.assets_root.clone(),
-            source, saved, subgraph, available_subgraphs: Vec::new(), subgraph_pick_page: 0, depth_write_override, graph, selection, pan: [0.0; 2], zoom: 1.0, canvas: Cell::new(None),
-            undo: Vec::new(), redo: Vec::new(), drag: None, number: None, text_field: None, confirm: None, notice: String::new(),
-            error: None, pending: true, mode: PreviewMode::Uv, seconds: 0.0, playing_since: None, last: None, preview_error: None,
+            source, saved, subgraph, cached_index, asset_revision: rev,
+            available_subgraphs: Vec::new(), subgraph_pick_page: 0, depth_write_override,
+            graph, selection, selected_nodes, snap_to_grid: false, show_blackboard: false, show_wgsl: false,
+            wgsl_scroll: 0, search_menu: None, clipboard: None, nav_stack: Vec::new(), last_click: None,
+            pan: [0.0; 2], zoom: 1.0, canvas: Cell::new(None),
+            undo: Vec::new(), redo: Vec::new(), drag: None, number: None, text_field: None, confirm: None,
+            notice: String::new(), error: None, diagnostic: None, last_stats: None, last_wgsl: String::new(),
+            last_pipeline_key: None, pipeline_rebuilds: 0, param_hot_updates: 0, compile_count: 0,
+            pending: true, mode: PreviewMode::Uv, channel: PreviewChannel::Uv, shape: PreviewShape::Sphere,
+            orbit: [0.35, 0.25], seconds: 0.0, playing_since: None, last: None, preview_error: None,
         };
-        doc.refresh_available_subgraphs();
+        doc.refresh_available_subgraphs_from_cache();
         Ok(doc)
     }
 
@@ -185,6 +244,9 @@ impl Document {
     }
 
     pub(super) fn node_output(&self, node: &Node) -> Option<Port> {
+        if let Kind::Property(name) = &node.kind {
+            return self.graph.properties.iter().find(|p| p.name == *name).map(|p| p.kind.port());
+        }
         node.kind.output_port(self.subgraph.as_ref().map_or(&[], |m| m.inputs.as_slice()))
     }
 
@@ -198,24 +260,49 @@ impl Document {
     }
 
     pub(super) fn can_delete_node(&self, node: &Node) -> bool {
-        !matches!(node.kind, Kind::Tint | Kind::Pbr | Kind::SubGraphOutput)
+        !matches!(node.kind, Kind::Tint | Kind::Pbr | Kind::Unlit | Kind::SubGraphOutput)
     }
 
     pub(super) fn connect(&mut self, link: Link) -> Result<bool, String> {
         if let Some(meta) = &self.subgraph {
             let mut asset = meta.to_asset(&self.graph);
             let changed = asset.connect(link)?;
-            if changed {
-                self.graph.links = asset.links;
-            }
+            if changed { self.graph.links = asset.links; }
             Ok(changed)
         } else {
             self.graph.connect(link)
         }
     }
 
-    pub(super) fn resolver(&self) -> Option<me_asset::surface_shader::Index> {
-        me_asset::surface_shader::Index::scan(&self.project).ok()
+    pub(super) fn sync_asset_revision(&mut self, revision: u64) {
+        if self.asset_revision != revision {
+            self.asset_revision = revision;
+            self.cached_index = None;
+        }
+    }
+
+    pub(super) fn invalidate_index_cache(&mut self) {
+        self.cached_index = None;
+    }
+
+    pub(super) fn resolver_cached(&mut self) -> Option<Arc<me_asset::surface_shader::Index>> {
+        if let Some((rev, idx)) = &self.cached_index
+            && *rev == self.asset_revision
+        {
+            return Some(Arc::clone(idx));
+        }
+        let scanned = me_asset::surface_shader::Index::scan(&self.project).ok().map(Arc::new)?;
+        self.cached_index = Some((self.asset_revision, Arc::clone(&scanned)));
+        Some(scanned)
+    }
+
+    pub(super) fn resolver(&self) -> Option<Arc<me_asset::surface_shader::Index>> {
+        if let Some((rev, idx)) = &self.cached_index
+            && *rev == self.asset_revision
+        {
+            return Some(Arc::clone(idx));
+        }
+        me_asset::surface_shader::Index::scan(&self.project).ok().map(Arc::new)
     }
 
     fn self_rel_path(&self) -> Option<String> {
@@ -223,10 +310,10 @@ impl Document {
             .map(|p| p.to_string_lossy().replace('\\', "/"))
     }
 
-    pub(super) fn refresh_available_subgraphs(&mut self) {
+    fn refresh_available_subgraphs_from_cache(&mut self) {
         let self_rel = self.self_rel_path();
-        self.available_subgraphs = self.resolver()
-            .map(|idx| idx.list_subgraphs())
+        self.available_subgraphs = self.cached_index.as_ref()
+            .map(|(_, idx)| idx.list_subgraphs())
             .unwrap_or_default()
             .into_iter()
             .filter(|(_, p)| self_rel.as_deref() != Some(p.as_str()))
@@ -235,15 +322,24 @@ impl Document {
         self.subgraph_pick_page = self.subgraph_pick_page.min(pages - 1);
     }
 
-    pub(super) fn compile_current(&self) -> Result<CompiledGraph, String> {
-        let index = self.resolver();
-        let resolver = index.as_ref().map(|i| i as &dyn SubGraphResolver);
+    pub(super) fn refresh_available_subgraphs(&mut self) {
+        self.invalidate_index_cache();
+        let _ = self.resolver_cached();
+        self.refresh_available_subgraphs_from_cache();
+    }
+
+    /// Compiles using the cached SubGraph index (zero full-disk scans during interactive editing).
+    pub(super) fn compile_current(&self) -> Result<CompiledGraph, GraphDiagnostic> {
+        let has_subgraph = self.graph.nodes.iter().any(|n| matches!(n.kind, Kind::SubGraph(_)));
+        let index_arc = if has_subgraph { self.resolver() } else { None };
+        let resolver = index_arc.as_deref().map(|i| i as &dyn SubGraphResolver);
         match &self.subgraph {
-            None => compile_graph_with(&self.graph, resolver),
+            None => compile_graph_detailed(&self.graph, resolver),
             Some(meta) => {
                 let asset = meta.to_asset(&self.graph);
                 let self_rel = self.self_rel_path();
                 compile_subgraph_preview_with(&asset, self_rel.as_deref(), resolver)
+                    .map_err(GraphDiagnostic::plain)
             }
         }
     }
@@ -256,7 +352,7 @@ impl Document {
         self.graph != self.saved.graph
             || self.subgraph != self.saved.subgraph
             || ext_input::text_dirty(self)
-            || self.selected_kind() != Some(Kind::Time) && self.number.as_ref().is_some_and(|number| {
+            || !matches!(self.selected_kind(), Some(Kind::Time)) && self.number.as_ref().is_some_and(|number| {
                 let parsed = number.text.trim().parse::<f32>().ok();
                 parsed.is_none() || parsed != self.value(number.axis)
             })
@@ -267,13 +363,21 @@ impl Document {
     }
 
     fn busy(&self) -> bool {
-        self.pending || self.last.as_ref().is_some_and(|last| last.mode != self.mode || last.seconds != self.seconds && self.preview_error.is_none())
+        self.pending || self.last.as_ref().is_some_and(|last| {
+            last.mode != self.mode
+                || last.channel != self.channel
+                || last.shape != self.shape
+                || last.orbit != self.orbit
+                || last.seconds != self.seconds && self.preview_error.is_none()
+        })
     }
 
     fn value(&self, axis: usize) -> Option<f32> {
         match self.selected_kind()? {
             Kind::Float(value) if axis == 0 => Some(value),
             Kind::Color(rgb) => rgb.get(axis).copied(),
+            Kind::Vec3Const(v) => v.get(axis).copied(),
+            Kind::Vec4Const(v) => v.get(axis).copied(),
             Kind::Time if axis == 0 => Some(self.seconds),
             _ => None,
         }
@@ -282,8 +386,10 @@ impl Document {
     fn set_value(&mut self, axis: usize, value: f32) {
         let Some(node) = self.graph.nodes.iter_mut().find(|node| Some(node.id) == self.selection) else { return };
         let slot = match &mut node.kind {
-            Kind::Float(value) if axis == 0 => value,
+            Kind::Float(v) if axis == 0 => v,
             Kind::Color(rgb) if axis < 3 => &mut rgb[axis],
+            Kind::Vec3Const(v) if axis < 3 => &mut v[axis],
+            Kind::Vec4Const(v) if axis < 4 => &mut v[axis],
             Kind::Time if axis == 0 => {
                 self.playing_since = None;
                 self.seconds = value.max(0.0);
@@ -302,16 +408,48 @@ impl Document {
     fn select(&mut self, id: Option<u32>) {
         self.number = None;
         self.text_field = None;
-        self.selection = id;
+        layout_ops::sync_single_select(self, id);
     }
 
-    fn fail(&mut self, error: impl Into<String>) { self.error = Some(error.into()); }
+    fn focus_node(&mut self, id: u32) {
+        let Some((at, h)) = self.graph.nodes.iter().find(|n| n.id == id).map(|n| (n.at, view::node_height(self, n))) else { return };
+        self.select(Some(id));
+        let Some(canvas) = self.canvas.get() else { return };
+        let cx = at[0] + view::NODE_W * 0.5;
+        let cy = at[1] + h * 0.5;
+        self.pan = [canvas.width * 0.5 - cx * self.zoom, canvas.height * 0.5 - cy * self.zoom];
+    }
+
+    fn fail(&mut self, error: impl Into<String>) {
+        let message = error.into();
+        self.diagnostic = Some(GraphDiagnostic::plain(message.clone()));
+        self.error = Some(message);
+    }
+
+    fn fail_diagnostic(&mut self, diag: GraphDiagnostic) {
+        self.error = Some(diag.message.clone());
+        self.diagnostic = Some(diag);
+    }
 
     fn queue(&mut self) {
         self.pending = true;
         self.preview_error = None;
         self.notice.clear();
         self.error = None;
+        self.diagnostic = None;
+    }
+
+    /// Record a pure layout edit (node position, group, sticky note) with ZERO shader recompile.
+    pub(super) fn changed_layout(&mut self, before: Graph) {
+        if before == self.graph { return; }
+        if self.undo.len() == HISTORY { self.undo.remove(0); }
+        self.undo.push(Snapshot { graph: before, subgraph: self.subgraph.clone() });
+        self.redo.clear();
+    }
+
+    /// Record a Blackboard property default value tweak (hot-updates params without PSO rebuild).
+    pub(super) fn changed_property_value(&mut self, before: Graph) {
+        self.changed(before);
     }
 
     fn changed(&mut self, before: Graph) {
@@ -320,79 +458,15 @@ impl Document {
 
     pub(super) fn changed_snapshot(&mut self, before: Snapshot) {
         if before.graph == self.graph && before.subgraph == self.subgraph { return; }
+        let layout_only = is_layout_only_diff(&before, &self.graph, &self.subgraph);
         if self.undo.len() == HISTORY { self.undo.remove(0); }
         self.undo.push(before);
         self.redo.clear();
-        self.queue();
-    }
-
-    fn restore(&mut self, snap: Snapshot) -> Snapshot {
-        self.cancel();
-        if !snap.graph.nodes.iter().any(|node| Some(node.id) == self.selection) { self.select(None); }
-        self.depth_write_override = render_state_ui::inferred_depth_override(&snap.graph.render_state);
-        self.queue();
-        Snapshot {
-            graph: std::mem::replace(&mut self.graph, snap.graph),
-            subgraph: std::mem::replace(&mut self.subgraph, snap.subgraph),
+        if !layout_only {
+            self.queue();
         }
     }
 
-    fn undo(&mut self) {
-        if let Some(snap) = self.undo.pop() {
-            let prior = self.restore(snap);
-            self.redo.push(prior);
-        }
-    }
-
-    fn redo(&mut self) {
-        if let Some(snap) = self.redo.pop() {
-            let prior = self.restore(snap);
-            self.undo.push(prior);
-        }
-    }
-
-    fn cancel(&mut self) {
-        match self.drag.take() {
-            Some(Drag::Move { id, origin, .. }) => {
-                if let Some(node) = self.graph.nodes.iter_mut().find(|node| node.id == id) { node.at = origin; }
-            }
-            Some(Drag::Pan { origin, .. }) => self.pan = origin,
-            Some(Drag::Value { axis, initial, .. }) => self.set_value(axis, initial),
-            _ => {}
-        }
-        if self.number.take().is_some() { self.notice.clear(); }
-        if self.text_field.take().is_some() { self.notice.clear(); }
-    }
-
-    fn save(&mut self, state: &mut EditorState) -> Result<(), String> {
-        if let Some(meta) = &self.subgraph {
-            let asset = meta.to_asset(&self.graph);
-            let ron = asset.to_ron()?;
-            let _ = self.compile_current()?;
-            self.source.save(state, &ron)?;
-            self.saved = self.snapshot();
-            self.error = None;
-            self.notice = "Saved".into();
-            state.refresh_assets();
-            return Ok(());
-        }
-        let compiled = self.compile_current()?;
-        self.source.save(state, &compiled.source)?;
-        if let Ok(Some(synced)) = read_graph(&compiled.source) {
-            for node in &mut self.graph.nodes {
-                if let Kind::SubGraph(r) = &mut node.kind
-                    && let Some(Kind::SubGraph(sr)) = synced.nodes.iter().find(|sn| sn.id == node.id).map(|sn| &sn.kind)
-                {
-                    r.hash.clone_from(&sr.hash);
-                }
-            }
-        }
-        self.saved = self.snapshot();
-        self.error = None;
-        self.notice = "Saved".into();
-        state.surface_preview.grid = None;
-        Ok(())
-    }
 }
 
 pub(crate) fn active(state: &EditorState) -> bool { state.surface_preview.graph.is_some() }
@@ -425,6 +499,7 @@ pub(crate) fn workspace(state: &EditorState, width: f32, height: f32) -> Option<
 pub(crate) fn ime_field(state: &EditorState) -> Option<(u32, usize)> {
     let doc = state.surface_preview.graph.as_ref()?;
     if !editable(state) || doc.confirm.is_some() { return None; }
+    if doc.search_menu.is_some() { return Some((0, 200)); }
     if let Some(field) = &doc.text_field {
         let slot = match field.target {
             TextTarget::CustomName => 100,
@@ -452,52 +527,4 @@ pub(crate) fn intercept_quit(state: &mut EditorState) -> bool {
     if doc.dirty() { doc.confirm = Some(Confirm::Quit); return true; }
     state.surface_preview.graph = None;
     false
-}
-
-fn action(state: &mut EditorState, name: &str) {
-    let can_edit = editable(state);
-    let Some(mut doc) = state.surface_preview.graph.take() else { return };
-    let outcome = match name {
-        "GraphCancel" => { doc.confirm = None; None }
-        "GraphFit" => { if let Some(rect) = doc.canvas.get() { view::fit(&mut doc, rect); } None }
-        "GraphTitle" | "GraphMax" | "GraphMin" => {
-            state.window_action = Some(match name {
-                "GraphMax" => WindowAction::ToggleMaximize,
-                "GraphMin" => WindowAction::Minimize,
-                _ => WindowAction::Drag,
-            });
-            None
-        }
-        "GraphClose" | "GraphReload" | "GraphQuit" if name != "GraphReload" || can_edit => {
-            let next = match name {
-                "GraphQuit" => Confirm::Quit,
-                "GraphReload" => Confirm::Reload,
-                _ => Confirm::Close,
-            };
-            if doc.dirty() { doc.confirm = Some(next); None } else { Some(next) }
-        }
-        "GraphDiscard" => doc.confirm.take(),
-        "GraphSave" | "GraphSaveChanges" if can_edit => {
-            let next = doc.confirm.take();
-            if !input::commit_number(&mut doc) || !ext_input::commit_text(&mut doc) { None }
-            else if let Err(error) = doc.save(state) { doc.fail(error); None }
-            else { next }
-        }
-        _ => None,
-    };
-    match outcome {
-        Some(Confirm::Reload) if can_edit => match Document::load(state, &doc.path) {
-            Ok(fresh) => doc = fresh,
-            Err(error) => doc.fail(error),
-        },
-        Some(Confirm::Close | Confirm::Quit) => {
-            state.hovered.clear();
-            state.ime_preedit.clear();
-            state.focus_panel = crate::state::FocusPanel::Project;
-            if outcome == Some(Confirm::Quit) { state.window_action = Some(WindowAction::Close); }
-            return;
-        }
-        _ => {}
-    }
-    state.surface_preview.graph = Some(doc);
 }

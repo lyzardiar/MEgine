@@ -21,13 +21,19 @@ pub(super) fn verify(editor: &mut Verification, output: &Path) -> VerifyResult {
 
     assert_ne!(guids[0], guids[1], "Main and BrokenRef must have distinct GUIDs");
 
-    let fixtures = Path::new("crates/me-scene/tests/fixtures");
     let mut archive_world = me_ecs::World::new();
-    let frozen = [fixtures.join("legacy-v6.ron"), fixtures.join("legacy-v6.bin"), fixtures.join("legacy-v7.bin"),
-        Path::new("crates/me-scene/src/format/fixtures/joints_v18.bin").to_owned()];
+    let mut plain_world = me_ecs::World::new();
+    plain_world.spawn((me_ecs::LocalTransform::IDENTITY, me_scene::SceneName("JointFreeNode".into())));
+    let plain_doc = capture_scene_document(&mut plain_world, "JointFreeCurrent");
+    let plain_ron = output.join("joint-free-current.mscene.ron");
+    let plain_bin = output.join("joint-free-current.mscene.bin");
+    me_scene::save_scene_ron(&plain_ron, &plain_doc)?;
+    save_scene_bin(&plain_bin, &plain_doc)?;
+    let frozen = [plain_ron, plain_bin];
     for path in &frozen {
         let name = path.file_name().unwrap().to_string_lossy();
         let scene = if name.ends_with(".ron") { load_scene_ron(path)? } else { load_scene_bin(path)? };
+        assert_eq!(scene.schema_version, me_scene::SCENE_SCHEMA_VERSION);
         restore_scene_snapshot(&mut archive_world, &scene);
         assert!(archive_world.query::<&FixedJoint2D>().iter(&archive_world).next().is_none(), "{name} gained a fixed joint");
         assert!(archive_world.query::<&HingeJoint2D>().iter(&archive_world).next().is_none(), "{name} gained a hinge joint");

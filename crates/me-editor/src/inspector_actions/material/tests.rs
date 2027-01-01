@@ -260,3 +260,28 @@ fn material_fields_locked_or_changed_owner_never_redirects_edits() {
     assert_eq!(read(&app, a).shading_model, 3);
     assert_eq!(read(&app, b), original);
 }
+
+#[test]
+fn slider_alpha_cutoff_drag_coalesces_cancels_and_tracks_prefab_override() {
+    let (mut state, mut app, owner) = fixture();
+    let original = read(&app, owner);
+    let n = count(&app);
+    assert!(owns_slider(&state, "Slider_AlphaCutoff"));
+
+    prefab_input::begin(&mut state, &mut app);
+    for value in [0.2, 0.45, 0.7] {
+        apply_slider_value("Slider_AlphaCutoff", value, &mut state, &mut app);
+        assert_eq!(count(&app), n);
+    }
+    assert!((read(&app, owner).alpha_cutoff - 0.7).abs() < 1e-5);
+    assert!(prefab_input::finish(&mut app, &mut state, true));
+    assert_eq!(count(&app), n + 1);
+    state.undo(&mut app).unwrap();
+    assert_eq!(read(&app, owner).alpha_cutoff, original.alpha_cutoff);
+
+    prefab_input::begin(&mut state, &mut app);
+    apply_slider_value("Slider_AlphaCutoff", 0.35, &mut state, &mut app);
+    assert!(prefab_input::finish(&mut app, &mut state, false));
+    assert_eq!(read(&app, owner).alpha_cutoff, original.alpha_cutoff);
+    assert_eq!(count(&app), n);
+}

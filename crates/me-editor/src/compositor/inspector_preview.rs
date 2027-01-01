@@ -26,6 +26,7 @@ pub(super) struct Key {
 struct Packet {
     camera: ExtractedCamera,
     aspect: f32,
+    debug_mode: DebugViewMode,
     environment: SceneEnvironment,
     pipeline: RenderPipelineAsset,
     sun: (me_base::Vec3, me_base::Vec3, f32, bool),
@@ -35,7 +36,23 @@ struct Packet {
     model: me_base::Mat4,
     material: [[f32; 4]; 6],
     advanced_pbr: [[f32; 4]; 3],
+    custom_params: [[f32; 4]; 4],
     morph_weights: Vec<f32>,
+}
+
+fn cacheable_debug_mode(mode: DebugViewMode) -> bool {
+    matches!(
+        mode,
+        DebugViewMode::Lit
+            | DebugViewMode::Albedo
+            | DebugViewMode::Normal
+            | DebugViewMode::Roughness
+            | DebugViewMode::Metallic
+            | DebugViewMode::AmbientOcclusion
+            | DebugViewMode::Emission
+            | DebugViewMode::Wireframe
+            | DebugViewMode::ShadedWireframe
+    )
 }
 
 impl Packet {
@@ -46,7 +63,7 @@ impl Packet {
         // Accept only the single static draw produced by interactive_preview.
         // Any extra render stream, LOD, skin, or nonstandard camera is a miss.
         if draw.entity != Entity::PLACEHOLDER || draw.stable_id.is_some() || draw.skin.is_some()
-            || scene.skin_matrices.len() != 1 || scene.debug_mode != DebugViewMode::Lit
+            || scene.skin_matrices.len() != 1 || !cacheable_debug_mode(scene.debug_mode)
             || scene.active_camera.is_some() || scene.uses_runtime_display
             || scene.camera.pixel_perfect_2d.is_some() || scene.camera.camera_follow_bounds.is_some()
             || sun.source.is_some() || !scene.point_light_sources.is_empty() || !scene.spot_lights.is_empty()
@@ -56,19 +73,22 @@ impl Packet {
             || !scene.particle_draws_2d.stats().is_empty() || scene.particle_draws_2d.draws().next().is_some()
             || !scene.particle_draws_3d.is_empty() || !scene.tilemaps.layers.is_empty()
             || scene.lighting_2d.active_lights() != 0
+            || scene.surface_shaders.is_some()
         { return None; }
         let me_render::ExtractedMeshDraw {
             entity: _, stable_id: _, skin: _, mesh_id, dynamic_occlusion, static_occlusion: _, model, base_color,
             metallic_roughness_model, emissive, uv_scale_offset, render_flags, tex_extra, wind_sway: _,
-            clearcoat_aniso, subsurface_color, subsurface_params, morph_weights,
+            clearcoat_aniso, subsurface_color, subsurface_params, morph_weights, custom_params,
         } = draw;
         Some(Self {
-            camera: scene.camera, aspect: scene.aspect, environment: scene.env, pipeline: scene.pipeline,
+            camera: scene.camera, aspect: scene.aspect, debug_mode: scene.debug_mode,
+            environment: scene.env, pipeline: scene.pipeline,
             sun: (sun.direction, sun.color, sun.intensity, sun.cast_shadows),
             points: [a, b].map(|p| (p.position, p.range, p.color, p.intensity)),
             mesh: *mesh_id, dynamic_occlusion: *dynamic_occlusion, model: *model,
             material: [*base_color, *metallic_roughness_model, *emissive, *uv_scale_offset, *render_flags, *tex_extra],
             advanced_pbr: [*clearcoat_aniso, *subsurface_color, *subsurface_params],
+            custom_params: *custom_params,
             morph_weights: morph_weights.clone(),
         })
     }
@@ -140,18 +160,44 @@ mod tests {
         changed(|s| s.point_lights[1].range += 1.);
         changed(|s| s.env.exposure_ev += 0.5);
         changed(|s| s.pipeline.soft_shadows = !s.pipeline.soft_shadows);
+        changed(|s| s.draws[0].custom_params[0][1] += 0.25);
+        changed(|s| s.debug_mode = DebugViewMode::Roughness);
+        changed(|s| s.debug_mode = DebugViewMode::Metallic);
+        changed(|s| s.debug_mode = DebugViewMode::AmbientOcclusion);
+        changed(|s| s.debug_mode = DebugViewMode::Emission);
+        changed(|s| s.debug_mode = DebugViewMode::Wireframe);
+        changed(|s| s.debug_mode = DebugViewMode::ShadedWireframe);
     }
 
     #[test]
     fn inspector_packet_rejects_skin_and_unexpected_streams() {
         let mut scene = ExtractedScene::material_preview(None, 1.0);
-        scene.debug_mode = DebugViewMode::Wireframe;
-        assert!(Packet::extract(&scene).is_none());
+        for mode in [
+            DebugViewMode::Lit,
+            DebugViewMode::Albedo,
+            DebugViewMode::Normal,
+            DebugViewMode::Roughness,
+            DebugViewMode::Metallic,
+            DebugViewMode::AmbientOcclusion,
+            DebugViewMode::Emission,
+            DebugViewMode::Wireframe,
+            DebugViewMode::ShadedWireframe,
+        ] {
+            scene.debug_mode = mode;
+            assert!(Packet::extract(&scene).is_some(), "{mode:?} should be cacheable");
+        }
+        for mode in [DebugViewMode::Depth, DebugViewMode::Overdraw] {
+            scene.debug_mode = mode;
+            assert!(Packet::extract(&scene).is_none(), "{mode:?} should not be cached");
+        }
         scene.debug_mode = DebugViewMode::Lit;
         scene.draws.push(scene.draws[0].clone());
         assert!(Packet::extract(&scene).is_none());
         scene.draws.pop();
         scene.set_preview_skin_palette(&scene.skin_matrices.clone());
         assert!(Packet::extract(&scene).is_none());
+        let mut custom = ExtractedScene::material_preview(None, 1.0);
+        custom.surface_shaders = Some(std::sync::Arc::new(std::collections::HashMap::new()));
+        assert!(Packet::extract(&custom).is_none());
     }
 }

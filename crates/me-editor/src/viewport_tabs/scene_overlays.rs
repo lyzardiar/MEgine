@@ -105,6 +105,10 @@ pub(super) fn build_scene_tools(
     let shade = match scene.debug_mode {
         DebugViewMode::Normal => "Normals",
         DebugViewMode::Albedo => "Albedo",
+        DebugViewMode::Roughness => "Roughness",
+        DebugViewMode::Metallic => "Metallic",
+        DebugViewMode::AmbientOcclusion => "AO",
+        DebugViewMode::Emission => "Emission",
         DebugViewMode::Depth => "Depth",
         DebugViewMode::Wireframe => "Wireframe",
         DebugViewMode::ShadedWireframe => "Shaded Wire",

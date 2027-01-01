@@ -37,7 +37,7 @@ fn load_subgraph_summary(state: &EditorState, path: &Path) -> Result<String, Str
         .read_to_string(&mut text)
         .map_err(|e| format!("Could not read SubGraph: {e}"))?;
     let summary = if text.len() as u64 > max_bytes {
-        Err("SubGraph source exceeds 16 KiB.".into())
+        Err("SubGraph source exceeds 256 KiB.".into())
     } else {
         SubGraphAsset::from_ron(&text).map(|asset| {
             let mut lines = vec![format!("Name: {}", asset.name), format!("Output: {}", asset.output.label())];
@@ -290,6 +290,10 @@ pub(super) fn draw_subgraph_inspector(
     let sig_lbl = view::label(tree, side, "GraphSubRefSig", [14.0, y, inner, sig_h], sig, 10.5, pk::MUTED, FontKind::Mono);
     tree.get_mut(sig_lbl).unwrap().style.ellipsis = false;
     y += sig_h + 4.0;
+    if !r.path.is_empty() {
+        view::button(tree, state, side, "GraphSubRefOpen", [14.0, y, inner, 22.0], "Open SubGraph", None, true, false);
+        y += 26.0;
+    }
 
     if doc.available_subgraphs.is_empty() {
         view::label(tree, side, "GraphSubPickEmpty", [14.0, y, inner, 20.0], "No .mgraph.ron files found.", 10.5, pk::MUTED, FontKind::Sans);
@@ -323,23 +327,30 @@ pub(super) fn draw_subgraph_inspector(
 }
 
 pub(super) fn node_header_color(kind: &me_asset::surface_shader::graph::Kind, selected: bool) -> [f32; 4] {
+    use me_asset::surface_shader::graph::Kind;
     if selected { return pk::SEL; }
     match kind {
-        me_asset::surface_shader::graph::Kind::Custom(_) => with_alpha(pk::IC_LIGHT, 0.24),
-        me_asset::surface_shader::graph::Kind::SubGraph(_) => with_alpha(pk::IC_PHYSICS, 0.24),
-        me_asset::surface_shader::graph::Kind::SubGraphInput(_)
-        | me_asset::surface_shader::graph::Kind::SubGraphOutput => with_alpha(pk::IC_CANVAS, 0.20),
+        Kind::Custom(_) => with_alpha(pk::IC_LIGHT, 0.24),
+        Kind::SubGraph(_) => with_alpha(pk::IC_PHYSICS, 0.24),
+        Kind::SubGraphInput(_) | Kind::SubGraphOutput => with_alpha(pk::IC_CANVAS, 0.20),
+        Kind::Property(_) => with_alpha(pk::OK, 0.24),
+        Kind::KeywordBranch(_) => with_alpha(pk::WARN, 0.24),
+        Kind::Pbr | Kind::Unlit | Kind::Tint => with_alpha(pk::ACCENT, 0.24),
+        Kind::Sample(_) | Kind::TriplanarSample(_) => with_alpha(pk::IC_AUDIO, 0.22),
+        Kind::ValueNoise | Kind::GradientNoise | Kind::Voronoi | Kind::FbmNoise
+        | Kind::Checkerboard | Kind::Brick | Kind::CircleSdf | Kind::RoundedRectSdf => with_alpha(pk::IC_ANIM, 0.22),
         _ => pk::SIDE,
     }
 }
 
 pub(super) fn sidebar_reserve(doc: &Document, status_h: f32) -> f32 {
+    let channel_bar = 22.0;
     match doc.selected_kind() {
         Some(me_asset::surface_shader::graph::Kind::Custom(spec)) => {
-            262.0 + status_h + spec.inputs.len() as f32 * 22.0
+            262.0 + channel_bar + status_h + spec.inputs.len() as f32 * 22.0
         }
-        Some(me_asset::surface_shader::graph::Kind::SubGraph(_)) => 272.0 + status_h,
-        Some(me_asset::surface_shader::graph::Kind::Sample(_)) => 172.0 + status_h,
-        _ => 152.0 + status_h,
+        Some(me_asset::surface_shader::graph::Kind::SubGraph(_)) => 298.0 + channel_bar + status_h,
+        Some(me_asset::surface_shader::graph::Kind::Sample(_)) => 172.0 + channel_bar + status_h,
+        _ => 152.0 + channel_bar + status_h,
     }
 }

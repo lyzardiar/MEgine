@@ -12,7 +12,7 @@ use std::{
 };
 
 mod decode;
-mod disk;
+pub(crate) mod disk;
 mod hdr;
 mod clip;
 use clip::{ClipBatch, ClipFrames};

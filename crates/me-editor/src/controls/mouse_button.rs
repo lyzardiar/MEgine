@@ -393,6 +393,12 @@ impl EditorInputController {
             return;
         }
 
+        if name == "MaterialPreviewViewport" && button == MouseButton::Right {
+            state.close_menus();
+            if crate::inspector_skinned_3d::selected_model(state).is_none() { state.focus_panel = FocusPanel::Inspector; }
+            self.active_drag = Some(ActiveDrag::PreviewLightOrbit);
+            return;
+        }
         if name == "AnimatorCanvas" && button != MouseButton::Left {
             state.close_menus();
             state.focus_panel = FocusPanel::Animator;

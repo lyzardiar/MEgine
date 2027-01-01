@@ -77,18 +77,31 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
 }
 
 pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::color_picker::hdr::slider(id, t, state, app) {
+        return true;
+    }
     if matches!(id, "Slider_ColorR" | "Slider_ColorG" | "Slider_ColorB" | "Slider_ColorA") {
         let mut c = current_color(app, state);
         let channel = match id { "Slider_ColorR" => 0, "Slider_ColorG" => 1, "Slider_ColorB" => 2, _ => 3 };
-        c[channel] = t;
+        let scale = if state.color_target == Some(ColorTarget::Emissive) {
+            c[0].max(c[1]).max(c[2]).max(1.0)
+        } else {
+            1.0
+        };
+        c[channel] = t * scale;
         if !crate::color_picker::apply_selection(app, state, c, crate::color_picker::only_channel(channel)) { apply_color(app, state, c); }
         return true;
     }
 
+    if crate::asset_db::typed_material::editor::slider(id, t, state) {
+        return true;
+    }
     if material_inspector::active(state) {
+        if material_inspector::slider(id, t, state) { return true; }
         return fields::set(state, app, id, t, true);
     }
     if material_inspector::changed_target(state) { return true; }
+    if crate::mesh_inspector::shader_props::slider(id, t, state, app) { return true; }
 
     let single = state.inspected_entities().len() == 1;
     if (id.starts_with("Slider_Sun") || single) && light3d::slider(id, t, state, app) { return true; }
@@ -144,6 +157,42 @@ pub fn handle_inspector_command(
     if crate::surface_preview::command(name, state, app) { return true; }
     if crate::asset_db::typed_material::command(name, state, app) { return true; }
     if material_inspector::command(state, app, name, renderer.as_deref_mut()) { return true; }
+    if crate::color_picker::hdr::command(name, state, app) { return true; }
+    if crate::mesh_inspector::shader_props::command(name, state, app) { return true; }
+    if let Some(preset) = crate::asset_db::typed_material::editor::preset_from_id(name, "MatPreset_") {
+        if let Some(e) = state.inspected_entity() && material::editable(state, app, e) {
+            let mut next = *app.world.get::<me_render::MeshRenderer>(e).unwrap();
+            let adv = crate::asset_db::typed_material::editor::apply_preset_to_mesh(preset, &mut next);
+            fields::mesh(state, app, e, |m| {
+                m.shading_model = next.shading_model;
+                m.base_color = next.base_color;
+                m.metallic = next.metallic;
+                m.roughness = next.roughness;
+                m.emissive = next.emissive;
+                m.normal_scale = next.normal_scale;
+                m.double_sided = next.double_sided;
+                m.transparent = next.transparent;
+                m.alpha_cutoff = next.alpha_cutoff;
+            });
+            if adv.is_some() || app.world.get::<me_render::AdvancedPbr3D>(e).is_some() {
+                crate::inspector_advanced_pbr::set_advanced_pbr(state, app, e, adv, "Apply Material Preset");
+            }
+        }
+        return true;
+    }
+    if let Some(fold) = ["MatSec_SurfaceOptions", "MatSec_SurfaceInputs", "MatSec_Tiling", "MatSec_Emission"].into_iter().find(|&id| id == name) {
+        if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
+        return true;
+    }
+    if name == "MatUvResetBtn" {
+        if let Some(e) = state.inspected_entity() && material::editable(state, app, e) {
+            fields::mesh(state, app, e, |m| {
+                m.uv_tiling = [1.0, 1.0];
+                m.uv_offset = [0.0, 0.0];
+            });
+        }
+        return true;
+    }
     if animator::command(state, app, name) { return true; }
     if light3d::clear_shadow(name, state, app) { return true; }
     if crate::inspector_raw_image::tint_command(name, state, app) { return true; }
@@ -252,8 +301,18 @@ pub fn handle_inspector_command(
             state.preview_debug = mode;
             return true;
         }
+        "PrevPrimBtn" => {
+            state.preview_primitive = crate::mesh_inspector::next_preview_primitive(state.preview_primitive);
+            return true;
+        }
+        "PrevLightBtn" => {
+            state.preview_light_preset = crate::mesh_inspector::next_preview_light(state.preview_light_preset);
+            return true;
+        }
         "PrevResetOrbitBtn" => {
             [state.preview_yaw, state.preview_pitch, state.preview_zoom] = EditorState::PREVIEW_ORBIT;
+            state.preview_light_yaw = 0.0;
+            state.preview_light_pitch = 0.0;
             return true;
         }
         "Fold_Transform" => { state.fold_transform = !state.fold_transform; return true; }

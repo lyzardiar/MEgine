@@ -48,10 +48,32 @@ pub(super) fn decode(path: &Path, max_edge: u32) -> Option<RgbaImage> {
     Some(sphere(&surface, max_edge.min(MAX_EDGE)))
 }
 
-pub(super) fn decode_mapped(assets: &mut Assets<'_>, path: &Path, edge: u32, cancelled: &impl Fn() -> bool) -> Option<RgbaImage> {
+pub(super) fn decode_mapped_cached(
+    project: Option<&Path>,
+    assets: &mut Assets<'_>,
+    path: &Path,
+    edge: u32,
+    cancelled: &impl Fn() -> bool,
+) -> Option<RgbaImage> {
     if edge == 0 || cancelled() { return None; }
+    let edge = edge.min(MAX_EDGE);
     let file = assets.document(path)?;
-    let surface = read_surface(&file)?;
+    let (surface, raw_bytes) = read_surface_bytes(&file)?;
+    let resolved_deps = if project.is_some() {
+        resolve_cache_deps(assets, &file, &surface, cancelled)
+    } else {
+        None
+    };
+    if cancelled() { return None; }
+    let cache_digest = match (project, resolved_deps.as_deref()) {
+        (Some(_), Some(paths)) => Some(material_cache_digest(&raw_bytes, paths)),
+        _ => None,
+    };
+    if let (Some(root), Some(digest)) = (project, cache_digest)
+        && let Some(cached) = super::thumbnails::cache::disk::read_synthetic(root, "material-sphere-v1", digest, edge)
+    {
+        return Some(cached);
+    }
     let maps = match &surface.mapping {
         Some(m) => Some(match &m.source {
             Source::Snapshot(refs) => SphereMaps {
@@ -74,25 +96,86 @@ pub(super) fn decode_mapped(assets: &mut Assets<'_>, path: &Path, edge: u32, can
         }),
         None => None,
     };
-    render_sphere(&surface, edge.min(MAX_EDGE), maps.as_ref(), cancelled)
+    let rendered = render_sphere(&surface, edge, maps.as_ref(), cancelled)?;
+    if let (Some(root), Some(digest)) = (project, cache_digest) && !cancelled() {
+        let _ = super::thumbnails::cache::disk::write_synthetic(root, "material-sphere-v1", digest, edge, &rendered);
+    }
+    Some(rendered)
+}
+
+fn resolve_cache_deps(
+    assets: &mut Assets<'_>,
+    file: &Path,
+    surface: &Surface,
+    cancelled: &impl Fn() -> bool,
+) -> Option<Vec<std::path::PathBuf>> {
+    let mut resolved = Vec::new();
+    if let Some(mapping) = &surface.mapping {
+        match &mapping.source {
+            Source::Snapshot(refs) => {
+                for r in [&refs.base, &refs.normal, &refs.orm, &refs.emission].into_iter().flatten() {
+                    if cancelled() { return None; }
+                    resolved.push(assets.watch_map(r)?);
+                }
+            }
+            Source::Pack { base, normal, orm, emissive } => {
+                for raw in [base, normal, orm, emissive] {
+                    if cancelled() { return None; }
+                    if raw.is_empty() { continue; }
+                    resolved.push(assets.watch_pack_map(file, raw)?);
+                }
+            }
+        }
+    }
+    Some(resolved)
+}
+
+fn hash_stamp(hash: &mut blake3::Hasher, path: &Path) {
+    hash.update(path.to_string_lossy().as_bytes());
+    hash.update(&[0]);
+    if let Some(stamp) = super::preview_stamp::FileStamp::observe(path) {
+        hash.update(&[1]);
+        hash.update(format!("{stamp:?}").as_bytes());
+    } else {
+        hash.update(&[2]);
+    }
+    hash.update(&[0]);
+}
+
+fn material_cache_digest(raw_bytes: &[u8], resolved_deps: &[std::path::PathBuf]) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"mat-sphere-cache-v1\0");
+    hash.update(raw_bytes);
+    hash.update(&[0]);
+    for target in resolved_deps {
+        hash_stamp(&mut hash, target);
+        hash_stamp(&mut hash, &me_asset::AssetMeta::sidecar_path(target));
+    }
+    *hash.finalize().as_bytes()
 }
 
 fn read_surface(path: &Path) -> Option<Surface> {
+    read_surface_bytes(path).map(|(surface, _)| surface)
+}
+
+fn read_surface_bytes(path: &Path) -> Option<(Surface, Vec<u8>)> {
     let format = format(path)?;
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return None;
     }
-    let mut text = String::with_capacity(meta.len() as usize);
+    let mut raw = Vec::with_capacity(meta.len() as usize);
     fs::File::open(path)
         .ok()?
         .take(MAX_BYTES + 1)
-        .read_to_string(&mut text)
+        .read_to_end(&mut raw)
         .ok()?;
-    if text.len() as u64 > MAX_BYTES {
+    if raw.len() as u64 > MAX_BYTES {
         return None;
     }
-    parse(format, text.trim_start_matches('\u{feff}'))
+    let text = std::str::from_utf8(&raw).ok()?;
+    let surface = parse(format, text.trim_start_matches('\u{feff}'))?;
+    Some((surface, raw))
 }
 
 // Shared numeric factors in the editor's .mat.ron and the sample packs' .mmat.
@@ -280,6 +363,14 @@ fn parse(format: Format, text: &str) -> Option<Surface> {
         }
         Format::AssetRon => {
             let m = typed_material::parse(text).ok()?;
+            if m.surface_shader.is_some()
+                || m.base_color_texture.is_some()
+                || m.normal_texture.is_some()
+                || m.metallic_roughness_texture.is_some()
+                || m.emissive_texture.is_some()
+            {
+                return None;
+            }
             Factors {
                 base_color: m.base_color,
                 metallic: m.metallic,
@@ -601,7 +692,7 @@ mod mapped_tests {
         fs::write(&path, format!("(schema_version:1,base_color:(1.0,1.0,1.0,0.8),metallic:0.0,roughness:0.6,shading_model:{model},details:Some(({details})),{uv})")).unwrap();
         let mut deps = Dependencies::default();
         let mut assets = Assets::new(root, &mut deps).unwrap();
-        decode_mapped(&mut assets, &path, 64, &|| false)
+        decode_mapped_cached(None, &mut assets, &path, 64, &|| false)
     }
 
     #[test]
@@ -626,6 +717,92 @@ mod mapped_tests {
         assert_eq!(masked[center][3], 0);
         assert!((49..=53).contains(&blended[center][3]));
         assert!(decode(&root.join("assets/test.mat.ron"), 64).is_none());
+    }
+
+    #[test]
+    fn material_sphere_disk_cache_hits_and_invalidates_on_change() {
+        let stage = stage();
+        let root = stage.path();
+        let path = root.join("assets/cached.mat.ron");
+        let mat_a = "(schema_version:1,details:Some((transparent:false,alpha_cutoff:0.0,normal_scale:1.0,double_sided:false)),base_color:(0.9,0.2,0.1,1.0),metallic:0.1,roughness:0.4)";
+        let mat_b = "(schema_version:1,details:Some((transparent:false,alpha_cutoff:0.0,normal_scale:1.0,double_sided:false)),base_color:(0.1,0.2,0.9,1.0),metallic:0.1,roughness:0.4)";
+        fs::write(&path, mat_a).unwrap();
+
+        let (_, raw_a) = read_surface_bytes(&path).unwrap();
+        let digest_a = material_cache_digest(&raw_a, &[]);
+        assert!(crate::project_panel::thumbnails::cache::disk::read_synthetic(root, "material-sphere-v1", digest_a, 48).is_none());
+
+        let mut deps = Dependencies::default();
+        let mut assets = Assets::new(root, &mut deps).unwrap();
+        let first = decode_mapped_cached(Some(root), &mut assets, &path, 48, &|| false).unwrap();
+        let cached = crate::project_panel::thumbnails::cache::disk::read_synthetic(root, "material-sphere-v1", digest_a, 48).unwrap();
+        assert_eq!(first, cached);
+
+        let mut deps2 = Dependencies::default();
+        let mut assets2 = Assets::new(root, &mut deps2).unwrap();
+        let warm = decode_mapped_cached(Some(root), &mut assets2, &path, 48, &|| false).unwrap();
+        assert_eq!(warm, first);
+
+        fs::write(&path, mat_b).unwrap();
+        let (_, raw_b) = read_surface_bytes(&path).unwrap();
+        let digest_b = material_cache_digest(&raw_b, &[]);
+        assert_ne!(digest_a, digest_b);
+        assert!(crate::project_panel::thumbnails::cache::disk::read_synthetic(root, "material-sphere-v1", digest_b, 48).is_none());
+
+        let mut deps3 = Dependencies::default();
+        let mut assets3 = Assets::new(root, &mut deps3).unwrap();
+        let updated = decode_mapped_cached(Some(root), &mut assets3, &path, 48, &|| false).unwrap();
+        assert_ne!(updated, first);
+        assert_eq!(crate::project_panel::thumbnails::cache::disk::read_synthetic(root, "material-sphere-v1", digest_b, 48).unwrap(), updated);
+    }
+
+    #[test]
+    fn material_sphere_cache_hit_watches_dependencies_and_tracks_guid_rename() {
+        let stage = stage();
+        let root = stage.path();
+        let tex_a = root.join("assets/albedo_a.png");
+        let tex_b = root.join("assets/albedo_b.png");
+        RgbaImage::from_pixel(4, 4, Rgba([240, 20, 20, 255])).save(&tex_a).unwrap();
+        let meta = me_asset::AssetMeta::for_path("assets/albedo_a.png", me_asset::ImporterKind::TextureColor);
+        let guid = meta.guid;
+        meta.write(&tex_a).unwrap();
+
+        let mat_path = root.join("assets/guid_cached.mat.ron");
+        let guid_ron = ron::to_string(&guid).unwrap();
+        fs::write(&mat_path, format!(
+            "(schema_version:1,details:Some((transparent:false,alpha_cutoff:0.0,normal_scale:1.0,double_sided:false,albedo:Some((path:\"assets/albedo_a.png\",guid:Some({guid_ron}))))),base_color:(1.0,1.0,1.0,1.0),metallic:0.0,roughness:0.6)"
+        )).unwrap();
+
+        let mut paths = crate::asset_db::refresh::PreviewPaths::default();
+        paths.insert(guid, Some(std::path::PathBuf::from("assets/albedo_a.png")));
+
+        let mut deps1 = Dependencies::default();
+        let mut assets1 = Assets::new(root, &mut deps1).unwrap();
+        assets1.paths = Some(&paths);
+        let first = decode_mapped_cached(Some(root), &mut assets1, &mat_path, 48, &|| false).unwrap();
+        assert!(!deps1.changed(root));
+
+        // Cache hit must still register the resolved texture dependency.
+        let mut deps2 = Dependencies::default();
+        let mut assets2 = Assets::new(root, &mut deps2).unwrap();
+        assets2.paths = Some(&paths);
+        let warm = decode_mapped_cached(Some(root), &mut assets2, &mat_path, 48, &|| false).unwrap();
+        assert_eq!(warm, first);
+        assert!(!deps2.changed(root));
+
+        // Modifying the texture invalidates dependencies registered during the cache hit.
+        RgbaImage::from_pixel(4, 4, Rgba([20, 20, 240, 255])).save(&tex_a).unwrap();
+        assert!(deps2.changed(root));
+
+        // Renaming the GUID-referenced texture changes the resolved path and cache digest.
+        fs::rename(&tex_a, &tex_b).unwrap();
+        fs::rename(me_asset::AssetMeta::sidecar_path(&tex_a), me_asset::AssetMeta::sidecar_path(&tex_b)).unwrap();
+        paths.insert(guid, Some(std::path::PathBuf::from("assets/albedo_b.png")));
+        let mut deps3 = Dependencies::default();
+        let mut assets3 = Assets::new(root, &mut deps3).unwrap();
+        assets3.paths = Some(&paths);
+        let renamed = decode_mapped_cached(Some(root), &mut assets3, &mat_path, 48, &|| false).unwrap();
+        assert_ne!(renamed, first);
     }
 
     #[test]

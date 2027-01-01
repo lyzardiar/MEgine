@@ -14,6 +14,7 @@ use me_render::{Camera3D, DirectionalLight, MeshRenderer};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
 pub(crate) mod gpu;
+pub(crate) mod hdr;
 pub(crate) mod wheel;
 
 const RGB: [bool; 4] = [true, true, true, false];
@@ -558,8 +559,9 @@ pub fn attach_color_picker(
     let w = if particle || trail { (win[0] - 16.0).clamp(176.0, 248.0) } else { 248.0 };
     let rgb_only = matches!(state.color_target, Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)
         | ColorTarget::LightColor(..) | ColorTarget::DirectionalColor | ColorTarget::SpotColor | ColorTarget::SunColor(_) | ColorTarget::Emissive));
+    let hdr_ev = hdr::is_hdr_target(state.color_target.as_ref());
     let line = state.color_target == Some(ColorTarget::LineRenderer2D);
-    let h = if gradient { 328.0 } else if numeric_channels { 296.0 } else if particle || line || raw_image { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
+    let h = if gradient { 328.0 } else if numeric_channels { 296.0 } else if particle || line || raw_image { 264.0 } else if hdr_ev { 258.0 } else if rgb_only { 206.0 } else { 232.0 };
     let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);
     let y = anchor.y.clamp(44.0, (win[1] - h - 28.0).max(44.0));
 
@@ -602,11 +604,12 @@ pub fn attach_color_picker(
         Some(ColorTarget::LineRenderer2D) => "Color · sRGB",
         Some(ColorTarget::Canvas(_)) | None => "Color",
     };
+    let display_rgb = if hdr_ev { hdr::normalize_rgb([rgba[0], rgba[1], rgba[2]]) } else { [rgba[0], rgba[1], rgba[2]] };
     let hex_str = format!(
         "#{:02X}{:02X}{:02X}",
-        (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u8,
-        (rgba[1].clamp(0.0, 1.0) * 255.0).round() as u8,
-        (rgba[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (display_rgb[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (display_rgb[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (display_rgb[2].clamp(0.0, 1.0) * 255.0).round() as u8,
     );
     let hdr = kit::row(tree, "ColorPicker::hdr", 20.0, 6.0, [0.0, 0.0]);
     let tl = kit::text_grow(tree, "ColorPicker::title", title, 12.0, pk::HI, FontKind::SansSemibold);
@@ -625,7 +628,7 @@ pub fn attach_color_picker(
             corner_radius: 4.0,
             border_width: 1.0,
             border_color: pk::INPUT_BORDER,
-            fill_color: [rgba[0], rgba[1], rgba[2], 1.0],
+            fill_color: [display_rgb[0], display_rgb[1], display_rgb[2], 1.0],
             flex_shrink: 0.0,
             ..Default::default()
         },
@@ -634,9 +637,9 @@ pub fn attach_color_picker(
 
     // R / G / B / A sliders
     for (channel, (id, ch_lbl, col, val)) in [
-        ("Slider_ColorR", "R", pk::AXIS_X, rgba[0]),
-        ("Slider_ColorG", "G", pk::AXIS_Y, rgba[1]),
-        ("Slider_ColorB", "B", pk::AXIS_Z, rgba[2]),
+        ("Slider_ColorR", "R", pk::AXIS_X, if hdr_ev { display_rgb[0] } else { rgba[0] }),
+        ("Slider_ColorG", "G", pk::AXIS_Y, if hdr_ev { display_rgb[1] } else { rgba[1] }),
+        ("Slider_ColorB", "B", pk::AXIS_Z, if hdr_ev { display_rgb[2] } else { rgba[2] }),
         ("Slider_ColorA", "A", pk::MUTED, rgba[3]),
     ].into_iter().enumerate() {
         if rgb_only && id == "Slider_ColorA" { continue; }
@@ -691,6 +694,10 @@ pub fn attach_color_picker(
         );
         tree.add_child(row, vn);
         tree.add_child(pop, row);
+    }
+
+    if hdr_ev {
+        hdr::attach_ev_bar(tree, state, pop, [rgba[0], rgba[1], rgba[2]], w - 24.0);
     }
 
     // Swatch palette (2 rows of 6)

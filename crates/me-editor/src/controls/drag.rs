@@ -31,6 +31,7 @@ pub(crate) enum ActiveDrag {
     SceneAltZoom,
     Pan { rect: UiRect },
     PreviewOrbit,
+    PreviewLightOrbit,
     Gizmo(GizmoDragState),
     Rect(crate::rect_tool::RectDrag),
     Mask(crate::canvas_clip_gizmos::MaskDrag),

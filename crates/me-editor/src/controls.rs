@@ -322,6 +322,10 @@ impl EditorInputController {
                 state.preview_yaw += dx * 0.012;
                 state.preview_pitch = (state.preview_pitch + dy * 0.012).clamp(-1.35, 1.35);
             }
+            ActiveDrag::PreviewLightOrbit => {
+                state.preview_light_yaw += dx * 0.015;
+                state.preview_light_pitch = (state.preview_light_pitch + dy * 0.015).clamp(-1.35, 1.35);
+            }
             ActiveDrag::Gizmo(_) | ActiveDrag::ScrubTransform(_) | ActiveDrag::HierarchyScroll(_) => return, // Already handled above.
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::OneWay(drag) => drag.update(x, state, app),

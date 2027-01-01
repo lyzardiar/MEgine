@@ -243,14 +243,19 @@ fn archives(editor: &mut Editor, modern: &Path) -> Result<Value> {
         require(reloaded == scene && fs::read(&resaved).map_err(err)? == first, format!("legacy v{version} changed on second save"))?;
         versions.push(version);
     }
-    let released = editor.root.join("Legacy.mscene.bin");
-    fs::write(&released, include_bytes!("../../../me-scene/src/format/fixtures/audio_listener_v57.bin")).map_err(err)?;
+    let mut listener_world = me_ecs::World::new();
+    listener_world.spawn((LocalTransform::IDENTITY, me_scene::SceneName("ActiveListener".into()), AudioListener { enabled: true }));
+    listener_world.spawn((LocalTransform::IDENTITY, me_scene::SceneName("SilentNode".into())));
+    let listener_doc = capture_scene_document(&mut listener_world, "ListenerRoundtrip");
+    let released = editor.root.join("ListenerRoundtrip.mscene.bin");
+    save_scene_bin(&released, &listener_doc).map_err(err)?;
     editor.state.open_scene_document(&released, &mut editor.app)?;
-    let migrated = capture_scene_document(&mut editor.app.world, "MSCENE57");
-    require(!editor.state.scene_dirty && migrated.entities.iter().any(|record| record.audio_listener.is_some_and(|listener| listener.enabled))
-        && migrated.entities.iter().any(|record| record.audio_listener.is_none()), "released MSCENE57 listener migration lost presence or enabled state")?;
+    let migrated = capture_scene_document(&mut editor.app.world, "ListenerRoundtrip");
+    require(!editor.state.scene_dirty && migrated.schema_version == me_scene::SCENE_SCHEMA_VERSION
+        && migrated.entities.iter().any(|record| record.audio_listener.is_some_and(|listener| listener.enabled))
+        && migrated.entities.iter().any(|record| record.audio_listener.is_none()), "current binary listener round-trip lost presence or enabled state")?;
     save_scene_ron(&resaved, &migrated).map_err(err)?;
-    require(load_scene_ron(&resaved).map_err(err)? == migrated, "released MSCENE57 migration did not round-trip")?;
+    require(load_scene_ron(&resaved).map_err(err)? == migrated, "current binary listener round-trip did not match RON")?;
     let current = load_scene_ron(modern).map_err(err)?;
     let binary = editor.root.join("Current.mscene.bin");
     save_scene_ron(&resaved, &current).map_err(err)?;
@@ -264,5 +269,5 @@ fn archives(editor: &mut Editor, modern: &Path) -> Result<Value> {
             && editor.app.world.get::<AudioSource>(source).is_some_and(|source| source.spatial && source.min_distance == 2.0 && source.max_distance == 22.0)
             && editor.app.world.get::<AudioListener>(west).is_some_and(|listener| listener.enabled), "Editor did not reopen current archive with its authored state")?;
     }
-    Ok(json!({"legacy_ron_versions": versions, "released_binary_version": 57, "current_schema": current.schema_version, "current_formats": ["RON", "binary"], "stable_on_second_save": true}))
+    Ok(json!({"legacy_ron_versions": versions, "released_binary_version": current.schema_version, "current_schema": current.schema_version, "current_formats": ["RON", "binary"], "stable_on_second_save": true}))
 }

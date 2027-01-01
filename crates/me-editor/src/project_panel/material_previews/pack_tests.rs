@@ -178,7 +178,7 @@ fn mmat_stops_between_channels_and_limits_the_output_edge() {
     let mut deps = document_previews::Dependencies::default();
     let mut assets = Assets::new(root, &mut deps).unwrap();
     let checks = std::cell::Cell::new(0);
-    assert!(decode_mapped(&mut assets, &path, 64, &|| {
+    assert!(decode_mapped_cached(None, &mut assets, &path, 64, &|| {
         checks.set(checks.get() + 1);
         checks.get() >= 3
     }).is_none());

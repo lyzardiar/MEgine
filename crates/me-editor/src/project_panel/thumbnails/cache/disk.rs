@@ -276,5 +276,31 @@ impl Input {
     }
 }
 
+fn synthetic_key(namespace: &str, digest: [u8; 32], edge: u32) -> Option<Key> {
+    if !(1..=MAX_EDGE).contains(&edge) || namespace.is_empty() {
+        return None;
+    }
+    let mut hash = blake3::Hasher::new();
+    hash.update(MAGIC);
+    hash.update(&VERSION.to_le_bytes());
+    hash.update(&edge.to_le_bytes());
+    hash.update(b"synth");
+    hash.update(&[0]);
+    hash.update(namespace.as_bytes());
+    hash.update(&[0]);
+    hash.update(&digest);
+    Some(Key { digest: hash.finalize(), edge })
+}
+
+pub(crate) fn read_synthetic(project: &Path, namespace: &str, digest: [u8; 32], edge: u32) -> Option<RgbaImage> {
+    let project = to_verbatim_fs_path(project).ok()?;
+    synthetic_key(namespace, digest, edge)?.load(&project)
+}
+
+pub(crate) fn write_synthetic(project: &Path, namespace: &str, digest: [u8; 32], edge: u32, image: &RgbaImage) -> bool {
+    let Ok(project) = to_verbatim_fs_path(project) else { return false; };
+    synthetic_key(namespace, digest, edge).is_some_and(|key| key.store(&project, image).is_some())
+}
+
 #[cfg(test)]
 mod tests;

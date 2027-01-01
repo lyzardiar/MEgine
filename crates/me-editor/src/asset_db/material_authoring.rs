@@ -101,6 +101,8 @@ struct MaterialRonAsset {
     anisotropy: f32,
     #[serde(default)]
     anisotropy_rotation: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    surface_shader: Option<String>,
     #[serde(default)]
     base_map: TextureSlot,
     #[serde(default)]
@@ -121,24 +123,41 @@ fn default_subsurface_wrap() -> f32 { 0.5 }
 fn default_subsurface_thickness() -> f32 { 1.0 }
 
 impl MaterialRonAsset {
-    fn capture(state: &EditorState, m: &MeshRenderer, maps: Option<&MaterialMaps>) -> Self {
+    fn capture(state: &EditorState, m: &MeshRenderer, maps: Option<&MaterialMaps>, advanced: Option<&me_render::AdvancedPbr3D>) -> Self {
+        let adv = advanced.copied().map(me_render::AdvancedPbr3D::sanitized).unwrap_or_default();
         Self {
             base_color: m.base_color, metallic: m.metallic, roughness: m.roughness, emissive: m.emissive,
             shading_model: m.shading_model, uv_tiling: m.uv_tiling, uv_offset: m.uv_offset, normal_scale: m.normal_scale,
             alpha_cutoff: m.alpha_cutoff, double_sided: m.double_sided, transparent: m.transparent,
-            clearcoat: 0.0, clearcoat_roughness: default_clearcoat_roughness(),
-            subsurface_color: default_subsurface_color(), subsurface_strength: 0.0,
-            subsurface_wrap: default_subsurface_wrap(), subsurface_thickness: default_subsurface_thickness(),
-            anisotropy: 0.0, anisotropy_rotation: 0.0,
+            clearcoat: adv.clearcoat, clearcoat_roughness: adv.clearcoat_roughness,
+            subsurface_color: adv.subsurface_color, subsurface_strength: adv.subsurface_strength,
+            subsurface_wrap: adv.subsurface_wrap, subsurface_thickness: adv.subsurface_thickness,
+            anisotropy: adv.anisotropy, anisotropy_rotation: adv.anisotropy_rotation,
+            surface_shader: None,
             base_map: TextureSlot::capture(state, m, maps, MaterialMap::Base), normal_map: TextureSlot::capture(state, m, maps, MaterialMap::Normal),
             orm_map: TextureSlot::capture(state, m, maps, MaterialMap::Orm), emission_map: TextureSlot::capture(state, m, maps, MaterialMap::Emission),
             legacy_source: None,
         }
     }
 
+    fn authored_advanced(&self) -> Option<me_render::AdvancedPbr3D> {
+        let pbr = me_render::AdvancedPbr3D {
+            clearcoat: self.clearcoat,
+            clearcoat_roughness: self.clearcoat_roughness,
+            clearcoat_normal_tex: 0,
+            subsurface_color: self.subsurface_color,
+            subsurface_strength: self.subsurface_strength,
+            subsurface_wrap: self.subsurface_wrap,
+            subsurface_thickness: self.subsurface_thickness,
+            anisotropy: self.anisotropy,
+            anisotropy_rotation: self.anisotropy_rotation,
+        }.sanitized();
+        (pbr != me_render::AdvancedPbr3D::default()).then_some(pbr)
+    }
+
     fn legacy(state: &EditorState, path: &Path, text: &str) -> Result<Self, String> {
         let source: crate::asset_import::V1MaterialFile = serde_json::from_str(text).map_err(|err| err.to_string())?;
-        let mut mat = Self::capture(state, &source.parameters(MeshRenderer::default().base_color), None);
+        let mut mat = Self::capture(state, &source.parameters(MeshRenderer::default().base_color), None, None);
         mat.metallic = mat.metallic.clamp(0.0, 1.0);
         mat.roughness = mat.roughness.clamp(0.04, 1.0);
         mat.clearcoat = source.clearcoat.clamp(0.0, 1.0);
@@ -219,7 +238,7 @@ impl EditorState {
     }
 
     pub(crate) fn save_material_factors(&mut self, name: &str, mesh: &MeshRenderer) -> Result<PathBuf, String> {
-        let mut mat = MaterialRonAsset::capture(self, mesh, None);
+        let mut mat = MaterialRonAsset::capture(self, mesh, None, None);
         mat.base_map = TextureSlot::Preserve;
         mat.normal_map = TextureSlot::Preserve;
         mat.orm_map = TextureSlot::Preserve;
@@ -234,7 +253,8 @@ impl EditorState {
         let Some(e) = self.inspected_entity() else { return; };
         let Some(mesh) = app.world.get::<MeshRenderer>(e) else { return; };
         let name = app.world.get::<SceneName>(e).map_or("Material", |n| n.0.as_str());
-        let mat = MaterialRonAsset::capture(self, mesh, app.world.get(e));
+        let mut mat = MaterialRonAsset::capture(self, mesh, app.world.get(e), app.world.get::<me_render::AdvancedPbr3D>(e));
+        mat.surface_shader = app.world.get::<me_scene::MeshSurfaceShaderRef>(e).map(|s| s.path.clone()).filter(|p| !p.is_empty());
         match self.save_material(name, &mat) {
             Ok(out) => {
                 self.refresh_assets();
@@ -273,13 +293,31 @@ impl EditorState {
             };
             resolved.push((map, layer, reference));
         }
+        let adv = mat.authored_advanced();
+        let shader = mat.surface_shader.as_deref()
+            .filter(|p| !p.is_empty())
+            .map(|p| crate::inspector_actions::material::resolve_surface_shader(self, p))
+            .transpose()?;
+        let has_shader_field = mat.surface_shader.is_some();
         fields::materials(self, app, targets, |mesh, maps| {
             *mesh = mat.parameters(*mesh);
             for &(map, layer, ref reference) in &resolved {
                 map.set(mesh, layer);
                 maps.set_map(map, reference.clone());
             }
-        })
+        })?;
+        for &target in targets {
+            if adv.is_some() || app.world.get::<me_render::AdvancedPbr3D>(target).is_some() {
+                crate::inspector_advanced_pbr::set_advanced_pbr(self, app, target, adv, "Apply Material Advanced PBR");
+            }
+            if has_shader_field {
+                crate::canvas_ops::edit_components(
+                    self, app, target, "Apply Material Surface Shader",
+                    [me_scene::CanvasComponentEdit::MeshSurfaceShader(shader.clone())],
+                );
+            }
+        }
+        Ok(())
     }
 
     fn check_mesh_targets(&self, app: &App, targets: &[Entity]) -> Result<(), String> {

@@ -471,7 +471,7 @@ impl EditorInputController {
         if crate::inspector_actions::folds::is_command(&name)
             || crate::inspector_components::physics_3d::is_joint_menu_anchor(&name)
             || matches!(name.as_str(), crate::inspector_lod_group::RESET | crate::inspector_lod_group::REMOVE)
-            || state.open_menu == OpenMenu::ColorPicker && name.starts_with("ColorSwatch_")
+            || state.open_menu == OpenMenu::ColorPicker && (name.starts_with("ColorSwatch_") || name.starts_with("ColorHdrEv_"))
                 && (state.canvas_color_owner.is_some() || state.skin_ui.mesh_menu_owner.is_some_and(|(menu, _)| menu == OpenMenu::ColorPicker))
             || crate::inspector_particle_2d::flipbook_actions::keep_menu(state, &name)
             || crate::inspector_ik2d::keep_picker_open(state, &name) || crate::inspector_panel::line_renderer_2d::keep_color_menu(state, &name) || crate::inspector_raw_image::keep_menu(state, &name) || crate::inspector_2d::inspector_sprite_shape_2d::actions::keep_menu(state, &name) {

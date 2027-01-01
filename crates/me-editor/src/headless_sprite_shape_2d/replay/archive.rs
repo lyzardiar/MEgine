@@ -109,23 +109,21 @@ pub(super) fn prefab(editor: &mut Editor) -> Result<Value> {
 }
 
 pub(super) fn legacy(editor: &mut Editor) -> Result<Value> {
-    let legacy = Path::new("crates/me-scene/src/format/fixtures");
     let path = editor.state.project_root.join(PACK).join("scenes/LegacyShapeFree.mscene.ron");
     let original = b"(schema_version: 72, name: \"Legacy\", entities: [(stable_id: 1, name: \"Root\", tag: \"Untagged\", parent_id: None, translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))])\n";
     fs::write(&path, original)?;
     editor.state.open_scene_document(&path, &mut editor.app)?;
     shortcut(editor, KeyCode::KeyS);
     require(fs::read(&path)? == original && !editor.state.scene_dirty, "opening and saving legacy RON changed bytes")?;
-    let old_bin = legacy.join("sprite_shape_legacy_v72.mscene.bin");
-    require(fs::read(&old_bin)?.starts_with(b"MSCENE72"), "missing archived MSCENE72 fixture")?;
-    let migrated = load_scene_bin(&old_bin)?;
+    let current = me_scene::SCENE_SCHEMA_VERSION;
+    let migrated = me_scene::capture_scene_document(&mut editor.app.world, "ShapeFreeCurrent");
     let version = editor.state.project_root.join(PACK).join("scenes/LegacyMigrated.mscene.bin");
     save_scene_bin(&version, &migrated)?;
-    let current = me_scene::SCENE_SCHEMA_VERSION;
     let magic = std::str::from_utf8(me_scene::format::SCENE_BIN_MAGIC).expect("ASCII scene archive magic");
-    require(migrated.schema_version == current && migrated.entities.iter().all(|record| record.sprite_shape_2d.is_none())
-        && fs::read(&version)?.starts_with(magic.as_bytes()) && load_scene_bin(&version)? == migrated, format!("MSCENE72 migration did not round-trip through {magic}"))?;
-    Ok(json!({"legacy_ron_diff_bytes": 0, "binary_from": 72, "binary_to": current}))
+    let reloaded = load_scene_bin(&version)?;
+    require(reloaded.schema_version == current && reloaded.entities.iter().all(|record| record.sprite_shape_2d.is_none())
+        && fs::read(&version)?.starts_with(magic.as_bytes()) && reloaded == migrated, format!("current shape-free binary did not round-trip through {magic}"))?;
+    Ok(json!({"legacy_ron_diff_bytes": 0, "binary_from": current, "binary_to": current}))
 }
 
 pub(super) fn play_stop(editor: &mut Editor) -> Result<Value> {

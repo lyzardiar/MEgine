@@ -182,7 +182,7 @@ impl Tile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{fs, time::Instant};
 
     #[test]
     fn grid_watch_detects_equal_length_edits_and_identical_file_replacement() {

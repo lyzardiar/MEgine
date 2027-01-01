@@ -24,6 +24,16 @@ pub(crate) fn resolve_surface_shader(state: &EditorState, path: &str) -> Result<
 
 pub(crate) fn surface_shader_entries(state: &EditorState, app: &App) -> Vec<crate::menu_engine::MenuEntry> {
     use crate::menu_engine::item_ex;
+    if crate::asset_db::material_inspector::active(state) {
+        let current = crate::asset_db::material_inspector::surface_shader(state);
+        let mut entries = vec![item_ex("SurfaceShaderAsset_None", None, "None", "", true, current.is_none())];
+        for (index, asset) in state.asset_index.iter().enumerate().filter(|(_, asset)| !asset.is_dir && asset.ext.eq_ignore_ascii_case("wgsl")) {
+            let path = state.rel_path(&asset.path);
+            let selected = current == Some(path.as_str());
+            entries.push(item_ex(format!("SurfaceShaderAsset_{index}"), None, path, "", true, selected));
+        }
+        return entries;
+    }
     let Some(owner) = state.inspected_entity().filter(|&owner| editable(state, app, owner)) else { return Vec::new() };
     let current = app.world.get::<me_scene::MeshSurfaceShaderRef>(owner);
     let prefix = format!("SurfaceShader_{}_{}_", owner.to_bits(), state.asset_index_revision);
@@ -72,8 +82,44 @@ fn commit(state: &mut EditorState, app: &mut App, owner: Entity, field: Field) {
     crate::canvas_ops::edit_components(state, app, owner, label, [CanvasComponentEdit::MeshMaterial(field)]);
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum LocalField {
+    Scene(Field),
+    AlphaCutoff(f32),
+}
+
+impl LocalField {
+    fn current(self, mesh: &MeshRenderer) -> Self {
+        match self {
+            Self::Scene(f) => Self::Scene(f.current(mesh)),
+            Self::AlphaCutoff(_) => Self::AlphaCutoff(mesh.alpha_cutoff),
+        }
+    }
+
+    fn exchange(self, mesh: &mut MeshRenderer) -> Self {
+        match self {
+            Self::Scene(f) => Self::Scene(f.exchange(mesh)),
+            Self::AlphaCutoff(v) => Self::AlphaCutoff(std::mem::replace(&mut mesh.alpha_cutoff, v)),
+        }
+    }
+
+    fn checked_previous(self, mut mesh: MeshRenderer) -> Result<Self, String> {
+        match self {
+            Self::Scene(f) => f.checked_previous(mesh).map(Self::Scene).map_err(|e| e.to_string()),
+            Self::AlphaCutoff(v) => {
+                if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+                    return Err("Alpha cutoff must be finite and within 0..=1.".into());
+                }
+                let before = self.exchange(&mut mesh);
+                me_scene::transaction::validate_mesh_material(&mesh).map_err(|e| e.to_string())?;
+                Ok(before)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
-pub(crate) struct Drag { owner: Entity, before: Field, last: Field }
+pub(crate) struct Drag { owner: Entity, before: LocalField, last: LocalField }
 
 impl Drag {
     fn current(self, state: &EditorState, app: &App) -> bool {
@@ -91,7 +137,10 @@ impl Drag {
             self.before.exchange(&mut mesh);
         }
         if accept && editable(state, app, self.owner) {
-            commit(state, app, self.owner, self.last);
+            match self.last {
+                LocalField::Scene(field) => commit(state, app, self.owner, field),
+                LocalField::AlphaCutoff(value) => super::fields::mesh(state, app, self.owner, |m| m.alpha_cutoff = value),
+            }
         } else { app.tick_edit_only(); }
     }
 }
@@ -107,11 +156,15 @@ pub(crate) fn cancel(state: &mut EditorState, app: &mut App) {
 }
 
 fn edit(state: &mut EditorState, app: &mut App, owner: Entity, field: Field) {
+    edit_local(state, app, owner, LocalField::Scene(field));
+}
+
+fn edit_local(state: &mut EditorState, app: &mut App, owner: Entity, field: LocalField) {
     if !editable(state, app, owner) { return; }
     let Some(mesh) = app.world.get::<MeshRenderer>(owner).copied() else { return };
     let before = match field.checked_previous(mesh) {
         Ok(value) => value,
-        Err(error) => { state.status_message = error.to_string(); return; }
+        Err(error) => { state.status_message = error; return; }
     };
     if let Some(session) = &mut state.prefab_drag {
         if !session.can_stage_material() { return; }
@@ -123,7 +176,10 @@ fn edit(state: &mut EditorState, app: &mut App, owner: Entity, field: Field) {
         }
         app.tick_edit_only();
     } else if before != field {
-        commit(state, app, owner, field);
+        match field {
+            LocalField::Scene(f) => commit(state, app, owner, f),
+            LocalField::AlphaCutoff(value) => super::fields::mesh(state, app, owner, |m| m.alpha_cutoff = value),
+        }
     }
 }
 
@@ -175,19 +231,20 @@ pub(crate) fn color(state: &mut EditorState, app: &mut App, owner: Entity, color
 }
 
 pub(crate) fn owns_slider(state: &EditorState, id: &str) -> bool {
-    matches!(id, "Slider_Metallic" | "Slider_Roughness" | "Slider_NormalScale") ||
+    matches!(id, "Slider_Metallic" | "Slider_Roughness" | "Slider_NormalScale" | "Slider_AlphaCutoff") ||
         id.starts_with("Slider_Color") && matches!(state.color_target, Some(ColorTarget::BaseColor | ColorTarget::Emissive))
 }
 
 pub(super) fn slider(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, t: f32) -> bool {
     let unit = t.clamp(0.0, 1.0);
     let field = match id {
-        "Slider_Metallic" => Field::Metallic(unit),
-        "Slider_Roughness" => Field::Roughness(0.04 + unit * 0.96),
-        "Slider_NormalScale" => Field::NormalScale(unit * 2.0),
+        "Slider_Metallic" => LocalField::Scene(Field::Metallic(unit)),
+        "Slider_Roughness" => LocalField::Scene(Field::Roughness(0.04 + unit * 0.96)),
+        "Slider_NormalScale" => LocalField::Scene(Field::NormalScale(unit * 2.0)),
+        "Slider_AlphaCutoff" => LocalField::AlphaCutoff(unit),
         _ => return false,
     };
-    if t.is_finite() { edit(state, app, owner, field); }
+    if t.is_finite() { edit_local(state, app, owner, field); }
     true
 }
 
@@ -214,7 +271,7 @@ pub(crate) fn begin_uv(state: &mut EditorState, app: &mut App, owner: Entity, ki
     let Some(field) = uv(kind, 0.0) else { return false };
     prefab_input::begin(state, app);
     let Some(mesh) = app.world.get::<MeshRenderer>(owner) else { return false };
-    let before = field.current(mesh);
+    let before = LocalField::Scene(field.current(mesh));
     let Some(session) = &mut state.prefab_drag else { return false };
     session.material = Some(Drag { owner, before, last: before });
     true
@@ -222,10 +279,11 @@ pub(crate) fn begin_uv(state: &mut EditorState, app: &mut App, owner: Entity, ki
 
 pub(crate) fn scrub_uv(state: &mut EditorState, app: &mut App, kind: &str, delta: f32) {
     let Some(drag) = active(state) else { return };
-    let Some(initial) = number(drag.before) else { return };
+    let LocalField::Scene(before) = drag.before else { return };
+    let Some(initial) = number(before) else { return };
     let next = initial + delta * 0.01;
     if !next.is_finite() { return; }
-    let value = if delta.abs() < 3.0 { drag.before }
+    let value = if delta.abs() < 3.0 { before }
         else if let Some(value) = uv(kind, if kind.starts_with("UvTile_") { next.clamp(0.05, 64.0) } else { next }) { value }
         else { return };
     edit(state, app, drag.owner, value);
@@ -233,13 +291,14 @@ pub(crate) fn scrub_uv(state: &mut EditorState, app: &mut App, kind: &str, delta
 
 pub(crate) fn release_uv(state: &mut EditorState, app: &mut App, kind: &str, delta: f32) {
     let Some(drag) = active(state) else { return };
-    let Some(initial) = number(drag.before) else { return };
+    let LocalField::Scene(before) = drag.before else { return };
+    let Some(initial) = number(before) else { return };
     let accept = delta.is_finite() && drag.current(state, app);
     let click = delta.abs() < 3.0;
     if accept && !click { scrub_uv(state, app, kind, delta); }
     prefab_input::finish(app, state, accept && !click);
     if accept && click {
-        begin_number(state, drag.owner, kind, drag.before, initial);
+        begin_number(state, drag.owner, kind, before, initial);
     }
 }
 

@@ -324,11 +324,11 @@ fn p2_6_and_p2_7_short_window_pagination_sync_and_inspector_cache() {
     assert!(draft.pending);
     assert!(draft.available_subgraphs.iter().any(|(_, p)| p == "assets/Z_NewLate.mgraph.ron"));
 
-    // P2-5: SubGraph Inspector summary caches and rejects >16 KiB files.
+    // P2-5: SubGraph Inspector summary caches and rejects >256 KiB files.
     let mut big = sub_paths[0].0.clone();
     big.set_file_name("Huge.mgraph.ron");
     let mut padded = SubGraphAsset::default().to_ron().unwrap();
-    padded.push_str(&" ".repeat(17 * 1024));
+    padded.push_str(&" ".repeat(me_asset::surface_shader::MAX_BYTES + 1024));
     fs::write(&big, padded).unwrap();
     let mut insp = UiTree::new();
     let root = super::super::build(&mut insp, &state, &big, 360.0, 420.0);
@@ -337,5 +337,5 @@ fn p2_6_and_p2_7_short_window_pagination_sync_and_inspector_cache() {
         WidgetKind::Label { text, .. } if n.name == "SurfacePreviewDiagnostic" => Some(text.as_str()),
         _ => None,
     }).unwrap();
-    assert!(diag.contains("16 KiB"), "{diag}");
+    assert!(diag.contains("256 KiB"), "{diag}");
 }

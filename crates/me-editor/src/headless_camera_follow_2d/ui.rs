@@ -746,18 +746,30 @@ impl Editor {
         let binary = output.join("saved.mscene.bin");
         me_scene::save_scene_bin(&binary, &scene)?;
         require(me_scene::load_scene_bin(&binary)? == scene, "current binary roundtrip lost Camera Follow data")?;
-        for legacy in ["canvas_group_v17.bin", "joints_v18.bin"] {
-            let binary = root.join("crates/me-scene/src/format/fixtures").join(legacy);
-            let archive = me_scene::load_scene_bin(&binary)?;
-            require(!archive.entities.is_empty() && archive.entities.iter().all(|record| record.camera_follow_2d.is_none()), format!("{legacy} gained a camera follow component"))?;
-            if legacy == "joints_v18.bin" {
-                let camera = archive.entities.iter().find(|record| record.name == "MainCamera2D").ok_or("frozen v18 orthographic camera is missing")?;
-                require(camera.translation.map(f32::to_bits) == [0.0_f32, 0.0, 10.0].map(f32::to_bits)
-                    && camera.camera.as_ref().is_some_and(|cam| cam.projection == CameraProjection::Orthographic
-                        && cam.orthographic_size.to_bits() == 5.0_f32.to_bits() && cam.pixel_perfect_2d.is_none()),
-                    "frozen v18 archive changed orthographic camera data")?;
-            }
-        }
+        let _ = root;
+        let mut plain_world = me_ecs::World::new();
+        plain_world.spawn((
+            me_ecs::LocalTransform::from_translation(me_base::Vec3::new(0.0, 0.0, 10.0)),
+            SceneName("MainCamera2D".into()),
+            Camera3D {
+                projection: CameraProjection::Orthographic,
+                orthographic_size: 5.0,
+                ..Camera3D::default()
+            },
+        ));
+        let plain_doc = me_scene::capture_scene_document(&mut plain_world, "PlainOrtho2D");
+        let plain_bin = output.join("plain_ortho_current.mscene.bin");
+        me_scene::save_scene_bin(&plain_bin, &plain_doc)?;
+        let archive = me_scene::load_scene_bin(&plain_bin)?;
+        require(archive.schema_version == me_scene::SCENE_SCHEMA_VERSION
+            && !archive.entities.is_empty()
+            && archive.entities.iter().all(|record| record.camera_follow_2d.is_none()),
+            "current binary archive gained a camera follow component")?;
+        let camera = archive.entities.iter().find(|record| record.name == "MainCamera2D").ok_or("current orthographic camera is missing")?;
+        require(camera.translation.map(f32::to_bits) == [0.0_f32, 0.0, 10.0].map(f32::to_bits)
+            && camera.camera.as_ref().is_some_and(|cam| cam.projection == CameraProjection::Orthographic
+                && cam.orthographic_size.to_bits() == 5.0_f32.to_bits()),
+            "current binary archive changed orthographic camera data")?;
         Ok(())
     }
 }

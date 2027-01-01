@@ -16,7 +16,7 @@ mod hold_probe;
 mod detail_probe;
 #[cfg(test)]
 mod clip_replay;
-mod cache;
+pub(super) mod cache;
 mod detail;
 
 // One selected material, document or font may use a 1 MiB texture, independent of grid density.

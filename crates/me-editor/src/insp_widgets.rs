@@ -318,7 +318,7 @@ pub fn color_swatch_btn(tree: &mut UiTree, state: &EditorState, id: &str, rgba: 
         UiStyle { flex_grow: 1.0, corner_radius: 2.0, fill_color: [rgba[0], rgba[1], rgba[2], 1.0], ..Default::default() },
     );
     tree.add_child(f, s);
-    if rgba[3] < 1.0 && crate::canvas_color::CanvasColor::from_trigger(id).is_some() {
+    if rgba[3] < 1.0 && (id.starts_with("OpenColor_") || crate::canvas_color::CanvasColor::from_trigger(id).is_some()) {
         let alpha = kit::row(tree, format!("{id}::alpha"), 3.0, 0.0, [0.0; 2]);
         let a = rgba[3].clamp(0.0, 1.0);
         for (part, weight, color) in [("opaque", a, pk::WHITE), ("clear", 1.0 - a, pk::TITLE)] {

@@ -158,7 +158,7 @@ impl ImageSource {
 }
 
 pub(in crate::project_panel) struct Assets<'a> {
-    pub(super) paths: Option<&'a crate::asset_db::refresh::PreviewPaths>,
+    pub(in crate::project_panel) paths: Option<&'a crate::asset_db::refresh::PreviewPaths>,
     pub(super) cancelled: Option<&'a dyn Fn() -> bool>,
     project: PathBuf,
     mount: PathBuf,
@@ -249,13 +249,26 @@ impl<'a> Assets<'a> {
         Some(entry)
     }
 
-    pub(super) fn map(&mut self, reference: &me_scene::MeshTextureRef) -> Option<Rc<RgbaImage>> {
-        if reference.guid.is_some_and(|id| id.is_zero()) { return None; }
-        let resolved = match (reference.guid, self.paths) {
-            (Some(id), Some(paths)) => paths.get(&id)?.as_deref()?,
-            _ => Path::new(&reference.path),
+    pub(super) fn resolve_map_path(&self, reference: &me_scene::MeshTextureRef) -> Option<PathBuf> {
+        if reference.guid.is_some_and(|id| id.is_zero()) || reference.path.len() > 1024 { return None; }
+        let relative = match (reference.guid, self.paths) {
+            (Some(id), Some(paths)) => paths.get(&id)?.clone()?,
+            _ => me_project::relative_path(Path::new(&reference.path)).ok()?,
         };
-        if !crate::canvas_ops::mesh_texture_asset(resolved) { return None; }
+        if !crate::canvas_ops::mesh_texture_asset(&relative) { return None; }
+        Some(relative)
+    }
+
+    pub(in crate::project_panel) fn watch_map(&mut self, reference: &me_scene::MeshTextureRef) -> Option<PathBuf> {
+        let relative = self.resolve_map_path(reference)?;
+        let sidecar = AssetMeta::sidecar_path(&relative);
+        let actual = self.deps.watch(&self.project, &self.mount, relative, false)?;
+        let _ = self.deps.watch(&self.project, &self.mount, sidecar, false);
+        Some(actual)
+    }
+
+    pub(super) fn map(&mut self, reference: &me_scene::MeshTextureRef) -> Option<Rc<RgbaImage>> {
+        let _ = self.resolve_map_path(reference)?;
         let image = self.image(&reference.path, reference.guid)?;
         Some(Rc::clone(&image.pixels))
     }
@@ -265,9 +278,7 @@ impl<'a> Assets<'a> {
         self.load(relative, ImageKind::Atlas)
     }
 
-    // The package importer resolves Assets/... against the pack root. Only
-    // infer that root for <pack>/Materials/file.mmat, never search ancestors.
-    pub(in crate::project_panel) fn pack_map(&mut self, file: &Path, raw: &str) -> Option<Rc<RgbaImage>> {
+    fn resolve_pack_map_path(&self, file: &Path, raw: &str) -> Option<PathBuf> {
         let folder = file.strip_prefix(&self.project).ok()?.parent()?;
         if !folder.file_name()?.eq_ignore_ascii_case("Materials") || raw.len() > 1024 { return None; }
         let raw = raw.trim().replace('\\', "/");
@@ -275,6 +286,21 @@ impl<'a> Assets<'a> {
         let child = me_project::relative_path(Path::new(path)).ok()?;
         let relative = self.atlas_path(&folder.parent()?.join(child))?;
         if !crate::canvas_ops::mesh_texture_asset(&relative) { return None; }
+        Some(relative)
+    }
+
+    pub(in crate::project_panel) fn watch_pack_map(&mut self, file: &Path, raw: &str) -> Option<PathBuf> {
+        let relative = self.resolve_pack_map_path(file, raw)?;
+        let sidecar = AssetMeta::sidecar_path(&relative);
+        let actual = self.deps.watch(&self.project, &self.mount, relative, true)?;
+        let _ = self.deps.watch(&self.project, &self.mount, sidecar, true);
+        Some(actual)
+    }
+
+    // The package importer resolves Assets/... against the pack root. Only
+    // infer that root for <pack>/Materials/file.mmat, never search ancestors.
+    pub(in crate::project_panel) fn pack_map(&mut self, file: &Path, raw: &str) -> Option<Rc<RgbaImage>> {
+        let relative = self.resolve_pack_map_path(file, raw)?;
         // Each worker job owns its Assets. A pack job only reads pack maps.
         if !self.images.contains_key(&relative) {
             if self.images.len() == MAX_IMAGES { return None; }

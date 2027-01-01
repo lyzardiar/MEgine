@@ -271,7 +271,7 @@ fn save_or_discard_before_reload_close_or_quit_including_uncommitted_numbers() {
 fn leaving_the_window_rolls_back_an_unfinished_drag_without_history() {
     let (_stage, mut state, _) = fixture();
     let original = doc(&mut state).graph.nodes[0].clone();
-    doc(&mut state).drag = Some(Drag::Move { id: original.id, origin: original.at, start: [0.0; 2] });
+    doc(&mut state).drag = Some(Drag::Move { primary: original.id, origins: vec![(original.id, original.at)], start: [0.0; 2] });
     doc(&mut state).graph.nodes[0].at[1] += 64.0;
     blur(&mut state);
     let doc = doc(&mut state);
@@ -431,6 +431,9 @@ fn render_state_controls_cycle_undo_save_reload_and_recompile_preview() {
     assert_eq!(doc(&mut state).graph.render_state.blend, BlendMode::Multiply);
     assert!(!doc(&mut state).graph.render_state.depth_write);
     click(&mut state, "GraphBlend");
+    assert_eq!(doc(&mut state).graph.render_state.blend, BlendMode::Premultiplied);
+    assert!(!doc(&mut state).graph.render_state.depth_write);
+    click(&mut state, "GraphBlend");
     assert_eq!(doc(&mut state).graph.render_state.blend, BlendMode::Opaque);
     assert!(doc(&mut state).graph.render_state.depth_write);
 
@@ -461,7 +464,7 @@ fn render_state_controls_cycle_undo_save_reload_and_recompile_preview() {
     assert!((doc(&mut state).graph.render_state.alpha_cutoff - 0.10).abs() < 1e-6);
 
     // Undo / Redo restore render_state and trigger preview recompilation.
-    let expected = doc(&mut state).graph.render_state;
+    let expected = doc(&mut state).graph.render_state.clone();
     click(&mut state, "GraphUndo");
     assert!((doc(&mut state).graph.render_state.alpha_cutoff - 0.05).abs() < 1e-6);
     assert!(doc(&mut state).pending);

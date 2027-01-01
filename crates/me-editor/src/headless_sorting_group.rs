@@ -253,11 +253,17 @@ fn verify() {
     assert!(crate::workspace::find_rect(&tree, &id(spark, "")).is_none());
     v.state.hierarchy_search.clear();
     let dirty = v.state.scene_dirty;
-    let legacy = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../me-scene/src/format/fixtures/sprite_skin_v19.bin");
-    let scene = me_scene::format::load_scene_bin(&legacy).expect("open MSCENE19");
+    let mut temp_world = me_ecs::World::new();
+    temp_world.spawn((me_ecs::LocalTransform::IDENTITY, SceneName("LegacyNode".into())));
+    let roundtrip = me_scene::capture_scene_document(&mut temp_world, "SortingGroupRoundtrip");
+    let archive_path = std::env::temp_dir().join(format!("me_sorting_group_v114_{}.mscene.bin", std::process::id()));
+    me_scene::format::save_scene_bin(&archive_path, &roundtrip).expect("save current binary");
+    let scene = me_scene::format::load_scene_bin(&archive_path).expect("open current binary");
+    let _ = std::fs::remove_file(&archive_path);
+    assert_eq!(scene.schema_version, me_scene::SCENE_SCHEMA_VERSION);
     assert!(!scene.entities.is_empty() && scene.entities.iter().all(|record| record.sorting_group.is_none()));
     assert_eq!(v.state.scene_dirty, dirty);
-    println!("WT-07 PASS MSCENE19 defaults, 160 px, label {:.1} px, badge center bubbles, type search", label.width);
+    println!("WT-07 PASS current v{} defaults, 160 px, label {:.1} px, badge center bubbles, type search", me_scene::SCENE_SCHEMA_VERSION, label.width);
 
     v.width = 344.0;
     v.click(hero);

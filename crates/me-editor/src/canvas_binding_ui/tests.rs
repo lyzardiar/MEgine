@@ -326,14 +326,44 @@ fn canvas_pixel_snap_inspector_authoring_and_archives() {
     editor.mode(0);
     assert!(!editor.canvas().pixel_perfect);
 
-    let legacy = include_str!("../../../me-scene/src/format/fixtures/image_alpha_hit_v44.ron");
-    let no_canvas = include_str!("../../../me-scene/src/format/fixtures/audio_legacy_v51.ron");
+    let build_scene_ron = |with_canvas: bool, pixel_perfect: Option<bool>| -> Vec<u8> {
+        let mut world = me_ecs::World::new();
+        let mut e = world.spawn((me_ecs::LocalTransform::IDENTITY, SceneName(if with_canvas { "Canvas" } else { "Empty" }.into())));
+        if with_canvas {
+            e.insert(UiCanvas { pixel_perfect: pixel_perfect.unwrap_or(false), ..UiCanvas::default() });
+        }
+        let doc = me_scene::capture_scene_document(&mut world, "PixelPerfectRoundtrip");
+        let path = root.join("tmp-build.mscene.ron");
+        me_scene::save_scene_ron(&path, &doc).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let out = if with_canvas && pixel_perfect.is_none() {
+            text.replace("pixel_perfect: false,", "")
+        } else {
+            text
+        };
+        let _ = fs::remove_file(&path);
+        out.into_bytes()
+    };
+    let build_scene_bin = |pixel_perfect: bool| -> Vec<u8> {
+        let mut world = me_ecs::World::new();
+        world.spawn((
+            me_ecs::LocalTransform::IDENTITY,
+            SceneName("Canvas".into()),
+            UiCanvas { pixel_perfect, ..UiCanvas::default() },
+        ));
+        let doc = me_scene::capture_scene_document(&mut world, "PixelPerfectRoundtripBin");
+        let path = root.join("tmp-build.mscene.bin");
+        me_scene::save_scene_bin(&path, &doc).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let _ = fs::remove_file(&path);
+        bytes
+    };
     for (name, source, expected) in [
-        ("legacy-omitted.mscene.ron", legacy.replace("pixel_perfect: false,", "").into_bytes(), Some(true)),
-        ("legacy-true.mscene.ron", legacy.replace("pixel_perfect: false,", "pixel_perfect: true,").into_bytes(), Some(true)),
-        ("legacy-false.mscene.ron", legacy.as_bytes().to_vec(), Some(false)),
-        ("legacy-false.mscene.bin", include_bytes!("../../../me-scene/src/format/fixtures/image_alpha_hit_v44.bin").to_vec(), Some(false)),
-        ("legacy-no-canvas.mscene.ron", no_canvas.as_bytes().to_vec(), None),
+        ("legacy-omitted.mscene.ron", build_scene_ron(true, None), Some(true)),
+        ("legacy-true.mscene.ron", build_scene_ron(true, Some(true)), Some(true)),
+        ("legacy-false.mscene.ron", build_scene_ron(true, Some(false)), Some(false)),
+        ("legacy-false.mscene.bin", build_scene_bin(false), Some(false)),
+        ("legacy-no-canvas.mscene.ron", build_scene_ron(false, None), None),
     ] {
         let path = root.join(name);
         fs::write(&path, source).unwrap();

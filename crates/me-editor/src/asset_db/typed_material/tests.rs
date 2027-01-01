@@ -196,11 +196,19 @@ fn invalid_or_unsupported_typed_materials_do_not_change_the_scene() {
     let n = app.world.resource::<me_scene::TransactionLog>().undo_len();
     for asset in [
         MaterialAsset {
-            schema_version: 3,
+            base_color_texture: Some(AssetGuid::from_hash(b"albedo")),
             ..Default::default()
         },
         MaterialAsset {
-            base_color_texture: Some(AssetGuid::from_hash(b"missing")),
+            occlusion_strength: 0.4,
+            ..Default::default()
+        },
+    ] {
+        assert!(parse(&asset.to_ron_pretty().unwrap()).is_ok());
+    }
+    for asset in [
+        MaterialAsset {
+            schema_version: 3,
             ..Default::default()
         },
         MaterialAsset {
@@ -208,7 +216,7 @@ fn invalid_or_unsupported_typed_materials_do_not_change_the_scene() {
             ..Default::default()
         },
         MaterialAsset {
-            occlusion_strength: 0.4,
+            occlusion_strength: 1.5,
             ..Default::default()
         },
         MaterialAsset {
@@ -240,4 +248,37 @@ fn invalid_or_unsupported_typed_materials_do_not_change_the_scene() {
         app.world.resource::<me_scene::TransactionLog>().undo_len(),
         n
     );
+}
+
+#[test]
+fn typed_variant_revert_restores_parent_and_clears_residual_advanced_pbr() {
+    let (_stage, mut state) = project();
+    let parent_asset = MaterialAsset {
+        roughness: 0.35,
+        clearcoat: 0.8,
+        ..Default::default()
+    };
+    let parent_path = fixture(&state, "Parent.mmat.ron", &parent_asset);
+    let mut variant_asset = parent_asset.clone();
+    variant_asset.parent_path = Some(state.rel_path(&parent_path));
+    variant_asset.roughness = 0.9;
+    variant_asset.mark_overridden("roughness");
+    let variant_path = fixture(&state, "Variant.mmat.ron", &variant_asset);
+
+    let mut app = crate::build_editor_app(true);
+    state.selected_asset = Some(variant_path.clone());
+    assert!(editor::command("TypedMat_RevertField_roughness", &mut state, &mut app));
+    let reverted = editor::get_or_load(&state, &variant_path).unwrap();
+    assert_eq!(reverted.roughness, 0.35);
+    assert!(!reverted.overridden_fields.contains("roughness"));
+
+    // Residual AdvancedPbr3D must be removed when applying a material without advanced PBR fields.
+    let plain_path = fixture(&state, "Plain.mmat.ron", &MaterialAsset::default());
+    let residual = me_render::AdvancedPbr3D { clearcoat: 0.9, ..Default::default() };
+    let e = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), residual)).id();
+    state.select_entity(Some(e), &app);
+    assert!(drop_asset(&mut state, &mut app, &drop_name(e), &plain_path));
+    assert!(app.world.get::<me_render::AdvancedPbr3D>(e).is_none());
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Apply Typed Material"));
+    assert_eq!(app.world.get::<me_render::AdvancedPbr3D>(e), Some(&residual));
 }

@@ -34,8 +34,8 @@ pub(crate) struct Wheel {
     pub(super) generation: u64,
 }
 
-#[derive(Clone, Copy)]
-enum Drag { Hue, Square, Channel(usize) }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Drag { Hue, Square, Channel(usize), HdrEv }
 
 pub(crate) fn active(state: &EditorState) -> bool {
     use CanvasColor::*;
@@ -176,8 +176,12 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, [x,y]: [f32; 2]) ->
         return true;
     }
     let Some((drag, rect)) = state.color_wheel.drag else { return false };
-    let mut color = current_color(app, state);
     let u = (x - rect.x) / rect.width.max(1.0);
+    if matches!(drag, Drag::HdrEv) {
+        let _ = super::hdr::slider(super::hdr::EV_SLIDER, u, state, app);
+        return true;
+    }
+    let mut color = current_color(app, state);
     let v = (y - rect.y) / rect.height.max(1.0);
     let mut hsv = state.color_wheel.hsv(color);
     let channels = match drag {
@@ -200,6 +204,7 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, [x,y]: [f32; 2]) ->
             hsv[2] = ((0.76 - v) / 0.52).clamp(0.0, 1.0);
             [false, true, true]
         }
+        Drag::HdrEv => unreachable!("handled before HSV conversion"),
     };
     apply_hsv(state, app, hsv, channels);
     true
@@ -392,6 +397,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
     }
     if !commit(state, app) { return true; }
     state.color_wheel.notice = None;
+    if super::hdr::command(&id, state, app) { return true; }
     if id == "ColorSample" { state.color_wheel.sampling = true; }
     if let Some(i) = field { focus(state, app, i); }
     if let Some((_, _, mode)) = Mode::OPTIONS.into_iter().find(|(button, _, _)| *button == id) {
@@ -416,20 +422,27 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         apply(state, app, sw, RGBA);
     }
     let Some(rect) = find_named_rect(tree, &id) else { return true };
-    let drag = if id == "ColorWheel" {
-        let u = (x - rect.x) / rect.width - 0.5;
-        let v = (y - rect.y) / rect.height - 0.5;
-        if u.abs().max(v.abs()) <= 0.28 { Drag::Square }
-        else if (0.38..=0.51).contains(&u.hypot(v)) { Drag::Hue }
-        else { return true; }
-    } else if let Some(i) = TRACKS.iter().position(|key| *key == id) { Drag::Channel(i) }
-    else { return true; };
+    let Some(drag) = drag_for_id(&id, rect, x, y, state.color_target.as_ref()) else { return true };
     crate::prefab_input::begin(state, app);
     crate::timeline_2d_actions::begin_color_drag(state);
     begin_input_color_drag(app, state);
     state.color_wheel.drag = Some((drag, rect));
     motion(state, app, point);
     true
+}
+
+fn drag_for_id(id: &str, rect: UiRect, x: f32, y: f32, target: Option<&ColorTarget>) -> Option<Drag> {
+    if id == "ColorWheel" {
+        let u = (x - rect.x) / rect.width - 0.5;
+        let v = (y - rect.y) / rect.height - 0.5;
+        if u.abs().max(v.abs()) <= 0.28 { Some(Drag::Square) }
+        else if (0.38..=0.51).contains(&u.hypot(v)) { Some(Drag::Hue) }
+        else { None }
+    } else if id == super::hdr::EV_SLIDER && super::hdr::is_hdr_target(target) {
+        Some(Drag::HdrEv)
+    } else {
+        TRACKS.iter().position(|key| *key == id).map(Drag::Channel)
+    }
 }
 
 const FIELD_PADDING: f32 = 4.0;
@@ -557,7 +570,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
     let w = (win[0] - 12.0).clamp(160.0, 256.0);
     let row_h = (win[1] / 14.0).clamp(16.0, 20.0);
     let gap = 4.0;
-    let fixed = 60.0 + 8.0 * row_h + 10.0 * gap + 16.0;
+    let fixed = 60.0 + 8.0 * row_h + 10.0 * gap + 16.0 + if super::hdr::is_hdr_target(state.color_target.as_ref()) { 48.0 } else { 0.0 };
     let size = (w - 16.0).min((win[1] - fixed - gap - 12.0).max(0.0));
     let show_wheel = size >= 64.0;
     let h = fixed + if show_wheel { size + gap } else { 0.0 };
@@ -631,6 +644,9 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
     tree.add_child(line, tag);
     field(tree, state, line, rgba, 4, mixed.contains(&true));
     tree.add_child(pop, line);
+    if super::hdr::is_hdr_target(state.color_target.as_ref()) {
+        super::hdr::attach_ev_bar(tree, state, pop, [rgba[0], rgba[1], rgba[2]], w - 16.0);
+    }
     let error = field_error.or(wheel_state.notice).or(wheel_state.palette.read_error());
     let hint = if wheel_state.sampling { "Click a pixel inside the Editor." }
         else if mode == Mode::Hsv { "H 0–360° · S/V/A 0–100%" }
@@ -731,5 +747,36 @@ mod tests {
         let Some(Edit::Rgba(color, channels)) = draft.parse(Mode::Byte, [0.0; 4], [0.0; 3]).unwrap() else { panic!("expected an RGB channel edit") };
         assert_eq!(channels, only_channel(0));
         assert_eq!(color[0], 200.0 / 255.0);
+    }
+
+    #[test]
+    fn wheel_drag_forwards_hdr_ev_slider_motion() {
+        let rect = UiRect { x: 10.0, y: 20.0, width: 120.0, height: 18.0 };
+        assert_eq!(drag_for_id(super::super::hdr::EV_SLIDER, rect, 40.0, 29.0, Some(&ColorTarget::Emissive)), Some(Drag::HdrEv));
+        assert_eq!(drag_for_id(super::super::hdr::EV_SLIDER, rect, 40.0, 29.0, Some(&ColorTarget::BaseColor)), None);
+
+        let mut app = crate::build_editor_app(true);
+        let entity = app.world.spawn((me_ecs::LocalTransform::IDENTITY, MeshRenderer { emissive: [1.0, 0.5, 0.25], ..Default::default() })).id();
+        let mut state = EditorState::default();
+        state.select_entity(Some(entity), &app);
+        state.open_menu = OpenMenu::ColorPicker;
+        state.color_target = Some(ColorTarget::Emissive);
+        state.skin_ui.mesh_menu_owner = Some((OpenMenu::ColorPicker, entity));
+        state.color_wheel.drag = Some((Drag::HdrEv, rect));
+
+        // t = 0.5 maps EV from [-4, 8] to +2 EV (4x gain).
+        assert!(motion(&mut state, &mut app, [70.0, 29.0]));
+        let emissive = app.world.get::<MeshRenderer>(entity).unwrap().emissive;
+        assert!((emissive[0] - 4.0).abs() < 1e-3);
+        assert!((emissive[1] - 2.0).abs() < 1e-3);
+        assert!((emissive[2] - 1.0).abs() < 1e-3);
+
+        // Zeroed emissive recovers cleanly from white base when dragged up.
+        app.world.get_mut::<MeshRenderer>(entity).unwrap().emissive = [0.0, 0.0, 0.0];
+        assert!(motion(&mut state, &mut app, [70.0, 29.0]));
+        let recovered = app.world.get::<MeshRenderer>(entity).unwrap().emissive;
+        assert!((recovered[0] - 4.0).abs() < 1e-3);
+        assert!((recovered[1] - 4.0).abs() < 1e-3);
+        assert!((recovered[2] - 4.0).abs() < 1e-3);
     }
 }

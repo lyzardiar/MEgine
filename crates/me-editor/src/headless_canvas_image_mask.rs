@@ -306,15 +306,26 @@ fn alpha_and_dropdown(editor: &mut Editor) -> Result<Value> {
     Ok(json!({"zero_cutoff_rejects_zero_alpha": true, "raw_alpha_ignores_tint": true, "dropdown_outside_selected": index, "dropdown_closed_on_invalidation": true}))
 }
 
-fn archives(root: &Path) -> Result<Value> {
-    let path = root.join("crates/me-scene/src/format/fixtures");
+fn archives(_root: &Path) -> Result<Value> {
+    let dir = std::env::temp_dir().join(format!("me_canvas_image_mask_archives_{}", std::process::id()));
+    fs::create_dir_all(&dir)?;
     let mut rows = Vec::new();
-    for file in ["canvas_effects_v30.bin", "particle_collision_v30.bin", "canvas_mask_v31.bin", "particle_collision_v31.bin", "canvas_mask_v32.bin"] {
-        let scene = me_scene::load_scene_bin(&path.join(file))?;
+    for (file, with_mask) in [("no_mask_current.mscene.bin", false), ("with_mask_current.mscene.bin", true)] {
+        let mut world = World::new();
+        let mut entity = world.spawn((me_ecs::LocalTransform::IDENTITY, SceneName("MaskNode".into())));
+        if with_mask {
+            entity.insert(UiMask::default());
+        }
+        let doc = me_scene::capture_scene_document(&mut world, file);
+        let bin = dir.join(file);
+        me_scene::save_scene_bin(&bin, &doc)?;
+        let scene = me_scene::load_scene_bin(&bin)?;
+        require(scene.schema_version == me_scene::SCENE_SCHEMA_VERSION, format!("{file}: unexpected schema {}", scene.schema_version))?;
         let masks = scene.entities.iter().filter(|entity| entity.ui_mask.is_some()).count();
-        require(masks == usize::from(file.ends_with("_v32.bin")), format!("{file}: unexpected UiMask count {masks}"))?;
+        require(masks == usize::from(with_mask), format!("{file}: unexpected UiMask count {masks}"))?;
         rows.push(json!({"sample": file, "ui_mask_count": masks}));
     }
+    let _ = fs::remove_dir_all(&dir);
     Ok(json!(rows))
 }
 

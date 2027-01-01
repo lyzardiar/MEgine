@@ -110,18 +110,29 @@ fn texture_ref(state: &EditorState, layer: u32, normal: bool, authored: Option<&
 impl MaterialRonAsset {
     #[cfg(test)]
     fn capture(state: &EditorState, mesh: &MeshRenderer, authored: Option<&MeshTextureRefs>) -> Result<Self, String> {
+        Self::capture_with_advanced(state, mesh, authored, None)
+    }
+
+    #[cfg(test)]
+    fn capture_with_advanced(
+        state: &EditorState,
+        mesh: &MeshRenderer,
+        authored: Option<&MeshTextureRefs>,
+        advanced: Option<&me_render::AdvancedPbr3D>,
+    ) -> Result<Self, String> {
         validate_mesh_material(mesh).map_err(|e| e.to_string())?;
         if mesh.orm_tex != 0 || mesh.emissive_tex != 0 {
             return Err("ORM or emission map has no portable project reference. Material was not saved.".into());
         }
+        let adv = advanced.copied().map(me_render::AdvancedPbr3D::sanitized).unwrap_or_default();
         Ok(Self {
             schema_version: 1,
             base_color: mesh.base_color, metallic: mesh.metallic, roughness: mesh.roughness,
             emissive: mesh.emissive, shading_model: mesh.shading_model, uv_tiling: mesh.uv_tiling, uv_offset: mesh.uv_offset,
-            clearcoat: 0.0, clearcoat_roughness: default_clearcoat_roughness(),
-            subsurface_color: default_subsurface_color(), subsurface_strength: 0.0,
-            subsurface_wrap: default_subsurface_wrap(), subsurface_thickness: default_subsurface_thickness(),
-            anisotropy: 0.0, anisotropy_rotation: 0.0,
+            clearcoat: adv.clearcoat, clearcoat_roughness: adv.clearcoat_roughness,
+            subsurface_color: adv.subsurface_color, subsurface_strength: adv.subsurface_strength,
+            subsurface_wrap: adv.subsurface_wrap, subsurface_thickness: adv.subsurface_thickness,
+            anisotropy: adv.anisotropy, anisotropy_rotation: adv.anisotropy_rotation,
             details: Some(Details {
                 albedo: texture_ref(state, mesh.albedo_tex, false, authored)?,
                 normal: texture_ref(state, mesh.normal_tex, true, authored)?,
@@ -129,6 +140,21 @@ impl MaterialRonAsset {
                 double_sided: mesh.double_sided, transparent: mesh.transparent,
             }),
         })
+    }
+
+    fn advanced_pbr(&self) -> Option<me_render::AdvancedPbr3D> {
+        let pbr = me_render::AdvancedPbr3D {
+            clearcoat: self.clearcoat,
+            clearcoat_roughness: self.clearcoat_roughness,
+            clearcoat_normal_tex: 0,
+            subsurface_color: self.subsurface_color,
+            subsurface_strength: self.subsurface_strength,
+            subsurface_wrap: self.subsurface_wrap,
+            subsurface_thickness: self.subsurface_thickness,
+            anisotropy: self.anisotropy,
+            anisotropy_rotation: self.anisotropy_rotation,
+        }.sanitized();
+        (pbr != me_render::AdvancedPbr3D::default()).then_some(pbr)
     }
 
     fn resolve(&self, state: &mut EditorState, mut renderer: Option<&mut SceneRenderer>, current: MeshRenderer, mut textures: Option<MeshTextureRefs>)
@@ -255,7 +281,8 @@ impl EditorState {
         let entity = self.inspected_entity().ok_or("Select a Mesh GameObject first")?;
         let mesh = app.world.get::<MeshRenderer>(entity).ok_or("Selected object has no MeshRenderer")?;
         let name = app.world.get::<SceneName>(entity).map_or("Material", |n| n.0.as_str());
-        let asset = MaterialRonAsset::capture(self, mesh, app.world.get::<MeshTextureRefs>(entity))?;
+        let adv = app.world.get::<me_render::AdvancedPbr3D>(entity);
+        let asset = MaterialRonAsset::capture_with_advanced(self, mesh, app.world.get::<MeshTextureRefs>(entity), adv)?;
         let text = ron::ser::to_string_pretty(&asset, ron::ser::PrettyConfig::default()).map_err(|e| e.to_string())?;
         if ron::from_str::<MaterialRonAsset>(&text).map_err(|e| e.to_string())? != asset {
             return Err("Material did not pass round-trip verification".into());
@@ -272,12 +299,16 @@ impl EditorState {
             let source = script_assets::safe_asset(self, &self.rel_path(path)).ok_or("Expected a project material")?;
             let text = std::fs::read_to_string(source).map_err(|e| e.to_string())?;
             let asset: MaterialRonAsset = ron::from_str(&text).map_err(|e| e.to_string())?;
-            Ok((entity, asset.resolve(self, renderer, current, app.world.get::<MeshTextureRefs>(entity).cloned())?))
+            let adv = asset.advanced_pbr();
+            Ok((entity, asset.resolve(self, renderer, current, app.world.get::<MeshTextureRefs>(entity).cloned())?, adv))
         })();
         match prepared {
-            Ok((entity, (mesh, textures))) => {
-                let op = SceneOp::SetMeshMaterial { entity_bits: entity.to_bits(), material: Box::new(mesh), textures };
-                if self.commit_tx(app, TransactionBatch { label: "Apply Material".into(), ops: vec![op] }).is_some() {
+            Ok((entity, (mesh, textures), adv)) => {
+                let mut ops = vec![SceneOp::SetMeshMaterial { entity_bits: entity.to_bits(), material: Box::new(mesh), textures }];
+                if adv.is_some() || app.world.get::<me_render::AdvancedPbr3D>(entity).is_some() {
+                    ops.push(SceneOp::SetAdvancedPbr3D { entity_bits: entity.to_bits(), pbr: adv.map(Box::new) });
+                }
+                if self.commit_tx(app, TransactionBatch { label: "Apply Material".into(), ops }).is_some() {
                     self.log("INFO", format!("Applied material '{name}'"));
                 }
             }
