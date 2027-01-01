@@ -60,7 +60,7 @@
 ### C 批 · 大型子系统
 
 - **内容生产**　通用 UV2 与间接光烘焙、运行时 Terrain、FBX 和 OBJ 导入、Blend Shape、Humanoid 重定向、可保存的多轨 Timeline。
-- **渲染**　3D 粒子扩展、分簇光照、TAA 与超分、SSR 与体积雾、高级 PBR 和 Shader 扩展、WebGL2 与 GLES 对等。
+- **渲染**　3D 粒子扩展、WebGL2 与 GLES 对等。已落地 **Wave 9（`v110`）桌面商业级 3D 渲染管线**：分簇前向光照（Clustered Forward，上限升至 1,024 局部光、`16×9×24` 视锥网格、Compute 与 CPU 双后端回退）、TAA 与时间超分（Halton(2,3) 抖动＋未抖动深度重投影速度＋YCoCg 3×3 方差钳位＋5-tap Catmull-Rom＋Reinhard 防闪烁＋内部缩放 `<1.0` 升采样＋CAS 锐化）、屏幕空间反射 SSR（复用 `decal_receiver_layers` 八面体法线与 6+5 bit R/M、支持 MSAA 4x 零号样本解析、半分辨率步进＋5 步二分细化＋全分辨率双边 Fresnel 合成并无缝回退 IBL／探针）、阴影体积雾（半分辨率指数高度密度＋CSM 阴影采样＋Henyey-Greenstein 相位＋最多 24 路局部光散射＋双边升采样＋天空匹配散射与防双雾）、以及高级 PBR（`AdvancedPbr3D` Clearcoat 清漆／Subsurface 次表面散射／Anisotropy 各向异性，含材质资产、材质图 4 项新端口与场景 `v110` 契约）。
 - **运行和工具**　联机同步、行为树与感知、载具、布料与软体、编辑器扩展 API v2、版本控制、DLC 和远程分包。
 
 ## P3 TODO · 扩展、分发与历史规格
