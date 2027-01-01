@@ -15,7 +15,7 @@ use std::{collections::{HashMap, HashSet, VecDeque}, fmt, path::PathBuf, rc::Rc,
 use crate::canvas_group::missing_group_message;
 
 mod execution_order;
-pub(crate) use execution_order::ExecutionOrder;
+pub(crate) use execution_order::{ExecutionOrder, stage_index};
 
 const LEGACY_PATH: &str = "mengine:legacy";
 const MAX_BUFFERED_LOGS: usize = 8192;

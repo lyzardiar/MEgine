@@ -1,8 +1,18 @@
 use super::*;
-use me_project::script_order::{ProjectScriptOrder, SCRIPT_ORDER_PATH, ScriptOrderEntry};
+use me_project::script_order::{ProjectScriptOrder, SCRIPT_ORDER_PATH, ScriptLifecycleStage, ScriptOrderEntry};
+use std::collections::BTreeMap;
 
 const SOURCE: &str = r#"
     export default {
+        onStart(ctx) { ctx.log.info("S" + ctx.slotId); },
+        onFixedUpdate(ctx) { ctx.log.info("F" + ctx.slotId); },
+        onUpdate(ctx) { ctx.log.info("U" + ctx.slotId); },
+    };
+"#;
+const STAGE_SOURCE: &str = r#"
+    export default {
+        onAwake(ctx) { ctx.log.info("A" + ctx.slotId); },
+        onEnable(ctx) { ctx.log.info("E" + ctx.slotId); },
         onStart(ctx) { ctx.log.info("S" + ctx.slotId); },
         onFixedUpdate(ctx) { ctx.log.info("F" + ctx.slotId); },
         onUpdate(ctx) { ctx.log.info("U" + ctx.slotId); },
@@ -20,7 +30,10 @@ fn write_script(project: &Project, name: &str) -> AssetGuid {
 }
 
 fn write_order(project: &Project, entries: &[(AssetGuid, i32)]) {
-    let settings = ProjectScriptOrder { schema_version: 1, entries: entries.iter().map(|&(guid, priority)| ScriptOrderEntry { guid, priority }).collect() };
+    let settings = ProjectScriptOrder {
+        schema_version: 1,
+        entries: entries.iter().map(|&(guid, priority)| ScriptOrderEntry { guid, priority, stage_priorities: BTreeMap::new() }).collect(),
+    };
     project.write(SCRIPT_ORDER_PATH, &ron::to_string(&settings).unwrap());
 }
 
@@ -117,4 +130,66 @@ fn project_script_order_persists_for_hot_reloaded_slots() {
     app.tick_fixed_once();
     assert_eq!(app.world.non_send::<ScriptHost>().slot_status(spawned, 3).unwrap().generation, 1);
     assert_eq!(trace(&mut app.world), ["R1", "T3", "R3", "F2", "V1", "V3", "U2"]);
+}
+
+#[test]
+fn project_script_order_sorts_each_lifecycle_stage_independently() {
+    let project = Project::new();
+    let first = write_script(&project, EARLY);
+    let second = write_script(&project, LATE);
+    project.write(EARLY, STAGE_SOURCE);
+    project.write(LATE, STAGE_SOURCE);
+    let mut settings = ProjectScriptOrder::default();
+    settings.entries.push(ScriptOrderEntry {
+        guid: first,
+        priority: 10,
+        stage_priorities: BTreeMap::from([
+            (ScriptLifecycleStage::Awake, -20),
+            (ScriptLifecycleStage::OnEnable, 20),
+            (ScriptLifecycleStage::Start, -10),
+            (ScriptLifecycleStage::FixedUpdate, 30),
+            (ScriptLifecycleStage::Update, -30),
+            (ScriptLifecycleStage::LateUpdate, 40),
+        ]),
+    });
+    settings.entries.push(ScriptOrderEntry {
+        guid: second,
+        priority: 0,
+        stage_priorities: BTreeMap::from([
+            (ScriptLifecycleStage::Awake, 20),
+            (ScriptLifecycleStage::OnEnable, -20),
+            (ScriptLifecycleStage::Start, 10),
+            (ScriptLifecycleStage::FixedUpdate, -30),
+            (ScriptLifecycleStage::Update, 30),
+            (ScriptLifecycleStage::LateUpdate, -40),
+        ]),
+    });
+    project.write(SCRIPT_ORDER_PATH, &ron::to_string(&settings).unwrap());
+
+    let mut app = app();
+    let mut s1 = slot(1, EARLY);
+    s1.script_guid = Some(first);
+    let mut s2 = slot(2, LATE);
+    s2.script_guid = Some(second);
+    let mut override_slot = slot(3, LATE);
+    override_slot.script_guid = Some(second);
+    override_slot.execution_priority = -50;
+    let entity = app.world.spawn((HierarchyOrder(0), ScriptComponents::from_slots(vec![s2, s1, override_slot], 4))).id();
+
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    // Awake: 3(-50), 1(-20), 2(20). OnEnable: 3(-50), 2(-20), 1(20).
+    assert_eq!(trace(&mut app.world), ["A3", "A1", "A2", "E3", "E2", "E1"]);
+
+    let late_order: Vec<_> = {
+        let host = app.world.non_send::<ScriptHost>();
+        host.session.as_ref().unwrap().stage_order(ScriptLifecycleStage::LateUpdate)
+            .into_iter().map(|(_, slot_id)| slot_id).collect()
+    };
+    assert_eq!(late_order, [3, 2, 1]);
+
+    app.tick(0.125);
+    // Start: 3(-50), 1(-10), 2(10). FixedUpdate: 3(-50), 2(-30), 1(30). Update: 3(-50), 1(-30), 2(30).
+    assert_eq!(trace(&mut app.world), ["S3", "S1", "S2", "F3", "F2", "F1", "U3", "U1", "U2"]);
+
+    let _ = entity;
 }

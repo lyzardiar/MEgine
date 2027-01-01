@@ -4,11 +4,12 @@ use crate::{
     host_api::ScriptTime,
     asset_reads::{COMPLETIONS_PER_UPDATE, CompletionPlan},
     mailbox::{Delivery, Mailbox},
-    session::{ExecutionOrder, ScriptDiagnostics, fault_origin, finish_callback, is_unassigned, origin, slot_origin, to_fault},
+    session::{ExecutionOrder, ScriptDiagnostics, fault_origin, finish_callback, is_unassigned, origin, slot_origin, stage_index, to_fault},
     vm_runtime::{Behavior, Instance},
     callback::{FieldResolver, Hook, ResolvedField, SlotArgs, SlotCallback},
 };
 use me_base::AssetGuid;
+use me_project::script_order::ScriptLifecycleStage;
 use crate::{ScriptAnimationEventDispatch, ScriptAnimationEventSlotOutcome, ScriptAnimationEventSlotResult};
 use me_ecs::{Entity, HierarchyOrder, SceneHierarchy, World, bevy_ecs::system::SystemState};
 use std::{collections::{HashMap, HashSet}, rc::Rc, sync::Arc};
@@ -60,6 +61,7 @@ struct TrackedSlot {
     assignment: (Option<AssetGuid>, String),
     enabled: bool,
     execution_priority: i32,
+    stage_priorities: [i32; 6],
     origin: ScriptLogOrigin,
     status: ScriptSlotStatus,
     instance: Option<(Behavior, Instance)>,
@@ -68,6 +70,10 @@ struct TrackedSlot {
 }
 
 impl TrackedSlot {
+    fn stage_priority(&self, stage: ScriptLifecycleStage) -> i32 {
+        self.stage_priorities[stage_index(stage)]
+    }
+
     fn mark_fault(&mut self, origin: ScriptLogOrigin, fault: ScriptFault) {
         self.status.currently_enabled = false;
         self.status.fault_origin = Some(fault_origin(origin, &fault));
@@ -198,6 +204,7 @@ impl PlaySession {
             let running = self.slots.get_mut(&key).unwrap();
             running.enabled = slot.enabled;
             running.execution_priority = self.execution_order.priority(&slot, &running.origin.script_path);
+            running.stage_priorities = self.execution_order.stage_priorities(&slot, &running.origin.script_path);
             if running.status.fault.is_some() { continue; }
             let Some((behavior, instance)) = &running.instance else { continue; };
             let (mut fields, warnings) = behavior.schema.merged(&slot.fields);
@@ -251,6 +258,7 @@ impl PlaySession {
         let mut running = TrackedSlot {
             assignment: (slot.script_guid, slot.script_path.clone()), enabled: slot.enabled,
             execution_priority: slot.execution_priority,
+            stage_priorities: [slot.execution_priority; 6],
             origin: slot_origin(world, self.adapter.as_ref(), key, &slot.script_path), status: ScriptSlotStatus { generation, ..Default::default() },
             instance: None, fields: Vec::new(), warnings: Vec::new(),
         };
@@ -327,22 +335,52 @@ impl PlaySession {
                     }
                 }
             }
-            for &key in &order {
-                if self.debugger_stopped(vm) { return; }
-                let slot = &self.slots[&key];
-                if slot.status.currently_enabled || !slot.eligible() || !active.contains(&key.0) || !enabled.insert(key) { continue; }
-                if !slot.status.awake_called {
+            let candidates: Vec<_> = order.iter().copied().filter(|key| {
+                let slot = &self.slots[key];
+                !slot.status.currently_enabled && slot.eligible() && active.contains(&key.0) && !enabled.contains(key)
+            }).collect();
+            let mut awake_order = candidates.clone();
+            awake_order.sort_by_key(|key| self.slots[key].stage_priority(ScriptLifecycleStage::Awake));
+            let mut enable_order = candidates;
+            enable_order.sort_by_key(|key| self.slots[key].stage_priority(ScriptLifecycleStage::OnEnable));
+            if awake_order != enable_order {
+                for &key in &awake_order {
+                    if self.debugger_stopped(vm) { return; }
+                    if self.slots[&key].status.awake_called || !self.slots[&key].eligible() || !active.contains(&key.0) { continue; }
                     self.slots.get_mut(&key).unwrap().status.awake_called = true;
                     if self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Awake)) {
                         active = active_slots(world, &order);
                         changed = true;
                     }
                 }
-                if self.slots[&key].eligible() && active.contains(&key.0) {
+                for &key in &enable_order {
+                    if self.debugger_stopped(vm) { return; }
+                    let slot = &self.slots[&key];
+                    if slot.status.currently_enabled || !slot.eligible() || !active.contains(&key.0) || !enabled.insert(key) { continue; }
                     self.slots.get_mut(&key).unwrap().status.currently_enabled = true;
                     if self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Enable)) {
                         active = active_slots(world, &order);
                         changed = true;
+                    }
+                }
+            } else {
+                for &key in &awake_order {
+                    if self.debugger_stopped(vm) { return; }
+                    let slot = &self.slots[&key];
+                    if slot.status.currently_enabled || !slot.eligible() || !active.contains(&key.0) || !enabled.insert(key) { continue; }
+                    if !slot.status.awake_called {
+                        self.slots.get_mut(&key).unwrap().status.awake_called = true;
+                        if self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Awake)) {
+                            active = active_slots(world, &order);
+                            changed = true;
+                        }
+                    }
+                    if self.slots[&key].eligible() && active.contains(&key.0) {
+                        self.slots.get_mut(&key).unwrap().status.currently_enabled = true;
+                        if self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Enable)) {
+                            active = active_slots(world, &order);
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -352,10 +390,17 @@ impl PlaySession {
         }
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn stage_order(&self, stage: ScriptLifecycleStage) -> Vec<SlotKey> {
+        let mut order = self.order.clone();
+        order.sort_by_key(|key| self.slots[key].stage_priority(stage));
+        order
+    }
+
     pub fn activate_entities(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entities: &HashSet<Entity>) {
         self.synchronize_slots(world, vm, diagnostics, Some(entities));
         let mut order: Vec<_> = self.order.iter().copied().filter(|key| entities.contains(&key.0)).collect();
-        order.sort_by_key(|key| self.slots[key].execution_priority);
+        order.sort_by_key(|key| self.slots[key].stage_priority(ScriptLifecycleStage::Start));
         let mut active = active_slots(world, &order);
         loop {
             let mut changed = false;
@@ -388,10 +433,29 @@ impl PlaySession {
         }
         self.synchronize(world, vm, diagnostics);
         if self.debugger_stopped(vm) { return; }
+        let phase_stage = match hook {
+            Hook::FixedUpdate => ScriptLifecycleStage::FixedUpdate,
+            _ => ScriptLifecycleStage::Update,
+        };
         let mut order = self.order.clone();
         // Stable ties retain hierarchy, runtime entity key and original vector position.
-        order.sort_by_key(|key| self.slots[key].execution_priority);
+        order.sort_by_key(|key| self.slots[key].stage_priority(phase_stage));
         let mut active = active_slots(world, &self.order);
+        let pending_starts: Vec<_> = order.iter().copied()
+            .filter(|key| self.slots[key].status.currently_enabled && !self.slots[key].status.start_called && active.contains(&key.0))
+            .collect();
+        let mut start_order = pending_starts.clone();
+        start_order.sort_by_key(|key| self.slots[key].stage_priority(ScriptLifecycleStage::Start));
+        if start_order != pending_starts {
+            for &key in &start_order {
+                if self.debugger_stopped(vm) { return; }
+                if !self.slots[&key].status.currently_enabled || !active.contains(&key.0) { continue; }
+                if self.start(world, vm, diagnostics, key) {
+                    if !deferred { self.reconcile(world, vm, diagnostics); }
+                    active = active_slots(world, &self.order);
+                }
+            }
+        }
         let mut ready = if deferred {
             world.get_resource_mut::<Mailbox>().map_or_else(HashMap::new, |mut mailbox| {
                 mailbox.take_ready(|key| self.mail_enabled(key, &active))

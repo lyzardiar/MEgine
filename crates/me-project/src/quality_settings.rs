@@ -1,7 +1,7 @@
 //! Project quality presets persisted in `ProjectSettings/QualitySettings.ron`.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 pub const QUALITY_SETTINGS_PATH: &str = "ProjectSettings/QualitySettings.ron";
@@ -42,6 +42,30 @@ pub enum QualityAnisotropicFiltering {
     Forced16x,
 }
 
+/// Target platform key for per-platform quality level overrides.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
+pub enum QualityPlatform {
+    #[default]
+    Desktop,
+    Web,
+    Android,
+    Ios,
+}
+
+/// Transparency rendering technique shared by quality presets and environment settings.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub enum ProjectTransparencyMode {
+    #[default]
+    SortedAlpha,
+    WeightedBlendedOit,
+}
+
+impl ProjectTransparencyMode {
+    pub fn is_default(&self) -> bool {
+        *self == Self::SortedAlpha
+    }
+}
+
 /// Single named project quality preset mapped to `RenderPipelineAsset` settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -57,6 +81,8 @@ pub struct QualityPresetDef {
     pub bloom_enabled: bool,
     pub hdr_enabled: bool,
     pub anisotropic_filtering: QualityAnisotropicFiltering,
+    #[serde(default, skip_serializing_if = "ProjectTransparencyMode::is_default")]
+    pub transparency_mode: ProjectTransparencyMode,
 }
 
 impl Default for QualityPresetDef {
@@ -79,6 +105,7 @@ impl QualityPresetDef {
             bloom_enabled: false,
             hdr_enabled: true,
             anisotropic_filtering: QualityAnisotropicFiltering::Disabled,
+            transparency_mode: ProjectTransparencyMode::SortedAlpha,
         }
     }
 
@@ -95,6 +122,7 @@ impl QualityPresetDef {
             bloom_enabled: true,
             hdr_enabled: true,
             anisotropic_filtering: QualityAnisotropicFiltering::PerTexture8x,
+            transparency_mode: ProjectTransparencyMode::SortedAlpha,
         }
     }
 
@@ -111,6 +139,7 @@ impl QualityPresetDef {
             bloom_enabled: true,
             hdr_enabled: true,
             anisotropic_filtering: QualityAnisotropicFiltering::Forced16x,
+            transparency_mode: ProjectTransparencyMode::SortedAlpha,
         }
     }
 
@@ -127,6 +156,7 @@ impl QualityPresetDef {
             bloom_enabled: true,
             hdr_enabled: true,
             anisotropic_filtering: QualityAnisotropicFiltering::Forced16x,
+            transparency_mode: ProjectTransparencyMode::SortedAlpha,
         }
     }
 }
@@ -138,6 +168,8 @@ pub struct ProjectQualitySettings {
     pub schema_version: u32,
     pub active_level: usize,
     pub presets: Vec<QualityPresetDef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub platform_overrides: BTreeMap<QualityPlatform, usize>,
 }
 
 impl Default for ProjectQualitySettings {
@@ -152,6 +184,7 @@ impl Default for ProjectQualitySettings {
                 QualityPresetDef::high_fidelity(),
                 QualityPresetDef::ultra(),
             ],
+            platform_overrides: BTreeMap::new(),
         }
     }
 }
@@ -181,6 +214,14 @@ impl ProjectQualitySettings {
                 self.active_level,
                 self.presets.len()
             )));
+        }
+        for (&platform, &level) in &self.platform_overrides {
+            if level >= self.presets.len() {
+                return Err(invalid(format!(
+                    "platform override {platform:?} level {level} is out of range for {} preset(s)",
+                    self.presets.len()
+                )));
+            }
         }
         let mut seen = HashSet::with_capacity(self.presets.len());
         for (index, preset) in self.presets.iter().enumerate() {
@@ -231,6 +272,43 @@ impl ProjectQualitySettings {
             .get(self.active_level)
             .or_else(|| self.presets.first())
             .expect("validated ProjectQualitySettings has at least one preset")
+    }
+
+    pub fn active_level_for_platform(&self, platform: QualityPlatform) -> usize {
+        self.platform_overrides
+            .get(&platform)
+            .copied()
+            .filter(|&level| level < self.presets.len())
+            .unwrap_or(self.active_level)
+    }
+
+    pub fn active_preset_for_platform(&self, platform: QualityPlatform) -> &QualityPresetDef {
+        let level = self.active_level_for_platform(platform);
+        self.presets
+            .get(level)
+            .or_else(|| self.presets.first())
+            .expect("validated ProjectQualitySettings has at least one preset")
+    }
+
+    pub fn set_platform_override(
+        &mut self,
+        platform: QualityPlatform,
+        level: Option<usize>,
+    ) -> Result<(), String> {
+        match level {
+            Some(index) if index >= self.presets.len() => Err(format!(
+                "platform override {platform:?} level {index} is out of range for {} preset(s)",
+                self.presets.len()
+            )),
+            Some(index) => {
+                self.platform_overrides.insert(platform, index);
+                Ok(())
+            }
+            None => {
+                self.platform_overrides.remove(&platform);
+                Ok(())
+            }
+        }
     }
 
     pub fn active_preset_mut(&mut self) -> &mut QualityPresetDef {
@@ -357,6 +435,7 @@ mod tests {
             bloom_enabled: true,
             hdr_enabled: true,
             anisotropic_filtering: QualityAnisotropicFiltering::Forced16x,
+            transparency_mode: ProjectTransparencyMode::WeightedBlendedOit,
         });
         custom.save(root).unwrap();
         assert_eq!(ProjectQualitySettings::load(root).unwrap(), custom);
@@ -418,5 +497,33 @@ mod tests {
 
         assert!(ProjectQualitySettings::from_ron(b"(unknown_field:1)").is_err());
         assert!(ProjectQualitySettings::from_ron(b"broken").is_err());
+    }
+
+    #[test]
+    fn quality_settings_platform_overrides_and_transparency_mode() {
+        let mut settings = ProjectQualitySettings::default();
+        let default_ron = ron::to_string(&settings).unwrap();
+        assert!(!default_ron.contains("platform_overrides"));
+        assert!(!default_ron.contains("transparency_mode"));
+        assert_eq!(settings.active_level_for_platform(QualityPlatform::Android), settings.active_level);
+
+        settings.set_platform_override(QualityPlatform::Android, Some(0)).unwrap();
+        settings.set_platform_override(QualityPlatform::Web, Some(1)).unwrap();
+        settings.presets[0].transparency_mode = ProjectTransparencyMode::WeightedBlendedOit;
+        assert_eq!(settings.active_level_for_platform(QualityPlatform::Android), 0);
+        assert_eq!(settings.active_preset_for_platform(QualityPlatform::Android).name, "Performant");
+        assert_eq!(settings.active_preset_for_platform(QualityPlatform::Android).transparency_mode, ProjectTransparencyMode::WeightedBlendedOit);
+        assert_eq!(settings.active_level_for_platform(QualityPlatform::Ios), 3);
+
+        let ron_text = ron::to_string(&settings).unwrap();
+        assert_eq!(ProjectQualitySettings::from_ron(ron_text.as_bytes()).unwrap(), settings);
+
+        assert!(settings.set_platform_override(QualityPlatform::Desktop, Some(4)).is_err());
+        settings.platform_overrides.insert(QualityPlatform::Ios, 99);
+        assert!(settings.validate().is_err());
+        assert_eq!(settings.active_level_for_platform(QualityPlatform::Ios), 3);
+
+        settings.set_platform_override(QualityPlatform::Ios, None).unwrap();
+        settings.validate().unwrap();
     }
 }

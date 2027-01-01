@@ -7,6 +7,63 @@ pub const MAX_TITLE_CHARS: usize = 128;
 pub const MAX_WINDOW_DIMENSION: u32 = 16_384;
 pub const MAX_APPLICATION_ID_BYTES: usize = 255;
 pub const MAX_VERSION_BYTES: usize = 128;
+pub const MAX_SPLASH_DURATION_SECONDS: f32 = 15.0;
+pub const MAX_SPLASH_FADE_OUT_SECONDS: f32 = 5.0;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SplashSettings {
+    pub enabled: bool,
+    pub logo_guid: Option<AssetGuid>,
+    pub background_color: [f32; 4],
+    pub duration_seconds: f32,
+    pub fade_out_seconds: f32,
+}
+
+impl Default for SplashSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            logo_guid: None,
+            background_color: [0.06, 0.07, 0.09, 1.0],
+            duration_seconds: 1.5,
+            fade_out_seconds: 0.4,
+        }
+    }
+}
+
+impl SplashSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn sanitized(&self) -> Self {
+        let default = Self::default();
+        let background_color = [
+            if self.background_color[0].is_finite() { self.background_color[0].clamp(0.0, 1.0) } else { default.background_color[0] },
+            if self.background_color[1].is_finite() { self.background_color[1].clamp(0.0, 1.0) } else { default.background_color[1] },
+            if self.background_color[2].is_finite() { self.background_color[2].clamp(0.0, 1.0) } else { default.background_color[2] },
+            if self.background_color[3].is_finite() { self.background_color[3].clamp(0.0, 1.0) } else { default.background_color[3] },
+        ];
+        let duration_seconds = if self.duration_seconds.is_finite() {
+            self.duration_seconds.clamp(0.0, MAX_SPLASH_DURATION_SECONDS)
+        } else {
+            default.duration_seconds
+        };
+        let fade_out_seconds = if self.fade_out_seconds.is_finite() {
+            self.fade_out_seconds.clamp(0.0, MAX_SPLASH_FADE_OUT_SECONDS)
+        } else {
+            default.fade_out_seconds
+        };
+        Self {
+            enabled: self.enabled,
+            logo_guid: self.logo_guid,
+            background_color,
+            duration_seconds,
+            fade_out_seconds,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowMode {
@@ -16,7 +73,7 @@ pub enum WindowMode {
     Borderless,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProjectPlayerSettings {
     pub schema_version: u32,
@@ -32,13 +89,15 @@ pub struct ProjectPlayerSettings {
     /// Source texture identity. Desktop packages contain a separate, bounded PNG.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window_icon: Option<AssetGuid>,
+    #[serde(default, skip_serializing_if = "SplashSettings::is_default")]
+    pub splash: SplashSettings,
 }
 
 impl Default for ProjectPlayerSettings {
     fn default() -> Self {
         Self {
             schema_version: 1, title: "MEngine v2 Player".into(), resolution: None, mode: WindowMode::Windowed, resizable: true,
-            application_id: None, version: None, window_icon: None,
+            application_id: None, version: None, window_icon: None, splash: SplashSettings::default(),
         }
     }
 }
@@ -64,6 +123,18 @@ impl ProjectPlayerSettings {
             return Err(invalid("Use a semantic version such as 1.0.0 or 1.0.0-beta.1.".into()));
         }
         if self.window_icon.is_some_and(|guid| guid.is_zero()) { return Err(invalid("The window icon requires a nonzero texture GUID.".into())); }
+        if self.splash.logo_guid.is_some_and(|guid| guid.is_zero()) {
+            return Err(invalid("The splash logo requires a nonzero texture GUID.".into()));
+        }
+        if !self.splash.duration_seconds.is_finite() || !(0.0..=MAX_SPLASH_DURATION_SECONDS).contains(&self.splash.duration_seconds) {
+            return Err(invalid(format!("Splash duration_seconds must be finite within 0.0..={MAX_SPLASH_DURATION_SECONDS}.")));
+        }
+        if !self.splash.fade_out_seconds.is_finite() || !(0.0..=MAX_SPLASH_FADE_OUT_SECONDS).contains(&self.splash.fade_out_seconds) {
+            return Err(invalid(format!("Splash fade_out_seconds must be finite within 0.0..={MAX_SPLASH_FADE_OUT_SECONDS}.")));
+        }
+        if self.splash.background_color.iter().any(|c| !c.is_finite() || !(0.0..=1.0).contains(c)) {
+            return Err(invalid("Splash background_color channels must be finite within 0.0..=1.0.".into()));
+        }
         Ok(())
     }
 
@@ -143,5 +214,42 @@ mod tests {
             assert!(ProjectPlayerSettings::load(root).is_err(), "{bad}");
         }
         assert!(ProjectPlayerSettings { title: "界".repeat(MAX_TITLE_CHARS + 1), ..Default::default() }.validate().is_err());
+    }
+
+    #[test]
+    fn splash_settings_defaults_sanitizes_validates_and_preserves_legacy_ron() {
+        let legacy = ProjectPlayerSettings::from_ron(br#"(title:"Legacy")"#).unwrap();
+        assert!(legacy.splash.is_default());
+        assert!(!ron::to_string(&legacy).unwrap().contains("splash"));
+
+        let mut settings = legacy;
+        settings.splash = SplashSettings {
+            enabled: true,
+            logo_guid: Some(AssetGuid::from_hash(b"logo")),
+            background_color: [0.1, 0.2, 0.3, 1.0],
+            duration_seconds: 2.5,
+            fade_out_seconds: 0.75,
+        };
+        assert!(!settings.splash.is_default());
+        let ron_text = ron::to_string(&settings).unwrap();
+        assert_eq!(ProjectPlayerSettings::from_ron(ron_text.as_bytes()).unwrap(), settings);
+
+        let dirty = SplashSettings {
+            enabled: true,
+            logo_guid: None,
+            background_color: [f32::NAN, -0.5, 2.0, f32::INFINITY],
+            duration_seconds: 99.0,
+            fade_out_seconds: f32::NAN,
+        };
+        let clean = dirty.sanitized();
+        let def = SplashSettings::default();
+        assert_eq!(clean.background_color, [def.background_color[0], 0.0, 1.0, def.background_color[3]]);
+        assert_eq!(clean.duration_seconds, MAX_SPLASH_DURATION_SECONDS);
+        assert_eq!(clean.fade_out_seconds, def.fade_out_seconds);
+
+        assert!(ProjectPlayerSettings { splash: SplashSettings { logo_guid: Some(AssetGuid::ZERO), ..Default::default() }, ..Default::default() }.validate().is_err());
+        assert!(ProjectPlayerSettings { splash: SplashSettings { duration_seconds: 16.0, ..Default::default() }, ..Default::default() }.validate().is_err());
+        assert!(ProjectPlayerSettings { splash: SplashSettings { fade_out_seconds: -0.1, ..Default::default() }, ..Default::default() }.validate().is_err());
+        assert!(ProjectPlayerSettings { splash: SplashSettings { background_color: [0.0, f32::NAN, 0.0, 1.0], ..Default::default() }, ..Default::default() }.validate().is_err());
     }
 }

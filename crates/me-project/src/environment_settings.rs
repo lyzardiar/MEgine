@@ -9,6 +9,8 @@ use std::{fs, path::{Path, PathBuf}};
 mod revision;
 #[cfg(all(feature = "ron-format", any(unix, windows)))]
 pub use revision::EnvironmentRevision;
+mod sky_wind;
+pub use sky_wind::{FoliageWindConfig, ProceduralSkyConfig};
 
 pub const PROJECT_ENVIRONMENT_SETTINGS_REL_PATH: &str = "ProjectSettings/EnvironmentSettings.ron";
 pub const MAX_BACKGROUND_INTENSITY: f32 = 16.0;
@@ -244,6 +246,12 @@ pub struct ProjectEnvironmentSettings {
     pub color_grading: Option<ProjectColorGradingSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vignette: Option<ProjectVignetteSettings>,
+    #[serde(default, skip_serializing_if = "ProceduralSkyConfig::is_default")]
+    pub procedural_sky: ProceduralSkyConfig,
+    #[serde(default, skip_serializing_if = "FoliageWindConfig::is_default")]
+    pub foliage_wind: FoliageWindConfig,
+    #[serde(default, skip_serializing_if = "crate::quality_settings::ProjectTransparencyMode::is_default")]
+    pub transparency_mode: crate::quality_settings::ProjectTransparencyMode,
 }
 
 impl Default for ProjectEnvironmentSettings {
@@ -269,6 +277,9 @@ impl Default for ProjectEnvironmentSettings {
             motion_blur: None,
             color_grading: None,
             vignette: None,
+            procedural_sky: ProceduralSkyConfig::default(),
+            foliage_wind: FoliageWindConfig::default(),
+            transparency_mode: crate::quality_settings::ProjectTransparencyMode::default(),
         }
     }
 }
@@ -294,6 +305,12 @@ impl ProjectEnvironmentSettings {
         }
         if settings.vignette.is_some_and(|v| !v.is_valid()) {
             return Err(invalid("Vignette settings out of range".into()));
+        }
+        if !settings.procedural_sky.is_valid() {
+            return Err(invalid("Procedural sky settings out of range".into()));
+        }
+        if !settings.foliage_wind.is_valid() {
+            return Err(invalid("Foliage wind settings out of range".into()));
         }
         if !settings.is_valid() { return Err(invalid("Environment settings out of range".into())); }
         Ok(settings)
@@ -452,6 +469,9 @@ mod tests {
                 motion_blur: None,
                 color_grading: None,
                 vignette: None,
+                procedural_sky: ProceduralSkyConfig::default(),
+                foliage_wind: FoliageWindConfig::default(),
+                transparency_mode: crate::quality_settings::ProjectTransparencyMode::default(),
             }
         );
         assert_eq!(loaded.resolve_hdr_path(&project), Some(fs::canonicalize(&hdr).unwrap()));
