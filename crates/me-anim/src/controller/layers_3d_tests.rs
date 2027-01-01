@@ -48,6 +48,7 @@ fn pose_clip(name: &str, duration: f32, looping: bool, tracks: Vec<(usize, Joint
             .into_iter()
             .map(|(joint, pose)| JointTrack::from_poses(joint, vec![0.0, duration], vec![pose, pose]))
             .collect(),
+        morph_tracks: Vec::new(),
     }
 }
 
@@ -269,7 +270,7 @@ fn events_fire_in_layer_order_share_triggers_and_obey_player_cap() {
 
     let mut player = AnimatorStateMachine::new("BaseIdle");
     for name in ["BaseIdle", "BaseFire", "UpperReady", "UpperShoot", "FaceClip"] {
-        player.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping: true, tracks: Vec::new() });
+        player.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping: true, tracks: Vec::new(), morph_tracks: Vec::new() });
     }
     player.speed = 1.0;
     player.bind_controller_layers(&mut base, &layers, 0.0);
@@ -356,6 +357,7 @@ fn override_layer_crossfade_interpolates_keyed_joint_over_base() {
             None,
             None,
         )],
+        morph_tracks: Vec::new(),
     });
     player.speed = 1.0;
     player.bind_controller_layers(&mut base, &layers, 0.0);

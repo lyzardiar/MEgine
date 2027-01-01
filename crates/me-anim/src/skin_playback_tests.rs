@@ -43,7 +43,7 @@ fn inactive_hierarchy_preserves_fixed_and_frame_animated_skeleton_poses() {
     let parent = app.world.spawn(SceneActive(true)).id();
     let mut player = AnimatorStateMachine::new("Walk");
     player.add_clip(AnimationClip { name: "Walk".into(), duration: 1.0, looping: true,
-        tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose { translation: Vec3::Y, ..Default::default() }])] });
+        tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose { translation: Vec3::Y, ..Default::default() }])], morph_tracks: Vec::new() });
     player.configure_playback("Walk", true, true, 1.0, 0.0);
     let frame = app.world.spawn((ParentEntity(parent), skeleton(), player.clone(), SkinMatrices::default())).id();
     let fixed = app.world.spawn((ParentEntity(parent), skeleton(), player, SkinMatrices::default(), SkinPlayback3D)).id();
@@ -68,7 +68,7 @@ fn fixed_instances_sample_f0_f30_and_both_directions_at_endpoints() {
     let skeleton = skeleton();
     let mut player = AnimatorStateMachine::new("");
     player.add_clip(AnimationClip { name: "Bend90".into(), duration: 1.0, looping: true, tracks: vec![JointTrack::from_trs_channels(1, None,
-        Some(JointChannel { mode: CurveInterpMode::Stepped, keys: vec![(0.0, Quat::IDENTITY), (0.5, Quat::from_rotation_z(FRAC_PI_2))] }), None)] });
+        Some(JointChannel { mode: CurveInterpMode::Stepped, keys: vec![(0.0, Quat::IDENTITY), (0.5, Quat::from_rotation_z(FRAC_PI_2))] }), None)], morph_tracks: Vec::new() });
     player.configure_playback("Missing", true, true, 1.0, 0.5);
     let mut palette = SkinMatrices::default();
     player.sample_skin(&skeleton, &mut palette);
@@ -150,9 +150,9 @@ fn fixed_controller_uses_motion_clocks_and_leaves_entity_transform_alone() {
     let skeleton = skeleton();
     let mut player = AnimatorStateMachine::new("");
     player.add_clip(AnimationClip { name: "Source".into(), duration: 1.0, looping: false, tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0],
-        vec![JointPose::default(), JointPose { translation: Vec3::X * 4.0, ..Default::default() }])] });
+        vec![JointPose::default(), JointPose { translation: Vec3::X * 4.0, ..Default::default() }])], morph_tracks: Vec::new() });
     player.add_clip(AnimationClip { name: "Target".into(), duration: 1.0, looping: false, tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0],
-        vec![JointPose::default(), JointPose { translation: Vec3::Y * 8.0, rotation: Quat::from_rotation_z(FRAC_PI_2), ..Default::default() }])] });
+        vec![JointPose::default(), JointPose { translation: Vec3::Y * 8.0, rotation: Quat::from_rotation_z(FRAC_PI_2), ..Default::default() }])], morph_tracks: Vec::new() });
     player.configure_playback("", true, false, 1.0, 0.25);
     player.bind_controller(&mut controller, 0.25);
     let mut skin = SkinMatrices::default();
@@ -203,7 +203,7 @@ fn constant_pose_player() -> AnimatorStateMachine {
     let mut player = AnimatorStateMachine::new("A");
     for (name, x) in [("A", 0.0), ("B", 4.0), ("C", 8.0), ("D", 12.0)] {
         let translation = JointChannel { mode: CurveInterpMode::Linear, keys: vec![(0.0, Vec3::X * x)] };
-        player.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping: false, tracks: vec![JointTrack::from_trs_channels(0, Some(translation), None, None)] });
+        player.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping: false, tracks: vec![JointTrack::from_trs_channels(0, Some(translation), None, None)], morph_tracks: Vec::new() });
     }
     player
 }
@@ -290,7 +290,7 @@ fn fixed_controller_exits_after_multiple_loops_in_both_directions_and_resets_on_
         edge.exit_time = 2.5;
         edge.duration = 0.0;
         let mut player = AnimatorStateMachine::new("Loop");
-        player.add_clip(AnimationClip { name: "Loop".into(), duration: 1.0, looping: true, tracks: vec![] });
+        player.add_clip(AnimationClip { name: "Loop".into(), duration: 1.0, looping: true, tracks: vec![], morph_tracks: Vec::new() });
         let start = if speed < 0.0 { 1.0 } else { 0.0 };
         player.configure_playback("Loop", true, true, speed, start);
         player.bind_controller(&mut ctrl, start);
@@ -322,7 +322,7 @@ fn spawn_reverse_loop(dt: f32, start: f32, exit_time: f32, conditioned: bool) ->
         edge.condition = None;
     }
     let mut player = AnimatorStateMachine::new("Loop");
-    player.add_clip(AnimationClip { name: "Loop".into(), duration: 1.0, looping: true, tracks: vec![] });
+    player.add_clip(AnimationClip { name: "Loop".into(), duration: 1.0, looping: true, tracks: vec![], morph_tracks: Vec::new() });
     player.configure_playback("Loop", true, true, -1.0, start);
     player.bind_controller(&mut ctrl, start);
     let entity = app.world.spawn((SkinPlayback3D, skeleton(), player, SkinMatrices::default(), ctrl)).id();

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 mod avatar_mask;
 mod root_motion;
-mod skin_blend;
+pub(crate) mod skin_blend;
 mod skin_events;
 mod skin_layers;
 mod skin_playback;
@@ -72,7 +72,7 @@ impl<T: Copy> JointChannel<T> {
         Some((interpolate(v0, v1, self.mode.remap_alpha((time - t0) / (t1 - t0))), true))
     }
 
-    fn sample(&self, time: f32, interpolate: impl FnOnce(T, T, f32) -> T) -> Option<T> {
+    pub fn sample(&self, time: f32, interpolate: impl FnOnce(T, T, f32) -> T) -> Option<T> {
         self.sample_with_interpolated(time, interpolate).map(|(value, _)| value)
     }
 }
@@ -100,6 +100,18 @@ impl JointTrack {
 
     pub fn from_trs_channels(joint_index: usize, translation: Option<JointChannel<Vec3>>, rotation: Option<JointChannel<Quat>>, scale: Option<JointChannel<Vec3>>) -> Self {
         Self { joint_index, keys: JointTrackKeys::Trs { translation, rotation, scale } }
+    }
+
+    pub(crate) fn collect_key_times(&self, out: &mut Vec<f32>) {
+        let push = |c: &JointChannel<Vec3>, o: &mut Vec<f32>| o.extend(c.keys.iter().map(|(t, _)| *t));
+        match &self.keys {
+            JointTrackKeys::Poses(c) => out.extend(c.keys.iter().map(|(t, _)| *t)),
+            JointTrackKeys::Trs { translation, rotation, scale } => {
+                if let Some(c) = translation { push(c, out); }
+                if let Some(c) = rotation { out.extend(c.keys.iter().map(|(t, _)| *t)); }
+                if let Some(c) = scale { push(c, out); }
+            }
+        }
     }
 
     pub fn sample(&self, time: f32) -> JointPose {
@@ -138,19 +150,17 @@ pub struct AnimationClip {
     pub duration: f32,
     pub looping: bool,
     pub tracks: Vec<JointTrack>,
+    pub morph_tracks: Vec<crate::morph::MorphWeightTrack>,
 }
 
 impl AnimationClip {
+    pub(crate) fn normalized_time(&self, time: f32) -> f32 {
+        if self.duration <= 1e-6 { 0.0 } else if self.looping { time.rem_euclid(self.duration) } else { time.clamp(0.0, self.duration) }
+    }
+
     /// Samples over the supplied local poses. Missing tracks and TRS channels keep their input values.
     pub fn sample_into(&self, time: f32, out_poses: &mut [JointPose]) {
-        let t = if self.duration <= 1e-6 {
-            0.0
-        } else if self.looping {
-            time.rem_euclid(self.duration)
-        } else {
-            time.clamp(0.0, self.duration)
-        };
-        self.sample_tracks(t, out_poses);
+        self.sample_tracks(self.normalized_time(time), out_poses);
     }
 
     pub(super) fn sample_tracks(&self, time: f32, out_poses: &mut [JointPose]) {
@@ -167,10 +177,10 @@ impl AnimationClip {
 }
 
 #[derive(Clone, Debug)]
-pub(in crate::clip) struct FadeMotion {
-    pub(in crate::clip) state: String,
-    pub(in crate::clip) blend: Option<Box<skin_blend::SkinBlend>>,
-    pub(in crate::clip) clock: skin_playback::ClipClock,
+pub(crate) struct FadeMotion {
+    pub(crate) state: String,
+    pub(crate) blend: Option<Box<skin_blend::SkinBlend>>,
+    pub(crate) clock: skin_playback::ClipClock,
 }
 
 impl FadeMotion {
@@ -201,12 +211,12 @@ pub(in crate::clip) struct DeferredFadePose {
 }
 
 #[derive(Clone, Debug)]
-pub(in crate::clip) struct ActiveCrossFade {
-    pub(in crate::clip) from: FadeMotion,
+pub(crate) struct ActiveCrossFade {
+    pub(crate) from: FadeMotion,
     pub(in crate::clip) pose: Option<FadePose>,
     pub(in crate::clip) from_speed: f32,
-    pub(in crate::clip) elapsed: f64,
-    pub(in crate::clip) duration: f32,
+    pub(crate) elapsed: f64,
+    pub(crate) duration: f32,
 }
 
 /// Named animation state machine with smooth cross-fade blending.
@@ -218,6 +228,7 @@ pub struct AnimatorStateMachine {
     pub speed: f32,
     fade: Option<ActiveCrossFade>,
     pub sampled_poses: Vec<JointPose>,
+    pub sampled_morph_weights: Vec<f32>,
     blend_scratch: Vec<JointPose>,
     layer_scratch: Vec<JointPose>,
     layer_pose_scratch: Vec<JointPose>,
@@ -302,6 +313,7 @@ impl AnimatorStateMachine {
         }
 
         self.clear_completed_fade();
+        crate::morph::sample_morph_weights(&self.clips, &self.current_state, self.current_time, self.fade.as_ref(), self.skin.blend.as_deref(), &mut self.sampled_morph_weights);
         self.resolve_deferred_fade(joint_count, rest.clone(), sample);
         let Some(fade) = &self.fade else { return; };
         let weight = (fade.elapsed / f64::from(fade.duration)).clamp(0.0, 1.0) as f32;

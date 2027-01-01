@@ -222,7 +222,7 @@ fn foot_grounding_smoothing_converges_and_ungrounded_is_noop() {
 
     // Integration via sample_skin_with_rig_and_aim
     let mut animator = AnimatorStateMachine::new("Idle");
-    animator.add_clip(AnimationClip { name: "Idle".into(), duration: 1.0, looping: true, tracks: Vec::new() });
+    animator.add_clip(AnimationClip { name: "Idle".into(), duration: 1.0, looping: true, tracks: Vec::new(), morph_tracks: Vec::new() });
     let mut skin = SkinMatrices::default();
     let rig = AuthoredRigPlayback3D {
         foot_grounding: Some(FootGroundingIk3D { pelvis_smooth_speed: 0.0, foot_smooth_speed: 0.0, ..fg }),

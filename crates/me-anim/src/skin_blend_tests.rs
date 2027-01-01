@@ -20,7 +20,7 @@ fn channel(duration: f32, start: Vec3, end: Vec3) -> JointChannel<Vec3> {
 fn translation_clip(name: &str, duration: f32, start: Vec3, end: Vec3) -> AnimationClip {
     AnimationClip { name: name.into(), duration, looping: false, tracks: vec![
         JointTrack::from_trs_channels(0, Some(channel(duration, start, end)), None, None),
-    ] }
+    ], morph_tracks: Vec::new() }
 }
 
 fn skeleton(root: JointPose) -> Skeleton {
@@ -48,7 +48,7 @@ fn linear_blend_resamples_partial_tracks_and_falls_back_when_a_child_is_missing(
     player.add_clip(AnimationClip { name: "Long".into(), duration: 4.0, looping: false, tracks: vec![
         JointTrack::from_trs_channels(0, None, None, Some(channel(4.0, rest.scale, Vec3::splat(6.0)))),
         JointTrack::from_trs_channels(1, Some(channel(4.0, Vec3::Y * 2.0, Vec3::Y * 6.0)), None, None),
-    ] });
+    ], morph_tracks: Vec::new() });
     player.add_clip(translation_clip("Fallback", 0.25, Vec3::X * 24.0, Vec3::X * 32.0));
     let mut skin = SkinMatrices::default();
     player.bind_controller(&mut graph, 0.5);

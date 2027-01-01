@@ -15,7 +15,7 @@ fn empty_state(name: &str, motion: &str, duration: f32) -> AnimatorStateNode {
 }
 
 fn empty_clip(name: &str, duration: f32) -> AnimationClip {
-    AnimationClip { name: name.into(), duration, looping: true, tracks: Vec::new() }
+    AnimationClip { name: name.into(), duration, looping: true, tracks: Vec::new(), morph_tracks: Vec::new() }
 }
 
 fn simple_skeleton() -> Skeleton {
@@ -337,6 +337,7 @@ fn base_state_rebind_preserves_layer_state_clock_and_weight_override() {
             None,
             None,
         )],
+        morph_tracks: Vec::new(),
     });
     player.speed = 1.0;
     let owner = Entity::from_bits(1);

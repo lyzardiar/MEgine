@@ -31,7 +31,7 @@ pub(super) struct ClockAdvance {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct ClipClock {
+pub(crate) struct ClipClock {
     time: f64,
     roundoff: f64,
     pub(super) cycles: f64,
@@ -41,7 +41,7 @@ pub(super) struct ClipClock {
 impl ClipClock {
     pub(super) fn at(time: f64) -> Self { Self { time, ..Self::default() } }
 
-    pub(super) fn seconds(&self) -> f64 { self.time }
+    pub(crate) fn seconds(&self) -> f64 { self.time }
 
     pub(super) fn advance(&mut self, step: f64, duration: f64, looping: bool) -> ClockAdvance {
         if step == 0.0 || !step.is_finite() {

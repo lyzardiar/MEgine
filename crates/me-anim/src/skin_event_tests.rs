@@ -18,7 +18,7 @@ fn fixture(speed: f32, looping: bool, markers: Vec<AnimationEvent3D>) -> (App, E
     graph.states[0].events_3d = markers;
     let mut player = AnimatorStateMachine::new("Walk");
     for name in ["Walk", "Run"] {
-        player.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping, tracks: vec![] });
+        player.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping, tracks: vec![], morph_tracks: Vec::new() });
     }
     let initial = if speed < 0.0 { 1.0 } else { 0.0 };
     player.configure_playback("Walk", true, looping, speed, initial);

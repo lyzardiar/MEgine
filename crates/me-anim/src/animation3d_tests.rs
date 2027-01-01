@@ -20,7 +20,7 @@ fn authored_rig_preview_matches_fixed_playback_across_an_automatic_transition() 
         animator.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping: false, tracks: vec![
             JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose { translation, rotation, ..Default::default() }]),
             translations(1, translation * 2.0),
-        ] });
+        ], morph_tracks: Vec::new() });
     }
     let mut controller = AnimatorController::default_locomotion();
     controller.states[0].motion = "Source".into();
@@ -93,7 +93,7 @@ fn authored_rig_preview_matches_scaled_fixed_playback_without_a_controller() {
     let mut animator = AnimatorStateMachine::new("Turn");
     animator.add_clip(AnimationClip { name: "Turn".into(), duration: 1.0, looping: true, tracks: vec![
         JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose { translation: Vec3::X, rotation: Quat::from_rotation_z(FRAC_PI_2), ..Default::default() }]),
-    ] });
+    ], morph_tracks: Vec::new() });
     animator.configure_playback("Turn", true, true, -1.0, 1.0);
     let rig = || AuthoredRigPlayback3D { root_motion: Some(RootMotion3D::new(0)), ..Default::default() };
     let owner = LocalTransform::from_trs(Vec3::ZERO, Quat::from_rotation_y(0.3), Vec3::new(2.0, 1.0, 3.0));
@@ -128,9 +128,9 @@ fn animation3d_layers_mask_subtrees_blend_in_order_and_keep_unkeyed_channels() {
     let rotation = Quat::from_rotation_z(FRAC_PI_2);
     animator.add_clip(AnimationClip { name: "base".into(), duration: 1.0, looping: true, tracks: vec![
         JointTrack::from_poses(2, vec![0.0], vec![JointPose { translation: Vec3::X, rotation, scale: Vec3::splat(2.0) }]), translations(3, Vec3::X),
-    ] });
-    animator.add_clip(AnimationClip { name: "upper".into(), duration: 1.0, looping: true, tracks: vec![translations(2, Vec3::Y * 4.0), translations(3, Vec3::Y * 99.0)] });
-    animator.add_clip(AnimationClip { name: "lower".into(), duration: 1.0, looping: false, tracks: vec![translations(2, Vec3::Y * 99.0), translations(3, Vec3::Z * 6.0)] });
+    ], morph_tracks: Vec::new() });
+    animator.add_clip(AnimationClip { name: "upper".into(), duration: 1.0, looping: true, tracks: vec![translations(2, Vec3::Y * 4.0), translations(3, Vec3::Y * 99.0)], morph_tracks: Vec::new() });
+    animator.add_clip(AnimationClip { name: "lower".into(), duration: 1.0, looping: false, tracks: vec![translations(2, Vec3::Y * 99.0), translations(3, Vec3::Z * 6.0)], morph_tracks: Vec::new() });
     let mut top = AnimationLayer3D::new("upper", upper);
     top.weight = 0.5;
     let layers = AnimationLayers3D { layers: vec![top, AnimationLayer3D::new("lower", lower)] };
@@ -157,7 +157,7 @@ fn animation3d_root_motion_composes_multi_loop_turns_and_reverses_them() {
     let mut animator = AnimatorStateMachine::new("move");
     let turn = Quat::from_rotation_z(FRAC_PI_2);
     animator.add_clip(AnimationClip { name: "move".into(), duration: 1.0, looping: true,
-        tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose { translation: Vec3::X, rotation: turn, scale: Vec3::splat(2.0) }])] });
+        tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose { translation: Vec3::X, rotation: turn, scale: Vec3::splat(2.0) }])], morph_tracks: Vec::new() });
     animator.configure_playback("move", true, true, 2.0, 0.0);
     let mut app = App::new();
     app.add_plugin(AnimPlugin);
@@ -190,7 +190,7 @@ fn animation3d_root_motion_blends_clip_velocity_and_can_be_consumed_without_tran
     let skeleton = Skeleton { joints: vec![joint("root", None, Vec3::ZERO)] };
     let mut animator = AnimatorStateMachine::new("walk");
     for (name, distance) in [("walk", Vec3::X), ("strafe", Vec3::Y * 2.0)] {
-        animator.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping: false, tracks: vec![translations(0, distance)] });
+        animator.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping: false, tracks: vec![translations(0, distance)], morph_tracks: Vec::new() });
     }
     animator.transition_to("strafe", 1.0);
     let mut root = RootMotion3D::new(0);

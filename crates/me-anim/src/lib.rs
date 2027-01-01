@@ -4,10 +4,13 @@
 pub mod anim2d;
 pub mod clip;
 pub mod controller;
+pub mod humanoid;
 pub mod ik2d;
 pub mod ik3d;
 pub mod ik3d_constraints;
+pub mod morph;
 pub mod skeleton;
+pub mod timeline_asset;
 
 pub use me_base::JointPose2D;
 
@@ -34,6 +37,13 @@ pub use ik3d::{AimConstraint3D, TwoBoneIk3D};
 pub use ik3d_constraints::{
     BoneConstraint3D, FootChain3D, FootGroundHit3D, FootGroundingHits3D, FootGroundingIk3D, FootGroundingState3D,
     ParentConstraint3D, PositionConstraint3D, RotationConstraint3D,
+};
+pub use humanoid::{HumanoidAvatar, HumanoidBone, retarget_clip, retarget_pose};
+pub use morph::{MorphTargets3D, MorphWeightTrack};
+pub use timeline_asset::{
+    TIMELINE_ASSET_VERSION, TIMELINE_BIN_MAGIC, TimelineActivationClip, TimelineAnimClip, TimelineAsset,
+    TimelineAudioClip, TimelineBinding, TimelineCameraClip, TimelineEventMarker, TimelinePropertyKey,
+    TimelineQuatKey, TimelineTrack, TimelineTrackKind, TimelineTransformKey, TimelineWrapMode,
 };
 
 use me_app::{App, Plugin, Stage, Time};
@@ -88,6 +98,24 @@ pub fn update_animator_controllers_system(
     }
 }
 
+pub fn update_morph_targets_system(
+    mut q: Query<(&AnimatorStateMachine, &mut MorphTargets3D)>,
+) {
+    for (animator, mut morph) in &mut q {
+        if animator.sampled_morph_weights.is_empty() {
+            continue;
+        }
+        if morph.weights.len() < animator.sampled_morph_weights.len() {
+            morph.weights.resize(animator.sampled_morph_weights.len(), 0.0);
+        }
+        for (slot, &w) in morph.weights.iter_mut().zip(&animator.sampled_morph_weights) {
+            if *slot != w {
+                *slot = w;
+            }
+        }
+    }
+}
+
 pub fn update_timelines_system(
     time: Res<Time>,
     hierarchy: SceneHierarchy,
@@ -119,6 +147,7 @@ impl Plugin for AnimPlugin {
             (
                 update_animator_controllers_system,
                 update_animators_system,
+                update_morph_targets_system.after(update_animators_system),
                 update_timelines_system,
             ),
         );
@@ -273,6 +302,7 @@ mod tests {
             duration: 1.0,
             looping: true,
             tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose::default()])],
+            morph_tracks: Vec::new(),
         });
         sm.add_clip(AnimationClip {
             name: "walk".into(),
@@ -282,6 +312,7 @@ mod tests {
                     JointPose { translation: Vec3::new(2.0, 0.0, 0.0), ..Default::default() },
                     JointPose { translation: Vec3::new(4.0, 0.0, 0.0), ..Default::default() },
             ])],
+            morph_tracks: Vec::new(),
         });
         sm.transition_to("walk", 0.2);
 

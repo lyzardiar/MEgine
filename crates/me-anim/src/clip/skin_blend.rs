@@ -5,10 +5,10 @@ use crate::AnimatorController;
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct SkinBlend {
-    pub duration: f64,
-    pub looping: bool,
-    pub samples: [(String, f32); 3],
+pub(crate) struct SkinBlend {
+    pub(crate) duration: f64,
+    pub(crate) looping: bool,
+    pub(crate) samples: [(String, f32); 3],
 }
 
 impl AnimatorStateMachine {
