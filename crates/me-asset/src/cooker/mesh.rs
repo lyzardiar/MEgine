@@ -1,7 +1,8 @@
-use super::{ArchivedCookedMeshHeader, CookedMesh, CookedMeshHeader, CookedVertex, envelope};
+use super::{ArchivedCookedMeshHeader, CookKey, CookedMesh, CookedMeshHeader, CookedVertex, envelope, mesh_compress};
 #[cfg(feature = "gltf-import")]
-use super::{CookCache, CookKey};
+use super::CookCache;
 use crate::AssetError;
+use crate::meta::{MeshCompression, MeshImportSettings};
 use bytemuck::Zeroable;
 use std::path::Path;
 
@@ -258,9 +259,94 @@ fn encode_parts(mesh: &CookedMesh) -> Result<(rkyv::util::AlignedVec, Vec<u8>), 
     Ok((header, payload))
 }
 
+/// Compute the content-addressed cook key for a mesh and compression tier.
+pub fn mesh_cook_key(raw_bytes: &[u8], compression: MeshCompression) -> CookKey {
+    if compression == MeshCompression::Off {
+        return CookKey::compute(raw_bytes, &[], b"gltf_mesh_v3");
+    }
+    let tag = MeshImportSettings::compression_tag(compression);
+    let mut settings = Vec::with_capacity(b"gltf_mesh_v3:".len() + tag.len());
+    settings.extend_from_slice(b"gltf_mesh_v3:");
+    settings.extend_from_slice(tag);
+    CookKey::compute(raw_bytes, &[], &settings)
+}
+
+/// Cook raw glTF/GLB bytes into the disk cache using the requested compression tier.
+#[cfg(feature = "gltf-import")]
+pub fn cook_gltf_mesh_with_compression(
+    cache_dir: &Path,
+    key: &CookKey,
+    raw_bytes: &[u8],
+    compression: MeshCompression,
+) -> Result<CookedMesh, AssetError> {
+    let cache = CookCache::new(cache_dir, u64::MAX)?;
+    if cache.contains(*key) {
+        return load_cooked_mesh(&cache.path_for(*key));
+    }
+    let cooked = cook_gltf_slice_uncached(raw_bytes)?;
+    let (hdr_bytes, payload) = match compression {
+        MeshCompression::Off => {
+            let (h, p) = encode_parts(&cooked)?;
+            (h.into_vec(), p)
+        }
+        level => mesh_compress::encode_quantized_parts(&cooked, level)?,
+    };
+    cache.write_mcook(*key, &hdr_bytes, &payload)?;
+    Ok(cooked)
+}
+
+/// Cook a glTF/GLB file from disk into the disk cache using the requested compression tier,
+/// resolving external buffer URIs (such as `.bin` files) relative to `gltf_path`.
+#[cfg(feature = "gltf-import")]
+pub fn cook_gltf_mesh_path_with_compression(
+    cache_dir: &Path,
+    key: &CookKey,
+    gltf_path: &Path,
+    compression: MeshCompression,
+) -> Result<CookedMesh, AssetError> {
+    let cache = CookCache::new(cache_dir, u64::MAX)?;
+    if cache.contains(*key) {
+        return load_cooked_mesh(&cache.path_for(*key));
+    }
+    let cooked = cook_gltf_mesh_uncached(gltf_path)?;
+    let (hdr_bytes, payload) = match compression {
+        MeshCompression::Off => {
+            let (h, p) = encode_parts(&cooked)?;
+            (h.into_vec(), p)
+        }
+        level => mesh_compress::encode_quantized_parts(&cooked, level)?,
+    };
+    cache.write_mcook(*key, &hdr_bytes, &payload)?;
+    Ok(cooked)
+}
+
+#[cfg(feature = "gltf-import")]
+fn cook_gltf_slice_uncached(raw_bytes: &[u8]) -> Result<CookedMesh, AssetError> {
+    if raw_bytes.starts_with(b"glTF") {
+        return cook_glb_mesh(raw_bytes);
+    }
+    let gltf::Gltf { document, blob } =
+        gltf::Gltf::from_slice(raw_bytes).map_err(|e| AssetError::Gltf(e.to_string()))?;
+    let buffers = gltf::import_buffers(&document, None, blob)
+        .map_err(|e| AssetError::Gltf(e.to_string()))?;
+    Ok(cook_gltf_geometry(document.meshes(), &buffers, |_, _| {}))
+}
+
 /// Encode an uncompressed Web mesh using the same archive as its desktop cook.
 pub fn encode_cooked_mesh_bytes(mesh: &CookedMesh) -> Result<Vec<u8>, AssetError> {
     let (header, payload) = encode_parts(mesh)?;
+    envelope::encode_raw(&header, &payload)
+}
+
+/// Encode a cooked mesh inside a `MECOOK2R` raw envelope (pure Rust, no zstd required).
+pub fn encode_cooked_mesh_bytes_with_compression(
+    mesh: &CookedMesh,
+    compression: MeshCompression,
+) -> Result<Vec<u8>, AssetError> {
+    if compression == MeshCompression::Off {
+        return encode_cooked_mesh_bytes(mesh);
+    }
+    let (header, payload) = mesh_compress::encode_quantized_parts(mesh, compression)?;
     envelope::encode_raw(&header, &payload)
 }
 
@@ -270,6 +356,9 @@ pub fn load_cooked_mesh(path: &Path) -> Result<CookedMesh, AssetError> {
 
 pub fn decode_cooked_mesh_bytes(bytes: &[u8]) -> Result<CookedMesh, AssetError> {
     let parts = envelope::decode(bytes)?;
+    if mesh_compress::is_quantized_header(parts.header) {
+        return mesh_compress::decode_quantized_parts(parts.header, &parts.payload);
+    }
     let aligned = envelope::aligned_header(parts.header);
     let archived = rkyv::access::<ArchivedCookedMeshHeader, rkyv::rancor::Error>(&aligned).map_err(envelope::corrupt)?;
     let header = rkyv::deserialize::<CookedMeshHeader, rkyv::rancor::Error>(archived).map_err(envelope::corrupt)?;

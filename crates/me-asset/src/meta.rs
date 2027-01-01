@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 mod binary;
+mod mesh;
 mod texture;
+pub use mesh::*;
 pub use texture::*;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
@@ -293,6 +295,8 @@ pub struct AssetMeta {
     /// use their actual parent. Legacy sidecars omit the hint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefab_canvas: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<MeshImportSettings>,
 }
 
 impl AssetMeta {
@@ -306,6 +310,7 @@ impl AssetMeta {
             audio: AudioImportSettings::default(),
             font: crate::FontImportSettings::default(),
             prefab_canvas: None,
+            mesh: None,
         }
     }
 

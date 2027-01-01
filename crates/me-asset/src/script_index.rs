@@ -127,7 +127,7 @@ mod tests {
         let second = root.join("assets/B.js");
         std::fs::write(&first, "export default {};").unwrap();
         let guid = AssetMeta::load_or_create(&first, "assets/A.js", ImporterKind::Script).unwrap().guid;
-        settings.entries.push(ScriptOrderEntry { guid, priority: -50 });
+        settings.entries.push(ScriptOrderEntry { guid, priority: -50, stage_priorities: Default::default() });
         std::fs::rename(&first, &second).unwrap();
         std::fs::rename(AssetMeta::sidecar_path(&first), AssetMeta::sidecar_path(&second)).unwrap();
         let order = ScriptExecutionOrder::resolve(root, &settings).unwrap();

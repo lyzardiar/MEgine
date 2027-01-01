@@ -67,13 +67,13 @@ pub use sprite_parts::{SpritePart2D, SpritePartCategory2D, SpriteParts2DAsset, S
 mod tile;
 
 #[cfg(feature = "gltf-import")]
-pub use cooker::{cook_glb_mesh, cook_glb_mesh_with_albedo, cook_glb_static_model, cook_gltf_mesh, cook_gltf_mesh_uncached};
+pub use cooker::{cook_glb_mesh, cook_glb_mesh_with_albedo, cook_glb_static_model, cook_gltf_mesh, cook_gltf_mesh_path_with_compression, cook_gltf_mesh_uncached, cook_gltf_mesh_with_compression};
 #[cfg(feature = "ron-format")]
 pub use cooker::import_sprite;
 pub use cooker::{
     cook_sprite, cook_sprite_with_key, cook_sprite_with_key_at, decode_sprite_texture, decode_sprite_texture_at, cook_texture_rgba8, import_sprite_readonly,
-    decode_cooked_mesh_bytes, decode_cooked_texture_bytes, encode_cooked_mesh_bytes,
-    load_cooked_mesh, load_cooked_texture, CookCache, CookKey,
+    decode_cooked_mesh_bytes, decode_cooked_texture_bytes, encode_cooked_mesh_bytes, encode_cooked_mesh_bytes_with_compression,
+    load_cooked_mesh, load_cooked_texture, mesh_cook_key, CookCache, CookKey,
 };
 pub use me_base::{CookedMesh, CookedTexture, CookedTextureFormat, CookedVertex, MipSlice};
 #[cfg(feature = "ktx2")]
@@ -92,7 +92,7 @@ pub use meta::{AudioImportSettings, AudioLoadType};
 pub use font::import_font;
 pub use font::{FontImportError, FontImportSettings, FontOutlineKind, FontStyle, FontSummary, MAX_FONT_ASSET_BYTES, MAX_FONT_COLLECTION_FACES, is_font_asset};
 pub use font_index::{FontAssetIndex, FontAssetIssue, FontAssetSource, load_project_font_settings_from_vfs};
-pub use meta::{AssetDatabase, AssetMeta, DesktopTextureFormat, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
+pub use meta::{AssetDatabase, AssetMeta, DesktopTextureFormat, ImporterKind, MeshCompression, MeshImportSettings, MeshPlatformCompression, MeshPlatformTarget, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
 pub use rule_tile::{NeighborCondition, QuadTransform2D, RULE_NEIGHBOR_OFFSETS, RuleSymmetry, RuleTileAsset, RuleTileAssetSource, RuleTileMatch, RuleTileNeighbor, RuleTileShadow, RuleTileSpriteDependency, RuleTileSpriteRef, TilingRule};
 pub use rule_tile_variant::{RuleTileBaseRef, RuleTileOverrideSprite, RuleTileRuleOverride, RuleTileVariantAsset, RuleTileVariantAssetSource};
 pub use script_index::{ScriptAssetIndex, ScriptExecutionOrder, is_script_asset};

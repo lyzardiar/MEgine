@@ -7,6 +7,7 @@ pub mod audio;
 mod cache;
 pub(crate) mod envelope;
 mod mesh;
+mod mesh_compress;
 mod sprite;
 mod texture;
 #[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
@@ -15,8 +16,8 @@ mod web_tests;
 pub use cache::CookCache;
 pub(crate) use cache::{read_mcook_parts, write_mcook};
 #[cfg(feature = "gltf-import")]
-pub use mesh::{cook_glb_mesh, cook_glb_mesh_with_albedo, cook_glb_static_model, cook_gltf_mesh, cook_gltf_mesh_uncached};
-pub use mesh::{decode_cooked_mesh_bytes, encode_cooked_mesh_bytes, load_cooked_mesh};
+pub use mesh::{cook_glb_mesh, cook_glb_mesh_with_albedo, cook_glb_static_model, cook_gltf_mesh, cook_gltf_mesh_path_with_compression, cook_gltf_mesh_uncached, cook_gltf_mesh_with_compression};
+pub use mesh::{decode_cooked_mesh_bytes, encode_cooked_mesh_bytes, encode_cooked_mesh_bytes_with_compression, load_cooked_mesh, mesh_cook_key};
 #[cfg(feature = "gltf-import")]
 pub(crate) use mesh::cook_gltf_geometry;
 #[cfg(feature = "ron-format")]
