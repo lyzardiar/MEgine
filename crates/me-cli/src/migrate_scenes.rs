@@ -198,6 +198,6 @@ fn parse_legacy_hdr_meta(source: &Path, expected: Option<ImporterKind>, bytes: &
     Ok(Some(AssetMeta {
         schema_version: legacy.schema_version, guid, importer: ImporterKind::TextureColor,
         texture: TextureImportSettings { srgb: false, ..Default::default() },
-        sprite: Default::default(), audio: Default::default(), font: Default::default(), prefab_canvas: None,
+        sprite: Default::default(), audio: Default::default(), font: Default::default(), prefab_canvas: None, mesh: None,
     }))
 }

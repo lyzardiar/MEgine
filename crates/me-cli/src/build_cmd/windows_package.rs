@@ -287,6 +287,11 @@ pub(crate) fn valid_native_payload_path(path: &str) -> bool {
         || checked_asset_path(path).is_ok_and(|relative| slash(&relative) == path)
 }
 
+pub(crate) fn validate_splash_logo(project_dir: &Path, guid: me_base::AssetGuid) -> Result<(), String> {
+    let index = me_asset::color_texture::ColorTextureIndex::scan(project_dir)?;
+    index.resolve(Some(guid), "").map(|_| ())
+}
+
 pub(crate) fn validate_model_dependencies(root: &Path, source: &Path, raw: &[u8]) -> Result<(), String> {
     let relative = source.strip_prefix(root).map_err(|_| format!("Model is outside the project: {}", source.display()))?;
     let relative = checked_asset_path(&slash(relative))?;

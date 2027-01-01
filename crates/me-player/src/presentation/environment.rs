@@ -9,6 +9,11 @@ pub(crate) struct ProjectEnvironment {
     main_light_shadows: Option<MainLightShadows>,
 }
 
+use me_ecs::bevy_ecs;
+
+#[derive(bevy_ecs::prelude::Resource)]
+struct QualityEnvironmentActive;
+
 impl ProjectEnvironment {
     /// Prepare only CPU data while the window creates its device. A failed launch
     /// or an unavailable worker leaves the synchronous load path intact.
@@ -53,19 +58,35 @@ impl ProjectEnvironment {
     }
 
     pub(crate) fn load_and_apply_quality(world: &mut World, project: &Path) -> me_project::Result<()> {
-        let settings = me_project::quality_settings::ProjectQualitySettings::load(project)?;
+        let mut settings = me_project::quality_settings::ProjectQualitySettings::load(project)?;
         if project.join(me_project::quality_settings::QUALITY_SETTINGS_PATH).is_file() {
+            let level = settings.active_level_for_platform(me_project::quality_settings::QualityPlatform::Desktop);
+            settings.active_level = level;
             let preset = settings.active_preset();
             if let Some(mut pipeline) = world.get_resource_mut::<RenderPipelineAsset>() {
                 me_scene::SceneScriptHost::apply_quality_preset(&mut pipeline, preset);
             }
             if let Some(mut extracted) = world.get_resource_mut::<ExtractedScene>() {
                 me_scene::SceneScriptHost::apply_quality_preset(&mut extracted.pipeline, preset);
+                me_scene::SceneScriptHost::apply_quality_preset_to_environment(&mut extracted.env, preset);
             }
+            world.insert_resource(QualityEnvironmentActive);
         }
         #[cfg(not(target_arch = "wasm32"))]
         world.insert_resource(me_script::quality_api::QualityRuntime(settings));
         Ok(())
+    }
+
+    pub(super) fn reapply_quality_environment(world: &mut World) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if world.contains_resource::<QualityEnvironmentActive>()
+            && let Some(preset) = world
+                .get_resource::<me_script::quality_api::QualityRuntime>()
+                .map(|runtime| runtime.0.active_preset().clone())
+            && let Some(mut extracted) = world.get_resource_mut::<ExtractedScene>()
+        {
+            me_scene::SceneScriptHost::apply_quality_preset_to_environment(&mut extracted.env, &preset);
+        }
     }
 
     pub(super) fn install(self, world: &mut World, renderer: &mut SceneRenderer, reset_hdr_on_fallback: bool) -> Option<SceneEnvironment> {
@@ -156,5 +177,31 @@ mod tests {
 
         fs::write(root.join(me_project::quality_settings::QUALITY_SETTINGS_PATH), b"broken").unwrap();
         assert!(ProjectEnvironment::load_and_apply_quality(&mut app.world, root).is_err());
+    }
+
+    #[test]
+    fn project_quality_desktop_override_and_transparency_mode_apply() {
+        use me_project::quality_settings::{ProjectQualitySettings, ProjectTransparencyMode, QualityPlatform};
+        let dir = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = dir.path();
+        let mut app = me_app::App::new();
+        app.add_plugin(me_render::RenderPlugin);
+
+        let mut custom = ProjectQualitySettings::default();
+        custom.active_level = 3;
+        custom.set_platform_override(QualityPlatform::Desktop, Some(1)).unwrap();
+        custom.presets[1].render_scale = 0.8;
+        custom.presets[1].transparency_mode = ProjectTransparencyMode::WeightedBlendedOit;
+        custom.save(root).unwrap();
+
+        ProjectEnvironment::load_and_apply_quality(&mut app.world, root).unwrap();
+        assert_eq!(app.world.resource::<me_script::quality_api::QualityRuntime>().0.active_level, 1);
+        assert_eq!(app.world.resource::<RenderPipelineAsset>().quality_tier, me_render::UrpQualityTier::Balanced);
+        assert_eq!(app.world.resource::<RenderPipelineAsset>().render_scale, 0.8);
+        assert_eq!(app.world.resource::<ExtractedScene>().env.transparency_mode, me_render::TransparencyMode::WeightedBlendedOit);
+
+        app.world.resource_mut::<ExtractedScene>().env.transparency_mode = me_render::TransparencyMode::SortedAlpha;
+        ProjectEnvironment::reapply_quality_environment(&mut app.world);
+        assert_eq!(app.world.resource::<ExtractedScene>().env.transparency_mode, me_render::TransparencyMode::WeightedBlendedOit);
     }
 }

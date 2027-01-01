@@ -217,6 +217,10 @@ pub(crate) fn build_native_project(project_dir: &Path, out_dir: &Path, mixer: Au
         me_asset::window_icon::from_project(project_dir, guid).and_then(|pixels| me_asset::window_icon::packaged_png(&pixels))
             .map_err(|error| BuildError::ScenePreflight(me_project::ProjectError::at("InvalidWindowIcon", Path::new(PLAYER_SETTINGS_PATH), error)))
     }).transpose()?;
+    if player_settings.splash.enabled && let Some(guid) = player_settings.splash.logo_guid {
+        windows_package::validate_splash_logo(project_dir, guid)
+            .map_err(|error| BuildError::ScenePreflight(me_project::ProjectError::at("InvalidSplashLogo", Path::new(PLAYER_SETTINGS_PATH), error)))?;
+    }
     // The Editor already compiled before freezing its input snapshot. A normal CLI build owns this step itself.
     let creator_scripts = if crate::editor_scenes::root(project_dir) == project_dir {
         me_project::creator_scripts::compile_if_enabled(project_dir)

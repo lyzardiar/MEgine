@@ -152,7 +152,7 @@ fn desktop_script_order_tracks_moves_and_keeps_the_previous_package_on_invalid_i
     let (_, manifest) = build().unwrap();
     assert!(!output.exists());
     let mut settings = ProjectScriptOrder::default();
-    settings.entries.push(ScriptOrderEntry { guid: meta.guid, priority: -900 });
+    settings.entries.push(ScriptOrderEntry { guid: meta.guid, priority: -900, stage_priorities: Default::default() });
     write(&project, SCRIPT_ORDER_PATH, ron::to_string(&settings).unwrap().as_bytes());
     fs::rename(&source, &moved).unwrap();
     fs::rename(AssetMeta::sidecar_path(&source), AssetMeta::sidecar_path(&moved)).unwrap();
@@ -200,7 +200,7 @@ fn desktop_script_order_refuses_retained_legacy_guids_before_merging() {
     write(&package, "local.txt", b"preserve");
     write(&project, new, b"export default { priority: true };");
     meta.write(&project.join(new)).unwrap();
-    let order = ProjectScriptOrder { entries: vec![ScriptOrderEntry { guid: meta.guid, priority: -17 }], ..Default::default() };
+    let order = ProjectScriptOrder { entries: vec![ScriptOrderEntry { guid: meta.guid, priority: -17, stage_priorities: Default::default() }], ..Default::default() };
     write(&project, SCRIPT_ORDER_PATH, ron::to_string(&order).unwrap().as_bytes());
     let assert_conflict = || {
         let error = build(&package).unwrap_err();
@@ -476,4 +476,78 @@ fn desktop_quality_settings_package_validates_updates_retires_and_protects_user_
     fs::write(&output, b"untracked").unwrap();
     assert!(build().unwrap_err().contains("QualitySettingsPackageFileChanged"));
     assert_eq!(fs::read(&output).unwrap(), b"untracked");
+}
+
+#[test]
+fn desktop_wave8_settings_validate_and_bundle_cleanly() {
+    use me_project::player_settings::SplashSettings;
+    use me_project::quality_settings::{ProjectQualitySettings, ProjectTransparencyMode, QUALITY_SETTINGS_PATH, QualityPlatform};
+    use me_project::script_order::{ProjectScriptOrder, SCRIPT_ORDER_PATH, ScriptLifecycleStage, ScriptOrderEntry};
+    use std::collections::BTreeMap;
+
+    let (work, project, _) = fixture();
+    let package = work.path().join("package");
+    let build = || build_project(&project, &package, AudioMixerPack::preflight(&project).unwrap()).map_err(String::from);
+
+    let logo_path = project.join("assets/splash.png");
+    let logo_meta = AssetMeta::for_path("assets/splash.png", ImporterKind::TextureColor);
+    image::RgbaImage::from_pixel(64, 32, image::Rgba([20, 40, 80, 255])).save(&logo_path).unwrap();
+    logo_meta.write(&logo_path).unwrap();
+
+    let script_rel = "assets/Init.ts";
+    let script_meta = AssetMeta::for_path(script_rel, ImporterKind::Script);
+    write(&project, script_rel, b"export default {};");
+    script_meta.write(&project.join(script_rel)).unwrap();
+
+    let mut quality = ProjectQualitySettings::default();
+    quality.set_platform_override(QualityPlatform::Desktop, Some(1)).unwrap();
+    quality.set_platform_override(QualityPlatform::Web, Some(0)).unwrap();
+    quality.presets[1].transparency_mode = ProjectTransparencyMode::WeightedBlendedOit;
+    quality.save(&project).unwrap();
+
+    let player = ProjectPlayerSettings {
+        splash: SplashSettings {
+            enabled: true,
+            logo_guid: Some(logo_meta.guid),
+            background_color: [0.1, 0.2, 0.3, 1.0],
+            duration_seconds: 2.0,
+            fade_out_seconds: 0.5,
+        },
+        ..Default::default()
+    };
+    write(&project, PLAYER_SETTINGS_PATH, ron::to_string(&player).unwrap().as_bytes());
+
+    let mut stage_priorities = BTreeMap::new();
+    stage_priorities.insert(ScriptLifecycleStage::Awake, -100);
+    stage_priorities.insert(ScriptLifecycleStage::FixedUpdate, -20);
+    let script_order = ProjectScriptOrder {
+        entries: vec![ScriptOrderEntry { guid: script_meta.guid, priority: 0, stage_priorities }],
+        ..Default::default()
+    };
+    write(&project, SCRIPT_ORDER_PATH, ron::to_string(&script_order).unwrap().as_bytes());
+
+    let (_, manifest) = build().unwrap();
+    assert_eq!(ProjectQualitySettings::load(&package).unwrap(), quality);
+    assert_eq!(ProjectPlayerSettings::load(&package).unwrap(), player);
+    assert_eq!(ProjectScriptOrder::load(&package).unwrap(), script_order);
+    assert!(package.join(QUALITY_SETTINGS_PATH).is_file());
+
+    let previous = fs::read(&manifest).unwrap();
+    let missing_guid = me_base::AssetGuid::from_hash(b"missing-splash-logo");
+    let invalid_player = ProjectPlayerSettings {
+        splash: SplashSettings { logo_guid: Some(missing_guid), ..player.splash.clone() },
+        ..player.clone()
+    };
+    write(&project, PLAYER_SETTINGS_PATH, ron::to_string(&invalid_player).unwrap().as_bytes());
+    let err = build().unwrap_err();
+    assert!(err.contains("InvalidSplashLogo"), "{err}");
+    assert_eq!(fs::read(&manifest).unwrap(), previous);
+
+    let disabled_splash = ProjectPlayerSettings {
+        splash: SplashSettings { enabled: false, logo_guid: Some(missing_guid), ..player.splash },
+        ..player
+    };
+    write(&project, PLAYER_SETTINGS_PATH, ron::to_string(&disabled_splash).unwrap().as_bytes());
+    build().unwrap();
+    assert_eq!(ProjectPlayerSettings::load(&package).unwrap(), disabled_splash);
 }

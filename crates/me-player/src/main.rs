@@ -358,7 +358,7 @@ struct PlayerWindowApp {
     script_entry: Option<String>,
     no_gpu_timestamps: bool,
     profiler_loop: remote_profiler_loop::RemoteProfilerLoop,
-    particle_2d_gpu: Option<u64>,
+    particle_2d_gpu: presentation::ParticleGpu2DSelection,
     launch_window: window_settings::LaunchWindow,
     canvas: Option<PlayerCanvas>,
     canvas_input: NativeCanvasInput,
@@ -443,9 +443,8 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
             Err(err) => return self.fail_graphics(event_loop, err),
         };
 
-        if let Some(record_id) = self.particle_2d_gpu {
-            presentation.begin_window_particle_gpu(&mut self.app, record_id, self.window_capture.is_some());
-        }
+        presentation.begin_window_particle_gpu(&mut self.app, &self.particle_2d_gpu, self.window_capture.is_some());
+        presentation.set_splash(presentation::SplashOverlayState::from_settings(self.launch_window.splash(), self.window_capture.is_some()));
         me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut self.app.world);
         begin_play_camera_follow_2d(&mut self.app.world);
         canvas.refresh(&mut self.app);
@@ -552,6 +551,17 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                 }
             }
             event => {
+                if let Some(presentation) = self.presentation.as_mut().filter(|p| p.has_splash()) {
+                    let skip = matches!(&event,
+                        WindowEvent::MouseInput { state: winit::event::ElementState::Pressed, .. }
+                        | WindowEvent::KeyboardInput { event: winit::event::KeyEvent { state: winit::event::ElementState::Pressed,
+                            logical_key: winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape | winit::keyboard::NamedKey::Space), .. }, .. });
+                    if skip {
+                        presentation.skip_splash();
+                        window.request_redraw();
+                        return;
+                    }
+                }
                 if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
                     if matches!(&event, WindowEvent::Resized(size) if size.width == 0 || size.height == 0)
                         || matches!(&event, WindowEvent::Occluded(true)) { self.last_frame = None; self.redraw_pacer.reset(event_loop); }

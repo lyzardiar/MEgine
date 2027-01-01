@@ -129,6 +129,7 @@ impl RemoteProfilerLoop {
         if presentation.advance_scene(app)? {
             canvas.refresh(app);
         }
+        presentation.tick_splash(delta);
         #[cfg(windows)]
         let mut reader = screen_reader;
         canvas_input.flush_frame(window, canvas, app, delta, |_runtime, _world| {

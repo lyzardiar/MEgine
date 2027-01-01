@@ -28,8 +28,11 @@ mod environment;
 mod sprite_normals;
 pub(crate) use environment::ProjectEnvironment;
 mod particle_gpu;
+pub use particle_gpu::ParticleGpu2DSelection;
 mod particles;
 pub use particles::report_particles;
+mod splash;
+pub(crate) use splash::SplashOverlayState;
 
 pub const HEADLESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
@@ -53,6 +56,7 @@ pub struct Presentation {
     environment: PresentationEnvironment,
     gpu_particles_3d: Option<me_render::particle_3d_frame::GpuParticleRuntime3D>,
     window_particle_gpu: Option<particle_gpu::WindowParticles2D>,
+    splash: Option<SplashOverlayState>,
 }
 
 enum PresentationEnvironment {
@@ -155,6 +159,8 @@ impl Presentation {
             startup.mark("environment_upload");
             let mut extracted = app.world.resource_mut::<ExtractedScene>();
             if let Some(env) = env { extracted.env = env; } else { extracted.env.emissive_scale = 1.0; }
+            drop(extracted);
+            ProjectEnvironment::reapply_quality_environment(&mut app.world);
             PresentationEnvironment::Project(env)
         };
         sync_reflection_probe(app, &mut renderer, project);
@@ -184,7 +190,7 @@ impl Presentation {
         app.world.init_resource::<me_scene::ScriptImageSpriteChanges>();
         app.world.init_resource::<me_scene::scene_switch::RuntimePrefabRenderChanges>();
         Ok(Self { renderer, gpu, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), mesh_textures, surface_shaders, project: project.to_path_buf(),
-            render_textures: Default::default(), render_texture_index, render_texture_index_scanned: scan_rt, environment, gpu_particles_3d: None, window_particle_gpu: None })
+            render_textures: Default::default(), render_texture_index, render_texture_index_scanned: scan_rt, environment, gpu_particles_3d: None, window_particle_gpu: None, splash: None })
     }
 
     pub(crate) fn clear_project_env(&mut self) {
@@ -407,6 +413,7 @@ impl Presentation {
         }
         if let PresentationEnvironment::Project(Some(env)) = self.environment {
             app.world.resource_mut::<ExtractedScene>().env = env;
+            ProjectEnvironment::reapply_quality_environment(&mut app.world);
         }
     }
 
@@ -754,6 +761,7 @@ impl Presentation {
         {
             self.end_window_particle_gpu(app, &reason);
         }
+        self.apply_splash_overlay(target.size);
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
         let stats = if let Some(screen) = &self.screen {
             let scene = app.world.resource::<ExtractedScene>();
@@ -766,13 +774,36 @@ impl Presentation {
         Ok(stats)
     }
 
-    pub(crate) fn begin_window_particle_gpu(&mut self, app: &mut App, record_id: u64, window_capture: bool) {
-        let result = if window_capture { Err("Native window capture uses CPU") }
-            else if self.gpu.caps.is_software { Err("Software graphics adapters use CPU particles") }
-            else { particle_gpu::WindowParticles2D::begin(&mut app.world, record_id) };
+    pub(crate) fn begin_window_particle_gpu(&mut self, app: &mut App, selection: &ParticleGpu2DSelection, window_capture: bool) {
+        let result = if window_capture {
+            Err("Native window capture uses CPU".into())
+        } else if self.gpu.caps.is_software {
+            Err("Software graphics adapters use CPU particles".into())
+        } else {
+            particle_gpu::WindowParticles2D::begin_selection(&mut app.world, selection)
+        };
         match result {
-            Ok(mirror) => self.window_particle_gpu = Some(mirror),
-            Err(reason) => tracing::info!(record_id, reason, "Desktop 2D particles use CPU"),
+            Ok(mirror) => self.window_particle_gpu = mirror,
+            Err(reason) => {
+                if !selection.is_none() {
+                    tracing::info!(?selection, %reason, "Desktop 2D particles use CPU");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn set_splash(&mut self, splash: Option<SplashOverlayState>) { self.splash = splash; }
+    pub(crate) fn has_splash(&self) -> bool { self.splash.is_some() }
+    pub(crate) fn skip_splash(&mut self) {
+        if let Some(splash) = &mut self.splash { splash.skip(); }
+        self.splash = None;
+    }
+    pub(crate) fn tick_splash(&mut self, dt: f32) {
+        if let Some(splash) = &mut self.splash && !splash.tick(dt) { self.splash = None; }
+    }
+    fn apply_splash_overlay(&mut self, size: [u32; 2]) {
+        if let Some(splash) = &self.splash {
+            splash.append_overlay(size, &mut self.primitives, &mut self.spans, self.screen.is_some());
         }
     }
 
@@ -787,6 +818,7 @@ impl Presentation {
         {
             self.end_window_particle_gpu(app, &reason);
         }
+        self.apply_splash_overlay(target.size);
         let stats = self.render_prepared(app, target)?;
         if let Some(mirror) = &mut self.window_particle_gpu { mirror.report_draw(stats.gpu_particle_indirect); }
         Ok(())

@@ -307,15 +307,30 @@ fn gpu_profile_rejects_ambiguous_or_empty_measurements() {
 }
 
 #[test]
-fn player_gpu_particle_args_require_one_desktop_emitter_id() {
-    assert_eq!(parse(&[]).unwrap().unwrap().particle_2d_gpu, None);
-    assert_eq!(parse(&["--particle-2d-gpu", "4294967296"]).unwrap().unwrap().particle_2d_gpu, Some(1 << 32));
+fn player_gpu_particle_args_support_auto_multi_and_reject_conflicts() {
+    use crate::presentation::ParticleGpu2DSelection as Sel;
+    assert_eq!(parse(&[]).unwrap().unwrap().particle_2d_gpu, Sel::None);
+    assert_eq!(parse(&["--particle-2d-gpu", "4294967296"]).unwrap().unwrap().particle_2d_gpu, Sel::RecordIds(vec![1 << 32]));
+    assert_eq!(parse(&["--particle-2d-gpu", "42,99"]).unwrap().unwrap().particle_2d_gpu, Sel::RecordIds(vec![42, 99]));
+    assert_eq!(parse(&["--particle-2d-gpu", "42", "--particle-2d-gpu", "99"]).unwrap().unwrap().particle_2d_gpu, Sel::RecordIds(vec![42, 99]));
+    assert_eq!(parse(&["--particle-2d-gpu", "1, 2", "--particle-2d-gpu", "3"]).unwrap().unwrap().particle_2d_gpu, Sel::RecordIds(vec![1, 2, 3]));
+    assert_eq!(parse(&["--particle-2d-gpu", "auto"]).unwrap().unwrap().particle_2d_gpu, Sel::Auto);
+    assert_eq!(parse(&["--particle-2d-gpu", "AUTO"]).unwrap().unwrap().particle_2d_gpu, Sel::Auto);
     for args in [
         &["--particle-2d-gpu"][..],
+        &["--particle-2d-gpu", ""],
         &["--particle-2d-gpu", "-1"],
+        &["--particle-2d-gpu", "foo"],
+        &["--particle-2d-gpu", "42,"],
+        &["--particle-2d-gpu", "42,,99"],
         &["--particle-2d-gpu", "18446744073709551616"],
-        &["--particle-2d-gpu", "42", "--particle-2d-gpu", "43"],
+        &["--particle-2d-gpu", "42,42"],
+        &["--particle-2d-gpu", "42", "--particle-2d-gpu", "42"],
+        &["--particle-2d-gpu", "auto", "--particle-2d-gpu", "auto"],
+        &["--particle-2d-gpu", "auto", "--particle-2d-gpu", "42"],
+        &["--particle-2d-gpu", "42,auto"],
         &["--particle-2d-gpu", "42", "--headless-capture", "proof.png"],
+        &["--particle-2d-gpu", "auto", "--nographics", "--out", "tmp"],
         &["--particle-2d-gpu", "42", "--frame-debug-capture", "proof"],
         &["--particle-2d-gpu", "42", "--gpu-profile-report", "proof.json"],
     ] {

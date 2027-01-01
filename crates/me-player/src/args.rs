@@ -18,7 +18,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--nographics --scene FIXTURE --animator-override-layer-trace DIR]
                  [--static-mesh-lod-plan JSON]
                  [--frames N] [--particle-2d-collision-report JSON]
-                 [--particle-2d-gpu SCENE_RECORD_ID (desktop window)]
+                 [--particle-2d-gpu auto|ID[,ID...] (desktop window, repeatable)]
                  [--particles-3d-report JSON]
                  [--particle-2d-subemitters-report JSON --scene PATH]
                  [--particle-2d-subemitter-actions JSON]
@@ -129,7 +129,7 @@ pub struct Options {
     pub camera_follow_report: Option<PathBuf>,
     pub camera_polygon_replay: Option<PathBuf>,
     pub particle_2d_collision_report: Option<PathBuf>,
-    pub particle_2d_gpu: Option<u64>,
+    pub particle_2d_gpu: crate::presentation::ParticleGpu2DSelection,
     pub particle_2d_prewarm_report: Option<PathBuf>,
     pub particles_3d_report: Option<PathBuf>,
     pub particle_2d_subemitters_report: Option<PathBuf>,
@@ -211,7 +211,7 @@ impl Options {
             camera_follow_report: None,
             camera_polygon_replay: None,
             particle_2d_collision_report: None,
-            particle_2d_gpu: None,
+            particle_2d_gpu: crate::presentation::ParticleGpu2DSelection::None,
             particle_2d_prewarm_report: None,
             particles_3d_report: None,
             particle_2d_subemitters_report: None,
@@ -310,12 +310,7 @@ impl Options {
                 }
                 "--particle-2d-prewarm-report" => options.particle_2d_prewarm_report = Some(value()?.into()),
                 "--particle-2d-collision-report" => options.particle_2d_collision_report = Some(value()?.into()),
-                "--particle-2d-gpu" => {
-                    if options.particle_2d_gpu.is_some() { return Err(format!("duplicate {flag}")); }
-                    let raw = value()?;
-                    options.particle_2d_gpu = Some(raw.to_str().and_then(|raw| raw.parse().ok())
-                        .ok_or_else(|| format!("{flag} requires an unsigned 64-bit scene record ID, got {raw:?}"))?);
-                }
+                "--particle-2d-gpu" => options.particle_2d_gpu.parse_arg(value()?.to_str().ok_or_else(|| format!("{flag} requires valid UTF-8"))?)?,
                 "--particle-2d-subemitters-report" => options.particle_2d_subemitters_report = Some(value()?.into()),
                 ACTIONS => {
                     if options.particle_2d_subemitter_actions.is_some() { return Err(format!("duplicate {ACTIONS}")); }
@@ -765,7 +760,7 @@ impl Options {
             }
         }
         options.plain_capture &= options.capture.is_some();
-        if options.particle_2d_gpu.is_some() && (options.nographics || options.is_headless()) {
+        if !options.particle_2d_gpu.is_none() && (options.nographics || options.is_headless()) {
             return Err("--particle-2d-gpu requires a desktop window".into());
         }
         if options.profiler_listen.is_some() && (options.nographics || options.is_headless()) {

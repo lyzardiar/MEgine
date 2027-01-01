@@ -9,8 +9,8 @@ use crate::sprite_normals::{AuthoredSprites, Collection, SpriteNormals};
 use crate::font_pack::FontPack;
 use crate::localization_pack::LocalizationPack;
 use me_asset::{
-    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlasCatalog, TileAnimationFrameWarning, TileAssetIndex, TileSpriteDependency, cook_gltf_mesh,
-    import_sprite_readonly, load_cooked_mesh, load_cooked_texture, texture_import::cook_native_texture,
+    AssetMeta, CookCache, CookKey, ImporterKind, MeshCompression, MeshPlatformTarget, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlasCatalog, TileAnimationFrameWarning, TileAssetIndex, TileSpriteDependency, cook_gltf_mesh, cook_gltf_mesh_path_with_compression,
+    import_sprite_readonly, load_cooked_mesh, load_cooked_texture, mesh_cook_key, texture_import::cook_native_texture,
 };
 use me_asset::sprite_atlas::bake_sprite_atlases_for_cook_with_tile_fallbacks;
 use me_base::AssetGuid;
@@ -269,8 +269,21 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
                             return;
                         }
                         src_bytes.fetch_add(raw.len() as u64, Ordering::Relaxed);
-                        let key = CookKey::compute(&raw, &[], b"gltf_mesh_v3");
-                        match cook_gltf_mesh(&cache, key, &path) {
+                        let relative = path.strip_prefix(project_dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                        let compression = match resolve_mesh_compression(&path, &relative, MeshPlatformTarget::Desktop) {
+                            Ok(compression) => compression,
+                            Err(e) => {
+                                errors.lock().unwrap().push(format!("{}: {e}", path.display()));
+                                return;
+                            }
+                        };
+                        let key = mesh_cook_key(&raw, compression);
+                        let cooked = if compression == MeshCompression::Off {
+                            cook_gltf_mesh(&cache, key, &path)
+                        } else {
+                            cook_gltf_mesh_path_with_compression(cache_dir_for_audio, &key, &path, compression)
+                        };
+                        match cooked {
                             Ok(mesh) => {
                                 mesh_count.fetch_add(1, Ordering::Relaxed);
                                 tri_count
@@ -435,6 +448,181 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
     })
 }
 
+fn resolve_mesh_compression(path: &Path, relative: &str, target: MeshPlatformTarget) -> Result<MeshCompression, me_asset::AssetError> {
+    match AssetMeta::read(path, relative, ImporterKind::GltfMesh) {
+        Ok(meta) => Ok(meta.mesh.map_or(MeshCompression::Off, |settings| settings.effective_compression(target))),
+        Err(me_asset::AssetError::Io(ref err)) if err.kind() == std::io::ErrorKind::NotFound => Ok(MeshCompression::Off),
+        Err(err) => Err(err),
+    }
+}
+
 fn rule_label(id: Option<u32>) -> String {
     id.map_or_else(|| "default Sprite".to_owned(), |id| format!("rule ID {id}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_asset::MeshImportSettings;
+
+    fn test_quad_glb() -> Vec<u8> {
+        // 4 vertices + 2 triangles so quantized payload is clearly smaller than uncompressed f32 vertices.
+        let model = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "buffers": [{ "byteLength": 60 }],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 48 },
+                { "buffer": 0, "byteOffset": 48, "byteLength": 12 }
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] },
+                { "bufferView": 1, "componentType": 5123, "count": 6, "type": "SCALAR" }
+            ],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }]
+        });
+        let mut json = serde_json::to_vec(&model).unwrap();
+        json.resize(json.len().next_multiple_of(4), b' ');
+        let mut bin = Vec::with_capacity(60);
+        for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0] {
+            bin.extend_from_slice(&v.to_le_bytes());
+        }
+        for i in [0u16, 1, 2, 0, 2, 3] {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
+        let mut bytes = b"glTF".to_vec();
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&((28 + json.len() + bin.len()) as u32).to_le_bytes());
+        bytes.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"JSON");
+        bytes.extend_from_slice(&json);
+        bytes.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"BIN\0");
+        bytes.extend_from_slice(&bin);
+        bytes
+    }
+
+    #[test]
+    fn cook_mesh_with_medium_compression_is_smaller_and_decodes_cleanly() {
+        let dir = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = dir.path().join("project");
+        let scene_dir = project.join("assets/scenes");
+        let model_path = project.join("assets/models/quad.glb");
+        std::fs::create_dir_all(&scene_dir).unwrap();
+        std::fs::create_dir_all(model_path.parent().unwrap()).unwrap();
+        let raw = test_quad_glb();
+        std::fs::write(&model_path, &raw).unwrap();
+        let scene_path = scene_dir.join("Main.mscene.ron");
+        let scene_ron = format!(
+            r#"(schema_version:{},name:"CookMesh",entities:[])"#,
+            me_scene::SCENE_SCHEMA_VERSION
+        );
+        std::fs::write(&scene_path, scene_ron).unwrap();
+        AssetMeta::for_path("assets/scenes/Main.mscene.ron", ImporterKind::Scene)
+            .write(&scene_path)
+            .unwrap();
+        std::fs::write(
+            project.join(me_project::PROJECT_FILE),
+            r#"(name:"CookMesh",engine_version:"2.0.0-alpha.0",startup_scene:"assets/scenes/Main.mscene.ron")"#,
+        )
+        .unwrap();
+
+        let mut meta = AssetMeta::for_path("assets/models/quad.glb", ImporterKind::GltfMesh);
+        meta.mesh = Some(MeshImportSettings {
+            compression: MeshCompression::Off,
+            ..Default::default()
+        });
+        meta.write(&model_path).unwrap();
+        let summary_off = cook_project(&project, true).unwrap();
+        assert_eq!(summary_off.meshes_cooked, 1);
+        let cache = CookCache::new(project.join("Library/Cache"), u64::MAX).unwrap();
+        let off_path = cache.path_for(mesh_cook_key(&raw, MeshCompression::Off));
+        let off_bytes = std::fs::read(&off_path).unwrap();
+
+        meta.mesh = Some(MeshImportSettings {
+            compression: MeshCompression::Medium,
+            ..Default::default()
+        });
+        meta.write(&model_path).unwrap();
+        let summary_med = cook_project(&project, true).unwrap();
+        assert_eq!(summary_med.meshes_cooked, 1);
+        let med_path = cache.path_for(mesh_cook_key(&raw, MeshCompression::Medium));
+        let med_bytes = std::fs::read(&med_path).unwrap();
+
+        assert!(
+            med_bytes.len() < off_bytes.len(),
+            "expected Medium ({}) < Off ({})",
+            med_bytes.len(),
+            off_bytes.len()
+        );
+        let decoded = load_cooked_mesh(&med_path).unwrap();
+        assert_eq!(decoded.vertices.len(), 4);
+        assert_eq!(decoded.indices, vec![0, 1, 2, 0, 2, 3]);
+    }
+
+    #[test]
+    fn cook_external_bin_gltf_with_medium_compression_decodes_cleanly() {
+        let dir = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = dir.path().join("project");
+        let scene_dir = project.join("assets/scenes");
+        let model_dir = project.join("assets/models");
+        let gltf_path = model_dir.join("quad.gltf");
+        let bin_path = model_dir.join("quad.bin");
+        std::fs::create_dir_all(&scene_dir).unwrap();
+        std::fs::create_dir_all(&model_dir).unwrap();
+
+        let mut bin = Vec::with_capacity(60);
+        for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0] {
+            bin.extend_from_slice(&v.to_le_bytes());
+        }
+        for i in [0u16, 1, 2, 0, 2, 3] {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
+        std::fs::write(&bin_path, &bin).unwrap();
+
+        let model = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "buffers": [{ "uri": "quad.bin", "byteLength": 60 }],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 48 },
+                { "buffer": 0, "byteOffset": 48, "byteLength": 12 }
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] },
+                { "bufferView": 1, "componentType": 5123, "count": 6, "type": "SCALAR" }
+            ],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }]
+        });
+        let gltf_raw = serde_json::to_vec(&model).unwrap();
+        std::fs::write(&gltf_path, &gltf_raw).unwrap();
+
+        let scene_path = scene_dir.join("Main.mscene.ron");
+        let scene_ron = format!(
+            r#"(schema_version:{},name:"CookGltf",entities:[])"#,
+            me_scene::SCENE_SCHEMA_VERSION
+        );
+        std::fs::write(&scene_path, scene_ron).unwrap();
+        AssetMeta::for_path("assets/scenes/Main.mscene.ron", ImporterKind::Scene)
+            .write(&scene_path)
+            .unwrap();
+        std::fs::write(
+            project.join(me_project::PROJECT_FILE),
+            r#"(name:"CookGltf",engine_version:"2.0.0-alpha.0",startup_scene:"assets/scenes/Main.mscene.ron")"#,
+        )
+        .unwrap();
+
+        let mut meta = AssetMeta::for_path("assets/models/quad.gltf", ImporterKind::GltfMesh);
+        meta.mesh = Some(MeshImportSettings {
+            compression: MeshCompression::Medium,
+            ..Default::default()
+        });
+        meta.write(&gltf_path).unwrap();
+
+        let summary = cook_project(&project, true).unwrap();
+        assert_eq!(summary.meshes_cooked, 1);
+        let cache = CookCache::new(project.join("Library/Cache"), u64::MAX).unwrap();
+        let med_path = cache.path_for(mesh_cook_key(&gltf_raw, MeshCompression::Medium));
+        let decoded = load_cooked_mesh(&med_path).unwrap();
+        assert_eq!(decoded.vertices.len(), 4);
+        assert_eq!(decoded.indices, vec![0, 1, 2, 0, 2, 3]);
+    }
 }

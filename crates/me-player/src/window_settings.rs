@@ -33,6 +33,8 @@ impl LaunchWindow {
         Ok(window)
     }
 
+    pub(super) fn splash(&self) -> &me_project::player_settings::SplashSettings { &self.settings.splash }
+
     pub(super) fn attributes(&self, monitor: impl FnOnce() -> Option<[u32; 2]>) -> WindowAttributes {
         let [w, h] = self.settings.resolution.unwrap_or_else(|| {
             self.portrait.map_or(self.fallback, |reference| super::portrait_window_size(reference, monitor()))

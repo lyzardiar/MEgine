@@ -1,7 +1,7 @@
 //! Cook static GLB dependencies before assembling the browser package.
 
 use crate::font_pack::{regular_source, reparse};
-use me_asset::{AssetMeta, ModelAssetIndex, ModelSource, cook_glb_static_model, encode_cooked_mesh_bytes, gltf_skin::PrecompiledGltfModel};
+use me_asset::{AssetMeta, MeshCompression, MeshPlatformTarget, ModelAssetIndex, ModelSource, cook_glb_static_model, encode_cooked_mesh_bytes, encode_cooked_mesh_bytes_with_compression, gltf_skin::PrecompiledGltfModel};
 use me_base::AssetGuid;
 use me_project::web_bundle::STATIC_MESH_DIR as CACHE;
 use me_scene::SceneAsset;
@@ -73,12 +73,17 @@ impl StaticMeshes {
         let Some((root, _, _)) = project else { return Ok(meshes); };
         let albedo_sources: BTreeSet<_> = meshes.bindings.values().filter(|binding| binding.wants_albedo).map(|binding| binding.source.as_str()).collect();
         for (path, (source, context)) in sources {
-            let (bytes, fingerprint) = read_model(&root, &source).map_err(|error| format!("{context}{error}"))?;
+            let (bytes, fingerprint, compression) = read_model(&root, &source).map_err(|error| format!("{context}{error}"))?;
             let model = cook_glb_static_model(&bytes).map_err(|error| format!("{context}{error}"))?;
             let (cooked, albedo) = if model.sections.is_empty() {
                 let albedo = model.material.albedo.filter(|albedo| albedo_sources.contains(path.as_str()) && albedo.decode().is_ok())
                     .map(|albedo| albedo.encoded_bytes().to_vec());
-                (encode_cooked_mesh_bytes(&model.mesh), albedo)
+                let encoded = if compression == MeshCompression::Off {
+                    encode_cooked_mesh_bytes(&model.mesh)
+                } else {
+                    encode_cooked_mesh_bytes_with_compression(&model.mesh, compression)
+                };
+                (encoded, albedo)
             } else {
                 (PrecompiledGltfModel::encode_bin(model), None)
             };
@@ -103,7 +108,7 @@ impl StaticMeshes {
         }
         for (path, model) in &self.models {
             let source = index.resolve(None, path).map_err(|error| format!("Static model changed after preflight: {path}: {error}"))?;
-            let (_, fingerprint) = read_model(&root, source)?;
+            let (_, fingerprint, _) = read_model(&root, source)?;
             if fingerprint != model.fingerprint { return Err(format!("Static model changed after preflight: {path}")); }
         }
         for (key, binding) in &self.bindings {
@@ -148,17 +153,25 @@ fn checked_directory(path: &Path) -> Result<PathBuf, String> {
     path.canonicalize().map_err(error)
 }
 
-fn read_model(root: &Path, source: &ModelSource) -> Result<(Vec<u8>, Fingerprint), String> {
+fn read_model(root: &Path, source: &ModelSource) -> Result<(Vec<u8>, Fingerprint, MeshCompression), String> {
     let path = me_project::relative_path(Path::new(&source.relative)).map_err(|error| error.to_string())?;
     if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("glb")) {
         return Err(format!("Expected a standalone .glb: {}", path.display()));
     }
     let file = checked_file(root, &path)?.ok_or_else(|| format!("Missing GLB: {}", path.display()))?;
     let bytes = read_plain(&file)?;
-    let sidecar = checked_file(root, &AssetMeta::sidecar_path(&path))?
-        .map(|meta| read_plain(&meta).map(|bytes| blake3::hash(&bytes))).transpose()?;
+    let sidecar_bytes = checked_file(root, &AssetMeta::sidecar_path(&path))?
+        .map(|meta| read_plain(&meta)).transpose()?;
+    let compression = match sidecar_bytes.as_deref() {
+        Some(raw) => AssetMeta::parse_bytes(raw)
+            .ok()
+            .and_then(|meta| meta.mesh)
+            .map_or(MeshCompression::Off, |settings| settings.effective_compression(MeshPlatformTarget::Web)),
+        None => MeshCompression::Off,
+    };
+    let sidecar = sidecar_bytes.as_deref().map(blake3::hash);
     let fingerprint = Fingerprint { guid: source.guid, model: blake3::hash(&bytes), sidecar };
-    Ok((bytes, fingerprint))
+    Ok((bytes, fingerprint, compression))
 }
 
 fn checked_file(root: &Path, relative: &Path) -> Result<Option<PathBuf>, String> {
@@ -533,5 +546,26 @@ mod tests {
         meta.write(&fixture.root.join(MOUNTED)).unwrap();
         scene.entities[0].static_mesh_3d = Some(StaticMesh3D { model_guid: Some(meta.guid), model_path: "../escape.glb".into() });
         assert!(fixture.collect(&scene).err().unwrap().contains("InvalidRelativePath"));
+    }
+
+    #[test]
+    fn web_static_mesh_applies_web_platform_compression_override() {
+        let fixture = Fixture::new(false);
+        let mut meta = AssetMeta::for_path(MOUNTED, ImporterKind::GltfMesh);
+        let mut scene = scene();
+        scene.entities[0].static_mesh_3d = Some(StaticMesh3D { model_guid: Some(meta.guid), model_path: MOUNTED.into() });
+        meta.write(&fixture.root.join(MOUNTED)).unwrap();
+        let off_bytes = fixture.collect(&scene).unwrap().models[MOUNTED].cooked.clone();
+
+        meta.mesh = Some(me_asset::MeshImportSettings {
+            compression: MeshCompression::Off,
+            platform_overrides: me_asset::MeshPlatformCompression { web: Some(MeshCompression::Medium), ..Default::default() },
+        });
+        meta.write(&fixture.root.join(MOUNTED)).unwrap();
+        let web_bytes = fixture.collect(&scene).unwrap().models[MOUNTED].cooked.clone();
+        assert!(web_bytes.len() < off_bytes.len(), "expected Web compressed ({}) < Off ({})", web_bytes.len(), off_bytes.len());
+        let decoded = decode_cooked_mesh_bytes(&web_bytes).unwrap();
+        assert_eq!(decoded.vertices.len(), 3);
+        assert_eq!(decoded.indices, [0, 1, 2]);
     }
 }
