@@ -2173,6 +2173,7 @@ dependencies = [
  "me-asset",
  "me-audio",
  "me-base",
+ "me-distribution",
  "me-ecs",
  "me-gpu",
  "me-jobs",
@@ -2199,6 +2200,7 @@ dependencies = [
 name = "me-distribution"
 version = "2.0.0-alpha.0"
 dependencies = [
+ "blake3",
  "log",
  "semver",
  "serde",
@@ -2336,6 +2338,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "me-net"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "blake3",
+ "rkyv",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "me-physics"
 version = "2.0.0-alpha.0"
 dependencies = [
@@ -2357,6 +2370,7 @@ dependencies = [
 name = "me-platform"
 version = "2.0.0-alpha.0"
 dependencies = [
+ "blake3",
  "me-base",
  "ndk",
  "parking_lot",
@@ -2381,6 +2395,7 @@ dependencies = [
  "me-asset",
  "me-audio",
  "me-base",
+ "me-distribution",
  "me-ecs",
  "me-gpu",
  "me-physics",
@@ -2488,6 +2503,7 @@ dependencies = [
  "me-ecs",
  "me-jobs",
  "me-nav",
+ "me-net",
  "me-physics",
  "me-platform",
  "me-project",

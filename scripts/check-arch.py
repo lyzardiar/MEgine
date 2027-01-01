@@ -33,13 +33,15 @@ FILE_LINE_LIMITS = {
     "crates/me-editor/src/headless_particles_2d_flipbook.rs": 450,
 }
 
-ECS_FORBIDDEN_CRATES = {"me-base", "me-nav", "me-jobs", "me-platform", "me-asset", "me-gpu", "me-ui", "me-project", "me-distribution", "me-hub"}
+ECS_FORBIDDEN_CRATES = {"me-base", "me-nav", "me-ai", "me-net", "me-jobs", "me-platform", "me-asset", "me-gpu", "me-ui", "me-project", "me-distribution", "me-hub"}
 ECS_CRATES = {"me-ecs", "me-app"}
 NAV_ALLOWED_DEPS = {"me-base", "serde", "rkyv", "blake3", "thiserror", "tracing"}
 
 NO_SERDE_JSON_CRATES = {
     "me-base",
     "me-nav",
+    "me-ai",
+    "me-net",
     "me-jobs",
     "me-ecs",
     "me-app",

@@ -5,6 +5,7 @@ members = [
     "crates/me-base",
     "crates/me-nav",
     "crates/me-ai",
+    "crates/me-net",
     "crates/me-jobs",
     "crates/me-ecs",
     "crates/me-app",
@@ -47,6 +48,7 @@ authors = ["MiYu"]
 me-base     = { path = "crates/me-base" }
 me-nav      = { path = "crates/me-nav" }
 me-ai       = { path = "crates/me-ai" }
+me-net      = { path = "crates/me-net" }
 me-jobs     = { path = "crates/me-jobs" }
 me-ecs      = { path = "crates/me-ecs" }
 me-app      = { path = "crates/me-app" }
@@ -164,6 +166,8 @@ opt-level = 1
 [profile.dev.package.me-anim]
 opt-level = 1
 [profile.dev.package.me-ai]
+opt-level = 1
+[profile.dev.package.me-net]
 opt-level = 1
 [profile.dev.package.me-physics]
 opt-level = 1
