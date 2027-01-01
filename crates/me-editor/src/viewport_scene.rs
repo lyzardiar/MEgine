@@ -81,11 +81,16 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         dir_light_gizmo,
         camera_frustum,
         camera_frame,
-        script_lines: if state.is_playing && state.show_gizmos && let Some(gizmos) = app.world.get_resource::<me_script::ScriptSceneGizmos>() {
-            gizmos.lines().iter().map(|line| me_render::overlay::OverlayLine {
-                from: Vec3::from_array(line.from), to: Vec3::from_array(line.to), color: line.color,
-            }).collect()
-        } else { Default::default() },
+        script_lines: {
+            let mut lines = Vec::new();
+            if state.is_playing && state.show_gizmos && let Some(gizmos) = app.world.get_resource::<me_script::ScriptSceneGizmos>() {
+                lines.extend(gizmos.lines().iter().map(|line| me_render::overlay::OverlayLine {
+                    from: Vec3::from_array(line.from), to: Vec3::from_array(line.to), color: line.color,
+                }));
+            }
+            crate::gizmo_wave7::append_lines(&mut lines, app, state, sel, selected_transform);
+            lines.into()
+        },
         camera_pos: cam_pos,
         clip_pixels: None,
         physics_outlines,

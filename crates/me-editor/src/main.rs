@@ -258,8 +258,12 @@ mod nav_actions;
 mod nav_panel;
 mod inspector_nav;
 mod inspector_ragdoll_3d;
+mod gizmo_wave7;
 mod inspector_decal;
+mod inspector_reflection_probe;
 mod inspector_post_process_volume;
+#[cfg(test)]
+mod wave7_editor_tests;
 mod inspector_render_layers_3d;
 mod headless_nav3d;
 mod lod_viewport;

@@ -215,7 +215,7 @@ impl FontBackend for FontAssets {
             return Err(FontIssue { code: "SidecarInvalid", message: "Font sidecar uses another importer".into() });
         }
         let face = face.or_else(|| meta.as_ref().map(|meta| meta.font.face_index)).unwrap_or(0);
-        let summary = FontSummary::read(path, FontImportSettings { face_index: face });
+        let summary = FontSummary::read(path, FontImportSettings { face_index: face, ..Default::default() });
         let count = match &summary {
             Ok(summary) => summary.num_faces,
             Err(FontImportError::FaceIndexOutOfBounds { num_faces, .. }) => *num_faces,
@@ -227,7 +227,7 @@ impl FontBackend for FontAssets {
             if let Ok(file) = fs::File::open(path) {
                 let _ = file.take(me_asset::MAX_FONT_ASSET_BYTES as u64 + 1).read_to_end(&mut bytes);
             }
-            (0..count).map(|face_index| FontSummary::from_bytes(path, &bytes, FontImportSettings { face_index })
+            (0..count).map(|face_index| FontSummary::from_bytes(path, &bytes, FontImportSettings { face_index, ..Default::default() })
                 .map(|face| format!("{} ({:?} · {})", face.family_name, face.style, face.weight))
                 .unwrap_or_else(|error| error.code().into())).collect()
         } else { Vec::new() };
@@ -237,8 +237,23 @@ impl FontBackend for FontAssets {
     fn apply(&self, project: &Path, path: &Path, face: Option<u32>) -> Result<(), FontIssue> {
         let name = relative(project, path)?;
         contained(project, &name)?;
-        let face_index = if let Some(face) = face { face } else { self.inspect(project, path, None)?.selected_face };
-        me_asset::import_font(project, &name, FontImportSettings { face_index }).map_err(issue)?;
+        let mut settings = if AssetMeta::sidecar_path(path).is_file() {
+            AssetMeta::read(path, &name, ImporterKind::Font)
+                .map(|meta| meta.font)
+                .unwrap_or_default()
+        } else {
+            FontImportSettings::default()
+        };
+        settings.face_index = if let Some(face) = face { face } else { self.inspect(project, path, None)?.selected_face };
+        me_asset::import_font(project, &name, settings).map_err(issue)?;
+        self.invalidated.lock().expect("font invalidation lock intact").insert((project.to_owned(), name));
+        Ok(())
+    }
+
+    fn apply_settings(&self, project: &Path, path: &Path, settings: FontImportSettings) -> Result<(), FontIssue> {
+        let name = relative(project, path)?;
+        contained(project, &name)?;
+        me_asset::import_font(project, &name, settings).map_err(issue)?;
         self.invalidated.lock().expect("font invalidation lock intact").insert((project.to_owned(), name));
         Ok(())
     }

@@ -68,7 +68,7 @@ pub(super) fn run_command(
     if crate::render_texture_actions::command(name, state, app) { return true; }
     if crate::texture_inspector::command(name, state, app) { return true; }
     if crate::nav_actions::command(name, state, app, renderer.as_deref()) { return true; }
-    if crate::inspector_decal::command(name, state, app) || crate::inspector_render_layers_3d::command(name, state, app) || crate::inspector_post_process_volume::command(name, state, app) { return true; }
+    if crate::inspector_decal::command(name, state, app) || crate::inspector_reflection_probe::command(name, state, app) || crate::inspector_render_layers_3d::command(name, state, app) || crate::inspector_post_process_volume::command(name, state, app) { return true; }
     if crate::inspector_panel::line_renderer_2d::command(name, state, app) || crate::inspector_panel::trail::command(name, state, app) || crate::inspector_graphic_effects::command(name, state, app) { return true; }
     if crate::sprite_importer::blocks_slice_command(name, state) { return true; }
     if crate::sprite_draft_leave::command(name, state, app, renderer.as_deref_mut()) || crate::sprite_draft_leave::guard_command(name, state) { return true; }

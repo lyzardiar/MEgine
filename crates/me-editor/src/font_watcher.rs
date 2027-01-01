@@ -69,6 +69,9 @@ pub(crate) trait FontBackend: Send + Sync {
     fn prefetch_startup(&self, _: &Path, _: &AtomicBool) {}
     fn inspect(&self, project: &Path, path: &Path, face: Option<u32>) -> Result<ImportView, FontIssue>;
     fn apply(&self, project: &Path, path: &Path, face: Option<u32>) -> Result<(), FontIssue>;
+    fn apply_settings(&self, project: &Path, path: &Path, settings: me_asset::FontImportSettings) -> Result<(), FontIssue> {
+        self.apply(project, path, Some(settings.face_index))
+    }
     fn choices(&self, app: &App) -> Vec<FontChoice>;
     fn resolve(&self, app: &App, reference: &FontRef) -> Result<FontChoice, FontIssue>;
     fn missing_glyphs(&self, app: &App, entity: Entity) -> Vec<char>;

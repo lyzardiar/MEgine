@@ -40,9 +40,15 @@ fn field_value(world: &World, entity: Entity, field: &str) -> Option<String> {
         let light = world.get::<Light2D>(entity)?;
         let value = match field {
             "Light2dColorHex" => return Some(hex(light.color)),
-            "Light2dHeight" if light.kind == Light2DKind::Point => light.height,
+            "Light2dHeight" if light.kind != Light2DKind::Global => light.height,
             "Light2dInnerRadius" => light.inner_radius, "Light2dOuterRadius" => light.outer_radius,
+            "Light2dInnerAngle" => light.inner_angle_deg, "Light2dOuterAngle" => light.outer_angle_deg,
+            "Light2dFalloffDistance" => light.falloff_distance,
             "Light2dFalloff" => light.falloff_exponent, "Light2dShadowStrength" => light.shadow_strength,
+            "Light2dShadowSoftness" => light.shadow_softness,
+            "Light2dGlobalNormalX" => light.global_normal_dir[0],
+            "Light2dGlobalNormalY" => light.global_normal_dir[1],
+            "Light2dGlobalNormalZ" => light.global_normal_dir[2],
             "Light2dIntensity" => light.intensity, _ if field.starts_with("Lighting2dIntensity@") => light.intensity, _ => return None,
         };
         return Some(value.to_string());
@@ -91,9 +97,22 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
         } else {
             edit_light(state, app, entity, |light| match field {
                 "Light2dInnerRadius" => set_radius(light, true, value), "Light2dOuterRadius" => set_radius(light, false, value),
+                "Light2dInnerAngle" => {
+                    light.inner_angle_deg = value.clamp(0.0, 360.0);
+                    light.outer_angle_deg = bounded(light.outer_angle_deg, 1.0, 360.0, 60.0).max(light.inner_angle_deg);
+                }
+                "Light2dOuterAngle" => {
+                    light.outer_angle_deg = value.clamp(1.0, 360.0);
+                    light.inner_angle_deg = bounded(light.inner_angle_deg, 0.0, 360.0, 30.0).min(light.outer_angle_deg);
+                }
+                "Light2dFalloffDistance" => light.falloff_distance = value.clamp(0.0, 512.0),
                 "Light2dHeight" => light.height = value.clamp(0.05, 256.0),
                 "Light2dFalloff" => light.falloff_exponent = value.clamp(0.1, 16.0),
                 "Light2dShadowStrength" => light.shadow_strength = value.clamp(0.0, 1.0),
+                "Light2dShadowSoftness" => light.shadow_softness = value.clamp(0.0, 2.0),
+                "Light2dGlobalNormalX" => light.global_normal_dir[0] = value.clamp(-1.0, 1.0),
+                "Light2dGlobalNormalY" => light.global_normal_dir[1] = value.clamp(-1.0, 1.0),
+                "Light2dGlobalNormalZ" => light.global_normal_dir[2] = value.clamp(-1.0, 1.0),
                 _ => light.intensity = value.clamp(0.0, MAX_LIGHT_INTENSITY),
             });
         }
@@ -161,7 +180,7 @@ pub(crate) enum SliderBefore2D {
 }
 
 pub(crate) fn slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
-    if !matches!(id, "Slider_Light2dIntensity" | "Slider_Light2dFalloff" | "Slider_Light2dShadowStrength" | "Slider_Light2dHeight" | "Slider_SpriteNormalScale") { return false; }
+    if !matches!(id, "Slider_Light2dIntensity" | "Slider_Light2dFalloff" | "Slider_Light2dShadowStrength" | "Slider_Light2dShadowSoftness" | "Slider_Light2dHeight" | "Slider_Light2dInnerAngle" | "Slider_Light2dOuterAngle" | "Slider_Light2dFalloffDistance" | "Slider_SpriteNormalScale") { return false; }
     if !t.is_finite() { return true; }
     let t = t.clamp(0.0, 1.0);
     let sprite_slider = id == "Slider_SpriteNormalScale";
@@ -179,13 +198,23 @@ pub(crate) fn slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -
         return true;
     }
     if let Some(mut light) = app.world.get_mut::<Light2D>(e) {
-        if id == "Slider_Light2dShadowStrength" && !light.shadows_enabled { return true; }
-        if id == "Slider_Light2dHeight" && light.kind != Light2DKind::Point { return true; }
+        if matches!(id, "Slider_Light2dShadowStrength" | "Slider_Light2dShadowSoftness") && !light.shadows_enabled { return true; }
+        if id == "Slider_Light2dHeight" && light.kind == Light2DKind::Global { return true; }
         state.lighting_slider.get_or_insert_with(|| SliderBefore2D::Light(e, light.clone()));
         match id {
             "Slider_Light2dIntensity" => light.intensity = t * MAX_LIGHT_INTENSITY,
             "Slider_Light2dFalloff" => light.falloff_exponent = 0.1 + t * 15.9,
             "Slider_Light2dHeight" => light.height = 0.05 + t * 9.95,
+            "Slider_Light2dShadowSoftness" => light.shadow_softness = t * 2.0,
+            "Slider_Light2dInnerAngle" => {
+                light.inner_angle_deg = t * 360.0;
+                light.outer_angle_deg = light.outer_angle_deg.max(light.inner_angle_deg).max(1.0);
+            }
+            "Slider_Light2dOuterAngle" => {
+                light.outer_angle_deg = 1.0 + t * 359.0;
+                light.inner_angle_deg = light.inner_angle_deg.min(light.outer_angle_deg);
+            }
+            "Slider_Light2dFalloffDistance" => light.falloff_distance = t * 512.0,
             _ => light.shadow_strength = t,
         }
     }

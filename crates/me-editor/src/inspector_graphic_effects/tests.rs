@@ -126,7 +126,7 @@ fn cge_editor_200px_targets_and_picker_keyboard() {
     let mut f = Fixture::new();
     f.command("Add2D_Shadow");
     f.command("Add2D_Outline");
-    let expected = ["Fold_UiShadow", "UiShadowEnabled", "CompMenu_UiShadow", "OpenColor_UiShadow", "CgeOffsetX", "CgeOffsetY",
+    let expected = ["Fold_UiShadow", "UiShadowEnabled", "CompMenu_UiShadow", "OpenColor_UiShadow", "CgeOffsetX", "CgeOffsetY", "CgeSoftness",
         "Fold_UiOutline", "UiOutlineEnabled", "CompMenu_UiOutline", "OpenColor_UiOutline", "CgeWidth"];
     let tree = f.form();
     f.state.insp_scroll = (find_rect(&tree, "Fold_UiShadow").unwrap().y - 180.0).max(0.0);

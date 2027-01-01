@@ -42,6 +42,10 @@ impl NativeEditorRunner {
             || s.agent_busy() || s.copilot_probe_running() || s.asset_refresh.running() || s.player_build.running()
             || s.code.debugger.reload_pending() || s.code.debugger.paused.is_some()
             || s.tools.frame_dbg.status == tool_state::frame_debugger_actions::Status::Armed
+            || self.compositor.as_ref().is_some_and(|c| {
+                let stats = c.scene_renderer.realtime_probe_stats();
+                stats.active_phase.is_some() || stats.pending_queue_len > 0
+            })
     }
     fn fail_startup(&mut self, event_loop: &ActiveEventLoop, error: me_project::ProjectError) {
         self.startup_error.get_or_insert(error);

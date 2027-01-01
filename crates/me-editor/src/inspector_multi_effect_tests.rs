@@ -14,7 +14,7 @@ fn setup(width: f32) -> (Probe, [Entity; 2]) {
     for (e, x) in pair.into_iter().zip([-7.0, 31.0]) {
         let enabled = x < 0.0;
         let color = if enabled { [0.1, 0.2, 0.3, 0.4] } else { [0.9, 0.2, 0.6, 0.8] };
-        p.app.world.entity_mut(e).insert((ParentEntity(canvas), RectTransform::default(), UiShadow { enabled, color, offset: [x, -x] },
+        p.app.world.entity_mut(e).insert((ParentEntity(canvas), RectTransform::default(), UiShadow { enabled, color, offset: [x, -x], ..Default::default() },
             UiOutline { enabled, color, width: if enabled { 1.0 } else { 15.0 } }));
     }
     p.app.world.entity_mut(pair[0]).insert(UiImage::default());

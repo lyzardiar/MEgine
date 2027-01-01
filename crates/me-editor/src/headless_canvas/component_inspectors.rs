@@ -32,7 +32,7 @@ fn verify_component_inspectors() {
     let [fx_a, fx_b] = [false, true].map(|enabled| {
         let color = if enabled { [0.4, 0.2, 0.8, 0.6] } else { [0.1, 0.2, 0.4, 1.0] };
         world.spawn((pose, me_ecs::ParentEntity(effect_canvas), me_scene::RectTransform::default(),
-            me_scene::UiShadow { enabled, color, offset: [if enabled { 8.0 } else { -2.0 }, 3.25] },
+            me_scene::UiShadow { enabled, color, offset: [if enabled { 8.0 } else { -2.0 }, 3.25], ..Default::default() },
             me_scene::UiOutline { enabled, color, width: if enabled { 1.0 } else { 4.0 } })).id()
     });
     world.entity_mut(fx_a).insert(me_scene::UiImage::default());

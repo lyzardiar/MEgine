@@ -14,6 +14,34 @@ mod worker;
 mod tests;
 
 const MAPS: [MaterialMap; 2] = [MaterialMap::Base, MaterialMap::Normal];
+const DECAL_MAPS: [MaterialMap; 3] = [MaterialMap::Base, MaterialMap::Normal, MaterialMap::Orm];
+
+fn decal_path(decal: &DecalProjector, map: MaterialMap) -> &str {
+    match map {
+        MaterialMap::Base => decal.albedo_path.trim(),
+        MaterialMap::Normal => decal.normal_path.trim(),
+        MaterialMap::Orm => decal.orm_path.trim(),
+        MaterialMap::Emission => "",
+    }
+}
+
+fn decal_layer(decal: &DecalProjector, map: MaterialMap) -> u32 {
+    match map {
+        MaterialMap::Base => decal.albedo_tex,
+        MaterialMap::Normal => decal.normal_tex,
+        MaterialMap::Orm => decal.orm_tex,
+        MaterialMap::Emission => 0,
+    }
+}
+
+fn set_decal_layer(decal: &mut DecalProjector, map: MaterialMap, layer: u32) {
+    match map {
+        MaterialMap::Base => decal.albedo_tex = layer,
+        MaterialMap::Normal => decal.normal_tex = layer,
+        MaterialMap::Orm => decal.orm_tex = layer,
+        MaterialMap::Emission => {}
+    }
+}
 pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
 type MeshQuery = QueryState<(&'static MeshTextureRefs, &'static mut MeshRenderer), Allow<Disabled>>;
 type DecalQuery = QueryState<&'static mut DecalProjector, Allow<Disabled>>;
@@ -39,7 +67,7 @@ struct Pending {
     epoch: u64,
     key: MeshTextureRef,
     path: String,
-    normal: bool,
+    map: MaterialMap,
     job: mpsc::Receiver<Decoded>,
 }
 
@@ -57,7 +85,7 @@ pub(super) struct ProjectMaps {
     decal_sources: HashMap<String, MeshTextureRef>,
     surface_shaders: me_scene::mesh_surface_shader::Bindings,
     // A layer of zero is a diagnosed failure. Retry on the next index revision.
-    resident: HashMap<MeshTextureRef, [Option<Binding>; 2]>,
+    resident: HashMap<MeshTextureRef, [Option<Binding>; 3]>,
     #[cfg(test)]
     decoded: usize,
 }
@@ -66,7 +94,7 @@ impl ProjectMaps {
     pub(super) fn set_wake(&mut self, wake: Wake) { self.wake = Some(wake); }
 
     fn invalidate_removed_paths(&mut self, state: &mut EditorState) {
-        let has_layer = |key: &MeshTextureRef, slots: &[Option<Binding>; 2]| key.guid.is_none() && slots.iter().flatten().any(|slot| slot.layer != 0);
+        let has_layer = |key: &MeshTextureRef, slots: &[Option<Binding>; 3]| key.guid.is_none() && slots.iter().flatten().any(|slot| slot.layer != 0);
         if !state.project_asset_index_is_current() || !self.resident.iter().any(|(key, slots)| has_layer(key, slots)) { return; }
         let Ok(mount) = state.assets_root.strip_prefix(&state.project_root) else { return };
         let mut prefix = path_key(&mount.to_string_lossy());
@@ -88,29 +116,37 @@ impl ProjectMaps {
     }
 
     fn publish(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer,
-        key: MeshTextureRef, normal: bool, path: String, decoded: Decoded) {
+        key: MeshTextureRef, map: MaterialMap, path: String, decoded: Decoded) {
+        let slot_index = map.slot();
         let result = decoded.and_then(|(digest, mips)| {
             let layer = if let Some(mips) = mips {
                 #[cfg(test)]
                 { self.decoded += 1; }
-                renderer.upload_project_texture_prepared(normal, digest, &mips)?
+                renderer.upload_project_texture_prepared_slot(slot_index, digest, &mips)?
             } else {
-                renderer.project_texture_layer(normal, digest).ok_or("Texture layer expired")?
+                renderer.project_texture_layer_slot(slot_index, digest).ok_or("Texture layer expired")?
             };
             Ok((layer, digest))
         });
         let (layer, digest) = match result {
             Ok((layer, digest)) => {
-                state.remember_map(path, layer, normal);
+                if matches!(map, MaterialMap::Base | MaterialMap::Normal) {
+                    state.remember_map(path, layer, map == MaterialMap::Normal);
+                }
                 (layer, Some(digest))
             }
             Err(error) => {
-                let slot = if normal { "Normal Map" } else { "Base Map" };
+                let slot = match map {
+                    MaterialMap::Base => "Base Map",
+                    MaterialMap::Normal => "Normal Map",
+                    MaterialMap::Orm => "ORM Map",
+                    MaterialMap::Emission => "Emission Map",
+                };
                 state.log("WARN", format!("{slot} '{}': {error}", key.path));
                 (0, None)
             }
         };
-        self.resident.entry(key).or_default()[normal as usize] = Some(Binding { layer, digest, epoch: self.epoch });
+        self.resident.entry(key).or_default()[slot_index] = Some(Binding { layer, digest, epoch: self.epoch });
     }
 
     fn prepare_query(&mut self, world: &mut World) {
@@ -134,13 +170,15 @@ impl ProjectMaps {
 
     fn next_decal(&mut self, world: &World) -> Option<Request> {
         self.query.as_mut().unwrap().2.iter(world).find_map(|decal| {
-            let path = decal.albedo_path.trim();
-            let key = if let Some(key) = self.decal_sources.get(path) { key } else {
-                if !crate::canvas_ops::mesh_texture_asset(Path::new(path)) { return None; }
-                self.decal_sources.entry(path.to_owned()).or_insert_with(|| MeshTextureRef { guid: None, path: path.to_owned() })
-            };
-            let current = self.resident.get(key).and_then(|slots| slots[MaterialMap::Base.slot()]);
-            (!current.is_some_and(|binding| binding.epoch == self.epoch)).then(|| (key.clone(), MaterialMap::Base, 0))
+            DECAL_MAPS.into_iter().find_map(|map| {
+                let path = decal_path(decal, map);
+                let key = if let Some(key) = self.decal_sources.get(path) { key } else {
+                    if !crate::canvas_ops::mesh_texture_asset(Path::new(path)) { return None; }
+                    self.decal_sources.entry(path.to_owned()).or_insert_with(|| MeshTextureRef { guid: None, path: path.to_owned() })
+                };
+                let current = self.resident.get(key).and_then(|slots| slots[map.slot()]);
+                (!current.is_some_and(|binding| binding.epoch == self.epoch)).then(|| (key.clone(), map, decal_layer(decal, map)))
+            })
         })
     }
 
@@ -189,39 +227,46 @@ impl ProjectMaps {
                 }
             }
         }
-        if collect_request { request = self.next_decal(world); }
         for mut decal in self.query.as_mut().unwrap().2.iter_mut(world) {
-            let layer = self.decal_sources.get(decal.albedo_path.trim())
-                .and_then(|key| self.resident.get(key))
-                .and_then(|slots| slots[MaterialMap::Base.slot()])
-                .map_or(0, |binding| binding.layer);
-            if layer != decal.albedo_tex {
-                decal.albedo_tex = layer;
-                changed = true;
+            for map in DECAL_MAPS {
+                let layer = self.decal_sources.get(decal_path(&decal, map))
+                    .and_then(|key| self.resident.get(key))
+                    .and_then(|slots| slots[map.slot()])
+                    .map_or(0, |binding| binding.layer);
+                if layer != decal_layer(&decal, map) {
+                    set_decal_layer(&mut decal, map, layer);
+                    changed = true;
+                }
             }
         }
+        if collect_request { request = self.next_decal(world); }
         (changed, request)
     }
 
     fn request(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, (key, map, current): Request, blocking: bool) {
-        let normal = map == MaterialMap::Normal;
         let Some(path) = state.project_map_path(&key) else {
-            self.publish(state, renderer, key, normal, String::new(), Err("Missing or ambiguous texture GUID".into()));
+            self.publish(state, renderer, key, map, String::new(), Err("Missing or ambiguous texture GUID".into()));
             return;
         };
-        let (base_size, normal_size, _, _) = renderer.material_texture_sizes();
-        let size = if normal { normal_size } else { base_size };
-        let previous = self.resident.get(&key).and_then(|pair| pair[map.slot()])
+        let (base_size, normal_size, orm_size, emission_size) = renderer.material_texture_sizes();
+        let size = match map {
+            MaterialMap::Base => base_size,
+            MaterialMap::Normal => normal_size,
+            MaterialMap::Orm => orm_size,
+            MaterialMap::Emission => emission_size,
+        };
+        let slot = map.slot();
+        let previous = self.resident.get(&key).and_then(|slots| slots[slot])
             .and_then(|binding| binding.digest)
-            .filter(|&digest| renderer.project_texture_layer(normal, digest).is_some())
-            .or_else(|| renderer.project_texture_digest(map.slot(), current));
+            .filter(|&digest| renderer.project_texture_layer_slot(slot, digest).is_some())
+            .or_else(|| renderer.project_texture_digest(slot, current));
         if blocking {
-            let data = decode(&self.root, &key, &path, previous, normal, size);
-            self.publish(state, renderer, key, normal, path, data);
+            let data = decode(&self.root, &key, &path, previous, map, size);
+            self.publish(state, renderer, key, map, path, data);
         } else {
-            match self.worker.submit(&self.root, &key, &path, previous, normal, size, self.wake.clone()) {
-                Ok(job) => self.pending = Some(Pending { epoch: self.epoch, key, path, normal, job }),
-                Err(e) => self.publish(state, renderer, key, normal, path, Err(e)),
+            match self.worker.submit(&self.root, &key, &path, previous, map, size, self.wake.clone()) {
+                Ok(job) => self.pending = Some(Pending { epoch: self.epoch, key, path, map, job }),
+                Err(e) => self.publish(state, renderer, key, map, path, Err(e)),
             }
         }
     }
@@ -264,10 +309,12 @@ impl ProjectMaps {
         if let Some(data) = arrival {
             let pending = self.pending.take().unwrap();
             let (_, meshes, decals) = self.query.as_mut().unwrap();
-            if pending.epoch == self.epoch && (meshes.iter(world).any(|(refs, _)| refs.get(pending.normal) == Some(&pending.key))
-                || (!pending.normal && pending.key.guid.is_none() && decals.iter(world).any(|decal| decal.albedo_path.trim() == pending.key.path)))
-            {
-                self.publish(state, renderer, pending.key, pending.normal, pending.path, data);
+            let mesh_uses = matches!(pending.map, MaterialMap::Base | MaterialMap::Normal)
+                && meshes.iter(world).any(|(refs, _)| refs.get_map(pending.map) == Some(&pending.key));
+            let decal_uses = pending.key.guid.is_none()
+                && decals.iter(world).any(|decal| decal_path(decal, pending.map) == pending.key.path);
+            if pending.epoch == self.epoch && (mesh_uses || decal_uses) {
+                self.publish(state, renderer, pending.key, pending.map, pending.path, data);
             }
         }
         if blocking {
@@ -298,8 +345,8 @@ fn checked_map_layers_keep_source_slot_and_epoch_identity() {
     let refs = |base: &MeshTextureRef| MeshTextureRefs { base: Some(base.clone()), normal: Some(old.clone()), ..Default::default() };
     let mut maps = ProjectMaps::default();
     let binding = |layer| Some(Binding { epoch: 0, layer, digest: None });
-    maps.resident.insert(old.clone(), [binding(7), binding(9)]);
-    maps.resident.insert(new.clone(), [binding(11), None]);
+    maps.resident.insert(old.clone(), [binding(7), binding(9), None]);
+    maps.resident.insert(new.clone(), [binding(11), None, None]);
 
     let mut world = World::new();
     let mesh = MeshRenderer { albedo_tex: 7, normal_tex: 7, ..Default::default() };

@@ -24,8 +24,20 @@ struct Draft {
     path: PathBuf,
     saved: u32,
     face: u32,
+    saved_sdf: me_asset::FontImportSettings,
+    sdf: me_asset::FontImportSettings,
     view: ImportView,
     issue: Option<FontIssue>,
+}
+
+fn read_sdf_settings(root: &Path, path: &Path) -> me_asset::FontImportSettings {
+    if !me_asset::AssetMeta::sidecar_path(path).is_file() {
+        return me_asset::FontImportSettings::default();
+    }
+    let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+    me_asset::AssetMeta::read(path, &rel, me_asset::ImporterKind::Font)
+        .map(|meta| meta.font)
+        .unwrap_or_default()
 }
 
 pub(crate) struct FontImporter {
@@ -58,7 +70,9 @@ impl FontImporter {
         self.invalidate();
     }
 
-    fn dirty(&self) -> bool { self.draft.as_ref().is_some_and(|draft| draft.face != draft.saved) }
+    fn dirty(&self) -> bool {
+        self.draft.as_ref().is_some_and(|draft| draft.face != draft.saved || draft.sdf != draft.saved_sdf)
+    }
 
     pub(crate) fn dirty_under(&self, target: &Path) -> bool {
         self.dirty() && self.draft.as_ref().is_some_and(|draft| draft.path.starts_with(target))
@@ -95,7 +109,8 @@ pub(crate) fn sync(state: &mut EditorState, app: &App) {
             Err(issue) => error = Some(issue),
         }
     }
-    state.font_import.draft = Some(Draft { path, saved: view.selected_face, face: view.selected_face, view, issue: error });
+    let sdf = read_sdf_settings(&state.project_root, &path);
+    state.font_import.draft = Some(Draft { path, saved: view.selected_face, face: view.selected_face, saved_sdf: sdf, sdf, view, issue: error });
 }
 
 fn face(state: &mut EditorState, app: &App, next: u32) {
@@ -112,6 +127,9 @@ fn revert(state: &mut EditorState, app: &App) {
     draft.view = inspect(app, &state.project_root, &draft.path, None);
     draft.face = draft.view.selected_face;
     draft.saved = draft.face;
+    let sdf = read_sdf_settings(&state.project_root, &draft.path);
+    draft.saved_sdf = sdf;
+    draft.sdf = sdf;
     draft.issue = None;
     state.font_import.rendered_metrics = None;
 }
@@ -121,11 +139,21 @@ fn apply(state: &mut EditorState, app: &App, desired: Option<u32>) -> bool {
     let Some(backend) = bridge::backend(app) else { return false };
     let Some(draft) = state.font_import.draft.as_mut() else { return false };
     state.font_import.rendered_metrics = None;
-    match backend.apply(&state.project_root, &draft.path, desired) {
+    let result = match desired {
+        Some(target_face) => {
+            let settings = me_asset::FontImportSettings { face_index: target_face, ..draft.sdf };
+            backend.apply_settings(&state.project_root, &draft.path, settings)
+        }
+        None => backend.apply(&state.project_root, &draft.path, None),
+    };
+    match result {
         Ok(()) => {
             draft.view = inspect(app, &state.project_root, &draft.path, None);
             draft.face = draft.view.selected_face;
             draft.saved = draft.face;
+            let saved_sdf = read_sdf_settings(&state.project_root, &draft.path);
+            draft.saved_sdf = saved_sdf;
+            draft.sdf = saved_sdf;
             draft.issue = None;
             state.font_watcher.request();
             true
@@ -140,7 +168,7 @@ fn apply(state: &mut EditorState, app: &App, desired: Option<u32>) -> bool {
 
 fn selected_dirty(state: &EditorState) -> bool {
     state.font_import.draft.as_ref().is_some_and(|draft|
-        draft.face != draft.saved && state.selected_asset.as_ref() == Some(&draft.path))
+        (draft.face != draft.saved || draft.sdf != draft.saved_sdf) && state.selected_asset.as_ref() == Some(&draft.path))
 }
 
 fn prompt_leave(state: &mut EditorState, next: crate::project_panel::hit::Deferred) {
@@ -210,6 +238,19 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
         button(tree, state, line, "FontFaceNextBtn", "›", Some(22.0), !state.is_playing && (draft.face as usize + 1) < count, false);
     }
     if dirty { label(tree, content, "FontImportUnapplied", "● Unapplied", pk::WARN); }
+    let sdf_row = row(tree, content, "FontSdfRow", 24.0, 4.0);
+    button(tree, state, sdf_row, "FontSdfToggle",
+        if draft.sdf.sdf_enabled { "☑ SDF Enabled" } else { "☐ SDF Enabled" }, None, !state.is_playing, draft.sdf.sdf_enabled);
+    if draft.sdf.sdf_enabled {
+        let size_row = row(tree, content, "FontSdfSizeRow", 24.0, 4.0);
+        label(tree, size_row, "FontSdfSizeLabel", &format!("SDF Glyph Size  {}", draft.sdf.effective_sdf_glyph_size()), pk::HI);
+        button(tree, state, size_row, "FontSdfSizeDecBtn", "−", Some(22.0), !state.is_playing, false);
+        button(tree, state, size_row, "FontSdfSizeIncBtn", "+", Some(22.0), !state.is_playing, false);
+        let spread_row = row(tree, content, "FontSdfSpreadRow", 24.0, 4.0);
+        label(tree, spread_row, "FontSdfSpreadLabel", &format!("SDF Spread  {}", draft.sdf.effective_sdf_spread()), pk::HI);
+        button(tree, state, spread_row, "FontSdfSpreadDecBtn", "−", Some(22.0), !state.is_playing, false);
+        button(tree, state, spread_row, "FontSdfSpreadIncBtn", "+", Some(22.0), !state.is_playing, false);
+    }
     let actions = row(tree, content, "FontApplyRow", 24.0, 6.0);
     button(tree, state, actions, "FontImportRevertBtn", "Revert", None, dirty && !state.is_playing, false);
     button(tree, state, actions, "FontImportApplyBtn", "Apply", None, dirty && !state.is_playing, true);
@@ -357,8 +398,12 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         "FontResetFaceZeroBtn" => { apply(state, app, Some(0)); }
         "FontReimportBtn" => {
             let dirty = state.font_import.dirty();
+            let draft_sdf = state.font_import.draft.as_ref().map(|d| d.sdf);
             if apply(state, app, None) {
-                if dirty { face(state, app, current); }
+                if dirty {
+                    face(state, app, current);
+                    if let (Some(d), Some(sdf)) = (state.font_import.draft.as_mut(), draft_sdf) { d.sdf = sdf; }
+                }
                 state.font_import.invalidate();
             }
         }
@@ -373,6 +418,29 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         "FontImportPageNext" => state.font_import.face_page += 1,
         "FontFacePrevBtn" => face(state, app, current.saturating_sub(1)),
         "FontFaceNextBtn" if current as usize + 1 < count => face(state, app, current + 1),
+        "FontSdfToggle" => {
+            if let Some(d) = state.font_import.draft.as_mut() { d.sdf.sdf_enabled = !d.sdf.sdf_enabled; }
+        }
+        "FontSdfSizeDecBtn" => {
+            if let Some(d) = state.font_import.draft.as_mut() {
+                d.sdf.sdf_glyph_size = d.sdf.effective_sdf_glyph_size().saturating_sub(8).max(me_asset::font::MIN_SDF_GLYPH_SIZE);
+            }
+        }
+        "FontSdfSizeIncBtn" => {
+            if let Some(d) = state.font_import.draft.as_mut() {
+                d.sdf.sdf_glyph_size = d.sdf.effective_sdf_glyph_size().saturating_add(8).min(me_asset::font::MAX_SDF_GLYPH_SIZE);
+            }
+        }
+        "FontSdfSpreadDecBtn" => {
+            if let Some(d) = state.font_import.draft.as_mut() {
+                d.sdf.sdf_spread = d.sdf.effective_sdf_spread().saturating_sub(1).max(me_asset::font::MIN_SDF_SPREAD);
+            }
+        }
+        "FontSdfSpreadIncBtn" => {
+            if let Some(d) = state.font_import.draft.as_mut() {
+                d.sdf.sdf_spread = d.sdf.effective_sdf_spread().saturating_add(1).min(me_asset::font::MAX_SDF_SPREAD);
+            }
+        }
         SPECIMEN => { state.focus_panel = FocusPanel::Project; state.focused_input = FocusedInput::None; state.font_import.preview_focus = true; }
         "FontSpecimenResetBtn" => { state.font_import.specimen = SAMPLE.into(); }
         "FontSpecimenWrapToggle" => state.font_import.wrap = !state.font_import.wrap,

@@ -94,7 +94,7 @@ fn decal_maps_bind_by_path_and_cache_a_failed_source() {
     assert_eq!(layer(&world), 0);
     let (key, material, previous) = request.unwrap();
     assert_eq!((key.path.as_str(), material, previous), ("assets/decal.png", MaterialMap::Base, 0));
-    maps.resident.insert(key.clone(), [Some(Binding { epoch: 0, layer: 5, digest: None }), None]);
+    maps.resident.insert(key.clone(), [Some(Binding { epoch: 0, layer: 5, digest: None }), None, None]);
     assert_eq!(maps.bind(&mut world, true, |_, _, _, _| None), (true, None));
     assert_eq!(layer(&world), 5);
 
@@ -120,7 +120,7 @@ fn map_binding_query_observes_same_tick_changes_and_world_replacement() {
     let refs = |base: MeshTextureRef| MeshTextureRefs { base: Some(base), normal: Some(legacy.clone()), ..Default::default() };
     let mut maps = ProjectMaps::default();
     for (key, layer) in [(old.clone(), 7), (new.clone(), 9)] {
-        maps.resident.insert(key, [Some(Binding { epoch: maps.epoch, layer, digest: None }), None]);
+        maps.resident.insert(key, [Some(Binding { epoch: maps.epoch, layer, digest: None }), None, None]);
     }
     let bind = |maps: &mut ProjectMaps, world: &mut World| {
         maps.prepare_query(world);
@@ -175,7 +175,7 @@ fn interactive_map_requests_continue_from_completion_wakes() {
     maps.set_wake(Arc::new(move || { let _ = wake.send(()); }));
 
     let (unfinished, job) = mpsc::sync_channel(1);
-    maps.pending = Some(Pending { epoch: maps.epoch, path: normal.path.clone(), key: normal, normal: true, job });
+    maps.pending = Some(Pending { epoch: maps.epoch, path: normal.path.clone(), key: normal, map: me_scene::MaterialMap::Normal, job });
     maps.sync(&mut app.world, &mut state, &mut renderer, false);
     assert!(maps.pending.is_some());
     assert!(matches!(events.try_recv(), Err(mpsc::TryRecvError::Empty)));

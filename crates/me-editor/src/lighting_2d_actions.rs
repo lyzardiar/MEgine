@@ -40,7 +40,12 @@ pub(crate) fn active(app: &App, entity: Entity, light: &Light2D) -> bool {
 
 pub(crate) fn light_icon(kind: Light2DKind) -> (char, [f32; 4]) {
     use crate::theme_ext::pk;
-    match kind { Light2DKind::Global => (ic::GLOBE, crate::theme_ext::hex(0x38BDF8)), Light2DKind::Point => (ic::LIGHTBULB, pk::IC_LIGHT) }
+    match kind {
+        Light2DKind::Global => (ic::GLOBE, crate::theme_ext::hex(0x38BDF8)),
+        Light2DKind::Point => (ic::LIGHTBULB, pk::IC_LIGHT),
+        Light2DKind::Spot => (ic::SUN, crate::theme_ext::hex(0xFBBF24)),
+        Light2DKind::Freeform => (ic::HEXAGON, crate::theme_ext::hex(0xA78BFA)),
+    }
 }
 
 pub(crate) fn xy_scale(matrix: Mat4) -> f32 {
@@ -177,11 +182,15 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             if !state.canvas_fields_folded.remove(id) { state.canvas_fields_folded.insert(id); }
             return true;
         }
-        "Create_GlobalLight2D" | "Create_PointLight2D" => {
-            let point = name == "Create_PointLight2D";
-            let kind = if point { Light2DKind::Point } else { Light2DKind::Global };
-            create(state, app, if point { "Point Light 2D" } else { "Global Light 2D" },
-                Edit::Light2D(Some(Light2D { kind, ..Default::default() })), point);
+        "Create_GlobalLight2D" | "Create_PointLight2D" | "Create_SpotLight2D" | "Create_FreeformLight2D" => {
+            let (kind, title, local) = match name {
+                "Create_PointLight2D" => (Light2DKind::Point, "Point Light 2D", true),
+                "Create_SpotLight2D" => (Light2DKind::Spot, "Spot Light 2D", true),
+                "Create_FreeformLight2D" => (Light2DKind::Freeform, "Freeform Light 2D", true),
+                _ => (Light2DKind::Global, "Global Light 2D", false),
+            };
+            let shape_vertices = if kind == Light2DKind::Freeform { Light2D::default_freeform_vertices() } else { Vec::new() };
+            create(state, app, title, Edit::Light2D(Some(Light2D { kind, shape_vertices, ..Default::default() })), local);
             return true;
         }
         "Create_ShadowCaster2D" => {
@@ -284,7 +293,10 @@ fn component_command(name: &str, state: &mut EditorState, app: &mut App, entity:
         if let Some(i) = name.strip_prefix(prefix).and_then(|i| i.parse().ok()) { change_vertex(state, app, entity, i, insert); return true; }
     }
     match name {
-        "Chk_Light2dEnabled" | "Btn_Light2dDisable" | "Chk_Light2dShadowsEnabled" | "Seg_Light2dKind_Global" | "Seg_Light2dKind_Point"
+        "Chk_Light2dEnabled" | "Btn_Light2dDisable" | "Chk_Light2dShadowsEnabled"
+        | "Seg_Light2dKind_Global" | "Seg_Light2dKind_Point" | "Seg_Light2dKind_Spot" | "Seg_Light2dKind_Freeform"
+        | "Btn_Light2dFreeformAddVert" | "Btn_Light2dFreeformReset"
+        | "Btn_Light2dGlobalAmbient" | "Btn_Light2dGlobalDirectional"
         | "Btn_Light2dSelectAll" | "Btn_Light2dLayersAll" | "Btn_Light2dLayersNone" | "Btn_Light2dCleanLayers" | "Btn_Light2dSwapRadii" | "Btn_Light2dClampRadii" | "Btn_Light2dRepair" =>
             edit_light(state, app, entity, |light| match name {
                 "Chk_Light2dEnabled" => light.enabled = !light.enabled,
@@ -292,6 +304,29 @@ fn component_command(name: &str, state: &mut EditorState, app: &mut App, entity:
                 "Chk_Light2dShadowsEnabled" => light.shadows_enabled = !light.shadows_enabled,
                 "Seg_Light2dKind_Global" => light.kind = Light2DKind::Global,
                 "Seg_Light2dKind_Point" => light.kind = Light2DKind::Point,
+                "Seg_Light2dKind_Spot" => light.kind = Light2DKind::Spot,
+                "Seg_Light2dKind_Freeform" => {
+                    light.kind = Light2DKind::Freeform;
+                    if light.shape_vertices.len() < 3 {
+                        light.shape_vertices = Light2D::default_freeform_vertices();
+                    }
+                }
+                "Btn_Light2dFreeformAddVert" => {
+                    if light.shape_vertices.len() < 3 {
+                        light.shape_vertices = Light2D::default_freeform_vertices();
+                    } else if light.shape_vertices.len() < 64 {
+                        let last = *light.shape_vertices.last().unwrap();
+                        let first = light.shape_vertices[0];
+                        light.shape_vertices.push([(last[0] + first[0]) * 0.5, (last[1] + first[1]) * 0.5]);
+                    }
+                }
+                "Btn_Light2dFreeformReset" => light.shape_vertices = Light2D::default_freeform_vertices(),
+                "Btn_Light2dGlobalAmbient" => light.global_normal_dir = [0.0, 0.0, 1.0],
+                "Btn_Light2dGlobalDirectional" => {
+                    if light.directional_global_normal().is_none() {
+                        light.global_normal_dir = [0.5, -0.5, 0.707];
+                    }
+                }
                 "Btn_Light2dSelectAll" | "Btn_Light2dLayersAll" => light.target_sorting_layers = SortingLayerMask2D::All,
                 "Btn_Light2dLayersNone" => light.target_sorting_layers = mask_from_bits(0),
                 "Btn_Light2dCleanLayers" => light.target_sorting_layers = mask_from_bits(light.target_sorting_layers.bits()),
@@ -307,6 +342,24 @@ fn component_command(name: &str, state: &mut EditorState, app: &mut App, entity:
                     light.intensity = bounded(light.intensity, 0.0, 64.0, 1.0);
                     light.falloff_exponent = bounded(light.falloff_exponent, 0.1, 16.0, 1.0);
                     light.shadow_strength = bounded(light.shadow_strength, 0.0, 1.0, 1.0);
+                    light.shadow_softness = bounded(light.shadow_softness, 0.0, 2.0, 0.0);
+                    light.outer_angle_deg = bounded(light.outer_angle_deg, 1.0, 360.0, 60.0);
+                    light.inner_angle_deg = bounded(light.inner_angle_deg, 0.0, light.outer_angle_deg, 30.0);
+                    light.falloff_distance = bounded(light.falloff_distance, 0.0, 512.0, 1.0);
+                    if light.kind == Light2DKind::Freeform {
+                        let valid_len = (3..=64).contains(&light.shape_vertices.len());
+                        let valid_poly = valid_len && {
+                            let verts: Vec<Vec2> = light.shape_vertices.iter().copied().map(Vec2::from_array).collect();
+                            me_base::shadow_2d::ShadowPolygon2D::new(&verts).is_ok()
+                        };
+                        if !valid_poly {
+                            light.shape_vertices = Light2D::default_freeform_vertices();
+                        }
+                    }
+                    let d = light.global_normal_dir;
+                    if !d.iter().all(|v| v.is_finite()) || d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= 1.0e-10 {
+                        light.global_normal_dir = [0.0, 0.0, 1.0];
+                    }
                 }
             }),
         "Chk_Shadow2dEnabled" | "Chk_Shadow2dSelfShadows" | "Btn_Shadow2dLayersAll" | "Btn_Shadow2dLayersNone" | "Btn_Shadow2dCleanLayers"

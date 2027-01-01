@@ -22,6 +22,13 @@ mod tests;
 
 pub(crate) use view::build;
 pub(crate) use transfer::transfer_paths;
+#[cfg(test)]
+pub(crate) fn visit_records_for_test(
+    records: &[me_scene::format::EntityRecord],
+    emit: &mut impl FnMut(&str, Option<me_base::AssetGuid>, &str, u32),
+) {
+    records::visit(records, emit);
+}
 const PAGE: usize = 6;
 // Keep reference scans from decoding multiple saved documents simultaneously.
 static DECODER: Mutex<()> = Mutex::new(());

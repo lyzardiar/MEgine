@@ -11,6 +11,9 @@ use me_scene::{SceneOp, TransactionBatch};
 use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, UiNodeId, UiTree};
 
+#[path = "inspector_decal_channels.rs"]
+pub(crate) mod channels;
+
 #[cfg(test)]
 #[path = "inspector_decal_tests.rs"]
 mod tests;
@@ -51,6 +54,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let tex_row = prop_row(tree, body, "DecalTexRow", "Albedo");
     let tex_lbl = kit::text_grow(tree, "DecalTexValue", &tex_text, 11.5, pk::MUTED, FontKind::Sans);
     tree.add_child(tex_row, tex_lbl);
+    if !decal.albedo_path.trim().is_empty() {
+        let clear = kit::icon_btn(tree, state, &format!("DecalClearAlbedo@{bits}"), ic::X, 20.0, 11.0, false, pk::MUTED);
+        tree.add_child(tex_row, clear);
+    }
+    channels::build(tree, state, body, owner, decal);
     slider_row(tree, body, &format!("Slider_DecalOpacity@{bits}"), "Opacity", decal.opacity, 0.0, 1.0);
     slider_row(tree, body, &format!("Slider_DecalFadeAngle@{bits}"), "Angle Fade", decal.fade_angle, 0.0, 1.0);
     let sort_row = prop_row(tree, body, "DecalSortRow", "Sort Order");
@@ -78,7 +86,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         edit(state, app, owner, None, "Remove Decal Projector");
         return true;
     }
-    false
+    channels::command(name, state, app)
 }
 
 pub(crate) fn slider(state: &mut EditorState, app: &mut App, id: &str, t: f32) -> bool {
@@ -98,5 +106,5 @@ pub(crate) fn slider(state: &mut EditorState, app: &mut App, id: &str, t: f32) -
         }
         return true;
     }
-    false
+    channels::slider(state, app, id, t)
 }

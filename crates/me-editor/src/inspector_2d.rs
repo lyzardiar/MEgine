@@ -712,7 +712,8 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
             || PIXEL_CAMERA_FIELDS.contains(&field) && pixel_camera_value(&state.numeric_draft).is_none()
             || matches!(field, "UiAutoSizeMin" | "UiAutoSizeMax")
                 && !state.numeric_draft.trim().parse::<f32>().is_ok_and(|v| (1.0..=512.0).contains(&v))
-            || text_style::spacing_field(field) && text_style::spacing(&state.numeric_draft).is_none()
+            || text_style::spacing_field(field) && !text_style::sdf_field(field) && text_style::spacing(&state.numeric_draft).is_none()
+            || text_style::sdf_field(field) && !text_style::sdf_valid(field, &state.numeric_draft)
             || field == "OrderInLayer" && shared_order_invalid(state);
         tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
         let number = selection::is_field(field) && !matches!(field, "UiText" | "ActionTarget" | "ActionTemplate" | "ActionCounter" | "ActionSprite" | "ActionScript")

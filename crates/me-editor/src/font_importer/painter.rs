@@ -35,7 +35,7 @@ impl SpecimenPainter {
         if self.loaded.as_ref().is_none_or(|(path, face, epoch)| path != request.path || *face != request.face || *epoch != request.epoch) {
             let mut bytes = Vec::new();
             std::fs::File::open(request.path).ok()?.take(me_asset::MAX_FONT_ASSET_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
-            me_asset::FontSummary::from_bytes(request.path, &bytes, me_asset::FontImportSettings { face_index: request.face }).ok()?;
+            me_asset::FontSummary::from_bytes(request.path, &bytes, me_asset::FontImportSettings { face_index: request.face, ..Default::default() }).ok()?;
             let key = CanvasFontFaceKey { guid: AssetGuid::from_hash(request.path.to_string_lossy().as_bytes()), face_index: request.face };
             let catalog = CanvasFontCatalog { faces: vec![CanvasFontFace { key, bytes: bytes.into() }], project_stack: vec![key], allow_system_fallback: false };
             self.engine.set_canvas_font_catalog(catalog, gpu, &mut self.atlas);

@@ -94,7 +94,7 @@ fn caster_handles(state: &EditorState, entity: Entity, world: Mat4, caster: &Sha
 pub(crate) fn press(state: &mut EditorState, app: &mut App, cursor: [f32; 2], viewport: UiRect, ctrl: bool) -> bool {
     let Some((entity, world)) = chosen(state, app) else { return false };
     if state.locked_entities.contains(&entity.to_bits()) { return false; }
-    let light = app.world.get::<Light2D>(entity).filter(|l| light_gizmos_visible(state) && l.kind == Light2DKind::Point && actions::xy_scale(world) > 1e-5);
+    let light = app.world.get::<Light2D>(entity).filter(|l| light_gizmos_visible(state) && matches!(l.kind, Light2DKind::Point | Light2DKind::Spot) && actions::xy_scale(world) > 1e-5);
     let caster = app.world.get::<ShadowCaster2D>(entity);
     let cursor = Vec2::from_array(cursor);
     let handles = caster.into_iter().flat_map(|caster| caster_handles(state, entity, world, caster)).chain(light.into_iter().flat_map(|light| radius_handles(world, light)));
@@ -200,7 +200,7 @@ fn markers<'a>(state: &'a EditorState, app: &'a App, viewport: UiRect) -> impl I
     let overlays = state.scene_gizmo_types.overlay_bounds();
     let origin = Vec2::new(viewport.x, viewport.y);
     actions::lights(&app.world).filter_map(move |(entity, light)| {
-        if !visible || light.kind != Light2DKind::Point || !actions::active(app, entity, light) || !state.scene_pickable(entity) {
+        if !visible || light.kind == Light2DKind::Global || !actions::active(app, entity, light) || !state.scene_pickable(entity) {
             return None;
         }
         let world = actions::transform(&app.world, entity)?;
@@ -234,8 +234,16 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
         }
     }
     let Some((entity, world)) = chosen(state, app) else { return };
-    if let Some(light) = app.world.get::<Light2D>(entity).filter(|light| light_gizmos_visible(state) && light.kind == Light2DKind::Point) {
-        draw_radii(tree, parent, state, viewport, world, light);
+    if let Some(light) = app.world.get::<Light2D>(entity).filter(|light| light_gizmos_visible(state) && light.kind != Light2DKind::Global) {
+        match light.kind {
+            Light2DKind::Point => draw_radii(tree, parent, state, viewport, world, light),
+            Light2DKind::Spot => {
+                draw_radii(tree, parent, state, viewport, world, light);
+                draw_spot_cone(tree, parent, state, viewport, world, light);
+            }
+            Light2DKind::Freeform => draw_freeform(tree, parent, state, viewport, world, light),
+            Light2DKind::Global => {}
+        }
     }
     if let Some(caster) = app.world.get::<ShadowCaster2D>(entity) {
         draw_caster(tree, parent, app, state, viewport, entity, world, caster);
@@ -254,6 +262,57 @@ fn local_cursor(state: &EditorState) -> Vec2 {
     let cursor = Vec2::from_array(state.lighting_gizmo_cursor);
     let origin = state.lighting_view_origin.get();
     cursor - Vec2::from_array(origin)
+}
+
+fn draw_spot_cone(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, viewport: UiRect, world: Mat4, light: &Light2D) {
+    let origin_w = world.w_axis.truncate().truncate();
+    let dir_w = world.y_axis.truncate().truncate().normalize_or(Vec2::Y);
+    let radius = light.outer_radius * actions::xy_scale(world);
+    if !radius.is_finite() || radius <= 1e-4 { return; }
+    let origin = project(state, origin_w, viewport);
+    let tip = project(state, origin_w + dir_w * radius, viewport);
+    stroke_segment(tree, parent, viewport, [origin, tip], pk::IC_LIGHT, 2.0, false);
+
+    for (half_deg, color, dashed) in [
+        (light.outer_angle_deg.clamp(1.0, 360.0) * 0.5, pk::IC_LIGHT, false),
+        (light.inner_angle_deg.clamp(0.0, light.outer_angle_deg) * 0.5, INNER, true),
+    ] {
+        let half_rad = half_deg.to_radians();
+        for sign in [-1.0_f32, 1.0_f32] {
+            let ray = Vec2::from_angle(sign * half_rad).rotate(dir_w);
+            stroke_segment(tree, parent, viewport, [origin, project(state, origin_w + ray * radius, viewport)], color, 1.5, dashed);
+        }
+        let steps = ((half_deg * 0.35).ceil() as usize).clamp(8, 64);
+        for i in 0..steps {
+            if dashed && i % 2 == 1 { continue; }
+            let a0 = -half_rad + (2.0 * half_rad) * (i as f32 / steps as f32);
+            let a1 = -half_rad + (2.0 * half_rad) * ((i + 1) as f32 / steps as f32);
+            let p0 = project(state, origin_w + Vec2::from_angle(a0).rotate(dir_w) * radius, viewport);
+            let p1 = project(state, origin_w + Vec2::from_angle(a1).rotate(dir_w) * radius, viewport);
+            stroke_segment(tree, parent, viewport, [p0, p1], color, 1.25, dashed);
+        }
+    }
+}
+
+fn draw_freeform(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, viewport: UiRect, world: Mat4, light: &Light2D) {
+    if light.shape_vertices.len() < 3 { return; }
+    let world_pts: Vec<Vec2> = light.shape_vertices.iter().take(64).map(|&p| point(world, p)).collect();
+    let screen_pts: Vec<Vec2> = world_pts.iter().map(|&p| project(state, p, viewport)).collect();
+    for i in 0..screen_pts.len() {
+        stroke_segment(tree, parent, viewport, [screen_pts[i], screen_pts[(i + 1) % screen_pts.len()]], crate::theme_ext::hex(0xA78BFA), 2.0, false);
+    }
+    let feather = light.falloff_distance.max(0.0);
+    if feather > 1e-4 {
+        let centroid = world_pts.iter().copied().sum::<Vec2>() / world_pts.len() as f32;
+        let feather_scale = actions::xy_scale(world) * feather;
+        let outer_pts: Vec<Vec2> = world_pts.iter().map(|&p| {
+            let dir = (p - centroid).normalize_or(Vec2::Y);
+            project(state, p + dir * feather_scale, viewport)
+        }).collect();
+        for i in 0..outer_pts.len() {
+            stroke_segment(tree, parent, viewport, [outer_pts[i], outer_pts[(i + 1) % outer_pts.len()]], INNER, 1.0, true);
+        }
+    }
 }
 
 fn draw_radii(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, viewport: UiRect, world: Mat4, light: &Light2D) {
@@ -315,7 +374,7 @@ fn draw_caster(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorSta
         tree.add_child(parent, mark);
     }
     if let Ok(polygon) = polygon && caster.enabled && EditorState::is_entity_active(app, entity) {
-        for (e, light) in actions::lights(&app.world).filter(|(e, l)| l.kind == Light2DKind::Point && l.intensity > 0.0 && l.shadows_enabled && l.shadow_strength > 0.0
+        for (e, light) in actions::lights(&app.world).filter(|(e, l)| matches!(l.kind, Light2DKind::Point | Light2DKind::Spot) && l.intensity > 0.0 && l.shadows_enabled && l.shadow_strength > 0.0
             && l.target_sorting_layers.bits() & caster.target_sorting_layers.bits() != 0 && actions::active(app, *e, l))
         {
             let Some(world) = actions::transform(&app.world, e) else { continue };

@@ -48,7 +48,7 @@ impl Effect {
     pub(crate) fn kind(self) -> Kind { match self { Self::Shadow(_) => Kind::Shadow, Self::Outline(_) => Kind::Outline } }
     fn enabled(self) -> bool { match self { Self::Shadow(value) => value.enabled, Self::Outline(value) => value.enabled } }
     fn color(self) -> [f32; 4] { match self { Self::Shadow(value) => value.color, Self::Outline(value) => value.color } }
-    fn geometry(self) -> [f32; 2] { match self { Self::Shadow(value) => value.offset, Self::Outline(value) => [value.width, 0.0] } }
+    fn geometry(self) -> [f32; 3] { match self { Self::Shadow(value) => [value.offset[0], value.offset[1], value.softness], Self::Outline(value) => [value.width, 0.0, 0.0] } }
 
     fn valid(self) -> bool { match self { Self::Shadow(value) => value.is_valid(), Self::Outline(value) => value.is_valid() } }
 
@@ -72,28 +72,33 @@ fn zero_normalized(value: f32) -> f32 { if value == 0.0 { 0.0 } else { value } }
 fn channel_valid(value: f32) -> bool { (0.0..=1.0).contains(&value) }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Field { X, Y, Width }
+enum Field { X, Y, Softness, Width }
 
 impl Field {
-    const ALL: [Self; 3] = [Self::X, Self::Y, Self::Width];
-    fn fields(kind: Kind) -> &'static [Self] { match kind { Kind::Shadow => &Self::ALL[..2], Kind::Outline => &Self::ALL[2..] } }
-    fn kind(self) -> Kind { match self { Self::X | Self::Y => Kind::Shadow, Self::Width => Kind::Outline } }
-    fn id(self) -> &'static str { match self { Self::X => "CgeOffsetX", Self::Y => "CgeOffsetY", Self::Width => "CgeWidth" } }
-    fn title(self) -> &'static str { match self { Self::X => "Offset X", Self::Y => "Offset Y", Self::Width => "Width" } }
-    fn range(self) -> (f32, f32) { match self { Self::X | Self::Y => (-32.0, 32.0), Self::Width => (0.0, 16.0) } }
+    const ALL: [Self; 4] = [Self::X, Self::Y, Self::Softness, Self::Width];
+    fn fields(kind: Kind) -> &'static [Self] { match kind { Kind::Shadow => &Self::ALL[..3], Kind::Outline => &Self::ALL[3..] } }
+    fn kind(self) -> Kind { match self { Self::X | Self::Y | Self::Softness => Kind::Shadow, Self::Width => Kind::Outline } }
+    fn id(self) -> &'static str { match self { Self::X => "CgeOffsetX", Self::Y => "CgeOffsetY", Self::Softness => "CgeSoftness", Self::Width => "CgeWidth" } }
+    fn title(self) -> &'static str { match self { Self::X => "Offset X", Self::Y => "Offset Y", Self::Softness => "Softness", Self::Width => "Width" } }
+    fn range(self) -> (f32, f32) { match self { Self::X | Self::Y => (-32.0, 32.0), Self::Softness | Self::Width => (0.0, 16.0) } }
     fn error(self) -> &'static str {
         match self {
             Self::X => "Enter a finite Offset X from −32 to 32.",
             Self::Y => "Enter a finite Offset Y from −32 to 32.",
+            Self::Softness => "Enter a finite Softness from 0 to 16.",
             Self::Width => "Enter a finite Width from 0 to 16.",
         }
     }
     fn valid(self, value: f32) -> bool { let (lo, hi) = self.range(); (lo..=hi).contains(&value) }
-    fn get(self, value: Effect) -> f32 { value.geometry()[usize::from(self == Self::Y)] }
+    fn get(self, value: Effect) -> f32 {
+        let g = value.geometry();
+        match self { Self::X | Self::Width => g[0], Self::Y => g[1], Self::Softness => g[2] }
+    }
     fn put(self, value: Effect, number: f32) -> Effect {
-        match value {
-            Effect::Shadow(mut value) => { value.offset[usize::from(self == Self::Y)] = zero_normalized(number); Effect::Shadow(value) }
-            Effect::Outline(mut value) => { value.width = zero_normalized(number); Effect::Outline(value) }
+        match (value, self) {
+            (Effect::Shadow(mut value), Self::Softness) => { value.softness = zero_normalized(number); Effect::Shadow(value) }
+            (Effect::Shadow(mut value), _) => { value.offset[usize::from(self == Self::Y)] = zero_normalized(number); Effect::Shadow(value) }
+            (Effect::Outline(mut value), _) => { value.width = zero_normalized(number); Effect::Outline(value) }
         }
     }
 }

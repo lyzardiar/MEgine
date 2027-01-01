@@ -85,6 +85,8 @@ fn visit_geometry(record: &EntityRecord, emit: &mut impl FnMut(&str, Option<Asse
     }
     if let Some(decal) = &record.decal_projector {
         emit("Decal albedo", None, &decal.albedo_path, 0);
+        emit("Decal normal", None, &decal.normal_path, 0);
+        emit("Decal ORM", None, &decal.orm_path, 0);
     }
 }
 

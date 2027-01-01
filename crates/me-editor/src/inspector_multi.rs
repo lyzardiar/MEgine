@@ -210,7 +210,7 @@ impl Form<'_> {
                 self.picker(tree, "ShadowModePickBtn", "Cast Shadows", mode.map(|v| v.label()), OpenMenu::ShadowModePick);
             }
             Kind::Decal => {
-                use crate::inspector_decal::{albedo_text, size_text};
+                use crate::inspector_decal::{albedo_text, channels, size_text};
                 use me_render::DecalProjector;
                 let size = header::common(state, app, |app, e| app.world.get::<DecalProjector>(e).unwrap().size);
                 summary(tree, sec, "MultiDecalSize", "Box Size", size.map(size_text));
@@ -219,8 +219,25 @@ impl Form<'_> {
                     albedo_text(&decal.albedo_path, decal.albedo_tex)
                 });
                 summary(tree, sec, "MultiDecalAlbedo", "Albedo", albedo);
+                let normal = header::common(state, app, |app, e| {
+                    let decal = app.world.get::<DecalProjector>(e).unwrap();
+                    channels::map_text(&decal.normal_path, decal.normal_tex)
+                });
+                summary(tree, sec, "MultiDecalNormal", "Normal", normal);
+                let orm = header::common(state, app, |app, e| {
+                    let decal = app.world.get::<DecalProjector>(e).unwrap();
+                    channels::map_text(&decal.orm_path, decal.orm_tex)
+                });
+                summary(tree, sec, "MultiDecalOrm", "ORM", orm);
+                let blend = header::common(state, app, |app, e| app.world.get::<DecalProjector>(e).unwrap().blend_mode);
+                summary(tree, sec, "MultiDecalBlendMode", "Blend Mode", blend.map(|m| channels::blend_mode_label(m).to_owned()));
+                let mask = header::common(state, app, |app, e| app.world.get::<DecalProjector>(e).unwrap().channel_mask);
+                summary(tree, sec, "MultiDecalChannels", "Channels", mask.map(channels::channel_mask_text));
                 slider(tree, "Slider_MultiDecalOpacity", "Opacity");
                 slider(tree, "Slider_MultiDecalFadeAngle", "Angle Fade");
+                slider(tree, "Slider_MultiDecalNormalStrength", "Normal Strength");
+                slider(tree, "Slider_MultiDecalRoughness", "Roughness");
+                slider(tree, "Slider_MultiDecalMetallic", "Metallic");
                 let order = header::common(state, app, |app, e| app.world.get::<DecalProjector>(e).unwrap().sort_order);
                 summary(tree, sec, "MultiDecalOrder", "Sort Order", order.map(|value| value.to_string()));
             }

@@ -11,6 +11,10 @@ const BOLD: &str = "UiWholeTextBold_";
 const ITALIC: &str = "UiWholeTextItalic_";
 const UNDERLINE: &str = "UiWholeTextUnderline_";
 const STRIKE: &str = "UiWholeTextStrikethrough_";
+const RENDER_BITMAP: &str = "UiTextRenderBitmap_";
+const RENDER_SDF: &str = "UiTextRenderSdf_";
+const SDF_DILATION: &str = "UiTextSdfDilation_";
+const SDF_SOFTNESS: &str = "UiTextSdfSoftness_";
 const SPACING_FIELDS: [(SpacingKind, &str, &str, &str); 3] = [
     (SpacingKind::Character, "UiCharSpacing_", "UiWholeSpacingRow", "Character Spacing (px)"),
     (SpacingKind::Word, "UiWordSpacing_", "UiWordSpacingRow", "Word Spacing (px)"),
@@ -37,10 +41,30 @@ fn spacing_owner(field: &str) -> Option<(SpacingKind, u64)> {
     SPACING_FIELDS.iter().find_map(|&(kind, prefix, _, _)| owner_id(field, prefix).map(|owner| (kind, owner)))
 }
 
-pub(crate) fn spacing_field(field: &str) -> bool { spacing_owner(field).is_some() }
+pub(crate) fn spacing_field(field: &str) -> bool {
+    spacing_owner(field).is_some() || sdf_field(field)
+}
+
+pub(crate) fn sdf_field(field: &str) -> bool {
+    owner_id(field, SDF_DILATION).is_some() || owner_id(field, SDF_SOFTNESS).is_some()
+}
+
+pub(crate) fn sdf_valid(field: &str, draft: &str) -> bool {
+    let Some(v) = draft.trim().parse::<f32>().ok().filter(|v| v.is_finite()) else { return false; };
+    if owner_id(field, SDF_DILATION).is_some() {
+        UiText::SDF_DILATION_RANGE.contains(&v)
+    } else {
+        UiText::SDF_SOFTNESS_RANGE.contains(&v)
+    }
+}
 
 pub(crate) fn control(id: &str) -> bool {
-    line_owner(id).is_some() || owner_id(id, BOLD).is_some() || owner_id(id, ITALIC).is_some() || id.strip_prefix("CanvasEdit_").is_some_and(spacing_field)
+    line_owner(id).is_some()
+        || owner_id(id, BOLD).is_some()
+        || owner_id(id, ITALIC).is_some()
+        || owner_id(id, RENDER_BITMAP).is_some()
+        || owner_id(id, RENDER_SDF).is_some()
+        || id.strip_prefix("CanvasEdit_").is_some_and(spacing_field)
 }
 
 pub(crate) fn spacing(draft: &str) -> Option<f32> {
@@ -113,7 +137,27 @@ fn unavailable(state: &EditorState, world: &World, entity: Entity) -> Option<&'s
     } else { None }
 }
 
+fn build_render_mode(tree: &mut UiTree, state: &EditorState, world: &World, body: UiNodeId, entity: Entity, text: &UiText) {
+    if !can_decorate(state, world, entity) { return; }
+    let bits = entity.to_bits();
+    let is_sdf = text.render_mode == me_scene::UiTextRenderMode::Sdf;
+    let row = crate::insp_widgets::property_rows(tree, body, "UiTextRenderModeRow", "Render Mode", 136.0, 3.0).1;
+    let bmp = kit::text_btn(tree, state, &format!("{RENDER_BITMAP}{bits}"), None, "Bitmap", false, 22.0, true, !is_sdf, pk::TEXT);
+    let sdf = kit::text_btn(tree, state, &format!("{RENDER_SDF}{bits}"), None, "SDF", false, 22.0, true, is_sdf, pk::TEXT);
+    tree.add_child(row, bmp);
+    tree.add_child(row, sdf);
+    if is_sdf {
+        let dil_field = format!("{SDF_DILATION}{bits}");
+        let row = crate::insp_widgets::property_rows(tree, body, "UiTextSdfDilationRow", "SDF Dilation", 66.0, 4.0).1;
+        super::field_in_row(tree, state, row, &dil_field, &format!("{:.3}", text.sdf_dilation), 24.0);
+        let soft_field = format!("{SDF_SOFTNESS}{bits}");
+        let row = crate::insp_widgets::property_rows(tree, body, "UiTextSdfSoftnessRow", "SDF Softness", 66.0, 4.0).1;
+        super::field_in_row(tree, state, row, &soft_field, &format!("{:.3}", text.sdf_softness), 24.0);
+    }
+}
+
 pub(super) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body: UiNodeId, entity: Entity, text: &UiText) {
+    build_render_mode(tree, state, world, body, entity, text);
     if let Some(message) = unavailable(state, world, entity) {
         if can_decorate(state, world, entity) {
             let row = crate::insp_widgets::property_rows(tree, body, "UiWholeStyleRow", "Font Style", 70.0, 3.0).1;
@@ -171,7 +215,29 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         edit_components(state, app, entity, label, [CanvasComponentEdit::Text(Some(text))]);
         return true;
     }
+    if let Some(owner) = owner_id(id, RENDER_BITMAP).or_else(|| owner_id(id, RENDER_SDF)) {
+        if owner != entity.to_bits() || !can_decorate(state, &app.world, entity) { return true; }
+        let Some(mut text) = app.world.get::<UiText>(entity).cloned() else { return true; };
+        let next = if id.starts_with(RENDER_SDF) { me_scene::UiTextRenderMode::Sdf } else { me_scene::UiTextRenderMode::Bitmap };
+        if text.render_mode != next {
+            text.render_mode = next;
+            edit_components(state, app, entity, "Set Text Render Mode", [CanvasComponentEdit::Text(Some(text))]);
+        }
+        return true;
+    }
     let field = id.strip_prefix("CanvasEdit_").unwrap_or(id);
+    if let Some(owner) = owner_id(field, SDF_DILATION).or_else(|| owner_id(field, SDF_SOFTNESS)) {
+        if owner != entity.to_bits() || !can_decorate(state, &app.world, entity) { return true; }
+        if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) { return true; }
+        let Some(text) = app.world.get::<UiText>(entity) else { return true; };
+        let value = if field.starts_with(SDF_DILATION) { text.sdf_dilation } else { text.sdf_softness };
+        state.numeric_draft = value.to_string();
+        state.canvas_replace_draft = true;
+        state.numeric_field = Some(field.into());
+        state.focused_input = FocusedInput::InspectorCanvas;
+        state.focus_panel = FocusPanel::Inspector;
+        return true;
+    }
     let spacing = spacing_owner(field);
     let bits = spacing.map(|(_, owner)| owner).or_else(|| owner_id(field, BOLD)).or_else(|| owner_id(field, ITALIC));
     if bits != Some(entity.to_bits()) || unavailable(state, &app.world, entity).is_some() { return true; }
@@ -190,6 +256,25 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
 }
 
 pub(crate) fn commit(state: &mut EditorState, app: &mut App, field: &str) -> bool {
+    if let Some(owner) = owner_id(field, SDF_DILATION).or_else(|| owner_id(field, SDF_SOFTNESS)) {
+        let Some(entity) = state.inspected_entity().filter(|entity| entity.to_bits() == owner) else { return true; };
+        if !can_decorate(state, &app.world, entity) { return true; }
+        let is_dilation = field.starts_with(SDF_DILATION);
+        let parsed = state.numeric_draft.trim().parse::<f32>().ok().filter(|v| v.is_finite());
+        let Some(value) = parsed else {
+            state.log("WARN", if is_dilation { "Enter SDF Dilation from -0.5 to 0.5." } else { "Enter SDF Softness from 0.0 to 0.5." });
+            return true;
+        };
+        let Some(mut text) = app.world.get::<UiText>(entity).cloned() else { return true; };
+        if is_dilation {
+            text.sdf_dilation = value.clamp(*UiText::SDF_DILATION_RANGE.start(), *UiText::SDF_DILATION_RANGE.end());
+            edit_components(state, app, entity, "Edit Text SDF Dilation", [CanvasComponentEdit::Text(Some(text))]);
+        } else {
+            text.sdf_softness = value.clamp(*UiText::SDF_SOFTNESS_RANGE.start(), *UiText::SDF_SOFTNESS_RANGE.end());
+            edit_components(state, app, entity, "Edit Text SDF Softness", [CanvasComponentEdit::Text(Some(text))]);
+        }
+        return true;
+    }
     let Some((kind, bits)) = spacing_owner(field) else { return false; };
     let Some(entity) = state.inspected_entity().filter(|entity| entity.to_bits() == bits) else { return true; };
     if unavailable(state, &app.world, entity).is_some() { return true; }

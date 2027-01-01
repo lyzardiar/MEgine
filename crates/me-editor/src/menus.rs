@@ -706,6 +706,7 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
                     target.is_some_and(|entity| crate::inspector_actions::components::blocked(state, app, entity).is_empty()
                         && app.world.get::<me_render::LodGroup>(entity).is_none()), false),
                 crate::inspector_post_process_volume::add_entry(state, app, target),
+                crate::inspector_reflection_probe::add_entry(state, app, target),
                 crate::inspector_camera_follow_2d::actions::entry(state, app, target),
                 add("AddComp_DirLight", ic::SUN, CompKind::DirectionalLight),
                 add("AddComp_Light", ic::LIGHTBULB, CompKind::PointLight),

@@ -35,7 +35,11 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         }
         Value::Sprite(v) => set!(me_render::SpriteRenderer, *v),
         Value::Decal(v) => if let Some(mut live) = app.world.get_mut::<me_render::DecalProjector>(e) {
-            (live.opacity, live.fade_angle) = (v.opacity, v.fade_angle);
+            live.opacity = v.opacity;
+            live.fade_angle = v.fade_angle;
+            live.normal_strength = v.normal_strength;
+            live.roughness = v.roughness;
+            live.metallic = v.metallic;
         },
         Value::Image(v) => set!(me_scene::UiImage, *v),
         Value::LayoutElement(v) => set!(me_scene::UiLayoutElement, v),
@@ -262,6 +266,9 @@ fn number(id: &str, duration: f32) -> Option<Number> {
     Some(match id {
         "Slider_MultiDecalOpacity" => bind!(Decal, Decal.opacity, 0.0, 1.0),
         "Slider_MultiDecalFadeAngle" => bind!(Decal, Decal.fade_angle, 0.0, 1.0),
+        "Slider_MultiDecalNormalStrength" => bind!(Decal, Decal.normal_strength, 0.0, 2.0),
+        "Slider_MultiDecalRoughness" => bind!(Decal, Decal.roughness, 0.04, 1.0),
+        "Slider_MultiDecalMetallic" => bind!(Decal, Decal.metallic, 0.0, 1.0),
         "Slider_MultiGroupAlpha" => bind!(CanvasGroup, CanvasGroup.alpha, 0.0, 1.0),
         "Slider_MultiMaskCutoff" => bind!(UiMask, UiMask.alpha_cutoff, 0.0, 1.0),
         "Multi_SliderMin" => bind!(Standard(Control::Slider), Slider.min_value, -f32::MAX, f32::MAX),
@@ -380,7 +387,9 @@ pub(super) fn apply_number(state: &mut EditorState, app: &mut App, field: &str, 
         };
         let input = edit.resolve(current)?;
         if !fraction && current == input { return Some(()); }
-        if !fraction && (whole_number(id) && input.fract() != 0.0 || (id == "Slider_MultiMaskCutoff" || n.kind == Kind::Decal) && !(0.0..=1.0).contains(&input)) { return None; }
+        if !fraction && (whole_number(id) && input.fract() != 0.0
+            || (id == "Slider_MultiMaskCutoff" && !(0.0..=1.0).contains(&input))
+            || (n.kind == Kind::Decal && !(n.min..=n.max).contains(&input))) { return None; }
         if id == "Slider_MultiSliderValue" && let Value::Slider(slider) = value {
             slider.value = if fraction { standard::value_at(slider, input) } else { input };
             slider.normalize_values();

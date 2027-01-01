@@ -7,6 +7,22 @@ use super::{
 use me_ecs::bevy_ecs::system::SystemState;
 use std::sync::Arc;
 
+fn step_reflection_probes(
+    world: &mut me_ecs::World,
+    renderer: &mut me_render::SceneRenderer,
+    scene: Option<&ExtractedScene>,
+    game: Option<&ExtractedScene>,
+) {
+    if let Some(mut pending) = world.get_resource_mut::<me_scene::PendingReflectionProbeRenders>() {
+        for entity in pending.take() {
+            renderer.request_reflection_probe_render(entity);
+        }
+    }
+    if let Some(extracted) = scene.or(game) {
+        renderer.step_realtime_reflection_probes(extracted);
+    }
+}
+
 impl EditorCompositor {
     fn prepare_virtual_camera_preview(&mut self, app: &me_app::App, state: &crate::state::EditorState, paint: &PaintOutput) {
         self.virtual_camera_preview = paint.viewports.iter().find(|slot| slot.view_id == crate::inspector_virtual_camera_2d::VIEW_ID)
@@ -68,6 +84,12 @@ impl EditorCompositor {
         if preview { self.preview_maps.sync(&mut presented.world, state, &mut self.scene_renderer, false); }
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
         let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks, self.gpu_particles_3d.as_mut().filter(|_| !preview));
+        step_reflection_probes(
+            &mut app.world,
+            &mut self.scene_renderer,
+            views.0.as_ref().map(|(s, _, _)| s),
+            views.2.as_ref().map(|(s, _, _)| s),
+        );
         if !preview {
             self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2);
         }
@@ -105,6 +127,12 @@ impl EditorCompositor {
         self.sync_gpu_particles_3d(app, state);
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
         let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, app, state, paint, masks, self.gpu_particles_3d.as_mut());
+        step_reflection_probes(
+            &mut app.world,
+            &mut self.scene_renderer,
+            views.0.as_ref().map(|(s, _, _)| s),
+            views.2.as_ref().map(|(s, _, _)| s),
+        );
         self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2);
         views
     }

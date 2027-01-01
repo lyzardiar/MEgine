@@ -39,8 +39,11 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edit
     }
     let casters = app.world.archetypes().iter().flat_map(|a| a.entities()).filter(|e| app.world.get::<me_render::ShadowCaster2D>(e.id())
         .is_some_and(|caster| caster.enabled && EditorState::is_entity_active(app, e.id()) && crate::lighting_2d_geometry::caster_issue(state, &app.world, e.id(), caster).is_none())).count();
+    let spot_count = lights.iter().filter(|(_, l)| l.kind == Light2DKind::Spot).count();
+    let freeform_count = lights.iter().filter(|(_, l)| l.kind == Light2DKind::Freeform).count();
+    let soft_count = lights.iter().filter(|(_, l)| l.kind != Light2DKind::Global && l.shadows_enabled && l.shadow_softness > 0.0).count();
     note(tree, body, "Light2dMixerCasterCount",
-        &format!("Scene components · Active lights: {active} / {} · Shadow casters: {casters}", lights.len()), pk::MUTED);
+        &format!("Active: {active} / {} · Spot: {spot_count} · Freeform: {freeform_count} · Soft: {soft_count} · Casters: {casters}", lights.len()), pk::MUTED);
     for (entity, light) in lights {
         let bits = entity.to_bits();
         let row = kit::row(tree, format!("Light2dMixerRow_{bits}"), 24.0, 4.0, [4.0; 2]);
@@ -72,8 +75,19 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edit
             31 => "All".into(),
             _ => SORTING_LAYERS_2D.iter().enumerate().filter_map(|(i, (name, _))| (mask & (1 << i) != 0).then_some(*name)).collect::<Vec<_>>().join(", "),
         };
-        let mut detail = if light.kind == Light2DKind::Point { format!("Point · R {:.2}–{:.2} · H {:.2} · Layers: {layers}", light.inner_radius, light.outer_radius, light.height) }
-            else { format!("Global · Layers: {layers}") };
+        let mut detail = match light.kind {
+            Light2DKind::Point => format!("Point · R {:.2}–{:.2} · H {:.2} · Layers: {layers}", light.inner_radius, light.outer_radius, light.height),
+            Light2DKind::Spot => format!("Spot · R {:.2}–{:.2} · {:.0}°/{:.0}° · H {:.2} · Layers: {layers}", light.inner_radius, light.outer_radius, light.inner_angle_deg, light.outer_angle_deg, light.height),
+            Light2DKind::Freeform => format!("Freeform · {} verts · Feather {:.2} · H {:.2} · Layers: {layers}", light.shape_vertices.len(), light.falloff_distance, light.height),
+            Light2DKind::Global => if light.directional_global_normal().is_some() {
+                format!("Global (Dir) · Layers: {layers}")
+            } else {
+                format!("Global · Layers: {layers}")
+            },
+        };
+        if light.kind != Light2DKind::Global && light.shadows_enabled && light.shadow_softness > 0.0 {
+            detail.push_str(&format!(" · Soft {:.2}", light.shadow_softness));
+        }
         if !light.enabled { detail.push_str(" · Component disabled"); }
         else if !EditorState::is_entity_active(app, entity) { detail.push_str(" · Inactive in hierarchy"); }
         else if light.validate().is_err() { detail.push_str(" · Invalid settings"); }
@@ -81,6 +95,8 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edit
     }
     button(tree, state, body, "Create_GlobalLight2D", "+ Global Light 2D", false, pk::IC_CANVAS, true);
     button(tree, state, body, "Create_PointLight2D", "+ Point Light 2D", false, pk::IC_LIGHT, true);
+    button(tree, state, body, "Create_SpotLight2D", "+ Spot Light 2D", false, crate::theme_ext::hex(0xFBBF24), true);
+    button(tree, state, body, "Create_FreeformLight2D", "+ Freeform Light 2D", false, crate::theme_ext::hex(0xA78BFA), true);
 }
 
 pub(crate) type Badges = [Option<(&'static str, [f32; 4], bool)>; 2];
@@ -88,7 +104,16 @@ pub(crate) type Badges = [Option<(&'static str, [f32; 4], bool)>; 2];
 pub(crate) fn hierarchy_badges(app: &App, state: &EditorState, entity: me_ecs::Entity, active: bool) -> Badges {
     let light = app.world.get::<me_render::Light2D>(entity).map(|light| {
         let invalid = light.validate().is_err();
-        let label = if invalid { "! Light2D" } else if light.kind == Light2DKind::Global { "2D Global" } else { "2D Point" };
+        let label = if invalid {
+            "! Light2D"
+        } else {
+            match light.kind {
+                Light2DKind::Global => "2D Global",
+                Light2DKind::Point => "2D Point",
+                Light2DKind::Spot => "2D Spot",
+                Light2DKind::Freeform => "2D Freeform",
+            }
+        };
         let mut color = if invalid { pk::ERR } else { actions::light_icon(light.kind).1 };
         if !active || !light.enabled { color[3] *= 0.48; }
         (label, color, invalid)

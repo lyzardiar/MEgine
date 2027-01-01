@@ -73,7 +73,12 @@ pub(crate) fn light_mode(tree: &mut UiTree, app: &App, state: &EditorState, body
 
 fn build_light(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, light: &Light2D) {
     let row = property(tree, body, "Seg_Light2dKind", "Light Type");
-    for (id, label, kind, color) in [("Seg_Light2dKind_Global", "Global", Light2DKind::Global, pk::IC_CANVAS), ("Seg_Light2dKind_Point", "Point", Light2DKind::Point, pk::IC_LIGHT)] {
+    for (id, label, kind, color) in [
+        ("Seg_Light2dKind_Global", "Global", Light2DKind::Global, pk::IC_CANVAS),
+        ("Seg_Light2dKind_Point", "Point", Light2DKind::Point, pk::IC_LIGHT),
+        ("Seg_Light2dKind_Spot", "Spot", Light2DKind::Spot, crate::theme_ext::hex(0xFBBF24)),
+        ("Seg_Light2dKind_Freeform", "Freeform", Light2DKind::Freeform, crate::theme_ext::hex(0xA78BFA)),
+    ] {
         button(tree, state, row, id, label, light.kind == kind, color, true);
     }
     let row = property(tree, body, "Light2dColor", "Color (sRGB)");
@@ -88,7 +93,24 @@ fn build_light(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId
         let card = card(tree, body, "Light2dBlackBase", pk::IC_CANVAS);
         note(tree, card, "Light2dBlackBaseText", "Pitch-Black Base Light (0.0 radiance, pipeline active)", pk::IC_CANVAS);
     }
-    if light.kind == Light2DKind::Point {
+    if light.kind == Light2DKind::Global {
+        let is_dir = light.directional_global_normal().is_some();
+        note(tree, body, "Light2dGlobalNormalHeader", "Global Normal Direction", pk::IC_CANVAS);
+        let row = property(tree, body, "Seg_Light2dGlobalMode", "Normal Mode");
+        button(tree, state, row, "Btn_Light2dGlobalAmbient", "Ambient [0,0,1]", !is_dir, pk::IC_CANVAS, true);
+        button(tree, state, row, "Btn_Light2dGlobalDirectional", "Directional", is_dir, pk::IC_LIGHT, true);
+        if is_dir {
+            for (id, label, value) in [
+                ("Light2dGlobalNormalX", "Dir X", light.global_normal_dir[0]),
+                ("Light2dGlobalNormalY", "Dir Y", light.global_normal_dir[1]),
+                ("Light2dGlobalNormalZ", "Dir Z", light.global_normal_dir[2]),
+            ] {
+                let row = property(tree, body, id, label);
+                fixed_input(tree, state, row, id, value);
+            }
+        }
+    }
+    if matches!(light.kind, Light2DKind::Point | Light2DKind::Spot) {
         note(tree, body, "Light2dRadial", "Radial Attenuation", pk::IC_CANVAS);
         if inspector_available_width(tree, body) < 260.0 {
             pair(tree, state, body, ["Light2dInnerRadius", "Light2dOuterRadius"], "Radii (Inner / Outer)", [light.inner_radius, light.outer_radius]);
@@ -97,6 +119,14 @@ fn build_light(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId
                 let row = property(tree, body, id, label);
                 input(tree, state, row, id, &fmt_num(value));
             }
+        }
+        if light.kind == Light2DKind::Spot {
+            let row = property(tree, body, "Light2dInnerAngle", "Inner Angle (°)");
+            slider(tree, row, "Slider_Light2dInnerAngle", light.inner_angle_deg / 360.0, pk::PINK, true);
+            fixed_input(tree, state, row, "Light2dInnerAngle", light.inner_angle_deg);
+            let row = property(tree, body, "Light2dOuterAngle", "Outer Angle (°)");
+            slider(tree, row, "Slider_Light2dOuterAngle", (light.outer_angle_deg - 1.0) / 359.0, pk::PINK, true);
+            fixed_input(tree, state, row, "Light2dOuterAngle", light.outer_angle_deg);
         }
         let row = property(tree, body, "Light2dHeight", "Height (Z)");
         slider(tree, row, "Slider_Light2dHeight", (light.height - 0.05) / 9.95, pk::PINK, true);
@@ -112,12 +142,34 @@ fn build_light(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId
         slider(tree, row, "Slider_Light2dFalloff", (light.falloff_exponent - 0.1) / 15.9, pk::PINK, true);
         input(tree, state, row, "Light2dFalloff", &fmt_num(light.falloff_exponent));
         curve(tree, body, light);
-        note(tree, body, "Light2dHardShadows", "2D Hard Shadows", pk::IC_CANVAS);
+    } else if light.kind == Light2DKind::Freeform {
+        note(tree, body, "Light2dFreeformHeader", "Freeform Polygon", pk::IC_CANVAS);
+        let row = property(tree, body, "Light2dFalloffDistance", "Falloff Distance");
+        slider(tree, row, "Slider_Light2dFalloffDistance", light.falloff_distance / 512.0, pk::PINK, true);
+        fixed_input(tree, state, row, "Light2dFalloffDistance", light.falloff_distance);
+        let row = property(tree, body, "Light2dFalloff", "Falloff Exponent");
+        slider(tree, row, "Slider_Light2dFalloff", (light.falloff_exponent - 0.1) / 15.9, pk::PINK, true);
+        input(tree, state, row, "Light2dFalloff", &fmt_num(light.falloff_exponent));
+        let row = property(tree, body, "Light2dHeight", "Height (Z)");
+        slider(tree, row, "Slider_Light2dHeight", (light.height - 0.05) / 9.95, pk::PINK, true);
+        fixed_input(tree, state, row, "Light2dHeight", light.height);
+        note(tree, body, "Light2dFreeformVerts", &format!("Vertices: {} / 64", light.shape_vertices.len()), pk::MUTED);
+        let row = property(tree, body, "Light2dFreeformActions", "Shape");
+        button(tree, state, row, "Btn_Light2dFreeformAddVert", "Add Vertex", false, pk::IC_CANVAS, light.shape_vertices.len() < 64);
+        button(tree, state, row, "Btn_Light2dFreeformReset", "Reset Square", false, pk::TEXT, true);
+    }
+    if light.kind != Light2DKind::Global {
+        note(tree, body, "Light2dHardShadows", "2D Shadows", pk::IC_CANVAS);
         checkbox_row(tree, body, "Chk_Light2dShadowsEnabled", "Cast Shadows", light.shadows_enabled);
         let row = property(tree, body, "Light2dShadowStrength", "Shadow Strength");
         slider(tree, row, "Slider_Light2dShadowStrength", light.shadow_strength, pk::PINK, light.shadows_enabled);
         if light.shadows_enabled { input(tree, state, row, "Light2dShadowStrength", &fmt_num(light.shadow_strength)); }
         else { note(tree, row, "Light2dShadowStrengthLocked", &fmt_num(light.shadow_strength), pk::DIM); }
+        if light.shadows_enabled {
+            let row = property(tree, body, "Light2dShadowSoftness", "Shadow Softness");
+            slider(tree, row, "Slider_Light2dShadowSoftness", light.shadow_softness / 2.0, pk::PINK, true);
+            fixed_input(tree, state, row, "Light2dShadowSoftness", light.shadow_softness);
+        }
     } else if app.world.get::<me_scene::PrefabInstanceNode>(entity).is_some_and(|node| node.overridden_fields.contains("light_2d.height")) {
         let row = property(tree, body, "Light2dHeight", "Point Height");
         note(tree, row, "Light2dHeightReadonly", &fmt_num(light.height), pk::DIM);

@@ -145,7 +145,9 @@ fn variant(text: &str, emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32)
                         incomplete |= raw.into_rust::<u32>().is_err();
                     }
                 }
-                "decal_projector.albedo_path" => match raw.into_rust::<String>() {
+                "decal_projector.albedo_path"
+                | "decal_projector.normal_path"
+                | "decal_projector.orm_path" => match raw.into_rust::<String>() {
                     Ok(path) => report(None, &path, 0),
                     Err(_) => incomplete = true,
                 },
