@@ -146,6 +146,7 @@ mod inspector_event_trigger;
 mod inspector_drag_drop_actions;
 mod inspector_standard_control_actions;
 mod inspector_components;
+mod inspector_advanced_pbr;
 mod inspector_environment_3d;
 mod inspector_panel;
 mod inspector_style;
@@ -192,6 +193,8 @@ mod modal_windows;
 mod unified_history;
 #[cfg(test)]
 mod wave8_editor_tests;
+#[cfg(test)]
+mod wave9_editor_tests;
 mod build_scenes;
 mod player_build;
 mod package_preview;

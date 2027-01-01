@@ -74,6 +74,10 @@ mod material_authoring;
 mod authored;
 pub(crate) mod animation;
 pub(crate) use material_authoring::{DiskAssetEntryMaterialExt, MaterialMapUi, inspector as material_inspector};
+#[cfg(test)]
+pub(crate) use material::roundtrip_for_test as material_snapshot_roundtrip_for_test;
+#[cfg(test)]
+pub(crate) use material_authoring::roundtrip_for_test as material_authoring_roundtrip_for_test;
 pub(crate) use me_scene::MaterialMap;
 
 pub trait ProjectTextureSlot {

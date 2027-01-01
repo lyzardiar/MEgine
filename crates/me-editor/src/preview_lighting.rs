@@ -94,6 +94,10 @@ struct EnvironmentOverrides {
     #[serde(skip_serializing_if = "Option::is_none")]
     foliage_wind: Option<me_render::FoliageWindSettings>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    ssr: Option<me_render::SsrSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volumetric_fog: Option<me_render::VolumetricFogSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     transparency_mode: Option<me_render::TransparencyMode>,
 }
 
@@ -116,6 +120,8 @@ impl EnvironmentOverrides {
         record_field(&mut self.vignette, before.settings.vignette, after.settings.vignette);
         record_field(&mut self.procedural_sky, before.settings.procedural_sky, after.settings.procedural_sky);
         record_field(&mut self.foliage_wind, before.settings.foliage_wind, after.settings.foliage_wind);
+        record_field(&mut self.ssr, before.settings.ssr, after.settings.ssr);
+        record_field(&mut self.volumetric_fog, before.settings.volumetric_fog, after.settings.volumetric_fog);
         record_field(&mut self.transparency_mode, before.settings.transparency_mode, after.settings.transparency_mode);
     }
 
@@ -139,6 +145,8 @@ impl EnvironmentOverrides {
             vignette: self.vignette.unwrap_or(scene.settings.vignette),
             procedural_sky: self.procedural_sky.unwrap_or(scene.settings.procedural_sky),
             foliage_wind: self.foliage_wind.unwrap_or(scene.settings.foliage_wind),
+            ssr: self.ssr.unwrap_or(scene.settings.ssr),
+            volumetric_fog: self.volumetric_fog.unwrap_or(scene.settings.volumetric_fog),
             transparency_mode: self.transparency_mode.unwrap_or(scene.settings.transparency_mode),
             ..scene.settings
         };
@@ -170,6 +178,8 @@ impl EnvironmentOverrides {
             fog_density: self.fog_density,
             procedural_sky: self.procedural_sky,
             foliage_wind: self.foliage_wind,
+            ssr: self.ssr,
+            volumetric_fog: self.volumetric_fog,
             transparency_mode: self.transparency_mode,
             ..Default::default()
         }
@@ -227,6 +237,8 @@ impl PreviewEnvironment {
                 vignette: tools.vignette,
                 procedural_sky: tools.procedural_sky,
                 foliage_wind: tools.foliage_wind,
+                ssr: tools.ssr,
+                volumetric_fog: tools.volumetric_fog,
                 transparency_mode: tools.transparency_mode,
                 ..state.preview_lighting.scene_environment.map_or_else(SceneEnvironment::default, |scene| scene.settings)
             },
@@ -259,6 +271,8 @@ impl PreviewEnvironment {
         tools.vignette = env.vignette;
         tools.procedural_sky = env.procedural_sky;
         tools.foliage_wind = env.foliage_wind;
+        tools.ssr = env.ssr;
+        tools.volumetric_fog = env.volumetric_fog;
         tools.transparency_mode = env.transparency_mode;
     }
 }
@@ -531,8 +545,9 @@ pub(crate) fn is_slider(id: &str) -> bool {
         | "Slider_SkyHorizonR" | "Slider_SkyHorizonG" | "Slider_SkyHorizonB"
         | "Slider_SkyGroundR" | "Slider_SkyGroundG" | "Slider_SkyGroundB"
         | "Slider_WindDirX" | "Slider_WindDirZ" | "Slider_WindSpeed" | "Slider_WindGust" | "Slider_WindTurbulence"
-        | "Slider_UrpRenderScale" | "Slider_UrpCasSharp" | "Slider_UrpMipBias"
+        | "Slider_UrpRenderScale" | "Slider_UrpCasSharp" | "Slider_UrpTaaHistory" | "Slider_UrpMipBias"
         | "Slider_UrpShadowDist" | "Slider_UrpShadowSoftness" | "Slider_UrpSsaoIntensity" | "Slider_UrpSsaoDirect")
+        || crate::lighting_panel::wave9::is_slider(id)
 }
 
 pub(crate) fn slider(state: &mut EditorState, app: &mut App, id: &str, t: f32) -> bool {
@@ -616,7 +631,8 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
                 crate::lighting_panel::postfx_grading::handle_command_on_tools(id, &mut state.tools);
             });
         }
-        "LightSkyEnabledToggle" | "Btn_TransparencySortedAlpha" | "Btn_TransparencyWboit" => {
+        "LightSkyEnabledToggle" | "Btn_TransparencySortedAlpha" | "Btn_TransparencyWboit"
+            | "LightSsrEnabledToggle" | "LightVolFogEnabledToggle" => {
             change(state, app, |state, _| {
                 crate::lighting_panel::handle_env_command(id, &mut state.tools);
             });

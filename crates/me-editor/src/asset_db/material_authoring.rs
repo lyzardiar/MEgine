@@ -86,6 +86,22 @@ struct MaterialRonAsset {
     #[serde(default)]
     transparent: bool,
     #[serde(default)]
+    clearcoat: f32,
+    #[serde(default = "default_clearcoat_roughness")]
+    clearcoat_roughness: f32,
+    #[serde(default = "default_subsurface_color")]
+    subsurface_color: [f32; 3],
+    #[serde(default)]
+    subsurface_strength: f32,
+    #[serde(default = "default_subsurface_wrap")]
+    subsurface_wrap: f32,
+    #[serde(default = "default_subsurface_thickness")]
+    subsurface_thickness: f32,
+    #[serde(default)]
+    anisotropy: f32,
+    #[serde(default)]
+    anisotropy_rotation: f32,
+    #[serde(default)]
     base_map: TextureSlot,
     #[serde(default)]
     normal_map: TextureSlot,
@@ -99,6 +115,10 @@ struct MaterialRonAsset {
 
 fn default_tiling() -> [f32; 2] { [1.0; 2] }
 fn default_normal_scale() -> f32 { 1.0 }
+fn default_clearcoat_roughness() -> f32 { 0.1 }
+fn default_subsurface_color() -> [f32; 3] { [1.0, 0.35, 0.25] }
+fn default_subsurface_wrap() -> f32 { 0.5 }
+fn default_subsurface_thickness() -> f32 { 1.0 }
 
 impl MaterialRonAsset {
     fn capture(state: &EditorState, m: &MeshRenderer, maps: Option<&MaterialMaps>) -> Self {
@@ -106,6 +126,10 @@ impl MaterialRonAsset {
             base_color: m.base_color, metallic: m.metallic, roughness: m.roughness, emissive: m.emissive,
             shading_model: m.shading_model, uv_tiling: m.uv_tiling, uv_offset: m.uv_offset, normal_scale: m.normal_scale,
             alpha_cutoff: m.alpha_cutoff, double_sided: m.double_sided, transparent: m.transparent,
+            clearcoat: 0.0, clearcoat_roughness: default_clearcoat_roughness(),
+            subsurface_color: default_subsurface_color(), subsurface_strength: 0.0,
+            subsurface_wrap: default_subsurface_wrap(), subsurface_thickness: default_subsurface_thickness(),
+            anisotropy: 0.0, anisotropy_rotation: 0.0,
             base_map: TextureSlot::capture(state, m, maps, MaterialMap::Base), normal_map: TextureSlot::capture(state, m, maps, MaterialMap::Normal),
             orm_map: TextureSlot::capture(state, m, maps, MaterialMap::Orm), emission_map: TextureSlot::capture(state, m, maps, MaterialMap::Emission),
             legacy_source: None,
@@ -117,6 +141,9 @@ impl MaterialRonAsset {
         let mut mat = Self::capture(state, &source.parameters(MeshRenderer::default().base_color), None);
         mat.metallic = mat.metallic.clamp(0.0, 1.0);
         mat.roughness = mat.roughness.clamp(0.04, 1.0);
+        mat.clearcoat = source.clearcoat.clamp(0.0, 1.0);
+        mat.clearcoat_roughness = source.clearcoat_roughness.clamp(0.04, 1.0);
+        mat.anisotropy = source.anisotropy.clamp(-1.0, 1.0);
         let [base, normal, orm, emission] = source.textures();
         mat.base_map = TextureSlot::legacy(state, path, base)?;
         mat.normal_map = TextureSlot::legacy(state, path, normal)?;
@@ -156,11 +183,33 @@ impl MaterialRonAsset {
 
     fn validate(&self) -> Result<(), String> {
         if !me_asset::ShadingModel::is_valid_id(self.shading_model) || !self.base_color.into_iter().chain(self.emissive).chain(self.uv_tiling).chain(self.uv_offset)
-            .chain([self.normal_scale, self.metallic, self.roughness, self.alpha_cutoff]).all(f32::is_finite) {
+            .chain(self.subsurface_color)
+            .chain([
+                self.normal_scale, self.metallic, self.roughness, self.alpha_cutoff,
+                self.clearcoat, self.clearcoat_roughness, self.subsurface_strength,
+                self.subsurface_wrap, self.subsurface_thickness, self.anisotropy,
+                self.anisotropy_rotation,
+            ]).all(f32::is_finite) {
             return Err("Invalid shader or non-finite material value".into());
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+pub(crate) fn roundtrip_for_test(state: &EditorState, path: &Path, text: &str) -> Result<me_render::AdvancedPbr3D, String> {
+    let mat = MaterialRonAsset::read(state, path, text)?;
+    Ok(me_render::AdvancedPbr3D {
+        clearcoat: mat.clearcoat,
+        clearcoat_roughness: mat.clearcoat_roughness,
+        clearcoat_normal_tex: 0,
+        subsurface_color: mat.subsurface_color,
+        subsurface_strength: mat.subsurface_strength,
+        subsurface_wrap: mat.subsurface_wrap,
+        subsurface_thickness: mat.subsurface_thickness,
+        anisotropy: mat.anisotropy,
+        anisotropy_rotation: mat.anisotropy_rotation,
+    })
 }
 
 impl EditorState {

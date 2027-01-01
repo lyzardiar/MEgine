@@ -236,11 +236,13 @@ pub fn build_urp_project_settings(tree: &mut UiTree, pane: UiNodeId, app: &App, 
                 AntiAliasingMode::Disabled => "AA: OFF",
                 AntiAliasingMode::FxaaQuality => "AA: FXAA",
                 AntiAliasingMode::Msaa4x => "AA: MSAA 4x",
+                AntiAliasingMode::Taa => "AA: TAA",
             }, urp.anti_aliasing != AntiAliasingMode::Disabled),
         ],
     );
 
     slider_row(tree, pane, "Slider_UrpCasSharp", "CAS Sharpness", urp.cas_sharpness, 0.0, 1.0);
+    slider_row(tree, pane, "Slider_UrpTaaHistory", "TAA History", urp.taa_history_weight, 0.0, 0.98);
     slider_row(tree, pane, "Slider_UrpMipBias", "Mip LOD Bias", urp.texture_mip_bias, -1.0, 0.5);
 
     let line = kit::hline(tree, "UrpShadows::line");
@@ -279,6 +281,7 @@ pub fn build_urp_project_settings(tree: &mut UiTree, pane: UiNodeId, app: &App, 
         ("UrpLocalShadowsBtn", "8-Light Shadows", urp.additional_light_shadows),
         ("UrpSsaoFullBtn", "Full-Res SSAO", urp.ssao_full_resolution),
         ("UrpOcclusionCullingBtn", "Occlusion Culling", urp.occlusion_culling),
+        ("UrpClusteredLighting_Toggle", if urp.clustered_lighting { "Clustered Lights: ON" } else { "Clustered Lights: OFF" }, urp.clustered_lighting),
     ]);
 
     pill_row(
@@ -409,6 +412,7 @@ pub fn apply_urp_slider(id: &str, t: f32, app: &mut App) -> bool {
     match id {
         "Slider_UrpRenderScale" => urp.render_scale = (0.5 + t * 1.5).clamp(0.5, 2.0),
         "Slider_UrpCasSharp" => urp.cas_sharpness = t,
+        "Slider_UrpTaaHistory" => urp.taa_history_weight = (t * 0.98).clamp(0.0, 0.98),
         "Slider_UrpMipBias" => urp.texture_mip_bias = -1.0 + t * 1.5,
         "Slider_UrpSsaoIntensity" => urp.ssao_intensity = t * 1.5,
         "Slider_UrpSsaoDirect" => urp.ssao_direct_lighting_strength = t.clamp(0.0, 1.0),
@@ -492,9 +496,11 @@ pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) ->
             urp.anti_aliasing = match urp.anti_aliasing {
                 AntiAliasingMode::Disabled => AntiAliasingMode::FxaaQuality,
                 AntiAliasingMode::FxaaQuality => AntiAliasingMode::Msaa4x,
-                AntiAliasingMode::Msaa4x => AntiAliasingMode::Disabled,
+                AntiAliasingMode::Msaa4x => AntiAliasingMode::Taa,
+                AntiAliasingMode::Taa => AntiAliasingMode::Disabled,
             };
         }
+        "UrpClusteredLighting_Toggle" => urp.clustered_lighting = !urp.clustered_lighting,
         "UrpShadow_1024" => urp.main_light_shadow_resolution = ShadowResolution::Res1024,
         "UrpShadow_2048" => urp.main_light_shadow_resolution = ShadowResolution::Res2048,
         "UrpShadow_4096" => urp.main_light_shadow_resolution = ShadowResolution::Res4096,

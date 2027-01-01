@@ -380,7 +380,7 @@ fn sidebar(tree: &mut UiTree, state: &EditorState, doc: &Document, root: UiNodeI
             return;
         }
         Kind::Pbr => {
-            let help = label(tree, side, "GraphSelectionHelp", [14.0, y, inner, 60.0], "Connect Base Color. Other inputs inherit the material. Normal uses encoded tangent-space RGB.", 11.0, pk::MUTED, FontKind::Sans);
+            let help = label(tree, side, "GraphSelectionHelp", [14.0, y, inner, 88.0], "Connect Base Color. Other inputs inherit the material. Normal uses encoded tangent-space RGB. Optional: Clearcoat, Clearcoat Roughness, Anisotropy, Subsurface.", 11.0, pk::MUTED, FontKind::Sans);
             tree.get_mut(help).unwrap().style.ellipsis = false;
             return;
         }

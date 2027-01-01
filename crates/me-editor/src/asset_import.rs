@@ -137,6 +137,12 @@ pub(crate) struct V1MaterialFile {
     metallic_roughness_texture: String,
     #[serde(default)]
     emissive_texture: String,
+    #[serde(default)]
+    pub(crate) clearcoat: f32,
+    #[serde(default = "default_clearcoat_roughness")]
+    pub(crate) clearcoat_roughness: f32,
+    #[serde(default)]
+    pub(crate) anisotropy: f32,
 }
 
 impl V1MaterialFile {
@@ -158,6 +164,7 @@ impl V1MaterialFile {
 
 fn default_true() -> bool { true }
 fn default_one() -> f32 { 1.0 }
+fn default_clearcoat_roughness() -> f32 { 0.1 }
 fn default_three() -> f32 { 3.0 }
 fn default_ten() -> f32 { 10.0 }
 fn default_cutoff() -> f32 { 0.5 }

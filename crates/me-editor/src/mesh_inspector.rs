@@ -170,6 +170,7 @@ pub fn build_unity_mesh_sections(
         if !crate::inspector_actions::material::editable(state, app, e) { tree.get_mut(field).unwrap().kind = WidgetKind::Panel; }
         tree.add_child(row, field);
     }
+    crate::inspector_advanced_pbr::build(tree, app, state, content, e);
 }
 
 pub(crate) fn shader_name(model: u32) -> &'static str {

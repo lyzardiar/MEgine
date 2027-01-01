@@ -16,6 +16,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub(crate) mod probe;
+pub(crate) mod wave9;
 #[path = "lighting_postfx_grading.rs"]
 pub mod postfx_grading;
 
@@ -215,6 +216,7 @@ fn build_env_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorSta
         tree.add_child(body, fog);
     }
     build_wave8_env_sections(tree, body, state);
+    wave9::build_sections(tree, body, state);
     probe::build(tree, body, state);
 }
 
@@ -299,7 +301,7 @@ pub(crate) fn apply_env_slider(id: &str, t: f32, tools: &mut crate::tool_state::
         "Slider_WindSpeed" => tools.foliage_wind.speed = t * 10.0,
         "Slider_WindGust" => tools.foliage_wind.gust_strength = t * 4.0,
         "Slider_WindTurbulence" => tools.foliage_wind.turbulence = t * 4.0,
-        _ => return false,
+        _ => return wave9::apply_slider(id, t, tools),
     }
     true
 }
@@ -309,7 +311,7 @@ pub(crate) fn handle_env_command(id: &str, tools: &mut crate::tool_state::ToolWi
         "LightSkyEnabledToggle" => tools.procedural_sky.enabled = !tools.procedural_sky.enabled,
         "Btn_TransparencySortedAlpha" => tools.transparency_mode = me_render::TransparencyMode::SortedAlpha,
         "Btn_TransparencyWboit" => tools.transparency_mode = me_render::TransparencyMode::WeightedBlendedOit,
-        _ => return false,
+        _ => return wave9::handle_command(id, tools),
     }
     true
 }
@@ -340,6 +342,7 @@ pub(crate) fn sync_to_project_environment(settings: &mut me_project::environment
         me_render::TransparencyMode::SortedAlpha => me_project::quality_settings::ProjectTransparencyMode::SortedAlpha,
         me_render::TransparencyMode::WeightedBlendedOit => me_project::quality_settings::ProjectTransparencyMode::WeightedBlendedOit,
     };
+    wave9::sync_to_project_environment(settings, tools);
 }
 
 #[allow(dead_code)]
@@ -368,6 +371,7 @@ pub(crate) fn apply_from_project_environment(tools: &mut crate::tool_state::Tool
         me_project::quality_settings::ProjectTransparencyMode::SortedAlpha => me_render::TransparencyMode::SortedAlpha,
         me_project::quality_settings::ProjectTransparencyMode::WeightedBlendedOit => me_render::TransparencyMode::WeightedBlendedOit,
     };
+    wave9::apply_from_project_environment(tools, settings);
 }
 
 fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorState) {

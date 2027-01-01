@@ -33,6 +33,10 @@ struct Details {
 fn default_tiling() -> [f32; 2] {
     [1.0, 1.0]
 }
+fn default_clearcoat_roughness() -> f32 { 0.1 }
+fn default_subsurface_color() -> [f32; 3] { [1.0, 0.35, 0.25] }
+fn default_subsurface_wrap() -> f32 { 0.5 }
+fn default_subsurface_thickness() -> f32 { 1.0 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +56,22 @@ struct MaterialRonAsset {
     uv_tiling: [f32; 2],
     #[serde(default)]
     uv_offset: [f32; 2],
+    #[serde(default)]
+    clearcoat: f32,
+    #[serde(default = "default_clearcoat_roughness")]
+    clearcoat_roughness: f32,
+    #[serde(default = "default_subsurface_color")]
+    subsurface_color: [f32; 3],
+    #[serde(default)]
+    subsurface_strength: f32,
+    #[serde(default = "default_subsurface_wrap")]
+    subsurface_wrap: f32,
+    #[serde(default = "default_subsurface_thickness")]
+    subsurface_thickness: f32,
+    #[serde(default)]
+    anisotropy: f32,
+    #[serde(default)]
+    anisotropy_rotation: f32,
 }
 
 fn texture_ref(state: &EditorState, layer: u32, normal: bool, authored: Option<&MeshTextureRefs>) -> Result<Option<Texture>, String> {
@@ -91,6 +111,10 @@ impl MaterialRonAsset {
             schema_version: 1,
             base_color: mesh.base_color, metallic: mesh.metallic, roughness: mesh.roughness,
             emissive: mesh.emissive, shading_model: mesh.shading_model, uv_tiling: mesh.uv_tiling, uv_offset: mesh.uv_offset,
+            clearcoat: 0.0, clearcoat_roughness: default_clearcoat_roughness(),
+            subsurface_color: default_subsurface_color(), subsurface_strength: 0.0,
+            subsurface_wrap: default_subsurface_wrap(), subsurface_thickness: default_subsurface_thickness(),
+            anisotropy: 0.0, anisotropy_rotation: 0.0,
             details: Some(Details {
                 albedo: texture_ref(state, mesh.albedo_tex, false, authored)?,
                 normal: texture_ref(state, mesh.normal_tex, true, authored)?,
@@ -131,6 +155,27 @@ impl MaterialRonAsset {
         }
         Ok((mesh, textures))
     }
+}
+
+#[cfg(test)]
+pub(crate) fn roundtrip_for_test(text: &str) -> Result<me_render::AdvancedPbr3D, String> {
+    let asset: MaterialRonAsset = ron::from_str(text).map_err(|e| e.to_string())?;
+    let serialized = ron::to_string(&asset).map_err(|e| e.to_string())?;
+    let decoded: MaterialRonAsset = ron::from_str(&serialized).map_err(|e| e.to_string())?;
+    if decoded != asset {
+        return Err("MaterialRonAsset round-trip mismatch".into());
+    }
+    Ok(me_render::AdvancedPbr3D {
+        clearcoat: decoded.clearcoat,
+        clearcoat_roughness: decoded.clearcoat_roughness,
+        clearcoat_normal_tex: 0,
+        subsurface_color: decoded.subsurface_color,
+        subsurface_strength: decoded.subsurface_strength,
+        subsurface_wrap: decoded.subsurface_wrap,
+        subsurface_thickness: decoded.subsurface_thickness,
+        anisotropy: decoded.anisotropy,
+        anisotropy_rotation: decoded.anisotropy_rotation,
+    })
 }
 
 fn resolve_source(state: &EditorState, reference: &MeshTextureRef) -> Result<me_asset::mesh_texture::Source, String> {

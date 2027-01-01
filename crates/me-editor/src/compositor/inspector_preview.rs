@@ -34,6 +34,7 @@ struct Packet {
     dynamic_occlusion: bool,
     model: me_base::Mat4,
     material: [[f32; 4]; 6],
+    advanced_pbr: [[f32; 4]; 3],
 }
 
 impl Packet {
@@ -58,6 +59,7 @@ impl Packet {
         let me_render::ExtractedMeshDraw {
             entity: _, stable_id: _, skin: _, mesh_id, dynamic_occlusion, static_occlusion: _, model, base_color,
             metallic_roughness_model, emissive, uv_scale_offset, render_flags, tex_extra, wind_sway: _,
+            clearcoat_aniso, subsurface_color, subsurface_params,
         } = *draw;
         Some(Self {
             camera: scene.camera, aspect: scene.aspect, environment: scene.env, pipeline: scene.pipeline,
@@ -65,6 +67,7 @@ impl Packet {
             points: [a, b].map(|p| (p.position, p.range, p.color, p.intensity)),
             mesh: mesh_id, dynamic_occlusion, model,
             material: [base_color, metallic_roughness_model, emissive, uv_scale_offset, render_flags, tex_extra],
+            advanced_pbr: [clearcoat_aniso, subsurface_color, subsurface_params],
         })
     }
 }
@@ -128,6 +131,9 @@ mod tests {
         changed(|s| s.draws[0].uv_scale_offset[2] += 0.1);
         changed(|s| s.draws[0].render_flags[1] += 0.1);
         changed(|s| s.draws[0].tex_extra[0] += 1.);
+        changed(|s| s.draws[0].clearcoat_aniso[0] += 0.2);
+        changed(|s| s.draws[0].subsurface_color[3] += 0.2);
+        changed(|s| s.draws[0].subsurface_params[0] += 0.2);
         changed(|s| s.dir_light.as_mut().unwrap().intensity *= 0.5);
         changed(|s| s.point_lights[1].range += 1.);
         changed(|s| s.env.exposure_ev += 0.5);

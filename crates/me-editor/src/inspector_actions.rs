@@ -116,6 +116,7 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         if material::slider(state, app, e, id, t) { return true; }
     }
     if crate::inspector_environment_3d::slider(id, t, state, app) { return true; }
+    if crate::inspector_advanced_pbr::slider(id, t, state, app) { return true; }
     animator::slider(state, app, id, t) || fields::set(state, app, id, t, true)
 }
 
@@ -129,6 +130,7 @@ pub fn handle_inspector_command(
     if crate::inspector_2d::sprite_browser::texture_command(state, app, name, renderer.as_deref_mut()) { return true; }
     if components::paste_as_new::command(name, state, app) { return true; }
     if crate::inspector_environment_3d::command(name, state, app) { return true; }
+    if crate::inspector_advanced_pbr::command(name, state, app) { return true; }
     if crate::mesh_import_inspector::command(name, state, app) { return true; }
     if crate::surface_preview::command(name, state, app) { return true; }
     if crate::asset_db::typed_material::command(name, state, app) { return true; }
