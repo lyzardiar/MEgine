@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use me_app::Time;
 use me_base::Mat4;
 use me_ecs::bevy_ecs::system::RunSystemOnce;
-use me_ecs::{Entity, HierarchyOrder, Query, Res, ResMut, Resource, SceneHierarchy, World, WorldTransform};
+#[cfg(feature = "physics-3d")]
+use me_ecs::Res;
+use me_ecs::{Entity, HierarchyOrder, Query, ResMut, Resource, SceneHierarchy, World, WorldTransform};
 #[cfg(feature = "physics-3d")]
 use me_physics::PhysicsWorld3D;
 

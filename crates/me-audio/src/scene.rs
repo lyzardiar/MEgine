@@ -257,9 +257,10 @@ pub fn stop_all_scene_voices(world: &mut World) {
 fn update_listener(audio: &mut AudioEngine, listener: ListenerTelemetry) {
     if listener.active.is_some() { audio.warned_no_listener = false; }
     if !listener.conflict_record_ids.is_empty() && audio.listener.conflict_record_ids != listener.conflict_record_ids {
+        const MAX_WARNED_LISTENERS: usize = 64;
         let mut key = listener.conflict_record_ids.clone();
         key.sort_unstable();
-        if audio.warned_listeners.insert(key) {
+        if audio.warned_listeners.len() < MAX_WARNED_LISTENERS && audio.warned_listeners.insert(key) {
             audio.totals.listener_conflict_warnings += 1;
             tracing::warn!(record_ids = ?listener.conflict_record_ids, "MultipleActiveListeners");
         }

@@ -37,7 +37,7 @@ pub async fn wait_seconds(seconds: f32) {
         fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()> {
             let dt = CURRENT_DT.with(Cell::get);
             self.0 -= dt;
-            if self.0 <= 0.0 {
+            if !(self.0 > 0.0) {
                 Poll::Ready(())
             } else {
                 Poll::Pending
@@ -71,7 +71,15 @@ impl FrameTaskPool {
         if self.tasks.is_empty() {
             return;
         }
-        CURRENT_DT.with(|c| c.set(dt));
+        struct DtGuard(f32);
+        impl Drop for DtGuard {
+            fn drop(&mut self) {
+                CURRENT_DT.with(|c| c.set(self.0));
+            }
+        }
+        let dt = if dt.is_finite() && dt >= 0.0 { dt } else { 0.0 };
+        let prev_dt = CURRENT_DT.with(|c| c.replace(dt));
+        let _guard = DtGuard(prev_dt);
         let waker = noop_waker();
         let mut cx = Context::from_waker(&waker);
         let mut i = 0;
@@ -85,7 +93,6 @@ impl FrameTaskPool {
                 }
             }
         }
-        CURRENT_DT.with(|c| c.set(0.0));
     }
 }
 

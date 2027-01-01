@@ -34,7 +34,7 @@ pub struct ColliderDistance2D {
 impl PhysicsWorld2D {
     pub(super) fn publish_collider_distances(&mut self) {
         self.distance_session.get_or_insert_with(|| {
-            let previous = LAST_SESSION.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            let previous = LAST_SESSION.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
                 .expect("2D physics session IDs exhausted");
             NonZeroU64::new(previous + 1).unwrap()
         });

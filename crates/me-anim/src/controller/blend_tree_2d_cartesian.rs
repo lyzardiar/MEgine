@@ -28,12 +28,14 @@ impl BlendTree2DFreeformCartesian {
         Ok([x, y])
     }
 
-    /// Evaluate a validated tree with finite effective Float parameters, in author order.
-    pub fn weights(&self, x: f32, y: f32) -> Vec<f64> {
-        let mut weights = vec![0.0_f64; self.points.len()];
+    /// Evaluate a validated tree into `out` without heap allocation when `out.len() >= self.points.len()`.
+    pub fn weights_into(&self, x: f32, y: f32, out: &mut [f64]) {
+        let n = self.points.len();
+        let weights = &mut out[..n];
+        weights.fill(0.0);
         if let Some(hit) = self.points.iter().position(|point| x == point.x && y == point.y) {
             weights[hit] = 1.0;
-            return weights;
+            return;
         }
         let (x, y) = (f64::from(x), f64::from(y));
         for (row, point) in self.points.iter().enumerate() {
@@ -55,14 +57,27 @@ impl BlendTree2DFreeformCartesian {
         }
         let sum: f64 = weights.iter().sum();
         if sum > 0.0 {
-            for weight in &mut weights { *weight /= sum; }
+            for weight in weights.iter_mut() { *weight /= sum; }
         } else {
             let distance = |point: &BlendTreeDirection2D| (x - f64::from(point.x)).hypot(y - f64::from(point.y));
             if let Some((nearest, _)) = self.points.iter().enumerate().min_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b))) {
                 weights[nearest] = 1.0;
             }
         }
-        weights
+    }
+
+    /// Evaluate a validated tree with finite effective Float parameters, in author order.
+    pub fn weights(&self, x: f32, y: f32) -> Vec<f64> {
+        let n = self.points.len();
+        if n <= 32 {
+            let mut buf = [0.0_f64; 32];
+            self.weights_into(x, y, &mut buf[..n]);
+            buf[..n].to_vec()
+        } else {
+            let mut weights = vec![0.0_f64; n];
+            self.weights_into(x, y, &mut weights);
+            weights
+        }
     }
 }
 

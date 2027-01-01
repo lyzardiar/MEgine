@@ -1,7 +1,7 @@
 //! Pure-Rust XPBD solver for cloth and tetrahedral soft bodies.
 
 use crate::{ColliderPrimitive3D, ColliderPrimitiveShape3D};
-use me_base::{CookedVertex, Mat4, Vec3};
+use me_base::{CookedVertex, Mat3, Mat4, Quat, Vec3};
 
 const MAX_PARTICLE_SPEED: f32 = 100.0;
 
@@ -25,6 +25,85 @@ pub struct XpbdVolumeConstraint {
     pub compliance: f32,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PreparedCollider3D {
+    Ball {
+        center: Vec3,
+        r_eff: f32,
+        r_eff_sq: f32,
+    },
+    Cuboid {
+        position: Vec3,
+        rotation: Quat,
+        inv_rot: Quat,
+        half_extents: Vec3,
+        aabb_min: Vec3,
+        aabb_max: Vec3,
+    },
+    Capsule {
+        position: Vec3,
+        rotation: Quat,
+        inv_rot: Quat,
+        half_axis: Vec3,
+        inv_axis_len_sq: f32,
+        r_eff: f32,
+        r_eff_sq: f32,
+        aabb_min: Vec3,
+        aabb_max: Vec3,
+    },
+}
+
+impl PreparedCollider3D {
+    fn from_primitive(col: &ColliderPrimitive3D, margin: f32) -> Self {
+        let (half_axis, radius) = match col.shape {
+            ColliderPrimitiveShape3D::Ball { radius } => {
+                let r_eff = radius + margin;
+                return Self::Ball {
+                    center: col.position,
+                    r_eff,
+                    r_eff_sq: if r_eff > 0.0 { r_eff * r_eff } else { 0.0 },
+                };
+            }
+            ColliderPrimitiveShape3D::Cuboid { half_extents } => {
+                let inv_rot = col.rotation.inverse();
+                let m = Mat3::from_quat(col.rotation);
+                let he = Vec3::from_array(half_extents) + Vec3::splat(margin);
+                let world_he = Vec3::new(
+                    m.x_axis.x.abs() * he.x + m.y_axis.x.abs() * he.y + m.z_axis.x.abs() * he.z,
+                    m.x_axis.y.abs() * he.x + m.y_axis.y.abs() * he.y + m.z_axis.y.abs() * he.z,
+                    m.x_axis.z.abs() * he.x + m.y_axis.z.abs() * he.y + m.z_axis.z.abs() * he.z,
+                );
+                return Self::Cuboid {
+                    position: col.position,
+                    rotation: col.rotation,
+                    inv_rot,
+                    half_extents: he,
+                    aabb_min: col.position - world_he,
+                    aabb_max: col.position + world_he,
+                };
+            }
+            ColliderPrimitiveShape3D::CapsuleX { half_height, radius } => (Vec3::X * half_height, radius),
+            ColliderPrimitiveShape3D::CapsuleY { half_height, radius } => (Vec3::Y * half_height, radius),
+            ColliderPrimitiveShape3D::CapsuleZ { half_height, radius } => (Vec3::Z * half_height, radius),
+        };
+        let r_eff = radius + margin;
+        let axis_len_sq = half_axis.length_squared();
+        let inv_axis_len_sq = if axis_len_sq > 1e-8 { axis_len_sq.recip() } else { 0.0 };
+        let half_extents = (col.rotation * half_axis).abs() + Vec3::splat(r_eff);
+        Self::Capsule {
+            position: col.position,
+            rotation: col.rotation,
+            inv_rot: col.rotation.inverse(),
+            half_axis,
+            inv_axis_len_sq,
+            r_eff,
+            r_eff_sq: if r_eff > 0.0 { r_eff * r_eff } else { 0.0 },
+            aabb_min: col.position - half_extents,
+            aabb_max: col.position + half_extents,
+        }
+    }
+}
+
 /// Simulation state shared by [`crate::ClothRuntime3D`] and [`crate::SoftBodyRuntime3D`].
 #[derive(Clone, Debug, Default)]
 pub struct XpbdBodyState {
@@ -41,6 +120,9 @@ pub struct XpbdBodyState {
     pub last_world_matrix: Mat4,
     pub elapsed: f32,
     pub config_hash: u64,
+    pub(crate) aero_forces: Vec<Vec3>,
+    pub(crate) hit_normals: Vec<Option<Vec3>>,
+    pub(crate) prepared_colliders: Vec<PreparedCollider3D>,
 }
 
 /// Per-step parameters passed into [`step_xpbd`].
@@ -211,8 +293,16 @@ pub fn step_xpbd<F>(
     let eff_gravity = if gravity.is_finite() { gravity * params.gravity_scale } else { Vec3::ZERO };
     let prev_world = state.last_world_matrix;
 
-    let mut aero_forces = if params.is_cloth { vec![Vec3::ZERO; n] } else { Vec::new() };
-    let mut hit_normals: Vec<Option<Vec3>> = vec![None; n];
+    if params.is_cloth {
+        state.aero_forces.resize(n, Vec3::ZERO);
+    }
+    state.hit_normals.resize(n, None);
+    state.prepared_colliders.clear();
+    state.prepared_colliders.extend(colliders.iter().map(|c| PreparedCollider3D::from_primitive(c, margin)));
+
+    let mut aero_forces = std::mem::take(&mut state.aero_forces);
+    let mut hit_normals = std::mem::take(&mut state.hit_normals);
+    let prepared_colliders = std::mem::take(&mut state.prepared_colliders);
 
     for step in 0..substeps {
         let t = (step + 1) as f32 / substeps as f32;
@@ -272,11 +362,13 @@ pub fn step_xpbd<F>(
             }
             let prev = state.prev_positions[i];
             let mut p = state.positions[i];
+            let mut normal_sum = Vec3::ZERO;
             let mut last_normal: Option<Vec3> = None;
 
-            for col in colliders {
-                if let Some((pushed, normal)) = project_primitive(p, col, margin) {
+            for col in &prepared_colliders {
+                if let Some((pushed, normal)) = project_primitive(p, col) {
                     apply_friction(&mut p, prev, pushed, normal, friction);
+                    normal_sum += normal;
                     last_normal = Some(normal);
                 }
             }
@@ -286,6 +378,7 @@ pub fn step_xpbd<F>(
             {
                 let pushed = Vec3::new(p.x, ty + margin, p.z);
                 apply_friction(&mut p, prev, pushed, Vec3::Y, friction);
+                normal_sum += Vec3::Y;
                 last_normal = Some(Vec3::Y);
             }
             if let Some(gy) = params.ground_plane_y
@@ -294,11 +387,20 @@ pub fn step_xpbd<F>(
             {
                 let pushed = Vec3::new(p.x, gy + margin, p.z);
                 apply_friction(&mut p, prev, pushed, Vec3::Y, friction);
+                normal_sum += Vec3::Y;
                 last_normal = Some(Vec3::Y);
             }
             if p.is_finite() {
                 state.positions[i] = p;
-                hit_normals[i] = last_normal;
+                hit_normals[i] = if let Some(fallback) = last_normal {
+                    if normal_sum.length_squared() > 1e-12 && normal_sum.is_finite() {
+                        Some(normal_sum.normalize())
+                    } else {
+                        Some(fallback)
+                    }
+                } else {
+                    None
+                };
             }
         }
 
@@ -323,6 +425,9 @@ pub fn step_xpbd<F>(
         }
     }
 
+    state.aero_forces = aero_forces;
+    state.hit_normals = hit_normals;
+    state.prepared_colliders = prepared_colliders;
     state.last_world_matrix = world_mat;
 }
 
@@ -431,22 +536,35 @@ fn accumulate_cloth_wind(
     }
 }
 
-fn project_primitive(p: Vec3, col: &ColliderPrimitive3D, margin: f32) -> Option<(Vec3, Vec3)> {
-    let inv_rot = col.rotation.inverse();
-    match col.shape {
-        ColliderPrimitiveShape3D::Ball { radius } => {
-            let d = p - col.position;
-            let dist = d.length();
-            let r = radius + margin;
-            if dist < r {
-                let n = if dist > 1e-6 { d / dist } else { Vec3::Y };
-                return Some((col.position + n * r, n));
+#[inline]
+fn aabb_contains(p: Vec3, min: Vec3, max: Vec3) -> bool {
+    p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y && p.z >= min.z && p.z <= max.z
+}
+
+#[inline]
+fn project_primitive(p: Vec3, col: &PreparedCollider3D) -> Option<(Vec3, Vec3)> {
+    match *col {
+        PreparedCollider3D::Ball { center, r_eff, r_eff_sq } => {
+            let d = p - center;
+            let dist_sq = d.length_squared();
+            if dist_sq < r_eff_sq {
+                let n = if dist_sq > 1e-12 { d / dist_sq.sqrt() } else { Vec3::Y };
+                return Some((center + n * r_eff, n));
             }
             None
         }
-        ColliderPrimitiveShape3D::Cuboid { half_extents } => {
-            let he = Vec3::from_array(half_extents) + Vec3::splat(margin);
-            let local = inv_rot * (p - col.position);
+        PreparedCollider3D::Cuboid {
+            position,
+            rotation,
+            inv_rot,
+            half_extents: he,
+            aabb_min,
+            aabb_max,
+        } => {
+            if !aabb_contains(p, aabb_min, aabb_max) {
+                return None;
+            }
+            let local = inv_rot * (p - position);
             if local.x.abs() < he.x && local.y.abs() < he.y && local.z.abs() < he.z {
                 let dx = he.x - local.x.abs();
                 let dy = he.y - local.y.abs();
@@ -461,40 +579,47 @@ fn project_primitive(p: Vec3, col: &ColliderPrimitive3D, margin: f32) -> Option<
                     let s = if local.z >= 0.0 { 1.0 } else { -1.0 };
                     (Vec3::new(local.x, local.y, s * he.z), Vec3::new(0.0, 0.0, s))
                 };
-                return Some((col.position + col.rotation * pushed_local, col.rotation * normal_local));
+                return Some((position + rotation * pushed_local, rotation * normal_local));
             }
             None
         }
-        ColliderPrimitiveShape3D::CapsuleX { half_height, radius } => {
-            project_capsule_local(p, col, Vec3::X * half_height, radius + margin)
-        }
-        ColliderPrimitiveShape3D::CapsuleY { half_height, radius } => {
-            project_capsule_local(p, col, Vec3::Y * half_height, radius + margin)
-        }
-        ColliderPrimitiveShape3D::CapsuleZ { half_height, radius } => {
-            project_capsule_local(p, col, Vec3::Z * half_height, radius + margin)
+        PreparedCollider3D::Capsule {
+            position,
+            rotation,
+            inv_rot,
+            half_axis,
+            inv_axis_len_sq,
+            r_eff,
+            r_eff_sq,
+            aabb_min,
+            aabb_max,
+        } => {
+            if !aabb_contains(p, aabb_min, aabb_max) {
+                return None;
+            }
+            let local = inv_rot * (p - position);
+            let closest = if inv_axis_len_sq > 0.0 {
+                half_axis * (local.dot(half_axis) * inv_axis_len_sq).clamp(-1.0, 1.0)
+            } else {
+                Vec3::ZERO
+            };
+            let d = local - closest;
+            let dist_sq = d.length_squared();
+            if dist_sq < r_eff_sq {
+                let n_local = if dist_sq > 1e-12 {
+                    d / dist_sq.sqrt()
+                } else if half_axis.y.abs() > 0.5 {
+                    Vec3::X
+                } else {
+                    Vec3::Y
+                };
+                let pushed = position + rotation * (closest + n_local * r_eff);
+                let normal = (rotation * n_local).normalize_or_zero();
+                return Some((pushed, if normal == Vec3::ZERO { Vec3::Y } else { normal }));
+            }
+            None
         }
     }
-}
-
-fn project_capsule_local(p: Vec3, col: &ColliderPrimitive3D, half_axis: Vec3, r: f32) -> Option<(Vec3, Vec3)> {
-    let local = col.rotation.inverse() * (p - col.position);
-    let len_sq = half_axis.length_squared();
-    let closest = if len_sq > 1e-8 {
-        let t = (local.dot(half_axis) / len_sq).clamp(-1.0, 1.0);
-        half_axis * t
-    } else {
-        Vec3::ZERO
-    };
-    let d = local - closest;
-    let dist = d.length();
-    if dist < r {
-        let n_local = if dist > 1e-6 { d / dist } else if half_axis.y.abs() > 0.5 { Vec3::X } else { Vec3::Y };
-        let pushed = col.position + col.rotation * (closest + n_local * r);
-        let normal = (col.rotation * n_local).normalize_or_zero();
-        return Some((pushed, if normal == Vec3::ZERO { Vec3::Y } else { normal }));
-    }
-    None
 }
 
 fn apply_friction(p: &mut Vec3, prev: Vec3, pushed: Vec3, normal: Vec3, friction: f32) {

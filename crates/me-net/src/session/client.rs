@@ -7,10 +7,12 @@ use crate::prediction::{PredictionBuffer, SnapshotInterpolator};
 use crate::protocol::{
     ClientInputFrame, NET_PROTOCOL_VERSION, NetConnectionState, NetError, NetId, NetPacket,
     NetPeerId, NetRpcMessage, NetRpcTarget, ReplicatedEntityState, decode_packet, encode_packet,
+    seq_gt, seq_max,
 };
 use crate::transport::NetTransport;
 
 const REDUNDANT_INPUT_COUNT: usize = 4;
+const MAX_PACKETS_PER_POLL: usize = 1024;
 
 #[derive(Clone, Debug)]
 pub struct NetClientConfig {
@@ -212,10 +214,13 @@ impl<T: NetTransport> NetClientSession<T> {
 
     pub fn poll(&mut self, dt: f32) -> Vec<ClientEvent> {
         let mut events = Vec::new();
-        let dt = dt.max(0.0);
+        let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
         self.clock_secs += f64::from(dt);
 
-        while let Some((addr, raw)) = self.transport.recv() {
+        let mut recv_count = 0usize;
+        while recv_count < MAX_PACKETS_PER_POLL {
+            let Some((addr, raw)) = self.transport.recv() else { break; };
+            recv_count += 1;
             if !self.matches_server_addr(&addr) {
                 tracing::debug!(target: "me_net::client", src = %addr, "dropped packet from unexpected address");
                 continue;
@@ -278,7 +283,7 @@ impl<T: NetTransport> NetClientSession<T> {
     }
 
     fn clock_ms(&self) -> u32 {
-        (self.clock_secs * 1000.0) as u32
+        ((self.clock_secs * 1000.0) as u64) as u32
     }
 
     fn send_packet(&mut self, packet: &NetPacket) {
@@ -324,12 +329,12 @@ impl<T: NetTransport> NetClientSession<T> {
                 }
                 let was_connecting = self.state == NetConnectionState::Connecting;
                 let was_reconnecting = self.state == NetConnectionState::Reconnecting;
-                let server_restarted = server_tick < self.server_tick;
+                let server_restarted = seq_gt(self.server_tick, server_tick);
                 self.state = NetConnectionState::Connected;
                 self.peer_id = Some(peer_id);
                 if was_connecting || server_restarted {
                     self.server_tick = server_tick;
-                    self.last_ack_snapshot_tick = 0;
+                    self.last_ack_snapshot_tick = server_tick;
                     self.interpolator.clear();
                     self.prediction.clear();
                 } else {
@@ -369,23 +374,26 @@ impl<T: NetTransport> NetClientSession<T> {
                 server_tick,
                 echoed_time_ms,
             } => {
-                self.server_tick = self.server_tick.max(server_tick);
+                self.server_tick = seq_max(self.server_tick, server_tick);
                 self.time_since_recv = 0.0;
-                let sample = self.clock_ms().saturating_sub(echoed_time_ms) as f32;
-                self.rtt_ms = if self.has_rtt {
-                    self.rtt_ms * 0.8 + sample * 0.2
-                } else {
-                    self.has_rtt = true;
-                    sample
-                };
+                let delta = self.clock_ms().wrapping_sub(echoed_time_ms);
+                if delta < (1u32 << 31) {
+                    let sample = delta as f32;
+                    self.rtt_ms = if self.has_rtt {
+                        self.rtt_ms * 0.8 + sample * 0.2
+                    } else {
+                        self.has_rtt = true;
+                        sample
+                    };
+                }
             }
             NetPacket::Snapshot {
                 server_tick,
                 last_processed_input,
                 states,
             } => {
-                self.server_tick = self.server_tick.max(server_tick);
-                self.last_ack_snapshot_tick = self.last_ack_snapshot_tick.max(server_tick);
+                self.server_tick = seq_max(self.server_tick, server_tick);
+                self.last_ack_snapshot_tick = seq_max(self.last_ack_snapshot_tick, server_tick);
                 self.time_since_recv = 0.0;
                 self.interpolator
                     .push_snapshot(server_tick, self.config.tick_rate_hz, &states);

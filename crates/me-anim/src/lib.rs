@@ -38,7 +38,7 @@ pub use ik3d_constraints::{
     BoneConstraint3D, FootChain3D, FootGroundHit3D, FootGroundingHits3D, FootGroundingIk3D, FootGroundingState3D,
     ParentConstraint3D, PositionConstraint3D, RotationConstraint3D,
 };
-pub use humanoid::{HumanoidAvatar, HumanoidBone, retarget_clip, retarget_pose};
+pub use humanoid::{HumanoidAvatar, HumanoidBone, RetargetScratch, retarget_clip, retarget_pose, retarget_pose_with_scratch};
 pub use morph::{MorphTargets3D, MorphWeightTrack};
 pub use timeline_asset::{
     TIMELINE_ASSET_VERSION, TIMELINE_BIN_MAGIC, TimelineActivationClip, TimelineAnimClip, TimelineAsset,

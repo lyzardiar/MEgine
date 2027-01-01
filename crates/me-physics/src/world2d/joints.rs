@@ -69,27 +69,31 @@ impl JointState {
     pub(super) fn blocks_contacts(&self, pair: SolidEntityPair) -> bool { self.blocked_contacts.contains(&pair) }
 }
 
+macro_rules! joint_handle_getters_2d {
+    ($($method:ident => $kind:ident),* $(,)?) => {
+        $(pub fn $method(&self, entity: Entity) -> Option<ImpulseJointHandle> {
+            self.joint_handle((entity, JointKind2D::$kind))
+        })*
+    };
+}
+
+macro_rules! set_missing_connected_body_2d {
+    ($world:expr, $owner:expr, $kind:expr, $missing:expr, $($variant:ident => $ty:ty),* $(,)?) => {
+        match $kind {
+            $(JointKind2D::$variant => if let Some(mut j) = $world.get_mut::<$ty>($owner) { j.connected_body = $missing; })*
+        }
+    };
+}
+
 impl PhysicsWorld2D {
     pub fn joint_count(&self) -> usize { self.impulse_joint_set.len() }
 
-    pub fn fixed_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> {
-        self.joint_handle((entity, JointKind2D::Fixed))
-    }
-
-    pub fn hinge_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> {
-        self.joint_handle((entity, JointKind2D::Hinge))
-    }
-
-    pub fn distance_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> {
-        self.joint_handle((entity, JointKind2D::Distance))
-    }
-
-    pub fn spring_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> {
-        self.joint_handle((entity, JointKind2D::Spring))
-    }
-
-    pub fn prismatic_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> {
-        self.joint_handle((entity, JointKind2D::Prismatic))
+    joint_handle_getters_2d! {
+        fixed_joint_handle => Fixed,
+        hinge_joint_handle => Hinge,
+        distance_joint_handle => Distance,
+        spring_joint_handle => Spring,
+        prismatic_joint_handle => Prismatic,
     }
 
     pub fn hinge_angle_deg(&self, entity: Entity) -> Option<f32> {
@@ -202,7 +206,7 @@ impl PhysicsWorld2D {
         let mut removed: Vec<_> = self.joints.entity_to_joints.keys().copied().filter(|owner| !retained.contains(owner)).collect();
         me_base::sort::sort_by_key(&mut removed, |&(entity, kind)| (order_key(&self.orders, entity), kind));
         for owner in removed {
-            let binding = self.joints.entity_to_joints.remove(&owner).unwrap();
+            let Some(binding) = self.joints.entity_to_joints.remove(&owner) else { continue; };
             self.joints.joint_to_owner.remove(&binding.handle);
             self.impulse_joint_set.remove(binding.handle, true);
             self.wake_joint_bodies(binding.bodies);
@@ -220,9 +224,11 @@ impl PhysicsWorld2D {
             let data = joint_data(next.settings, next.geometry, kind);
             if !data.contacts_enabled() { blocked.insert(solid_entity_pair(entity, next.target)); }
             if let Some(binding) = self.joints.entity_to_joints.get_mut(&next.owner) {
-                let previous = self.impulse_joint_set.get(binding.handle).unwrap();
+                let Some(previous) = self.impulse_joint_set.get(binding.handle) else { continue; };
                 if joint_data_changed(&previous.data, &data) {
-                    self.impulse_joint_set.get_mut(binding.handle, true).unwrap().data = data;
+                    if let Some(joint) = self.impulse_joint_set.get_mut(binding.handle, true) {
+                        joint.data = data;
+                    }
                     binding.joint = next;
                     self.wake_joint_bodies([a, b]);
                 } else {
@@ -291,13 +297,13 @@ fn resolve_joint(
     if target == owner { warn(JointSelfConnection); return None; }
     if world.get_entity(target).is_err() {
         let missing = RuntimeBodyBinding::Missing(stable_id);
-        match kind {
-            JointKind2D::Fixed => world.get_mut::<FixedJoint2D>(owner).unwrap().connected_body = missing,
-            JointKind2D::Hinge => world.get_mut::<HingeJoint2D>(owner).unwrap().connected_body = missing,
-            JointKind2D::Distance => world.get_mut::<DistanceJoint2D>(owner).unwrap().connected_body = missing,
-            JointKind2D::Spring => world.get_mut::<SpringJoint2D>(owner).unwrap().connected_body = missing,
-            JointKind2D::Prismatic => world.get_mut::<PrismaticJoint2D>(owner).unwrap().connected_body = missing,
-        }
+        set_missing_connected_body_2d!(world, owner, kind, missing,
+            Fixed => FixedJoint2D,
+            Hinge => HingeJoint2D,
+            Distance => DistanceJoint2D,
+            Spring => SpringJoint2D,
+            Prismatic => PrismaticJoint2D,
+        );
         warn(JointConnectedBodyMissing);
         return None;
     }
@@ -407,7 +413,13 @@ fn joint_data(settings: JointSettings, geometry: JointGeometry, kind: JointKind2
         }
         JointKind2D::Spring => {
             let rest = geometry.target_distance.unwrap_or(1.0).max(0.0);
-            let spring = settings.spring.expect("spring settings present for SpringJoint2D");
+            let Some(spring) = settings.spring else {
+                return GenericJointBuilder::new(JointAxesMask::empty())
+                    .local_anchor1(geometry.scaled_anchor_b)
+                    .local_anchor2(geometry.scaled_anchor_a)
+                    .contacts_enabled(collide)
+                    .build();
+            };
             if spring.stiffness <= 0.0 && spring.damping <= 0.0 {
                 GenericJointBuilder::new(JointAxesMask::empty())
                     .local_anchor1(geometry.scaled_anchor_b)

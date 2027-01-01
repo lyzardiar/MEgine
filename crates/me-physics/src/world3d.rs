@@ -244,10 +244,41 @@ impl PhysicsWorld3D {
     pub fn body_entity(&self, handle: RigidBodyHandle) -> Option<Entity> { self.body_to_entity.get(&handle).copied() }
     pub fn collider_entity(&self, handle: ColliderHandle) -> Option<Entity> { self.collider_to_entity.get(&handle).map(|owner| owner.entity) }
 
-    /// Drop contact bookkeeping for entities already removed by a scene boundary sync.
+    /// Drop physics bookkeeping and Rapier handles for entities already removed by a scene boundary sync.
     pub fn forget_scene_entities(&mut self, removed: &HashSet<Entity>) {
+        if removed.is_empty() { return; }
         self.overlaps.remove_entities(removed);
         self.orders.retain(|entity, _| !removed.contains(entity));
+        self.characters.remove_entities(removed);
+        self.joints.remove_entities(removed, &mut self.impulse_joint_set);
+        self.script_forces.retain(|_, (entity, _)| !removed.contains(entity));
+        self.cooked_geometry.retain(|entity, _| !removed.contains(entity));
+        self.diagnostics.retain(|(entity, _)| !removed.contains(entity));
+        self.scratch.frames.retain(|entity, _| !removed.contains(entity));
+        self.scratch.previous_frames.retain(|entity, _| !removed.contains(entity));
+        for &entity in removed {
+            if let Some(binding) = self.entity_to_collider.remove(&entity) {
+                self.collider_to_entity.remove(&binding.handle);
+                if self.collider_set.get(binding.handle).is_some() {
+                    self.collider_set.remove(binding.handle, &mut self.island_manager, &mut self.rigid_body_set, &mut self.soft_body_set, true);
+                    self.removed_colliders = true;
+                }
+            }
+            if let Some(binding) = self.entity_to_body.remove(&entity) {
+                self.body_to_entity.remove(&binding.handle);
+                if self.rigid_body_set.get(binding.handle).is_some() {
+                    self.rigid_body_set.remove(
+                        binding.handle,
+                        &mut self.island_manager,
+                        &mut self.collider_set,
+                        &mut self.impulse_joint_set,
+                        &mut self.multibody_joint_set,
+                        &mut self.soft_body_set,
+                        true,
+                    );
+                }
+            }
+        }
     }
 
     fn wake_body(&mut self, entity: Entity) {

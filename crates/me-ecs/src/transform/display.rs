@@ -3,7 +3,7 @@
 use super::{LocalTransform, ParentEntity, WorldTransform};
 use crate::SceneActive;
 use bevy_ecs::prelude::*;
-use me_base::{Mat4, Vec2};
+use me_base::{FxHashMap, Mat4, Vec2};
 use std::collections::HashMap;
 
 /// World XY and the rotation adjustment to the current world basis of a live body.
@@ -28,7 +28,7 @@ impl RuntimeDisplayBody2D {
 #[derive(Default, Resource)]
 pub struct RuntimeDisplayTransforms {
     alpha: f32,
-    nodes: HashMap<Entity, DisplayNode>,
+    nodes: FxHashMap<Entity, DisplayNode>,
 }
 
 #[derive(Clone, Copy)]
@@ -55,12 +55,37 @@ impl RuntimeDisplayTransforms {
     pub fn interpolation_source(&self, entity: Entity) -> Option<Entity> { self.nodes.get(&entity)?.interpolation_source }
 
     pub fn sample(world: &mut World, alpha: f32, bodies: &HashMap<Entity, RuntimeDisplayBody2D>, camera_centers: &HashMap<Entity, Vec2>) -> Self {
+        if bodies.is_empty() && camera_centers.is_empty() {
+            let mut fast_query = world.query_filtered::<(Entity, Option<&WorldTransform>, Option<&SceneActive>), With<LocalTransform>>();
+            let cap = fast_query.iter(world).size_hint().0;
+            let mut nodes = FxHashMap::with_capacity_and_hasher(cap, Default::default());
+            let mut exact = true;
+            for (entity, world_transform, active) in fast_query.iter(world) {
+                match (world_transform, active.is_none_or(|a| a.0)) {
+                    (Some(wt), true) if wt.to_mat4().is_finite() => {
+                        nodes.insert(entity, DisplayNode {
+                            authority: None,
+                            transform: Some(*wt),
+                            valid_chain: true,
+                            interpolation_source: None,
+                        });
+                    }
+                    _ => {
+                        exact = false;
+                        break;
+                    }
+                }
+            }
+            if exact {
+                return Self { alpha, nodes };
+            }
+        }
         let mut query = world.query::<(Entity, &LocalTransform, Option<&WorldTransform>, Option<&ParentEntity>, Option<&SceneActive>)>();
-        let inputs: HashMap<_, _> = query.iter(world).map(|(entity, local, world, parent, active)| (entity, InputNode {
+        let inputs: FxHashMap<_, _> = query.iter(world).map(|(entity, local, world, parent, active)| (entity, InputNode {
             local: Mat4::from(local.to_affine()), world: world.map(WorldTransform::to_mat4),
             parent: parent.map(|link| link.0), active: active.is_none_or(|active| active.0),
         })).collect();
-        let mut children = HashMap::<Entity, Vec<Entity>>::new();
+        let mut children = FxHashMap::<Entity, Vec<Entity>>::default();
         let mut order = Vec::with_capacity(inputs.len());
         for (&entity, input) in &inputs {
             match input.parent {
@@ -68,7 +93,7 @@ impl RuntimeDisplayTransforms {
                 _ => order.push(entity),
             }
         }
-        let mut nodes = HashMap::<Entity, DisplayNode>::with_capacity(inputs.len());
+        let mut nodes = FxHashMap::<Entity, DisplayNode>::with_capacity_and_hasher(inputs.len(), Default::default());
         let mut index = 0;
         while let Some(&entity) = order.get(index) {
             let input = &inputs[&entity];

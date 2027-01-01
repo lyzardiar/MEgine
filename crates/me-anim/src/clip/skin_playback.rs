@@ -101,11 +101,12 @@ pub(super) struct SkinPlayback {
     head_pending: bool,
     state_speed: f32,
     had_modifiers: bool,
+    ssm_cache: Option<crate::controller::ResolvedGraphCache3D>,
 }
 
 impl Default for SkinPlayback {
     fn default() -> Self {
-        Self { clock: ClipClock::default(), playing: true, looping: None, standalone: None, controller_state: None, controller_state_idx: None, blend: None, head_pending: false, state_speed: 1.0, had_modifiers: false }
+        Self { clock: ClipClock::default(), playing: true, looping: None, standalone: None, controller_state: None, controller_state_idx: None, blend: None, head_pending: false, state_speed: 1.0, had_modifiers: false, ssm_cache: None }
     }
 }
 
@@ -147,8 +148,8 @@ impl AnimatorStateMachine {
         if controller.incompatible_3d_extension().is_some() { return; }
         if controller.state_index_cached(self.skin.controller_state_idx).is_none() {
             let entry_idx = controller.sub_state_machine_3d.as_ref().and_then(|ssm| {
-                let resolved = ssm.resolve(&controller.states, &controller.parameters);
-                resolved.issues.is_empty().then_some(resolved.entry).flatten()
+                let cache = ssm.resolve_cached(&mut self.skin.ssm_cache, &controller.states, &controller.parameters);
+                cache.resolved.issues.is_empty().then_some(cache.resolved.entry).flatten()
             });
             if let Some(idx) = entry_idx {
                 controller.current_state.clone_from(&controller.states[idx].name);
@@ -381,12 +382,17 @@ impl AnimatorStateMachine {
         let elapsed = self.skin.clock.cycles + exit_time;
         if interval.crossed_loop { exit_time = 1.0; }
         let transition: Option<(usize, String, f32)> = if let Some(ssm) = &controller.sub_state_machine_3d {
-            let resolved = ssm.resolve(&controller.states, &controller.parameters);
-            if resolved.issues.is_empty() {
-                ssm.match_edge(&resolved, &controller.states, &controller.current_state, &controller.parameters, |threshold| {
-                    let time = if threshold > 1.0 { elapsed } else { exit_time };
-                    !threshold.is_finite() || time < f64::from(threshold)
-                }).map(|(edge_idx, target_idx, dur, trigger_idx)| {
+            let cache = ssm.resolve_cached(&mut self.skin.ssm_cache, &controller.states, &controller.parameters);
+            if cache.resolved.issues.is_empty() {
+                let matched = self.skin.controller_state_idx
+                    .and_then(|cur_idx| cache.scope_of(cur_idx).map(|scope| (cur_idx, scope)))
+                    .and_then(|(cur_idx, scope)| {
+                        ssm.match_edge_with_scope(&cache.resolved, cur_idx, scope, &controller.parameters, |threshold| {
+                            let time = if threshold > 1.0 { elapsed } else { exit_time };
+                            !threshold.is_finite() || time < f64::from(threshold)
+                        })
+                    });
+                matched.map(|(edge_idx, target_idx, dur, trigger_idx)| {
                     if let Some(ti) = trigger_idx {
                         if let Some(consumed) = defer_triggers {
                             consumed.push(ti);

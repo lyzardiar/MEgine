@@ -103,12 +103,12 @@ pub(crate) struct VoiceSound {
 impl VoiceSound {
     pub fn into_render(self) -> RenderSound {
         let position = self.shared.position();
-        let fade_gain = self.gain_fade.lock().unwrap().gain;
+        let fade_gain = self.gain_fade.lock().unwrap_or_else(|e| e.into_inner()).gain;
         RenderSound {
             cursor: position.floor() as u64, fraction: position.fract(), source: self,
             previous: None, last: Frame::ZERO, state: PlaybackState::Playing,
             fade_left: 0, fade_total: 0, recovery: 64, failed: false,
-            params: None, param_frames: 0, target: (0.0, 0.0, 0.0), fade_gain, low_pass: None,
+            params: None, param_frames: 0, param_step: (0.0, 0.0, 0.0), target: (0.0, 0.0, 0.0), fade_gain, low_pass: None,
         }
     }
 }
@@ -126,6 +126,7 @@ pub(crate) struct RenderSound {
     failed: bool,
     params: Option<(f32, f32, f64)>,
     param_frames: usize,
+    param_step: (f32, f32, f64),
     target: (f32, f32, f64),
     fade_gain: f32,
     low_pass: Option<VoiceLowPass>,
@@ -180,11 +181,32 @@ impl RenderSound {
         let required = limited.max(lookahead);
         let (current, next, after_next, previous) = match &mut self.source.input {
             Input::Static(data) => {
-                let at = |ahead| {
-                    let (frame, _) = advance_cursor(self.cursor, ahead, self.source.total, self.source.region);
-                    data.frame_at_index(frame.min(self.source.total - 1) as usize).unwrap_or(Frame::ZERO)
-                };
-                (at(0), at(1), at(2), (limited != 0).then(|| at(limited - 1)))
+                let total = self.source.total;
+                if total == 0 { return Frame::ZERO; }
+                let max_idx = total - 1;
+                let span_limit = self.source.region.map_or(total, |[_, r_end]| r_end.min(total));
+                let no_wrap = self.cursor.saturating_add(limited.max(3) as u64) < span_limit;
+                if no_wrap {
+                    let c = self.cursor as usize;
+                    let current = data.frame_at_index(c).unwrap_or(Frame::ZERO);
+                    let (next, after_next) = if self.fraction == 0.0 {
+                        (current, current)
+                    } else {
+                        (
+                            data.frame_at_index(c + 1).unwrap_or(Frame::ZERO),
+                            data.frame_at_index(c + 2).unwrap_or(Frame::ZERO),
+                        )
+                    };
+                    let prev = (limited != 0).then(|| data.frame_at_index(c + limited - 1).unwrap_or(Frame::ZERO));
+                    (current, next, after_next, prev)
+                } else {
+                    let at = |ahead| {
+                        let (frame, _) = advance_cursor(self.cursor, ahead, total, self.source.region);
+                        data.frame_at_index(frame.min(max_idx) as usize).unwrap_or(Frame::ZERO)
+                    };
+                    let (next, after_next) = if self.fraction == 0.0 { (Frame::ZERO, Frame::ZERO) } else { (at(1), at(2)) };
+                    (at(0), next, after_next, (limited != 0).then(|| at(limited - 1)))
+                }
             }
             Input::Stream(reader) => {
                 let available = reader.available();
@@ -222,27 +244,46 @@ impl RenderSound {
 
 impl RenderSound {
     pub fn process(&mut self, out: &mut [Frame], dt: f64) {
+        if !dt.is_finite() || dt <= 0.0 {
+            out.fill(Frame::ZERO);
+            return;
+        }
+        if self.source.shared.finished.load(Relaxed) {
+            out.fill(Frame::ZERO);
+            return;
+        }
         let gain_fade = self.source.gain_fade.clone();
         // A control call can overlap this block. Keep the previous gain until the next block.
         let mut gain_fade = gain_fade.try_lock().ok();
         let shared = &self.source.shared;
         let target = (f32::from_bits(shared.gain.load(Relaxed)), f32::from_bits(shared.pan.load(Relaxed)), f64::from_bits(shared.pitch.load(Relaxed)));
+        let mut params = self.params.unwrap_or(self.source.initial);
         if self.target != target {
             self.target = target;
-            self.param_frames = (0.010 / dt).round().max(1.0) as usize;
+            let frames = (0.010 / dt).round().max(1.0) as usize;
+            self.param_frames = frames;
+            let inv = 1.0 / frames as f32;
+            let inv64 = 1.0 / frames as f64;
+            self.param_step = (
+                (target.0 - params.0) * inv,
+                (target.1 - params.1) * inv,
+                (target.2 - params.2) * inv64,
+            );
         }
         let cutoff = f32::from_bits(shared.occlusion_cutoff.load(Relaxed));
         if cutoff > 0.0 && self.low_pass.is_none() { self.low_pass = Some(VoiceLowPass::new(cutoff, dt, self.params.is_none())); }
         if let Some(low_pass) = &mut self.low_pass { low_pass.update(cutoff, dt); }
-        let mut params = self.params.unwrap_or(self.source.initial);
-        for out in out {
-            if self.source.shared.finished.load(Relaxed) { *out = Frame::ZERO; continue; }
+        let mut finished_at = None;
+        for (idx, sample_out) in out.iter_mut().enumerate() {
             if self.param_frames > 0 {
-                let remain = self.param_frames as f32;
-                params.0 += (target.0 - params.0) / remain;
-                params.1 += (target.1 - params.1) / remain;
-                params.2 += (target.2 - params.2) / f64::from(remain);
                 self.param_frames -= 1;
+                if self.param_frames == 0 {
+                    params = target;
+                } else {
+                    params.0 += self.param_step.0;
+                    params.1 += self.param_step.1;
+                    params.2 += self.param_step.2;
+                }
             }
             let (gain, pan, pitch) = params;
             let mut frame = self.render(dt, dt * f64::from(self.source.rate) * pitch);
@@ -258,10 +299,17 @@ impl RenderSound {
                     if self.fade_left == 0 { self.source.crossfade = None; }
                 }
                 self.last = frame;
-                *out = frame;
+                *sample_out = frame;
             } else {
-                *out = frame;
+                *sample_out = frame;
             }
+            if self.source.shared.finished.load(Relaxed) {
+                finished_at = Some(idx + 1);
+                break;
+            }
+        }
+        if let Some(rest) = finished_at {
+            out[rest..].fill(Frame::ZERO);
         }
         if self.low_pass.as_ref().is_some_and(VoiceLowPass::bypassed) { self.low_pass = None; }
         self.params = Some(params);
@@ -274,6 +322,9 @@ impl RenderSound {
 pub(crate) fn advance_cursor(cursor: u64, count: usize, total: u64, region: Option<[u64; 2]>) -> (u64, u64) {
     let next = cursor.saturating_add(count as u64);
     if let Some([start, end]) = region {
+        if end <= start {
+            return (start.min(total), 0);
+        }
         if next >= end {
             let width = end - start;
             return (start + (next - end) % width, 1 + (next - end) / width);

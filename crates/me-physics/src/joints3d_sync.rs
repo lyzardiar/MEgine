@@ -71,20 +71,52 @@ impl JointState3D {
                 .then_some((owner, binding.handle, break_force, break_torque))
         })
     }
+
+    pub(crate) fn remove_entities(&mut self, removed: &HashSet<Entity>, impulse_joint_set: &mut ImpulseJointSet) {
+        let stale: Vec<_> = self.entity_to_joints.iter()
+            .filter_map(|(&owner, binding)| (removed.contains(&owner.0) || removed.contains(&binding.joint.target)).then_some(owner))
+            .collect();
+        for owner in stale {
+            if let Some(binding) = self.entity_to_joints.remove(&owner) {
+                self.joint_to_owner.remove(&binding.handle);
+                if impulse_joint_set.get(binding.handle).is_some() {
+                    impulse_joint_set.remove(binding.handle, true);
+                }
+            }
+        }
+        self.diagnostics.retain(|(owner, _)| !removed.contains(&owner.0));
+        self.blocked_contacts.retain(|&(a, b)| !removed.contains(&a) && !removed.contains(&b));
+        self.reactions.retain(|owner, _| !removed.contains(&owner.0));
+        self.broken_joints.retain(|owner, target| !removed.contains(&owner.0) && !removed.contains(target));
+    }
+}
+
+macro_rules! joint_handle_getters_3d {
+    ($($method:ident => $kind:ident),* $(,)?) => {
+        $(pub fn $method(&self, entity: Entity) -> Option<ImpulseJointHandle> {
+            self.joint_handle((entity, JointKind3D::$kind))
+        })*
+    };
+}
+
+macro_rules! set_missing_connected_body_3d {
+    ($world:expr, $owner:expr, $missing:expr, $($kind:ident => $ty:ty),* $(,)?) => {
+        match $owner.1 {
+            $(JointKind3D::$kind => if let Some(mut j) = $world.get_mut::<$ty>($owner.0) { j.connected_body = $missing; })*
+        }
+    };
 }
 
 impl PhysicsWorld3D {
     pub fn joint_count(&self) -> usize { self.impulse_joint_set.len() }
 
-    pub fn fixed_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> { self.joint_handle((entity, JointKind3D::Fixed)) }
-
-    pub fn hinge_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> { self.joint_handle((entity, JointKind3D::Hinge)) }
-
-    pub fn distance_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> { self.joint_handle((entity, JointKind3D::Distance)) }
-
-    pub fn spring_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> { self.joint_handle((entity, JointKind3D::Spring)) }
-
-    pub fn prismatic_joint_handle(&self, entity: Entity) -> Option<ImpulseJointHandle> { self.joint_handle((entity, JointKind3D::Prismatic)) }
+    joint_handle_getters_3d! {
+        fixed_joint_handle => Fixed,
+        hinge_joint_handle => Hinge,
+        distance_joint_handle => Distance,
+        spring_joint_handle => Spring,
+        prismatic_joint_handle => Prismatic,
+    }
 
     pub fn joint_distance(&self, entity: Entity, kind: JointKind3D) -> Option<f32> {
         let joint = self.impulse_joint_set.get(self.joint_handle((entity, kind))?)?;
@@ -205,7 +237,7 @@ impl PhysicsWorld3D {
         let mut removed: Vec<_> = self.joints.entity_to_joints.keys().copied().filter(|owner| !retained.contains(owner)).collect();
         me_base::sort::sort_unstable_by_key(&mut removed, |&(entity, kind)| (order_key(&self.orders, entity), kind));
         for owner in removed {
-            let old = self.joints.entity_to_joints.remove(&owner).unwrap();
+            let Some(old) = self.joints.entity_to_joints.remove(&owner) else { continue; };
             self.joints.joint_to_owner.remove(&old.handle);
             if let Some(joint) = self.impulse_joint_set.remove(old.handle, true) {
                 self.wake_joint_bodies([joint.body1(), joint.body2()]);
@@ -219,14 +251,14 @@ impl PhysicsWorld3D {
         let mut joints: Vec<_> = self.impulse_joint_set.attached_joints(old)
             .map(|(_, _, handle, joint)| (handle, joint.body1(), joint.body2())).collect();
         me_base::sort::sort_unstable_by_key(&mut joints, |(handle, ..)| {
-            let (entity, kind) = self.joints.joint_to_owner[handle];
-            (order_key(&self.orders, entity), kind)
+            self.joints.joint_to_owner.get(handle).map_or(((u32::MAX, u64::MAX), JointKind3D::Fixed), |&(entity, kind)| (order_key(&self.orders, entity), kind))
         });
         for (handle, b, a) in joints {
             let b = if b == old { new } else { b };
             let a = if a == old { new } else { a };
-            self.impulse_joint_set.set_bodies(handle, b, a, true).expect("attached joint");
-            self.wake_joint_bodies([b, a]);
+            if self.impulse_joint_set.set_bodies(handle, b, a, true).is_some() {
+                self.wake_joint_bodies([b, a]);
+            }
         }
     }
 
@@ -239,18 +271,13 @@ impl PhysicsWorld3D {
             if let Some(binding) = self.joints.entity_to_joints.get_mut(&next.owner) {
                 let old = &binding.joint;
                 let input_changed = old.collide_connected != next.collide_connected
-                    || old.geometry.limits != next.geometry.limits
-                    || old.geometry.motor != next.geometry.motor
-                    || old.geometry.linear_limits != next.geometry.linear_limits
-                    || old.geometry.linear_motor != next.geometry.linear_motor
-                    || old.geometry.target_distance != next.geometry.target_distance
-                    || old.geometry.max_distance_only != next.geometry.max_distance_only
-                    || old.geometry.spring_params != next.geometry.spring_params
-                    || old.geometry.configurable != next.geometry.configurable
+                    || !old.geometry.settings_eq(&next.geometry)
                     || pose_changed(old.geometry.local_a, next.geometry.local_a)
                     || pose_changed(old.geometry.local_b, next.geometry.local_b);
                 if input_changed {
-                    self.impulse_joint_set.get_mut(binding.handle, true).expect("retained joint").data = joint_data(kind, &next);
+                    if let Some(joint) = self.impulse_joint_set.get_mut(binding.handle, true) {
+                        joint.data = joint_data(kind, &next);
+                    }
                 } else {
                     // Runtime gizmos report the exact frames the solver is using.
                     next.geometry.local_a = old.geometry.local_a;
@@ -309,14 +336,14 @@ fn resolve_joint(world: &mut World, owner: JointOwner3D, settings: &JointSetting
         RuntimeBodyBinding::Entity { entity, stable_id } => {
             if world.get_entity(entity).is_err() {
                 let missing = RuntimeBodyBinding::Missing(stable_id);
-                match owner.1 {
-                    JointKind3D::Fixed => world.get_mut::<FixedJoint3D>(owner.0).unwrap().connected_body = missing,
-                    JointKind3D::Hinge => world.get_mut::<HingeJoint3D>(owner.0).unwrap().connected_body = missing,
-                    JointKind3D::Distance => world.get_mut::<DistanceJoint3D>(owner.0).unwrap().connected_body = missing,
-                    JointKind3D::Spring => world.get_mut::<SpringJoint3D>(owner.0).unwrap().connected_body = missing,
-                    JointKind3D::Prismatic => world.get_mut::<PrismaticJoint3D>(owner.0).unwrap().connected_body = missing,
-                    JointKind3D::Configurable => world.get_mut::<ConfigurableJoint3D>(owner.0).unwrap().connected_body = missing,
-                }
+                set_missing_connected_body_3d!(world, owner, missing,
+                    Fixed => FixedJoint3D,
+                    Hinge => HingeJoint3D,
+                    Distance => DistanceJoint3D,
+                    Spring => SpringJoint3D,
+                    Prismatic => PrismaticJoint3D,
+                    Configurable => ConfigurableJoint3D,
+                );
                 if settings.enabled { warn(JointConnectedBodyMissing3D); }
                 return None;
             }

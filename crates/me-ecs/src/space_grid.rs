@@ -108,7 +108,9 @@ pub struct SpaceGrid2D<T> {
 impl<T> SpaceGrid2D<T> {
     pub fn new(cols: i32, rows: i32, cell_size: f32, origin: Vec2) -> Self {
         assert!(cols > 0 && rows > 0 && cell_size > 0.0);
-        let cell_count = (cols as usize) * (rows as usize);
+        let cell_count = (cols as usize)
+            .checked_mul(rows as usize)
+            .expect("SpaceGrid2D dimensions overflow");
         Self {
             cols,
             rows,

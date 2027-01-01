@@ -417,8 +417,8 @@ fn trigger_role_changes_on_existing_intersection_without_recreating_handle() {
     tick(&mut app);
     assert_eq!(physics(&app).collider_handles(first).next(), handle);
     assert_eq!(events(&app).triggers, [
-        TriggerEvent2D { kind: PhysicsEventKind::Enter, sensor: first, other: second },
         TriggerEvent2D { kind: PhysicsEventKind::Exit, sensor: second, other: first },
+        TriggerEvent2D { kind: PhysicsEventKind::Enter, sensor: first, other: second },
     ]);
 }
 

@@ -60,16 +60,45 @@ pub struct JointChannel<T> {
 }
 
 impl<T: Copy> JointChannel<T> {
+    #[inline]
     fn sample_with_interpolated(&self, time: f32, interpolate: impl FnOnce(T, T, f32) -> T) -> Option<(T, bool)> {
+        let mut hint = 0;
+        self.sample_with_interpolated_hint(time, &mut hint, interpolate)
+    }
+
+    #[inline]
+    fn sample_with_interpolated_hint(&self, time: f32, hint: &mut usize, interpolate: impl FnOnce(T, T, f32) -> T) -> Option<(T, bool)> {
         let first = self.keys.first()?;
         let last = self.keys.last()?;
-        if !time.is_finite() || time <= first.0 { return Some((first.1, false)); }
-        if time >= last.0 { return Some((last.1, false)); }
-        let index = key_at_or_before(&self.keys, |(t, _)| *t <= time);
+        if !time.is_finite() || time <= first.0 {
+            *hint = 0;
+            return Some((first.1, false));
+        }
+        if time >= last.0 {
+            *hint = self.keys.len() - 1;
+            return Some((last.1, false));
+        }
+        let index = if self.keys.len() == 2 {
+            0
+        } else if *hint + 1 < self.keys.len() && self.keys[*hint].0 <= time && time < self.keys[*hint + 1].0 {
+            *hint
+        } else if *hint + 2 < self.keys.len() && self.keys[*hint + 1].0 <= time && time < self.keys[*hint + 2].0 {
+            *hint + 1
+        } else {
+            key_at_or_before(&self.keys, |(t, _)| *t <= time)
+        };
+        *hint = index;
         let (t0, v0) = self.keys[index];
         if self.mode == CurveInterpMode::Stepped || time == t0 { return Some((v0, false)); }
         let (t1, v1) = self.keys[index + 1];
-        Some((interpolate(v0, v1, self.mode.remap_alpha((time - t0) / (t1 - t0))), true))
+        let span = t1 - t0;
+        if !span.is_finite() || span <= 1e-6 { return Some((v0, false)); }
+        Some((interpolate(v0, v1, self.mode.remap_alpha((time - t0) / span)), true))
+    }
+
+    /// Sample with an O(1) sequential key cursor hint for forward/backward playback.
+    pub fn sample_with_hint(&self, time: f32, hint: &mut usize, interpolate: impl FnOnce(T, T, f32) -> T) -> Option<T> {
+        self.sample_with_interpolated_hint(time, hint, interpolate).map(|(value, _)| value)
     }
 
     pub fn sample(&self, time: f32, interpolate: impl FnOnce(T, T, f32) -> T) -> Option<T> {

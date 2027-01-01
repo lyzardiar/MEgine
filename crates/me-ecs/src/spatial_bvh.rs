@@ -45,16 +45,38 @@ impl Aabb3 {
 
     #[inline]
     pub fn intersect_ray(&self, ray: &Ray3, max_t: f32) -> Option<f32> {
-        let inv = Vec3::new(
-            1.0 / ray.direction.x,
-            1.0 / ray.direction.y,
-            1.0 / ray.direction.z,
-        );
-        let t1 = (self.min - ray.origin) * inv;
-        let t2 = (self.max - ray.origin) * inv;
-        let tmin = t1.min(t2).max_element().max(0.0);
-        let tmax = t1.max(t2).min_element().min(max_t);
-        (tmax >= tmin).then_some(tmin)
+        let mut tmin = 0.0_f32;
+        let mut tmax = max_t;
+        if !(tmax >= tmin) {
+            return None;
+        }
+        for axis in 0..3 {
+            let dir = ray.direction[axis];
+            let orig = ray.origin[axis];
+            let bmin = self.min[axis];
+            let bmax = self.max[axis];
+            if dir == 0.0 {
+                if !(orig >= bmin && orig <= bmax) {
+                    return None;
+                }
+            } else {
+                let inv = 1.0 / dir;
+                let mut t0 = (bmin - orig) * inv;
+                let mut t1 = (bmax - orig) * inv;
+                if t0 > t1 {
+                    std::mem::swap(&mut t0, &mut t1);
+                }
+                if t0.is_nan() || t1.is_nan() {
+                    return None;
+                }
+                tmin = tmin.max(t0);
+                tmax = tmax.min(t1);
+                if !(tmax >= tmin) {
+                    return None;
+                }
+            }
+        }
+        Some(tmin)
     }
 }
 
@@ -98,14 +120,15 @@ impl Bvh3D {
         if self.items.is_empty() {
             return;
         }
-        self.nodes.reserve(self.items.len() * 2);
+        let count = u32::try_from(self.items.len()).expect("BVH item count exceeds u32::MAX");
+        self.nodes.reserve(self.items.len().saturating_mul(2));
         let root_bounds = self.compute_bounds(0, self.items.len());
         self.nodes.push(BvhNode {
             bounds: root_bounds,
             left_or_first: 0,
-            count: self.items.len() as u32,
+            count,
         });
-        self.subdivide(0);
+        self.subdivide(0, 0);
     }
 
     fn compute_bounds(&self, start: usize, count: usize) -> Aabb3 {
@@ -116,9 +139,10 @@ impl Bvh3D {
         b
     }
 
-    fn subdivide(&mut self, node_idx: usize) {
+    fn subdivide(&mut self, node_idx: usize, depth: usize) {
+        const MAX_DEPTH: usize = 48;
         let node = self.nodes[node_idx];
-        if node.count <= 4 {
+        if node.count <= 4 || depth >= MAX_DEPTH {
             return;
         }
         let extent = node.bounds.max - node.bounds.min;
@@ -148,26 +172,39 @@ impl Bvh3D {
             return;
         }
 
-        let left_idx = self.nodes.len() as u32;
+        let Ok(left_idx) = u32::try_from(self.nodes.len()) else {
+            return;
+        };
         let right_count = node.count as usize - left_count;
+        let (Ok(left_start_u32), Ok(left_count_u32), Ok(right_start_u32), Ok(right_count_u32)) = (
+            u32::try_from(start),
+            u32::try_from(left_count),
+            u32::try_from(i),
+            u32::try_from(right_count),
+        ) else {
+            return;
+        };
+        if left_idx.checked_add(1).is_none() {
+            return;
+        }
         let left_bounds = self.compute_bounds(start, left_count);
         let right_bounds = self.compute_bounds(i, right_count);
 
         self.nodes.push(BvhNode {
             bounds: left_bounds,
-            left_or_first: start as u32,
-            count: left_count as u32,
+            left_or_first: left_start_u32,
+            count: left_count_u32,
         });
         self.nodes.push(BvhNode {
             bounds: right_bounds,
-            left_or_first: i as u32,
-            count: right_count as u32,
+            left_or_first: right_start_u32,
+            count: right_count_u32,
         });
         self.nodes[node_idx].left_or_first = left_idx;
         self.nodes[node_idx].count = 0;
 
-        self.subdivide(left_idx as usize);
-        self.subdivide((left_idx + 1) as usize);
+        self.subdivide(left_idx as usize, depth + 1);
+        self.subdivide((left_idx + 1) as usize, depth + 1);
     }
 
     pub fn raycast_first(&self, ray: Ray3, max_distance: f32) -> Option<RayHit3> {
@@ -178,10 +215,17 @@ impl Bvh3D {
         let mut best_entity = None;
         let mut stack = [0usize; 64];
         let mut sp = 1usize;
+        let mut overflow = Vec::new();
 
-        while sp > 0 {
-            sp -= 1;
-            let node = &self.nodes[stack[sp]];
+        while let Some(node_idx) = overflow.pop().or_else(|| {
+            if sp > 0 {
+                sp -= 1;
+                Some(stack[sp])
+            } else {
+                None
+            }
+        }) {
+            let node = &self.nodes[node_idx];
             if node.bounds.intersect_ray(&ray, best_t).is_none() {
                 continue;
             }
@@ -193,10 +237,17 @@ impl Bvh3D {
                         best_entity = Some(item.entity);
                     }
                 }
-            } else if sp + 2 <= stack.len() {
-                stack[sp] = node.left_or_first as usize;
-                stack[sp + 1] = node.left_or_first as usize + 1;
-                sp += 2;
+            } else {
+                let left = node.left_or_first as usize;
+                let right = left + 1;
+                if sp + 2 <= stack.len() {
+                    stack[sp] = left;
+                    stack[sp + 1] = right;
+                    sp += 2;
+                } else {
+                    overflow.push(left);
+                    overflow.push(right);
+                }
             }
         }
 
@@ -213,9 +264,16 @@ impl Bvh3D {
         }
         let mut stack = [0usize; 64];
         let mut sp = 1usize;
-        while sp > 0 {
-            sp -= 1;
-            let node = &self.nodes[stack[sp]];
+        let mut overflow = Vec::new();
+        while let Some(node_idx) = overflow.pop().or_else(|| {
+            if sp > 0 {
+                sp -= 1;
+                Some(stack[sp])
+            } else {
+                None
+            }
+        }) {
+            let node = &self.nodes[node_idx];
             if !node.bounds.overlaps(&query) {
                 continue;
             }
@@ -226,10 +284,17 @@ impl Bvh3D {
                         out.push(item.entity);
                     }
                 }
-            } else if sp + 2 <= stack.len() {
-                stack[sp] = node.left_or_first as usize;
-                stack[sp + 1] = node.left_or_first as usize + 1;
-                sp += 2;
+            } else {
+                let left = node.left_or_first as usize;
+                let right = left + 1;
+                if sp + 2 <= stack.len() {
+                    stack[sp] = left;
+                    stack[sp + 1] = right;
+                    sp += 2;
+                } else {
+                    overflow.push(left);
+                    overflow.push(right);
+                }
             }
         }
     }

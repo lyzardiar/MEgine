@@ -379,7 +379,7 @@ impl AudioEngine {
         let same_binding = voice.route.binding.as_ref() == binding;
         let group = if same_binding && params.bus == voice.params.bus { voice.route.group }
             else { self.resolve_source_group(params.bus, binding) };
-        let voice = self.voices.get_mut(&id).unwrap();
+        let voice = match self.voices.get_mut(&id) { Some(voice) => voice, None => return Ok(()) };
         let total = voice.clip.frames();
         if params.region(total) != voice.params.region(total) {
             if !same_binding { voice.route.binding = binding.cloned(); }
@@ -400,7 +400,7 @@ impl AudioEngine {
     }
 
     fn rebind(&mut self, id: VoiceId, position: f64, params: VoiceParams, state: PlaybackState, crossfade: bool) -> Result<(), AudioError> {
-        let (old, telemetry) = self.remove_voice(id, false, false).unwrap();
+        let Some((old, telemetry)) = self.remove_voice(id, false, false) else { return Ok(()); };
         let mut restart = Restart { position, state, spatial: old.spatial, doppler: old.doppler, occlusion: old.occlusion, gain_fade: Some(old.gain_fade),
             loops: telemetry.loop_count, underruns: telemetry.underrun_count, crossfade: None };
         if crossfade && state == PlaybackState::Playing { restart.crossfade = Some(unpack(old.shared.last.load(Acquire))); }
@@ -476,11 +476,11 @@ impl AudioEngine {
         let mut ids: Vec<_> = self.voices.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {
-            let voice = &self.voices[&id];
+            let Some(voice) = self.voices.get(&id) else { continue; };
             let binding = voice.route.binding.clone();
             let bus = voice.params.bus;
             let group = self.resolve_source_group(bus, binding.as_ref());
-            let voice = self.voices.get_mut(&id).unwrap();
+            let Some(voice) = self.voices.get_mut(&id) else { continue; };
             let result = if same_graph { voice.route.attach(&mut self.mixer) } else { voice.restore_route(&mut self.mixer, group) };
             if let Err(error) = result {
                 self.stop(id, false);
@@ -574,6 +574,7 @@ fn effective_pitch(base: f64, doppler: Option<&Doppler>) -> f64 {
 
 fn normalize_position(frame: u64, total: u64, region: Option<[u64; 2]>) -> Option<u64> {
     if let Some([start, end]) = region {
+        if end <= start { return Some(start.min(total)); }
         return Some(if frame < end { frame } else { start + (frame - end) % (end - start) });
     }
     (frame < total).then_some(frame)

@@ -306,6 +306,11 @@ impl JointGeometry3D {
         })
     }
 
+    pub fn settings_eq(&self, other: &Self) -> bool {
+        (&self.limits, &self.motor, &self.linear_limits, &self.linear_motor, self.target_distance, self.max_distance_only, self.spring_params, &self.configurable)
+            == (&other.limits, &other.motor, &other.linear_limits, &other.linear_motor, other.target_distance, other.max_distance_only, other.spring_params, &other.configurable)
+    }
+
     pub fn gizmo(&self, auto: bool, a: Pose, b: Option<Pose>, active: bool) -> EffectiveJointGizmo3D {
         let world_a = a * self.local_a;
         let world_b = b.map(|b| b * self.local_b);

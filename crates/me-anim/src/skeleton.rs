@@ -33,7 +33,8 @@ impl From<JointPose2D> for JointPose {
     fn from(pose: JointPose2D) -> Self {
         let [x, y] = pose.translation;
         let [sx, sy] = pose.scale;
-        Self { translation: Vec3::new(x, y, 0.0), rotation: Quat::from_rotation_z(pose.rotation_deg.rem_euclid(360.0).to_radians()), scale: Vec3::new(sx, sy, 1.0) }
+        let angle_deg = if pose.rotation_deg.is_finite() { pose.rotation_deg.rem_euclid(360.0) } else { 0.0 };
+        Self { translation: Vec3::new(x, y, 0.0), rotation: Quat::from_rotation_z(angle_deg.to_radians()), scale: Vec3::new(sx, sy, 1.0) }
     }
 }
 

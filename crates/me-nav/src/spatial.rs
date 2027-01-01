@@ -27,14 +27,14 @@ impl NavSpatialGrid3D {
         let mut counts = vec![0u32; cell_count];
         for poly in polygons {
             for cell in grid.cell_ids(poly.aabb_min, poly.aabb_max) {
-                counts[cell] = counts[cell].checked_add(1).expect("spatial cell polygon count overflow");
+                counts[cell] = counts[cell].saturating_add(1);
             }
         }
         grid.cell_offsets.reserve_exact(cell_count + 1);
         grid.cell_offsets.push(0);
         let mut total = 0u32;
         for count in &mut counts {
-            let next = total.checked_add(*count).expect("spatial index entry count overflow");
+            let next = total.saturating_add(*count);
             *count = total;
             total = next;
             grid.cell_offsets.push(total);
@@ -42,8 +42,11 @@ impl NavSpatialGrid3D {
         let mut indices = vec![0; total as usize];
         for (id, poly) in polygons.iter().enumerate() {
             for cell in grid.cell_ids(poly.aabb_min, poly.aabb_max) {
-                indices[counts[cell] as usize] = id as u32;
-                counts[cell] += 1;
+                let idx = counts[cell] as usize;
+                if idx < indices.len() {
+                    indices[idx] = id as u32;
+                    counts[cell] = counts[cell].saturating_add(1);
+                }
             }
         }
         grid.poly_indices = indices;

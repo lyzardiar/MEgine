@@ -1,4 +1,4 @@
-use std::{cmp::Reverse, collections::BinaryHeap};
+use std::{cmp::Reverse, collections::{BinaryHeap, HashMap}};
 
 use me_base::Vec3;
 
@@ -67,32 +67,40 @@ impl Obstacles {
             let margin = (bounds.min.abs().max(bounds.max.abs()) * (4.0 * f32::EPSILON)).max(Vec3::splat(CORNER_CLEARANCE));
             Bounds { min: bounds.min - margin, max: bounds.max + margin }
         }).collect();
+        let mut poly_obs: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (obs_idx, &obstacle) in padded.iter().enumerate() {
+            mesh.bvh.visit_overlapping(obstacle, |poly_id| {
+                poly_obs.entry(poly_id).or_default().push(obs_idx);
+            });
+        }
         let mut graph = Corridor { nodes: Vec::new(), polygons: vec![Vec::new(); mesh.polygons().len()] };
         let start_id = graph.add(start.position, start.poly, None);
         let end_id = (same_island && mesh.allows_poly(end.poly, filter) && self.clear(end.position, end.position)).then(|| graph.add(end.position, end.poly, None));
+        let (mut vertices, mut clip_a, mut clip_b, mut cuts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (id, poly) in mesh.polygons().iter().enumerate().filter(|(id, poly)| poly.island_id == island && mesh.allows_poly(*id as u32, filter)) {
             let id = id as u32;
-            let bounds = Bounds { min: Vec3::from_array(poly.aabb_min), max: Vec3::from_array(poly.aabb_max) };
-            let nearby: Vec<_> = padded.iter().copied().filter(|&obstacle| bounds.overlaps(obstacle)).collect();
-            let vertices: Vec<_> = poly.vertex_indices.iter().map(|&index| mesh.vertex(index)).collect();
-            for &obstacle in &nearby {
-                for point in clip_polygon(vertices.clone(), obstacle) {
+            vertices.clear();
+            vertices.extend(poly.vertex_indices.iter().map(|&index| mesh.vertex(index)));
+            let nearby = poly_obs.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+            for &obs_idx in nearby {
+                clip_polygon_into(&vertices, padded[obs_idx], &mut clip_a, &mut clip_b);
+                for &point in &clip_a {
                     if self.clear(point, point) { graph.add(point, id, None); }
                 }
             }
             for (edge, other) in poly.neighbors.iter().enumerate() {
                 let Some(other) = other.filter(|&other| id < other && mesh.allows_poly(other, filter)) else { continue; };
-                let a = vertices[edge];
-                let b = vertices[(edge + 1) % vertices.len()];
-                let mut cuts = vec![0.0, 1.0];
+                let (a, b) = (vertices[edge], vertices[(edge + 1) % vertices.len()]);
+                cuts.clear();
+                cuts.extend([0.0, 1.0]);
                 if weighted {
                     let p = cross_xz_y(start.position, end.position, a);
                     let q = cross_xz_y(start.position, end.position, b);
                     let t = p / (p - q);
                     if (0.0..=1.0).contains(&t) { cuts.push(t); }
                 }
-                for &obstacle in &nearby {
-                    if let Some((lo, hi)) = segment_interval(obstacle, a, b) { cuts.extend([lo, hi]); }
+                for &obs_idx in nearby {
+                    if let Some((lo, hi)) = segment_interval(padded[obs_idx], a, b) { cuts.extend([lo, hi]); }
                 }
                 cuts.sort_unstable_by(f64::total_cmp);
                 cuts.dedup();
@@ -211,25 +219,26 @@ fn segment_interval(bounds: Bounds, from: Vec3, to: Vec3) -> Option<(f64, f64)> 
     Some((low, high))
 }
 
-fn clip_polygon(mut polygon: Vec<Vec3>, bounds: Bounds) -> Vec<Vec3> {
+fn clip_polygon_into(source: &[Vec3], bounds: Bounds, out: &mut Vec<Vec3>, scratch: &mut Vec<Vec3>) {
+    out.clear();
+    out.extend_from_slice(source);
     for axis in 0..3 {
         for (limit, sign) in [(bounds.min[axis], 1.0), (bounds.max[axis], -1.0)] {
-            let Some(&last) = polygon.last() else { return polygon; };
+            let Some(&last) = out.last() else { return; };
             let distance = |point: Vec3| f64::from(sign) * (f64::from(point[axis]) - f64::from(limit));
             let mut previous = last;
             let mut previous_distance = distance(previous);
-            let mut clipped = Vec::with_capacity(polygon.len() + 1);
-            for point in polygon {
+            scratch.clear();
+            for &point in out.iter() {
                 let current_distance = distance(point);
                 if (previous_distance >= 0.0) != (current_distance >= 0.0) {
-                    clipped.push(lerp(previous, point, previous_distance / (previous_distance - current_distance)));
+                    scratch.push(lerp(previous, point, previous_distance / (previous_distance - current_distance)));
                 }
-                if current_distance >= 0.0 { clipped.push(point); }
+                if current_distance >= 0.0 { scratch.push(point); }
                 previous = point;
                 previous_distance = current_distance;
             }
-            polygon = clipped;
+            std::mem::swap(out, scratch);
         }
     }
-    polygon
 }

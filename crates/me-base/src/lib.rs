@@ -13,6 +13,7 @@ pub mod drag_drop;
 pub mod canvas_layout_probe;
 mod follow_transition;
 pub mod font_ref;
+pub mod hash;
 pub mod id;
 pub mod image_fill;
 mod joint_pose_2d;
@@ -39,6 +40,7 @@ pub use font_ref::{FontAssetRef, FontFaceKey, MAX_FALLBACK_FONTS};
 pub use glam::{
     Affine3A, EulerRot, IVec2, IVec3, Mat2, Mat3, Mat4, Quat, UVec2, UVec3, Vec2, Vec3, Vec3A, Vec4,
 };
+pub use hash::{FxHashMap, FxHashSet, FxHasher};
 pub use id::{AssetGuid, FlatSlotPool, Handle, TypeUuid};
 pub use image_fill::{ImageFillConfig, ImageFillGeometry, ImageFillMethod, UnitPolygon, UnitPolygonList, normalize_fill_amount};
 pub use joint_pose_2d::JointPose2D;

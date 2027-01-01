@@ -51,7 +51,7 @@ pub struct InvalidParticleFixedStep3D(pub f64);
 
 impl fmt::Display for InvalidParticleFixedStep3D {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "particle fixed step must be in [0.0001, 0.25] seconds, got {}", self.0)
+        crate::fixed_step::fmt_invalid_fixed_step(f, self.0)
     }
 }
 
@@ -144,7 +144,7 @@ impl ParticleSimulation3D {
     pub fn new_preview(fixed_dt: f64) -> Result<Self, InvalidParticleFixedStep3D> { Self::with_capacity(fixed_dt, MAX_PARTICLES_PER_PREVIEW_3D) }
 
     pub fn with_capacity(fixed_dt: f64, capacity: usize) -> Result<Self, InvalidParticleFixedStep3D> {
-        if !(0.0001..=0.25).contains(&fixed_dt) { return Err(InvalidParticleFixedStep3D(fixed_dt)); }
+        if !crate::fixed_step::is_valid_fixed_step(fixed_dt) { return Err(InvalidParticleFixedStep3D(fixed_dt)); }
         Ok(Self { fixed_dt, fixed_step: 0, capacity: capacity.min(MAX_PARTICLES_PER_SESSION_3D), emitters: HashMap::new(), order: Vec::new(), sync_generation: 0 })
     }
 

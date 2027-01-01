@@ -20,6 +20,24 @@ const MAX_REASON_BYTES: usize = 256;
 const CHECKSUM_TAG_BYTES: usize = 4;
 pub const PACKET_HEADER_BYTES: usize = NET_PROTOCOL_MAGIC.len() + CHECKSUM_TAG_BYTES;
 
+/// Wrapping RFC-1982 comparison: returns `true` if `a` is strictly ahead of `b`.
+#[inline]
+pub(crate) fn seq_gt(a: u32, b: u32) -> bool {
+    a != b && a.wrapping_sub(b) < (1u32 << 31)
+}
+
+/// Wrapping RFC-1982 comparison: returns `true` if `a` is behind or equal to `b`.
+#[inline]
+pub(crate) fn seq_le(a: u32, b: u32) -> bool {
+    !seq_gt(a, b)
+}
+
+/// Wrapping RFC-1982 maximum of two sequence or tick counters.
+#[inline]
+pub(crate) fn seq_max(a: u32, b: u32) -> u32 {
+    if seq_gt(a, b) { a } else { b }
+}
+
 /// Logical peer identifier assigned by the authoritative server.
 #[derive(
     Clone,
@@ -305,24 +323,39 @@ pub enum NetError {
     ReliableQueueFull { peer_id: NetPeerId },
 }
 
+thread_local! {
+    static ENCODE_SCRATCH: std::cell::RefCell<Vec<u8>> =
+        std::cell::RefCell::new(Vec::with_capacity(MAX_PACKET_BYTES));
+}
+
 /// Serializes a packet using `rkyv` with an 8-byte magic header and 4-byte BLAKE3 tag.
 pub fn encode_packet(packet: &NetPacket) -> Result<Vec<u8>, NetError> {
     validate_packet(packet)?;
-    let payload = rkyv::to_bytes::<RkyvError>(packet)
-        .map_err(|err| NetError::Codec(err.to_string()))?;
-    let total_len = PACKET_HEADER_BYTES + payload.len();
-    if total_len > MAX_PACKET_BYTES {
-        return Err(NetError::PacketTooLarge {
-            len: total_len,
-            max: MAX_PACKET_BYTES,
-        });
-    }
-    let tag = blake3::hash(&payload);
-    let mut out = Vec::with_capacity(total_len);
-    out.extend_from_slice(&NET_PROTOCOL_MAGIC);
-    out.extend_from_slice(&tag.as_bytes()[..CHECKSUM_TAG_BYTES]);
-    out.extend_from_slice(&payload);
-    Ok(out)
+    ENCODE_SCRATCH.with(|cell| {
+        let mut scratch = std::mem::take(&mut *cell.borrow_mut());
+        scratch.clear();
+        if scratch.capacity() < MAX_PACKET_BYTES {
+            scratch.reserve(MAX_PACKET_BYTES - scratch.capacity());
+        }
+        let filled = rkyv::api::high::to_bytes_in::<_, RkyvError>(packet, scratch)
+            .map_err(|err| NetError::Codec(err.to_string()))?;
+        let total_len = PACKET_HEADER_BYTES + filled.len();
+        let result = if total_len > MAX_PACKET_BYTES {
+            Err(NetError::PacketTooLarge {
+                len: total_len,
+                max: MAX_PACKET_BYTES,
+            })
+        } else {
+            let tag = blake3::hash(&filled);
+            let mut out = Vec::with_capacity(total_len);
+            out.extend_from_slice(&NET_PROTOCOL_MAGIC);
+            out.extend_from_slice(&tag.as_bytes()[..CHECKSUM_TAG_BYTES]);
+            out.extend_from_slice(&filled);
+            Ok(out)
+        };
+        *cell.borrow_mut() = filled;
+        result
+    })
 }
 
 /// Validates framing, magic, BLAKE3 checksum, `bytecheck` layout, bounds, and finite floats.

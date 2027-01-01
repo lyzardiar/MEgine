@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::protocol::{ClientInputFrame, NetId, NetTransformSample, ReplicatedEntityState};
+use crate::protocol::{ClientInputFrame, NetId, NetTransformSample, ReplicatedEntityState, seq_gt, seq_le};
 
 pub const DEFAULT_PREDICTION_CAPACITY: usize = 64;
 pub const DEFAULT_SNAPSHOT_HISTORY: usize = 32;
@@ -110,7 +110,7 @@ impl PredictionBuffer {
     ) -> ReconciliationOutcome {
         let mut matched_predicted = None;
         while let Some(front) = self.entries.front() {
-            if front.input.input_seq <= last_processed_input {
+            if seq_le(front.input.input_seq, last_processed_input) {
                 let entry = self.entries.pop_front().expect("checked front");
                 if entry.input.input_seq == last_processed_input {
                     matched_predicted = Some(entry.predicted_position);
@@ -215,7 +215,7 @@ impl SnapshotInterpolator {
         let insert_at = self
             .snapshots
             .iter()
-            .position(|existing| existing.server_tick > server_tick);
+            .position(|existing| seq_gt(existing.server_tick, server_tick));
         match insert_at {
             Some(idx) => self.snapshots.insert(idx, snap),
             None => self.snapshots.push_back(snap),

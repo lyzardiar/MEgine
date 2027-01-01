@@ -17,6 +17,7 @@ pub const MAX_PERCEIVED_RECORDS: usize = 32;
 /// Configuration describing an AI agent's visual, auditory, and memory sensors.
 #[derive(
     Clone,
+    Copy,
     Debug,
     PartialEq,
     Serialize,
@@ -215,7 +216,7 @@ pub fn step_perception<F>(
 ) where
     F: FnMut([f32; 3], [f32; 3], u64) -> bool,
 {
-    let mut cfg = config.clone();
+    let mut cfg = *config;
     cfg.sanitize();
     let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
     let now = if elapsed_time.is_finite() { elapsed_time } else { 0.0 };
@@ -231,6 +232,9 @@ pub fn step_perception<F>(
     ];
     let fwd = normalize_vec3(observer_forward);
     let cos_half_angle = cfg.vision_half_angle_deg.to_radians().cos();
+    let peripheral_range_sq = cfg.peripheral_range * cfg.peripheral_range;
+    let hearing_range_sq = cfg.hearing_range * cfg.hearing_range;
+    let mut heard_this_step = false;
 
     for rec in &mut state.records {
         rec.currently_visible = false;
@@ -239,22 +243,33 @@ pub fn step_perception<F>(
 
     for candidate in candidates {
         if (observer_entity_id != 0 && candidate.entity_id == observer_entity_id)
-            || !all_finite(candidate.position)
             || !team_matches(cfg.detect_teams_mask, candidate.team_id)
         {
             continue;
         }
-        let dist = distance_3d(observer_pos, candidate.position);
+        let check_vision = cfg.vision_enabled
+            && candidate.visible
+            && candidate.visibility_multiplier.is_finite()
+            && candidate.visibility_multiplier > 0.0;
+        let check_hearing = cfg.hearing_enabled
+            && candidate.ambient_noise_radius.is_finite()
+            && candidate.ambient_noise_loudness.is_finite()
+            && candidate.ambient_noise_radius > 0.0
+            && candidate.ambient_noise_loudness > 0.0;
+        if (!check_vision && !check_hearing) || !all_finite(candidate.position) {
+            continue;
+        }
+        let diff = sub_vec3(candidate.position, observer_pos);
+        let dist_sq = dot_vec3(diff, diff);
 
-        if cfg.vision_enabled && candidate.visible && candidate.visibility_multiplier.is_finite() && candidate.visibility_multiplier > 0.0 {
+        if check_vision {
             let eff_range = cfg.vision_range * candidate.visibility_multiplier;
-            let in_peripheral = dist <= cfg.peripheral_range;
-            let in_cone = if dist <= eff_range {
-                if dist <= 1e-4 {
+            let in_peripheral = dist_sq <= peripheral_range_sq;
+            let in_cone = if !in_peripheral && dist_sq <= eff_range * eff_range {
+                if dist_sq <= 1e-8 {
                     true
                 } else if let Some(fwd) = fwd {
-                    let dir = normalize_vec3(sub_vec3(candidate.position, observer_pos));
-                    dir.is_some_and(|d| dot_vec3(fwd, d) >= cos_half_angle)
+                    dot_vec3(fwd, diff) >= cos_half_angle * dist_sq.sqrt()
                 } else {
                     false
                 }
@@ -275,17 +290,13 @@ pub fn step_perception<F>(
             }
         }
 
-        if cfg.hearing_enabled
-            && candidate.ambient_noise_radius.is_finite()
-            && candidate.ambient_noise_loudness.is_finite()
-            && candidate.ambient_noise_radius > 0.0
-            && candidate.ambient_noise_loudness > 0.0
-        {
-            evaluate_noise(
-                observer_pos,
+        if check_hearing {
+            heard_this_step |= evaluate_noise_sq(
                 &cfg,
+                hearing_range_sq,
                 candidate.entity_id,
                 candidate.position,
+                dist_sq,
                 candidate.ambient_noise_radius,
                 candidate.ambient_noise_loudness,
                 now,
@@ -297,18 +308,23 @@ pub fn step_perception<F>(
     if cfg.hearing_enabled {
         for noise in noises {
             if (observer_entity_id != 0 && noise.source_entity_id == observer_entity_id)
-                || !all_finite(noise.position)
+                || !team_matches(cfg.detect_teams_mask, noise.team_id)
                 || !noise.radius.is_finite()
                 || !noise.loudness.is_finite()
-                || !team_matches(cfg.detect_teams_mask, noise.team_id)
+                || noise.radius <= 0.0
+                || noise.loudness <= 0.0
+                || !all_finite(noise.position)
             {
                 continue;
             }
-            evaluate_noise(
-                observer_pos,
+            let diff = sub_vec3(noise.position, observer_pos);
+            let dist_sq = dot_vec3(diff, diff);
+            heard_this_step |= evaluate_noise_sq(
                 &cfg,
+                hearing_range_sq,
                 noise.source_entity_id,
                 noise.position,
+                dist_sq,
                 noise.radius,
                 noise.loudness,
                 now,
@@ -328,6 +344,15 @@ pub fn step_perception<F>(
             || rec.currently_heard
             || (now - rec.last_seen_time <= cfg.memory_duration_secs && rec.awareness > 0.0)
     });
+
+    if !heard_this_step
+        && !state
+            .records
+            .iter()
+            .any(|r| r.currently_heard || r.stimulus_kind == StimulusKind::Auditory)
+    {
+        state.last_noise_pos = None;
+    }
 
     state.records.sort_by(|a, b| {
         b.currently_visible
@@ -364,26 +389,24 @@ pub fn sync_perception_to_blackboard(state: &AiPerceptionState, bb: &mut Blackbo
 }
 
 #[allow(clippy::too_many_arguments)]
-fn evaluate_noise(
-    observer_pos: [f32; 3],
+fn evaluate_noise_sq(
     cfg: &AiSenseConfig,
+    hearing_range_sq: f32,
     source_entity_id: u64,
     position: [f32; 3],
+    dist_sq: f32,
     radius: f32,
     loudness: f32,
     now: f32,
     state: &mut AiPerceptionState,
-) {
-    if radius <= 0.0 || loudness <= 0.0 {
-        return;
+) -> bool {
+    if radius <= 0.0 || loudness <= 0.0 || dist_sq > hearing_range_sq || dist_sq > radius * radius {
+        return false;
     }
-    let dist = distance_3d(observer_pos, position);
-    if dist > cfg.hearing_range || dist > radius {
-        return;
-    }
+    let dist = dist_sq.sqrt();
     let strength = loudness * (1.0 - dist / radius);
     if strength < cfg.hearing_threshold {
-        return;
+        return false;
     }
 
     state.last_noise_pos = Some(position);
@@ -397,6 +420,7 @@ fn evaluate_noise(
             rec.stimulus_kind = StimulusKind::Auditory;
         }
     }
+    true
 }
 
 fn get_or_insert_record<'a>(
@@ -435,11 +459,6 @@ fn sub_vec3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 
 fn dot_vec3(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn distance_3d(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let d = sub_vec3(a, b);
-    dot_vec3(d, d).sqrt()
 }
 
 fn normalize_vec3(v: [f32; 3]) -> Option<[f32; 3]> {

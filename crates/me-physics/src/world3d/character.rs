@@ -8,6 +8,13 @@ pub(super) struct Characters3D {
     movements: HashMap<Entity, CharacterMovement3D>,
 }
 
+impl Characters3D {
+    pub(super) fn remove_entities(&mut self, removed: &HashSet<Entity>) {
+        self.pending.retain(|entity, _| !removed.contains(entity));
+        self.movements.retain(|entity, _| !removed.contains(entity));
+    }
+}
+
 impl PhysicsWorld3D {
     /// The most recent fixed-step result for an active controller.
     pub fn character_movement(&self, entity: Entity) -> Option<CharacterMovement3D> {

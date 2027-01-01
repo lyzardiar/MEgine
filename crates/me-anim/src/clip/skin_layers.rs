@@ -30,6 +30,7 @@ pub(crate) struct AnimatorLayerRuntime3D {
     head_pending: bool,
     weight_override: Option<f32>,
     active_transition: Option<(usize, f32)>,
+    ssm_cache: Option<crate::controller::ResolvedGraphCache3D>,
 }
 
 impl AnimatorLayerRuntime3D {
@@ -85,8 +86,8 @@ impl AnimatorLayerRuntime3D {
         self.bound_name.clone_from(&layer.name);
         if self.state_index_cached(layer).is_none() {
             let entry_name = layer.sub_state_machine_3d.as_ref().and_then(|ssm| {
-                let resolved = ssm.resolve(&layer.states, parameters);
-                resolved.issues.is_empty().then_some(resolved.entry).flatten().map(|idx| layer.states[idx].name.as_str())
+                let cache = ssm.resolve_cached(&mut self.ssm_cache, &layer.states, parameters);
+                cache.resolved.issues.is_empty().then_some(cache.resolved.entry).flatten().map(|idx| layer.states[idx].name.as_str())
             });
             if let Some(name) = entry_name {
                 self.current_state = name.to_owned();
@@ -195,12 +196,17 @@ impl AnimatorLayerRuntime3D {
         let elapsed = self.clock.cycles + exit_time;
         if interval.crossed_loop { exit_time = 1.0; }
         let transition: Option<(usize, String, f32)> = if let Some(ssm) = &layer.sub_state_machine_3d {
-            let resolved = ssm.resolve(&layer.states, parameters);
-            if resolved.issues.is_empty() {
-                ssm.match_edge(&resolved, &layer.states, &self.current_state, parameters, |threshold| {
-                    let time = if threshold > 1.0 { elapsed } else { exit_time };
-                    !threshold.is_finite() || time < f64::from(threshold)
-                }).map(|(edge_idx, target_idx, dur, trigger_idx)| {
+            let cache = ssm.resolve_cached(&mut self.ssm_cache, &layer.states, parameters);
+            if cache.resolved.issues.is_empty() {
+                let matched = self.state_idx
+                    .and_then(|cur_idx| cache.scope_of(cur_idx).map(|scope| (cur_idx, scope)))
+                    .and_then(|(cur_idx, scope)| {
+                        ssm.match_edge_with_scope(&cache.resolved, cur_idx, scope, parameters, |threshold| {
+                            let time = if threshold > 1.0 { elapsed } else { exit_time };
+                            !threshold.is_finite() || time < f64::from(threshold)
+                        })
+                    });
+                matched.map(|(edge_idx, target_idx, dur, trigger_idx)| {
                     if let Some(idx) = trigger_idx { consumed_triggers.push(idx); }
                     (edge_idx, layer.states[target_idx].name.clone(), dur)
                 })

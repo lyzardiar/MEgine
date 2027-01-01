@@ -167,7 +167,9 @@ impl PhysicsWorld2D {
                     }
                     if body_enabled_changed { self.sync_contact_hooks(handle); }
                 }
-                if let crate::colliders2d::Geometry::Edge(edge) = &spec.geometry {
+                if let crate::colliders2d::Geometry::Edge(edge) = &spec.geometry
+                    && !matches!(&binding.spec.geometry, crate::colliders2d::Geometry::Edge(prev) if Arc::ptr_eq(prev, edge))
+                {
                     self.edge_colliders.insert(handle, Arc::clone(edge));
                     binding.spec.geometry = spec.geometry;
                     mass_dirty = true;

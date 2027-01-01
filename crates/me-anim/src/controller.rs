@@ -359,12 +359,14 @@ impl AnimatorController {
 
     fn evaluate_at(&mut self, phase: f64, elapsed: f64) -> Option<(String, f32)> {
         let (idx, next, dur) = if let Some(ssm) = &self.sub_state_machine_3d {
-            let resolved = ssm.resolve(&self.states, &self.parameters);
-            if !resolved.issues.is_empty() { return None; }
-            let (edge_idx, target_idx, dur, trigger_idx) = ssm.match_edge(&resolved, &self.states, &self.current_state, &self.parameters, |threshold| {
-                let time = if threshold > 1.0 { elapsed } else { phase };
-                !threshold.is_finite() || time < f64::from(threshold)
-            })?;
+            let matched = ssm.with_resolved_cached(&self.states, &self.parameters, |cache| {
+                if !cache.resolved.issues.is_empty() { return None; }
+                ssm.match_edge(&cache.resolved, &self.states, &self.current_state, &self.parameters, |threshold| {
+                    let time = if threshold > 1.0 { elapsed } else { phase };
+                    !threshold.is_finite() || time < f64::from(threshold)
+                })
+            });
+            let (edge_idx, target_idx, dur, trigger_idx) = matched?;
             if let Some(ti) = trigger_idx { self.parameters[ti].value = AnimatorParamValue::Trigger(false); }
             (edge_idx, self.states[target_idx].name.clone(), dur)
         } else {
@@ -410,8 +412,9 @@ impl AnimatorController {
         if self.incompatible_3d_extension().is_some() || !dt.is_finite() || dt < 0.0 { return None; }
         if self.current_state.is_empty() || !self.states.iter().any(|s| s.name == self.current_state) {
             let entry = self.sub_state_machine_3d.as_ref().and_then(|ssm| {
-                let resolved = ssm.resolve(&self.states, &self.parameters);
-                resolved.issues.is_empty().then_some(resolved.entry).flatten()
+                ssm.with_resolved_cached(&self.states, &self.parameters, |cache| {
+                    cache.resolved.issues.is_empty().then_some(cache.resolved.entry).flatten()
+                })
             });
             if let Some(idx) = entry {
                 self.current_state.clone_from(&self.states[idx].name);

@@ -89,7 +89,7 @@ fn tracks<B: Backend>(
     let (ordered, send_delays) = crate::mixer_sends::build_track_order(asset, slots);
     for id in ordered.into_iter().filter(|id| *id != MixerGroupId::MASTER) {
         let slot = slots[&id];
-        let parent = asset.groups[slot].output.unwrap();
+        let Some(parent) = asset.groups[slot].output else { continue; };
         let children = asset.groups.iter().filter(|group| group.output == Some(id)).count();
         let low_pass = asset.groups[slot].low_pass.map(|target| (target, commands[slot].low_pass.map_or(0, |(serial, _)| serial)));
         let reverb = asset.groups[slot].reverb.map(|target| (target, commands[slot].reverb.map_or(0, |(serial, _)| serial)));
@@ -106,7 +106,13 @@ fn tracks<B: Backend>(
                 duck_source: asset.groups[slot].processing.ducking.map(|duck| slots[&duck.source]),
                 sends,
             });
-        let track = if parent == MixerGroupId::MASTER { manager.add_sub_track(builder) } else { tracks.get_mut(&parent).unwrap().add_sub_track(builder) };
+        let track = if parent == MixerGroupId::MASTER {
+            manager.add_sub_track(builder)
+        } else if let Some(parent_track) = tracks.get_mut(&parent) {
+            parent_track.add_sub_track(builder)
+        } else {
+            continue;
+        };
         tracks.insert(id, track.expect("validated mixer track capacity"));
     }
     // Master-direct scene voices sum after the built-in buses, as in the
@@ -120,7 +126,7 @@ fn tracks<B: Backend>(
 impl Mixer {
     pub fn new(status: AudioDeviceStatus, asset: AudioMixerAsset, editor_mute: bool, resume: Option<&Self>) -> Result<Self, String> {
         let slots: BTreeMap<_, _> = asset.groups.iter().enumerate().map(|(index, group)| (group.id, index)).collect();
-        let snapshot = resume.map_or_else(|| asset.snapshots.iter().position(|snapshot| snapshot.id == asset.default_snapshot).unwrap(), |old| old.snapshot);
+        let snapshot = resume.map_or_else(|| asset.snapshots.iter().position(|snapshot| snapshot.id == asset.default_snapshot).unwrap_or(0), |old| old.snapshot);
         let states = snapshot_states(&asset, snapshot);
         let render_gate = Arc::new(RenderGate::default());
         let render = resume.map_or_else(|| RenderMix::new(&states, &asset), |old| old.render.clone());
@@ -133,7 +139,8 @@ impl Mixer {
             let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render_gate, &render, &control, &commands);
             (scene, tracks, Output::Hardware(manager))
         } else {
-            let mut manager = Box::new(AudioManager::<HeadlessAudioBackend>::new(settings((), effect)).unwrap());
+            let Ok(manager) = AudioManager::<HeadlessAudioBackend>::new(settings((), effect));
+            let mut manager = Box::new(manager);
             let (scene, tracks) = tracks(&mut manager, &asset, &slots, &render_gate, &render, &control, &commands);
             (scene, tracks, Output::Headless(manager))
         };
@@ -279,7 +286,11 @@ impl Mixer {
 
     pub fn author_states(&self) -> [BusState; MAX_MIXER_GROUPS] {
         let mut states = [BusState::default(); MAX_MIXER_GROUPS];
-        for (&id, &slot) in &self.slots { states[slot] = self.group_target(id).unwrap(); }
+        for (&id, &slot) in &self.slots {
+            if let Some(state) = self.group_target(id) {
+                states[slot] = state;
+            }
+        }
         states
     }
 

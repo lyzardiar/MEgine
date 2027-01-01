@@ -7,6 +7,7 @@ pub use collision::{DEFAULT_MAX_COLLISION_QUERIES_PER_STEP_2D, NoopParticleColli
 pub mod flipbook;
 mod sampling;
 mod emission;
+mod fixed_step;
 mod limit_velocity;
 mod noise;
 mod simulation;

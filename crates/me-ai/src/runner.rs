@@ -79,6 +79,8 @@ pub struct BtRunnerState {
     pub(super) nodes: Vec<NodeRuntime>,
     last_statuses: Vec<Option<NodeStatus>>,
     pub(super) prev_statuses: Vec<Option<NodeStatus>>,
+    pub(super) visiting_marks: Vec<u32>,
+    visit_epoch: u32,
     rng_state: u64,
 }
 
@@ -94,6 +96,8 @@ impl BtRunnerState {
             nodes: Vec::new(),
             last_statuses: Vec::new(),
             prev_statuses: Vec::new(),
+            visiting_marks: Vec::new(),
+            visit_epoch: 0,
             rng_state: DEFAULT_RNG_SEED,
         }
     }
@@ -101,10 +105,8 @@ impl BtRunnerState {
     /// Create a runner state with an explicit deterministic PRNG seed.
     pub fn with_seed(seed: u64) -> Self {
         Self {
-            nodes: Vec::new(),
-            last_statuses: Vec::new(),
-            prev_statuses: Vec::new(),
             rng_state: if seed == 0 { DEFAULT_RNG_SEED } else { seed },
+            ..Self::new()
         }
     }
 
@@ -113,6 +115,8 @@ impl BtRunnerState {
         self.nodes.clear();
         self.last_statuses.clear();
         self.prev_statuses.clear();
+        self.visiting_marks.clear();
+        self.visit_epoch = 0;
     }
 
     /// Return the last tick status recorded for node index `idx` (for Editor debugging).
@@ -130,7 +134,17 @@ impl BtRunnerState {
             self.nodes.resize_with(len, NodeRuntime::default);
             self.last_statuses.resize(len, None);
             self.prev_statuses.resize(len, None);
+            self.visiting_marks.resize(len, 0);
         }
+    }
+
+    fn next_epoch(&mut self) -> u32 {
+        self.visit_epoch = self.visit_epoch.wrapping_add(1);
+        if self.visit_epoch == 0 {
+            self.visiting_marks.fill(0);
+            self.visit_epoch = 1;
+        }
+        self.visit_epoch
     }
 
     pub(super) fn next_u64(&mut self) -> u64 {
@@ -162,6 +176,18 @@ impl BtRunnerState {
     }
 }
 
+/// Shared mutable per-tick context passed through Behavior Tree evaluation.
+pub(super) struct BtContext<'a> {
+    pub(super) state: &'a mut BtRunnerState,
+    pub(super) bb: &'a mut Blackboard,
+    pub(super) input: &'a BtTickInput,
+    pub(super) dt: f32,
+    pub(super) elapsed: f32,
+    pub(super) epoch: u32,
+    pub(super) steps: usize,
+    pub(super) commands: Vec<BtCommand>,
+}
+
 /// Stateless Behavior Tree tick evaluator.
 pub struct BtRunner;
 
@@ -175,17 +201,17 @@ impl BtRunner {
         blackboard: &mut Blackboard,
         input: &BtTickInput,
     ) -> BtTickOutput {
-        let mut commands = Vec::new();
         if asset.nodes.is_empty() || (asset.root as usize) >= asset.nodes.len() {
             return BtTickOutput {
                 status: NodeStatus::Failure,
-                commands,
+                commands: Vec::new(),
             };
         }
 
         state.ensure_len(asset.nodes.len());
         std::mem::swap(&mut state.prev_statuses, &mut state.last_statuses);
         state.last_statuses.fill(None);
+        let epoch = state.next_epoch();
 
         let dt = if input.dt.is_finite() && input.dt > 0.0 {
             input.dt
@@ -198,116 +224,95 @@ impl BtRunner {
             0.0
         };
 
-        let mut visiting = vec![false; asset.nodes.len()];
-        let mut steps = 0usize;
-        let status = eval_node(
-            asset,
-            asset.root as usize,
+        let mut ctx = BtContext {
             state,
-            blackboard,
+            bb: blackboard,
             input,
             dt,
             elapsed,
-            0,
-            &mut visiting,
-            &mut steps,
-            &mut commands,
-        );
+            epoch,
+            steps: 0,
+            commands: Vec::new(),
+        };
+        let status = eval_node(asset, &mut ctx, asset.root as usize, 0);
 
-        BtTickOutput { status, commands }
+        BtTickOutput {
+            status,
+            commands: ctx.commands,
+        }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn eval_node(
     asset: &BehaviorTreeAsset,
+    ctx: &mut BtContext<'_>,
     idx: usize,
-    state: &mut BtRunnerState,
-    bb: &mut Blackboard,
-    input: &BtTickInput,
-    dt: f32,
-    elapsed: f32,
     depth: usize,
-    visiting: &mut [bool],
-    steps: &mut usize,
-    commands: &mut Vec<BtCommand>,
 ) -> NodeStatus {
-    if depth > MAX_BT_DEPTH || idx >= asset.nodes.len() || visiting[idx] || *steps >= MAX_BT_NODES {
+    if depth > MAX_BT_DEPTH
+        || idx >= asset.nodes.len()
+        || ctx.state.visiting_marks[idx] == ctx.epoch
+        || ctx.steps >= MAX_BT_NODES
+    {
         return NodeStatus::Failure;
     }
-    *steps += 1;
-
-    visiting[idx] = true;
+    ctx.steps += 1;
+    ctx.state.visiting_marks[idx] = ctx.epoch;
     let node = &asset.nodes[idx];
 
     let status = match &node.kind {
-        BtNodeKind::Sequence => eval_sequence(asset, idx, &node.children, state, bb, input, dt, elapsed, depth, visiting, steps, commands),
-        BtNodeKind::Selector => eval_selector(asset, idx, &node.children, state, bb, input, dt, elapsed, depth, visiting, steps, commands),
+        BtNodeKind::Sequence => eval_sequence(asset, ctx, idx, &node.children, depth),
+        BtNodeKind::Selector => eval_selector(asset, ctx, idx, &node.children, depth),
         BtNodeKind::Parallel {
             success_policy,
             failure_policy,
-        } => eval_parallel(
-            asset,
-            idx,
-            &node.children,
-            *success_policy,
-            *failure_policy,
-            state,
-            bb,
-            input,
-            dt,
-            elapsed,
-            depth,
-            visiting,
-            steps,
-            commands,
-        ),
-        BtNodeKind::RandomSelector => eval_random_selector(asset, idx, &node.children, state, bb, input, dt, elapsed, depth, visiting, steps, commands),
+        } => eval_parallel(asset, ctx, idx, &node.children, *success_policy, *failure_policy, depth),
+        BtNodeKind::RandomSelector => eval_random_selector(asset, ctx, idx, &node.children, depth),
         BtNodeKind::Inverter => match node.children.first() {
-            Some(&child) => match eval_node(asset, child as usize, state, bb, input, dt, elapsed, depth + 1, visiting, steps, commands) {
+            Some(&child) => match eval_node(asset, ctx, child as usize, depth + 1) {
                 NodeStatus::Success => NodeStatus::Failure,
                 NodeStatus::Failure => NodeStatus::Success,
                 NodeStatus::Running => NodeStatus::Running,
             },
             None => NodeStatus::Failure,
         },
-        BtNodeKind::Repeater { max_repeats } => eval_repeater(asset, idx, node.children.first().copied(), *max_repeats, state, bb, input, dt, elapsed, depth, visiting, steps, commands),
-        BtNodeKind::Cooldown { duration_secs } => eval_cooldown(asset, idx, node.children.first().copied(), *duration_secs, state, bb, input, dt, elapsed, depth, visiting, steps, commands),
-        BtNodeKind::Timeout { max_secs } => eval_timeout(asset, idx, node.children.first().copied(), *max_secs, state, bb, input, dt, elapsed, depth, visiting, steps, commands),
+        BtNodeKind::Repeater { max_repeats } => eval_repeater(asset, ctx, idx, node.children.first().copied(), *max_repeats, depth),
+        BtNodeKind::Cooldown { duration_secs } => eval_cooldown(asset, ctx, idx, node.children.first().copied(), *duration_secs, depth),
+        BtNodeKind::Timeout { max_secs } => eval_timeout(asset, ctx, idx, node.children.first().copied(), *max_secs, depth),
         BtNodeKind::ForceSuccess => match node.children.first() {
-            Some(&child) => match eval_node(asset, child as usize, state, bb, input, dt, elapsed, depth + 1, visiting, steps, commands) {
+            Some(&child) => match eval_node(asset, ctx, child as usize, depth + 1) {
                 NodeStatus::Running => NodeStatus::Running,
                 NodeStatus::Success | NodeStatus::Failure => NodeStatus::Success,
             },
             None => NodeStatus::Success,
         },
         BtNodeKind::ForceFailure => match node.children.first() {
-            Some(&child) => match eval_node(asset, child as usize, state, bb, input, dt, elapsed, depth + 1, visiting, steps, commands) {
+            Some(&child) => match eval_node(asset, ctx, child as usize, depth + 1) {
                 NodeStatus::Running => NodeStatus::Running,
                 NodeStatus::Success | NodeStatus::Failure => NodeStatus::Failure,
             },
             None => NodeStatus::Failure,
         },
         BtNodeKind::CheckBlackboard { key, op, value } => {
-            if bb.get(key).is_some_and(|v| v.compare(*op, value)) {
+            if ctx.bb.get(key).is_some_and(|v| v.compare(*op, value)) {
                 NodeStatus::Success
             } else {
                 NodeStatus::Failure
             }
         }
         BtNodeKind::HasBlackboardKey { key } => {
-            if bb.contains(key) {
+            if ctx.bb.contains(key) {
                 NodeStatus::Success
             } else {
                 NodeStatus::Failure
             }
         }
         BtNodeKind::HasPerceivedTarget { min_awareness } => {
-            let detected = if let Some(target) = &input.perceived_target {
+            let detected = if let Some(target) = &ctx.input.perceived_target {
                 target.awareness >= *min_awareness
             } else {
-                bb.get_bool(BB_HAS_TARGET).unwrap_or(false)
-                    && bb.get_float(BB_AWARENESS).unwrap_or(0.0) >= *min_awareness
+                ctx.bb.get_bool(BB_HAS_TARGET).unwrap_or(false)
+                    && ctx.bb.get_float(BB_AWARENESS).unwrap_or(0.0) >= *min_awareness
             };
             if detected {
                 NodeStatus::Success
@@ -316,8 +321,8 @@ pub(super) fn eval_node(
             }
         }
         BtNodeKind::TargetInRange { key, max_distance } => {
-            if let Some(target) = bb.get_vec3(key) {
-                if distance_3d(input.agent_position, target) <= *max_distance {
+            if let Some(target) = ctx.bb.get_vec3(key) {
+                if distance_3d(ctx.input.agent_position, target) <= *max_distance {
                     NodeStatus::Success
                 } else {
                     NodeStatus::Failure
@@ -327,8 +332,8 @@ pub(super) fn eval_node(
             }
         }
         BtNodeKind::Wait { duration_secs } => {
-            let rt = &mut state.nodes[idx];
-            rt.timer += dt;
+            let rt = &mut ctx.state.nodes[idx];
+            rt.timer += ctx.dt;
             if rt.timer >= *duration_secs {
                 rt.timer = 0.0;
                 NodeStatus::Success
@@ -337,11 +342,11 @@ pub(super) fn eval_node(
             }
         }
         BtNodeKind::SetBlackboard { key, value } => {
-            bb.set(key.clone(), value.clone());
+            ctx.bb.set(key.clone(), value.clone());
             NodeStatus::Success
         }
         BtNodeKind::ClearBlackboard { key } => {
-            bb.remove(key);
+            ctx.bb.remove(key);
             NodeStatus::Success
         }
         BtNodeKind::MoveToTarget {
@@ -349,12 +354,12 @@ pub(super) fn eval_node(
             stop_distance,
             speed,
         } => {
-            if let Some(target) = bb.get_vec3(target_key) {
-                if distance_xz(input.agent_position, target) <= *stop_distance {
-                    commands.push(BtCommand::StopMove);
+            if let Some(target) = ctx.bb.get_vec3(target_key) {
+                if distance_xz(ctx.input.agent_position, target) <= *stop_distance {
+                    ctx.commands.push(BtCommand::StopMove);
                     NodeStatus::Success
                 } else {
-                    commands.push(BtCommand::MoveTo {
+                    ctx.commands.push(BtCommand::MoveTo {
                         target,
                         stop_distance: *stop_distance,
                         speed: *speed,
@@ -370,19 +375,19 @@ pub(super) fn eval_node(
             stop_distance,
             speed,
             loop_patrol,
-        } => eval_patrol(idx, waypoints, *stop_distance, *speed, *loop_patrol, state, input, commands),
+        } => eval_patrol(ctx, idx, waypoints, *stop_distance, *speed, *loop_patrol),
         BtNodeKind::FaceTarget {
             target_key,
             turn_speed_deg,
         } => {
-            if let Some(target) = bb.get_vec3(target_key) {
-                let dx = target[0] - input.agent_position[0];
-                let dy = target[1] - input.agent_position[1];
-                let dz = target[2] - input.agent_position[2];
+            if let Some(target) = ctx.bb.get_vec3(target_key) {
+                let dx = target[0] - ctx.input.agent_position[0];
+                let dy = target[1] - ctx.input.agent_position[1];
+                let dz = target[2] - ctx.input.agent_position[2];
                 let len_sq = dx * dx + dy * dy + dz * dz;
                 if len_sq > 1e-8 && len_sq.is_finite() {
                     let inv = len_sq.sqrt().recip();
-                    commands.push(BtCommand::FaceDirection {
+                    ctx.commands.push(BtCommand::FaceDirection {
                         direction: [dx * inv, dy * inv, dz * inv],
                         turn_speed_deg: *turn_speed_deg,
                     });
@@ -398,7 +403,7 @@ pub(super) fn eval_node(
             action_name,
             payload,
         } => {
-            commands.push(BtCommand::EmitAction {
+            ctx.commands.push(BtCommand::EmitAction {
                 name: action_name.clone(),
                 payload: payload.clone(),
             });
@@ -406,7 +411,7 @@ pub(super) fn eval_node(
         }
     };
 
-    visiting[idx] = false;
-    state.last_statuses[idx] = Some(status);
+    ctx.state.visiting_marks[idx] = 0;
+    ctx.state.last_statuses[idx] = Some(status);
     status
 }

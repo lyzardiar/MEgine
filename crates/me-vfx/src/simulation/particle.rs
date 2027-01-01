@@ -12,7 +12,8 @@ impl Plane2D {
     pub(super) fn from_matrix(matrix: Mat4) -> Option<Self> {
         if !matrix.is_finite() || matrix.x_axis.w != 0.0 || matrix.y_axis.w != 0.0 || matrix.z_axis.w != 0.0 || matrix.w_axis.w != 1.0 { return None; }
         let [x, y] = [matrix.x_axis.truncate().as_dvec3(), matrix.y_axis.truncate().as_dvec3()];
-        if x.z.abs() > 1e-5 * x.x.hypot(x.y) || y.z.abs() > 1e-5 * y.x.hypot(y.y) || x.x * y.y - x.y * y.x == 0.0 { return None; }
+        let det = x.x * y.y - x.y * y.x;
+        if x.z.abs() > 1e-5 * x.x.hypot(x.y) || y.z.abs() > 1e-5 * y.x.hypot(y.y) || !det.is_finite() || det.abs() <= 1e-12 { return None; }
         let basis = [Vec3::new(x.x as f32, x.y as f32, 0.0), Vec3::new(y.x as f32, y.y as f32, 0.0)];
         Some(Self { origin: matrix.w_axis.truncate(), basis })
     }
@@ -160,6 +161,26 @@ impl Particle {
             self.position = plane.inverse_vector((motion.center.as_dvec2() - plane.origin.truncate().as_dvec2()).to_array()).extend(self.position.z);
             self.velocity = plane.inverse_vector(motion.velocity.as_dvec2().to_array()).extend(0.0);
         }
+    }
+
+    /// Fast hot-loop finiteness check without curve evaluation or plane projection.
+    #[inline]
+    pub(super) fn is_finite_state(&self, plane: Plane2D) -> bool {
+        let state_ok = self.position.is_finite()
+            && self.velocity.is_finite()
+            && self.acceleration.is_finite()
+            && self.size.is_finite()
+            && self.life > 0
+            && self.age <= self.life;
+        if !state_ok {
+            return false;
+        }
+        if self.birth_basis.is_none() {
+            return plane.point(self.position).is_finite()
+                && (plane.basis[0] * self.size).is_finite()
+                && (plane.basis[1] * self.size).is_finite();
+        }
+        true
     }
 
     pub(super) fn is_finite(&self, config: &ParticleSystem2D, plane: Plane2D) -> bool {

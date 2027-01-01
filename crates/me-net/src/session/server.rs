@@ -6,9 +6,12 @@ use super::{ReliableOutbox, SeqDedup, tokens_equal_ct};
 use crate::protocol::{
     ClientInputFrame, MAX_CLIENTS, MAX_PACKET_BYTES, MAX_SNAPSHOT_ENTITIES, NET_PROTOCOL_VERSION,
     NetError, NetId, NetPacket, NetPeerId, NetRpcMessage, NetRpcTarget, ReplicatedEntityState,
-    decode_packet, encode_packet, validate_rpc_bounds,
+    ReplicatedPropValue, decode_packet, encode_packet, seq_le, validate_rpc_bounds,
 };
 use crate::transport::NetTransport;
+
+const MAX_PACKETS_PER_POLL: usize = 1024;
+const MAX_TICKS_PER_POLL: u32 = 16;
 
 #[derive(Clone, Debug)]
 pub struct NetServerConfig {
@@ -104,6 +107,11 @@ impl<T: NetTransport> NetServerSession<T> {
         self.transport.local_addr()
     }
 
+    /// Removes the ownership record for a despawned network entity.
+    pub fn remove_entity_owner(&mut self, net_id: NetId) {
+        self.entity_owners.remove(&net_id);
+    }
+
     pub fn send_rpc(&mut self, rpc: NetRpcMessage) -> Result<(), NetError> {
         self.send_rpc_filtered(rpc, None)
     }
@@ -149,25 +157,28 @@ impl<T: NetTransport> NetServerSession<T> {
         for state in states {
             self.entity_owners.insert(state.net_id, state.owner_peer);
         }
-        let targets: Vec<(String, u32)> = self
-            .peers
-            .values()
-            .filter(|p| p.connected)
-            .map(|p| (p.addr.clone(), p.last_processed_input))
-            .collect();
+        let mut targets_by_input: Vec<(u32, Vec<String>)> = Vec::new();
+        for peer in self.peers.values().filter(|p| p.connected) {
+            if let Some((_, addrs)) = targets_by_input
+                .iter_mut()
+                .find(|(last, _)| *last == peer.last_processed_input)
+            {
+                addrs.push(peer.addr.clone());
+            } else {
+                targets_by_input.push((peer.last_processed_input, vec![peer.addr.clone()]));
+            }
+        }
+        if targets_by_input.is_empty() {
+            return Ok(());
+        }
         let tick = self.server_tick;
-        for (addr, last_processed_input) in targets {
-            let packets = chunk_snapshot_packets(tick, last_processed_input, states)?;
-            for packet in packets {
-                match encode_packet(&packet) {
-                    Ok(bytes) => {
-                        if let Err(err) = self.transport.send(&addr, &bytes) {
-                            tracing::warn!(target: "me_net::server", %addr, error = %err, "failed to send snapshot");
-                            break;
-                        }
-                    }
-                    Err(err) => {
-                        tracing::warn!(target: "me_net::server", %addr, error = %err, "failed to encode snapshot");
+        let chunk_ranges = plan_snapshot_chunks(states)?;
+        for (last_processed_input, addrs) in targets_by_input {
+            let encoded_chunks = encode_snapshot_chunks(tick, last_processed_input, states, &chunk_ranges)?;
+            for addr in addrs {
+                for bytes in &encoded_chunks {
+                    if let Err(err) = self.transport.send(&addr, bytes) {
+                        tracing::warn!(target: "me_net::server", %addr, error = %err, "failed to send snapshot");
                         break;
                     }
                 }
@@ -178,9 +189,12 @@ impl<T: NetTransport> NetServerSession<T> {
 
     pub fn poll(&mut self, dt: f32) -> Vec<ServerEvent> {
         let mut events = Vec::new();
-        let dt = dt.max(0.0);
+        let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
 
-        while let Some((addr, raw)) = self.transport.recv() {
+        let mut recv_count = 0usize;
+        while recv_count < MAX_PACKETS_PER_POLL {
+            let Some((addr, raw)) = self.transport.recv() else { break; };
+            recv_count += 1;
             match decode_packet(&raw) {
                 Ok(packet) => self.handle_packet(addr, packet, &mut events),
                 Err(err) => {
@@ -191,8 +205,6 @@ impl<T: NetTransport> NetServerSession<T> {
 
         let resend_secs = self.config.reliable_resend_secs;
         let timeout_secs = self.config.peer_timeout_secs;
-        let reconnect_window_secs = self.config.reconnect_window_secs;
-        let mut to_remove = Vec::new();
 
         for peer in self.peers.values_mut() {
             if peer.connected {
@@ -209,27 +221,39 @@ impl<T: NetTransport> NetServerSession<T> {
                 }
             } else {
                 peer.disconnect_elapsed += dt;
-                if peer.disconnect_elapsed >= reconnect_window_secs {
-                    to_remove.push((peer.peer_id, peer.addr.clone()));
-                }
             }
         }
+        self.prune_expired_peers();
 
+        let tick_step = 1.0 / self.config.tick_rate_hz.max(1.0);
+        self.tick_accum += dt;
+        let mut ticks = 0u32;
+        while self.tick_accum >= tick_step && ticks < MAX_TICKS_PER_POLL {
+            self.tick_accum -= tick_step;
+            self.server_tick = self.server_tick.wrapping_add(1);
+            ticks += 1;
+        }
+        if self.tick_accum >= tick_step {
+            self.tick_accum %= tick_step;
+        }
+
+        events
+    }
+
+    fn prune_expired_peers(&mut self) {
+        let reconnect_window_secs = self.config.reconnect_window_secs;
+        let mut to_remove = Vec::new();
+        for peer in self.peers.values() {
+            if !peer.connected && peer.disconnect_elapsed >= reconnect_window_secs {
+                to_remove.push((peer.peer_id, peer.addr.clone()));
+            }
+        }
         for (pid, addr) in to_remove {
             self.peers.remove(&pid);
             if self.addr_to_peer.get(&addr) == Some(&pid) {
                 self.addr_to_peer.remove(&addr);
             }
         }
-
-        let tick_step = 1.0 / self.config.tick_rate_hz.max(1.0);
-        self.tick_accum += dt;
-        while self.tick_accum >= tick_step {
-            self.tick_accum -= tick_step;
-            self.server_tick = self.server_tick.wrapping_add(1);
-        }
-
-        events
     }
 
     fn queue_peer_rpc(&mut self, peer_id: NetPeerId, rpc: NetRpcMessage) -> Result<(), NetError> {
@@ -251,10 +275,7 @@ impl<T: NetTransport> NetServerSession<T> {
     }
 
     fn reject(&mut self, addr: &str, reason: impl Into<String>) {
-        let packet = NetPacket::ConnectReject {
-            reason: reason.into(),
-        };
-        self.send_packet_to(addr, &packet);
+        self.send_packet_to(addr, &NetPacket::ConnectReject { reason: reason.into() });
     }
 
     fn handle_packet(&mut self, addr: String, packet: NetPacket, events: &mut Vec<ServerEvent>) {
@@ -276,28 +297,14 @@ impl<T: NetTransport> NetServerSession<T> {
                     }
                 }
             }
-            NetPacket::Heartbeat {
-                peer_id,
-                client_time_ms,
-            } => {
-                if let Some(peer) = self.peers.get_mut(&peer_id)
-                    && peer.connected
-                    && peer.addr == addr
-                {
+            NetPacket::Heartbeat { peer_id, client_time_ms } => {
+                if let Some(peer) = self.peers.get_mut(&peer_id) && peer.connected && peer.addr == addr {
                     peer.time_since_recv = 0.0;
                     let tick = self.server_tick;
-                    self.send_packet_to(
-                        &addr,
-                        &NetPacket::HeartbeatAck {
-                            server_tick: tick,
-                            echoed_time_ms: client_time_ms,
-                        },
-                    );
+                    self.send_packet_to(&addr, &NetPacket::HeartbeatAck { server_tick: tick, echoed_time_ms: client_time_ms });
                 }
             }
-            NetPacket::InputBatch {
-                peer_id, inputs, ..
-            } => {
+            NetPacket::InputBatch { peer_id, inputs, .. } => {
                 let Some(peer) = self.peers.get_mut(&peer_id) else {
                     return;
                 };
@@ -306,7 +313,7 @@ impl<T: NetTransport> NetServerSession<T> {
                 }
                 peer.time_since_recv = 0.0;
                 for input in inputs {
-                    if peer.has_received_input && input.input_seq <= peer.last_processed_input {
+                    if peer.has_received_input && seq_le(input.input_seq, peer.last_processed_input) {
                         continue;
                     }
                     peer.last_processed_input = input.input_seq;
@@ -386,6 +393,7 @@ impl<T: NetTransport> NetServerSession<T> {
             }
             return;
         }
+        self.prune_expired_peers();
         if self.peers.len() >= self.config.max_clients.min(MAX_CLIENTS) {
             self.reject(&addr, "server full");
             return;
@@ -409,14 +417,7 @@ impl<T: NetTransport> NetServerSession<T> {
             },
         );
         let tick = self.server_tick;
-        self.send_packet_to(
-            &addr,
-            &NetPacket::ConnectAccept {
-                peer_id,
-                session_token,
-                server_tick: tick,
-            },
-        );
+        self.send_packet_to(&addr, &NetPacket::ConnectAccept { peer_id, session_token, server_tick: tick });
         events.push(ServerEvent::PeerConnected { peer_id, addr });
     }
 
@@ -471,51 +472,112 @@ impl<T: NetTransport> NetServerSession<T> {
     }
 }
 
-fn chunk_snapshot_packets(
+/// Conservative O(1) upper bound on the `rkyv`-archived size of a `ReplicatedEntityState`.
+/// Avoids per-entity serialization and heap allocation when planning snapshot chunks;
+/// `encode_snapshot_chunks` retains its `PacketTooLarge` split fallback for rare edge cases.
+#[inline]
+fn estimate_entity_state_bytes(state: &ReplicatedEntityState) -> usize {
+    // ArchivedReplicatedEntityState inline layout (rkyv 0.8 little-endian):
+    // NetId(8) + NetPeerId(4) + Option<NetTransformSample>(56) + ArchivedVec(8) + pad(4) = 80 bytes.
+    let mut bytes = 80;
+    if !state.props.is_empty() {
+        // Alignment slack before out-of-line align-8 prop elements.
+        bytes += 7;
+        for (key, value) in &state.props {
+            // Tuple (ArchivedString(8), ArchivedReplicatedPropValue(16)) = 24 bytes.
+            bytes += 24;
+            if key.len() > 8 {
+                bytes += key.len() + 7;
+            }
+            if let ReplicatedPropValue::String(s) = value && s.len() > 8 {
+                bytes += s.len() + 7;
+            }
+        }
+    }
+    bytes
+}
+
+fn empty_snapshot_overhead_bytes() -> Result<usize, NetError> {
+    static OVERHEAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    if let Some(&cached) = OVERHEAD.get() { return Ok(cached); }
+    let measured = encode_packet(&NetPacket::Snapshot { server_tick: 0, last_processed_input: 0, states: Vec::new() })?.len();
+    let _ = OVERHEAD.set(measured);
+    Ok(measured)
+}
+
+/// Plans snapshot chunk boundaries once per tick using allocation-free conservative estimates.
+fn plan_snapshot_chunks(
+    states: &[ReplicatedEntityState],
+) -> Result<Vec<std::ops::Range<usize>>, NetError> {
+    if states.is_empty() {
+        return Ok(vec![0..0]);
+    }
+    let overhead = empty_snapshot_overhead_bytes()?;
+    let mut ranges = Vec::new();
+    let mut chunk_start = 0usize;
+    let mut chunk_bytes = overhead;
+    for (idx, state) in states.iter().enumerate() {
+        let entry_bytes = estimate_entity_state_bytes(state);
+        let chunk_len = idx - chunk_start;
+        // Reserve up to 7 bytes alignment slack per entry during estimation.
+        let estimated = chunk_bytes + entry_bytes + 7;
+        if chunk_len > 0 && (chunk_len >= MAX_SNAPSHOT_ENTITIES || estimated > MAX_PACKET_BYTES) {
+            ranges.push(chunk_start..idx);
+            chunk_start = idx;
+            chunk_bytes = overhead + entry_bytes;
+        } else {
+            chunk_bytes += entry_bytes;
+        }
+    }
+    if chunk_start < states.len() {
+        ranges.push(chunk_start..states.len());
+    }
+    Ok(ranges)
+}
+
+/// Encodes planned snapshot chunks once per unique `last_processed_input`, splitting on rare overflow.
+fn encode_snapshot_chunks(
     server_tick: u32,
     last_processed_input: u32,
     states: &[ReplicatedEntityState],
-) -> Result<Vec<NetPacket>, NetError> {
-    if states.is_empty() {
-        return Ok(vec![NetPacket::Snapshot {
-            server_tick,
-            last_processed_input,
-            states: Vec::new(),
-        }]);
-    }
-    let mut packets = Vec::new();
-    let mut chunk = Vec::new();
-    for state in states {
-        chunk.push(state.clone());
-        let fits = chunk.len() <= MAX_SNAPSHOT_ENTITIES
-            && encode_packet(&NetPacket::Snapshot {
+    ranges: &[std::ops::Range<usize>],
+) -> Result<Vec<Vec<u8>>, NetError> {
+    let mut out = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        let mut start = range.start;
+        let end = range.end;
+        if start == end {
+            out.push(encode_packet(&NetPacket::Snapshot {
                 server_tick,
                 last_processed_input,
-                states: chunk.clone(),
-            })
-            .map(|bytes| bytes.len() <= MAX_PACKET_BYTES)
-            .unwrap_or(false);
-        if !fits {
-            let overflow = chunk.pop().expect("non-empty chunk");
-            if chunk.is_empty() {
-                return Err(NetError::InvalidPayload(
-                    "single entity state exceeds MAX_PACKET_BYTES".into(),
-                ));
+                states: Vec::new(),
+            })?);
+            continue;
+        }
+        let mut cursor_end = end;
+        while start < end {
+            let chunk = states[start..cursor_end].to_vec();
+            match encode_packet(&NetPacket::Snapshot {
+                server_tick,
+                last_processed_input,
+                states: chunk,
+            }) {
+                Ok(bytes) => {
+                    out.push(bytes);
+                    start = cursor_end;
+                    cursor_end = end;
+                }
+                Err(NetError::PacketTooLarge { .. }) if cursor_end - start > 1 => {
+                    cursor_end -= 1;
+                }
+                Err(NetError::PacketTooLarge { .. }) => {
+                    return Err(NetError::InvalidPayload(
+                        "single entity state exceeds MAX_PACKET_BYTES".into(),
+                    ));
+                }
+                Err(err) => return Err(err),
             }
-            packets.push(NetPacket::Snapshot {
-                server_tick,
-                last_processed_input,
-                states: std::mem::take(&mut chunk),
-            });
-            chunk.push(overflow);
         }
     }
-    if !chunk.is_empty() {
-        packets.push(NetPacket::Snapshot {
-            server_tick,
-            last_processed_input,
-            states: chunk,
-        });
-    }
-    Ok(packets)
+    Ok(out)
 }

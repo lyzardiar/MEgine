@@ -31,7 +31,7 @@ fn cross([x, y]: Vector, [u, v]: Vector) -> f64 { x * v - y * u }
 fn dot([x, y]: Vector, [u, v]: Vector) -> f64 { x * u + y * v }
 fn half([x, y]: Vector) -> bool { !(y > 0.0 || (y == 0.0 && x > 0.0)) }
 fn order(a: Vector, b: Vector) -> Ordering {
-    half(a).cmp(&half(b)).then_with(|| cross(b, a).partial_cmp(&0.0).unwrap())
+    half(a).cmp(&half(b)).then_with(|| cross(b, a).total_cmp(&0.0))
 }
 fn arc(a: Vector, b: Vector) -> f64 {
     let angle = cross(a, b).atan2(dot(a, b));
@@ -156,12 +156,27 @@ impl<C> BlendTree2DDirectional<C> {
         if left <= right { [center, left_slot, right_slot] } else { [center, right_slot, left_slot] }
     }
 
+    /// Center first when present, then every direction in stored order, writing into `out`.
+    pub fn weights_into(&self, input: [f32; 2], out: &mut [f64]) -> usize {
+        let len = self.directions.len() + usize::from(self.center.is_some());
+        let weights = &mut out[..len];
+        weights.fill(0.0);
+        for (index, weight) in self.weight_slots(input).into_iter().flatten() { weights[index] = weight; }
+        (1..len).fold(0, |best, index| if weights[index] > weights[best] { index } else { best })
+    }
+
     /// Center first when present, then every direction in stored order.
     pub fn weights(&self, input: [f32; 2]) -> (Vec<f64>, usize) {
-        let mut weights = vec![0.0; self.directions.len() + usize::from(self.center.is_some())];
-        for (index, weight) in self.weight_slots(input).into_iter().flatten() { weights[index] = weight; }
-        let dominant = (1..weights.len()).fold(0, |best, index| if weights[index] > weights[best] { index } else { best });
-        (weights, dominant)
+        let len = self.directions.len() + usize::from(self.center.is_some());
+        if len <= 32 {
+            let mut buf = [0.0_f64; 32];
+            let dominant = self.weights_into(input, &mut buf[..len]);
+            (buf[..len].to_vec(), dominant)
+        } else {
+            let mut weights = vec![0.0; len];
+            let dominant = self.weights_into(input, &mut weights);
+            (weights, dominant)
+        }
     }
 }
 

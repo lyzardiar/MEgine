@@ -204,6 +204,9 @@ impl Cloth3D {
             last_world_matrix: world_mat,
             elapsed: 0.0,
             config_hash: self.config_hash(),
+            aero_forces: Vec::new(),
+            hit_normals: Vec::new(),
+            prepared_colliders: Vec::new(),
         }
     }
 }
@@ -374,6 +377,9 @@ impl SoftBody3D {
             last_world_matrix: world_mat,
             elapsed: 0.0,
             config_hash: self.config_hash(),
+            aero_forces: Vec::new(),
+            hit_normals: Vec::new(),
+            prepared_colliders: Vec::new(),
         }
     }
 }

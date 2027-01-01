@@ -23,8 +23,11 @@ pub enum PodFrameError {
 }
 
 #[inline]
-const fn align4(len: usize) -> usize {
-    (len + 3) & !3
+const fn align4(len: usize) -> Option<usize> {
+    match len.checked_add(3) {
+        Some(n) => Some(n & !3),
+        None => None,
+    }
 }
 
 /// Writes 4-byte aligned POD commands into a pre-allocated reusable byte buffer.
@@ -69,9 +72,19 @@ impl<'a> PodCommandWriter<'a> {
         payload: &[u8],
     ) -> Result<(), PodFrameError> {
         let header_size = std::mem::size_of::<PodCommandHeader>();
-        let padded_payload = align4(payload.len());
-        let needed = header_size + padded_payload;
         let remaining = self.buf.len().saturating_sub(self.cursor);
+        let payload_bytes = u32::try_from(payload.len()).map_err(|_| PodFrameError::BufferFull {
+            needed: usize::MAX,
+            remaining,
+        })?;
+        let padded_payload = align4(payload.len()).ok_or(PodFrameError::BufferFull {
+            needed: usize::MAX,
+            remaining,
+        })?;
+        let needed = header_size.checked_add(padded_payload).ok_or(PodFrameError::BufferFull {
+            needed: usize::MAX,
+            remaining,
+        })?;
         if needed > remaining {
             return Err(PodFrameError::BufferFull { needed, remaining });
         }
@@ -79,7 +92,7 @@ impl<'a> PodCommandWriter<'a> {
         let header = PodCommandHeader {
             opcode,
             flags,
-            payload_bytes: payload.len() as u32,
+            payload_bytes,
         };
         let hdr_bytes = bytemuck::bytes_of(&header);
         self.buf[self.cursor..self.cursor + header_size].copy_from_slice(hdr_bytes);
@@ -126,7 +139,9 @@ impl<'a> PodCommandReader<'a> {
         self.cursor += header_size;
 
         let payload_len = header.payload_bytes as usize;
-        let padded = align4(payload_len);
+        let padded = align4(payload_len).ok_or(PodFrameError::Truncated {
+            offset: self.cursor,
+        })?;
         if self.remaining() < padded {
             return Err(PodFrameError::Truncated {
                 offset: self.cursor,

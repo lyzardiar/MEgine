@@ -92,7 +92,13 @@ impl Time {
     }
 
     /// The interval actually used to count and subtract accumulator steps.
-    pub fn effective_fixed_step_seconds(&self) -> f64 { f64::from(self.fixed_dt.max(1e-4)) }
+    pub fn effective_fixed_step_seconds(&self) -> f64 {
+        if self.fixed_dt.is_finite() {
+            f64::from(self.fixed_dt.max(1e-4))
+        } else {
+            DEFAULT_FIXED_STEP_SECONDS
+        }
+    }
 
     pub fn fixed_interpolation_alpha(&self) -> f32 {
         (self.fixed_accumulator / self.effective_fixed_step_seconds()).clamp(0.0, 1.0) as f32

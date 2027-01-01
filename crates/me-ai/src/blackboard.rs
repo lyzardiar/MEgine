@@ -159,6 +159,22 @@ pub struct Blackboard {
     entries: BTreeMap<String, BlackboardValue>,
 }
 
+macro_rules! bb_copy_accessors {
+    ($($get:ident, $set:ident, $variant:ident, $ty:ty);+ $(;)?) => {
+        $(
+            pub fn $get(&self, key: &str) -> Option<$ty> {
+                match self.entries.get(key) {
+                    Some(BlackboardValue::$variant(v)) => Some(*v),
+                    _ => None,
+                }
+            }
+            pub fn $set(&mut self, key: impl Into<String>, value: $ty) {
+                self.set(key, BlackboardValue::$variant(value));
+            }
+        )+
+    };
+}
+
 impl Blackboard {
     pub fn new() -> Self {
         Self::default()
@@ -192,32 +208,12 @@ impl Blackboard {
         self.entries.is_empty()
     }
 
-    pub fn get_bool(&self, key: &str) -> Option<bool> {
-        match self.entries.get(key) {
-            Some(BlackboardValue::Bool(v)) => Some(*v),
-            _ => None,
-        }
-    }
-
-    pub fn get_int(&self, key: &str) -> Option<i64> {
-        match self.entries.get(key) {
-            Some(BlackboardValue::Int(v)) => Some(*v),
-            _ => None,
-        }
-    }
-
-    pub fn get_float(&self, key: &str) -> Option<f32> {
-        match self.entries.get(key) {
-            Some(BlackboardValue::Float(v)) => Some(*v),
-            _ => None,
-        }
-    }
-
-    pub fn get_vec3(&self, key: &str) -> Option<[f32; 3]> {
-        match self.entries.get(key) {
-            Some(BlackboardValue::Vec3(v)) => Some(*v),
-            _ => None,
-        }
+    bb_copy_accessors! {
+        get_bool, set_bool, Bool, bool;
+        get_int, set_int, Int, i64;
+        get_float, set_float, Float, f32;
+        get_vec3, set_vec3, Vec3, [f32; 3];
+        get_entity_id, set_entity_id, EntityId, u64;
     }
 
     pub fn get_string(&self, key: &str) -> Option<&str> {
@@ -227,35 +223,8 @@ impl Blackboard {
         }
     }
 
-    pub fn get_entity_id(&self, key: &str) -> Option<u64> {
-        match self.entries.get(key) {
-            Some(BlackboardValue::EntityId(v)) => Some(*v),
-            _ => None,
-        }
-    }
-
-    pub fn set_bool(&mut self, key: impl Into<String>, value: bool) {
-        self.set(key, BlackboardValue::Bool(value));
-    }
-
-    pub fn set_int(&mut self, key: impl Into<String>, value: i64) {
-        self.set(key, BlackboardValue::Int(value));
-    }
-
-    pub fn set_float(&mut self, key: impl Into<String>, value: f32) {
-        self.set(key, BlackboardValue::Float(value));
-    }
-
-    pub fn set_vec3(&mut self, key: impl Into<String>, value: [f32; 3]) {
-        self.set(key, BlackboardValue::Vec3(value));
-    }
-
     pub fn set_string(&mut self, key: impl Into<String>, value: impl Into<String>) {
         self.set(key, BlackboardValue::String(value.into()));
-    }
-
-    pub fn set_entity_id(&mut self, key: impl Into<String>, value: u64) {
-        self.set(key, BlackboardValue::EntityId(value));
     }
 
     pub fn apply_entries(&mut self, entries: &[BlackboardEntry]) {

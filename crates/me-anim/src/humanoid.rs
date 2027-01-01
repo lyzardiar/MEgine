@@ -286,40 +286,75 @@ fn bone_aliases(bone: HumanoidBone) -> &'static [&'static str] {
     }
 }
 
-fn compute_model_space(skeleton: &Skeleton, poses: &[JointPose]) -> (Vec<Vec3>, Vec<Quat>) {
+/// Reusable scratch buffers for zero-allocation humanoid pose retargeting.
+#[derive(Clone, Debug, Default)]
+pub struct RetargetScratch {
+    src_rest_pos: Vec<Vec3>,
+    dst_rest_pos: Vec<Vec3>,
+    src_anim_pos: Vec<Vec3>,
+    src_anim_rot: Vec<Quat>,
+    mats: Vec<Mat4>,
+    dst_joint_to_bone: Vec<Option<HumanoidBone>>,
+    dst_global_rot: Vec<Quat>,
+    dst_global_mat: Vec<Mat4>,
+}
+
+fn compute_model_space_into(
+    skeleton: &Skeleton,
+    poses: Option<&[JointPose]>,
+    out_pos: &mut Vec<Vec3>,
+    out_rot: Option<&mut Vec<Quat>>,
+    mats: &mut Vec<Mat4>,
+) {
     let n = skeleton.joints.len();
-    let mut pos = vec![Vec3::ZERO; n];
-    let mut rot = vec![Quat::IDENTITY; n];
-    let mut mats = vec![Mat4::IDENTITY; n];
+    out_pos.clear();
+    out_pos.resize(n, Vec3::ZERO);
+    mats.clear();
+    mats.resize(n, Mat4::IDENTITY);
+    let mut out_rot = out_rot;
+    if let Some(rot) = out_rot.as_deref_mut() {
+        rot.clear();
+        rot.resize(n, Quat::IDENTITY);
+    }
     for i in 0..n {
         let joint = &skeleton.joints[i];
-        let local = poses.get(i).copied().unwrap_or(joint.rest_pose);
+        let local = poses.and_then(|p| p.get(i).copied()).unwrap_or(joint.rest_pose);
         let local_rot = normalize_joint_rotation(local.rotation);
         let local_mat = Mat4::from_scale_rotation_translation(local.scale, local_rot, local.translation);
         match joint.parent {
             Some(p) if p < i => {
                 mats[i] = mats[p] * local_mat;
-                pos[i] = mats[i].w_axis.truncate();
-                rot[i] = normalize_joint_rotation(rot[p] * local_rot);
+                out_pos[i] = mats[i].w_axis.truncate();
+                if let Some(rot) = out_rot.as_deref_mut() {
+                    rot[i] = normalize_joint_rotation(rot[p] * local_rot);
+                }
             }
             _ => {
                 mats[i] = local_mat;
-                pos[i] = local.translation;
-                rot[i] = local_rot;
+                out_pos[i] = local.translation;
+                if let Some(rot) = out_rot.as_deref_mut() {
+                    rot[i] = local_rot;
+                }
             }
         }
     }
+}
+
+fn compute_model_space(skeleton: &Skeleton, poses: &[JointPose]) -> (Vec<Vec3>, Vec<Quat>) {
+    let (mut pos, mut rot, mut mats) = (Vec::new(), Vec::new(), Vec::new());
+    compute_model_space_into(skeleton, Some(poses), &mut pos, Some(&mut rot), &mut mats);
     (pos, rot)
 }
 
-/// Retargets a local-space pose from `src_skeleton`/`src_avatar` to `dst_skeleton`/`dst_avatar`.
-pub fn retarget_pose(
+/// Retargets a local-space pose using caller-owned scratch buffers (zero heap allocations in steady state).
+pub fn retarget_pose_with_scratch(
     src_skeleton: &Skeleton,
     src_avatar: &HumanoidAvatar,
     src_poses: &[JointPose],
     dst_skeleton: &Skeleton,
     dst_avatar: &HumanoidAvatar,
     dst_out: &mut [JointPose],
+    scratch: &mut RetargetScratch,
 ) {
     let dst_len = dst_skeleton.joints.len();
     for (i, slot) in dst_out.iter_mut().enumerate().take(dst_len) {
@@ -329,44 +364,46 @@ pub fn retarget_pose(
         return;
     }
 
-    let src_rest: Vec<JointPose> = src_skeleton.joints.iter().map(|j| j.rest_pose).collect();
-    let dst_rest: Vec<JointPose> = dst_skeleton.joints.iter().map(|j| j.rest_pose).collect();
-    let (src_rest_pos, _) = compute_model_space(src_skeleton, &src_rest);
-    let (dst_rest_pos, _) = compute_model_space(dst_skeleton, &dst_rest);
-    let (src_anim_pos, src_anim_rot) = compute_model_space(src_skeleton, src_poses);
+    compute_model_space_into(src_skeleton, None, &mut scratch.src_rest_pos, None, &mut scratch.mats);
+    compute_model_space_into(dst_skeleton, None, &mut scratch.dst_rest_pos, None, &mut scratch.mats);
+    compute_model_space_into(src_skeleton, Some(src_poses), &mut scratch.src_anim_pos, Some(&mut scratch.src_anim_rot), &mut scratch.mats);
 
-    let mut dst_joint_to_bone = vec![None; dst_len];
+    scratch.dst_joint_to_bone.clear();
+    scratch.dst_joint_to_bone.resize(dst_len, None);
     for bone in HumanoidBone::ALL {
         if let Some(dst_idx) = dst_avatar.bones[bone.index()]
             && dst_idx < dst_len
         {
-            dst_joint_to_bone[dst_idx] = Some(bone);
+            scratch.dst_joint_to_bone[dst_idx] = Some(bone);
         }
     }
 
     let scale_ratio = dst_avatar.hips_height.max(0.01) / src_avatar.hips_height.max(0.01);
-    let mut dst_global_rot = vec![Quat::IDENTITY; dst_len];
-    let mut dst_global_mat = vec![Mat4::IDENTITY; dst_len];
+    scratch.dst_global_rot.clear();
+    scratch.dst_global_rot.resize(dst_len, Quat::IDENTITY);
+    scratch.dst_global_mat.clear();
+    scratch.dst_global_mat.resize(dst_len, Mat4::IDENTITY);
 
     for dst_idx in 0..dst_len {
         let joint = &dst_skeleton.joints[dst_idx];
         let parent = joint.parent.filter(|&p| p < dst_idx);
-        let parent_g = parent.map_or(Quat::IDENTITY, |p| dst_global_rot[p]);
-        let parent_mat = parent.map_or(Mat4::IDENTITY, |p| dst_global_mat[p]);
+        let parent_g = parent.map_or(Quat::IDENTITY, |p| scratch.dst_global_rot[p]);
+        let parent_mat = parent.map_or(Mat4::IDENTITY, |p| scratch.dst_global_mat[p]);
         let mut pose = joint.rest_pose;
         pose.rotation = normalize_joint_rotation(pose.rotation);
 
-        if let Some(bone) = dst_joint_to_bone[dst_idx]
+        if let Some(bone) = scratch.dst_joint_to_bone[dst_idx]
             && let Some(src_idx) = src_avatar.bones[bone.index()]
             && src_idx < src_skeleton.joints.len()
         {
             let b = bone.index();
-            let delta_g = normalize_joint_rotation(src_anim_rot[src_idx] * src_avatar.ref_global_rot[b].conjugate());
+            let delta_g = normalize_joint_rotation(scratch.src_anim_rot[src_idx] * src_avatar.ref_global_rot[b].conjugate());
             let desired_g = normalize_joint_rotation(delta_g * dst_avatar.ref_global_rot[b]);
             pose.rotation = normalize_joint_rotation(parent_g.conjugate() * desired_g);
 
             if bone == HumanoidBone::Hips {
-                let desired_pos = dst_rest_pos[dst_idx] + (src_anim_pos[src_idx] - src_rest_pos[src_idx]) * scale_ratio;
+                let desired_pos = scratch.dst_rest_pos[dst_idx]
+                    + (scratch.src_anim_pos[src_idx] - scratch.src_rest_pos[src_idx]) * scale_ratio;
                 pose.translation = if parent.is_some() && parent_mat.determinant().abs() > 1e-8 {
                     parent_mat.inverse().transform_point3(desired_pos)
                 } else {
@@ -378,9 +415,27 @@ pub fn retarget_pose(
         if let Some(slot) = dst_out.get_mut(dst_idx) {
             *slot = pose;
         }
-        dst_global_rot[dst_idx] = normalize_joint_rotation(parent_g * pose.rotation);
-        dst_global_mat[dst_idx] = parent_mat * pose.to_mat4_normalized();
+        scratch.dst_global_rot[dst_idx] = normalize_joint_rotation(parent_g * pose.rotation);
+        scratch.dst_global_mat[dst_idx] = parent_mat * pose.to_mat4_normalized();
     }
+}
+
+/// Retargets a local-space pose from `src_skeleton`/`src_avatar` to `dst_skeleton`/`dst_avatar`.
+pub fn retarget_pose(
+    src_skeleton: &Skeleton,
+    src_avatar: &HumanoidAvatar,
+    src_poses: &[JointPose],
+    dst_skeleton: &Skeleton,
+    dst_avatar: &HumanoidAvatar,
+    dst_out: &mut [JointPose],
+) {
+    thread_local! {
+        static SCRATCH: std::cell::RefCell<RetargetScratch> = std::cell::RefCell::new(RetargetScratch::default());
+    }
+    SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        retarget_pose_with_scratch(src_skeleton, src_avatar, src_poses, dst_skeleton, dst_avatar, dst_out, &mut scratch);
+    });
 }
 
 /// Retargets every mapped humanoid bone track of `src_clip` onto `dst_skeleton`/`dst_avatar`.
@@ -415,11 +470,12 @@ pub fn retarget_clip(
     let src_rest: Vec<JointPose> = src_skeleton.joints.iter().map(|j| j.rest_pose).collect();
     let mut src_poses = src_rest.clone();
     let mut dst_poses = vec![JointPose::default(); dst_skeleton.joints.len()];
+    let mut scratch = RetargetScratch::default();
 
     for &t in &times {
         src_poses.clone_from(&src_rest);
         src_clip.sample_into(t, &mut src_poses);
-        retarget_pose(src_skeleton, src_avatar, &src_poses, dst_skeleton, dst_avatar, &mut dst_poses);
+        retarget_pose_with_scratch(src_skeleton, src_avatar, &src_poses, dst_skeleton, dst_avatar, &mut dst_poses, &mut scratch);
         for (slot, &dst_idx) in per_joint_poses.iter_mut().zip(&mapped) {
             slot.push(dst_poses[dst_idx]);
         }

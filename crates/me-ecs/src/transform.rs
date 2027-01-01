@@ -182,6 +182,7 @@ pub struct HierarchyDepth(pub u16);
 
 #[derive(Clone, Copy)]
 struct BucketEntry {
+    entity: Entity,
     parent_idx: usize, // usize::MAX for roots
     local: LocalTransform,
     world: Affine3A,
@@ -227,7 +228,11 @@ impl HierarchyBuckets {
     fn slot_of(&self, entity: Entity) -> Option<usize> {
         let idx = entity.index_u32() as usize;
         let slot = *self.entity_index_to_slot.get(idx)?;
-        (slot != u32::MAX).then_some(slot as usize)
+        if slot == u32::MAX {
+            return None;
+        }
+        let slot = slot as usize;
+        (self.entries.get(slot)?.entity == entity).then_some(slot)
     }
 }
 
@@ -288,10 +293,14 @@ pub fn propagate_transforms_system(
             let children = &mut rest[..(end - start)];
             par_chunks_mut(children, 2048, |chunk| {
                 for entry in chunk.iter_mut() {
-                    let parent = &parents_slice[entry.parent_idx];
-                    if entry.dirty || parent.dirty {
-                        entry.world = parent.world * entry.local.to_affine();
-                        entry.dirty = true;
+                    if entry.parent_idx != usize::MAX && entry.parent_idx < parents_slice.len() {
+                        let parent = &parents_slice[entry.parent_idx];
+                        if entry.dirty || parent.dirty {
+                            entry.world = parent.world * entry.local.to_affine();
+                            entry.dirty = true;
+                        }
+                    } else if entry.dirty {
+                        entry.world = entry.local.to_affine();
                     }
                 }
             });
@@ -375,8 +384,10 @@ fn rebuild_hierarchy_buckets(
                 .and_then(|p| buckets.slot_of(p))
                 .unwrap_or(usize::MAX);
             let slot = buckets.entries.len();
-            buckets.entity_index_to_slot[entity.index_u32() as usize] = slot as u32;
+            buckets.entity_index_to_slot[entity.index_u32() as usize] =
+                u32::try_from(slot).expect("hierarchy slot overflow");
             buckets.entries.push(BucketEntry {
+                entity,
                 parent_idx,
                 local,
                 world: Affine3A::IDENTITY,
