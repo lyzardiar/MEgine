@@ -13,7 +13,6 @@ use me_base::sprite_geometry::{SpriteGeometry, SpriteGeometryIssue, SpriteQuadRe
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, OrderedQuadSource, OrientedClip, ProjectedQuad, QuadFilter, TextQuadInstance};
 pub use me_render::SpriteTexture as CanvasSprite;
 use me_render::{QuadChannel2D, QuadVisualOverrides2D};
-use me_render::sprite_assets::InlineSpriteState;
 use me_scene::{InputContentType, SelectableTransition, UiButton, UiImage, UiInputField, UiText};
 use me_ui::pointer::SelectableVisualState;
 use me_ui::rect_layout::{clip_bounds, contain_aspect, intersect_rect, snap_rect};
@@ -25,6 +24,7 @@ mod gradient;
 pub use gradient::evaluate_image_gradient;
 use gradient::CanvasGradient;
 mod scrollbar;
+mod sdf_text;
 mod stream;
 mod text_lines;
 mod tooltip;
@@ -555,7 +555,9 @@ impl CanvasFrame {
         // Only glyphs and decorations use the text tint. Inline sprites (including
         // their missing-asset outlines) keep their own RGB and shared opacity.
         let ink = |quad| command.apply_gradient(quad).with_debug_source(source);
-        if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive
+        if sdf_text::is_sdf_text(world, command) {
+            self.emit_sdf_text_quads(world, gpu, atlas, engine, command, emit);
+        } else if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive
             && (rich.layout.visible.is_some() || !rich.layout.inline_boxes.is_empty())
             && let Some((run, layout, _, geometry)) = self.command_text_run(command)
         {
@@ -570,22 +572,7 @@ impl CanvasFrame {
                         emit(ink(OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip)));
                     }
                     CanvasRichTextItem::InlineSprite(item) => {
-                        let Some(reference) = rich.layout.sprites.get(item.key) else { return; };
-                        let source = OrderedQuadSource { sprite_guid: reference.guid, sprite_slice_id: reference.slice_id, ..source };
-                        let to_paint = |rect| geometry.map_or(rect, |geometry| geometry.to_paint(rect));
-                        let color = [1.0, 1.0, 1.0, run.color[3]];
-                        let sample = assets.and_then(|assets| assets.sample(reference));
-                        if let (Some(assets), Some(sample)) = (assets, sample) { assets.report(command.entity, item.key, sample); }
-                        if let Some(InlineSpriteState::Ready { sprite, .. }) = sample.map(|sample| &sample.state) {
-                            let sprite = sprite.texture;
-                            let region = sprite.source_rect();
-                            let quad = OrderedQuad::sprite(xywh(to_paint(item.rect)), sprite.uv_rect(), color, sprite.texture, sprite.filter, clip);
-                            emit(sprite.isolate_sampling(quad, region, region).with_debug_source(source));
-                        } else {
-                            for_each_outline(item.rect, 1.0, false, |edge| {
-                                emit(OrderedQuad::solid(xywh(to_paint(edge)), color, 0.0, clip).with_debug_source(source));
-                            });
-                        }
+                        sdf_text::emit_inline_sprite(assets, command.entity, &rich, &item, geometry, run.color[3], clip, source, emit);
                     }
                 }
             };

@@ -35,7 +35,11 @@ fn decal_rows(world: &World) -> Option<impl Iterator<Item = (Entity, &DecalProje
 /// Whether any mesh or decal needs the project texture index.
 pub fn has_references(world: &World) -> bool {
     rows(world).is_some_and(|mut rows| rows.any(|(_, refs, _)| !refs.is_empty()))
-        || decal_rows(world).is_some_and(|mut rows| rows.any(|(_, decal)| !decal.albedo_path.trim().is_empty()))
+        || decal_rows(world).is_some_and(|mut rows| rows.any(|(_, decal)| {
+            !decal.albedo_path.trim().is_empty()
+                || !decal.normal_path.trim().is_empty()
+                || !decal.orm_path.trim().is_empty()
+        }))
 }
 
 /// Extraction can precede a texture upload or a runtime Prefab spawn. Update only
@@ -54,7 +58,11 @@ pub fn refresh_extracted_mesh_textures(world: &mut World) {
             if refs.emission.is_some() { draw.tex_extra[1] = mesh.emissive_tex as f32; }
         }
         for draw in &mut scene.decals {
-            if let Some(decal) = world.get::<DecalProjector>(draw.entity) { draw.albedo_tex = decal.albedo_tex; }
+            if let Some(decal) = world.get::<DecalProjector>(draw.entity) {
+                draw.albedo_tex = decal.albedo_tex;
+                draw.normal_tex = decal.normal_tex;
+                draw.orm_tex = decal.orm_tex;
+            }
         }
     });
 }
@@ -124,11 +132,35 @@ pub struct Bindings {
     layers: Layers,
     // Zero records a failed optional source for this project/renderer generation.
     decal_layers: HashMap<String, u32>,
+    decal_normal_layers: HashMap<String, u32>,
+    decal_orm_layers: HashMap<String, u32>,
 }
 
 impl Bindings {
     fn is_current(&self, project: &Path, generation: u64) -> bool {
         self.generation == Some(generation) && self.project == project
+    }
+
+    fn decal_cache(&self, map: MaterialMap) -> &HashMap<String, u32> {
+        match map {
+            MaterialMap::Normal => &self.decal_normal_layers,
+            MaterialMap::Orm => &self.decal_orm_layers,
+            _ => &self.decal_layers,
+        }
+    }
+
+    fn decal_cache_mut(&mut self, map: MaterialMap) -> &mut HashMap<String, u32> {
+        match map {
+            MaterialMap::Normal => &mut self.decal_normal_layers,
+            MaterialMap::Orm => &mut self.decal_orm_layers,
+            _ => &mut self.decal_layers,
+        }
+    }
+
+    fn clear_decal_caches(&mut self) {
+        self.decal_layers.clear();
+        self.decal_normal_layers.clear();
+        self.decal_orm_layers.clear();
     }
 
     fn prepare(&mut self, world: &World, renderer: &mut SceneRenderer, project: &Path, index: Option<&Index>, startup: bool) -> Result<(), String> {
@@ -144,12 +176,17 @@ impl Bindings {
                 else { missing.entry(key.clone()).or_insert(([false; 4], entity)).0[slot] = true; }
             }
         });
-        let decals: BTreeSet<_> = decal_rows(world).into_iter().flatten().map(|(_, decal)| decal.albedo_path.trim())
-            .filter(|&path| !path.is_empty() && (!reuse || !self.decal_layers.contains_key(path))).collect();
+        let decals: BTreeSet<_> = decal_rows(world).into_iter().flatten().flat_map(|(_, decal)| {
+            [
+                (MaterialMap::Base, decal.albedo_path.trim()),
+                (MaterialMap::Normal, decal.normal_path.trim()),
+                (MaterialMap::Orm, decal.orm_path.trim()),
+            ]
+        }).filter(|&(map, path)| !path.is_empty() && (!reuse || !self.decal_cache(map).contains_key(path))).collect();
         if missing.is_empty() && decals.is_empty() {
             if !reuse {
                 self.layers.clear();
-                self.decal_layers.clear();
+                self.clear_decal_caches();
                 self.generation = Some(generation);
                 self.project = project.to_owned();
             }
@@ -161,14 +198,19 @@ impl Bindings {
             load_requests(renderer, index.map_err(Clone::clone)?, reuse.then_some(&self.layers), missing, startup)?
         };
         // Don't publish only one channel of a material when a sibling failed to load.
-        if !reuse { self.layers.clear(); self.decal_layers.clear(); }
+        if !reuse { self.layers.clear(); self.clear_decal_caches(); }
         self.layers.extend(pending);
-        for path in decals {
+        for (map, path) in decals {
+            let label = match map {
+                MaterialMap::Normal => "normal",
+                MaterialMap::Orm => "orm",
+                _ => "albedo",
+            };
             let layer = index.map_err(Clone::clone)
                 .and_then(|index| index.resolve(None, path))
-                .and_then(|source| upload_slot(renderer, &source, MaterialMap::Base))
-                .unwrap_or_else(|error| { tracing::warn!("Decal albedo '{path}': {error}"); 0 });
-            self.decal_layers.insert(path.to_owned(), layer);
+                .and_then(|source| upload_slot(renderer, &source, map))
+                .unwrap_or_else(|error| { tracing::warn!("Decal {label} '{path}': {error}"); 0 });
+            self.decal_cache_mut(map).insert(path.to_owned(), layer);
         }
         self.generation = Some(generation);
         self.project = project.to_owned();
@@ -209,11 +251,18 @@ impl Bindings {
             }
         }
         let edits: Vec<_> = decal_rows(world).into_iter().flatten().filter_map(|(entity, decal)| {
-            let layer = self.decal_layers.get(decal.albedo_path.trim()).copied().unwrap_or_default();
-            (layer != decal.albedo_tex).then_some((entity, layer))
+            let albedo = self.decal_layers.get(decal.albedo_path.trim()).copied().unwrap_or_default();
+            let normal = self.decal_normal_layers.get(decal.normal_path.trim()).copied().unwrap_or_default();
+            let orm = self.decal_orm_layers.get(decal.orm_path.trim()).copied().unwrap_or_default();
+            ((albedo, normal, orm) != (decal.albedo_tex, decal.normal_tex, decal.orm_tex))
+                .then_some((entity, albedo, normal, orm))
         }).collect();
-        for (entity, layer) in edits {
-            if let Some(mut decal) = world.get_mut::<DecalProjector>(entity) { decal.albedo_tex = layer; }
+        for (entity, albedo, normal, orm) in edits {
+            if let Some(mut decal) = world.get_mut::<DecalProjector>(entity) {
+                decal.albedo_tex = albedo;
+                decal.normal_tex = normal;
+                decal.orm_tex = orm;
+            }
         }
         true
     }
@@ -221,8 +270,13 @@ impl Bindings {
     fn sync_with(&mut self, world: &mut World, renderer: &mut SceneRenderer, project: &Path, index: Option<&Index>, startup: bool) -> Result<(), String> {
         if self.is_current(project, renderer.project_texture_generation())
             && decal_rows(world).is_none_or(|mut rows| rows.all(|(_, decal)| {
-                let path = decal.albedo_path.trim();
-                path.is_empty() || self.decal_layers.contains_key(path)
+                let cached = |map: MaterialMap, raw: &str| {
+                    let path = raw.trim();
+                    path.is_empty() || self.decal_cache(map).contains_key(path)
+                };
+                cached(MaterialMap::Base, &decal.albedo_path)
+                    && cached(MaterialMap::Normal, &decal.normal_path)
+                    && cached(MaterialMap::Orm, &decal.orm_path)
             }))
             && self.apply_layers(world, true) { return Ok(()); }
         self.prepare(world, renderer, project, index, startup)?;

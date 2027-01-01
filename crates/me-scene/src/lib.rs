@@ -56,6 +56,8 @@ mod scrollbar_tests;
 mod joints_v106_tests;
 #[cfg(test)]
 mod v107_tests;
+#[cfg(test)]
+mod v108_tests;
 mod environment_settings;
 pub use environment_settings::{apply_main_light_shadows, normalized_background_intensity, project_scene_environment};
 pub mod format;
@@ -75,7 +77,7 @@ pub use material_maps::{MaterialMap, MaterialMaps, TextureReference};
 pub mod scene_switch;
 pub mod vfs_io;
 mod render_texture_binding;
-pub use me_render::{CameraTargetTexture, DecalProjector, PostProcessVolume3D, PostProcessVolumeShape, RenderTextureFrameState, RenderTextureState, RenderTextureStatus};
+pub use me_render::{CameraTargetTexture, DecalProjector, PostProcessVolume3D, PostProcessVolumeShape, ReflectionProbe3D, RenderTextureFrameState, RenderTextureState, RenderTextureStatus};
 pub use vfs_io::{SceneVfsError, load_scene_from_vfs, restore_scene_from_vfs};
 pub mod prefab_image_fill;
 pub mod prefab_diff;
@@ -115,7 +117,7 @@ pub use camera_follow_2d::camera_follow_polygon_screen_role;
 pub mod camera_polygon_replay;
 pub mod virtual_camera_2d;
 mod script_host;
-pub use script_host::{SceneScriptHost, ScriptImageSpriteChanges, has_script_component};
+pub use script_host::{PendingReflectionProbeRenders, SceneScriptHost, ScriptImageSpriteChanges, has_script_component};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod body_mass_properties_2d_tests;
 pub mod transaction;
@@ -162,7 +164,7 @@ pub mod physics_read_2d_replay;
 
 mod raw_image;
 pub use raw_image::{RawImageTexture, UiRawImage};
-pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextAutoSize, UiTextOverflow};
+pub use canvas::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV, UiTextAutoSize, UiTextOverflow, UiTextRenderMode};
 pub use canvas_image_gradient::{UI_IMAGE_LINEAR_GRADIENT_KEY, UiImageGradientDirection, UiImageLinearGradient};
 mod canvas_effects;
 pub use canvas_effects::{UiOutline, UiShadow};
@@ -239,6 +241,7 @@ impl Plugin for ScenePlugin {
         app.world.register_component::<me_render::SpriteShape2D>();
         app.world.register_component::<me_render::SortingGroup>();
         app.world.register_component::<me_render::DecalProjector>();
+        app.world.register_component::<me_render::ReflectionProbe3D>();
         app.world.register_component::<me_render::PostProcessVolume3D>();
         use me_render::trail_2d::{TrailRenderer2D, TrailRuntime2D, prune_trail_history, sample_trails_fixed};
         app.add_systems(Stage::FixedUpdate, (me_ecs::propagate_transforms_system.run_if(any_with_component::<TrailRenderer2D>), sample_trails_fixed)

@@ -118,7 +118,7 @@ fn canvas_effects_invalid_author_edit_rolls_back_and_undo_keeps_raw_bits() {
 fn canvas_effects_prefab_field_presence_and_source_propagation() {
     let source_shadow = UiShadow::default();
     let (mut world, mut prefab, source, a, b) = linked_fixture(source_shadow);
-    let shadow = UiShadow { offset: [-0.0, 8.0], color: [1.0, 0.25, 0.0, 1.0], enabled: false };
+    let shadow = UiShadow { offset: [-0.0, 8.0], color: [1.0, 0.25, 0.0, 1.0], enabled: false, softness: 0.0 };
     let outline = UiOutline { width: 2.5, ..Default::default() };
     let mut log = TransactionLog::default();
     log.apply(&mut world, batch(vec![edit(a, CanvasComponentEdit::Shadow(Some(shadow))), edit(a, CanvasComponentEdit::Outline(Some(outline)))])).unwrap();

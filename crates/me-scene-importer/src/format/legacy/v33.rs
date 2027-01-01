@@ -165,7 +165,7 @@ pub(super) struct InlineTextV37 {
 impl From<InlineTextV37> for UiText {
     fn from(old: InlineTextV37) -> Self {
         let InlineTextV37 { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings } = old;
-        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings, raycast_padding: [0.0; 4], auto_size: Default::default(), underline: false, strikethrough: false, linear_gradient: None, override_color_tags: false }
+        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings, raycast_padding: [0.0; 4], auto_size: Default::default(), underline: false, strikethrough: false, linear_gradient: None, override_color_tags: false, ..Default::default() }
     }
 }
 
@@ -198,7 +198,7 @@ pub(super) struct TextV83 {
 impl From<TextV83> for UiText {
     fn from(old: TextV83) -> Self {
         let TextV83 { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings } = old;
-        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings, auto_size: Default::default(), underline: false, strikethrough: false, linear_gradient: None, override_color_tags: false }
+        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings, auto_size: Default::default(), underline: false, strikethrough: false, linear_gradient: None, override_color_tags: false, ..Default::default() }
     }
 }
 
@@ -232,7 +232,7 @@ pub(super) struct TextV85 {
 impl From<TextV85> for UiText {
     fn from(old: TextV85) -> Self {
         let TextV85 { text, font, fallback_fonts, font_size, auto_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings } = old;
-        Self { text, font, fallback_fonts, font_size, auto_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings, underline: false, strikethrough: false, linear_gradient: None, override_color_tags: false }
+        Self { text, font, fallback_fonts, font_size, auto_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings, underline: false, strikethrough: false, linear_gradient: None, override_color_tags: false, ..Default::default() }
     }
 }
 
@@ -268,7 +268,7 @@ struct EntityV34<T, P, L, C, S, M> {
     canvas_scaler: Option<CanvasScaler>,
     ui_image: Option<ImageV22>,
     ui_text: Option<T>,
-    ui_shadow: Option<UiShadow>,
+    ui_shadow: Option<super::v107_types::UiShadowV107>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<super::canvas_sprite_swap::ButtonV52>,
     rigid_body_2d: Option<RigidBodyV6>,
@@ -286,7 +286,7 @@ struct EntityV34<T, P, L, C, S, M> {
     scripts: Vec<SlotV11>,
     /// Omitted if the next ID can be inferred from the surviving slots.
     scripts_next_slot_id: Option<u32>,
-    light_2d: Option<SerializedLight2D>,
+    light_2d: Option<super::v107_types::Light2DV107>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
     particle_system_2d: Option<P>,
     content_size_fitter: Option<ContentSizeFitter>,
@@ -424,7 +424,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             canvas_scaler: row.canvas_scaler,
             ui_image: row.ui_image.map(Into::into),
             ui_text: row.ui_text.map(Into::into),
-            ui_shadow: row.ui_shadow,
+            ui_shadow: row.ui_shadow.map(Into::into),
             ui_outline: row.ui_outline,
             ui_button: row.ui_button.map(Into::into),
             rigid_body_2d: row.rigid_body_2d.map(Into::into),
@@ -442,7 +442,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             ui_navigation: row.ui_navigation,
             scripts: row.scripts.into_iter().map(Into::into).collect(),
             scripts_next_slot_id: row.scripts_next_slot_id,
-            light_2d: row.light_2d,
+            light_2d: row.light_2d.map(Into::into),
             shadow_caster_2d: row.shadow_caster_2d,
             particle_system_2d: row.particle_system_2d.map(&particle),
             content_size_fitter: row.content_size_fitter,
@@ -468,7 +468,7 @@ fn into_current<T: Into<UiText>, P, L, C: Into<Collider2D>, S: Into<SerializedSp
             ui_text_links, sprite_mask_2d, camera_stack_2d, localized_text: None, camera_target_texture: None, ui_drag_source: None, ui_drop_zone: None, ui_virtual_list: None,
             sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, buoyancy_effector_2d: None, sprite_shape_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
             timeline_player: None, animator_controller: None, collider_material_3d: None, static_mesh_3d: None, prefab_audio_tracked: false, mesh_textures: None,
-            collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None, rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None, ui_safe_area: None, ui_tooltip: None, physics_combine_3d: None, render_target_layers_3d: None, post_process_volume_3d: None, distance_joint_2d: None, spring_joint_2d: None, prismatic_joint_2d: None, distance_joint_3d: None, spring_joint_3d: None, prismatic_joint_3d: None, configurable_joint_3d: None,
+            collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None, rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None, reflection_probe: None, ui_safe_area: None, ui_tooltip: None, physics_combine_3d: None, render_target_layers_3d: None, post_process_volume_3d: None, distance_joint_2d: None, spring_joint_2d: None, prismatic_joint_2d: None, distance_joint_3d: None, spring_joint_3d: None, prismatic_joint_3d: None, configurable_joint_3d: None,
             collider_2d_material_path: String::new(), tilemap_collider_2d_material_path: String::new(),
             canvas_renderer: None,
         }}).collect(),

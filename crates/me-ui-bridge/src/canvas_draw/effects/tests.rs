@@ -20,7 +20,7 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> RectTransform {
 }
 
 fn shadow() -> UiShadow {
-    UiShadow { enabled: true, color: [1.0, 0.0, 0.0, 1.0], offset: [8.0; 2] }
+    UiShadow { enabled: true, color: [1.0, 0.0, 0.0, 1.0], offset: [8.0; 2], softness: 0.0 }
 }
 
 fn outline() -> UiOutline {

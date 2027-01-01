@@ -201,7 +201,7 @@ macro_rules! archive_v94_layout {
         $(=> [$material_extra:ident: $material_extra_ty:ty])?
         $(; [$($extra:ident: $extra_ty:ty),+] $row:ident, $visible:ident => $extra_mesh:expr)?) => {
         archive_scene!(@controls @material [physics_material::WithMaterial] $(@particle_3d [$particle_3d $(, $dir_light)?])?
-            [SerializedUiInputField] [UiImage] [UiText]
+            [SerializedUiInputField] [UiImage] [super::v107_types::UiTextV107]
             SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
             [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
             [spot_light: Option<me_render::SpotLight>,], $entity, $scene,
@@ -308,7 +308,7 @@ archive_v94_layout!(102, EntityV102, SceneV102, ArchivedSceneV102, decode_bin_v1
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
         rig_3d: Option<super::rig::SerializedRig3DV106>, ragdoll_3d: Option<me_scene::Ragdoll3D>,
-        navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>, decal_projector: Option<me_render::DecalProjector>]
+        navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>, decal_projector: Option<super::v107_types::DecalProjectorV107>]
     row, visible_mesh => row.rig_3d.is_some() || row.ragdoll_3d.is_some() || row.decal_projector.is_some()
         || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
 
@@ -318,7 +318,7 @@ archive_v94_layout!(103, EntityV103, SceneV103, ArchivedSceneV103, decode_bin_v1
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
         rig_3d: Option<super::rig::SerializedRig3DV106>, ragdoll_3d: Option<me_scene::Ragdoll3D>,
-        navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>, decal_projector: Option<me_render::DecalProjector>,
+        navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>, decal_projector: Option<super::v107_types::DecalProjectorV107>,
         ui_safe_area: Option<me_scene::UiSafeArea>, ui_tooltip: Option<me_scene::UiTooltipTrigger>,
         render_target_layers_3d: Option<me_render::RenderTargetLayers3D>]
     row, visible_mesh => row.rig_3d.is_some() || row.ragdoll_3d.is_some() || row.render_target_layers_3d.is_some()
@@ -330,7 +330,7 @@ fn mscene102_preserves_decal_and_defaults_new_components() {
     let decal = me_render::DecalProjector { opacity: 0.5, ..Default::default() };
     let old = SceneV102 {
         schema_version: 102,
-        entities: vec![EntityV102 { stable_id: 1, decal_projector: Some(decal.clone()), ..Default::default() }],
+        entities: vec![EntityV102 { stable_id: 1, decal_projector: Some(decal.clone().into()), ..Default::default() }],
         ..Default::default()
     };
     let payload = rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap();

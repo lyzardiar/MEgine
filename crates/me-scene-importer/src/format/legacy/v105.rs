@@ -1,5 +1,6 @@
 //! Frozen v105 scene layout matching `MSCEN105` bit-for-bit.
 
+use super::v107_types::{DecalProjectorV107, Light2DV107, UiShadowV107, UiTextV107};
 use super::v57::entity_array_reaches_root;
 use crate::format::*;
 
@@ -30,8 +31,8 @@ struct EntityV105 {
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
     ui_image: Option<SerializedUiImage>,
-    ui_text: Option<SerializedUiText>,
-    ui_shadow: Option<UiShadow>,
+    ui_text: Option<UiTextV107>,
+    ui_shadow: Option<UiShadowV107>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<SerializedUiButton>,
     rigid_body_2d: Option<RigidBody2D>,
@@ -51,7 +52,7 @@ struct EntityV105 {
     ui_navigation: Option<SerializedUiNavigation>,
     scripts: Vec<ScriptSlot>,
     scripts_next_slot_id: Option<u32>,
-    light_2d: Option<SerializedLight2D>,
+    light_2d: Option<Light2DV107>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
     particle_system_2d: Option<SerializedParticleSystem2D>,
     particle_system_3d: Option<SerializedParticleSystem3D>,
@@ -127,7 +128,7 @@ struct EntityV105 {
     rig_3d: Option<super::rig::SerializedRig3DV106>,
     ragdoll_3d: Option<me_scene::Ragdoll3D>,
     navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>,
-    decal_projector: Option<me_render::DecalProjector>,
+    decal_projector: Option<DecalProjectorV107>,
     ui_safe_area: Option<me_scene::UiSafeArea>,
     ui_tooltip: Option<me_scene::UiTooltipTrigger>,
     render_target_layers_3d: Option<me_render::RenderTargetLayers3D>,
@@ -169,8 +170,8 @@ impl From<EntityV105> for EntityRecord {
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
             ui_image: row.ui_image,
-            ui_text: row.ui_text,
-            ui_shadow: row.ui_shadow,
+            ui_text: row.ui_text.map(Into::into),
+            ui_shadow: row.ui_shadow.map(Into::into),
             ui_outline: row.ui_outline,
             ui_button: row.ui_button,
             rigid_body_2d: row.rigid_body_2d,
@@ -188,7 +189,7 @@ impl From<EntityV105> for EntityRecord {
             ui_navigation: row.ui_navigation,
             scripts: row.scripts,
             scripts_next_slot_id: row.scripts_next_slot_id,
-            light_2d: row.light_2d,
+            light_2d: row.light_2d.map(Into::into),
             shadow_caster_2d: row.shadow_caster_2d,
             particle_system_2d: row.particle_system_2d,
             particle_system_3d: row.particle_system_3d,
@@ -262,7 +263,7 @@ impl From<EntityV105> for EntityRecord {
             rig_3d: row.rig_3d.map(Into::into),
             ragdoll_3d: row.ragdoll_3d,
             navmesh_obstacle_3d: row.navmesh_obstacle_3d,
-            decal_projector: row.decal_projector,
+            decal_projector: row.decal_projector.map(Into::into),
             ui_safe_area: row.ui_safe_area,
             ui_tooltip: row.ui_tooltip,
             render_target_layers_3d: row.render_target_layers_3d,
@@ -270,6 +271,7 @@ impl From<EntityV105> for EntityRecord {
             distance_joint_2d: None, spring_joint_2d: None, prismatic_joint_2d: None,
             distance_joint_3d: None, spring_joint_3d: None, prismatic_joint_3d: None,
             configurable_joint_3d: None,
+            reflection_probe: None,
         }
     }
 }

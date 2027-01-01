@@ -171,6 +171,7 @@ fn read_current(
                 || row.particle_modules_3d.is_some()
                 || row.render_target_layers_3d.is_some()
                 || row.decal_projector.is_some()
+                || row.reflection_probe.is_some()
                 || (visible_mesh && row.mesh_surface_shader.is_some())
                 || row.trail_renderer_2d.is_some()
                 || row.line_renderer_2d.is_some()

@@ -123,6 +123,7 @@ impl From<TextV91> for UiText {
             inline_sprite_bindings: value.inline_sprite_bindings,
             linear_gradient: None,
             override_color_tags: false,
+            ..Default::default()
         }
     }
 }

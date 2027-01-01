@@ -30,14 +30,17 @@ impl EffectHost {
             let outline = world.get::<UiOutline>(node.entity).filter(|effect| effect.enabled && effect.is_valid() && effect.color[3] > 0.0 && effect.width > 0.0).copied();
             if shadow.is_none() && outline.is_none() { continue; }
             let image = world.get::<UiImage>(node.entity).is_some();
-            let text = world.get::<UiText>(node.entity).is_some();
+            let ui_text = world.get::<UiText>(node.entity);
+            let text = ui_text.is_some();
+            let sdf_text = ui_text.is_some_and(|t| t.render_mode == me_scene::UiTextRenderMode::Sdf);
             let mask = frame.masks.source(node);
             // A mask orders its two graphic channels at distinct depths.
             if mask.is_none() && image == text { continue; }
             if image && mask.is_none_or(|shape| shape.show_graphic) && !super::scrollbar::replaces_image(frame, node.entity) {
                 hosts.insert((node.entity, true), Self { shadow, outline, source: Vec::new(), clip_to_text: false });
             }
-            if text {
+            // SDF text renders outline and soft shadow directly in QuadMaterial::SDF_GLYPH.
+            if text && !sdf_text {
                 hosts.insert((node.entity, false), Self { shadow, outline, source: Vec::new(), clip_to_text: frame.text_overflow(node.entity).is_some() });
             }
         }

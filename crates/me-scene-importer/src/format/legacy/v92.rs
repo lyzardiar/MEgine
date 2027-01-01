@@ -9,7 +9,7 @@ use crate::format::*;
 use crate::mesh_textures::MeshTextureRefsV93;
 
 archive_scene!(@controls @material [physics_material::WithMaterial]
-    [super::input_field_v84::InputFieldV92] [UiImage] [UiText]
+    [super::input_field_v84::InputFieldV92] [UiImage] [super::v107_types::UiTextV107]
     SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
     [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV92, SceneV92,
@@ -114,7 +114,7 @@ fn caret_width_mscene92_preserves_input_style_graphics_and_preview() {
             EntityV92 {
                 stable_id: 2,
                 parent_id: Some(1),
-                ui_text: Some(text.clone()),
+                ui_text: Some(text.clone().into()),
                 ..Default::default()
             },
         ],

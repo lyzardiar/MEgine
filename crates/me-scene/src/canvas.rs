@@ -260,6 +260,19 @@ pub enum UiTextAlignV {
     Bottom,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum UiTextRenderMode {
+    #[default]
+    Bitmap,
+    Sdf,
+}
+
+impl UiTextRenderMode {
+    pub fn is_default(&self) -> bool { *self == Self::Bitmap }
+}
+
+fn is_zero_f32(value: &f32) -> bool { *value == 0.0 }
+
 /// Authored Canvas units. The chosen size is frame-local and never replaces font_size.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[serde(default)]
@@ -320,6 +333,12 @@ pub struct UiText {
     /// Ignore rich-text color tags while retaining the other text styles.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub override_color_tags: bool,
+    #[serde(default, skip_serializing_if = "UiTextRenderMode::is_default")]
+    pub render_mode: UiTextRenderMode,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub sdf_dilation: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub sdf_softness: f32,
 }
 
 impl Default for UiText {
@@ -330,7 +349,28 @@ impl Default for UiText {
             underline: false, strikethrough: false,
             inline_sprites_enabled: false, inline_sprite_bindings: Vec::new(),
             linear_gradient: None, override_color_tags: false,
+            render_mode: UiTextRenderMode::Bitmap, sdf_dilation: 0.0, sdf_softness: 0.0,
         }
+    }
+}
+
+impl UiText {
+    pub const SDF_DILATION_RANGE: std::ops::RangeInclusive<f32> = -0.5..=0.5;
+    pub const SDF_SOFTNESS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=0.5;
+
+    pub fn sdf_needs_normalization(&self) -> bool {
+        !Self::SDF_DILATION_RANGE.contains(&self.sdf_dilation)
+            || !Self::SDF_SOFTNESS_RANGE.contains(&self.sdf_softness)
+            || (self.sdf_dilation == 0.0 && self.sdf_dilation.is_sign_negative())
+            || (self.sdf_softness == 0.0 && self.sdf_softness.is_sign_negative())
+    }
+
+    pub fn normalized_sdf(mut self) -> Self {
+        let dilation = if self.sdf_dilation.is_finite() { self.sdf_dilation.clamp(-0.5, 0.5) } else { 0.0 };
+        let softness = if self.sdf_softness.is_finite() { self.sdf_softness.clamp(0.0, 0.5) } else { 0.0 };
+        self.sdf_dilation = if dilation == 0.0 { 0.0 } else { dilation };
+        self.sdf_softness = if softness == 0.0 { 0.0 } else { softness };
+        self
     }
 }
 

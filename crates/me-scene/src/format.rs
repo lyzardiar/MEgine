@@ -142,7 +142,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 107;
+pub const SCENE_SCHEMA_VERSION: u32 = 108;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -415,6 +415,8 @@ pub struct EntityRecord {
     pub prismatic_joint_3d: Option<SerializedPrismaticJoint3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configurable_joint_3d: Option<SerializedConfigurableJoint3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reflection_probe: Option<me_render::ReflectionProbe3D>,
 }
 
 #[derive(

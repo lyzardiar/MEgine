@@ -64,6 +64,8 @@ pub enum TxError {
     InvalidNavObstacle3D,
     #[error("invalid decal projector settings")]
     InvalidDecalProjector,
+    #[error("invalid reflection probe settings")]
+    InvalidReflectionProbe,
     #[error("invalid post-process volume settings")]
     InvalidPostProcessVolume3D,
     #[error("a joint cannot connect to its own entity")]

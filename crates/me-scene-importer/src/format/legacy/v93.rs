@@ -28,7 +28,7 @@ macro_rules! decode_scene_layout_v93 {
 pub(super) use decode_scene_layout_v93;
 
 archive_scene!(@controls @material [physics_material::WithMaterial]
-    [SerializedUiInputField] [UiImage] [UiText]
+    [SerializedUiInputField] [UiImage] [super::v107_types::UiTextV107]
     SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
     [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV93, SceneV93,

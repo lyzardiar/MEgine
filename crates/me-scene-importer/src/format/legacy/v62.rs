@@ -25,6 +25,7 @@ macro_rules! take_legacy_entity_field {
     ($entity:ident, navmesh_surface_3d) => { $entity.navmesh_surface_3d.take().map(Into::into) };
     ($entity:ident, nav_agent_3d) => { $entity.nav_agent_3d.take().map(Into::into) };
     ($entity:ident, rig_3d) => { $entity.rig_3d.take().map(Into::into) };
+    ($entity:ident, decal_projector) => { $entity.decal_projector.take().map(Into::into) };
     ($entity:ident, $field:ident) => { std::mem::take(&mut $entity.$field) };
 }
 pub(super) use take_legacy_entity_field;

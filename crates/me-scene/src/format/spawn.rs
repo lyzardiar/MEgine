@@ -282,7 +282,7 @@ pub(crate) fn spawn_record_with_id(
     if let Some(renderer) = rec.canvas_renderer { cmd.insert(renderer); }
     if let Some(raw) = &rec.ui_raw_image { cmd.insert(raw.clone()); }
     if let Some(image) = &rec.ui_image { cmd.insert(image.clone().normalized()); }
-    if let Some(text) = &rec.ui_text { cmd.insert(font::normalize_ui_text_fonts(text.clone())); }
+    if let Some(text) = &rec.ui_text { cmd.insert(font::normalize_ui_text_fonts(text.clone()).normalized_sdf()); }
     if let Some(mode) = UiTextOverflow::canonical(rec.ui_text_overflow) { cmd.insert(mode); }
     if let Some(binding) = &rec.localized_text { cmd.insert(binding.clone()); }
     if let Some(links) = &rec.ui_text_links { cmd.insert(links.clone()); }
@@ -301,6 +301,7 @@ pub(crate) fn spawn_record_with_id(
     if let Some(link) = rec.navmesh_link_3d { cmd.insert(link); }
     if let Some(obstacle) = rec.navmesh_obstacle_3d { cmd.insert(obstacle); }
     if let Some(decal) = &rec.decal_projector { cmd.insert(super::decals::normalized(decal)); }
+    if let Some(probe) = rec.reflection_probe { cmd.insert(probe.normalized()); }
     if let Some(mask) = rec.render_target_layers_3d { cmd.insert(mask); }
     if let Some(volume) = rec.post_process_volume_3d { cmd.insert(me_render::PostProcessVolume3D::from(volume)); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }

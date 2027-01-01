@@ -62,17 +62,65 @@ pub(super) const ONE_WAY: Component = Component {
     optional: true,
 };
 
-type LightBits = (bool, Light2DKind, [u32; 3], [u32; 6], SortingLayerMask2D, bool);
+type LightBits = (bool, Light2DKind, [u32; 3], [u32; 10], SortingLayerMask2D, bool, Vec<[u32; 2]>, [u32; 3]);
 
 fn light_bits(light: &Light2D) -> LightBits {
-    (light.enabled, light.kind, light.color.map(f32::to_bits), [light.intensity, light.inner_radius, light.outer_radius,
-        light.falloff_exponent, light.shadow_strength, light.height].map(f32::to_bits), light.target_sorting_layers.clone(), light.shadows_enabled)
+    (
+        light.enabled,
+        light.kind,
+        light.color.map(f32::to_bits),
+        [
+            light.intensity,
+            light.inner_radius,
+            light.outer_radius,
+            light.falloff_exponent,
+            light.shadow_strength,
+            light.height,
+            light.inner_angle_deg,
+            light.outer_angle_deg,
+            light.falloff_distance,
+            light.shadow_softness,
+        ]
+        .map(f32::to_bits),
+        light.target_sorting_layers.clone(),
+        light.shadows_enabled,
+        light.shape_vertices.iter().map(|v| v.map(f32::to_bits)).collect(),
+        light.global_normal_dir.map(f32::to_bits),
+    )
 }
 
-fn light_from_bits((enabled, kind, color, numbers, target_sorting_layers, shadows_enabled): LightBits) -> Light2D {
-    let [intensity, inner_radius, outer_radius, falloff_exponent, shadow_strength, height] = numbers.map(f32::from_bits);
-    Light2D { enabled, kind, color: color.map(f32::from_bits), intensity, target_sorting_layers, inner_radius, outer_radius,
-        falloff_exponent, shadows_enabled, shadow_strength, height }
+fn light_from_bits((enabled, kind, color, numbers, target_sorting_layers, shadows_enabled, shape_vertices, global_normal_dir): LightBits) -> Light2D {
+    let [
+        intensity,
+        inner_radius,
+        outer_radius,
+        falloff_exponent,
+        shadow_strength,
+        height,
+        inner_angle_deg,
+        outer_angle_deg,
+        falloff_distance,
+        shadow_softness,
+    ] = numbers.map(f32::from_bits);
+    Light2D {
+        enabled,
+        kind,
+        color: color.map(f32::from_bits),
+        intensity,
+        target_sorting_layers,
+        inner_radius,
+        outer_radius,
+        falloff_exponent,
+        shadows_enabled,
+        shadow_strength,
+        height,
+        inner_angle_deg,
+        outer_angle_deg,
+        shape_vertices: shape_vertices.into_iter().map(|v| v.map(f32::from_bits)).collect(),
+        falloff_distance,
+        shadow_softness,
+        global_normal_dir: global_normal_dir.map(f32::from_bits),
+    }
 }
 
 pub(crate) fn same_light(a: &EntityRecord, b: &EntityRecord) -> bool {
@@ -124,11 +172,92 @@ pub(crate) fn validate_platform(previous: Option<OneWayPlatform2D>, next: Option
 }
 
 pub(crate) fn validate_light(previous: Option<&Light2D>, next: Option<&Light2D>) -> Result<(), Error> {
-    if let Some(light) = next
-        && previous.is_none_or(|old| old.height.to_bits() != light.height.to_bits())
+    let Some(light) = next else { return Ok(()); };
+    if previous.is_none_or(|old| old.height.to_bits() != light.height.to_bits()) {
+        let height_check = Light2D { kind: Light2DKind::Point, height: light.height, ..Default::default() };
+        if !light.height.is_finite() || (light.kind != Light2DKind::Global && height_check.validate().is_err()) {
+            return Err(Error::InvalidValue(LIGHT.key.into()));
+        }
+    }
+    if previous.is_none_or(|old| old.shadow_softness.to_bits() != light.shadow_softness.to_bits())
+        && (light.kind != Light2DKind::Global && !(0.0..=2.0).contains(&light.shadow_softness))
     {
-        let height_check = Light2D { kind: light.kind, height: light.height, ..Default::default() };
-        if !light.height.is_finite() || height_check.validate().is_err() { return Err(Error::InvalidValue(LIGHT.key.into())); }
+        return Err(Error::InvalidValue("light_2d.shadow_softness".into()));
+    }
+    if light.kind == Light2DKind::Spot
+        && previous.is_none_or(|old| {
+            old.kind != Light2DKind::Spot
+                || old.inner_angle_deg.to_bits() != light.inner_angle_deg.to_bits()
+                || old.outer_angle_deg.to_bits() != light.outer_angle_deg.to_bits()
+        })
+        && (!(1.0..=360.0).contains(&light.outer_angle_deg) || !(0.0..=light.outer_angle_deg).contains(&light.inner_angle_deg))
+    {
+        return Err(Error::InvalidValue("light_2d.outer_angle_deg".into()));
+    }
+    if light.kind == Light2DKind::Freeform
+        && previous.is_none_or(|old| old.kind != Light2DKind::Freeform || old.falloff_distance.to_bits() != light.falloff_distance.to_bits())
+        && !(0.0..=512.0).contains(&light.falloff_distance)
+    {
+        return Err(Error::InvalidValue("light_2d.falloff_distance".into()));
+    }
+    if light.kind == Light2DKind::Freeform
+        && previous.is_none_or(|old| old.kind != Light2DKind::Freeform || old.shape_vertices != light.shape_vertices)
+    {
+        let check = Light2D { kind: Light2DKind::Freeform, shape_vertices: light.shape_vertices.clone(), ..Default::default() };
+        if check.validate().is_err() {
+            return Err(Error::InvalidValue("light_2d.shape_vertices".into()));
+        }
+    }
+    if light.kind == Light2DKind::Global
+        && previous.is_none_or(|old| {
+            old.kind != Light2DKind::Global
+                || old.global_normal_dir.map(f32::to_bits) != light.global_normal_dir.map(f32::to_bits)
+        })
+    {
+        let check = Light2D { kind: Light2DKind::Global, global_normal_dir: light.global_normal_dir, ..Default::default() };
+        if check.validate().is_err() {
+            return Err(Error::InvalidValue("light_2d.global_normal_dir".into()));
+        }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn freeform(height: f32) -> Light2D {
+        Light2D {
+            kind: Light2DKind::Freeform,
+            shape_vertices: Light2D::default_freeform_vertices(),
+            height,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn validate_light_allows_freeform_create_and_height_edit() {
+        let initial = freeform(1.0);
+        assert!(validate_light(None, Some(&initial)).is_ok());
+        assert!(validate_light(Some(&initial), Some(&freeform(4.5))).is_ok());
+        assert!(matches!(validate_light(Some(&initial), Some(&freeform(0.01))), Err(Error::InvalidValue(ref k)) if k == LIGHT.key));
+        assert!(matches!(validate_light(Some(&initial), Some(&freeform(300.0))), Err(Error::InvalidValue(ref k)) if k == LIGHT.key));
+    }
+
+    #[test]
+    fn validate_light_preserves_unchanged_global_height_and_rejects_edited_bad_values() {
+        let stale_height = Light2D { kind: Light2DKind::Global, height: 512.0, ..Default::default() };
+        // Switching away from Global without changing height preserves the existing prefab authoring contract.
+        assert!(validate_light(Some(&stale_height), Some(&freeform(512.0))).is_ok());
+        // Changing height or shadow_softness to an invalid value on a non-Global light is rejected.
+        assert!(matches!(
+            validate_light(Some(&stale_height), Some(&freeform(0.0))),
+            Err(Error::InvalidValue(ref k)) if k == LIGHT.key
+        ));
+        let bad_soft = Light2D { shadow_softness: 5.0, ..freeform(1.0) };
+        assert!(matches!(
+            validate_light(Some(&freeform(1.0)), Some(&bad_soft)),
+            Err(Error::InvalidValue(ref k)) if k == "light_2d.shadow_softness"
+        ));
+    }
 }

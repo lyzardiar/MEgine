@@ -62,6 +62,16 @@ pub struct SceneScriptHost;
 #[derive(Default, me_ecs::Resource)]
 pub struct ScriptImageSpriteChanges(pub std::collections::BTreeSet<Entity>);
 
+/// Entities whose `ReflectionProbe3D` received a script request to re-render.
+#[derive(me_ecs::Resource, Default, Debug)]
+pub struct PendingReflectionProbeRenders(pub Vec<Entity>);
+
+impl PendingReflectionProbeRenders {
+    pub fn take(&mut self) -> Vec<Entity> {
+        std::mem::take(&mut self.0)
+    }
+}
+
 impl SceneScriptHost {
     /// Preflight the Prefabs in the package index before starting the script session.
     #[cfg(all(feature = "ron-format", not(target_arch = "wasm32")))]

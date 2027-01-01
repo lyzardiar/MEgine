@@ -186,8 +186,36 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
             if let Some(mut light) = world.get_mut::<Light2D>(entity) { light.intensity = intensity; }
         }
         LightOuterRadius2D(radius) => {
-            if let Some(mut light) = world.get_mut::<Light2D>(entity) && light.kind == Light2DKind::Point {
+            if let Some(mut light) = world.get_mut::<Light2D>(entity)
+                && matches!(light.kind, Light2DKind::Point | Light2DKind::Spot)
+            {
                 light.outer_radius = radius.max(light.inner_radius);
+            }
+        }
+        LightSpotAngles2D { inner_angle_deg, outer_angle_deg } => {
+            if let Some(mut light) = world.get_mut::<Light2D>(entity)
+                && light.kind == Light2DKind::Spot
+                && inner_angle_deg.is_finite()
+                && outer_angle_deg.is_finite()
+            {
+                let outer = outer_angle_deg.clamp(1.0, 360.0);
+                light.outer_angle_deg = outer;
+                light.inner_angle_deg = inner_angle_deg.clamp(0.0, outer);
+            }
+        }
+        LightShadowSoftness2D(softness) => {
+            if let Some(mut light) = world.get_mut::<Light2D>(entity) && softness.is_finite() {
+                light.shadow_softness = softness.clamp(0.0, 2.0);
+            }
+        }
+        LightHeight2D(height) => {
+            if let Some(mut light) = world.get_mut::<Light2D>(entity) && height.is_finite() {
+                light.height = height.clamp(0.05, 256.0);
+            }
+        }
+        RequestReflectionProbeRender => {
+            if world.get::<me_render::ReflectionProbe3D>(entity).is_some() {
+                world.get_resource_or_insert_with::<super::PendingReflectionProbeRenders>(Default::default).0.push(entity);
             }
         }
         LightShadows2D(enabled) => {

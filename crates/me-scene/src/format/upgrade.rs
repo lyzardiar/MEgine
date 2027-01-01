@@ -38,13 +38,16 @@ pub fn normalize_current_scene_with_diagnostics(
         if let (Some(mesh), Some(refs)) = (&mut record.mesh, &record.mesh_textures) {
             refs.clear_serialized_layers(mesh);
         }
-        if let Some(decal) = &mut record.decal_projector { decal.albedo_tex = 0; }
+        if let Some(decal) = &mut record.decal_projector {
+            *decal = super::decals::normalized(decal);
+        }
+        record.reflection_probe = record.reflection_probe.map(|probe| probe.normalized());
         record.dir_light = record.dir_light.map(SerializedDirLight::normalized_shadows);
         record.ui_image = record.ui_image.take().map(UiImage::normalized);
         if let Some(camera) = &mut record.camera_target_texture {
             camera.set_target(camera.target());
         }
-        record.ui_text = record.ui_text.take().map(font::normalize_ui_text_fonts);
+        record.ui_text = record.ui_text.take().map(|text| font::normalize_ui_text_fonts(text).normalized_sdf());
         record.ui_text_overflow = UiTextOverflow::canonical(record.ui_text_overflow);
         record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized);
         record.ui_outline = record.ui_outline.map(crate::UiOutline::normalized);
@@ -87,10 +90,11 @@ pub fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFo
         || super::physics_material::needs_normalization(record)
         || super::one_way::needs_normalization(record)
         || record.mesh.as_ref().zip(record.mesh_textures.as_ref()).is_some_and(|(mesh, refs)| refs.has_serialized_transient_layers(mesh))
-        || record.decal_projector.as_ref().is_some_and(|decal| decal.albedo_tex != 0)
+        || record.decal_projector.as_ref().is_some_and(|decal| decal.albedo_tex != 0 || decal.normal_tex != 0 || decal.orm_tex != 0 || *decal != decal.normalized())
+        || record.reflection_probe.is_some_and(|probe| probe != probe.normalized())
         || record.ui_shadow.is_some_and(|value| value != value.normalized())
         || record.ui_outline.is_some_and(|value| value != value.normalized())
-        || record.ui_text.as_ref().is_some_and(font::needs_normalization)
+        || record.ui_text.as_ref().is_some_and(|text| font::needs_normalization(text) || text.sdf_needs_normalization())
         || super::drag_drop::has_components(record)
         || record.ui_tooltip.is_some()
         || record.ui_text_overflow == Some(UiTextOverflow::Legacy)

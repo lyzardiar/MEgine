@@ -202,8 +202,8 @@ impl CanvasComponentEdit {
                     current.start_color.map(f32::to_bits) != next.start_color.map(f32::to_bits)
                         || current.end_color.map(f32::to_bits) != next.end_color.map(f32::to_bits)
                 });
-                if !gradient_changed && !font::needs_normalization(value) { return Cow::Borrowed(self); }
-                let mut text = font::normalize_ui_text_fonts(value.clone());
+                if !gradient_changed && !font::needs_normalization(value) && !value.sdf_needs_normalization() { return Cow::Borrowed(self); }
+                let mut text = font::normalize_ui_text_fonts(value.clone()).normalized_sdf();
                 text.linear_gradient = canonical;
                 Cow::Owned(Self::Text(Some(text)))
             }

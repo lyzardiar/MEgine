@@ -142,7 +142,7 @@ impl From<crate::SerializedNavAgent3D> for NavAgent3DV104 {
 
 archive_scene!(@controls @material [physics_material::WithMaterial]
     @particle_3d [SerializedParticleSystem3D, SerializedDirLight]
-    [SerializedUiInputField] [UiImage] [UiText]
+    [SerializedUiInputField] [UiImage] [super::v107_types::UiTextV107]
     SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
     [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV104, SceneV104,
@@ -167,7 +167,7 @@ archive_scene!(@controls @material [physics_material::WithMaterial]
     rig_3d: Option<super::rig::SerializedRig3DV106>,
     ragdoll_3d: Option<me_scene::Ragdoll3D>,
     navmesh_obstacle_3d: Option<me_scene::NavMeshObstacle3D>,
-    decal_projector: Option<me_render::DecalProjector>,
+    decal_projector: Option<super::v107_types::DecalProjectorV107>,
     ui_safe_area: Option<me_scene::UiSafeArea>,
     ui_tooltip: Option<me_scene::UiTooltipTrigger>,
     render_target_layers_3d: Option<me_render::RenderTargetLayers3D>);

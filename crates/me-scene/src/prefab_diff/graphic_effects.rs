@@ -1,7 +1,7 @@
 //! Effect fields can carry historical invalid values through read, merge and revert.
 
 use super::{PrefabDiffError as Error, PrefabFieldValue as Value, fields::{Component, Field, required}};
-use crate::{EntityRecord, UiOutline, UiShadow, canvas_effects::{positive_zero, valid_color, valid_offset, valid_width}};
+use crate::{EntityRecord, UiOutline, UiShadow, canvas_effects::{positive_zero, valid_color, valid_offset, valid_softness, valid_width}};
 use serde::{Serialize, de::DeserializeOwned};
 
 trait GraphicField: Serialize + DeserializeOwned + Copy {
@@ -29,9 +29,11 @@ impl<const N: usize> GraphicField for [f32; N] where [f32; N]: Serialize + Deser
 }
 
 impl GraphicField for UiShadow {
-    type Bits = (bool, [u32; 4], [u32; 2]);
+    type Bits = (bool, [u32; 4], [u32; 2], u32);
     fn bits(self) -> Self::Bits { self.bits() }
-    fn from_bits((enabled, color, offset): Self::Bits) -> Self { Self { enabled, color: color.map(f32::from_bits), offset: offset.map(f32::from_bits) } }
+    fn from_bits((enabled, color, offset, softness): Self::Bits) -> Self {
+        Self { enabled, color: color.map(f32::from_bits), offset: offset.map(f32::from_bits), softness: f32::from_bits(softness) }
+    }
 }
 
 impl GraphicField for UiOutline {
@@ -94,7 +96,7 @@ macro_rules! effect {
     };
 }
 
-pub(super) const SHADOW: Component = effect!(ui_shadow: enabled, color, offset);
+pub(super) const SHADOW: Component = effect!(ui_shadow: enabled, color, offset, softness);
 pub(super) const OUTLINE: Component = effect!(ui_outline: enabled, color, width);
 
 /// Validate only the authored key so pre-existing errors in other fields can be repaired independently.
@@ -109,6 +111,11 @@ pub(super) fn validate_edit(record: &mut EntityRecord, key: &str) -> Result<(), 
         "ui_shadow.offset" => record.ui_shadow.as_mut().is_none_or(|value| {
             if !valid_offset(value.offset) { return false; }
             value.offset = value.offset.map(positive_zero);
+            true
+        }),
+        "ui_shadow.softness" => record.ui_shadow.as_mut().is_none_or(|value| {
+            if !valid_softness(value.softness) { return false; }
+            value.softness = positive_zero(value.softness);
             true
         }),
         "ui_outline" => record.ui_outline.is_none_or(UiOutline::is_valid),

@@ -38,6 +38,7 @@ impl TransactionLog {
         let mut staged_agents = HashMap::<Entity, Option<crate::NavAgent3D>>::new();
         let mut staged_ragdolls = HashMap::<Entity, Option<crate::Ragdoll3D>>::new();
         let mut staged_decals = HashMap::<Entity, Option<me_render::DecalProjector>>::new();
+        let mut staged_probes = HashMap::<Entity, Option<me_render::ReflectionProbe3D>>::new();
         let mut staged_post_volumes = HashMap::<Entity, Option<me_render::PostProcessVolume3D>>::new();
         let mut staged_ik = HashMap::<Entity, Option<crate::SerializedSpriteIk2D>>::new();
         let mut staged_rigs = HashMap::<Entity, Option<std::borrow::Cow<'_, crate::SerializedRig3D>>>::new();
@@ -338,6 +339,18 @@ impl TransactionLog {
                         let previous = staged_decals.entry(entity).or_insert_with(|| world.get::<me_render::DecalProjector>(entity).cloned());
                         mutations += usize::from(decals::changed(previous.as_ref(), decal.as_deref())?);
                         *previous = decal.as_deref().cloned();
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetReflectionProbe { entity_bits, probe } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || !crate::format::authored_scene_entity(world, entity) {
+                            return Err(TxError::UnknownEntity(*entity_bits));
+                        }
+                        let previous = staged_probes.entry(entity).or_insert_with(|| world.get::<me_render::ReflectionProbe3D>(entity).copied());
+                        mutations += usize::from(reflection_probes::changed(previous.as_ref(), probe.as_deref())?);
+                        *previous = probe.as_deref().copied();
                         Ok(())
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }

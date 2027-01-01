@@ -4,7 +4,7 @@ use me_render::MeshRenderer;
 pub type TextureReference = crate::MeshTextureRef;
 pub type MaterialMaps = crate::MeshTextureRefs;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum MaterialMap { Base, Normal, Orm, Emission }
 
 impl MaterialMap {
