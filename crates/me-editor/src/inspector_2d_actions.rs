@@ -174,6 +174,26 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     if crate::inspector_2d::canvas_renderer::command(name, state, app) { return true; }
     if crate::inspector_2d::raycast_padding::command(name, state, app) { return true; }
+    if crate::inspector_2d::rect_quick::command(name, state, app) { return true; }
+    if crate::inspector_2d::scaler_ui::command(name, state, app) { return true; }
+    if crate::inspector_2d::progress_bar::command(name, state, app) { return true; }
+    if crate::inspector_2d::text_tmp::command(name, state, app) { return true; }
+    if crate::inspector_2d::canvas_form::alignment_command(name, state, app) { return true; }
+    if state.inspected_entities().len() > 1 && matches!(name, "UiTextWrapToggle" | "UiTextRichToggle" | "UiTextRaycastToggle" | "UiTextAutoSizeToggle" | "UiTextRenderModeBitmap" | "UiTextRenderModeSdf") {
+        if !state.is_playing && !state.is_paused && !state.inspected_entities().iter().any(|&e| object_locked(state, &app.world, e)) {
+            edit_selection(state, app, Kind::UiText, |v| if let Value::Text(t, _) = v {
+                match name {
+                    "UiTextWrapToggle" => t.wrap = !t.wrap,
+                    "UiTextRichToggle" => t.rich_text = !t.rich_text,
+                    "UiTextRaycastToggle" => t.raycast_target = !t.raycast_target,
+                    "UiTextAutoSizeToggle" => t.auto_size.enabled = !t.auto_size.enabled,
+                    "UiTextRenderModeBitmap" => t.render_mode = me_scene::UiTextRenderMode::Bitmap,
+                    _ => t.render_mode = me_scene::UiTextRenderMode::Sdf,
+                }
+            });
+        }
+        return true;
+    }
     if state.inspected_entities().len() > 1 && matches!(name, "OrderDecBtn" | "OrderIncBtn" | "SpriteSizeNaturalBtn") {
         edit_selection(state, app, Kind::Sprite, |v| if let Value::Sprite(sprite) = v {
             match name {
@@ -202,7 +222,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     let Some(entity) = state.active_inspected_entity() else { return false };
     let multiple = state.inspected_entities().len() > 1;
-    if !multiple && (crate::inspector_2d::button_scripts::reveal(name, state, app, entity) || rect_scale::command(name, state, app, entity)) { return true; }
+    if !multiple && (crate::inspector_2d::button_scripts::reveal(name, state, app, entity) || rect_scale::command(name, state, app, entity) || crate::inspector_2d::button_extra::command(name, state, app, entity)) { return true; }
     if crate::canvas_binding_ui::tab_control(name)
         && !matches!(name, "CanvasPingCameraBtn" | "CanvasPingFirstSelectedBtn") && object_locked(state, &app.world, entity) {
         return true;
@@ -242,6 +262,16 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     if !multiple && let Some(field) = name.strip_prefix("CanvasEdit_") && crate::lighting_2d_actions::focus_field(state, app, field) { return true; }
     if let Some(field) = name.strip_prefix("CanvasEdit_") {
         if state.inspected_entities().iter().any(|&e| object_locked(state, &app.world, e)) { return true; }
+        if field == "LayoutPriority" && !multiple {
+            if let Some(elem) = app.world.get::<me_scene::UiLayoutElement>(entity) {
+                state.focused_input = FocusedInput::InspectorCanvas;
+                state.focus_panel = FocusPanel::Inspector;
+                state.numeric_field = Some(field.into());
+                state.numeric_draft = elem.layout_priority.to_string();
+                state.canvas_replace_draft = true;
+            }
+            return true;
+        }
         if multiple { return selection::begin(state, app, field); }
         if matches!(field, "UiAutoSizeMin" | "UiAutoSizeMax") && !auto_size_editable(state, &app.world, entity) { return true; }
         let camera_field = field == "CamOrthoSize" || PIXEL_CAMERA_FIELDS.contains(&field);
@@ -374,11 +404,13 @@ fn toggle(world: &World, entity: Entity, name: &str) -> Option<Edit> {
             v.pixel_perfect = !v.pixel_perfect;
             Edit::Canvas(Some(v))
         }
-        "UiImgPreserveAspectToggle" | "UiImgRaycastToggle" | "UiImgClipToggle" => {
+        "UiImgPreserveAspectToggle" | "UiImgRaycastToggle" | "UiImgClipToggle" | "UiImgFlipXToggle" | "UiImgFlipYToggle" => {
             let mut v = world.get::<UiImage>(entity)?.clone();
             match name {
                 "UiImgPreserveAspectToggle" => v.preserve_aspect = !v.preserve_aspect,
                 "UiImgRaycastToggle" => v.raycast_target = !v.raycast_target,
+                "UiImgFlipXToggle" => v.flip_x = !v.flip_x,
+                "UiImgFlipYToggle" => v.flip_y = !v.flip_y,
                 _ => v.clip_children = !v.clip_children,
             }
             Edit::Image(Some(v))
@@ -419,7 +451,7 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
                 for (axis, field) in ["RectWidth", "RectHeight"].into_iter().enumerate() {
                     if min[axis] != max[axis] && allows_rect_field(app, entity, field) { rect.size_delta[axis] = 0.0; }
                 }
-            } else if !set_pivot && rect != original {
+            } else if rect != original {
                 let Some(rebased) = rebase_anchor_preset(app, entity, original, rect) else { return };
                 rect = rebased;
             }
@@ -489,7 +521,7 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
     edit_components(state, app, entity, "Edit 2D Component", [edit]);
 }
 
-fn rebase_anchor_preset(app: &App, entity: Entity, original: RectTransform, mut rect: RectTransform) -> Option<RectTransform> {
+pub(crate) fn rebase_anchor_preset(app: &App, entity: Entity, original: RectTransform, mut rect: RectTransform) -> Option<RectTransform> {
     use crate::canvas_layout_actions::{allows_rect_field, frame, rect_for_slot};
     use me_ui::rect_layout::CanvasViewport;
 
@@ -678,6 +710,20 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::inspector_ik2d::input::commit_field(state, app, &field) { return; }
     let replace = std::mem::take(&mut state.canvas_replace_draft);
     if crate::inspector_2d::raycast_padding::commit(&field, state, app) { return; }
+    if crate::inspector_2d::progress_bar::commit(state, app, &field) { return; }
+    if crate::inspector_2d::button_extra::commit(state, app, &field) { return; }
+    if crate::inspector_2d::text_tmp::commit(state, app, &field) { return; }
+    if field == "LayoutPriority" && let Some(owner) = state.inspected_entity() {
+        if !state.is_playing && !state.is_paused && !object_locked(state, &app.world, owner)
+            && let Ok(priority) = state.numeric_draft.trim().parse::<i32>()
+            && let Some(mut elem) = app.world.get::<me_scene::UiLayoutElement>(owner).copied()
+            && elem.layout_priority != priority
+        {
+            elem.layout_priority = priority;
+            edit_components(state, app, owner, "Edit Layout Priority", [Edit::LayoutElement(Some(elem))]);
+        }
+        return;
+    }
     if crate::inspector_standard_control_actions::selection::finish(state, app, &field, replace) { return; }
     if controls::selection::finish(state, app, &field, replace) { return; }
     if selection::finish(state, app, &field, replace) { return; }
@@ -808,11 +854,14 @@ pub(crate) fn field_edit(world: &World, entity: Entity, field: &str, draft: Opti
             let mut v = *world.get::<UiCanvas>(entity)?;
             (integer(&mut v.sorting_order, draft)?, Edit::Canvas(Some(v)))
         }
-        "RefResX" | "RefResY" | "CanvasMatch" | "CanvasFactor" => {
+        "RefResX" | "RefResY" | "CanvasMatch" | "CanvasFactor" | "CanvasFallbackDpi" | "CanvasSpriteDpi" | "CanvasRefPpu" => {
             let mut v = *world.get::<CanvasScaler>(entity)?;
             let old = match field {
                 "CanvasMatch" => float(&mut v.match_width_or_height, draft, 0.0..=1.0),
                 "CanvasFactor" => float(&mut v.scale_factor, draft, 0.01..=100.0),
+                "CanvasFallbackDpi" => float(&mut v.fallback_screen_dpi, draft, 1.0..=1000.0),
+                "CanvasSpriteDpi" => float(&mut v.default_sprite_dpi, draft, 1.0..=1000.0),
+                "CanvasRefPpu" => float(&mut v.reference_pixels_per_unit, draft, 0.01..=10000.0),
                 _ => float(&mut v.reference_resolution[axis], draft, 1.0..=16384.0),
             }?;
             (old, Edit::Scaler(Some(v)))

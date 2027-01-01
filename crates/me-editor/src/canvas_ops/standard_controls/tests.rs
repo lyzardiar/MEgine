@@ -3,7 +3,7 @@ use crate::controls::{EditorInputController, hover_name};
 use crate::menu_engine::MenuEntry;
 use crate::state::EditorLayout;
 use crate::workspace::{build_editor_ui_tree, find_rect};
-use me_scene::{SceneActive, SceneLayer, SceneName, SiblingIndex, TransactionLog, UiCanvas, UiTextAlignH, UiTextAlignV};
+use me_scene::{CanvasRenderMode, SceneActive, SceneLayer, SceneName, SiblingIndex, TransactionLog, UiCanvas, UiTextAlignH, UiTextAlignV};
 use winit::event::{ElementState, MouseButton};
 
 struct Editor { app: App, state: EditorState, input: EditorInputController }
@@ -82,7 +82,8 @@ fn standard_control_creation_game_object_slider_roundtrip() {
     let canvas = canvas_ancestor(&editor.app.world, root).unwrap();
     assert_eq!(editor.app.world.get::<SceneName>(canvas).unwrap().0, "Canvas");
     assert_eq!(editor.app.world.get::<UiCanvas>(canvas).unwrap().render_mode, CanvasRenderMode::ScreenSpaceOverlay);
-    assert_eq!(editor.object_count(), count + 7);
+    assert_eq!(editor.object_count(), count + 8);
+    assert!(editor.state.rect_tool);
     assert_eq!(editor.undo_len(), tx + 1);
     for key in [crate::panels::SCENE_ROOT_KEY, canvas.to_bits(), root.to_bits()] { assert!(!editor.state.collapsed_nodes.contains(&key)); }
     assert_slider(&editor.app.world, root);
@@ -302,15 +303,14 @@ fn standard_control_creation_fallback_uses_active_overlay() {
     editor.app.world.get_mut::<UiCanvas>(world_space).unwrap().render_mode = CanvasRenderMode::WorldSpace;
     editor.state.select_entity(Some(inactive), &editor.app);
     editor.command("Menu_CreateUiSlider");
-    let overlay = canvas_ancestor(&editor.app.world, editor.selected()).unwrap();
-    assert_ne!(overlay, inactive);
-    assert_ne!(overlay, world_space);
-    assert_eq!(editor.app.world.get::<UiCanvas>(overlay).unwrap().render_mode, CanvasRenderMode::ScreenSpaceOverlay);
+    let reused = canvas_ancestor(&editor.app.world, editor.selected()).unwrap();
+    assert_ne!(reused, inactive);
+    assert_eq!(reused, world_space);
 
     editor.state.select_entity(None, &editor.app);
     let count = editor.object_count();
     editor.command("Menu_CreateUiToggle");
-    assert_eq!(parent_of(&editor.app.world, editor.selected()), Some(overlay));
+    assert_eq!(parent_of(&editor.app.world, editor.selected()), Some(world_space));
     assert_eq!(editor.object_count(), count + 4);
 
     editor.state.select_entity(Some(world_space), &editor.app);
@@ -378,7 +378,7 @@ fn standard_control_creation_scrollbar_menu_roundtrip() {
     let handle = assert_template(world, root);
     assert_eq!(parent_of(world, root), Some(canvas));
     assert_eq!(world.get::<UiCanvas>(canvas).unwrap().render_mode, CanvasRenderMode::ScreenSpaceOverlay);
-    assert_eq!((editor.undo_len(), editor.object_count()), (tx + 1, count + 3));
+    assert_eq!((editor.undo_len(), editor.object_count()), (tx + 1, count + 4));
 
     assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Create Scrollbar"));
     assert_eq!(editor.object_count(), count);

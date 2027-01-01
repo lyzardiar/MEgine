@@ -68,11 +68,18 @@ pub(crate) fn build_game_toolbar(
     let locale = crate::localization_preview::toolbar(tree, state, width, true);
     let action_labels = ["Maximize On Play", "Mute Audio", "Stats", "Gizmos"];
     let full_diagnostic = (hidden > 0).then(|| format!("⚠ {hidden} Canvas Hidden"));
+    let zoom_btn = (width >= 660.0).then(|| super::game_zoom::toolbar_button(tree, state));
+    if let Some(zoom) = zoom_btn {
+        let active = (state.game_zoom - 1.0).abs() >= 0.01;
+        style_flat_bar_btn(tree, state, zoom, super::game_zoom::CMD_CYCLE, active);
+    }
     let fixed_width = |id| tree.get(id).unwrap().style.width.unwrap_or(0.0);
+    let aspect_w = fixed_width(aspect);
+    let zoom_w = zoom_btn.map_or(0.0, |id| fixed_width(id) + gap);
     // Display, aspect, locale and spacer add three gaps to the action buttons' count.
     let full_gaps = action_labels.len() + 3 + usize::from(full_diagnostic.is_some());
     let full_width = padding.iter().sum::<f32>() + gap * full_gaps as f32
-        + kit::text_btn_width("Camera", false, true) + fixed_width(aspect) + fixed_width(locale)
+        + kit::text_btn_width("Camera", false, true) + aspect_w + fixed_width(locale) + zoom_w
         + action_labels.iter().map(|label| kit::text_btn_width(label, false, false)).sum::<f32>()
         + full_diagnostic.as_deref().map_or(0.0, |label| kit::text_btn_width(label, false, false));
     let pixel_labels = (has_pixel_status && (hidden == 0 || width >= 380.0)).then(|| match pixel {
@@ -96,6 +103,9 @@ pub(crate) fn build_game_toolbar(
         tree.add_child(bar, disp);
     }
     tree.add_child(bar, aspect);
+    if let Some(zoom) = zoom_btn {
+        tree.add_child(bar, zoom);
+    }
     tree.add_child(bar, locale);
     if let Some(full) = full_diagnostic {
         let caption = if width < 440.0 { format!("⚠ {hidden}") } else if compact { format!("⚠ {hidden} Hidden") } else { full };

@@ -97,6 +97,11 @@ pub(super) fn build(
         }
         rows.push(("roots", "Canvas roots", format!("O{overlay} / C{camera} / W{world} · {hidden} hidden")));
     }
+    let m = frame.perf_metrics();
+    let total = m.rebuild_count + m.cache_hit_count;
+    let hit_rate = if total > 0 { m.cache_hit_count as f32 * 100.0 / total as f32 } else { 0.0 };
+    rows.push(("ui_layout", "UI layout", format!("{} µs · {} nodes", m.last_layout_us, m.node_count)));
+    rows.push(("ui_cache", "UI cache", format!("{hit_rate:.0}% hit ({} rebuilds)", m.rebuild_count)));
     if state.is_playing {
         let hit = state.game_input.last_hit.and_then(|entity| app.world.get::<me_scene::SceneName>(entity)).map_or("—", |name| name.0.as_str());
         rows.push(("hit", "Last hit", hit.into()));

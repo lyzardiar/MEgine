@@ -126,8 +126,9 @@ pub(super) fn build_scene_tools(
         let edit_w = if compact { tool_box } else { kit::text_btn_width("Edit", true, false) };
         let left = 6.0 * tool_box + if compact { 2.0 * tool_box } else { pivot_w + space_w } + snap_w + edit_w + 34.0;
         let nav_w = if !state.scene_is_2d { 0.0 } else if compact { 26.0 } else { 43.0 + kit::measure("Nav Flow", 12.0, FontKind::Sans) };
+        let ray_w = if !state.scene_is_2d { 0.0 } else if compact { 24.0 } else { 43.0 + kit::measure("Raycasts", 12.0, FontKind::Sans) };
         let lighting_width = if !state.scene_is_2d { 0.0 } else if light_icon_only { tool_box + 2.0 } else { 118.0 };
-        let right = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 36.0 + lighting_width + nav_w + anim_w;
+        let right = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 36.0 + lighting_width + nav_w + ray_w + anim_w;
         (tool_box, left, right)
     };
     let stack = scene_tools_stacked(state, w);
@@ -262,6 +263,16 @@ pub(super) fn build_scene_tools(
         };
         style_mode_btn(tree, nav, active);
         tree.add_child(right, nav);
+        let ray_active = state.scene_show_raycasts;
+        let ray_color = if ray_active { pk::WHITE } else { pk::TEXT };
+        let ray = if compact {
+            kit::icon_btn(tree, state, "SceneRaycastOverlayBtn", ic::MOUSE_POINTER_2, 22.0, 14.0, ray_active, ray_color)
+        } else {
+            kit::text_btn(tree, state, "SceneRaycastOverlayBtn", Some(ic::MOUSE_POINTER_2), "Raycasts", false, BTN_H, false, ray_active, ray_color)
+        };
+        style_recessed_btn(tree, ray, ray_active);
+        tree.get_mut(ray).unwrap().accessible_label = Some("Toggle Raycast Target wireframe overlay".into());
+        tree.add_child(right, ray);
     }
     let animation_bar = anim_stacked.then(|| {
         let band = float_bar(tree, "SceneTileAnimOverlay", inset, tile_anim::TOOL_WIDTH + 8.0);

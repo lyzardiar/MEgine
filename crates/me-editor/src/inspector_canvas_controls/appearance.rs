@@ -55,6 +55,9 @@ pub(crate) struct ControlUi {
     pub focus: Option<String>,
     pub frame: std::cell::RefCell<Option<me_ui_bridge::CanvasFrame>>,
     pub color_drag: Option<(Entity, crate::canvas_color::CanvasColor, [f32; 4])>,
+    pub multi_color_drag: Option<(crate::canvas_color::CanvasColor, Vec<(Entity, [f32; 4])>)>,
+    pub rect_raw_mode: bool,
+    pub rect_clipboard: Option<me_scene::RectTransform>,
     pub orders: std::collections::HashMap<Entity, [Control; 3]>,
 }
 

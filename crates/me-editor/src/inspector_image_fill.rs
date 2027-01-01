@@ -20,6 +20,7 @@ pub(crate) mod alpha;
 pub(crate) mod checks;
 pub(crate) mod guide;
 pub(crate) mod native_size;
+pub(crate) mod nine_slice_preview;
 mod source;
 mod slicing;
 #[cfg(test)]
@@ -78,6 +79,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, body: UiN
     gradient::build(tree, state, body, image, tint);
     if rt || image.draw_mode == SpriteDrawMode::Simple { number(tree, state, body, "UiImageRadius", "Corner Radius", image.corner_radius); }
     if rt || source.size().is_some() && (filled || image.draw_mode == SpriteDrawMode::Simple) { check(tree, body, ASPECT, "Preserve Aspect", image.preserve_aspect); }
+    nine_slice_preview::flip_row(tree, body, image);
     alpha::build(tree, state, body, image, width, alpha_unavailable);
     check(tree, body, "UiImgClipToggle", "Clip Children", image.clip_children);
     if filled && image.clip_children {
@@ -91,12 +93,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, body: UiN
         let slot = tree.spawn("UiImagePreview::texture", WidgetKind::ViewportSlot {
             view_id: crate::inspector_2d::sprite_browser::IMAGE_VIEW, title: "Source Image".into()
         }, UiStyle { width: Some(68.0), height: Some(68.0), flex_shrink: 0.0, ..Default::default() });
+        nine_slice_preview::overlay_guides(tree, slot, source.region, [w, h]);
         let info = tree.spawn("UiImagePreview::info", WidgetKind::Panel, UiStyle { width: Some(0.0), flex_grow: 1.0, ..Default::default() });
         for (id, text, color) in [("name", source.label, pk::HI), ("size", format!("{w} × {h} px"), pk::TEXT)] {
             let label = tree.spawn(format!("UiImagePreview::{id}"), WidgetKind::Label { text, font_size: 11.5 },
                 UiStyle { height: Some(18.0), text_color: color, ellipsis: true, ..Default::default() });
             tree.add_child(info, label);
         }
+        nine_slice_preview::border_label(tree, info, source.region);
         tree.add_child(row, slot);
         tree.add_child(row, info);
         tree.add_child(body, row);

@@ -317,7 +317,7 @@ fn shared_scroll_clamps_on_mode_change_and_rejects_invalid_commands() {
     assert_eq!(old, [[0.0, 180.0], [0.0, 360.0]]);
     let start = p.history();
     input(&mut p, "Input_ScrollNormY", "3e38");
-    p.command("CanvasControlPick_Drop_ScrollMovementType_2");
+    p.command("CanvasControlPick_Drop_ScrollMovementType_3");
     p.state.locked_entities.insert(contents[1].to_bits());
     p.menu(picker, "CanvasControlPick_Drop_ScrollMovementType_0");
     assert_eq!(p.history(), start);

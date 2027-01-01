@@ -37,7 +37,7 @@ pub(crate) fn replace(state: &mut EditorState, app: &mut App, control: Control, 
 fn check_kind(id: &str) -> Option<Control> {
     match id {
         "Chk_RectMaskEnabled" => Some(Control::Mask),
-        "Chk_ScrollEnabled" | "Chk_ScrollHorizontal" | "Chk_ScrollVertical" => Some(Control::Scroll),
+        "Chk_ScrollEnabled" | "Chk_ScrollHorizontal" | "Chk_ScrollVertical" | "Chk_ScrollInertia" => Some(Control::Scroll),
         "Chk_InputHeaderInteractable" | "Chk_InputInteractable" | "Chk_InputReadOnly" => Some(Control::Input),
         _ => None,
     }
@@ -49,6 +49,7 @@ pub(crate) fn checked(state: &EditorState, app: &App, id: &str) -> Option<bool> 
         "Chk_ScrollEnabled" => a.world.get::<ScrollRect>(e)?.enabled,
         "Chk_ScrollHorizontal" => a.world.get::<ScrollRect>(e)?.horizontal,
         "Chk_ScrollVertical" => a.world.get::<ScrollRect>(e)?.vertical,
+        "Chk_ScrollInertia" => a.world.get::<ScrollRect>(e)?.inertia,
         "Chk_InputHeaderInteractable" | "Chk_InputInteractable" => a.world.get::<UiInputField>(e)?.interactable,
         "Chk_InputReadOnly" => a.world.get::<UiInputField>(e)?.read_only,
         _ => return None,
@@ -57,7 +58,13 @@ pub(crate) fn checked(state: &EditorState, app: &App, id: &str) -> Option<bool> 
 
 pub(crate) fn choice(state: &EditorState, app: &App, id: &str) -> Option<usize> {
     common(state, app, |a, e| {
-        if id == "Drop_ScrollMovementType" { return Some(usize::from(a.world.get::<ScrollRect>(e)?.movement_type == ScrollMovementType::Unrestricted)); }
+        if id == "Drop_ScrollMovementType" {
+            return Some(match a.world.get::<ScrollRect>(e)?.movement_type {
+                ScrollMovementType::Clamped => 0,
+                ScrollMovementType::Unrestricted => 1,
+                ScrollMovementType::Elastic => 2,
+            });
+        }
         input::choice(a.world.get::<UiInputField>(e)?, id)
     }).flatten()
 }
@@ -70,6 +77,7 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             Value::Scroll(s) => match id {
                 "Chk_ScrollHorizontal" => s.horizontal = next,
                 "Chk_ScrollVertical" => s.vertical = next,
+                "Chk_ScrollInertia" => s.inertia = next,
                 _ => s.enabled = next,
             },
             Value::Input(i) => if id == "Chk_InputReadOnly" { i.read_only = next; } else { i.interactable = next; },
@@ -98,7 +106,7 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
 
 pub(crate) fn field_kind(id: &str) -> Option<Control> {
     if PADDING.contains(&id) || SOFTNESS.contains(&id) { return Some(Control::Mask); }
-    if NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold") { return Some(Control::Scroll); }
+    if NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_ScrollElasticity" | "Input_ScrollDecelerationRate") { return Some(Control::Scroll); }
     if matches!(id, "Input_FieldInitialText" | "Input_FieldCharLimit") || id.starts_with("Input_InputEvent") { return Some(Control::Input); }
     None
 }

@@ -369,6 +369,11 @@ impl EditorInputController {
             self.active_drag = Some(ActiveDrag::OneWay(drag));
             return;
         }
+        if button == MouseButton::Left && name == "CanvasMatchSlider::Track" {
+            let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
+            crate::inspector_2d::scaler_ui::set_match_fraction(t, state, app);
+            return;
+        }
         if (button == MouseButton::Left && self.begin_mixer_fader(&name, rect, state, app)) || self.begin_canvas_field(&name, rect, thumb_x, state, app) { return; }
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
             let graph = name.starts_with("Slider_Anim") && name != crate::animator_override_layers::SLIDER;

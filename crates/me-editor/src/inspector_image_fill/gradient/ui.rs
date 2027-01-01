@@ -70,31 +70,72 @@ pub(super) fn marker(tree: &mut UiTree, parent: UiNodeId, name: String) {
 
 const STRIP_SIZE: [f32; 2] = [120.0, 32.0];
 
+fn srgb_to_linear(v: f32) -> f32 {
+    let c = v.clamp(0.0, 1.0);
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn linear_to_srgb(v: f32) -> f32 {
+    let c = v.clamp(0.0, 1.0);
+    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+fn mul_srgb_channel(c: f32, t: f32) -> f32 {
+    if t >= 1.0 { c.clamp(0.0, 1.0) }
+    else if t <= 0.0 { 0.0 }
+    else { linear_to_srgb(srgb_to_linear(c) * srgb_to_linear(t)) }
+}
+
+fn tint_srgb(c: [f32; 4], tint: [f32; 4]) -> [f32; 4] {
+    [
+        mul_srgb_channel(c[0], tint[0]),
+        mul_srgb_channel(c[1], tint[1]),
+        mul_srgb_channel(c[2], tint[2]),
+        (c[3] * tint[3]).clamp(0.0, 1.0),
+    ]
+}
+
 fn strip(tree: &mut UiTree, body: UiNodeId, id: &str, value: &Gradient, tint: [f32; 4]) {
     let [width, height] = STRIP_SIZE;
     let strip = tree.spawn(id, WidgetKind::Panel, UiStyle {
         width: Some(width), height: Some(height), flex_shrink: 0.0, hit_test_transparent: true, corner_radius: 0.0, ..Default::default()
     });
     tree.add_child(body, strip);
-    let vertical = value.direction == Direction::Vertical;
-    let [columns, rows] = if vertical { [15, 16] } else { [60, 4] };
-    let tile = [width / columns as f32, height / rows as f32];
-    for y in 0..rows {
-        for x in 0..columns {
-            let pos = [x as f32 * tile[0], y as f32 * tile[1]];
-            let checker = if ((pos[0] / 8.0) as u32 + (pos[1] / 8.0) as u32) % 2 == 0 { pk::INPUT_BORDER } else { pk::INPUT };
-            let sample = [(pos[0] + tile[0] * 0.5) / width, (pos[1] + tile[1] * 0.5) / height];
-            let fill_color = me_ui_bridge::evaluate_image_gradient(value, tint, sample).map_or(checker, |rgba| {
-                let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-                let srgb = |v: f32| if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
-                std::array::from_fn(|i| if i == 3 { 1.0 } else { srgb(rgba[i] * rgba[3] + linear(checker[i]) * (1.0 - rgba[3])) })
-            });
-            let cell = tree.spawn(format!("{id}::Cell"), WidgetKind::Panel, UiStyle {
-                width: Some(tile[0]), height: Some(tile[1]), absolute_pos: Some(pos), fill_color, corner_radius: 0.0, hit_test_transparent: true, ..Default::default()
-            });
-            tree.add_child(strip, cell);
+    let gpu_style = if value.is_valid() {
+        let (start, end) = if value.reverse {
+            (tint_srgb(value.end_color, tint), tint_srgb(value.start_color, tint))
+        } else {
+            (tint_srgb(value.start_color, tint), tint_srgb(value.end_color, tint))
+        };
+        let gradient_direction = if value.direction == Direction::Vertical { [0.0, 1.0] } else { [1.0, 0.0] };
+        UiStyle {
+            width: Some(width),
+            height: Some(height),
+            corner_radius: 0.0,
+            fill_color: start,
+            gradient_end_color: Some(end),
+            gradient_direction,
+            gradient_checker_px: 8.0,
+            hit_test_transparent: true,
+            ..Default::default()
         }
-    }
+    } else {
+        UiStyle {
+            width: Some(width),
+            height: Some(height),
+            corner_radius: 0.0,
+            fill_color: pk::INPUT,
+            gradient_end_color: Some(pk::INPUT),
+            gradient_direction: [1.0, 0.0],
+            gradient_checker_px: 8.0,
+            border_width: 1.0,
+            border_color: pk::ERR,
+            hit_test_transparent: true,
+            ..Default::default()
+        }
+    };
+    let node = tree.spawn(format!("{id}::GpuGradient"), WidgetKind::Panel, gpu_style);
+    tree.add_child(strip, node);
 }
 
 pub(crate) fn picker_channel(tree: &mut UiTree, row: UiNodeId, state: &EditorState, channel: usize, value: f32) {
@@ -118,4 +159,61 @@ pub(crate) fn picker_footer(tree: &mut UiTree, pop: UiNodeId, state: &EditorStat
     tree.add_child(pop, row);
     button(tree, row, state, CONFIRM, "Confirm", Some(76.0), !draft.invalid(), draft.focus == 4);
     button(tree, row, state, CANCEL, "Cancel", Some(76.0), true, draft.focus == 5);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gradient_strip_uses_single_gpu_node_with_checkerboard() {
+        let mut tree = UiTree::new();
+        let body = tree.spawn("Body", WidgetKind::Panel, UiStyle::default());
+        let g = Gradient {
+            start_color: [1.0, 0.5, 0.25, 0.5],
+            end_color: [0.0, 0.4, 0.8, 1.0],
+            direction: Direction::Horizontal,
+            reverse: false,
+        };
+        strip(&mut tree, body, "UiImageGradientPreview", &g, [0.5, 1.0, 1.0, 1.0]);
+        let strip_id = tree.get(body).unwrap().children[0];
+        let children = &tree.get(strip_id).unwrap().children;
+        assert_eq!(children.len(), 1);
+        let gpu = tree.get(children[0]).unwrap();
+        assert_eq!(gpu.name, "UiImageGradientPreview::GpuGradient");
+        assert_eq!((gpu.style.width, gpu.style.height), (Some(STRIP_SIZE[0]), Some(STRIP_SIZE[1])));
+        let expected_start = tint_srgb(g.start_color, [0.5, 1.0, 1.0, 1.0]);
+        let expected_end = tint_srgb(g.end_color, [0.5, 1.0, 1.0, 1.0]);
+        for (a, b) in gpu.style.fill_color.into_iter().zip(expected_start) { assert!((a - b).abs() < 1e-5, "{a} != {b}"); }
+        for (a, b) in gpu.style.gradient_end_color.unwrap().into_iter().zip(expected_end) { assert!((a - b).abs() < 1e-5, "{a} != {b}"); }
+        // Midtone multiply in IEC 61966-2-1 linear space differs from naive sRGB multiply (0.25) due to the linear toe (~0.2370).
+        let mid = tint_srgb([0.5, 0.5, 0.5, 0.8], [0.5, 0.5, 0.5, 0.5]);
+        assert!((mid[0] - 0.23696682).abs() < 1e-4, "unexpected linear multiply result: {}", mid[0]);
+        assert!((mid[3] - 0.4).abs() < 1e-6);
+        assert_eq!(gpu.style.gradient_direction, [1.0, 0.0]);
+        assert_eq!(gpu.style.gradient_checker_px, 8.0);
+
+        // Reverse + vertical swaps endpoints and sets vertical direction.
+        let mut rev = g;
+        rev.reverse = true;
+        rev.direction = Direction::Vertical;
+        strip(&mut tree, body, "UiTextGradientPreview", &rev, [1.0; 4]);
+        let strip2 = tree.get(body).unwrap().children[1];
+        assert_eq!(tree.get(strip2).unwrap().children.len(), 1);
+        let gpu2 = tree.get(tree.get(strip2).unwrap().children[0]).unwrap();
+        assert_eq!(gpu2.style.fill_color, rev.end_color);
+        assert_eq!(gpu2.style.gradient_end_color, Some(rev.start_color));
+        assert_eq!(gpu2.style.gradient_direction, [0.0, 1.0]);
+        assert_eq!(gpu2.style.gradient_checker_px, 8.0);
+
+        // Invalid gradient falls back to single warning checkerboard block.
+        let mut invalid = g;
+        invalid.direction = Direction::Unknown;
+        strip(&mut tree, body, "InvalidStrip", &invalid, [1.0; 4]);
+        let strip3 = tree.get(body).unwrap().children[2];
+        assert_eq!(tree.get(strip3).unwrap().children.len(), 1);
+        let gpu3 = tree.get(tree.get(strip3).unwrap().children[0]).unwrap();
+        assert_eq!(gpu3.style.border_color, pk::ERR);
+        assert_eq!(gpu3.style.gradient_checker_px, 8.0);
+    }
 }

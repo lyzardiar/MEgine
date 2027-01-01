@@ -12,8 +12,10 @@ use me_ui_bridge::{CanvasFrame, CanvasView, CanvasViewport};
 
 pub(crate) fn scene_view(world: &mut World, state: &EditorState, slot: UiRect, target: [u32; 2], scene: &ExtractedScene) -> CanvasView {
     let reference = state.canvas_reference(world);
-    let limit = game_viewport_metrics(world).texture_limit;
-    let viewport = CanvasViewport { window_slot: slot, target_size: target, dpi_scale: 1.0 };
+    let metrics = game_viewport_metrics(world);
+    let limit = metrics.texture_limit;
+    let dpi_scale = if metrics.dpi_scale.is_finite() && metrics.dpi_scale >= 1.0 { metrics.dpi_scale } else { 1.0 };
+    let viewport = CanvasViewport { window_slot: slot, target_size: target, dpi_scale };
     let game = AuthoritativeScene::get(world);
     let mut view = CanvasView::from_extracted(0, viewport, game, limit);
     let mut game_slot = reference;

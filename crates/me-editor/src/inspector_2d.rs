@@ -11,7 +11,7 @@ use me_app::App;
 use me_base::SpriteDrawMode;
 use me_ecs::{Entity, ParentEntity, World};
 use me_render::{Camera3D, CameraProjection, SpriteRenderer};
-use me_scene::{ButtonClickBinding, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
+use me_scene::{ButtonClickBinding, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 use me_ui::icons::lucide as ic;
 use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
@@ -28,6 +28,11 @@ pub(crate) mod canvas_form;
 pub(crate) mod canvas_renderer;
 pub(crate) mod raycast_padding;
 pub(crate) mod rect_scale;
+pub(crate) mod rect_quick;
+pub(crate) mod scaler_ui;
+pub(crate) mod progress_bar;
+pub(crate) mod button_extra;
+pub(crate) mod text_tmp;
 pub(crate) mod sprite_browser;
 #[path = "inspector_sprite_shape_2d.rs"] pub(crate) mod inspector_sprite_shape_2d;
 
@@ -136,17 +141,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         if world.get::<UiCanvas>(entity).is_some_and(|c| c.render_mode == me_scene::CanvasRenderMode::WorldSpace) {
             label(tree, body, "CanvasScalerIgnored::label", "Ignored in World Space", pk::MUTED);
         } else {
-            use crate::inspector_2d_actions::screen_match::{SCALE, MATCH, label};
-            picker(tree, state, body, SCALE, "UI Scale Mode", label(SCALE, scaler.scale_mode));
-            if scaler.scale_mode == CanvasScaleMode::ConstantPixelSize {
-                number(tree, state, body, "CanvasFactor", "Scale Factor", scaler.scale_factor);
-            } else {
-                pair(tree, state, body, ["RefResX", "RefResY"], "Ref Resolution", scaler.reference_resolution);
-                picker(tree, state, body, MATCH, "Screen Match Mode", label(MATCH, scaler.scale_mode));
-                if scaler.scale_mode == CanvasScaleMode::ScaleWithScreenSize {
-                    number(tree, state, body, "CanvasMatch", "Match W ↔ H", scaler.match_width_or_height);
-                }
-            }
+            scaler_ui::build(tree, app, state, body, entity, scaler);
         }
     }
     if let Some(image) = world.get::<UiImage>(entity)
@@ -207,6 +202,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         tree.add_child(row, check);
         raycast_padding::build(tree, state, body, raycast_padding::TEXT, value.raycast_padding);
         if role.is_none() { checkbox_row(tree, body, "UiTextRichToggle", "Rich Text", value.rich_text); }
+        text_tmp::build(tree, state, body, value);
         let configured = value.inline_sprites_enabled || !value.inline_sprite_bindings.is_empty() || !value.fallback_fonts.is_empty()
             || world.get::<me_scene::LocalizedTextBinding>(entity).is_some_and(|binding| binding.enabled)
             || crate::font_watcher::backend(app).is_some_and(|backend| !backend.missing_glyphs(app, entity).is_empty());
@@ -257,7 +253,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             ButtonClickBinding::None => {}
         }
         if let Some(scripts) = scripts { button_scripts::build(tree, state, body, entity, scripts); }
+        button_extra::build(tree, state, body, button, !crate::inspector_2d_actions::object_locked(state, world, entity));
     }
+    progress_bar::build(tree, app, state, parent, entity);
     crate::inspector_font_ui::build_sources(tree, app, state, parent, entity);
     crate::canvas_nav_ui::navigation(tree, state, app, parent, entity);
 }
@@ -272,6 +270,7 @@ fn build_authored_rect(tree: &mut UiTree, app: &App, state: &EditorState, body: 
     preset_button(tree, state, grid, anchors, pivot);
     if !selection::enabled(state, app, "RectAnchorPresetBtn") { selection::disable_last(tree, grid); }
     for axis in 0..2 { axis_fields(tree, state, grid, rect, axis, Some(app)); }
+    rect_quick::build(tree, app, state, body);
     let open = !state.canvas_fields_folded.contains(FOLDS[15]);
     let fold = tree.spawn(FOLDS[15], WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
         direction: FlexDir::Row, align_items: Some(Align::Center), gap: 4.0, height: Some(20.0), flex_shrink: 0.0,
@@ -308,6 +307,11 @@ fn axis_fields(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: &Re
         if !selection::enabled(state, app, id) { selection::disable_last(tree, row); }
     };
     let stretch = |r: &RectTransform| r.anchor_max[axis] > r.anchor_min[axis];
+    if state.canvas_controls.rect_raw_mode {
+        cell(["RectPosX", "RectPosY"][axis], ["Pos X", "Pos Y"][axis], |r, i| r.anchored_position[i]);
+        cell(["RectDeltaX", "RectDeltaY"][axis], ["Size Δ X", "Size Δ Y"][axis], |r, i| r.size_delta[i]);
+        return;
+    }
     match grid.map_or_else(|| Some(stretch(rect)), |app| selection::rect_value(state, app, stretch)) {
         Some(true) => {
             let low = |r: &RectTransform, i: usize| r.anchored_position[i] - r.pivot[i] * r.size_delta[i];
@@ -392,11 +396,11 @@ fn anchor_preview(tree: &mut UiTree, id: &str, min: [f32; 2], max: [f32; 2], piv
     let pixel = |[x, y]: [f32; 2]| [4.0 + x.clamp(0.0, 1.0) * (width - 8.0), 4.0 + (1.0 - y.clamp(0.0, 1.0)) * (height - 8.0)];
     let [x0, y1] = pixel(min);
     let [x1, y0] = pixel(max);
-    for (offset, size, tint) in [
-        ([width * 0.5, 0.0], [1.0, height], 0x55845D),
-        ([0.0, height * 0.5], [width, 1.0], 0x995254),
+    for (suffix, offset, size, tint) in [
+        ("axis_v", [width * 0.5, 0.0], [1.0, height], 0x55845D),
+        ("axis_h", [0.0, height * 0.5], [width, 1.0], 0x995254),
     ] {
-        let axis = tree.spawn(format!("{id}::axis"), WidgetKind::Panel, UiStyle {
+        let axis = tree.spawn(format!("{id}::{suffix}"), WidgetKind::Panel, UiStyle {
             absolute_pos: Some(offset), width: Some(size[0]), height: Some(size[1]), corner_radius: 0.0,
             fill_color: crate::theme_ext::hex(tint), hit_test_transparent: true, ..Default::default()
         });

@@ -9,6 +9,7 @@ use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasSpawn, CanvasSpaw
 use me_scene::{RectTransform, SceneOp, SiblingIndex, SiblingOrdinal, TransactionBatch, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, sibling_sort_key};
 use std::path::Path;
 
+pub(crate) mod progress_bar;
 pub(crate) mod scrollbar;
 pub(crate) mod standard_controls;
 
@@ -308,6 +309,7 @@ impl EditorState {
         if crate::inspector_actions::multi_components::target(self).is_some_and(|entity| scrollbar::mount_blocker(self, &app.world, entity, command).is_some()) { return true; }
         match command {
             crate::inspector_virtual_list_actions::CREATE => crate::inspector_virtual_list_actions::create(self, app),
+            progress_bar::CREATE => { self.scene_ctx_point_2d.take(); progress_bar::create(self, app); }
             "Menu_CreateUiMask" => { self.scene_ctx_point_2d.take(); self.create_ui_mask(app); }
             "Menu_CreateUiScrollView" | "Menu_CreateUiInputField" | crate::canvas_layout_actions::content_fit::CREATE => {
                 let auto_fit = command == crate::canvas_layout_actions::content_fit::CREATE;

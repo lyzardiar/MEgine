@@ -112,4 +112,67 @@ pub(super) fn alignment(tree: &mut UiTree, state: &EditorState, body: UiNodeId, 
             tree.add_child(group, button);
         }
     }
+    if vertical_only { return; }
+    // 3x3 alignment matrix: one click sets both h_align and v_align in a single Undo entry.
+    let grid_row = crate::insp_widgets::property_rows(tree, body, "UiAlignGridRow", "Grid Align", 64.0, 4.0).1;
+    let matrix = tree.spawn("UiAlignGrid", WidgetKind::Panel, UiStyle {
+        gap: 2.0, width: Some(64.0), height: Some(64.0), flex_shrink: 0.0, ..Default::default()
+    });
+    for v_idx in 0..3 {
+        let line = kit::row(tree, format!("UiAlignGrid::row_{v_idx}"), 20.0, 2.0, [0.0; 2]);
+        for h_idx in 0..3 {
+            let id = format!("UiAlignGrid_{h_idx}_{v_idx}");
+            let active = text.h_align as usize == h_idx && text.v_align as usize == v_idx;
+            let cell = tree.spawn(&id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+                width: Some(20.0), height: Some(20.0), flex_shrink: 0.0, corner_radius: 2.0,
+                border_width: 1.0,
+                border_color: if active { pk::IC_CANVAS } else { pk::INPUT_BORDER },
+                fill_color: if active { crate::theme_ext::hex(0x395E82) } else if state.hovered == id { pk::HOVER } else { pk::INPUT },
+                align_items: Some(Align::Center), justify: Some(Align::Center),
+                ..Default::default()
+            });
+            let dot = tree.spawn(format!("{id}::dot"), WidgetKind::Panel, UiStyle {
+                width: Some(4.0), height: Some(4.0), corner_radius: 2.0,
+                fill_color: if active { pk::WHITE } else { pk::DIM },
+                hit_test_transparent: true, ..Default::default()
+            });
+            tree.add_child(cell, dot);
+            tree.add_child(line, cell);
+        }
+        tree.add_child(matrix, line);
+    }
+    tree.add_child(grid_row, matrix);
+}
+
+pub(crate) fn alignment_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    let Some(rest) = name.strip_prefix("UiAlignGrid_") else { return false; };
+    let Some((h_s, v_s)) = rest.split_once('_') else { return true; };
+    let (Ok(h @ 0..=2), Ok(v @ 0..=2)) = (h_s.parse::<usize>(), v_s.parse::<usize>()) else { return true; };
+    let Some(entity) = state.active_inspected_entity() else { return true; };
+    if state.is_playing || state.is_paused || crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return true; }
+    let h_align = [me_scene::UiTextAlignH::Left, me_scene::UiTextAlignH::Center, me_scene::UiTextAlignH::Right][h];
+    let v_align = [me_scene::UiTextAlignV::Top, me_scene::UiTextAlignV::Middle, me_scene::UiTextAlignV::Bottom][v];
+    if state.inspected_entities().len() > 1 {
+        let mut ops = Vec::new();
+        for &e in state.inspected_entities() {
+            if matches!(text_overflow::input_role(&app.world, e), Some(text_overflow::InputRole::Body(_))) { continue; }
+            if crate::inspector_2d_actions::object_locked(state, &app.world, e) { continue; }
+            let Some(mut text) = app.world.get::<UiText>(e).cloned() else { continue; };
+            if text.h_align == h_align && text.v_align == v_align { continue; }
+            text.h_align = h_align;
+            text.v_align = v_align;
+            ops.push(crate::canvas_ops::edit_op(e, me_scene::CanvasComponentEdit::Text(Some(text))));
+        }
+        if !ops.is_empty() {
+            state.commit_tx(app, me_scene::TransactionBatch { label: "Edit Text Alignment".into(), ops });
+        }
+        return true;
+    }
+    if matches!(text_overflow::input_role(&app.world, entity), Some(text_overflow::InputRole::Body(_))) { return true; }
+    let Some(mut text) = app.world.get::<UiText>(entity).cloned() else { return true; };
+    if text.h_align == h_align && text.v_align == v_align { return true; }
+    text.h_align = h_align;
+    text.v_align = v_align;
+    crate::canvas_ops::edit_components(state, app, entity, "Edit Text Alignment", [me_scene::CanvasComponentEdit::Text(Some(text))]);
+    true
 }

@@ -110,8 +110,13 @@ pub(crate) fn build_driven_rect(tree: &mut UiTree, app: &App, state: &EditorStat
         }
         if rect.anchor_min[axis] < rect.anchor_max[axis] {
             let offsets = runtime.map(|r| [r.anchored_position[axis] - r.pivot[axis] * r.size_delta[axis], -r.anchored_position[axis] - (1.0 - r.pivot[axis]) * r.size_delta[axis]]);
-            driven_number(tree, body, ["RectLeft", "RectBottom"][axis], ["Left", "Bottom"][axis], offsets.map(|v| v[0]));
-            driven_number(tree, body, ["RectRight", "RectTop"][axis], ["Right", "Top"][axis], offsets.map(|v| v[1]));
+            if axis == 0 {
+                driven_number(tree, body, "RectLeft", "Left", offsets.map(|v| v[0]));
+                driven_number(tree, body, "RectRight", "Right", offsets.map(|v| v[1]));
+            } else {
+                driven_number(tree, body, "RectTop", "Top", offsets.map(|v| v[1]));
+                driven_number(tree, body, "RectBottom", "Bottom", offsets.map(|v| v[0]));
+            }
         }
         let id = ["RectWidth", "RectHeight"][axis];
         let title = ["Width", "Height"][axis];

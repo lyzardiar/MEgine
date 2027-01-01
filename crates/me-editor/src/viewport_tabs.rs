@@ -6,6 +6,7 @@
 
 mod game_stats;
 mod game_toolbar;
+pub(crate) mod game_zoom;
 mod scene_overlays;
 #[cfg(test)]
 mod toolbar_tests;
@@ -160,10 +161,12 @@ pub fn build_game_pane(
         },
     );
     crate::game_input::resolution::sync(&mut app.world, state.game_aspect);
-    let size = game_content_size([w, area_h], state.game_aspect.ratio());
+    let zoomed = game_zoom::apply_zoom(game_content_size([w, area_h], state.game_aspect.ratio()), state.game_zoom);
+    let clamped = zoomed[0] > w || zoomed[1] > area_h;
+    let [gw, gh] = [zoomed[0].min(w.max(0.0)), zoomed[1].min(area_h.max(0.0))];
     let [gw, gh] = if matches!(state.game_aspect, crate::state::GameAspect::Fixed(_)) && w >= 1.0 && area_h >= 1.0 {
-        size.map(|side| side.max(1.0))
-    } else { size };
+        [gw.max(1.0), gh.max(1.0)]
+    } else { [gw, gh] };
     let slot = me_ui::UiRect { width: gw, height: gh, ..Default::default() };
     let display = crate::game_input::physical_game_slot(slot).map_or([0; 2], |slot| [slot.width as u32, slot.height as u32]);
     let pixel = match game_pixel_status_for_slot(&app.world, slot) {
@@ -186,6 +189,9 @@ pub fn build_game_pane(
         WidgetKind::ViewportSlot { view_id: 2, title: "Game".into() },
         UiStyle { width: Some(gw), height: Some(gh), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
+    if clamped {
+        tree.get_mut(vp).unwrap().accessible_label = Some(format!("Game view ({} clamped to fit)", game_zoom::label(state.game_zoom)));
+    }
     tree.add_child(stage, vp);
     if state.tools.frame_dbg.frozen(2) {
         crate::tool_state::frame_debugger_panel::frozen_banner(tree, vp, state, gw);

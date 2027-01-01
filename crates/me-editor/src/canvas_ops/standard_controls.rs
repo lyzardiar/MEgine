@@ -1,11 +1,11 @@
 //! Authored Canvas standard control templates and component creation commands.
 
-use super::{scrollbar, canvas_ancestor, control_node, first_active_canvas, next_sibling, parent_of, root_canvas, stretch_rect};
+use super::{active_canvas, append_event_system, scrollbar, canvas_ancestor, control_node, next_sibling, parent_of, root_canvas, stretch_rect};
 use crate::state::EditorState;
 use me_app::App;
 use me_ecs::{Entity, World};
 use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasEntityTarget::Spawned, CanvasSpawn, CanvasSpawnParent as Parent};
-use me_scene::{CanvasBindingSlot as Slot, CanvasRenderMode, DropdownOption, RectTransform, SceneOp, ScrollbarAxis, TransactionBatch, UiDropdown, UiImage, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup};
+use me_scene::{CanvasBindingSlot as Slot, DropdownOption, RectTransform, SceneOp, ScrollbarAxis, TransactionBatch, UiDropdown, UiImage, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup};
 use me_ui::icons::lucide as ic;
 
 #[cfg(test)]
@@ -166,12 +166,13 @@ fn create(state: &mut EditorState, app: &mut App, kind: StandardControl) {
     };
     let world = &app.world;
     let existing_parent = state.selected.filter(|&e| canvas_ancestor(world, e).is_some() && EditorState::is_entity_active(app, e))
-        .or_else(|| first_active_canvas(app, |canvas| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay));
+        .or_else(|| active_canvas(app));
     let mut records = Vec::new();
     let parent = existing_parent.map_or_else(|| {
         records.push(root_canvas(world));
         Parent::Earlier(0)
     }, Parent::Existing);
+    append_event_system(world, &mut records, existing_parent.is_none());
     let owner = records.len();
     let mut root = control_node(kind.title(), parent, root_rect, components);
     root.sibling_index = existing_parent.map_or(0, |e| next_sibling(world, Some(e)));
@@ -189,5 +190,6 @@ fn create(state: &mut EditorState, app: &mut App, kind: StandardControl) {
         }
         state.collapsed_nodes.remove(&crate::panels::SCENE_ROOT_KEY);
         state.select_entity(Some(entity), app);
+        state.set_rect_tool(true);
     }
 }

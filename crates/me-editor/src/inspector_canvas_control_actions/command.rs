@@ -98,6 +98,7 @@ fn handle_scroll_or_input(name: &str, state: &mut EditorState, app: &mut App, e:
             "Chk_ScrollEnabled" => scroll.enabled = !scroll.enabled,
             "Chk_ScrollHorizontal" => scroll.horizontal = !scroll.horizontal,
             "Chk_ScrollVertical" => scroll.vertical = !scroll.vertical,
+            "Chk_ScrollInertia" => scroll.inertia = !scroll.inertia,
             "Btn_ScrollJumpTop" | "Btn_ScrollJumpCenter" | "Btn_ScrollJumpBottom" => {
                 scroll.normalized_position[1] = match name { "Btn_ScrollJumpTop" => 1.0, "Btn_ScrollJumpCenter" => 0.5, _ => 0.0 };
                 jump = Some(ScrollMove::Axis(1));
@@ -232,7 +233,11 @@ fn enum_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
         return true;
     }
     edit_selection(state, app, crate::state::CompKind::CanvasControl(control), |v| match v {
-        Value::Scroll(s) => s.movement_type = if index == 0 { ScrollMovementType::Clamped } else { ScrollMovementType::Unrestricted },
+        Value::Scroll(s) => s.movement_type = match index {
+            0 => ScrollMovementType::Clamped,
+            1 => ScrollMovementType::Unrestricted,
+            _ => ScrollMovementType::Elastic,
+        },
         Value::Input(i) => input::pick(i, id, index),
         _ => {}
     });

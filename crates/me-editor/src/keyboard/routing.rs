@@ -42,7 +42,7 @@ impl EditorInputController {
             crate::project_panel::marquee::cancel(state);
             state.input_actions.consume_owned_key(&input);
             self.finish_gizmo_drag(state, app, false);
-            self.cancel_rect_drag(app);
+            self.cancel_rect_drag(state, app);
             self.finish_transform_scrub(state, app, false);
             self.cancel_sprite_asset_drag(state);
             self.cancel_camera_fly();
@@ -107,7 +107,7 @@ impl EditorInputController {
             if input.repeat { return; }
             // Saving, duplicating and changing tools must see the committed scene.
             self.finish_gizmo_drag(state, app, false);
-            self.cancel_rect_drag(app);
+            self.cancel_rect_drag(state, app);
             self.finish_transform_scrub(state, app, false);
             if key == KeyCode::Escape {
                 self.editor_shortcut_keys.insert(key);

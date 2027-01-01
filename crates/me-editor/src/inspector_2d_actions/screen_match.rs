@@ -4,19 +4,24 @@ use me_scene::{CanvasRenderMode, CanvasScaleMode as Mode};
 
 pub(crate) const SCALE: &str = "CanvasScaleModePickBtn";
 pub(crate) const MATCH: &str = "CanvasScreenMatchPickBtn";
-const SCALES: &[&str] = &["Scale With Screen Size", "Constant Pixel Size"];
+const SCALES: &[&str] = &["Scale With Screen Size", "Constant Pixel Size", "Constant Physical Size"];
 const MODES: &[&str] = &["Match Width Or Height", "Expand", "Shrink"];
 
 fn options(id: &str, mode: Mode) -> (&'static [&'static str], usize) {
     if id == SCALE {
-        return (SCALES, usize::from(mode == Mode::ConstantPixelSize));
+        let index = match mode {
+            Mode::ConstantPixelSize => 1,
+            Mode::ConstantPhysicalSize => 2,
+            Mode::ScaleWithScreenSize | Mode::Expand | Mode::Shrink => 0,
+        };
+        return (SCALES, index);
     }
     (
         MODES,
         match mode {
             Mode::Expand => 1,
             Mode::Shrink => 2,
-            _ => 0,
+            Mode::ScaleWithScreenSize | Mode::ConstantPixelSize | Mode::ConstantPhysicalSize => 0,
         },
     )
 }
@@ -52,7 +57,7 @@ pub(crate) struct Picker {
 fn target(state: &EditorState, app: &App, id: &str) -> Option<Target> {
     let scalers = state.inspected_entities().iter().map(|&entity| {
         let scaler = *app.world.get::<CanvasScaler>(entity)?;
-        if (id == MATCH && scaler.scale_mode == Mode::ConstantPixelSize)
+        if (id == MATCH && matches!(scaler.scale_mode, Mode::ConstantPixelSize | Mode::ConstantPhysicalSize))
             || app.world.get::<UiCanvas>(entity).is_some_and(|c| c.render_mode == CanvasRenderMode::WorldSpace)
             || super::object_locked(state, &app.world, entity)
         {
@@ -130,6 +135,7 @@ pub(crate) fn choose_mode(state: &mut EditorState, app: &App, entity: Entity, id
     match (id, index) {
         (SCALE | MATCH, "0") => Some(Mode::ScaleWithScreenSize),
         (SCALE, "1") => Some(Mode::ConstantPixelSize),
+        (SCALE, "2") => Some(Mode::ConstantPhysicalSize),
         (MATCH, "1") => Some(Mode::Expand),
         (MATCH, "2") => Some(Mode::Shrink),
         _ => None,
@@ -137,7 +143,10 @@ pub(crate) fn choose_mode(state: &mut EditorState, app: &App, entity: Entity, id
 }
 
 pub(crate) fn with_mode(scaler: CanvasScaler, id: &str, mode: Mode) -> CanvasScaler {
-    if id == SCALE && mode == Mode::ScaleWithScreenSize && scaler.scale_mode != Mode::ConstantPixelSize {
+    if id == SCALE
+        && mode == Mode::ScaleWithScreenSize
+        && !matches!(scaler.scale_mode, Mode::ConstantPixelSize | Mode::ConstantPhysicalSize)
+    {
         return scaler;
     }
     CanvasScaler { scale_mode: mode, ..scaler }

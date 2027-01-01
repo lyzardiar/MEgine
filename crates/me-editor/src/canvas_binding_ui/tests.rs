@@ -446,8 +446,8 @@ fn multi_canvas_screen_match_preserves_each_scaler_and_undoes_as_a_group() {
     });
     assert_ne!(owners[0], owners[1]);
     let before = [
-        CanvasScaler { scale_mode: Scale::Expand, reference_resolution: [900.0, 650.0], match_width_or_height: 0.25, scale_factor: 2.0 },
-        CanvasScaler { scale_mode: Scale::Shrink, reference_resolution: [1024.0, 768.0], match_width_or_height: 0.75, scale_factor: 4.0 },
+        CanvasScaler { scale_mode: Scale::Expand, reference_resolution: [900.0, 650.0], match_width_or_height: 0.25, scale_factor: 2.0, ..Default::default() },
+        CanvasScaler { scale_mode: Scale::Shrink, reference_resolution: [1024.0, 768.0], match_width_or_height: 0.75, scale_factor: 4.0, ..Default::default() },
     ];
     for (owner, scaler) in owners.into_iter().zip(before) { editor.app.world.entity_mut(owner).insert(scaler); }
     editor.state.select_entities(crate::selection::Selection::group(owners.to_vec()), &editor.app);

@@ -53,7 +53,7 @@ pub(crate) const PADDING: [&str; 4] = ["Input_MaskPadLeft", "Input_MaskPadBottom
 pub(crate) const SOFTNESS: [&str; 2] = ["Input_MaskSoftnessX", "Input_MaskSoftnessY"];
 pub(crate) const NORM: [&str; 2] = ["Input_ScrollNormX", "Input_ScrollNormY"];
 pub(crate) const CHECKS: [&str; 6] = ["Chk_RectMaskEnabled", "Chk_ScrollEnabled", "Chk_ScrollHorizontal", "Chk_ScrollVertical", "Chk_InputInteractable", "Chk_InputReadOnly"];
-pub(crate) fn is_check(id: &str) -> bool { overlays::is_check(id) || CHECKS.contains(&id) || drag_drop::is_check(id) || standard::is_check(id) || crate::inspector_canvas_group_actions::is_check(id) }
+pub(crate) fn is_check(id: &str) -> bool { overlays::is_check(id) || CHECKS.contains(&id) || id == "Chk_ScrollInertia" || drag_drop::is_check(id) || standard::is_check(id) || crate::inspector_canvas_group_actions::is_check(id) }
 
 pub(crate) const SLOTS: [(Slot, &str, &str, &str); 4] = [
     (Slot::ScrollViewport, "Slot_ScrollViewport", "Btn_ScrollPickViewport", "Btn_ScrollClearViewport"),
@@ -64,7 +64,7 @@ pub(crate) const SLOTS: [(Slot, &str, &str, &str); 4] = [
 const LINES: [InputLineType; 3] = [InputLineType::SingleLine, InputLineType::MultiLineSubmit, InputLineType::MultiLineNewline];
 const TYPES: [InputContentType; 4] = [InputContentType::Standard, InputContentType::IntegerNumber, InputContentType::DecimalNumber, InputContentType::Password];
 pub(crate) const ENUMS: [(&str, &[&str]); 6] = [
-    ("Drop_ScrollMovementType", &["Clamped", "Unrestricted"]), ("Drop_FieldLineType", &["Single Line", "MultiLine Submit", "MultiLine Newline"]),
+    ("Drop_ScrollMovementType", &["Clamped", "Unrestricted", "Elastic"]), ("Drop_FieldLineType", &["Single Line", "MultiLine Submit", "MultiLine Newline"]),
     ("Drop_FieldContentType", &["Standard", "Integer Number", "Decimal Number", "Password"]),
     ("List_InputOnValueChanged", &["None", "Sync Text", "Script Callback"]), ("List_InputOnSubmit", &["None", "Sync Text", "Script Callback"]),
     ("List_InputOnEndEdit", &["None", "Sync Text", "Script Callback"]),
@@ -101,7 +101,11 @@ impl Geometry {
         Some(Self { viewport, content, view: v.local_rect, bounds, parent_from_view: c.plane_from_parent.try_inverse()? * v.plane_from_local })
     }
     pub fn math(&self, axes: [bool; 2], mode: ScrollMovementType) -> ScrollBounds {
-        ScrollBounds::new(self.view, self.bounds, axes, if mode == ScrollMovementType::Clamped { ScrollMovement::Clamped } else { ScrollMovement::Unrestricted })
+        let movement = match mode {
+            ScrollMovementType::Clamped | ScrollMovementType::Elastic => ScrollMovement::Clamped,
+            ScrollMovementType::Unrestricted => ScrollMovement::Unrestricted,
+        };
+        ScrollBounds::new(self.view, self.bounds, axes, movement)
     }
 }
 
@@ -225,7 +229,7 @@ impl ControlEdits {
     }
 }
 pub(crate) fn is_field(id: &str) -> bool {
-    overlays::is_field(id) || drag_drop::is_field(id) || standard::is_field(id) || PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldInitialText" | "Input_FieldCharLimit" | "Input_FieldBlinkInterval" | "Input_FieldCaretWidth") || id.starts_with("Input_InputEvent")
+    overlays::is_field(id) || drag_drop::is_field(id) || standard::is_field(id) || PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_ScrollElasticity" | "Input_ScrollDecelerationRate" | "Input_FieldInitialText" | "Input_FieldCharLimit" | "Input_FieldBlinkInterval" | "Input_FieldCaretWidth") || id.starts_with("Input_InputEvent")
 }
 fn blink_interval(text: &str) -> Option<u32> {
     text.trim().parse::<u32>().ok().filter(|value| *value <= me_scene::InputFieldEditStyle::MAX_CARET_BLINK_INTERVAL_MS)
@@ -271,6 +275,8 @@ pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {
     Some(match id {
         "Input_ScrollSensitivity" => world.get::<ScrollRect>(e)?.scroll_sensitivity.to_string(),
         "Input_ScrollDragThreshold" => world.get::<ScrollRect>(e)?.drag_threshold_px.to_string(),
+        "Input_ScrollElasticity" => world.get::<ScrollRect>(e)?.elasticity.to_string(),
+        "Input_ScrollDecelerationRate" => world.get::<ScrollRect>(e)?.deceleration_rate.to_string(),
         "Input_FieldInitialText" => world.get::<UiInputField>(e)?.text.clone(),
         "Input_FieldCharLimit" => world.get::<UiInputField>(e)?.character_limit.to_string(),
         "Input_FieldBlinkInterval" => world.get::<UiInputField>(e)?.effective_edit_style().caret_blink_interval_ms.to_string(),
@@ -365,6 +371,8 @@ fn field_change(world: &World, e: Entity, id: &str, text: &str) -> Option<(&'sta
         match id {
             "Input_ScrollSensitivity" => scroll.scroll_sensitivity = float().clamp(0.0, 500.0),
             "Input_ScrollDragThreshold" => scroll.drag_threshold_px = float().clamp(1.0, 64.0),
+            "Input_ScrollElasticity" => scroll.elasticity = float().clamp(0.0, 2.0),
+            "Input_ScrollDecelerationRate" => scroll.deceleration_rate = float().clamp(0.0, 1.0),
             _ => if let Some(i) = NORM.iter().position(|&key| key == id) {
                 scroll.normalized_position[i] = number(text)?;
                 return Some(("Edit Scroll Rect", Edit::ScrollRect(Some(scroll)), Some(ScrollMove::Axis(i))));

@@ -104,6 +104,7 @@ fn verify_component_inspectors() {
     let [raw_a, raw_b] = spawn_canvas_pair(world, |v| UiRawImage {
         uv_rect: [if v { 0.5 } else { 0.0 }, 0.0, 0.5, 1.0], raycast_target: v, tint: [if v { 0.5 } else { 0.0 }, 0.2, 0.4, 1.0],
         texture: RawImageTexture { path: if v { "assets/Texture.png".into() } else { String::new() }, guid: None },
+        ..Default::default()
     });
     let [canvas_a, canvas_b] = spawn_canvas_pair(world, |v| (
         UiImage { corner_radius: if v { 12.0 } else { 0.0 }, raycast_target: v, ..Default::default() },

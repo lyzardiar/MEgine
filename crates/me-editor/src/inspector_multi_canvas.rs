@@ -116,6 +116,23 @@ impl Form<'_> {
                 self.canvas_color(tree, Color::Text, "Color");
                 picker(tree, "UiAlignHPickBtn", "Horizontal", header::common(state, app, |_, e| read(e).map(|t| t.h_align)).flatten().map(|v| format!("{v:?}")));
                 picker(tree, "UiAlignVPickBtn", "Vertical", header::common(state, app, |_, e| read(e).map(|t| t.v_align)).flatten().map(|v| format!("{v:?}")));
+                for (id, label, get) in [
+                    ("UiTextWrapToggle", "Word Wrap", (|t: &UiText| t.wrap) as fn(&UiText) -> bool),
+                    ("UiTextRichToggle", "Rich Text", |t: &UiText| t.rich_text),
+                    ("UiTextRaycastToggle", "Raycast Target", |t: &UiText| t.raycast_target),
+                    ("UiTextAutoSizeToggle", "Auto Size", |t: &UiText| t.auto_size.enabled),
+                ] {
+                    let row = property_rows(tree, sec, &format!("{id}Row"), label, 20.0, 4.0).1;
+                    let val = header::common(state, app, |_, e| read(e).map(get)).flatten();
+                    let ctrl = checkbox_value(tree, id, val, enabled);
+                    tree.add_child(row, ctrl);
+                }
+                let mode = header::common(state, app, |_, e| read(e).map(|t| t.render_mode)).flatten();
+                let mode_row = property_rows(tree, sec, "UiTextRenderModeRow", "Render Mode", 110.0, 3.0).1;
+                let bmp = crate::kit::text_btn(tree, state, "UiTextRenderModeBitmap", None, "Bitmap", false, 20.0, true, mode == Some(me_scene::UiTextRenderMode::Bitmap), pk::TEXT);
+                let sdf = crate::kit::text_btn(tree, state, "UiTextRenderModeSdf", None, "SDF", false, 20.0, true, mode == Some(me_scene::UiTextRenderMode::Sdf), pk::TEXT);
+                tree.add_child(mode_row, bmp);
+                tree.add_child(mode_row, sdf);
                 ui::text_overflow::build(tree, state, &app.world, sec, entity, ui::text_overflow::input_role(&app.world, entity));
             }
             Kind::UiButton => {

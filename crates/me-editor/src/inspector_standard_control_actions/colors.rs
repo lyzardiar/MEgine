@@ -73,17 +73,21 @@ impl StandardColor {
         }
     }
 
-    pub fn commit(self, state: &mut EditorState, app: &mut App, e: Entity, color: [f32; 4]) {
+    pub(crate) fn edit_op(self, world: &World, e: Entity, color: [f32; 4]) -> Option<SceneOp> {
         macro_rules! edit {
             ($ty:ty, $variant:ident) => {
-                app.world.get::<$ty>(e).cloned().map(|mut v| { *channels!(v)[self.channel] = color; Edit::$variant(Some(v)) })
+                world.get::<$ty>(e).cloned().map(|mut v| { *channels!(v)[self.channel] = color; Edit::$variant(Some(v)) })
             };
         }
-        if self.get(&app.world, e) == color { return; }
+        if self.get(world, e) == color { return None; }
         let edit = match self.kind {
             Kind::Slider => edit!(UiSlider, Slider), Kind::Toggle => edit!(UiToggle, Toggle), Kind::Dropdown => edit!(UiDropdown, Dropdown),
             Kind::ToggleGroup | Kind::Scrollbar => None,
         };
-        if let Some(edit) = edit { commit(state, app, "Change Control State Color", vec![edit_op(e, edit)]); }
+        edit.map(|edit| crate::canvas_ops::edit_op(e, edit))
+    }
+
+    pub fn commit(self, state: &mut EditorState, app: &mut App, e: Entity, color: [f32; 4]) {
+        if let Some(op) = self.edit_op(&app.world, e, color) { commit(state, app, "Change Control State Color", vec![op]); }
     }
 }

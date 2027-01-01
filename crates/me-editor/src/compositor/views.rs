@@ -83,6 +83,7 @@ impl EditorCompositor {
         if !preview { self.sync_gpu_particles_3d(app, state); }
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { &mut *app };
         if preview { self.preview_maps.sync(&mut presented.world, state, &mut self.scene_renderer, false); }
+        self.canvas_atlas.begin_frame();
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
         let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks, self.gpu_particles_3d.as_mut().filter(|_| !preview));
         step_reflection_probes(
@@ -127,6 +128,7 @@ impl EditorCompositor {
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
         self.sync_gpu_particles_3d(app, state);
+        self.canvas_atlas.begin_frame();
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
         let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, app, state, paint, masks, self.gpu_particles_3d.as_mut());
         step_reflection_probes(

@@ -15,7 +15,7 @@ use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 fn numeric_field(id: &str) -> bool {
     PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id)
         || crate::inspector_standard_control_actions::copy_on_input(id)
-        || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldCharLimit" | "Input_FieldBlinkInterval" | "Input_FieldCaretWidth"
+        || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_ScrollElasticity" | "Input_ScrollDecelerationRate" | "Input_FieldCharLimit" | "Input_FieldBlinkInterval" | "Input_FieldCaretWidth"
             | "CanvasEdit_DragPayloadQty" | "CanvasEdit_DragThresholdPx" | "CanvasEdit_DragPreviewAlpha" | "CanvasEdit_DragOffsetX" | "CanvasEdit_DragOffsetY"
             | "CanvasEdit_DraggingAlpha" | "CanvasEdit_DragIdleAlpha")
 }
@@ -349,7 +349,20 @@ impl Form<'_> {
         self.check(row, CHECKS[3], "Vertical", scroll.vertical);
         if !scroll.horizontal && !scroll.vertical { self.caption("Lbl_ScrollAxesDisabled", "Both axes disabled: pointer drag & wheel ignored.", pk::MUTED); }
         let row = self.row("Drop_ScrollMovementType", "Movement Type", 24.0, self.narrow());
-        self.picker(row, "Drop_ScrollMovementType", usize::from(scroll.movement_type == ScrollMovementType::Unrestricted));
+        let mode_idx = match scroll.movement_type {
+            ScrollMovementType::Clamped => 0,
+            ScrollMovementType::Unrestricted => 1,
+            ScrollMovementType::Elastic => 2,
+        };
+        self.picker(row, "Drop_ScrollMovementType", mode_idx);
+        if scroll.movement_type == ScrollMovementType::Elastic {
+            self.field("Input_ScrollElasticity", "Elasticity");
+        }
+        let inertia_row = self.row("Chk_ScrollInertia", "", 24.0, false);
+        self.check(inertia_row, "Chk_ScrollInertia", "Inertia", scroll.inertia);
+        if scroll.inertia {
+            self.field("Input_ScrollDecelerationRate", "Deceleration Rate");
+        }
         self.field("Input_ScrollSensitivity", "Scroll Sensitivity");
         self.field("Input_ScrollDragThreshold", "Drag Threshold (px)");
         let geometry = self.state.canvas_controls.frame.borrow().as_ref().and_then(|frame| Geometry::measure(frame, &self.app.world, self.e));
@@ -500,4 +513,45 @@ pub(crate) fn middle_ellipsis(text: &str, width: f32) -> String {
         }
     }
     "…".into()
+}
+
+#[cfg(test)]
+mod scroll_elastic_tests {
+    use super::*;
+
+    #[test]
+    fn scroll_inspector_shows_elasticity_inertia_and_deceleration_rate() {
+        let mut app = crate::build_editor_shell_app(true);
+        let mut state = EditorState::default();
+        let e = app.world.spawn((
+            me_ecs::LocalTransform::IDENTITY,
+            me_scene::RectTransform::default(),
+            ScrollRect {
+                movement_type: ScrollMovementType::Elastic,
+                elasticity: 0.25,
+                inertia: true,
+                deceleration_rate: 0.2,
+                ..Default::default()
+            },
+        )).id();
+        state.select_entity(Some(e), &app);
+        let mut tree = UiTree::new();
+        let parent = tree.spawn("Root", WidgetKind::Panel, UiStyle { width: Some(320.0), ..Default::default() });
+        build(&mut tree, &app, &state, parent, e);
+        assert!(tree.iter().any(|(_, n)| n.name == "Input_ScrollElasticity"));
+        assert!(tree.iter().any(|(_, n)| n.name == "Chk_ScrollInertia"));
+        assert!(tree.iter().any(|(_, n)| n.name == "Input_ScrollDecelerationRate"));
+
+        // Turning off Inertia hides Deceleration Rate; Clamped hides Elasticity.
+        let mut sr = *app.world.get::<ScrollRect>(e).unwrap();
+        sr.movement_type = ScrollMovementType::Clamped;
+        sr.inertia = false;
+        *app.world.get_mut::<ScrollRect>(e).unwrap() = sr;
+        let mut tree2 = UiTree::new();
+        let parent2 = tree2.spawn("Root", WidgetKind::Panel, UiStyle { width: Some(320.0), ..Default::default() });
+        build(&mut tree2, &app, &state, parent2, e);
+        assert!(!tree2.iter().any(|(_, n)| n.name == "Input_ScrollElasticity"));
+        assert!(tree2.iter().any(|(_, n)| n.name == "Chk_ScrollInertia"));
+        assert!(!tree2.iter().any(|(_, n)| n.name == "Input_ScrollDecelerationRate"));
+    }
 }

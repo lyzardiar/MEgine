@@ -84,7 +84,7 @@ impl EditorInputController {
             }
             self.finish_gizmo_drag(state, app, false);
             self.finish_transform_scrub(state, app, false);
-            self.cancel_rect_drag(app);
+            self.cancel_rect_drag(state, app);
             self.cancel_sprite_asset_drag(state);
             self.cancel_camera_fly();
             self.space_held = false;
@@ -127,10 +127,10 @@ impl EditorInputController {
                 let viewport = find_named_rect(tree, "scene_view");
                 if let Some(ActiveDrag::Rect(drag)) = self.active_drag.take() {
                     if viewport.is_some() { crate::rect_tool::finish(drag, state, app, viewport); }
-                    else { crate::rect_tool::cancel(&drag, app); }
+                    else { crate::rect_tool::cancel(&drag, state, app); }
                 }
             } else if button == MouseButton::Right && btn_state.is_pressed() {
-                self.cancel_rect_drag(app);
+                self.cancel_rect_drag(state, app);
             }
             return;
         }

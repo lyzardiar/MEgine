@@ -67,6 +67,14 @@ pub(crate) fn cancel_stale_canvas_picker(app: &mut App, state: &mut EditorState)
         cancel_canvas_picker(app, state);
         return true;
     }
+    if let Some((target, ref entries)) = state.canvas_controls.multi_color_drag {
+        let same_selection = entries.len() == state.inspected_entities().len()
+            && entries.iter().zip(state.inspected_entities()).all(|((e, _), sel)| e == sel);
+        if !same_selection || state.color_target != Some(ColorTarget::Canvas(target)) {
+            rollback_multi_color_preview(app, state);
+            return true;
+        }
+    }
     false
 }
 
@@ -86,6 +94,9 @@ pub(crate) fn cancel_canvas_picker(app: &mut App, state: &mut EditorState) {
     }
     if state.canvas_controls.color_drag.is_some_and(|(entity, field, _)| (entity, field) == (owner, target)) {
         rollback_color_preview(app, state);
+    }
+    if state.canvas_controls.multi_color_drag.as_ref().is_some_and(|(field, _)| *field == target) {
+        rollback_multi_color_preview(app, state);
     }
 }
 
@@ -154,6 +165,27 @@ fn mixed_channels(app: &App, state: &EditorState, rgba: [f32; 4]) -> [bool; 4] {
 pub(crate) fn apply_selection(app: &mut App, state: &mut EditorState, rgba: [f32; 4], channels: [bool; 4]) -> bool {
     if matches!(state.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::stage_color(state, app, rgba, channels); return true; }
     if crate::inspector_raw_image::stage_tint(state, rgba, channels) { return true; }
+    if state.inspected_entities().len() > 1
+        && let Some(ColorTarget::Canvas(target)) = state.color_target
+        && state.canvas_controls.multi_color_drag.as_ref().is_some_and(|(field, entries)| {
+            *field == target && entries.len() == state.inspected_entities().len()
+                && entries.iter().zip(state.inspected_entities()).all(|((e, _), sel)| e == sel)
+        })
+    {
+        let owner_ok = if target.inspector_owned() { canvas_entity(app, state, target).is_some() } else { canvas_selection_owner(app, state, target).is_some() };
+        if !valid_canvas_drag(state) || !canvas_color_editable(state, app, target) || !owner_ok {
+            return true;
+        }
+        let owners = state.inspected_entities().to_vec();
+        for e in owners {
+            if !color_editable(state, target, e) { continue; }
+            let mut next = target.get(&app.world, e);
+            for (i, slot) in next.iter_mut().enumerate() { if channels[i] { *slot = rgba[i]; } }
+            target.set(&mut app.world, e, next);
+        }
+        app.tick_edit_only();
+        return true;
+    }
     apply_component_selection(app, state, |color| {
         for (i, slot) in color.iter_mut().enumerate() { if channels[i] { *slot = rgba[i]; } }
     })
@@ -408,7 +440,18 @@ pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
         let owners = state.inspected_entities().to_vec();
         if let Some(drag) = &mut state.prefab_drag { drag.canvas_color = Some((target, owners)); }
     }
-    if state.inspected_entities().len() > 1 { return; }
+    if state.inspected_entities().len() > 1 {
+        if let Some(ColorTarget::Canvas(target)) = state.color_target
+            && !matches!(target, C::Light2D | C::RawImage | C::ShapeEdge | C::ShapeFill)
+            && (if target.inspector_owned() { canvas_entity(app, state, target).is_some() } else { canvas_selection_owner(app, state, target).is_some() })
+            && canvas_color_editable(state, app, target)
+            && state.inspected_entities().iter().all(|&e| color_editable(state, target, e))
+        {
+            let before = state.inspected_entities().iter().map(|&e| (e, target.get(&app.world, e))).collect();
+            state.canvas_controls.multi_color_drag = Some((target, before));
+        }
+        return;
+    }
     if let Some(ColorTarget::Canvas(target)) = state.color_target && let Some(e) = canvas_entity(app, state, target) {
         if !color_editable(state, target, e) { return; }
         if target.is_shape() { crate::inspector_2d::inspector_sprite_shape_2d::actions::begin(state, app, e); }
@@ -421,6 +464,10 @@ pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
 
 pub(crate) fn cancel_linked_color_drag(app: &mut App, state: &mut EditorState) -> bool {
     if matches!(state.color_target, Some(ColorTarget::Canvas(target)) if target.is_shape()) && crate::inspector_2d::inspector_sprite_shape_2d::actions::finish(state, app, false) { return true; }
+    if state.canvas_controls.multi_color_drag.is_some() {
+        rollback_multi_color_preview(app, state);
+        return true;
+    }
     let owner = state.canvas_nav.focus_color.as_ref().map(|(entity, _)| *entity)
         .or_else(|| state.canvas_controls.color_drag.as_ref().map(|(entity, _, _)| *entity));
     if owner.is_some_and(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity).is_some())
@@ -439,10 +486,34 @@ pub(crate) fn finish_input_color_drag(app: &mut App, state: &mut EditorState, co
     let tracked = state.prefab_drag.as_ref().is_some_and(|d| d.canvas_color.is_some());
     let commit = commit && valid_canvas_drag(state);
     let shape = matches!(state.color_target, Some(ColorTarget::Canvas(target)) if target.is_shape()) && crate::inspector_2d::inspector_sprite_shape_2d::actions::finish(state, app, commit);
-    if crate::prefab_input::finish(app, state, commit) { state.canvas_controls.color_drag = None; return true; }
+    if crate::prefab_input::finish(app, state, commit) { state.canvas_controls.color_drag = None; state.canvas_controls.multi_color_drag = None; return true; }
     if shape { return true; }
     if let Some((e, color)) = state.canvas_nav.focus_color.take() {
         if commit && state.inspected_entities() == [e] { set_button_focus_color(app, state, e, color); }
+        return true;
+    }
+    if let Some((target, entries)) = state.canvas_controls.multi_color_drag.take() {
+        let mut changed = Vec::new();
+        let mut any_preview = false;
+        for (e, before) in &entries {
+            if !target.has_inspector_host(&app.world, *e) { continue; }
+            let after = target.get(&app.world, *e);
+            if after != *before {
+                any_preview = true;
+                target.set(&mut app.world, *e, *before);
+                changed.push((*e, after));
+            }
+        }
+        let valid_selection = entries.len() == state.inspected_entities().len()
+            && entries.iter().zip(state.inspected_entities()).all(|((e, _), sel)| e == sel);
+        if commit && valid_selection && canvas_color_editable(state, app, target)
+            && entries.iter().all(|(e, _)| color_editable(state, target, *e))
+            && !changed.is_empty()
+        {
+            commit_multi_canvas_color(app, state, target, &changed);
+        } else if any_preview {
+            app.tick_edit_only();
+        }
         return true;
     }
     let Some((e, target, before)) = state.canvas_controls.color_drag.take() else { return tracked; };
@@ -461,6 +532,67 @@ fn rollback_color_preview(app: &mut App, state: &mut EditorState) {
     if target.has_inspector_host(&app.world, owner) && target.get(&app.world, owner) != before {
         target.set(&mut app.world, owner, before);
         app.tick_edit_only();
+    }
+}
+
+fn rollback_multi_color_preview(app: &mut App, state: &mut EditorState) {
+    let Some((target, entries)) = state.canvas_controls.multi_color_drag.take() else { return; };
+    let mut restored = false;
+    for (owner, before) in entries {
+        if target.has_inspector_host(&app.world, owner) && target.get(&app.world, owner) != before {
+            target.set(&mut app.world, owner, before);
+            restored = true;
+        }
+    }
+    if restored { app.tick_edit_only(); }
+}
+
+fn commit_multi_canvas_color(app: &mut App, state: &mut EditorState, target: CanvasColor, changed: &[(Entity, [f32; 4])]) {
+    use crate::canvas_color::CanvasColor as C;
+    use me_scene::transaction::{CanvasComponentEdit as Edit, TilemapStyle};
+    let mut ops = Vec::with_capacity(changed.len());
+    for &(e, color) in changed {
+        let op = match target {
+            C::Image => app.world.get::<me_scene::UiImage>(e).cloned().map(|mut v| { v.color = color; crate::canvas_ops::edit_op(e, Edit::Image(Some(v))) }),
+            C::Text => app.world.get::<me_scene::UiText>(e).cloned().map(|mut v| { v.color = color; crate::canvas_ops::edit_op(e, Edit::Text(Some(v))) }),
+            C::Sprite => app.world.get::<me_render::SpriteRenderer>(e).cloned().map(|mut v| { v.color = color; crate::canvas_ops::edit_op(e, Edit::Sprite(Some(v))) }),
+            C::Normal | C::Hover | C::Focus | C::Press | C::Disabled => app.world.get::<me_scene::UiButton>(e).cloned().map(|mut b| {
+                match target {
+                    C::Normal => b.normal_color = color,
+                    C::Hover => b.hovered_color = color,
+                    C::Focus => b.focused_color = color,
+                    C::Press => b.pressed_color = color,
+                    _ => b.disabled_color = color,
+                }
+                crate::canvas_ops::edit_op(e, Edit::Button(Some(b)))
+            }),
+            C::InputNormal | C::InputFocused | C::InputDisabled | C::InputCaret | C::InputSelection => {
+                app.world.get::<me_scene::UiInputField>(e).cloned().map(|mut f| { target.write_input(&mut f, color); crate::canvas_ops::edit_op(e, Edit::InputField(Some(f))) })
+            }
+            C::Tilemap => app.world.get::<me_ecs::tilemap::Tilemap>(e).map(|layer| {
+                let style = TilemapStyle { color, ..TilemapStyle::from(layer) };
+                me_scene::SceneOp::SetTilemapStyle { entity_bits: e.to_bits(), style }
+            }),
+            C::Standard(sc) => sc.edit_op(&app.world, e, color),
+            C::DropZone(dz) => app.world.get::<me_scene::UiDropZone>(e).cloned().and_then(|mut zone| {
+                let old = zone.clone();
+                dz.set(&mut zone, color);
+                zone.normalize_values();
+                (zone != old).then(|| crate::canvas_ops::edit_op(e, Edit::DropZone(Some(zone))))
+            }),
+            _ => None,
+        };
+        if let Some(op) = op { ops.push(op); }
+    }
+    if !ops.is_empty() {
+        let label = match target {
+            C::Standard(_) => "Change Control State Color",
+            C::DropZone(_) => "Edit Drop Zone",
+            C::Tilemap => "Edit Tilemap Color",
+            _ => "Edit Graphic Color",
+        };
+        state.commit_tx(app, me_scene::TransactionBatch { label: label.into(), ops });
+        if matches!(target, C::Tilemap) { crate::tile_palette::sync(state, app); }
     }
 }
 
@@ -732,4 +864,67 @@ pub fn attach_color_picker(
     if particle { crate::inspector_particle_2d::color_actions(tree, state, pop); }
     if raw_image { crate::inspector_raw_image::tint_footer(tree, pop, state); }
     tree.add_child(root, pop);
+}
+
+#[cfg(test)]
+mod multi_color_drag_tests {
+    use super::*;
+    use crate::selection::Selection;
+    use me_ecs::LocalTransform;
+    use me_scene::{TransactionLog, UiSlider};
+
+    fn setup_two_sliders() -> (App, EditorState, [Entity; 2], CanvasColor, [[f32; 4]; 2]) {
+        let mut app = crate::build_editor_shell_app(true);
+        let mut state = EditorState::default();
+        let c0 = [0.2, 0.3, 0.4, 1.0];
+        let c1 = [0.5, 0.6, 0.7, 1.0];
+        let e0 = app.world.spawn((LocalTransform::IDENTITY, me_scene::RectTransform::default(), UiSlider { normal_color: c0, ..Default::default() })).id();
+        let e1 = app.world.spawn((LocalTransform::IDENTITY, me_scene::RectTransform::default(), UiSlider { normal_color: c1, ..Default::default() })).id();
+        let target = CanvasColor::from_trigger("Color_SliderNormal").unwrap();
+        state.select_entities(Selection::group(vec![e0, e1]), &app);
+        state.color_target = Some(ColorTarget::Canvas(target));
+        state.open_menu = OpenMenu::ColorPicker;
+        (app, state, [e0, e1], target, [c0, c1])
+    }
+
+    #[test]
+    fn multi_slider_drag_commits_single_undo_entry() {
+        let (mut app, mut state, [e0, e1], target, [c0, c1]) = setup_two_sliders();
+        let tx0 = app.world.resource::<TransactionLog>().undo_len();
+        begin_input_color_drag(&app, &mut state);
+        assert!(state.canvas_controls.multi_color_drag.is_some());
+        let next = [0.9, 0.1, 0.2, 1.0];
+        apply_color(&mut app, &mut state, next);
+        assert_eq!(target.get(&app.world, e0), next);
+        assert_eq!(target.get(&app.world, e1), next);
+        assert!(finish_input_color_drag(&mut app, &mut state, true));
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), tx0 + 1);
+        assert_eq!(target.get(&app.world, e0), next);
+        assert_eq!(target.get(&app.world, e1), next);
+        state.undo(&mut app).unwrap();
+        assert_eq!(target.get(&app.world, e0), c0);
+        assert_eq!(target.get(&app.world, e1), c1);
+    }
+
+    #[test]
+    fn multi_slider_drag_rolls_back_on_selection_change_and_cancel() {
+        let (mut app, mut state, [e0, e1], target, [c0, c1]) = setup_two_sliders();
+        let tx0 = app.world.resource::<TransactionLog>().undo_len();
+        begin_input_color_drag(&app, &mut state);
+        apply_color(&mut app, &mut state, [0.8, 0.8, 0.8, 1.0]);
+        assert!(cancel_linked_color_drag(&mut app, &mut state));
+        assert!(state.canvas_controls.multi_color_drag.is_none());
+        assert_eq!(target.get(&app.world, e0), c0);
+        assert_eq!(target.get(&app.world, e1), c1);
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), tx0);
+
+        begin_input_color_drag(&app, &mut state);
+        apply_color(&mut app, &mut state, [0.7, 0.2, 0.1, 1.0]);
+        state.select_entity(Some(e0), &app);
+        assert!(cancel_stale_canvas_picker(&mut app, &mut state));
+        assert!(state.canvas_controls.multi_color_drag.is_none());
+        assert_eq!(target.get(&app.world, e0), c0);
+        assert_eq!(target.get(&app.world, e1), c1);
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), tx0);
+    }
 }

@@ -27,9 +27,14 @@ struct Draft {
 const CUSTOM: usize = PRESETS.len();
 const FIELDS: [(&str, &str); 4] = [("Edit_SafeInsetL", "Left"), ("Edit_SafeInsetT", "Top"), ("Edit_SafeInsetR", "Right"), ("Edit_SafeInsetB", "Bottom")];
 
-const PRESETS: [(&str, f32, f32); 4] = [
-    ("Desktop (None)", 0.0, 0.0), ("Phone Notch (96 / 48 px)", 96.0, 48.0),
-    ("Phone Island (132 / 68 px)", 132.0, 68.0), ("Tablet Gesture (0 / 36 px)", 0.0, 36.0),
+const PRESETS: [(&str, f32, f32); 7] = [
+    ("Desktop (None)", 0.0, 0.0),
+    ("Phone Notch (96 / 48 px)", 96.0, 48.0),
+    ("Phone Island (132 / 68 px)", 132.0, 68.0),
+    ("Tablet Gesture (0 / 36 px)", 0.0, 36.0),
+    ("iPhone 15 Pro (177 / 102 px)", 177.0, 102.0),
+    ("Pixel 8 Punch-Hole (108 / 48 px)", 108.0, 48.0),
+    ("iPad Pro (24 / 60 px)", 24.0, 60.0),
 ];
 const ORIENTATIONS: [(&str, Option<Orientation>); 5] = [
     ("Auto (From Slot)", None), ("Portrait", Some(Orientation::Portrait)),

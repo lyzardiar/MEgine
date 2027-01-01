@@ -66,7 +66,7 @@ impl EditorInputController {
 
     pub(super) fn move_rect_drag(&mut self, mut drag: crate::rect_tool::RectDrag, cursor: [f32; 2], tree: Option<&me_ui::UiTree>, state: &EditorState, app: &mut App) {
         let viewport = tree.and_then(|tree| crate::workspace::find_rect(tree, "scene_view"));
-        self.active_drag = crate::rect_tool::update(&mut drag, cursor, self.modifiers.shift_key(), self.modifiers.control_key(), state, app, viewport)
+        self.active_drag = crate::rect_tool::update_with_alt(&mut drag, cursor, self.modifiers.shift_key(), self.modifiers.control_key(), self.modifiers.alt_key(), state, app, viewport)
             .then_some(super::ActiveDrag::Rect(drag));
     }
 
@@ -79,12 +79,12 @@ impl EditorInputController {
         let Some(super::ActiveDrag::Rect(drag)) = &self.active_drag else { return false };
         let viewport = crate::workspace::find_rect(tree, "scene_view");
         if viewport.is_some() && !crate::rect_tool::invalidated(drag, state, app, viewport) { return false; }
-        self.cancel_rect_drag(app)
+        self.cancel_rect_drag(state, app)
     }
 
-    pub(crate) fn cancel_rect_drag(&mut self, app: &mut App) -> bool {
+    pub(crate) fn cancel_rect_drag(&mut self, state: &EditorState, app: &mut App) -> bool {
         let Some(super::ActiveDrag::Rect(drag)) = &self.active_drag else { return false };
-        crate::rect_tool::cancel(drag, app);
+        crate::rect_tool::cancel(drag, state, app);
         self.active_drag = None;
         true
     }
@@ -143,7 +143,7 @@ impl EditorInputController {
         crate::physics_material_2d::asset::cancel(state, app);
         crate::state::snap_step::cancel(state);
         crate::project_panel::marquee::cancel(state);
-        self.cancel_rect_drag(app);
+        self.cancel_rect_drag(state, app);
         self.finish_gizmo_drag(state, app, false);
         self.finish_transform_scrub(state, app, false);
         if crate::inspector_actions::material::dragging(state) {

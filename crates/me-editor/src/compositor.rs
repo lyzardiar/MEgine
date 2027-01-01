@@ -203,6 +203,7 @@ impl EditorCompositor {
     pub(crate) fn collect_ui_paint_into(&mut self, tree: &UiTree, out: &mut PaintOutput) {
         use crate::profiler_cpu::{Scope, measure, scope};
         let _profile = scope(Scope::Paint);
+        self.glyph_atlas.begin_frame();
         measure(Scope::WidgetPaint, || UiPainter::collect_with_text_into(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine, out));
         measure(Scope::ThumbnailCollect, || self.project_thumbnails.collect(tree, out));
         measure(Scope::SurfaceCollect, || self.surface_preview.collect(tree, out));

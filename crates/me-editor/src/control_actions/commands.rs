@@ -177,6 +177,7 @@ pub(super) fn run_command(
         id if crate::game_input::camera::command(id, state, app) => {}
         id if crate::game_input::resolution::menu_command(id, state, app) => {}
         "GameStatsBtn" => state.game_show_stats = !state.game_show_stats,
+        crate::viewport_tabs::game_zoom::CMD_CYCLE => crate::viewport_tabs::game_zoom::cycle(state),
         id if crate::viewport_tabs::canvas_warnings::command(id, state, app) => {}
         "GameMaxOnPlayBtn" => state.game_maximize_on_play = !state.game_maximize_on_play,
         "GameMuteBtn" => {
@@ -208,6 +209,7 @@ pub(super) fn run_command(
         "SnapStepBtn" => crate::state::snap_step::cycle(state),
         crate::state::snap_step::EDIT => crate::state::snap_step::begin(state),
         "SceneNavFlowBtn" => { state.canvas_nav.visualize = !state.canvas_nav.visualize; }
+        "SceneRaycastOverlayBtn" => { state.scene_show_raycasts = !state.scene_show_raycasts; }
         "Scene2DBtn" => {
             state.set_scene_2d(!state.scene_is_2d, app);
             state.log("INFO", if state.scene_is_2d { "Scene View -> 2D mode" } else { "Scene View -> 3D mode" });

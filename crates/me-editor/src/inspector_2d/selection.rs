@@ -15,6 +15,7 @@ pub(crate) fn shared_anchors(state: &EditorState, app: &App) -> Option<[[f32; 2]
 
 pub(super) fn is_field(field: &str) -> bool {
     button::field(field) || matches!(field, "PlaneDistance" | "WorldPpu" | "CanvasSortOrder" | "RefResX" | "RefResY" | "CanvasMatch" | "CanvasFactor"
+        | "CanvasFallbackDpi" | "CanvasSpriteDpi" | "CanvasRefPpu"
         | "UiText" | "UiImageRadius" | "UiFontSize" | "UiLineHeight" | "OrderInLayer" | "SpriteSizeX" | "SpriteSizeY"
         | "RectPosX" | "RectPosY" | "RectWidth" | "RectHeight" | "RectDeltaX" | "RectDeltaY" | "RectLeft" | "RectRight" | "RectTop" | "RectBottom"
         | "AnchorMinX" | "AnchorMinY" | "AnchorMaxX" | "AnchorMaxY" | "PivotX" | "PivotY" | "RectRotZ")
@@ -159,15 +160,16 @@ pub(crate) fn preset(state: &mut EditorState, app: &mut App, index: usize) {
     let Some(&(_, min, max)) = ANCHORS.get(index) else { return };
     let [pivot, align] = state.canvas_pick_modifiers;
     apply(state, app, "RectAnchorPresetBtn", |app, e| {
-        let mut rect = *app.world.get::<RectTransform>(e)?;
-        rect.anchor_min = min;
-        rect.anchor_max = max;
+        let original = *app.world.get::<RectTransform>(e)?;
+        let mut rect = RectTransform { anchor_min: min, anchor_max: max, ..original };
         if pivot { rect.pivot = std::array::from_fn(|i| (min[i] + max[i]) * 0.5); }
         if align {
             for (axis, field) in ["RectWidth", "RectHeight"].into_iter().enumerate() {
                 if allows_rect_field(app, e, ["RectPosX", "RectPosY"][axis]) { rect.anchored_position[axis] = 0.0; }
                 if min[axis] != max[axis] && allows_rect_field(app, e, field) { rect.size_delta[axis] = 0.0; }
             }
+        } else if rect != original {
+            rect = crate::inspector_2d_actions::rebase_anchor_preset(app, e, original, rect)?;
         }
         Some(Edit::Rect(Some(rect)))
     });

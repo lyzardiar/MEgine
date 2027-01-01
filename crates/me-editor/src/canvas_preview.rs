@@ -94,6 +94,7 @@ impl SceneGlyphs {
         }
         if self.saturated || (!dense && self.atlas.is_none()) { return; }
         let atlas = self.atlas.get_or_insert_with(|| GlyphAtlas::new(gpu, 2048));
+        atlas.begin_frame();
         frame.with_layout_text(|text| text.set_scene_canvas_atlas(Some(atlas)));
     }
 

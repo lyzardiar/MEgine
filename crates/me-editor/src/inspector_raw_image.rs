@@ -19,10 +19,12 @@ const LOCATE: &str = "RawImageTextureLocate";
 const CLEAR: &str = "RawImageTextureClear";
 const RESET: &str = "RawImageResetUv";
 const RAYCAST: &str = "RawImageRaycast";
+const PRESERVE_ASPECT: &str = "RawImagePreserveAspect";
 const TINT: &str = "OpenColor_UiRawImage";
 const APPLY_TINT: &str = "RawImageApplyTint";
 const CANCEL_TINT: &str = "RawImageCancelTint";
 const UV: [&str; 4] = ["RawUvX", "RawUvY", "RawUvW", "RawUvH"];
+const RAY_PAD: [&str; 4] = ["RawRayLeft", "RawRayBottom", "RawRayRight", "RawRayTop"];
 
 pub(crate) fn add_reason(state: &EditorState, app: &App, entity: Option<Entity>) -> &'static str {
     let Some(entity) = entity else { return "Select a GameObject"; };
@@ -151,6 +153,8 @@ pub(crate) fn properties(tree: &mut UiTree, app: &App, state: &EditorState, body
     }
     let tint = header::common(state, app, |app, e| app.world.get::<UiRawImage>(e).map(UiRawImage::preview_tint)).flatten();
     let raycast = header::common(state, app, |app, e| app.world.get::<UiRawImage>(e).map(|raw| raw.raycast_target)).flatten();
+    let preserve = header::common(state, app, |app, e| app.world.get::<UiRawImage>(e).map(|raw| raw.preserve_aspect)).flatten();
+    let pad = header::common(state, app, |app, e| app.world.get::<UiRawImage>(e).map(|raw| raw.raycast_padding)).flatten();
     if enabled {
         if let Some(color) = tint { ui::swatch(tree, state, body, TINT, "Tint", color); }
         else {
@@ -161,6 +165,21 @@ pub(crate) fn properties(tree: &mut UiTree, app: &App, state: &EditorState, body
         let row = insp_widgets::checkbox_property(tree, body, "RawImageRaycast_Row", "Raycast Target", 0.0);
         let checkbox = insp_widgets::checkbox_value(tree, RAYCAST, raycast, true);
         tree.add_child(row, checkbox);
+        let prow = insp_widgets::checkbox_property(tree, body, "RawImagePreserveAspect_Row", "Preserve Aspect", 0.0);
+        let pcheck = insp_widgets::checkbox_value(tree, PRESERVE_ASPECT, preserve, true);
+        tree.add_child(prow, pcheck);
+        ui::label(tree, body, "RawImageRayPadLabel", "Raycast Padding (L / B / R / T)", pk::MUTED);
+        let mut prows = body;
+        for (i, (id, lbl)) in RAY_PAD.into_iter().zip(["L", "B", "R", "T"]).enumerate() {
+            if i % 2 == 0 {
+                prows = kit::row(tree, format!("{id}Row"), insp_widgets::FIELD_H, 4.0, [0.0; 2]);
+                tree.add_child(body, prows);
+            }
+            let axis = kit::text(tree, format!("{id}Row::lbl"), lbl, 11.0, pk::TEXT, FontKind::Sans, Some(13.0));
+            tree.add_child(prows, axis);
+            let txt = pad.map_or_else(|| MIXED.into(), |p| insp_widgets::fmt_num(p[i]));
+            ui::field_in_row(tree, state, prows, id, &txt, insp_widgets::FIELD_H);
+        }
     } else {
         let tint = tint.map_or_else(|| MIXED.to_owned(), |color| format!("{color:?}"));
         let raycast = raycast.map_or_else(|| MIXED.to_owned(), |value| value.to_string());
@@ -193,8 +212,8 @@ fn uv_fields(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, 
     if enabled { ui::action(tree, state, body, RESET, "Reset UV"); }
 }
 
-pub(crate) fn is_field(name: &str) -> bool { UV.contains(&name) }
-pub(crate) fn tab_control(name: &str) -> bool { matches!(name, PICK | LOCATE | CLEAR | RESET | TINT | RAYCAST) }
+pub(crate) fn is_field(name: &str) -> bool { UV.contains(&name) || RAY_PAD.contains(&name) }
+pub(crate) fn tab_control(name: &str) -> bool { matches!(name, PICK | LOCATE | CLEAR | RESET | TINT | RAYCAST | PRESERVE_ASPECT) }
 
 pub(crate) fn same_group(state: &EditorState, command: &str) -> bool {
     state.numeric_field.as_deref().is_some_and(is_field) && command.strip_prefix("CanvasEdit_").is_some_and(is_field)
@@ -208,6 +227,14 @@ fn capture_field(state: &mut EditorState) {
 }
 
 pub(crate) fn finish(state: &mut EditorState, app: &mut App) -> bool {
+    if let Some(idx) = state.numeric_field.as_deref().and_then(|f| RAY_PAD.iter().position(|&id| id == f)) {
+        state.numeric_field = None;
+        state.focused_input = FocusedInput::None;
+        if can_edit(state, app) && let Ok(v) = state.numeric_draft.trim().parse::<f32>() && v.is_finite() {
+            edit_selection(state, app, |raw| raw.raycast_padding[idx] = v);
+        }
+        return true;
+    }
     if !state.numeric_field.as_deref().is_some_and(is_field) { return false; }
     capture_field(state);
     state.numeric_field = None;
@@ -252,11 +279,24 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         state.canvas_replace_draft = true;
         return true;
     }
-    if !matches!(name, RESET | RAYCAST) { return false; }
+    if let Some(index) = name.strip_prefix("CanvasEdit_").and_then(|field| RAY_PAD.iter().position(|&id| id == field)) {
+        if !can_edit(state, app) { return true; }
+        let value = header::common(state, app, |a, e| a.world.get::<UiRawImage>(e).map(|r| r.raycast_padding[index])).flatten();
+        state.numeric_draft = value.map_or_else(|| MIXED.into(), |v| v.to_string());
+        state.numeric_field = Some(RAY_PAD[index].into());
+        state.focused_input = FocusedInput::InspectorCanvas;
+        state.focus_panel = FocusPanel::Inspector;
+        state.canvas_replace_draft = true;
+        return true;
+    }
+    if !matches!(name, RESET | RAYCAST | PRESERVE_ASPECT) { return false; }
     if !can_edit(state, app) { return true; }
     if name == RESET {
         cancel(state);
         edit_selection(state, app, |raw| raw.uv_rect = UiRawImage::FULL_UV);
+    } else if name == PRESERVE_ASPECT {
+        let next = !state.inspected_entities().iter().all(|&e| app.world.get::<UiRawImage>(e).is_some_and(|raw| raw.preserve_aspect));
+        edit_selection(state, app, |raw| raw.preserve_aspect = next);
     } else {
         let next = !state.inspected_entities().iter().all(|&e| app.world.get::<UiRawImage>(e).is_some_and(|raw| raw.raycast_target));
         edit_selection(state, app, |raw| raw.raycast_target = next);

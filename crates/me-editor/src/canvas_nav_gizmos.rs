@@ -19,7 +19,7 @@ type Candidate = FocusCandidate<Entity, ()>;
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, viewport: UiRect, toolbar: bool) {
     let pick = nav::active_pick(state, &app.world);
     if !state.scene_is_2d || (!state.canvas_nav.visualize && pick.is_none()) { return; }
-    let frame = crate::rect_tool::viewport_frame(app, viewport, state);
+    let frame = crate::rect_tool::cached_viewport_frame(app, viewport, state);
     debug_assert_eq!(frame.view().map(|view| view.id), Some(0));
     let world = &app.world;
     let area = |entity| frame.clipped_screen_rect(entity).and_then(|rect| intersect_rect(rect, viewport));

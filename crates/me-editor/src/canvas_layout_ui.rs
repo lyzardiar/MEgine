@@ -342,6 +342,14 @@ fn build_element(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNo
             }
         }
     }
+    let priority = common_for(targets, app, |app, e| app.world.get::<UiLayoutElement>(e).unwrap().layout_priority);
+    let prio_row = property(tree, body, "LayoutPriorityRow", "Layout Priority");
+    let prio_text = priority.map_or_else(|| "—".to_owned(), |p| p.to_string());
+    if enabled {
+        field_in_row(tree, state, prio_row, "LayoutPriority", &prio_text, 24.0);
+    } else {
+        display_field(tree, prio_row, "CanvasEdit_LayoutPriority", &prio_text, false);
+    }
     clamp_hint(tree, state, body, entity, true);
 }
 

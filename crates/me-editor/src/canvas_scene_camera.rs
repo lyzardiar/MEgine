@@ -41,7 +41,11 @@ impl CameraCanvasPlane {
     }
 
     pub(crate) fn project(self, point: [f32; 2]) -> Option<Vec2> {
-        self.project_world(self.world_from_plane.transform_point3(Vec2::from_array(point).extend(0.0)))
+        self.project_world(self.world_point(point))
+    }
+
+    pub(crate) fn world_point(self, point: [f32; 2]) -> Vec3 {
+        self.world_from_plane.transform_point3(Vec2::from_array(point).extend(0.0))
     }
 
     pub(crate) fn render_projection(self) -> (Mat4, [f32; 4]) {

@@ -29,6 +29,8 @@ impl CanvasColor {
             Self::Image => world.get::<UiImage>(entity).is_some(),
             Self::Text => world.get::<UiText>(entity).is_some(),
             Self::Tilemap => world.get::<me_ecs::tilemap::Tilemap>(entity).is_some(),
+            Self::Standard(color) => color.kind().present(world, entity),
+            Self::DropZone(_) => world.get::<me_scene::UiDropZone>(entity).is_some(),
             target if target.is_input() => world.get::<me_scene::UiInputField>(entity).is_some(),
             _ => false,
         }

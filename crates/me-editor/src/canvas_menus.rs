@@ -39,6 +39,7 @@ pub(crate) fn ui_menu(playing: bool) -> MenuEntry {
     entries.push(item_ex(crate::inspector_2d::overlays::CREATE, Some(ic::MAXIMIZE_2), "Safe Area", "", !playing, false));
     entries.extend(StandardControl::ALL.into_iter().filter_map(|kind| kind.create_id().map(|id|
         item_ex(id, Some(kind.icon()), kind.title(), "", !playing || kind != StandardControl::Scrollbar, false))));
+    entries.push(item(crate::canvas_ops::progress_bar::CREATE, Some(ic::ACTIVITY), "Progress Bar", ""));
     entries.extend([
         MenuEntry::Separator,
         item("CreateUiHBoxBtn", Some(ic::LAYOUT_GRID), "Horizontal Group", ""),
