@@ -13,7 +13,7 @@ use std::time::Instant;
 pub(crate) mod shared;
 #[path = "inspector_script_actions/field_metadata.rs"]
 mod field_metadata;
-pub(super) use field_metadata::{accepts_range, range_hint};
+pub(super) use field_metadata::{accepts_range, begin_slider, dropdown_key, range_hint, set_slider_ratio};
 
 impl FieldTarget {
     pub(crate) fn parse(entity: Entity, id: &str, prefix: &str) -> Option<Self> {
@@ -336,7 +336,7 @@ pub(crate) fn begin_scrub(state: &mut EditorState, app: &App, id: &str, x: f32) 
     if declared.inspector.read_only || has_play_type_drift(state, &target, slot, &declared) || target.element.is_some() && !list_editable(state, app, entity) { return false; }
     if !matches!(initial, Value::I32(_) | Value::F32(_) | Value::Vec2(_) | Value::Vec3(_)) { return false; }
     focus(state, id);
-    state.script_ui.preview = Some(Preview { target, before: slots(app, entity), initial, start_x: Some(x), pending: None });
+    state.script_ui.preview = Some(Preview { target, before: slots(app, entity), initial, start_x: Some(x), slider_rect: None, pending: None });
     true
 }
 
@@ -362,6 +362,7 @@ fn preview_value(state: &mut EditorState, app: &mut App, value: Value) {
 }
 
 pub(crate) fn move_scrub(state: &mut EditorState, app: &mut App, x: f32) -> bool {
+    if field_metadata::move_slider(state, app, x) { return true; }
     let Some(preview) = &state.script_ui.preview else { return false };
     let Some(start) = preview.start_x else { return false };
     let delta = x - start;
@@ -394,7 +395,7 @@ pub(crate) fn finish_preview(state: &mut EditorState, app: &mut App, cancel: boo
         if !cancel && list_editable(state, app, entity) && field(state, app, &preview.target).is_some() {
             if let Some(value) = preview.pending.filter(|value| *value != preview.initial) {
                 set_field(state, app, &preview.target, Some(value), "set_script_field");
-            } else if preview.start_x.is_some() {
+            } else if preview.start_x.is_some() && preview.slider_rect.is_none() {
                 begin_draft(state, preview.target, &preview.initial);
             }
         }
@@ -408,7 +409,7 @@ pub(crate) fn finish_preview(state: &mut EditorState, app: &mut App, cancel: boo
         } else if !cancel {
             commit(state, app, entity, preview.before, after, "set_script_field");
         }
-    } else if !cancel && preview.start_x.is_some() {
+    } else if !cancel && preview.start_x.is_some() && preview.slider_rect.is_none() {
         begin_draft(state, preview.target, &preview.initial);
     }
     true
@@ -433,7 +434,7 @@ pub(crate) fn apply_color(state: &mut EditorState, app: &mut App, color: [f32; 4
 pub(crate) fn begin_color(state: &mut EditorState, app: &App, target: FieldTarget, color: [f32; 4]) {
     state.color_target = Some(ColorTarget::ScriptField { slot_id: target.slot, field_name: target.name.clone() });
     state.open_menu = OpenMenu::ColorPicker;
-    state.script_ui.preview = Some(Preview { before: slots(app, target.entity), target, initial: Value::Color(color), start_x: None, pending: None });
+    state.script_ui.preview = Some(Preview { before: slots(app, target.entity), target, initial: Value::Color(color), start_x: None, slider_rect: None, pending: None });
 }
 
 pub(crate) fn open_picker(state: &mut EditorState, app: &App, picker: Picker, anchor: &str, entity: Entity, slot: u32, field: Option<FieldTarget>) {
@@ -455,7 +456,7 @@ pub(crate) fn open_picker(state: &mut EditorState, app: &App, picker: Picker, an
 
 pub(crate) fn prepare_play(state: &mut EditorState, app: &mut App) {
     if let Some(scroll) = state.script_ui.reveal_scroll.take() { state.insp_scroll = scroll; }
-    state.script_ui.reveal.set(None);
+    state.script_ui.reveal.set(None); state.script_ui.open_dropdown = None;
     if finish_preview(state, app, false) && matches!(state.color_target, Some(ColorTarget::ScriptField { .. })) { state.color_target = None; }
     crate::keyboard::finish_text_focus(state, app);
     state.close_menus();
@@ -559,6 +560,7 @@ pub(crate) fn entity_name(app: &App, entity: Entity) -> String {
 }
 
 pub(crate) fn trigger_field(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) -> bool {
+    if field_metadata::trigger_drawer(state, app, entity, id) { return true; }
     for (prefix, edit) in [("ScriptListAdd_", ListEdit::Add), ("ScriptListRemove_", ListEdit::Remove), ("ScriptListUp_", ListEdit::Up), ("ScriptListDown_", ListEdit::Down)] {
         if let Some(target) = FieldTarget::parse(entity, id, prefix) {
             edit_list(state, app, &target, edit);

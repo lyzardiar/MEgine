@@ -56,6 +56,7 @@ impl EditorState {
         self.physics_ui.dismiss_composite_picker();
         self.rule_tile.picker_anchor = None;
         self.script_ui.popup = None;
+        self.script_ui.open_dropdown = None;
         self.camera_follow.picker = None;
         crate::render_texture_actions::dismiss(self);
         crate::inspector_camera_stack_2d::dismiss_popup(self);

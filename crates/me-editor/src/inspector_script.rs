@@ -16,6 +16,11 @@ mod lists;
 mod shared;
 #[path = "inspector_script/field_metadata.rs"]
 mod field_metadata;
+#[path = "inspector_script/drawers.rs"]
+mod drawers;
+#[cfg(test)]
+#[path = "inspector_script_drawers_tests.rs"]
+mod drawers_tests;
 pub(super) use shared::build_shared;
 
 const FAULT: [f32; 4] = hex(0x2E1A1E);
@@ -193,18 +198,7 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
         button(tree, state, row, &format!("ScriptRemove_{id}"), "Remove Slot", None, None, structure_editable);
     }
     if let Some(schema) = schema {
-        let mut groups = std::collections::HashMap::new();
-        for field in &schema.fields {
-            let parent = field.inspector.group.as_deref().map_or(body, |name| {
-                *groups.entry(name).or_insert_with(|| {
-                    let group = column(tree, &format!("ScriptFieldGroup_{id}_{}", field.name), 4.0, 0.0);
-                    tree.add_child(body, group);
-                    wrapped(tree, group, &format!("ScriptFieldGroupTitle_{id}_{}", field.name), name, pk::HI, (width - 2.0 * ROW_PAD).max(24.0));
-                    group
-                })
-            });
-            build_field(tree, app, state, parent, width, entity, slot, field);
-        }
+        drawers::build_grouped_fields(tree, app, state, body, width, entity, slot, schema);
     } else {
         for saved in &slot.fields {
             let text = format!("{} · {} = {}", saved.name, ScriptFieldType::of(&saved.value).as_str(), describe(&saved.value));
@@ -280,13 +274,15 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
     let target = FieldTarget { entity, slot: id, name: name.clone(), axis: None, element: None };
     let authored = !field.inspector.read_only && actions::scene_owner(app, entity) && !(state.is_playing && field.data_schema.is_some());
     let editable = authored && (!state.is_playing || !mismatch);
+    drawers::decorators(tree, parent, width, id, field);
     if let Some(len) = value.list_len() {
         lists::build(tree, app, state, parent, width, slot, field, &target, value, len, changed, editable);
     } else {
         let narrow = width < 260.0;
-        let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), field.inspector_label(), kind, narrow, changed, value_height(value, narrow));
-        build_value(tree, app, state, row, width, narrow, field, target, value, editable);
+        let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), field.inspector_label(), kind, narrow, changed, drawers::value_height(state, &target, field, value, editable, narrow));
+        build_value(tree, app, state, row, width, narrow, field, target.clone(), value, editable);
         button(tree, state, row, &format!("ScriptFieldReset_{id}_{name}"), "", Some(ic::ROTATE_CCW), Some(22.0), authored && changed);
+        drawers::after_property(tree, state, parent, width, narrow, field, &target, value, editable);
     }
     if mismatch { button(tree, state, parent, &format!("ScriptFieldAdopt_{id}_{name}"), "Adopt Default", None, None, authored && !state.is_playing); }
     field_metadata::hints(tree, parent, width, id, field, value);
@@ -302,6 +298,7 @@ fn value_height(value: &Value, narrow: bool) -> f32 {
 }
 
 fn build_value(tree: &mut UiTree, app: &App, state: &EditorState, row: UiNodeId, width: f32, narrow: bool, field: &ScriptFieldSchema, target: FieldTarget, value: &Value, editable: bool) {
+    if drawers::build_value(tree, state, row, width, narrow, field, &target, value, editable) { return; }
     let input = target.id();
     let suffix = target.suffix();
     let axes = value_axes(value);

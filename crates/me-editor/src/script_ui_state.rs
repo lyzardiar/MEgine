@@ -49,6 +49,7 @@ pub(crate) struct Preview {
     pub before: ScriptComponents,
     pub initial: ScriptFieldValue,
     pub start_x: Option<f32>,
+    pub slider_rect: Option<[f32; 2]>,
     pub pending: Option<ScriptFieldValue>,
 }
 
@@ -79,6 +80,8 @@ pub(crate) struct ScriptUiState {
     event_methods: RefCell<Option<(std::path::PathBuf, me_script::RawJsSourceLoader)>>,
     pub event_binding_slot: Option<u32>,
     pub folded_slots: HashSet<SlotKey>,
+    pub folded_groups: HashSet<(Entity, u32, String)>,
+    pub open_dropdown: Option<(Entity, u32, String)>,
     pub orphans: HashMap<SlotKey, bool>,
     pub draft: Option<Draft>,
     pub priority_error: Option<SlotKey>,
@@ -335,6 +338,7 @@ pub(crate) fn end_session(state: &mut EditorState, app: &mut App) {
     state.script_ui.reload.clear();
     state.script_ui.preview = None;
     state.script_ui.draft = None;
+    state.script_ui.open_dropdown = None;
     state.script_ui.keyboard = None;
     state.script_ui.reveal.set(None);
     state.script_ui.focus_reveal.set(false);

@@ -159,7 +159,7 @@ impl EditorInputController {
             return;
         }
         if self.press_graph(&name, button, dbl, state, app) { return; }
-        if crate::script_debug_ui::jump_command(state, &name, dbl && self.modifiers.alt_key()) || crate::inspector_panel::script_input::press(state, app, &name, self.cursor_px, dbl) { return; }
+        if crate::script_debug_ui::jump_command(state, &name, dbl && self.modifiers.alt_key()) || crate::inspector_panel::script_input::press_with_rect(state, app, &name, Some(rect), self.cursor_px, dbl) { return; }
         if matches!(name.as_str(), "Timeline2dRuler" | "Tl2dEventLane") || ["Tl2dEventMarker_", "Tl2dStepKey_", "Tl2dDiamond_", "Tl2dBoneKey_", "Tl2dCurveKey_", "Tl2dCurveTangent_", "Tl2dLane_"].iter().any(|p| name.starts_with(p)) {
             state.close_menus();
             state.focus_panel = FocusPanel::Timeline;

@@ -341,6 +341,7 @@ pub(crate) fn cancel(state: &mut EditorState, app: &mut App) -> bool {
         state.ime_preedit.clear();
         return true;
     }
+    if state.script_ui.open_dropdown.take().is_some() { return true; }
     if matches!(state.open_menu, OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu) { close(state); return true; }
     false
 }
@@ -351,6 +352,12 @@ pub(crate) fn blur(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn press(state: &mut EditorState, app: &mut App, id: &str, cursor: [f32; 2], double: bool) -> bool {
+    press_with_rect(state, app, id, None, cursor, double)
+}
+
+pub(crate) fn press_with_rect(state: &mut EditorState, app: &mut App, id: &str, rect: Option<me_ui::UiRect>, cursor: [f32; 2], double: bool) -> bool {
+    let is_opt = id.starts_with("ScriptOptBtn_") || id.starts_with("ScriptOptPick_");
+    if !is_opt { state.script_ui.open_dropdown = None; }
     if state.open_menu == OpenMenu::ColorPicker && matches!(state.color_target, Some(crate::state::ColorTarget::ScriptField { .. }))
         && !id.starts_with("Slider_Color") && !id.starts_with("Color") && !id.starts_with("Cp")
     {
@@ -394,7 +401,10 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, id: &str, cursor: [f
     if !(id.starts_with("Script") || id.starts_with("Fold_Script")) { return false; }
     if !state.script_ui.focus_order.borrow().iter().any(|control| control == id) { return true; }
     actions::focus(state, id);
+    let saved_dropdown = is_opt.then(|| state.script_ui.open_dropdown.take()).flatten();
     close(state);
+    if is_opt { state.script_ui.open_dropdown = saved_dropdown; }
+    if let Some(rect) = rect && actions::begin_slider(state, app, id, rect, cursor[0]) { return true; }
     if actions::begin_scrub(state, app, id, cursor[0]) { return true; }
     activate(state, app, entity, id);
     true
@@ -402,29 +412,20 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, id: &str, cursor: [f
 
 fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
     if id == script_ui::RELOAD_RETRY { script_ui::reload_retry(state, app); return; }
-    if let Some(target) = FieldTarget::parse(entity, id, "ScriptOrphanDel_") {
-        actions::prune(state, app, entity, target.slot, Some(&target.name));
-        return;
-    }
-    if let Some((prefix, slot)) = id.rsplit_once('_').and_then(|(prefix, slot)| Some((prefix, slot.parse::<u32>().ok()?))) {
+    if let Some(target) = FieldTarget::parse(entity, id, "ScriptOrphanDel_") { actions::prune(state, app, entity, target.slot, Some(&target.name)); return; }
+    if let Some((prefix, slot)) = id.rsplit_once('_').and_then(|(p, s)| Some((p, s.parse::<u32>().ok()?))) {
         let key = (entity, slot);
         if let Some((action @ ("ScriptEditTs" | "ScriptCopyTs" | "ScriptFindTs"), owner)) = prefix.split_once('_') {
             if owner.parse::<u64>() == Ok(entity.to_bits()) && let Some(data) = actions::slot(app, entity, slot) {
-                if action == "ScriptFindTs" {
-                    let path = assets::slot_path(state, data).unwrap_or_else(|| data.script_path.clone());
-                    open_typescript(state, &path, id, Some((entity, slot)));
-                } else {
-                    assets::creator_slot_action(state, data, action == "ScriptCopyTs");
-                }
+                if action == "ScriptFindTs" { let path = assets::slot_path(state, data).unwrap_or_else(|| data.script_path.clone()); open_typescript(state, &path, id, Some((entity, slot))); }
+                else { assets::creator_slot_action(state, data, action == "ScriptCopyTs"); }
             }
             return;
         }
         match prefix {
             "Fold_Script" => { if !state.script_ui.folded_slots.remove(&key) { state.script_ui.folded_slots.insert(key); } return; }
             "Fold_ScriptOrphans" => {
-                let initial = actions::slot(app, entity, slot).and_then(|slot_data| actions::schema(state, slot_data).map(|schema| {
-                    slot_data.fields.iter().filter(|saved| !schema.fields.iter().any(|field| field.name == saved.name)).count() <= 4
-                })).unwrap_or(false);
+                let initial = actions::slot(app, entity, slot).and_then(|s| actions::schema(state, s).map(|sc| s.fields.iter().filter(|f| !sc.fields.iter().any(|d| d.name == f.name)).count() <= 4)).unwrap_or(false);
                 let expanded = state.script_ui.orphans.entry(key).or_insert(initial);
                 *expanded = !*expanded;
                 return;
@@ -436,16 +437,14 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
             "ScriptJumpConsole" => { script_console::jump_to_console(state, app, entity, slot); return; }
             "ScriptReloadSource" => { open_reload_source(state, entity, slot, assets::open_diagnostic); return; }
             "ScriptOpenIde" => {
-                let location = actions::slot(app, entity, slot).and_then(|slot| match state.script_ui.schema(&state.project_root, slot.script_guid, &slot.script_path, None).result.err()? {
-                    me_script::ScriptError::Fault(fault) => fault.location,
-                    _ => None,
-                });
-                if let Some(location) = location { assets::open_diagnostic(state, &location); }
+                if let Some(loc) = actions::slot(app, entity, slot).and_then(|s| match state.script_ui.schema(&state.project_root, s.script_guid, &s.script_path, None).result.err()? {
+                    me_script::ScriptError::Fault(fault) => fault.location, _ => None,
+                }) { assets::open_diagnostic(state, &loc); }
                 return;
             }
             _ => {}
         }
-        if let Some(action) = prefix.strip_prefix("Script").filter(|action| matches!(*action, "Enable" | "MoveUp" | "MoveDown" | "Locate" | "Open" | "Remove" | "Reload")) {
+        if let Some(action) = prefix.strip_prefix("Script").filter(|a| matches!(*a, "Enable" | "MoveUp" | "MoveDown" | "Locate" | "Open" | "Remove" | "Reload")) {
             actions::slot_action(state, app, entity, slot, action);
             return;
         }
@@ -456,10 +455,7 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
 pub(crate) fn open_reload_source(state: &mut EditorState, entity: Entity, slot: u32, open: impl FnOnce(&mut EditorState, &SourceLocation)) {
     if let Some(receipt) = script_ui::reload_for_slot(state, (entity, slot))
         && let me_script::ScriptReloadState::Rejected(failure) = &receipt.state
-        && let Some(location) = failure.fault.location.clone()
-    {
-        open(state, &location);
-    }
+        && let Some(location) = failure.fault.location.clone() { open(state, &location); }
 }
 
 pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, ctrl: bool, shift: bool, alt: bool) -> bool {
@@ -504,6 +500,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, ctrl: b
                 if std::mem::take(&mut draft.replace) { draft.text.clear(); }
                 else if code == KeyCode::Backspace { draft.text.pop(); }
             },
+            KeyCode::Enter if shift && !ctrl && !alt && is_multiline_draft(state, app) => actions::input_text(state, "\n"),
             KeyCode::Enter => actions::finish_draft(state, app, true),
             KeyCode::Tab if !ctrl && !alt => { actions::finish_draft(state, app, true); tab_focus(state, shift); }
             _ => return false,
@@ -578,18 +575,19 @@ pub(crate) fn register_tab_order(tree: &mut UiTree, state: &EditorState) {
     }
 }
 
+fn is_multiline_draft(state: &EditorState, app: &App) -> bool {
+    let Some(script_ui::DraftTarget::Field(target)) = state.script_ui.draft.as_ref().map(|d| &d.target) else { return false };
+    target.element.is_none() && actions::field(state, app, target).is_some_and(|(d, v)| {
+        d.inspector.multiline && matches!(v, me_script::ScriptFieldValue::Str(_)) && d.inspector.options.is_empty()
+    })
+}
+
 fn tab_focus(state: &mut EditorState, backwards: bool) -> bool {
     let next = {
         let order = state.script_ui.focus_order.borrow();
         if order.is_empty() { return false; }
-        let index = state.script_ui.keyboard.as_ref().and_then(|current| order.iter().position(|id| id == current));
-        let next = match index {
-            Some(index) if backwards => (index + order.len() - 1) % order.len(),
-            Some(index) => (index + 1) % order.len(),
-            None if backwards => order.len() - 1,
-            None => 0,
-        };
-        order[next].clone()
+        let idx = state.script_ui.keyboard.as_ref().and_then(|c| order.iter().position(|id| id == c));
+        order[match idx { Some(i) if backwards => (i + order.len() - 1) % order.len(), Some(i) => (i + 1) % order.len(), None if backwards => order.len() - 1, None => 0 }].clone()
     };
     state.script_ui.keyboard = Some(next);
     state.script_ui.reveal.set(None);
