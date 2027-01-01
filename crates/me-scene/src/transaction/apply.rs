@@ -10,7 +10,7 @@ use super::{
     particle_2d_transaction, particle_3d, physics_3d_transaction, physics_material_2d,
     post_process_volume, prefab_transaction, ragdoll_3d, script_transaction, sorting_group_transaction, spot_light,
     sprite_ik_transaction, sprite_shape_transaction, sprite_skin_2d_transaction,
-    tilemap_transaction, trail_2d_transaction, wave8_transaction, wave9_transaction, wave10_transaction, wave11_transaction, wave12_transaction,
+    tilemap_transaction, trail_2d_transaction, wave8_transaction, wave9_transaction, wave10_transaction, wave11_transaction, wave12_transaction, wave13_transaction,
 };
 use bevy_ecs::prelude::*;
 
@@ -150,6 +150,8 @@ pub(super) fn apply_single_op(
         SceneOp::SetVehicle3D { entity_bits, value } => wave12_transaction::apply_vehicle(world, *entity_bits, value.as_deref()),
         SceneOp::SetCloth3D { entity_bits, value } => wave12_transaction::apply_cloth(world, *entity_bits, value.as_deref()),
         SceneOp::SetSoftBody3D { entity_bits, value } => wave12_transaction::apply_soft_body(world, *entity_bits, value.as_deref()),
+        SceneOp::SetNetworkObject3D { entity_bits, value } => wave13_transaction::apply_network_object(world, *entity_bits, value.as_deref()),
+        SceneOp::SetNetworkTransform3D { entity_bits, value } => wave13_transaction::apply_network_transform(world, *entity_bits, value.as_deref()),
         SceneOp::SetPostProcessVolume3D { entity_bits, volume } => post_process_volume::apply(world, *entity_bits, volume.as_deref()),
         SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SpawnSpriteShape2D { local, sibling_index } => Ok(sprite_shape_transaction::spawn(world, *local, *sibling_index, spawned)),

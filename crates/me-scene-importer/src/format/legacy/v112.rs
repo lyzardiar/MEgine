@@ -305,7 +305,7 @@ impl From<EntityV112> for EntityRecord {
             ai_stimulus_3d: None,
             vehicle_3d: None,
             cloth_3d: None,
-            soft_body_3d: None,
+            soft_body_3d: None, network_object_3d: None, network_transform_3d: None,
         }
     }
 }

@@ -142,7 +142,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 113;
+pub const SCENE_SCHEMA_VERSION: u32 = 114;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -447,6 +447,10 @@ pub struct EntityRecord {
     pub cloth_3d: Option<me_physics::Cloth3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub soft_body_3d: Option<me_physics::SoftBody3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_object_3d: Option<crate::NetworkObject3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_transform_3d: Option<crate::NetworkTransform3D>,
 }
 
 #[derive(

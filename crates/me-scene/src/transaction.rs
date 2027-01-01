@@ -45,6 +45,7 @@ mod wave9_transaction;
 mod wave10_transaction;
 mod wave11_transaction;
 mod wave12_transaction;
+mod wave13_transaction;
 #[path = "trail_2d_transaction.rs"]
 mod trail_2d_transaction;
 #[path = "sprite_shape_transaction.rs"]
@@ -171,6 +172,8 @@ pub enum SceneOp {
     SetVehicle3D { entity_bits: u64, value: Option<Box<me_physics::Vehicle3D>> },
     SetCloth3D { entity_bits: u64, value: Option<Box<me_physics::Cloth3D>> },
     SetSoftBody3D { entity_bits: u64, value: Option<Box<me_physics::SoftBody3D>> },
+    SetNetworkObject3D { entity_bits: u64, value: Option<Box<crate::NetworkObject3D>> },
+    SetNetworkTransform3D { entity_bits: u64, value: Option<Box<crate::NetworkTransform3D>> },
     SetPostProcessVolume3D { entity_bits: u64, volume: Option<Box<me_render::PostProcessVolume3D>> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
@@ -393,6 +396,8 @@ enum InverseOp {
     RestoreVehicle3D(Entity, Option<Box<me_physics::Vehicle3D>>),
     RestoreCloth3D(Entity, Option<Box<me_physics::Cloth3D>>),
     RestoreSoftBody3D(Entity, Option<Box<me_physics::SoftBody3D>>),
+    RestoreNetworkObject3D(Entity, Option<Box<crate::NetworkObject3D>>),
+    RestoreNetworkTransform3D(Entity, Option<Box<crate::NetworkTransform3D>>),
     RestorePostProcessVolume3D(Entity, Option<Box<me_render::PostProcessVolume3D>>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreSpriteShape2D(Entity, Option<Box<me_render::SpriteShape2D>>),

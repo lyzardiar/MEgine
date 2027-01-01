@@ -330,6 +330,8 @@ pub(crate) fn spawn_record_with_id(
     if let Some(vehicle) = &rec.vehicle_3d { cmd.insert(vehicle.clone()); }
     if let Some(cloth) = &rec.cloth_3d { cmd.insert(cloth.clone()); }
     if let Some(soft) = &rec.soft_body_3d { cmd.insert(soft.clone()); }
+    if let Some(net_obj) = &rec.network_object_3d { cmd.insert(net_obj.clone()); }
+    if let Some(net_tf) = &rec.network_transform_3d { cmd.insert(net_tf.clone()); }
     if let Some(mask) = rec.render_target_layers_3d { cmd.insert(mask); }
     if let Some(volume) = rec.post_process_volume_3d { cmd.insert(me_render::PostProcessVolume3D::from(volume)); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }

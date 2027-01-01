@@ -70,8 +70,17 @@ mod v111_tests;
 mod v112_tests;
 #[cfg(test)]
 mod v113_tests;
+#[cfg(test)]
+mod v114_tests;
 pub mod ai_runtime;
 pub mod cloth_runtime;
+pub mod dlc_runtime;
+pub mod net_runtime;
+pub use dlc_runtime::{DlcMountRegistry, MountedDlcBundle};
+pub use net_runtime::{
+    NetworkAuthority, NetworkObject3D, NetworkPlugin3D, NetworkTransform3D, NetworkWorld3D,
+    clear_net_runtime, effective_net_id, poll_network_in_3d_system, publish_network_out_3d_system,
+};
 pub use ai_runtime::{
     AiBehaviorFixedUpdate, AiNoiseQueue3D, AiPerception3D, AiPerceptionRuntime3D, AiPlugin3D,
     AiStimulusSource3D, BehaviorTreeAgent3D, BehaviorTreeRegistry3D, BehaviorTreeRuntime3D,
@@ -261,6 +270,8 @@ impl Plugin for ScenePlugin {
         app.add_plugin(TimelineDirectorPlugin);
         app.add_plugin(AiPlugin3D);
         app.add_plugin(ClothSoftBodyPlugin3D);
+        app.add_plugin(NetworkPlugin3D);
+        app.insert_resource(DlcMountRegistry::default());
         #[cfg(all(feature = "script", feature = "animation"))]
         skinning_3d::events::install(app);
         #[cfg(all(not(feature = "script"), feature = "physics-3d", feature = "animation"))]

@@ -124,7 +124,6 @@ fn v113_binary_and_ron_round_trip_all_wave12_components() {
 
     let doc = capture_scene_document(&mut world, "v113-roundtrip");
     assert_eq!(doc.schema_version, SCENE_SCHEMA_VERSION);
-    assert_eq!(doc.schema_version, 113);
     let rec = &doc.entities[0];
     assert_eq!(rec.behavior_tree_3d.as_ref(), Some(&bt));
     assert_eq!(rec.ai_perception_3d.as_ref(), Some(&perc));
@@ -135,7 +134,7 @@ fn v113_binary_and_ron_round_trip_all_wave12_components() {
 
     let bin = encode_scene_bin(&doc).expect("encode v113 bin");
     assert!(bin.starts_with(SCENE_BIN_MAGIC));
-    assert!(bin.starts_with(b"MSCEN113"));
+    assert!(bin.starts_with(SCENE_BIN_MAGIC));
     let decoded_bin = decode_scene_bin(&bin).expect("decode v113 bin");
     let dec_rec = &decoded_bin.entities[0];
     assert_eq!(dec_rec.behavior_tree_3d.as_ref(), Some(&bt));

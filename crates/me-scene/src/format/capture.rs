@@ -238,6 +238,8 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         vehicle_3d: world.get::<me_physics::Vehicle3D>(e).cloned(),
         cloth_3d: world.get::<me_physics::Cloth3D>(e).cloned(),
         soft_body_3d: world.get::<me_physics::SoftBody3D>(e).cloned(),
+        network_object_3d: world.get::<crate::NetworkObject3D>(e).cloned(),
+        network_transform_3d: world.get::<crate::NetworkTransform3D>(e).cloned(),
         render_target_layers_3d: world.get::<me_render::RenderTargetLayers3D>(e).copied(),
         post_process_volume_3d: world.get::<me_render::PostProcessVolume3D>(e).map(super::SerializedPostProcessVolume3D::from),
         one_way_platform_2d: world.get::<OneWayPlatform2D>(e).copied(),

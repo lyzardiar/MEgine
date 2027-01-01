@@ -54,6 +54,8 @@ impl TransactionLog {
         let mut staged_vehicles = HashMap::<Entity, Option<me_physics::Vehicle3D>>::new();
         let mut staged_clothes = HashMap::<Entity, Option<me_physics::Cloth3D>>::new();
         let mut staged_soft_bodies = HashMap::<Entity, Option<me_physics::SoftBody3D>>::new();
+        let mut staged_net_objects = HashMap::<Entity, Option<crate::NetworkObject3D>>::new();
+        let mut staged_net_transforms = HashMap::<Entity, Option<crate::NetworkTransform3D>>::new();
         let mut staged_post_volumes = HashMap::<Entity, Option<me_render::PostProcessVolume3D>>::new();
         let mut staged_ik = HashMap::<Entity, Option<crate::SerializedSpriteIk2D>>::new();
         let mut staged_rigs = HashMap::<Entity, Option<std::borrow::Cow<'_, crate::SerializedRig3D>>>::new();
@@ -494,6 +496,12 @@ impl TransactionLog {
                     Ok(changed) => mutations += usize::from(changed), Err(err) => errors.push(err.to_string()),
                 },
                 SceneOp::SetSoftBody3D { entity_bits, value } => match wave12_transaction::dry_soft_body(world, &despawned, &mut staged_soft_bodies, *entity_bits, value.as_deref()) {
+                    Ok(changed) => mutations += usize::from(changed), Err(err) => errors.push(err.to_string()),
+                },
+                SceneOp::SetNetworkObject3D { entity_bits, value } => match wave13_transaction::dry_network_object(world, &despawned, &mut staged_net_objects, *entity_bits, value.as_deref()) {
+                    Ok(changed) => mutations += usize::from(changed), Err(err) => errors.push(err.to_string()),
+                },
+                SceneOp::SetNetworkTransform3D { entity_bits, value } => match wave13_transaction::dry_network_transform(world, &despawned, &mut staged_net_transforms, *entity_bits, value.as_deref()) {
                     Ok(changed) => mutations += usize::from(changed), Err(err) => errors.push(err.to_string()),
                 },
                 SceneOp::SetPostProcessVolume3D { entity_bits, volume } => {

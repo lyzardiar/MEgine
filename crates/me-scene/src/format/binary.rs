@@ -13,7 +13,7 @@ mod mesh_textures_tests;
 mod render_target_layers_3d_tests;
 pub use preview::{BinaryPreviewNode, read_binary_scene_preview};
 
-pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCEN113";
+pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCEN114";
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
     let output = encode_scene_bin(scene)?;
@@ -132,6 +132,7 @@ fn binary_decoder_rejects_legacy_versions() {
         (b"MSCEN110".as_slice(), 110),
         (b"MSCEN111".as_slice(), 111),
         (b"MSCEN112".as_slice(), 112),
+        (b"MSCEN113".as_slice(), 113),
     ] {
         assert!(matches!(
             decode_scene_bin(bytes),

@@ -129,6 +129,8 @@ pub(super) fn has_component(world: &World, target: Entity, component: ScriptRunt
         Vehicle3D => world.get::<me_physics::Vehicle3D>(target).is_some(),
         Cloth3D => world.get::<me_physics::Cloth3D>(target).is_some(),
         SoftBody3D => world.get::<me_physics::SoftBody3D>(target).is_some(),
+        NetworkObject3D => world.get::<crate::NetworkObject3D>(target).is_some(),
+        NetworkTransform3D => world.get::<crate::NetworkTransform3D>(target).is_some(),
     }
 }
 
@@ -205,6 +207,8 @@ pub(super) fn edit_component(world: &mut World, target: Entity, component: Scrip
                 }
             }
         }
+        NetworkObject3D => edit!(crate::NetworkObject3D),
+        NetworkTransform3D => edit!(crate::NetworkTransform3D),
     }
     Ok(())
 }

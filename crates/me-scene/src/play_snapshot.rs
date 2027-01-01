@@ -173,6 +173,7 @@ impl BaseEntityRecord {
             water_surface_3d: None, foliage_sway_3d: None, instanced_foliage_3d: None, advanced_pbr_3d: None,
             morph_targets_3d: None, humanoid_avatar_3d: None, timeline_director: None, terrain_3d: None, baked_lightmap_3d: None,
             behavior_tree_3d: None, ai_perception_3d: None, ai_stimulus_3d: None, vehicle_3d: None, cloth_3d: None, soft_body_3d: None,
+            network_object_3d: None, network_transform_3d: None,
             render_target_layers_3d: None,
             post_process_volume_3d: None,
             distance_joint_2d: None,
@@ -438,6 +439,7 @@ impl PlayWorldSnapshot {
         reset_particle_simulation_3d(world);
         crate::ai_runtime::clear_ai_runtime(world);
         crate::cloth_runtime::clear_cloth_softbody_runtime(world);
+        crate::net_runtime::clear_net_runtime(world);
 
         if world.components().component_id::<LocalTransform>().is_some() {
             let existing: Vec<Entity> = world

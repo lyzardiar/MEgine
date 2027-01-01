@@ -292,7 +292,7 @@ impl From<EntityV110> for EntityRecord {
             advanced_pbr_3d: row.advanced_pbr_3d,
             morph_targets_3d: None,
             humanoid_avatar_3d: None,
-            timeline_director: None, terrain_3d: None, baked_lightmap_3d: None, behavior_tree_3d: None, ai_perception_3d: None, ai_stimulus_3d: None, vehicle_3d: None, cloth_3d: None, soft_body_3d: None,
+            timeline_director: None, terrain_3d: None, baked_lightmap_3d: None, behavior_tree_3d: None, ai_perception_3d: None, ai_stimulus_3d: None, vehicle_3d: None, cloth_3d: None, soft_body_3d: None, network_object_3d: None, network_transform_3d: None,
         }
     }
 }

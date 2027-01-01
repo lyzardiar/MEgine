@@ -326,7 +326,7 @@ impl From<EntityV111> for EntityRecord {
             humanoid_avatar_3d: row.humanoid_avatar_3d,
             timeline_director: row.timeline_director,
             terrain_3d: None,
-            baked_lightmap_3d: None, behavior_tree_3d: None, ai_perception_3d: None, ai_stimulus_3d: None, vehicle_3d: None, cloth_3d: None, soft_body_3d: None,
+            baked_lightmap_3d: None, behavior_tree_3d: None, ai_perception_3d: None, ai_stimulus_3d: None, vehicle_3d: None, cloth_3d: None, soft_body_3d: None, network_object_3d: None, network_transform_3d: None,
         }
     }
 }

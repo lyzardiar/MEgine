@@ -36,6 +36,7 @@ me-platform = { workspace = true, default-features = false }
 me-vfx = { workspace = true, default-features = false }
 me-ecs.workspace = true
 me-app.workspace = true
+me-net.workspace = true
 me-anim = { workspace = true, default-features = false }
 me-ai = { workspace = true, default-features = false }
 me-asset = { workspace = true, default-features = false }

@@ -40,6 +40,7 @@ mod runtime_commands;
 mod snapshot_access;
 mod virtual_list;
 mod wave12;
+mod wave13;
 #[cfg(all(feature = "ron-format", not(target_arch = "wasm32")))]
 mod runtime_entities;
 #[cfg(test)]
@@ -501,6 +502,51 @@ impl ScriptHostAdapter for SceneScriptHost {
     }
     fn add_soft_body_impulse(&self, world: &mut World, entity: Entity, impulse: [f32; 3]) -> Result<bool, String> {
         wave12::add_soft_body_impulse(world, entity, impulse)
+    }
+    fn net_host(&self, world: &mut World, port: u16) -> Result<bool, String> {
+        wave13::net_host(world, port)
+    }
+    fn net_connect(&self, world: &mut World, addr: &str) -> Result<bool, String> {
+        wave13::net_connect(world, addr)
+    }
+    fn net_disconnect(&self, world: &mut World) -> Result<(), String> {
+        wave13::net_disconnect(world)
+    }
+    fn net_get_status(&self, world: &World) -> me_script::ScriptNetStatus {
+        wave13::net_get_status(world)
+    }
+    fn net_entity_id(&self, world: &World, entity: Entity) -> Option<u64> {
+        wave13::net_entity_id(world, entity)
+    }
+    fn net_send_rpc(&self, world: &mut World, entity: Entity, method: &str, payload: &str, target: &str) -> Result<bool, String> {
+        wave13::net_send_rpc(world, entity, method, payload, target)
+    }
+    fn peek_net_rpcs(&self, world: &World, entity: Option<Entity>) -> Vec<me_script::ScriptNetRpc> {
+        wave13::peek_net_rpcs(world, entity)
+    }
+    fn clear_net_rpcs(&self, world: &mut World, entity: Option<Entity>) -> Result<(), String> {
+        wave13::clear_net_rpcs(world, entity)
+    }
+    fn net_set_prop(&self, world: &mut World, entity: Entity, key: &str, value: Option<me_script::ScriptNetPropValue>) -> Result<bool, String> {
+        wave13::net_set_prop(world, entity, key, value)
+    }
+    fn net_get_prop(&self, world: &World, entity: Entity, key: &str) -> Option<me_script::ScriptNetPropValue> {
+        wave13::net_get_prop(world, entity, key)
+    }
+    fn net_submit_input(&self, world: &mut World, move_axis: [f32; 3], look_yaw: f32, buttons: u32) -> Result<bool, String> {
+        wave13::net_submit_input(world, move_axis, look_yaw, buttons)
+    }
+    fn dlc_list_mounted(&self, world: &World) -> Vec<me_script::ScriptDlcMountInfo> {
+        wave13::dlc_list_mounted(world)
+    }
+    fn dlc_mount_pak(&self, world: &mut World, id: &str, rel_path: &str, expected_blake3: Option<&str>, priority: i32) -> Result<bool, String> {
+        wave13::dlc_mount_pak(world, id, rel_path, expected_blake3, priority)
+    }
+    fn dlc_unmount(&self, world: &mut World, id: &str) -> Result<bool, String> {
+        wave13::dlc_unmount(world, id)
+    }
+    fn dlc_read_text(&self, world: &World, virtual_path: &str) -> Option<String> {
+        wave13::dlc_read_text(world, virtual_path)
     }
     fn physics_events_3d(&self, world: &World, cursor: &mut me_script::ScriptPhysicsEventCursor3D) -> Vec<me_script::ScriptPhysicsEvent3D> { physics_3d::events(world, cursor) }
     fn one_way_support_2d(&self, world: &World, entity: Entity) -> ScriptOneWaySupport2D { physics_2d_queries::one_way_support(world, entity) }

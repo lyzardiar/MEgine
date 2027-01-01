@@ -187,6 +187,8 @@ fn read_current(
                 || row.vehicle_3d.is_some()
                 || row.cloth_3d.is_some()
                 || row.soft_body_3d.is_some()
+                || row.network_object_3d.is_some()
+                || row.network_transform_3d.is_some()
                 || (visible_mesh && row.mesh_surface_shader.is_some())
                 || row.trail_renderer_2d.is_some()
                 || row.line_renderer_2d.is_some()

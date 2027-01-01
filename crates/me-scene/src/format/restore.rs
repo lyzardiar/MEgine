@@ -68,6 +68,7 @@ pub(crate) fn restore_prepared_scene(world: &mut World, scene: &SceneAsset, tile
     reset_particle_simulation_3d(world);
     crate::ai_runtime::clear_ai_runtime(world);
     crate::cloth_runtime::clear_cloth_softbody_runtime(world);
+    crate::net_runtime::clear_net_runtime(world);
     let existing: Vec<Entity> = world
         .query_filtered::<Entity, With<LocalTransform>>()
         .iter(world)

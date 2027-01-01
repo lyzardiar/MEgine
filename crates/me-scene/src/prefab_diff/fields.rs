@@ -356,6 +356,8 @@ const CORE: &[Component] = &[
     component!(vehicle_3d: enabled, wheels, engine_force_max, brake_force_max, handbrake_force_max, max_steer_angle_deg, ackermann_factor, anti_roll_stiffness, max_speed_mps, downforce_coeff, query_layer_mask, throttle, brake, steer, handbrake;),
     component!(cloth_3d: enabled, width, height, columns, rows, pin_mode, custom_pins, mass_per_vertex, stretch_compliance, bend_compliance, damping, substeps, gravity_scale, wind_velocity, wind_turbulence, collision_margin, collide_with_scene, ground_plane_y, base_color, metallic, roughness, double_sided, cast_shadows;),
     component!(soft_body_3d: enabled, shape, total_mass, stretch_compliance, volume_compliance, damping, substeps, gravity_scale, friction, restitution, collision_margin, collide_with_scene, ground_plane_y, pinned_vertices, base_color, metallic, roughness, cast_shadows;),
+    component!(network_object_3d: enabled, net_id, owner_peer, authority, sync_interval_secs, replicate_props;),
+    component!(network_transform_3d: enabled, sync_position, sync_rotation, sync_scale, interpolate, interpolation_delay_secs, predict_owner, reconciliation_threshold, position_threshold, rotation_threshold_deg;),
     component!(render_target_layers_3d: mask;),
     component!(post_process_volume_3d: enabled, is_global, shape, blend_distance, weight, priority, exposure_ev, bloom_intensity, color_grading, vignette;),
     component!(grid_2d: layout, cell_size;),

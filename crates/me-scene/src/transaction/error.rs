@@ -90,6 +90,10 @@ pub enum TxError {
     InvalidCloth3D,
     #[error("invalid soft body 3D settings")]
     InvalidSoftBody3D,
+    #[error("invalid network object 3D settings")]
+    InvalidNetworkObject3D,
+    #[error("invalid network transform 3D settings")]
+    InvalidNetworkTransform3D,
     #[error("invalid post-process volume settings")]
     InvalidPostProcessVolume3D,
     #[error("a joint cannot connect to its own entity")]

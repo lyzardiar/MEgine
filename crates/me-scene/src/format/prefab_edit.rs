@@ -180,6 +180,8 @@ pub fn apply_record_patch(
         owner.remove::<(me_physics::SoftBodyRuntime3D, crate::cloth_runtime::ClothSoftBodyPreviewSync3D, me_render::DynamicMesh3D)>();
         put(&mut owner, after.soft_body_3d.clone());
     }
+    component!(network_object_3d);
+    component!(network_transform_3d);
     component!(render_target_layers_3d);
     if before.post_process_volume_3d != after.post_process_volume_3d {
         put(&mut owner, after.post_process_volume_3d.map(me_render::PostProcessVolume3D::from));
