@@ -1,7 +1,11 @@
 //! World XY geometry shared by 2D lighting and the editor's caster tools.
 
 mod contours;
+mod freeform;
+mod soft;
 pub use contours::ShadowContours2D;
+pub use freeform::{FreeformLightMesh2D, FreeformLightVertex2D};
+pub use soft::{SoftShadowProjection2D, SoftShadowVertex2D};
 
 use glam::{DVec2, Mat4, Vec2};
 
@@ -106,6 +110,8 @@ impl ShadowPolygon2D {
         Ok(Self { vertices, triangles, bounds, concave })
     }
 
+    pub(crate) fn is_concave(&self) -> bool { self.concave }
+
     /// Projects the hard-shadow geometry for one caster, independently of other casters' stencil writes.
     pub fn project(&self, light: Vec2, outer_radius: f32, self_shadows: bool) -> ShadowProjection2D {
         if !light.is_finite() || !outer_radius.is_finite() || f64::from(outer_radius) <= MIN_EDGE {
@@ -180,11 +186,11 @@ fn append_clipped(out: &mut Vec<[Vec2; 3]>, triangle: [DVec2; 3], interior: &[[D
     }
 }
 
-fn triangle_bounds([a, b, c]: [DVec2; 3]) -> [DVec2; 2] { [a.min(b).min(c), a.max(b).max(c)] }
+pub(crate) fn triangle_bounds([a, b, c]: [DVec2; 3]) -> [DVec2; 2] { [a.min(b).min(c), a.max(b).max(c)] }
 
-fn orient(a: DVec2, b: DVec2, c: DVec2) -> f64 { (b - a).perp_dot(c - a) }
+pub(crate) fn orient(a: DVec2, b: DVec2, c: DVec2) -> f64 { (b - a).perp_dot(c - a) }
 
-fn edges(points: &[DVec2]) -> impl Iterator<Item = (DVec2, DVec2)> + '_ {
+pub(crate) fn edges(points: &[DVec2]) -> impl Iterator<Item = (DVec2, DVec2)> + '_ {
     points.iter().copied().zip(points.iter().copied().cycle().skip(1))
 }
 
@@ -192,7 +198,7 @@ fn area2(points: &[DVec2]) -> f64 {
     edges(points).map(|(a, b)| orient(points[0], a, b)).sum()
 }
 
-fn in_bounds(a: DVec2, b: DVec2, p: DVec2) -> bool { p.cmpge(a.min(b)).all() && p.cmple(a.max(b)).all() }
+pub(crate) fn in_bounds(a: DVec2, b: DVec2, p: DVec2) -> bool { p.cmpge(a.min(b)).all() && p.cmple(a.max(b)).all() }
 
 fn edges_intersect(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> bool {
     let [ac, ad, ca, cb] = [orient(a, b, c), orient(a, b, d), orient(c, d, a), orient(c, d, b)];
@@ -200,7 +206,7 @@ fn edges_intersect(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> bool {
         || (ca == 0.0 && in_bounds(c, d, a)) || (cb == 0.0 && in_bounds(c, d, b))
 }
 
-fn inside_triangle(point: DVec2, [a, b, c]: [DVec2; 3]) -> bool {
+pub(crate) fn inside_triangle(point: DVec2, [a, b, c]: [DVec2; 3]) -> bool {
     orient(a, b, point) >= 0.0 && orient(b, c, point) >= 0.0 && orient(c, a, point) >= 0.0
 }
 
@@ -230,7 +236,7 @@ fn push_triangle(out: &mut Vec<[Vec2; 3]>, [a, b, c]: [DVec2; 3]) {
     }
 }
 
-fn subtract_triangle(polygon: Vec<DVec2>, clip: [DVec2; 3]) -> Vec<Vec<DVec2>> {
+pub(crate) fn subtract_triangle(polygon: Vec<DVec2>, clip: [DVec2; 3]) -> Vec<Vec<DVec2>> {
     let mut interior = polygon.clone();
     let mut output = Vec::new();
     for (a, b) in edges(&clip) {

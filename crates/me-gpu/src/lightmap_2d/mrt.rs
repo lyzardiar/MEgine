@@ -28,14 +28,24 @@ pub struct LightMap2DDirectionalFrame<'a> {
     pub slices: &'a [LightMap2DDirectionalSlice<'a>],
 }
 
-pub(super) fn color_attachments<'a>(info: &LightMap2DPassInfo<'a>) -> [Option<wgpu::RenderPassColorAttachment<'a>>; 4] {
+pub(super) fn color_attachments_with_basis<'a>(
+    info: &LightMap2DPassInfo<'a>,
+) -> [Option<wgpu::RenderPassColorAttachment<'a>>; 4] {
     let attachment = |view, load| Some(wgpu::RenderPassColorAttachment {
         view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
     });
     let mut colors = [attachment(info.color, info.color_load), None, None, None];
     if let Some(directional) = info.directional_colors {
-        let load = if matches!(info.color_load, wgpu::LoadOp::Clear(_)) { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { info.color_load };
-        for (slot, view) in colors[1..].iter_mut().zip(directional) { *slot = attachment(view, load); }
+        let clear_pass = matches!(info.color_load, wgpu::LoadOp::Clear(_));
+        for (i, (slot, view)) in colors[1..].iter_mut().zip(directional).enumerate() {
+            let load = if clear_pass {
+                let c = info.basis_clear.map_or([0.0; 3], |b| b[i]);
+                wgpu::LoadOp::Clear(wgpu::Color { r: c[0], g: c[1], b: c[2], a: 1.0 })
+            } else {
+                info.color_load
+            };
+            *slot = attachment(view, load);
+        }
     }
     colors
 }

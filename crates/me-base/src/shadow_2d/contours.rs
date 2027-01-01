@@ -4,8 +4,8 @@ use super::{MIN_EDGE, ShadowProjection2D, append_clipped, edges, extruded_edge, 
 use glam::{DVec2, Vec2};
 
 pub struct ShadowContours2D {
-    rings: Vec<Vec<DVec2>>,
-    interior: Vec<[DVec2; 3]>,
+    pub(super) rings: Vec<Vec<DVec2>>,
+    pub(super) interior: Vec<[DVec2; 3]>,
 }
 
 impl ShadowContours2D {

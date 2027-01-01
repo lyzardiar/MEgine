@@ -18,7 +18,10 @@ fn frame<'a>(slices: &'a [LightMap2DSlice<'a>]) -> LightMap2DFrame<'a> {
 }
 
 fn point(linear_rgb: [f32; 3], shadow_strength: f32, shadow: LightMap2DShadow<'_>) -> LightMap2DPoint<'_> {
-    LightMap2DPoint { center: [0.0; 2], inner_radius: 2.0, outer_radius: 2.0, linear_rgb, falloff_exponent: 1.0, shadow_strength, shadow }
+    LightMap2DPoint {
+        center: [0.0; 2], inner_radius: 2.0, outer_radius: 2.0, linear_rgb, falloff_exponent: 1.0,
+        shadow_strength, shadow_softness: 0.0, shadow, spot_dir_cos: [1.0, 0.0, -2.0, -2.0],
+    }
 }
 
 fn pixel(data: &[u8], x: usize, y: usize) -> [u8; 4] {
@@ -287,4 +290,80 @@ fn lightmap_2d_gpu_mrt_signed_layers_keep_alpha_and_share_stencil() {
     }
     assert!(unpack(texel(2, 0, 1)[0]) < 0.0, "directional coefficients must retain their sign");
     println!("MRT on {} / {:?}: 8 layers, signed coefficients and all sampled alpha values verified", gpu.caps.adapter_name, gpu.caps.backend);
+}
+
+#[test]
+fn lightmap_2d_spot_freeform_soft_shadow_and_directional_global() {
+    let gpu = gpu();
+    let target = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut lights = LightMap2DRenderer::new(&gpu);
+    let mut textures = BindlessTextureTable::new(&gpu, 1);
+    let quads = OrderedQuadRenderer::new(&gpu, target.format, &textures);
+
+    // Spot pointing +X with 70° outer / 40° inner cone (pixel (7,1) is at ~15.95° inside inner cone,
+    // pixel (5,1) is at ~33.7° inside the smoothstep falloff zone, pixel (1,1) is behind the cone).
+    let cos_outer = 35.0_f32.to_radians().cos();
+    let cos_inner = 20.0_f32.to_radians().cos();
+    let spot = LightMap2DPoint {
+        center: [0.0, 0.0], inner_radius: 2.0, outer_radius: 2.0, linear_rgb: [1.0; 3],
+        falloff_exponent: 1.0, shadow_strength: 0.0, shadow_softness: 0.0, shadow: LightMap2DShadow::None,
+        spot_dir_cos: [1.0, 0.0, cos_outer, cos_inner],
+    };
+    let mut enc = encoder(&gpu);
+    let pts = [spot];
+    let slices = [LightMap2DSlice { global_linear_rgb: [0.0; 3], points: &pts }];
+    let map = lights.render(&gpu, &mut enc, frame(&slices), None).unwrap();
+    quads.render_lit_with_trace(&gpu, &mut enc, &mut textures, OrderedQuadPass {
+        target: &target.view, space: OrderedQuadSpace::Screen(SIZE), quads: &[full_quad().with_light_slice(0)],
+        glyph_atlas: None, clear: Some(wgpu::Color::TRANSPARENT),
+    }, Some(map), None);
+    gpu.queue.submit(Some(enc.finish()));
+    let px = target.readback_rgba8(&gpu).unwrap();
+    assert_eq!(pixel(&px, 7, 1)[0], 255, "in front of spot cone");
+    assert!((1..255).contains(&pixel(&px, 5, 1)[0]), "spot cone smoothstep falloff");
+    assert_eq!(pixel(&px, 1, 1)[0], 0, "behind spot cone");
+
+    // Soft shadow mask: left half umbra (1,1), transition strip in center.
+    let soft_tris = [
+        [LightMap2DSoftVertex { position: [-2.0, -2.0], uv: [1.0, 1.0] },
+         LightMap2DSoftVertex { position: [0.0, -2.0], uv: [1.0, 1.0] },
+         LightMap2DSoftVertex { position: [-2.0, 2.0], uv: [1.0, 1.0] }],
+        [LightMap2DSoftVertex { position: [0.0, -2.0], uv: [1.0, 1.0] },
+         LightMap2DSoftVertex { position: [0.0, 2.0], uv: [1.0, 1.0] },
+         LightMap2DSoftVertex { position: [-2.0, 2.0], uv: [1.0, 1.0] }],
+    ];
+    let soft_pt = LightMap2DPoint {
+        shadow_strength: 1.0, shadow_softness: 0.25, shadow: LightMap2DShadow::Soft(&soft_tris),
+        ..point([1.0; 3], 1.0, LightMap2DShadow::None)
+    };
+    let ff_verts = [
+        LightMap2DFreeformVertex { position: [-1.0, -1.0], falloff: 1.0, dir_hint: [-1.0, -1.0] },
+        LightMap2DFreeformVertex { position: [0.0, -1.0], falloff: 1.0, dir_hint: [0.0, -1.0] },
+        LightMap2DFreeformVertex { position: [0.0, 1.0], falloff: 1.0, dir_hint: [0.0, 1.0] },
+    ];
+    let ff = LightMap2DFreeform {
+        vertices: &ff_verts, bounds: [[-1.0, -1.0], [0.0, 1.0]], linear_rgb: [0.5; 3],
+        falloff_exponent: 1.0, height: 1.0, shadow_strength: 0.0, shadow_softness: 0.0, shadow: LightMap2DShadow::None,
+    };
+    let spts = [soft_pt];
+    let ffs = [ff];
+    let b0 = 0.5 * (2.0_f32 / 3.0).sqrt();
+    let b1 = -0.5 * (1.0_f32 / 6.0).sqrt();
+    let ext = [LightMap2DSliceExt {
+        global_linear_rgb: [0.0; 3],
+        directional_global_flat_rgb: [0.5; 3],
+        global_basis_rgb: [[b0; 3], [b1; 3], [b1; 3]],
+        points: &spts, point_heights: &[1.0], freeforms: &ffs,
+    }];
+    let mut trace = Trace::default();
+    let mut enc = encoder(&gpu);
+    let map = lights.render_ext(&gpu, &mut enc, LightMap2DFrameExt {
+        size: SIZE, view_proj: Mat4::IDENTITY, directional: true, slices: &ext,
+    }, Some(&mut trace)).unwrap();
+    assert_eq!(map.layer_stride(), 4);
+    assert_eq!(map.globals()[0], [0.0; 4]);
+    assert!(trace.events.contains(&(LightMap2DEventKind::ShadowStencil, Some(0))));
+    assert!(trace.events.iter().filter(|e| e.0 == LightMap2DEventKind::Accumulate).count() == 2);
+    assert_eq!(trace.ends, 2);
+    gpu.queue.submit(Some(enc.finish()));
 }
