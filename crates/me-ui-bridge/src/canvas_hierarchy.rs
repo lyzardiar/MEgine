@@ -1,48 +1,104 @@
 //! Share hierarchy order across Game, Scene and authoring layouts in one world.
+//! Uses tick-epoch component stamps so steady-state frames return the cached `Arc` in O(tables).
 
 use super::*;
-use bevy_ecs::{entity_disabling::DefaultQueryFilters, query::QueryState};
+use crate::canvas_dirty::{ComponentStamp, has_component_entities};
+use bevy_ecs::change_detection::{MAX_CHANGE_AGE, Tick};
+use bevy_ecs::component::ComponentId;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-type Node = (Entity, Option<Entity>, Option<SiblingIndex>, Option<SiblingOrdinal>, bool, bool);
-type NodeQuery = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static SceneActive>, Has<UiCanvas>);
+static NEXT_HIERARCHY_EPOCH: AtomicU64 = AtomicU64::new(1);
 
-fn key((entity, parent, index, ordinal, active, canvas): (Entity, Option<&ParentEntity>, Option<&SiblingIndex>, Option<&SiblingOrdinal>, Option<&SceneActive>, bool)) -> Node {
-    (entity, parent.map(|p| p.0), index.copied(), ordinal.copied(), active.is_none_or(|flag| flag.0), canvas)
-}
+type HierarchyProbe = (fn(&World) -> Option<ComponentId>, bool);
 
-#[derive(Resource)]
+/// `UiCanvas` tracks membership (`added_ticks` + count) so mutating `sorting_order` keeps the tree cached.
+const HIERARCHY_PROBES: [HierarchyProbe; 5] = [
+    (|w| w.component_id::<UiCanvas>(), true),
+    (|w| w.component_id::<ParentEntity>(), false),
+    (|w| w.component_id::<SiblingIndex>(), false),
+    (|w| w.component_id::<SiblingOrdinal>(), false),
+    (|w| w.component_id::<SceneActive>(), false),
+];
+
+#[derive(Resource, Default)]
 struct LayoutHierarchy {
-    query: QueryState<NodeQuery>,
-    nodes: Vec<Node>,
+    initialized: bool,
+    built_tick: Tick,
+    archetype_gen: Option<bevy_ecs::archetype::ArchetypeGeneration>,
+    ids: [Option<ComponentId>; 5],
+    stamps: Vec<ComponentStamp>,
+    ancestors: Vec<Entity>,
+    epoch: u64,
     tree: Arc<CanvasHierarchy>,
 }
 
-impl FromWorld for LayoutHierarchy {
-    fn from_world(world: &mut World) -> Self {
-        // Match iter_entities() in extract, including disabled nodes and their parents.
-        let query = world.try_resource_scope(|world, _: Mut<DefaultQueryFilters>| world.query()).unwrap_or_else(|| world.query());
-        Self { query, nodes: Vec::new(), tree: Default::default() }
+impl LayoutHierarchy {
+    fn refresh(&mut self, world: &mut World, tree: Arc<CanvasHierarchy>) {
+        self.ids = [None; 5];
+        self.stamps.clear();
+        for (i, &(probe, added_only)) in HIERARCHY_PROBES.iter().enumerate() {
+            let id = probe(world);
+            self.ids[i] = id;
+            if let Some(id) = id {
+                self.stamps.push(ComponentStamp::capture(world, id, added_only));
+            }
+        }
+        self.ancestors.clear();
+        let mut seen = HashSet::new();
+        for &canvas in &tree.canvases {
+            let mut cur = canvas;
+            while let Some(parent) = world.get::<ParentEntity>(cur).filter(|p| world.get_entity(p.0).is_ok()) {
+                if !seen.insert(parent.0) { break; }
+                self.ancestors.push(parent.0);
+                cur = parent.0;
+            }
+        }
+        self.archetype_gen = Some(world.archetypes().generation());
+        self.built_tick = world.increment_change_tick();
+        self.epoch = NEXT_HIERARCHY_EPOCH.fetch_add(1, Ordering::Relaxed);
+        self.tree = tree;
+        self.initialized = true;
+    }
+
+    fn is_clean(&self, world: &World) -> bool {
+        if !self.initialized || Some(world.archetypes().generation()) != self.archetype_gen {
+            return false;
+        }
+        let this_tick = world.read_change_tick();
+        if this_tick.get().wrapping_sub(self.built_tick.get()) >= MAX_CHANGE_AGE {
+            return false;
+        }
+        for (i, &(probe, _)) in HIERARCHY_PROBES.iter().enumerate() {
+            if probe(world) != self.ids[i] {
+                return false;
+            }
+        }
+        if !self.ancestors.iter().all(|&e| world.get_entity(e).is_ok()) {
+            return false;
+        }
+        self.stamps.iter().all(|stamp| stamp.is_clean(world, self.built_tick, this_tick))
     }
 }
 
-pub(super) fn current(world: &mut World) -> Option<Arc<CanvasHierarchy>> {
-    if world.try_query::<&UiCanvas>().is_none_or(|mut query| query.iter(world).next().is_none()) {
+pub(super) fn current_with_epoch(world: &mut World) -> Option<(Arc<CanvasHierarchy>, u64)> {
+    if !has_component_entities::<UiCanvas>(world) {
         world.remove_resource::<LayoutHierarchy>();
         return None;
     }
-    // Edits can reorder, remove or reparent nodes several times in a single ECS tick.
-    // Compare the actual inputs. Rects, camera bindings, group state and text stay live.
     world.init_resource::<LayoutHierarchy>();
     Some(world.resource_scope(|world, mut cache: Mut<LayoutHierarchy>| {
-        let LayoutHierarchy { query, nodes, tree } = &mut *cache;
-        if !query.iter(world).map(key).eq(nodes.iter().copied()) {
-            nodes.clear();
-            nodes.extend(query.iter(world).map(key));
-            *tree = Arc::new(CanvasHierarchy::extract(world));
+        if !cache.is_clean(world) {
+            let tree = Arc::new(CanvasHierarchy::extract(world));
+            cache.refresh(world, tree);
         }
-        Arc::clone(tree)
+        (Arc::clone(&cache.tree), cache.epoch)
     }))
+}
+
+#[cfg(test)]
+pub(super) fn current(world: &mut World) -> Option<Arc<CanvasHierarchy>> {
+    current_with_epoch(world).map(|(tree, _)| tree)
 }
 
 pub(super) fn entities_with<T: Component>(world: &World) -> impl Iterator<Item = Entity> + '_ {

@@ -204,6 +204,21 @@ impl CanvasInputFields {
         self.focus.as_ref().map(|focus| (focus.receiver.entity, focus.edit.clone()))
     }
 
+    pub(crate) fn layout_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let Some(focus) = &self.focus else { return 0; };
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        focus.receiver.entity.to_bits().hash(&mut hasher);
+        focus.receiver.canvas.to_bits().hash(&mut hasher);
+        focus.edit.caret().hash(&mut hasher);
+        focus.edit.selection().hash(&mut hasher);
+        focus.edit.is_composing().hash(&mut hasher);
+        let display = focus.edit.display("", me_ui::text_edit::InputContentType::Standard, false);
+        display.text.hash(&mut hasher);
+        display.preedit.hash(&mut hasher);
+        hasher.finish()
+    }
+
     fn state(&self, frame: &CanvasFrame, world: &World, owner: Entity) -> Option<CanvasInputState> {
         let field = world.get::<UiInputField>(owner)?;
         let text_entity = CanvasBindingSlot::InputText.resolve(world, owner).ok()?;

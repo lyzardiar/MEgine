@@ -140,6 +140,7 @@ impl PlayerCanvas {
     {
         self.sample_time = self.sample_time.wrapping_add(1);
         let tooltip_dt = dt;
+        let frame_anim_dt = dt;
         app.world.resource_mut::<CanvasRuntime>().begin_nav_frame();
         let elapsed = events.iter().filter_map(|(event, _)| match event { CanvasEvent::StepMs(ms) => Some(u64::from(*ms)), _ => None }).sum();
         let frame_dt = if dt == 0.0 && !self.action_frame_open.get() { app.world.resource::<me_app::Time>().fixed_dt } else { dt };
@@ -182,12 +183,20 @@ impl PlayerCanvas {
                     if clicked { self.refresh(app); }
                 }
                 CanvasEvent::StepMs(ms) => {
-                    app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.advance_tooltip(world, ms as f32));
+                    app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
+                        canvas.advance_tooltip(world, ms as f32);
+                        refresh |= canvas.advance_ui_animations(world, ms as f32 * 0.001);
+                    });
                     dt += ms as f32 * 0.001;
                 }
                 CanvasEvent::FocusLost => self.focus_lost(app),
                 CanvasEvent::FocusGained => self.focus_gained(app),
             }
+        }
+        if frame_anim_dt > 0.0 {
+            app.world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| {
+                refresh |= canvas.advance_ui_animations(world, frame_anim_dt);
+            });
         }
         if !self.focused || !self.actions.is_active() {
             if refresh { self.refresh(app); }

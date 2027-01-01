@@ -112,11 +112,12 @@ impl CanvasFrame {
                 let clipped_out = branch.clipped_out || scale_collapsed;
                 let clip = if clipped_out { None } else if legacy { branch.clip } else { Some(root.projection.visible) };
                 let image = world.get::<UiImage>(entity);
+                let raw_image = image.is_none().then(|| world.get::<me_scene::UiRawImage>(entity)).flatten();
                 let is_handle = scrollbars.handles.contains_key(&entity);
                 let text = world.get::<UiText>(entity);
                 let independent_raycast_target = !is_handle && (is_input || crate::canvas_standard_controls::interactable(world, entity).is_some());
                 let text_raycast_target = !is_handle && text.is_some_and(|text| text.raycast_target);
-                let image_raycast_target = !is_handle && image.map_or_else(|| world.get::<me_scene::UiRawImage>(entity).is_some_and(|raw| raw.raycast_target), |image| image.raycast_target);
+                let image_raycast_target = !is_handle && image.map_or_else(|| raw_image.is_some_and(|raw| raw.raycast_target), |image| image.raycast_target);
                 let receiver_group = receiver.and_then(|entity| self.group_states.get(&entity)).copied().unwrap_or_default();
                 let receiver_interactable = receiver.and_then(|entity| crate::canvas_group::own_interactable(world, entity))
                     .map(|enabled| enabled && receiver_group.effective_interactable);
@@ -147,7 +148,8 @@ impl CanvasFrame {
                     local_from_plane, paint_to_plane, root_index, legacy, target_aligned: snap_screen.is_some(), pixel_perfect: legacy && authored.pixel_perfect,
                     target_scale_y: if legacy { root.layout.target_scale()[1] } else { 1.0 }, independent_raycast_target, image_raycast_target, scrollbar_ancestor: branch.scrollbar,
                     text_raycast_target,
-                    image_hit_rect: image.and_then(|image| padded_hit_rect(local_rect, image.raycast_padding)),
+                    image_hit_rect: image.and_then(|image| padded_hit_rect(local_rect, image.raycast_padding))
+                        .or_else(|| raw_image.and_then(|raw| padded_hit_rect(local_rect, raw.raycast_padding))),
                     text_hit_rect: text.and_then(|text| padded_hit_rect(local_rect, text.raycast_padding)),
                     effective_group, button, receiver_interactable, receiver_accepts_pointer, input,
                     authored_preferred: authored_rect.map_or([0.0; 2], authored_preferred_size),

@@ -83,6 +83,27 @@ fn active_shadow(world: &World, entity: Entity) -> Option<UiShadow> {
         .copied()
 }
 
+#[inline]
+fn inline_sdf_outline(text: &UiText) -> Option<UiOutline> {
+    let outline = UiOutline {
+        enabled: true,
+        color: text.sdf_outline_color,
+        width: text.sdf_outline_width,
+    };
+    (outline.is_valid() && outline.color[3] > 0.0 && outline.width > 0.0).then_some(outline)
+}
+
+#[inline]
+fn inline_sdf_underlay(text: &UiText) -> Option<UiShadow> {
+    let shadow = UiShadow {
+        enabled: true,
+        color: text.sdf_underlay_color,
+        offset: text.sdf_underlay_offset,
+        softness: text.sdf_underlay_softness,
+    };
+    (shadow.is_valid() && shadow.color[3] > 0.0).then_some(shadow)
+}
+
 fn map_sdf_glyph_to_paint(glyph: &mut SdfGlyphQuad, layout: CanvasTextLayout, geometry: Option<CanvasTextGeometry>) {
     let Some(geometry) = geometry.filter(|geometry| geometry.logical) else { return; };
     let [x, y, width, height] = glyph.bounds;
@@ -208,8 +229,8 @@ impl CanvasFrame {
         }
 
         let group_alpha = self.effective_group(command.entity).effective_alpha;
-        let outline = active_outline(world, owner);
-        let shadow = active_shadow(world, owner);
+        let outline = inline_sdf_outline(text_component).or_else(|| active_outline(world, owner));
+        let shadow = inline_sdf_underlay(text_component).or_else(|| active_shadow(world, owner));
         let dilation = normalized_dilation(text_component.sdf_dilation);
         let edge_softness = normalized_softness(text_component.sdf_softness);
         let node_scale_y = self.node(command.entity).map_or(1.0, |node| node.target_scale_y);

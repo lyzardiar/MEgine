@@ -485,6 +485,7 @@ impl Presentation {
         if frame.nodes.is_empty() {
             return;
         }
+        self.text.begin_frame();
         frame.prepare_font_atlas(gpu, &mut self.text);
         let sprites = &self.sprites;
         let resolve = |guid, path: &str, slice_id| sprites.get(&(guid, slice_id)).and_then(|paths| paths.get(path)).map(|sample| sample.sprite.texture);

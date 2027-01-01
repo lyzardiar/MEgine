@@ -110,6 +110,7 @@ struct RoutedPointer {
     press_hit: Option<Entity>,
     control_press: bool,
     scroll: ScrollGesture,
+    scroll_velocity: Option<[f32; 2]>,
     left_down: bool,
     slider: SliderPointer,
     scrollbar: ScrollbarPointer,
@@ -202,6 +203,8 @@ pub struct CanvasRuntime {
     pub(crate) inputs: CanvasInputFields,
     initialize_scrolls: bool,
     initialized_scrolls: HashMap<Entity, ScrollLayout>,
+    pub(crate) scroll_inertia: crate::ScrollInertiaState,
+    pub(crate) button_tint_fades: HashMap<Entity, ([f32; 4], [f32; 4])>,
     previous_content_fit_issues: HashMap<u64, HashSet<(Entity, Entity, crate::ContentFitIssueKind, usize)>>,
     new_content_fit_issues: Vec<(u64, crate::ContentFitIssue)>,
     previous_aspect_fit_issues: HashMap<u64, HashSet<AspectFitIssueKey>>,
@@ -253,6 +256,68 @@ impl CanvasRuntime {
     }
 
     pub fn frame(&self) -> &CanvasFrame { &self.frame }
+
+    pub fn perf_metrics(&self) -> crate::CanvasPerfMetrics { self.frame.perf_metrics() }
+
+    pub fn frame_generation(&self) -> u64 { self.frame.frame_generation() }
+
+    /// Advance smooth UI animations (progress bars, scroll elastic/inertia, and button fades).
+    /// Returns `true` if any state changed and the frame should be refreshed.
+    pub fn advance_ui_animations(&mut self, world: &mut World, dt_secs: f32) -> bool {
+        let mut changed = false;
+        if crate::canvas_dirty::has_component_entities::<me_scene::UiProgressBar>(world) {
+            changed |= crate::canvas_progress_bar::sync_progress_bars(world, dt_secs);
+        }
+        changed |= self.advance_scroll_inertia(world, dt_secs);
+        changed |= self.advance_button_fades(world, dt_secs);
+        changed
+    }
+
+    fn advance_button_fades(&mut self, world: &World, dt_secs: f32) -> bool {
+        if !dt_secs.is_finite() || dt_secs <= 0.0 { return false; }
+        if !crate::canvas_dirty::has_component_entities::<UiButton>(world) {
+            self.button_tint_fades.clear();
+            return false;
+        }
+        let mut active = HashSet::new();
+        let mut changed = false;
+        for node in &self.frame.nodes {
+            let Some(button) = world.get::<UiButton>(node.entity) else { continue; };
+            if button.transition != me_scene::SelectableTransition::ColorTint
+                || !button.fade_duration.is_finite() || button.fade_duration <= 0.0
+            {
+                continue;
+            }
+            active.insert(node.entity);
+            let target = match self.selectable_visual_state(world, node.entity) {
+                SelectableVisualState::Normal => button.normal_color,
+                SelectableVisualState::Hovered => button.hovered_color,
+                SelectableVisualState::Focused => button.focused_color,
+                SelectableVisualState::Pressed if button.pressed_color == [0.76, 0.80, 0.88, 1.0] => [0.78, 0.82, 0.90, 1.0],
+                SelectableVisualState::Pressed => button.pressed_color,
+                SelectableVisualState::Disabled => button.disabled_color,
+            };
+            let entry = self.button_tint_fades.entry(node.entity).or_insert((target, target));
+            entry.1 = target;
+            if entry.0 != target {
+                let t = (dt_secs / button.fade_duration).clamp(0.0, 1.0);
+                let mut done = true;
+                for i in 0..4 {
+                    let next = entry.0[i] + (target[i] - entry.0[i]) * t;
+                    if (target[i] - next).abs() <= 1e-4 {
+                        entry.0[i] = target[i];
+                    } else {
+                        entry.0[i] = next;
+                        done = false;
+                    }
+                }
+                if done { entry.0 = target; }
+                changed = true;
+            }
+        }
+        self.button_tint_fades.retain(|entity, _| active.contains(entity));
+        changed
+    }
 
     /// A host may build one reference view before its Sprite/Alpha publication.
     /// The frame continues to report and fail closed on missing masks, but the
@@ -391,6 +456,11 @@ impl CanvasRuntime {
         if publishes_coordinates { self.apply_script_scrolls(world, view.id); }
         let fonts_changed = self.frame.fonts.begin(world);
         self.sibling_order_revision = me_script::canvas_sibling_order_revision(world);
+        if !self.visual_subpass && !self.frame.scene_ghost_layout
+            && crate::canvas_dirty::has_component_entities::<me_scene::UiProgressBar>(world)
+        {
+            crate::canvas_progress_bar::sync_progress_bars(world, 0.0);
+        }
         self.rebuild_virtual_frame(world, view);
         self.refresh_virtual_input(world);
         if !self.visual_subpass && view.viewport.is_valid() && view.world_preview.is_none() && view.overlay_preview.is_none() {
@@ -820,6 +890,8 @@ impl CanvasRuntime {
         self.inputs = CanvasInputFields::default();
         self.initialized_scrolls.clear();
         self.initialize_scrolls = false;
+        self.scroll_inertia.clear_all();
+        self.button_tint_fades.clear();
         self.frame = CanvasFrame::default();
         self.previous_diagnostics.clear();
         self.previous_layout_diagnostics.clear();

@@ -142,7 +142,7 @@ impl ScrollGeometry {
                 status.offset[i] += if i == 0 { -applied.x } else { applied.y };
             }
         }
-        if self.fitted.is_none() && self.scroll.movement_type == ScrollMovementType::Clamped {
+        if self.fitted.is_none() && matches!(self.scroll.movement_type, ScrollMovementType::Clamped | ScrollMovementType::Elastic) {
             self.store_legacy_axes(world, status.normalized_position, axes);
         }
         Some(status)
@@ -161,7 +161,7 @@ impl ScrollGeometry {
     pub fn supports(self, axis: ScrollAxis) -> bool { axis.enabled(self.scroll) }
 
     pub(crate) fn can_drag(self, axis: ScrollAxis) -> bool {
-        self.supports(axis) && (self.scroll.movement_type == ScrollMovementType::Unrestricted || self.bounds.overflow()[axis.index()] > 0.0)
+        self.supports(axis) && (self.scroll.movement_type != ScrollMovementType::Clamped || self.bounds.overflow()[axis.index()] > 0.0)
     }
 
     pub(crate) fn threshold(self) -> f32 {
@@ -184,9 +184,13 @@ impl ScrollGeometry {
         true
     }
 
+    pub(crate) fn move_content_unchecked(self, world: &mut World, fitted: &mut FittedScrolls, applied: Vec2) -> bool {
+        self.move_content(world, fitted, applied)
+    }
+
     pub(crate) fn set_axis_progress(self, world: &mut World, fitted: &mut FittedScrolls, axis: ScrollAxis, progress: f32) -> bool {
         let i = axis.index();
-        if self.scroll.movement_type != ScrollMovementType::Clamped || !self.supports(axis) || self.status().overflow[i] <= 0.0 { return false; }
+        if self.scroll.movement_type == ScrollMovementType::Unrestricted || !self.supports(axis) || self.status().overflow[i] <= 0.0 { return false; }
         if let Some(state) = self.fitted { return fitted.set_axis_offset(self.target.receiver.entity, i, progress * state.overflow[i]); }
         let mut position = self.scroll.normalized_position;
         position[i] = if i == 0 { progress } else { 1.0 - progress };
@@ -221,22 +225,33 @@ impl ScrollGeometry {
         self.move_content(world, fitted, self.bounds.clamp_delta(scroll_wheel_delta(lines, self.scroll.scroll_sensitivity)))
     }
 
-    pub fn drag(self, world: &mut World, frame: &mut CanvasFrame, axis: ScrollAxis, from: [f32; 2], to: [f32; 2], touch: bool) -> (bool, bool) {
-        if !self.can_drag(axis) { return (false, true); }
+    pub(crate) fn drag_applied(self, world: &mut World, frame: &mut CanvasFrame, axis: ScrollAxis, from: [f32; 2], to: [f32; 2], touch: bool) -> (bool, bool, Vec2) {
+        if !self.can_drag(axis) { return (false, true, Vec2::ZERO); }
         let project = |position| {
             if touch { frame.window_to_touch_local(self.target.viewport, position) } else { frame.window_to_local(self.target.viewport, position) }
         };
-        let Some((previous, current)) = project(from).zip(project(to)) else { return (false, !touch); };
-        if !previous.in_frustum || !current.in_frustum { return (false, !touch); }
+        let Some((previous, current)) = project(from).zip(project(to)) else { return (false, !touch, Vec2::ZERO); };
+        if !previous.in_frustum || !current.in_frustum { return (false, !touch, Vec2::ZERO); }
         let mut requested = scroll_drag_delta(previous.local.into(), current.local.into());
         if touch { requested[1 - axis.index()] = 0.0; }
-        let applied = self.bounds.clamp_delta(requested);
+        let applied = if self.scroll.movement_type == ScrollMovementType::Elastic {
+            let status = self.status();
+            Vec2::from_array(std::array::from_fn(|i| {
+                if !self.supports(if i == 0 { ScrollAxis::Horizontal } else { ScrollAxis::Vertical }) {
+                    0.0
+                } else {
+                    crate::canvas_scroll_inertia::elastic_axis_delta(i, status.offset[i], status.overflow[i], status.viewport_size[i], requested[i])
+                }
+            }))
+        } else {
+            self.bounds.clamp_delta(requested)
+        };
         let changed = self.move_content(world, &mut frame.fitted_scrolls, applied);
         let axis = axis.index();
         let clamped = self.scroll.movement_type == ScrollMovementType::Clamped;
         let limit = self.bounds.clamp_delta(Vec2::splat(requested[axis].signum() * f32::MAX));
         let at_edge = clamped && requested[axis] != 0.0 && (applied[axis] - limit[axis]).abs() <= 0.0001;
-        (changed, at_edge && !touch)
+        (changed, at_edge && !touch, if changed { applied } else { Vec2::ZERO })
     }
 }
 
@@ -291,7 +306,11 @@ fn compute_scroll_geometry(frame: &CanvasFrame, world: &World, owner: Entity, us
     let offset = [viewport_rect.min[0] - content_rect.min[0], content_rect.max[1] - viewport_rect.max[1]];
     if usage == ScrollUse::Script && (!viewport_rect.size().is_finite() || !content_rect.size().is_finite()
         || !offset.into_iter().all(f32::is_finite)) { return None; }
-    let movement = if scroll.movement_type == ScrollMovementType::Clamped { ScrollMovement::Clamped } else { ScrollMovement::Unrestricted };
+    let movement = match scroll.movement_type {
+        ScrollMovementType::Clamped => ScrollMovement::Clamped,
+        ScrollMovementType::Elastic => ScrollMovement::Elastic,
+        ScrollMovementType::Unrestricted => ScrollMovement::Unrestricted,
+    };
     let bounds = ScrollBounds::new(viewport_rect, content_rect, [scroll.horizontal, scroll.vertical], movement);
     let receiver = CanvasReceiver { entity: owner, canvas: owner_node.canvas };
     Some(ScrollGeometry { target: ScrollTarget { receiver, viewport, content }, scroll, bounds, parent_from_viewport, fitted,
@@ -382,9 +401,18 @@ pub(crate) fn reconcile_scrolls(frame: &CanvasFrame, world: &mut World, initiali
         let layout = ScrollLayout { target: geometry.target, overflow: geometry.bounds.overflow() };
         let previous = initialized.insert(node.entity, layout);
         let changed_frame = previous.is_none_or(|old| old.target != layout.target || (old.overflow - layout.overflow).abs().max_element() > 0.001);
-        if geometry.scroll.movement_type != ScrollMovementType::Clamped { continue; }
-        let delta = if changed_frame { geometry.bounds.delta_to_normalized(geometry.scroll.normalized_position.into()) }
-            else { geometry.bounds.clamp_delta(Vec2::ZERO) };
+        if geometry.scroll.movement_type == ScrollMovementType::Unrestricted { continue; }
+        let delta = if geometry.scroll.movement_type == ScrollMovementType::Elastic {
+            if previous.is_none() {
+                geometry.bounds.delta_to_normalized(geometry.scroll.normalized_position.into())
+            } else {
+                continue;
+            }
+        } else if changed_frame {
+            geometry.bounds.delta_to_normalized(geometry.scroll.normalized_position.into())
+        } else {
+            geometry.bounds.clamp_delta(Vec2::ZERO)
+        };
         layout_changed |= geometry.move_legacy_content(world, delta);
     }
     layout_changed

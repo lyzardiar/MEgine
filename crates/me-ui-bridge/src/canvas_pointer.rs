@@ -356,6 +356,14 @@ impl CanvasRuntime {
             pointer.input_selection = None;
             pointer.press_hit = None;
             pointer.control_press = false;
+            if let ScrollGesture::Drag { target, .. } = pointer.scroll
+                && let Some(velocity) = pointer.scroll_velocity.take()
+                && world.get::<me_scene::ScrollRect>(target.receiver.entity).is_some_and(|s| s.enabled && s.inertia)
+            {
+                self.set_scroll_velocity(target.receiver.entity, velocity);
+            } else {
+                pointer.scroll_velocity = None;
+            }
             pointer.scroll = ScrollGesture::Idle;
             pointer.left_down = false;
             pointer.pressed_row = None;
@@ -456,9 +464,23 @@ impl CanvasRuntime {
         }
         let ScrollGesture::Drag { target, axis } = pointer.scroll else { return (None, false, None); };
         let before = self.viewport_scrollbar_sample(world, target.receiver.entity);
-        let (changed, ended) = canvas_scroll::pointer_geometry(&self.frame, world, target)
-            .map_or((false, true), |geometry| geometry.drag(world, &mut self.frame, axis, from, position, sample.pointer_id != MOUSE_POINTER_ID));
-        if ended { pointer.scroll = ScrollGesture::Suppressed; }
+        let (changed, ended, applied) = canvas_scroll::pointer_geometry(&self.frame, world, target)
+            .map_or((false, true, me_base::Vec2::ZERO), |geometry| geometry.drag_applied(world, &mut self.frame, axis, from, position, sample.pointer_id != MOUSE_POINTER_ID));
+        if action == PointerAction::Move && changed {
+            let dt_ms = sample.time.saturating_sub(pointer.time);
+            if dt_ms > 0 {
+                let dt_secs = (dt_ms as f32 * 0.001).max(1.0 / 240.0);
+                let instant = [-applied.x / dt_secs, applied.y / dt_secs];
+                pointer.scroll_velocity = Some(match pointer.scroll_velocity {
+                    Some(prev) => [prev[0] * 0.3 + instant[0] * 0.7, prev[1] * 0.3 + instant[1] * 0.7],
+                    None => instant,
+                });
+            }
+        }
+        if ended {
+            pointer.scroll_velocity = None;
+            pointer.scroll = ScrollGesture::Suppressed;
+        }
         (Some(target), changed, before)
     }
 

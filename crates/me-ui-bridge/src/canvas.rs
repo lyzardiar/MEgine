@@ -292,6 +292,9 @@ pub struct CanvasFrame {
     pub(crate) auto_sizes: HashMap<Entity, f32>,
     pub(crate) text_links: HashMap<Entity, crate::canvas_text_links::LinkLayout>,
     pub(crate) script_geometry_key: Option<CanvasGeometryKey>,
+    dirty_guard: Option<crate::canvas_dirty::CanvasDirtyGuard>,
+    perf: crate::canvas_dirty::CanvasPerfMetrics,
+    frame_generation: u64,
     picking_cache: std::sync::OnceLock<std::sync::Arc<Self>>,
     script_nodes_cache: std::sync::OnceLock<ScriptNodesCache>,
     script_filtered_cache: parking_lot::Mutex<Option<ScriptFilteredCache>>,
@@ -321,6 +324,18 @@ impl CanvasFrame {
         self.picking_cache.take();
         self.script_nodes_cache.take();
         *self.script_filtered_cache.get_mut() = None;
+    }
+
+    pub(crate) fn mark_dirty(&mut self) {
+        self.dirty_guard = None;
+    }
+
+    pub fn perf_metrics(&self) -> crate::canvas_dirty::CanvasPerfMetrics {
+        self.perf
+    }
+
+    pub fn frame_generation(&self) -> u64 {
+        self.frame_generation
     }
 
     /// Return a cached `Arc` snapshot of the data read by picking so repaints and runtime
@@ -574,14 +589,26 @@ impl CanvasFrame {
         if self.view.is_some_and(|previous| previous.id != view.id) {
             self.fitted_scrolls.clear();
             self.scrollbar_legacy_layouts.clear();
+            self.dirty_guard = None;
         }
+        let mut active_hierarchy = view.viewport.is_valid().then(|| hierarchy::current_with_epoch(world)).flatten();
+        let key = crate::canvas_dirty::RebuildKey::from_frame(
+            world, view, active_hierarchy.as_ref().map_or(0, |&(_, e)| e), self.screen.as_ref(), self.fonts.identity(),
+            self.scene_ghost_layout, self.scrollbar_visual_subpass, inputs, &self.virtual_contents, self.fitted_scrolls.revision(),
+        );
+        if let Some(guard) = &self.dirty_guard && guard.is_clean(world, key) {
+            self.perf.cache_hit_count = self.perf.cache_hit_count.saturating_add(1);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let started = std::time::Instant::now();
         let bindings = ScrollbarBindings::collect(world);
-        let mut legacy = self.rebuild_geometry(world, view, inputs, &bindings);
+        let mut legacy = self.rebuild_geometry(world, view, inputs, &bindings, active_hierarchy.as_ref().map(|(t, _)| std::sync::Arc::clone(t)));
         if !self.scrollbar_visual_subpass && view.world_preview.is_none() && view.overlay_preview.is_none() {
             let mut layouts = std::mem::take(&mut self.scrollbar_legacy_layouts);
             if sync_scrollbar_sizes(self, world, &bindings, &mut layouts) {
-                legacy = self.rebuild_geometry(world, view, inputs, &bindings);
-                // Measure the applied geometry for the next resize, after clamping and projection.
+                active_hierarchy = view.viewport.is_valid().then(|| hierarchy::current_with_epoch(world)).flatten();
+                legacy = self.rebuild_geometry(world, view, inputs, &bindings, active_hierarchy.as_ref().map(|(t, _)| std::sync::Arc::clone(t)));
                 layouts.clear();
                 sync_scrollbar_sizes(self, world, &bindings, &mut layouts);
             }
@@ -596,13 +623,25 @@ impl CanvasFrame {
         self.rebuild_scrollbars(world, bindings);
         for status in self.scrollbars.values().filter(|status| status.adjustable) {
             let node = &mut self.nodes[self.node_indices[&status.receiver.entity]];
-            node.independent_raycast_target = true;
-            node.receiver_interactable = Some(true);
-            node.receiver_accepts_pointer = node.effective_group.effective_blocks_raycasts;
-            node.button = None;
-            node.input = None;
+            (node.independent_raycast_target, node.receiver_interactable, node.receiver_accepts_pointer, node.button, node.input) =
+                (true, Some(true), node.effective_group.effective_blocks_raycasts, None, None);
         }
         self.invalidate_caches();
+        #[cfg(not(target_arch = "wasm32"))]
+        let elapsed_us = started.elapsed().as_micros().min(u32::MAX as u128) as u32;
+        #[cfg(target_arch = "wasm32")]
+        let elapsed_us = 0u32;
+        self.frame_generation = self.frame_generation.wrapping_add(1);
+        self.perf.rebuild_count = self.perf.rebuild_count.saturating_add(1);
+        self.perf.last_layout_us = elapsed_us;
+        self.perf.node_count = self.nodes.len() as u32;
+        self.perf.root_count = self.roots.len() as u32;
+        let final_key = crate::canvas_dirty::RebuildKey::from_frame(
+            world, view, active_hierarchy.as_ref().map_or(0, |&(_, e)| e), self.screen.as_ref(), self.fonts.identity(),
+            self.scene_ghost_layout, self.scrollbar_visual_subpass, inputs, &self.virtual_contents, self.fitted_scrolls.revision(),
+        );
+        let final_hierarchy = active_hierarchy.map(|(t, _)| t).unwrap_or_default();
+        self.dirty_guard = Some(crate::canvas_dirty::CanvasDirtyGuard::capture(world, final_key, &final_hierarchy, &self.roots));
     }
 
     pub(crate) fn rebuild_paint_only(&mut self, world: &mut World, view: CanvasView) {
@@ -612,8 +651,7 @@ impl CanvasFrame {
         self.scrollbar_visual_subpass = false;
     }
 
-    fn rebuild_geometry(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings) -> Vec<Entity> {
-        let cached = view.viewport.is_valid().then(|| hierarchy::current(world)).flatten();
+    fn rebuild_geometry(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings, cached: Option<std::sync::Arc<CanvasHierarchy>>) -> Vec<Entity> {
         let hierarchy = self.prepare_geometry(world, view, cached);
         let slider_rects = crate::canvas_slider::slider_rects(world, &hierarchy);
         let entities = hierarchy.canvas_entities(world, &self.roots);
@@ -647,20 +685,20 @@ impl CanvasFrame {
         self.script_geometry_key = None;
         self.view = Some(view);
         if !view.viewport.is_valid() { self.text_links.clear(); return Default::default(); }
-        if cached.is_none() && world.try_query::<&UiCanvas>().is_none_or(|mut query| query.iter(world).next().is_none()) {
+        if cached.is_none() && !crate::canvas_dirty::has_component_entities::<UiCanvas>(world) {
             self.fitted_scrolls.clear();
             self.text_links.clear();
             return Default::default();
         }
         let hierarchy = cached.unwrap_or_else(|| CanvasHierarchy::extract(world).into());
-        if hierarchy::entities_with::<me_scene::VirtualListRowInstance>(world).next().is_some() {
-            for &entity in &hierarchy.active_preorder {
+        if crate::canvas_dirty::has_component_entities::<me_scene::VirtualListRowInstance>(world) {
+            for &entity in &hierarchy.canvas_subtree_preorder {
                 let row = if world.get::<me_scene::VirtualListRowInstance>(entity).is_some_and(|row| row.bound_key.is_some()) { Some(entity) }
                     else { world.get::<ParentEntity>(entity).and_then(|parent| self.row_owners.get(&parent.0)).copied() };
                 if let Some(row) = row { self.row_owners.insert(entity, row); }
             }
         }
-        self.group_states = crate::canvas_group::resolve_groups(world, &hierarchy.active_preorder);
+        crate::canvas_group::resolve_groups_into(world, &hierarchy.canvas_subtree_preorder, &mut self.group_states);
         let mut roots = Vec::new();
         for &entity in &hierarchy.canvases {
             let Some(canvas) = world.get::<UiCanvas>(entity) else { continue; };
@@ -844,7 +882,8 @@ pub(crate) fn rect_is_finite(rect: &RectTransform) -> bool {
 pub(crate) struct CanvasHierarchy {
     children: HashMap<Entity, Vec<Child>>,
     pub(crate) active_preorder: Vec<Entity>,
-    canvases: Vec<Entity>,
+    pub(crate) canvas_subtree_preorder: Vec<Entity>,
+    pub(crate) canvases: Vec<Entity>,
     active: HashSet<Entity>,
 }
 
@@ -888,15 +927,22 @@ impl CanvasHierarchy {
         for siblings in children.values_mut() { me_base::sort::sort_unstable_by_key(siblings, |&(order, _)| order); }
         me_base::sort::sort_unstable_by_key(&mut roots, |&(order, _)| order);
         let mut active_preorder = Vec::new();
+        let mut canvas_subtree_preorder = Vec::new();
         let mut active = HashSet::new();
-        let mut stack: Vec<_> = roots.into_iter().rev().collect();
-        while let Some((_, entity)) = stack.pop() {
+        let mut canvases = Vec::new();
+        let mut stack: Vec<_> = roots.into_iter().rev().map(|entry| (entry, false)).collect();
+        while let Some(((_, entity), under_canvas)) = stack.pop() {
             if world.get::<SceneActive>(entity).is_some_and(|active| !active.0) || !active.insert(entity) { continue; }
             active_preorder.push(entity);
-            if let Some(siblings) = children.get(&entity) { stack.extend(siblings.iter().rev().copied()); }
+            let is_canvas = world.get::<UiCanvas>(entity).is_some();
+            let in_canvas_tree = under_canvas || is_canvas;
+            if is_canvas { canvases.push(entity); }
+            if in_canvas_tree { canvas_subtree_preorder.push(entity); }
+            if let Some(siblings) = children.get(&entity) {
+                stack.extend(siblings.iter().rev().copied().map(|entry| (entry, in_canvas_tree)));
+            }
         }
-        let canvases = active_preorder.iter().copied().filter(|&entity| world.get::<UiCanvas>(entity).is_some()).collect();
-        Self { children, active_preorder, active, canvases }
+        Self { children, active_preorder, canvas_subtree_preorder, active, canvases }
     }
 }
 
@@ -915,6 +961,11 @@ pub fn canvas_layout(world: &World, canvas: Entity, viewport: CanvasViewport) ->
 pub fn canvas_layout_for_scaler(scaler: CanvasScaler, viewport: CanvasViewport) -> CanvasLayout {
     let scale = match scaler.scale_mode {
         CanvasScaleMode::ConstantPixelSize => CanvasScaleSpec::ConstantPixelSize { scale_factor: scaler.scale_factor },
+        CanvasScaleMode::ConstantPhysicalSize => CanvasScaleSpec::ConstantPhysicalSize {
+            fallback_screen_dpi: scaler.fallback_screen_dpi,
+            default_sprite_dpi: scaler.default_sprite_dpi,
+            scale_factor: scaler.scale_factor,
+        },
         CanvasScaleMode::ScaleWithScreenSize => CanvasScaleSpec::ScaleWithScreenSize { reference_resolution: scaler.reference_resolution, match_width_or_height: scaler.match_width_or_height },
         CanvasScaleMode::Expand => CanvasScaleSpec::Expand { reference_resolution: scaler.reference_resolution },
         CanvasScaleMode::Shrink => CanvasScaleSpec::Shrink { reference_resolution: scaler.reference_resolution },

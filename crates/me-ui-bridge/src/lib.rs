@@ -26,10 +26,13 @@ pub use me_ui::safe_area::{SafeAreaInsets, ScreenOrientation};
 pub mod canvas_a11y;
 mod canvas_actions;
 mod canvas_controls;
+mod canvas_dirty;
 mod canvas_font;
 mod canvas_font_vfs;
 mod canvas_content_fit;
 mod canvas_draw;
+mod canvas_progress_bar;
+mod canvas_scroll_inertia;
 mod canvas_image_alpha_hit;
 mod canvas_image_fill;
 mod canvas_inline_sprites;
@@ -92,6 +95,8 @@ mod canvas_controls_tests;
 #[cfg(test)]
 mod canvas_content_fit_tests;
 #[cfg(test)]
+mod canvas_dirty_tests;
+#[cfg(test)]
 mod canvas_font_tests;
 #[cfg(test)]
 mod canvas_focus_tests;
@@ -105,6 +110,9 @@ mod canvas_modes_tests;
 mod canvas_tests;
 
 pub use canvas::{CanvasDiagnostic, CanvasFrame, CanvasHit, CanvasHitDetail, CanvasIssue, CanvasLocalPoint, CanvasNode, CanvasOwner, CanvasRoot, CanvasView, canvas_layout, canvas_layout_for_scaler, first_active_overlay, layout_frame, layout_frame_with_text, rect_spec};
+pub use canvas_dirty::CanvasPerfMetrics;
+pub use canvas_progress_bar::sync_progress_bars;
+pub use canvas_scroll_inertia::{ScrollInertiaState, advance_scroll_inertia, elastic_rubber_band};
 pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresentation, CanvasScreenSpan, ScreenCameraTargets2D};
 mod canvas_drag_drop;
 pub use canvas_drag_drop::{CanvasDragCancel, CanvasDragCapture, CanvasDragCounters, CanvasDragDispatch, CanvasDragEvent, CanvasDragPhase, CanvasDragStatus, CanvasDropOutcome, DropZoneVisualOverride};
@@ -190,6 +198,7 @@ impl Plugin for GameUiBridgePlugin {
         app.world.register_component::<me_scene::RectMask2D>();
         app.world.register_component::<me_scene::ScrollRect>();
         app.world.register_component::<me_scene::UiInputField>();
+        app.world.register_component::<me_scene::UiProgressBar>();
         app.world.init_resource::<CanvasRuntime>();
     }
 }

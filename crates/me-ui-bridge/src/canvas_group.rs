@@ -7,11 +7,11 @@ use me_scene::{CanvasGroup, UiButton, UiInputField, UiScrollbar};
 use me_ui::{EffectiveCanvasGroup, resolve_effective_group};
 use std::collections::HashMap;
 
-pub(crate) fn resolve_groups(world: &World, active_preorder: &[Entity]) -> HashMap<Entity, EffectiveCanvasGroup> {
-    let mut groups = HashMap::new();
-    if world.try_query::<&CanvasGroup>().is_none_or(|mut query| query.iter(world).next().is_none())
-        && world.try_query::<&crate::canvas_virtual_list::VirtualRowInteractable>().is_none_or(|mut query| query.iter(world).next().is_none()) { return groups; }
-    for &entity in active_preorder {
+pub(crate) fn resolve_groups_into(world: &World, canvas_subtree_preorder: &[Entity], groups: &mut HashMap<Entity, EffectiveCanvasGroup>) {
+    groups.clear();
+    if !crate::canvas_dirty::has_component_entities::<CanvasGroup>(world)
+        && !crate::canvas_dirty::has_component_entities::<crate::canvas_virtual_list::VirtualRowInteractable>(world) { return; }
+    for &entity in canvas_subtree_preorder {
         let parent = world.get::<ParentEntity>(entity).and_then(|parent| groups.get(&parent.0)).copied().unwrap_or_default();
         let local = world.get::<CanvasGroup>(entity).copied().map(Into::into);
         let mut effective = resolve_effective_group(parent, local);
@@ -20,7 +20,6 @@ pub(crate) fn resolve_groups(world: &World, active_preorder: &[Entity]) -> HashM
         }
         if effective != EffectiveCanvasGroup::default() { groups.insert(entity, effective); }
     }
-    groups
 }
 
 impl CanvasNode {

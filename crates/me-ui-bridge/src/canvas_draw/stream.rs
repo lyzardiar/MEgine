@@ -72,14 +72,22 @@ impl CanvasRuntime {
         let mut clips = Vec::new();
         let mut soft_chains = HashMap::new();
         // The bar paints its track and handle together at the root. Mask boundaries are emitted separately below.
-        let commands = self.collect_draw_commands(world, resolve_sprite, None, true);
         let mut effects = EffectHost::collect(frame, world);
+        let mut effect_sources = Vec::new();
+        let image_visuals = ImageVisuals::new(self, world);
+        let commands = self.collect_draw_commands(
+            world,
+            resolve_sprite,
+            &image_visuals,
+            (!effects.is_empty()).then_some(&effects),
+            (!effects.is_empty()).then_some(&mut effect_sources),
+            true,
+        );
         let mut glyphs = Vec::new();
         let mut pops = Vec::new();
         frame.fonts.with_draw_text(text_engine, |engine| {
-            if !effects.is_empty() {
-                let sources = self.collect_draw_commands(world, resolve_sprite, Some(&effects), true);
-                self.emit_quads(world, sources, gpu, atlas, engine, &mut glyphs, |command, quad| {
+            if !effect_sources.is_empty() {
+                self.emit_quads(world, effect_sources, gpu, atlas, engine, &mut glyphs, |command, quad| {
                     let image = !matches!(command.primitive, CanvasPrimitive::Text { .. });
                     if (image || command.font_entity() == Some(command.entity))
                         && let Some(effect) = effects.get_mut(&(command.entity, image)) { effect.source(command, quad); }

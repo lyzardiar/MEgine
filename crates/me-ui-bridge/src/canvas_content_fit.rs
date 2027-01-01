@@ -89,8 +89,10 @@ impl CanvasAutoLayout {
                 let node = &mut nodes[index];
                 node.fallback.min[axis] = fallback[0];
                 node.fallback.preferred[axis] = fallback[1];
-                node.item.measure.min[axis] = node.overrides.min[axis].unwrap_or(fallback[0]);
-                node.item.measure.preferred[axis] = node.overrides.preferred[axis].unwrap_or(fallback[1]);
+                // When layout_priority <= 0 without explicit overrides, defer to intrinsic content size.
+                let defer = node.layout_priority <= 0 && node.overrides.min[axis].is_none() && node.overrides.preferred[axis].is_none();
+                node.item.measure.min[axis] = if defer { fallback[0] } else { node.overrides.min[axis].unwrap_or(fallback[0]) };
+                node.item.measure.preferred[axis] = if defer { fallback[1] } else { node.overrides.preferred[axis].unwrap_or(fallback[1]) };
             }
             for index in 0..nodes.len() {
                 arrange_node(&mut nodes, index, axis, *root);
@@ -173,7 +175,7 @@ impl CanvasAutoLayout {
             });
             let overrides = layout_overrides(element, &mut warn);
             let mut node = SolveNode {
-                entity, parent, parent_entity, rect, authored, mode, source, cycles, overrides, parent_group, group,
+                entity, parent, parent_entity, rect, authored, mode, source, cycles, overrides, layout_priority: element.layout_priority, parent_group, group,
                 children: Vec::new(), item: LayoutItem { flexible: overrides.flexible, authored_size: authored, ..Default::default() },
                 fallback: LayoutMeasure::default(), driver: None, slot: None, placed: empty_rect(), local: empty_rect(),
                 height: PreparedHeight::Known(0.0), aspect: None,
@@ -272,6 +274,7 @@ struct SolveNode {
     source: [CanvasLayoutAxisSource; 2],
     cycles: [bool; 2],
     overrides: crate::canvas_layout::LayoutOverrides,
+    layout_priority: i32,
     item: LayoutItem,
     fallback: LayoutMeasure,
     parent_group: Option<me_scene::UiLayoutGroup>,

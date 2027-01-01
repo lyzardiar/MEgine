@@ -399,9 +399,28 @@ pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inpu
 pub(crate) fn parse_canvas_text(text: &UiText) -> Option<ParsedRichText> { parse_canvas_display(text, &text.text) }
 
 pub(crate) fn parse_canvas_display(text: &UiText, display: &str) -> Option<ParsedRichText> {
-    if !text.inline_sprites_enabled { return text.rich_text.then(|| me_ui::parse_rich_text(display)); }
-    let bindings = text.inline_sprite_bindings.iter().take(me_scene::MAX_INLINE_SPRITE_BINDINGS).map(|binding| me_ui::InlineSpriteBinding {
-        key: &binding.key, width_em: binding.width_em, height_em: binding.height_em, alt: &binding.alt,
-    }).collect::<Vec<_>>();
-    Some(if text.rich_text { me_ui::parse_rich_text_with_sprites(display, &bindings) } else { me_ui::parse_inline_sprites(display, &bindings) })
+    let has_spacing = (text.character_spacing.is_finite() && text.character_spacing != 0.0)
+        || (text.word_spacing.is_finite() && text.word_spacing > 0.0)
+        || (text.paragraph_spacing.is_finite() && text.paragraph_spacing > 0.0);
+    let parsed = if !text.inline_sprites_enabled {
+        if text.rich_text {
+            Some(me_ui::parse_rich_text(display))
+        } else if has_spacing {
+            Some(ParsedRichText::plain_for_layout(display.to_owned()))
+        } else {
+            None
+        }
+    } else {
+        let bindings = text.inline_sprite_bindings.iter().take(me_scene::MAX_INLINE_SPRITE_BINDINGS).map(|binding| me_ui::InlineSpriteBinding {
+            key: &binding.key, width_em: binding.width_em, height_em: binding.height_em, alt: &binding.alt,
+        }).collect::<Vec<_>>();
+        Some(if text.rich_text { me_ui::parse_rich_text_with_sprites(display, &bindings) } else { me_ui::parse_inline_sprites(display, &bindings) })
+    };
+    parsed.map(|p| {
+        if has_spacing {
+            p.with_base_spacing(text.character_spacing, text.word_spacing, text.paragraph_spacing)
+        } else {
+            p
+        }
+    })
 }

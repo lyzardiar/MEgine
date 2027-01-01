@@ -364,9 +364,11 @@ fn validate(world: &World, hierarchy: &crate::canvas::CanvasHierarchy, owner: En
 }
 
 fn movement(world: &World, scroll: Entity) -> me_ui::scroll_math::ScrollMovement {
-    if world.get::<ScrollRect>(scroll).is_some_and(|scroll| scroll.movement_type == ScrollMovementType::Unrestricted) {
-        me_ui::scroll_math::ScrollMovement::Unrestricted
-    } else { me_ui::scroll_math::ScrollMovement::Clamped }
+    match world.get::<ScrollRect>(scroll).map(|scroll| scroll.movement_type) {
+        Some(ScrollMovementType::Unrestricted) => me_ui::scroll_math::ScrollMovement::Unrestricted,
+        Some(ScrollMovementType::Elastic) => me_ui::scroll_math::ScrollMovement::Elastic,
+        Some(ScrollMovementType::Clamped) | None => me_ui::scroll_math::ScrollMovement::Clamped,
+    }
 }
 
 fn requested_offset(world: &World, binding: &VirtualListBinding, request: CanvasVirtualListScroll, height: f32, offset: f32) -> Option<f32> {

@@ -30,8 +30,11 @@ impl CanvasScreenCamera {
     pub(crate) fn includes_layer(self, layer: u8) -> bool { self.layer_mask & (1_u32 << layer.min(31)) != 0 }
 }
 
+static NEXT_SCREEN_PLAN_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// The Canvas projection of a shared screen presentation plan, in submission order.
 pub struct CanvasScreenPlan {
+    id: u64,
     target_size: [u32; 2],
     pub(crate) stacked: bool,
     uses_runtime_display: bool,
@@ -41,8 +44,15 @@ pub struct CanvasScreenPlan {
 
 impl CanvasScreenPlan {
     pub(crate) fn new(target_size: [u32; 2], stacked: bool, uses_runtime_display: bool, cameras: impl IntoIterator<Item = CanvasScreenCamera>, presented_auxiliary: impl IntoIterator<Item = Entity>) -> Self {
-        Self { target_size, stacked, uses_runtime_display, cameras: cameras.into_iter().collect(), presented_auxiliary: presented_auxiliary.into_iter().collect() }
+        Self {
+            id: NEXT_SCREEN_PLAN_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            target_size, stacked, uses_runtime_display,
+            cameras: cameras.into_iter().collect(),
+            presented_auxiliary: presented_auxiliary.into_iter().collect(),
+        }
     }
+
+    pub(crate) fn plan_id(&self) -> u64 { self.id }
 
     pub(crate) fn view(&self, id: u64, viewport: CanvasViewport) -> CanvasView {
         let primary = self.cameras.first();

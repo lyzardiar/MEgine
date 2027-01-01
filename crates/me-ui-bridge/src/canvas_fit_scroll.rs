@@ -84,6 +84,7 @@ pub(crate) struct FittedScrolls {
     legacy: HashMap<Entity, LegacyScroll>,
     managed_contents: HashSet<Entity>,
     seen: HashSet<Entity>,
+    revision: u64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -106,25 +107,47 @@ impl FittedScrolls {
         self.entries == other.entries && self.legacy == other.legacy
     }
 
-    pub fn clear(&mut self) { self.entries.clear(); self.legacy.clear(); self.managed_contents.clear(); self.seen.clear(); }
+    pub(crate) fn revision(&self) -> u64 { self.revision }
+
+    pub fn clear(&mut self) {
+        if !self.entries.is_empty() || !self.legacy.is_empty() || !self.managed_contents.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        self.entries.clear(); self.legacy.clear(); self.managed_contents.clear(); self.seen.clear();
+    }
     pub fn begin_frame(&mut self, contents: impl Iterator<Item = Entity>) {
         self.seen.clear();
         self.managed_contents.clear();
         self.managed_contents.extend(contents);
     }
-    pub fn end_frame(&mut self) { self.entries.retain(|owner, _| self.seen.contains(owner)); }
+    pub fn end_frame(&mut self) {
+        let before = self.entries.len();
+        self.entries.retain(|owner, _| self.seen.contains(owner));
+        if self.entries.len() != before { self.revision = self.revision.wrapping_add(1); }
+    }
     pub fn manages(&self, content: Entity) -> bool { self.managed_contents.contains(&content) }
 
-    pub fn update_legacy(&mut self, legacy: HashMap<Entity, LegacyScroll>) { self.legacy = legacy; }
+    pub fn update_legacy(&mut self, legacy: HashMap<Entity, LegacyScroll>) {
+        if self.legacy != legacy {
+            self.revision = self.revision.wrapping_add(1);
+            self.legacy = legacy;
+        }
+    }
     pub fn store_legacy_position(&mut self, owner: Entity, authored: [f32; 2]) {
-        if let Some(state) = self.legacy.get_mut(&owner) { state.authored = authored; }
+        if let Some(state) = self.legacy.get_mut(&owner) && state.authored != authored {
+            state.authored = authored;
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     pub fn get(&self, owner: Entity, viewport: Entity, content: Entity) -> Option<FittedScroll> {
         self.entries.get(&owner).copied().filter(|entry| entry.viewport == viewport && entry.content == content)
     }
 
-    pub fn restore(&mut self, owner: Entity, state: FittedScroll) { self.entries.insert(owner, state); }
+    pub fn restore(&mut self, owner: Entity, state: FittedScroll) {
+        self.entries.insert(owner, state);
+        self.revision = self.revision.wrapping_add(1);
+    }
 
     pub fn place(&mut self, binding: FittedBinding, viewport: CanvasNode, local: CanvasRect, plane_from_content: Mat3, plane_from_parent: Mat3) -> Vec2 {
         self.seen.insert(binding.owner);
@@ -149,7 +172,7 @@ impl FittedScrolls {
             let initial = fit_scroll_offset(None, authored, overflow, false);
             Some(std::array::from_fn(|axis| if entry.authored[axis] == authored[axis] { entry.offset[axis] } else { initial[axis] }))
         });
-        let clamped = binding.scroll.movement_type == ScrollMovementType::Clamped;
+        let clamped = binding.scroll.movement_type != ScrollMovementType::Unrestricted;
         let offset = fit_scroll_offset(previous, authored, overflow, clamped);
         if !offset.into_iter().all(f32::is_finite) { return Vec2::ZERO; }
         let delta = Vec2::new(
@@ -168,6 +191,7 @@ impl FittedScrolls {
         let offset = [state.offset[0] - applied.x, state.offset[1] + applied.y];
         if offset == state.offset || !offset.into_iter().all(f32::is_finite) { return false; }
         state.offset = offset;
+        self.revision = self.revision.wrapping_add(1);
         true
     }
 
@@ -175,10 +199,15 @@ impl FittedScrolls {
         let Some(state) = self.entries.get_mut(&owner) else { return false; };
         if !offset.is_finite() || offset == state.offset[axis] { return false; }
         state.offset[axis] = offset;
+        self.revision = self.revision.wrapping_add(1);
         true
     }
 
-    pub fn remove_fitted(&mut self, owner: Entity) { self.entries.remove(&owner); }
+    pub fn remove_fitted(&mut self, owner: Entity) {
+        if self.entries.remove(&owner).is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
 }
 
 pub(crate) fn transformed_rect(rect: CanvasRect, transform: Mat3) -> Option<CanvasRect> {

@@ -20,7 +20,7 @@ pub(crate) struct ButtonHistory {
 }
 
 pub(crate) fn sync_demo_counters(world: &mut World) {
-    let bindings: Vec<_> = world.query::<&UiButton>().iter(world).filter_map(|button| match &button.on_click {
+    let bindings: Vec<_> = world.query::<&UiButton>().iter(world).flat_map(|button| button.all_click_bindings()).filter_map(|binding| match binding {
         ButtonClickBinding::DemoCounterAndSwapSpriteOrder { counter_text_name, sprite_entity_name, alt_order } => {
             Some((counter_text_name.clone(), sprite_entity_name.clone(), *alt_order))
         }
@@ -40,44 +40,57 @@ impl ButtonHistory {
         self.count = self.count.saturating_add(1);
         let click = CanvasClick { button, count: self.count };
         CanvasA11yCallbackTrace::record(world, button, || CanvasA11yCallbackPayload::Click { count: click.count });
-        let binding = world.get::<UiButton>(button).map(|button| button.on_click.clone()).unwrap_or_default();
+        let bindings: Vec<ButtonClickBinding> = world.get::<UiButton>(button)
+            .map(|button| button.all_click_bindings().cloned().collect())
+            .unwrap_or_default();
         let mut layout_changed = false;
-        match &binding {
-            ButtonClickBinding::None => {}
-            ButtonClickBinding::SetText { target_name, template } => {
-                if let Some(target) = button_target::<UiText>(world, button, target_name) {
-                    let value = template.replace("{clickCount}", &click.count.to_string());
-                    layout_changed = me_scene::localization::set_literal_text(world, target, value);
+        let mut script_callbacks = Vec::new();
+        for binding in &bindings {
+            match binding {
+                ButtonClickBinding::None => {}
+                ButtonClickBinding::SetText { target_name, template } => {
+                    if let Some(target) = button_target::<UiText>(world, button, target_name) {
+                        let value = template.replace("{clickCount}", &click.count.to_string());
+                        layout_changed |= me_scene::localization::set_literal_text(world, target, value);
+                    }
                 }
-            }
-            ButtonClickBinding::SetButtonInteractable { target_name, interactable } => {
-                if let Some(target) = button_target::<UiButton>(world, button, target_name) && let Some(mut target) = world.get_mut::<UiButton>(target) {
-                    layout_changed = target.interactable != *interactable;
-                    target.interactable = *interactable;
+                ButtonClickBinding::SetButtonInteractable { target_name, interactable } => {
+                    if let Some(target) = button_target::<UiButton>(world, button, target_name) && let Some(mut target) = world.get_mut::<UiButton>(target) {
+                        layout_changed |= target.interactable != *interactable;
+                        target.interactable = *interactable;
+                    }
                 }
-            }
-            ButtonClickBinding::ToggleEntityActive { target_name } => {
-                if let Some(target) = button_target::<SceneName>(world, button, target_name) {
-                    let active = world.get::<SceneActive>(target).is_none_or(|active| active.0);
-                    world.entity_mut(target).insert(SceneActive(!active));
-                    if crate::SCRIPT_CALLBACKS { me_script::sync_play_session(world); }
-                    layout_changed = true;
+                ButtonClickBinding::ToggleEntityActive { target_name } => {
+                    if let Some(target) = button_target::<SceneName>(world, button, target_name) {
+                        let active = world.get::<SceneActive>(target).is_none_or(|active| active.0);
+                        world.entity_mut(target).insert(SceneActive(!active));
+                        if crate::SCRIPT_CALLBACKS { me_script::sync_play_session(world); }
+                        layout_changed = true;
+                    }
                 }
+                ButtonClickBinding::DemoCounterAndSwapSpriteOrder { counter_text_name, sprite_entity_name, alt_order } => {
+                    self.swap_demo_sprite(world, counter_text_name, sprite_entity_name, *alt_order);
+                }
+                ButtonClickBinding::SetCanvasGroupState { target_name, alpha, interactable, blocks_raycasts, ignore_parent_groups } => {
+                    layout_changed |= me_scene::apply_canvas_group_overrides(world, target_name, *alpha, *interactable, *blocks_raycasts, *ignore_parent_groups);
+                }
+                ButtonClickBinding::ScriptCallback { fn_name } => script_callbacks.push(fn_name.as_str()),
             }
-            ButtonClickBinding::DemoCounterAndSwapSpriteOrder { counter_text_name, sprite_entity_name, alt_order } => {
-                self.swap_demo_sprite(world, counter_text_name, sprite_entity_name, *alt_order);
-            }
-            ButtonClickBinding::SetCanvasGroupState { target_name, alpha, interactable, blocks_raycasts, ignore_parent_groups } => {
-                layout_changed = me_scene::apply_canvas_group_overrides(world, target_name, *alpha, *interactable, *blocks_raycasts, *ignore_parent_groups);
-            }
-            ButtonClickBinding::ScriptCallback { .. } => {}
         }
         if !crate::SCRIPT_CALLBACKS { return (click, layout_changed); }
-        let callback = match &binding { ButtonClickBinding::ScriptCallback { fn_name } => Some(fn_name.as_str()), _ => None };
         let has_slots = world.get::<ScriptComponents>(button).is_some_and(|scripts| !scripts.slots.is_empty());
-        if callback.is_some() || has_slots {
-            let routed = canvas.zip(callback).is_some_and(|(root, action)| call_canvas_action(world, root, action, button, click.count));
-            if !routed || has_slots { let _ = dispatch_canvas_click(world, button, click.count, if routed { None } else { callback }); }
+        if !script_callbacks.is_empty() {
+            let mut dispatched_slot = false;
+            for callback in script_callbacks {
+                let routed = canvas.is_some_and(|root| call_canvas_action(world, root, callback, button, click.count));
+                if !routed || (has_slots && !dispatched_slot) {
+                    let _ = dispatch_canvas_click(world, button, click.count, if routed { None } else { Some(callback) });
+                    dispatched_slot |= has_slots;
+                }
+                layout_changed = true;
+            }
+        } else if has_slots {
+            let _ = dispatch_canvas_click(world, button, click.count, None);
             layout_changed = true;
         }
         (click, layout_changed)
