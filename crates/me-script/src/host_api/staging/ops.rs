@@ -80,6 +80,41 @@ pub(crate) enum StagedOp {
         entity: Entity,
         impulse: [f32; 3],
     },
+    NetHost {
+        port: u16,
+    },
+    NetConnect {
+        addr: String,
+    },
+    NetDisconnect,
+    NetSendRpc {
+        entity: Entity,
+        method: String,
+        payload: String,
+        target: String,
+    },
+    ClearNetRpcs {
+        entity: Option<Entity>,
+    },
+    NetSetProp {
+        entity: Entity,
+        key: String,
+        value: Option<crate::ScriptNetPropValue>,
+    },
+    NetSubmitInput {
+        move_axis: [f32; 3],
+        look_yaw: f32,
+        buttons: u32,
+    },
+    DlcMountPak {
+        id: String,
+        rel_path: String,
+        expected_blake3: Option<String>,
+        priority: i32,
+    },
+    DlcUnmount {
+        id: String,
+    },
 }
 
 impl StagedOp {
@@ -105,8 +140,17 @@ impl StagedOp {
             | Self::ClearBehaviorActions { entity }
             | Self::SetVehicleInput { entity, .. }
             | Self::SetClothWind { entity, .. }
-            | Self::AddSoftBodyImpulse { entity, .. } => Some(*entity),
-            Self::EmitAiNoise { .. } => None,
+            | Self::AddSoftBodyImpulse { entity, .. }
+            | Self::NetSendRpc { entity, .. }
+            | Self::NetSetProp { entity, .. } => Some(*entity),
+            Self::ClearNetRpcs { entity } => *entity,
+            Self::EmitAiNoise { .. }
+            | Self::NetHost { .. }
+            | Self::NetConnect { .. }
+            | Self::NetDisconnect
+            | Self::NetSubmitInput { .. }
+            | Self::DlcMountPak { .. }
+            | Self::DlcUnmount { .. } => None,
         }
     }
 
@@ -354,6 +398,33 @@ impl StagedOp {
             }
             Self::AddSoftBodyImpulse { entity, impulse } => {
                 let _ = adapter.add_soft_body_impulse(world, entity, impulse);
+            }
+            Self::NetHost { port } => {
+                let _ = adapter.net_host(world, port);
+            }
+            Self::NetConnect { addr } => {
+                let _ = adapter.net_connect(world, &addr);
+            }
+            Self::NetDisconnect => {
+                let _ = adapter.net_disconnect(world);
+            }
+            Self::NetSendRpc { entity, method, payload, target } => {
+                let _ = adapter.net_send_rpc(world, entity, &method, &payload, &target);
+            }
+            Self::ClearNetRpcs { entity } => {
+                let _ = adapter.clear_net_rpcs(world, entity);
+            }
+            Self::NetSetProp { entity, key, value } => {
+                let _ = adapter.net_set_prop(world, entity, &key, value);
+            }
+            Self::NetSubmitInput { move_axis, look_yaw, buttons } => {
+                let _ = adapter.net_submit_input(world, move_axis, look_yaw, buttons);
+            }
+            Self::DlcMountPak { id, rel_path, expected_blake3, priority } => {
+                let _ = adapter.dlc_mount_pak(world, &id, &rel_path, expected_blake3.as_deref(), priority);
+            }
+            Self::DlcUnmount { id } => {
+                let _ = adapter.dlc_unmount(world, &id);
             }
         }
         false

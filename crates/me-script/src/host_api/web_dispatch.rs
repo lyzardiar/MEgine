@@ -305,6 +305,9 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         if crate::wave12_api::handles(&op) {
             return crate::wave12_api::web::dispatch(&op);
         }
+        if crate::wave13_api::handles(&op) {
+            return crate::wave13_api::web::dispatch(&op);
+        }
         if matches!(op.as_str(), "getSiblingIndex" | "setSiblingIndex") {
             let target = parse_entity(&target, None).ok().flatten();
             let position = target.and_then(|target| snapshot.sibling_position(target));

@@ -1063,6 +1063,32 @@ export interface ScriptHostApi {
   setClothWind(target: EntityId | null, wind: ScriptVec3 | { x: number; y: number; z: number }, turbulence?: number): boolean;
   /** Apply an impulse vector to a SoftBody3D entity. */
   addSoftBodyImpulse(target: EntityId | null, impulse: ScriptVec3 | { x: number; y: number; z: number }): boolean;
+  /** Host a multiplayer session on the given UDP/TCP port (0..65535). */
+  netHost(port: number): boolean;
+  /** Connect to a multiplayer host address (e.g. "127.0.0.1:7777"). */
+  netConnect(addr: string): boolean;
+  /** Disconnect from the active multiplayer session. */
+  netDisconnect(): boolean;
+  /** Read the current multiplayer session status snapshot. */
+  netGetStatus(): ScriptNetStatus;
+  /** Send an RPC for a NetworkObject3D entity. Target defaults to "server". */
+  netSendRpc(entity: EntityId | null, method: string, payload: string, target?: ScriptNetRpcTarget): boolean;
+  /** Drain queued incoming RPCs globally or for a single entity. */
+  netDrainRpcs(entity?: EntityId | null): ScriptNetRpc[];
+  /** Stage a replicated property update (or clear with null/undefined) on a NetworkObject3D entity. */
+  netSetProp(entity: EntityId | null, key: string, value: ScriptNetPropValue | null | undefined): boolean;
+  /** Read a replicated property value on a NetworkObject3D entity (includes staged writes). */
+  netGetProp(entity: EntityId | null, key: string): ScriptNetPropValue | null;
+  /** Submit a predicted client input sample. */
+  netSubmitInput(moveVec3: ScriptVec3 | { x: number; y: number; z: number }, lookYaw: number, buttons: number): boolean;
+  /** List currently mounted DLC pak archives. */
+  dlcListMounted(): ScriptDlcMountInfo[];
+  /** Stage mounting a DLC pak archive with optional expected BLAKE3 hex digest and priority. */
+  dlcMountPak(id: string, relPath: string, expectedBlake3?: string | null, priority?: number): boolean;
+  /** Stage unmounting a DLC pak archive by ID. */
+  dlcUnmount(id: string): boolean;
+  /** Read UTF-8 text from a mounted DLC virtual path, or null if absent. */
+  dlcReadText(virtualPath: string): string | null;
   setLightIntensity2D(target: EntityId | null, intensity: number): void;
   setLightOuterRadius2D(target: EntityId | null, radius: number): void;
   setLightShadows2D(target: EntityId | null, enabled: boolean): void;

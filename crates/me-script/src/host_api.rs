@@ -277,6 +277,23 @@ pub trait ScriptHostAdapter {
     fn get_vehicle_telemetry(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptVehicleTelemetry> { None }
     fn set_cloth_wind(&self, _world: &mut World, _entity: Entity, _wind: [f32; 3], _turbulence: Option<f32>) -> Result<bool, String> { Err("UnsupportedHost".into()) }
     fn add_soft_body_impulse(&self, _world: &mut World, _entity: Entity, _impulse: [f32; 3]) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn net_host(&self, _world: &mut World, _port: u16) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn net_connect(&self, _world: &mut World, _addr: &str) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn net_disconnect(&self, _world: &mut World) -> Result<(), String> { Err("UnsupportedHost".into()) }
+    fn net_get_status(&self, _world: &World) -> crate::ScriptNetStatus {
+        crate::ScriptNetStatus { role: "offline".into(), ..Default::default() }
+    }
+    fn net_entity_id(&self, _world: &World, _entity: Entity) -> Option<u64> { None }
+    fn net_send_rpc(&self, _world: &mut World, _entity: Entity, _method: &str, _payload: &str, _target: &str) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn peek_net_rpcs(&self, _world: &World, _entity: Option<Entity>) -> Vec<crate::ScriptNetRpc> { Vec::new() }
+    fn clear_net_rpcs(&self, _world: &mut World, _entity: Option<Entity>) -> Result<(), String> { Err("UnsupportedHost".into()) }
+    fn net_set_prop(&self, _world: &mut World, _entity: Entity, _key: &str, _value: Option<crate::ScriptNetPropValue>) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn net_get_prop(&self, _world: &World, _entity: Entity, _key: &str) -> Option<crate::ScriptNetPropValue> { None }
+    fn net_submit_input(&self, _world: &mut World, _move_axis: [f32; 3], _look_yaw: f32, _buttons: u32) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn dlc_list_mounted(&self, _world: &World) -> Vec<crate::ScriptDlcMountInfo> { Vec::new() }
+    fn dlc_mount_pak(&self, _world: &mut World, _id: &str, _rel_path: &str, _expected_blake3: Option<&str>, _priority: i32) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn dlc_unmount(&self, _world: &mut World, _id: &str) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn dlc_read_text(&self, _world: &World, _virtual_path: &str) -> Option<String> { None }
     /// Advance the frame-local cursor and return newly appended events in dispatch order.
     fn physics_events_3d(&self, _world: &World, _cursor: &mut ScriptPhysicsEventCursor3D) -> Vec<ScriptPhysicsEvent3D> { Vec::new() }
     fn physics_events_2d(&self, world: &World, cursor: &mut crate::ScriptPhysicsEventCursor2D) -> Vec<crate::ScriptPhysicsEvent2D> {

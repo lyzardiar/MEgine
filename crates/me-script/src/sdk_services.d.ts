@@ -77,7 +77,7 @@ export type ScriptRuntimeComponent =
   | "SpotLight" | "Light2D" | "Camera3D" | "PostProcessVolume3D"
   | "RectTransform" | "UiImage" | "UiText" | "UiButton" | "Terrain3D" | "BakedLightmap3D"
   | "BehaviorTreeAgent3D" | "AiPerception3D" | "AiStimulusSource3D" | "Vehicle3D"
-  | "Cloth3D" | "SoftBody3D";
+  | "Cloth3D" | "SoftBody3D" | "NetworkObject3D" | "NetworkTransform3D";
 
 export type ScriptBlackboardValue = boolean | number | string | { x: number; y: number; z: number };
 export interface ScriptPerceivedTarget {
@@ -101,6 +101,27 @@ export interface ScriptVehicleTelemetry {
   speedMps: number;
   groundedWheels: number;
   wheelCount: number;
+}
+export type ScriptNetRpcTarget = "server" | "all" | "owner";
+export type ScriptNetPropValue = boolean | number | string | { x: number; y: number; z: number };
+export interface ScriptNetStatus {
+  role: string;
+  connected: boolean;
+  peerId: number;
+  rttMs: number;
+  serverTick: number;
+  peerCount: number;
+}
+export interface ScriptNetRpc {
+  netId: number;
+  senderPeer: number;
+  method: string;
+  payload: string;
+}
+export interface ScriptDlcMountInfo {
+  id: string;
+  priority: number;
+  entryCount: number;
 }
 
 export type AnimationEventParam = number | boolean | string | undefined;

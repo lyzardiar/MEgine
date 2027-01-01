@@ -501,3 +501,5 @@ mod render_texture;
 pub use render_texture::{RenderTextureIdentifier, RenderTextureResizes, RenderTextureSizes};
 mod wave12_api;
 pub use wave12_api::{ScriptBehaviorAction, ScriptBlackboardValue, ScriptPerceivedTarget, ScriptVehicleInput, ScriptVehicleTelemetry};
+mod wave13_api;
+pub use wave13_api::{ScriptDlcMountInfo, ScriptNetPropValue, ScriptNetRpc, ScriptNetStatus};

@@ -15,7 +15,7 @@ macro_rules! runtime_components {
         pub enum ScriptRuntimeComponent { $($variant,)+ }
 
         impl ScriptRuntimeComponent {
-            pub const ALL: [Self; 26] = [$(Self::$variant,)+];
+            pub const ALL: [Self; 28] = [$(Self::$variant,)+];
 
             pub fn as_str(self) -> &'static str {
                 match self { $(Self::$variant => stringify!($variant),)+ }
@@ -55,6 +55,8 @@ runtime_components!(
     Vehicle3D,
     Cloth3D,
     SoftBody3D,
+    NetworkObject3D,
+    NetworkTransform3D,
 );
 
 pub(super) fn handles(op: &str) -> bool {
@@ -528,7 +530,7 @@ mod tests {
 
     #[test]
     fn controlled_components_round_trip_and_has_component_respects_read_only_and_reload() {
-        assert_eq!(ScriptRuntimeComponent::ALL.len(), 26);
+        assert_eq!(ScriptRuntimeComponent::ALL.len(), 28);
         for &kind in &ScriptRuntimeComponent::ALL {
             assert_eq!(ScriptRuntimeComponent::parse(kind.as_str()), Some(kind));
         }

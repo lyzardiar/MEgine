@@ -117,8 +117,10 @@ impl HostBridge {
             let virtual_list = if op_str.starts_with("virtualList.") { Some(&op_str[12..]) } else { None };
             let nav = virtual_list.is_none() && crate::navigation_api::handles(op_str);
             let wave12 = virtual_list.is_none() && !nav && crate::wave12_api::handles(op_str);
+            let wave13 = virtual_list.is_none() && !nav && !wave12 && crate::wave13_api::handles(op_str);
             let write = if nav { crate::navigation_api::is_write(op_str) }
                 else if wave12 { crate::wave12_api::is_write(op_str) }
+                else if wave13 { crate::wave13_api::is_write(op_str) }
                 else { virtual_list.map_or_else(|| op_str == "ignoreCollision2D" || actions::is_write(op_str) || is_write(op_str, b.0.is_some()), crate::virtual_list_api::quickjs::is_write) };
             if let Some(invocation) = current.borrow_mut().as_mut().filter(|invocation| token == 0 || invocation.token == token)
                 && let Some(access) = &invocation.reload {
@@ -167,6 +169,10 @@ impl HostBridge {
             if wave12 {
                 let args = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
                 return crate::wave12_api::native::dispatch(&ctx, &current, &raycast_scope, token, op_str, args);
+            }
+            if wave13 {
+                let args = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
+                return crate::wave13_api::native::dispatch(&ctx, &current, &raycast_scope, token, op_str, args);
             }
             match op_str {
                 GET_SCROLL | SET_SCROLL => {
