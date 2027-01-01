@@ -182,6 +182,9 @@ fn gpu_draw_object_layout_matches_forward_and_shadow_shaders() {
         ("lod_fade", std::mem::offset_of!(GpuDrawObject, lod_fade)),
         ("wind_sway", std::mem::offset_of!(GpuDrawObject, wind_sway)),
         ("morph_info", std::mem::offset_of!(GpuDrawObject, morph_info)),
+        ("lightmap_uv_st", std::mem::offset_of!(GpuDrawObject, lightmap_uv_st)),
+        ("lightmap_params", std::mem::offset_of!(GpuDrawObject, lightmap_params)),
+        ("custom_params", std::mem::offset_of!(GpuDrawObject, custom_params)),
     ];
     let shadow_fields = [
         ("wind_params", std::mem::offset_of!(ShadowPassUniform, wind_params)),

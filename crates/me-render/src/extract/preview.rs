@@ -3,10 +3,124 @@ use super::*;
 const EYE_HEIGHT: f32 = 0.16;
 const ORBIT_DISTANCE: f32 = 2.25;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PreviewLightPreset {
+    #[default]
+    Studio,
+    Outdoor,
+    RimDark,
+    Neutral,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialPreviewOptions {
+    pub mesh_id: u32,
+    pub light_preset: PreviewLightPreset,
+    pub light_yaw: f32,
+    pub light_pitch: f32,
+    pub debug_mode: DebugViewMode,
+    pub ibl_intensity: f32,
+}
+
+impl Default for MaterialPreviewOptions {
+    fn default() -> Self {
+        Self {
+            mesh_id: 1,
+            light_preset: PreviewLightPreset::Studio,
+            light_yaw: 0.0,
+            light_pitch: 0.0,
+            debug_mode: DebugViewMode::Lit,
+            ibl_intensity: 0.85,
+        }
+    }
+}
+
 impl ExtractedScene {
     /// Standalone 3D PBR Material Preview Sphere scene for the Inspector `Preview` viewport.
     pub fn material_preview(mr: Option<MeshRenderer>, aspect: f32) -> Self {
         Self::interactive_preview(1, mr, 0.0, 0.18, 1.0, 0.5, Vec3::ZERO, DebugViewMode::Lit, aspect)
+    }
+
+    /// Configurable material preview scene supporting geometry selection, lighting presets,
+    /// light rig rotation, and PBR channel debug views.
+    pub fn material_preview_with_options(
+        mr: Option<MeshRenderer>,
+        options: MaterialPreviewOptions,
+        aspect: f32,
+    ) -> Self {
+        let mut scene = Self::interactive_preview(
+            options.mesh_id,
+            mr,
+            0.0,
+            0.18,
+            1.0,
+            0.5,
+            Vec3::ZERO,
+            options.debug_mode,
+            aspect,
+        );
+        let rot = Mat4::from_rotation_y(options.light_yaw) * Mat4::from_rotation_x(options.light_pitch);
+        let (clear, ibl, dir_dir, dir_col, dir_int, points) = match options.light_preset {
+            PreviewLightPreset::Studio => (
+                [49.0 / 255.0, 49.0 / 255.0, 49.0 / 255.0, 1.0],
+                options.ibl_intensity,
+                Vec3::new(-0.55, -0.72, -0.42).normalize(),
+                Vec3::new(1.0, 0.97, 0.92),
+                3.4,
+                vec![
+                    ExtractedPointLight { position: Vec3::new(-2.2, 1.2, 1.8), range: 10.0, color: Vec3::new(0.45, 0.68, 1.0), intensity: 5.5 },
+                    ExtractedPointLight { position: Vec3::new(2.0, -0.8, 1.5), range: 10.0, color: Vec3::new(1.0, 0.72, 0.52), intensity: 4.2 },
+                ],
+            ),
+            PreviewLightPreset::Outdoor => (
+                [0.42, 0.58, 0.78, 1.0],
+                options.ibl_intensity.max(1.0),
+                Vec3::new(-0.38, -0.86, -0.34).normalize(),
+                Vec3::new(1.0, 0.96, 0.88),
+                4.8,
+                vec![
+                    ExtractedPointLight { position: Vec3::new(0.0, 4.0, 1.2), range: 12.0, color: Vec3::new(0.62, 0.78, 1.0), intensity: 3.5 },
+                    ExtractedPointLight { position: Vec3::new(0.0, -2.5, 0.8), range: 10.0, color: Vec3::new(0.55, 0.48, 0.38), intensity: 2.2 },
+                ],
+            ),
+            PreviewLightPreset::RimDark => (
+                [0.05, 0.055, 0.07, 1.0],
+                (options.ibl_intensity * 0.25).min(0.25),
+                Vec3::new(0.35, -0.25, 0.90).normalize(),
+                Vec3::new(0.85, 0.92, 1.0),
+                4.5,
+                vec![
+                    ExtractedPointLight { position: Vec3::new(-2.4, 1.4, -1.6), range: 10.0, color: Vec3::new(0.35, 0.65, 1.0), intensity: 8.0 },
+                    ExtractedPointLight { position: Vec3::new(1.8, 0.4, 2.0), range: 8.0, color: Vec3::new(1.0, 0.65, 0.40), intensity: 1.8 },
+                ],
+            ),
+            PreviewLightPreset::Neutral => (
+                [0.24, 0.24, 0.24, 1.0],
+                options.ibl_intensity,
+                Vec3::new(-0.45, -0.65, -0.60).normalize(),
+                Vec3::ONE,
+                2.8,
+                vec![
+                    ExtractedPointLight { position: Vec3::new(-2.2, 0.8, 2.0), range: 10.0, color: Vec3::ONE, intensity: 3.0 },
+                    ExtractedPointLight { position: Vec3::new(2.2, 0.8, 2.0), range: 10.0, color: Vec3::ONE, intensity: 3.0 },
+                ],
+            ),
+        };
+        scene.camera.clear_color = clear;
+        scene.env.ibl_intensity = ibl;
+        scene.dir_light = Some(ExtractedDirLight {
+            source: None,
+            cast_shadows: true,
+            direction: rot.transform_vector3(dir_dir).normalize_or_zero(),
+            color: dir_col,
+            intensity: dir_int,
+            ..Default::default()
+        });
+        scene.point_lights = points
+            .into_iter()
+            .map(|p| ExtractedPointLight { position: rot.transform_point3(p.position), ..p })
+            .collect();
+        scene
     }
 
     /// Fit the centered mesh to this viewport at the reset zoom. A cylinder enclosing
@@ -149,6 +263,7 @@ impl ExtractedScene {
             preview_model_sections: None,
             #[cfg(feature = "surface-shader")]
             surface_shaders: None,
+            property_blocks: HashMap::new(),
             surface_time: 0.0,
             lod_groups: Default::default(),
             draws: vec![ExtractedMeshDraw {
@@ -186,6 +301,7 @@ impl ExtractedScene {
                 subsurface_color: [0.0; 4],
                 subsurface_params: [0.0; 4],
                 morph_weights: Vec::new(),
+                custom_params: [[0.0; 4]; 4],
             }],
         }
     }

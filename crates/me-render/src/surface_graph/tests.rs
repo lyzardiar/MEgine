@@ -46,7 +46,7 @@ fn surface_graph_binds_material_slots_and_time_on_both_forward_backends() {
         assert_eq!(runtime.matches(&sample).count(), 1);
         assert!(runtime.lines().any(|line| line.contains(&sample) && line.contains(&format!("me_obj.{layer}"))));
     }
-    assert!(runtime.contains("SurfaceChannels(me_base, true, me_metallic, me_roughness, me_normal, me_emission, me_occlusion, -1.0, -1.0, -2.0, -1.0)"));
+    assert!(runtime.contains("SurfaceChannels(me_base, true, me_metallic, me_roughness, me_normal, me_emission, me_occlusion, -1.0, -1.0, -2.0, -1.0, -1.0, -1.0, false, -20.0, vec3<f32>(-1.0))"));
     let preview = forward_hook(graph, true);
     assert!(!preview.contains("textureSampleGrad"));
     assert!(preview.contains("globals.surface_time"));
@@ -65,7 +65,7 @@ fn surface_graph_constant_outputs_inherit_defaults_and_reject_manual_lookalikes(
     let compiled = compile_graph(&graph).unwrap();
     let program = &compiled.program;
     let hook = forward_hook(program.graph().unwrap(), false);
-    assert!(hook.contains("SurfaceChannels(me_base, true, -1.0, me_roughness, vec3<f32>(-1.0), vec3<f32>(-1.0), -1.0, -1.0, -1.0, -2.0, -1.0)"));
+    assert!(hook.contains("SurfaceChannels(me_base, true, -1.0, me_roughness, vec3<f32>(-1.0), vec3<f32>(-1.0), -1.0, -1.0, -1.0, -2.0, -1.0, -1.0, -1.0, false, -20.0, vec3<f32>(-1.0))"));
     validate(&pbr_forward_with_surface(wgpu::Backend::Gl, program, false));
     let manual = Program::compile(compiled.source.split_once('\n').unwrap().1).unwrap();
     assert_ne!(program.key(), manual.key());
@@ -159,7 +159,7 @@ fn material_graph_fresnel_uses_preview_reference_and_forward_view_angle() {
         for preview in [true, false] {
             let source = pbr_forward_with_surface(backend, program, preview);
             assert!(source.contains("let me_normal_dot_view = normal_dot_view;"));
-            assert!(source.contains("me_surface_graph(in.uv, obj, dot(graph_normal, v))"));
+            assert!(source.contains("me_surface_graph(in.uv, obj, dot(graph_normal, v), in.world_pos, graph_normal, v, screen_pos, front_facing)"));
             assert!(source.contains(power));
             validate(&source);
         }
@@ -277,5 +277,85 @@ fn surface_graph_nested_subgraph_with_time_sample_and_fresnel_validates_on_both_
         for preview in [true, false] {
             validate(&pbr_forward_with_surface(backend, &program, preview));
         }
+    }
+}
+
+#[test]
+fn surface_graph_v4_unlit_alpha_clip_vertex_offset_and_properties_validate() {
+    use me_asset::surface_shader::{GraphProperty, GraphPropertyKind};
+
+    let prop = |name: &str, kind| GraphProperty {
+        name: name.into(),
+        display_name: name.into(),
+        group: String::new(),
+        tooltip: String::new(),
+        exposed: true,
+        kind,
+    };
+
+    // Unlit with Alpha & AlphaClip + Property
+    let unlit_graph = Graph {
+        nodes: vec![
+            node(1, Kind::Property("Tint".into()), 0, 0),
+            node(2, Kind::Property("Opacity".into()), 0, 80),
+            node(3, Kind::Float(0.4), 0, 160),
+            node(4, Kind::Unlit, 240, 60),
+        ],
+        links: vec![link(1, 4, 0), link(2, 4, 1), link(3, 4, 2)],
+        properties: vec![
+            prop("Tint", GraphPropertyKind::Vec3([0.2, 0.8, 0.5])),
+            prop("Opacity", GraphPropertyKind::Float(0.75)),
+        ],
+        ..Default::default()
+    };
+    let unlit = compile_graph(&unlit_graph).unwrap().program;
+    let unlit_hook = forward_hook(unlit.graph().unwrap(), false);
+    assert!(unlit_hook.contains("true, -20.0, vec3<f32>(-1.0)"));
+    assert!(unlit_hook.contains("me_alpha"));
+    assert!(unlit_hook.contains("me_alpha_clip"));
+    assert!(unlit_hook.contains("custom_params"));
+    for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
+        validate(&pbr_forward_with_surface(backend, &unlit, false));
+    }
+
+    // PBR with Vertex Offset, Alpha, AlphaClip, AnisotropyRotation, SubsurfaceColor, WorldPos, ScreenPos, Facing
+    let pbr_graph = Graph {
+        nodes: vec![
+            node(1, Kind::Property("Base".into()), 0, 0),
+            node(2, Kind::Property("Amp".into()), 0, 80),
+            node(3, Kind::SinTime, 0, 160),
+            node(4, Kind::Multiply, 160, 120),
+            node(5, Kind::Float(0.0), 160, 200),
+            node(6, Kind::Rgb, 320, 140),
+            node(7, Kind::Float(0.8), 160, 260),
+            node(8, Kind::Float(0.3), 160, 320),
+            node(9, Kind::Float(0.6), 160, 380),
+            node(10, Kind::Color([0.9, 0.3, 0.2]), 160, 440),
+            node(11, Kind::Pbr, 520, 160),
+        ],
+        links: vec![
+            link(1, 11, 0),
+            link(7, 11, 10), // Alpha
+            link(8, 11, 11), // Alpha Clip
+            link(9, 11, 13), // Anisotropy Rotation
+            link(2, 4, 0), link(3, 4, 1),
+            link(5, 6, 0), link(4, 6, 1), link(5, 6, 2),
+            link(6, 11, 14), // Vertex Offset
+            link(10, 11, 15), // Subsurface Color
+        ],
+        properties: vec![
+            prop("Base", GraphPropertyKind::Vec3([0.4, 0.5, 0.9])),
+            prop("Amp", GraphPropertyKind::Float(0.1)),
+        ],
+        ..Default::default()
+    };
+    let pbr = compile_graph(&pbr_graph).unwrap().program;
+    assert!(pbr.graph().unwrap().uses_vertex_offset());
+    let pbr_hook = forward_hook(pbr.graph().unwrap(), false);
+    assert!(pbr_hook.contains("me_vertex_offset"));
+    assert!(pbr_hook.contains("me_anisotropy_rotation"));
+    assert!(pbr_hook.contains("me_subsurface_color"));
+    for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
+        validate(&pbr_forward_with_surface(backend, &pbr, false));
     }
 }

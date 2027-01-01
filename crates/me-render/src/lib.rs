@@ -6,6 +6,8 @@ mod camera_follow;
 mod camera_follow_data;
 mod camera_stack_2d;
 pub mod extract;
+mod material_property_block;
+pub use material_property_block::{IntoMaterialPropertyId, MaterialPropertyBlock, MAX_MATERIAL_CUSTOM_FLOATS};
 #[cfg(feature = "assets")]
 pub mod render_texture;
 #[cfg(feature = "assets")]
@@ -155,8 +157,8 @@ pub use camera_follow_data::{CameraFollow2D, CameraFollow2DData, CameraFollowBou
 pub use camera_stack_2d::*;
 pub use extract::{
     display_transform, extract_scene_system, AuthoritativeScene, Camera3D, CameraClearFlags, CameraProjection, DebugViewMode, DirectionalLight, ExtractedCamera,
-    ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MeshRenderer,
-    PointLight, RenderTargetLayers3D, SceneEnvironment, ShadowCastingMode,
+    ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, ExtractedScene, MaterialPreviewOptions, MeshRenderer,
+    PointLight, PreviewLightPreset, RenderTargetLayers3D, SceneEnvironment, ShadowCastingMode,
 };
 pub use frame_2d::{CanvasDraw, CanvasOverlay, Frame2dStats, FrameTarget, GeometryFrameStats, World2dDraw};
 pub use frame_camera::FrameCamera;

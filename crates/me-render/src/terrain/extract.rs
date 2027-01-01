@@ -68,6 +68,7 @@ pub(crate) fn extract_terrains(
                     #[cfg(all(feature = "anim", feature = "assets"))]
                     skin: None,
                     morph_weights: Vec::new(),
+                    custom_params: [[0.0; 4]; 4],
                 };
                 if let Some(scene) = authority.as_mut() {
                     scene.draws.push(crate::ExtractedMeshDraw { model: auth_mat * local, ..draw.clone() });

@@ -606,7 +606,18 @@ impl SceneRenderer {
         #[cfg(all(feature = "anim", feature = "assets"))]
         self.skin_palette.upload(&self.gpu);
         if !gpu_objs.is_empty() {
-            self.gpu.queue.write_buffer(&pipelines.objects_buf, 0, bytemuck::cast_slice(&gpu_objs));
+            let raw: &[u64] = bytemuck::cast_slice(&gpu_objs);
+            let mut h0: u64 = 0xcbf2_9ce4_8422_2325;
+            let mut h1: u64 = 0x9e37_79b9_7f4a_7c15;
+            for &word in raw {
+                h0 = (h0 ^ word).wrapping_mul(0x0000_0100_0000_01b3);
+                h1 = (h1.rotate_left(13) ^ word).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            }
+            let sig = (pipelines.objects_buf_id, gpu_objs.len(), [h0, h1]);
+            if self.last_objects_upload != Some(sig) {
+                self.gpu.queue.write_buffer(&pipelines.objects_buf, 0, bytemuck::cast_slice(&gpu_objs));
+                self.last_objects_upload = Some(sig);
+            }
         }
 
         if !gpu_lights.is_empty() {

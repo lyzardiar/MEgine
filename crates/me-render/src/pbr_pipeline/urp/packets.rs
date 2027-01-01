@@ -58,6 +58,122 @@ fn cpu_shadow_layers_filter_cascades_and_local_faces() {
     assert_eq!(shadow_views_for_layer(1 << 6, 1, local), 0);
 }
 
+pub(super) fn sort_opaque_packets(
+    packets: &mut Vec<DrawPacket>,
+    gpu_objs: &mut Vec<GpuDrawObject>,
+    render_queues: &[i32],
+    hiz_deferred: &mut Vec<Option<([f32; 3], [f32; 3], MeshAllocation)>>,
+) {
+    let len = packets.len();
+    let mut order: Vec<usize> = (0..len).collect();
+    order.sort_by_key(|&idx| {
+        let pkt = &packets[idx];
+        let opaque_batchable = pkt.instanceable && pkt.color_visible && pkt.cast_shadows != 3 && !pkt.transparent;
+        let group = u8::from(!opaque_batchable);
+        let qdepth = if pkt.sort_depth.is_finite() {
+            (pkt.sort_depth.max(0.0) * 2.0).min(u32::MAX as f32) as u32
+        } else {
+            u32::MAX
+        };
+        if group == 0 {
+            (0u8, render_queues[idx], pkt.surface_pipeline, pkt.mesh_id, pkt.double_sided, pkt.alpha_cutout, pkt.dither_fade, qdepth, pkt.obj_idx)
+        } else {
+            (1u8, 0, None, 0, false, false, false, 0, pkt.obj_idx)
+        }
+    });
+    let mut sorted_packets = Vec::with_capacity(len);
+    let mut sorted_objs = Vec::with_capacity(len);
+    let reorder_hiz = hiz_deferred.len() == len;
+    let mut sorted_hiz = if reorder_hiz { Vec::with_capacity(len) } else { Vec::new() };
+    for (new_idx, old_idx) in order.into_iter().enumerate() {
+        let mut pkt = packets[old_idx];
+        let obj = gpu_objs[pkt.obj_idx as usize];
+        pkt.obj_idx = new_idx as u32;
+        sorted_packets.push(pkt);
+        sorted_objs.push(obj);
+        if reorder_hiz {
+            sorted_hiz.push(hiz_deferred[old_idx]);
+        }
+    }
+    *packets = sorted_packets;
+    *gpu_objs = sorted_objs;
+    if reorder_hiz {
+        *hiz_deferred = sorted_hiz;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytemuck::Zeroable;
+
+    #[test]
+    fn opaque_bucket_sort_compresses_2000_interleaved_draws_into_8_runs() {
+        let mesh_alloc = MeshAllocation { vertex_offset_bytes: 0, vertex_count: 3, index_offset_bytes: 0, index_count: 3 };
+        let count = 2000usize;
+        let mut packets = Vec::with_capacity(count);
+        let mut gpu_objs = Vec::with_capacity(count);
+        let mut queues = Vec::with_capacity(count);
+        let mut hiz = Vec::with_capacity(count);
+        for i in 0..count {
+            let mesh_id = (i % 8) as u32;
+            let mut obj = GpuDrawObject::zeroed();
+            obj.base_color = [i as f32, mesh_id as f32, 0.0, 1.0];
+            gpu_objs.push(obj);
+            queues.push(2000);
+            hiz.push(Some(([i as f32, 0.0, 0.0], [i as f32 + 1.0, 1.0, 1.0], mesh_alloc)));
+            packets.push(DrawPacket {
+                obj_idx: i as u32,
+                entity: me_ecs::Entity::PLACEHOLDER,
+                mesh_id,
+                surface_pipeline: None,
+                texture_layers: [0; 4],
+                mesh: mesh_alloc,
+                wire: mesh_alloc,
+                skin_mesh: None,
+                uv2_mesh: None,
+                skin_info: [0; 4],
+                morphed: false,
+                cast_shadows: 1,
+                shadow_mask: 0,
+                double_sided: false,
+                alpha_cutout: false,
+                dither_fade: false,
+                transparent: false,
+                instanceable: true,
+                color_visible: true,
+                lod_source: None,
+                hiz_arg_index: None,
+                sort_depth: ((count - i) as f32) * 0.1,
+                #[cfg(feature = "editor-gizmos")]
+                geometry_source: None,
+            });
+        }
+        let before_runs = crate::passes::mesh_runs(&packets, false, |p| crate::passes::opaque_forward_key(p, false)).count();
+        assert_eq!(before_runs, 2000);
+
+        sort_opaque_packets(&mut packets, &mut gpu_objs, &queues, &mut hiz);
+
+        let runs: Vec<_> = crate::passes::mesh_runs(&packets, false, |p| crate::passes::opaque_forward_key(p, false)).collect();
+        assert_eq!(runs.len(), 8, "expected 250x batch compression from 2000 to 8 runs");
+        for (first, inst_count, _) in &runs {
+            assert_eq!(*inst_count, 250);
+            for offset in 0..*inst_count {
+                let idx = (first.obj_idx + offset) as usize;
+                assert_eq!(packets[idx].obj_idx, idx as u32);
+                assert_eq!(packets[idx].mesh_id, first.mesh_id);
+                assert_eq!(gpu_objs[idx].base_color[1], first.mesh_id as f32);
+                let orig_i = gpu_objs[idx].base_color[0] as f32;
+                assert_eq!(hiz[idx].unwrap().0[0], orig_i);
+            }
+        }
+        // Verify front-to-back quantized ordering within mesh bucket 0.
+        for pair in packets[..250].windows(2) {
+            assert!((pair[0].sort_depth * 2.0) as u32 <= (pair[1].sort_depth * 2.0) as u32);
+        }
+    }
+}
+
 impl SceneRenderer {
     pub(super) fn prepare_urp_packets(&mut self, params: UrpPacketParams<'_>) -> Option<PreparedUrpPackets> {
         let UrpPacketParams {
@@ -101,6 +217,12 @@ impl SceneRenderer {
         let mut packets = std::mem::take(&mut self.scratch_packets);
         packets.clear();
         packets.reserve(draw_count);
+        let mut render_queues: Vec<i32> = Vec::with_capacity(draw_count);
+        let mut hiz_deferred: Vec<Option<([f32; 3], [f32; 3], MeshAllocation)>> = if hiz_eligible {
+            Vec::with_capacity(draw_count)
+        } else {
+            Vec::new()
+        };
         let mesh_slots = plan.map_or(&self.meshes[..], |plan| &self.meshes[..plan.resources.mesh_slots]);
         #[cfg(all(feature = "anim", feature = "assets"))]
         self.skin_palette.begin_view();
@@ -166,17 +288,20 @@ impl SceneRenderer {
             let sections = std::iter::once(());
             for _section in sections {
                 #[cfg(feature = "assets")]
-                let (d, (mesh, wire)) = _section.map_or_else(|| (d.clone(), (mesh, wire)), |section| (section.draw(d.clone()), section.meshes(mesh, wire)));
+                let (d, (mesh, wire)): (std::borrow::Cow<'_, crate::extract::ExtractedMeshDraw>, _) = _section
+                    .map_or_else(|| (std::borrow::Cow::Borrowed(d), (mesh, wire)), |section| (std::borrow::Cow::Owned(section.draw(d.clone())), section.meshes(mesh, wire)));
                 #[cfg(feature = "surface-shader")]
-                let surface_state = surface_view.as_ref()
-                    .and_then(|view| view.render_state(d.entity))
+                let surface_program = surface_view.as_ref().and_then(|view| view.program(d.entity));
+                #[cfg(feature = "surface-shader")]
+                let surface_state = surface_program
+                    .map(|program| program.render_state())
                     .filter(|state| !state.is_default());
                 #[cfg(feature = "surface-shader")]
                 let (mut render_flags, mut tex_extra) = (d.render_flags, d.tex_extra);
                 #[cfg(not(feature = "surface-shader"))]
                 let (render_flags, tex_extra) = (d.render_flags, d.tex_extra);
                 #[cfg(feature = "surface-shader")]
-                if let Some(state) = surface_state {
+                if let Some(ref state) = surface_state {
                     let is_transparent = state.blend != me_asset::surface_shader::BlendMode::Opaque;
                     render_flags[3] = if is_transparent { 1.0 } else { 0.0 };
                     tex_extra[3] = if state.cull == me_asset::surface_shader::CullMode::None { 1.0 } else { 0.0 };
@@ -185,6 +310,25 @@ impl SceneRenderer {
                 let transparent = render_flags[3] > 0.5;
                 let double_sided = tex_extra[3] > 0.5;
                 let alpha_cutout = tex_extra[2] > 0.001;
+                #[cfg(feature = "surface-shader")]
+                let graph_alpha_clip = surface_program
+                    .and_then(|program| program.graph())
+                    .is_some_and(|graph| graph.has_alpha_clip());
+                #[cfg(feature = "surface-shader")]
+                let graph_vertex_offset = surface_program
+                    .and_then(|program| program.graph())
+                    .is_some_and(|graph| graph.uses_vertex_offset());
+                #[cfg(not(feature = "surface-shader"))]
+                let graph_vertex_offset = false;
+                #[cfg(feature = "surface-shader")]
+                let render_queue = surface_state
+                    .as_ref()
+                    .map_or_else(
+                        || if alpha_cutout { me_asset::surface_shader::QUEUE_ALPHA_TEST } else { me_asset::surface_shader::QUEUE_GEOMETRY },
+                        |state| state.render_queue,
+                    );
+                #[cfg(not(feature = "surface-shader"))]
+                let render_queue = if alpha_cutout { 2450 } else { 2000 };
                 let shadow_mask = if cast_shadows == 0 || transparent || shadow_views == 0 { 0 } else { *caster_mask.get_or_insert_with(|| {
                     // Only the resolved GPU pose can bound a caster. Draw-by-draw captures retain all skin submissions.
                     #[cfg(all(feature = "anim", feature = "assets"))]
@@ -221,6 +365,21 @@ impl SceneRenderer {
                     .map_or(([1.0, 1.0, 0.0, 0.0], [0.0; 4]), |lm| {
                         (lm.gpu_uv_st(), lm.gpu_params(self.lightmap_bank.slice_count()))
                     });
+                #[cfg(feature = "surface-shader")]
+                let custom_params = {
+                    let defaults = surface_program
+                        .map_or(d.custom_params, |program| program.default_custom_params());
+                    if let Some(mpb) = scene.property_blocks.get(&d.entity) {
+                        mpb.pack_custom_params(defaults, surface_program.and_then(|program| program.property_layout()))
+                    } else {
+                        defaults
+                    }
+                };
+                #[cfg(not(feature = "surface-shader"))]
+                let custom_params = scene
+                    .property_blocks
+                    .get(&d.entity)
+                    .map_or(d.custom_params, |mpb| mpb.pack_custom_params(d.custom_params));
                 gpu_objs.push(GpuDrawObject {
                     model: d.model.to_cols_array_2d(),
                     base_color: d.base_color,
@@ -238,6 +397,7 @@ impl SceneRenderer {
                     morph_info,
                     lightmap_uv_st,
                     lightmap_params,
+                    custom_params,
                 });
                 #[cfg(feature = "editor-gizmos")]
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
@@ -259,6 +419,26 @@ impl SceneRenderer {
                 });
                 #[cfg(not(feature = "editor-gizmos"))]
                 let _ = geometry_evidence;
+                let hiz_cand = if hiz_eligible
+                    && color_visible
+                    && cast_shadows != 3
+                    && !transparent
+                    && !animated
+                    && !graph_vertex_offset
+                    && !dither_fade
+                    && uv2_mesh.is_none()
+                    && (d.dynamic_occlusion || d.static_occlusion)
+                    && let Some(b) = bounds
+                {
+                    let (lo, hi) = b.world_aabb();
+                    Some((lo, hi, mesh))
+                } else {
+                    None
+                };
+                if hiz_eligible {
+                    hiz_deferred.push(hiz_cand);
+                }
+                render_queues.push(render_queue);
                 packets.push(DrawPacket {
                     obj_idx,
                     entity: d.entity,
@@ -273,7 +453,7 @@ impl SceneRenderer {
                                 } else if dither_fade && !alpha_cutout {
                                     ForwardMode::dithered(double_sided)
                                 } else {
-                                    ForwardMode::opaque(double_sided, msaa_4x && alpha_cutout)
+                                    ForwardMode::opaque(double_sided, msaa_4x && (alpha_cutout || graph_alpha_clip))
                                 };
                                 let multisampled = if transparent { transparent_msaa } else { msaa_4x };
                                 view.packet(&self.gpu, &pipelines.forward, d.entity, (multisampled, mode, skin_mesh.is_some(), decal_receivers && !transparent))
@@ -309,26 +489,24 @@ impl SceneRenderer {
                     },
                     color_visible,
                     lod_source: lod.map(|(source, _)| source),
-                    hiz_arg_index: if hiz_eligible
-                        && color_visible
-                        && cast_shadows != 3
-                        && !transparent
-                        && !animated
-                        && !dither_fade
-                        && uv2_mesh.is_none()
-                        && (d.dynamic_occlusion || d.static_occlusion)
-                        && let Some(b) = bounds
-                        && let Some(args) = crate::passes::prefix_indirect_args(&self.mega_buffer, mesh, false, obj_idx, 1)
-                    {
-                        let (lo, hi) = b.world_aabb();
-                        Some(self.hiz_cull.push_candidate(lo, hi, args))
-                    } else {
-                        None
-                    },
+                    hiz_arg_index: None,
                     sort_depth: -(camera_view * d.model.w_axis).z,
                     #[cfg(feature = "editor-gizmos")]
                     geometry_source,
                 });
+            }
+        }
+        let wireframe_debug = matches!(scene.debug_mode, crate::DebugViewMode::Wireframe | crate::DebugViewMode::ShadedWireframe);
+        if !individual_draws && !wireframe_debug && packets.len() > 1 {
+            sort_opaque_packets(&mut packets, &mut gpu_objs, &render_queues, &mut hiz_deferred);
+        }
+        if hiz_eligible {
+            for (pkt, cand) in packets.iter_mut().zip(hiz_deferred.iter().copied()) {
+                if let Some((lo, hi, mesh)) = cand
+                    && let Some(args) = crate::passes::prefix_indirect_args(&self.mega_buffer, mesh, false, pkt.obj_idx, 1)
+                {
+                    pkt.hiz_arg_index = Some(self.hiz_cull.push_candidate(lo, hi, args));
+                }
             }
         }
         let mut dynamic_mesh_obj_indices = Vec::with_capacity(scene.dynamic_meshes.len());

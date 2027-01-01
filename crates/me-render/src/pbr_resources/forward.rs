@@ -39,16 +39,20 @@ impl ForwardMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ForwardStateOverride {
     pub(crate) blend: Option<Option<wgpu::BlendState>>,
     pub(crate) cull: Option<Option<wgpu::Face>>,
     pub(crate) depth_write: Option<bool>,
+    pub(crate) depth_compare: Option<wgpu::CompareFunction>,
+    pub(crate) color_write_mask: Option<wgpu::ColorWrites>,
+    pub(crate) depth_bias: Option<wgpu::DepthBiasState>,
 }
 
 pub(crate) struct ForwardPipelines {
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
+    pipeline_cache: Option<wgpu::PipelineCache>,
     variants: [[[OnceLock<DebugPipeline>; 2]; 8]; 2],
     receiver_variants: [[[OnceLock<DebugPipeline>; 2]; 8]; 2],
     lightmapped_variants: [[[OnceLock<DebugPipeline>; 8]; 2]; 2],
@@ -75,8 +79,18 @@ impl ForwardPipelines {
             bind_group_layouts: &[Some(bgl)],
             immediate_size: 0,
         });
+        let pipeline_cache = gpu.device.features().contains(wgpu::Features::PIPELINE_CACHE).then(|| {
+            // SAFETY: Creating an empty cache with `data: None` passes no untrusted bytes.
+            unsafe {
+                gpu.device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                    label: Some("me-render-forward-pipeline-cache"),
+                    data: None,
+                    fallback: true,
+                })
+            }
+        });
         Self {
-            shader, layout, variants: Default::default(), receiver_variants: Default::default(),
+            shader, layout, pipeline_cache, variants: Default::default(), receiver_variants: Default::default(),
             lightmapped_variants: Default::default(),
             wboit_variants: Default::default(),
             #[cfg(feature = "surface-shader")]
@@ -132,7 +146,7 @@ impl ForwardPipelines {
             }),
             multisample: wgpu::MultisampleState { count: if msaa { 4 } else { 1 }, ..Default::default() },
             fragment: Some(wgpu::FragmentState { module: &self.shader, entry_point: Some(fragment), compilation_options: Default::default(), targets: &targets }),
-            multiview_mask: None, cache: None,
+            multiview_mask: None, cache: self.pipeline_cache.as_ref(),
         })
     }
 
@@ -176,7 +190,7 @@ impl ForwardPipelines {
                         ],
                     }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: self.pipeline_cache.as_ref(),
                 })
             })
         })
@@ -230,7 +244,7 @@ impl ForwardPipelines {
         let mut targets = vec![Some(wgpu::ColorTargetState {
             format: wgpu::TextureFormat::Rgba16Float,
             blend: state.blend.unwrap_or(default_blend),
-            write_mask: wgpu::ColorWrites::ALL,
+            write_mask: state.color_write_mask.unwrap_or(wgpu::ColorWrites::ALL),
         })];
         if receiver { targets.push(Some(wgpu::ColorTargetState { format: crate::passes::DECAL_RECEIVER_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })); }
         DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
@@ -250,9 +264,9 @@ impl ForwardPipelines {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
                 depth_write_enabled: Some(state.depth_write.unwrap_or(default_depth_write)),
-                depth_compare: Some(if wire { wgpu::CompareFunction::LessEqual } else { wgpu::CompareFunction::Less }),
+                depth_compare: Some(state.depth_compare.unwrap_or(if wire { wgpu::CompareFunction::LessEqual } else { wgpu::CompareFunction::Less })),
                 stencil: Default::default(),
-                bias: Default::default(),
+                bias: state.depth_bias.unwrap_or_default(),
             }),
             multisample: wgpu::MultisampleState { count: if msaa { 4 } else { 1 }, ..Default::default() },
             fragment: Some(wgpu::FragmentState {
@@ -262,7 +276,7 @@ impl ForwardPipelines {
                 targets: &targets,
             }),
             multiview_mask: None,
-            cache: None,
+            cache: self.pipeline_cache.as_ref(),
         })
     }
 }

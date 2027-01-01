@@ -187,11 +187,12 @@ mod tests {
     use wgpu::naga::{ShaderStage, front::wgsl, valid::{Capabilities, ValidationFlags, Validator}};
 
     #[test]
-    fn gpu_draw_object_304_byte_layout_and_morph_shaders_validate() {
-        assert_eq!(std::mem::size_of::<GpuDrawObject>(), 304);
+    fn gpu_draw_object_368_byte_layout_and_morph_shaders_validate() {
+        assert_eq!(std::mem::size_of::<GpuDrawObject>(), 368);
         assert_eq!(std::mem::offset_of!(GpuDrawObject, morph_info), 256);
         assert_eq!(std::mem::offset_of!(GpuDrawObject, lightmap_uv_st), 272);
         assert_eq!(std::mem::offset_of!(GpuDrawObject, lightmap_params), 288);
+        assert_eq!(std::mem::offset_of!(GpuDrawObject, custom_params), 304);
         for (name, source) in [
             ("pbr_forward_vulkan", pbr_forward_wgsl(wgpu::Backend::Vulkan)),
             ("pbr_forward_gl", pbr_forward_wgsl(wgpu::Backend::Gl)),
@@ -204,9 +205,11 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
             let (_, ty) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("GpuDrawObject")).unwrap();
             let wgpu::naga::TypeInner::Struct { members, span } = &ty.inner else { panic!("{name}: struct"); };
-            assert_eq!(*span as usize, 304, "{name}: span");
+            assert_eq!(*span as usize, 368, "{name}: span");
             let off = members.iter().find(|m| m.name.as_deref() == Some("morph_info")).unwrap().offset as usize;
             assert_eq!(off, 256, "{name}: morph_info offset");
+            let cp_off = members.iter().find(|m| m.name.as_deref() == Some("custom_params")).unwrap().offset as usize;
+            assert_eq!(cp_off, 304, "{name}: custom_params offset");
         }
     }
 

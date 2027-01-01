@@ -47,10 +47,13 @@ impl SceneRenderer {
         let program = if let Some(current) = preview.program.as_ref().filter(|current| current.key() == key) {
             Arc::clone(current)
         } else {
-            // The caller may keep old Program Arcs alive. Reset only the isolated variant map.
-            if let Some(pipelines) = &mut self.pipelines {
-                let shared = Arc::get_mut(pipelines).ok_or("Surface preview pipelines are still in use")?;
-                shared.forward.surfaces = Default::default();
+            let same_pipeline = preview.program.as_ref().is_some_and(|current| current.pipeline_key() == program.pipeline_key());
+            if !same_pipeline {
+                // The caller may keep old Program Arcs alive. Reset only when the PSO key changes.
+                if let Some(pipelines) = &mut self.pipelines {
+                    let shared = Arc::get_mut(pipelines).ok_or("Surface preview pipelines are still in use")?;
+                    shared.forward.surfaces = Default::default();
+                }
             }
             preview.program = Some(Arc::clone(&program));
             program
@@ -85,7 +88,7 @@ fn builtin_capacities(builtins: &[(&str, CookedMesh, Vec<u32>)]) -> (u64, u64) {
 fn preview_scene([width, height]: [u32; 2]) -> ExtractedScene {
     let material = MeshRenderer { mesh_id: SPHERE_MESH, base_color: [1.0; 4], metallic: 0.0, receive_shadows: false, dynamic_occlusion: false, ..Default::default() };
     let mut scene = ExtractedScene::material_preview(Some(material), width as f32 / height as f32);
-    scene.env.ibl_intensity = 0.0;
+    scene.env.ibl_intensity = 0.85;
     scene.env.ssao_enabled = false;
     scene.pipeline.additional_light_shadows = false;
     if let Some(light) = &mut scene.dir_light { light.cast_shadows = false; }

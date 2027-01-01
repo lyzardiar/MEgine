@@ -283,6 +283,22 @@ pub(super) fn hidden_draws_with_meshes(
     )
 }
 
+#[cfg(feature = "surface-shader")]
+fn is_non_occluder_surface(program: &me_asset::surface_shader::Program) -> bool {
+    let state = program.render_state();
+    let state_non_occluder = !state.is_default()
+        && (state.blend != me_asset::surface_shader::BlendMode::Opaque
+            || state.alpha_cutoff > 0.001
+            || !state.depth_write
+            || state.depth_compare == me_asset::surface_shader::DepthCompare::Never
+            || state.color_write_mask == 0
+            || state.cull == me_asset::surface_shader::CullMode::Front);
+    let graph_non_occluder = program
+        .graph()
+        .is_some_and(|graph| graph.uses_vertex_offset() || graph.has_alpha_clip());
+    state_non_occluder || graph_non_occluder
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn hidden_draws_with_surface_shaders(
     draws: &[ExtractedMeshDraw],
@@ -316,14 +332,7 @@ pub(super) fn hidden_draws_with_surface_shaders(
             {
                 surface_shaders
                     .and_then(|map| map.get(&draw.entity))
-                    .map(|program| program.render_state())
-                    .filter(|state| !state.is_default())
-                    .is_some_and(|state| {
-                        state.blend != me_asset::surface_shader::BlendMode::Opaque
-                            || state.alpha_cutoff > 0.001
-                            || !state.depth_write
-                            || state.cull == me_asset::surface_shader::CullMode::Front
-                    })
+                    .is_some_and(|program| is_non_occluder_surface(program))
             }
             #[cfg(not(feature = "surface-shader"))]
             { false }
@@ -554,7 +563,7 @@ mod tests {
     #[cfg(feature = "surface-shader")]
     #[test]
     fn dynamic_occlusion_skips_non_opaque_surface_shader_blockers() {
-        use me_asset::surface_shader::{BlendMode, CullMode, RenderState, graph::{Graph, compile_graph}};
+        use me_asset::surface_shader::{BlendMode, CullMode, DepthCompare, RenderState, graph::{Graph, Kind, Link, Node, compile_graph}};
         use std::sync::Arc;
         let cube = create_cube_mesh(0.5);
         let meshes = (0..7).map(|id| MeshMetadata::from_cooked(id, "test", None, id < 6, &cube)).collect::<Vec<_>>();
@@ -574,12 +583,47 @@ mod tests {
             RenderState { blend: BlendMode::AlphaBlend, depth_write: false, ..Default::default() },
             RenderState { alpha_cutoff: 0.5, ..Default::default() },
             RenderState { depth_write: false, ..Default::default() },
+            RenderState { depth_compare: DepthCompare::Never, ..Default::default() },
+            RenderState { color_write_mask: 0, ..Default::default() },
             RenderState { cull: CullMode::Front, ..Default::default() },
         ] {
-            let program = Arc::new(compile_graph(&Graph { render_state, ..Default::default() }).unwrap().program);
+            let program = Arc::new(compile_graph(&Graph { render_state: render_state.clone(), ..Default::default() }).unwrap().program);
             let shaders = crate::extract::SurfaceShaderAssignments::from([(front.entity, program)]);
             let hidden = hidden_draws_with_surface_shaders(&[front.clone(), back.clone()], &meshes, &[], None, Some(&shaders), cam.view, cam.proj * cam.view, [256, 144]);
             assert_eq!(hidden, [false, false], "non-opaque surface state {render_state:?} must not occlude");
+        }
+        let vertex_offset_graph = Graph {
+            nodes: vec![
+                Node { id: 1, at: [0.0; 2], kind: Kind::Color([1.0, 1.0, 1.0]) },
+                Node { id: 2, at: [0.0; 2], kind: Kind::Float(0.2) },
+                Node { id: 3, at: [0.0; 2], kind: Kind::Pbr },
+            ],
+            links: vec![Link { from: 1, to: 3, input: 0 }, Link { from: 2, to: 3, input: 14 }],
+            ..Default::default()
+        };
+        let pbr_clip_graph = Graph {
+            nodes: vec![
+                Node { id: 1, at: [0.0; 2], kind: Kind::Color([1.0, 1.0, 1.0]) },
+                Node { id: 2, at: [0.0; 2], kind: Kind::Float(0.5) },
+                Node { id: 3, at: [0.0; 2], kind: Kind::Pbr },
+            ],
+            links: vec![Link { from: 1, to: 3, input: 0 }, Link { from: 2, to: 3, input: 11 }],
+            ..Default::default()
+        };
+        let unlit_clip_graph = Graph {
+            nodes: vec![
+                Node { id: 1, at: [0.0; 2], kind: Kind::Color([1.0, 1.0, 1.0]) },
+                Node { id: 2, at: [0.0; 2], kind: Kind::Float(0.5) },
+                Node { id: 3, at: [0.0; 2], kind: Kind::Unlit },
+            ],
+            links: vec![Link { from: 1, to: 3, input: 0 }, Link { from: 2, to: 3, input: 2 }],
+            ..Default::default()
+        };
+        for graph in [vertex_offset_graph, pbr_clip_graph, unlit_clip_graph] {
+            let program = Arc::new(compile_graph(&graph).unwrap().program);
+            let shaders = crate::extract::SurfaceShaderAssignments::from([(front.entity, program)]);
+            let hidden = hidden_draws_with_surface_shaders(&[front.clone(), back.clone()], &meshes, &[], None, Some(&shaders), cam.view, cam.proj * cam.view, [256, 144]);
+            assert_eq!(hidden, [false, false], "vertex-offset or alpha-clip graph must not occlude");
         }
     }
 }

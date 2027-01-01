@@ -176,6 +176,7 @@ pub(crate) fn pack_dynamic_mesh_draw_object(
         morph_info: [0; 4],
         lightmap_uv_st: [1.0, 1.0, 0.0, 0.0],
         lightmap_params: [0.0; 4],
+        custom_params: [[0.0; 4]; 4],
     }
 }
 

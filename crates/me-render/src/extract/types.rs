@@ -14,6 +14,10 @@ pub enum DebugViewMode {
     Wireframe = 4,
     Overdraw = 5,
     ShadedWireframe = 6,
+    Roughness = 7,
+    Metallic = 8,
+    AmbientOcclusion = 9,
+    Emission = 10,
 }
 
 /// Unity-aligned shadow casting mode on `MeshRenderer`.
@@ -313,6 +317,7 @@ pub struct ExtractedMeshDraw {
     #[cfg(all(feature = "anim", feature = "assets"))]
     pub skin: Option<ExtractedSkin>,
     pub morph_weights: Vec<f32>,
+    pub custom_params: [[f32; 4]; 4],
 }
 
 impl ExtractedMeshDraw {

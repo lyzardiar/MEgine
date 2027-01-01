@@ -130,15 +130,16 @@ pub(crate) struct GpuDrawObject {
     pub(crate) morph_info: [u32; 4],        // x=delta_base, y=vertex_count, z=weight_offset, w=target_count
     pub(crate) lightmap_uv_st: [f32; 4],    // xy=uv2 scale, zw=uv2 offset
     pub(crate) lightmap_params: [f32; 4],   // x=enabled(0/1), y=slice, z=mode(0=IndirectOnly,1=FullBaked), w=intensity
+    pub(crate) custom_params: [[f32; 4]; 4],
 }
 
 const _: () = {
     assert!(std::mem::size_of::<CookedVertex>() == 48);
-    assert!(std::mem::size_of::<GpuDrawObject>() == 304);
+    assert!(std::mem::size_of::<GpuDrawObject>() == 368);
     assert_offsets!(GpuDrawObject =>
         skin_info: 160, lod_fade: 176, wind_sway: 192, clearcoat_aniso: 208,
         subsurface_color: 224, subsurface_params: 240, morph_info: 256,
-        lightmap_uv_st: 272, lightmap_params: 288,
+        lightmap_uv_st: 272, lightmap_params: 288, custom_params: 304,
     );
 };
 
@@ -175,14 +176,20 @@ pub(crate) fn shadow_wgsl() -> String {
 }
 
 pub(crate) fn pbr_forward_wgsl(backend: wgpu::Backend) -> String {
-    compose_forward(backend, "fn me_surface_graph(uv: vec2<f32>, obj: GpuDrawObject, normal_dot_view: f32) -> SurfaceChannels { return tint_channels(vec3<f32>(1.0)); }")
+    compose_forward(
+        backend,
+        "fn me_surface_vertex_offset(local_pos: vec3<f32>, local_normal: vec3<f32>, uv: vec2<f32>, me_obj: GpuDrawObject) -> vec3<f32> { return vec3<f32>(0.0); }\nfn me_surface_graph(uv: vec2<f32>, obj: GpuDrawObject, normal_dot_view: f32, world_pos: vec3<f32>, world_normal: vec3<f32>, view_dir: vec3<f32>, screen_pos: vec2<f32>, front_facing: bool) -> SurfaceChannels { return tint_channels(vec3<f32>(1.0)); }",
+    )
 }
 
 #[cfg(feature = "surface-shader")]
 pub(crate) fn pbr_forward_with_surface(backend: wgpu::Backend, program: &me_asset::surface_shader::Program, preview: bool) -> String {
     let hook = match program.graph() {
         Some(graph) => crate::surface_graph::forward_hook(graph, preview),
-        None => format!("{}\nfn me_surface_graph(uv: vec2<f32>, obj: GpuDrawObject, normal_dot_view: f32) -> SurfaceChannels {{ return tint_channels(me_surface_tint(uv).rgb); }}\n", program.hook()),
+        None => format!(
+            "{}\nfn me_surface_vertex_offset(local_pos: vec3<f32>, local_normal: vec3<f32>, uv: vec2<f32>, me_obj: GpuDrawObject) -> vec3<f32> {{ return vec3<f32>(0.0); }}\nfn me_surface_graph(uv: vec2<f32>, obj: GpuDrawObject, normal_dot_view: f32, world_pos: vec3<f32>, world_normal: vec3<f32>, view_dir: vec3<f32>, screen_pos: vec2<f32>, front_facing: bool) -> SurfaceChannels {{ return tint_channels(me_surface_tint(uv).rgb); }}\n",
+            program.hook()
+        ),
     };
     compose_forward(backend, &hook)
 }

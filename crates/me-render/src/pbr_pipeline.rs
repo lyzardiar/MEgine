@@ -142,6 +142,7 @@ pub struct SceneRenderer {
     pub(crate) morph: crate::morph_targets::MorphGpuBuffer,
     scratch_gpu_objs: Vec<crate::pbr_resources::GpuDrawObject>,
     scratch_packets: Vec<crate::passes::DrawPacket>,
+    last_objects_upload: Option<(u64, usize, [u64; 2])>,
     geometry_indirect: OnceLock<Option<Arc<crate::passes::IndexedMeshIndirect>>>,
     pool: TransientTexturePool,
     shadow_masks: visibility::ShadowMaskCache,
@@ -196,6 +197,7 @@ impl SceneRenderer {
         self.idle_bloom_pyramid = None;
         self.prev_cameras.clear();
         self.taa_history.clear();
+        self.last_objects_upload = None;
         self.realtime_probes.release_gpu();
         self.frame_2d.release_frame_targets();
     }
@@ -339,6 +341,7 @@ impl SceneRenderer {
             morph,
             scratch_gpu_objs: Vec::new(),
             scratch_packets: Vec::new(),
+            last_objects_upload: None,
             geometry_indirect: OnceLock::new(),
             pool: TransientTexturePool::new(),
             shadow_masks: visibility::ShadowMaskCache::default(),

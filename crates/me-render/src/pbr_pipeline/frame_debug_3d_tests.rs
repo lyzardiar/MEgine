@@ -465,7 +465,8 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     glass.base_color[3] = 0.5;
     scene.draws.insert(1, glass.clone());
     let stats = render(&mut renderer, &scene);
-    assert_eq!((stats.mesh_draws, stats.shadow_draws), (3, 2), "never include a transparent object in an opaque run");
+    assert_eq!((stats.mesh_draws, stats.shadow_draws), (2, 1), "opaque bucket sort merges identical opaques while keeping transparent separate");
+    assert_eq!((stats.mesh_instances, stats.shadow_instances), (3, 2));
     assert_eq!(pipelines.forward.initialized_count(), if msaa { 5 } else { 3 });
     scene.draws.push(crate::ExtractedMeshDraw { model: right.model, ..glass });
     let mut trace = Trace::default();
@@ -475,7 +476,7 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     scene.draws[1] = left.clone();
     scene.draws[1].model = Mat4::from_translation(Vec3::X * 5.0);
     let stats = render(&mut renderer, &scene);
-    assert_eq!((stats.mesh_draws, stats.mesh_instances, stats.culled_meshes), (2, 2, 1), "a shadow caster between color draws occupies a buffer slot");
+    assert_eq!((stats.mesh_draws, stats.mesh_instances, stats.culled_meshes), (1, 2, 1), "opaque bucket sort keeps offscreen caster out of color run");
     assert_eq!(stats.shadow_instances, 3);
     assert_eq!(renderer.scratch_gpu_objs.len(), 3);
 

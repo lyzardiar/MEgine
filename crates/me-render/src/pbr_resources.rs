@@ -177,6 +177,7 @@ pub(crate) struct SharedPipelines {
     pub(crate) env_sampler: wgpu::Sampler,
     pub(crate) globals_buf: wgpu::Buffer,
     pub(crate) objects_buf: wgpu::Buffer,
+    pub(crate) objects_buf_id: u64,
     pub(crate) lights_buf: wgpu::Buffer,
     pub(crate) clustered_lights: crate::clustered_lights::ClusteredLightBuffers,
     pub(crate) dir_shadow_vp_bufs: [wgpu::Buffer; MAX_CSM_CASCADES],
@@ -376,6 +377,8 @@ impl SharedPipelines {
         let storage_usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
         let globals_buf = make_buffer(gpu, "me-render-globals", std::mem::size_of::<FrameGlobals>() as u64, uniform_usage);
         let objects_buf = make_buffer(gpu, "me-render-objects", (MAX_DRAWS * std::mem::size_of::<GpuDrawObject>()) as u64, storage_usage);
+        static NEXT_OBJECTS_BUF_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let objects_buf_id = NEXT_OBJECTS_BUF_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let lights_buf = make_buffer(gpu, "me-render-lights", (MAX_LIGHTS * std::mem::size_of::<GpuLocalLight>()) as u64, storage_usage);
         let clustered_lights = crate::clustered_lights::ClusteredLightBuffers::new(gpu);
         let vp_size = std::mem::size_of::<ShadowPassUniform>() as u64;
@@ -467,7 +470,7 @@ impl SharedPipelines {
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, post_pl, post_shader,
             shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,
             shadow_sampler, linear_sampler, ssao_sampler, env_sampler,
-            globals_buf, objects_buf, lights_buf, clustered_lights,
+            globals_buf, objects_buf, objects_buf_id, lights_buf, clustered_lights,
             dir_shadow_vp_bufs, local_shadow_vp_bufs,
             _local_shadow_tex: local_shadow_tex,
             local_shadow_array_view, local_shadow_layer_views,

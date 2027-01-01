@@ -19,6 +19,7 @@ struct GpuDrawObject {
     morph_info: vec4<u32>,        // x=delta_base, y=vertex_count, z=weight_offset, w=target_count
     lightmap_uv_st: vec4<f32>,    // xy=uv2 scale, zw=uv2 offset
     lightmap_params: vec4<f32>,   // x=enabled(0/1), y=slice, z=mode(0=IndirectOnly,1=FullBaked), w=intensity
+    custom_params: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
@@ -82,7 +83,8 @@ fn apply_foliage_wind(
 fn build_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f32>, inst: u32, vid: u32) -> VsOut {
     let obj = objects[inst];
     let mr = eval_morph_delta(vid, obj.skin_info.z, obj.morph_info, pos, normal);
-    let mpos = mr.pos;
+    let uv_xformed = uv * obj.uv_st.xy + obj.uv_st.zw;
+    let mpos = mr.pos + me_surface_vertex_offset(mr.pos, mr.norm, uv_xformed, obj);
     let mnorm = mr.norm;
     let world_raw = obj.model * vec4<f32>(mpos, 1.0);
     let wind_extra = vec4<f32>(globals.wind_extra.x, globals.surface_time, 0.0, 0.0);
@@ -160,7 +162,8 @@ fn safe_skin_direction(value: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 fn build_skinned_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f32>, joints: vec4<u32>, weights: vec4<f32>, inst: u32, vid: u32) -> VsOut {
     let obj = objects[inst];
     let mr = eval_morph_delta(vid, obj.skin_info.z, obj.morph_info, pos, normal);
-    let mpos = mr.pos;
+    let uv_xformed = uv * obj.uv_st.xy + obj.uv_st.zw;
+    let mpos = mr.pos + me_surface_vertex_offset(mr.pos, mr.norm, uv_xformed, obj);
     let mnorm = mr.norm;
     let world_skin = obj.model * compute_skin_mat(obj.skin_info, joints, weights);
     let a = world_skin[0].xyz;
@@ -655,10 +658,15 @@ struct SurfaceChannels {
     clearcoat_roughness: f32,
     anisotropy: f32,
     subsurface: f32,
+    alpha: f32,
+    alpha_clip: f32,
+    unlit: bool,
+    anisotropy_rotation: f32,
+    subsurface_color: vec3<f32>,
 };
 
 fn tint_channels(color: vec3<f32>) -> SurfaceChannels {
-    return SurfaceChannels(color, false, -1.0, -1.0, vec3<f32>(-1.0), vec3<f32>(-1.0), -1.0, -1.0, -1.0, -2.0, -1.0);
+    return SurfaceChannels(color, false, -1.0, -1.0, vec3<f32>(-1.0), vec3<f32>(-1.0), -1.0, -1.0, -1.0, -2.0, -1.0, -1.0, -1.0, false, -20.0, vec3<f32>(-1.0));
 }
 
 // Compute gradients before alpha clipping so every path uses the original fragment quad.
@@ -688,18 +696,23 @@ fn prepare_surface(in: VsOut, front_facing: bool) -> ForwardSurface {
 
     let obj = objects[in.obj_idx];
     let albedo_layer = i32(obj.mr_model.w + 0.5);
-    var tex_albedo = vec4<f32>(1.0);
-    if (albedo_layer > 0) {
-        tex_albedo = textureSampleGrad(albedo_array, mat_sampler, in.uv, albedo_layer, duv_dx, duv_dy);
-    }
     // Graph normal outputs can alter lighting after graph evaluation. Fresnel uses the geometric normal.
     let graph_normal = select(-world_normal, world_normal, front_facing);
-    let graph = me_surface_graph(in.uv, obj, dot(graph_normal, v));
+    let clip = globals.view_proj * vec4<f32>(in.world_pos, 1.0);
+    let ndc_xy = clip.xy / max(abs(clip.w), 1e-5);
+    let screen_pos = vec2<f32>(ndc_xy.x * 0.5 + 0.5, 0.5 - ndc_xy.y * 0.5);
+    let graph = me_surface_graph(in.uv, obj, dot(graph_normal, v), in.world_pos, graph_normal, v, screen_pos, front_facing);
+    var tex_albedo = vec4<f32>(1.0);
+    if (albedo_layer > 0 && (!graph.replace_base || graph.alpha < 0.0)) {
+        tex_albedo = textureSampleGrad(albedo_array, mat_sampler, in.uv, albedo_layer, duv_dx, duv_dy);
+    }
     let custom = graph.color;
-    let tint = clamp(select(vec3<f32>(1.0), custom, custom == custom), vec3<f32>(0.0), vec3<f32>(1.0));
+    let color_max = select(vec3<f32>(1.0), vec3<f32>(65504.0), graph.unlit);
+    let tint = clamp(select(vec3<f32>(1.0), custom, custom == custom), vec3<f32>(0.0), color_max);
     let material = obj.base_color * tex_albedo;
     let rgb = select(material.rgb * tint, tint, graph.replace_base);
-    return ForwardSurface(duv_dx, duv_dy, receiver_plane, world_normal, v, min_alpha, vec4<f32>(rgb, material.a), graph);
+    let out_alpha = select(material.a, clamp(graph.alpha, 0.0, 1.0), graph.alpha >= 0.0);
+    return ForwardSurface(duv_dx, duv_dy, receiver_plane, world_normal, v, min_alpha, vec4<f32>(rgb, out_alpha), graph);
 }
 
 fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverage: f32, opaque_msaa: bool) -> vec4<f32> {
@@ -769,7 +782,11 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let is_transparent = !opaque_msaa && obj.flags.w > 0.5;
     if (debug_mode == 1u) { return vec4<f32>(albedo, coverage); }
     if (debug_mode == 2u) { return vec4<f32>(n * 0.5 + 0.5, coverage); }
-    if (model_id == 2u) { return vec4<f32>(albedo + emissive, select(coverage, surface.albedo.a, is_transparent)); }
+    if (debug_mode == 7u) { return vec4<f32>(vec3<f32>(roughness), coverage); }
+    if (debug_mode == 8u) { return vec4<f32>(vec3<f32>(metallic), coverage); }
+    if (debug_mode == 9u) { return vec4<f32>(vec3<f32>(ao_map), coverage); }
+    if (debug_mode == 10u) { return vec4<f32>(clamp_hdr_output(emissive), coverage); }
+    if (model_id == 2u || graph.unlit) { return vec4<f32>(clamp_hdr_output(albedo + emissive), select(coverage, surface.albedo.a, is_transparent)); }
 
     let v = surface.view;
     let n_dot_v = max(dot(n, v), 1e-4);
@@ -781,9 +798,9 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let clearcoat = clamp(select(obj.clearcoat_aniso.x, graph.clearcoat, graph.clearcoat >= 0.0), 0.0, 1.0);
     let clearcoat_roughness = clamp(select(obj.clearcoat_aniso.y, graph.clearcoat_roughness, graph.clearcoat_roughness >= 0.0), 0.045, 1.0);
     let anisotropy = clamp(select(obj.clearcoat_aniso.z, graph.anisotropy, graph.anisotropy >= -1.0), -1.0, 1.0);
-    let anisotropy_rotation = obj.clearcoat_aniso.w;
+    let anisotropy_rotation = select(obj.clearcoat_aniso.w, graph.anisotropy_rotation, graph.anisotropy_rotation >= -10.0);
     let subsurface_strength = clamp(select(obj.subsurface_color.w, graph.subsurface, graph.subsurface >= 0.0), 0.0, 1.0);
-    let subsurface_color = obj.subsurface_color.rgb;
+    let subsurface_color = select(obj.subsurface_color.rgb, graph.subsurface_color, graph.subsurface_color.x >= 0.0);
     let subsurface_wrap = clamp(obj.subsurface_params.x, 0.0, 1.0);
     let subsurface_thickness = max(obj.subsurface_params.y, 0.05);
     let cc_normal_layer = i32(obj.subsurface_params.z + 0.5);
@@ -1047,7 +1064,7 @@ fn fs_opaque_msaa(in: VsOut, @builtin(front_facing) front_facing: bool) -> @loca
 
 fn fs_main_surface(in: VsOut, front_facing: bool, surface: ForwardSurface) -> vec4<f32> {
     let obj = objects[in.obj_idx];
-    let alpha_cutoff = obj.tex_extra.z;
+    let alpha_cutoff = select(obj.tex_extra.z, surface.channels.alpha_clip, surface.channels.alpha_clip >= 0.0);
     let msaa_active = (globals.params.w & 2u) != 0u;
     let alpha = surface.albedo.a;
     // WebGPU requires derivatives before the per-object cutoff and blend branches diverge.

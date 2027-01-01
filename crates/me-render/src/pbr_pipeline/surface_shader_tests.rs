@@ -244,3 +244,79 @@ fn surface_graph_four_slots_six_channels_follow_gpu_time() {
         }
     }
 }
+
+#[test]
+fn debug_view_pbr_channels_and_v4_property_block_render_without_errors() {
+    use crate::{DebugViewMode, MaterialPreviewOptions, MaterialPropertyBlock, PreviewLightPreset};
+    use me_asset::surface_shader::{GraphProperty, GraphPropertyKind, PropertyId, graph::{Graph, Kind, Link, Node, compile_graph}};
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let mut world = me_ecs::World::new();
+    let entity = world.spawn_empty().id();
+
+    let graph = Graph {
+        nodes: vec![
+            Node { id: 1, at: [0.0; 2], kind: Kind::Property("Tint".into()) },
+            Node { id: 2, at: [0.0; 2], kind: Kind::Property("Rough".into()) },
+            Node { id: 3, at: [0.0; 2], kind: Kind::Float(0.25) },
+            Node { id: 4, at: [0.0; 2], kind: Kind::Color([0.0, 0.0, 1.0]) },
+            Node { id: 5, at: [0.0; 2], kind: Kind::Pbr },
+        ],
+        links: vec![
+            Link { from: 1, to: 5, input: 0 },
+            Link { from: 2, to: 5, input: 2 },
+            Link { from: 3, to: 5, input: 1 },
+            Link { from: 4, to: 5, input: 4 },
+        ],
+        properties: vec![
+            GraphProperty { name: "Tint".into(), display_name: "Tint".into(), group: String::new(), tooltip: String::new(), exposed: true, kind: GraphPropertyKind::Vec3([0.1, 0.1, 0.1]) },
+            GraphProperty { name: "Rough".into(), display_name: "Rough".into(), group: String::new(), tooltip: String::new(), exposed: true, kind: GraphPropertyKind::Float(0.8) },
+        ],
+        ..Default::default()
+    };
+    let compiled = compile_graph(&graph).unwrap();
+    let p_same = compile_graph(&Graph {
+        properties: vec![
+            GraphProperty { name: "Tint".into(), display_name: "Tint".into(), group: String::new(), tooltip: String::new(), exposed: true, kind: GraphPropertyKind::Vec3([0.9, 0.2, 0.2]) },
+            GraphProperty { name: "Rough".into(), display_name: "Rough".into(), group: String::new(), tooltip: String::new(), exposed: true, kind: GraphPropertyKind::Float(0.1) },
+        ],
+        ..graph
+    }).unwrap();
+    assert_eq!(compiled.program.pipeline_key(), p_same.program.pipeline_key(), "property defaults must share PSO");
+
+    let mut mpb = MaterialPropertyBlock::new();
+    mpb.set_vec3(PropertyId::from_name("Tint"), [0.95, 0.05, 0.05])
+        .set_float(PropertyId::from_name("Rough"), 0.9);
+    let mut scene = ExtractedScene::material_preview_with_options(
+        Some(crate::MeshRenderer { mesh_id: 5, base_color: [1.0; 4], metallic: 0.25, roughness: 0.5, ..Default::default() }),
+        MaterialPreviewOptions { mesh_id: 5, light_preset: PreviewLightPreset::Outdoor, light_yaw: 0.4, light_pitch: -0.2, debug_mode: DebugViewMode::Roughness, ibl_intensity: 0.85 },
+        1.5,
+    );
+    scene.camera = crate::ExtractedCamera::from_pose_ortho(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 1.0, 1.5);
+    scene.env.ssao_enabled = false;
+    scene.env.tone_mapping = false;
+    scene.draws[0].entity = entity;
+    scene.draws[0].model = Mat4::from_translation(Vec3::new(0.0, 0.0, -3.0));
+    scene.surface_shaders = Some(Arc::new(crate::extract::SurfaceShaderAssignments::from([(entity, Arc::new(compiled.program))])));
+    scene.property_blocks.insert(entity, Arc::new(mpb));
+
+    let center = ((SIZE[0] * (SIZE[1] / 2) + SIZE[0] / 2) * 4) as usize;
+    let mut sample_mode = |mode: DebugViewMode| {
+        scene.debug_mode = mode;
+        renderer.render_urp_frame(&scene, FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format }, None, None).unwrap().unwrap();
+        let px = output.readback_rgba8(&gpu).unwrap();
+        [px[center], px[center + 1], px[center + 2]]
+    };
+
+    let rough_px = sample_mode(DebugViewMode::Roughness);
+    let metal_px = sample_mode(DebugViewMode::Metallic);
+    let ao_px = sample_mode(DebugViewMode::AmbientOcclusion);
+    let emiss_px = sample_mode(DebugViewMode::Emission);
+    let albedo_px = sample_mode(DebugViewMode::Albedo);
+    assert!(rough_px[0] > metal_px[0].saturating_add(64), "roughness={rough_px:?} metallic={metal_px:?}");
+    assert!(ao_px[0] > 200 && ao_px[1] > 200 && ao_px[2] > 200, "ao={ao_px:?}");
+    assert!(emiss_px[2] > emiss_px[0].saturating_add(64), "emission={emiss_px:?}");
+    assert!(albedo_px[0] > albedo_px[1].saturating_add(64), "MPB tint override failed: albedo={albedo_px:?}");
+}

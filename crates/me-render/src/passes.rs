@@ -125,6 +125,8 @@ pub(crate) use dof::{DofPassNode, DofPipelines};
 #[cfg(test)]
 pub(crate) use dof::POST_DOF_WGSL;
 pub(crate) use geometry::{ForwardPbrPassNode, ForwardTransparentPassNode, IndexedMeshIndirect, ShadowPassNode, prefix_indirect_args};
+#[cfg(test)]
+pub(crate) use geometry::{mesh_runs, opaque_forward_key};
 pub(crate) use motion_blur::{MotionBlurPassNode, MotionBlurPipelines};
 #[cfg(test)]
 pub(crate) use motion_blur::POST_MOTION_BLUR_WGSL;

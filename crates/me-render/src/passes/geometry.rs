@@ -70,11 +70,16 @@ impl DrawPacket {
     fn draws_wire(&self) -> bool { self.draws_color() && self.wire.index_count != 0 }
 }
 
+#[cfg(test)]
+pub(crate) fn opaque_forward_key(packet: &DrawPacket, msaa: bool) -> Option<(ForwardMode, Option<usize>)> {
+    packet.opaque_forward(msaa)
+}
+
 // Each shader indexes its object via instance_index. Never step across a filtered object,
 // a skin stream, a pipeline change or a different mesh, even if later draws match again.
 // Pass `respect_hiz = false` for shadow passes, which render from light views and do not use
 // camera Hi-Z indirect arguments, preserving static shadow instancing when GPU Hi-Z is active.
-fn mesh_runs<'a, K: Eq + Copy + 'a>(draws: &'a [DrawPacket], respect_hiz: bool, variant: impl Fn(&DrawPacket) -> Option<K> + 'a)
+pub(crate) fn mesh_runs<'a, K: Eq + Copy + 'a>(draws: &'a [DrawPacket], respect_hiz: bool, variant: impl Fn(&DrawPacket) -> Option<K> + 'a)
     -> impl Iterator<Item = (&'a DrawPacket, u32, K)> + 'a
 {
     let mut visible = draws.iter().filter_map(move |p| variant(p).map(|key| (p, key))).peekable();

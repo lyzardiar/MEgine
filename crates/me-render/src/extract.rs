@@ -2,6 +2,7 @@
 
 mod preview;
 mod types;
+pub use preview::{MaterialPreviewOptions, PreviewLightPreset};
 pub use types::{
     Camera3D, CameraClearFlags, CameraProjection, DebugViewMode, DirectionalLight,
     ExtractedCamera, ExtractedDirLight, ExtractedMeshDraw, ExtractedPointLight, MeshRenderer,
@@ -71,6 +72,7 @@ pub struct ExtractedScene {
     pub preview_model_sections: Option<crate::pbr_pipeline::PreviewModelSections>,
     #[cfg(feature = "surface-shader")]
     pub surface_shaders: Option<std::sync::Arc<SurfaceShaderAssignments>>,
+    pub property_blocks: HashMap<Entity, std::sync::Arc<crate::MaterialPropertyBlock>>,
     /// Simulation time is snapshotted with the view, including during pause and fixed steps.
     pub surface_time: f32,
     /// Per-frame member ownership and availability candidates, shared by viewport snapshots.
@@ -109,6 +111,7 @@ impl Default for ExtractedScene {
             preview_model_sections: None,
             #[cfg(feature = "surface-shader")]
             surface_shaders: None,
+            property_blocks: HashMap::new(),
             surface_time: 0.0,
             #[cfg(feature = "assets")]
             sprite_masks: Vec::new(),
@@ -167,11 +170,11 @@ impl ExtractedScene {
 #[doc(hidden)]
 pub struct MeshQueries<'w, 's> {
     #[cfg(all(feature = "anim", feature = "assets"))]
-    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>, Option<&'static crate::AdvancedPbr3D>, Option<&'static MorphTargets3D>)>,
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>, Option<&'static crate::AdvancedPbr3D>, Option<&'static MorphTargets3D>, Option<&'static crate::MaterialPropertyBlock>)>,
     #[cfg(all(feature = "anim", not(feature = "assets")))]
-    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>, Option<&'static crate::AdvancedPbr3D>, Option<&'static MorphTargets3D>)>,
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>, Option<&'static crate::AdvancedPbr3D>, Option<&'static MorphTargets3D>, Option<&'static crate::MaterialPropertyBlock>)>,
     #[cfg(not(feature = "anim"))]
-    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>, Option<&'static crate::AdvancedPbr3D>)>,
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>, Option<&'static crate::AdvancedPbr3D>, Option<&'static crate::MaterialPropertyBlock>)>,
     lod: LodQueries<'w, 's>,
 }
 
@@ -393,6 +396,7 @@ fn push_mesh_draw(
     sway: Option<&crate::FoliageSway3D>,
     instanced: Option<&crate::InstancedFoliage3D>,
     advanced_pbr: Option<&crate::AdvancedPbr3D>,
+    property_block: Option<&crate::MaterialPropertyBlock>,
     #[cfg(feature = "anim")] morph: Option<&MorphTargets3D>,
     #[cfg(all(feature = "anim", feature = "assets"))] skin: Option<&SkinnedMesh3D>,
     #[cfg(all(feature = "anim", feature = "assets"))] matrices: Option<&SkinMatrices>,
@@ -402,11 +406,19 @@ fn push_mesh_draw(
     if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
         return;
     }
+    let mpb = property_block.filter(|block| !block.is_empty());
+    if let Some(block) = mpb.filter(|block| block.has_custom_overrides()) {
+        let shared = std::sync::Arc::new(block.clone());
+        if let Some(scene) = authority.as_mut() {
+            scene.property_blocks.insert(entity, std::sync::Arc::clone(&shared));
+        }
+        out.property_blocks.insert(entity, shared);
+    }
     let base_sway = sway.map_or([0.0; 4], crate::FoliageSway3D::to_gpu_vec4);
     let (clearcoat_aniso, subsurface_color, subsurface_params) = advanced_pbr
         .map_or(([0.0; 4], [0.0; 4], [0.0; 4]), crate::AdvancedPbr3D::to_gpu_vecs);
     let make_draw = |model: Mat4, wind_sway: [f32; 4], morph_weights: Vec<f32>, #[cfg(all(feature = "anim", feature = "assets"))] skin_range| {
-        ExtractedMeshDraw {
+        let mut draw = ExtractedMeshDraw {
             entity,
             stable_id: stable_id.map(|id| id.0),
             dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
@@ -426,7 +438,12 @@ fn push_mesh_draw(
             subsurface_color,
             subsurface_params,
             morph_weights,
+            custom_params: [[0.0; 4]; 4],
+        };
+        if let Some(block) = mpb {
+            block.apply_to_draw(&mut draw);
         }
+        draw
     };
     if let Some(inst) = instanced.filter(|c| c.enabled && !c.instances.is_empty()) {
         let parent_disp = display_transform(display, entity, wt).to_mat4();
@@ -466,9 +483,11 @@ fn push_mesh_draw(
 
 fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut ExtractedScene>, meshes: &MeshQueries, hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>) {
     out.lod_groups = meshes.lod.extract(hierarchy, display);
+    out.property_blocks.clear();
     if let Some(scene) = authority.as_mut() {
         scene.lod_groups = meshes.lod.extract(hierarchy, None);
         scene.draws.clear();
+        scene.property_blocks.clear();
     }
     out.draws.clear();
     #[cfg(feature = "anim")]
@@ -479,16 +498,16 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
     #[cfg(all(feature = "anim", feature = "assets"))]
     let mut ordinary_draws = 0usize;
     #[cfg(all(feature = "anim", feature = "assets"))]
-    for (entity, mr, wt, skin, matrices, skeleton, stable_id, is_static, sway, instanced, advanced_pbr, morph) in &meshes.renderers {
-        push_mesh_draw(out, &mut authority, hierarchy, display, entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, morph, skin, matrices, skeleton, &mut ordinary_draws);
+    for (entity, mr, wt, skin, matrices, skeleton, stable_id, is_static, sway, instanced, advanced_pbr, morph, property_block) in &meshes.renderers {
+        push_mesh_draw(out, &mut authority, hierarchy, display, entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, property_block, morph, skin, matrices, skeleton, &mut ordinary_draws);
     }
     #[cfg(all(feature = "anim", not(feature = "assets")))]
-    for (entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, morph) in &meshes.renderers {
-        push_mesh_draw(out, &mut authority, hierarchy, display, entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, morph);
+    for (entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, morph, property_block) in &meshes.renderers {
+        push_mesh_draw(out, &mut authority, hierarchy, display, entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, property_block, morph);
     }
     #[cfg(not(feature = "anim"))]
-    for (entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr) in &meshes.renderers {
-        push_mesh_draw(out, &mut authority, hierarchy, display, entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr);
+    for (entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, property_block) in &meshes.renderers {
+        push_mesh_draw(out, &mut authority, hierarchy, display, entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, property_block);
     }
     // LOD ownership only depends on hierarchy and renderer membership, so both views use the same palette ranges.
     #[cfg(feature = "anim")]
