@@ -7,18 +7,21 @@ use taffy::prelude::*;
 
 mod layout_cache;
 mod style;
+mod subtree_cache;
 #[cfg(test)]
 mod tests;
 
 pub use me_base::rect_layout::UiRect;
 pub use style::{Align, FlexDir, UiPaintBand, UiStyle, WidgetKind};
 use style::LayoutStyle;
+pub use subtree_cache::{SnapshotNode, UiSubtreeSnapshot};
 
 pub type UiNodeId = Handle<UiNode>;
 
 pub struct UiNode {
     pub name: String,
     pub accessible_label: Option<String>,
+    pub tooltip: Option<String>,
     pub kind: WidgetKind,
     pub style: UiStyle,
     pub parent: Option<UiNodeId>,
@@ -128,6 +131,7 @@ impl UiTree {
         let id = self.nodes.insert(UiNode {
             name: name.clone(),
             accessible_label: None,
+            tooltip: None,
             kind,
             style,
             parent: None,
@@ -198,6 +202,41 @@ impl UiTree {
         let node = self.nodes.get_mut(parent).unwrap();
         node.children.copy_from_slice(order);
         node.layout_dirty = true;
+        true
+    }
+
+    /// Retain only the specified children of `parent` in the given order.
+    /// Both widget traversal and layout solver edges (`Immediate` and `Recorded`),
+    /// `parent = None` links, `slider_marks`, and `inline_edit_marks` stay synchronized.
+    pub fn retain_children(&mut self, parent: UiNodeId, kept: &[UiNodeId]) -> bool {
+        let Some(node) = self.nodes.get(parent) else { return false };
+        if kept.len() > node.children.len() {
+            return false;
+        }
+        if node.children.as_slice() == kept {
+            return true;
+        }
+        let existing: HashSet<UiNodeId> = node.children.iter().copied().collect();
+        let mut kept_set = HashSet::with_capacity(kept.len());
+        for &id in kept {
+            if !existing.contains(&id)
+                || !kept_set.insert(id)
+                || !self.nodes.get(id).is_some_and(|n| n.parent == Some(parent))
+            {
+                return false;
+            }
+        }
+        let mut perm = Vec::with_capacity(node.children.len());
+        perm.extend_from_slice(kept);
+        for &id in &node.children {
+            if !kept_set.contains(&id) {
+                perm.push(id);
+            }
+        }
+        if !self.reorder_children(parent, &perm) {
+            return false;
+        }
+        self.truncate_children(parent, kept.len());
         true
     }
 

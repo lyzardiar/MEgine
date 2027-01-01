@@ -47,7 +47,7 @@ mod font_fallback;
 
 pub use canvas_font::{CanvasFontCatalog, CanvasFontFace, CanvasFontFaceKey, CanvasFontQuery, MissingGlyphDiagnostic};
 pub use canvas_group_math::{CanvasGroupSpec, EffectiveCanvasGroup, normalize_group_alpha, resolve_effective_group};
-pub use dock::{DockDropZone, DockNode, DockTab, DockWorkspace, FloatingDockWindow, SplitAxis};
+pub use dock::{DockDropZone, DockNode, DockTab, DockWorkspace, FloatingDockWindow, MAX_INSPECTOR_TABS, SplitAxis, is_inspector_tab_id};
 pub use paint::{PaintOutput, UiPainter, ViewportSlotRect};
 pub use pointer::SelectableVisualState;
 pub use rich_text::{MAX_LINK_ID_BYTES, ParsedLinkSpan, ParsedRichText, RichTextDiagnostic, RichTextDiagnosticCode, RichTextRun, RichTextStyle, escape_rich_text, parse_rich_text, rich_text_wrappers};
@@ -59,7 +59,7 @@ pub use text::{CanvasInlineSprite, CanvasRichTextItem};
 pub use text::{CanvasVisibleAtom, CanvasVisibleAtomKind, CanvasVisibleLine, CanvasVisibleOverflow, CanvasVisibleText};
 pub use text_edit::{CharSpan, TextEditLayout, TextEditLine};
 pub use text_links::{LinkHitSegment, hit_link, link_hit_segments};
-pub use tree::{Align, FlexDir, UiNode, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
+pub use tree::{Align, FlexDir, SnapshotNode, UiNode, UiNodeId, UiRect, UiStyle, UiSubtreeSnapshot, UiTree, WidgetKind};
 pub use virtual_list_identity::VirtualRowKey;
 pub use virtual_list_math::{VirtualListMetrics, VirtualListPadding};
 pub use widgets::{Theme, UiEvent, UiInputRouter, VirtualListState};

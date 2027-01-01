@@ -4,7 +4,7 @@ use crate::text::{FontKind, TextAlign};
 use taffy::prelude::*;
 
 /// A full-width, node-local horizontal rectangle. Its geometry has no layout or hit-test cost.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiPaintBand {
     pub top: f32,
     pub bottom: f32,
@@ -133,7 +133,7 @@ pub enum WidgetKind {
 
 /// Only values passed to Taffy. Float bits are kept to detect exact changes,
 /// including signed zero. Names, widget contents and paint styles stay frame-local.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LayoutStyle {
     direction: FlexDir,
     width: Option<u32>,

@@ -51,6 +51,32 @@ impl Inputs {
         }
     }
 
+    /// Bulk-append a precomputed subtree's layout styles and relative edges.
+    pub(super) fn splice_precomputed(
+        &mut self,
+        styles: &[LayoutStyle],
+        relative_edges: &[(usize, usize)],
+    ) -> usize {
+        let base = self.styles.len();
+        self.styles.extend_from_slice(styles);
+        self.edges.reserve(relative_edges.len());
+        if let Some(hash) = self.edges_hash.get_mut() {
+            let mut h = *hash;
+            for &(p, c) in relative_edges {
+                let ep = base + p;
+                let ec = base + c;
+                self.edges.push((ep, ec));
+                h = mix_edge(h, ep, ec);
+            }
+            *hash = h;
+        } else {
+            for &(p, c) in relative_edges {
+                self.edges.push((base + p, base + c));
+            }
+        }
+        base
+    }
+
     fn edges_hash(&self) -> u64 {
         if let Some(hash) = self.edges_hash.get() {
             return hash;

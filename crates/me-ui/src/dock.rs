@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 mod floating_tests;
+mod inspector;
 mod origin;
+
+pub use inspector::{MAX_INSPECTOR_TABS, is_inspector_tab_id};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum SplitAxis {
