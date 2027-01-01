@@ -497,6 +497,10 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
     }
     let (stem, ext) = if entry.is_dir { (entry.name.as_str(), "") } else { split_ext(&entry.name) };
     let warning = !entry.is_dir && crate::asset_db::creation::physics_material_2d::diagnostic(state, &entry.path).is_some();
+    let git_badge = (!entry.is_dir).then(|| {
+        let rel = state.rel_path(&entry.path);
+        state.git_vcs.status_for_rel(&rel).map(|s| (s.badge_label(), s.badge_color()))
+    }).flatten();
     let source = state.project_sprite_sources.get(&entry.path);
     let row = kit::tree_row(tree, state, TreeRowSpec {
         id,
@@ -508,7 +512,7 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
         label: stem,
         label_color: pk::TEXT,
         suffix: (!ext.is_empty()).then_some(ext),
-        badge: warning.then_some(("●", pk::ERR)),
+        badge: if warning { Some(("●", pk::ERR)) } else { git_badge },
         selected: project_asset_highlight(state, &entry.path),
         focused_panel,
     });
@@ -653,6 +657,18 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
                 absolute_pos: Some([z - 10.0, 2.0]), hit_test_transparent: true, ..Default::default() },
         );
         tree.add_child(thumb, dot);
+    }
+    if !e.is_dir && z >= 40.0 && let Some(status) = state.git_vcs.status_for_rel(&state.rel_path(&e.path)) {
+        let c = status.badge_color();
+        let pill = tree.spawn(
+            format!("{id}::git_badge"),
+            WidgetKind::Label { text: status.badge_label().to_owned(), font_size: 9.0 },
+            UiStyle { width: Some(14.0), height: Some(14.0), corner_radius: 3.0,
+                fill_color: [c[0] * 0.25, c[1] * 0.25, c[2] * 0.25, 0.95], border_width: 1.0, border_color: c,
+                text_color: c, font: FontKind::SansSemibold, text_align: TextAlign::Center,
+                absolute_pos: Some([2.0, z - 16.0]), hit_test_transparent: true, ..Default::default() },
+        );
+        tree.add_child(thumb, pill);
     }
     if let Some(source) = state.project_sprite_sources.get(&e.path) {
         let id = format!("ProjSliceFold_{}", source.index);

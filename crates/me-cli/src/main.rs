@@ -10,6 +10,7 @@ mod bench;
 mod build_cmd;
 mod cook;
 mod desktop_build;
+mod dlc;
 mod export;
 mod font_pack;
 mod localization_pack;
@@ -48,6 +49,7 @@ fn print_usage() {
     println!("Usage:");
     println!("  me-cli new <dir> [--template 2d|pixel-2d|3d|empty|cavern-lantern] [--name NAME]");
     println!("  {}", packages::USAGE);
+    for line in dlc::USAGE.lines() { println!("  {line}"); }
     for usage in project_checks::USAGE { println!("  {usage}"); }
     println!("  {}", bake_lighting::USAGE);
     println!("  {}", bake_lighting::gi_lightmaps::USAGE);
@@ -150,6 +152,13 @@ fn main() {
     }
     if os_args.first().is_some_and(|arg| arg == "packages") {
         if let Err((exit, error)) = packages::run(&os_args[1..]) {
+            eprintln!("{error}");
+            std::process::exit(exit);
+        }
+        return;
+    }
+    if os_args.first().is_some_and(|arg| arg == "dlc") {
+        if let Err((exit, error)) = dlc::run(&os_args[1..]) {
             eprintln!("{error}");
             std::process::exit(exit);
         }

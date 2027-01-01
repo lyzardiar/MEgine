@@ -51,6 +51,14 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::AssetSearch => state.asset_search.push_str(s),
         FocusedInput::ProjectSearch => { state.project_search.push_str(s); state.reset_project_scroll(); }
         FocusedInput::ConsolePath => state.console_io.path.extend(s.chars().filter(|ch| !ch.is_control())),
+        FocusedInput::GitCommitMessage => {
+            for ch in s.chars().filter(|ch| !ch.is_control()) {
+                if state.git_vcs.commit_message.len() + ch.len_utf8() > crate::git_vcs::MAX_COMMIT_MSG_BYTES {
+                    break;
+                }
+                state.git_vcs.commit_message.push(ch);
+            }
+        }
         FocusedInput::ConsoleSearch => {
             state.console_search.extend(s.chars().filter(|ch| !ch.is_control()));
             crate::console_panel::reset_scroll(state);

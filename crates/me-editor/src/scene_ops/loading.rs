@@ -250,6 +250,10 @@ impl EditorState {
             registry.clear();
             registry.set_project_root(self.project_root.clone());
         }
+        if let Some(mut dlc) = app.world.get_resource_mut::<me_scene::DlcMountRegistry>() {
+            dlc.set_project_root(self.project_root.clone());
+        }
+        self.git_vcs.request_refresh(self.project_root.clone());
         me_scene::sync_cloth_softbody_preview(&mut app.world);
         if abs_scene.starts_with(&self.project_root) {
             self.tools.lightmap_gi.queue_scene_load(abs_scene.clone());

@@ -76,6 +76,7 @@ mod remote_profiler;
 mod remote_profiler_loop;
 mod wave11_runtime;
 mod wave12_runtime;
+mod wave13_runtime;
 
 use args::{Options, USAGE};
 use canvas::PlayerCanvas;
@@ -171,6 +172,7 @@ fn restore_player_scene_profiled(app: &mut App, project: &Path, path: &Path, sce
     me_scene::format::try_restore_scene_snapshot(&mut app.world, scene).map_err(|error| error.to_string())?;
     timeline_assets::load_timeline_directors(&mut app.world, project);
     wave12_runtime::on_scene_loaded(&mut app.world, project);
+    wave13_runtime::on_scene_loaded(&mut app.world, project);
     materials.apply(&mut app.world, project);
     me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
     profile.mark("ecs_restore");

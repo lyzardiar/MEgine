@@ -179,6 +179,7 @@ impl Presentation {
         let sprites = Self::load_scene_assets(app, &mut renderer, &mut assets, project, format == HEADLESS_FORMAT)?;
         crate::wave11_runtime::on_scene_loaded(&mut app.world, &mut renderer, project);
         crate::wave12_runtime::on_scene_loaded(&mut app.world, project);
+        crate::wave13_runtime::on_scene_loaded(&mut app.world, project);
         startup.mark("scene_assets");
         let mut mesh_textures = MeshTextureBindings::default();
         mesh_textures.sync_startup(&mut app.world, &mut renderer, project)?;
@@ -353,12 +354,14 @@ impl Presentation {
             me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer)).map_err(|error| error.to_string())?;
             crate::wave11_runtime::on_scene_loaded(&mut app.world, &mut self.renderer, &self.project);
             crate::wave12_runtime::on_scene_loaded(&mut app.world, &self.project);
+            crate::wave13_runtime::on_scene_loaded_with_mode(&mut app.world, &self.project, false);
         } else {
             // Additive unload clears the extracted snapshot along with the removed draws.
             app.world.resource_mut::<ExtractedScene>().env = main_environment;
             me_scene::skinning_3d::sync_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer));
             crate::wave11_runtime::sync_terrain_colliders(&mut app.world);
             crate::wave12_runtime::on_scene_loaded(&mut app.world, &self.project);
+            crate::wave13_runtime::on_scene_loaded_with_mode(&mut app.world, &self.project, true);
         }
         self.mesh_textures.apply(&mut app.world);
         refresh_extracted_mesh_textures(&mut app.world);
@@ -448,6 +451,7 @@ impl Presentation {
         sync_reflection_probe(app, &mut self.renderer, &self.project);
         crate::wave11_runtime::on_scene_loaded(&mut app.world, &mut self.renderer, &self.project);
         crate::wave12_runtime::on_scene_loaded(&mut app.world, &self.project);
+        crate::wave13_runtime::on_scene_loaded(&mut app.world, &self.project);
         self.scene_revision = revision;
         Ok(true)
     }

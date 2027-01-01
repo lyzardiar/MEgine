@@ -46,8 +46,10 @@ pub fn panel_icon(id: &str) -> (char, [f32; 4]) {
         crate::tile_palette::ID => (ic::LAYOUT_GRID, pk::TEXT),
         "timeline" => (ic::HISTORY, pk::TEXT),
         "animator" => (ic::GIT_BRANCH, pk::TEXT),
+        "git_vcs" => (ic::GIT_BRANCH, pk::ACCENT),
         "code_editor" => (ic::FILE_CODE_2, pk::IC_DB),
         "copilot" => (ic::SPARKLES, pk::ACCENT),
+        other if other.starts_with("ext:") => (ic::PACKAGE, pk::ACCENT),
         _ => (ic::BOX, pk::TEXT),
     }
 }
@@ -504,6 +506,8 @@ pub fn build_panel_content(
         "ai_navigation" => crate::nav_panel::build(tree, app, state, w, h),
         "code_editor" => crate::code_editor::build(tree, state, w, h),
         "copilot" => build_docked_chat_panel(tree, state, w, h),
+        "git_vcs" => crate::git_vcs_ui::build(tree, state, w, h),
+        other if other.starts_with("ext:") => crate::extensions::v2_host::build_extension_panel(tree, app, state, other, w, h),
         _ => build_inspector(tree, app, state, w, h),
     }
 }

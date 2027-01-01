@@ -39,7 +39,7 @@ impl NativeEditorRunner {
             || timeline_panel::preview::current(s).is_some_and(|p| p.running)
             || (!s.is_playing && s.scene_is_2d && s.dock.is_tab_active("scene_view") && !s.tools.frame_dbg.frozen(0)
                 && tile_anim_scene_preview::view_clock(s, &self.app, state::ViewportTab::Scene).is_some())
-            || s.agent_busy() || s.copilot_probe_running() || s.asset_refresh.running() || s.player_build.running()
+            || s.agent_busy() || s.copilot_probe_running() || s.asset_refresh.running() || s.git_vcs.running() || s.player_build.running()
             || s.code.debugger.reload_pending() || s.code.debugger.paused.is_some()
             || s.tools.frame_dbg.status == tool_state::frame_debugger_actions::Status::Armed
             || self.compositor.as_ref().is_some_and(|c| {
@@ -333,6 +333,7 @@ impl NativeEditorRunner {
                 if play_wake && !self.editor_state.game_live() { return; }
                 if external_project_ui::render_window(self) { self.editor_state.suspend_present_timing(&mut self.last_present); return; }
                 self.editor_state.poll_asset_refresh(&mut self.app);
+                self.editor_state.git_vcs.poll(&self.editor_state.project_root);
                 self.sync_game_host_dpi();
                 if !play_wake && self.editor_state.frame_timing.profiler_start_pending {
                     let drawable = self.profiler_output_drawable();
@@ -407,6 +408,11 @@ impl NativeEditorRunner {
                     me_scene::tilemap_physics::set_tilemap_physics_project(&mut self.app.world, &self.editor_state.project_root, self.editor_state.asset_index_revision);
                     if let Some(mut registry) = self.app.world.get_resource_mut::<me_scene::BehaviorTreeRegistry3D>() {
                         registry.set_project_root(self.editor_state.project_root.clone());
+                    }
+                    if let Some(mut dlc) = self.app.world.get_resource_mut::<me_scene::DlcMountRegistry>()
+                        && dlc.project_root() != Some(self.editor_state.project_root.as_path())
+                    {
+                        dlc.set_project_root(self.editor_state.project_root.clone());
                     }
                     let mut close = false;
                     let mut native = script_debug_ui::NativePauseFrame { window: self.window.as_ref(), gpu, surface, config: cfg, compositor: comp, close: &mut close, #[cfg(windows)] acquire_retry: &mut self.primary_acquire_retry };

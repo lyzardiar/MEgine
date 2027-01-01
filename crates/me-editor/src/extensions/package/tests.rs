@@ -87,7 +87,7 @@ fn manifest_rejects_unknown_duplicate_or_invalid_fields_and_bad_text() {
     let path = fixture.source.join("extension.json");
     let mut registry = fixture.load();
     for invalid in [
-        MANIFEST.replace("\"api\":1", "\"api\":2"),
+        MANIFEST.replace("\"api\":1", "\"api\":3"),
         MANIFEST.replace("\"api\":1", "\"api\":1,\"api\":1"),
         MANIFEST.replace("\"api\":1", "\"api\":1,\"entry\":\"../main.js\""),
         MANIFEST.replace("\"api\":1", "\"api\":1,\"entry\":\"/tmp/main.js\""),

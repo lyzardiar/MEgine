@@ -1,6 +1,7 @@
 //! User-installed editor commands. An open project owns its grants, never its installation.
 mod package;
 mod ui;
+pub(crate) mod v2_host;
 #[cfg(test)]
 mod tests;
 
@@ -18,10 +19,11 @@ enum Confirm { Enable, Remove, Rollback }
 enum Picker { Install, Upgrade }
 
 pub(crate) struct Manager {
-    project: PathBuf,
+    pub(super) project: PathBuf,
     directory: Option<PathBuf>,
     registry: Option<Registry>,
     grants: HashSet<String>,
+    pub(super) v2_cache: std::cell::RefCell<v2_host::V2Cache>,
     index: usize,
     confirm: Option<Confirm>,
     details: Option<ui::Details>,
@@ -44,14 +46,32 @@ impl Manager {
     fn load(project: &Path, directory: Option<PathBuf>) -> Self {
         let result = directory.as_deref().ok_or_else(|| "No absolute user data folder is available.".to_owned()).and_then(|dir| Registry::load(dir, project));
         let (registry, message) = match result { Ok(registry) => (Some(registry), String::new()), Err(error) => (None, diagnostic(error)) };
-        Self { project: project.into(), directory, error: registry.is_none(), registry, grants: HashSet::new(), index: 0, confirm: None, details: None, picker: None, message }
+        Self { project: project.into(), directory, error: registry.is_none(), registry, grants: HashSet::new(), v2_cache: Default::default(), index: 0, confirm: None, details: None, picker: None, message }
     }
 
     fn ready(&self) -> bool { self.registry.is_some() }
     fn len(&self) -> usize { self.registry.as_ref().map_or(0, |r| r.items().len()) }
     fn current(&self) -> Option<&Package> { self.registry.as_ref()?.items().get(self.index) }
     fn previous(&self) -> Option<&Package> { self.registry.as_ref()?.previous(self.index) }
-    fn enabled(&self) -> bool { self.current().is_some_and(|p| self.grants.contains(&p.manifest.id)) }
+    fn enabled(&self) -> bool {
+        self.current().is_some_and(|p| self.is_granted(&p.manifest.id))
+    }
+    fn is_granted(&self, id: &str) -> bool {
+        self.grants.contains(id) && !self.v2_cache.borrow().is_failed(id)
+    }
+    fn package_by_id(&self, id: &str) -> Option<&Package> { self.registry.as_ref()?.items().iter().find(|p| p.manifest.id == id) }
+    fn granted_packages(&self) -> impl Iterator<Item = &Package> {
+        self.registry.as_ref().into_iter().flat_map(|r| r.items().iter())
+            .filter(|p| self.grants.contains(&p.manifest.id) && !self.v2_cache.borrow().is_failed(&p.manifest.id))
+    }
+    fn v2_revision(&self) -> u64 {
+        let reg_rev = self.registry.as_ref().map_or(0, Registry::revision);
+        reg_rev.wrapping_shl(16) ^ self.v2_cache.borrow().action_revision
+    }
+    fn revoke_grant(&mut self, id: &str, err: String) {
+        self.grants.remove(id);
+        self.v2_cache.borrow_mut().record_failure(id, err);
+    }
 
     fn report(&mut self, result: Result<String, String>) {
         self.error = result.is_err();
@@ -83,6 +103,7 @@ impl Manager {
         let id = self.current().ok_or("No extension selected.")?.manifest.id.clone();
         self.registry.as_mut().unwrap().upgrade(self.index, &path)?;
         self.grants.remove(&id);
+        self.v2_cache.borrow_mut().clear_extension(&id);
         Ok("Upgraded. Review permissions before enabling.".into())
     }
 
@@ -90,10 +111,22 @@ impl Manager {
         self.check()?;
         let package = self.current().ok_or("No extension selected.")?;
         let id = package.manifest.id.clone();
-        if !self.grants.contains(&id) { return Err("Enable this extension first.".into()); }
+        if !self.is_granted(&id) { return Err("Enable this extension first.".into()); }
         let allows = |name| package.manifest.permissions.iter().any(|permission| permission == name);
-        let context = context(state, app, allows("selection.read"));
-        let result = me_script::editor_extension::run(&package.source, &context);
+        let result = if package.manifest.api >= 2 {
+            let ctx = v2_host::v2_context(state, app, package, serde_json::json!({}));
+            let mut host = v2_host::host_for(state, package);
+            me_script::editor_extension::call_entry_with_host(
+                &package.source,
+                "run",
+                &ctx,
+                me_script::editor_extension::V2_RESULT_LIMIT,
+                &mut host,
+            )
+        } else {
+            let context = context(state, app, allows("selection.read"));
+            me_script::editor_extension::run(&package.source, &context)
+        };
         match result {
             Ok(output) => {
                 let text = single_line(&output);
@@ -101,8 +134,9 @@ impl Manager {
                 Ok(if text.trim().is_empty() { "Command finished.".into() } else { text })
             }
             Err(error) => {
-                self.grants.remove(&id);
-                Err(format!("Disabled after error. {}", single_line(&error)))
+                let msg = single_line(&error);
+                self.revoke_grant(&id, msg.clone());
+                Err(format!("Disabled after error. {msg}"))
             }
         }
     }
@@ -112,15 +146,18 @@ impl Manager {
         self.check()?;
         let id = self.current().ok_or("No extension selected.")?.manifest.id.clone();
         if confirm == Confirm::Enable {
+            self.v2_cache.borrow_mut().clear_extension(&id);
             self.grants.insert(id);
             return Ok("Enabled for this session. Run the command when ready.".into());
         }
         if confirm == Confirm::Rollback {
             self.registry.as_mut().unwrap().rollback(self.index)?;
             self.grants.remove(&id);
+            self.v2_cache.borrow_mut().clear_extension(&id);
             return Ok("Restored the previous version. Review permissions before enabling.".into());
         }
         self.grants.remove(&id);
+        self.v2_cache.borrow_mut().clear_extension(&id);
         self.registry.as_mut().unwrap().remove(self.index)?;
         self.index = self.index.min(self.len().saturating_sub(1));
         Ok(format!("Removed {id}. The original folder is unchanged."))
@@ -149,6 +186,7 @@ impl Manager {
             "ExtensionDisable" if self.enabled() => {
                 let id = self.current().unwrap().manifest.id.clone();
                 self.grants.remove(&id);
+                self.v2_cache.borrow_mut().clear_extension(&id);
                 return self.report(Ok("Disabled.".into()));
             }
             "ExtensionRun" if self.enabled() => {
@@ -227,6 +265,12 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &App) {
         manager.details = ui::Details::new(&manager);
     } else if id == "ExtensionReload" && !manager.ready() {
         *manager = Manager::load(&state.project_root, manager.directory.take());
+    } else if id.starts_with("ExtOpenPanel::") {
+        state.tools.extensions = Some(manager);
+        if v2_host::handle_v2_command(id, state, app) {
+            state.active_modal = ActiveModal::None;
+        }
+        return;
     } else if manager.picker.is_none() && manager.ready() && id.starts_with("Extension") {
         manager.action(id, state, app);
     }
@@ -252,6 +296,17 @@ pub(crate) fn poll(state: &mut EditorState, window: Option<&Window>) {
 #[cfg(test)]
 pub(crate) fn use_directory(state: &mut EditorState, directory: PathBuf) {
     state.tools.extensions = Some(Box::new(Manager::load(&state.project_root, Some(directory))));
+}
+
+#[cfg(test)]
+pub(crate) fn test_install_and_enable(state: &mut EditorState, dir: &Path) -> Result<(), String> {
+    let manager = state.tools.extensions.as_deref_mut().ok_or("Extension manager not initialized")?;
+    let idx = manager.registry.as_mut().ok_or("Registry unavailable")?.install(dir)?;
+    manager.index = idx;
+    let id = manager.registry.as_ref().unwrap().items()[idx].manifest.id.clone();
+    manager.v2_cache.borrow_mut().clear_extension(&id);
+    manager.grants.insert(id);
+    Ok(())
 }
 
 pub(crate) fn poll_with_picker(state: &mut EditorState, picker: impl FnOnce() -> Result<Option<PathBuf>, String>) {

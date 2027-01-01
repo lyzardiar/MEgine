@@ -151,6 +151,9 @@ mod inspector_environment_3d;
 mod inspector_terrain_3d;
 mod inspector_wave12;
 mod inspector_wave12_actions;
+mod inspector_wave13;
+mod git_vcs;
+mod git_vcs_ui;
 mod gizmo_wave12;
 mod inspector_humanoid;
 mod inspector_morph_targets;
@@ -161,6 +164,8 @@ mod wave10_editor_tests;
 mod wave11_editor_tests;
 #[cfg(test)]
 mod wave12_editor_tests;
+#[cfg(test)]
+mod wave13_editor_tests;
 mod inspector_panel;
 mod inspector_style;
 mod input_actions_panel;

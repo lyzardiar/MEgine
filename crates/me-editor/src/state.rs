@@ -360,6 +360,7 @@ pub struct EditorState {
     pub(crate) expanded_dirs: crate::project_panel::folders::Expansion,
     pub(crate) project_folders: crate::project_panel::folders::Cache,
     pub(crate) asset_refresh: crate::asset_db::refresh::Refresh,
+    pub(crate) git_vcs: crate::git_vcs::GitVcsManager,
     pub asset_index: Vec<DiskAssetEntry>,
     pub(crate) asset_index_revision: u64,
     pub(crate) pmat_index: crate::physics_material_2d::Index,
@@ -744,6 +745,7 @@ impl EditorState {
             expanded_dirs: Default::default(),
             project_folders: Default::default(),
             asset_refresh: Default::default(),
+            git_vcs: Default::default(),
             asset_index: Vec::new(),
             asset_index_revision: 0,
             pmat_index: Default::default(),
@@ -909,6 +911,7 @@ impl EditorState {
             FocusPanel::Profiler => ("profiler", "Profiler"),
             FocusPanel::InputActions => (input_actions_editor::ID, input_actions_editor::TITLE),
             FocusPanel::TilePalette => (crate::tile_palette::ID, crate::tile_palette::TITLE),
+            FocusPanel::GitVcs => (crate::git_vcs_ui::PANEL_ID, crate::git_vcs_ui::PANEL_TITLE),
         }
     }
 

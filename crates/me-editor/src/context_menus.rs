@@ -28,6 +28,7 @@ pub fn create_3d_object_entries(playing: bool) -> Vec<MenuEntry> {
         MenuEntry::Separator,
     ];
     entries.extend(crate::inspector_wave12_actions::creation_entries(playing));
+    entries.extend(crate::inspector_wave13::creation_entries(playing));
     entries.push(MenuEntry::Separator);
     entries.extend(crate::inspector_components::physics_3d::creation_entries(playing));
     entries

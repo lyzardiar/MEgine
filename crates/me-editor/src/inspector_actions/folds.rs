@@ -84,6 +84,8 @@ const CANVAS_FOLDS: &[&str] = &[
     "Fold_NavAgent3D",
     "Fold_NavLink3D",
     "Fold_NavObstacle3D",
+    "Fold_NetworkObject3D",
+    "Fold_NetworkTransform3D",
     "Fold_Tilemap",
     "Fold_Grid2D",
     "Fold_TilemapCollider2D",

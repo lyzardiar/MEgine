@@ -265,6 +265,7 @@ pub fn import_single_glb(
     let e = state.commit_tx(app, TransactionBatch { label: format!("Import {name}"), ops })
         .and_then(|spawned| spawned.first().copied()).ok_or("model import transaction failed")?;
     if state.sync_skinning_3d(app, Some(renderer)) { app.tick_edit_only(); }
+    crate::extensions::v2_host::notify_asset_postprocess(state, &[source.relative.clone()]);
     Ok((e, name, tris))
 }
 

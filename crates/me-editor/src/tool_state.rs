@@ -272,6 +272,7 @@ pub enum FocusedInput {
     ProjectSearch,
     ConsoleSearch,
     ConsolePath,
+    GitCommitMessage,
     FrameDebugSearch,
     FrameDebugGraphSearch,
     ProfRemoteAddr,
@@ -302,6 +303,7 @@ pub enum FocusPanel {
     Profiler,
     TilePalette,
     InputActions,
+    GitVcs,
 }
 
 #[path = "frame_debugger_actions.rs"]

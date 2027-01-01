@@ -124,6 +124,7 @@ pub(crate) fn editor_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 
         FocusedInput::ProjectSearch => rect_of(tree, "ProjectSearchInput"),
         FocusedInput::ConsoleSearch => rect_of(tree, "ConsoleSearchInput"),
         FocusedInput::ConsolePath => rect_of(tree, "ConsolePathInput"),
+        FocusedInput::GitCommitMessage => rect_of(tree, crate::git_vcs_ui::COMMIT_INPUT_ID),
         FocusedInput::FrameDebugSearch => rect_of(tree, "Input_FdSearch"),
         FocusedInput::FrameDebugGraphSearch => rect_of(tree, "Input_FdRgSearch"),
         FocusedInput::ProfRemoteAddr => rect_of(tree, "ProfRemoteAddr"),

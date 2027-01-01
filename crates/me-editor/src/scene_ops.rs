@@ -239,6 +239,9 @@ impl EditorState {
             registry.clear();
             registry.set_project_root(self.project_root.clone());
         }
+        if let Some(mut dlc) = app.world.get_resource_mut::<me_scene::DlcMountRegistry>() {
+            dlc.set_project_root(self.project_root.clone());
+        }
         sync_bodies_and_colliders_2d(&mut app.world);
         me_scene::terrain_runtime::sync_terrain_colliders(&mut app.world);
         sync_bodies_and_colliders_3d(&mut app.world);

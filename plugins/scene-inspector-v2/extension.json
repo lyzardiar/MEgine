@@ -1,0 +1,30 @@
+{
+  "api": 2,
+  "id": "me.sample.scene-inspector-v2",
+  "name": "Scene Inspector v2",
+  "version": "1.0.0",
+  "command": "Inspect active selection",
+  "permissions": [
+    "selection.read",
+    "console.write",
+    "panel.render",
+    "inspector.draw",
+    "asset.postprocess",
+    "project.read"
+  ],
+  "panels": [
+    {
+      "id": "overview",
+      "title": "Scene Inspector v2"
+    }
+  ],
+  "inspectors": [
+    {
+      "id": "summary",
+      "title": "Scene Inspector Summary"
+    }
+  ],
+  "hooks": [
+    "asset.postprocess"
+  ]
+}

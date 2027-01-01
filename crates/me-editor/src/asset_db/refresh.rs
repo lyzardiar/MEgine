@@ -329,7 +329,12 @@ impl EditorState {
             registry.clear();
         }
         self.queue_environment_hdr_refresh();
-        if let Some(report) = report { report.publish(self); }
+        self.git_vcs.request_refresh(self.project_root.clone());
+        let imported_paths: Vec<String> = self.asset_index.iter().filter(|e| !e.is_dir).take(64).map(|e| self.rel_path(&e.path)).collect();
+        if report.is_some() {
+            crate::extensions::v2_host::notify_asset_postprocess(self, &imported_paths);
+            report.unwrap().publish(self);
+        }
         else { self.log("INFO", format!("Asset database refreshed ({} entries)", self.asset_index.len())); }
     }
 

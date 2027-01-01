@@ -601,6 +601,7 @@ impl EditorInputController {
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.reset_project_scroll(); }
                         FocusedInput::ConsolePath => { state.console_io.path.pop(); }
+                        FocusedInput::GitCommitMessage => { state.git_vcs.commit_message.pop(); }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); crate::console_panel::reset_scroll(state); }
                         FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::ProfRemoteAddr | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::PhysicsMaterialSearch | FocusedInput::RenderTextureSearch => {}
                     }
@@ -626,7 +627,7 @@ impl EditorInputController {
                 let clean: String = text.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
                     push_text(state, &clean);
-                    if matches!(state.focused_input, FocusedInput::ConsoleSearch | FocusedInput::ConsolePath | FocusedInput::ProfRemoteAddr) { return; }
+                    if matches!(state.focused_input, FocusedInput::ConsoleSearch | FocusedInput::ConsolePath | FocusedInput::GitCommitMessage | FocusedInput::ProfRemoteAddr) { return; }
                     if state.focused_input == FocusedInput::HierarchySearch { return; }
                     if state.focused_input == FocusedInput::ProjectSearch { return; }
                     crate::inspector_ik2d::preview_field(state, app);

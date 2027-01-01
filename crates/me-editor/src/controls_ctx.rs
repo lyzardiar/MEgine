@@ -316,6 +316,7 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         "hierarchy" => FocusPanel::Hierarchy,
         "project" => FocusPanel::Project,
         "console" => FocusPanel::Console,
+        "git_vcs" => FocusPanel::GitVcs,
         "inspector" if state.selected_asset.as_ref().is_some_and(|path| crate::sprite_atlas_ui::is_atlas(path) || crate::canvas_ops::image_asset(path)) => FocusPanel::SpriteAssetInspector,
         "inspector" => FocusPanel::Inspector,
         "sprite_editor" => FocusPanel::SpriteEditor,
@@ -459,7 +460,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
             t,
             cursor_px[0],
             cursor_px[1],
-            &["MaterialPreviewViewport", "scene_view", "scene_view::weight_brush_details", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "NavPanelScroll", "AnimatorSidebar", "Tl2dTracks", "FdTreeScroll", "FdStateScroll", "FdPixelHistoryScroll"],
+            &["MaterialPreviewViewport", "scene_view", "scene_view::weight_brush_details", "HierarchySection", "AssetsSection", "ProjectFolders", "ProjectMain", "ConsoleBody", "GitVcsScroll", "List_Shadow2dPolyVerts", "InspectorBody", "LightingScroll", "NavPanelScroll", "AnimatorSidebar", "Tl2dTracks", "FdTreeScroll", "FdStateScroll", "FdPixelHistoryScroll"],
         )
     });
     let max = state.scroll_max.get();
@@ -487,6 +488,10 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("List_Shadow2dPolyVerts") => crate::lighting_2d_actions::scroll_vertices(state, app, step),
         Some("LightingScroll") => state.tools.light_scroll.set((state.tools.light_scroll.get() - step).clamp(0.0, state.tools.light_scroll_max.get())),
         Some("ConsoleBody") => crate::console_panel::scroll_list(state, lines),
+        Some("GitVcsScroll") => {
+            let vcs = &state.git_vcs;
+            vcs.scroll.set((vcs.scroll.get() - step).clamp(0.0, vcs.scroll_max.get()));
+        }
         Some("FdTreeScroll") => { let fd = &state.tools.frame_dbg; fd.tree_scroll.set((fd.tree_scroll.get() - step).clamp(0.0, fd.tree_max.get())); }
         Some("FdStateScroll") => { let fd = &state.tools.frame_dbg; fd.details_scroll.set((fd.details_scroll.get() - step).clamp(0.0, fd.details_max.get())); }
         Some("FdPixelHistoryScroll") => { let history = &state.tools.frame_dbg.pixel_history; history.scroll.set((history.scroll.get() - step).clamp(0.0, history.scroll_max.get())); }
@@ -719,7 +724,7 @@ pub(crate) fn finish_text_focus_on_press(name: &str, state: &mut EditorState, ap
     }
     if !(name == "scene_view" && (crate::physics_2d::relative_draft_active(state) || crate::physics_2d::buoyancy_draft_active(state))) && !matches!(
         name,
-        "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ConsolePathInput" | "QuickSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
+        "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ConsolePathInput" | crate::git_vcs_ui::COMMIT_INPUT_ID | "QuickSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
     ) && !(state.focused_input == FocusedInput::InspectorNumber && crate::insp_widgets::number_control(name).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
         && !crate::inspector_components::physics_3d::same_group(state, name) && !crate::physics_2d::same_draft_group(state, name) && !crate::inspector_raw_image::same_group(state, name) && !crate::inspector_anim2d::blend::same_direction_group(state, name) && !crate::inspector_particle_2d::keep_text_focus(state, name)
         && !crate::inspector_particle_3d::keep_text_focus(state, name)

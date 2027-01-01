@@ -82,6 +82,7 @@ impl NativeEditorRunner {
             player_build::poll(&mut self.editor_state, self.window.as_deref());
             menus::creator_import::poll(&mut self.editor_state);
             self.editor_state.poll_asset_refresh(&mut self.app);
+            let vcs_changed = self.editor_state.git_vcs.poll(&self.editor_state.project_root);
             script_hot_reload::poll(&mut self.editor_state, &mut self.app);
             let profile_changed = self.gpu.as_ref().is_some_and(|gpu| gpu_profiler_host::poll_idle(&mut self.editor_state, gpu));
             let render_texture_changed = !self.editor_state.external_projects.active() && self.compositor.as_mut().is_some_and(|comp| comp.canvas.poll_render_texture_index(&mut self.editor_state, Instant::now()));
@@ -91,7 +92,7 @@ impl NativeEditorRunner {
                 || self.needs_continuous_redraw()
             {
                 self.idle_settle_frames = 4;
-            } else if !render_texture_changed && (!profile_changed || !self.profiler_output_drawable()) {
+            } else if !vcs_changed && !render_texture_changed && (!profile_changed || !self.profiler_output_drawable()) {
                 return;
             }
             if let Some(w) = &self.window { w.request_redraw(); }

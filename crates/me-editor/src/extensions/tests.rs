@@ -96,11 +96,11 @@ fn selection_is_bounded_and_preserves_local_values_and_order() {
 #[test]
 fn incompatible_packages_and_failing_commands_never_disable_other_extensions() {
     let mut editor = Editor::new();
-    editor.install(editor.source("invalid", 2, &[], "throw 'incompatible';"));
+    editor.install(editor.source("invalid", 3, &[], "throw 'incompatible';"));
     editor.action("ExtensionsResult::text");
     editor.action("ExtensionPrev");
     editor.action("ExtensionNext");
-    assert!(editor.manager().error && editor.manager().message.contains("API 2"));
+    assert!(editor.manager().error && editor.manager().message.contains("API 3"));
     assert_eq!(editor.manager().len(), 0);
     editor.install(editor.source("ok", 1, &[], "function run() { return 'ready'; }"));
     editor.enable();

@@ -12,8 +12,85 @@ const LOCK: &str = "editor-extensions.ron.lock";
 const MAX_PACKAGES: usize = 32;
 const MANIFEST_LIMIT: usize = 8 * 1024;
 const SOURCE_LIMIT: usize = 64 * 1024;
+const MAX_PANELS: usize = 4;
+const MAX_INSPECTORS: usize = 4;
+const MAX_HOOKS: usize = 4;
 // Each installed package may have one previous version, including escaped RON text.
 const INVENTORY_LIMIT: usize = 2 * MAX_PACKAGES * (SOURCE_LIMIT + MANIFEST_LIMIT) * 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum ExtensionPermission {
+    SelectionRead,
+    ConsoleWrite,
+    PanelRender,
+    InspectorDraw,
+    AssetPostprocess,
+    ProjectRead,
+    ProjectWrite,
+}
+
+impl ExtensionPermission {
+    pub(super) fn parse(s: &str) -> Option<Self> {
+        match s {
+            "selection.read" => Some(Self::SelectionRead),
+            "console.write" => Some(Self::ConsoleWrite),
+            "panel.render" => Some(Self::PanelRender),
+            "inspector.draw" => Some(Self::InspectorDraw),
+            "asset.postprocess" => Some(Self::AssetPostprocess),
+            "project.read" => Some(Self::ProjectRead),
+            "project.write" => Some(Self::ProjectWrite),
+            _ => None,
+        }
+    }
+
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::SelectionRead => "selection.read",
+            Self::ConsoleWrite => "console.write",
+            Self::PanelRender => "panel.render",
+            Self::InspectorDraw => "inspector.draw",
+            Self::AssetPostprocess => "asset.postprocess",
+            Self::ProjectRead => "project.read",
+            Self::ProjectWrite => "project.write",
+        }
+    }
+
+    pub(super) fn description(self) -> &'static str {
+        match self {
+            Self::SelectionRead => "Read scene selection",
+            Self::ConsoleWrite => "Write to editor Console",
+            Self::PanelRender => "Render custom dock panels",
+            Self::InspectorDraw => "Draw custom Inspector sections",
+            Self::AssetPostprocess => "Run asset import post-process hooks",
+            Self::ProjectRead => "Read files in assets/ and ProjectSettings/",
+            Self::ProjectWrite => "Write non-executable files in assets/ (no .meta)",
+        }
+    }
+
+    pub(super) fn allowed_for_api(self, api: u32) -> bool {
+        match api {
+            1 => matches!(self, Self::SelectionRead | Self::ConsoleWrite),
+            2 => true,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ExtensionPanelDecl {
+    pub(super) id: String,
+    pub(super) title: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ExtensionInspectorDecl {
+    pub(super) id: String,
+    pub(super) title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) target_component: Option<String>,
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +101,18 @@ pub(super) struct Manifest {
     pub(super) version: String,
     pub(super) command: String,
     pub(super) permissions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) panels: Vec<ExtensionPanelDecl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) inspectors: Vec<ExtensionInspectorDecl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) hooks: Vec<String>,
+}
+
+impl Manifest {
+    pub(super) fn allows(&self, perm: ExtensionPermission) -> bool {
+        self.permissions.iter().any(|p| p == perm.as_str())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -51,7 +140,9 @@ impl Package {
 
     fn validate(&self) -> Result<(), String> {
         let manifest = &self.manifest;
-        if manifest.api != 1 { return Err(format!("Unsupported editor extension API {}. Expected API 1.", manifest.api)); }
+        if manifest.api != 1 && manifest.api != 2 {
+            return Err(format!("Unsupported editor extension API {}. Expected API 1 or 2.", manifest.api));
+        }
         let valid_id = manifest.id.len() <= 128 && !paths::reserved_name(manifest.id.split('.').next().unwrap_or_default())
             && manifest.id.split('.').all(|part| {
                 let alphanumeric = |byte: &u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
@@ -65,13 +156,53 @@ impl Package {
         }
         if !valid_label(&manifest.name) || !valid_label(&manifest.command) { return Err("Extension name and command must be single-line labels of 1 to 80 characters without direction controls.".into()); }
         for (index, permission) in manifest.permissions.iter().enumerate() {
-            if !matches!(permission.as_str(), "selection.read" | "console.write") { return Err(format!("Unknown extension permission {permission:?}.")); }
+            let Some(parsed) = ExtensionPermission::parse(permission) else {
+                return Err(format!("Unknown extension permission {permission:?}."));
+            };
+            if !parsed.allowed_for_api(manifest.api) {
+                return Err(format!("Permission {permission:?} requires editor extension API 2."));
+            }
             if manifest.permissions[..index].contains(permission) { return Err(format!("Duplicate extension permission {permission:?}.")); }
+        }
+        if manifest.api == 1 && (!manifest.panels.is_empty() || !manifest.inspectors.is_empty() || !manifest.hooks.is_empty()) {
+            return Err("Panels, inspectors, and hooks require editor extension API 2.".into());
+        }
+        if manifest.panels.len() > MAX_PANELS {
+            return Err(format!("Extension declares more than {MAX_PANELS} panels."));
+        }
+        for (i, panel) in manifest.panels.iter().enumerate() {
+            if !valid_slot_id(&panel.id) { return Err(format!("Invalid extension panel ID {:?}.", panel.id)); }
+            if !valid_label(&panel.title) { return Err(format!("Invalid extension panel title {:?}.", panel.title)); }
+            if manifest.panels[..i].iter().any(|p| p.id == panel.id) { return Err(format!("Duplicate extension panel ID {:?}.", panel.id)); }
+        }
+        if manifest.inspectors.len() > MAX_INSPECTORS {
+            return Err(format!("Extension declares more than {MAX_INSPECTORS} inspectors."));
+        }
+        for (i, insp) in manifest.inspectors.iter().enumerate() {
+            if !valid_slot_id(&insp.id) { return Err(format!("Invalid extension inspector ID {:?}.", insp.id)); }
+            if !valid_label(&insp.title) { return Err(format!("Invalid extension inspector title {:?}.", insp.title)); }
+            if let Some(target) = &insp.target_component && !valid_label(target) {
+                return Err(format!("Invalid extension target_component {target:?}."));
+            }
+            if manifest.inspectors[..i].iter().any(|p| p.id == insp.id) { return Err(format!("Duplicate extension inspector ID {:?}.", insp.id)); }
+        }
+        if manifest.hooks.len() > MAX_HOOKS {
+            return Err(format!("Extension declares more than {MAX_HOOKS} hooks."));
+        }
+        for (i, hook) in manifest.hooks.iter().enumerate() {
+            if hook != "asset.postprocess" { return Err(format!("Unknown extension hook {hook:?}.")); }
+            if manifest.hooks[..i].contains(hook) { return Err(format!("Duplicate extension hook {hook:?}.")); }
         }
         if serde_json::to_vec(manifest).map_err(|e| e.to_string())?.len() > MANIFEST_LIMIT { return Err("extension.json exceeds 8 KiB.".into()); }
         if self.source.is_empty() || self.source.len() > SOURCE_LIMIT || self.source.contains('\0') { return Err("main.js must be nonempty, fit in 64 KiB and contain no NUL characters.".into()); }
         Ok(())
     }
+}
+
+pub(super) fn valid_slot_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 48
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
 fn valid_label(text: &str) -> bool {
@@ -148,6 +279,7 @@ impl Registry {
     }
 
     pub(super) fn items(&self) -> &[Package] { &self.inventory.items }
+    pub(super) fn revision(&self) -> u64 { self.inventory.revision }
 
     pub(super) fn check(&self) -> Result<(), String> {
         let directory = paths::Directory::open(&self.directory, &self.project, false)?;

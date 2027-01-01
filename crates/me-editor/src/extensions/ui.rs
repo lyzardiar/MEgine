@@ -1,12 +1,21 @@
-use super::{Confirm, Manager, package::Manifest};
+use super::{Confirm, Manager, package::{ExtensionPermission, Manifest}};
 use crate::{kit, state::EditorState, theme_ext::pk};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) fn height(state: &EditorState) -> f32 {
     match state.tools.extensions.as_deref() {
-        Some(m) if m.details.is_some() || m.confirm.is_some() => 282.0,
-        Some(m) if m.current().is_some() => 314.0,
+        Some(m) if m.details.is_some() => 282.0,
+        Some(m) if m.confirm == Some(Confirm::Enable) => {
+            let perms = m.current().map_or(0, |p| p.manifest.permissions.len());
+            (200.0 + perms as f32 * 22.0).clamp(282.0, 440.0)
+        }
+        Some(m) if m.confirm.is_some() => 282.0,
+        Some(m) if let Some(pkg) = m.current() => {
+            let perms = pkg.manifest.permissions.len() as f32;
+            let panels = pkg.manifest.panels.len() as f32;
+            (270.0 + perms * 18.0 + panels * 24.0).clamp(314.0, 500.0)
+        }
         Some(m) if !m.ready() => 170.0,
         _ => 194.0,
     }
@@ -83,9 +92,13 @@ pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width
             line(tree, "ExtensionsNoPermissions", "No permissions requested.", 18.0, 12.0, pk::TEXT, FontKind::Sans);
         }
         for permission in &manifest.permissions {
-            let label = match (explain, permission.as_str()) {
-                (true, "selection.read") => "selection.read · Read scene selection",
-                (true, "console.write") => "console.write · Write to editor Console",
+            let desc = ExtensionPermission::parse(permission).map(ExtensionPermission::description);
+            let formatted;
+            let label = match (explain, desc) {
+                (true, Some(d)) => {
+                    formatted = format!("{permission} · {d}");
+                    formatted.as_str()
+                }
                 _ => permission.as_str(),
             };
             line(tree, &format!("ExtensionsPermission::{permission}"), label, 18.0, 12.0, pk::TEXT, FontKind::Sans);
@@ -187,6 +200,13 @@ pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width
         }
         button(tree, actions, "ExtensionRemove", "Remove", false);
         button(tree, actions, "ExtensionDetails", "Details", false);
+        if enabled && manifest.api >= 2 && manifest.allows(ExtensionPermission::PanelRender) {
+            for panel in &manifest.panels {
+                let panel_row = row(tree, &format!("ExtensionsPanelRow::{}", panel.id), 24.0);
+                let open_id = format!("ExtOpenPanel::{}::{}", manifest.id, panel.id);
+                button(tree, panel_row, &open_id, &format!("Open: {}", panel.title), false);
+            }
+        }
         let versions = row(tree, "ExtensionsVersionActions", action_h);
         button(tree, versions, "ExtensionUpgrade", "Upgrade Folder", false);
         if manager.previous().is_some() { button(tree, versions, "ExtensionRollback", "Roll Back", false); }
