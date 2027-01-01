@@ -22,14 +22,14 @@ fn backlit_directional_shadows_follow_mapped_normals_and_leaf_transmission() {
     scene.dir_light = Some(ExtractedDirLight { direction: -toward, intensity: 5.0, color: Vec3::ONE, cast_shadows: true,
         shadow_strength: Some(1.0), shadow_distance: Some(16.5), shadow_bias: Some(0.0), shadow_normal_bias: Some(0.0), ..Default::default() });
     let mut world = me_ecs::World::new();
-    let mut quad = scene.draws[0];
+    let mut quad = scene.draws[0].clone();
     quad.entity = world.spawn_empty().id();
     quad.mesh_id = 5;
     let center = Vec3::NEG_Z * 3.0;
     quad.model = Mat4::from_translation(center) * Mat4::from_scale(Vec3::splat(1.59));
     quad.base_color = [0.55, 0.49, 0.40, 1.0];
     quad.render_flags = [1.0, 1.0, 0.0, 0.0];
-    let mut blocker = quad;
+    let mut blocker = quad.clone();
     blocker.entity = world.spawn_empty().id();
     blocker.mesh_id = 0;
     blocker.model = Mat4::from_translation(center + toward * 1.51 + Vec3::X * 0.25) * Mat4::from_scale(Vec3::splat(0.67));
@@ -39,7 +39,7 @@ fn backlit_directional_shadows_follow_mapped_normals_and_leaf_transmission() {
         quad.metallic_roughness_model = [0.0, 0.65, model as f32, cutout as f32];
         quad.emissive = [0.0, 0.0, 0.0, map as f32];
         quad.tex_extra = if cutout > 0 { [0.0, 0.0, 0.5, 1.0] } else { [0.0; 4] };
-        scene.draws = vec![quad, blocker];
+        scene.draws = vec![quad.clone(), blocker.clone()];
         let [on, off] = [1.0, 0.0].map(|receive| {
             scene.draws[0].render_flags[0] = receive;
             let target = FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };

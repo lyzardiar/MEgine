@@ -17,6 +17,7 @@ struct GpuDrawObject {
     clearcoat_aniso: vec4<f32>,
     subsurface_color: vec4<f32>,
     subsurface_params: vec4<f32>,
+    morph_info: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> shadow_u: ShadowPassUniform;
@@ -24,6 +25,8 @@ struct GpuDrawObject {
 @group(0) @binding(2) var albedo_array: texture_2d_array<f32>;
 @group(0) @binding(3) var mat_sampler: sampler;
 @group(0) @binding(4) var<storage, read> skin_matrices: array<mat4x4<f32>>;
+@group(0) @binding(5) var<storage, read> morph_deltas: array<MorphDeltaGpu>;
+@group(0) @binding(6) var<storage, read> morph_weights: array<f32>;
 
 struct ShadowVsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -68,11 +71,13 @@ fn apply_foliage_wind(
 fn vs_shadow(
     @location(0) pos: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @builtin(vertex_index) vid: u32,
     @builtin(instance_index) inst: u32,
 ) -> ShadowVsOut {
     let obj = objects[inst];
-    let world = obj.model * vec4<f32>(pos, 1.0);
-    let swayed = apply_foliage_wind(world.xyz, pos, obj.wind_sway, shadow_u.wind_params, shadow_u.wind_extra);
+    let mr = eval_morph_delta(vid, obj.skin_info.z, obj.morph_info, pos, vec3<f32>(0.0, 1.0, 0.0));
+    let world = obj.model * vec4<f32>(mr.pos, 1.0);
+    let swayed = apply_foliage_wind(world.xyz, mr.pos, obj.wind_sway, shadow_u.wind_params, shadow_u.wind_extra);
     return shadow_vout(vec4<f32>(swayed, 1.0), uv, inst, obj.uv_st);
 }
 
@@ -80,12 +85,14 @@ fn vs_shadow(
 fn vs_shadow_skinned(
     @location(0) pos: vec3<f32>, @location(2) uv: vec2<f32>,
     @location(4) joints: vec4<u32>, @location(5) weights: vec4<f32>,
+    @builtin(vertex_index) vid: u32,
     @builtin(instance_index) inst: u32,
 ) -> ShadowVsOut {
     let obj = objects[inst];
+    let mr = eval_morph_delta(vid, obj.skin_info.z, obj.morph_info, pos, vec3<f32>(0.0, 1.0, 0.0));
     let world_skin = obj.model * compute_skin_mat(obj.skin_info, joints, weights);
-    let world = world_skin * vec4<f32>(pos, 1.0);
-    let swayed = apply_foliage_wind(world.xyz, pos, obj.wind_sway, shadow_u.wind_params, shadow_u.wind_extra);
+    let world = world_skin * vec4<f32>(mr.pos, 1.0);
+    let swayed = apply_foliage_wind(world.xyz, mr.pos, obj.wind_sway, shadow_u.wind_params, shadow_u.wind_extra);
     return shadow_vout(vec4<f32>(swayed, 1.0), uv, inst, obj.uv_st);
 }
 

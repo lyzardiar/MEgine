@@ -149,7 +149,7 @@ fn dynamic_occlusion_lit_pixels_draw_count_and_visible_cast_shadow() {
     scene.point_lights.clear();
     let mut world = me_ecs::World::new();
     let mut cube = |z: f32, scale: Vec3| {
-        let mut draw = scene.draws[0];
+        let mut draw = scene.draws[0].clone();
         draw.entity = world.spawn_empty().id();
         draw.mesh_id = 0;
         draw.model = Mat4::from_translation(Vec3::new(0.0, 0.0, z)) * Mat4::from_scale(scale);
@@ -164,7 +164,7 @@ fn dynamic_occlusion_lit_pixels_draw_count_and_visible_cast_shadow() {
     blocker.base_color = [0.1, 0.3, 0.8, 1.0];
     let mut receiver = cube(-7.0, Vec3::new(9.0, 6.0, 0.2));
     receiver.render_flags[2] = 0.0;
-    scene.draws = vec![subject, blocker, receiver];
+    scene.draws = vec![subject.clone(), blocker, receiver];
     let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
         let stats = renderer.render_urp_frame(scene, target(), None, None).unwrap().unwrap();
         (stats, output.readback_rgba8(&gpu).unwrap())
@@ -211,11 +211,11 @@ fn directional_receiver_controls_change_pixels_without_rebuilding_shadow_depth()
     scene.point_lights.clear();
     let sun = ExtractedDirLight { cast_shadows: true, direction: Vec3::new(0.9, 0.1, -1.0).normalize(), color: Vec3::ONE, intensity: 4.0,
         shadow_distance: Some(12.0), ..Default::default() };
-    let mut caster = scene.draws[0];
+    let mut caster = scene.draws[0].clone();
     caster.mesh_id = 0;
     caster.model = Mat4::from_translation(Vec3::NEG_Z * 5.0);
     caster.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
-    let mut wall = caster;
+    let mut wall = caster.clone();
     wall.model = Mat4::from_translation(Vec3::NEG_Z * 7.0) * Mat4::from_scale(Vec3::new(9.0, 6.0, 0.2));
     wall.render_flags[2] = 0.0;
     scene.draws = vec![caster, wall];

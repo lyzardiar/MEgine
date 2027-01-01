@@ -146,26 +146,29 @@ pub(crate) struct GpuDrawObject {
     pub(crate) uv_st: [f32; 4],
     pub(crate) flags: [f32; 4],
     pub(crate) tex_extra: [f32; 4],
-    pub(crate) skin_info: [u32; 4], // w = scene layer bit, read only by the forward fragment shader
+    pub(crate) skin_info: [u32; 4], // z = mesh_base_vertex (0 when local slice bound), w = scene layer bit
     pub(crate) lod_fade: [f32; 4],  // x = cross-fade factor (0=solid, >0=outgoing keep, <0=incoming complement)
     pub(crate) wind_sway: [f32; 4], // x=bend_amp, y=flutter_amp, z=height_pivot_y, w=phase_offset
     pub(crate) clearcoat_aniso: [f32; 4],   // x=clearcoat, y=clearcoat_roughness, z=anisotropy, w=anisotropy_rotation
     pub(crate) subsurface_color: [f32; 4],  // rgb=linear subsurface tint, w=subsurface_strength
     pub(crate) subsurface_params: [f32; 4], // x=wrap, y=thickness, z=clearcoat_normal_tex_layer, w=reserved
+    pub(crate) morph_info: [u32; 4],        // x=delta_base, y=vertex_count, z=weight_offset, w=target_count
 }
 const _: () = {
     assert!(std::mem::size_of::<CookedVertex>() == 48);
-    assert!(std::mem::size_of::<GpuDrawObject>() == 256);
+    assert!(std::mem::size_of::<GpuDrawObject>() == 272);
     assert!(std::mem::offset_of!(GpuDrawObject, skin_info) == 160);
     assert!(std::mem::offset_of!(GpuDrawObject, lod_fade) == 176);
     assert!(std::mem::offset_of!(GpuDrawObject, wind_sway) == 192);
     assert!(std::mem::offset_of!(GpuDrawObject, clearcoat_aniso) == 208);
     assert!(std::mem::offset_of!(GpuDrawObject, subsurface_color) == 224);
     assert!(std::mem::offset_of!(GpuDrawObject, subsurface_params) == 240);
+    assert!(std::mem::offset_of!(GpuDrawObject, morph_info) == 256);
 };
 
 const SHADOW_CORE_WGSL: &str = include_str!("shaders/shadow.wgsl");
 const SKIN_PALETTE_WGSL: &str = include_str!("shaders/skin_palette.wgsl");
+const MORPH_TARGETS_WGSL: &str = include_str!("shaders/morph_targets.wgsl");
 const PBR_FORWARD_CORE_WGSL: &str = include_str!("shaders/pbr_forward.wgsl");
 const PBR_ADVANCED_BRDF_WGSL: &str = include_str!("shaders/pbr_advanced_brdf.wgsl");
 const PBR_REFLECTION_PROBES_WGSL: &str = include_str!("shaders/pbr_reflection_probes.wgsl");
@@ -178,12 +181,8 @@ const PBR_POINT_SHADOW_GATHER_WGSL: &str = include_str!("shaders/pbr_point_shado
 const POST_BLOOM_SSAO_WGSL: &str = include_str!("shaders/post_bloom_ssao.wgsl");
 const TONEMAP_AGX_WGSL: &str = include_str!("shaders/tonemap_agx.wgsl");
 
-fn shadow_wgsl() -> String {
-    let mut wgsl = String::with_capacity(SHADOW_CORE_WGSL.len() + SKIN_PALETTE_WGSL.len() + 1);
-    wgsl.push_str(SHADOW_CORE_WGSL);
-    wgsl.push('\n');
-    wgsl.push_str(SKIN_PALETTE_WGSL);
-    wgsl
+pub(crate) fn shadow_wgsl() -> String {
+    [SHADOW_CORE_WGSL, SKIN_PALETTE_WGSL, MORPH_TARGETS_WGSL].join("\n")
 }
 
 pub(crate) fn pbr_forward_wgsl(backend: wgpu::Backend) -> String {
@@ -212,7 +211,7 @@ fn compose_forward(backend: wgpu::Backend, surface: &str) -> String {
     };
     let receivers = if backend == wgpu::Backend::Gl { "" } else { PBR_DECAL_RECEIVERS_WGSL };
     let wboit = if backend == wgpu::Backend::Gl { "" } else { PBR_WBOIT_WGSL };
-    [PBR_FORWARD_CORE_WGSL, PBR_ADVANCED_BRDF_WGSL, PBR_REFLECTION_PROBES_WGSL, SKIN_PALETTE_WGSL, tail, surface, PBR_ALPHA_COVERAGE_WGSL, receivers, wboit].join("\n")
+    [PBR_FORWARD_CORE_WGSL, PBR_ADVANCED_BRDF_WGSL, PBR_REFLECTION_PROBES_WGSL, SKIN_PALETTE_WGSL, MORPH_TARGETS_WGSL, tail, surface, PBR_ALPHA_COVERAGE_WGSL, receivers, wboit].join("\n")
 }
 
 #[cfg(test)]
@@ -383,6 +382,9 @@ mod tests {
             let sway_offset = members.iter().find(|m| m.name.as_deref() == Some("wind_sway"))
                 .unwrap_or_else(|| panic!("{name}: missing GpuDrawObject.wind_sway")).offset as usize;
             assert_eq!(sway_offset, std::mem::offset_of!(super::GpuDrawObject, wind_sway), "{name}: wind_sway offset mismatch");
+            let morph_offset = members.iter().find(|m| m.name.as_deref() == Some("morph_info"))
+                .unwrap_or_else(|| panic!("{name}: missing GpuDrawObject.morph_info")).offset as usize;
+            assert_eq!(morph_offset, std::mem::offset_of!(super::GpuDrawObject, morph_info), "{name}: morph_info offset mismatch");
             if name == "shadow" {
                 let (_, su) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("ShadowPassUniform")).expect("ShadowPassUniform");
                 let wgpu::naga::TypeInner::Struct { members, span } = &su.inner else { panic!("ShadowPassUniform not struct"); };

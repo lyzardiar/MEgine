@@ -64,7 +64,7 @@ fn depth_view_gpu_pixels_measure_axial_scene_units_in_both_projections() {
             let extent = if ortho { 4.0 } else { depth }; // 90-degree vertical FOV, square target.
             let model = pose * Mat4::from_translation(Vec3::new(x * extent, y * extent, -depth - 0.1))
                 * Mat4::from_scale(Vec3::new(0.42 * extent, 0.56 * extent, 0.2));
-            me_render::ExtractedMeshDraw { model, ..slab }
+            me_render::ExtractedMeshDraw { model, ..slab.clone() }
         };
         scene.draws = vec![place(-0.6, 0.0, 2.0), place(0.0, 0.0, 10.0), place(0.6, 0.0, 20.0)];
         if ortho { scene.draws.push(place(0.0, 0.65, -10.0)); }

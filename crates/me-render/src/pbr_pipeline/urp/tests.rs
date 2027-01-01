@@ -108,10 +108,10 @@ fn urp_msaa_4x_a2c_and_4cascade_csm_render_without_validation_errors() {
     scene.pipeline = crate::RenderPipelineAsset::from_tier(crate::UrpQualityTier::Ultra);
     scene.pipeline.main_light_shadow_resolution = crate::ShadowResolution::Res2048;
     // Populate >12 draws including an alpha-cutout double-sided draw to exercise both 4-cascade CSM and A2C.
-    let base = scene.draws[0];
+    let base = scene.draws[0].clone();
     scene.draws.clear();
     for i in 0..14 {
-        let mut d = base;
+        let mut d = base.clone();
         d.model = me_base::Mat4::from_translation(me_base::Vec3::new((i as f32 - 6.5) * 0.4, 0.0, -(i as f32) * 0.35));
         if i % 3 == 0 {
             d.tex_extra[2] = 0.5; // alpha_cutoff

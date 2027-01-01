@@ -439,7 +439,7 @@ pub(crate) fn plan_view(
     if plan.is_suspended() { return plan; }
 
     let mut identities = HashMap::new();
-    for &draw in &scene.draws {
+    for draw in &scene.draws {
         if let Some(member) = selected.get(&draw.entity) {
             let selection = &plan.selections[member.selection_index];
             let source = LodDrawSource {
@@ -452,7 +452,7 @@ pub(crate) fn plan_view(
         } else if scene.lod_groups.owns(draw.entity) {
             continue;
         }
-        plan.draws.push(draw);
+        plan.draws.push(draw.clone());
         if plan.draws.len() == MAX_DRAWS { break; }
     }
     plan
@@ -485,12 +485,12 @@ mod tests {
         let mut world = World::new();
         let group = world.spawn((SceneRecordId(100), transform(Mat4::from_scale_rotation_translation(scale, glam::Quat::IDENTITY, Vec3::from_array(center))))).id();
         let mut component = LodGroup { local_diameter: 2.0, ..Default::default() };
-        let draw = ExtractedScene::material_preview(None, 1.0).draws[0];
+        let draw = ExtractedScene::material_preview(None, 1.0).draws[0].clone();
         let draws = component.levels.iter_mut().zip(1..=3).map(|(level, id)| {
             let renderer = MeshRenderer { mesh_id: id, ..Default::default() };
             let entity = world.spawn((SceneRecordId(u64::from(id)), renderer, WorldTransform::IDENTITY, ParentEntity(group))).id();
             level.members.push(LodMemberRef::Resolved { entity, stable_id: u64::from(id) });
-            ExtractedMeshDraw { entity, mesh_id: id, ..draw }
+            ExtractedMeshDraw { entity, mesh_id: id, ..draw.clone() }
         }).collect();
         world.entity_mut(group).insert(component);
         let lod_groups = world.run_system_once(extract).unwrap();
@@ -673,8 +673,8 @@ mod tests {
         ] });
         world.entity_mut(nested).insert(LodGroup { local_center: [0.0, 0.0, -1.0], local_diameter: 2.0, fade_mode: LodFadeMode::None, levels: vec![level(0.5, vec![reference(nested_child, 4)])] });
         let lod_groups = world.run_system_once(extract).unwrap();
-        let draw = ExtractedScene::material_preview(None, 1.0).draws[0];
-        let draws = [root, nested, child, nested_child, skinned, unrelated].map(|entity| ExtractedMeshDraw { entity, ..draw }).into();
+        let draw = ExtractedScene::material_preview(None, 1.0).draws[0].clone();
+        let draws = [root, nested, child, nested_child, skinned, unrelated].map(|entity| ExtractedMeshDraw { entity, ..draw.clone() }).into();
         let scene = ExtractedScene { camera: camera(CameraProjection::Perspective, 1.0), lod_groups, draws, ..Default::default() };
         let plan = plan(&scene, [400, 400], [true; 3], None);
         assert_eq!(plan.selection(root).unwrap().levels[1].member_issues.iter().map(|issue| issue.kind).collect::<Vec<_>>(),

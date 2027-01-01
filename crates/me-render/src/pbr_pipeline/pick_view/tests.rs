@@ -38,24 +38,24 @@ fn scene_mesh_pick_hits_the_near_side_of_curved_primitives() {
 #[test]
 fn scene_mesh_pick_clips_culls_faces_and_follows_forward_blend_order() {
     let (mut scene, mut world) = fixture();
-    let back = scene.draws[0];
-    let mut front = back;
+    let back = scene.draws[0].clone();
+    let mut front = back.clone();
     front.entity = world.spawn_empty().id();
     front.model = Mat4::from_translation(Vec3::new(0.0, 0.0, -2.0));
-    scene.draws = vec![front, back];
+    scene.draws = vec![front.clone(), back.clone()];
     assert_eq!(pick(&scene), Some(front.entity));
     scene.draws[0].render_flags[2] = 3.0;
     assert_eq!(pick(&scene), Some(back.entity));
-    scene.draws[0] = front;
+    scene.draws[0] = front.clone();
     scene.draws[0].model *= Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
     assert_eq!(pick(&scene), Some(back.entity));
     scene.draws[0].tex_extra[3] = 1.0;
     assert_eq!(pick(&scene), Some(front.entity));
-    scene.draws[0] = front;
+    scene.draws[0] = front.clone();
     scene.draws[0].render_flags[3] = 1.0;
     scene.draws[1].render_flags[3] = 1.0;
     assert_eq!(pick(&scene), Some(back.entity)); // last blend wins when both pass depth
-    scene.draws[0] = front;
+    scene.draws[0] = front.clone();
     assert_eq!(pick(&scene), Some(front.entity)); // opaque depth blocks the later blend
     scene.draws[0].model = Mat4::from_translation(Vec3::new(0.0, 0.0, -0.2));
     assert_eq!(pick(&scene), Some(back.entity));
@@ -88,7 +88,7 @@ fn scene_mesh_pick_uses_resident_pose_and_uploaded_alpha_bounds() {
         target.readback_rgba8(&gpu).unwrap().as_chunks::<4>().0[32 * 64 + 32]
     };
     let (mut scene, mut world) = fixture();
-    let mut subject = scene.draws[0];
+    let mut subject = scene.draws[0].clone();
     let mesh = crate::primitives::create_quad_mesh(0.5);
     let weights = vec![
         SkinVertexData {
@@ -124,7 +124,9 @@ fn scene_mesh_pick_uses_resident_pose_and_uploaded_alpha_bounds() {
     subject.metallic_roughness_model[2] = 2.0;
     scene.draws[0].base_color = [0.0, 0.0, 1.0, 1.0];
     scene.draws[0].metallic_roughness_model[2] = 2.0;
-    let back = scene.draws[0];
+    let back = scene.draws[0].clone();
+    let subject_entity = subject.entity;
+    let subject_mesh_id = subject.mesh_id;
     scene.draws.push(subject);
     let probe = |renderer: &SceneRenderer, scene: &ExtractedScene| {
         pick_scene_view(
@@ -134,12 +136,12 @@ fn scene_mesh_pick_uses_resident_pose_and_uploaded_alpha_bounds() {
             [0.5; 2],
             None,
             |_| true,
-            |e, id| (e == subject.entity && id == subject.mesh_id).then_some(weights.as_slice()),
+            |e, id| (e == subject_entity && id == subject_mesh_id).then_some(weights.as_slice()),
         )
         .unwrap()
         .entity
     };
-    assert_eq!(probe(&renderer, &scene), subject.entity); // outside the rest-pose AABB
+    assert_eq!(probe(&renderer, &scene), subject_entity); // outside the rest-pose AABB
     let red = pixel(&mut renderer, &scene);
     assert!(red[0] > red[2], "posed foreground pixel {red:?}");
     scene.draws[1].skin = None;
@@ -171,14 +173,14 @@ fn scene_mesh_pick_uses_resident_pose_and_uploaded_alpha_bounds() {
         "background exposed through discarded fragment {blue:?}"
     );
     scene.draws[1].tex_extra[2] = 0.05;
-    assert_eq!(probe(&renderer, &scene), subject.entity);
+    assert_eq!(probe(&renderer, &scene), subject_entity);
     scene.draws[1].tex_extra[2] = 0.0;
     scene.draws[1].render_flags[3] = 1.0;
     scene.draws[1].base_color[3] = 0.0;
     scene.draws[1].metallic_roughness_model[2] = 2.0;
     assert_eq!(probe(&renderer, &scene), back.entity);
     scene.draws[1].metallic_roughness_model[2] = 0.0;
-    assert_eq!(probe(&renderer, &scene), subject.entity);
+    assert_eq!(probe(&renderer, &scene), subject_entity);
 
     // A nonuniform texture must not select the opaque rim when aiming through the center.
     let mut cutout = vec![255u8; 16 * 16 * 4];
@@ -197,16 +199,16 @@ fn scene_mesh_pick_uses_resident_pose_and_uploaded_alpha_bounds() {
     let through = pixel(&mut renderer, &scene);
     assert!(through[2] > through[0], "background seen through local cutout {through:?}");
     scene.draws[1].uv_scale_offset = [-1.0, 1.0, -0.375, 0.0];
-    assert_eq!(probe(&renderer, &scene), subject.entity);
+    assert_eq!(probe(&renderer, &scene), subject_entity);
     let rim = pixel(&mut renderer, &scene);
     assert!(rim[0] > rim[2], "opaque rim after UV transform {rim:?}");
     scene.draws[1].uv_scale_offset = [1.0, 1.0, 0.0, 0.0];
     scene.draws[1].tex_extra[2] = 0.0;
-    assert_eq!(probe(&renderer, &scene), subject.entity); // opaque material ignores alpha
+    assert_eq!(probe(&renderer, &scene), subject_entity); // opaque material ignores alpha
     scene.draws[1].render_flags[3] = 1.0;
     assert_eq!(probe(&renderer, &scene), back.entity); // transparent Unlit
     scene.draws[1].metallic_roughness_model[2] = 0.0;
-    assert_eq!(probe(&renderer, &scene), subject.entity); // Lit glass still contributes
+    assert_eq!(probe(&renderer, &scene), subject_entity); // Lit glass still contributes
 }
 
 #[test]
@@ -218,7 +220,7 @@ fn scene_pick_surface_alpha_wrap_seams_invalid_inputs_and_same_mesh_layers() {
     let invalid = AlphaTest { texels: &[255], size: 2, mode: DebugViewMode::Lit };
     assert_eq!(invalid.sample([0.5, 0.5]), None);
     let (scene, _) = fixture();
-    let mut draw = scene.draws[0];
+    let mut draw = scene.draws[0].clone();
     draw.model = Mat4::IDENTITY;
     draw.uv_scale_offset = [1.0, 1.0, 0.0, 0.0];
     draw.tex_extra[2] = 0.5;

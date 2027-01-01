@@ -76,6 +76,7 @@ struct GpuDrawObject {
     clearcoat_aniso: vec4<f32>,   // x=clearcoat, y=clearcoat_roughness, z=anisotropy, w=anisotropy_rotation
     subsurface_color: vec4<f32>,  // rgb=linear subsurface tint, w=subsurface_strength
     subsurface_params: vec4<f32>, // x=wrap, y=thickness, z=clearcoat_normal_tex_layer, w=reserved
+    morph_info: vec4<u32>,        // x=delta_base, y=vertex_count, z=weight_offset, w=target_count
 };
 
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
@@ -95,6 +96,8 @@ struct GpuDrawObject {
 @group(0) @binding(14) var reflection_probe_tex: texture_2d<f32>;
 @group(0) @binding(15) var<storage, read> cluster_grid: array<vec2<u32>>;
 @group(0) @binding(16) var<storage, read> cluster_indices: array<u32>;
+@group(0) @binding(17) var<storage, read> morph_deltas: array<MorphDeltaGpu>;
+@group(0) @binding(18) var<storage, read> morph_weights: array<f32>;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -132,17 +135,20 @@ fn apply_foliage_wind(
     return world_pos + vec3<f32>(disp_xz.x, flutter * 0.35, disp_xz.y);
 }
 
-fn build_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f32>, inst: u32) -> VsOut {
+fn build_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f32>, inst: u32, vid: u32) -> VsOut {
     let obj = objects[inst];
-    let world_raw = obj.model * vec4<f32>(pos, 1.0);
+    let mr = eval_morph_delta(vid, obj.skin_info.z, obj.morph_info, pos, normal);
+    let mpos = mr.pos;
+    let mnorm = mr.norm;
+    let world_raw = obj.model * vec4<f32>(mpos, 1.0);
     let wind_extra = vec4<f32>(globals.wind_extra.x, globals.surface_time, 0.0, 0.0);
-    let world = vec4<f32>(apply_foliage_wind(world_raw.xyz, pos, obj.wind_sway, globals.wind_params, wind_extra), 1.0);
+    let world = vec4<f32>(apply_foliage_wind(world_raw.xyz, mpos, obj.wind_sway, globals.wind_params, wind_extra), 1.0);
     let a = obj.model[0].xyz;
     let b = obj.model[1].xyz;
     let c = obj.model[2].xyz;
     let bc = cross(b, c);
     let cofactors = mat3x3<f32>(bc, cross(c, a), cross(a, b));
-    let n = safe_skin_direction((cofactors * normal) * select(1.0, -1.0, dot(a, bc) < 0.0), normal);
+    let n = safe_skin_direction((cofactors * mnorm) * select(1.0, -1.0, dot(a, bc) < 0.0), mnorm);
     let t = safe_skin_direction((obj.model * vec4<f32>(tangent.xyz, 0.0)).xyz, tangent.xyz);
     return pack_vout(world, n, uv, vec4<f32>(t, tangent.w), inst, obj.uv_st);
 }
@@ -164,9 +170,10 @@ fn vs_main(
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec4<f32>,
+    @builtin(vertex_index) vid: u32,
     @builtin(instance_index) inst: u32,
 ) -> VsOut {
-    return build_vout(pos, normal, uv, tangent, inst);
+    return build_vout(pos, normal, uv, tangent, inst, vid);
 }
 
 @vertex
@@ -175,9 +182,10 @@ fn vs_wire(
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec4<f32>,
+    @builtin(vertex_index) vid: u32,
     @builtin(instance_index) inst: u32,
 ) -> VsOut {
-    var out = build_vout(pos, normal, uv, tangent, inst);
+    var out = build_vout(pos, normal, uv, tangent, inst, vid);
     out.clip_pos.z = max(out.clip_pos.z - 0.00025 * out.clip_pos.w, 0.0);
     return out;
 }
@@ -189,8 +197,11 @@ fn safe_skin_direction(value: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     return normalize(value);
 }
 
-fn build_skinned_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f32>, joints: vec4<u32>, weights: vec4<f32>, inst: u32) -> VsOut {
+fn build_skinned_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f32>, joints: vec4<u32>, weights: vec4<f32>, inst: u32, vid: u32) -> VsOut {
     let obj = objects[inst];
+    let mr = eval_morph_delta(vid, obj.skin_info.z, obj.morph_info, pos, normal);
+    let mpos = mr.pos;
+    let mnorm = mr.norm;
     let world_skin = obj.model * compute_skin_mat(obj.skin_info, joints, weights);
     let a = world_skin[0].xyz;
     let b = world_skin[1].xyz;
@@ -198,11 +209,11 @@ fn build_skinned_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent:
     let bc = cross(b, c);
     let cofactors = mat3x3<f32>(bc, cross(c, a), cross(a, b));
     // After normalization only the determinant sign of the inverse transpose remains.
-    let n = safe_skin_direction((cofactors * normal) * select(1.0, -1.0, dot(a, bc) < 0.0), normal);
+    let n = safe_skin_direction((cofactors * mnorm) * select(1.0, -1.0, dot(a, bc) < 0.0), mnorm);
     let t = safe_skin_direction((world_skin * vec4<f32>(tangent.xyz, 0.0)).xyz, tangent.xyz);
-    let world_raw = world_skin * vec4<f32>(pos, 1.0);
+    let world_raw = world_skin * vec4<f32>(mpos, 1.0);
     let wind_extra = vec4<f32>(globals.wind_extra.x, globals.surface_time, 0.0, 0.0);
-    let world = vec4<f32>(apply_foliage_wind(world_raw.xyz, pos, obj.wind_sway, globals.wind_params, wind_extra), 1.0);
+    let world = vec4<f32>(apply_foliage_wind(world_raw.xyz, mpos, obj.wind_sway, globals.wind_params, wind_extra), 1.0);
     return pack_vout(world, n, uv, vec4<f32>(t, tangent.w), inst, obj.uv_st);
 }
 
@@ -211,9 +222,10 @@ fn vs_main_skinned(
     @location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>, @location(3) tangent: vec4<f32>,
     @location(4) joints: vec4<u32>, @location(5) weights: vec4<f32>,
+    @builtin(vertex_index) vid: u32,
     @builtin(instance_index) inst: u32,
 ) -> VsOut {
-    return build_skinned_vout(pos, normal, uv, tangent, joints, weights, inst);
+    return build_skinned_vout(pos, normal, uv, tangent, joints, weights, inst, vid);
 }
 
 @vertex
@@ -221,9 +233,10 @@ fn vs_wire_skinned(
     @location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>, @location(3) tangent: vec4<f32>,
     @location(4) joints: vec4<u32>, @location(5) weights: vec4<f32>,
+    @builtin(vertex_index) vid: u32,
     @builtin(instance_index) inst: u32,
 ) -> VsOut {
-    var out = build_skinned_vout(pos, normal, uv, tangent, joints, weights, inst);
+    var out = build_skinned_vout(pos, normal, uv, tangent, joints, weights, inst, vid);
     out.clip_pos.z = max(out.clip_pos.z - 0.00025 * out.clip_pos.w, 0.0);
     return out;
 }

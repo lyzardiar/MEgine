@@ -171,10 +171,10 @@ mod tests {
     fn project_base_map_keeps_entity_tint_and_one_draw_without_changing_shared_slots() {
         let mut textures = ModelTextures::default();
         let material = MeshRenderer { albedo_tex: 9, base_color: [1.0, 0.25, 0.09, 1.0], ..Default::default() };
-        let mut draw = crate::ExtractedScene::material_preview(Some(material), 1.0).draws[0];
+        let mut draw = crate::ExtractedScene::material_preview(Some(material), 1.0).draws[0].clone();
         textures.sections.insert(draw.mesh_id, ResidentModelSections { sections: vec![section(0, 0), section(3, 1)], warning: None });
         let mut remaining = 3;
-        let mut draws = textures.draw_sections(&draw, 1, None, &mut remaining).map(|slot| slot.map_or(draw, |slot| slot.draw(draw)));
+        let mut draws = textures.draw_sections(&draw, 1, None, &mut remaining).map(|slot| slot.map_or_else(|| draw.clone(), |slot| slot.draw(draw.clone())));
         let surface = draws.next().unwrap();
         assert_eq!(surface.base_color, material.base_color);
         assert_eq!(surface.metallic_roughness_model[3], 9.0);
@@ -197,6 +197,8 @@ mod tests {
             sections: vec![GltfMaterialSection { first_index: 0, index_count: 3, material_slot: 0 },
                            GltfMaterialSection { first_index: 3, index_count: 3, material_slot: 1 }],
             warnings: Vec::new(),
+            morph_targets: Vec::new(),
+            morph_default_weights: Vec::new(),
         };
         let builtin = 5;
         assert!(renderer.mesh_metadata(builtin).unwrap().is_builtin);
@@ -250,7 +252,7 @@ mod tests {
         let preview = PreviewModelSections { mesh: 7, generation: 1,
             resident: Arc::new(ResidentModelSections { sections: vec![section(0, 0), section(3, 1)], warning: None }),
         };
-        let mut draw = crate::ExtractedScene::material_preview(None, 1.0).draws[0];
+        let mut draw = crate::ExtractedScene::material_preview(None, 1.0).draws[0].clone();
         draw.mesh_id = 7;
         let slots = |generation, preview, remaining: &mut usize| textures.draw_sections(&draw, generation, preview, remaining)
             .map(|section| section.unwrap().range.material_slot).collect::<Vec<_>>();

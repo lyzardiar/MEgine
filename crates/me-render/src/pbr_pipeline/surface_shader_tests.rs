@@ -108,7 +108,7 @@ fn custom_surface_variants_render_distinct_tints_and_restore_builtin() {
     scene.point_lights.clear();
     scene.env.ssao_enabled = false;
     let mut world = me_ecs::World::new();
-    let mut draw = scene.draws[0];
+    let mut draw = scene.draws[0].clone();
     draw.mesh_id = 0;
     draw.base_color = [1.0; 4];
     draw.metallic_roughness_model = [0.0, 0.5, 2.0, 0.0];
@@ -117,7 +117,7 @@ fn custom_surface_variants_render_distinct_tints_and_restore_builtin() {
     scene.draws = [-0.65, 0.65].map(|x| {
         draw.entity = world.spawn_empty().id();
         draw.model = Mat4::from_translation(Vec3::new(x, 0.0, -3.0)) * Mat4::from_scale(Vec3::splat(0.65));
-        draw
+        draw.clone()
     }).into();
     let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
         renderer.render_urp_frame(scene, FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format }, None, None).unwrap().unwrap();
@@ -194,14 +194,14 @@ fn surface_graph_four_slots_six_channels_follow_gpu_time() {
     scene.env.ambient_intensity = 1.0;
     scene.env.ibl_intensity = 1.0;
     scene.env.emissive_scale = 1.0;
-    let mut draw = scene.draws[0];
+    let mut draw = scene.draws[0].clone();
     draw.mesh_id = 5; // Camera-facing quad with UVs across the texture.
     draw.entity = me_ecs::World::new().spawn_empty().id();
     draw.dynamic_occlusion = false;
     draw.model = Mat4::from_translation(Vec3::new(0.0, 0.0, -3.0));
     draw.render_flags = [0.0, 1.0, 0.0, 0.0];
     let bind = |[albedo, normal, orm, emissive]: [u32; 4], graph: bool| {
-        let mut draw = draw;
+        let mut draw = draw.clone();
         draw.base_color = if graph { [0.2, 0.4, 0.8, 1.0] } else { [1.0; 4] };
         draw.metallic_roughness_model = if graph { [0.05, 0.95, 0.0, albedo as f32] } else { [1.0, 1.0, 0.0, albedo as f32] };
         let emission = if graph { 0.0 } else { 1.0 };

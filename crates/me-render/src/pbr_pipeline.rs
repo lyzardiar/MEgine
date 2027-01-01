@@ -136,6 +136,7 @@ pub struct SceneRenderer {
     skin_palette: SkinPaletteBuffer,
     #[cfg(not(all(feature = "anim", feature = "assets")))]
     identity_skin_palette: wgpu::Buffer,
+    pub(crate) morph: crate::morph_targets::MorphGpuBuffer,
     scratch_gpu_objs: Vec<crate::pbr_resources::GpuDrawObject>,
     scratch_packets: Vec<crate::passes::DrawPacket>,
     geometry_indirect: OnceLock<Option<Arc<crate::passes::IndexedMeshIndirect>>>,
@@ -289,6 +290,7 @@ impl SceneRenderer {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             })
         };
+        let morph = crate::morph_targets::MorphGpuBuffer::new(&gpu);
         let mut renderer = Self {
             gpu,
             frame_debug_resources: Arc::new(()),
@@ -323,6 +325,7 @@ impl SceneRenderer {
             skin_palette,
             #[cfg(not(all(feature = "anim", feature = "assets")))]
             identity_skin_palette,
+            morph,
             scratch_gpu_objs: Vec::new(),
             scratch_packets: Vec::new(),
             geometry_indirect: OnceLock::new(),
@@ -395,6 +398,7 @@ impl SceneRenderer {
         }
         #[cfg(all(feature = "anim", feature = "assets"))]
         { self.skin_meshes = skinning::SkinMeshes::default(); }
+        self.morph.clear();
         #[cfg(feature = "assets")]
         self.reset_model_materials();
         self.meshes.truncate(self.builtin_mesh_count);
@@ -565,6 +569,16 @@ impl SceneRenderer {
     }
 
     pub fn cpu_mesh(&self, mesh_id: u32) -> Option<&crate::gizmo::PickMeshData> { self.pick_meshes.get(mesh_id as usize) }
+
+    /// Registers GPU morph target deltas (position + normal) for a resident mesh ID.
+    pub fn register_morph_targets(
+        &mut self,
+        mesh_id: u32,
+        vertex_count: u32,
+        targets: &[(&[[f32; 3]], &[[f32; 3]])],
+    ) -> Option<crate::morph_targets::MorphMeshEntry> {
+        self.morph.register_deltas(&self.gpu, mesh_id, vertex_count, targets)
+    }
 
     pub fn upload_mesh(&mut self, mesh: &CookedMesh) -> Option<u32> {
         let next = self.meshes.len();

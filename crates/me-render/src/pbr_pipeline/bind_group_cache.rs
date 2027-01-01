@@ -22,6 +22,8 @@ struct ShadowBgKey {
     albedo: wgpu::TextureView,
     material_sampler: wgpu::Sampler,
     skin_palette: wgpu::Buffer,
+    morph_deltas: wgpu::Buffer,
+    morph_weights: wgpu::Buffer,
 }
 
 struct ForwardBgKey {
@@ -42,6 +44,8 @@ struct ForwardBgKey {
     skin_palette: wgpu::Buffer,
     cluster_grid_buf: wgpu::Buffer,
     cluster_indices_buf: wgpu::Buffer,
+    morph_deltas: wgpu::Buffer,
+    morph_weights: wgpu::Buffer,
 }
 
 struct SsaoBgKey {
@@ -145,6 +149,8 @@ impl PbrBindGroupCache {
         albedo: &wgpu::TextureView,
         material_sampler: &wgpu::Sampler,
         skin_palette: &wgpu::Buffer,
+        morph_deltas: &wgpu::Buffer,
+        morph_weights: &wgpu::Buffer,
         label: &str,
     ) -> wgpu::BindGroup {
         let matches = |k: &ShadowBgKey| {
@@ -153,6 +159,8 @@ impl PbrBindGroupCache {
                 && &k.albedo == albedo
                 && &k.material_sampler == material_sampler
                 && &k.skin_palette == skin_palette
+                && &k.morph_deltas == morph_deltas
+                && &k.morph_weights == morph_weights
         };
         if let Some(hit) = lru_hit(&mut cache.lock().unwrap().shadow, matches) {
             return hit;
@@ -166,6 +174,8 @@ impl PbrBindGroupCache {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(albedo) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(material_sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: skin_palette.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: morph_deltas.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: morph_weights.as_entire_binding() },
             ],
         });
         let key = ShadowBgKey {
@@ -174,6 +184,8 @@ impl PbrBindGroupCache {
             albedo: albedo.clone(),
             material_sampler: material_sampler.clone(),
             skin_palette: skin_palette.clone(),
+            morph_deltas: morph_deltas.clone(),
+            morph_weights: morph_weights.clone(),
         };
         lru_store(&mut cache.lock().unwrap().shadow, MAX_SHADOW_BG_CACHE, matches, key, bg)
     }
@@ -200,6 +212,8 @@ impl PbrBindGroupCache {
         skin_palette: &wgpu::Buffer,
         cluster_grid_buf: &wgpu::Buffer,
         cluster_indices_buf: &wgpu::Buffer,
+        morph_deltas: &wgpu::Buffer,
+        morph_weights: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         let matches = |k: &ForwardBgKey| {
             &k.globals_buf == globals_buf
@@ -219,6 +233,8 @@ impl PbrBindGroupCache {
                 && &k.skin_palette == skin_palette
                 && &k.cluster_grid_buf == cluster_grid_buf
                 && &k.cluster_indices_buf == cluster_indices_buf
+                && &k.morph_deltas == morph_deltas
+                && &k.morph_weights == morph_weights
         };
         if let Some(hit) = lru_hit(&mut cache.lock().unwrap().forward, matches) {
             return hit;
@@ -244,6 +260,8 @@ impl PbrBindGroupCache {
                 wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(reflection_probe) },
                 wgpu::BindGroupEntry { binding: 15, resource: cluster_grid_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 16, resource: cluster_indices_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 17, resource: morph_deltas.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 18, resource: morph_weights.as_entire_binding() },
             ],
         });
         let key = ForwardBgKey {
@@ -264,6 +282,8 @@ impl PbrBindGroupCache {
             skin_palette: skin_palette.clone(),
             cluster_grid_buf: cluster_grid_buf.clone(),
             cluster_indices_buf: cluster_indices_buf.clone(),
+            morph_deltas: morph_deltas.clone(),
+            morph_weights: morph_weights.clone(),
         };
         lru_store(&mut cache.lock().unwrap().forward, MAX_FORWARD_BG_CACHE, matches, key, bg)
     }

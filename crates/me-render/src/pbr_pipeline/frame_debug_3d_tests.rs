@@ -219,11 +219,11 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     // Keep the local trace to one depth view so its draw steps are independent of cube-face ordering.
     scene.point_lights.clear();
     scene.spot_lights.push(downward_test_spot());
-    let mut transparent = scene.draws[0];
+    let mut transparent = scene.draws[0].clone();
     transparent.render_flags[3] = 1.0;
     transparent.base_color[3] = 0.5;
     scene.draws.insert(0, transparent);
-    let mut opaque = scene.draws[1];
+    let mut opaque = scene.draws[1].clone();
     opaque.model = Mat4::from_translation(Vec3::new(0.45, 0.0, 0.0)) * opaque.model;
     scene.draws.push(opaque);
     let mut world = me_ecs::World::new();
@@ -342,10 +342,10 @@ fn directional_cast_shadows_disables_only_the_sun_depth_draws() {
         assert_eq!(pixels.chunks_exact(4).any(|pixel| pixel[0] < 255), cast_shadows);
     }
 
-    let mut above_light = scene.draws[0];
+    let mut above_light = scene.draws[0].clone();
     above_light.model = Mat4::from_translation(Vec3::Y * 6.0);
     above_light.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
-    let distant = crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::X * 1000.0), ..above_light };
+    let distant = crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::X * 1000.0), ..above_light.clone() };
     scene.draws.extend([above_light, distant]);
     let mut trace = Trace::default();
     let frame = FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format };
@@ -367,10 +367,10 @@ fn camera_frustum_skips_static_color_only_and_keeps_offscreen_casters() {
     let mut scene = ExtractedScene::material_preview(None, 1.5);
     scene.point_lights.clear();
     scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(1.0, 0.1, -1.0).normalize(), color: Vec3::ONE, intensity: 4.0, ..Default::default() });
-    let mut cube = scene.draws[0];
+    let mut cube = scene.draws[0].clone();
     cube.mesh_id = 0;
     cube.render_flags[2] = 1.0;
-    let draw = |x, z| crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::new(x, 0.0, z)), ..cube };
+    let draw = |x, z| crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::new(x, 0.0, z)), ..cube.clone() };
     let mesh = renderer.cpu_mesh(cube.mesh_id);
     assert!(crate::pbr_pipeline::visibility::Bounds::for_draw(mesh, cube.model, true).is_none(), "bind-pose bounds cannot cull an animated mesh");
     assert!(crate::pbr_pipeline::visibility::Bounds::for_draw(mesh, cube.model, false).is_some());
@@ -421,12 +421,12 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
     let target = || FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
     let mut scene = ExtractedScene::material_preview(None, 1.5);
-    let mut left = scene.draws[0];
+    let mut left = scene.draws[0].clone();
     left.mesh_id = 0;
     left.base_color = [1.0, 0.02, 0.02, 1.0];
     left.model = Mat4::from_translation(Vec3::new(-0.5, 0.0, 0.0)) * Mat4::from_scale(Vec3::splat(0.6));
-    let right = crate::ExtractedMeshDraw { base_color: [0.02, 0.02, 1.0, 1.0], model: Mat4::from_translation(Vec3::X) * left.model, ..left };
-    scene.draws = vec![left, right];
+    let right = crate::ExtractedMeshDraw { base_color: [0.02, 0.02, 1.0, 1.0], model: Mat4::from_translation(Vec3::X) * left.model, ..left.clone() };
+    scene.draws = vec![left.clone(), right.clone()];
     let render = |r: &mut SceneRenderer, scene: &ExtractedScene| r.render_urp_frame(scene, target(), None, None).unwrap().unwrap();
     let pipelines = renderer.shared_pipelines().clone();
     assert_eq!(pipelines.forward.initialized_count(), 0);
@@ -448,7 +448,7 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     let stats = render(&mut renderer, &scene);
     assert_eq!((stats.mesh_draws, stats.shadow_draws), (2, 2));
     assert_eq!(pipelines.forward.initialized_count(), 2);
-    scene.draws[1] = right;
+    scene.draws[1] = right.clone();
     scene.draws[1].tex_extra[2] = 0.5;
     scene.pipeline.anti_aliasing = crate::AntiAliasingMode::Msaa4x;
     let msaa = gpu.caps.supports_msaa_4x && !gpu.caps.is_software;
@@ -458,11 +458,11 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     renderer.render_urp_frame(&scene, target(), None, Some(&mut trace)).unwrap();
     let labels: Vec<_> = trace.events.iter().filter(|e| e.stage == "pbr_opaque").map(|e| e.pipeline.unwrap().label).collect();
     assert_eq!(labels, ["me-render-pbr-pipe", if msaa { "me-render-pbr-a2c-pipe" } else { "me-render-pbr-pipe" }]);
-    scene.draws[1] = right;
-    let mut glass = left;
+    scene.draws[1] = right.clone();
+    let mut glass = left.clone();
     glass.render_flags[3] = 1.0;
     glass.base_color[3] = 0.5;
-    scene.draws.insert(1, glass);
+    scene.draws.insert(1, glass.clone());
     let stats = render(&mut renderer, &scene);
     assert_eq!((stats.mesh_draws, stats.shadow_draws), (3, 2), "never include a transparent object in an opaque run");
     assert_eq!(pipelines.forward.initialized_count(), if msaa { 5 } else { 3 });
@@ -471,15 +471,15 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     renderer.render_urp_frame(&scene, target(), None, Some(&mut trace)).unwrap();
     assert!(trace.events.iter().filter(|e| e.stage == "pbr_transparent").map(|e| e.mesh.unwrap().obj_idx).eq([1, 3]));
     scene.draws.pop();
-    scene.draws[1] = left;
+    scene.draws[1] = left.clone();
     scene.draws[1].model = Mat4::from_translation(Vec3::X * 5.0);
     let stats = render(&mut renderer, &scene);
     assert_eq!((stats.mesh_draws, stats.mesh_instances, stats.culled_meshes), (2, 2, 1), "a shadow caster between color draws occupies a buffer slot");
     assert_eq!(stats.shadow_instances, 3);
     assert_eq!(renderer.scratch_gpu_objs.len(), 3);
 
-    let distant = crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::X * 1000.0), ..left };
-    scene.draws[1] = distant;
+    let distant = crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::X * 1000.0), ..left.clone() };
+    scene.draws[1] = distant.clone();
     let stats = render(&mut renderer, &scene);
     assert_eq!((stats.mesh_draws, stats.shadow_draws, stats.culled_meshes, stats.culled_shadow_instances), (1, 1, 1, 1));
     assert_eq!(renderer.scratch_gpu_objs.len(), 2);

@@ -15,13 +15,13 @@ fn directional_opaque_depth_matches_individual_draws_with_cutout() {
     light.direction = Vec3::new(0.0, -1.0, -0.5).normalize();
     light.shadow_distance = Some(6.0);
 
-    let mut opaque = scene.draws[0];
+    let mut opaque = scene.draws[0].clone();
     opaque.mesh_id = 0;
     opaque.model = Mat4::from_translation(Vec3::NEG_X * 0.5) * Mat4::from_scale(Vec3::splat(0.6));
-    let mut cutout = crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::X) * opaque.model, ..opaque };
+    let mut cutout = crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::X) * opaque.model, ..opaque.clone() };
     cutout.metallic_roughness_model[3] = 0.0; // Solid white fallback albedo layer.
     cutout.tex_extra[2] = 0.5;
-    scene.draws = vec![opaque, cutout];
+    scene.draws = vec![opaque.clone(), cutout.clone()];
 
     let mut render = |scene: &ExtractedScene, passes_only, draws| {
         renderer.release_frame_targets();
@@ -124,12 +124,12 @@ fn directional_csm_uploads_only_when_depth_is_rebuilt() {
     let light = scene.dir_light.as_mut().unwrap();
     light.direction = Vec3::new(-0.65, -1.0, -0.30).normalize();
     light.shadow_distance = Some(60.0);
-    let cube = crate::ExtractedMeshDraw { mesh_id: 0, ..scene.draws[0] };
+    let cube = crate::ExtractedMeshDraw { mesh_id: 0, ..scene.draws[0].clone() };
     scene.draws = [3.0, 10.0, 22.0, 44.0].into_iter().flat_map(|distance| {
         [-0.3, -0.1, 0.12, 0.33].map(|x| crate::ExtractedMeshDraw {
             model: Mat4::from_translation(Vec3::new(x * distance, (x + 0.1) * distance * 0.4, -distance))
                 * Mat4::from_scale(Vec3::splat(distance * 0.16)),
-            ..cube
+            ..cube.clone()
         })
     }).collect();
 

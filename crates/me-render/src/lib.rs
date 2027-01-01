@@ -64,6 +64,8 @@ pub use decal::{
 pub mod advanced_pbr;
 pub use advanced_pbr::AdvancedPbr3D;
 mod clustered_lights;
+pub mod morph_targets;
+pub use morph_targets::{MorphDeltaGpu, MorphMeshEntry, MAX_MORPH_DELTAS, MAX_MORPH_TARGETS, MAX_MORPH_WEIGHTS};
 mod wave9_settings;
 pub use wave9_settings::{SsrSettings, VolumetricFogSettings};
 mod foliage;

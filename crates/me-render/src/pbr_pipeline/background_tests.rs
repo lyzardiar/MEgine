@@ -41,13 +41,13 @@ fn environment_background_controls_preserve_surface_lighting_and_coverage() {
     scene.env.fog_enabled = false;
     scene.env.exposure_ev = 0.0;
 
-    let mut metal = scene.draws[0];
+    let mut metal = scene.draws[0].clone();
     metal.mesh_id = 5; // Quad, facing the camera along +Z.
     metal.model = Mat4::from_translation(Vec3::new(0.0, 0.0, -3.0));
     metal.dynamic_occlusion = false;
     metal.metallic_roughness_model[0] = 1.0;
     metal.render_flags[2] = ShadowCastingMode::Off as u8 as f32;
-    let mut glass = metal;
+    let mut glass = metal.clone();
     glass.model = Mat4::from_translation(Vec3::new(1.5, 0.0, -3.0));
     glass.base_color = [0.25, 0.25, 0.25, 0.5];
     glass.render_flags[3] = 1.0;
@@ -155,7 +155,7 @@ fn solid_color_alpha_composites_in_linear_display_space() {
     scene.env.exposure_ev = 0.0;
     scene.env.tone_mapping = false;
 
-    let mut white = scene.draws[0];
+    let mut white = scene.draws[0].clone();
     white.mesh_id = 5;
     white.model = Mat4::from_translation(Vec3::new(0.0, 0.0, -3.0));
     white.dynamic_occlusion = false;
@@ -218,7 +218,7 @@ fn orthographic_fog_uses_view_depth_and_parallel_bloom_rays() {
     scene.dir_light = Some(crate::ExtractedDirLight { direction: Vec3::Z, color: Vec3::X, intensity: 5.0, ..Default::default() });
 
     // The backlit quad stays black without fog. Green isolates fog opacity and red isolates sun scatter.
-    let mut quad = scene.draws[0];
+    let mut quad = scene.draws[0].clone();
     quad.mesh_id = 5;
     quad.model = Mat4::from_translation(Vec3::NEG_Z * 2.0) * Mat4::from_scale(Vec3::new(8.0, 5.0, 1.0));
     quad.base_color = [0.0, 0.0, 0.0, 1.0];
@@ -360,7 +360,7 @@ fn bloom_spreads_past_solid_clear_without_changing_alpha() {
     scene.env.bloom_intensity = 1.0;
     scene.env.bloom_threshold = 0.2;
 
-    let mut emitter = scene.draws[0];
+    let mut emitter = scene.draws[0].clone();
     emitter.mesh_id = 5;
     emitter.model = Mat4::from_translation(Vec3::NEG_Z * 3.0);
     emitter.base_color = [0.0, 0.0, 0.0, 0.5];
@@ -385,7 +385,7 @@ fn bloom_spreads_past_solid_clear_without_changing_alpha() {
         let empty = render(&scene);
         assert_rgba_near(pixel(&empty, outside), clear, 1);
 
-        scene.draws.push(emitter);
+        scene.draws.push(emitter.clone());
         scene.env.bloom_enabled = false;
         let plain = render(&scene);
         assert_rgba_near(pixel(&plain, outside), clear, 1);
@@ -403,7 +403,7 @@ fn bloom_spreads_past_solid_clear_without_changing_alpha() {
         assert!(render(&scene) == bloom, "disabling the sky must match explicit SolidColor");
         if alpha == 1.0 {
             // A neighboring black half-alpha quad adds coverage without changing Bloom.
-            let mut glass = emitter;
+            let mut glass = emitter.clone();
             glass.model = Mat4::from_translation(Vec3::new(1.0, 0.0, -3.0));
             glass.emissive = [0.0; 4];
             scene.draws.push(glass);
@@ -435,7 +435,7 @@ fn near_opaque_unlit_transparency_retains_hdr_background() {
     scene.env.bloom_enabled = false;
     scene.env.exposure_ev = 0.0;
 
-    let mut quad = scene.draws[0];
+    let mut quad = scene.draws[0].clone();
     quad.mesh_id = 5;
     quad.model = Mat4::from_translation(Vec3::NEG_Z * 3.0) * Mat4::from_scale(Vec3::splat(12.0));
     quad.base_color = [0.0; 4];
@@ -512,7 +512,7 @@ fn msaa_4x_opaque_cutout_and_continuous_alpha_keep_color_coverage_and_depth() {
     scene.env.fog_enabled = false;
     scene.env.exposure_ev = 0.0;
 
-    let mut front = scene.draws[0];
+    let mut front = scene.draws[0].clone();
     front.mesh_id = 5;
     front.model = Mat4::from_translation(Vec3::NEG_Z * 2.0) * Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0));
     front.base_color = [0.0, 0.0, 0.0, 0.5];
@@ -523,12 +523,12 @@ fn msaa_4x_opaque_cutout_and_continuous_alpha_keep_color_coverage_and_depth() {
     front.tex_extra = [0.0; 4];
     front.dynamic_occlusion = false;
 
-    let mut back = front;
+    let mut back = front.clone();
     back.model = Mat4::from_translation(Vec3::new(0.5, 0.0, -3.0));
     back.base_color = [0.0, 0.0, 1.0, 1.0];
     back.emissive = [0.0; 4];
     back.metallic_roughness_model[2] = 2.0;
-    scene.draws = vec![front, back];
+    scene.draws = vec![front.clone(), back];
 
     let mut check = |scene: &ExtractedScene, expected: [[u8; 4]; 2]| {
         let target = FrameTarget { color: &output.view, depth: Some(&depth), size: SIZE, format: output.format };
@@ -553,7 +553,7 @@ fn msaa_4x_opaque_cutout_and_continuous_alpha_keep_color_coverage_and_depth() {
     check(&scene, opaque);
     scene.draws[0].tex_extra[2] = 0.001_f32.next_up();
     check(&scene, [[0; 4], [0, 0, 255, 255]]);
-    scene.draws[0] = front;
+    scene.draws[0] = front.clone();
     scene.draws[0].tex_extra[2] = 0.5;
     check(&scene, [[137, 0, 0, 128], [99, 0, 188, 255]]);
     scene.draws[0].tex_extra[2] = 0.0;

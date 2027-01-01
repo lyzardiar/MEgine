@@ -182,6 +182,7 @@ impl ExtractedScene {
                 clearcoat_aniso: [0.0; 4],
                 subsurface_color: [0.0; 4],
                 subsurface_params: [0.0; 4],
+                morph_weights: Vec::new(),
             }],
         }
     }

@@ -345,7 +345,7 @@ pub fn pick_scene_view<'a>(
             None
         };
         for section in sections {
-            let draw = section.map_or(*draw, |section| section.draw(*draw));
+            let draw = section.map_or_else(|| draw.clone(), |section| section.draw(draw.clone()));
             let Some(indices) = section.map_or(Some(mesh.indices.as_slice()), |section| mesh.indices.get(section.indices())) else { continue; };
             let mut alpha = None;
             if !wire {

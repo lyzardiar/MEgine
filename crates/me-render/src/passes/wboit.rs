@@ -72,6 +72,8 @@ pub(crate) struct WboitPassNode {
     pub(crate) views: SceneTextureViews,
     pub(crate) mega: Arc<MegaBuffer>,
     pub(crate) skin_palette: wgpu::Buffer,
+    pub(crate) morph_deltas: wgpu::Buffer,
+    pub(crate) morph_weights: wgpu::Buffer,
     pub(crate) draws: Arc<Vec<DrawPacket>>,
     pub(crate) shadow_id: GraphResourceId,
     pub(crate) depth_id: GraphResourceId,
@@ -114,6 +116,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for WboitPassNode {
             &self.skin_palette,
             &self.pipelines.clustered_lights.grid_buf,
             &self.pipelines.clustered_lights.indices_buf,
+            &self.morph_deltas,
+            &self.morph_weights,
         );
 
         let accum_desc = wgpu::RenderPassDescriptor {

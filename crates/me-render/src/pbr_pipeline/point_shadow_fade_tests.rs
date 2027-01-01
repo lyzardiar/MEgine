@@ -90,7 +90,7 @@ fn point_shadow_fade_preserves_direct_light_and_reuses_depth() {
     scene.point_light_sources = vec![PointLightSource { entity: light, hierarchy_order: 0, cast_shadows: true }];
 
     // Use the cube receiver and shadow-only blocker from the six-face test, closer to the dim light.
-    let mut receiver = scene.draws[0];
+    let mut receiver = scene.draws[0].clone();
     receiver.entity = world.spawn_empty().id();
     receiver.mesh_id = 0;
     receiver.base_color = [0.8, 0.8, 0.8, 1.0];
@@ -100,7 +100,7 @@ fn point_shadow_fade_preserves_direct_light_and_reuses_depth() {
     receiver.model = Mat4::from_translation(Vec3::NEG_Z * 2.0) * Mat4::from_scale(Vec3::new(4.0, 4.0, 0.2));
     receiver.render_flags[0] = 1.0;
     receiver.render_flags[2] = ShadowCastingMode::Off as u8 as f32;
-    let mut caster = receiver;
+    let mut caster = receiver.clone();
     caster.entity = world.spawn_empty().id();
     caster.model = Mat4::from_translation(Vec3::NEG_Z) * Mat4::from_scale(Vec3::splat(0.375));
     caster.render_flags[2] = ShadowCastingMode::ShadowsOnly as u8 as f32;

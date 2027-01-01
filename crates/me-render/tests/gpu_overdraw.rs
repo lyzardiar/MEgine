@@ -36,10 +36,10 @@ fn overdraw_accumulates_opaque_and_transparent_fragments_before_depth_testing() 
     let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
     let mut scene = ExtractedScene::material_preview(None, 1.0);
     scene.camera = ExtractedCamera::from_pose_ortho(Vec3::new(0.0, 0.0, 4.0), -Vec3::Z, Vec3::Y, 1.0, 1.0);
-    let mut draw = scene.draws[0];
+    let mut draw = scene.draws[0].clone();
     draw.mesh_id = renderer.upload_mesh(&quad()).expect("resident mesh");
     draw.tex_extra[3] = 1.0;
-    let left = me_render::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::new(-0.4, 0.0, 0.4)), ..draw };
+    let left = me_render::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::new(-0.4, 0.0, 0.4)), ..draw.clone() };
     let right = me_render::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::new(0.4, 0.0, -0.3)), ..draw };
     scene.draws = vec![left, right];
     let capture = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {

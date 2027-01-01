@@ -164,13 +164,13 @@ fn particle_3d_hdr_depth_uv_blend_and_empty_path() {
 
     // Existing transparent geometry completes before particle draws. Compare raw depth on both halves.
     scene.draws = ExtractedScene::material_preview(None, 1.5).draws;
-    let mut opaque = scene.draws[0];
+    let mut opaque = scene.draws[0].clone();
     opaque.mesh_id = 5;
     opaque.model = Mat4::from_scale_rotation_translation(Vec3::new(1.0, 2.0, 1.0), glam::Quat::IDENTITY, Vec3::new(-0.5, 0.0, -1.0));
     opaque.base_color = [0.05, 0.05, 0.05, 1.0];
     opaque.emissive = [0.0; 4];
     opaque.render_flags = [0.0; 4];
-    let mut transparent = opaque;
+    let mut transparent = opaque.clone();
     transparent.model = Mat4::from_translation(Vec3::new(-1.5, 0.0, 0.0)) * transparent.model;
     transparent.render_flags[3] = 1.0;
     transparent.base_color[3] = 0.5;

@@ -27,13 +27,13 @@ fn point_shadow_six_faces_darkens_only_occluded_receiver_pixels() {
     scene.point_lights = vec![ExtractedPointLight { position: Vec3::ZERO, range: 10.0, color: Vec3::ONE, intensity: 24.0 }];
     scene.point_light_sources = vec![crate::PointLightSource { entity: world.spawn_empty().id(), hierarchy_order: 0, cast_shadows: true }];
 
-    let mut receiver = scene.draws[0];
+    let mut receiver = scene.draws[0].clone();
     receiver.entity = world.spawn_empty().id();
     receiver.mesh_id = 0;
     receiver.dynamic_occlusion = false;
     receiver.render_flags[0] = 1.0;
     receiver.render_flags[2] = crate::ShadowCastingMode::Off as u8 as f32;
-    let mut caster = receiver;
+    let mut caster = receiver.clone();
     caster.entity = world.spawn_empty().id();
     caster.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
 
@@ -43,7 +43,7 @@ fn point_shadow_six_faces_darkens_only_occluded_receiver_pixels() {
         // The caster covers the center ray. The offset patch still sees the light.
         receiver.model = Mat4::from_translation(direction * 4.0) * Mat4::from_scale(Vec3::splat(4.0) - direction.abs() * 3.8);
         caster.model = Mat4::from_translation(direction * 2.0) * Mat4::from_scale(Vec3::splat(0.75));
-        scene.draws = vec![receiver, caster];
+        scene.draws = vec![receiver.clone(), caster.clone()];
         scene.point_light_sources[0].cast_shadows = true;
         let shadowed = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
         assert_eq!((shadowed.local_lights_uploaded, shadowed.shadow_instances), (1, 1), "{direction:?} caster must be submitted to only one face");
@@ -78,7 +78,7 @@ fn point_shadow_keeps_flat_receivers_lit_and_captures_thin_nearby_casters() {
 
     let mut world = me_ecs::World::new();
     scene.point_light_sources = vec![crate::PointLightSource { entity: world.spawn_empty().id(), hierarchy_order: 0, cast_shadows: false }];
-    let mut receiver = scene.draws[0];
+    let mut receiver = scene.draws[0].clone();
     receiver.entity = world.spawn_empty().id();
     receiver.mesh_id = 2; // Plane extends 10 units on each side with a +Y normal.
     receiver.dynamic_occlusion = false;
@@ -87,7 +87,7 @@ fn point_shadow_keeps_flat_receivers_lit_and_captures_thin_nearby_casters() {
     receiver.metallic_roughness_model[1] = 0.85;
     receiver.render_flags[0] = 1.0;
     receiver.render_flags[2] = crate::ShadowCastingMode::On as u8 as f32;
-    let mut caster = receiver;
+    let mut caster = receiver.clone();
     caster.entity = world.spawn_empty().id();
     caster.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
 
@@ -106,7 +106,7 @@ fn point_shadow_keeps_flat_receivers_lit_and_captures_thin_nearby_casters() {
             [SIZE[0] / 2, SIZE[0] / 2 + 40].map(|x| mean_green(&pixels, x))
         };
 
-        scene.draws = vec![receiver, caster];
+        scene.draws = vec![receiver.clone(), caster.clone()];
         scene.point_light_sources[0].cast_shadows = false;
         scene.point_lights.clear();
         let no_light = render(&mut renderer, &scene, 0, 0);
@@ -118,7 +118,7 @@ fn point_shadow_keeps_flat_receivers_lit_and_captures_thin_nearby_casters() {
         scene.point_light_sources[0].cast_shadows = true;
         scene.draws.truncate(1);
         let unobstructed = render(&mut renderer, &scene, 1, 1);
-        scene.draws.push(caster);
+        scene.draws.push(caster.clone());
         let obstructed = render(&mut renderer, &scene, 1, 2);
 
         for patch in 0..2 {
@@ -157,7 +157,7 @@ fn point_shadow_seams_keep_sloped_receivers_and_atlas_slots_consistent() {
     scene.point_light_sources = [light, world.spawn_empty().id()].map(|entity| crate::PointLightSource {
         entity, hierarchy_order: 0, cast_shadows: false,
     }).to_vec();
-    let mut receiver = scene.draws[0];
+    let mut receiver = scene.draws[0].clone();
     receiver.entity = world.spawn_empty().id();
     receiver.mesh_id = 2;
     receiver.dynamic_occlusion = false;
@@ -166,7 +166,7 @@ fn point_shadow_seams_keep_sloped_receivers_and_atlas_slots_consistent() {
     receiver.metallic_roughness_model[1] = 0.85;
     receiver.render_flags[0] = 1.0;
     receiver.render_flags[2] = crate::ShadowCastingMode::On as u8 as f32;
-    let mut caster = receiver;
+    let mut caster = receiver.clone();
     caster.entity = world.spawn_empty().id();
     caster.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
 
@@ -179,7 +179,7 @@ fn point_shadow_seams_keep_sloped_receivers_and_atlas_slots_consistent() {
         let plane = |center: Vec3, scale: f32| Mat4::from_cols((right * scale).extend(0.0), normal.extend(0.0), (-up * scale).extend(0.0), center.extend(1.0));
         receiver.model = plane(surface, 0.2);
         caster.model = plane(surface * (1.0 + 0.045 / normal.dot(surface)), 0.055);
-        scene.draws = vec![receiver, caster];
+        scene.draws = vec![receiver.clone(), caster.clone()];
         scene.point_lights = vec![
             ExtractedPointLight { position: Vec3::ZERO, range: 18.0, color: Vec3::ONE, intensity: 2.0 * surface.length_squared() },
             // This light has priority for a shadow slot but cannot illuminate either mesh.
@@ -210,7 +210,7 @@ fn point_shadow_seams_keep_sloped_receivers_and_atlas_slots_consistent() {
         let clear = retained(clear);
         assert!(clear.iter().all(|green| (1.0 - green).abs() <= 0.08), "receiver at {surface:?}, unobstructed {clear:?}");
 
-        scene.draws.push(caster);
+        scene.draws.push(caster.clone());
         assert_eq!(scene.point_shadow_status(light, &scene.camera, true), crate::PointShadowStatus::Assigned(0));
         let (shadow_instances, first_slot) = render(&mut renderer, &scene);
         assert!(shadow_instances >= 2, "blocker at {surface:?} must cast across the face boundary");

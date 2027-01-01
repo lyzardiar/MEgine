@@ -231,7 +231,7 @@ fn hiz_gpu_multi_frame_pixel_identical_and_camera_cut_safe() {
         color: Vec3::ONE, intensity: 3.0, ..Default::default()
     });
     let mut world = me_ecs::World::new();
-    let base = scene.draws[0];
+    let base = scene.draws[0].clone();
     let mut cube = |pos: Vec3, scale: Vec3, color: [f32; 4]| ExtractedMeshDraw {
         entity: world.spawn_empty().id(),
         mesh_id: 0,
@@ -239,14 +239,14 @@ fn hiz_gpu_multi_frame_pixel_identical_and_camera_cut_safe() {
         static_occlusion: false,
         model: Mat4::from_translation(pos) * Mat4::from_scale(scale),
         base_color: color,
-        ..base
+        ..base.clone()
     };
     let wall = cube(Vec3::new(0.0, 0.0, -3.0), Vec3::new(4.0, 3.0, 0.4), [0.35, 0.4, 0.5, 1.0]);
     let hidden_a = cube(Vec3::new(-0.5, 0.0, -6.5), Vec3::splat(0.6), [0.9, 0.1, 0.1, 1.0]);
     let hidden_b = cube(Vec3::new(0.5, 0.2, -8.0), Vec3::splat(0.6), [0.1, 0.9, 0.1, 1.0]);
     let side_vis = cube(Vec3::new(3.0, 0.0, -6.5), Vec3::splat(0.7), [0.9, 0.8, 0.1, 1.0]);
     let floor = cube(Vec3::new(0.0, -1.6, -5.0), Vec3::new(14.0, 0.2, 12.0), [0.5, 0.5, 0.5, 1.0]);
-    scene.draws = vec![wall, hidden_a, hidden_b, side_vis, floor];
+    scene.draws = vec![wall.clone(), hidden_a.clone(), hidden_b.clone(), side_vis, floor];
     scene.camera = ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 60.0, size[0] as f32 / size[1] as f32, 0.1, 50.0);
     let target = || FrameTarget { color: &output.view, depth: None, size, format: output.format };
 
@@ -328,7 +328,7 @@ fn hiz_gpu_multi_frame_pixel_identical_and_camera_cut_safe() {
         if gpu.caps.supports_msaa_4x {
             scene.camera = original_camera;
             scene.pipeline.anti_aliasing = AntiAliasingMode::Msaa4x;
-            let mut partial_wall = wall;
+            let mut partial_wall = wall.clone();
             // A uniform alpha equal to the cutoff writes two samples of every covered pixel.
             partial_wall.tex_extra[2] = 0.5;
             partial_wall.base_color[3] = 0.5;

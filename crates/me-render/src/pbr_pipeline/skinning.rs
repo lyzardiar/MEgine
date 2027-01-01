@@ -61,7 +61,21 @@ impl SceneRenderer {
 
     pub fn upload_shared_skin_model(&mut self, key: SkinMeshKey, name: impl Into<String>, path: String, model: &Arc<CookedGltfModel>) -> Option<u32> {
         let skin = model.skin.as_ref()?.as_ref().ok()?;
-        self.upload_skin_stream(Some(key), name, Some(path), &model.mesh, bytemuck::cast_slice(&skin.vertices), skin.joints.len(), Some(model))
+        let id = self.upload_skin_stream(Some(key), name, Some(path), &model.mesh, bytemuck::cast_slice(&skin.vertices), skin.joints.len(), Some(model))?;
+        self.register_cooked_morphs(id, model);
+        Some(id)
+    }
+
+    fn register_cooked_morphs(&mut self, mesh_id: u32, model: &CookedGltfModel) {
+        if model.morph_targets.is_empty() || self.morph.entry(mesh_id).is_some() {
+            return;
+        }
+        let targets: Vec<(&[[f32; 3]], &[[f32; 3]])> = model
+            .morph_targets
+            .iter()
+            .map(|t| (t.position_deltas.as_slice(), t.normal_deltas.as_slice()))
+            .collect();
+        self.morph.register_deltas(&self.gpu, mesh_id, model.mesh.vertices.len() as u32, &targets);
     }
 
     /// Upload and share geometry with an explicit GUID or path key supplied by the asset resolver.
@@ -149,11 +163,13 @@ impl SceneRenderer {
     /// Resolve the cooked bytes without changing the scene's published geometry or material.
     /// Call once per source revision. A valid rig must never silently fall back on upload failure.
     pub fn stage_model_geometry(&mut self, key: &SkinMeshKey, model: &CookedGltfModel, name: &str, path: &str) -> Option<u32> {
-        match &model.skin {
+        let id = match &model.skin {
             Some(Ok(skin)) => self.stage_skin_stream(Some(key), name, Some(path.to_owned()), &model.mesh,
                 bytemuck::cast_slice(&skin.vertices), skin.joints.len(), None),
             Some(Err(_)) | None => self.stage_static_model(key, name, path.to_owned(), &model.mesh),
-        }
+        }?;
+        self.register_cooked_morphs(id, model);
+        Some(id)
     }
 
     /// Replace an asset's geometry only after every requested skin or static stream is resident.
@@ -262,6 +278,8 @@ mod reimport_tests {
             sections: vec![GltfMaterialSection { first_index: 0, index_count: 3, material_slot: 0 },
                            GltfMaterialSection { first_index: 3, index_count: 3, material_slot: 1 }],
             warnings: Vec::new(),
+            morph_targets: Vec::new(),
+            morph_default_weights: Vec::new(),
         })
     }
 

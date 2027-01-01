@@ -290,7 +290,7 @@ impl Default for ExtractedCamera {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ExtractedMeshDraw {
     pub entity: Entity,
     pub stable_id: Option<u64>,
@@ -312,6 +312,7 @@ pub struct ExtractedMeshDraw {
     pub subsurface_params: [f32; 4], // x=wrap, y=thickness, z=clearcoat_normal_tex_layer, w=reserved
     #[cfg(all(feature = "anim", feature = "assets"))]
     pub skin: Option<ExtractedSkin>,
+    pub morph_weights: Vec<f32>,
 }
 
 impl ExtractedMeshDraw {

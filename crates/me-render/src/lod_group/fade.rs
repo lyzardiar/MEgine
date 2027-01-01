@@ -130,7 +130,7 @@ mod tests {
     fn scene_with_fade(fade_mode: LodFadeMode, widths: [f32; 2], shared_member: bool) -> (ExtractedScene, Entity, [Entity; 2]) {
         let mut world = World::new();
         let group = world.spawn((SceneRecordId(100), WorldTransform { matrix: Mat4::from_translation(Vec3::new(0.0, 0.0, -5.0)).to_cols_array() })).id();
-        let draw = ExtractedScene::material_preview(None, 1.0).draws[0];
+        let draw = ExtractedScene::material_preview(None, 1.0).draws[0].clone();
         let e0 = world.spawn((SceneRecordId(1), MeshRenderer { mesh_id: 1, ..Default::default() }, WorldTransform::IDENTITY, ParentEntity(group))).id();
         let e1 = if shared_member { e0 } else {
             world.spawn((SceneRecordId(2), MeshRenderer { mesh_id: 2, ..Default::default() }, WorldTransform::IDENTITY, ParentEntity(group))).id()
@@ -141,7 +141,7 @@ mod tests {
         ];
         world.entity_mut(group).insert(LodGroup { local_center: [0.0; 3], local_diameter: 2.0, fade_mode, levels });
         let lod_groups = world.run_system_once(extract).unwrap();
-        let mut draws = vec![ExtractedMeshDraw { entity: e0, mesh_id: 1, ..draw }];
+        let mut draws = vec![ExtractedMeshDraw { entity: e0, mesh_id: 1, ..draw.clone() }];
         if !shared_member { draws.push(ExtractedMeshDraw { entity: e1, mesh_id: 2, ..draw }); }
         let scene = ExtractedScene { camera: ortho_camera(2.0), lod_groups, draws, ..Default::default() };
         (scene, group, [e0, e1])

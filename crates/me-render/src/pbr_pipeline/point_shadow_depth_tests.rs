@@ -14,11 +14,11 @@ fn point_shadow_dirty_faces_preserve_cached_depth() {
     scene.dir_light = None;
     scene.point_lights = vec![ExtractedPointLight { position: Vec3::ZERO, range: 10.0, color: Vec3::ONE, intensity: 8.0 }];
 
-    let mut cube = scene.draws[0];
+    let mut cube = scene.draws[0].clone();
     cube.mesh_id = 0;
     cube.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
     let caster = |face: Vec3| crate::ExtractedMeshDraw {
-        model: Mat4::from_translation(face * 2.0) * Mat4::from_scale(Vec3::splat(0.5)), ..cube
+        model: Mat4::from_translation(face * 2.0) * Mat4::from_scale(Vec3::splat(0.5)), ..cube.clone()
     };
     let set_casters = |scene: &mut ExtractedScene, moving: Option<Vec3>| {
         scene.draws = vec![caster(Vec3::NEG_X)];

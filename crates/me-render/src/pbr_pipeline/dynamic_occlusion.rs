@@ -404,7 +404,7 @@ mod tests {
             mesh_id: 0,
             model: Mat4::from_translation(Vec3::new(0.0, 0.0, z))
                 * Mat4::from_scale(Vec3::splat(scale)),
-            ..scene.draws[0]
+            ..scene.draws[0].clone()
         };
         let front = make(-4.0, 2.0);
         let back = make(-7.0, 0.5);
@@ -429,35 +429,35 @@ mod tests {
                     [128, 128],
                 )
             };
-            assert_eq!(hidden(front, back), [true, false]);
-            assert_eq!(hidden(back, front), [false, true]);
+            assert_eq!(hidden(front.clone(), back.clone()), [true, false]);
+            assert_eq!(hidden(back.clone(), front.clone()), [false, true]);
             let visible = |a, b| assert!(!hidden(a, b).contains(&true));
             visible(
-                front,
+                front.clone(),
                 ExtractedMeshDraw {
                     dynamic_occlusion: false,
-                    ..back
+                    ..back.clone()
                 },
             );
-            visible(make(0.0, 1.0), back); // camera inside
-            visible(make(-0.1, 1.0), back); // across the camera or near plane
-            visible(make(-4.0, 20.0), back); // clipped silhouette
-            visible(front, make(-4.7, 1.0)); // overlapping depth ranges
+            visible(make(0.0, 1.0), back.clone()); // camera inside
+            visible(make(-0.1, 1.0), back.clone()); // across the camera or near plane
+            visible(make(-4.0, 20.0), back.clone()); // clipped silhouette
+            visible(front.clone(), make(-4.7, 1.0)); // overlapping depth ranges
             visible(
                 ExtractedMeshDraw {
                     mesh_id: 1,
-                    ..front
+                    ..front.clone()
                 },
-                back,
+                back.clone(),
             );
             visible(
                 ExtractedMeshDraw {
                     mesh_id: 6,
-                    ..front
+                    ..front.clone()
                 },
-                back,
+                back.clone(),
             );
-            visible(front, ExtractedMeshDraw { mesh_id: 6, ..back });
+            visible(front.clone(), ExtractedMeshDraw { mesh_id: 6, ..back.clone() });
             let skin = Some(extract_skin(
                 &mut Vec::new(),
                 SkinAssetIdentity::new(None, "test"),
@@ -465,8 +465,8 @@ mod tests {
                 &[],
                 None,
             ));
-            visible(ExtractedMeshDraw { skin, ..front }, back);
-            visible(front, ExtractedMeshDraw { skin, ..back });
+            visible(ExtractedMeshDraw { skin, ..front.clone() }, back.clone());
+            visible(front.clone(), ExtractedMeshDraw { skin, ..back.clone() });
             for which in 0..5 {
                 let change = |mut mesh: ExtractedMeshDraw| {
                     match which {
@@ -478,15 +478,15 @@ mod tests {
                     }
                     mesh
                 };
-                visible(change(front), back);
-                visible(front, change(back));
+                visible(change(front.clone()), back.clone());
+                visible(front.clone(), change(back.clone()));
             }
         }
         // All vertices are in front of the eye, but some cross the perspective near plane.
         let near = make(-0.105, 0.04);
         assert!(
             !hidden_draws(
-                &[near, back],
+                &[near, back.clone()],
                 &meshes,
                 None,
                 perspective.view,
@@ -498,11 +498,11 @@ mod tests {
         // Target lies inside the diamond's screen-aligned box, but outside its face.
         let rotated = ExtractedMeshDraw {
             model: front.model * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_4),
-            ..front
+            ..front.clone()
         };
         let edge = ExtractedMeshDraw {
             model: Mat4::from_translation(Vec3::new(1.05, 1.05, 0.0)) * back.model,
-            ..back
+            ..back.clone()
         };
         assert!(
             !hidden_draws(
@@ -531,14 +531,14 @@ mod tests {
             dynamic_occlusion: false,
             static_occlusion: true,
             model: Mat4::from_translation(pos) * Mat4::from_scale(scale),
-            ..scene.draws[0]
+            ..scene.draws[0].clone()
         };
         let cam = ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 60.0, 16.0 / 9.0, 0.1, 50.0);
         let left_wall = make_static(6, Vec3::new(-0.9, 0.0, -3.0), Vec3::new(2.0, 3.0, 0.4));
         let right_wall = make_static(6, Vec3::new(0.9, 0.0, -3.0), Vec3::new(2.0, 3.0, 0.4));
         let hidden_box = make_static(6, Vec3::new(0.0, 0.0, -8.0), Vec3::splat(0.6));
         let visible_side = make_static(6, Vec3::new(4.0, 0.0, -8.0), Vec3::splat(0.6));
-        let opt_out = ExtractedMeshDraw { static_occlusion: false, ..hidden_box };
+        let opt_out = ExtractedMeshDraw { static_occlusion: false, ..hidden_box.clone() };
         let hidden = hidden_draws_with_meshes(
             &[left_wall, right_wall, hidden_box, visible_side, opt_out],
             &meshes,
@@ -564,12 +564,12 @@ mod tests {
             entity,
             mesh_id: 0,
             model: Mat4::from_translation(Vec3::new(0.0, 0.0, z)) * Mat4::from_scale(Vec3::splat(scale)),
-            ..scene.draws[0]
+            ..scene.draws[0].clone()
         };
         let cam = ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 60.0, 16.0 / 9.0, 0.1, 50.0);
         let front = make(world.spawn_empty().id(), -4.0, 2.0);
         let back = make(world.spawn_empty().id(), -8.0, 0.5);
-        assert_eq!(hidden_draws_with_surface_shaders(&[front, back], &meshes, &[], None, None, cam.view, cam.proj * cam.view, [256, 144]), [false, true]);
+        assert_eq!(hidden_draws_with_surface_shaders(&[front.clone(), back.clone()], &meshes, &[], None, None, cam.view, cam.proj * cam.view, [256, 144]), [false, true]);
         for render_state in [
             RenderState { blend: BlendMode::AlphaBlend, depth_write: false, ..Default::default() },
             RenderState { alpha_cutoff: 0.5, ..Default::default() },
@@ -578,7 +578,7 @@ mod tests {
         ] {
             let program = Arc::new(compile_graph(&Graph { render_state, ..Default::default() }).unwrap().program);
             let shaders = crate::extract::SurfaceShaderAssignments::from([(front.entity, program)]);
-            let hidden = hidden_draws_with_surface_shaders(&[front, back], &meshes, &[], None, Some(&shaders), cam.view, cam.proj * cam.view, [256, 144]);
+            let hidden = hidden_draws_with_surface_shaders(&[front.clone(), back.clone()], &meshes, &[], None, Some(&shaders), cam.view, cam.proj * cam.view, [256, 144]);
             assert_eq!(hidden, [false, false], "non-opaque surface state {render_state:?} must not occlude");
         }
     }

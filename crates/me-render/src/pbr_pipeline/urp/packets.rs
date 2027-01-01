@@ -105,6 +105,7 @@ impl SceneRenderer {
         self.skin_palette.begin_view();
         #[cfg(all(feature = "anim", feature = "assets"))]
         let preview = self.skin_meshes.begin_view(draws);
+        self.morph.begin_frame();
         let frustum = Frustum::camera(view_proj_mat, scene.debug_mode);
         let shadow_views = self.shadow_masks.begin_view(cascade_vps, local_shadow_matrices, draw_count);
         let shadow_layer_masks: [u64; 32] = std::array::from_fn(|layer| shadow_views_for_layer(1 << layer, sun_layers, shadow_layers));
@@ -135,11 +136,18 @@ impl SceneRenderer {
             #[cfg(not(all(feature = "anim", feature = "assets")))]
             let (skin_info, skin_mesh): ([u32; 4], Option<me_gpu::resources::SkinMeshAllocation>) = ([0; 4], None);
             let Some(&mesh) = mesh_slots.get(d.mesh_id as usize) else { continue; };
+            let (morph_info, morphed) = match self.morph.entry(d.mesh_id) {
+                Some(entry) if !d.morph_weights.is_empty() && d.morph_weights.iter().take(entry.target_count as usize).any(|&w| w.is_finite() && w.abs() > 1e-5) => {
+                    let (weight_offset, count) = self.morph.append_weights(&d.morph_weights, entry.target_count);
+                    if count > 0 { ([entry.delta_base, entry.vertex_count, weight_offset, count], true) } else { ([0; 4], false) }
+                }
+                _ => ([0; 4], false),
+            };
             let lod = plan.and_then(|plan| plan.draw_source(d.entity));
             #[cfg(all(feature = "anim", feature = "assets"))]
-            let animated = d.skin.is_some() || skin_mesh.is_some();
+            let animated = d.skin.is_some() || skin_mesh.is_some() || morphed;
             #[cfg(not(all(feature = "anim", feature = "assets")))]
-            let animated = skin_mesh.is_some();
+            let animated = skin_mesh.is_some() || morphed;
             let bounds = Bounds::for_draw(self.pick_meshes.get(d.mesh_id as usize), d.model, animated);
             let frustum_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible);
             let occ_hidden = frustum_visible && hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
@@ -157,7 +165,7 @@ impl SceneRenderer {
             let sections = std::iter::once(());
             for _section in sections {
                 #[cfg(feature = "assets")]
-                let (d, (mesh, wire)) = _section.map_or((*d, (mesh, wire)), |section| (section.draw(*d), section.meshes(mesh, wire)));
+                let (d, (mesh, wire)) = _section.map_or_else(|| (d.clone(), (mesh, wire)), |section| (section.draw(d.clone()), section.meshes(mesh, wire)));
                 #[cfg(feature = "surface-shader")]
                 let surface_state = surface_view.as_ref()
                     .and_then(|view| view.render_state(d.entity))
@@ -208,12 +216,13 @@ impl SceneRenderer {
                     uv_st: d.uv_scale_offset,
                     flags: render_flags,
                     tex_extra,
-                    skin_info: [skin_info[0], skin_info[1], skin_info[2], scene.receiver_layer_3d(d.entity)],
+                    skin_info: [skin_info[0], skin_info[1], if morphed { 0 } else { skin_info[2] }, scene.receiver_layer_3d(d.entity)],
                     lod_fade: [fade_factor, 0.0, 0.0, 0.0],
                     wind_sway: d.wind_sway,
                     clearcoat_aniso: d.clearcoat_aniso,
                     subsurface_color: d.subsurface_color,
                     subsurface_params: d.subsurface_params,
+                    morph_info,
                 });
                 #[cfg(feature = "editor-gizmos")]
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
@@ -265,6 +274,7 @@ impl SceneRenderer {
                     wire,
                     skin_mesh,
                     skin_info,
+                    morphed,
                     cast_shadows,
                     shadow_mask,
                     double_sided,
@@ -277,9 +287,9 @@ impl SceneRenderer {
                         #[cfg(not(feature = "assets"))]
                         let single_section = true;
                         #[cfg(all(feature = "anim", feature = "assets"))]
-                        { single_section && !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !transparent }
+                        { single_section && !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !morphed && !transparent }
                         #[cfg(not(all(feature = "anim", feature = "assets")))]
-                        { single_section && !individual_draws && skin_mesh.is_none() && !transparent }
+                        { single_section && !individual_draws && skin_mesh.is_none() && !morphed && !transparent }
                     },
                     color_visible,
                     lod_source: lod.map(|(source, _)| source),
@@ -319,6 +329,7 @@ impl SceneRenderer {
         }
         #[cfg(all(feature = "anim", feature = "assets"))]
         self.skin_meshes.finish_view(preview);
+        self.morph.upload_weights(&self.gpu.queue);
         Some(PreparedUrpPackets {
             gpu_objs,
             packets,

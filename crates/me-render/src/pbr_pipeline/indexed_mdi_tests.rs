@@ -17,7 +17,7 @@ fn indexed_mdi_matches_frame_debug_across_consecutive_cameras() {
     sun.direction = Vec3::new(-0.3, -1.0, -0.3).normalize();
     sun.shadow_distance = Some(5.0);
     let views = [(-4.5, 5usize), (4.5, 4)];
-    let mut draw = scene.draws[0];
+    let mut draw = scene.draws[0].clone();
     draw.render_flags[0] = 1.0;
     draw.dynamic_occlusion = false;
     draw.tex_extra[2] = 0.0;
@@ -29,7 +29,7 @@ fn indexed_mdi_matches_frame_debug_across_consecutive_cameras() {
             let x = center + (i as f32 - (count - 1) as f32 * 0.5) * 0.55;
             let model = Mat4::from_translation(Vec3::new(x, (i % 2) as f32 * 0.20, 0.0)) * Mat4::from_scale(Vec3::splat(0.46));
             let base_color = if view == 0 { [1.0, 0.1 + i as f32 * 0.12, 0.05, 1.0] } else { [0.05, 0.1 + i as f32 * 0.12, 1.0, 1.0] };
-            scene.draws.push(crate::ExtractedMeshDraw { mesh_id: ((view + i) % 2) as u32, model, base_color, ..draw });
+            scene.draws.push(crate::ExtractedMeshDraw { mesh_id: ((view + i) % 2) as u32, model, base_color, ..draw.clone() });
         }
     }
 

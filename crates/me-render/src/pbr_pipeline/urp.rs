@@ -691,6 +691,8 @@ impl SceneRenderer {
                 views,
                 mega: &self.mega_buffer,
                 skin_palette,
+                morph_deltas: &self.morph.deltas_buf,
+                morph_weights: &self.morph.weights_buf,
                 packets: &packets_arc,
                 surface_pipelines,
                 indirect: indirect.clone(),

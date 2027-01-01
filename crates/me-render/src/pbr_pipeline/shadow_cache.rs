@@ -104,7 +104,7 @@ impl ShadowCache {
             let fade = if obj.lod_fade[0] == 0.0 { 0.0 } else { obj.lod_fade[0] };
             let caster = Caster {
                 mesh: p.mesh_id, model: obj.model, two_sided: p.cast_shadows == 2 || p.double_sided,
-                skinned: !p.instanceable || obj.wind_sway[0] != 0.0 || obj.wind_sway[1] != 0.0,
+                skinned: !p.instanceable || p.morphed || obj.wind_sway[0] != 0.0 || obj.wind_sway[1] != 0.0,
                 cutout: p.alpha_cutout.then_some((obj.uv_st, obj.mr_model[3], obj.base_color[3], obj.tex_extra[2])),
                 lod_fade: fade.to_bits(),
             };
@@ -210,7 +210,7 @@ mod tests {
         let mesh = MeshAllocation { vertex_offset_bytes: 0, vertex_count: 3, index_offset_bytes: 0, index_count: 3 };
         DrawPacket {
             obj_idx, entity: me_ecs::Entity::PLACEHOLDER, mesh_id: obj_idx, surface_pipeline: None, texture_layers: [0; 4], mesh, wire: mesh,
-            skin_mesh: None, skin_info: [0; 4], cast_shadows: 1, shadow_mask: 1 << (MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES),
+            skin_mesh: None, skin_info: [0; 4], morphed: false, cast_shadows: 1, shadow_mask: 1 << (MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES),
             double_sided: false, alpha_cutout: false, dither_fade: false, transparent: false, instanceable: true, color_visible: true,
             lod_source: None, hiz_arg_index: None, sort_depth: 0.0, geometry_source: None,
         }

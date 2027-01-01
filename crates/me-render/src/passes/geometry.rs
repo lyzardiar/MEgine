@@ -7,12 +7,12 @@ mod forward_prewarm;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use forward_prewarm::ForwardPrewarm;
 
-const SHADOW_BINDINGS: &[&str] = &["light view-projection", "objects", "albedo texture array", "material sampler", "skin matrices"];
+const SHADOW_BINDINGS: &[&str] = &["light view-projection", "objects", "albedo texture array", "material sampler", "skin matrices", "morph deltas", "morph weights"];
 pub(super) const FORWARD_BINDINGS: &[&str] = &[
     "frame globals", "objects", "point lights", "shadow_csm_depth", "shadow comparison sampler",
     "albedo texture array", "normal texture array", "material sampler", "ORM texture array",
     "emissive texture array", "environment HDR", "environment sampler", "local shadow array", "skin matrices",
-    "reflection probe", "cluster grid", "cluster indices",
+    "reflection probe", "cluster grid", "cluster indices", "morph deltas", "morph weights",
 ];
 
 impl DrawPacket {
@@ -240,8 +240,9 @@ pub(crate) fn prefix_indirect_args(mega: &MegaBuffer, mesh: MeshAllocation, skin
 
 pub(super) fn bind_mesh_streams(pass: &mut wgpu::RenderPass<'_>, mega: &MegaBuffer, packet: &DrawPacket, indices: MeshAllocation, mut prefixes: Option<&mut PassMeshPrefixes>) -> (u32, i32) {
     let mesh = packet.mesh;
+    let local_base = packet.skin_mesh.is_some() || packet.morphed;
     let base_vertex = if let Some(prefixes) = prefixes.as_deref_mut()
-        && let Some((base, bind)) = prefixes.select_vertices(mesh, packet.skin_mesh.is_some())
+        && let Some((base, bind)) = prefixes.select_vertices(mesh, local_base)
     {
         if bind { pass.set_vertex_buffer(0, mega.vertex_buffer.slice(..prefixes.vertex_bytes)); }
         base
@@ -270,6 +271,8 @@ pub(crate) struct ShadowPassNode {
     pub(crate) views: SceneTextureViews,
     pub(crate) mega: Arc<MegaBuffer>,
     pub(crate) skin_palette: wgpu::Buffer,
+    pub(crate) morph_deltas: wgpu::Buffer,
+    pub(crate) morph_weights: wgpu::Buffer,
     pub(crate) draws: Arc<Vec<DrawPacket>>,
     pub(crate) shadow_id: GraphResourceId,
     pub(crate) counters: Arc<GeometryCounters>,
@@ -324,7 +327,7 @@ impl ShadowPassNode {
             if retained & (1 << ci) != 0 { continue; }
             let bg = crate::pbr_pipeline::PbrBindGroupCache::shadow(
                 &self.bind_group_cache, ctx.gpu, &self.pipelines.shadow_bgl, vp_buf, &self.pipelines.objects_buf,
-                &self.views.albedo, &self.views.material_sampler, &self.skin_palette, label,
+                &self.views.albedo, &self.views.material_sampler, &self.skin_palette, &self.morph_deltas, &self.morph_weights, label,
             );
             if let Some((columns, side)) = atlas {
                 let x = ci as u32 % columns * side;
@@ -347,9 +350,10 @@ impl ShadowPassNode {
             });
             for (pkt, count, (want_two_sided, depth_only)) in mesh_runs(&self.draws, variant) {
                 let skinned = pkt.skin_mesh.is_some();
+                let local_base = skinned || pkt.morphed;
                 let state = (want_two_sided, skinned, depth_only);
                 let queued = indirect.as_mut().is_some_and(|batch| {
-                    let args = prefixes.as_ref().and_then(|prefix| prefix.indirect_args(pkt.mesh, skinned, pkt.obj_idx, count));
+                    let args = prefixes.as_ref().and_then(|prefix| prefix.indirect_args(pkt.mesh, local_base, pkt.obj_idx, count));
                     batch.push(&mut pass, totals, current.is_none_or(|(previous, _)| previous != state), args)
                 });
                 let pipeline = match current {
@@ -447,6 +451,8 @@ pub(crate) struct ForwardPbrPassNode {
     pub(crate) views: SceneTextureViews,
     pub(crate) mega: Arc<MegaBuffer>,
     pub(crate) skin_palette: wgpu::Buffer,
+    pub(crate) morph_deltas: wgpu::Buffer,
+    pub(crate) morph_weights: wgpu::Buffer,
     pub(crate) draws: Arc<Vec<DrawPacket>>,
     #[cfg(feature = "vfx")]
     pub(crate) particles: Option<crate::particle_3d_frame::ParticleSubmission3D>,
@@ -573,6 +579,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             &self.skin_palette,
             &self.pipelines.clustered_lights.grid_buf,
             &self.pipelines.clustered_lights.indices_buf,
+            &self.morph_deltas,
+            &self.morph_weights,
         );
         let (color_target, resolve_target, pass_depth_view) = if let Some((hm, dm)) = msaa_views {
             (hm, Some(hdr_view), dm)
@@ -667,7 +675,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                         false
                     } else {
                         indirect.as_mut().is_some_and(|batch| {
-                            let args = prefixes.as_ref().and_then(|prefix| prefix.indirect_args(pkt.mesh, skinned, pkt.obj_idx, count));
+                            let args = prefixes.as_ref().and_then(|prefix| prefix.indirect_args(pkt.mesh, skinned || pkt.morphed, pkt.obj_idx, count));
                             batch.push(&mut pass, &mut totals, current != Some(state), args)
                         })
                     };
@@ -746,6 +754,8 @@ pub(crate) struct ForwardTransparentPassNode {
     pub(crate) views: SceneTextureViews,
     pub(crate) mega: Arc<MegaBuffer>,
     pub(crate) skin_palette: wgpu::Buffer,
+    pub(crate) morph_deltas: wgpu::Buffer,
+    pub(crate) morph_weights: wgpu::Buffer,
     pub(crate) draws: Arc<Vec<DrawPacket>>,
     #[cfg(feature = "vfx")]
     pub(crate) particles: Option<crate::particle_3d_frame::ParticleSubmission3D>,
@@ -774,6 +784,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardTransparentPassNode {
             &self.views.orm, &self.views.emissive, &self.views.env_hdr, &self.views.reflection_probe,
             &self.pipelines.env_sampler, &self.pipelines.local_shadow_array_view, &self.skin_palette,
             &self.pipelines.clustered_lights.grid_buf, &self.pipelines.clustered_lights.indices_buf,
+            &self.morph_deltas, &self.morph_weights,
         );
         let desc = wgpu::RenderPassDescriptor {
             label: Some("forward_transparent_pass"),

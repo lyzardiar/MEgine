@@ -35,6 +35,8 @@ pub(crate) fn create_aux_bind_group_layouts(
                 count: None,
             },
             skin_palette_entry(4),
+            morph_storage_entry(5),
+            morph_storage_entry(6),
         ],
     });
 
@@ -376,8 +378,23 @@ pub(crate) fn create_pbr_bind_group_layout(gpu: &GpuDevice) -> wgpu::BindGroupLa
                     },
                     count: None,
                 },
+                morph_storage_entry(17),
+                morph_storage_entry(18),
             ],
         })
+}
+
+fn morph_storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }
 }
 
 fn skin_palette_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
