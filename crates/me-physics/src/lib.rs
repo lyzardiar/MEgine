@@ -10,8 +10,10 @@ pub use material2d::{PhysicsMaterial2DRegistry, effective_surface_material_2d};
 #[cfg(feature = "physics-3d")]
 mod colliders3d;
 mod character3d;
+mod cloth_softbody;
 mod collider_geometry3d;
 mod collider_geometry_view3d;
+mod collider_primitives3d;
 mod components2d;
 mod components3d;
 mod layer_matrix;
@@ -57,6 +59,9 @@ mod queries2d_sweep;
 mod queries3d;
 mod shape_queries3d;
 pub mod tilemap_contract;
+mod vehicle3d;
+mod vehicle3d_solver;
+mod xpbd;
 #[cfg(feature = "physics-2d")]
 mod transforms2d;
 #[cfg(feature = "physics-3d")]
@@ -96,6 +101,8 @@ mod one_way2d_tests;
 mod physics_3d_tests;
 #[cfg(all(test, feature = "physics-3d"))]
 mod physics_3d_extended_tests;
+#[cfg(all(test, feature = "physics-3d"))]
+mod wave12_tests;
 #[cfg(test)]
 mod heightfield_tests;
 
@@ -108,8 +115,13 @@ pub use world2d::{BuoyancyBodySample2D, BuoyancyImmersionSample2D, BuoyancyStepR
 mod constant_force2d;
 pub use constant_force2d::ConstantForce2D;
 pub use character3d::{CharacterController3D, CharacterMovement3D};
+pub use cloth_softbody::{Cloth3D, ClothPinMode, ClothRuntime3D, SoftBody3D, SoftBodyRuntime3D, SoftBodyShape};
 pub use collider_geometry3d::{ColliderGeometry3D, CompoundColliderPart3D};
 pub use collider_geometry_view3d::{EffectiveColliderGeometry3D, EffectiveColliderGeometryError3D, effective_collider_geometry_3d, effective_collider_geometry_3d_result};
+pub use collider_primitives3d::{ColliderPrimitive3D, ColliderPrimitiveShape3D};
+pub use vehicle3d::{Vehicle3D, VehicleRuntime3D, WheelConfig3D, WheelState3D};
+pub use vehicle3d_solver::{VehicleImpulse3D, VehicleWheelHit3D, ackermann_steer_angles, pacejka_magic_formula, solve_vehicle_step, sync_vehicle_visual_wheels, sync_vehicle_visual_wheels_by_name};
+pub use xpbd::{XpbdBodyState, XpbdDistanceConstraint, XpbdStepParams, XpbdVolumeConstraint, build_cooked_vertices_from, step_xpbd, tet_signed_volume};
 pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, RigidBodyInterpolation2D, SceneLayer};
 pub use components3d::{BodyKind, Collider3D, ColliderMaterial3D, PhysicsCombine3D, PhysicsCombineRule3D, PhysicsMaterial3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsSettings3D, RigidBody3D};
 pub use composite2d::{CompositeCollider2D, CompositeMember2D};

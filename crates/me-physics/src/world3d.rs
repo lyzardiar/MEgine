@@ -21,6 +21,7 @@ use std::sync::Arc;
 mod character;
 mod friction;
 mod inputs;
+mod wave12;
 pub use character::move_character_3d;
 use character::Characters3D;
 use friction::FrictionHooks3D;
@@ -713,6 +714,7 @@ pub(crate) fn step_physics_3d_system(world: &mut World, query: &mut PhysicsQuery
         transitions.clear();
         physics.synchronize(world, query, Some(dt), &mut transitions);
         physics.step_characters(dt);
+        physics.step_vehicles_3d(world, dt);
         let collector = EventCollector3D::default();
         physics.step_rapier_3d(dt, &collector);
         physics.update_joint_reactions_3d(dt, &mut transitions);
@@ -721,6 +723,7 @@ pub(crate) fn step_physics_3d_system(world: &mut World, query: &mut PhysicsQuery
         transitions.clear();
         physics.scratch.transitions = transitions;
         physics.writeback(world);
+        crate::vehicle3d_solver::sync_vehicle_visual_wheels(world);
         physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
     });
 }

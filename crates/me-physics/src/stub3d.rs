@@ -104,6 +104,11 @@ impl PhysicsWorld3D {
     pub fn set_body_velocity(&mut self, _: Entity, _: Vec3) {}
     pub fn apply_impulse(&mut self, _: Entity, _: Vec3) -> bool { false }
     pub fn apply_force(&mut self, _: Entity, _: Vec3) -> bool { false }
+    pub fn body_pose(&self, _: Entity) -> Option<(Vec3, Quat)> { None }
+    pub fn body_mass(&self, _: Entity) -> Option<f32> { None }
+    pub fn body_velocity_at_point(&self, _: Entity, _: Vec3) -> Option<Vec3> { None }
+    pub fn apply_impulse_at_point(&mut self, _: Entity, _: Vec3, _: Vec3) -> bool { false }
+    pub fn collider_primitives_snapshot(&self, _: Option<Entity>) -> Vec<crate::ColliderPrimitive3D> { Vec::new() }
     pub fn raycast(&self, _: Vec3, _: Vec3, _: f32) -> Option<PhysicsRayHit3D> { None }
     pub fn raycast_filtered(&self, _: Vec3, _: Vec3, _: f32, _: bool, _: QueryFilter3D) -> Option<PhysicsRayHit3D> { None }
     pub fn intersects_ray_filtered(&self, _: Vec3, _: Vec3, _: f32, _: bool, _: QueryFilter3D, _: impl Fn(Entity) -> bool) -> bool { false }
