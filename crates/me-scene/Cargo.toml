@@ -8,7 +8,7 @@ description = "MEngine v2 Layer-3 scene serialization (.mscene.ron & rkyv .mscen
 
 [features]
 default = ["ron-format", "render-evidence", "native-audio", "gltf-import", "physics-2d", "physics-3d", "font", "animation", "navigation", "vfx", "audio", "script", "image-png", "image-jpeg", "image-webp", "image-hdr", "image-tga"]
-ron-format = ["dep:ron", "me-platform/ron-format", "me-project/ron-format", "me-asset/ron-format", "me-render/ron-format", "me-anim/ron-format"]
+ron-format = ["dep:ron", "me-platform/ron-format", "me-project/ron-format", "me-asset/ron-format", "me-render/ron-format", "me-anim/ron-format", "me-ai/ron-format"]
 devtools-probes = []
 render-evidence = ["devtools-probes", "ron-format", "image-png", "me-render/editor-gizmos"]
 native-audio = ["me-audio/native-audio"]
@@ -37,6 +37,7 @@ me-vfx = { workspace = true, default-features = false }
 me-ecs.workspace = true
 me-app.workspace = true
 me-anim = { workspace = true, default-features = false }
+me-ai = { workspace = true, default-features = false }
 me-asset = { workspace = true, default-features = false }
 me-audio = { workspace = true, default-features = false }
 me-physics = { workspace = true, default-features = false }

@@ -159,6 +159,27 @@ pub fn apply_record_patch(
         put(&mut owner, after.terrain_3d.clone());
     }
     component!(baked_lightmap_3d);
+    if before.behavior_tree_3d != after.behavior_tree_3d {
+        owner.remove::<crate::BehaviorTreeRuntime3D>();
+        put(&mut owner, after.behavior_tree_3d.clone());
+    }
+    if before.ai_perception_3d != after.ai_perception_3d {
+        owner.remove::<crate::AiPerceptionRuntime3D>();
+        put(&mut owner, after.ai_perception_3d.clone());
+    }
+    component!(ai_stimulus_3d);
+    if before.vehicle_3d != after.vehicle_3d {
+        owner.remove::<me_physics::VehicleRuntime3D>();
+        put(&mut owner, after.vehicle_3d.clone());
+    }
+    if before.cloth_3d != after.cloth_3d {
+        owner.remove::<(me_physics::ClothRuntime3D, crate::cloth_runtime::ClothSoftBodyPreviewSync3D, me_render::DynamicMesh3D)>();
+        put(&mut owner, after.cloth_3d.clone());
+    }
+    if before.soft_body_3d != after.soft_body_3d {
+        owner.remove::<(me_physics::SoftBodyRuntime3D, crate::cloth_runtime::ClothSoftBodyPreviewSync3D, me_render::DynamicMesh3D)>();
+        put(&mut owner, after.soft_body_3d.clone());
+    }
     component!(render_target_layers_3d);
     if before.post_process_volume_3d != after.post_process_volume_3d {
         put(&mut owner, after.post_process_volume_3d.map(me_render::PostProcessVolume3D::from));

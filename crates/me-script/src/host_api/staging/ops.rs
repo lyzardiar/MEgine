@@ -52,6 +52,34 @@ pub(crate) enum StagedOp {
     SceneSession(SceneSessionValues),
     #[cfg(not(target_arch = "wasm32"))]
     RuntimeEntity(crate::host_api::runtime_entities::RuntimeEntityCommand),
+    SetBlackboardValue {
+        entity: Entity,
+        key: String,
+        value: Option<crate::ScriptBlackboardValue>,
+    },
+    EmitAiNoise {
+        source: Option<Entity>,
+        position: [f32; 3],
+        radius: f32,
+        loudness: f32,
+        team_id: u32,
+    },
+    ClearBehaviorActions {
+        entity: Entity,
+    },
+    SetVehicleInput {
+        entity: Entity,
+        input: crate::ScriptVehicleInput,
+    },
+    SetClothWind {
+        entity: Entity,
+        wind: [f32; 3],
+        turbulence: Option<f32>,
+    },
+    AddSoftBodyImpulse {
+        entity: Entity,
+        impulse: [f32; 3],
+    },
 }
 
 impl StagedOp {
@@ -73,6 +101,12 @@ impl StagedOp {
             #[cfg(target_arch = "wasm32")]
             Self::WebOneShot2D(..) => None,
             Self::SceneSession(_) | Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) | Self::ResizeRenderTexture(..) => None,
+            Self::SetBlackboardValue { entity, .. }
+            | Self::ClearBehaviorActions { entity }
+            | Self::SetVehicleInput { entity, .. }
+            | Self::SetClothWind { entity, .. }
+            | Self::AddSoftBodyImpulse { entity, .. } => Some(*entity),
+            Self::EmitAiNoise { .. } => None,
         }
     }
 
@@ -302,6 +336,24 @@ impl StagedOp {
                     if !value { adapter.entity_deactivated(world, entity); }
                     return true;
                 }
+            }
+            Self::SetBlackboardValue { entity, key, value } => {
+                let _ = adapter.set_blackboard_value(world, entity, &key, value);
+            }
+            Self::EmitAiNoise { source, position, radius, loudness, team_id } => {
+                let _ = adapter.emit_ai_noise(world, source, position, radius, loudness, team_id);
+            }
+            Self::ClearBehaviorActions { entity } => {
+                let _ = adapter.clear_behavior_actions(world, entity);
+            }
+            Self::SetVehicleInput { entity, input } => {
+                let _ = adapter.set_vehicle_input(world, entity, input);
+            }
+            Self::SetClothWind { entity, wind, turbulence } => {
+                let _ = adapter.set_cloth_wind(world, entity, wind, turbulence);
+            }
+            Self::AddSoftBodyImpulse { entity, impulse } => {
+                let _ = adapter.add_soft_body_impulse(world, entity, impulse);
             }
         }
         false

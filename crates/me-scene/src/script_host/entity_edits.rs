@@ -123,6 +123,12 @@ pub(super) fn has_component(world: &World, target: Entity, component: ScriptRunt
         UiButton => world.get::<crate::UiButton>(target).is_some(),
         Terrain3D => world.get::<me_render::Terrain3D>(target).is_some(),
         BakedLightmap3D => world.get::<me_render::BakedLightmap3D>(target).is_some(),
+        BehaviorTreeAgent3D => world.get::<crate::BehaviorTreeAgent3D>(target).is_some(),
+        AiPerception3D => world.get::<crate::AiPerception3D>(target).is_some(),
+        AiStimulusSource3D => world.get::<crate::AiStimulusSource3D>(target).is_some(),
+        Vehicle3D => world.get::<me_physics::Vehicle3D>(target).is_some(),
+        Cloth3D => world.get::<me_physics::Cloth3D>(target).is_some(),
+        SoftBody3D => world.get::<me_physics::SoftBody3D>(target).is_some(),
     }
 }
 
@@ -168,6 +174,37 @@ pub(super) fn edit_component(world: &mut World, target: Entity, component: Scrip
             }
         }
         BakedLightmap3D => edit!(me_render::BakedLightmap3D),
+        BehaviorTreeAgent3D => {
+            edit!(crate::BehaviorTreeAgent3D);
+            if !add { entity.remove::<crate::BehaviorTreeRuntime3D>(); }
+        }
+        AiPerception3D => {
+            edit!(crate::AiPerception3D);
+            if !add { entity.remove::<crate::AiPerceptionRuntime3D>(); }
+        }
+        AiStimulusSource3D => edit!(crate::AiStimulusSource3D),
+        Vehicle3D => {
+            edit!(me_physics::Vehicle3D);
+            if !add { entity.remove::<me_physics::VehicleRuntime3D>(); }
+        }
+        Cloth3D => {
+            edit!(me_physics::Cloth3D);
+            if !add {
+                entity.remove::<me_physics::ClothRuntime3D>();
+                if !entity.contains::<me_physics::SoftBody3D>() {
+                    entity.remove::<(me_render::DynamicMesh3D, crate::cloth_runtime::ClothSoftBodyPreviewSync3D)>();
+                }
+            }
+        }
+        SoftBody3D => {
+            edit!(me_physics::SoftBody3D);
+            if !add {
+                entity.remove::<me_physics::SoftBodyRuntime3D>();
+                if !entity.contains::<me_physics::Cloth3D>() {
+                    entity.remove::<(me_render::DynamicMesh3D, crate::cloth_runtime::ClothSoftBodyPreviewSync3D)>();
+                }
+            }
+        }
     }
     Ok(())
 }

@@ -324,6 +324,12 @@ pub(crate) fn spawn_record_with_id(
     if let Some(avatar) = &rec.humanoid_avatar_3d { cmd.insert(avatar.clone()); }
     if let Some(terrain) = &rec.terrain_3d { cmd.insert(terrain.clone()); }
     if let Some(lm) = rec.baked_lightmap_3d { cmd.insert(lm); }
+    if let Some(bt) = &rec.behavior_tree_3d { cmd.insert(bt.clone()); }
+    if let Some(perc) = &rec.ai_perception_3d { cmd.insert(perc.clone()); }
+    if let Some(stim) = &rec.ai_stimulus_3d { cmd.insert(stim.clone()); }
+    if let Some(vehicle) = &rec.vehicle_3d { cmd.insert(vehicle.clone()); }
+    if let Some(cloth) = &rec.cloth_3d { cmd.insert(cloth.clone()); }
+    if let Some(soft) = &rec.soft_body_3d { cmd.insert(soft.clone()); }
     if let Some(mask) = rec.render_target_layers_3d { cmd.insert(mask); }
     if let Some(volume) = rec.post_process_volume_3d { cmd.insert(me_render::PostProcessVolume3D::from(volume)); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }

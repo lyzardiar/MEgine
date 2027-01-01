@@ -68,6 +68,19 @@ mod v110_tests;
 mod v111_tests;
 #[cfg(test)]
 mod v112_tests;
+#[cfg(test)]
+mod v113_tests;
+pub mod ai_runtime;
+pub mod cloth_runtime;
+pub use ai_runtime::{
+    AiBehaviorFixedUpdate, AiNoiseQueue3D, AiPerception3D, AiPerceptionRuntime3D, AiPlugin3D,
+    AiStimulusSource3D, BehaviorTreeAgent3D, BehaviorTreeRegistry3D, BehaviorTreeRuntime3D,
+    EmittedBtAction, step_ai_perception_3d_system, step_behavior_trees_3d_system,
+};
+pub use cloth_runtime::{
+    ClothSoftBodyPlugin3D, ClothSoftBodyPreviewSync3D, step_cloth_softbody_3d_system,
+    sync_cloth_softbody_preview,
+};
 pub mod terrain_runtime;
 pub mod lightmap_bake;
 pub mod humanoid_retarget;
@@ -246,6 +259,8 @@ impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugin(NavigationPlugin3D);
         app.add_plugin(TimelineDirectorPlugin);
+        app.add_plugin(AiPlugin3D);
+        app.add_plugin(ClothSoftBodyPlugin3D);
         #[cfg(all(feature = "script", feature = "animation"))]
         skinning_3d::events::install(app);
         #[cfg(all(not(feature = "script"), feature = "physics-3d", feature = "animation"))]

@@ -93,7 +93,6 @@ fn v112_binary_and_ron_round_trip_terrain_and_baked_lightmap() {
 
     let doc = capture_scene_document(&mut world, "v112-roundtrip");
     assert_eq!(doc.schema_version, SCENE_SCHEMA_VERSION);
-    assert_eq!(doc.schema_version, 112);
 
     let terrain_rec = doc
         .entities
@@ -113,7 +112,6 @@ fn v112_binary_and_ron_round_trip_terrain_and_baked_lightmap() {
 
     let bin = encode_scene_bin(&doc).expect("encode v112 bin");
     assert!(bin.starts_with(SCENE_BIN_MAGIC));
-    assert!(bin.starts_with(b"MSCEN112"));
     let decoded_bin = decode_scene_bin(&bin).expect("decode v112 bin");
     assert_eq!(
         decoded_bin

@@ -267,6 +267,16 @@ pub trait ScriptHostAdapter {
     fn get_collision_mask_3d(&self, _world: &World, _entity: Entity) -> Option<u32> { None }
     fn sample_terrain_height(&self, _world: &World, _entity: Entity, _world_x: f32, _world_z: f32) -> Option<f32> { None }
     fn sample_terrain_normal(&self, _world: &World, _entity: Entity, _world_x: f32, _world_z: f32) -> Option<[f32; 3]> { None }
+    fn set_blackboard_value(&self, _world: &mut World, _entity: Entity, _key: &str, _value: Option<crate::ScriptBlackboardValue>) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn get_blackboard_value(&self, _world: &World, _entity: Entity, _key: &str) -> Option<crate::ScriptBlackboardValue> { None }
+    fn get_perceived_target(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptPerceivedTarget> { None }
+    fn emit_ai_noise(&self, _world: &mut World, _source: Option<Entity>, _position: [f32; 3], _radius: f32, _loudness: f32, _team_id: u32) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn peek_behavior_actions(&self, _world: &World, _entity: Entity) -> Vec<crate::ScriptBehaviorAction> { Vec::new() }
+    fn clear_behavior_actions(&self, _world: &mut World, _entity: Entity) -> Result<(), String> { Err("UnsupportedHost".into()) }
+    fn set_vehicle_input(&self, _world: &mut World, _entity: Entity, _input: crate::ScriptVehicleInput) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn get_vehicle_telemetry(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptVehicleTelemetry> { None }
+    fn set_cloth_wind(&self, _world: &mut World, _entity: Entity, _wind: [f32; 3], _turbulence: Option<f32>) -> Result<bool, String> { Err("UnsupportedHost".into()) }
+    fn add_soft_body_impulse(&self, _world: &mut World, _entity: Entity, _impulse: [f32; 3]) -> Result<bool, String> { Err("UnsupportedHost".into()) }
     /// Advance the frame-local cursor and return newly appended events in dispatch order.
     fn physics_events_3d(&self, _world: &World, _cursor: &mut ScriptPhysicsEventCursor3D) -> Vec<ScriptPhysicsEvent3D> { Vec::new() }
     fn physics_events_2d(&self, world: &World, cursor: &mut crate::ScriptPhysicsEventCursor2D) -> Vec<crate::ScriptPhysicsEvent2D> {

@@ -136,7 +136,7 @@ pub struct ScriptPhysicsEventCursor3D {
     pub ordered: usize,
 }
 
-struct RaycastView<'a> { world: &'a World, adapter: &'a dyn ScriptHostAdapter }
+struct RaycastView<'a> { world: NonNull<World>, adapter: &'a dyn ScriptHostAdapter }
 
 /// Scoped, read-only world access for synchronous script host functions.
 #[derive(Default)]
@@ -169,18 +169,21 @@ impl RaycastScope {
                 SCRIPT_ENTITY_WORLD.set(self.2);
             }
         }
-        let view = RaycastView { world, adapter };
+        let view = RaycastView { world: NonNull::from(world), adapter };
         let previous = self.0.replace(Some(NonNull::from(&view).cast()));
         let _restore = Restore(&self.0, previous, SCRIPT_ENTITY_WORLD.replace(Some(world.id().sparse_set_index())));
         run()
     }
 
     pub(crate) fn read<R>(&self, read: impl FnOnce(&World, &dyn ScriptHostAdapter) -> R) -> Option<R> {
-        // SAFETY: run installs a pointer to its live view for one synchronous call on
-        // this VM's thread. Restore clears it even during unwinding. The adapter
-        // borrows the world immutably. The returned value cannot borrow the view.
-        let view = unsafe { self.0.get()?.cast::<RaycastView<'_>>().as_ref() };
-        Some(read(view.world, view.adapter))
+        let ptr = self.0.take()?;
+        struct PutBack<'a>(&'a Cell<Option<NonNull<()>>>, NonNull<()>);
+        impl Drop for PutBack<'_> { fn drop(&mut self) { self.0.set(Some(self.1)); } }
+        let _put = PutBack(&self.0, ptr);
+        // SAFETY: `self.0` holds a live `RaycastView` for this synchronous scope and
+        // taking it prevents re-entrant mutable aliasing while `read` executes.
+        let view = unsafe { ptr.cast::<RaycastView<'_>>().as_ref() };
+        Some(read(unsafe { view.world.as_ref() }, view.adapter))
     }
 
     pub(crate) fn query<T>(&self, read: impl FnOnce(&World, &dyn ScriptHostAdapter) -> Option<(Entity, T)>) -> Option<T> {

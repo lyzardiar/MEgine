@@ -499,3 +499,5 @@ mod async_load;
 pub use async_load::{AsyncSceneLoadQueue, AsyncSceneProgressEvent, AsyncSceneRequest};
 mod render_texture;
 pub use render_texture::{RenderTextureIdentifier, RenderTextureResizes, RenderTextureSizes};
+mod wave12_api;
+pub use wave12_api::{ScriptBehaviorAction, ScriptBlackboardValue, ScriptPerceivedTarget, ScriptVehicleInput, ScriptVehicleTelemetry};

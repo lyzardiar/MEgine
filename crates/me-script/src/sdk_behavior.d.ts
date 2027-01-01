@@ -1045,6 +1045,24 @@ export interface ScriptHostApi {
   sampleTerrainHeight(target: EntityId | null, worldX: number, worldZ: number): number | null;
   /** Sample world-space Terrain3D unit normal at `(worldX, worldZ)`, or null if absent/out of bounds. */
   sampleTerrainNormal(target: EntityId | null, worldX: number, worldZ: number): { x: number; y: number; z: number } | null;
+  /** Set or clear (`null`/`undefined`) a BehaviorTreeAgent3D blackboard key. Key must be <= 128 UTF-8 bytes. */
+  setBlackboardValue(target: EntityId | null, key: string, value: ScriptBlackboardValue | null | undefined): boolean;
+  /** Read a BehaviorTreeAgent3D blackboard key, or null if absent. */
+  getBlackboardValue(target: EntityId | null, key: string): ScriptBlackboardValue | null;
+  /** Read the highest-awareness AiPerception3D target, or null if none. */
+  getPerceivedTarget(target?: EntityId | null): ScriptPerceivedTarget | null;
+  /** Emit an AI noise stimulus at `position` with non-negative `radius` and `loudness`. */
+  emitAiNoise(position: ScriptVec3 | { x: number; y: number; z: number }, radius: number, loudness: number, teamId?: number): boolean;
+  /** Drain queued BehaviorTreeAgent3D script actions for `target`. */
+  drainBehaviorActions(target?: EntityId | null): ScriptBehaviorAction[];
+  /** Apply control inputs to a Vehicle3D entity. */
+  setVehicleInput(target: EntityId | null, input: ScriptVehicleInput): boolean;
+  /** Read committed telemetry for a Vehicle3D entity, or null if absent. */
+  getVehicleTelemetry(target?: EntityId | null): ScriptVehicleTelemetry | null;
+  /** Set wind vector and optional turbulence on a Cloth3D entity. */
+  setClothWind(target: EntityId | null, wind: ScriptVec3 | { x: number; y: number; z: number }, turbulence?: number): boolean;
+  /** Apply an impulse vector to a SoftBody3D entity. */
+  addSoftBodyImpulse(target: EntityId | null, impulse: ScriptVec3 | { x: number; y: number; z: number }): boolean;
   setLightIntensity2D(target: EntityId | null, intensity: number): void;
   setLightOuterRadius2D(target: EntityId | null, radius: number): void;
   setLightShadows2D(target: EntityId | null, enabled: boolean): void;

@@ -75,7 +75,33 @@ export type ScriptRuntimeComponent =
   | "SpriteRenderer" | "AudioSource" | "NavAgent3D" | "Rigidbody2D" | "Rigidbody3D"
   | "Collider2D" | "Collider3D" | "MeshRenderer" | "DirectionalLight" | "PointLight"
   | "SpotLight" | "Light2D" | "Camera3D" | "PostProcessVolume3D"
-  | "RectTransform" | "UiImage" | "UiText" | "UiButton" | "Terrain3D" | "BakedLightmap3D";
+  | "RectTransform" | "UiImage" | "UiText" | "UiButton" | "Terrain3D" | "BakedLightmap3D"
+  | "BehaviorTreeAgent3D" | "AiPerception3D" | "AiStimulusSource3D" | "Vehicle3D"
+  | "Cloth3D" | "SoftBody3D";
+
+export type ScriptBlackboardValue = boolean | number | string | { x: number; y: number; z: number };
+export interface ScriptPerceivedTarget {
+  target: EntityId | null;
+  lastKnownPos: { x: number; y: number; z: number };
+  awareness: number;
+  visible: boolean;
+  heard: boolean;
+}
+export interface ScriptBehaviorAction {
+  name: string;
+  payload: string;
+}
+export interface ScriptVehicleInput {
+  throttle?: number;
+  brake?: number;
+  steer?: number;
+  handbrake?: boolean;
+}
+export interface ScriptVehicleTelemetry {
+  speedMps: number;
+  groundedWheels: number;
+  wheelCount: number;
+}
 
 export type AnimationEventParam = number | boolean | string | undefined;
 export interface AnimationEventContext {

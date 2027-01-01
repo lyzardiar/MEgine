@@ -39,6 +39,7 @@ pub use native_components::has_script_component;
 mod runtime_commands;
 mod snapshot_access;
 mod virtual_list;
+mod wave12;
 #[cfg(all(feature = "ron-format", not(target_arch = "wasm32")))]
 mod runtime_entities;
 #[cfg(test)]
@@ -470,6 +471,36 @@ impl ScriptHostAdapter for SceneScriptHost {
         if !terrain.enabled { return None; }
         let wt = world.get::<me_ecs::WorldTransform>(entity)?;
         terrain.sample_normal_world(wt.to_mat4(), world_x, world_z).map(|n| n.to_array())
+    }
+    fn set_blackboard_value(&self, world: &mut World, entity: Entity, key: &str, value: Option<me_script::ScriptBlackboardValue>) -> Result<bool, String> {
+        wave12::set_blackboard_value(world, entity, key, value)
+    }
+    fn get_blackboard_value(&self, world: &World, entity: Entity, key: &str) -> Option<me_script::ScriptBlackboardValue> {
+        wave12::get_blackboard_value(world, entity, key)
+    }
+    fn get_perceived_target(&self, world: &World, entity: Entity) -> Option<me_script::ScriptPerceivedTarget> {
+        wave12::get_perceived_target(world, entity)
+    }
+    fn emit_ai_noise(&self, world: &mut World, source: Option<Entity>, position: [f32; 3], radius: f32, loudness: f32, team_id: u32) -> Result<bool, String> {
+        wave12::emit_ai_noise(world, source, position, radius, loudness, team_id)
+    }
+    fn peek_behavior_actions(&self, world: &World, entity: Entity) -> Vec<me_script::ScriptBehaviorAction> {
+        wave12::peek_behavior_actions(world, entity)
+    }
+    fn clear_behavior_actions(&self, world: &mut World, entity: Entity) -> Result<(), String> {
+        wave12::clear_behavior_actions(world, entity)
+    }
+    fn set_vehicle_input(&self, world: &mut World, entity: Entity, input: me_script::ScriptVehicleInput) -> Result<bool, String> {
+        wave12::set_vehicle_input(world, entity, input)
+    }
+    fn get_vehicle_telemetry(&self, world: &World, entity: Entity) -> Option<me_script::ScriptVehicleTelemetry> {
+        wave12::get_vehicle_telemetry(world, entity)
+    }
+    fn set_cloth_wind(&self, world: &mut World, entity: Entity, wind: [f32; 3], turbulence: Option<f32>) -> Result<bool, String> {
+        wave12::set_cloth_wind(world, entity, wind, turbulence)
+    }
+    fn add_soft_body_impulse(&self, world: &mut World, entity: Entity, impulse: [f32; 3]) -> Result<bool, String> {
+        wave12::add_soft_body_impulse(world, entity, impulse)
     }
     fn physics_events_3d(&self, world: &World, cursor: &mut me_script::ScriptPhysicsEventCursor3D) -> Vec<me_script::ScriptPhysicsEvent3D> { physics_3d::events(world, cursor) }
     fn one_way_support_2d(&self, world: &World, entity: Entity) -> ScriptOneWaySupport2D { physics_2d_queries::one_way_support(world, entity) }

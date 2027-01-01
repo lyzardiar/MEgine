@@ -48,6 +48,12 @@ impl TransactionLog {
         let mut staged_directors = HashMap::<Entity, Option<crate::SerializedTimelineDirector>>::new();
         let mut staged_terrains = HashMap::<Entity, Option<me_render::Terrain3D>>::new();
         let mut staged_lightmaps = HashMap::<Entity, Option<me_render::BakedLightmap3D>>::new();
+        let mut staged_bt = HashMap::<Entity, Option<crate::BehaviorTreeAgent3D>>::new();
+        let mut staged_perception = HashMap::<Entity, Option<crate::AiPerception3D>>::new();
+        let mut staged_stimulus = HashMap::<Entity, Option<crate::AiStimulusSource3D>>::new();
+        let mut staged_vehicles = HashMap::<Entity, Option<me_physics::Vehicle3D>>::new();
+        let mut staged_clothes = HashMap::<Entity, Option<me_physics::Cloth3D>>::new();
+        let mut staged_soft_bodies = HashMap::<Entity, Option<me_physics::SoftBody3D>>::new();
         let mut staged_post_volumes = HashMap::<Entity, Option<me_render::PostProcessVolume3D>>::new();
         let mut staged_ik = HashMap::<Entity, Option<crate::SerializedSpriteIk2D>>::new();
         let mut staged_rigs = HashMap::<Entity, Option<std::borrow::Cow<'_, crate::SerializedRig3D>>>::new();
@@ -472,6 +478,24 @@ impl TransactionLog {
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
                 }
+                SceneOp::SetBehaviorTreeAgent3D { entity_bits, value } => match wave12_transaction::dry_behavior_tree(world, &despawned, &mut staged_bt, *entity_bits, value.as_deref()) {
+                    Ok(changed) => mutations += usize::from(changed), Err(err) => errors.push(err.to_string()),
+                },
+                SceneOp::SetAiPerception3D { entity_bits, value } => match wave12_transaction::dry_ai_perception(world, &despawned, &mut staged_perception, *entity_bits, value.as_deref()) {
+                    Ok(changed) => mutations += usize::from(changed), Err(err) => errors.push(err.to_string()),
+                },
+                SceneOp::SetAiStimulusSource3D { entity_bits, value } => match wave12_transaction::dry_ai_stimulus(world, &despawned, &mut staged_stimulus, *entity_bits, value.as_deref()) {
+                    Ok(changed) => mutations += usize::from(changed), Err(err) => errors.push(err.to_string()),
+                },
+                SceneOp::SetVehicle3D { entity_bits, value } => match wave12_transaction::dry_vehicle(world, &despawned, &mut staged_vehicles, *entity_bits, value.as_deref()) {
+                    Ok(changed) => mutations += usize::from(changed), Err(err) => errors.push(err.to_string()),
+                },
+                SceneOp::SetCloth3D { entity_bits, value } => match wave12_transaction::dry_cloth(world, &despawned, &mut staged_clothes, *entity_bits, value.as_deref()) {
+                    Ok(changed) => mutations += usize::from(changed), Err(err) => errors.push(err.to_string()),
+                },
+                SceneOp::SetSoftBody3D { entity_bits, value } => match wave12_transaction::dry_soft_body(world, &despawned, &mut staged_soft_bodies, *entity_bits, value.as_deref()) {
+                    Ok(changed) => mutations += usize::from(changed), Err(err) => errors.push(err.to_string()),
+                },
                 SceneOp::SetPostProcessVolume3D { entity_bits, volume } => {
                     let result = entity_from_bits(*entity_bits).and_then(|entity| {
                         if despawned.contains(&entity) || !crate::format::authored_scene_entity(world, entity) {

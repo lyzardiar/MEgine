@@ -97,6 +97,7 @@ impl ReloadAccess {
         if op == "getContacts2D" { return Err("reload callbacks require snapshot reads; live contacts are unavailable"); }
         if op == "getColliderRef2D" { return Err("reload callbacks require snapshot reads; live collider references are unavailable"); }
         if op == "hasComponent" { return Err("UnavailableDuringReload"); }
+        if crate::wave12_api::handles(op) { return Err("live AI/vehicle/cloth/soft-body APIs are unavailable during hot reload"); }
         if op.starts_with("audio.") && !write { return Err("live audio reads are unavailable during hot reload"); }
         let log = matches!(op, "info" | "warn" | "error");
         if !write && !log { return Ok(()); }

@@ -78,6 +78,18 @@ pub enum TxError {
     InvalidTerrain3D,
     #[error("invalid baked lightmap 3D settings")]
     InvalidBakedLightmap3D,
+    #[error("invalid behavior tree agent 3D settings")]
+    InvalidBehaviorTreeAgent3D,
+    #[error("invalid AI perception 3D settings")]
+    InvalidAiPerception3D,
+    #[error("invalid AI stimulus source 3D settings")]
+    InvalidAiStimulusSource3D,
+    #[error("invalid vehicle 3D settings")]
+    InvalidVehicle3D,
+    #[error("invalid cloth 3D settings")]
+    InvalidCloth3D,
+    #[error("invalid soft body 3D settings")]
+    InvalidSoftBody3D,
     #[error("invalid post-process volume settings")]
     InvalidPostProcessVolume3D,
     #[error("a joint cannot connect to its own entity")]
