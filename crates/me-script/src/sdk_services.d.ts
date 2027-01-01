@@ -75,7 +75,7 @@ export type ScriptRuntimeComponent =
   | "SpriteRenderer" | "AudioSource" | "NavAgent3D" | "Rigidbody2D" | "Rigidbody3D"
   | "Collider2D" | "Collider3D" | "MeshRenderer" | "DirectionalLight" | "PointLight"
   | "SpotLight" | "Light2D" | "Camera3D" | "PostProcessVolume3D"
-  | "RectTransform" | "UiImage" | "UiText" | "UiButton";
+  | "RectTransform" | "UiImage" | "UiText" | "UiButton" | "Terrain3D" | "BakedLightmap3D";
 
 export type AnimationEventParam = number | boolean | string | undefined;
 export interface AnimationEventContext {

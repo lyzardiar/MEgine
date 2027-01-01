@@ -160,7 +160,7 @@ archive_scene!(@controls @material [super::v108_types::WithMaterialV108]
     collider_2d_material_path: String,
     tilemap_collider_2d_material_path: String,
     canvas_renderer: Option<CanvasRendererSettings>,
-    collider_geometry_3d: Option<me_physics::ColliderGeometry3D>,
+    collider_geometry_3d: Option<super::v111::ColliderGeometry3DV111>,
     character_controller_3d: Option<me_physics::CharacterController3D>,
     mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>,
     particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,

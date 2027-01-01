@@ -66,6 +66,10 @@ mod v109_tests;
 mod v110_tests;
 #[cfg(test)]
 mod v111_tests;
+#[cfg(test)]
+mod v112_tests;
+pub mod terrain_runtime;
+pub mod lightmap_bake;
 pub mod humanoid_retarget;
 pub use humanoid_retarget::{HumanoidAvatar3D, build_avatar, retarget_clip_into_animator};
 pub mod timeline_director;
@@ -260,6 +264,14 @@ impl Plugin for ScenePlugin {
         app.world.register_component::<me_render::InstancedFoliage3D>();
         app.world.register_component::<me_render::AdvancedPbr3D>();
         app.world.register_component::<me_render::PostProcessVolume3D>();
+        app.world.register_component::<me_render::Terrain3D>();
+        app.world.register_component::<me_render::TerrainRuntimeTextures3D>();
+        app.world.register_component::<me_render::TerrainFoliageMeshes3D>();
+        app.world.register_component::<me_render::BakedLightmap3D>();
+        app.world.register_component::<terrain_runtime::TerrainColliderSync3D>();
+        app.world.register_component::<lightmap_bake::BakedLightmapRuntimeMesh3D>();
+        #[cfg(feature = "physics-3d")]
+        app.add_systems(Stage::FixedUpdate, terrain_runtime::sync_terrain_colliders_system.before(PhysicsFixedUpdate));
         use me_render::trail_2d::{TrailRenderer2D, TrailRuntime2D, prune_trail_history, sample_trails_fixed};
         app.add_systems(Stage::FixedUpdate, (me_ecs::propagate_transforms_system.run_if(any_with_component::<TrailRenderer2D>), sample_trails_fixed)
             .chain().after(PhysicsFixedUpdate).after(me_app::ParticleFixedUpdate2D).after(me_script::ScriptPhysicsEvents)

@@ -265,6 +265,8 @@ pub trait ScriptHostAdapter {
     }
     fn get_character_movement_3d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptCharacterMovement3D> { None }
     fn get_collision_mask_3d(&self, _world: &World, _entity: Entity) -> Option<u32> { None }
+    fn sample_terrain_height(&self, _world: &World, _entity: Entity, _world_x: f32, _world_z: f32) -> Option<f32> { None }
+    fn sample_terrain_normal(&self, _world: &World, _entity: Entity, _world_x: f32, _world_z: f32) -> Option<[f32; 3]> { None }
     /// Advance the frame-local cursor and return newly appended events in dispatch order.
     fn physics_events_3d(&self, _world: &World, _cursor: &mut ScriptPhysicsEventCursor3D) -> Vec<ScriptPhysicsEvent3D> { Vec::new() }
     fn physics_events_2d(&self, world: &World, cursor: &mut crate::ScriptPhysicsEventCursor2D) -> Vec<crate::ScriptPhysicsEvent2D> {

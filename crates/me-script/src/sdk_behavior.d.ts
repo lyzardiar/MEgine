@@ -1041,6 +1041,10 @@ export interface ScriptHostApi {
   /** Seek the target's TimelineDirector to a non-negative time in seconds. */
   setTimelineTime(target: EntityId | null, seconds: number): void;
   setTimelineTime(seconds: number): void;
+  /** Sample world-space Terrain3D height at `(worldX, worldZ)`, or null if absent/out of bounds. */
+  sampleTerrainHeight(target: EntityId | null, worldX: number, worldZ: number): number | null;
+  /** Sample world-space Terrain3D unit normal at `(worldX, worldZ)`, or null if absent/out of bounds. */
+  sampleTerrainNormal(target: EntityId | null, worldX: number, worldZ: number): { x: number; y: number; z: number } | null;
   setLightIntensity2D(target: EntityId | null, intensity: number): void;
   setLightOuterRadius2D(target: EntityId | null, radius: number): void;
   setLightShadows2D(target: EntityId | null, enabled: boolean): void;

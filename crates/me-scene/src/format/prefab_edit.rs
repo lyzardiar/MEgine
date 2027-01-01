@@ -154,6 +154,11 @@ pub fn apply_record_patch(
     if before.timeline_director != after.timeline_director {
         put(&mut owner, director);
     }
+    if before.terrain_3d != after.terrain_3d {
+        owner.remove::<crate::terrain_runtime::TerrainColliderSync3D>();
+        put(&mut owner, after.terrain_3d.clone());
+    }
+    component!(baked_lightmap_3d);
     component!(render_target_layers_3d);
     if before.post_process_volume_3d != after.post_process_volume_3d {
         put(&mut owner, after.post_process_volume_3d.map(me_render::PostProcessVolume3D::from));

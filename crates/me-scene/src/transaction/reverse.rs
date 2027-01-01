@@ -1,7 +1,7 @@
 use super::sorting_group_transaction::{restore_group, restore_peers, set_parent};
 use super::mesh_textures;
 use me_ecs::{LocalTransform, WorldTransform};
-use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, decals, reflection_probes, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, post_process_volume, prefab_transaction, ragdoll_3d, record_id, replace_animator_motion, restore_legacy_component, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction, wave8_transaction, wave9_transaction, wave10_transaction};
+use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, decals, reflection_probes, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, post_process_volume, prefab_transaction, ragdoll_3d, record_id, replace_animator_motion, restore_legacy_component, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction, wave8_transaction, wave9_transaction, wave10_transaction, wave11_transaction};
 use bevy_ecs::prelude::{Entity, World};
 use crate::SceneName;
 use me_ecs::{ParentEntity, tilemap::{Grid2D, Tilemap}};
@@ -148,6 +148,8 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreMorphTargets3D(entity, previous) => wave10_transaction::restore_morph_targets(world, entity, previous.map(|v| *v)),
         InverseOp::RestoreHumanoidAvatar3D(entity, previous) => wave10_transaction::restore_humanoid_avatar(world, entity, previous.map(|v| *v)),
         InverseOp::RestoreTimelineDirector(entity, previous) => wave10_transaction::restore_timeline_director(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreTerrain3D(entity, previous) => wave11_transaction::restore_terrain(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreBakedLightmap3D(entity, previous) => wave11_transaction::restore_baked_lightmap(world, entity, previous),
         InverseOp::RestorePostProcessVolume3D(entity, previous) => post_process_volume::restore(world, entity, previous.map(|v| *v)),
         InverseOp::RestoreLineRenderer2D(entity, previous) => restore_line_renderer_2d(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),

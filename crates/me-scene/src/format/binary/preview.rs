@@ -179,6 +179,8 @@ fn read_current(
                 || row.morph_targets_3d.is_some()
                 || row.humanoid_avatar_3d.is_some()
                 || row.timeline_director.is_some()
+                || row.terrain_3d.is_some()
+                || row.baked_lightmap_3d.is_some()
                 || (visible_mesh && row.mesh_surface_shader.is_some())
                 || row.trail_renderer_2d.is_some()
                 || row.line_renderer_2d.is_some()

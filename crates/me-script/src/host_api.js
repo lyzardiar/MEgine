@@ -1050,6 +1050,8 @@
             playTimeline: (target = entity) => call(token, "playTimeline", target, true),
             stopTimeline: (target = entity) => call(token, "stopTimeline", target, true),
             setTimelineTime: write("setTimelineTime"),
+            sampleTerrainHeight: (target, worldX, worldZ) => call(token, "sampleTerrainHeight", target, worldX, worldZ),
+            sampleTerrainNormal: (target, worldX, worldZ) => call(token, "sampleTerrainNormal", target, worldX, worldZ),
             playParticles3D: (target = entity) => call(token, "playParticles3D", target),
             stopParticles3D: (target = entity) => call(token, "stopParticles3D", target),
             setLightIntensity2D: write("setLightIntensity2D"),

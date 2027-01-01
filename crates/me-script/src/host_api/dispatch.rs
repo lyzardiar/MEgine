@@ -88,6 +88,45 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         };
         return value.map_or_else(|| Ok(Value::new_null(ctx.clone())), |value| array(ctx, value).map(Array::into_value));
     }
+    if matches!(op, "sampleTerrainHeight" | "sampleTerrainNormal") {
+        let (Some(wx), Some(wz)) = (
+            b.as_ref().and_then(Value::as_number).filter(|v| v.is_finite()),
+            notify.as_ref().and_then(Value::as_number).filter(|v| v.is_finite()),
+        ) else {
+            return Ok(Value::new_null(ctx.clone()));
+        };
+        let target = if a.is_null() {
+            entity
+        } else if crate::physics_3d::entity_world_matches(&a)? {
+            match parse_target(ctx, a, entity) {
+                Ok(target) => target,
+                Err(error) => {
+                    if error.is_exception() { ctx.catch(); }
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let Some(target) = target else { return Ok(Value::new_null(ctx.clone())); };
+        return if op == "sampleTerrainHeight" {
+            match scope.read(|world, adapter| adapter.sample_terrain_height(world, target, wx as f32, wz as f32)).flatten() {
+                Some(h) => h.into_js(ctx),
+                None => Ok(Value::new_null(ctx.clone())),
+            }
+        } else {
+            match scope.read(|world, adapter| adapter.sample_terrain_normal(world, target, wx as f32, wz as f32)).flatten() {
+                Some([x, y, z]) => {
+                    let obj = Object::new(ctx.clone())?;
+                    obj.set("x", x)?;
+                    obj.set("y", y)?;
+                    obj.set("z", z)?;
+                    Ok(obj.into_value())
+                }
+                None => Ok(Value::new_null(ctx.clone())),
+            }
+        };
+    }
     if op == "getBodyMassProperties2D" {
         let target = match parse_target(ctx, a, entity) {
             Ok(target) => target,

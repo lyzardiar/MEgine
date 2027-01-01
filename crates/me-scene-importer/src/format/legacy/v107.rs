@@ -122,7 +122,7 @@ struct EntityV107 {
     collider_2d_material_path: String,
     tilemap_collider_2d_material_path: String,
     canvas_renderer: Option<CanvasRendererSettings>,
-    collider_geometry_3d: Option<me_physics::ColliderGeometry3D>,
+    collider_geometry_3d: Option<super::v111::ColliderGeometry3DV111>,
     character_controller_3d: Option<me_physics::CharacterController3D>,
     mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>,
     particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
@@ -264,7 +264,7 @@ impl From<EntityV107> for EntityRecord {
             collider_2d_material_path: row.collider_2d_material_path,
             tilemap_collider_2d_material_path: row.tilemap_collider_2d_material_path,
             canvas_renderer: row.canvas_renderer,
-            collider_geometry_3d: row.collider_geometry_3d,
+            collider_geometry_3d: row.collider_geometry_3d.map(Into::into),
             character_controller_3d: row.character_controller_3d,
             mesh_surface_shader: row.mesh_surface_shader,
             particle_modules_3d: row.particle_modules_3d,
@@ -287,7 +287,7 @@ impl From<EntityV107> for EntityRecord {
             water_surface_3d: None,
             foliage_sway_3d: None,
             instanced_foliage_3d: None,
-        advanced_pbr_3d: None, morph_targets_3d: None, humanoid_avatar_3d: None, timeline_director: None,
+        advanced_pbr_3d: None, morph_targets_3d: None, humanoid_avatar_3d: None, timeline_director: None, terrain_3d: None, baked_lightmap_3d: None,
         }
     }
 }

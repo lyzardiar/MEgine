@@ -191,6 +191,36 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             let target = target.filter(|e| snapshot.entities.contains_key(e));
             return Ok(or_null(target.and_then(|e| raycast_scope.read(|world, adapter| adapter.get_body_velocity_3d(world, e)).flatten()).map(array)));
         }
+        if matches!(op.as_str(), "sampleTerrainHeight" | "sampleTerrainNormal") {
+            let (Some(wx), Some(wz)) = (
+                value.as_f64().filter(|v| v.is_finite()),
+                notify.as_f64().filter(|v| v.is_finite()),
+            ) else {
+                return Ok(JsValue::NULL);
+            };
+            let target = if target.is_null() {
+                entity
+            } else {
+                if target.is_object() {
+                    let owner = get(&target, "__meWorld")?;
+                    if !owner.is_undefined() && !owner.as_string().is_some_and(|tag| snapshot.matches_world(&tag)) {
+                        return Ok(JsValue::NULL);
+                    }
+                }
+                parse_entity(&target, entity).ok().flatten()
+            };
+            let Some(target) = target else {
+                return Ok(JsValue::NULL);
+            };
+            return if op == "sampleTerrainHeight" {
+                Ok(raycast_scope.read(|world, adapter| adapter.sample_terrain_height(world, target, wx as f32, wz as f32)).flatten().map_or(JsValue::NULL, JsValue::from))
+            } else {
+                match raycast_scope.read(|world, adapter| adapter.sample_terrain_normal(world, target, wx as f32, wz as f32)).flatten() {
+                    Some([x, y, z]) => object([("x", x.into()), ("y", y.into()), ("z", z.into())]),
+                    None => Ok(JsValue::NULL),
+                }
+            };
+        }
         if op == "getBodyMassProperties2D" {
             let properties = parse_entity(&target, entity).ok().flatten().and_then(|entity| snapshot.entities.get(&entity)?.body_mass_properties);
             return properties.map_or(Ok(JsValue::NULL), |properties| object([

@@ -46,6 +46,8 @@ impl TransactionLog {
         let mut staged_morph_targets = HashMap::<Entity, Option<me_anim::MorphTargets3D>>::new();
         let mut staged_humanoid_avatars = HashMap::<Entity, Option<crate::HumanoidAvatar3D>>::new();
         let mut staged_directors = HashMap::<Entity, Option<crate::SerializedTimelineDirector>>::new();
+        let mut staged_terrains = HashMap::<Entity, Option<me_render::Terrain3D>>::new();
+        let mut staged_lightmaps = HashMap::<Entity, Option<me_render::BakedLightmap3D>>::new();
         let mut staged_post_volumes = HashMap::<Entity, Option<me_render::PostProcessVolume3D>>::new();
         let mut staged_ik = HashMap::<Entity, Option<crate::SerializedSpriteIk2D>>::new();
         let mut staged_rigs = HashMap::<Entity, Option<std::borrow::Cow<'_, crate::SerializedRig3D>>>::new();
@@ -442,6 +444,30 @@ impl TransactionLog {
                         let previous = staged_directors.entry(entity).or_insert_with(|| wave10_transaction::capture_serialized_director(world, entity));
                         mutations += usize::from(wave10_transaction::changed_timeline_director(previous.as_ref(), director.as_deref())?);
                         *previous = director.as_deref().cloned();
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetTerrain3D { entity_bits, value } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || !crate::format::authored_scene_entity(world, entity) {
+                            return Err(TxError::UnknownEntity(*entity_bits));
+                        }
+                        let previous = staged_terrains.entry(entity).or_insert_with(|| world.get::<me_render::Terrain3D>(entity).cloned());
+                        mutations += usize::from(wave11_transaction::changed_terrain(previous.as_ref(), value.as_deref())?);
+                        *previous = value.as_deref().cloned();
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetBakedLightmap3D { entity_bits, value } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || !crate::format::authored_scene_entity(world, entity) {
+                            return Err(TxError::UnknownEntity(*entity_bits));
+                        }
+                        let previous = staged_lightmaps.entry(entity).or_insert_with(|| world.get::<me_render::BakedLightmap3D>(entity).copied());
+                        mutations += usize::from(wave11_transaction::changed_baked_lightmap(previous.as_ref(), value.as_ref())?);
+                        *previous = *value;
                         Ok(())
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }

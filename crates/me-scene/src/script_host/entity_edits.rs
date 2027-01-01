@@ -121,6 +121,8 @@ pub(super) fn has_component(world: &World, target: Entity, component: ScriptRunt
         UiImage => world.get::<crate::UiImage>(target).is_some(),
         UiText => world.get::<crate::UiText>(target).is_some(),
         UiButton => world.get::<crate::UiButton>(target).is_some(),
+        Terrain3D => world.get::<me_render::Terrain3D>(target).is_some(),
+        BakedLightmap3D => world.get::<me_render::BakedLightmap3D>(target).is_some(),
     }
 }
 
@@ -159,6 +161,13 @@ pub(super) fn edit_component(world: &mut World, target: Entity, component: Scrip
         UiImage => edit!(crate::UiImage),
         UiText => edit!(crate::UiText),
         UiButton => edit!(crate::UiButton),
+        Terrain3D => {
+            edit!(me_render::Terrain3D);
+            if !add {
+                entity.remove::<crate::terrain_runtime::TerrainColliderSync3D>();
+            }
+        }
+        BakedLightmap3D => edit!(me_render::BakedLightmap3D),
     }
     Ok(())
 }

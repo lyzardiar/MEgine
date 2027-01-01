@@ -142,7 +142,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 111;
+pub const SCENE_SCHEMA_VERSION: u32 = 112;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -431,6 +431,10 @@ pub struct EntityRecord {
     pub humanoid_avatar_3d: Option<crate::HumanoidAvatar3D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline_director: Option<crate::SerializedTimelineDirector>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrain_3d: Option<me_render::Terrain3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baked_lightmap_3d: Option<me_render::BakedLightmap3D>,
 }
 
 #[derive(

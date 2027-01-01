@@ -43,6 +43,7 @@ mod post_process_volume;
 mod wave8_transaction;
 mod wave9_transaction;
 mod wave10_transaction;
+mod wave11_transaction;
 #[path = "trail_2d_transaction.rs"]
 mod trail_2d_transaction;
 #[path = "sprite_shape_transaction.rs"]
@@ -160,6 +161,9 @@ pub enum SceneOp {
     SetMorphTargets3D { entity_bits: u64, morph: Option<Box<me_anim::MorphTargets3D>> },
     SetHumanoidAvatar3D { entity_bits: u64, avatar: Option<Box<crate::HumanoidAvatar3D>> },
     SetTimelineDirector { entity_bits: u64, director: Option<Box<crate::SerializedTimelineDirector>> },
+    #[serde(skip)]
+    SetTerrain3D { entity_bits: u64, value: Option<Box<me_render::Terrain3D>> },
+    SetBakedLightmap3D { entity_bits: u64, value: Option<me_render::BakedLightmap3D> },
     SetPostProcessVolume3D { entity_bits: u64, volume: Option<Box<me_render::PostProcessVolume3D>> },
     #[serde(skip)]
     EditTrail2D { entity_bits: u64, edit: TrailEdit },
@@ -374,6 +378,8 @@ enum InverseOp {
     RestoreMorphTargets3D(Entity, Option<Box<me_anim::MorphTargets3D>>),
     RestoreHumanoidAvatar3D(Entity, Option<Box<crate::HumanoidAvatar3D>>),
     RestoreTimelineDirector(Entity, Option<Box<crate::SerializedTimelineDirector>>),
+    RestoreTerrain3D(Entity, Option<Box<me_render::Terrain3D>>),
+    RestoreBakedLightmap3D(Entity, Option<me_render::BakedLightmap3D>),
     RestorePostProcessVolume3D(Entity, Option<Box<me_render::PostProcessVolume3D>>),
     RestoreTrail(Entity, Option<Box<me_render::TrailRenderer2D>>),
     RestoreSpriteShape2D(Entity, Option<Box<me_render::SpriteShape2D>>),

@@ -78,7 +78,6 @@ fn v111_binary_and_ron_round_trip_wave10_components() {
 
     let doc = capture_scene_document(&mut world, "v111-roundtrip");
     assert_eq!(doc.schema_version, SCENE_SCHEMA_VERSION);
-    assert_eq!(doc.schema_version, 111);
     let rec = doc.entities.iter().find(|r| r.morph_targets_3d.is_some()).expect("director record");
     assert_eq!(rec.morph_targets_3d, Some(morph.clone()));
     assert_eq!(rec.humanoid_avatar_3d, Some(avatar.clone()));
@@ -86,7 +85,7 @@ fn v111_binary_and_ron_round_trip_wave10_components() {
     assert_eq!(rec.timeline_director.as_ref().unwrap().bindings.len(), 1);
 
     let bin = encode_scene_bin(&doc).expect("encode v111 bin");
-    assert!(bin.starts_with(b"MSCEN111"));
+    assert!(bin.starts_with(crate::format::SCENE_BIN_MAGIC));
     let decoded_bin = decode_scene_bin(&bin).expect("decode v111 bin");
     let rec_bin = decoded_bin.entities.iter().find(|r| r.morph_targets_3d.is_some()).unwrap();
     assert_eq!(rec_bin.morph_targets_3d, Some(morph.clone()));

@@ -164,6 +164,9 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         scale: local.scale,
         mesh: mesh.map(|mesh| {
             let mut record = SerializedMeshRenderer::from(mesh);
+            if let Some(rt) = world.get::<crate::lightmap_bake::BakedLightmapRuntimeMesh3D>(e) {
+                record.mesh_id = rt.original_mesh_id;
+            }
             if let Some(refs) = mesh_textures {
                 refs.clear_serialized_layers(&mut record);
             }
@@ -227,6 +230,8 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         morph_targets_3d: world.get::<me_anim::MorphTargets3D>(e).cloned(),
         humanoid_avatar_3d: world.get::<crate::HumanoidAvatar3D>(e).cloned(),
         timeline_director: world.get::<crate::TimelineDirector>(e).map(|d| d.serialize_with(target_id)),
+        terrain_3d: world.get::<me_render::Terrain3D>(e).cloned(),
+        baked_lightmap_3d: world.get::<me_render::BakedLightmap3D>(e).copied(),
         render_target_layers_3d: world.get::<me_render::RenderTargetLayers3D>(e).copied(),
         post_process_volume_3d: world.get::<me_render::PostProcessVolume3D>(e).map(super::SerializedPostProcessVolume3D::from),
         one_way_platform_2d: world.get::<OneWayPlatform2D>(e).copied(),

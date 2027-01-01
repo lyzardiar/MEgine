@@ -74,6 +74,10 @@ pub enum TxError {
     InvalidHumanoidAvatar3D,
     #[error("invalid timeline director settings")]
     InvalidTimelineDirector,
+    #[error("invalid terrain 3D settings")]
+    InvalidTerrain3D,
+    #[error("invalid baked lightmap 3D settings")]
+    InvalidBakedLightmap3D,
     #[error("invalid post-process volume settings")]
     InvalidPostProcessVolume3D,
     #[error("a joint cannot connect to its own entity")]

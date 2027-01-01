@@ -348,6 +348,8 @@ const CORE: &[Component] = &[
     component!(morph_targets_3d: names, weights, default_weights;),
     component!(humanoid_avatar_3d: auto_mapped, bone_names, source_model_guid, source_model_path;),
     component!(timeline_director: asset_guid, asset_path, play_on_awake, speed, wrap_mode_override, bindings;),
+    component!(terrain_3d: enabled, size_x, size_z, max_height, resolution, max_lod_depth, lod_distance_scale, skirt_depth, cast_shadows, receive_shadows, collision_enabled, revision, layers, heights, splat_weights, foliage_prototypes, foliage_instances;),
+    component!(baked_lightmap_3d: enabled, slice, uv_scale, uv_offset, intensity, mode;),
     component!(render_target_layers_3d: mask;),
     component!(post_process_volume_3d: enabled, is_global, shape, blend_distance, weight, priority, exposure_ev, bloom_intensity, color_grading, vignette;),
     component!(grid_2d: layout, cell_size;),

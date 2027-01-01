@@ -10,7 +10,7 @@ use super::{
     particle_2d_transaction, particle_3d, physics_3d_transaction, physics_material_2d,
     post_process_volume, prefab_transaction, ragdoll_3d, script_transaction, sorting_group_transaction, spot_light,
     sprite_ik_transaction, sprite_shape_transaction, sprite_skin_2d_transaction,
-    tilemap_transaction, trail_2d_transaction, wave8_transaction, wave9_transaction, wave10_transaction,
+    tilemap_transaction, trail_2d_transaction, wave8_transaction, wave9_transaction, wave10_transaction, wave11_transaction,
 };
 use bevy_ecs::prelude::*;
 
@@ -142,6 +142,8 @@ pub(super) fn apply_single_op(
         SceneOp::SetMorphTargets3D { entity_bits, morph } => wave10_transaction::apply_morph_targets(world, *entity_bits, morph.as_deref()),
         SceneOp::SetHumanoidAvatar3D { entity_bits, avatar } => wave10_transaction::apply_humanoid_avatar(world, *entity_bits, avatar.as_deref()),
         SceneOp::SetTimelineDirector { entity_bits, director } => wave10_transaction::apply_timeline_director(world, *entity_bits, director.as_deref()),
+        SceneOp::SetTerrain3D { entity_bits, value } => wave11_transaction::apply_terrain(world, *entity_bits, value.as_deref()),
+        SceneOp::SetBakedLightmap3D { entity_bits, value } => wave11_transaction::apply_baked_lightmap(world, *entity_bits, *value),
         SceneOp::SetPostProcessVolume3D { entity_bits, volume } => post_process_volume::apply(world, *entity_bits, volume.as_deref()),
         SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SpawnSpriteShape2D { local, sibling_index } => Ok(sprite_shape_transaction::spawn(world, *local, *sibling_index, spawned)),

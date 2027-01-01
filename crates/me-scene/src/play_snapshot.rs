@@ -171,7 +171,7 @@ impl BaseEntityRecord {
             canvas_renderer: None,
             rig_3d: None, ragdoll_3d: None, navmesh_obstacle_3d: None, decal_projector: None, reflection_probe: None,
             water_surface_3d: None, foliage_sway_3d: None, instanced_foliage_3d: None, advanced_pbr_3d: None,
-            morph_targets_3d: None, humanoid_avatar_3d: None, timeline_director: None, render_target_layers_3d: None,
+            morph_targets_3d: None, humanoid_avatar_3d: None, timeline_director: None, terrain_3d: None, baked_lightmap_3d: None, render_target_layers_3d: None,
             post_process_volume_3d: None,
             distance_joint_2d: None,
             spring_joint_2d: None,
@@ -195,6 +195,7 @@ pub struct PlayWorldSnapshot {
     base: Vec<BaseEntityRecord>,
     extras: HashMap<usize, Box<EntityRecord>>,
     has_parents: bool,
+    runtime_lightmap_meshes: Vec<(u64, crate::lightmap_bake::BakedLightmapRuntimeMesh3D)>,
 }
 
 impl PlayWorldSnapshot {
@@ -232,6 +233,7 @@ impl PlayWorldSnapshot {
                     base: Vec::new(),
                     extras: HashMap::new(),
                     has_parents: false,
+                    runtime_lightmap_meshes: Vec::new(),
                 },
                 HashMap::new(),
             );
@@ -277,6 +279,7 @@ impl PlayWorldSnapshot {
         let mut extras = HashMap::new();
         let mut runtime_ids = HashMap::with_capacity(order.len());
         let mut has_parents = false;
+        let mut runtime_lightmap_meshes = Vec::new();
 
         let mut extra_query = any_extra
             .then(|| world.query_filtered::<SceneRecordData, Without<TransientSceneEntity>>());
@@ -292,6 +295,9 @@ impl PlayWorldSnapshot {
                     continue;
                 };
                 let (_, record) = snapshot_record(world, row, &record_id, live_parent);
+                if let Some(&rt) = world.get::<crate::lightmap_bake::BakedLightmapRuntimeMesh3D>(e) {
+                    runtime_lightmap_meshes.push((record.stable_id, rt));
+                }
                 has_parents |= record.parent_id.is_some();
                 runtime_ids.insert(e.to_bits(), record.stable_id);
                 let ordinal = base.len();
@@ -339,6 +345,7 @@ impl PlayWorldSnapshot {
                 base,
                 extras,
                 has_parents,
+                runtime_lightmap_meshes,
             },
             runtime_ids,
         )
@@ -543,6 +550,19 @@ impl PlayWorldSnapshot {
                     .map(|&(_, rec)| rec.clone())
                     .collect();
                 crate::prefab_instance::restore_prefab_links(world, &prefab_records, &id_map);
+            }
+        }
+
+        if !self.runtime_lightmap_meshes.is_empty() {
+            for &(stable_id, rt) in &self.runtime_lightmap_meshes {
+                if let Some(&entity) = id_map.get(&stable_id)
+                    && let Ok(mut em) = world.get_entity_mut(entity)
+                {
+                    if let Some(mut mr) = em.get_mut::<me_render::MeshRenderer>() {
+                        mr.mesh_id = rt.lightmapped_mesh_id;
+                    }
+                    em.insert(rt);
+                }
             }
         }
 

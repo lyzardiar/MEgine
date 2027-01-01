@@ -459,6 +459,18 @@ impl ScriptHostAdapter for SceneScriptHost {
     fn has_native_component(&self, world: &World, entity: Entity, component: me_script::ScriptComponentType) -> bool { has_script_component(world, entity, component) }
     fn get_character_movement_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptCharacterMovement3D> { physics_3d::character_movement(world, entity) }
     fn get_collision_mask_3d(&self, world: &World, entity: Entity) -> Option<u32> { physics_3d::mask(world, entity) }
+    fn sample_terrain_height(&self, world: &World, entity: Entity, world_x: f32, world_z: f32) -> Option<f32> {
+        let terrain = world.get::<me_render::Terrain3D>(entity)?;
+        if !terrain.enabled { return None; }
+        let wt = world.get::<me_ecs::WorldTransform>(entity)?;
+        terrain.sample_height_world(wt.to_mat4(), world_x, world_z)
+    }
+    fn sample_terrain_normal(&self, world: &World, entity: Entity, world_x: f32, world_z: f32) -> Option<[f32; 3]> {
+        let terrain = world.get::<me_render::Terrain3D>(entity)?;
+        if !terrain.enabled { return None; }
+        let wt = world.get::<me_ecs::WorldTransform>(entity)?;
+        terrain.sample_normal_world(wt.to_mat4(), world_x, world_z).map(|n| n.to_array())
+    }
     fn physics_events_3d(&self, world: &World, cursor: &mut me_script::ScriptPhysicsEventCursor3D) -> Vec<me_script::ScriptPhysicsEvent3D> { physics_3d::events(world, cursor) }
     fn one_way_support_2d(&self, world: &World, entity: Entity) -> ScriptOneWaySupport2D { physics_2d_queries::one_way_support(world, entity) }
     fn trigger_enters_2d(&self, world: &World, cursor: &mut usize) -> Vec<(Entity, Entity)> {

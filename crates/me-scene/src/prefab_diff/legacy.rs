@@ -96,6 +96,7 @@ pub(super) fn recover(instance: &EntityRecord, source: &EntityRecord, keys: &mut
             "water_surface_3d" | "foliage_sway_3d" | "instanced_foliage_3d" => 109,
             "advanced_pbr_3d" => 110,
             "morph_targets_3d" | "humanoid_avatar_3d" | "timeline_director" => 111,
+            "terrain_3d" | "baked_lightmap_3d" => 112,
             "rigid_body_2d" | "particle_system_2d" | "light_2d" | "ui_text" | "ui_button" | "ui_toggle" => {
                 // Presence was already tracked. A default in an older layout is not an authored leaf.
                 if !keys.contains(key) && (component.present)(instance) && (component.present)(source) {
