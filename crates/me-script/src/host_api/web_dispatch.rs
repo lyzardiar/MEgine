@@ -8,6 +8,7 @@ mod audio_mixer_tests;
 #[cfg(test)]
 mod physics_3d_tests;
 
+use super::common::{is_runtime_action_write, scene_api_web};
 use super::{HostBridge, LOGS_PER_FRAME, MAX_TEXT_BYTES, staging::{EntitySnapshot, Snapshot, StagedOp}, truncate_utf8};
 use crate::{CanvasGroupWrite, ScriptLogLevel, web_vm::HostCall};
 use crate::web_value::{entity as entity_value, *};
@@ -330,7 +331,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         if op.starts_with("scene.") {
             let mut active = current.borrow_mut();
-            return scene_api(&op, &target, &value, &snapshot, active.as_mut().expect("active script invocation"));
+            return scene_api_web(&op, &target, &value, &snapshot, active.as_mut().expect("active script invocation"));
         }
         if op == "getRenderTextureSize" {
             let sizes = &snapshot.render_texture_sizes;
@@ -372,7 +373,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             ]);
         }
         let body_motion = crate::runtime_api::is_body_motion_write(&op);
-        let writing = op.starts_with("set") || body_motion || matches!(op.as_str(), "moveCharacter3D" | "enableRagdoll" | "disableRagdoll" | "applyRagdollImpulse" | "replayAnimation" | "replayAnimationTracked" | "playTimeline" | "stopTimeline" | "setTimelineTime" | "requestReflectionProbeRender" | "snapCameraFollow" | "consumeCanvasInput");
+        let writing = op.starts_with("set") || body_motion || is_runtime_action_write(&op);
         let scoped = crate::drag_drop::is_write(&op) || matches!(op.as_str(), "getDragSource" | "getDropZone") || op.contains("CanvasGroup") || op.contains("ImageFill") || op.contains("CameraFollow") || matches!(op.as_str(), "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions");
         let parsed = if scoped && token == 0 && target.is_undefined() {
             Err(type_error("ME API requires an explicit entity target"))
@@ -415,50 +416,6 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         Ok(run.map_or(JsValue::UNDEFINED, |run| run.to_string().into()))
     }) as Box<HostCall>)
-}
-
-fn scene_api(op: &str, value: &JsValue, session_value: &JsValue, snapshot: &Snapshot, invocation: &mut super::staging::Invocation) -> JsResult<JsValue> {
-    use crate::SceneSwitchTarget;
-    match op {
-        "scene.platform" => Ok("web".into()),
-        "scene.storageKeys" => {
-            let keys = Array::new();
-            for key in invocation.local_keys() { keys.push(&JsValue::from_str(&key)); }
-            Ok(keys.into())
-        }
-        "scene.storageClear" => Ok(invocation.clear_local_values().into()),
-        "scene.storageGet" => Ok(or_null(value.as_string().as_deref().and_then(|key| invocation.local_value(key)))),
-        "scene.getSessionValue" => Ok(or_null(value.as_string().as_deref().and_then(|key| invocation.scene_value(key)))),
-        "scene.setSessionValue" | "scene.storageSet" => {
-            let Some(key) = value.as_string() else { return Ok(false.into()); };
-            let text = session_value.as_string();
-            if !session_value.is_null() && text.is_none() { return Ok(false.into()); }
-            if op == "scene.storageSet" {
-                Ok(invocation.set_local_value(&key, text.as_deref()).into())
-            } else {
-                Ok(invocation.set_scene_value(&key, text.as_deref()).into())
-            }
-        }
-        "scene.current" | "scene.additive" => {
-            let scene = if op == "scene.current" { &snapshot.scene } else { &snapshot.additive_scene };
-            scene.as_ref().map_or(Ok(JsValue::NULL), |scene| object([
-                ("name", scene.name.as_str().into()),
-                ("path", scene.path.as_str().into()),
-                ("buildIndex", or_null(scene.build_index)),
-                ("enabledCount", scene.enabled_count.into()),
-            ]))
-        }
-        "scene.lastError" => snapshot.scene_error.as_ref().map_or(Ok(JsValue::NULL), |(code, message)| object([
-            ("code", code.as_str().into()), ("message", message.as_str().into()),
-        ])),
-        "scene.load" | "scene.loadByIndex" | "scene.loadAdditive" | "scene.loadAdditiveByIndex" | "scene.unloadAdditive" =>
-            Ok(invocation.request_scene_switch(|| match op {
-                "scene.load" | "scene.loadAdditive" => SceneSwitchTarget::script_path(value.as_string()?, op == "scene.loadAdditive"),
-                "scene.loadByIndex" | "scene.loadAdditiveByIndex" => SceneSwitchTarget::script_index(value.as_f64()?, op == "scene.loadAdditiveByIndex"),
-                _ => value.is_undefined().then_some(SceneSwitchTarget::UnloadAdditive),
-            }).into()),
-        _ => Err(type_error("unknown scene operation")),
-    }
 }
 
 fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {

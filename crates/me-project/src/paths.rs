@@ -110,11 +110,20 @@ impl ProjectManifest {
         }
         let source = source.trim_start_matches('\u{feff}');
         let invalid = |err| ProjectError::at("InvalidManifest", path, err);
-        let header: Header = ron::from_str(source).map_err(invalid)?;
-        if header.schema_version != SCHEMA_VERSION {
-            return Err(ProjectError::at("UnsupportedProjectSchema", path, header.schema_version));
+        let mut manifest: ProjectManifest = match ron::from_str(source) {
+            Ok(manifest) => manifest,
+            Err(err) => {
+                if let Ok(header) = ron::from_str::<Header>(source)
+                    && header.schema_version != SCHEMA_VERSION
+                {
+                    return Err(ProjectError::at("UnsupportedProjectSchema", path, header.schema_version));
+                }
+                return Err(invalid(err));
+            }
+        };
+        if manifest.schema_version != SCHEMA_VERSION {
+            return Err(ProjectError::at("UnsupportedProjectSchema", path, manifest.schema_version));
         }
-        let mut manifest: ProjectManifest = ron::from_str(source).map_err(invalid)?;
         manifest.name = manifest.name.trim().into();
         if manifest.name.is_empty() || Version::parse(&manifest.engine_version).is_err()
             || manifest.engine_build.as_ref().is_some_and(|build| build.trim().is_empty())

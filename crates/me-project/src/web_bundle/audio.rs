@@ -74,8 +74,13 @@ mod mixer_wire {
 
     pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<AudioMixerAsset, D::Error> {
         let Mixer { schema_version, default_snapshot, scene_load_policy, groups, snapshots } = Mixer::deserialize(deserializer)?;
-        let schema_version = if schema_version == 6 {
-            if groups.iter().any(|group| group.insert_order.is_some()) { return Err(serde::de::Error::custom("insert_order requires audio mixer schema version 7")); }
+        let schema_version = if matches!(schema_version, 6 | 7) {
+            if schema_version < 7 && groups.iter().any(|group| group.insert_order.is_some()) {
+                return Err(serde::de::Error::custom("insert_order requires audio mixer schema version 7"));
+            }
+            if groups.iter().any(|group| !group.sends.is_empty()) {
+                return Err(serde::de::Error::custom("sends requires audio mixer schema version 8"));
+            }
             AUDIO_MIXER_SCHEMA_VERSION
         } else { schema_version };
         Ok(AudioMixerAsset { schema_version, default_snapshot, scene_load_policy, groups,
@@ -94,9 +99,12 @@ mod tests {
         pack.mixer.groups[1].echo = Some(MixerEchoDef::default());
         pack.mixer.groups[1].low_pass = Some(MixerLowPassDef::default());
         let wire = ron::to_string(&pack).unwrap();
-        let legacy: WebAudioPack = ron::from_str(&wire.replacen("schema_version:7", "schema_version:6", 1)).unwrap();
+        let legacy: WebAudioPack = ron::from_str(&wire.replacen("schema_version:8", "schema_version:6", 1)).unwrap();
         legacy.validate().unwrap();
         assert_eq!(legacy.mixer, pack.mixer);
+        let v7: WebAudioPack = ron::from_str(&wire.replacen("schema_version:8", "schema_version:7", 1)).unwrap();
+        v7.validate().unwrap();
+        assert_eq!(v7.mixer, pack.mixer);
         let modern: WebAudioPack = ron::from_str(&ron::to_string(&legacy).unwrap()).unwrap();
         assert_eq!(modern.mixer, pack.mixer);
 
@@ -105,8 +113,11 @@ mod tests {
         let current: WebAudioPack = ron::from_str(&ordered).unwrap();
         current.validate().unwrap();
         assert_eq!(current.mixer, pack.mixer);
-        assert!(ron::from_str::<WebAudioPack>(&ordered.replacen("schema_version:7", "schema_version:6", 1)).is_err());
-        let future: WebAudioPack = ron::from_str(&wire.replacen("schema_version:7", "schema_version:8", 1)).unwrap();
+        let v7_ordered: WebAudioPack = ron::from_str(&ordered.replacen("schema_version:8", "schema_version:7", 1)).unwrap();
+        v7_ordered.validate().unwrap();
+        assert_eq!(v7_ordered.mixer, pack.mixer);
+        assert!(ron::from_str::<WebAudioPack>(&ordered.replacen("schema_version:8", "schema_version:6", 1)).is_err());
+        let future: WebAudioPack = ron::from_str(&wire.replacen("schema_version:8", "schema_version:9", 1)).unwrap();
         assert!(future.validate().is_err());
     }
 }

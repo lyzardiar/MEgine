@@ -1,4 +1,4 @@
-use super::{FileStamp, VfsError, VfsMount, normalize_virtual_path};
+use super::{FileStamp, VfsError, VfsMount, is_link, normalize_virtual_path, normalize_virtual_path_cow};
 use std::{fs::OpenOptions, io::Read, path::{Path, PathBuf}, time::UNIX_EPOCH};
 
 pub struct OsDirectoryMount {
@@ -10,13 +10,12 @@ impl OsDirectoryMount {
         Self { root: root.into() }
     }
 
-    fn checked_path(&self, rel_path: &str) -> Result<PathBuf, VfsError> {
-        let norm = normalize_virtual_path(rel_path)?;
-        check_no_reparse_components(&self.root, &norm)
+    fn checked_path_normalized(&self, norm: &str) -> Result<PathBuf, VfsError> {
+        check_no_reparse_components(&self.root, norm)
     }
 
-    fn open_checked_file(&self, rel_path: &str) -> Result<std::fs::File, VfsError> {
-        let path = self.checked_path(rel_path)?;
+    fn open_checked_file_normalized(&self, norm: &str) -> Result<std::fs::File, VfsError> {
+        let path = self.checked_path_normalized(norm)?;
         let mut opts = OpenOptions::new();
         opts.read(true);
         #[cfg(windows)]
@@ -24,16 +23,21 @@ impl OsDirectoryMount {
             use std::os::windows::fs::OpenOptionsExt;
             opts.custom_flags(0x0020_0000);
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            if let Some(flag) = super::unix_o_nofollow() { opts.custom_flags(flag); }
+        }
         let file = match opts.open(&path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(VfsError::NotFound(rel_path.to_owned()))
+                return Err(VfsError::NotFound(norm.to_owned()))
             }
             Err(e) => return Err(VfsError::Io(e)),
         };
         let meta = file.metadata()?;
         if is_link(&meta) || !meta.is_file() {
-            return Err(VfsError::InvalidPath(rel_path.to_owned()));
+            return Err(VfsError::InvalidPath(norm.to_owned()));
         }
         Ok(file)
     }
@@ -41,34 +45,54 @@ impl OsDirectoryMount {
 
 impl VfsMount for OsDirectoryMount {
     fn read_bytes(&self, rel_path: &str) -> Result<Vec<u8>, VfsError> {
-        let mut file = self.open_checked_file(rel_path)?;
-        let mut bytes = Vec::new();
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        self.read_bytes_normalized(&norm)
+    }
+
+    fn read_bytes_normalized(&self, norm: &str) -> Result<Vec<u8>, VfsError> {
+        let mut file = self.open_checked_file_normalized(norm)?;
+        let cap = file.metadata().ok().and_then(|m| usize::try_from(m.len()).ok()).unwrap_or(0);
+        let mut bytes = Vec::with_capacity(cap);
         file.read_to_end(&mut bytes)?;
         Ok(bytes)
     }
 
+    fn read_shared_bytes_normalized(&self, norm: &str) -> Result<std::sync::Arc<[u8]>, VfsError> {
+        self.read_bytes_normalized(norm).map(std::sync::Arc::from)
+    }
+
     fn open_reader(&self, rel_path: &str) -> Result<Box<dyn std::io::Read + '_>, VfsError> {
-        Ok(Box::new(self.open_checked_file(rel_path)?))
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        Ok(Box::new(self.open_checked_file_normalized(&norm)?))
     }
 
     fn exists(&self, rel_path: &str) -> bool {
-        self.checked_path(rel_path)
+        normalize_virtual_path_cow(rel_path).ok().is_some_and(|n| self.exists_normalized(&n))
+    }
+
+    fn exists_normalized(&self, norm: &str) -> bool {
+        self.checked_path_normalized(norm)
             .ok()
             .and_then(|p| std::fs::symlink_metadata(p).ok())
             .is_some_and(|m| !is_link(&m) && m.is_file())
     }
 
     fn stamp(&self, rel_path: &str) -> Result<FileStamp, VfsError> {
-        let path = self.checked_path(rel_path)?;
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        self.stamp_normalized(&norm)
+    }
+
+    fn stamp_normalized(&self, norm: &str) -> Result<FileStamp, VfsError> {
+        let path = self.checked_path_normalized(norm)?;
         let meta = match std::fs::symlink_metadata(&path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(VfsError::NotFound(rel_path.to_owned()))
+                return Err(VfsError::NotFound(norm.to_owned()))
             }
             Err(e) => return Err(VfsError::Io(e)),
         };
         if is_link(&meta) || !meta.is_file() {
-            return Err(VfsError::InvalidPath(rel_path.to_owned()));
+            return Err(VfsError::InvalidPath(norm.to_owned()));
         }
         let modified_ns = meta
             .modified()
@@ -83,7 +107,12 @@ impl VfsMount for OsDirectoryMount {
     }
 
     fn resolve_os_path(&self, rel_path: &str) -> Option<PathBuf> {
-        let path = self.checked_path(rel_path).ok()?;
+        let norm = normalize_virtual_path_cow(rel_path).ok()?;
+        self.resolve_os_path_normalized(&norm)
+    }
+
+    fn resolve_os_path_normalized(&self, norm: &str) -> Option<PathBuf> {
+        let path = self.checked_path_normalized(norm).ok()?;
         let meta = std::fs::symlink_metadata(&path).ok()?;
         (!is_link(&meta) && meta.is_file()).then_some(path)
     }
@@ -142,12 +171,4 @@ fn check_no_reparse_components(root: &Path, normalized_rel: &str) -> Result<Path
     Ok(current)
 }
 
-fn is_link(metadata: &std::fs::Metadata) -> bool {
-    if metadata.is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    { use std::os::windows::fs::MetadataExt; metadata.file_attributes() & 0x0400 != 0 }
-    #[cfg(not(windows))]
-    { false }
-}
+

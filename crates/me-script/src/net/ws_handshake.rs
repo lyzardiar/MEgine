@@ -11,7 +11,7 @@ use std::{
     io::{self, ErrorKind, Read, Write},
     net::{Shutdown, TcpStream},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -141,6 +141,22 @@ pub(super) fn is_cancelled(cancel: &AtomicBool, global: &AtomicBool) -> bool {
     cancel.load(Ordering::Acquire) || global.load(Ordering::Acquire)
 }
 
+fn shared_tls_config() -> Result<Arc<ClientConfig>, String> {
+    static TLS_CONFIG: OnceLock<Result<Arc<ClientConfig>, String>> = OnceLock::new();
+    TLS_CONFIG
+        .get_or_init(|| {
+            let mut roots = RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .map_err(|err| format!("TLS init failed: {err}"))
+            .map(|builder| Arc::new(builder.with_root_certificates(roots).with_no_client_auth()))
+        })
+        .clone()
+}
+
 pub(super) fn open_stream(
     parsed: &ParsedUrl,
     loopback_only: bool,
@@ -166,19 +182,10 @@ pub(super) fn open_stream(
         return Ok(WsStream::Plain(tcp));
     }
 
-    let mut roots = RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|err| format!("TLS init failed: {err}"))?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
-
+    let config = shared_tls_config()?;
     let server_name = ServerName::try_from(parsed.host.clone())
         .map_err(|_| "Invalid TLS server name".to_owned())?;
-    let mut conn = ClientConnection::new(Arc::new(config), server_name)
+    let mut conn = ClientConnection::new(config, server_name)
         .map_err(|err| format!("TLS handshake init failed: {err}"))?;
     while conn.is_handshaking() {
         if is_cancelled(cancel, global) {
@@ -289,9 +296,10 @@ pub(super) fn perform_handshake(
         match stream.read(&mut chunk) {
             Ok(0) => return Err("Server closed connection during WebSocket handshake".into()),
             Ok(n) => {
+                let scan_start = buf.len().saturating_sub(3);
                 buf.extend_from_slice(&chunk[..n]);
-                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break pos + 4;
+                if let Some(pos) = buf[scan_start..].windows(4).position(|w| w == b"\r\n\r\n") {
+                    break scan_start + pos + 4;
                 }
                 if buf.len() > MAX_HANDSHAKE_BYTES {
                     return Err("WebSocket handshake response exceeds 16 KiB limit".into());

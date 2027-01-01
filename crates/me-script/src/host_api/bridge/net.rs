@@ -241,6 +241,12 @@ fn parse_headers<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<Vec
     };
     let mut headers = Vec::new();
     for entry in obj.props::<String, Value<'js>>() {
+        if headers.len() >= crate::net::MAX_HEADERS {
+            return Err(Exception::throw_range(
+                ctx,
+                &format!("headers count exceeds limit ({})", crate::net::MAX_HEADERS),
+            ));
+        }
         let (key, val) = entry?;
         let text = val
             .as_string()

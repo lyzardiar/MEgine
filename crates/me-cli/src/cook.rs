@@ -9,7 +9,7 @@ use crate::sprite_normals::{AuthoredSprites, Collection, SpriteNormals};
 use crate::font_pack::FontPack;
 use crate::localization_pack::LocalizationPack;
 use me_asset::{
-    AssetMeta, CookCache, CookKey, ImporterKind, MeshCompression, MeshPlatformTarget, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlasCatalog, TileAnimationFrameWarning, TileAssetIndex, TileSpriteDependency, cook_gltf_mesh, cook_gltf_mesh_path_with_compression,
+    AssetMeta, CookCache, CookKey, ImporterKind, MeshCompression, MeshPlatformTarget, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlasCatalog, TileAnimationFrameWarning, TileAssetIndex, TileSpriteDependency, cook_gltf_mesh_bytes_at,
     import_sprite_readonly, load_cooked_mesh, load_cooked_texture, mesh_cook_key, texture_import::cook_native_texture,
 };
 use me_asset::sprite_atlas::bake_sprite_atlases_for_cook_with_tile_fallbacks;
@@ -278,11 +278,7 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
                             }
                         };
                         let key = mesh_cook_key(&raw, compression);
-                        let cooked = if compression == MeshCompression::Off {
-                            cook_gltf_mesh(&cache, key, &path)
-                        } else {
-                            cook_gltf_mesh_path_with_compression(cache_dir_for_audio, &key, &path, compression)
-                        };
+                        let cooked = cook_gltf_mesh_bytes_at(&cache, key, &path, &raw, compression);
                         match cooked {
                             Ok(mesh) => {
                                 mesh_count.fetch_add(1, Ordering::Relaxed);

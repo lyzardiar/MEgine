@@ -1,5 +1,6 @@
 //! Decode typed host requests and append writes to the active invocation.
 
+use super::common::{is_runtime_action_write, joint_body_eligible, scene_api};
 use super::{Invocation, LOGS_PER_FRAME, MAX_TEXT_BYTES, Snapshot, StagedOp, array, entity_object, truncate_utf8};
 use crate::{ScriptLogLevel, camera_follow::CameraFollowApi, sorting_group::SortingGroupField, canvas_group::GroupField, image_fill::ImageFillApi};
 use crate::runtime_api::{ScriptRuntimeCommand, is_body_motion_write};
@@ -341,26 +342,14 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         } else if joints_2d_host::is_write(op) {
             joints_2d_host::target(ctx, a, entity).and_then(|owner| {
                 let command = joints_2d_host::parse_write(ctx, op, value, owner, |body| {
-                    let id = snapshot.entities.get(&body)?.stable_id?;
-                    let eligible = scope.read(|world, adapter| {
-                        adapter.is_runtime_scene_entity(world, body)
-                            && owner.is_none_or(|owner| adapter.runtime_scene_owner(world, Some(owner)) == adapter.runtime_scene_owner(world, Some(body)))
-                            && current.borrow().as_ref().is_some_and(|invocation| !super::runtime_entities::pending_destruction(world, &invocation.ops, body))
-                    }).unwrap_or(false);
-                    eligible.then_some(id)
+                    joint_body_eligible(scope, current, owner, body, &snapshot)
                 })?;
                 Ok(owner.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::Runtime(entity, command)))
             })
         } else if joints_2d_extended::is_write(op) {
             joints_2d_host::target(ctx, a, entity).and_then(|owner| {
                 let command = joints_2d_extended::parse_write(ctx, op, value, owner, |body| {
-                    let id = snapshot.entities.get(&body)?.stable_id?;
-                    let eligible = scope.read(|world, adapter| {
-                        adapter.is_runtime_scene_entity(world, body)
-                            && owner.is_none_or(|owner| adapter.runtime_scene_owner(world, Some(owner)) == adapter.runtime_scene_owner(world, Some(body)))
-                            && current.borrow().as_ref().is_some_and(|invocation| !super::runtime_entities::pending_destruction(world, &invocation.ops, body))
-                    }).unwrap_or(false);
-                    eligible.then_some(id)
+                    joint_body_eligible(scope, current, owner, body, &snapshot)
                 })?;
                 Ok(owner.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::Joint2DExtended(command))))
             })
@@ -370,13 +359,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
             } else { joints_3d_host::entity_ref(ctx, a).map(Some) };
             owner.and_then(|owner| {
                 let command = joints_3d_host::parse_write(ctx, op, value, owner, |body| {
-                    let id = snapshot.entities.get(&body)?.stable_id?;
-                    let eligible = scope.read(|world, adapter| {
-                        adapter.is_runtime_scene_entity(world, body)
-                            && owner.is_none_or(|o| adapter.runtime_scene_owner(world, Some(o)) == adapter.runtime_scene_owner(world, Some(body)))
-                            && current.borrow().as_ref().is_some_and(|inv| !super::runtime_entities::pending_destruction(world, &inv.ops, body))
-                    }).unwrap_or(false);
-                    eligible.then_some(id)
+                    joint_body_eligible(scope, current, owner, body, &snapshot)
                 })?;
                 Ok(owner.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::Joint3D(command))))
             })
@@ -469,64 +452,8 @@ pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
     }
     if op.starts_with("localization.") { return op == "localization.setLocale"; }
     value_supplied || op.starts_with("uiText.") || op.starts_with("set") || super::particle_emit::playback_command(op).is_some()
-        || is_body_motion_write(op) || matches!(op, "moveCharacter3D" | "enableRagdoll" | "disableRagdoll" | "applyRagdollImpulse" | "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "replayAnimationTracked" | "playTimeline" | "stopTimeline" | "setTimelineTime" | "requestReflectionProbeRender" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex" | "scene.setSessionValue" | "scene.storageSet" | "scene.storageClear")
-}
-
-fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, session_value: Option<Value<'js>>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {
-    use crate::SceneSwitchTarget;
-    match op {
-        "scene.platform" => std::env::consts::OS.into_js(ctx),
-        "scene.storageKeys" => current.borrow().as_ref().unwrap().local_keys().into_js(ctx),
-        "scene.storageClear" => current.borrow_mut().as_mut().unwrap().clear_local_values().into_js(ctx),
-        "scene.getSessionValue" | "scene.storageGet" => {
-            let key = value.as_string().and_then(|key| key.to_string().ok());
-            let active = current.borrow();
-            or_null(ctx, key.as_deref().and_then(|key| {
-                let invocation = active.as_ref()?;
-                if op == "scene.storageGet" { invocation.local_value(key) } else { invocation.scene_value(key) }
-            }))
-        }
-        "scene.setSessionValue" | "scene.storageSet" => {
-            let Some(key) = value.as_string().and_then(|key| key.to_string().ok()) else { return false.into_js(ctx); };
-            let Some(value) = session_value else { return false.into_js(ctx); };
-            let text = value.as_string().and_then(|text| text.to_string().ok());
-            if !value.is_null() && text.is_none() { return false.into_js(ctx); }
-            let mut active = current.borrow_mut();
-            let invocation = active.as_mut().unwrap();
-            if op == "scene.storageSet" {
-                invocation.set_local_value(&key, text.as_deref()).into_js(ctx)
-            } else {
-                invocation.set_scene_value(&key, text.as_deref()).into_js(ctx)
-            }
-        }
-        "scene.current" | "scene.additive" => {
-            let scene = if op == "scene.current" { &snapshot.scene } else { &snapshot.additive_scene };
-            let Some(scene) = scene else { return Ok(Value::new_null(ctx.clone())); };
-            let object = Object::new(ctx.clone())?;
-            object.prop("name", rquickjs::object::Property::from(scene.name.as_str()).enumerable())?;
-            object.prop("path", rquickjs::object::Property::from(scene.path.as_str()).enumerable())?;
-            object.prop("buildIndex", rquickjs::object::Property::from(scene.build_index.map_or_else(|| Ok(Value::new_null(ctx.clone())), |index| index.into_js(ctx))?).enumerable())?;
-            object.prop("enabledCount", rquickjs::object::Property::from(scene.enabled_count).enumerable())?;
-            Ok(object.into_value())
-        }
-        "scene.lastError" => {
-            let Some((code, message)) = &snapshot.scene_error else { return Ok(Value::new_null(ctx.clone())); };
-            let object = Object::new(ctx.clone())?;
-            object.prop("code", rquickjs::object::Property::from(code.as_str()).enumerable())?;
-            object.prop("message", rquickjs::object::Property::from(message.as_str()).enumerable())?;
-            Ok(object.into_value())
-        }
-        "scene.load" | "scene.loadByIndex" | "scene.loadAdditive" | "scene.loadAdditiveByIndex" | "scene.unloadAdditive" => {
-            let mut active = current.borrow_mut();
-            let invocation = active.as_mut().unwrap();
-            invocation.request_scene_switch(|| match op {
-                "scene.load" | "scene.loadAdditive" => SceneSwitchTarget::script_path(String::from_js(ctx, value).ok()?, op == "scene.loadAdditive"),
-                "scene.loadByIndex" | "scene.loadAdditiveByIndex" => SceneSwitchTarget::script_index(value.as_number()?, op == "scene.loadAdditiveByIndex"),
-                _ => SceneSwitchTarget::script_unload_additive(if value.is_undefined() { None } else { Some(value.as_string()?.to_string().ok()?) }),
-            }).into_js(ctx)
-        }
-        _ => Err(Exception::throw_type(ctx, "unknown scene operation")),
-    }
+        || is_body_motion_write(op) || is_runtime_action_write(op)
+        || matches!(op, "emitParticles2D" | "scene.load" | "scene.loadByIndex" | "scene.setSessionValue" | "scene.storageSet" | "scene.storageClear")
 }
 
 fn reject(ctx: &Ctx<'_>, invocation: &mut Invocation, op: &str, reason: &str) -> rquickjs::Error {

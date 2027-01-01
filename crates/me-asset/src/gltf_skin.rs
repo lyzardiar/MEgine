@@ -44,7 +44,8 @@ pub fn gltf_material_summaries(path: &Path) -> Result<Vec<GltfMaterialSummary>, 
     if crate::cooker::is_fbx_path(path) {
         return crate::fbx_import::fbx_material_summaries(path);
     }
-    let source = gltf::Gltf::from_slice(&std::fs::read(path)?).map_err(|error| AssetError::Gltf(error.to_string()))?;
+    let source = gltf::Gltf::from_slice(&crate::obj_import::read_bounded_public(path, MAX_GLTF_FILE_BYTES)?)
+        .map_err(|error| AssetError::Gltf(error.to_string()))?;
     Ok(source.document.materials().enumerate().map(|(index, material)| {
         let pbr = material.pbr_metallic_roughness();
         GltfMaterialSummary {
@@ -77,6 +78,8 @@ pub struct GltfMaterialSummary {
 }
 
 pub const MAX_SKIN_JOINTS: usize = 256;
+#[cfg(feature = "gltf-import")]
+const MAX_GLTF_FILE_BYTES: u64 = 256 << 20;
 
 /// Adjacent to the static stream, in identical vertex order.
 #[repr(C)]
@@ -322,6 +325,17 @@ pub(crate) fn static_albedo(document: gltf::Document, buffers: Vec<gltf::buffer:
 }
 
 #[cfg(feature = "gltf-import")]
+pub(crate) fn cook_gltf_mesh_bytes_at(bytes: &[u8], directory: Option<&Path>) -> Result<CookedMesh, AssetError> {
+    let source = Source::from_gltf(parse_gltf(bytes)?, directory)?;
+    for mesh in source.document.meshes() {
+        for primitive in mesh.primitives() {
+            source.validate_geometry(mesh.index(), &primitive)?;
+        }
+    }
+    Ok(cook_gltf_geometry(source.document.meshes(), &source.buffers, |_, _| {}))
+}
+
+#[cfg(feature = "gltf-import")]
 pub(crate) fn cook_static_model(document: gltf::Document, buffers: Vec<gltf::buffer::Data>) -> Result<CookedGltfModel, AssetError> {
     Source { directory: None, document, buffers, morph_target_names: Default::default() }.cook(0)
 }
@@ -329,7 +343,7 @@ pub(crate) fn cook_static_model(document: gltf::Document, buffers: Vec<gltf::buf
 #[cfg(feature = "gltf-import")]
 impl Source {
     fn read(path: &Path) -> Result<(Vec<u8>, Self), AssetError> {
-        let bytes = std::fs::read(path)?;
+        let bytes = crate::obj_import::read_bounded_public(path, MAX_GLTF_FILE_BYTES)?;
         let directory = path.parent().unwrap_or_else(|| Path::new(""));
         let mut source = Self::from_gltf(parse_gltf(&bytes)?, Some(directory))?;
         source.morph_target_names = morph::extract_target_names(&bytes);
@@ -343,16 +357,8 @@ impl Source {
             let data = match source {
                 gltf::buffer::Source::Uri(uri) if !uri.starts_with("data:") => {
                     let base = directory.ok_or_else(|| AssetError::Gltf(format!("external buffer URI: {uri}")))?;
-                    let path = if let Some(file) = uri.strip_prefix("file://").or_else(|| uri.strip_prefix("file:")) {
-                        Path::new(file).to_path_buf()
-                    } else {
-                        if uri.contains(':') {
-                            return Err(AssetError::Gltf(format!("unsupported buffer URI: {uri}")));
-                        }
-                        let relative = urlencoding::decode(uri).map_err(|error| AssetError::Gltf(error.to_string()))?;
-                        base.join(relative.as_ref())
-                    };
-                    gltf::buffer::Data(std::fs::read(path)?)
+                    let path = resolve_external_buffer_uri(base, uri)?;
+                    gltf::buffer::Data(crate::obj_import::read_bounded_public(&path, MAX_GLTF_FILE_BYTES)?)
                 }
                 _ => gltf::buffer::Data::from_source_and_blob(source, directory, &mut blob)
                     .map_err(|error| AssetError::Gltf(error.to_string()))?,
@@ -541,6 +547,84 @@ impl Source {
         }
         Ok(())
     }
+}
+
+#[cfg(feature = "gltf-import")]
+fn resolve_external_buffer_uri(base: &Path, uri: &str) -> Result<std::path::PathBuf, AssetError> {
+    use std::path::Component;
+    let reject = |reason: &str| AssetError::Gltf(format!("rejected external buffer URI `{uri}`: {reason}"));
+    let base_dir = if base.as_os_str().is_empty() { Path::new(".") } else { base };
+    let canon_base = base_dir.canonicalize().map_err(|e| AssetError::Gltf(format!("invalid glTF base directory: {e}")))?;
+    let rel_buf: std::path::PathBuf = if let Some(after_scheme) = uri.strip_prefix("file://").or_else(|| uri.strip_prefix("file:")) {
+        let rest = if uri.starts_with("file://") {
+            if let Some(after_host) = after_scheme.strip_prefix("localhost") {
+                after_host
+            } else if after_scheme.starts_with('/') {
+                after_scheme
+            } else {
+                return Err(reject("non-local file:// authority"));
+            }
+        } else {
+            after_scheme
+        };
+        let decoded = urlencoding::decode(rest).map_err(|error| AssetError::Gltf(error.to_string()))?;
+        #[cfg(windows)]
+        let normalized_str = {
+            let s = decoded.as_ref();
+            if s.len() >= 3 && s.as_bytes()[0] == b'/' && s.as_bytes()[1].is_ascii_alphabetic() && s.as_bytes()[2] == b':' {
+                s[1..].replace('/', "\\")
+            } else {
+                s.replace('/', "\\")
+            }
+        };
+        #[cfg(not(windows))]
+        let normalized_str = decoded.as_ref().to_owned();
+        let candidate = Path::new(&normalized_str);
+        let stripped_canon = canon_base.to_str().and_then(|s| s.strip_prefix(r"\\?\")).map(Path::new);
+        if let Ok(rel) = candidate.strip_prefix(&canon_base) {
+            rel.to_path_buf()
+        } else if let Some(rel) = stripped_canon.and_then(|b| candidate.strip_prefix(b).ok()) {
+            rel.to_path_buf()
+        } else if let Ok(rel) = candidate.strip_prefix(base_dir) {
+            rel.to_path_buf()
+        } else {
+            return Err(reject("file:// target escapes base directory"));
+        }
+    } else {
+        if uri.contains(':') || uri.contains('\0') {
+            return Err(reject("unsupported scheme or character"));
+        }
+        let decoded = urlencoding::decode(uri).map_err(|error| AssetError::Gltf(error.to_string()))?;
+        let cleaned = decoded.replace('\\', "/");
+        if cleaned.contains('\0') || cleaned.contains(':') || cleaned.starts_with('/') {
+            return Err(reject("absolute or invalid relative path"));
+        }
+        std::path::PathBuf::from(cleaned)
+    };
+    let mut current = canon_base.clone();
+    let mut saw_component = false;
+    for component in rel_buf.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => {
+                saw_component = true;
+                current.push(part);
+                let meta = std::fs::symlink_metadata(&current)?;
+                if crate::file::is_link(&meta) {
+                    return Err(reject("symlink or reparse point is forbidden"));
+                }
+            }
+            _ => return Err(reject("path traversal escapes base directory")),
+        }
+    }
+    if !saw_component {
+        return Err(reject("empty buffer path"));
+    }
+    let canon_target = current.canonicalize()?;
+    if !canon_target.starts_with(&canon_base) || !canon_target.is_file() {
+        return Err(reject("target escapes base directory or is not a regular file"));
+    }
+    Ok(canon_target)
 }
 
 #[cfg(feature = "gltf-import")]

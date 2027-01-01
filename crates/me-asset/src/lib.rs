@@ -76,7 +76,7 @@ pub use sprite_parts::{SpritePart2D, SpritePartCategory2D, SpriteParts2DAsset, S
 mod tile;
 
 #[cfg(feature = "gltf-import")]
-pub use cooker::{cook_glb_mesh, cook_glb_mesh_with_albedo, cook_glb_static_model, cook_gltf_mesh, cook_gltf_mesh_path_with_compression, cook_gltf_mesh_uncached, cook_gltf_mesh_with_compression};
+pub use cooker::{cook_glb_mesh, cook_glb_mesh_with_albedo, cook_glb_static_model, cook_gltf_mesh, cook_gltf_mesh_bytes_at, cook_gltf_mesh_path_with_compression, cook_gltf_mesh_uncached, cook_gltf_mesh_with_compression};
 #[cfg(feature = "ron-format")]
 pub use cooker::import_sprite;
 pub use cooker::{

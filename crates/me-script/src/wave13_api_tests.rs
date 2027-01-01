@@ -1,7 +1,7 @@
 use super::*;
 use crate::ScriptRuntimeComponent;
 use crate::host_api::{HostBridge, entity_object};
-use me_ecs::World;
+use me_ecs::{Entity, World};
 use std::cell::RefCell;
 use std::collections::HashMap;
 

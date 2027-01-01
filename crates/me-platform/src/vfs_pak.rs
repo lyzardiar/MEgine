@@ -1,6 +1,6 @@
 //! Deterministic `MEPAK001` archive format and read-only BLAKE3-verified VFS mount.
 
-use crate::vfs::{FileStamp, VfsError, VfsMount, normalize_virtual_path};
+use crate::vfs::{FileStamp, VfsError, VfsMount, is_link, normalize_virtual_path, normalize_virtual_path_cow};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
@@ -76,7 +76,7 @@ impl PakArchiveMount {
 
     /// Parses and verifies a `MEPAK001` archive from a bounded reader.
     pub fn from_reader_bounded(reader: impl Read, expected_blake3: Option<[u8; 32]>) -> Result<Self, PakError> {
-        Self::from_reader_with_limit(reader, expected_blake3, MAX_PAK_BYTES, 0)
+        Self::from_reader_with_limit(reader, expected_blake3, MAX_PAK_BYTES, 0, 0)
     }
 
     fn from_reader_with_limit(
@@ -84,8 +84,9 @@ impl PakArchiveMount {
         expected_blake3: Option<[u8; 32]>,
         max_bytes: u64,
         stamp_modified_ns: u128,
+        initial_capacity: usize,
     ) -> Result<Self, PakError> {
-        let mut buf = Vec::new();
+        let mut buf = Vec::with_capacity(initial_capacity);
         reader.take(max_bytes.saturating_add(1)).read_to_end(&mut buf)?;
         let size = buf.len() as u64;
         if size > max_bytes {
@@ -107,7 +108,7 @@ impl PakArchiveMount {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            if let Some(flag) = unix_o_nofollow() { opts.custom_flags(flag); }
+            if let Some(flag) = crate::vfs::unix_o_nofollow() { opts.custom_flags(flag); }
         }
         let file = opts.open(path)?;
         let meta = file.metadata()?;
@@ -122,7 +123,8 @@ impl PakArchiveMount {
             return Err(PakError::ArchiveTooLarge { size: file_len, max: MAX_PAK_BYTES });
         }
         let modified_ns = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
-        Self::from_reader_with_limit(file, expected_blake3, MAX_PAK_BYTES, modified_ns)
+        let cap = usize::try_from(file_len).unwrap_or(0);
+        Self::from_reader_with_limit(file, expected_blake3, MAX_PAK_BYTES, modified_ns, cap)
     }
 
     fn parse_and_verify(bytes: Arc<[u8]>, expected_blake3: Option<[u8; 32]>, stamp_modified_ns: u128) -> Result<Self, PakError> {
@@ -213,14 +215,22 @@ impl PakArchiveMount {
 
 impl VfsMount for PakArchiveMount {
     fn read_bytes(&self, rel_path: &str) -> Result<Vec<u8>, VfsError> {
-        let norm = normalize_virtual_path(rel_path)?;
-        let entry = self.entries.get(&norm).ok_or(VfsError::NotFound(norm))?;
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        self.read_bytes_normalized(&norm)
+    }
+
+    fn read_bytes_normalized(&self, norm: &str) -> Result<Vec<u8>, VfsError> {
+        let entry = self.entries.get(norm).ok_or_else(|| VfsError::NotFound(norm.to_owned()))?;
         Ok(self.bytes[entry.offset..entry.offset + entry.len].to_vec())
     }
 
     fn read_shared_bytes(&self, rel_path: &str) -> Result<Arc<[u8]>, VfsError> {
-        let norm = normalize_virtual_path(rel_path)?;
-        let entry = self.entries.get(&norm).ok_or(VfsError::NotFound(norm))?;
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        self.read_shared_bytes_normalized(&norm)
+    }
+
+    fn read_shared_bytes_normalized(&self, norm: &str) -> Result<Arc<[u8]>, VfsError> {
+        let entry = self.entries.get(norm).ok_or_else(|| VfsError::NotFound(norm.to_owned()))?;
         Ok(Arc::from(&self.bytes[entry.offset..entry.offset + entry.len]))
     }
 
@@ -229,12 +239,20 @@ impl VfsMount for PakArchiveMount {
     }
 
     fn exists(&self, rel_path: &str) -> bool {
-        normalize_virtual_path(rel_path).ok().is_some_and(|n| self.entries.contains_key(&n))
+        normalize_virtual_path_cow(rel_path).ok().is_some_and(|n| self.exists_normalized(&n))
+    }
+
+    fn exists_normalized(&self, norm: &str) -> bool {
+        self.entries.contains_key(norm)
     }
 
     fn stamp(&self, rel_path: &str) -> Result<FileStamp, VfsError> {
-        let norm = normalize_virtual_path(rel_path)?;
-        let entry = self.entries.get(&norm).ok_or(VfsError::NotFound(norm))?;
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        self.stamp_normalized(&norm)
+    }
+
+    fn stamp_normalized(&self, norm: &str) -> Result<FileStamp, VfsError> {
+        let entry = self.entries.get(norm).ok_or_else(|| VfsError::NotFound(norm.to_owned()))?;
         Ok(FileStamp { modified_ns: self.stamp_modified_ns, len: entry.len as u64 })
     }
 
@@ -322,25 +340,7 @@ fn reject_symlink_or_reparse(path: &Path, allow_missing: bool) -> Result<(), Pak
     }
 }
 
-fn is_link(meta: &std::fs::Metadata) -> bool {
-    if meta.is_symlink() { return true; }
-    #[cfg(windows)]
-    { use std::os::windows::fs::MetadataExt; meta.file_attributes() & 0x0400 != 0 }
-    #[cfg(not(windows))]
-    { false }
-}
 
-#[cfg(unix)]
-fn unix_o_nofollow() -> Option<i32> {
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
-    { return Some(0x0100); }
-    #[cfg(all(any(target_os = "linux", target_os = "android"), any(target_arch = "aarch64", target_arch = "arm")))]
-    { return Some(0x8000); }
-    #[cfg(all(any(target_os = "linux", target_os = "android"), not(any(target_arch = "aarch64", target_arch = "arm"))))]
-    { return Some(0x20000); }
-    #[allow(unreachable_code)]
-    None
-}
 
 fn read_u32(buf: &[u8], offset: usize) -> Result<u32, PakError> {
     let end = offset.checked_add(4).ok_or(PakError::Truncated)?;
@@ -510,7 +510,7 @@ mod tests {
         let valid = write_pak_bytes(&[("a.bin".to_owned(), b"ok".to_vec())]).unwrap();
         let hash = *blake3::hash(&valid).as_bytes();
         assert!(matches!(
-            PakArchiveMount::from_reader_with_limit(std::io::repeat(0u8), None, 64, 0),
+            PakArchiveMount::from_reader_with_limit(std::io::repeat(0u8), None, 64, 0, 0),
             Err(PakError::ArchiveTooLarge { max: 64, .. })
         ));
         assert!(PakArchiveMount::from_reader_bounded(std::io::Cursor::new(&valid), Some(hash)).is_ok());

@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, VecDeque},
     io::Read,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError},
     },
@@ -245,6 +245,25 @@ fn is_cancelled(cancel: &AtomicBool, global: &AtomicBool) -> bool {
     cancel.load(Ordering::Acquire) || global.load(Ordering::Acquire)
 }
 
+fn shared_agent(loopback_only: bool) -> &'static ureq::Agent {
+    static NORMAL: OnceLock<ureq::Agent> = OnceLock::new();
+    static LOOPBACK: OnceLock<ureq::Agent> = OnceLock::new();
+    let slot = if loopback_only { &LOOPBACK } else { &NORMAL };
+    slot.get_or_init(|| {
+        let mut builder = ureq::Agent::config_builder()
+            .https_only(false)
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .max_response_header_size(32 * 1024);
+        if loopback_only {
+            // Prevent pooled sockets from bypassing per-hop DNS rebinding checks.
+            builder = builder.max_idle_connections(0);
+        }
+        ureq::Agent::new_with_config(builder.build())
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_request(
     id: u64,
@@ -259,6 +278,7 @@ fn execute_request(
     global_cancel: &AtomicBool,
 ) -> HttpResponse {
     let deadline = Instant::now() + timeout;
+    let agent = shared_agent(loopback_only);
 
     for redirects in 0..=max_redirects {
         if is_cancelled(cancel, global_cancel) {
@@ -274,20 +294,6 @@ fn execute_request(
             return HttpResponse::failure(id, err, false);
         }
 
-        let config = ureq::Agent::config_builder()
-            .https_only(false)
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .max_response_header_size(32 * 1024)
-            .timeout_global(Some(remaining))
-            .timeout_per_call(Some(remaining))
-            .timeout_connect(Some(remaining.min(Duration::from_secs(3))))
-            .timeout_recv_response(Some(remaining))
-            .timeout_recv_body(Some(remaining))
-            .build();
-        let agent = ureq::Agent::new_with_config(config);
-
         let parsed_method = match parse_method(&method) {
             Ok(m) => m,
             Err(err) => return HttpResponse::failure(id, err, false),
@@ -301,11 +307,31 @@ fn execute_request(
 
         let result = match body.as_deref() {
             Some(bytes) => match builder.body(bytes) {
-                Ok(req) => agent.run(req),
+                Ok(req) => {
+                    let req = agent
+                        .configure_request(req)
+                        .timeout_global(Some(remaining))
+                        .timeout_per_call(Some(remaining))
+                        .timeout_connect(Some(remaining.min(Duration::from_secs(3))))
+                        .timeout_recv_response(Some(remaining))
+                        .timeout_recv_body(Some(remaining))
+                        .build();
+                    agent.run(req)
+                }
                 Err(err) => return HttpResponse::failure(id, format!("Invalid HTTP request: {err}"), false),
             },
             None => match builder.body(()) {
-                Ok(req) => agent.run(req),
+                Ok(req) => {
+                    let req = agent
+                        .configure_request(req)
+                        .timeout_global(Some(remaining))
+                        .timeout_per_call(Some(remaining))
+                        .timeout_connect(Some(remaining.min(Duration::from_secs(3))))
+                        .timeout_recv_response(Some(remaining))
+                        .timeout_recv_body(Some(remaining))
+                        .build();
+                    agent.run(req)
+                }
                 Err(err) => return HttpResponse::failure(id, format!("Invalid HTTP request: {err}"), false),
             },
         };

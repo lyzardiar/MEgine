@@ -166,6 +166,7 @@ pub(crate) fn resolve_features(
     set.into_iter().collect()
 }
 
+#[cfg(test)]
 pub(crate) fn analyze_project_features<'a>(
     scenes: impl IntoIterator<Item = &'a SceneAsset>,
     scripts: impl IntoIterator<Item = &'a str>,

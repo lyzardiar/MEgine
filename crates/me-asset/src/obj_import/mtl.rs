@@ -155,14 +155,17 @@ pub(crate) fn resolve_contained(base_dir: &Path, raw: &str) -> Option<PathBuf> {
     (canon_target.starts_with(&canon_base) && canon_target.is_file()).then_some(canon_target)
 }
 
-pub(super) fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, std::io::Error> {
-    let mut file = std::fs::File::open(path)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() || meta.len() > max_bytes {
+pub(crate) fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, std::io::Error> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if crate::file::is_link(&meta) || !meta.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "refusing non-regular file or symlink"));
+    }
+    if meta.len() > max_bytes {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file exceeds size bound"));
     }
-    let mut buf = Vec::with_capacity(meta.len() as usize);
-    (&mut file).take(max_bytes + 1).read_to_end(&mut buf)?;
+    let mut file = std::fs::File::open(path)?;
+    let mut buf = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    (&mut file).take(max_bytes.saturating_add(1)).read_to_end(&mut buf)?;
     if buf.len() as u64 > max_bytes {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file exceeds size bound"));
     }

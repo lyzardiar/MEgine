@@ -11,6 +11,9 @@ use rquickjs::{Array, Ctx, Error, Exception, Object, object::Property};
 use std::{cell::Cell, rc::Rc};
 #[cfg(not(target_arch = "wasm32"))]
 mod dispatch;
+mod common;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod js_util;
 mod staging;
 mod snapshot_access;
 pub use snapshot_access::ScriptSnapshotAccess;
@@ -30,6 +33,8 @@ pub(crate) mod reload;
 use staging::Snapshot;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use staging::Snapshot as NavigationSnapshot;
+#[cfg(target_arch = "wasm32")]
+use staging::Snapshot;
 pub(crate) use staging::StagedOp;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use dispatch::{canvas_target, finite_vector, parse_target};

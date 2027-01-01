@@ -94,6 +94,7 @@ fn check_identity(clip: CookedAudioClip, guid: AssetGuid) -> Result<CookedAudioC
     Ok(clip)
 }
 
+#[allow(dead_code)]
 pub(crate) fn publish_locator(cache: &Path, guid: AssetGuid, key: CookKey) -> Result<(), AssetError> {
     let root = cache.canonicalize()?;
     let relative = locator_path(guid);

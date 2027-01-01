@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "zip-pack")]
 use std::collections::BTreeMap;
+#[cfg(feature = "zip-pack")]
 use std::io::{self, Read, Seek, SeekFrom};
 
 pub const PAGE_SIZE: u64 = 16384;
@@ -22,7 +23,9 @@ pub struct AndroidNativeLibInfo {
     pub min_pt_load_align: u64,
 }
 
+#[cfg(feature = "zip-pack")]
 const ASSET_ROOT: &str = "assets/mengine/";
+#[cfg(feature = "zip-pack")]
 const NEEDED_FILES: [&str; 3] = ["AndroidManifest.xml", "classes.dex", "resources.arsc"];
 
 /// A structural recheck of the exact bytes already authenticated by apksigner.
@@ -134,12 +137,14 @@ fn verify_payloads(file: &mut (impl Read + Seek), expected: Vec<Option<(u64, Str
     Ok(())
 }
 
+#[cfg(feature = "zip-pack")]
 fn is_uncompressed_asset(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, ext)| {
         ["mcook", "bin", "ogg", "wav", "ttf", "otf", "ttc", "otc"].iter().any(|item| ext.eq_ignore_ascii_case(item))
     })
 }
 
+#[cfg(feature = "zip-pack")]
 fn central_directory(file: &mut (impl Read + Seek)) -> io::Result<(u64, u64, u16)> {
     let size = file.seek(SeekFrom::End(0))?;
     let length = size.min(22 + 65535);
@@ -163,6 +168,7 @@ fn central_directory(file: &mut (impl Read + Seek)) -> io::Result<(u64, u64, u16
 
 // The signing block ends immediately before the central directory. Walk
 // length-prefixed pairs in place; unrelated blocks can be large.
+#[cfg(feature = "zip-pack")]
 fn v2_block_start(file: &mut (impl Read + Seek), directory: u64) -> io::Result<u64> {
     let footer = directory.checked_sub(24).ok_or_else(|| invalid("missing APK signing footer"))?;
     file.seek(SeekFrom::Start(footer))?;
@@ -199,6 +205,7 @@ fn v2_block_start(file: &mut (impl Read + Seek), directory: u64) -> io::Result<u
 
 // The CLI signs with one key. Check the length framing without loading or
 // interpreting certificates. The CLI invokes apksigner for cryptography.
+#[cfg(feature = "zip-pack")]
 fn check_v2_signer(file: &mut (impl Read + Seek), end: u64) -> io::Result<()> {
     fn field_end(file: &mut (impl Read + Seek), limit: u64) -> io::Result<u64> {
         let mut length = [0; 4];
@@ -219,6 +226,7 @@ fn check_v2_signer(file: &mut (impl Read + Seek), end: u64) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "zip-pack")]
 fn local_data(file: &mut (impl Read + Seek), offset: u64, name: &str, flags: u16, method: u16) -> io::Result<u64> {
     file.seek(SeekFrom::Start(offset))?;
     let mut header = [0; 30];
@@ -232,8 +240,11 @@ fn local_data(file: &mut (impl Read + Seek), offset: u64, name: &str, flags: u16
     Ok(offset + 30 + name.len() as u64 + u64::from(short(&header, 28)))
 }
 
+#[cfg(feature = "zip-pack")]
 fn short(data: &[u8], offset: usize) -> u16 { u16::from_le_bytes(data[offset..offset + 2].try_into().unwrap()) }
+#[cfg(feature = "zip-pack")]
 fn word(data: &[u8], offset: usize) -> u32 { u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap()) }
+#[cfg(feature = "zip-pack")]
 fn invalid(message: impl Into<String>) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, message.into()) }
 
 #[cfg(all(test, feature = "zip-pack"))]

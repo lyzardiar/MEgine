@@ -2,7 +2,7 @@
 
 use super::FbxNode;
 use crate::AssetError;
-use crate::cooker::{compute_mesh_bounds, compute_uv_tangents};
+use crate::cooker::{compute_mesh_bounds, compute_smooth_normals, compute_uv_tangents_vertices};
 use crate::gltf_skin::{
     CookedGltfModel, GltfMaterialSection, GltfMaterialSummary, ModelMaterial, valid_mesh,
 };
@@ -86,14 +86,7 @@ pub(super) fn build_model(nodes: &[FbxNode]) -> Result<CookedGltfModel, AssetErr
         return Err(AssetError::Gltf("FBX contains no triangle geometry".into()));
     }
 
-    let pos_slice: Vec<[f32; 3]> = vertices.iter().map(|v| v.position).collect();
-    let nrm_slice: Vec<[f32; 3]> = vertices.iter().map(|v| v.normal).collect();
-    let uv_slice: Vec<[f32; 2]> = vertices.iter().map(|v| v.uv).collect();
-    let mut tangents = vec![[0.0; 4]; vertices.len()];
-    compute_uv_tangents(&pos_slice, &nrm_slice, &uv_slice, &indices, &mut tangents);
-    for (v, t) in vertices.iter_mut().zip(tangents) {
-        v.tangent = t;
-    }
+    compute_uv_tangents_vertices(&mut vertices, &indices);
 
     let (aabb_min, aabb_max, sphere_center, sphere_radius) = compute_mesh_bounds(&vertices);
     let mesh = CookedMesh { vertices, indices, aabb_min, aabb_max, sphere_center, sphere_radius };
@@ -226,19 +219,7 @@ fn extract_geometry(
     }
 
     let smooth = if nrm_layer.is_none() {
-        let mut acc = vec![[0.0f32; 3]; positions.len()];
-        for tris in tris_by_mat.values() {
-            for t in tris {
-                let (p0, p1, p2) = (positions[t[0].0], positions[t[1].0], positions[t[2].0]);
-                let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-                let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-                let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
-                for &(c, _) in t {
-                    acc[c][0] += n[0]; acc[c][1] += n[1]; acc[c][2] += n[2];
-                }
-            }
-        }
-        acc.into_iter().map(norm3).collect()
+        compute_smooth_normals(&positions, tris_by_mat.values().flatten().map(|t| [t[0].0, t[1].0, t[2].0]))
     } else {
         Vec::new()
     };

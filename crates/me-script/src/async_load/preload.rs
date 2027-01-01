@@ -39,12 +39,6 @@ impl PreloadCache {
         self.total_bytes
     }
 
-    pub(super) fn clear(&mut self) {
-        self.order.clear();
-        self.entries.clear();
-        self.total_bytes = 0;
-    }
-
     pub(super) fn insert(&mut self, key: String, bytes: Vec<u8>) {
         if bytes.len() > self.limit {
             return;

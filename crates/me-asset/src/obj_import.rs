@@ -1,7 +1,7 @@
 //! Pure-Rust Wavefront OBJ (+ sibling MTL) model importer.
 
 use crate::AssetError;
-use crate::cooker::{compute_mesh_bounds, compute_uv_tangents};
+use crate::cooker::{compute_mesh_bounds, compute_smooth_normals, compute_uv_tangents_vertices};
 use crate::gltf_skin::{
     CookedGltfModel, GltfMaterialSection, GltfMaterialSummary, ModelMaterial, valid_mesh,
 };
@@ -12,9 +12,15 @@ use std::path::{Path, PathBuf};
 mod mtl;
 use mtl::{MAX_MTL_BYTES, MtlDef, load_mtl_map, parse_f32, parse_mtl, read_bounded, resolve_contained};
 
+const MAX_OBJ_BYTES: u64 = 256 << 20;
+
+pub(crate) fn read_bounded_public(path: &Path, max_bytes: u64) -> Result<Vec<u8>, std::io::Error> {
+    read_bounded(path, max_bytes)
+}
+
 /// Cook an OBJ file and any contained sibling `.mtl` / diffuse textures into `CookedGltfModel`.
 pub fn cook_obj_model(path: &Path) -> Result<CookedGltfModel, AssetError> {
-    let bytes = std::fs::read(path)?;
+    let bytes = read_bounded(path, MAX_OBJ_BYTES)?;
     let base_dir = path.parent();
     cook_obj_bytes(&bytes, base_dir)
 }
@@ -100,7 +106,7 @@ pub fn cook_obj_bytes(bytes: &[u8], base_dir: Option<&Path>) -> Result<CookedGlt
 
     // Smooth vertex normals per OBJ position index when any corner lacks `vn`.
     let smooth_normals = if any_missing_normal {
-        compute_smooth_normals(&positions, &groups)
+        compute_smooth_normals(&positions, groups.values().flatten().map(|tri| [tri[0].0, tri[1].0, tri[2].0]))
     } else {
         Vec::new()
     };
@@ -169,14 +175,7 @@ pub fn cook_obj_bytes(bytes: &[u8], base_dir: Option<&Path>) -> Result<CookedGlt
         });
     }
 
-    let pos_slice: Vec<[f32; 3]> = vertices.iter().map(|v| v.position).collect();
-    let nrm_slice: Vec<[f32; 3]> = vertices.iter().map(|v| v.normal).collect();
-    let uv_slice: Vec<[f32; 2]> = vertices.iter().map(|v| v.uv).collect();
-    let mut tangents = vec![[0.0; 4]; vertices.len()];
-    compute_uv_tangents(&pos_slice, &nrm_slice, &uv_slice, &indices, &mut tangents);
-    for (v, t) in vertices.iter_mut().zip(tangents) {
-        v.tangent = t;
-    }
+    compute_uv_tangents_vertices(&mut vertices, &indices);
 
     let (aabb_min, aabb_max, sphere_center, sphere_radius) = compute_mesh_bounds(&vertices);
     let mesh = me_base::CookedMesh {
@@ -221,7 +220,7 @@ fn obj_directive_arg<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
 
 /// Reload `.mtl` albedo textures onto a cached OBJ model (since `albedo` is skipped in rkyv).
 pub(crate) fn reload_obj_materials(path: &Path, model: &mut CookedGltfModel) {
-    let Ok(bytes) = std::fs::read(path) else { return };
+    let Ok(bytes) = read_bounded(path, MAX_OBJ_BYTES) else { return };
     let Ok(raw_text) = std::str::from_utf8(&bytes) else { return };
     let text = raw_text.strip_prefix('\u{feff}').unwrap_or(raw_text);
     let mtl_libs: Vec<String> = text
@@ -246,7 +245,7 @@ pub(crate) fn reload_obj_materials(path: &Path, model: &mut CookedGltfModel) {
 
 /// Return authoring material summaries from an OBJ's sibling `.mtl` files without decoding textures.
 pub fn obj_material_summaries(path: &Path) -> Result<Vec<GltfMaterialSummary>, AssetError> {
-    let bytes = std::fs::read(path)?;
+    let bytes = read_bounded(path, MAX_OBJ_BYTES)?;
     let raw_text = std::str::from_utf8(&bytes)
         .map_err(|e| AssetError::Gltf(format!("OBJ is not valid UTF-8: {e}")))?;
     let text = raw_text.strip_prefix('\u{feff}').unwrap_or(raw_text);
@@ -296,7 +295,7 @@ pub fn obj_material_summaries(path: &Path) -> Result<Vec<GltfMaterialSummary>, A
 /// Return validated sibling `.mtl` and `map_Kd` files strictly contained inside the OBJ's directory.
 pub fn obj_companion_files(path: &Path) -> Vec<PathBuf> {
     let Some(base_dir) = path.parent() else { return Vec::new() };
-    let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
+    let Ok(bytes) = read_bounded(path, MAX_OBJ_BYTES) else { return Vec::new() };
     let Ok(raw_text) = std::str::from_utf8(&bytes) else { return Vec::new() };
     let text = raw_text.strip_prefix('\u{feff}').unwrap_or(raw_text);
     let mut out: Vec<PathBuf> = Vec::new();
@@ -361,31 +360,6 @@ fn parse_face_corner(
         _ => None,
     };
     Ok((p, t, n))
-}
-
-fn compute_smooth_normals(
-    positions: &[[f32; 3]],
-    groups: &HashMap<String, Vec<[(usize, Option<usize>, Option<usize>); 3]>>,
-) -> Vec<[f32; 3]> {
-    let mut accum = vec![[0.0f32; 3]; positions.len()];
-    for tris in groups.values() {
-        for tri in tris {
-            let (p0, p1, p2) = (positions[tri[0].0], positions[tri[1].0], positions[tri[2].0]);
-            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-            let fnrm = [
-                e1[1] * e2[2] - e1[2] * e2[1],
-                e1[2] * e2[0] - e1[0] * e2[2],
-                e1[0] * e2[1] - e1[1] * e2[0],
-            ];
-            for corner in tri {
-                accum[corner.0][0] += fnrm[0];
-                accum[corner.0][1] += fnrm[1];
-                accum[corner.0][2] += fnrm[2];
-            }
-        }
-    }
-    accum.into_iter().map(normalize3).collect()
 }
 
 fn normalize3(v: [f32; 3]) -> [f32; 3] {

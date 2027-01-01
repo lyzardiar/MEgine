@@ -140,6 +140,8 @@ incremental = false
 debug = false
 
 # Keep debug builds snappy when decoding large ORCA GLB/JPEG/PNG/HDR assets.
+[profile.dev.package.me-platform]
+opt-level = 2
 [profile.dev.package.me-asset]
 opt-level = 2
 [profile.dev.package.me-render]

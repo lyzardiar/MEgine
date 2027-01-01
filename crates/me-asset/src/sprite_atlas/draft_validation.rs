@@ -1,6 +1,6 @@
 //! Read-only validation of an Atlas authoring candidate.
 
-use super::{SpriteAtlas, invalid, packing, prepare, read_authors};
+use super::{SourceHashCache, SpriteAtlas, invalid, packing, prepare, read_authors};
 use crate::{AssetError, AssetMeta, ImporterKind, SpriteAssetIndex};
 use std::path::Path;
 
@@ -22,10 +22,11 @@ pub fn validate_atlas_draft(project: &Path, path: &Path, author: &SpriteAtlas, p
         return Err(invalid(warning));
     }
     let index = SpriteAssetIndex::scan(project)?;
-    let prepared = prepare(project, &index, meta.guid, author)?;
+    let mut hash_cache = SourceHashCache::new();
+    let prepared = prepare(project, &index, meta.guid, author, &mut hash_cache)?;
     for (guid, (other, other_path)) in authors {
         if guid == meta.guid { continue; }
-        let other = match prepare(project, &index, guid, &other) {
+        let other = match prepare(project, &index, guid, &other, &mut hash_cache) {
             Ok(other) => other,
             Err(err) if pack => return Err(invalid(format!("{other_path} ({guid}): {err}"))),
             Err(_) => continue,

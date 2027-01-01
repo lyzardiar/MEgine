@@ -79,13 +79,6 @@ impl Queue {
         !self.preloads.is_empty() || !self.scenes.is_empty() || !self.pending_canceled_scenes.is_empty()
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.preloads.clear();
-        self.scenes.clear();
-        self.pending_canceled_scenes.clear();
-        self.cache.clear();
-    }
-
     pub(crate) fn revoke_slot(&mut self, key: SlotKey) {
         self.preloads.retain(|_, job| job.owner != Some(key));
         self.scenes.retain(|_, listener| listener.owner != Some(key));

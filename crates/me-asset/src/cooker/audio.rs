@@ -445,7 +445,10 @@ impl PcmWriter {
             for &value in frame {
                 self.peak = self.peak.max(value.abs());
                 if store_pcm && is_float { self.raw.extend_from_slice(&value.to_le_bytes()); }
-                else if store_pcm { self.raw.extend_from_slice(&((value * 32768.).round() as i16).to_le_bytes()); }
+                else if store_pcm {
+                    let q = if value.is_finite() { (value * 32768.).round().clamp(-32768., 32767.) as i16 } else { 0 };
+                    self.raw.extend_from_slice(&q.to_le_bytes());
+                }
             }
         }
         if !store_pcm { return Ok(()); }

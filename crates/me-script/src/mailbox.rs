@@ -77,7 +77,7 @@ impl Mailbox {
 
     pub(crate) fn reserve_timer(&self, staged: usize) -> Option<u32> {
         if self.timers.len() + staged >= MAX_TIMERS { return None; }
-        self.next_timer.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)).ok().map(|id| id + 1)
+        self.next_timer.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)).ok().map(|id| id + 1)
     }
 
     pub(crate) fn owns_timer(&self, route: Route, id: u32) -> bool {

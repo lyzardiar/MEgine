@@ -259,7 +259,7 @@ mod native {
     }
 
     fn next_request() -> Result<u32, &'static str> {
-        LAST_REQUEST.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)).map(|id| id + 1).map_err(|_| "RequestLimit")
+        LAST_REQUEST.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)).map(|id| id + 1).map_err(|_| "RequestLimit")
     }
 
     fn resolve_pending_component(

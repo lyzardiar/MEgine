@@ -1,5 +1,6 @@
 use super::downsample_box_2x2;
 use crate::{AssetError, cooker::{CookCache, CookKey, CookedTexture, CookedTextureFormat, CookedTextureHeader, MipSlice, load_cooked_texture}};
+use std::borrow::Cow;
 
 // intel_tex_2 bundles a C++ ASTC object but does not link its exception runtime.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -26,24 +27,17 @@ pub fn cook_texture_bc7(
     } else {
         CookedTextureFormat::Bc7RgbaUnorm
     };
-    let (mips, data) = encode_bc7_mip_chain(width, height, rgba, generate_mips);
-    let header = CookedTextureHeader {
-        width,
-        height,
-        format,
-        mips: mips.clone(),
-    };
-    let hdr_bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header)
-        .map_err(|e| AssetError::CorruptCooked(e.to_string()))?;
-    cache.write_mcook(key, &hdr_bytes, &data)?;
-
-    Ok(CookedTexture {
-        width,
-        height,
-        format,
-        mips,
-        data,
-    })
+    let settings = intel_tex_2::bc7::alpha_ultra_fast_settings();
+    let (mips, data) = encode_bc_mip_chain(width, height, rgba, generate_mips, |cur_rgba, w, h| {
+        let surface = intel_tex_2::RgbaSurface {
+            data: cur_rgba,
+            width: w,
+            height: h,
+            stride: w * 4,
+        };
+        intel_tex_2::bc7::compress_blocks(&settings, &surface)
+    })?;
+    write_and_return_bc_texture(cache, key, width, height, format, mips, data)
 }
 
 /// Cook tangent-space normal map RGBA8 into BC5 (RG two-channel high-precision normal compression).
@@ -59,86 +53,65 @@ pub fn cook_texture_bc5_normal(
         return load_cooked_texture(&cache.path_for(key));
     }
 
-    let mut cur_w = width.max(4).next_multiple_of(4);
-    let mut cur_h = height.max(4).next_multiple_of(4);
-    let mut cur_rgba = pad_to_multiple_of_4(width, height, rgba);
-    let mut data = Vec::new();
-    let mut mips = Vec::new();
-
-    loop {
-        let mut rg = Vec::with_capacity((cur_w * cur_h * 2) as usize);
+    let (mips, data) = encode_bc_mip_chain(width, height, rgba, generate_mips, |cur_rgba, w, h| {
+        let rg_len = (w as usize)
+            .checked_mul(h as usize)
+            .and_then(|px| px.checked_mul(2))
+            .expect("padded texture dimensions fit in usize");
+        let mut rg = Vec::with_capacity(rg_len);
         for px in cur_rgba.as_chunks::<4>().0 {
             rg.push(px[0]);
             rg.push(px[1]);
         }
         let surface = intel_tex_2::RgSurface {
             data: &rg,
-            width: cur_w,
-            height: cur_h,
-            stride: cur_w * 2,
+            width: w,
+            height: h,
+            stride: w * 2,
         };
-        let block_bytes = intel_tex_2::bc5::compress_blocks(&surface);
-        let offset = data.len() as u32;
-        let byte_len = block_bytes.len() as u32;
-        data.extend_from_slice(&block_bytes);
-        mips.push(MipSlice {
-            width: cur_w,
-            height: cur_h,
-            offset,
-            byte_len,
-        });
-        if !generate_mips || (cur_w <= 4 && cur_h <= 4) {
-            break;
-        }
-        let next_w = (cur_w / 2).max(4).next_multiple_of(4);
-        let next_h = (cur_h / 2).max(4).next_multiple_of(4);
-        cur_rgba = downsample_box_2x2(cur_w, cur_h, &cur_rgba, next_w, next_h);
-        cur_w = next_w;
-        cur_h = next_h;
-    }
+        intel_tex_2::bc5::compress_blocks(&surface)
+    })?;
+    write_and_return_bc_texture(cache, key, mips[0].width, mips[0].height, CookedTextureFormat::Bc5RgUnorm, mips, data)
+}
 
+fn write_and_return_bc_texture(
+    cache: &CookCache,
+    key: CookKey,
+    width: u32,
+    height: u32,
+    format: CookedTextureFormat,
+    mips: Vec<MipSlice>,
+    data: Vec<u8>,
+) -> Result<CookedTexture, AssetError> {
     let header = CookedTextureHeader {
-        width: mips[0].width,
-        height: mips[0].height,
-        format: CookedTextureFormat::Bc5RgUnorm,
+        width,
+        height,
+        format,
         mips: mips.clone(),
     };
     let hdr_bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header)
         .map_err(|e| AssetError::CorruptCooked(e.to_string()))?;
     cache.write_mcook(key, &hdr_bytes, &data)?;
-
-    Ok(CookedTexture {
-        width: header.width,
-        height: header.height,
-        format: header.format,
-        mips,
-        data,
-    })
+    Ok(CookedTexture { width, height, format, mips, data })
 }
 
-fn encode_bc7_mip_chain(
+fn encode_bc_mip_chain(
     width: u32,
     height: u32,
     rgba: &[u8],
     generate_mips: bool,
-) -> (Vec<MipSlice>, Vec<u8>) {
+    compress: impl Fn(&[u8], u32, u32) -> Vec<u8>,
+) -> Result<(Vec<MipSlice>, Vec<u8>), AssetError> {
     let mut cur_w = width.max(4).next_multiple_of(4);
     let mut cur_h = height.max(4).next_multiple_of(4);
-    let mut cur_rgba = pad_to_multiple_of_4(width, height, rgba);
+    let mut cur_rgba = pad_to_multiple_of_4(width, height, rgba)?;
     let mut data = Vec::new();
     let mut mips = Vec::new();
-    let settings = intel_tex_2::bc7::alpha_ultra_fast_settings();
 
     loop {
-        let surface = intel_tex_2::RgbaSurface {
-            data: &cur_rgba,
-            width: cur_w,
-            height: cur_h,
-            stride: cur_w * 4,
-        };
-        let block_bytes = intel_tex_2::bc7::compress_blocks(&settings, &surface);
-        let offset = data.len() as u32;
-        let byte_len = block_bytes.len() as u32;
+        let block_bytes = compress(&cur_rgba, cur_w, cur_h);
+        let offset = u32::try_from(data.len()).map_err(|_| AssetError::CorruptCooked("texture mip offset exceeds u32".into()))?;
+        let byte_len = u32::try_from(block_bytes.len()).map_err(|_| AssetError::CorruptCooked("texture mip size exceeds u32".into()))?;
         data.extend_from_slice(&block_bytes);
         mips.push(MipSlice {
             width: cur_w,
@@ -151,32 +124,43 @@ fn encode_bc7_mip_chain(
         }
         let next_w = (cur_w / 2).max(4).next_multiple_of(4);
         let next_h = (cur_h / 2).max(4).next_multiple_of(4);
-        cur_rgba = downsample_box_2x2(cur_w, cur_h, &cur_rgba, next_w, next_h);
+        cur_rgba = Cow::Owned(downsample_box_2x2(cur_w, cur_h, &cur_rgba, next_w, next_h));
         cur_w = next_w;
         cur_h = next_h;
     }
-    (mips, data)
+    Ok((mips, data))
 }
 
-fn pad_to_multiple_of_4(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+fn checked_rgba_len(width: u32, height: u32) -> Result<usize, AssetError> {
+    (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| AssetError::CorruptCooked(format!("texture dimensions overflow buffer size: {width}x{height}")))
+}
+
+fn pad_to_multiple_of_4<'a>(width: u32, height: u32, rgba: &'a [u8]) -> Result<Cow<'a, [u8]>, AssetError> {
     let tw = width.max(4).next_multiple_of(4);
     let th = height.max(4).next_multiple_of(4);
-    if tw == width && th == height && rgba.len() == (width * height * 4) as usize {
-        return rgba.to_vec();
+    let src_len = checked_rgba_len(width, height)?;
+    if tw == width && th == height && rgba.len() == src_len {
+        return Ok(Cow::Borrowed(rgba));
     }
-    let mut out = vec![0u8; (tw * th * 4) as usize];
+    let dst_len = checked_rgba_len(tw, th)?;
+    let mut out = vec![0u8; dst_len];
+    let w_usize = width as usize;
+    let tw_usize = tw as usize;
     for y in 0..th {
-        let sy = y.min(height.saturating_sub(1));
+        let sy = y.min(height.saturating_sub(1)) as usize;
         for x in 0..tw {
-            let sx = x.min(width.saturating_sub(1));
-            let src = ((sy * width + sx) * 4) as usize;
-            let dst = ((y * tw + x) * 4) as usize;
+            let sx = x.min(width.saturating_sub(1)) as usize;
+            let src = (sy * w_usize + sx) * 4;
+            let dst = (y as usize * tw_usize + x as usize) * 4;
             if src + 4 <= rgba.len() {
                 out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
             }
         }
     }
-    out
+    Ok(Cow::Owned(out))
 }
 
 #[cfg(test)]

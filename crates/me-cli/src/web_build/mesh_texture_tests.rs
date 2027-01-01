@@ -475,6 +475,8 @@ fn mesh_texture_rebuild_respects_unowned_and_modified_output_files() {
     fs::write(&web_image, b"local web edit").unwrap();
     f.scene.entities.clear();
     me_scene::save_scene_ron(&f.root.join(SCENE), &f.scene).unwrap();
+    fs::remove_file(f.root.join(PREFAB)).unwrap();
+    fs::remove_file(f.root.join(format!("{PREFAB}.meta"))).unwrap();
     fs::write(&sidecar, b"keep sidecar").unwrap();
     assert!(f.windows().is_err());
     assert_eq!(fs::read(&sidecar).unwrap(), b"keep sidecar");

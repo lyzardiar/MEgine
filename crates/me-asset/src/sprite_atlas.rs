@@ -181,7 +181,10 @@ pub struct SpriteAtlasCatalog {
     current: BTreeSet<AssetGuid>,
     stale: BTreeMap<AssetGuid, String>,
     warnings: Vec<String>,
+    source_hashes: std::collections::HashMap<PathBuf, ((u64, u128), blake3::Hash)>,
 }
+
+type SourceHashCache = std::collections::HashMap<PathBuf, ((u64, u128), blake3::Hash)>;
 
 impl SpriteAtlasCatalog {
     pub fn index_path(project: &Path) -> PathBuf { project.join(CACHE_PATH).join("catalog.ron") }
@@ -209,7 +212,7 @@ impl SpriteAtlasCatalog {
             };
             let result = (|| {
                 let (author, _) = authors.get(&record.guid).ok_or_else(|| invalid("atlas author asset or sidecar is missing"))?;
-                let prepared = prepare(project, index, record.guid, author)?;
+                let prepared = prepare(project, index, record.guid, author, &mut catalog.source_hashes)?;
                 if manifest.pages.iter().any(|page| !page.srgb) && manifest.linear_page_version != LINEAR_PAGE_VERSION {
                     return Err(invalid("published linear page background is stale; repack the atlas"));
                 }
@@ -425,6 +428,7 @@ fn snapshot_for_cook(project: &Path, unavailable_normals: &BTreeSet<(Option<Asse
     let unavailable_guids: BTreeSet<_> = unavailable_normals.iter().filter_map(|(guid, _)| *guid).collect();
     let mut ownership = BTreeMap::new();
     let mut prepared = Vec::with_capacity(authors.len());
+    let mut hash_cache = SourceHashCache::new();
     for (guid, (mut atlas, path)) in authors {
         if !unavailable_normals.is_empty() && atlas.entries.iter().any(|entry| match entry {
             SpriteAtlasEntry::Sprite { guid, path, .. } => unavailable_guids.contains(guid)
@@ -445,7 +449,7 @@ fn snapshot_for_cook(project: &Path, unavailable_normals: &BTreeSet<(Option<Asse
         });
         let use_source = atlas.entries.len() != authored_entry_count;
         if use_source && atlas.entries.is_empty() { continue; }
-        let atlas = prepare(project, &index, guid, &atlas).map_err(|error| invalid(format!("{path} ({guid}): {error}")))?;
+        let atlas = prepare(project, &index, guid, &atlas, &mut hash_cache).map_err(|error| invalid(format!("{path} ({guid}): {error}")))?;
         if use_source { continue; }
         for &key in atlas.entries.keys() {
             if let Some(previous) = ownership.insert(key, guid) {
@@ -457,7 +461,13 @@ fn snapshot_for_cook(project: &Path, unavailable_normals: &BTreeSet<(Option<Asse
     Ok(prepared)
 }
 
-fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &SpriteAtlas) -> Result<PreparedAtlas, AssetError> {
+fn prepare(
+    project: &Path,
+    index: &SpriteAssetIndex,
+    guid: AssetGuid,
+    atlas: &SpriteAtlas,
+    hash_cache: &mut SourceHashCache,
+) -> Result<PreparedAtlas, AssetError> {
     let mut keys = BTreeSet::new();
     for entry in &atlas.entries { keys.extend(entry.resolve_keys(project, index)?); }
     if keys.is_empty() { return Err(invalid("atlas has no Sprite entries")); }
@@ -467,10 +477,26 @@ fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &Sp
         if let std::collections::btree_map::Entry::Vacant(entry) = sources.entry(key.guid) {
             let source = index.resolve(Some(key.guid), "")?;
             let bytes = std::fs::read(&source.path).map_err(|err| invalid(format!("Read source {}: {err}", source.relative)))?;
+            let stamp = std::fs::metadata(&source.path).ok().map(|m| {
+                let modified_ns = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+                (m.len(), modified_ns)
+            });
+            let hash = if let Some(stamp) = stamp
+                && let Some(&(cached_stamp, cached_hash)) = hash_cache.get(&source.path)
+                && cached_stamp == stamp
+            {
+                cached_hash
+            } else {
+                let computed = blake3::hash(&bytes);
+                if let Some(stamp) = stamp {
+                    hash_cache.insert(source.path.clone(), (stamp, computed));
+                }
+                computed
+            };
             let (w, h) = crate::source_image_dimensions(&source.path, &bytes)
                 .map_err(|err| invalid(format!("Read source dimensions {}: {err}", source.relative)))?;
             source.meta.sprite.validate_slices([w, h]).map_err(|error| invalid(format!("{}: {error}", source.relative)))?;
-            entry.insert(SourceContent { path: source.path.clone(), hash: blake3::hash(&bytes), bytes, size: [w, h], srgb: source.meta.sprite.srgb });
+            entry.insert(SourceContent { path: source.path.clone(), hash, bytes, size: [w, h], srgb: source.meta.sprite.srgb });
         }
     }
     let derived = normal_slices::derive(index, &sources)?;

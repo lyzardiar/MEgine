@@ -52,34 +52,22 @@ struct BuildManifest<'a> {
     animation_assets: Vec<String>,
     #[serde(skip_serializing_if = "<[RuleTileVariantDependency]>::is_empty")]
     rule_tile_variants: &'a [RuleTileVariantDependency],
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    rule_tile_payload: std::collections::BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    shared_sprite_payload: std::collections::BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    mesh_texture_payload: std::collections::BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    texture_cache_payload: BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    texture_cache_sources: BTreeMap<&'a str, &'a str>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    raw_image_payload: BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    navmesh_payload: std::collections::BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    native_asset_payload: std::collections::BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    player_payload: std::collections::BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    bundle_player_hash: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    desktop_files: Option<BTreeMap<PathBuf, String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")] rule_tile_payload: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")] shared_sprite_payload: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")] mesh_texture_payload: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")] texture_cache_payload: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")] texture_cache_sources: BTreeMap<&'a str, &'a str>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")] raw_image_payload: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")] navmesh_payload: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")] native_asset_payload: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")] player_payload: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")] bundle_player_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] desktop_files: Option<BTreeMap<PathBuf, String>>,
     fonts_packaged: usize,
     font_bytes: u64,
-    font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
-    font_payload: std::collections::BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    localization_payload: std::collections::BTreeMap<String, String>,
+    font_sources: BTreeMap<&'a str, &'a BTreeSet<String>>,
+    font_payload: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")] localization_payload: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     audio_mixer_hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,40 +88,22 @@ struct BuildManifest<'a> {
 
 pub(crate) fn basic_scene(app: &mut App, name: String) -> me_scene::SceneAsset {
     app.world.spawn((
-        SceneName("MainCamera".into()),
-        Camera3D::default(),
-        LocalTransform::from_trs(Vec3::new(0.0, 2.5, 6.0), me_base::Quat::from_rotation_x(-0.28), Vec3::ONE),
-        WorldTransform::IDENTITY,
+        SceneName("MainCamera".into()), Camera3D::default(),
+        LocalTransform::from_trs(Vec3::new(0.0, 2.5, 6.0), me_base::Quat::from_rotation_x(-0.28), Vec3::ONE), WorldTransform::IDENTITY,
     ));
     app.world.spawn((
-        SceneName("Sun".into()),
-        DirectionalLight::default(),
-        LocalTransform::from_trs(Vec3::ZERO, me_base::Quat::from_rotation_arc(-Vec3::Z, DirectionalLight::default_direction()), Vec3::ONE),
-        WorldTransform::IDENTITY,
+        SceneName("Sun".into()), DirectionalLight::default(),
+        LocalTransform::from_trs(Vec3::ZERO, me_base::Quat::from_rotation_arc(-Vec3::Z, DirectionalLight::default_direction()), Vec3::ONE), WorldTransform::IDENTITY,
     ));
     app.world.spawn((
         SceneName("Ground".into()),
-        MeshRenderer {
-            mesh_id: 2,
-            base_color: [0.45, 0.48, 0.52, 1.0],
-            metallic: 0.05,
-            roughness: 0.8,
-            ..Default::default()
-        },
-        LocalTransform::from_trs(Vec3::ZERO, me_base::Quat::IDENTITY, Vec3::new(12.0, 1.0, 12.0)),
-        WorldTransform::IDENTITY,
+        MeshRenderer { mesh_id: 2, base_color: [0.45, 0.48, 0.52, 1.0], metallic: 0.05, roughness: 0.8, ..Default::default() },
+        LocalTransform::from_trs(Vec3::ZERO, me_base::Quat::IDENTITY, Vec3::new(12.0, 1.0, 12.0)), WorldTransform::IDENTITY,
     ));
     app.world.spawn((
         SceneName("HeroCube".into()),
-        MeshRenderer {
-            mesh_id: 1,
-            base_color: [0.9, 0.32, 0.2, 1.0],
-            metallic: 0.2,
-            roughness: 0.3,
-            ..Default::default()
-        },
-        LocalTransform::from_translation(Vec3::new(0.0, 1.0, 0.0)),
-        WorldTransform::IDENTITY,
+        MeshRenderer { mesh_id: 1, base_color: [0.9, 0.32, 0.2, 1.0], metallic: 0.2, roughness: 0.3, ..Default::default() },
+        LocalTransform::from_translation(Vec3::new(0.0, 1.0, 0.0)), WorldTransform::IDENTITY,
     ));
 
     capture_scene_snapshot(&mut app.world, name)
@@ -242,11 +212,7 @@ pub(crate) fn build_native_project(project_dir: &Path, out_dir: &Path, mixer: Au
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
     Ok(stage_package(out_dir, |stage| {
-        stage_frame_pacing(frame_pacing, stage).map_err(|error| error.to_string())?;
-        stage_player_file(&player_settings, PLAYER_SETTINGS_PATH, stage).map_err(|error| error.to_string())?;
-        stage_player_file(&physics_layers, PHYSICS_LAYERS_PATH, stage).map_err(|error| error.to_string())?;
-        stage_player_file(&quality_settings, QUALITY_SETTINGS_PATH, stage).map_err(|error| error.to_string())?;
-        stage_player_file(&script_order, SCRIPT_ORDER_PATH, stage).map_err(|error| error.to_string())?;
+        stage_player_settings(stage, frame_pacing, &player_settings, &physics_layers, &quality_settings, &script_order)?;
         if let Some(png) = icon {
             let path = stage.join(me_asset::window_icon::PACKAGE_PATH);
             std::fs::create_dir_all(path.parent().unwrap()).and_then(|_| std::fs::write(&path, png)).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -283,16 +249,8 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
 
     let script_root = project_dir.canonicalize().map_err(|error| error.to_string())?;
     let input_actions_hash = stage_input_actions(&script_root, out_dir)?.as_deref().map(hash_payload_file).transpose()?;
-    let frame_pacing_path = out_dir.join(FRAME_PACING_PATH);
-    let frame_pacing_hash = frame_pacing_path.is_file().then(|| hash_payload_file(&frame_pacing_path)).transpose()?;
-    let player_settings_path = out_dir.join(PLAYER_SETTINGS_PATH);
-    let player_settings_hash = player_settings_path.is_file().then(|| hash_payload_file(&player_settings_path)).transpose()?;
-    let physics_layers_path = out_dir.join(PHYSICS_LAYERS_PATH);
-    let physics_layers_hash = physics_layers_path.is_file().then(|| hash_payload_file(&physics_layers_path)).transpose()?;
-    let quality_settings_path = out_dir.join(QUALITY_SETTINGS_PATH);
-    let quality_settings_hash = quality_settings_path.is_file().then(|| hash_payload_file(&quality_settings_path)).transpose()?;
-    let script_order_path = out_dir.join(SCRIPT_ORDER_PATH);
-    let script_order_hash = script_order_path.is_file().then(|| hash_payload_file(&script_order_path)).transpose()?;
+    let [frame_pacing_hash, player_settings_hash, physics_layers_hash, quality_settings_hash, script_order_hash] =
+        hash_settings_files(out_dir, [FRAME_PACING_PATH, PLAYER_SETTINGS_PATH, PHYSICS_LAYERS_PATH, QUALITY_SETTINGS_PATH, SCRIPT_ORDER_PATH])?;
     let mut script_payload = BTreeMap::new();
     for (relative, source) in ScriptAssetIndex::source_files(&script_root).map_err(|error| error.to_string())? {
         let relative = Path::new(&relative);
@@ -429,6 +387,24 @@ pub(crate) fn stage_frame_pacing(settings: ProjectFramePacing, output: &Path) ->
     stage_player_file(&settings, FRAME_PACING_PATH, output)
 }
 
+fn stage_player_settings(stage: &Path, frame_pacing: ProjectFramePacing, player_settings: &ProjectPlayerSettings, physics_layers: &ProjectPhysicsLayers, quality_settings: &ProjectQualitySettings, script_order: &ProjectScriptOrder) -> Result<(), String> {
+    stage_frame_pacing(frame_pacing, stage)
+        .and_then(|()| stage_player_file(player_settings, PLAYER_SETTINGS_PATH, stage))
+        .and_then(|()| stage_player_file(physics_layers, PHYSICS_LAYERS_PATH, stage))
+        .and_then(|()| stage_player_file(quality_settings, QUALITY_SETTINGS_PATH, stage))
+        .and_then(|()| stage_player_file(script_order, SCRIPT_ORDER_PATH, stage))
+        .map_err(|error| error.to_string())
+}
+
+fn hash_settings_files<const N: usize>(out_dir: &Path, paths: [&str; N]) -> Result<[Option<String>; N], String> {
+    let mut hashes = [const { None }; N];
+    for (slot, rel) in hashes.iter_mut().zip(paths) {
+        let path = out_dir.join(rel);
+        if path.is_file() { *slot = Some(hash_payload_file(&path)?); }
+    }
+    Ok(hashes)
+}
+
 fn stage_player_file<T: serde::Serialize + Default + PartialEq>(settings: &T, relative: &str, output: &Path) -> me_project::Result<()> {
     if settings == &T::default() { return Ok(()); }
     let destination = output.join(relative);
@@ -447,18 +423,27 @@ pub(crate) fn stage_input_actions(project: &Path, output: &Path) -> Result<Optio
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>, cache: Option<(&Path, &BTreeSet<PathBuf>)>) -> Result<(), String> {
+    let src_meta = std::fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    if me_project::cache_paths::is_reparse_or_symlink(&src_meta) || !src_meta.is_dir() {
+        return Err(format!("refusing symlink or non-directory while copying: {}", src.display()));
+    }
     std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
-    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
+    for entry in std::fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))? {
+        let entry = entry.map_err(|e| format!("{}: {e}", src.display()))?;
         let name = entry.file_name();
         if cache.is_some_and(|(root, _)| root == src) && (name == "fast_v4" || cfg!(windows) && name.eq_ignore_ascii_case("fast_v4")) { continue; }
         let from = entry.path();
         if exclude.contains(&from) || crate::physics_material_pack::loose_source(&from) || crate::surface_shader_pack::is_file(&from) { continue; }
+        let meta = std::fs::symlink_metadata(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+        if me_project::cache_paths::is_reparse_or_symlink(&meta) {
+            return Err(format!("refusing symlink or reparse point while copying: {}", from.display()));
+        }
         let to = dst.join(name);
-        if from.is_dir() {
+        if meta.is_dir() {
             copy_dir_recursive(&from, &to, exclude, cache)?;
-        } else if from.is_file() && !is_loose_font(&from) && !crate::navmesh_pack::is_navmesh_payload(&from) && !crate::render_texture_pkg::loose_render_texture(&from) {
+        } else if meta.is_file() && !is_loose_font(&from) && !crate::navmesh_pack::is_navmesh_payload(&from) && !crate::render_texture_pkg::loose_render_texture(&from) {
             if cache.is_some_and(|(root, current)| texture_cache::stale(root, current, &from)) { continue; }
-            std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
+            std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", from.display()))?;
         }
     }
     Ok(())

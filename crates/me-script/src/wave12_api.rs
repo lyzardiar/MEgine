@@ -70,90 +70,20 @@ pub(crate) fn is_write(op: &str) -> bool {
     )
 }
 
-fn validate_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= MAX_BLACKBOARD_KEY_BYTES && !key.contains('\0')
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod native {
     use super::*;
+    use crate::host_api::js_util::{
+        can_target_component, get_elem, read_bounded_string, read_finite_f32, read_int_in_range,
+        read_vec3, resolve_target, stage_op, string_value, vec3_object,
+    };
     use crate::host_api::{Invocation, ScriptRuntimeComponent, StagedOp, entity_object};
-    use crate::physics_3d::{RaycastScope, entity_world_matches};
+    use crate::physics_3d::RaycastScope;
     use rquickjs::{Array, Ctx, Exception, IntoJs, Object, Value};
     use std::cell::RefCell;
 
-    fn get_prop<'js>(obj: &Object<'js>, key: &str) -> rquickjs::Result<Option<Value<'js>>> {
-        match obj.get::<_, Value<'js>>(key) {
-            Ok(v) => Ok(Some(v)),
-            Err(e) if e.is_exception() => Err(e),
-            Err(_) => Ok(None),
-        }
-    }
-
-    fn get_elem<'js>(arr: &Array<'js>, index: usize) -> rquickjs::Result<Option<Value<'js>>> {
-        match arr.get::<Value<'js>>(index) {
-            Ok(v) => Ok(Some(v)),
-            Err(e) if e.is_exception() => Err(e),
-            Err(_) => Ok(None),
-        }
-    }
-
-    fn string_value(value: &Value<'_>) -> rquickjs::Result<Option<String>> {
-        let Some(s) = value.as_string() else {
-            return Ok(None);
-        };
-        match s.to_string() {
-            Ok(text) => Ok(Some(text)),
-            Err(e) if e.is_exception() => Err(e),
-            Err(_) => Ok(None),
-        }
-    }
-
     fn read_key(value: &Value<'_>) -> rquickjs::Result<Option<String>> {
-        let Some(key) = string_value(value)? else {
-            return Ok(None);
-        };
-        Ok(validate_key(&key).then_some(key))
-    }
-
-    fn read_finite_f32(value: &Value<'_>) -> Option<f32> {
-        let n = value.as_number()?;
-        if !n.is_finite() {
-            return None;
-        }
-        let f = n as f32;
-        f.is_finite().then_some(f)
-    }
-
-    fn read_vec3(value: &Value<'_>) -> rquickjs::Result<Option<[f32; 3]>> {
-        if let Some(arr) = value.as_array() {
-            if arr.len() != 3 {
-                return Ok(None);
-            }
-            let (Some(x), Some(y), Some(z)) = (
-                get_elem(arr, 0)?,
-                get_elem(arr, 1)?,
-                get_elem(arr, 2)?,
-            ) else {
-                return Ok(None);
-            };
-            return Ok((|| {
-                Some([read_finite_f32(&x)?, read_finite_f32(&y)?, read_finite_f32(&z)?])
-            })());
-        }
-        let Some(obj) = value.as_object() else {
-            return Ok(None);
-        };
-        let (Some(x), Some(y), Some(z)) = (
-            get_prop(obj, "x")?,
-            get_prop(obj, "y")?,
-            get_prop(obj, "z")?,
-        ) else {
-            return Ok(None);
-        };
-        Ok((|| {
-            Some([read_finite_f32(&x)?, read_finite_f32(&y)?, read_finite_f32(&z)?])
-        })())
+        read_bounded_string(value, MAX_BLACKBOARD_KEY_BYTES)
     }
 
     fn read_blackboard_value(
@@ -195,53 +125,15 @@ pub(crate) mod native {
         match value {
             ScriptBlackboardValue::Bool(b) => b.into_js(ctx),
             ScriptBlackboardValue::Number(n) => {
-                if n.is_finite() {
-                    n.into_js(ctx)
-                } else {
-                    Ok(Value::new_null(ctx.clone()))
-                }
+                if n.is_finite() { n.into_js(ctx) } else { Ok(Value::new_null(ctx.clone())) }
             }
             ScriptBlackboardValue::String(s) => s.into_js(ctx),
-            ScriptBlackboardValue::Vec3([x, y, z]) => vec3_object(ctx, [x, y, z]),
+            ScriptBlackboardValue::Vec3(v) => vec3_object(ctx, v),
         }
-    }
-
-    fn vec3_object<'js>(ctx: &Ctx<'js>, [x, y, z]: [f32; 3]) -> rquickjs::Result<Value<'js>> {
-        let obj = Object::new(ctx.clone())?;
-        obj.set("x", x)?;
-        obj.set("y", y)?;
-        obj.set("z", z)?;
-        Ok(obj.into_value())
-    }
-
-    fn resolve_target<'js>(
-        value: &Value<'js>,
-        default: Option<Entity>,
-    ) -> rquickjs::Result<Option<Entity>> {
-        if value.is_null() || value.is_undefined() {
-            return Ok(default);
-        }
-        if !entity_world_matches(value)? {
-            return Ok(None);
-        }
-        let Some(obj) = value.as_object() else {
-            return Ok(None);
-        };
-        let (Some(lo_val), Some(hi_val)) = (get_prop(obj, "lo")?, get_prop(obj, "hi")?) else {
-            return Ok(None);
-        };
-        let parse_half = |v: &Value<'_>| {
-            v.as_number()
-                .filter(|n| n.is_finite() && (0.0..=f64::from(u32::MAX)).contains(n) && n.fract() == 0.0)
-                .map(|n| n as u32)
-        };
-        let (Some(lo), Some(hi)) = (parse_half(&lo_val), parse_half(&hi_val)) else {
-            return Ok(None);
-        };
-        Ok(Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32)))
     }
 
     fn parse_vehicle_input(value: &Value<'_>) -> rquickjs::Result<Option<ScriptVehicleInput>> {
+        use crate::host_api::js_util::get_prop;
         let Some(obj) = value.as_object() else {
             return Ok(None);
         };
@@ -274,36 +166,7 @@ pub(crate) mod native {
         if value.is_undefined() || value.is_null() {
             return Some(0);
         }
-        let n = value.as_number()?;
-        if !n.is_finite() || n.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&n) {
-            return None;
-        }
-        Some(n as u32)
-    }
-
-    fn can_target_component(
-        scope: &RaycastScope,
-        entity: Entity,
-        component: ScriptRuntimeComponent,
-    ) -> bool {
-        scope
-            .read(|world, adapter| {
-                world.get_entity(entity).is_ok()
-                    && adapter.has_runtime_component(world, entity, component)
-            })
-            .unwrap_or(false)
-    }
-
-    fn stage_op(current: &RefCell<Option<Invocation>>, token: u32, op: StagedOp) -> bool {
-        let mut active = current.borrow_mut();
-        let Some(invocation) = active
-            .as_mut()
-            .filter(|inv| token == 0 || inv.token == token)
-        else {
-            return false;
-        };
-        invocation.ops.push(op);
-        true
+        read_int_in_range(value, 0.0, f64::from(u32::MAX)).map(|n| n as u32)
     }
 
     pub(crate) fn dispatch<'js>(

@@ -29,7 +29,7 @@ static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, thiserror::Error)]
 pub enum DapError {
-    #[error("DAP must bind to 127.0.0.1")]
+    #[error("DAP must bind to a loopback address")]
     NonLoopbackForbidden,
     #[error("DAP port {0} is already in use")]
     PortInUse(u16),
@@ -103,7 +103,7 @@ impl DapServer {
     }
 
     fn bind_with_wake(address: SocketAddr, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(Self, EngineEndpoint), DapError> {
-        if address.ip() != Ipv4Addr::LOCALHOST {
+        if !address.ip().is_loopback() {
             return Err(DapError::NonLoopbackForbidden);
         }
         let listener = TcpListener::bind(address).map_err(|error| {
@@ -351,7 +351,16 @@ fn close(connection: Option<Connection>, control: &Control, inbox: &Inbox, reaso
 fn reject_busy(stream: &mut TcpStream) {
     let body = json!({ "category": "stderr", "output": "MEngine DAP server is busy: another client is connected.\n" });
     if let Ok(frame) = protocol::encode(&protocol::event(1, "output", Some(body))) {
-        let _ = stream.write_all(&frame);
+        let mut written = 0;
+        while written < frame.len() {
+            match stream.write(&frame[written..]) {
+                Ok(0) => break,
+                Ok(n) => written += n,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            }
+        }
     }
     let _ = stream.shutdown(Shutdown::Both);
 }

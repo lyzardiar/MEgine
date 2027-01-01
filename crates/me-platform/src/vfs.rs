@@ -1,8 +1,10 @@
 //! Priority-layered overlay Virtual Filesystem (VFS) with strict path-traversal protection.
 
+use me_base::FxHashMap;
 use me_base::time::{SystemTime, UNIX_EPOCH};
 use parking_lot::RwLock;
-use std::collections::{BTreeSet, HashMap};
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -31,20 +33,71 @@ pub enum VfsError {
 pub trait VfsMount: Send + Sync {
     fn read_bytes(&self, rel_path: &str) -> Result<Vec<u8>, VfsError>;
     fn read_shared_bytes(&self, rel_path: &str) -> Result<Arc<[u8]>, VfsError> { self.read_bytes(rel_path).map(Arc::from) }
+    /// Variant of [`Self::read_bytes`] when `norm` was already validated by [`normalize_virtual_path_cow`].
+    fn read_bytes_normalized(&self, norm: &str) -> Result<Vec<u8>, VfsError> {
+        self.read_bytes(norm)
+    }
+    /// Variant of [`Self::read_shared_bytes`] when `norm` was already validated by [`normalize_virtual_path_cow`].
+    fn read_shared_bytes_normalized(&self, norm: &str) -> Result<Arc<[u8]>, VfsError> {
+        self.read_shared_bytes(norm)
+    }
     fn open_reader(&self, rel_path: &str) -> Result<Box<dyn std::io::Read + '_>, VfsError> {
         Ok(Box::new(std::io::Cursor::new(self.read_shared_bytes(rel_path)?)))
     }
     fn exists(&self, rel_path: &str) -> bool;
+    /// Variant of [`Self::exists`] when `norm` was already validated by [`normalize_virtual_path_cow`].
+    fn exists_normalized(&self, norm: &str) -> bool {
+        self.exists(norm)
+    }
     fn stamp(&self, rel_path: &str) -> Result<FileStamp, VfsError>;
+    /// Variant of [`Self::stamp`] when `norm` was already validated by [`normalize_virtual_path_cow`].
+    fn stamp_normalized(&self, norm: &str) -> Result<FileStamp, VfsError> {
+        self.stamp(norm)
+    }
     /// Mounts with a discoverable file set return normalized project-relative keys.
     fn list_paths(&self) -> Result<Vec<String>, VfsError> { Ok(Vec::new()) }
     fn resolve_os_path(&self, _rel_path: &str) -> Option<PathBuf> {
         None
     }
+    /// Variant of [`Self::resolve_os_path`] when `norm` was already validated by [`normalize_virtual_path_cow`].
+    fn resolve_os_path_normalized(&self, norm: &str) -> Option<PathBuf> {
+        self.resolve_os_path(norm)
+    }
+}
+
+/// Normalize a virtual path (`Assets/foo/bar.png`) without allocating when already canonical.
+pub fn normalize_virtual_path_cow<'a>(path: &'a str) -> Result<Cow<'a, str>, VfsError> {
+    let bytes = path.as_bytes();
+    if bytes.is_empty() || bytes[0] == b'/' || bytes[bytes.len() - 1] == b'/' {
+        return normalize_virtual_path_owned(path).map(Cow::Owned);
+    }
+    let mut seg_start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'\\' | b':' | b'\0' => return normalize_virtual_path_owned(path).map(Cow::Owned),
+            b'/' => {
+                let seg = &bytes[seg_start..i];
+                if seg.is_empty() || seg == b"." || seg == b".." {
+                    return normalize_virtual_path_owned(path).map(Cow::Owned);
+                }
+                seg_start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let last = &bytes[seg_start..];
+    if last.is_empty() || last == b"." || last == b".." {
+        return normalize_virtual_path_owned(path).map(Cow::Owned);
+    }
+    Ok(Cow::Borrowed(path))
 }
 
 /// Normalize a virtual path (`Assets/foo/bar.png`) and reject any `..` or root traversal.
 pub fn normalize_virtual_path(path: &str) -> Result<String, VfsError> {
+    normalize_virtual_path_cow(path).map(Cow::into_owned)
+}
+
+fn normalize_virtual_path_owned(path: &str) -> Result<String, VfsError> {
     let cleaned = path.replace('\\', "/");
     if cleaned.starts_with('/') || cleaned.contains([':', '\0']) { return Err(VfsError::InvalidPath(path.to_owned())); }
     let mut parts = Vec::new();
@@ -61,10 +114,32 @@ pub fn normalize_virtual_path(path: &str) -> Result<String, VfsError> {
     Ok(parts.join("/"))
 }
 
+#[cfg(unix)]
+pub(crate) fn unix_o_nofollow() -> Option<i32> {
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
+    { return Some(0x0100); }
+    #[cfg(all(any(target_os = "linux", target_os = "android"), any(target_arch = "aarch64", target_arch = "arm")))]
+    { return Some(0x8000); }
+    #[cfg(all(any(target_os = "linux", target_os = "android"), not(any(target_arch = "aarch64", target_arch = "arm"))))]
+    { return Some(0x20000); }
+    #[allow(unreachable_code)]
+    None
+}
+
+pub(crate) fn is_link(meta: &std::fs::Metadata) -> bool {
+    if meta.is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    { use std::os::windows::fs::MetadataExt; meta.file_attributes() & 0x0400 != 0 }
+    #[cfg(not(windows))]
+    { false }
+}
+
 /// In-memory mount for embedded files and verified browser payloads.
 #[derive(Default)]
 pub struct MemoryMount {
-    files: RwLock<HashMap<String, (Arc<[u8]>, FileStamp)>>,
+    files: RwLock<FxHashMap<String, (Arc<[u8]>, FileStamp)>>,
 }
 
 impl MemoryMount {
@@ -97,31 +172,48 @@ impl MemoryMount {
 
 impl VfsMount for MemoryMount {
     fn read_bytes(&self, rel_path: &str) -> Result<Vec<u8>, VfsError> {
-        self.read_shared_bytes(rel_path).map(|bytes| bytes.to_vec())
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        self.read_bytes_normalized(&norm)
+    }
+
+    fn read_bytes_normalized(&self, norm: &str) -> Result<Vec<u8>, VfsError> {
+        self.read_shared_bytes_normalized(norm).map(|bytes| bytes.to_vec())
     }
 
     fn read_shared_bytes(&self, rel_path: &str) -> Result<Arc<[u8]>, VfsError> {
-        let norm = normalize_virtual_path(rel_path)?;
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        self.read_shared_bytes_normalized(&norm)
+    }
+
+    fn read_shared_bytes_normalized(&self, norm: &str) -> Result<Arc<[u8]>, VfsError> {
         self.files
             .read()
-            .get(&norm)
+            .get(norm)
             .map(|(b, _)| b.clone())
-            .ok_or(VfsError::NotFound(norm))
+            .ok_or_else(|| VfsError::NotFound(norm.to_owned()))
     }
 
     fn exists(&self, rel_path: &str) -> bool {
-        normalize_virtual_path(rel_path)
+        normalize_virtual_path_cow(rel_path)
             .ok()
-            .is_some_and(|n| self.files.read().contains_key(&n))
+            .is_some_and(|n| self.exists_normalized(&n))
+    }
+
+    fn exists_normalized(&self, norm: &str) -> bool {
+        self.files.read().contains_key(norm)
     }
 
     fn stamp(&self, rel_path: &str) -> Result<FileStamp, VfsError> {
-        let norm = normalize_virtual_path(rel_path)?;
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        self.stamp_normalized(&norm)
+    }
+
+    fn stamp_normalized(&self, norm: &str) -> Result<FileStamp, VfsError> {
         self.files
             .read()
-            .get(&norm)
+            .get(norm)
             .map(|(_, s)| *s)
-            .ok_or(VfsError::NotFound(norm))
+            .ok_or_else(|| VfsError::NotFound(norm.to_owned()))
     }
 
     fn list_paths(&self) -> Result<Vec<String>, VfsError> {
@@ -139,14 +231,19 @@ struct VfsMountEntry {
 }
 
 /// Priority-ordered overlay VFS (higher priority mounts shadow lower mounts).
-#[derive(Default)]
 pub struct Vfs {
-    mounts: RwLock<Vec<VfsMountEntry>>,
+    mounts: RwLock<Arc<[VfsMountEntry]>>,
+}
+
+impl Default for Vfs {
+    fn default() -> Self {
+        Self { mounts: RwLock::new(Arc::from([])) }
+    }
 }
 
 impl Clone for Vfs {
     fn clone(&self) -> Self {
-        Self { mounts: RwLock::new(self.mounts.read().clone()) }
+        Self { mounts: RwLock::new(Arc::clone(&self.mounts.read())) }
     }
 }
 
@@ -161,26 +258,35 @@ impl Vfs {
 
     /// Thread-safely appends an unnamed overlay mount ordered by descending priority.
     pub fn mount_shared(&self, priority: i32, mount: Arc<dyn VfsMount>) {
-        let mut mounts = self.mounts.write();
-        mounts.push(VfsMountEntry { id: None, priority, mount });
-        sort_mounts(&mut mounts);
+        let mut guard = self.mounts.write();
+        let mut next = guard.to_vec();
+        next.push(VfsMountEntry { id: None, priority, mount });
+        sort_mounts(&mut next);
+        *guard = Arc::from(next);
     }
 
     /// Thread-safely inserts or atomically replaces a named mount (e.g. a DLC bundle).
     pub fn mount_named(&self, id: impl Into<String>, priority: i32, mount: Arc<dyn VfsMount>) {
         let id = id.into();
-        let mut mounts = self.mounts.write();
-        mounts.retain(|entry| entry.id.as_deref() != Some(id.as_str()));
-        mounts.push(VfsMountEntry { id: Some(id), priority, mount });
-        sort_mounts(&mut mounts);
+        let mut guard = self.mounts.write();
+        let mut next = guard.to_vec();
+        next.retain(|entry| entry.id.as_deref() != Some(id.as_str()));
+        next.push(VfsMountEntry { id: Some(id), priority, mount });
+        sort_mounts(&mut next);
+        *guard = Arc::from(next);
     }
 
     /// Removes all mounts registered under `id`. Returns `true` if at least one was removed.
     pub fn unmount_named(&self, id: &str) -> bool {
-        let mut mounts = self.mounts.write();
-        let before = mounts.len();
-        mounts.retain(|entry| entry.id.as_deref() != Some(id));
-        mounts.len() != before
+        let mut guard = self.mounts.write();
+        let before = guard.len();
+        let mut next = guard.to_vec();
+        next.retain(|entry| entry.id.as_deref() != Some(id));
+        if next.len() == before {
+            return false;
+        }
+        *guard = Arc::from(next);
+        true
     }
 
     /// Returns `(id, priority)` pairs for all named mounts in priority order.
@@ -192,66 +298,68 @@ impl Vfs {
             .collect()
     }
 
-    fn snapshot_mounts(&self) -> Vec<Arc<dyn VfsMount>> {
-        self.mounts.read().iter().map(|entry| Arc::clone(&entry.mount)).collect()
+    fn snapshot_mounts(&self) -> Arc<[VfsMountEntry]> {
+        Arc::clone(&self.mounts.read())
     }
 
     pub fn read_bytes(&self, rel_path: &str) -> Result<Vec<u8>, VfsError> {
-        let norm = normalize_virtual_path(rel_path)?;
-        for mount in self.snapshot_mounts() {
-            match mount.read_bytes(&norm) {
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        for entry in self.snapshot_mounts().iter() {
+            match entry.mount.read_bytes_normalized(&norm) {
                 Ok(bytes) => return Ok(bytes),
                 Err(VfsError::NotFound(_)) => continue,
                 Err(err) => return Err(err),
             }
         }
-        Err(VfsError::NotFound(norm))
+        Err(VfsError::NotFound(norm.into_owned()))
     }
 
     pub fn read_shared_bytes(&self, rel_path: &str) -> Result<Arc<[u8]>, VfsError> {
-        let norm = normalize_virtual_path(rel_path)?;
-        for mount in self.snapshot_mounts() {
-            match mount.read_shared_bytes(&norm) {
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        for entry in self.snapshot_mounts().iter() {
+            match entry.mount.read_shared_bytes_normalized(&norm) {
                 Ok(bytes) => return Ok(bytes),
                 Err(VfsError::NotFound(_)) => continue,
                 Err(err) => return Err(err),
             }
         }
-        Err(VfsError::NotFound(norm))
+        Err(VfsError::NotFound(norm.into_owned()))
     }
 
     /// Enumerate the overlay's visible keys once in sorted order.
     pub fn list_paths(&self) -> Result<Vec<String>, VfsError> {
         let mut paths = BTreeSet::new();
-        for mount in self.snapshot_mounts() {
-            for path in mount.list_paths()? { paths.insert(normalize_virtual_path(&path)?); }
+        for entry in self.snapshot_mounts().iter() {
+            for path in entry.mount.list_paths()? { paths.insert(normalize_virtual_path(&path)?); }
         }
         Ok(paths.into_iter().collect())
     }
 
     pub fn exists(&self, rel_path: &str) -> bool {
-        let Ok(norm) = normalize_virtual_path(rel_path) else {
+        let Ok(norm) = normalize_virtual_path_cow(rel_path) else {
             return false;
         };
-        self.snapshot_mounts().iter().any(|m| m.exists(&norm))
+        self.snapshot_mounts().iter().any(|entry| entry.mount.exists_normalized(&norm))
     }
 
     pub fn stamp(&self, rel_path: &str) -> Result<FileStamp, VfsError> {
-        let norm = normalize_virtual_path(rel_path)?;
-        for mount in self.snapshot_mounts() {
-            match mount.stamp(&norm) {
+        let norm = normalize_virtual_path_cow(rel_path)?;
+        for entry in self.snapshot_mounts().iter() {
+            match entry.mount.stamp_normalized(&norm) {
                 Ok(s) => return Ok(s),
                 Err(VfsError::NotFound(_)) => continue,
                 Err(err) => return Err(err),
             }
         }
-        Err(VfsError::NotFound(norm))
+        Err(VfsError::NotFound(norm.into_owned()))
     }
 
     pub fn resolve_os_path(&self, rel_path: &str) -> Option<PathBuf> {
-        let norm = normalize_virtual_path(rel_path).ok()?;
-        for mount in self.snapshot_mounts() {
-            if mount.exists(&norm) { return mount.resolve_os_path(&norm); }
+        let norm = normalize_virtual_path_cow(rel_path).ok()?;
+        for entry in self.snapshot_mounts().iter() {
+            if entry.mount.exists_normalized(&norm) {
+                return entry.mount.resolve_os_path_normalized(&norm);
+            }
         }
         None
     }

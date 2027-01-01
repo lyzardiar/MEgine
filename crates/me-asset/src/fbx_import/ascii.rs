@@ -4,6 +4,7 @@ use super::{FbxNode, FbxProp};
 use crate::AssetError;
 
 const MAX_DEPTH: usize = 128;
+const MAX_STRING_LEN: usize = 4 * 1024 * 1024;
 
 pub(super) fn parse(text: &str) -> Result<Vec<FbxNode>, AssetError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -167,6 +168,9 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 return Ok(s);
             }
+            if self.pos - start >= MAX_STRING_LEN {
+                return Err(err("ASCII FBX string length limit exceeded"));
+            }
             self.pos += 1;
         }
         Err(err("unterminated string in ASCII FBX"))
@@ -221,8 +225,9 @@ impl<'a> Parser<'a> {
         }
         self.pos += 1;
 
-        let mut floats = Vec::with_capacity(count.min(4096));
-        let mut ints = Vec::new();
+        let cap = count.min(4096);
+        let mut floats: Vec<f64> = Vec::new();
+        let mut ints: Vec<i64> = Vec::with_capacity(cap);
         let mut any_float = false;
         loop {
             if !self.skip_ws_and_comments() {
@@ -238,14 +243,19 @@ impl<'a> Parser<'a> {
                     let num = self.read_number()?;
                     match num {
                         FbxProp::F64(v) => {
-                            any_float = true;
+                            if !any_float {
+                                any_float = true;
+                                floats.reserve(ints.len().max(cap));
+                                floats.extend(ints.drain(..).map(|i| i as f64));
+                            }
                             floats.push(v);
                         }
                         FbxProp::I64(v) => {
-                            if !any_float {
+                            if any_float {
+                                floats.push(v as f64);
+                            } else {
                                 ints.push(v);
                             }
-                            floats.push(v as f64);
                         }
                         _ => return Err(err("non-numeric entry in ASCII FBX array")),
                     }

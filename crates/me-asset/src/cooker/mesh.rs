@@ -7,7 +7,7 @@ use bytemuck::Zeroable;
 use std::path::Path;
 
 #[cfg(feature = "gltf-import")]
-pub(crate) use tangents::compute_uv_tangents;
+pub(crate) use tangents::{compute_smooth_normals, compute_uv_tangents, compute_uv_tangents_vertices};
 #[cfg(feature = "gltf-import")]
 mod tangents;
 
@@ -332,6 +332,36 @@ pub fn cook_gltf_mesh_with_compression(
         level => mesh_compress::encode_quantized_parts(&cooked, level)?,
     };
     cache.write_mcook(*key, &hdr_bytes, &payload)?;
+    Ok(cooked)
+}
+
+/// Cook already-read glTF/GLB/OBJ/FBX bytes into the disk cache without re-reading the source file.
+#[cfg(feature = "gltf-import")]
+pub fn cook_gltf_mesh_bytes_at(
+    cache: &CookCache,
+    key: CookKey,
+    gltf_path: &Path,
+    raw_bytes: &[u8],
+    compression: MeshCompression,
+) -> Result<CookedMesh, AssetError> {
+    if cache.contains(key) {
+        return load_cooked_mesh(&cache.path_for(key));
+    }
+    let cooked = if is_obj_path(gltf_path) {
+        crate::obj_import::cook_obj_bytes(raw_bytes, gltf_path.parent()).map(|m| m.mesh)?
+    } else if is_fbx_path(gltf_path) {
+        crate::fbx_import::cook_fbx_bytes(raw_bytes).map(|m| m.mesh)?
+    } else {
+        crate::gltf_skin::cook_gltf_mesh_bytes_at(raw_bytes, gltf_path.parent())?
+    };
+    let (hdr_bytes, payload) = match compression {
+        MeshCompression::Off => {
+            let (h, p) = encode_parts(&cooked)?;
+            (h.into_vec(), p)
+        }
+        level => mesh_compress::encode_quantized_parts(&cooked, level)?,
+    };
+    cache.write_mcook(key, &hdr_bytes, &payload)?;
     Ok(cooked)
 }
 

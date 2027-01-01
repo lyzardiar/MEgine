@@ -22,6 +22,7 @@ impl CookCache {
         Some(Self { root, max_bytes: 0 })
     }
 
+    #[allow(dead_code)]
     pub(super) fn root(&self) -> &Path { &self.root }
 
     pub fn path_for(&self, key: CookKey) -> PathBuf {

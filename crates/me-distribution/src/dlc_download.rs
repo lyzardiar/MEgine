@@ -110,6 +110,8 @@ pub fn download_bundle_resumable(
     let remaining_limit = (entry.size_bytes - effective_resume).saturating_add(1);
     let mut reader = response.into_body().into_with_config().limit(remaining_limit).reader();
     let mut buf = [0u8; 32 * 1024];
+    const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
+    let mut last_reported: Option<u64> = None;
 
     loop {
         check_cancelled(cancel)?;
@@ -131,12 +133,18 @@ pub fn download_bundle_resumable(
         }
         file.write_all(&buf[..n])?;
         downloaded = next;
-        on_progress(DlcDownloadProgress {
-            bundle_id: entry.id.clone(),
-            downloaded_bytes: downloaded,
-            total_bytes: entry.size_bytes,
-            resumed_from_bytes: effective_resume,
-        });
+        let should_report = last_reported.is_none()
+            || downloaded == entry.size_bytes
+            || downloaded.saturating_sub(last_reported.unwrap_or(0)) >= PROGRESS_STEP_BYTES;
+        if should_report {
+            last_reported = Some(downloaded);
+            on_progress(DlcDownloadProgress {
+                bundle_id: entry.id.clone(),
+                downloaded_bytes: downloaded,
+                total_bytes: entry.size_bytes,
+                resumed_from_bytes: effective_resume,
+            });
+        }
     }
 
     file.flush()?;
@@ -245,6 +253,11 @@ fn open_part_file_no_follow(part_path: &Path, truncate: bool) -> Result<File, Dl
         use std::os::windows::fs::OpenOptionsExt;
         opts.custom_flags(0x0020_0000);
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Some(flag) = unix_o_nofollow() { opts.custom_flags(flag); }
+    }
     let file = opts.open(part_path)?;
     let meta = file.metadata()?;
     if is_link(&meta) || !meta.is_file() {
@@ -254,6 +267,18 @@ fn open_part_file_no_follow(part_path: &Path, truncate: bool) -> Result<File, Dl
         )));
     }
     Ok(file)
+}
+
+#[cfg(unix)]
+fn unix_o_nofollow() -> Option<i32> {
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
+    { return Some(0x0100); }
+    #[cfg(all(any(target_os = "linux", target_os = "android"), any(target_arch = "aarch64", target_arch = "arm")))]
+    { return Some(0x8000); }
+    #[cfg(all(any(target_os = "linux", target_os = "android"), not(any(target_arch = "aarch64", target_arch = "arm"))))]
+    { return Some(0x20000); }
+    #[allow(unreachable_code)]
+    None
 }
 
 fn prepare_part_file(part_path: &Path, expected_size: u64) -> Result<u64, DlcError> {
