@@ -2,6 +2,10 @@
 //! The catalogue is untrusted. Only a verified manifest can produce an installation plan.
 
 mod catalog;
+pub mod dlc;
+pub mod dlc_download;
+#[cfg(test)]
+mod dlc_tests;
 mod manifest;
 mod proxy;
 mod signature;

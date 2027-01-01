@@ -16,6 +16,7 @@ pub mod text_input;
 pub mod vfs;
 #[cfg(target_os = "android")]
 pub mod vfs_android;
+pub mod vfs_pak;
 pub mod window;
 
 pub use gamepad::{AxisDirection, DirectionRepeatState, GamepadAxis, GamepadButton, GamepadButtonSet, GamepadId, GamepadState, NativeGamepads, NavDirection, NavMove, NavMoveSet, StickCardinalState};
@@ -23,4 +24,5 @@ pub use input::{ImeState, InputState, KeyCode, Modifiers, MouseButton};
 pub use vfs::{FileStamp, MemoryMount, Vfs, VfsError, VfsMount};
 #[cfg(not(target_arch = "wasm32"))]
 pub use vfs::OsDirectoryMount;
+pub use vfs_pak::{MEPAK_MAGIC, PakArchiveMount, PakError, write_pak_bytes, write_pak_file};
 pub use window::{PlatformEvent, WindowConfig, WindowId};

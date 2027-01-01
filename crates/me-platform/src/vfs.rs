@@ -10,6 +10,7 @@ use std::sync::Arc;
 mod os;
 #[cfg(not(target_arch = "wasm32"))]
 pub use os::OsDirectoryMount;
+pub use crate::vfs_pak::{MEPAK_MAGIC, PakArchiveMount, PakError, write_pak_bytes, write_pak_file};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FileStamp {
@@ -130,10 +131,23 @@ impl VfsMount for MemoryMount {
     }
 }
 
+#[derive(Clone)]
+struct VfsMountEntry {
+    id: Option<String>,
+    priority: i32,
+    mount: Arc<dyn VfsMount>,
+}
+
 /// Priority-ordered overlay VFS (higher priority mounts shadow lower mounts).
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct Vfs {
-    mounts: Vec<(i32, Arc<dyn VfsMount>)>,
+    mounts: RwLock<Vec<VfsMountEntry>>,
+}
+
+impl Clone for Vfs {
+    fn clone(&self) -> Self {
+        Self { mounts: RwLock::new(self.mounts.read().clone()) }
+    }
 }
 
 impl Vfs {
@@ -142,13 +156,49 @@ impl Vfs {
     }
 
     pub fn mount(&mut self, priority: i32, mount: Arc<dyn VfsMount>) {
-        self.mounts.push((priority, mount));
-        self.mounts.sort_by_key(|a| std::cmp::Reverse(a.0));
+        self.mount_shared(priority, mount);
+    }
+
+    /// Thread-safely appends an unnamed overlay mount ordered by descending priority.
+    pub fn mount_shared(&self, priority: i32, mount: Arc<dyn VfsMount>) {
+        let mut mounts = self.mounts.write();
+        mounts.push(VfsMountEntry { id: None, priority, mount });
+        sort_mounts(&mut mounts);
+    }
+
+    /// Thread-safely inserts or atomically replaces a named mount (e.g. a DLC bundle).
+    pub fn mount_named(&self, id: impl Into<String>, priority: i32, mount: Arc<dyn VfsMount>) {
+        let id = id.into();
+        let mut mounts = self.mounts.write();
+        mounts.retain(|entry| entry.id.as_deref() != Some(id.as_str()));
+        mounts.push(VfsMountEntry { id: Some(id), priority, mount });
+        sort_mounts(&mut mounts);
+    }
+
+    /// Removes all mounts registered under `id`. Returns `true` if at least one was removed.
+    pub fn unmount_named(&self, id: &str) -> bool {
+        let mut mounts = self.mounts.write();
+        let before = mounts.len();
+        mounts.retain(|entry| entry.id.as_deref() != Some(id));
+        mounts.len() != before
+    }
+
+    /// Returns `(id, priority)` pairs for all named mounts in priority order.
+    pub fn mounted_ids(&self) -> Vec<(String, i32)> {
+        self.mounts
+            .read()
+            .iter()
+            .filter_map(|entry| entry.id.as_ref().map(|id| (id.clone(), entry.priority)))
+            .collect()
+    }
+
+    fn snapshot_mounts(&self) -> Vec<Arc<dyn VfsMount>> {
+        self.mounts.read().iter().map(|entry| Arc::clone(&entry.mount)).collect()
     }
 
     pub fn read_bytes(&self, rel_path: &str) -> Result<Vec<u8>, VfsError> {
         let norm = normalize_virtual_path(rel_path)?;
-        for (_, mount) in &self.mounts {
+        for mount in self.snapshot_mounts() {
             match mount.read_bytes(&norm) {
                 Ok(bytes) => return Ok(bytes),
                 Err(VfsError::NotFound(_)) => continue,
@@ -160,7 +210,7 @@ impl Vfs {
 
     pub fn read_shared_bytes(&self, rel_path: &str) -> Result<Arc<[u8]>, VfsError> {
         let norm = normalize_virtual_path(rel_path)?;
-        for (_, mount) in &self.mounts {
+        for mount in self.snapshot_mounts() {
             match mount.read_shared_bytes(&norm) {
                 Ok(bytes) => return Ok(bytes),
                 Err(VfsError::NotFound(_)) => continue,
@@ -173,7 +223,7 @@ impl Vfs {
     /// Enumerate the overlay's visible keys once in sorted order.
     pub fn list_paths(&self) -> Result<Vec<String>, VfsError> {
         let mut paths = BTreeSet::new();
-        for (_, mount) in &self.mounts {
+        for mount in self.snapshot_mounts() {
             for path in mount.list_paths()? { paths.insert(normalize_virtual_path(&path)?); }
         }
         Ok(paths.into_iter().collect())
@@ -183,12 +233,12 @@ impl Vfs {
         let Ok(norm) = normalize_virtual_path(rel_path) else {
             return false;
         };
-        self.mounts.iter().any(|(_, m)| m.exists(&norm))
+        self.snapshot_mounts().iter().any(|m| m.exists(&norm))
     }
 
     pub fn stamp(&self, rel_path: &str) -> Result<FileStamp, VfsError> {
         let norm = normalize_virtual_path(rel_path)?;
-        for (_, mount) in &self.mounts {
+        for mount in self.snapshot_mounts() {
             match mount.stamp(&norm) {
                 Ok(s) => return Ok(s),
                 Err(VfsError::NotFound(_)) => continue,
@@ -200,11 +250,19 @@ impl Vfs {
 
     pub fn resolve_os_path(&self, rel_path: &str) -> Option<PathBuf> {
         let norm = normalize_virtual_path(rel_path).ok()?;
-        for (_, mount) in &self.mounts {
+        for mount in self.snapshot_mounts() {
             if mount.exists(&norm) { return mount.resolve_os_path(&norm); }
         }
         None
     }
+}
+
+fn sort_mounts(mounts: &mut [VfsMountEntry]) {
+    mounts.sort_by(|a, b| {
+        std::cmp::Reverse(a.priority)
+            .cmp(&std::cmp::Reverse(b.priority))
+            .then_with(|| a.id.as_deref().unwrap_or("").cmp(b.id.as_deref().unwrap_or("")))
+    });
 }
 
 #[cfg(test)]
@@ -250,5 +308,19 @@ mod tests {
         for invalid in ["C:relative", "http://host/file", "/asset", "a/../bad", "nul\0key"] {
             assert!(matches!(vfs.read_bytes(invalid), Err(VfsError::InvalidPath(_))));
         }
+    }
+
+    #[test]
+    fn mount_named_uses_deterministic_tie_breaking_by_id() {
+        let vfs = Vfs::new();
+        let b = Arc::new(MemoryMount::new());
+        b.insert("shared.txt", b"b".to_vec()).unwrap();
+        let a = Arc::new(MemoryMount::new());
+        a.insert("shared.txt", b"a".to_vec()).unwrap();
+
+        vfs.mount_named("pack.b", 10, b);
+        vfs.mount_named("pack.a", 10, a);
+        assert_eq!(vfs.mounted_ids(), vec![("pack.a".to_owned(), 10), ("pack.b".to_owned(), 10)]);
+        assert_eq!(vfs.read_bytes("shared.txt").unwrap(), b"a");
     }
 }

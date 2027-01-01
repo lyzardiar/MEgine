@@ -12,6 +12,7 @@ ron-format = ["dep:ron"]
 winit = ["dep:winit"]
 
 [dependencies]
+blake3.workspace = true
 me-base.workspace = true
 winit = { workspace = true, optional = true }
 parking_lot.workspace = true
