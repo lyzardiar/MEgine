@@ -14,7 +14,7 @@ use me_base::CookedVertex;
 use me_gpu::resources::SKIN_VERTEX_STRIDE;
 use me_gpu::{wgpu, GpuDevice};
 
-pub(crate) const MAX_LIGHTS: usize = 256;
+pub(crate) const MAX_LIGHTS: usize = 1024;
 pub(crate) const MAX_DRAWS: usize = 16_384;
 pub(crate) const MAX_LOCAL_SHADOWS: usize = 8;
 pub(crate) const LOCAL_SHADOW_FACES: usize = 6;
@@ -79,6 +79,16 @@ pub(crate) struct FrameGlobals {
     pub(crate) sky_ground: [f32; 4],  // r, g, b, sky_exposure
     pub(crate) wind_params: [f32; 4], // dir_x, dir_z, speed, gust_strength
     pub(crate) wind_extra: [f32; 4],  // turbulence, 0, 0, 0
+    pub(crate) cluster_params_0: [f32; 4], // inv_screen_w, inv_screen_h, log_z_scale, log_z_bias
+    pub(crate) cluster_params_1: [u32; 4], // grid_x, grid_y, grid_z, enabled(0/1)
+    pub(crate) unjittered_view_proj: [[f32; 4]; 4],
+    pub(crate) taa_jitter_params: [f32; 4], // curr_jx, curr_jy, prev_jx, prev_jy
+    pub(crate) taa_params: [f32; 4],        // history_weight, sharpen_strength, enabled, history_valid
+    pub(crate) ssr_params_0: [f32; 4],      // enabled, intensity, max_distance, max_roughness
+    pub(crate) ssr_params_1: [f32; 4],      // thickness, max_steps, internal_w, internal_h
+    pub(crate) vol_fog_params_0: [f32; 4],  // enabled, density, anisotropy, height_falloff
+    pub(crate) vol_fog_params_1: [f32; 4],  // base_height, max_distance, step_count, shadow_strength
+    pub(crate) vol_fog_scatter: [f32; 4],   // scatter_rgb, ambient_intensity
 }
 
 const _: () = {
@@ -100,7 +110,17 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameGlobals, sky_ground) == 4128);
     assert!(std::mem::offset_of!(FrameGlobals, wind_params) == 4144);
     assert!(std::mem::offset_of!(FrameGlobals, wind_extra) == 4160);
-    assert!(std::mem::size_of::<FrameGlobals>() == 4176);
+    assert!(std::mem::offset_of!(FrameGlobals, cluster_params_0) == 4176);
+    assert!(std::mem::offset_of!(FrameGlobals, cluster_params_1) == 4192);
+    assert!(std::mem::offset_of!(FrameGlobals, unjittered_view_proj) == 4208);
+    assert!(std::mem::offset_of!(FrameGlobals, taa_jitter_params) == 4272);
+    assert!(std::mem::offset_of!(FrameGlobals, taa_params) == 4288);
+    assert!(std::mem::offset_of!(FrameGlobals, ssr_params_0) == 4304);
+    assert!(std::mem::offset_of!(FrameGlobals, ssr_params_1) == 4320);
+    assert!(std::mem::offset_of!(FrameGlobals, vol_fog_params_0) == 4336);
+    assert!(std::mem::offset_of!(FrameGlobals, vol_fog_params_1) == 4352);
+    assert!(std::mem::offset_of!(FrameGlobals, vol_fog_scatter) == 4368);
+    assert!(std::mem::size_of::<FrameGlobals>() == 4384);
     assert!(std::mem::size_of::<FrameGlobals>() % 16 == 0);
 };
 
@@ -129,18 +149,25 @@ pub(crate) struct GpuDrawObject {
     pub(crate) skin_info: [u32; 4], // w = scene layer bit, read only by the forward fragment shader
     pub(crate) lod_fade: [f32; 4],  // x = cross-fade factor (0=solid, >0=outgoing keep, <0=incoming complement)
     pub(crate) wind_sway: [f32; 4], // x=bend_amp, y=flutter_amp, z=height_pivot_y, w=phase_offset
+    pub(crate) clearcoat_aniso: [f32; 4],   // x=clearcoat, y=clearcoat_roughness, z=anisotropy, w=anisotropy_rotation
+    pub(crate) subsurface_color: [f32; 4],  // rgb=linear subsurface tint, w=subsurface_strength
+    pub(crate) subsurface_params: [f32; 4], // x=wrap, y=thickness, z=clearcoat_normal_tex_layer, w=reserved
 }
 const _: () = {
     assert!(std::mem::size_of::<CookedVertex>() == 48);
-    assert!(std::mem::size_of::<GpuDrawObject>() == 208);
+    assert!(std::mem::size_of::<GpuDrawObject>() == 256);
     assert!(std::mem::offset_of!(GpuDrawObject, skin_info) == 160);
     assert!(std::mem::offset_of!(GpuDrawObject, lod_fade) == 176);
     assert!(std::mem::offset_of!(GpuDrawObject, wind_sway) == 192);
+    assert!(std::mem::offset_of!(GpuDrawObject, clearcoat_aniso) == 208);
+    assert!(std::mem::offset_of!(GpuDrawObject, subsurface_color) == 224);
+    assert!(std::mem::offset_of!(GpuDrawObject, subsurface_params) == 240);
 };
 
 const SHADOW_CORE_WGSL: &str = include_str!("shaders/shadow.wgsl");
 const SKIN_PALETTE_WGSL: &str = include_str!("shaders/skin_palette.wgsl");
 const PBR_FORWARD_CORE_WGSL: &str = include_str!("shaders/pbr_forward.wgsl");
+const PBR_ADVANCED_BRDF_WGSL: &str = include_str!("shaders/pbr_advanced_brdf.wgsl");
 const PBR_REFLECTION_PROBES_WGSL: &str = include_str!("shaders/pbr_reflection_probes.wgsl");
 const PBR_ALPHA_COVERAGE_WGSL: &str = include_str!("shaders/pbr_alpha_coverage.wgsl");
 const PBR_DECAL_RECEIVERS_WGSL: &str = include_str!("shaders/pbr_decal_receivers.wgsl");
@@ -159,7 +186,7 @@ fn shadow_wgsl() -> String {
     wgsl
 }
 
-fn pbr_forward_wgsl(backend: wgpu::Backend) -> String {
+pub(crate) fn pbr_forward_wgsl(backend: wgpu::Backend) -> String {
     compose_forward(backend, "fn me_surface_graph(uv: vec2<f32>, obj: GpuDrawObject, normal_dot_view: f32) -> SurfaceChannels { return tint_channels(vec3<f32>(1.0)); }")
 }
 
@@ -185,7 +212,7 @@ fn compose_forward(backend: wgpu::Backend, surface: &str) -> String {
     };
     let receivers = if backend == wgpu::Backend::Gl { "" } else { PBR_DECAL_RECEIVERS_WGSL };
     let wboit = if backend == wgpu::Backend::Gl { "" } else { PBR_WBOIT_WGSL };
-    [PBR_FORWARD_CORE_WGSL, PBR_REFLECTION_PROBES_WGSL, SKIN_PALETTE_WGSL, tail, surface, PBR_ALPHA_COVERAGE_WGSL, receivers, wboit].join("\n")
+    [PBR_FORWARD_CORE_WGSL, PBR_ADVANCED_BRDF_WGSL, PBR_REFLECTION_PROBES_WGSL, SKIN_PALETTE_WGSL, tail, surface, PBR_ALPHA_COVERAGE_WGSL, receivers, wboit].join("\n")
 }
 
 #[cfg(test)]
@@ -494,6 +521,9 @@ pub(crate) struct SharedPipelines {
     depth_resolve: std::sync::OnceLock<DepthResolve>,
     dof_pipelines: std::sync::OnceLock<crate::passes::DofPipelines>,
     motion_blur_pipelines: std::sync::OnceLock<crate::passes::MotionBlurPipelines>,
+    taa_pipelines: std::sync::OnceLock<crate::passes::TaaPipelines>,
+    ssr_pipelines: std::sync::OnceLock<crate::passes::SsrPipelines>,
+    volumetric_fog_pipelines: std::sync::OnceLock<crate::passes::VolumetricFogPipelines>,
     decal_pipelines: [std::sync::OnceLock<crate::passes::DecalPipelines>; 2],
     water_pipelines: std::sync::OnceLock<crate::passes::WaterPipelines>,
     wboit_pipelines: std::sync::OnceLock<crate::passes::WboitPipelines>,
@@ -520,6 +550,7 @@ pub(crate) struct SharedPipelines {
     pub(crate) globals_buf: wgpu::Buffer,
     pub(crate) objects_buf: wgpu::Buffer,
     pub(crate) lights_buf: wgpu::Buffer,
+    pub(crate) clustered_lights: crate::clustered_lights::ClusteredLightBuffers,
     pub(crate) dir_shadow_vp_bufs: [wgpu::Buffer; MAX_CSM_CASCADES],
     pub(crate) local_shadow_vp_bufs: [[wgpu::Buffer; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS],
     pub(crate) _local_shadow_tex: wgpu::Texture,
@@ -598,6 +629,18 @@ impl SharedPipelines {
 
     pub(crate) fn motion_blur(&self, gpu: &GpuDevice) -> &crate::passes::MotionBlurPipelines {
         self.motion_blur_pipelines.get_or_init(|| crate::passes::MotionBlurPipelines::new(gpu))
+    }
+
+    pub(crate) fn taa(&self, gpu: &GpuDevice) -> &crate::passes::TaaPipelines {
+        self.taa_pipelines.get_or_init(|| crate::passes::TaaPipelines::new(gpu))
+    }
+
+    pub(crate) fn ssr(&self, gpu: &GpuDevice) -> &crate::passes::SsrPipelines {
+        self.ssr_pipelines.get_or_init(|| crate::passes::SsrPipelines::new(gpu))
+    }
+
+    pub(crate) fn volumetric_fog(&self, gpu: &GpuDevice) -> &crate::passes::VolumetricFogPipelines {
+        self.volumetric_fog_pipelines.get_or_init(|| crate::passes::VolumetricFogPipelines::new(gpu))
     }
 
     pub(crate) fn decals(&self, gpu: &GpuDevice, msaa: bool) -> &crate::passes::DecalPipelines {
@@ -725,6 +768,7 @@ impl SharedPipelines {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let clustered_lights = crate::clustered_lights::ClusteredLightBuffers::new(gpu);
         let make_vp_buf = |label: &str| {
             gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -875,6 +919,9 @@ impl SharedPipelines {
             depth_resolve: std::sync::OnceLock::new(),
             dof_pipelines: std::sync::OnceLock::new(),
             motion_blur_pipelines: std::sync::OnceLock::new(),
+            taa_pipelines: std::sync::OnceLock::new(),
+            ssr_pipelines: std::sync::OnceLock::new(),
+            volumetric_fog_pipelines: std::sync::OnceLock::new(),
             decal_pipelines: Default::default(),
             water_pipelines: std::sync::OnceLock::new(),
             wboit_pipelines: std::sync::OnceLock::new(),
@@ -882,7 +929,7 @@ impl SharedPipelines {
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, post_pl, post_shader,
             shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,
             shadow_sampler, linear_sampler, ssao_sampler, env_sampler,
-            globals_buf, objects_buf, lights_buf,
+            globals_buf, objects_buf, lights_buf, clustered_lights,
             dir_shadow_vp_bufs, local_shadow_vp_bufs,
             _local_shadow_tex: local_shadow_tex,
             local_shadow_array_view, local_shadow_layer_views,

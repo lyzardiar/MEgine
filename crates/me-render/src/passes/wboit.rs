@@ -112,6 +112,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for WboitPassNode {
             &self.pipelines.env_sampler,
             &self.pipelines.local_shadow_array_view,
             &self.skin_palette,
+            &self.pipelines.clustered_lights.grid_buf,
+            &self.pipelines.clustered_lights.indices_buf,
         );
 
         let accum_desc = wgpu::RenderPassDescriptor {

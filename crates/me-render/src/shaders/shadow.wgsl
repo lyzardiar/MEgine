@@ -14,6 +14,9 @@ struct GpuDrawObject {
     skin_info: vec4<u32>,
     lod_fade: vec4<f32>,
     wind_sway: vec4<f32>, // x=bend_amp, y=flutter_amp, z=height_pivot_y, w=phase_offset
+    clearcoat_aniso: vec4<f32>,
+    subsurface_color: vec4<f32>,
+    subsurface_params: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> shadow_u: ShadowPassUniform;

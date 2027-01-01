@@ -38,6 +38,7 @@ mod urp;
 mod surface_preview;
 mod dynamic_occlusion;
 mod hiz_cull;
+mod taa_state;
 pub use hiz_cull::{OcclusionBackend, OcclusionFrameStats};
 mod visibility;
 pub(crate) mod shadow_cache;
@@ -147,6 +148,7 @@ pub struct SceneRenderer {
     pub(crate) bloom_pyramid: Option<BloomMipPyramid>,
     idle_bloom_pyramid: Option<BloomMipPyramid>,
     prev_cameras: Vec<PrevCameraState>,
+    taa_history: taa_state::TaaHistoryCache,
     reuse_viewport_attachments: bool,
     custom_passes: crate::CustomRenderPassRegistry,
     #[cfg(feature = "assets")]
@@ -177,6 +179,7 @@ impl SceneRenderer {
     /// Clear cached previous camera matrices so motion blur resets on the next frame.
     pub fn reset_motion_history(&mut self) {
         self.prev_cameras.clear();
+        self.taa_history.clear();
     }
 
     /// Drop surface-size attachments while retaining pipelines and uploaded assets.
@@ -188,6 +191,7 @@ impl SceneRenderer {
         self.bloom_pyramid = None;
         self.idle_bloom_pyramid = None;
         self.prev_cameras.clear();
+        self.taa_history.clear();
         self.realtime_probes.release_gpu();
         self.frame_2d.release_frame_targets();
     }
@@ -331,6 +335,7 @@ impl SceneRenderer {
             bloom_pyramid: None,
             idle_bloom_pyramid: None,
             prev_cameras: Vec::new(),
+            taa_history: taa_state::TaaHistoryCache::default(),
             reuse_viewport_attachments: false,
             custom_passes: crate::CustomRenderPassRegistry::new(),
             #[cfg(feature = "assets")]

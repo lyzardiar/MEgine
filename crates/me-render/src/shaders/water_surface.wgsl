@@ -47,6 +47,16 @@ struct FrameGlobals {
     sky_ground: vec4<f32>,
     wind_params: vec4<f32>,
     wind_extra: vec4<f32>,
+    cluster_params_0: vec4<f32>,
+    cluster_params_1: vec4<u32>,
+    unjittered_view_proj: mat4x4<f32>,
+    taa_jitter_params: vec4<f32>,
+    taa_params: vec4<f32>,
+    ssr_params_0: vec4<f32>,
+    ssr_params_1: vec4<f32>,
+    vol_fog_params_0: vec4<f32>,
+    vol_fog_params_1: vec4<f32>,
+    vol_fog_scatter: vec4<f32>,
 };
 
 struct WaterUniform {

@@ -40,6 +40,8 @@ struct ForwardBgKey {
     env_sampler: wgpu::Sampler,
     local_shadow_array_view: wgpu::TextureView,
     skin_palette: wgpu::Buffer,
+    cluster_grid_buf: wgpu::Buffer,
+    cluster_indices_buf: wgpu::Buffer,
 }
 
 struct SsaoBgKey {
@@ -196,6 +198,8 @@ impl PbrBindGroupCache {
         env_sampler: &wgpu::Sampler,
         local_shadow_array_view: &wgpu::TextureView,
         skin_palette: &wgpu::Buffer,
+        cluster_grid_buf: &wgpu::Buffer,
+        cluster_indices_buf: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         let matches = |k: &ForwardBgKey| {
             &k.globals_buf == globals_buf
@@ -213,6 +217,8 @@ impl PbrBindGroupCache {
                 && &k.env_sampler == env_sampler
                 && &k.local_shadow_array_view == local_shadow_array_view
                 && &k.skin_palette == skin_palette
+                && &k.cluster_grid_buf == cluster_grid_buf
+                && &k.cluster_indices_buf == cluster_indices_buf
         };
         if let Some(hit) = lru_hit(&mut cache.lock().unwrap().forward, matches) {
             return hit;
@@ -236,6 +242,8 @@ impl PbrBindGroupCache {
                 wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(local_shadow_array_view) },
                 wgpu::BindGroupEntry { binding: 13, resource: skin_palette.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(reflection_probe) },
+                wgpu::BindGroupEntry { binding: 15, resource: cluster_grid_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 16, resource: cluster_indices_buf.as_entire_binding() },
             ],
         });
         let key = ForwardBgKey {
@@ -254,6 +262,8 @@ impl PbrBindGroupCache {
             env_sampler: env_sampler.clone(),
             local_shadow_array_view: local_shadow_array_view.clone(),
             skin_palette: skin_palette.clone(),
+            cluster_grid_buf: cluster_grid_buf.clone(),
+            cluster_indices_buf: cluster_indices_buf.clone(),
         };
         lru_store(&mut cache.lock().unwrap().forward, MAX_FORWARD_BG_CACHE, matches, key, bg)
     }

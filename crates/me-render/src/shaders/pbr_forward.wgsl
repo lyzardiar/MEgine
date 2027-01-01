@@ -44,6 +44,16 @@ struct FrameGlobals {
     sky_ground: vec4<f32>,
     wind_params: vec4<f32>,
     wind_extra: vec4<f32>,
+    cluster_params_0: vec4<f32>,
+    cluster_params_1: vec4<u32>,
+    unjittered_view_proj: mat4x4<f32>,
+    taa_jitter_params: vec4<f32>,
+    taa_params: vec4<f32>,
+    ssr_params_0: vec4<f32>,
+    ssr_params_1: vec4<f32>,
+    vol_fog_params_0: vec4<f32>,
+    vol_fog_params_1: vec4<f32>,
+    vol_fog_scatter: vec4<f32>,
 };
 struct GpuLocalLight {
     pos_range: vec4<f32>,
@@ -63,6 +73,9 @@ struct GpuDrawObject {
     skin_info: vec4<u32>,
     lod_fade: vec4<f32>,  // x=cross-fade factor (0=solid, >0=outgoing keep, <0=incoming complement)
     wind_sway: vec4<f32>, // x=bend_amp, y=flutter_amp, z=height_pivot_y, w=phase_offset
+    clearcoat_aniso: vec4<f32>,   // x=clearcoat, y=clearcoat_roughness, z=anisotropy, w=anisotropy_rotation
+    subsurface_color: vec4<f32>,  // rgb=linear subsurface tint, w=subsurface_strength
+    subsurface_params: vec4<f32>, // x=wrap, y=thickness, z=clearcoat_normal_tex_layer, w=reserved
 };
 
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
@@ -80,6 +93,8 @@ struct GpuDrawObject {
 @group(0) @binding(12) var local_shadow_array: texture_depth_2d_array;
 @group(0) @binding(13) var<storage, read> skin_matrices: array<mat4x4<f32>>;
 @group(0) @binding(14) var reflection_probe_tex: texture_2d<f32>;
+@group(0) @binding(15) var<storage, read> cluster_grid: array<vec2<u32>>;
+@group(0) @binding(16) var<storage, read> cluster_indices: array<u32>;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -655,10 +670,14 @@ struct SurfaceChannels {
     normal: vec3<f32>,
     emission: vec3<f32>,
     occlusion: f32,
+    clearcoat: f32,
+    clearcoat_roughness: f32,
+    anisotropy: f32,
+    subsurface: f32,
 };
 
 fn tint_channels(color: vec3<f32>) -> SurfaceChannels {
-    return SurfaceChannels(color, false, -1.0, -1.0, vec3<f32>(-1.0), vec3<f32>(-1.0), -1.0);
+    return SurfaceChannels(color, false, -1.0, -1.0, vec3<f32>(-1.0), vec3<f32>(-1.0), -1.0, -1.0, -1.0, -2.0, -1.0);
 }
 
 // Compute gradients before alpha clipping so every path uses the original fragment quad.
@@ -778,13 +797,41 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let energy_comp = vec3<f32>(1.0) + f0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
 
     let is_foliage = !opaque_msaa && obj.tex_extra.z > 0.001 && obj.tex_extra.w > 0.5 && metallic < 0.15;
+    let clearcoat = clamp(select(obj.clearcoat_aniso.x, graph.clearcoat, graph.clearcoat >= 0.0), 0.0, 1.0);
+    let clearcoat_roughness = clamp(select(obj.clearcoat_aniso.y, graph.clearcoat_roughness, graph.clearcoat_roughness >= 0.0), 0.045, 1.0);
+    let anisotropy = clamp(select(obj.clearcoat_aniso.z, graph.anisotropy, graph.anisotropy >= -1.0), -1.0, 1.0);
+    let anisotropy_rotation = obj.clearcoat_aniso.w;
+    let subsurface_strength = clamp(select(obj.subsurface_color.w, graph.subsurface, graph.subsurface >= 0.0), 0.0, 1.0);
+    let subsurface_color = obj.subsurface_color.rgb;
+    let subsurface_wrap = clamp(obj.subsurface_params.x, 0.0, 1.0);
+    let subsurface_thickness = max(obj.subsurface_params.y, 0.05);
+    let cc_normal_layer = i32(obj.subsurface_params.z + 0.5);
+    let use_aniso = abs(anisotropy) > 0.001;
+    let use_clearcoat = clearcoat > 0.001;
+    let use_sss = subsurface_strength > 0.001;
+    var aniso_frame = AnisoFrame(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), roughness * roughness, roughness * roughness);
+    if (use_aniso) {
+        aniso_frame = build_aniso_frame(n, in.world_tangent, roughness, anisotropy, anisotropy_rotation);
+    }
+    var cc_n = ng;
+    if (use_clearcoat && cc_normal_layer > 0) {
+        let t_raw = in.world_tangent.xyz - ng * dot(in.world_tangent.xyz, ng);
+        let t_len = length(t_raw);
+        if (t_len > 1e-4) {
+            let cc_enc = textureSampleGrad(normal_array, mat_sampler, in.uv, cc_normal_layer, surface.duv_dx, surface.duv_dy).xyz;
+            let cc_raw = cc_enc * 2.0 - vec3<f32>(1.0);
+            let t = t_raw / t_len;
+            let b = cross(ng, t) * select(1.0, in.world_tangent.w, abs(in.world_tangent.w) > 0.5);
+            cc_n = normalize(t * cc_raw.x + b * cc_raw.y + ng * max(cc_raw.z, 0.05));
+        }
+    }
     let receiver_layer = obj.skin_info.w;
     let sun_applies = (globals.light_layer_masks.x & receiver_layer) != 0u;
     let sun_intensity = select(0.0, globals.dir_light_color.w, sun_applies);
     let l_dir = normalize(-globals.dir_light_dir.xyz);
     // Back-facing GGX and Standard contribute zero. Keep grazing and invalid inputs on the shadow path.
     let sun_ndl = dot(n, l_dir);
-    let skip_sun_shadow = !is_foliage && model_id != 1u && sun_ndl >= -1.00001 && sun_ndl < -1e-5
+    let skip_sun_shadow = !is_foliage && !use_sss && !use_clearcoat && model_id != 1u && sun_ndl >= -1.00001 && sun_ndl < -1e-5
         && abs(globals.directional_shadow.x) <= 1.0;
     var shadow = 1.0;
     if (sun_applies && obj.flags.x > 0.5 && globals.dir_light_dir.w > 0.5 && !skip_sun_shadow) {
@@ -808,7 +855,19 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
             * globals.dir_light_color.rgb * sun_intensity * shadow;
     } else {
         let sun_rad = globals.dir_light_color.rgb * sun_intensity;
-        radiance += eval_pbr(n, v, l_dir, albedo, metallic, roughness, surface.min_alpha, energy_comp) * sun_rad * shadow;
+        var sun_brdf = eval_pbr(n, v, l_dir, albedo, metallic, roughness, surface.min_alpha, energy_comp);
+        if (use_aniso) {
+            sun_brdf = eval_pbr_aniso(n, v, l_dir, albedo, metallic, roughness, surface.min_alpha, energy_comp, aniso_frame);
+        }
+        if (use_sss) {
+            let sss = eval_subsurface_lobe(n, v, l_dir, subsurface_color * albedo, subsurface_wrap, subsurface_thickness);
+            sun_brdf = mix(sun_brdf, sun_brdf + sss * (1.0 - metallic), subsurface_strength);
+        }
+        if (use_clearcoat) {
+            let cc = eval_clearcoat_lobe(cc_n, v, l_dir, clearcoat_roughness, surface.min_alpha);
+            sun_brdf = sun_brdf * (1.0 - clearcoat * cc.y) + vec3<f32>(cc.x * clearcoat);
+        }
+        radiance += sun_brdf * sun_rad * shadow;
         if (is_foliage) {
             // Wrapped diffuse + view-dependent backlit subsurface transmission for crisp, vibrant foliage.
             let raw_ndl = dot(n, l_dir);
@@ -822,9 +881,21 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
         }
     }
 
-    let local_count = globals.params.x;
+    let use_clusters = globals.cluster_params_1.w != 0u;
+    var cluster_offset = 0u;
+    var local_count = globals.params.x;
+    if (use_clusters) {
+        let c_idx = cluster_tile_index(in.clip_pos.xy, in.world_pos);
+        let c_entry = cluster_grid[c_idx];
+        cluster_offset = c_entry.x;
+        local_count = c_entry.y;
+    }
     let recv_sh = obj.flags.x > 0.5;
-    for (var i = 0u; i < local_count; i++) {
+    for (var k = 0u; k < local_count; k++) {
+        var i = k;
+        if (use_clusters) {
+            i = cluster_indices[cluster_offset + k];
+        }
         let pt = local_lights[i];
         if ((pt.layers.x & receiver_layer) == 0u) { continue; }
         let to_l = pt.pos_range.xyz - in.world_pos;
@@ -836,7 +907,7 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
             let window = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
             let l_pt = to_l / dist;
             // Both direct-light BRDFs vanish on the back side. Reject before any shadow fetches.
-            if (dot(n, l_pt) <= 0.0) { continue; }
+            if (!use_sss && !use_clearcoat && dot(n, l_pt) <= 0.0) { continue; }
             let cone = local_cone_attenuation(pt, l_pt);
             if (cone <= 0.0) { continue; }
             let atten = ((window * window) / (dist2 + 0.35)) * cone;
@@ -849,8 +920,19 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
                 radiance += eval_standard_blinn(n, v, l_pt, albedo, metallic, roughness)
                     * pt.color_intensity.rgb * pt.color_intensity.w * atten * pt_shadow;
             } else {
-                radiance += eval_pbr(n, v, l_pt, albedo, metallic, roughness, surface.min_alpha, energy_comp)
-                    * pt.color_intensity.rgb * pt.color_intensity.w * atten * pt_shadow;
+                var pt_brdf = eval_pbr(n, v, l_pt, albedo, metallic, roughness, surface.min_alpha, energy_comp);
+                if (use_aniso) {
+                    pt_brdf = eval_pbr_aniso(n, v, l_pt, albedo, metallic, roughness, surface.min_alpha, energy_comp, aniso_frame);
+                }
+                if (use_sss) {
+                    let sss = eval_subsurface_lobe(n, v, l_pt, subsurface_color * albedo, subsurface_wrap, subsurface_thickness);
+                    pt_brdf = mix(pt_brdf, pt_brdf + sss * (1.0 - metallic), subsurface_strength);
+                }
+                if (use_clearcoat) {
+                    let cc = eval_clearcoat_lobe(cc_n, v, l_pt, clearcoat_roughness, surface.min_alpha);
+                    pt_brdf = pt_brdf * (1.0 - clearcoat * cc.y) + vec3<f32>(cc.x * clearcoat);
+                }
+                radiance += pt_brdf * pt.color_intensity.rgb * pt.color_intensity.w * atten * pt_shadow;
             }
         }
     }
@@ -865,7 +947,10 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let irr_mip = env_mips.y;
     let f_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
     let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
-    let r_dir = reflect(-v, n);
+    var r_dir = reflect(-v, n);
+    if (use_aniso) {
+        r_dir = eval_aniso_reflection_dir(n, v, aniso_frame, roughness, anisotropy);
+    }
     var env_irradiance = sample_env_hdr(n, irr_mip);
     var env_spec = sample_env_specular(r_dir, env_mips.x);
     var mapped = false;
@@ -876,35 +961,58 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
         if mapped { env_irradiance = mix(env_irradiance, baked.rgb, baked.a); }
     }
     let probe_count = (globals.params.w >> 4u) & 7u;
+    var p_blend = ProbeBlend(0u, 0u, 0.0, 0.0);
     if probe_count > 0u {
-        let blend = probe_blend(in.world_pos, probe_count);
-        if blend.a > 0.0 {
+        p_blend = probe_blend(in.world_pos, probe_count);
+        if p_blend.a > 0.0 {
             let probe_mips = environment_mips(roughness, globals.environment_mip_counts.y);
-            let t = blend.b / (blend.a + blend.b);
-            let weight = min(blend.a + blend.b, 1.0);
+            let t = p_blend.b / (p_blend.a + p_blend.b);
+            let weight = min(p_blend.a + p_blend.b, 1.0);
             // Moving receivers sample the SH9 bands at their current world position.
             // A static map replaces only that diffuse term, never the specular probe.
             if !mapped {
                 let diffuse_uv = dir_to_equirect_uv(n);
-                var probe_diffuse = sample_probe(diffuse_uv, probe_mips.y, blend.first, probe_count);
-                if blend.b > 0.0 {
-                    probe_diffuse = mix(probe_diffuse, sample_probe(diffuse_uv, probe_mips.y, blend.second, probe_count), t);
+                var probe_diffuse = sample_probe(diffuse_uv, probe_mips.y, p_blend.first, probe_count);
+                if p_blend.b > 0.0 {
+                    probe_diffuse = mix(probe_diffuse, sample_probe(diffuse_uv, probe_mips.y, p_blend.second, probe_count), t);
                 }
                 env_irradiance = mix(env_irradiance, probe_diffuse, weight);
             }
-            let spec_uv_a = probe_spec_uv(in.world_pos, r_dir, blend.first);
-            var probe_spec = sample_probe(spec_uv_a, probe_mips.x, blend.first, probe_count);
-            if blend.b > 0.0 {
-                let spec_uv_b = probe_spec_uv(in.world_pos, r_dir, blend.second);
-                probe_spec = mix(probe_spec, sample_probe(spec_uv_b, probe_mips.x, blend.second, probe_count), t);
+            let spec_uv_a = probe_spec_uv(in.world_pos, r_dir, p_blend.first);
+            var probe_spec = sample_probe(spec_uv_a, probe_mips.x, p_blend.first, probe_count);
+            if p_blend.b > 0.0 {
+                let spec_uv_b = probe_spec_uv(in.world_pos, r_dir, p_blend.second);
+                probe_spec = mix(probe_spec, sample_probe(spec_uv_b, probe_mips.x, p_blend.second, probe_count), t);
             }
             env_spec = mix(env_spec, probe_spec, weight);
         }
     }
     let ibl_diffuse = kd_ibl * albedo * env_irradiance * globals.amb_ibl.x * total_ao;
     let ibl_spec = env_spec * (f0 * dfg.x + vec3<f32>(dfg.y)) * energy_comp * globals.amb_ibl.y * spec_ao;
+    var cc_atten = 1.0;
+    var cc_ibl = vec3<f32>(0.0);
+    if (use_clearcoat) {
+        let cc_ndv = max(dot(cc_n, v), 1e-4);
+        let cc_f_ibl = fresnel_schlick(cc_ndv, vec3<f32>(0.04)).x;
+        let cc_dfg = env_brdf_approx(clearcoat_roughness, cc_ndv);
+        let cc_env_mips = environment_mips(clearcoat_roughness, globals.environment_mip_counts.x);
+        let cc_r = reflect(-v, cc_n);
+        var cc_spec = sample_env_specular(cc_r, cc_env_mips.x);
+        if (probe_count > 0u && p_blend.a > 0.0) {
+            let p_mips = environment_mips(clearcoat_roughness, globals.environment_mip_counts.y);
+            let p_uv_a = probe_spec_uv(in.world_pos, cc_r, p_blend.first);
+            var p_spec = sample_probe(p_uv_a, p_mips.x, p_blend.first, probe_count);
+            if (p_blend.b > 0.0) {
+                let p_uv_b = probe_spec_uv(in.world_pos, cc_r, p_blend.second);
+                p_spec = mix(p_spec, sample_probe(p_uv_b, p_mips.x, p_blend.second, probe_count), p_blend.b / (p_blend.a + p_blend.b));
+            }
+            cc_spec = mix(cc_spec, p_spec, min(p_blend.a + p_blend.b, 1.0));
+        }
+        cc_ibl = cc_spec * (0.04 * cc_dfg.x + cc_dfg.y) * globals.amb_ibl.y * spec_ao * clearcoat;
+        cc_atten = 1.0 - clearcoat * cc_f_ibl;
+    }
 
-    var lit = radiance + ibl_diffuse + ibl_spec + emissive;
+    var lit = radiance + (ibl_diffuse + ibl_spec) * cc_atten + cc_ibl + emissive;
     let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
     // Dampen SSAO influence on thin alpha-cutout foliage to avoid gritty soot inside canopies & grass.
     let indirect_ratio = clamp(dot(ibl_diffuse, luma_w) / max(dot(lit, luma_w), 1e-4), 0.0, 1.0)

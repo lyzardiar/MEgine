@@ -46,7 +46,7 @@ fn surface_graph_binds_material_slots_and_time_on_both_forward_backends() {
         assert_eq!(runtime.matches(&sample).count(), 1);
         assert!(runtime.lines().any(|line| line.contains(&sample) && line.contains(&format!("me_obj.{layer}"))));
     }
-    assert!(runtime.contains("SurfaceChannels(me_base, true, me_metallic, me_roughness, me_normal, me_emission, me_occlusion)"));
+    assert!(runtime.contains("SurfaceChannels(me_base, true, me_metallic, me_roughness, me_normal, me_emission, me_occlusion, -1.0, -1.0, -2.0, -1.0)"));
     let preview = forward_hook(graph, true);
     assert!(!preview.contains("textureSampleGrad"));
     assert!(preview.contains("globals.surface_time"));
@@ -65,7 +65,7 @@ fn surface_graph_constant_outputs_inherit_defaults_and_reject_manual_lookalikes(
     let compiled = compile_graph(&graph).unwrap();
     let program = &compiled.program;
     let hook = forward_hook(program.graph().unwrap(), false);
-    assert!(hook.contains("SurfaceChannels(me_base, true, -1.0, me_roughness, vec3<f32>(-1.0), vec3<f32>(-1.0), -1.0)"));
+    assert!(hook.contains("SurfaceChannels(me_base, true, -1.0, me_roughness, vec3<f32>(-1.0), vec3<f32>(-1.0), -1.0, -1.0, -1.0, -2.0, -1.0)"));
     validate(&pbr_forward_with_surface(wgpu::Backend::Gl, program, false));
     let manual = Program::compile(compiled.source.split_once('\n').unwrap().1).unwrap();
     assert_ne!(program.key(), manual.key());

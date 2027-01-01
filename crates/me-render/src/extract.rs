@@ -164,9 +164,9 @@ impl ExtractedScene {
 #[doc(hidden)]
 pub struct MeshQueries<'w, 's> {
     #[cfg(all(feature = "anim", feature = "assets"))]
-    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>)>,
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>, Option<&'static crate::AdvancedPbr3D>)>,
     #[cfg(not(all(feature = "anim", feature = "assets")))]
-    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>)>,
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>, Option<&'static crate::FoliageSway3D>, Option<&'static crate::InstancedFoliage3D>, Option<&'static crate::AdvancedPbr3D>)>,
     lod: LodQueries<'w, 's>,
 }
 
@@ -385,11 +385,13 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
     }
     let mut ordinary_draws = 0;
     #[cfg(all(feature = "anim", feature = "assets"))]
-    for (entity, mr, wt, skin, matrices, skeleton, stable_id, is_static, sway, instanced) in &meshes.renderers {
+    for (entity, mr, wt, skin, matrices, skeleton, stable_id, is_static, sway, instanced, advanced_pbr) in &meshes.renderers {
         if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
             continue;
         }
         let base_sway = sway.map_or([0.0; 4], crate::FoliageSway3D::to_gpu_vec4);
+        let (clearcoat_aniso, subsurface_color, subsurface_params) = advanced_pbr
+            .map_or(([0.0; 4], [0.0; 4], [0.0; 4]), crate::AdvancedPbr3D::to_gpu_vecs);
         if let Some(inst) = instanced.filter(|c| c.enabled && !c.instances.is_empty()) {
             let parent_disp = display_transform(display, entity, wt).to_mat4();
             let parent_auth = wt.to_mat4();
@@ -412,6 +414,9 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
                     render_flags: [if mr.receive_shadows { 1.0 } else { 0.0 }, mr.normal_scale, mr.cast_shadows as u8 as f32, if mr.transparent { 1.0 } else { 0.0 }],
                     tex_extra: [mr.orm_tex as f32, mr.emissive_tex as f32, mr.alpha_cutoff, if mr.double_sided { 1.0 } else { 0.0 }],
                     wind_sway,
+                    clearcoat_aniso,
+                    subsurface_color,
+                    subsurface_params,
                 };
                 if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: parent_auth * local, ..draw }); }
                 out.draws.push(draw);
@@ -454,17 +459,22 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
                 if mr.double_sided { 1.0 } else { 0.0 },
             ],
             wind_sway: base_sway,
+            clearcoat_aniso,
+            subsurface_color,
+            subsurface_params,
         };
         if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: wt.to_mat4(), ..draw }); }
         out.draws.push(draw);
     }
     #[cfg(not(all(feature = "anim", feature = "assets")))]
-    for (entity, mr, wt, stable_id, is_static, sway, instanced) in &meshes.renderers {
+    for (entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr) in &meshes.renderers {
         if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
             continue;
         }
         let _ = &mut ordinary_draws;
         let base_sway = sway.map_or([0.0; 4], crate::FoliageSway3D::to_gpu_vec4);
+        let (clearcoat_aniso, subsurface_color, subsurface_params) = advanced_pbr
+            .map_or(([0.0; 4], [0.0; 4], [0.0; 4]), crate::AdvancedPbr3D::to_gpu_vecs);
         if let Some(inst) = instanced.filter(|c| c.enabled && !c.instances.is_empty()) {
             let parent_disp = display_transform(display, entity, wt).to_mat4();
             let parent_auth = wt.to_mat4();
@@ -486,6 +496,9 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
                     render_flags: [if mr.receive_shadows { 1.0 } else { 0.0 }, mr.normal_scale, mr.cast_shadows as u8 as f32, if mr.transparent { 1.0 } else { 0.0 }],
                     tex_extra: [mr.orm_tex as f32, mr.emissive_tex as f32, mr.alpha_cutoff, if mr.double_sided { 1.0 } else { 0.0 }],
                     wind_sway,
+                    clearcoat_aniso,
+                    subsurface_color,
+                    subsurface_params,
                 };
                 if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: parent_auth * local, ..draw }); }
                 out.draws.push(draw);
@@ -521,6 +534,9 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
                 if mr.double_sided { 1.0 } else { 0.0 },
             ],
             wind_sway: base_sway,
+            clearcoat_aniso,
+            subsurface_color,
+            subsurface_params,
         };
         if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: wt.to_mat4(), ..draw }); }
         out.draws.push(draw);

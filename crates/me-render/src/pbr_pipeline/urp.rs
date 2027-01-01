@@ -4,7 +4,8 @@ use super::visibility::{Bounds, Frustum};
 use crate::passes::{
     BloomPyramidPassNode, DecalPassNode, DofPassNode, DrawPacket, ForwardPbrPassNode,
     ForwardTransparentPassNode, MotionBlurPassNode, PostResolvePassNode, SceneTextureViews,
-    ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode, WaterPassNode, WboitPassNode,
+    ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, SsrPassNode, TaaPassNode, ToneMapPassNode,
+    VolumetricFogPassNode, WaterPassNode, WboitPassNode,
 };
 use crate::pbr_resources::{
     FrameGlobals, ShadowPassUniform, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, MAX_DRAWS,
@@ -287,20 +288,30 @@ impl SceneRenderer {
         let custom_after_transparent = snap(crate::RenderPassInjectionPoint::AfterTransparent);
         let custom_before_post = snap(crate::RenderPassInjectionPoint::BeforePostProcess);
         let custom_after_post = snap(crate::RenderPassInjectionPoint::AfterPostProcess);
+        let is_gl = self.gpu.caps.backend == wgpu::Backend::Gl;
+        let is_perspective = matches!(camera.projection, crate::extract::CameraProjection::Perspective { .. });
         let decals_active = !unfiltered_debug && !linear_capture && scene.debug_mode != crate::DebugViewMode::Wireframe
-            && self.gpu.caps.backend != wgpu::Backend::Gl && scene.decals.iter().any(|decal| scene.target_layers_3d(Some(decal.entity)) != 0);
+            && !is_gl && scene.decals.iter().any(|decal| scene.target_layers_3d(Some(decal.entity)) != 0);
+        let ssr_active = env.ssr.is_active() && !unfiltered_debug && !linear_capture
+            && scene.debug_mode == crate::DebugViewMode::Lit && !is_gl && is_perspective;
+        let vol_fog_active = env.volumetric_fog.is_active() && !unfiltered_debug && !linear_capture
+            && scene.debug_mode == crate::DebugViewMode::Lit && !is_gl && is_perspective;
+        let taa_active = urp.anti_aliasing == AntiAliasingMode::Taa && !unfiltered_debug && !linear_capture
+            && scene.debug_mode == crate::DebugViewMode::Lit && !is_gl && is_perspective;
+        let internal_size = taa_state::compute_internal_size([width, height], urp.render_scale, taa_active);
+        let [iw, ih] = internal_size;
         let waters_active = allow_custom_passes && !scene.water_surfaces.is_empty();
         let wboit_requested = allow_custom_passes
             && env.transparency_mode == crate::TransparencyMode::WeightedBlendedOit
-            && self.gpu.caps.backend != wgpu::Backend::Gl;
+            && !is_gl;
         let custom_mid_active = !custom_after_opaque.is_empty() || !custom_before_transparent.is_empty();
-        let split_for_mid = should_split_for_mid(decals_active, waters_active, wboit_requested, custom_mid_active);
+        let split_for_mid = should_split_for_mid(decals_active, waters_active, wboit_requested, custom_mid_active) || ssr_active;
         let msaa_4x = urp.anti_aliasing == AntiAliasingMode::Msaa4x
             && !unfiltered_debug
             && custom_before_opaque.is_empty()
             && self.gpu.caps.supports_msaa_4x
             && !self.gpu.caps.is_software
-            && (!decals_active || self.gpu.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING));
+            && (!(decals_active || ssr_active) || self.gpu.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING));
         // Mid-frame passes resolve opaque samples before the single-sample transparent pass.
         #[cfg(any(feature = "vfx", feature = "surface-shader"))]
         let transparent_msaa = use_transparent_msaa(msaa_4x, split_for_mid);
@@ -321,7 +332,22 @@ impl SceneRenderer {
             count
         });
 
-        let view_proj_mat = plan.map_or_else(|| scene.frame_projection([width, height], None).view_proj(), |plan| plan.view_proj);
+        let fp = plan.is_none().then(|| scene.frame_projection([width, height], None));
+        let unjittered_view_proj_mat = plan.map_or_else(|| fp.as_ref().expect("frame proj").view_proj(), |plan| plan.view_proj);
+        let taa_slot = (taa_active && !is_gl).then(|| {
+            self.taa_history.resolve_slot(&self.gpu.device, (scene.active_camera, [width, height]), internal_size, scene.camera_cut || linear_capture)
+        });
+        let view_proj_mat = if let Some(ref slot) = taa_slot {
+            let [jx, jy] = slot.curr_jitter_ndc;
+            if let Some(ref fp) = fp {
+                taa_state::apply_projection_jitter(fp.projection, jx, jy) * fp.view
+            } else {
+                let proj = camera.projection_for_target(width, height);
+                taa_state::apply_projection_jitter(proj, jx, jy) * camera.view
+            }
+        } else {
+            unjittered_view_proj_mat
+        };
         #[cfg(feature = "vfx")]
         let particles = if unfiltered_debug || linear_capture { None } else {
             ParticleSubmission3D::prepare(&scene.particle_draws_3d, camera, view_proj_mat, &self.gpu,
@@ -350,7 +376,7 @@ impl SceneRenderer {
             srgb_to_lin(env.fog_color[0]),
             srgb_to_lin(env.fog_color[1]),
             srgb_to_lin(env.fog_color[2]),
-            if env.fog_enabled { env.fog_density.clamp(0.0, 0.5) } else { 0.0 },
+            if env.fog_enabled && !vol_fog_active { env.fog_density.clamp(0.0, 0.5) } else { 0.0 },
         ];
         let clear_color = if solid_clear {
             camera.clear_color.map(|channel| channel.clamp(0.0, 1.0))
@@ -373,7 +399,7 @@ impl SceneRenderer {
             (scene.active_camera, [width, height]),
             camera.position,
             cam_fwd,
-            view_proj_mat,
+            unjittered_view_proj_mat,
             scene.camera_cut || linear_capture,
             !linear_capture && !unfiltered_debug,
         );
@@ -381,6 +407,38 @@ impl SceneRenderer {
         let (wind_params, wind_extra) = env.foliage_wind.to_gpu_uniforms();
         let surface_time = if scene.surface_time.is_finite() { scene.surface_time.max(0.0) } else { 0.0 };
         let shadow_wind_extra = [wind_extra[0], surface_time, 0.0, 0.0];
+        let proj_for_cluster = camera.projection_for_target(width, height);
+        let cluster_nf = crate::clustered_lights::extract_perspective_near_far(proj_for_cluster);
+        let cluster_backend = crate::clustered_lights::ClusteredLightBackend::select(&self.gpu, urp.clustered_lighting);
+        let cluster_active = !overdraw
+            && gpu_lights.len() > crate::clustered_lights::CLUSTER_MIN_LIGHTS
+            && cluster_backend != crate::clustered_lights::ClusteredLightBackend::Disabled
+            && cluster_nf.is_some();
+        let (cluster_params_0, cluster_params_1) = if let (true, Some((near, far))) = (cluster_active, cluster_nf) {
+            let (log_z_scale, log_z_bias) = crate::clustered_lights::cluster_log_z_params(near, far);
+            (
+                [1.0 / iw.max(1) as f32, 1.0 / ih.max(1) as f32, log_z_scale, log_z_bias],
+                [crate::clustered_lights::CLUSTER_GRID_X, crate::clustered_lights::CLUSTER_GRID_Y, crate::clustered_lights::CLUSTER_GRID_Z, 1],
+            )
+        } else {
+            ([0.0; 4], [crate::clustered_lights::CLUSTER_GRID_X, crate::clustered_lights::CLUSTER_GRID_Y, crate::clustered_lights::CLUSTER_GRID_Z, 0])
+        };
+        let (ssr_params_0, ssr_params_1) = env.ssr.gpu_params(internal_size, ssr_active);
+        let (vol_fog_params_0, vol_fog_params_1, vol_fog_scatter) = env.volumetric_fog.gpu_params(vol_fog_active);
+        let taa_weight = if urp.taa_history_weight.is_finite() { urp.taa_history_weight.clamp(0.0, 0.99) } else { 0.90 };
+        let base_cas = if urp.upscaling_filter == UpscalingFilter::FidelityFxCas {
+            urp.cas_sharpness.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let cas_sharpness = if taa_active && urp.upscaling_filter == UpscalingFilter::FidelityFxCas && urp.render_scale < 0.999 {
+            base_cas.max(0.25)
+        } else {
+            base_cas
+        };
+        let (taa_jitter_params, taa_history_valid) = taa_slot.as_ref().map_or(([0.0; 4], 0.0), |slot| {
+            ([slot.curr_jitter_ndc[0], slot.curr_jitter_ndc[1], slot.prev_jitter_ndc[0], slot.prev_jitter_ndc[1]], f32::from(slot.history_valid))
+        });
         let globals = FrameGlobals {
             view_proj: view_proj_mat.to_cols_array_2d(),
             inv_view_proj: inv_view_proj_mat.to_cols_array_2d(),
@@ -412,15 +470,11 @@ impl SceneRenderer {
                 urp.texture_mip_bias.clamp(-1.5, 1.0),
                 urp.ssao_intensity.clamp(0.0, 2.0),
                 urp.ssao_direct_lighting_strength.clamp(0.0, 1.0),
-                if urp.upscaling_filter == UpscalingFilter::FidelityFxCas {
-                    urp.cas_sharpness.clamp(0.0, 1.0)
-                } else {
-                    0.0
-                },
+                cas_sharpness,
             ],
             urp_extra: [
                 if urp.soft_shadows { urp.shadow_softness.clamp(0.2, 2.0) } else { 0.18 },
-                if urp.anti_aliasing == AntiAliasingMode::FxaaQuality { 1.0 } else { 0.0 },
+                if urp.anti_aliasing == AntiAliasingMode::FxaaQuality && !taa_active { 1.0 } else { 0.0 },
                 f32::from(solid_clear),
                 {
                     #[cfg(feature = "vfx")]
@@ -464,13 +518,24 @@ impl SceneRenderer {
             sky_ground,
             wind_params,
             wind_extra,
+            cluster_params_0,
+            cluster_params_1,
+            unjittered_view_proj: unjittered_view_proj_mat.to_cols_array_2d(),
+            taa_jitter_params,
+            taa_params: [taa_weight, cas_sharpness, f32::from(taa_slot.is_some()), taa_history_valid],
+            ssr_params_0,
+            ssr_params_1,
+            vol_fog_params_0,
+            vol_fog_params_1,
+            vol_fog_scatter,
         };
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
         let individual_draws = geometry_evidence || debug.as_ref().is_some_and(|trace| trace.captures_draw_events());
         let (occ_backend, occ_fallback) = self.hiz_cull.backend_for(&self.gpu, urp.occlusion_culling);
         let hiz_eligible = occ_backend == super::hiz_cull::OcclusionBackend::GpuHiZ
-            && !individual_draws && scene.debug_mode == crate::DebugViewMode::Lit && !linear_capture;
+            && !individual_draws && scene.debug_mode == crate::DebugViewMode::Lit && !linear_capture
+            && !taa_active && internal_size == [width, height];
         if hiz_eligible { self.hiz_cull.clear_candidates(); }
         let cpu_occlusion_active = occ_backend == super::hiz_cull::OcclusionBackend::CpuCoarse
             && !individual_draws && scene.debug_mode == crate::DebugViewMode::Lit;
@@ -488,13 +553,13 @@ impl SceneRenderer {
             draws,
             camera_view: camera.view,
             view_proj_mat,
-            viewport_size: [width, height],
+            viewport_size: internal_size,
             pipelines: &pipelines,
             msaa_4x,
             #[cfg(feature = "surface-shader")]
             transparent_msaa,
             #[cfg(feature = "surface-shader")]
-            decal_receivers: decals_active,
+            decal_receivers: decals_active || ssr_active,
             depth_view,
             individual_draws,
             geometry_evidence,
@@ -543,6 +608,23 @@ impl SceneRenderer {
         if !gpu_lights.is_empty() {
             self.gpu.queue.write_buffer(&pipelines.lights_buf, 0, bytemuck::cast_slice(&gpu_lights));
         }
+        let cluster_cull = if let (true, Some((near, far))) = (cluster_active, cluster_nf) {
+            if cluster_backend == crate::clustered_lights::ClusteredLightBackend::GpuCompute {
+                pipelines.clustered_lights.prepare_dispatch(
+                    &self.gpu, &pipelines.lights_buf, camera.view, proj_for_cluster, near, far, gpu_lights.len() as u32,
+                )
+            } else {
+                let mut grid = Vec::new();
+                let mut indices = Vec::new();
+                crate::clustered_lights::cull_clusters_cpu(
+                    camera.view, proj_for_cluster, near, far, &gpu_lights, &mut grid, &mut indices,
+                );
+                pipelines.clustered_lights.upload_cpu(&self.gpu, &grid, &indices);
+                None
+            }
+        } else {
+            None
+        };
 
         let views = SceneTextureViews {
             albedo: self.textures.albedo_view.clone(),
@@ -595,11 +677,14 @@ impl SceneRenderer {
         #[cfg(not(all(feature = "anim", feature = "assets")))]
         let skin_palette = &self.identity_skin_palette;
         let hiz_build_ref = hiz_build.as_ref().map(|b| (b.clone_node(), &b.mip0_view));
+        let taa_views = taa_slot.as_ref().map(|slot| (&slot.prev_view, &slot.curr_view));
+        let graph_external_depth = external_depth.filter(|_| internal_size == [width, height]);
         let graph::UrpGraph { graph, ext, shadow_id, counters } = graph::build_urp_graph(
             graph::UrpGraphParams {
                 target_view,
-                external_depth,
+                external_depth: graph_external_depth,
                 size: [width, height],
+                internal_size,
                 output_format,
                 pipelines: &pipelines,
                 bind_group_cache: &self.bind_group_cache,
@@ -627,6 +712,9 @@ impl SceneRenderer {
                 fog_active: !unfiltered_debug && fog_lin[3] > 0.0001,
                 dof_active,
                 motion_blur_active,
+                ssr_active,
+                vol_fog_active,
+                taa_views,
                 decals: decals_active.then(|| Arc::new(scene.decals.iter().filter_map(|decal| {
                     let mask = scene.target_layers_3d(Some(decal.entity));
                     (mask != 0).then_some((*decal, mask))
@@ -664,6 +752,7 @@ impl SceneRenderer {
             label: self.frame_2d.render_texture_label.as_deref().or(Some(ENCODER_LABEL)),
         });
         begin_graph_submit(&mut debug, ENCODER_LABEL, &graph, &compiled);
+        if let Some(cull) = &cluster_cull { cull.encode(&mut encoder); }
         if let Some(cull) = &prepared_hiz_cull { cull.encode(&mut encoder); }
         let allocations_before = encode.is_active().then(|| self.pool.probe_allocations());
         graph.execute_with_context(&compiled, &self.gpu, &mut self.pool, &mut encoder, &ext, &mut debug);

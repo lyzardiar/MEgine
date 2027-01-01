@@ -51,6 +51,7 @@ pub enum AntiAliasingMode {
     FxaaQuality = 1,
     #[default]
     Msaa4x = 2,
+    Taa = 3,
 }
 
 impl AntiAliasingMode {
@@ -59,6 +60,7 @@ impl AntiAliasingMode {
             Self::Disabled => "None",
             Self::FxaaQuality => "FXAA (Quality Subpixel)",
             Self::Msaa4x => "MSAA 4x (Hardware + A2C)",
+            Self::Taa => "TAA (Temporal)",
         }
     }
 }
@@ -182,9 +184,16 @@ pub struct RenderPipelineAsset {
     // 3D Occlusion Culling (GPU Hi-Z pyramid with CPU coarse fallback)
     #[serde(default = "default_occlusion_culling")]
     pub occlusion_culling: bool,
+    // Wave 9: Clustered Forward+ lighting & TAA history blend weight
+    #[serde(default = "default_clustered_lighting")]
+    pub clustered_lighting: bool,
+    #[serde(default = "default_taa_history_weight")]
+    pub taa_history_weight: f32,
 }
 
 fn default_occlusion_culling() -> bool { true }
+fn default_clustered_lighting() -> bool { true }
+fn default_taa_history_weight() -> f32 { 0.90 }
 
 impl Default for RenderPipelineAsset {
     fn default() -> Self {
@@ -217,6 +226,8 @@ impl RenderPipelineAsset {
                 ssao_direct_lighting_strength: 0.02,
                 tonemap_mode: TonemapMode::AcesFilmic,
                 occlusion_culling: true,
+                clustered_lighting: default_clustered_lighting(),
+                taa_history_weight: default_taa_history_weight(),
             },
             UrpQualityTier::Balanced => Self {
                 quality_tier: tier,
@@ -239,6 +250,8 @@ impl RenderPipelineAsset {
                 ssao_direct_lighting_strength: 0.02,
                 tonemap_mode: TonemapMode::AcesFilmic,
                 occlusion_culling: true,
+                clustered_lighting: default_clustered_lighting(),
+                taa_history_weight: default_taa_history_weight(),
             },
             UrpQualityTier::HighFidelity => Self {
                 quality_tier: tier,
@@ -261,6 +274,8 @@ impl RenderPipelineAsset {
                 ssao_direct_lighting_strength: 0.02,
                 tonemap_mode: TonemapMode::AcesFilmic,
                 occlusion_culling: true,
+                clustered_lighting: default_clustered_lighting(),
+                taa_history_weight: default_taa_history_weight(),
             },
             UrpQualityTier::Ultra => Self {
                 quality_tier: tier,
@@ -283,6 +298,8 @@ impl RenderPipelineAsset {
                 ssao_direct_lighting_strength: 0.02,
                 tonemap_mode: TonemapMode::AcesFilmic,
                 occlusion_culling: true,
+                clustered_lighting: default_clustered_lighting(),
+                taa_history_weight: default_taa_history_weight(),
             },
         }
     }

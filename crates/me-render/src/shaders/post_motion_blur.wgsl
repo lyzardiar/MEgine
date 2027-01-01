@@ -35,6 +35,24 @@ struct FrameGlobals {
     color_grading_gain: vec4<f32>,
     vignette_params: vec4<f32>,
     vignette_color: vec4<f32>,
+    reflection_probe_boxes_min: array<vec4<f32>, 4>,
+    reflection_probe_boxes_max: array<vec4<f32>, 4>,
+    sky_params: vec4<f32>,
+    sky_zenith: vec4<f32>,
+    sky_horizon: vec4<f32>,
+    sky_ground: vec4<f32>,
+    wind_params: vec4<f32>,
+    wind_extra: vec4<f32>,
+    cluster_params_0: vec4<f32>,
+    cluster_params_1: vec4<u32>,
+    unjittered_view_proj: mat4x4<f32>,
+    taa_jitter_params: vec4<f32>,
+    taa_params: vec4<f32>,
+    ssr_params_0: vec4<f32>,
+    ssr_params_1: vec4<f32>,
+    vol_fog_params_0: vec4<f32>,
+    vol_fog_params_1: vec4<f32>,
+    vol_fog_scatter: vec4<f32>,
 };
 
 struct VsOut {
@@ -98,13 +116,19 @@ fn fs_motion_blur(in: VsOut) -> @location(0) vec4<f32> {
     let world_pos = wp.xyz * inv_w;
     let center_z = select(reconstruct_view_z(in.uv, d), 10000.0, raw_d >= 0.99995);
 
+    let curr_clip = globals.unjittered_view_proj * vec4<f32>(world_pos, 1.0);
+    if (curr_clip.w <= 1e-4) {
+        return center;
+    }
+    let curr_ndc = curr_clip.xy / curr_clip.w;
+    let curr_uv = vec2<f32>(curr_ndc.x * 0.5 + 0.5, 0.5 - curr_ndc.y * 0.5);
     let prev_clip = globals.prev_view_proj * vec4<f32>(world_pos, 1.0);
     if (prev_clip.w <= 1e-4) {
         return center;
     }
     let prev_ndc = prev_clip.xy / prev_clip.w;
     let prev_uv = vec2<f32>(prev_ndc.x * 0.5 + 0.5, 0.5 - prev_ndc.y * 0.5);
-    var velocity = (in.uv - prev_uv) * intensity;
+    var velocity = (curr_uv - prev_uv) * intensity;
 
     let max_step = max(globals.motion_blur_params.w, 0.005);
     var vlen = length(velocity);

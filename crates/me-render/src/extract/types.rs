@@ -307,6 +307,9 @@ pub struct ExtractedMeshDraw {
     pub render_flags: [f32; 4], // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode, w=transparent(1/0)
     pub tex_extra: [f32; 4],    // x=orm_tex, y=emissive_tex, z=alpha_cutoff, w=double_sided(1/0)
     pub wind_sway: [f32; 4],    // x=bend_amp, y=flutter_amp, z=height_pivot_y, w=phase_offset
+    pub clearcoat_aniso: [f32; 4],   // x=clearcoat, y=clearcoat_roughness, z=anisotropy, w=anisotropy_rotation
+    pub subsurface_color: [f32; 4],  // rgb=linear subsurface tint, w=subsurface_strength
+    pub subsurface_params: [f32; 4], // x=wrap, y=thickness, z=clearcoat_normal_tex_layer, w=reserved
     #[cfg(all(feature = "anim", feature = "assets"))]
     pub skin: Option<ExtractedSkin>,
 }
@@ -375,6 +378,10 @@ pub struct SceneEnvironment {
     pub foliage_wind: crate::FoliageWindSettings,
     #[serde(default, skip_serializing_if = "crate::TransparencyMode::is_default")]
     pub transparency_mode: crate::TransparencyMode,
+    #[serde(default, skip_serializing_if = "crate::SsrSettings::is_default")]
+    pub ssr: crate::SsrSettings,
+    #[serde(default, skip_serializing_if = "crate::VolumetricFogSettings::is_default")]
+    pub volumetric_fog: crate::VolumetricFogSettings,
 }
 
 fn default_enabled() -> bool { true }
@@ -424,6 +431,8 @@ impl Default for SceneEnvironment {
             procedural_sky: crate::ProceduralSkySettings::default(),
             foliage_wind: crate::FoliageWindSettings::default(),
             transparency_mode: crate::TransparencyMode::default(),
+            ssr: crate::SsrSettings::default(),
+            volumetric_fog: crate::VolumetricFogSettings::default(),
         }
     }
 }

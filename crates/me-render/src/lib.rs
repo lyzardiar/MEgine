@@ -61,7 +61,12 @@ pub use decal::{
     DECAL_CHANNEL_ALBEDO, DECAL_CHANNEL_ALL, DECAL_CHANNEL_METALLIC, DECAL_CHANNEL_NORMAL,
     DECAL_CHANNEL_ROUGHNESS, DecalBlendMode, DecalProjector, ExtractedDecal, project_decal_uv,
 };
-pub mod foliage;
+pub mod advanced_pbr;
+pub use advanced_pbr::AdvancedPbr3D;
+mod clustered_lights;
+mod wave9_settings;
+pub use wave9_settings::{SsrSettings, VolumetricFogSettings};
+mod foliage;
 pub use foliage::{
     FoliageInstance3D, FoliageSway3D, InstancedFoliage3D, MAX_FOLIAGE_INSTANCES,
 };

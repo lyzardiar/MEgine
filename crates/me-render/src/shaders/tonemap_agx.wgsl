@@ -43,6 +43,16 @@ struct FrameGlobals {
     sky_ground: vec4<f32>,
     wind_params: vec4<f32>,
     wind_extra: vec4<f32>,
+    cluster_params_0: vec4<f32>,
+    cluster_params_1: vec4<u32>,
+    unjittered_view_proj: mat4x4<f32>,
+    taa_jitter_params: vec4<f32>,
+    taa_params: vec4<f32>,
+    ssr_params_0: vec4<f32>,
+    ssr_params_1: vec4<f32>,
+    vol_fog_params_0: vec4<f32>,
+    vol_fog_params_1: vec4<f32>,
+    vol_fog_scatter: vec4<f32>,
 };
 
 @group(0) @binding(0) var hdr_tex: texture_2d<f32>;
@@ -298,7 +308,7 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
         coverage = clamp(hdr.a, 0.0, 1.0);
         col = select(col / max(coverage, 1e-5), additive, additive_only);
     } else if (hdr.a < 1.0) {
-        let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
+        let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0) + globals.taa_jitter_params.xy;
         let wp = globals.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
         let inverse_depth_axis = globals.inv_view_proj[2];
         let ray_dir = normalize(select(wp.xyz / max(abs(wp.w), 1e-5) - globals.camera_pos.xyz, inverse_depth_axis.xyz, inverse_depth_axis.w == 0.0));
@@ -309,7 +319,27 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
         } else {
             sky = textureSampleLevel(env_hdr_tex, env_sampler, dir_to_equirect_uv(ray_dir), 0.0).rgb * sky_exp;
         }
-        if (fog_d > 0.0001) {
+        if (globals.vol_fog_params_0.x > 0.5) {
+            let density = globals.vol_fog_params_0.y;
+            let g = clamp(globals.vol_fog_params_0.z, -0.9, 0.95);
+            let falloff = max(globals.vol_fog_params_0.w, 0.0);
+            let base_y = globals.vol_fog_params_1.x;
+            let max_dist = max(globals.vol_fog_params_1.y, 1.0);
+            let h0 = max(globals.camera_pos.y - base_y, 0.0);
+            let d0 = density * exp(-h0 * falloff);
+            let ky = max(ray_dir.y, 0.0) * falloff;
+            let eff_len = select(max_dist, (1.0 - exp(-max_dist * ky)) / max(ky, 1e-4), ky > 1e-4);
+            let tau = clamp(d0 * eff_len, 0.0, 20.0);
+            let transmittance = exp(-tau);
+            let l_dir = normalize(-globals.dir_light_dir.xyz);
+            let cos_t = dot(ray_dir, l_dir);
+            let denom = max(1.0 + g * g - 2.0 * g * cos_t, 1e-4);
+            let phase = (1.0 - g * g) / (4.0 * 3.14159265 * pow(denom, 1.5));
+            let scatter_albedo = globals.vol_fog_scatter.rgb;
+            let sun_in = globals.dir_light_color.rgb * globals.dir_light_color.w * phase * scatter_albedo;
+            let amb_in = scatter_albedo * globals.vol_fog_scatter.w * globals.amb_ibl.x;
+            sky = sky * transmittance + (sun_in + amb_in) * (1.0 - transmittance);
+        } else if (fog_d > 0.0001) {
             let hz_band = exp(-max(ray_dir.y, 0.0) * 7.5);
             let dense_veil = clamp(fog_d * 4.0, 0.0, 0.85);
             let sky_fog = clamp(max(clamp(fog_d * 28.0, 0.0, 0.96) * hz_band, dense_veil), 0.0, 0.96);

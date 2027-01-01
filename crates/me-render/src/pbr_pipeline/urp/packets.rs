@@ -211,6 +211,9 @@ impl SceneRenderer {
                     skin_info: [skin_info[0], skin_info[1], skin_info[2], scene.receiver_layer_3d(d.entity)],
                     lod_fade: [fade_factor, 0.0, 0.0, 0.0],
                     wind_sway: d.wind_sway,
+                    clearcoat_aniso: d.clearcoat_aniso,
+                    subsurface_color: d.subsurface_color,
+                    subsurface_params: d.subsurface_params,
                 });
                 #[cfg(feature = "editor-gizmos")]
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {

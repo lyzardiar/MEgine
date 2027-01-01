@@ -16,10 +16,13 @@ pub(crate) fn forward_hook(graph: &GraphProgram, preview: bool) -> String {
     let body = graph.body_with_normal_dot_view("uv", "globals.surface_time", "normal_dot_view", |slot, uv| if preview { slot.reference(uv) } else { sample(slot, uv) });
     let output = match graph.output() {
         GraphOutput::Tint(color) => format!("tint_channels({color})"),
-        GraphOutput::Pbr { base, metallic, roughness, normal, emission, occlusion } => {
+        GraphOutput::Pbr { base, metallic, roughness, normal, emission, occlusion, clearcoat, clearcoat_roughness, anisotropy, subsurface } => {
             let vector = "vec3<f32>(-1.0)";
-            format!("SurfaceChannels({base}, true, {}, {}, {}, {}, {})", metallic.unwrap_or("-1.0"), roughness.unwrap_or("-1.0"),
-                normal.unwrap_or(vector), emission.unwrap_or(vector), occlusion.unwrap_or("-1.0"))
+            format!("SurfaceChannels({base}, true, {}, {}, {}, {}, {}, {}, {}, {}, {})",
+                metallic.unwrap_or("-1.0"), roughness.unwrap_or("-1.0"),
+                normal.unwrap_or(vector), emission.unwrap_or(vector), occlusion.unwrap_or("-1.0"),
+                clearcoat.unwrap_or("-1.0"), clearcoat_roughness.unwrap_or("-1.0"),
+                anisotropy.unwrap_or("-2.0"), subsurface.unwrap_or("-1.0"))
         }
     };
     format!("fn me_surface_graph(uv: vec2<f32>, me_obj: GpuDrawObject, normal_dot_view: f32) -> SurfaceChannels {{\n{body}    return {output};\n}}\n")

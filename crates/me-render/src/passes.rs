@@ -107,6 +107,9 @@ mod geometry;
 mod layouts;
 mod motion_blur;
 mod post;
+mod ssr;
+mod taa;
+mod volumetric_fog;
 mod water;
 mod wboit;
 
@@ -114,6 +117,9 @@ pub(crate) use decal::{DecalPassNode, DecalPipelines};
 pub(crate) use dof::{DofPassNode, DofPipelines};
 pub(crate) use geometry::{ForwardPbrPassNode, ForwardTransparentPassNode, IndexedMeshIndirect, ShadowPassNode, prefix_indirect_args};
 pub(crate) use motion_blur::{MotionBlurPassNode, MotionBlurPipelines};
+pub(crate) use ssr::{SsrPassNode, SsrPipelines};
+pub(crate) use taa::{TaaPassNode, TaaPipelines};
+pub(crate) use volumetric_fog::{VolumetricFogPassNode, VolumetricFogPipelines};
 pub(crate) use water::{WaterPassNode, WaterPipelines};
 pub(crate) use wboit::{WboitPassNode, WboitPipelines};
 #[cfg(not(target_arch = "wasm32"))]

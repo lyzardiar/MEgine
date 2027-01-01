@@ -179,6 +179,9 @@ impl ExtractedScene {
                     if mat.double_sided { 1.0 } else { 0.0 },
                 ],
                 wind_sway: [0.0; 4],
+                clearcoat_aniso: [0.0; 4],
+                subsurface_color: [0.0; 4],
+                subsurface_params: [0.0; 4],
             }],
         }
     }

@@ -12,6 +12,7 @@ pub(super) const FORWARD_BINDINGS: &[&str] = &[
     "frame globals", "objects", "point lights", "shadow_csm_depth", "shadow comparison sampler",
     "albedo texture array", "normal texture array", "material sampler", "ORM texture array",
     "emissive texture array", "environment HDR", "environment sampler", "local shadow array", "skin matrices",
+    "reflection probe", "cluster grid", "cluster indices",
 ];
 
 impl DrawPacket {
@@ -570,6 +571,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             &self.pipelines.env_sampler,
             &self.pipelines.local_shadow_array_view,
             &self.skin_palette,
+            &self.pipelines.clustered_lights.grid_buf,
+            &self.pipelines.clustered_lights.indices_buf,
         );
         let (color_target, resolve_target, pass_depth_view) = if let Some((hm, dm)) = msaa_views {
             (hm, Some(hdr_view), dm)
@@ -770,6 +773,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardTransparentPassNode {
             &self.views.albedo, &self.views.normal, &self.views.material_sampler,
             &self.views.orm, &self.views.emissive, &self.views.env_hdr, &self.views.reflection_probe,
             &self.pipelines.env_sampler, &self.pipelines.local_shadow_array_view, &self.skin_palette,
+            &self.pipelines.clustered_lights.grid_buf, &self.pipelines.clustered_lights.indices_buf,
         );
         let desc = wgpu::RenderPassDescriptor {
             label: Some("forward_transparent_pass"),
