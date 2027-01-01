@@ -1037,6 +1037,14 @@ export interface ScriptHostApi {
   setLightIntensity2D(target: EntityId | null, intensity: number): void;
   setLightOuterRadius2D(target: EntityId | null, radius: number): void;
   setLightShadows2D(target: EntityId | null, enabled: boolean): void;
+  /** Applies to a spot Light2D. Angles in degrees: inner in [0, 360], outer in [1, 360], inner <= outer. */
+  setLightSpotAngles2D(target: EntityId | null, innerAngleDeg: number, outerAngleDeg: number): void;
+  /** Applies to a shadow-casting Light2D. Softness in [0, 2]. */
+  setLightShadowSoftness2D(target: EntityId | null, softness: number): void;
+  /** Applies to a Light2D. Light height in [0.05, 256]. */
+  setLightHeight2D(target: EntityId | null, height: number): void;
+  /** Queue a manual realtime reflection probe recapture when this callback commits. */
+  requestReflectionProbeRender(target?: EntityId | null): void;
   /** Local Button flag. Null means the target has no Button. */
   getButtonInteractable(target: EntityId | null): boolean | null;
   setButtonInteractable(target: EntityId | null, interactable: boolean): void;

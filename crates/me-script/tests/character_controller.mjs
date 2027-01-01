@@ -179,6 +179,7 @@ test("native component operations use the bound entity and the current callback"
             "setAnimatorFloat", "setAnimatorInt", "setAnimatorBool", "fireAnimatorTrigger", "resetAnimatorTrigger", "setAnimatorOverrideWeight",
             "setAnimatorLayerWeight3D", "setLayerWeight", "setCameraFollowTarget", "snapCameraFollow", "setCameraFollowOffset", "setCameraFollowBounds",
             "setBodyVelocity3D", "addForce3D", "addImpulse3D", "setSpotLight", "setLightIntensity2D", "setLightOuterRadius2D", "setLightShadows2D",
+            "setLightSpotAngles2D", "setLightShadowSoftness2D", "setLightHeight2D",
             "setMeshRendererEnabled", "setCanvasInputEnabled", "setCanvasModal", "setCanvasFocus",
         ];
         active = {
@@ -242,6 +243,9 @@ test("native component operations use the bound entity and the current callback"
     light.setIntensity2D(5);
     light.setOuterRadius2D(15);
     light.setShadows2D(true);
+    light.setSpotAngles2D(15, 45);
+    light.setShadowSoftness2D(0.5);
+    light.setHeight2D(4);
     mesh.enabled = true;
     canvas.setInputEnabled(true);
     canvas.setModal(owner);
@@ -256,7 +260,8 @@ test("native component operations use the bound entity and the current callback"
         [2, "setCameraFollowTarget", null, undefined], [2, "snapCameraFollow"], [2, "setCameraFollowOffset", [1, 2]], [2, "setCameraFollowBounds", null],
         [2, "getBodyVelocity3D"], [2, "getCanvasSize"], [2, "setBodyVelocity3D", [2, 4, 6]], [2, "addForce3D", [0, 1, 0]],
         [2, "addImpulse3D", [0, 0, 1]], [2, "setSpotLight", spot], [2, "setLightIntensity2D", 5], [2, "setLightOuterRadius2D", 15],
-        [2, "setLightShadows2D", true], [2, "setMeshRendererEnabled", true], [2, "setCanvasInputEnabled", true],
+        [2, "setLightShadows2D", true], [2, "setLightSpotAngles2D", 15, 45], [2, "setLightShadowSoftness2D", 0.5], [2, "setLightHeight2D", 4],
+        [2, "setMeshRendererEnabled", true], [2, "setCanvasInputEnabled", true],
         [2, "setCanvasModal", owner], [2, "setCanvasFocus", null], [2, "playParticles3D"],
     ]);
 
@@ -268,4 +273,36 @@ test("native component operations use the bound entity and the current callback"
     assert.throws(() => { mesh.enabled = true; }, /MeshRenderer no longer exists/);
     active = null;
     assert.throws(() => audio.playOneShot2D(), /No active callback/);
+});
+
+test("host_api exposes 2D lighting and reflection probe commands", async () => {
+    const source = readFileSync(new URL("../src/host_api.js", import.meta.url), "utf8");
+    const factory = (0, eval)(source);
+    const calls = [];
+    const api = factory((token, op, target, value) => calls.push([token, op, target, value]), undefined, true);
+    const owner = Object.freeze({ lo: 1, hi: 0 });
+    const other = Object.freeze({ lo: 2, hi: 0 });
+    const ctx = api.context(7, owner, 0, { dt: 0, fixedDt: 0, elapsed: 0, unscaledDt: 0, unscaledElapsed: 0, timeScale: 1, frame: 0 });
+
+    api.global.setLightSpotAngles2D(other, 10, 40);
+    api.global.setLightShadowSoftness2D(other, 1.2);
+    api.global.setLightHeight2D(other, 8);
+    api.global.requestReflectionProbeRender(other);
+    ctx.setLightSpotAngles2D(other, 20, 60);
+    ctx.setLightShadowSoftness2D(0.75);
+    ctx.setLightHeight2D(3.5);
+    ctx.requestReflectionProbeRender();
+    ctx.requestReflectionProbeRender(other);
+
+    assert.deepEqual(calls, [
+        [0, "setLightSpotAngles2D", other, { innerAngleDeg: 10, outerAngleDeg: 40 }],
+        [0, "setLightShadowSoftness2D", other, 1.2],
+        [0, "setLightHeight2D", other, 8],
+        [0, "requestReflectionProbeRender", other, true],
+        [7, "setLightSpotAngles2D", other, { innerAngleDeg: 20, outerAngleDeg: 60 }],
+        [7, "setLightShadowSoftness2D", owner, 0.75],
+        [7, "setLightHeight2D", owner, 3.5],
+        [7, "requestReflectionProbeRender", owner, true],
+        [7, "requestReflectionProbeRender", other, true],
+    ]);
 });

@@ -102,6 +102,9 @@ export class Light extends NativeComponent {
     setIntensity2D(intensity) { callNativeComponent(this, "setLightIntensity2D", intensity); }
     setOuterRadius2D(radius) { callNativeComponent(this, "setLightOuterRadius2D", radius); }
     setShadows2D(enabled) { callNativeComponent(this, "setLightShadows2D", enabled); }
+    setSpotAngles2D(innerAngleDeg, outerAngleDeg) { callNativeComponent(this, "setLightSpotAngles2D", innerAngleDeg, outerAngleDeg); }
+    setShadowSoftness2D(softness) { callNativeComponent(this, "setLightShadowSoftness2D", softness); }
+    setHeight2D(height) { callNativeComponent(this, "setLightHeight2D", height); }
 }
 export class ParticleSystem3D extends NativeComponent {
     play() { return this.gameObject.ctx.playParticles3D(this.gameObject.entity); }

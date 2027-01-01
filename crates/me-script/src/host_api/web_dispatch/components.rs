@@ -213,6 +213,22 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
         "setLightIntensity2D" => LightIntensity2D(interval(0.0, 64.0)?),
         "setLightOuterRadius2D" => LightOuterRadius2D(interval(0.0, 1024.0)?),
         "setLightShadows2D" => LightShadows2D(boolean(value)?),
+        "setLightSpotAngles2D" => {
+            let inner = number(&get(value, "innerAngleDeg")?)?;
+            let outer = number(&get(value, "outerAngleDeg")?)?;
+            let (inner_angle_deg, outer_angle_deg) = crate::runtime_api::lighting::validate_light_spot_angles_2d(inner, outer)
+                .ok_or_else(|| range_error("spot light angles require inner in [0, 360], outer in [1, 360], and inner <= outer"))?;
+            LightSpotAngles2D { inner_angle_deg, outer_angle_deg }
+        }
+        "setLightShadowSoftness2D" => LightShadowSoftness2D(
+            crate::runtime_api::lighting::validate_light_shadow_softness_2d(number(value)?)
+                .ok_or_else(|| range_error("runtime number out of range"))?,
+        ),
+        "setLightHeight2D" => LightHeight2D(
+            crate::runtime_api::lighting::validate_light_height_2d(number(value)?)
+                .ok_or_else(|| range_error("runtime number out of range"))?,
+        ),
+        "requestReflectionProbeRender" => RequestReflectionProbeRender,
         "setButtonInteractable" => ButtonInteractable(boolean(value)?),
         "setMeshRendererEnabled" => MeshRendererEnabled(boolean(value)?),
         "setTextColor" => TextColor(vector(value)?.map(|component| component.clamp(0.0, 1.0))),

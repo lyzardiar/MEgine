@@ -84,9 +84,15 @@ export declare abstract class Light extends NativeComponent<"Light"> {
   setSpot(settings: { innerAngleDeg: number; outerAngleDeg: number; color: ScriptVec3 }): void;
   /** Applies to a Light2D. */
   setIntensity2D(intensity: number): void;
-  /** Applies to a point Light2D. */
+  /** Applies to a point or spot Light2D. */
   setOuterRadius2D(radius: number): void;
   setShadows2D(enabled: boolean): void;
+  /** Applies to a spot Light2D. Angles in degrees: inner in [0, 360], outer in [1, 360], inner <= outer. */
+  setSpotAngles2D(innerAngleDeg: number, outerAngleDeg: number): void;
+  /** Applies to a shadow-casting Light2D. Softness in [0, 2]. */
+  setShadowSoftness2D(softness: number): void;
+  /** Applies to a Light2D. Light height in [0.05, 256]. */
+  setHeight2D(height: number): void;
 }
 export declare abstract class ParticleSystem3D extends NativeComponent<"ParticleSystem3D"> {
   /** Queue a restart. An emitter that was removed reports TargetMissing. */

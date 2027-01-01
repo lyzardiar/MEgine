@@ -11,6 +11,7 @@ use rquickjs::{Coerced, Ctx, Exception, FromJs, Object, Value};
 mod audio;
 #[cfg(not(target_arch = "wasm32"))]
 pub use audio::{ScriptMixerEffect, ScriptVoice, ScriptVoiceAction, ScriptVoiceOcclusion, ScriptVoiceSpatial, ScriptVoiceState};
+pub(crate) mod lighting;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct ScriptBodyMotion2D {
@@ -168,6 +169,10 @@ pub enum ScriptRuntimeCommand {
     LightIntensity2D(f32),
     LightOuterRadius2D(f32),
     LightShadows2D(bool),
+    LightSpotAngles2D { inner_angle_deg: f32, outer_angle_deg: f32 },
+    LightShadowSoftness2D(f32),
+    LightHeight2D(f32),
+    RequestReflectionProbeRender,
     ButtonInteractable(bool),
     MeshRendererEnabled(bool),
     TextColor([f32; 4]),
@@ -508,6 +513,13 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
         "setLightIntensity2D" => LightIntensity2D(number(&value, 0.0, 64.0)?),
         "setLightOuterRadius2D" => LightOuterRadius2D(number(&value, 0.0, 1024.0)?),
         "setLightShadows2D" => LightShadows2D(boolean(&value)?),
+        "setLightSpotAngles2D" => {
+            let (inner_angle_deg, outer_angle_deg) = lighting::parse_light_spot_angles_2d(ctx, value)?;
+            LightSpotAngles2D { inner_angle_deg, outer_angle_deg }
+        }
+        "setLightShadowSoftness2D" => LightShadowSoftness2D(lighting::parse_light_scalar_2d(ctx, value, lighting::validate_light_shadow_softness_2d)?),
+        "setLightHeight2D" => LightHeight2D(lighting::parse_light_scalar_2d(ctx, value, lighting::validate_light_height_2d)?),
+        "requestReflectionProbeRender" => RequestReflectionProbeRender,
         "setButtonInteractable" => ButtonInteractable(boolean(&value)?),
         "setMeshRendererEnabled" => MeshRendererEnabled(boolean(&value)?),
         "setTextColor" => TextColor(finite_vector::<4>(ctx, value, "non-finite text color")?.map(|component| component.clamp(0.0, 1.0))),
