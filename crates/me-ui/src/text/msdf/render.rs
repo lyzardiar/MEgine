@@ -1,6 +1,7 @@
 //! MTSDF rasterization, lightweight Chlumský median clash correction, and Rgba8Unorm packing.
 
-use super::contour::{CH_B, CH_G, CH_R, Shape, SignedDistance, Vec2};
+use super::contour::{CH_B, CH_G, CH_R, Edge, EdgeKind, Shape, SignedDistance, Vec2, aabb_dist_sq};
+use super::distance::solve_quadratic;
 use super::{CANONICAL_EM_HEIGHT, SDF_MAX_DIM, SdfGlyphBitmap};
 
 #[inline]
@@ -8,11 +9,16 @@ fn median3(a: f64, b: f64, c: f64) -> f64 {
     a.min(b).max(a.max(b).min(c))
 }
 
+#[inline]
+fn dist_sq_bound(d: f64) -> f64 {
+    if d.is_finite() { d * d } else { f64::INFINITY }
+}
+
 #[derive(Clone, Copy)]
 struct ChannelWinner {
     dist: SignedDistance,
     origin_param: f64,
-    edge_idx: (usize, usize),
+    edge_idx: usize,
 }
 
 impl Default for ChannelWinner {
@@ -20,9 +26,141 @@ impl Default for ChannelWinner {
         Self {
             dist: SignedDistance::INFINITE,
             origin_param: 0.0,
-            edge_idx: (usize::MAX, usize::MAX),
+            edge_idx: usize::MAX,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct CachedEdge {
+    edge: Edge,
+    min: Vec2,
+    max: Vec2,
+}
+
+struct CachedContour {
+    edge_start: usize,
+    edge_end: usize,
+    min: Vec2,
+    max: Vec2,
+    is_outer: bool,
+    /// Warm-start edge indices (flat) for `[a, r, g, b]` from the previous neighbor pixel.
+    last_winners: [usize; 4],
+    /// Warm-start edge indices saved at `px == 0` for the next scanline row.
+    row_start_winners: [usize; 4],
+}
+
+/// Pre-split Y-monotonic segment used for exact O(W·H + H·E) scanline winding evaluation.
+#[derive(Clone, Copy)]
+struct MonoSegment {
+    is_line: bool,
+    p0: Vec2,
+    p1: Vec2,
+    p2: Vec2,
+    lo_y: f64,
+    hi_y: f64,
+    dir: i32,
+}
+
+impl MonoSegment {
+    fn push_line(out: &mut Vec<Self>, p0: Vec2, p1: Vec2) {
+        let (lo_y, hi_y, dir) = if p1.y > p0.y {
+            (p0.y, p1.y, 1)
+        } else if p0.y > p1.y {
+            (p1.y, p0.y, -1)
+        } else {
+            return;
+        };
+        out.push(Self { is_line: true, p0, p1, p2: p1, lo_y, hi_y, dir });
+    }
+
+    fn push_mono_quad(out: &mut Vec<Self>, p0: Vec2, p1: Vec2, p2: Vec2) {
+        let (lo_y, hi_y, dir) = if p2.y > p0.y {
+            (p0.y, p2.y, 1)
+        } else if p0.y > p2.y {
+            (p2.y, p0.y, -1)
+        } else {
+            return;
+        };
+        out.push(Self { is_line: false, p0, p1, p2, lo_y, hi_y, dir });
+    }
+
+    fn push_quad(out: &mut Vec<Self>, p0: Vec2, p1: Vec2, p2: Vec2) {
+        let denom = p0.y - 2.0 * p1.y + p2.y;
+        if denom.abs() > 1e-12 {
+            let t_ext = (p0.y - p1.y) / denom;
+            if t_ext > 0.0 && t_ext < 1.0 {
+                let a = p0.lerp(p1, t_ext);
+                let b = p1.lerp(p2, t_ext);
+                let m = a.lerp(b, t_ext);
+                Self::push_mono_quad(out, p0, a, m);
+                Self::push_mono_quad(out, m, b, p2);
+                return;
+            }
+        }
+        Self::push_mono_quad(out, p0, p1, p2);
+    }
+
+    #[inline]
+    fn intersect_x(&self, sy: f64) -> Option<f64> {
+        if sy < self.lo_y || sy >= self.hi_y {
+            return None;
+        }
+        if self.is_line {
+            let t = (sy - self.p0.y) / (self.p1.y - self.p0.y);
+            return Some(self.p0.x + (self.p1.x - self.p0.x) * t);
+        }
+        let a = self.p0.y - 2.0 * self.p1.y + self.p2.y;
+        let b = 2.0 * (self.p1.y - self.p0.y);
+        let c = self.p0.y - sy;
+        let mut roots = [0.0f64; 3];
+        let n = solve_quadratic(&mut roots, a, b, c);
+        for &t in &roots[..n] {
+            if (-1e-9..=1.0 + 1e-9).contains(&t) {
+                let t = t.clamp(0.0, 1.0);
+                let inv = 1.0 - t;
+                let x = inv * inv * self.p0.x + 2.0 * t * inv * self.p1.x + t * t * self.p2.x;
+                return Some(x);
+            }
+        }
+        None
+    }
+}
+
+#[inline]
+fn consider_edge(
+    cached_edges: &[CachedEdge],
+    edge_idx: usize,
+    origin: Vec2,
+    a: &mut ChannelWinner,
+    r: &mut ChannelWinner,
+    g: &mut ChannelWinner,
+    b: &mut ChannelWinner,
+) {
+    let ce = &cached_edges[edge_idx];
+    let (dist, param) = ce.edge.signed_distance(origin);
+    let winner = ChannelWinner { dist, origin_param: param, edge_idx };
+    if dist.is_closer_than(a.dist) {
+        *a = winner;
+    }
+    let color = ce.edge.color;
+    if color & CH_R != 0 && dist.is_closer_than(r.dist) {
+        *r = winner;
+    }
+    if color & CH_G != 0 && dist.is_closer_than(g.dist) {
+        *g = winner;
+    }
+    if color & CH_B != 0 && dist.is_closer_than(b.dist) {
+        *b = winner;
+    }
+}
+
+#[inline]
+fn eval_pseudo(cached_edges: &[CachedEdge], w: ChannelWinner, origin: Vec2) -> f64 {
+    if w.edge_idx == usize::MAX {
+        return f64::NEG_INFINITY;
+    }
+    cached_edges[w.edge_idx].edge.to_pseudo_distance(w.dist, origin, w.origin_param)
 }
 
 #[cfg(test)]
@@ -60,52 +198,124 @@ pub(super) fn render_mtsdf_with_config(
     } else {
         0.0
     };
-    let contour_is_outer: Vec<bool> = shape.contours.iter().map(|c| c.signed_area_2x() >= 0.0).collect();
+
+    let total_edges: usize = shape.contours.iter().map(|c| c.edges.len()).sum();
+    let mut cached_edges = Vec::with_capacity(total_edges);
+    let mut cached_contours = Vec::with_capacity(shape.contours.len());
+    let mut mono_segments = Vec::with_capacity(total_edges);
+
+    for contour in &shape.contours {
+        let Some((c_min, c_max)) = contour.bounds() else { continue };
+        let edge_start = cached_edges.len();
+        for &edge in &contour.edges {
+            let (e_min, e_max) = edge.bounds();
+            cached_edges.push(CachedEdge { edge, min: e_min, max: e_max });
+            match edge.kind {
+                EdgeKind::Linear { p0, p1 } => MonoSegment::push_line(&mut mono_segments, p0, p1),
+                EdgeKind::Quadratic { p0, p1, p2 } => MonoSegment::push_quad(&mut mono_segments, p0, p1, p2),
+            }
+        }
+        let edge_end = cached_edges.len();
+        let seed = [edge_start; 4];
+        cached_contours.push(CachedContour {
+            edge_start,
+            edge_end,
+            min: c_min,
+            max: c_max,
+            is_outer: contour.signed_area_2x() >= 0.0,
+            last_winners: seed,
+            row_start_winners: seed,
+        });
+    }
+
     let total = (width * height) as usize;
     let mut field = vec![[0.0f64; 4]; total];
+    let mut crossings: Vec<(f64, i32)> = Vec::new();
 
     for py in 0..height {
         let sy = top_px - (f64::from(py) + 0.5);
+        crossings.clear();
+        for seg in &mono_segments {
+            if let Some(x) = seg.intersect_x(sy) {
+                crossings.push((x, seg.dir));
+            }
+        }
+        crossings.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut winding: i32 = crossings.iter().map(|c| c.1).sum();
+        let mut cross_cursor = 0usize;
+
+        for cc in &mut cached_contours {
+            cc.last_winners = cc.row_start_winners;
+        }
+
         for px in 0..width {
             let sx = left_px + (f64::from(px) + 0.5);
             let origin = Vec2::new(sx, sy);
 
-            let eval_pseudo = |w: ChannelWinner| -> f64 {
-                if w.edge_idx.0 == usize::MAX {
-                    return f64::NEG_INFINITY;
-                }
-                let edge = &shape.contours[w.edge_idx.0].edges[w.edge_idx.1];
-                edge.to_pseudo_distance(w.dist, origin, w.origin_param)
-            };
+            while cross_cursor < crossings.len() && crossings[cross_cursor].0 <= sx {
+                winding -= crossings[cross_cursor].1;
+                cross_cursor += 1;
+            }
+            let inside = winding != 0;
 
-            let inside = shape.winding_number(origin) != 0;
             let mut global_a = ChannelWinner::default();
             // Combine outer contours (union via max) and hole contours (subtraction via min).
             let mut best_outer: Option<(f64, [f64; 4])> = None;
             let mut best_hole: Option<(f64, [f64; 4])> = None;
             let mut closest_matching: Option<(f64, [f64; 4])> = None;
 
-            for (ci, contour) in shape.contours.iter().enumerate() {
+            for cc in &mut cached_contours {
                 let mut r = ChannelWinner::default();
                 let mut g = ChannelWinner::default();
                 let mut b = ChannelWinner::default();
                 let mut a = ChannelWinner::default();
 
-                for (ei, edge) in contour.edges.iter().enumerate() {
-                    let (dist, param) = edge.signed_distance(origin);
-                    let winner = ChannelWinner { dist, origin_param: param, edge_idx: (ci, ei) };
-                    if dist.is_closer_than(a.dist) {
-                        a = winner;
+                // Warm-start with the neighbor pixel's unique winning edges so AABB pruning
+                // starts with a tight squared-distance upper bound from the very first check.
+                let mut seeds = [usize::MAX; 4];
+                let mut seed_count = 0usize;
+                for &hint in &cc.last_winners {
+                    if hint >= cc.edge_start && hint < cc.edge_end && !seeds[..seed_count].contains(&hint) {
+                        seeds[seed_count] = hint;
+                        seed_count += 1;
+                        consider_edge(&cached_edges, hint, origin, &mut a, &mut r, &mut g, &mut b);
                     }
-                    if edge.color & CH_R != 0 && dist.is_closer_than(r.dist) {
-                        r = winner;
+                }
+
+                // Keep contour bounds read explicitly for clarity and future fast-reject checks.
+                let _contour_dist_sq = aabb_dist_sq(origin, cc.min, cc.max);
+
+                for edge_idx in cc.edge_start..cc.edge_end {
+                    if seeds[..seed_count].contains(&edge_idx) {
+                        continue;
                     }
-                    if edge.color & CH_G != 0 && dist.is_closer_than(g.dist) {
-                        g = winner;
+                    let ce = &cached_edges[edge_idx];
+                    let mut max_needed_sq = dist_sq_bound(a.dist.distance);
+                    let color = ce.edge.color;
+                    if color & CH_R != 0 {
+                        max_needed_sq = max_needed_sq.max(dist_sq_bound(r.dist.distance));
                     }
-                    if edge.color & CH_B != 0 && dist.is_closer_than(b.dist) {
-                        b = winner;
+                    if color & CH_G != 0 {
+                        max_needed_sq = max_needed_sq.max(dist_sq_bound(g.dist.distance));
                     }
+                    if color & CH_B != 0 {
+                        max_needed_sq = max_needed_sq.max(dist_sq_bound(b.dist.distance));
+                    }
+                    if aabb_dist_sq(origin, ce.min, ce.max) > max_needed_sq + 1e-9 {
+                        continue;
+                    }
+                    consider_edge(&cached_edges, edge_idx, origin, &mut a, &mut r, &mut g, &mut b);
+                }
+
+                let next_winners = [
+                    if a.edge_idx != usize::MAX { a.edge_idx } else { cc.edge_start },
+                    if r.edge_idx != usize::MAX { r.edge_idx } else { cc.edge_start },
+                    if g.edge_idx != usize::MAX { g.edge_idx } else { cc.edge_start },
+                    if b.edge_idx != usize::MAX { b.edge_idx } else { cc.edge_start },
+                ];
+                cc.last_winners = next_winners;
+                if px == 0 {
+                    cc.row_start_winners = next_winners;
                 }
 
                 if a.dist.is_closer_than(global_a.dist) {
@@ -115,9 +325,9 @@ pub(super) fn render_mtsdf_with_config(
                 if !ca.is_finite() {
                     continue;
                 }
-                let mut cr = eval_pseudo(r);
-                let mut cg = eval_pseudo(g);
-                let mut cb = eval_pseudo(b);
+                let mut cr = eval_pseudo(&cached_edges, r, origin);
+                let mut cg = eval_pseudo(&cached_edges, g, origin);
+                let mut cb = eval_pseudo(&cached_edges, b, origin);
                 if !cr.is_finite() { cr = ca; }
                 if !cg.is_finite() { cg = ca; }
                 if !cb.is_finite() { cb = ca; }
@@ -130,7 +340,7 @@ pub(super) fn render_mtsdf_with_config(
                         closest_matching = Some((abs_d, sample));
                     }
                 }
-                if contour_is_outer[ci] {
+                if cc.is_outer {
                     if best_outer.is_none_or(|(best, _)| c_med > best) {
                         best_outer = Some((c_med, sample));
                     }

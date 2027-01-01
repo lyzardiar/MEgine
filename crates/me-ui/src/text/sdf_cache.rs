@@ -96,7 +96,16 @@ impl SdfGlyphCache {
         self.bind_atlas(atlas);
         let key = SdfGlyphKey { font_id, glyph_id, synthetic_bold, font_weight };
         if let Some(&cached) = self.glyphs.get(&key) {
-            return cached;
+            match cached {
+                Some(entry) => {
+                    if atlas.is_region_live(entry.region) {
+                        atlas.touch_region(entry.region);
+                        return Some(entry);
+                    }
+                    self.glyphs.remove(&key);
+                }
+                None => return None,
+            }
         }
         let bitmap = fonts
             .db()

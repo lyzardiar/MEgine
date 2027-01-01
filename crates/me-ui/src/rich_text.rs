@@ -111,6 +111,41 @@ impl ParsedRichText {
         Self { text, styles: Vec::new(), shaping_styles: None, paragraph_gaps: Vec::new(), link_colors: Vec::new(), links: Vec::new(), diagnostics: Vec::new(), scalar_bytes, sprites: Vec::new(), semantic_text: None }
     }
 
+    /// Apply component-level character, word, and paragraph spacing defaults to runs that do not override them.
+    pub fn with_base_spacing(mut self, character_px: f32, word_px: f32, paragraph_px: f32) -> Self {
+        let char_sp = (character_px.is_finite() && character_px != 0.0).then_some(character_px);
+        let word_sp = (word_px.is_finite() && word_px > 0.0).then_some(word_px);
+        let para_sp = (paragraph_px.is_finite() && paragraph_px > 0.0).then_some(paragraph_px);
+        if (char_sp.is_none() && word_sp.is_none() && para_sp.is_none()) || self.text.is_empty() {
+            return self;
+        }
+        let fill = |mut style: RichTextStyle| {
+            if style.spacing_px.is_none() { style.spacing_px = char_sp; }
+            if style.word_spacing_px.is_none() { style.word_spacing_px = word_sp; }
+            if style.paragraph_spacing_px.is_none() { style.paragraph_spacing_px = para_sp; }
+            style
+        };
+        let mut merged = Vec::new();
+        let mut cursor = 0usize;
+        let base = fill(RichTextStyle::default());
+        for run in std::mem::take(&mut self.styles) {
+            if cursor < run.byte_range.start {
+                push_style(&mut merged, cursor..run.byte_range.start, base);
+            }
+            let end = run.byte_range.end;
+            push_style(&mut merged, run.byte_range, fill(run.style));
+            cursor = end;
+        }
+        if cursor < self.text.len() {
+            push_style(&mut merged, cursor..self.text.len(), base);
+        }
+        self.styles = merged;
+        self.shaping_styles = None;
+        self.paragraph_gaps.clear();
+        derive_layout_styles(&mut self);
+        self
+    }
+
     /// The leading strong mark carries the original paragraph direction into the fragment shaper.
     pub(crate) fn shape_fragment(&self, bytes: Range<usize>, rtl: bool) -> (Self, usize, usize) {
         let direction = if rtl { '\u{200f}' } else { '\u{200e}' };

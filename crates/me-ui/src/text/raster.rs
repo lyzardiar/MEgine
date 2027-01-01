@@ -47,7 +47,13 @@ impl RasterCache {
 
     pub(super) fn fetch_or_upload(&mut self, font_system: &mut FontSystem, gpu: &GpuDevice, atlas: &mut GlyphAtlas, key: CacheKey) -> Option<CachedGlyph> {
         self.bind_atlas(atlas);
-        if let Some(&cached) = self.glyphs.get(&key) { return Some(cached); }
+        if let Some(&cached) = self.glyphs.get(&key) {
+            if atlas.is_region_live(cached.region) {
+                atlas.touch_region(cached.region);
+                return Some(cached);
+            }
+            self.glyphs.remove(&key);
+        }
         let img = self.swash.get_image(font_system, key).as_ref()?;
         let (mut w, h) = (img.placement.width, img.placement.height);
         if w == 0 || h == 0 { return None; }

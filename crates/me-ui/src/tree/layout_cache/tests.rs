@@ -381,3 +381,49 @@ fn recorded_borrows_preserve_cache_reuse_for_unchanged_layout() {
     SOLVERS.with_borrow(|s| assert_eq!((s.reused, s.solved), (2, 1)));
     assert_equal(&tree, &same);
 }
+
+#[test]
+fn remove_last_children_handles_tail_and_interleaved_edges() {
+    let mut inputs = Inputs::default();
+    inputs.add_child(1, 10);
+    inputs.add_child(2, 20);
+    inputs.add_child(1, 11);
+    inputs.add_child(2, 21);
+    inputs.add_child(1, 12);
+    inputs.add_child(1, 13);
+
+    inputs.remove_last_children(1, 0);
+    assert_eq!(inputs.edges.len(), 6);
+
+    // Removes 13 and 12 via tail fast path.
+    inputs.remove_last_children(1, 2);
+    assert_eq!(inputs.edges, [(1, 10), (2, 20), (1, 11), (2, 21)]);
+    assert_eq!(inputs.edges_hash(), hash_edges(&inputs.edges));
+
+    // Removes interleaved children 10 and 11 via O(E) compaction while preserving parent 2.
+    inputs.remove_last_children(1, 2);
+    assert_eq!(inputs.edges, [(2, 20), (2, 21)]);
+    assert_eq!(inputs.edges_hash(), hash_edges(&inputs.edges));
+}
+
+#[test]
+fn solver_cache_retains_eight_topologies_and_supports_16k_limit() {
+    assert_eq!(MAX_SOLVERS, 8);
+    assert_eq!(MAX_NODES, 16384);
+    SOLVERS.with_borrow_mut(|solvers| *solvers = Solvers::default());
+    let trees: Vec<_> = (0..MAX_SOLVERS).map(|n| workspace(true, n + 1, 0.0, 100.0, false)).collect();
+    for mut tree in trees {
+        tree.compute_layout(800.0, 440.0);
+    }
+    SOLVERS.with_borrow(|s| {
+        assert_eq!(s.recent.len(), MAX_SOLVERS);
+        assert_eq!(s.reused, 0);
+    });
+    // First topology (tiles = 1) must still be cached and reused.
+    let mut first_again = workspace(true, 1, 0.0, 100.0, false);
+    first_again.compute_layout(800.0, 440.0);
+    SOLVERS.with_borrow(|s| {
+        assert_eq!(s.recent.len(), MAX_SOLVERS);
+        assert_eq!(s.reused, 1);
+    });
+}

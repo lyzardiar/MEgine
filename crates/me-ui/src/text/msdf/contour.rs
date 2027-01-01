@@ -1,6 +1,8 @@
 //! Outline extraction, cubic-to-quadratic subdivision, and exact signed distance math.
 
-use super::distance::{linear_crossing, quadratic_crossing, signed_dist_linear, signed_dist_quadratic};
+use super::distance::{signed_dist_linear, signed_dist_quadratic};
+#[cfg(test)]
+use super::distance::{linear_crossing, quadratic_crossing};
 use ttf_parser::OutlineBuilder;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -238,6 +240,7 @@ impl Edge {
     }
 
     /// Accumulate exact horizontal ray crossings for ray `(origin.x, origin.y) -> (+inf, origin.y)`.
+    #[cfg(test)]
     pub fn winding_contribution(&self, origin: Vec2) -> i32 {
         match self.kind {
             EdgeKind::Linear { p0, p1 } => linear_crossing(p0, p1, origin),
@@ -259,6 +262,25 @@ impl Edge {
     }
 }
 
+#[inline]
+pub(super) fn aabb_dist_sq(p: Vec2, min: Vec2, max: Vec2) -> f64 {
+    let dx = if p.x < min.x {
+        min.x - p.x
+    } else if p.x > max.x {
+        p.x - max.x
+    } else {
+        0.0
+    };
+    let dy = if p.y < min.y {
+        min.y - p.y
+    } else if p.y > max.y {
+        p.y - max.y
+    } else {
+        0.0
+    };
+    dx * dx + dy * dy
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Contour {
     pub edges: Vec<Edge>,
@@ -267,6 +289,21 @@ pub(super) struct Contour {
 impl Contour {
     pub fn signed_area_2x(&self) -> f64 {
         self.edges.iter().map(Edge::signed_area_2x).sum()
+    }
+
+    pub fn bounds(&self) -> Option<(Vec2, Vec2)> {
+        let mut min = Vec2::new(f64::INFINITY, f64::INFINITY);
+        let mut max = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let mut any = false;
+        for edge in &self.edges {
+            let (e_min, e_max) = edge.bounds();
+            min.x = min.x.min(e_min.x);
+            min.y = min.y.min(e_min.y);
+            max.x = max.x.max(e_max.x);
+            max.y = max.y.max(e_max.y);
+            any = true;
+        }
+        any.then_some((min, max))
     }
 
     pub fn reverse(&mut self) {
@@ -315,6 +352,7 @@ impl Shape {
         any.then_some((min, max))
     }
 
+    #[cfg(test)]
     pub fn winding_number(&self, origin: Vec2) -> i32 {
         let mut w = 0;
         for contour in &self.contours {

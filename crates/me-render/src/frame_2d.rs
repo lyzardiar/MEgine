@@ -4,7 +4,7 @@ use crate::lighting_frame_debug::{LightMapTrace, StoppingLightMapObserver};
 use crate::extract::ExtractedScene;
 use crate::frame_camera::FrameCamera;
 use crate::pbr_pipeline::SceneRenderer;
-use crate::pbr_pipeline::frame_debug_3d::{DebugStencilAttachment, FrameDebug3d, FrameDebugFeatures};
+use crate::pbr_pipeline::frame_debug_3d::{FrameDebug3d, FrameDebugFeatures};
 use crate::pixel_perfect::PixelPerfectRenderer;
 #[cfg(feature = "assets")]
 use crate::tilemap::{TilemapCache, TilemapStats, WorldStream};
@@ -34,10 +34,9 @@ use crate::sprite_mask::{MaskAssets, WorldMaskPass, WorldMaskRenderer};
 use me_asset::SpriteImportSettings;
 use me_base::CookedTexture;
 use me_base::AssetGuid;
-use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass};
-use me_gpu::{CanvasEffectStats, CanvasMaskStencil, LightMap2DObserver, LightMap2DRenderer};
+use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, OrderedPassTrace, OrderedPrimitive, OrderedQuad, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass};
+use me_gpu::{CanvasEffectStats, LightMap2DObserver, LightMap2DRenderer};
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 
 mod pass_helpers;
 pub(crate) mod sprite_normals;
@@ -559,45 +558,5 @@ impl SceneRenderer {
         if let Some(debug) = debug { debug.end_submit(&mut encoder); }
         render_cpu_profile::submit(&gpu.queue, encoder, render_cpu_profile::Submission::Render2d);
         stats
-    }
-}
-
-impl Frame2d {
-    pub(crate) fn paint_canvas(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, target: &FrameTarget<'_>, canvas: CanvasPaint<'_>,
-        debug: &mut Option<&mut dyn FrameDebug3d>,
-    ) -> (OrderedQuadStats, CanvasEffectStats) {
-        let textures = self.textures.get_or_insert_with(|| BindlessTextureTable::new(gpu, 128));
-        let pipeline = self.pipelines.entry(target.format).or_insert_with(|| OrderedQuadRenderer::new(gpu, target.format, textures));
-        let space = OrderedQuadSpace::Screen(target.size);
-        let mut info = color_pass("canvas_overlay_2d", "target_color", target.color, wgpu::LoadOp::Load);
-        let stencil = match &canvas {
-            CanvasPaint::Overlay(_) => None,
-            CanvasPaint::Ordered(canvas) => CanvasMaskStencil::for_primitives(gpu, target.color, canvas.primitives, debug.is_some()),
-        };
-        if let Some(stencil) = &stencil {
-            info.stencil = Some(DebugStencilAttachment { name: CanvasMaskStencil::NAME, size: target.size,
-                format: CanvasMaskStencil::FORMAT, ops: stencil.ops(), view: Some(stencil.view()) });
-        }
-        let mut effects = CanvasEffectStats::default();
-        let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| match &canvas {
-            CanvasPaint::Overlay(canvas) => pipeline.render_with_trace(gpu, encoder, textures, OrderedQuadPass {
-                target: target.color, space, quads: canvas.quads, glyph_atlas: canvas.glyph_atlas, clear: None,
-            }, trace),
-            CanvasPaint::Ordered(canvas) => {
-                let (draws, result) = pipeline.render_canvas_primitives_with_stencil(gpu, encoder, textures, OrderedPrimitivePass {
-                    target: target.color, space, primitives: canvas.primitives, glyph_atlas: canvas.glyph_atlas, clear: None,
-                }, None, stencil.as_ref(), trace);
-                effects = result;
-                draws
-            }
-        };
-        let draws = ordered_pass(gpu, encoder, debug, &info, "canvas_quad_batch", &mut run);
-        if effects.budget_bypassed_hosts != 0
-            && self.canvas_effect_budget_warnings.insert(BuildHasherDefault::<DefaultHasher>::default().hash_one(target.color.texture()))
-        {
-            tracing::warn!(target: "me_render::canvas_effects", size = ?target.size, hosts = effects.budget_bypassed_hosts,
-                samples = effects.coverage_samples, temporary_bytes = effects.temporary_bytes, "Canvas graphic effects budget exceeded");
-        }
-        (draws, effects)
     }
 }

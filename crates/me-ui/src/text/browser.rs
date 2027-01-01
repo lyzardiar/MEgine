@@ -175,7 +175,13 @@ impl RasterCache {
             scaled = CacheKey { font: key.font.scaled(scale), text: key.text.clone() };
             &scaled
         };
-        if let Some(&cached) = self.glyphs.get(key) { return Some(cached); }
+        if let Some(&cached) = self.glyphs.get(key) {
+            if atlas.is_region_live(cached.region) {
+                atlas.touch_region(cached.region);
+                return Some(cached);
+            }
+            self.glyphs.remove(key);
+        }
         let cached = SCRATCH.with_borrow_mut(|canvas| canvas.as_mut()?.raster(gpu, atlas, key))?;
         self.glyphs.insert(key.clone(), cached);
         Some(cached)

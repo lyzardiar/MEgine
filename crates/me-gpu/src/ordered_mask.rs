@@ -57,6 +57,56 @@ pub struct CanvasMaskStencil {
     ops: wgpu::Operations<u32>,
 }
 
+const MAX_STENCIL_POOL_ENTRIES: usize = 4;
+
+struct StencilPoolEntry {
+    key: (u32, u32, bool),
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    last_use: u64,
+}
+
+#[derive(Default)]
+pub(super) struct StencilPool {
+    entries: Vec<StencilPoolEntry>,
+    clock: u64,
+    reuses: u64,
+}
+
+impl StencilPool {
+    fn acquire(&mut self, gpu: &GpuDevice, size: wgpu::Extent3d, inspect: bool) -> wgpu::TextureView {
+        let key = (size.width, size.height, inspect);
+        self.clock = self.clock.wrapping_add(1);
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == key) {
+            entry.last_use = self.clock;
+            self.reuses += 1;
+            return entry.view.clone();
+        }
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | if inspect { wgpu::TextureUsages::TEXTURE_BINDING } else { wgpu::TextureUsages::empty() };
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(CanvasMaskStencil::NAME),
+            size: wgpu::Extent3d { width: size.width, height: size.height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: CanvasMaskStencil::FORMAT,
+            usage,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        if self.entries.len() >= MAX_STENCIL_POOL_ENTRIES
+            && let Some((evict_idx, _)) = self.entries.iter().enumerate().min_by_key(|(_, entry)| entry.last_use)
+        {
+            self.entries.swap_remove(evict_idx);
+        }
+        self.entries.push(StencilPoolEntry { key, _texture: texture, view: view.clone(), last_use: self.clock });
+        view
+    }
+
+    pub(super) fn reuses(&self) -> u64 { self.reuses }
+}
+
 impl CanvasMaskStencil {
     pub const NAME: &str = "canvas_mask_stencil";
     pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
@@ -132,6 +182,20 @@ pub(super) struct StencilPipelines {
 }
 
 impl OrderedQuadRenderer {
+    /// Acquire a pooled `Stencil8` attachment when any `MaskPush` exists in `primitives`.
+    pub fn acquire_mask_stencil(&self, gpu: &GpuDevice, target: &wgpu::TextureView, primitives: &[OrderedPrimitive], inspect: bool) -> Option<CanvasMaskStencil> {
+        if !primitives.iter().any(|item| matches!(item, OrderedPrimitive::MaskPush { .. })) { return None; }
+        let size = target.texture().size();
+        let view = self.stencil_pool.lock().unwrap_or_else(|e| e.into_inner()).acquire(gpu, size, inspect);
+        let ops = wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: if inspect { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard } };
+        Some(CanvasMaskStencil { view, ops })
+    }
+
+    /// Number of `CanvasMaskStencil` texture reuses served from this renderer's stencil pool.
+    pub fn stencil_pool_reuses_count(&self) -> u64 {
+        self.stencil_pool.lock().unwrap_or_else(|e| e.into_inner()).reuses()
+    }
+
     pub(super) fn stencil_pipeline(&self, gpu: &GpuDevice, projected: bool, state: CanvasStencilState) -> &wgpu::RenderPipeline {
         let slot = match state {
             CanvasStencilState::Read(depth) => &self.stencil_pipelines.read[usize::from(projected)][usize::from(depth != 0)],

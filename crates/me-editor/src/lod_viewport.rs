@@ -272,7 +272,7 @@ pub(crate) fn paint_hud(rect: me_ui::UiRect, output: [u32; 2], rows: &[String], 
     let clip = [x, y, width, height];
     let alpha = if reference_center.is_some() { 0.86 } else { 0.90 };
     rects.push(me_gpu::SdfRectInstance { bounds: clip, clip_rect: clip, corner_radii: [5.0; 4], fill_color: [0.10, 0.10, 0.12, alpha],
-        border_color: pk::FLOAT_BORDER, border_width: 1.0, shadow_blur: 0.0, shadow_offset_x: 0.0, shadow_offset_y: 0.0 });
+        border_color: pk::FLOAT_BORDER, border_width: 1.0, shadow_blur: 0.0, shadow_offset_x: 0.0, shadow_offset_y: 0.0, ..Default::default() });
     for (index, row) in rows[..count].iter().enumerate() {
         let rect = UiRect { x: x + margin, y: y + 4.0 + index as f32 * row_height, width: width - 2.0 * margin, height: row_height };
         engine.emit_text(gpu, atlas, TextRun { text: row, font_size: 11.0, font: FontKind::Sans, color: pk::HI, rect, clip,

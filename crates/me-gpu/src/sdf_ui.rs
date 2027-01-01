@@ -6,18 +6,22 @@ use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct SdfRectInstance {
-    pub bounds: [f32; 4],       // x, y, w, h in physical pixels
-    pub corner_radii: [f32; 4], // tl, tr, br, bl
+    pub bounds: [f32; 4],          // x, y, w, h in physical pixels
+    pub corner_radii: [f32; 4],    // tl, tr, br, bl
     pub fill_color: [f32; 4],
     pub border_color: [f32; 4],
-    pub clip_rect: [f32; 4],    // x, y, w, h
+    pub clip_rect: [f32; 4],       // x, y, w, h
     pub border_width: f32,
     pub shadow_blur: f32,
     pub shadow_offset_x: f32,
     pub shadow_offset_y: f32,
+    pub gradient_end: [f32; 4],    // sRGB end color when gradient_params[3] > 0.5
+    pub gradient_params: [f32; 4], // [dir_x, dir_y, checker_px, mode]: 0.0=solid, 1.0=linear gradient, 2.0=linear gradient over alpha checkerboard
 }
+
+const _: () = assert!(std::mem::size_of::<SdfRectInstance>() == 128);
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -37,6 +41,8 @@ struct SdfInstance {
     @location(3) border: vec4<f32>,
     @location(4) clip_rect: vec4<f32>,
     @location(5) params: vec4<f32>, // border_width, shadow_blur, shadow_ox, shadow_oy
+    @location(6) gradient_end: vec4<f32>,
+    @location(7) gradient_params: vec4<f32>, // dir_x, dir_y, checker_px, mode
 };
 
 struct VsOut {
@@ -48,10 +54,13 @@ struct VsOut {
     @location(4) @interpolate(flat) border: vec4<f32>,
     @location(5) @interpolate(flat) clip_rect: vec4<f32>,
     @location(6) @interpolate(flat) params: vec4<f32>,
+    @location(7) @interpolate(flat) gradient_end: vec4<f32>,
+    @location(8) @interpolate(flat) gradient_params: vec4<f32>,
 };
 
-fn srgb_to_lin(c: vec3<f32>) -> vec3<f32> {
-    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2));
+fn srgb_to_lin(rgb: vec3<f32>) -> vec3<f32> {
+    let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
 @vertex
@@ -60,9 +69,11 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: SdfInstance) -> VsOut {
         vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0),
         vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 1.0),
     );
-    let pad = inst.params.y * 2.0 + 2.0;
-    let origin = inst.bounds.xy - vec2<f32>(pad, pad);
-    let size = inst.bounds.zw + vec2<f32>(pad * 2.0, pad * 2.0);
+    let blur = max(inst.params.y, 0.0);
+    let pad_x = blur * 2.0 + abs(inst.params.z) + 2.0;
+    let pad_y = blur * 2.0 + abs(inst.params.w) + 2.0;
+    let origin = inst.bounds.xy - vec2<f32>(pad_x, pad_y);
+    let size = inst.bounds.zw + vec2<f32>(pad_x * 2.0, pad_y * 2.0);
     let px = origin + corners[vid] * size;
     let ndc = vec2<f32>(px.x * u.viewport_inv.x * 2.0 - 1.0, 1.0 - px.y * u.viewport_inv.y * 2.0);
 
@@ -75,6 +86,8 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: SdfInstance) -> VsOut {
     out.border = vec4<f32>(srgb_to_lin(inst.border.rgb), inst.border.a);
     out.clip_rect = inst.clip_rect;
     out.params = inst.params;
+    out.gradient_end = vec4<f32>(srgb_to_lin(inst.gradient_end.rgb), inst.gradient_end.a);
+    out.gradient_params = inst.gradient_params;
     return out;
 }
 
@@ -87,6 +100,11 @@ fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>) -> f32 {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let half_sz = in.bounds.zw * 0.5;
+    let center = in.bounds.xy + half_sz;
+    let d = sd_rounded_box(in.px_pos - center, half_sz, in.radii);
+    let aa = clamp(fwidth(d) * 0.75, 0.5, 1.25);
+
     if (in.clip_rect.z > 0.0 && in.clip_rect.w > 0.0) {
         if (in.px_pos.x < in.clip_rect.x || in.px_pos.y < in.clip_rect.y ||
             in.px_pos.x > in.clip_rect.x + in.clip_rect.z ||
@@ -94,14 +112,33 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             discard;
         }
     }
-    let half_sz = in.bounds.zw * 0.5;
-    let center = in.bounds.xy + half_sz;
-    let d = sd_rounded_box(in.px_pos - center, half_sz, in.radii);
-    let aa = 0.75;
+
+    var fill_col = in.fill;
+    if (in.gradient_params.w > 0.5) {
+        let dir = in.gradient_params.xy;
+        let dir_len_sq = dot(dir, dir);
+        var t = 0.0;
+        if (dir_len_sq > 1e-6) {
+            let n = dir * inverseSqrt(dir_len_sq);
+            let proj_half = max(dot(abs(n), half_sz), 1e-5);
+            t = clamp(dot(in.px_pos - center, n) / (2.0 * proj_half) + 0.5, 0.0, 1.0);
+        }
+        let grad = mix(in.fill, in.gradient_end, t);
+        if (in.gradient_params.w > 1.5) {
+            let cell = max(select(8.0, in.gradient_params.z, in.gradient_params.z > 0.0), 1.0);
+            let rel = floor((in.px_pos - in.bounds.xy) / cell);
+            let odd = fract((rel.x + rel.y) * 0.5) > 0.25;
+            let checker_lin = srgb_to_lin(select(vec3<f32>(0.78), vec3<f32>(0.55), odd));
+            fill_col = vec4<f32>(mix(checker_lin, grad.rgb, grad.a), 1.0);
+        } else {
+            fill_col = grad;
+        }
+    }
+
     let outer_alpha = 1.0 - smoothstep(-aa, aa, d);
     let bw = in.params.x;
     let inner_alpha = 1.0 - smoothstep(-aa, aa, d + bw);
-    var col = mix(in.border, in.fill, inner_alpha);
+    var col = mix(in.border, fill_col, inner_alpha);
     col.a *= outer_alpha;
 
     if (in.params.y > 0.5 && outer_alpha < 1.0) {
@@ -164,6 +201,8 @@ impl SdfUiRenderer {
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 48, shader_location: 3 },
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 64, shader_location: 4 },
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 80, shader_location: 5 },
+            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 96, shader_location: 6 },
+            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 112, shader_location: 7 },
         ];
         let pipeline = Arc::new(gpu
             .device
@@ -260,7 +299,16 @@ impl SdfUiRenderer {
         instances: &[SdfRectInstance],
         viewport_size: [u32; 2],
     ) -> u32 {
-        let count = instances.len().min(self.max_instances);
+        let count = if instances.len() > self.max_instances {
+            tracing::warn!(
+                requested = instances.len(),
+                max = self.max_instances,
+                "SdfUiRenderer instance buffer full; truncating batch"
+            );
+            self.max_instances
+        } else {
+            instances.len()
+        };
         if count == 0 {
             return 0;
         }

@@ -24,6 +24,13 @@ impl TextEngine {
         for ((key, gx, gy), slot) in line.glyphs.iter().zip(regions) {
             // A frozen or full atlas can fail to upload. Leave the slot empty
             // for a retry, preserving glyph traversal and allocation order.
+            if let Some(cached) = *slot {
+                if atlas.is_region_live(cached.region) {
+                    atlas.touch_region(cached.region);
+                } else {
+                    *slot = None;
+                }
+            }
             if slot.is_none() {
                 #[cfg(feature = "font")]
                 { *slot = self.editor_raster.fetch_or_upload(&mut self.editor_font_system, gpu, atlas, *key); }

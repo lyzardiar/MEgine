@@ -152,7 +152,7 @@ fn cached_quads_keep_gpu_page_order_and_reuse_in_flight_uploads() {
             glyph_atlas: None, clear: Some(wgpu::Color::BLACK),
         });
         assert_eq!(mixed_stats, OrderedQuadStats { batches: 5, quads: 6 });
-        assert_eq!(live_buffers() - before_mixed, 3 * buffers_per_upload, "two streamed uploads and one uniform");
+        assert!(live_buffers() - before_mixed <= 3 * buffers_per_upload, "pooled streamed uploads and one uniform");
 
         // The encoded commands keep the geometry and binding groups alive after cache eviction.
         drop(block);

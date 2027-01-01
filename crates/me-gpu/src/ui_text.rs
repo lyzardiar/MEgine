@@ -41,6 +41,11 @@ struct VsOut {
     @location(3) @interpolate(flat) clip_rect: vec4<f32>,
 };
 
+fn srgb_to_lin(rgb: vec3<f32>) -> vec3<f32> {
+    let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32, inst: GlyphInst) -> VsOut {
     var corners = array<vec2<f32>, 4>(
@@ -55,7 +60,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: GlyphInst) -> VsOut {
     out.clip_pos = vec4<f32>(ndc, 0.0, 1.0);
     out.px_pos = px;
     out.uv = mix(inst.uv_rect.xy, inst.uv_rect.zw, c);
-    out.color = vec4<f32>(pow(max(inst.color.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)), inst.color.a);
+    out.color = vec4<f32>(srgb_to_lin(inst.color.rgb), inst.color.a);
     out.clip_rect = inst.clip_rect;
     return out;
 }
@@ -74,7 +79,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (alpha <= 0.01) { discard; }
     var rgb_lin = in.color.rgb;
     if (any(sample.rgb != vec3<f32>(1.0))) {
-        rgb_lin *= pow(max(sample.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+        rgb_lin *= srgb_to_lin(sample.rgb);
     }
     return vec4<f32>(rgb_lin, alpha);
 }
@@ -267,7 +272,16 @@ impl UiTextRenderer {
         if quads.is_empty() {
             return None;
         }
-        let count = quads.len().min(self.max_instances);
+        let count = if quads.len() > self.max_instances {
+            tracing::warn!(
+                requested = quads.len(),
+                max = self.max_instances,
+                "UiTextRenderer instance buffer full; truncating batch"
+            );
+            self.max_instances
+        } else {
+            quads.len()
+        };
         let uniforms = TextUniforms {
             viewport_inv: [
                 1.0 / (viewport_size[0].max(1) as f32),

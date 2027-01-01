@@ -88,7 +88,7 @@ fn pixel_marker(geometry: PixelPickGeometry, pixel: [u32; 2], picking: bool) -> 
     let [l, t, r, b] = [ix.max(cx), iy.max(cy), (ix + iw).min(cx + cw), (iy + ih).min(cy + ch)];
     let color = if picking { crate::theme_ext::pk::HI } else { crate::theme_ext::pk::PINK };
     let outline = SdfRectInstance { bounds: [x, y, w, h], corner_radii: [0.0; 4], fill_color: [0.0; 4],
-        border_color: color, clip_rect: [l, t, r - l, b - t], border_width: 1.0, shadow_blur: 0.0, shadow_offset_x: 0.0, shadow_offset_y: 0.0 };
+        border_color: color, clip_rect: [l, t, r - l, b - t], border_width: 1.0, shadow_blur: 0.0, shadow_offset_x: 0.0, shadow_offset_y: 0.0, ..Default::default() };
     if w >= 5.0 && h >= 5.0 { return ([outline; 2], 1); }
     let [x, y] = [(x + w * 0.5).floor(), (y + h * 0.5).floor()];
     let stroke = |bounds| SdfRectInstance { bounds, fill_color: color, border_width: 0.0, ..outline };

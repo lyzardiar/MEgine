@@ -82,6 +82,10 @@ struct EffectPlan<'a> {
     stats: CanvasEffectStats,
 }
 
+fn align_scratch_extent(size: [u32; 2], limit: u32) -> [u32; 2] {
+    size.map(|dim| dim.max(1).saturating_add(63) & !63).map(|dim| dim.min(limit))
+}
+
 impl<'a> EffectPlan<'a> {
     fn new(primitives: &'a [OrderedPrimitive], texture_limit: u32) -> Option<Self> {
         let mut effects = primitives.iter().enumerate().filter_map(|(index, primitive)| primitive.effect().map(|(effect, _)| (index, effect))).peekable();
@@ -127,7 +131,10 @@ impl<'a> EffectPlan<'a> {
 
     fn has_work(&self) -> bool { !self.accepted.is_empty() }
 
-    fn compose(&self, primitives: &[OrderedPrimitive]) -> Vec<OrderedPrimitive> {
+    fn compose<'p>(&self, primitives: &'p [OrderedPrimitive], atlas_extent: [u32; 2]) -> std::borrow::Cow<'p, [OrderedPrimitive]> {
+        if !self.has_work() && !primitives.iter().any(|primitive| primitive.effect().is_some()) {
+            return std::borrow::Cow::Borrowed(primitives);
+        }
         let mut accepted = self.accepted.iter().peekable();
         let mut composed = Vec::with_capacity(primitives.len() + self.stats.color_layers as usize);
         for (index, primitive) in primitives.iter().enumerate() {
@@ -138,13 +145,13 @@ impl<'a> EffectPlan<'a> {
             let Some(job) = accepted.next_if(|job| job.index == index) else { continue; };
             let effect = job.effect;
             if let Some(shadow) = &effect.shadow {
-                composed.push(OrderedPrimitive::Projected(shadow.clone().with_effect_atlas(job.edges, self.atlas.extent, false)).with_stencil_depth(stencil_ref));
+                composed.push(OrderedPrimitive::Projected(shadow.clone().with_effect_atlas(job.edges, atlas_extent, false)).with_stencil_depth(stencil_ref));
             }
             if let Some((outline, _)) = &effect.outline {
-                composed.push(OrderedPrimitive::Projected(outline.clone().with_effect_atlas(job.edges, self.atlas.extent, true)).with_stencil_depth(stencil_ref));
+                composed.push(OrderedPrimitive::Projected(outline.clone().with_effect_atlas(job.edges, atlas_extent, true)).with_stencil_depth(stencil_ref));
             }
         }
-        composed
+        std::borrow::Cow::Owned(composed)
     }
 }
 
@@ -157,6 +164,8 @@ pub(super) struct EffectScratch {
 struct OutlineScratch {
     horizontal: wgpu::TextureView,
     vertical: wgpu::TextureView,
+    horizontal_bg: wgpu::BindGroup,
+    vertical_bg: wgpu::BindGroup,
 }
 
 #[repr(C)]
@@ -213,17 +222,35 @@ impl EffectPipelines {
     #[allow(clippy::too_many_arguments)]
     fn prepare(&self, renderer: &OrderedQuadRenderer, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder,
         textures: &mut BindlessTextureTable, glyph_atlas: Option<&GlyphAtlas>, plan: &EffectPlan<'_>, scratch: &mut Option<EffectScratch>,
-    ) -> (wgpu::TextureView, Option<wgpu::TextureView>) {
-        let size = plan.atlas.extent;
-        let target = |label, format| gpu.device.create_texture(&wgpu::TextureDescriptor {
+    ) -> ([u32; 2], wgpu::TextureView, Option<wgpu::TextureView>) {
+        let limit = gpu.device.limits().max_texture_dimension_2d;
+        let aligned = align_scratch_extent(plan.atlas.extent, limit);
+        let fits = |current: &EffectScratch| current.size[0] >= plan.atlas.extent[0] && current.size[1] >= plan.atlas.extent[1];
+        let create_target = |label, format, size: [u32; 2]| gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default());
-        if scratch.as_ref().is_none_or(|scratch| scratch.size != size) {
-            *scratch = Some(EffectScratch { size, coverage: target("canvas-source-coverage", wgpu::TextureFormat::R8Unorm), outline: None });
+        if scratch.as_ref().is_none_or(|current| !fits(current)) {
+            let size = match scratch.as_ref() {
+                Some(current) => {
+                    let merged = [current.size[0].max(aligned[0]), current.size[1].max(aligned[1])];
+                    let bytes_per_sample = if plan.has_outline { 4u64 } else { 1u64 };
+                    let merged_area = area(merged);
+                    if merged_area.saturating_mul(bytes_per_sample) > MAX_CANVAS_EFFECT_BYTES
+                        || merged_area > area(aligned).saturating_mul(2)
+                    {
+                        aligned
+                    } else {
+                        merged
+                    }
+                }
+                None => aligned,
+            };
+            *scratch = Some(EffectScratch { size, coverage: create_target("canvas-source-coverage", wgpu::TextureFormat::R8Unorm, size), outline: None });
         }
         let scratch = scratch.as_mut().unwrap();
+        let size = scratch.size;
         let space = OrderedQuadSpace::Screen(size);
         let mut quads = Vec::new();
         for job in &plan.accepted {
@@ -245,34 +272,36 @@ impl EffectPipelines {
         }
         renderer.render_canvas_coverage(gpu, encoder, textures, space, glyph_atlas, &scratch.coverage, &self.coverage, &quads);
         if !plan.has_outline {
-            scratch.outline = None;
-            return (scratch.coverage.clone(), None);
+            return (size, scratch.coverage.clone(), None);
         }
-        let extra = scratch.outline.get_or_insert_with(|| OutlineScratch {
-            horizontal: target("canvas-outline-horizontal", wgpu::TextureFormat::Rg8Unorm),
-            vertical: target("canvas-outline-coverage", wgpu::TextureFormat::R8Unorm),
-        });
-        let rects: Vec<_> = plan.accepted.iter().filter_map(|job| job.effect.outline.as_ref()
-            .map(|(_, width)| FilterRect { edges: job.edges, width: *width })).collect();
-        let instances = quad_instances(gpu, &rects);
-        for (pipeline, input, output) in [
-            (&self.horizontal, &scratch.coverage, &extra.horizontal),
-            (&self.vertical, &extra.horizontal, &extra.vertical),
-        ] {
-            let bindings = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let extra = scratch.outline.get_or_insert_with(|| {
+            let horizontal = create_target("canvas-outline-horizontal", wgpu::TextureFormat::Rg8Unorm, size);
+            let vertical = create_target("canvas-outline-coverage", wgpu::TextureFormat::R8Unorm, size);
+            let bind_group = |input: &wgpu::TextureView| gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("canvas-effect-filter-bindings"), layout: &self.filter_layout,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&scratch.coverage) },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(input) },
                 ],
             });
+            let horizontal_bg = bind_group(&scratch.coverage);
+            let vertical_bg = bind_group(&horizontal);
+            OutlineScratch { horizontal, vertical, horizontal_bg, vertical_bg }
+        });
+        let rects: Vec<_> = plan.accepted.iter().filter_map(|job| job.effect.outline.as_ref()
+            .map(|(_, width)| FilterRect { edges: job.edges, width: *width })).collect();
+        let instances = quad_instances(gpu, &rects);
+        for (pipeline, bindings, output) in [
+            (&self.horizontal, &extra.horizontal_bg, &extra.horizontal),
+            (&self.vertical, &extra.vertical_bg, &extra.vertical),
+        ] {
             let mut pass = begin_quad_pass(encoder, output, Some(wgpu::Color::TRANSPARENT), None);
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &bindings, &[]);
+            pass.set_bind_group(0, bindings, &[]);
             pass.set_vertex_buffer(0, instances.slice(..));
             pass.draw(0..4, 0..rects.len() as u32);
         }
-        (scratch.coverage.clone(), Some(extra.vertical.clone()))
+        (size, scratch.coverage.clone(), Some(extra.vertical.clone()))
     }
 }
 
@@ -281,7 +310,7 @@ impl OrderedQuadRenderer {
     pub fn render_canvas_primitives(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, textures: &mut BindlessTextureTable, frame: OrderedPrimitivePass<'_>,
         lightmap: Option<&LightMap2D>, trace: Option<OrderedPassTrace<'_>>,
     ) -> (OrderedQuadStats, CanvasEffectStats) {
-        let stencil = CanvasMaskStencil::for_primitives(gpu, frame.target, frame.primitives, trace.is_some());
+        let stencil = self.acquire_mask_stencil(gpu, frame.target, frame.primitives, trace.is_some());
         self.render_canvas_primitives_with_stencil(gpu, encoder, textures, frame, lightmap, stencil.as_ref(), trace)
     }
 
@@ -292,16 +321,18 @@ impl OrderedQuadRenderer {
     ) -> (OrderedQuadStats, CanvasEffectStats) {
         let plan = EffectPlan::new(frame.primitives, gpu.device.limits().max_texture_dimension_2d);
         let effects = plan.as_ref().map_or_else(CanvasEffectStats::default, |plan| plan.stats);
-        let mut scratch = plan.as_ref().filter(|plan| plan.has_work()).map(|_| self.effect_scratch.lock().expect("Canvas scratch pool"));
-        if scratch.is_none() && self.effect_pipelines.get().is_some() {
-            *self.effect_scratch.lock().expect("Canvas scratch pool") = None;
-        }
-        let masks = scratch.as_mut().map(|scratch| {
+        let active_plan = plan.as_ref().filter(|plan| plan.has_work());
+        let prepared = active_plan.map(|plan| {
+            let mut scratch = self.effect_scratch.lock().unwrap_or_else(|e| e.into_inner());
             self.effect_pipelines.get_or_init(|| EffectPipelines::new(gpu, self))
-                .prepare(self, gpu, encoder, textures, frame.glyph_atlas, plan.as_ref().unwrap(), scratch)
+                .prepare(self, gpu, encoder, textures, frame.glyph_atlas, plan, &mut scratch)
         });
-        let composed = plan.as_ref().filter(|plan| plan.has_work()).map(|plan| plan.compose(frame.primitives));
-        let primitives = composed.as_deref().unwrap_or(frame.primitives);
+        let (atlas_extent, masks) = match prepared {
+            Some((size, coverage, outline)) => (size, Some((coverage, outline))),
+            None => ([1, 1], None),
+        };
+        let composed = active_plan.map_or(std::borrow::Cow::Borrowed(frame.primitives), |plan| plan.compose(frame.primitives, atlas_extent));
+        let primitives = composed.as_ref();
         if primitives.iter().all(|item| item.effect().is_some()) && frame.clear.is_none() {
             return (OrderedQuadStats::default(), effects);
         }

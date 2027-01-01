@@ -43,7 +43,11 @@ impl TextEngine {
         if fits(&maximum) { return max; }
         let key = Key { maximum_layout: Arc::as_ptr(&maximum) as usize, dimensions: [width.to_bits(), height.to_bits()],
             bounds: bounds.map(f32::to_bits), scale: scale.to_bits() };
-        if let Some((_, size)) = self.auto_size_cache.0.get(&key) { return *size; }
+        if let Some((weak, size)) = self.auto_size_cache.0.get(&key)
+            && weak.strong_count() > 0
+        {
+            return *size;
+        }
 
         // Quarter-unit steps from the exact lower bound, with the exact upper
         // bound already checked. At most eleven probes for a 1..512 Canvas range.
@@ -54,7 +58,12 @@ impl TextEngine {
             if fits(&shape(self, min + mid as f32 * 0.25)) { low = mid; } else { high = mid; }
         }
         let size = min + low as f32 * 0.25;
-        if self.auto_size_cache.0.len() >= 256 { self.auto_size_cache.0.clear(); }
+        if self.auto_size_cache.0.len() >= 256 {
+            self.auto_size_cache.0.retain(|_, (weak, _)| weak.strong_count() > 0);
+            if self.auto_size_cache.0.len() >= 256 {
+                self.auto_size_cache.0.clear();
+            }
+        }
         self.auto_size_cache.0.insert(key, (Arc::downgrade(&maximum), size));
         size
     }

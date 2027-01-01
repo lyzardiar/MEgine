@@ -191,3 +191,195 @@ fn overlapping_ccw_contours_keep_solid_positive_interior_median() {
         }
     }
 }
+
+/// Unpruned reference MTSDF evaluator used only in tests to prove exact equivalence.
+fn reference_render_mtsdf(shape: &super::contour::Shape) -> super::SdfGlyphBitmap {
+    use super::contour::SignedDistance;
+    let (min_b, max_b) = shape.bounds().expect("bounds");
+    let px_range = f64::from(SDF_PX_RANGE);
+    let pad = px_range.ceil().max(2.0);
+    let left_px = min_b.x.floor() - pad;
+    let right_px = max_b.x.ceil() + pad;
+    let bottom_px = min_b.y.floor() - pad;
+    let top_px = max_b.y.ceil() + pad;
+    let width = (right_px - left_px).round().max(1.0) as u32;
+    let height = (top_px - bottom_px).round().max(1.0) as u32;
+    let is_outer: Vec<bool> = shape.contours.iter().map(|c| c.signed_area_2x() >= 0.0).collect();
+    let median3 = |a: f64, b: f64, c: f64| a.min(b).max(a.max(b).min(c));
+    let mut field = vec![[0.0f64; 4]; (width * height) as usize];
+
+    for py in 0..height {
+        let sy = top_px - (f64::from(py) + 0.5);
+        for px in 0..width {
+            let sx = left_px + (f64::from(px) + 0.5);
+            let origin = Vec2::new(sx, sy);
+            let inside = shape.winding_number(origin) != 0;
+            let mut global_a = (SignedDistance::INFINITE, 0.0, usize::MAX, usize::MAX);
+            let mut best_outer: Option<(f64, [f64; 4])> = None;
+            let mut best_hole: Option<(f64, [f64; 4])> = None;
+            let mut closest_matching: Option<(f64, [f64; 4])> = None;
+            let eval_pseudo = |w: (SignedDistance, f64, usize, usize)| -> f64 {
+                if w.2 == usize::MAX { return f64::NEG_INFINITY; }
+                shape.contours[w.2].edges[w.3].to_pseudo_distance(w.0, origin, w.1)
+            };
+
+            for (ci, contour) in shape.contours.iter().enumerate() {
+                let mut r = (SignedDistance::INFINITE, 0.0, usize::MAX, usize::MAX);
+                let mut g = r;
+                let mut b = r;
+                let mut a = r;
+                for (ei, edge) in contour.edges.iter().enumerate() {
+                    let (dist, param) = edge.signed_distance(origin);
+                    let w = (dist, param, ci, ei);
+                    if dist.is_closer_than(a.0) { a = w; }
+                    if edge.color & CH_R != 0 && dist.is_closer_than(r.0) { r = w; }
+                    if edge.color & CH_G != 0 && dist.is_closer_than(g.0) { g = w; }
+                    if edge.color & CH_B != 0 && dist.is_closer_than(b.0) { b = w; }
+                }
+                if a.0.is_closer_than(global_a.0) { global_a = a; }
+                let ca = a.0.distance;
+                if !ca.is_finite() { continue; }
+                let mut cr = eval_pseudo(r);
+                let mut cg = eval_pseudo(g);
+                let mut cb = eval_pseudo(b);
+                if !cr.is_finite() { cr = ca; }
+                if !cg.is_finite() { cg = ca; }
+                if !cb.is_finite() { cb = ca; }
+                let c_med = median3(cr, cg, cb);
+                let sample = [cr, cg, cb, ca];
+                if (c_med >= 0.0) == inside && closest_matching.is_none_or(|(best, _)| ca.abs() < best) {
+                    closest_matching = Some((ca.abs(), sample));
+                }
+                if is_outer[ci] {
+                    if best_outer.is_none_or(|(best, _)| c_med > best) { best_outer = Some((c_med, sample)); }
+                } else if best_hole.is_none_or(|(best, _)| c_med < best) {
+                    best_hole = Some((c_med, sample));
+                }
+            }
+            let combined = match (best_outer, best_hole) {
+                (Some((om, os)), Some((hm, hs))) => if om <= hm { os } else { hs },
+                (Some((_, os)), None) => os,
+                (None, Some((_, hs))) => hs,
+                (None, None) => [global_a.0.distance; 4],
+            };
+            let [mut sr, mut sg, mut sb, mut sa] = combined;
+            if (sa >= 0.0) != inside && global_a.0.distance.is_finite() {
+                sa = if inside { global_a.0.distance.abs() } else { -global_a.0.distance.abs() };
+            }
+            if (median3(sr, sg, sb) >= 0.0) != inside {
+                if let Some((_, matching)) = closest_matching {
+                    [sr, sg, sb, sa] = matching;
+                } else {
+                    sr = sa;
+                    sg = sa;
+                    sb = sa;
+                }
+            }
+            field[(py * width + px) as usize] = [sr, sg, sb, sa];
+        }
+    }
+    let mut flagged = vec![false; field.len()];
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let idx = y * width as usize + x;
+            let a = field[idx];
+            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+                if nx >= width as usize || ny >= height as usize { continue; }
+                let b = field[ny * width as usize + nx];
+                for (i, j) in [(0, 1), (1, 2), (0, 2)] {
+                    let da = a[i] - a[j];
+                    let db = b[i] - b[j];
+                    let denom = da - db;
+                    if denom.abs() < 1e-6 { continue; }
+                    let t = da / denom;
+                    if !(0.05..=0.95).contains(&t) { continue; }
+                    let mid_med = median3(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
+                    let mid_true = a[3] + (b[3] - a[3]) * t;
+                    if mid_med * mid_true < 0.0 && (mid_med - mid_true).abs() > 0.35 {
+                        flagged[idx] = true;
+                        break;
+                    }
+                }
+                if flagged[idx] { break; }
+            }
+        }
+    }
+    let mut rgba = Vec::with_capacity(field.len() * 4);
+    for (p, is_flagged) in field.into_iter().zip(flagged) {
+        let [r, g, b, a] = if is_flagged { [p[3]; 4] } else { p };
+        for v in [r, g, b, a] {
+            rgba.push(((0.5 + v / px_range).clamp(0.0, 1.0) * 255.0 + 0.5).clamp(0.0, 255.0) as u8);
+        }
+    }
+    super::SdfGlyphBitmap {
+        width, height,
+        left: (left_px / f64::from(CANONICAL_EM_HEIGHT)) as f32,
+        top: (top_px / f64::from(CANONICAL_EM_HEIGHT)) as f32,
+        em_scale: CANONICAL_EM_HEIGHT, px_range: SDF_PX_RANGE, rgba,
+    }
+}
+
+fn assert_matches_reference(shape: &super::contour::Shape, name: &str) {
+    let fast = render::render_mtsdf(shape, false).expect(name);
+    let expected = reference_render_mtsdf(shape);
+    assert_eq!((fast.width, fast.height), (expected.width, expected.height), "{name} dims");
+    for (i, (&a, &b)) in fast.rgba.iter().zip(&expected.rgba).enumerate() {
+        assert!((i16::from(a) - i16::from(b)).abs() <= 1, "{name} pixel byte {i}: fast={a} ref={b}");
+    }
+}
+
+#[test]
+fn optimized_mtsdf_matches_reference_for_nested_and_curved_shapes() {
+    // Nested '回'-like shape: outer CCW, hole CW, inner island CCW.
+    let mut nested = ShapeBuilder::new(1.0, 0.1);
+    let push_rect = |b: &mut ShapeBuilder, x0: f32, y0: f32, x1: f32, y1: f32, cw: bool| {
+        b.move_to(x0, y0);
+        if cw {
+            b.line_to(x0, y1); b.line_to(x1, y1); b.line_to(x1, y0);
+        } else {
+            b.line_to(x1, y0); b.line_to(x1, y1); b.line_to(x0, y1);
+        }
+        b.close();
+    };
+    push_rect(&mut nested, 0.0, 0.0, 28.0, 28.0, false);
+    push_rect(&mut nested, 4.0, 4.0, 24.0, 24.0, true);
+    push_rect(&mut nested, 9.0, 9.0, 19.0, 19.0, false);
+    let mut nested_shape = nested.build();
+    coloring::color_shape(&mut nested_shape);
+    assert_matches_reference(&nested_shape, "nested 回");
+
+    let bmp = render::render_mtsdf(&nested_shape, false).expect("nested");
+    assert!(sample_rgba(&bmp, SDF_PADDING + 14, SDF_PADDING + 14)[3] > 200, "inner island solid");
+    assert!(sample_rgba(&bmp, SDF_PADDING + 6, SDF_PADDING + 14)[3] < 80, "middle ring empty");
+    assert!(sample_rgba(&bmp, SDF_PADDING + 2, SDF_PADDING + 14)[3] > 170, "outer ring solid");
+
+    // Complex curved glyph from builtin font.
+    let face = ttf_parser::Face::parse(crate::font_loader::BUILTIN_TTF, 0).expect("builtin font");
+    for ch in ['B', 'g', '@', 'S', '8'] {
+        if let Some(gid) = face.glyph_index(ch) {
+            let scale = f64::from(CANONICAL_EM_HEIGHT) / f64::from(face.units_per_em());
+            let mut b = ShapeBuilder::new(scale, 0.1);
+            if face.outline_glyph(gid, &mut b).is_some() {
+                let mut s = b.build();
+                if !s.is_empty() {
+                    coloring::color_shape(&mut s);
+                    assert_matches_reference(&s, &format!("glyph '{ch}'"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn complex_glyph_mtsdf_rasterizes_quickly() {
+    let face = ttf_parser::Face::parse(crate::font_loader::BUILTIN_TTF, 0).expect("builtin font");
+    let gid = face.glyph_index('@').or_else(|| face.glyph_index('B')).expect("complex glyph");
+    let start = std::time::Instant::now();
+    let bmp = generate_mtsdf_glyph(crate::font_loader::BUILTIN_TTF, 0, gid.0, false).expect("bmp");
+    let elapsed = start.elapsed();
+    assert!(bmp.width > 0 && bmp.height > 0);
+    #[cfg(not(debug_assertions))]
+    assert!(elapsed.as_millis() < 50, "release MTSDF took {elapsed:?}");
+    #[cfg(debug_assertions)]
+    assert!(elapsed.as_millis() < 2000, "debug MTSDF took {elapsed:?}");
+}

@@ -83,9 +83,37 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+const QUAD_FRAME_BANKS: usize = 3;
+const QUAD_MAX_UNIFORM_SLOTS: usize = 16;
+
+#[derive(Default)]
+struct QuadFrameBank {
+    epoch: u64,
+    uniforms: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    uniform_cursor: usize,
+    instance_buf: Option<wgpu::Buffer>,
+    instance_cap_bytes: u64,
+    instance_cursor_bytes: u64,
+}
+
+impl QuadFrameBank {
+    fn sync_epoch(&mut self, epoch: u64) {
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.uniform_cursor = 0;
+            self.instance_cursor_bytes = 0;
+        }
+    }
+}
+
+struct QuadBatchBuffers {
+    banks: [QuadFrameBank; QUAD_FRAME_BANKS],
+}
+
 pub struct QuadBatchRenderer {
     pipeline: wgpu::RenderPipeline,
     uniform_layout: wgpu::BindGroupLayout,
+    buffers: std::sync::Mutex<QuadBatchBuffers>,
     max_instances: usize,
 }
 
@@ -167,6 +195,9 @@ impl QuadBatchRenderer {
         Self {
             pipeline,
             uniform_layout,
+            buffers: std::sync::Mutex::new(QuadBatchBuffers {
+                banks: Default::default(),
+            }),
             max_instances,
         }
     }
@@ -181,17 +212,81 @@ impl QuadBatchRenderer {
         clear: Option<wgpu::Color>,
     ) {
         let count = instances.len().min(self.max_instances);
-        let u = QuadUniforms {
-            viewport_inv: [1.0 / viewport[0].max(1) as f32, 1.0 / viewport[1].max(1) as f32],
-            _pad: [0.0; 2],
+        let draw_resources = if count > 0 {
+            let u = QuadUniforms {
+                viewport_inv: [1.0 / viewport[0].max(1) as f32, 1.0 / viewport[1].max(1) as f32],
+                _pad: [0.0; 2],
+            };
+            let bytes: &[u8] = bytemuck::cast_slice(&instances[..count]);
+            let byte_len = bytes.len() as u64;
+            let aligned_len = (byte_len + 15) & !15;
+            let epoch = crate::device::current_submit_epoch();
+            let mut bufs = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
+            let bank = &mut bufs.banks[(epoch as usize) % QUAD_FRAME_BANKS];
+            bank.sync_epoch(epoch);
+
+            let alloc_uniform = || {
+                let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("me-gpu-quad-uniform"),
+                    size: std::mem::size_of::<QuadUniforms>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("me-gpu-quad-bg"),
+                    layout: &self.uniform_layout,
+                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() }],
+                });
+                (buf, bg)
+            };
+            let uniform_bg = if bank.uniform_cursor < QUAD_MAX_UNIFORM_SLOTS {
+                let slot = bank.uniform_cursor;
+                if slot == bank.uniforms.len() {
+                    bank.uniforms.push(alloc_uniform());
+                }
+                bank.uniform_cursor = slot + 1;
+                let (buf, bg) = &bank.uniforms[slot];
+                gpu.queue.write_buffer(buf, 0, bytemuck::bytes_of(&u));
+                bg.clone()
+            } else {
+                let (buf, bg) = alloc_uniform();
+                gpu.queue.write_buffer(&buf, 0, bytemuck::bytes_of(&u));
+                bg
+            };
+
+            let (instance_buf, range) = if let Some(buf) = &bank.instance_buf
+                && bank.instance_cursor_bytes + byte_len <= bank.instance_cap_bytes
+            {
+                let offset = bank.instance_cursor_bytes;
+                bank.instance_cursor_bytes += aligned_len;
+                gpu.queue.write_buffer(buf, offset, bytes);
+                (buf.clone(), offset..offset + byte_len)
+            } else {
+                let needed = bank.instance_cursor_bytes + aligned_len;
+                let new_cap = needed
+                    .max(bank.instance_cap_bytes.saturating_mul(2))
+                    .max(64 * std::mem::size_of::<QuadInstance>() as u64);
+                let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("me-gpu-quad-instances"),
+                    size: new_cap,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                gpu.queue.write_buffer(&buf, 0, bytes);
+                bank.instance_buf = Some(buf.clone());
+                bank.instance_cap_bytes = new_cap;
+                bank.instance_cursor_bytes = aligned_len;
+                (buf, 0..byte_len)
+            };
+            Some((uniform_bg, instance_buf, range))
+        } else {
+            None
         };
         let mut pass = begin_quad_pass(encoder, target, clear, None);
-        if count > 0 {
-            let uniform_bg = quad_uniform(gpu, &self.uniform_layout, &u);
-            let instance_buf = quad_instances(gpu, &instances[..count]);
+        if let Some((uniform_bg, instance_buf, range)) = &draw_resources {
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &uniform_bg, &[]);
-            pass.set_vertex_buffer(0, instance_buf.slice(..));
+            pass.set_bind_group(0, uniform_bg, &[]);
+            pass.set_vertex_buffer(0, instance_buf.slice(range.clone()));
             pass.draw(0..4, 0..count as u32);
         }
     }
@@ -207,19 +302,6 @@ pub(crate) fn quad_instances<T: Pod>(gpu: &GpuDevice, instances: &[T]) -> wgpu::
         label: Some("me-gpu-quad-instances"),
         contents: bytemuck::cast_slice(instances),
         usage: wgpu::BufferUsages::VERTEX,
-    })
-}
-
-pub(crate) fn quad_uniform<T: Pod>(gpu: &GpuDevice, layout: &wgpu::BindGroupLayout, value: &T) -> wgpu::BindGroup {
-    let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("me-gpu-quad-uniform"),
-        contents: bytemuck::bytes_of(value),
-        usage: wgpu::BufferUsages::UNIFORM,
-    });
-    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("me-gpu-quad-bg"),
-        layout,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
     })
 }
 

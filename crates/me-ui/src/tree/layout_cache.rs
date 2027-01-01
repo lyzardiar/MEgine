@@ -9,8 +9,8 @@ use taffy::prelude::*;
 #[cfg(test)]
 mod tests;
 
-const MAX_SOLVERS: usize = 3;
-const MAX_NODES: usize = 4096;
+const MAX_SOLVERS: usize = 8;
+const MAX_NODES: usize = 16384;
 
 const EDGE_HASH_SEED: u64 = 0xcbf29ce484222325;
 const EDGE_HASH_MUL: u64 = 0x517cc1b727220a95;
@@ -78,13 +78,28 @@ impl Inputs {
         true
     }
 
-    pub(super) fn remove_last_children(&mut self, parent: usize, count: usize) {
-        let mut end = self.edges.len();
-        for _ in 0..count {
-            let index = self.edges[..end].iter().rposition(|&(owner, _)| owner == parent)
-                .expect("recorded child edge");
-            self.edges.remove(index);
-            end = index;
+    pub(super) fn remove_last_children(&mut self, parent: usize, mut count: usize) {
+        if count == 0 {
+            return;
+        }
+        // O(K) fast path when the removed children sit at the tail of the edge list.
+        while count > 0 && self.edges.last().is_some_and(|&(owner, _)| owner == parent) {
+            self.edges.pop();
+            count -= 1;
+        }
+        if count > 0 {
+            // Single-pass O(E) compaction when other parents' edges are interleaved.
+            let total = self.edges.iter().filter(|&&(owner, _)| owner == parent).count();
+            let keep = total.checked_sub(count).expect("recorded child edge");
+            let mut seen = 0usize;
+            self.edges.retain(|&(owner, _)| {
+                if owner != parent {
+                    return true;
+                }
+                let keep_edge = seen < keep;
+                seen += 1;
+                keep_edge
+            });
         }
         self.edges_hash.set(None);
     }

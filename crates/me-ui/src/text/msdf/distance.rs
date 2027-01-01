@@ -107,7 +107,7 @@ fn solve_cubic(out: &mut [f64; 3], a: f64, b: f64, c: f64, d: f64) -> usize {
     }
 }
 
-fn solve_quadratic(out: &mut [f64; 3], a: f64, b: f64, c: f64) -> usize {
+pub(super) fn solve_quadratic(out: &mut [f64; 3], a: f64, b: f64, c: f64) -> usize {
     if a.abs() < 1e-12 {
         if b.abs() < 1e-12 {
             return 0;
@@ -115,7 +115,10 @@ fn solve_quadratic(out: &mut [f64; 3], a: f64, b: f64, c: f64) -> usize {
         out[0] = -c / b;
         return 1;
     }
-    let disc = b * b - 4.0 * a * c;
+    let mut disc = b * b - 4.0 * a * c;
+    if disc < 0.0 && disc >= -1e-12 {
+        disc = 0.0;
+    }
     if disc < 0.0 {
         0
     } else if disc == 0.0 {
@@ -129,6 +132,7 @@ fn solve_quadratic(out: &mut [f64; 3], a: f64, b: f64, c: f64) -> usize {
     }
 }
 
+#[cfg(test)]
 pub(super) fn linear_crossing(p0: Vec2, p1: Vec2, origin: Vec2) -> i32 {
     if p0.y <= origin.y && p1.y > origin.y {
         if p1.sub(p0).cross(origin.sub(p0)) > 0.0 {
@@ -142,6 +146,7 @@ pub(super) fn linear_crossing(p0: Vec2, p1: Vec2, origin: Vec2) -> i32 {
     0
 }
 
+#[cfg(test)]
 pub(super) fn quadratic_crossing(p0: Vec2, p1: Vec2, p2: Vec2, origin: Vec2) -> i32 {
     let min_y = p0.y.min(p1.y).min(p2.y);
     let max_y = p0.y.max(p1.y).max(p2.y);
@@ -163,6 +168,7 @@ pub(super) fn quadratic_crossing(p0: Vec2, p1: Vec2, p2: Vec2, origin: Vec2) -> 
     monotonic_quad_crossing(p0, p1, p2, origin)
 }
 
+#[cfg(test)]
 fn monotonic_quad_crossing(p0: Vec2, p1: Vec2, p2: Vec2, origin: Vec2) -> i32 {
     let (up, lo, hi) = if p2.y > p0.y {
         (true, p0.y, p2.y)

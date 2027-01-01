@@ -159,7 +159,7 @@ fn local_rects(items: &[SdfRectInstance], host: UiRect) -> Vec<SdfRectInstance> 
                 &mut item.bounds,
                 &mut item.clip_rect,
                 host,
-                item.shadow_blur * 2.0 + 2.0,
+                item.shadow_blur * 2.0 + item.shadow_offset_x.abs().max(item.shadow_offset_y.abs()) + 2.0,
             )
             .then_some(item)
         })
@@ -223,6 +223,7 @@ mod tests {
             shadow_blur: 0.,
             shadow_offset_x: 0.,
             shadow_offset_y: 0.,
+            ..Default::default()
         };
         let paint = PaintOutput {
             sdf_rects: vec![

@@ -96,6 +96,7 @@ fn main() {
             shadow_blur: 10.0,
             shadow_offset_x: 0.0,
             shadow_offset_y: 4.0,
+            ..Default::default()
         }],
         Some(wgpu::Color::BLACK),
     );

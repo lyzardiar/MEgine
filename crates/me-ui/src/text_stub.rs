@@ -238,6 +238,14 @@ impl TextEngine {
         TextEditLayout::default()
     }
     pub fn supports_password_bullet(&mut self, _font: FontKind) -> bool { false }
+    pub fn measure_single_line(&mut self, _text: &str, _font_size: f32, _font: FontKind) -> f32 { 0.0 }
+    pub fn emit_single_line_tail(
+        &mut self,
+        _gpu: &GpuDevice,
+        _atlas: &mut GlyphAtlas,
+        _run: TextRun<'_>,
+        _out_quads: &mut Vec<TextQuadInstance>,
+    ) -> f32 { 0.0 }
     pub fn fit_canvas_font_size(
         &mut self,
         _parsed: Option<&ParsedRichText>,

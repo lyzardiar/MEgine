@@ -127,7 +127,11 @@ impl TextEngine {
             original: Arc::as_ptr(&original) as usize, rect: dimensions.map(f32::to_bits), horizontal: run.align, vertical: style.layout.vertical, overflow,
             links: parsed.links().iter().map(|link| (link.span_index, link.char_range.clone())).collect(),
         });
-        if let Some((_, cached)) = key.as_ref().and_then(|key| self.visible_canvas_cache.0.get(key)) { return cached.clone(); }
+        if let Some((weak, cached)) = key.as_ref().and_then(|key| self.visible_canvas_cache.0.get(key))
+            && weak.strong_count() > 0
+        {
+            return cached.clone();
+        }
         let width = if style.layout.wrap && original.preferred_width.is_none() {
             let mut unwrapped = style;
             unwrapped.layout.wrap = false;
@@ -156,7 +160,12 @@ impl TextEngine {
         let visible = CanvasVisibleText { layout, intrinsic_size, rect, lines };
         if let Some(key) = key {
             let cache = &mut self.visible_canvas_cache.0;
-            if cache.len() >= MAX_VISIBLE_LAYOUTS { cache.clear(); }
+            if cache.len() >= MAX_VISIBLE_LAYOUTS {
+                cache.retain(|_, (weak, _)| weak.strong_count() > 0);
+                if cache.len() >= MAX_VISIBLE_LAYOUTS {
+                    cache.clear();
+                }
+            }
             // A weak reference prevents allocation address reuse while the key lives.
             cache.insert(key, (original_identity, visible.clone()));
         }

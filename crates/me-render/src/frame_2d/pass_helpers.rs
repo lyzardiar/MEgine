@@ -1,8 +1,9 @@
 use super::{CanvasPaint, Frame2d, FrameTarget, World2dDraw};
 use crate::extract::{CameraClearFlags, CameraProjection, ExtractedScene};
-use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugPass, FrameDebug3d, elapsed_us, record_clear};
+use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugPass, DebugStencilAttachment, FrameDebug3d, elapsed_us, record_clear};
 use crate::World2dDrawKind;
-use me_gpu::{GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedQuadRenderer, OrderedQuadStats, needs_srgb_encoding, wgpu};
+use me_gpu::{BindlessTextureTable, CanvasEffectStats, CanvasMaskStencil, GpuDevice, OrderedDrawInfo, OrderedDrawObserver, OrderedPassTrace, OrderedPrimitivePass, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, needs_srgb_encoding, wgpu};
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 
 pub(super) fn stack_camera_start(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, debug: &mut Option<&mut dyn FrameDebug3d>, target: &FrameTarget<'_>, load: wgpu::LoadOp<wgpu::Color>) {
     let label = "camera_stack_target_2d";
@@ -109,4 +110,44 @@ pub(crate) fn camera_clear_color(color: [f32; 4], format: wgpu::TextureFormat) -
         [r, g, b].map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) })
     };
     wgpu::Color { r, g, b, a }
+}
+
+impl Frame2d {
+    pub(crate) fn paint_canvas(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, target: &FrameTarget<'_>, canvas: CanvasPaint<'_>,
+        debug: &mut Option<&mut dyn FrameDebug3d>,
+    ) -> (OrderedQuadStats, CanvasEffectStats) {
+        let textures = self.textures.get_or_insert_with(|| BindlessTextureTable::new(gpu, 128));
+        let pipeline = self.pipelines.entry(target.format).or_insert_with(|| OrderedQuadRenderer::new(gpu, target.format, textures));
+        let space = OrderedQuadSpace::Screen(target.size);
+        let mut info = color_pass("canvas_overlay_2d", "target_color", target.color, wgpu::LoadOp::Load);
+        let stencil = match &canvas {
+            CanvasPaint::Overlay(_) => None,
+            CanvasPaint::Ordered(canvas) => pipeline.acquire_mask_stencil(gpu, target.color, canvas.primitives, debug.is_some()),
+        };
+        if let Some(stencil) = &stencil {
+            info.stencil = Some(DebugStencilAttachment { name: CanvasMaskStencil::NAME, size: target.size,
+                format: CanvasMaskStencil::FORMAT, ops: stencil.ops(), view: Some(stencil.view()) });
+        }
+        let mut effects = CanvasEffectStats::default();
+        let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| match &canvas {
+            CanvasPaint::Overlay(canvas) => pipeline.render_with_trace(gpu, encoder, textures, OrderedQuadPass {
+                target: target.color, space, quads: canvas.quads, glyph_atlas: canvas.glyph_atlas, clear: None,
+            }, trace),
+            CanvasPaint::Ordered(canvas) => {
+                let (draws, result) = pipeline.render_canvas_primitives_with_stencil(gpu, encoder, textures, OrderedPrimitivePass {
+                    target: target.color, space, primitives: canvas.primitives, glyph_atlas: canvas.glyph_atlas, clear: None,
+                }, None, stencil.as_ref(), trace);
+                effects = result;
+                draws
+            }
+        };
+        let draws = ordered_pass(gpu, encoder, debug, &info, "canvas_quad_batch", &mut run);
+        if effects.budget_bypassed_hosts != 0
+            && self.canvas_effect_budget_warnings.insert(BuildHasherDefault::<DefaultHasher>::default().hash_one(target.color.texture()))
+        {
+            tracing::warn!(target: "me_render::canvas_effects", size = ?target.size, hosts = effects.budget_bypassed_hosts,
+                samples = effects.coverage_samples, temporary_bytes = effects.temporary_bytes, "Canvas graphic effects budget exceeded");
+        }
+        (draws, effects)
+    }
 }
