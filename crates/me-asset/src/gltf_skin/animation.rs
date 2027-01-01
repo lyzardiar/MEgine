@@ -1,18 +1,20 @@
+use super::morph::{self, MorphLayout};
 use super::skeleton::{Rig, normalized_rotation};
-use super::{CookedAnimChannel, CookedAnimClip, CookedAnimInterpolation, CookedJointTrack, SkinDiagnostic, SkinDiagnosticCode::*, SkinDiagnosticLocation, Source, warn_once};
+use super::{CookedAnimChannel, CookedAnimClip, CookedAnimInterpolation, CookedJointTrack, CookedMorphTrack, SkinDiagnostic, SkinDiagnosticCode::*, SkinDiagnosticLocation, Source, warn_once};
 use gltf::accessor::{DataType::*, Dimensions::*};
 use gltf::animation::{Interpolation, Property, util::ReadOutputs};
 use gltf::json::validation::Checked::Valid;
 use me_base::Vec3;
 
 pub(super) fn cook(
-    source: &Source, rig: &Rig, location: SkinDiagnosticLocation, warnings: &mut Vec<SkinDiagnostic>,
+    source: &Source, rig: &Rig, morph_layout: &MorphLayout, location: SkinDiagnosticLocation, warnings: &mut Vec<SkinDiagnostic>,
 ) -> Result<Vec<CookedAnimClip>, SkinDiagnostic> {
     let mut clips = Vec::new();
     for animation in source.document.animations() {
         let animation_index = animation.index();
         let raw = &source.document.as_json().animations[animation_index];
         let mut tracks = vec![CookedJointTrack::default(); rig.joints.len()];
+        let mut morph_tracks: Vec<CookedMorphTrack> = Vec::new();
         let mut duration = 0.0f32;
         let mut cubic_spline_downgraded = false;
         for (channel, raw_channel) in animation.channels().zip(&raw.channels) {
@@ -20,14 +22,23 @@ pub(super) fn cook(
             let location = SkinDiagnosticLocation {
                 node_index: Some(node_index), animation_index: Some(animation_index), channel_index: Some(channel.index()), ..location
             };
-            let joint = rig.by_node.get(node_index).ok_or_else(|| location.diagnostic(InvalidAnimation, "animation targets a missing node"))?;
-            let Some(joint_index) = *joint else { continue };
             let error = || location.diagnostic(InvalidAnimation, "invalid animation sampler, times or keyframes");
             let Valid(property) = raw_channel.target.path else { return Err(error()) };
+            if property == Property::MorphTargetWeights {
+                if let Some((end_time, cubic)) = morph::cook_morph_channel(
+                    source, &channel, raw, raw_channel, morph_layout, location, warnings, &mut morph_tracks,
+                )? {
+                    duration = duration.max(end_time);
+                    cubic_spline_downgraded |= cubic;
+                }
+                continue;
+            }
+            let joint = rig.by_node.get(node_index).ok_or_else(|| location.diagnostic(InvalidAnimation, "animation targets a missing node"))?;
+            let Some(joint_index) = *joint else { continue };
             let (dimensions, types) = match property {
                 Property::Translation | Property::Scale => (Vec3, &[F32][..]),
                 Property::Rotation => (Vec4, &[F32, I8, U8, I16, U16][..]),
-                Property::MorphTargetWeights => continue,
+                Property::MorphTargetWeights => unreachable!(),
             };
             let sampler = raw.samplers.get(raw_channel.sampler.value()).ok_or_else(error)?;
             let Valid(interpolation) = sampler.interpolation else { return Err(error()) };
@@ -74,9 +85,9 @@ pub(super) fn cook(
             }
         }
         tracks.retain(|track| track.translation.is_some() || track.rotation.is_some() || track.scale.is_some());
-        if !tracks.is_empty() {
+        if !tracks.is_empty() || !morph_tracks.is_empty() {
             let name = animation.name().map(str::to_owned).unwrap_or_else(|| format!("Animation_{animation_index}"));
-            clips.push(CookedAnimClip { name, duration, tracks, source_animation_index: animation_index, cubic_spline_downgraded });
+            clips.push(CookedAnimClip { name, duration, tracks, source_animation_index: animation_index, cubic_spline_downgraded, morph_tracks });
         }
     }
     Ok(clips)
@@ -91,7 +102,7 @@ fn finite_values(values: impl Iterator<Item = [f32; 3]>) -> Option<Vec<[f32; 3]>
     values.map(|value| value.iter().all(|value| value.is_finite()).then_some(value)).collect()
 }
 
-fn valid_times(times: &[f32]) -> bool {
+pub(super) fn valid_times(times: &[f32]) -> bool {
     !times.is_empty() && times[0] >= 0.0 && times.iter().all(|time| time.is_finite())
         && times.windows(2).all(|pair| pair[0] < pair[1])
 }

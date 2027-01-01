@@ -94,7 +94,16 @@ impl PrecompiledGltfModel {
             aligned.extend_from_slice(payload);
             let LegacyBundle { model, albedo_bytes } = rkyv::from_bytes::<LegacyBundle, rkyv::rancor::Error>(&aligned).map_err(corrupt)?;
             let material = PrecompiledMaterial { material: ModelMaterial::default(), albedo_bytes }.unpack();
-            CookedGltfModel { material, materials: Vec::new(), sections: Vec::new(), mesh: model.mesh, skin: model.skin, warnings: model.warnings }
+            CookedGltfModel {
+                material,
+                materials: Vec::new(),
+                sections: Vec::new(),
+                mesh: model.mesh,
+                skin: model.skin,
+                warnings: model.warnings,
+                morph_targets: Vec::new(),
+                morph_default_weights: Vec::new(),
+            }
         };
         if !valid_mesh(&model.mesh) || !model.valid_material_sections() {
             return Err(corrupt("invalid precompiled model geometry, bounds or material sections"));

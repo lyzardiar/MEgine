@@ -40,6 +40,7 @@ pub enum ImporterKind {
     RenderTexture,
     NavMesh3D,
     PhysicsMaterial2D,
+    Timeline,
 }
 
 pub const ASSET_META_SCHEMA_VERSION: u32 = 2;
@@ -65,9 +66,10 @@ pub fn expected_importer(path: &Path) -> Option<ImporterKind> {
         (&[".loctable.ron"], StringTable),
         (&[".navmesh.bin"], NavMesh3D),
         (&[".pmat2d.ron"], PhysicsMaterial2D),
+        (&[".mtimeline.ron"], Timeline),
         (&[".rendertexture.ron"], RenderTexture),
         (&[".mgraph.ron"], Shader),
-        (&[".glb", ".gltf"], GltfMesh),
+        (&[".glb", ".gltf", ".obj", ".fbx"], GltfMesh),
         (&[".ttf", ".otf", ".ttc", ".otc"], Font),
         (&[".png", ".jpg", ".jpeg", ".webp", ".tga", ".hdr"], TextureColor),
     ].into_iter().find_map(|(suffixes, importer)| suffixes.iter().any(|suffix| name.ends_with(suffix)).then_some(importer))
@@ -557,5 +559,14 @@ mod tests {
         let sample = "schema: 1\nguid: 550e8400-e29b-41d4-a716-446655440000\nimporter: texture\n";
         let g = extract_legacy_guid(sample).expect("parsed guid");
         assert_eq!(g.to_string(), "550e8400-e29b-41d4-a716-446655440000");
+    }
+
+    #[test]
+    fn expected_importer_maps_timeline_and_extended_models() {
+        assert_eq!(expected_importer(Path::new("assets/Cutscene.mtimeline.ron")), Some(ImporterKind::Timeline));
+        assert_eq!(expected_importer(Path::new("assets/Legacy.timeline.ron")), None);
+        for model in ["a.glb", "b.GLTF", "c.obj", "d.FBX"] {
+            assert_eq!(expected_importer(Path::new(model)), Some(ImporterKind::GltfMesh), "{model}");
+        }
     }
 }

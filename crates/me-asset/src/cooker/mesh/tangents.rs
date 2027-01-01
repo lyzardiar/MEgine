@@ -1,4 +1,4 @@
-pub(super) fn compute_uv_tangents(
+pub(crate) fn compute_uv_tangents(
     positions: &[[f32; 3]],
     normals: &[[f32; 3]],
     uvs: &[[f32; 2]],

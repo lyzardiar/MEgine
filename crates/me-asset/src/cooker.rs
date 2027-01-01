@@ -19,7 +19,7 @@ pub(crate) use cache::{read_mcook_parts, write_mcook};
 pub use mesh::{cook_glb_mesh, cook_glb_mesh_with_albedo, cook_glb_static_model, cook_gltf_mesh, cook_gltf_mesh_path_with_compression, cook_gltf_mesh_uncached, cook_gltf_mesh_with_compression};
 pub use mesh::{decode_cooked_mesh_bytes, encode_cooked_mesh_bytes, encode_cooked_mesh_bytes_with_compression, load_cooked_mesh, mesh_cook_key};
 #[cfg(feature = "gltf-import")]
-pub(crate) use mesh::cook_gltf_geometry;
+pub(crate) use mesh::{compute_mesh_bounds, compute_uv_tangents, cook_gltf_geometry, is_fbx_path, is_obj_path};
 #[cfg(feature = "ron-format")]
 pub use sprite::import_sprite;
 pub use sprite::{cook_sprite, cook_sprite_with_key, cook_sprite_with_key_at, decode_sprite_texture, decode_sprite_texture_at, import_sprite_readonly};

@@ -101,7 +101,12 @@ impl ModelAssetIndex {
 }
 
 fn is_model(path: &Path) -> bool {
-    path.extension().and_then(|value| value.to_str()).is_some_and(|value| value.eq_ignore_ascii_case("glb") || value.eq_ignore_ascii_case("gltf"))
+    path.extension().and_then(|value| value.to_str()).is_some_and(|value| {
+        value.eq_ignore_ascii_case("glb")
+            || value.eq_ignore_ascii_case("gltf")
+            || value.eq_ignore_ascii_case("obj")
+            || value.eq_ignore_ascii_case("fbx")
+    })
 }
 
 #[cfg(test)]
@@ -132,5 +137,15 @@ mod tests {
         paths.push("Models/Other.glb".into());
         let duplicate = ModelAssetIndex::from_vfs(&vfs, &paths).unwrap().resolve(Some(guid), "").unwrap_err();
         assert!(duplicate.contains("duplicate model"));
+    }
+
+    #[test]
+    fn is_model_recognizes_gltf_obj_and_fbx_case_insensitively() {
+        for ext in ["glb", "GLB", "gltf", "GLTF", "obj", "OBJ", "fbx", "FBX"] {
+            assert!(is_model(Path::new(&format!("models/asset.{ext}"))), "{ext}");
+        }
+        for ext in ["mtl", "png", "txt", "bin"] {
+            assert!(!is_model(Path::new(&format!("models/asset.{ext}"))), "{ext}");
+        }
     }
 }

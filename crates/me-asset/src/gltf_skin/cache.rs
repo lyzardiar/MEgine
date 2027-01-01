@@ -8,6 +8,25 @@ pub(super) mod cold;
 
 /// Read the content-addressed entry or replace a missing or invalid entry.
 pub fn cached_cook_gltf_model(cache: &CookCache, path: &Path, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
+    if crate::cooker::is_obj_path(path) {
+        let key = external_key(path, b"obj_mesh_v1\0\0\0\0\0", &crate::obj_import::obj_companion_files(path))?;
+        if let Ok(mut model) = load(cache, key, 0) {
+            crate::obj_import::reload_obj_materials(path, &mut model);
+            return Ok(model);
+        }
+        let model = crate::obj_import::cook_obj_model(path)?;
+        write_model(cache, key, &model);
+        return Ok(model);
+    }
+    if crate::cooker::is_fbx_path(path) {
+        let key = external_key(path, b"fbx_mesh_v1\0\0\0\0\0", &[])?;
+        if let Ok(model) = load(cache, key, 0) {
+            return Ok(model);
+        }
+        let model = crate::fbx_import::cook_fbx_model(path)?;
+        write_model(cache, key, &model);
+        return Ok(model);
+    }
     let (bytes, source) = Source::read(path)?;
     let key = key_for(&bytes, &source, skin_index);
     if let Ok(mut model) = load(cache, key, skin_index) && model.restore_materials(&source, skin_index) {
@@ -19,13 +38,47 @@ pub fn cached_cook_gltf_model(cache: &CookCache, path: &Path, skin_index: u32) -
 /// Revalidate the source and atomically replace the current content key's entry.
 /// Older content keys can age out through the regular cache GC.
 pub fn reimport_gltf_model(cache: &CookCache, path: &Path, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
+    if crate::cooker::is_obj_path(path) {
+        let key = external_key(path, b"obj_mesh_v1\0\0\0\0\0", &crate::obj_import::obj_companion_files(path))?;
+        let model = crate::obj_import::cook_obj_model(path)?;
+        write_model(cache, key, &model);
+        return Ok(model);
+    }
+    if crate::cooker::is_fbx_path(path) {
+        let key = external_key(path, b"fbx_mesh_v1\0\0\0\0\0", &[])?;
+        let model = crate::fbx_import::cook_fbx_model(path)?;
+        write_model(cache, key, &model);
+        return Ok(model);
+    }
     let (bytes, source) = Source::read(path)?;
     let key = key_for(&bytes, &source, skin_index);
     cook_and_write(cache, source, key, skin_index)
 }
 
+fn external_key(path: &Path, tag: &[u8; 16], companions: &[std::path::PathBuf]) -> Result<CookKey, AssetError> {
+    let bytes = std::fs::read(path)?;
+    let mut deps = Vec::with_capacity(companions.len());
+    for (index, dep_path) in companions.iter().enumerate() {
+        let Ok(data) = std::fs::read(dep_path) else { continue };
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&(index as u64).to_le_bytes());
+        hasher.update(dep_path.to_string_lossy().as_bytes());
+        hasher.update(&data);
+        deps.push(*hasher.finalize().as_bytes());
+    }
+    Ok(CookKey::compute(&bytes, &deps, tag))
+}
+
+fn write_model(cache: &CookCache, key: CookKey, model: &CookedGltfModel) {
+    let result = rkyv::to_bytes::<rkyv::rancor::Error>(model).map_err(corrupt)
+        .and_then(|bytes| cache.write_mcook(key, &key.0, &bytes));
+    if let Err(error) = result {
+        tracing::warn!(cache_key = %key.hex(), %error, "could not store cooked model");
+    }
+}
+
 fn key_for(bytes: &[u8], source: &Source, skin_index: u32) -> CookKey {
-    let mut settings = *b"gltf_mesh_v8\0\0\0\0";
+    let mut settings = *b"gltf_mesh_v9\0\0\0\0";
     settings[12..].copy_from_slice(&skin_index.to_le_bytes());
     let dependencies: Vec<_> = source.buffers.iter().enumerate().map(|(index, data)| {
         let mut hasher = blake3::Hasher::new();
@@ -56,14 +109,26 @@ fn load(cache: &CookCache, key: CookKey, skin_index: u32) -> Result<CookedGltfMo
     let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(payload.len());
     aligned.extend_from_slice(&payload);
     let model: CookedGltfModel = rkyv::from_bytes::<_, rkyv::rancor::Error>(&aligned).map_err(corrupt)?;
-    if !valid_mesh(&model.mesh) || !valid_model_skin(&model, skin_index) {
-        return Err(corrupt("glTF cache contains invalid geometry, rig or animation"));
+    if !valid_mesh(&model.mesh) || !valid_model_skin(&model, skin_index) || !valid_morph(&model) {
+        return Err(corrupt("glTF cache contains invalid geometry, rig, morph or animation"));
     }
     Ok(model)
 }
 
 fn corrupt(error: impl ToString) -> AssetError {
     AssetError::CorruptCooked(error.to_string())
+}
+
+fn valid_morph(model: &CookedGltfModel) -> bool {
+    let vcount = model.mesh.vertices.len();
+    model.morph_targets.len() <= super::MAX_MORPH_TARGETS
+        && model.morph_default_weights.len() == model.morph_targets.len()
+        && model.morph_default_weights.iter().all(|w| w.is_finite())
+        && model.morph_targets.iter().all(|t| {
+            t.position_deltas.len() == vcount
+                && t.normal_deltas.len() == vcount
+                && t.position_deltas.iter().chain(&t.normal_deltas).flatten().all(|v| v.is_finite())
+        })
 }
 
 fn valid_model_skin(model: &CookedGltfModel, skin_index: u32) -> bool {
@@ -96,9 +161,17 @@ fn valid_skin(skin: &CookedSkin, vertex_count: usize) -> bool {
         })
         && skin.clips.windows(2).all(|pair| pair[0].source_animation_index < pair[1].source_animation_index)
         && skin.clips.iter().all(|clip| {
-            !clip.tracks.is_empty() && clip.tracks.windows(2).all(|pair| pair[0].joint_index < pair[1].joint_index)
+            (!clip.tracks.is_empty() || !clip.morph_tracks.is_empty())
+                && clip.tracks.windows(2).all(|pair| pair[0].joint_index < pair[1].joint_index)
                 && clip.tracks.iter().all(|track| track.joint_index < joint_count && valid_track(track))
-                && clip.tracks.iter().flat_map(track_end_times).reduce(f32::max) == Some(clip.duration)
+                && clip.morph_tracks.iter().all(|mt| {
+                    mt.times.len() == mt.weights.len()
+                        && animation::valid_times(&mt.times)
+                        && mt.weights.iter().all(|w| w.is_finite())
+                })
+                && clip.tracks.iter().flat_map(track_end_times)
+                    .chain(clip.morph_tracks.iter().filter_map(|mt| mt.times.last().copied()))
+                    .reduce(f32::max) == Some(clip.duration)
         })
 }
 

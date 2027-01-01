@@ -2084,6 +2084,7 @@ dependencies = [
  "blake3",
  "bytemuck",
  "etagere",
+ "flate2",
  "gltf",
  "image",
  "intel_tex_2",

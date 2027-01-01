@@ -9,7 +9,7 @@ description = "MEngine v2 Layer-2 cooked asset pipeline (.meta GUIDs, dependency
 [features]
 default = ["ron-format", "gltf-import", "audio-decode", "font", "navigation", "image-png", "image-jpeg", "image-webp", "image-hdr", "image-tga"]
 ron-format = ["dep:ron", "me-platform/ron-format", "me-project/ron-format"]
-gltf-import = ["dep:gltf"]
+gltf-import = ["dep:gltf", "dep:flate2"]
 audio-decode = ["dep:symphonia"]
 font = ["dep:ttf-parser"]
 navigation = ["dep:me-nav"]
@@ -39,6 +39,7 @@ thiserror.workspace = true
 parking_lot.workspace = true
 tracing.workspace = true
 gltf = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
 urlencoding = "2"
 image.workspace = true
 etagere.workspace = true

@@ -7,9 +7,43 @@ use bytemuck::Zeroable;
 use std::path::Path;
 
 #[cfg(feature = "gltf-import")]
-use tangents::compute_uv_tangents;
+pub(crate) use tangents::compute_uv_tangents;
 #[cfg(feature = "gltf-import")]
 mod tangents;
+
+#[cfg(feature = "gltf-import")]
+pub(crate) fn compute_mesh_bounds(vertices: &[CookedVertex]) -> ([f32; 3], [f32; 3], [f32; 3], f32) {
+    if vertices.is_empty() {
+        return ([0.0; 3], [0.0; 3], [0.0; 3], 0.0);
+    }
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for v in vertices {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(v.position[axis]);
+            max[axis] = max[axis].max(v.position[axis]);
+        }
+    }
+    let center = [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, (min[2] + max[2]) * 0.5];
+    let mut radius_sq = 0.0f32;
+    for v in vertices {
+        let dx = v.position[0] - center[0];
+        let dy = v.position[1] - center[1];
+        let dz = v.position[2] - center[2];
+        radius_sq = radius_sq.max(dx * dx + dy * dy + dz * dz);
+    }
+    (min, max, center, radius_sq.sqrt())
+}
+
+#[cfg(feature = "gltf-import")]
+pub(crate) fn is_obj_path(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("obj"))
+}
+
+#[cfg(feature = "gltf-import")]
+pub(crate) fn is_fbx_path(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("fbx"))
+}
 
 /// Cook a glTF/GLB file into a flat indexed `CookedMesh` with AABB & bounding sphere.
 #[cfg(feature = "gltf-import")]
@@ -29,9 +63,15 @@ pub fn cook_gltf_mesh(
     Ok(cooked)
 }
 
-/// Cook a glTF/GLB file directly into a `CookedMesh` with smooth welded OpenGL-Y UV tangents.
+/// Cook a glTF/GLB/OBJ/FBX file directly into a `CookedMesh` with smooth welded OpenGL-Y UV tangents.
 #[cfg(feature = "gltf-import")]
 pub fn cook_gltf_mesh_uncached(gltf_path: &Path) -> Result<CookedMesh, AssetError> {
+    if is_obj_path(gltf_path) {
+        return crate::obj_import::cook_obj_model(gltf_path).map(|m| m.mesh);
+    }
+    if is_fbx_path(gltf_path) {
+        return crate::fbx_import::cook_fbx_model(gltf_path).map(|m| m.mesh);
+    }
     let (doc, buffers, _) =
         gltf::import(gltf_path).map_err(|e| AssetError::Gltf(e.to_string()))?;
     Ok(cook_gltf_geometry(doc.meshes(), &buffers, |_, _| {}))
@@ -324,6 +364,13 @@ pub fn cook_gltf_mesh_path_with_compression(
 fn cook_gltf_slice_uncached(raw_bytes: &[u8]) -> Result<CookedMesh, AssetError> {
     if raw_bytes.starts_with(b"glTF") {
         return cook_glb_mesh(raw_bytes);
+    }
+    if crate::fbx_import::looks_like_fbx(raw_bytes) {
+        return crate::fbx_import::cook_fbx_bytes(raw_bytes).map(|m| m.mesh);
+    }
+    let trimmed = raw_bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw_bytes);
+    if !trimmed.iter().find(|b| !b.is_ascii_whitespace()).is_some_and(|&b| b == b'{') {
+        return crate::obj_import::cook_obj_bytes(raw_bytes, None).map(|m| m.mesh);
     }
     let gltf::Gltf { document, blob } =
         gltf::Gltf::from_slice(raw_bytes).map_err(|e| AssetError::Gltf(e.to_string()))?;

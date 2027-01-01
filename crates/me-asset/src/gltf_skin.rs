@@ -19,6 +19,10 @@ mod animation;
 mod cache;
 mod material;
 pub use material::{ModelAlbedo, ModelMaterial};
+#[cfg(feature = "gltf-import")]
+mod morph;
+#[cfg(feature = "gltf-import")]
+pub use morph::MAX_MORPH_TARGETS;
 mod precompiled;
 pub use precompiled::PrecompiledGltfModel;
 #[cfg(feature = "gltf-import")]
@@ -34,6 +38,12 @@ pub use cache::cold::{PreparedStaticModel, StaticModelCache};
 /// Read authoring material slots without decoding texture images or loading mesh buffers.
 #[cfg(feature = "gltf-import")]
 pub fn gltf_material_summaries(path: &Path) -> Result<Vec<GltfMaterialSummary>, AssetError> {
+    if crate::cooker::is_obj_path(path) {
+        return crate::obj_import::obj_material_summaries(path);
+    }
+    if crate::cooker::is_fbx_path(path) {
+        return crate::fbx_import::fbx_material_summaries(path);
+    }
     let source = gltf::Gltf::from_slice(&std::fs::read(path)?).map_err(|error| AssetError::Gltf(error.to_string()))?;
     Ok(source.document.materials().enumerate().map(|(index, material)| {
         let pbr = material.pbr_metallic_roughness();
@@ -79,6 +89,21 @@ pub struct SkinVertexData {
 const _: () = assert!(size_of::<SkinVertexData>() == 24);
 
 #[derive(Clone, Debug, Archive, Serialize, Deserialize)]
+pub struct CookedMorphTarget {
+    pub name: String,
+    pub position_deltas: Vec<[f32; 3]>,
+    pub normal_deltas: Vec<[f32; 3]>,
+}
+
+#[derive(Clone, Debug, Archive, Serialize, Deserialize)]
+pub struct CookedMorphTrack {
+    pub target_index: usize,
+    pub interpolation: CookedAnimInterpolation,
+    pub times: Vec<f32>,
+    pub weights: Vec<f32>,
+}
+
+#[derive(Clone, Debug, Archive, Serialize, Deserialize)]
 pub struct CookedGltfModel {
     // Image files are independent of the geometry cook key. Resolve the current
     // material even on a warm geometry cache hit, without archiving its pixels.
@@ -90,6 +115,8 @@ pub struct CookedGltfModel {
     pub mesh: CookedMesh,
     pub skin: Option<Result<CookedSkin, SkinDiagnostic>>,
     pub warnings: Vec<SkinDiagnostic>,
+    pub morph_targets: Vec<CookedMorphTarget>,
+    pub morph_default_weights: Vec<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Archive, Serialize, Deserialize)]
@@ -185,6 +212,7 @@ pub struct CookedAnimClip {
     pub tracks: Vec<CookedJointTrack>,
     pub source_animation_index: usize,
     pub cubic_spline_downgraded: bool,
+    pub morph_tracks: Vec<CookedMorphTrack>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Archive, Serialize, Deserialize)]
@@ -235,6 +263,12 @@ impl SkinDiagnosticLocation {
 /// Invalid skins still return the available static geometry in mesh bind space.
 #[cfg(feature = "gltf-import")]
 pub fn cook_gltf_model(path: &Path, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
+    if crate::cooker::is_obj_path(path) {
+        return crate::obj_import::cook_obj_model(path);
+    }
+    if crate::cooker::is_fbx_path(path) {
+        return crate::fbx_import::cook_fbx_model(path);
+    }
     Source::read(path)?.1.cook(skin_index)
 }
 
@@ -247,7 +281,9 @@ pub fn validate_glb_model_bytes(bytes: &[u8]) -> Result<(), AssetError> {
 /// Cook a self-contained binary model from a mounted package.
 #[cfg(feature = "gltf-import")]
 pub fn cook_glb_model_bytes(bytes: &[u8], skin_index: u32) -> Result<CookedGltfModel, AssetError> {
-    Source::from_gltf(standalone_glb(bytes)?, None)?.cook(skin_index)
+    let mut source = Source::from_gltf(standalone_glb(bytes)?, None)?;
+    source.morph_target_names = morph::extract_target_names(bytes);
+    source.cook(skin_index)
 }
 
 #[cfg(feature = "gltf-import")]
@@ -274,11 +310,12 @@ struct Source {
     directory: Option<std::path::PathBuf>,
     document: gltf::Document,
     buffers: Vec<gltf::buffer::Data>,
+    morph_target_names: morph::MorphTargetNames,
 }
 
 #[cfg(feature = "gltf-import")]
 pub(crate) fn static_albedo(document: gltf::Document, buffers: Vec<gltf::buffer::Data>) -> Option<Vec<u8>> {
-    let source = Source { directory: None, document, buffers };
+    let source = Source { directory: None, document, buffers, morph_target_names: Default::default() };
     let (mut materials, _) = source.material_slots(0);
     if materials.len() != 1 { return None; }
     materials.pop()?.albedo?.into_validated_bytes()
@@ -286,7 +323,7 @@ pub(crate) fn static_albedo(document: gltf::Document, buffers: Vec<gltf::buffer:
 
 #[cfg(feature = "gltf-import")]
 pub(crate) fn cook_static_model(document: gltf::Document, buffers: Vec<gltf::buffer::Data>) -> Result<CookedGltfModel, AssetError> {
-    Source { directory: None, document, buffers }.cook(0)
+    Source { directory: None, document, buffers, morph_target_names: Default::default() }.cook(0)
 }
 
 #[cfg(feature = "gltf-import")]
@@ -294,7 +331,8 @@ impl Source {
     fn read(path: &Path) -> Result<(Vec<u8>, Self), AssetError> {
         let bytes = std::fs::read(path)?;
         let directory = path.parent().unwrap_or_else(|| Path::new(""));
-        let source = Self::from_gltf(parse_gltf(&bytes)?, Some(directory))?;
+        let mut source = Self::from_gltf(parse_gltf(&bytes)?, Some(directory))?;
+        source.morph_target_names = morph::extract_target_names(&bytes);
         Ok((bytes, source))
     }
 
@@ -324,7 +362,7 @@ impl Source {
             }
             buffers.push(data);
         }
-        Ok(Self { directory: directory.map(Path::to_owned), document, buffers })
+        Ok(Self { directory: directory.map(Path::to_owned), document, buffers, morph_target_names: Default::default() })
     }
 
     fn bound_meshes(&self, skin_index: u32) -> (Vec<bool>, Option<usize>) {
@@ -371,6 +409,8 @@ impl Source {
         if !valid_mesh(&mesh) {
             return Err(AssetError::Gltf("invalid static glTF geometry or bounds".into()));
         }
+        let (morph_targets, morph_default_weights, morph_layout) =
+            morph::cook_morph_targets(meshes(), &self.buffers, &spans, mesh.vertices.len(), &self.morph_target_names);
         let mut warnings = Vec::new();
         let skin = if static_model {
             None
@@ -382,7 +422,7 @@ impl Source {
         } else if !has_bound_meshes || mesh.vertices.is_empty() {
             Some(Err(location.diagnostic(InvalidSkeleton, "skin has no bound mesh geometry")))
         } else {
-            Some(self.cook_skin(location, &primitives, &spans, &mut warnings))
+            Some(self.cook_skin(location, &primitives, &spans, &morph_layout, &mut warnings))
         };
         let (materials, slots) = self.material_slots(skin_index);
         let mut sections = Vec::new();
@@ -398,7 +438,16 @@ impl Source {
                 first_index: indices.start as u32, index_count: indices.len() as u32, material_slot,
             }));
         }
-        let mut model = CookedGltfModel { material: ModelMaterial::default(), materials: Vec::new(), sections, mesh, skin, warnings };
+        let mut model = CookedGltfModel {
+            material: ModelMaterial::default(),
+            materials: Vec::new(),
+            sections,
+            mesh,
+            skin,
+            warnings,
+            morph_targets,
+            morph_default_weights,
+        };
         model.set_materials(materials);
         if !model.valid_material_sections() { return Err(AssetError::Gltf("invalid glTF material index ranges".into())); }
         Ok(model)
@@ -409,6 +458,7 @@ impl Source {
         location: SkinDiagnosticLocation,
         primitives: &[(usize, gltf::Primitive<'_>)],
         spans: &[(usize, usize)],
+        morph_layout: &morph::MorphLayout,
         warnings: &mut Vec<SkinDiagnostic>,
     ) -> Result<CookedSkin, SkinDiagnostic> {
         let rig = skeleton::cook(self, location)?;
@@ -417,7 +467,7 @@ impl Source {
             let location = SkinDiagnosticLocation { mesh_index: Some(*mesh_index), primitive_index: Some(primitive.index()), ..location };
             self.append_skin_vertices(primitive, (first, count), &rig.to_topo, location, &mut vertices, warnings)?;
         }
-        let clips = animation::cook(self, &rig, location, warnings)?;
+        let clips = animation::cook(self, &rig, morph_layout, location, warnings)?;
         Ok(CookedSkin { vertices, joints: rig.joints, clips })
     }
 
@@ -500,7 +550,7 @@ fn warn_once(warnings: &mut Vec<SkinDiagnostic>, diagnostic: SkinDiagnostic) {
     }
 }
 
-fn valid_mesh(mesh: &CookedMesh) -> bool {
+pub(crate) fn valid_mesh(mesh: &CookedMesh) -> bool {
     mesh.vertices.len() <= u32::MAX as usize && mesh.indices.iter().all(|&index| (index as usize) < mesh.vertices.len())
         && bytemuck::cast_slice::<_, f32>(&mesh.vertices).iter().all(|value| value.is_finite())
         && mesh.aabb_min.iter().chain(&mesh.aabb_max).chain(&mesh.sphere_center).all(|value| value.is_finite())

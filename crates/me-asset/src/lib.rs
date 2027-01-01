@@ -11,8 +11,10 @@
 
 mod animation_index;
 mod audio_index;
+mod timeline_index;
 pub use animation_index::AnimationAssetIndex;
 pub use audio_index::{AudioAssetIndex, AudioAssetSource, audio_stream_path, invalidate_audio_backing, resolve_audio_backing};
+pub use timeline_index::TimelineAssetIndex;
 
 pub mod cooker;
 mod file;
@@ -20,7 +22,12 @@ pub mod font;
 pub mod font_index;
 #[cfg(all(test, feature = "ron-format"))]
 mod font_fixture_builder;
+#[cfg(feature = "gltf-import")]
+pub mod fbx_import;
 pub mod gltf_skin;
+pub use gltf_skin::{CookedMorphTarget, CookedMorphTrack};
+#[cfg(feature = "gltf-import")]
+pub mod obj_import;
 pub mod thumbnail;
 pub mod material;
 pub mod surface_shader;
