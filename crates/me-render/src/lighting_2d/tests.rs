@@ -96,11 +96,42 @@ fn lighting_2d_render_plugin_registers_authored_reflection() {
     let registry = &app.world.resource::<AppTypeRegistry>().0;
     let light = registry.get_by_rust_type::<Light2D>().unwrap();
     assert!(!light.is_pod);
-    assert_eq!(light.fields.len(), 11);
+    assert_eq!(light.fields.len(), 17);
     assert_eq!(light.fields.iter().find(|field| field.name == "intensity").unwrap().constraints.range, Some((0.0, 64.0)));
     assert_eq!(light.fields.iter().find(|field| field.name == "height").unwrap().constraints.range, Some((0.05, 256.0)));
+    assert_eq!(light.fields.iter().find(|field| field.name == "shadow_softness").unwrap().constraints.range, Some((0.0, 2.0)));
+    assert_eq!(light.fields.iter().find(|field| field.name == "outer_angle_deg").unwrap().constraints.range, Some((1.0, 360.0)));
     assert_eq!(registry.get_by_rust_type::<ShadowCaster2D>().unwrap().fields.len(), 4);
     let sprite = registry.get_by_rust_type::<SpriteRenderer>().unwrap();
     assert!(sprite.fields.iter().any(|field| field.name == "light_mode" && matches!(field.kind, FieldKind::Struct(uuid) if registry.get_by_uuid(uuid).unwrap().name == "me.render.LightMode2D")));
     assert_eq!(sprite.fields.iter().find(|field| field.name == "normal_scale").unwrap().constraints.range, Some((0.0, 2.0)));
+}
+
+#[test]
+fn lighting_2d_validates_spot_freeform_softness_and_global_normal() {
+    let spot = Light2D { kind: Light2DKind::Spot, inner_angle_deg: 20.0, outer_angle_deg: 60.0, shadow_softness: 0.4, ..Default::default() };
+    assert!(spot.validate().is_ok());
+    assert_eq!(Light2D { inner_angle_deg: 70.0, ..spot.clone() }.validate(), Err(Light2DIssue::SpotAngles));
+    assert_eq!(Light2D { outer_angle_deg: 0.5, inner_angle_deg: 0.0, ..spot.clone() }.validate(), Err(Light2DIssue::SpotAngles));
+    assert_eq!(Light2D { shadow_softness: 2.5, ..spot.clone() }.validate(), Err(Light2DIssue::ShadowSoftness));
+
+    let freeform = Light2D {
+        kind: Light2DKind::Freeform,
+        shape_vertices: Light2D::default_freeform_vertices(),
+        falloff_distance: 1.5,
+        shadow_softness: 0.25,
+        ..Default::default()
+    };
+    assert!(freeform.validate().is_ok());
+    assert_eq!(Light2D { shape_vertices: vec![], ..freeform.clone() }.validate(), Err(Light2DIssue::ShapeVertices));
+    assert_eq!(Light2D { falloff_distance: 600.0, ..freeform.clone() }.validate(), Err(Light2DIssue::FalloffDistance));
+    assert_eq!(Light2D { shadow_softness: -0.1, ..freeform }.validate(), Err(Light2DIssue::ShadowSoftness));
+
+    let ambient = Light2D { kind: Light2DKind::Global, ..Default::default() };
+    assert!(ambient.validate().is_ok());
+    assert_eq!(ambient.directional_global_normal(), None);
+    let sun = Light2D { kind: Light2DKind::Global, global_normal_dir: [1.0, 0.0, 0.0], ..Default::default() };
+    assert!(sun.validate().is_ok());
+    assert_eq!(sun.directional_global_normal(), Some([1.0, 0.0, 0.0]));
+    assert_eq!(Light2D { kind: Light2DKind::Global, global_normal_dir: [0.0; 3], ..Default::default() }.validate(), Err(Light2DIssue::GlobalNormalDir));
 }

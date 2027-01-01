@@ -321,6 +321,8 @@ impl SceneRenderer {
             self.frame_2d.tilemaps.begin_chunk_stats(&scene.tilemaps);
         }
         let mut stats = Frame2dStats { lighting: Lighting2DStats { active_lights: scene.lighting_2d.active_lights(),
+            spot_lights: scene.lighting_2d.spot_lights(), freeform_lights: scene.lighting_2d.freeform_lights(),
+            soft_shadow_lights: scene.lighting_2d.soft_shadow_lights(),
             matched_layers: scene.lighting_2d.matched_layers(), preview, ..Default::default() }, ..Default::default() };
         if target.size.contains(&0) { return stats; }
         let max_texture_side = self.gpu.device.limits().max_texture_dimension_2d;

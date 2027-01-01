@@ -104,6 +104,7 @@ pub(crate) use bind_group_cache::{PbrBindGroupCache, PostTexCacheSlot};
 pub struct SceneRenderer {
     pub(crate) reflection_probe: Option<crate::reflection_probe::ResidentReflectionProbe>,
     pub(crate) reflection_probe_scene: Option<std::path::PathBuf>,
+    pub(crate) realtime_probes: crate::reflection_probe::RealtimeProbeRuntime,
     pub(crate) gpu: Arc<GpuDevice>,
     pub(crate) frame_debug_resources: Arc<()>,
     pub(crate) frame_2d: Frame2d,
@@ -166,6 +167,7 @@ impl SceneRenderer {
         self.bloom_pyramid = None;
         self.idle_bloom_pyramid = None;
         self.prev_cameras.clear();
+        self.realtime_probes.release_gpu();
         self.frame_2d.release_frame_targets();
     }
 
@@ -275,6 +277,7 @@ impl SceneRenderer {
             textures,
             reflection_probe: None,
             reflection_probe_scene: None,
+            realtime_probes: Default::default(),
             environment_revision,
             material_sampler_off: OnceLock::new(),
             material_sampler_8x: OnceLock::new(),

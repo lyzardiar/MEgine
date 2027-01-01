@@ -238,7 +238,10 @@ fn particle_3d_hdr_depth_uv_blend_and_empty_path() {
         scene.pipeline.anti_aliasing = AntiAliasingMode::Msaa4x;
         scene.decals.push(crate::ExtractedDecal {
             entity: bevy_ecs::entity::Entity::PLACEHOLDER, model: Mat4::IDENTITY, inv_model: Mat4::IDENTITY,
-            proj_axis: Vec3::Z, base_color: [1.0; 4], albedo_tex: 0, opacity: 1.0, fade_angle: 0.0, sort_order: 0,
+            proj_axis: Vec3::Z, base_color: [1.0; 4], albedo_tex: 0, normal_tex: 0, orm_tex: 0,
+            normal_strength: 1.0, roughness: 0.85, metallic: 0.0,
+            channel_mask: crate::decal::DECAL_CHANNEL_ALBEDO, blend_mode: crate::decal::DecalBlendMode::Alpha,
+            opacity: 1.0, fade_angle: 0.0, sort_order: 0,
         });
         renderer.render_frame_with_draws(&scene, target(), CanvasDraw::default());
         let resolved = output.readback_rgba8(&gpu).unwrap();

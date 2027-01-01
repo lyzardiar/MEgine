@@ -141,7 +141,7 @@ impl ForwardPipelines {
             blend: state.blend.unwrap_or(default_blend),
             write_mask: wgpu::ColorWrites::ALL,
         })];
-        if receiver { targets.push(Some(wgpu::ColorTargetState { format: crate::passes::DECAL_RECEIVER_FORMAT, blend: None, write_mask: wgpu::ColorWrites::RED })); }
+        if receiver { targets.push(Some(wgpu::ColorTargetState { format: crate::passes::DECAL_RECEIVER_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })); }
         DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&self.layout),

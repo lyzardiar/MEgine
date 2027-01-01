@@ -179,6 +179,10 @@ impl SceneRenderer {
 
     #[cfg(all(feature = "env-ibl", feature = "ron-format", not(target_arch = "wasm32")))]
     pub(crate) fn render_urp_probe(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>) {
+        self.render_urp_probe_face(scene, target);
+    }
+
+    pub(crate) fn render_urp_probe_face(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>) {
         let plan = (!scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
         self.encode_urp(scene, target, plan.as_ref(), None, UrpOutput { linear_capture: true, ..Default::default() }, None);
     }
@@ -232,6 +236,13 @@ impl SceneRenderer {
         let reflection_probe = self.reflection_probe.as_ref().filter(|_| !linear_capture);
         let probe_view = reflection_probe.map_or(&self.textures.env_hdr_view, |resident| &resident.view).clone();
         let [first_probe, extra_reflection_probes @ ..] = reflection_probe.map_or([[0.0; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES], |resident| resident.bounds);
+        let (reflection_probe_boxes_min, reflection_probe_boxes_max) = match reflection_probe {
+            Some(resident) => self.realtime_probes.probe_boxes(&scene.reflection_probes, &resident.band_for_slot),
+            None => (
+                [[0.0; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES],
+                [[0.0; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES],
+            ),
+        };
         let solid_clear = camera.clear_flags == CameraClearFlags::SolidColor || !scene.env.background_enabled;
         let overdraw = scene.debug_mode == crate::DebugViewMode::Overdraw;
         let depth_view = scene.debug_mode == crate::DebugViewMode::Depth;
@@ -406,6 +417,8 @@ impl SceneRenderer {
             color_grading_gain: cg_uniforms.gain,
             vignette_params: env.vignette.gpu_params_with_active(cg_allow),
             vignette_color: env.vignette.gpu_color(vig_aspect),
+            reflection_probe_boxes_min,
+            reflection_probe_boxes_max,
             // GLES cannot query the level count in the shader. Both views span their full mip chains.
             environment_mip_counts: [self.textures.env_hdr_texture.mip_level_count(), probe_view.texture().mip_level_count()],
             #[cfg(feature = "surface-shader")]
@@ -456,7 +469,7 @@ impl SceneRenderer {
             #[cfg(feature = "surface-shader")]
             required_surface: output.required_surface,
         }) else {
-            self.hiz_cull.skip_history();
+            if !linear_capture { self.hiz_cull.skip_history(); }
             return None;
         };
         let hiz_frame = super::hiz_cull::HiZFrame {
@@ -469,7 +482,7 @@ impl SceneRenderer {
         let prepared_hiz_cull = can_cull.then(|| self.hiz_cull.prepare_cull(&self.gpu, view_proj_mat, [width, height])).flatten();
         let hiz_build = trackable.then(|| self.hiz_cull.prepare_build(&self.gpu, [width, height]));
         let hiz_indirect = prepared_hiz_cull.as_ref().map(|c| c.indirect_args.clone());
-        if !hiz_eligible {
+        if !hiz_eligible && !linear_capture {
             if occ_backend == super::hiz_cull::OcclusionBackend::CpuCoarse {
                 self.hiz_cull.record_non_gpu(occ_backend, occ_fallback, cpu_occluded, draws.len());
             } else if occ_backend == super::hiz_cull::OcclusionBackend::Disabled {
@@ -504,7 +517,12 @@ impl SceneRenderer {
         };
         // A sun-only viewport does not import or write any persistent local layer.
         let sun_only_history = self.reuse_viewport_attachments && local_face_counts.iter().all(|&count| count == 0);
-        let reuse = if individual_draws || shadow_views == 0 {
+        let reuse = if linear_capture {
+            if sun_resolution.is_some() || local_face_counts.iter().any(|&count| count > 0) {
+                self.shadow_cache.invalidate();
+            }
+            Default::default()
+        } else if individual_draws || shadow_views == 0 {
             self.shadow_cache.invalidate();
             Default::default()
         } else {
@@ -620,10 +638,12 @@ impl SceneRenderer {
             let built_hiz = hiz_build.as_ref().is_some_and(|build| build.was_encoded());
             self.hiz_cull.finish_frame(hiz_frame, &self.frame_debug_resources, built_hiz && ok);
         }
-        if debug.as_ref().is_some_and(|trace| trace.stopped()) || counters.forward.get().is_none() || counters.shadow.get().is_none() {
-            self.shadow_cache.invalidate();
-        } else {
-            self.shadow_cache.finish(sun_only_history, &compiled, &self.pool, shadow_id, &ext);
+        if !linear_capture {
+            if debug.as_ref().is_some_and(|trace| trace.stopped()) || counters.forward.get().is_none() || counters.shadow.get().is_none() {
+                self.shadow_cache.invalidate();
+            } else {
+                self.shadow_cache.finish(sun_only_history, &compiled, &self.pool, shadow_id, &ext);
+            }
         }
         drop(graph);
         self.scratch_gpu_objs = gpu_objs;

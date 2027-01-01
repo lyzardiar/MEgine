@@ -8,10 +8,6 @@ pub(crate) struct LightMapTrace<'a> { pub(crate) debug: &'a mut dyn FrameDebug3d
 fn pass_info<'a>(info: &LightMap2DPassInfo<'a>) -> DebugPass<'a> {
     let size = info.color.texture().size();
     let base = if info.directional_colors.is_some() { info.slice * 4 } else { info.slice };
-    let directional_load = match info.color_load {
-        wgpu::LoadOp::Clear(_) => wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-        load => load,
-    };
     let target = |name, view, layer, load| DebugAttachment { name, view, mip_level: None, array_layer: Some(layer),
         ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } };
     DebugPass {
@@ -19,7 +15,14 @@ fn pass_info<'a>(info: &LightMap2DPassInfo<'a>) -> DebugPass<'a> {
         color_resolve_source: None, color_full_write: false,
         color: Some(target("lightmap_2d", info.color, base, info.color_load)),
         directional_colors: info.directional_colors.map(|views| std::array::from_fn(|i| {
-            target(["E_B0", "E_B1", "E_B2"][i], views[i], base + i as u32 + 1, directional_load)
+            let load = match info.color_load {
+                wgpu::LoadOp::Clear(_) => {
+                    let c = info.basis_clear.map_or([0.0; 3], |b| b[i]);
+                    wgpu::LoadOp::Clear(wgpu::Color { r: c[0], g: c[1], b: c[2], a: 1.0 })
+                }
+                load => load,
+            };
+            target(["E_B0", "E_B1", "E_B2"][i], views[i], base + i as u32 + 1, load)
         })),
         depth: None, sampled_lightmap: false,
         stencil: Some(DebugStencilAttachment { name: "lightmap_2d_stencil", size: [size.width, size.height], view: None,

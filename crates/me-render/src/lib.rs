@@ -53,7 +53,10 @@ mod pixel_perfect;
 mod quad_visuals;
 pub mod post_fx;
 pub mod decal;
-pub use decal::{DecalProjector, ExtractedDecal, project_decal_uv};
+pub use decal::{
+    DECAL_CHANNEL_ALBEDO, DECAL_CHANNEL_ALL, DECAL_CHANNEL_METALLIC, DECAL_CHANNEL_NORMAL,
+    DECAL_CHANNEL_ROUGHNESS, DecalBlendMode, DecalProjector, ExtractedDecal, project_decal_uv,
+};
 pub mod post_fx_settings;
 pub use post_fx_settings::{
     ColorGradingGpuUniforms, ColorGradingSettings, DofSettings, MotionBlurSettings,
@@ -62,6 +65,12 @@ pub use post_fx_settings::{
     evaluate_post_process_volumes,
 };
 pub mod reflection_probe;
+pub use reflection_probe::{
+    ActiveProbeJob, ExtractedReflectionProbe, MAX_EXTRACTED_REFLECTION_PROBES,
+    ProbeUpdatePhase, RealtimeProbeScheduler, RealtimeProbeStats,
+    ReflectionProbe3D, ReflectionProbeMode, ReflectionProbeRefreshMode,
+    ReflectionProbeTimeSlicing, probe_box_weight, project_reflection_box,
+};
 pub mod primitives;
 #[cfg(all(feature = "vfx", feature = "assets"))]
 pub mod particle_2d_assets;

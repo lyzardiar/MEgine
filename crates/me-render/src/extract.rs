@@ -60,6 +60,7 @@ pub struct ExtractedScene {
     pub spot_lights: Vec<ExtractedSpotLight>,
     pub draws: Vec<ExtractedMeshDraw>,
     pub decals: Vec<crate::ExtractedDecal>,
+    pub reflection_probes: Vec<crate::reflection_probe::ExtractedReflectionProbe>,
     pub render_target_layers_3d: HashMap<Entity, RenderTargetLayers3D>,
     pub render_receiver_layers_3d: HashMap<Entity, SceneLayer>,
     #[cfg(feature = "assets")]
@@ -99,7 +100,7 @@ impl Default for ExtractedScene {
         Self {
             camera: ExtractedCamera::default(), active_camera: None, camera_cut: false, uses_runtime_display: false, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), post_process_volumes: Vec::new(), pipeline: RenderPipelineAsset::default(),
-            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), decals: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
+            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), decals: Vec::new(), reflection_probes: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
             render_target_layers_3d: HashMap::new(), render_receiver_layers_3d: HashMap::new(),
             #[cfg(feature = "assets")]
             preview_model_sections: None,
@@ -219,6 +220,7 @@ pub struct SceneQueries<'w, 's> {
     post_process_volumes: Query<'w, 's, (Entity, &'static WorldTransform, &'static crate::PostProcessVolume3D)>,
     meshes: MeshQueries<'w, 's>,
     decals: crate::decal::DecalQuery<'w, 's>,
+    reflection_probes: Query<'w, 's, (Entity, &'static crate::reflection_probe::ReflectionProbe3D, &'static WorldTransform)>,
     targets_3d: Query<'w, 's, (Entity, &'static RenderTargetLayers3D)>,
     receivers_3d: Query<'w, 's, (Entity, &'static SceneLayer), With<MeshRenderer>>,
     sprites: SpriteQuery<'w, 's>,
@@ -298,7 +300,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
 fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, #[cfg(all(feature = "anim", feature = "assets"))] rigs: Option<&SpriteRigAssets2D>) {
     #[cfg(feature = "surface-shader")]
     { out.surface_time = queries.time.as_ref().map_or(0.0, |clock| clock.elapsed_seconds as f32); }
-    let SceneQueries { hierarchy, cameras, lights_3d, post_process_volumes, decals, sprites, adaptive_preview, lighting, trails, lines, trail_runtime, sorting_groups, .. } = queries;
+    let SceneQueries { hierarchy, cameras, lights_3d, post_process_volumes, decals, reflection_probes, sprites, adaptive_preview, lighting, trails, lines, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
     let active_camera = cameras.iter().find(|(entity, cam, _, _, virtual_camera)| {
@@ -319,6 +321,19 @@ fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: O
     }
     lights_3d.extract(out, hierarchy, display);
     decals.extract(&mut out.decals, hierarchy, display);
+    out.reflection_probes.clear();
+    for (entity, probe, wt) in reflection_probes.iter() {
+        if probe.enabled && hierarchy.is_active(entity) {
+            let pos = display_transform(display, entity, wt).to_mat4().w_axis.truncate().to_array();
+            out.reflection_probes.push(crate::reflection_probe::ExtractedReflectionProbe {
+                entity,
+                position: pos,
+                probe: probe.normalized(),
+            });
+        }
+    }
+    out.reflection_probes.sort_by_key(|item| (-item.probe.importance, item.probe.slot, item.entity.to_bits()));
+    out.reflection_probes.truncate(crate::reflection_probe::MAX_EXTRACTED_REFLECTION_PROBES);
     out.render_receiver_layers_3d.clear();
     out.render_receiver_layers_3d.extend(queries.receivers_3d.iter().filter(|(_, layer)| layer.0 != 0).map(|(entity, layer)| (entity, *layer)));
     #[cfg(all(feature = "anim", feature = "assets"))]

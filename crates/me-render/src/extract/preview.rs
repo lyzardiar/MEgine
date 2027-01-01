@@ -81,6 +81,7 @@ impl ExtractedScene {
             active_camera: None,
             camera_cut: false,
             decals: Vec::new(),
+            reflection_probes: Vec::new(),
             render_target_layers_3d: Default::default(),
             render_receiver_layers_3d: Default::default(),
             uses_runtime_display: false,

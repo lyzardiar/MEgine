@@ -36,6 +36,8 @@ struct FrameGlobals {
     color_grading_gain: vec4<f32>,
     vignette_params: vec4<f32>,
     vignette_color: vec4<f32>,
+    reflection_probe_boxes_min: array<vec4<f32>, 4>,
+    reflection_probe_boxes_max: array<vec4<f32>, 4>,
 };
 struct GpuLocalLight {
     pos_range: vec4<f32>,
@@ -236,49 +238,6 @@ fn environment_mips(roughness: f32, mip_count: u32) -> vec2<f32> {
     let spec_max = min(6.0, max_mip);
     let spec_mip = clamp(roughness * (1.7 - 0.7 * roughness) * spec_max, 0.0, spec_max);
     return vec2<f32>(spec_mip, min(7.0, max_mip));
-}
-
-struct ProbeBlend {
-    first: u32,
-    second: u32,
-    a: f32,
-    b: f32,
-};
-
-fn probe_weight(pos: vec3<f32>, sphere: vec4<f32>) -> f32 {
-    return 1.0 - smoothstep(0.0, 1.0, distance(pos, sphere.xyz) / sphere.w);
-}
-
-// Bands follow ascending authored slot order. Strict comparison keeps ties stable.
-fn probe_blend(pos: vec3<f32>, count: u32) -> ProbeBlend {
-    var best = ProbeBlend(0u, 0u, probe_weight(pos, globals.reflection_probe), 0.0);
-    for (var band = 1u; band < count; band++) {
-        let weight = probe_weight(pos, globals.extra_reflection_probes[band - 1u]);
-        if weight > best.a {
-            best = ProbeBlend(band, best.first, weight, best.a);
-        } else if weight > best.b {
-            best.second = band;
-            best.b = weight;
-        }
-    }
-    return best;
-}
-
-fn sample_probe(uv: vec2<f32>, mip: f32, band: u32, count: u32) -> vec3<f32> {
-    if count == 1u { return textureSampleLevel(reflection_probe_tex, env_sampler, uv, mip).rgb; }
-    // Each prefiltered band is 256 rows at level 0. Keep Repeat U, clamp V to
-    // texel centers in that band. Only the poles need separate trilinear taps.
-    let inset = exp2(ceil(mip)) * (0.5 / 256.0);
-    let v = clamp(uv.y, inset, 1.0 - inset);
-    let coord = vec2<f32>(uv.x, (f32(band) + v) / f32(count));
-    if v == uv.y || fract(mip) == 0.0 {
-        return textureSampleLevel(reflection_probe_tex, env_sampler, coord, mip).rgb;
-    }
-    let fine_v = clamp(uv.y, inset * 0.5, 1.0 - inset * 0.5);
-    let fine_coord = vec2<f32>(uv.x, (f32(band) + fine_v) / f32(count));
-    let fine = textureSampleLevel(reflection_probe_tex, env_sampler, fine_coord, floor(mip)).rgb;
-    let coarse = textureSampleLevel(reflection_probe_tex, env_sampler, coord, ceil(mip)).rgb;
-    return mix(fine, coarse, fract(mip));
 }
 
 // The CLI reserves two header colors in the top gutter of a lightmap (LM1).
@@ -882,7 +841,6 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
         let blend = probe_blend(in.world_pos, probe_count);
         if blend.a > 0.0 {
             let probe_mips = environment_mips(roughness, globals.environment_mip_counts.y);
-            let spec_uv = dir_to_equirect_uv(r_dir);
             let t = blend.b / (blend.a + blend.b);
             let weight = min(blend.a + blend.b, 1.0);
             // Moving receivers sample the SH9 bands at their current world position.
@@ -895,9 +853,11 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
                 }
                 env_irradiance = mix(env_irradiance, probe_diffuse, weight);
             }
-            var probe_spec = sample_probe(spec_uv, probe_mips.x, blend.first, probe_count);
+            let spec_uv_a = probe_spec_uv(in.world_pos, r_dir, blend.first);
+            var probe_spec = sample_probe(spec_uv_a, probe_mips.x, blend.first, probe_count);
             if blend.b > 0.0 {
-                probe_spec = mix(probe_spec, sample_probe(spec_uv, probe_mips.x, blend.second, probe_count), t);
+                let spec_uv_b = probe_spec_uv(in.world_pos, r_dir, blend.second);
+                probe_spec = mix(probe_spec, sample_probe(spec_uv_b, probe_mips.x, blend.second, probe_count), t);
             }
             env_spec = mix(env_spec, probe_spec, weight);
         }
@@ -948,8 +908,7 @@ fn fs_opaque_msaa(in: VsOut, @builtin(front_facing) front_facing: bool) -> @loca
     return shade_surface(in, front_facing, prepare_surface(in, front_facing), 1.0, true);
 }
 
-fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
-    let surface = prepare_surface(in, front_facing);
+fn fs_main_surface(in: VsOut, front_facing: bool, surface: ForwardSurface) -> vec4<f32> {
     let obj = objects[in.obj_idx];
     let alpha_cutoff = obj.tex_extra.z;
     let msaa_active = (globals.params.w & 2u) != 0u;
@@ -982,7 +941,7 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     return shade_surface(in, front_facing, surface, a2c_alpha, false);
 }
 
+fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> { return fs_main_surface(in, front_facing, prepare_surface(in, front_facing)); }
+
 @fragment
-fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    return fs_main_impl(in, front_facing);
-}
+fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> { return fs_main_impl(in, front_facing); }

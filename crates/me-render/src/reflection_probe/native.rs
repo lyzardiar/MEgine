@@ -96,10 +96,10 @@ pub(super) fn load(renderer: &SceneRenderer, scene: &Path) -> Result<Option<Resi
         label: Some("baked reflection probes"),
         size: wgpu::Extent3d { width: WIDTH, height: HEIGHT * atlas.count, depth_or_array_layers: 1 },
         mip_level_count: atlas.mips, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba16Float, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[],
+        format: wgpu::TextureFormat::Rgba16Float, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
     });
     crate::textures::upload_hdr_pyramid(&renderer.gpu, &texture, &atlas.blob);
-    Ok(Some(ResidentReflectionProbe { bounds: atlas.bounds, count: atlas.count, view: texture.create_view(&Default::default()) }))
+    Ok(Some(ResidentReflectionProbe { bounds: atlas.bounds, band_for_slot: atlas.band_for_slot, count: atlas.count, view: texture.create_view(&Default::default()) }))
 }
 
 impl SceneRenderer {

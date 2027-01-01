@@ -32,6 +32,7 @@ pub struct BakedReflectionProbes {
 
 pub(super) struct Atlas {
     pub bounds: [[f32; 4]; MAX_REFLECTION_PROBES],
+    pub band_for_slot: [Option<u8>; MAX_REFLECTION_PROBES],
     pub count: u32,
     pub mips: u32,
     pub blob: Vec<u8>,
@@ -126,10 +127,12 @@ impl BakedReflectionProbes {
         if count == 0 { return Err("empty reflection probe set".into()); }
         let mips = if count == 1 { MIPS } else { 8 };
         let mut bounds = [[0.0; 4]; MAX_REFLECTION_PROBES];
+        let mut band_for_slot = [None; MAX_REFLECTION_PROBES];
         let mut blob = Vec::new();
-        for (index, (band, rgba)) in self.bands.into_iter().flatten().enumerate() {
+        for (index, (slot, (band, rgba))) in self.bands.into_iter().enumerate().filter_map(|(slot, entry)| entry.map(|e| (slot, e))).enumerate() {
             let [x, y, z] = band.probe.position;
             bounds[index] = [x, y, z, band.probe.radius];
+            band_for_slot[slot] = Some(index as u8);
             let n = band.resolution;
             let pyramid = prepare_hdr_pyramid(4 * n, 2 * n, &rgba, WIDTH, mips, None).ok_or("invalid reflection probe radiance")?;
             if count == 1 { blob = pyramid; break; }
@@ -142,6 +145,6 @@ impl BakedReflectionProbes {
                 offset += bytes;
             }
         }
-        Ok(Atlas { bounds, count, mips, blob })
+        Ok(Atlas { bounds, band_for_slot, count, mips, blob })
     }
 }

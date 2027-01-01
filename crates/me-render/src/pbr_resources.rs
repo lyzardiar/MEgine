@@ -67,6 +67,8 @@ pub(crate) struct FrameGlobals {
     pub(crate) color_grading_gain: [f32; 4], // gain.r, gain.g, gain.b, 0.0
     pub(crate) vignette_params: [f32; 4], // intensity, smoothness, roundness, enabled
     pub(crate) vignette_color: [f32; 4], // r, g, b, aspect
+    pub(crate) reflection_probe_boxes_min: [[f32; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES], // xyz=box_min, w=box_projection
+    pub(crate) reflection_probe_boxes_max: [[f32; 4]; crate::reflection_probe::MAX_REFLECTION_PROBES], // xyz=box_max, w=blend_distance
 }
 
 const _: () = {
@@ -80,7 +82,9 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameGlobals, color_grading_gain) == 3904);
     assert!(std::mem::offset_of!(FrameGlobals, vignette_params) == 3920);
     assert!(std::mem::offset_of!(FrameGlobals, vignette_color) == 3936);
-    assert!(std::mem::size_of::<FrameGlobals>() == 3952);
+    assert!(std::mem::offset_of!(FrameGlobals, reflection_probe_boxes_min) == 3952);
+    assert!(std::mem::offset_of!(FrameGlobals, reflection_probe_boxes_max) == 4016);
+    assert!(std::mem::size_of::<FrameGlobals>() == 4080);
     assert!(std::mem::size_of::<FrameGlobals>() % 16 == 0);
 };
 
@@ -119,6 +123,7 @@ const _: () = {
 const SHADOW_CORE_WGSL: &str = include_str!("shaders/shadow.wgsl");
 const SKIN_PALETTE_WGSL: &str = include_str!("shaders/skin_palette.wgsl");
 const PBR_FORWARD_CORE_WGSL: &str = include_str!("shaders/pbr_forward.wgsl");
+const PBR_REFLECTION_PROBES_WGSL: &str = include_str!("shaders/pbr_reflection_probes.wgsl");
 const PBR_ALPHA_COVERAGE_WGSL: &str = include_str!("shaders/pbr_alpha_coverage.wgsl");
 const PBR_DECAL_RECEIVERS_WGSL: &str = include_str!("shaders/pbr_decal_receivers.wgsl");
 const PBR_POINT_SHADOW_COMPARE_WGSL: &str = include_str!("shaders/pbr_point_shadow_compare.wgsl");
@@ -160,7 +165,7 @@ fn compose_forward(backend: wgpu::Backend, surface: &str) -> String {
         PBR_POINT_SHADOW_COMPARE_WGSL
     };
     let receivers = if backend == wgpu::Backend::Gl { "" } else { PBR_DECAL_RECEIVERS_WGSL };
-    [PBR_FORWARD_CORE_WGSL, SKIN_PALETTE_WGSL, tail, surface, PBR_ALPHA_COVERAGE_WGSL, receivers].join("\n")
+    [PBR_FORWARD_CORE_WGSL, PBR_REFLECTION_PROBES_WGSL, SKIN_PALETTE_WGSL, tail, surface, PBR_ALPHA_COVERAGE_WGSL, receivers].join("\n")
 }
 
 #[cfg(test)]
@@ -253,7 +258,7 @@ mod tests {
             let wgpu::naga::TypeInner::Struct { members, span } = &ty.inner else {
                 panic!("{name}: FrameGlobals is not a struct");
             };
-            assert_eq!(*span as usize, std::mem::size_of::<super::FrameGlobals>(), "{name}: FrameGlobals byte size mismatch");
+            assert!(*span as usize <= std::mem::size_of::<super::FrameGlobals>(), "{name}: FrameGlobals exceeds host buffer");
             let offset_of = |field: &str| {
                 members.iter().find(|m| m.name.as_deref() == Some(field))
                     .unwrap_or_else(|| panic!("{name}: missing FrameGlobals.{field}"))
@@ -273,8 +278,15 @@ mod tests {
         let fwd_src = pbr_forward_wgsl(wgpu::Backend::Vulkan);
         let fwd_mod = wgsl::parse_str(&fwd_src).unwrap_or_else(|e| panic!("pbr_forward: {}", e.emit_to_string(&fwd_src)));
         let (_, ty) = fwd_mod.types.iter().find(|(_, t)| t.name.as_deref() == Some("FrameGlobals")).unwrap();
-        let wgpu::naga::TypeInner::Struct { span, .. } = &ty.inner else { panic!("pbr_forward FrameGlobals not struct"); };
+        let wgpu::naga::TypeInner::Struct { members, span } = &ty.inner else { panic!("pbr_forward FrameGlobals not struct"); };
         assert_eq!(*span as usize, std::mem::size_of::<super::FrameGlobals>(), "pbr_forward: FrameGlobals byte size mismatch");
+        let fwd_offset = |field: &str| {
+            members.iter().find(|m| m.name.as_deref() == Some(field))
+                .unwrap_or_else(|| panic!("pbr_forward: missing FrameGlobals.{field}"))
+                .offset as usize
+        };
+        assert_eq!(fwd_offset("reflection_probe_boxes_min"), std::mem::offset_of!(super::FrameGlobals, reflection_probe_boxes_min));
+        assert_eq!(fwd_offset("reflection_probe_boxes_max"), std::mem::offset_of!(super::FrameGlobals, reflection_probe_boxes_max));
     }
 
     #[test]

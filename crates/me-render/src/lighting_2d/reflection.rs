@@ -6,6 +6,7 @@ const KIND: TypeUuid = TypeUuid::from_name("me.render.Light2DKind");
 const MODE: TypeUuid = TypeUuid::from_name("me.render.LightMode2D");
 const MASK: TypeUuid = TypeUuid::from_name("me.render.SortingLayerMask2D");
 const SHAPE: TypeUuid = TypeUuid::from_name("me.render.ShadowShape2D");
+const VERTICES: TypeUuid = TypeUuid::from_name("me.render.Light2DShapeVertices");
 
 macro_rules! field {
     ($owner:ty, $field:ident, $ty:ty, $kind:expr, $range:expr) => {
@@ -45,6 +46,12 @@ reflect!(Light2D, TypeUuid::from_name("me.render.Light2D"), "me.render.Light2D",
     field!(Light2D, shadows_enabled, bool, FieldKind::Bool, None),
     field!(Light2D, shadow_strength, f32, FieldKind::F32, Some((0.0, 1.0))),
     field!(Light2D, height, f32, FieldKind::F32, Some((0.05, 256.0))),
+    field!(Light2D, inner_angle_deg, f32, FieldKind::F32, Some((0.0, 360.0))),
+    field!(Light2D, outer_angle_deg, f32, FieldKind::F32, Some((1.0, 360.0))),
+    field!(Light2D, shape_vertices, Vec<[f32; 2]>, FieldKind::Struct(VERTICES), None),
+    field!(Light2D, falloff_distance, f32, FieldKind::F32, Some((0.0, 512.0))),
+    field!(Light2D, shadow_softness, f32, FieldKind::F32, Some((0.0, 2.0))),
+    field!(Light2D, global_normal_dir, [f32; 3], FieldKind::Vec3, None),
 ]);
 
 reflect!(ShadowCaster2D, TypeUuid::from_name("me.render.ShadowCaster2D"), "me.render.ShadowCaster2D", &[
