@@ -272,20 +272,33 @@ impl BakeBvh {
         let inv_dir = safe_inv_dir(dir);
         let mut best_t = t_max;
         let mut best_tri: Option<(u32, f32, f32)> = None;
-        let mut stack = [0usize; MAX_TRAVERSAL_STACK];
+        let Some(root_t) = ray_aabb(origin, dir, inv_dir, self.nodes[0].aabb_min, self.nodes[0].aabb_max, t_min, best_t) else {
+            return None;
+        };
+        let mut stack = [(0usize, 0.0f32); MAX_TRAVERSAL_STACK];
         let mut sp = 0usize;
-        stack[sp] = 0;
-        sp += 1;
+        let mut overflow: Vec<(usize, f32)> = Vec::new();
+        let push = |idx: usize, t_entry: f32, stack: &mut [(usize, f32); MAX_TRAVERSAL_STACK], sp: &mut usize, overflow: &mut Vec<(usize, f32)>| {
+            if *sp < MAX_TRAVERSAL_STACK {
+                stack[*sp] = (idx, t_entry);
+                *sp += 1;
+            } else {
+                overflow.push((idx, t_entry));
+            }
+        };
+        push(0, root_t, &mut stack, &mut sp, &mut overflow);
 
-        while sp > 0 {
-            sp -= 1;
-            let node = &self.nodes[stack[sp]];
-            let Some(t_box) = ray_aabb(origin, dir, inv_dir, node.aabb_min, node.aabb_max, t_min, best_t) else {
-                continue;
+        while sp > 0 || !overflow.is_empty() {
+            let (node_idx, t_entry) = if let Some(entry) = overflow.pop() {
+                entry
+            } else {
+                sp -= 1;
+                stack[sp]
             };
-            if t_box > best_t {
+            if t_entry > best_t {
                 continue;
             }
+            let node = &self.nodes[node_idx];
             if node.count > 0 {
                 let first = node.left_or_first as usize;
                 let end = first + node.count as usize;
@@ -302,29 +315,16 @@ impl BakeBvh {
                 let d_r = ray_aabb(origin, dir, inv_dir, self.nodes[right].aabb_min, self.nodes[right].aabb_max, t_min, best_t);
                 match (d_l, d_r) {
                     (Some(tl), Some(tr)) => {
-                        if sp + 2 <= MAX_TRAVERSAL_STACK {
-                            if tl <= tr {
-                                stack[sp] = right;
-                                stack[sp + 1] = left;
-                            } else {
-                                stack[sp] = left;
-                                stack[sp + 1] = right;
-                            }
-                            sp += 2;
+                        if tl <= tr {
+                            push(right, tr, &mut stack, &mut sp, &mut overflow);
+                            push(left, tl, &mut stack, &mut sp, &mut overflow);
+                        } else {
+                            push(left, tl, &mut stack, &mut sp, &mut overflow);
+                            push(right, tr, &mut stack, &mut sp, &mut overflow);
                         }
                     }
-                    (Some(_), None) => {
-                        if sp < MAX_TRAVERSAL_STACK {
-                            stack[sp] = left;
-                            sp += 1;
-                        }
-                    }
-                    (None, Some(_)) => {
-                        if sp < MAX_TRAVERSAL_STACK {
-                            stack[sp] = right;
-                            sp += 1;
-                        }
-                    }
+                    (Some(tl), None) => push(left, tl, &mut stack, &mut sp, &mut overflow),
+                    (None, Some(tr)) => push(right, tr, &mut stack, &mut sp, &mut overflow),
                     (None, None) => {}
                 }
             }
@@ -357,17 +357,23 @@ impl BakeBvh {
             return false;
         }
         let inv_dir = safe_inv_dir(dir);
+        if ray_aabb(origin, dir, inv_dir, self.nodes[0].aabb_min, self.nodes[0].aabb_max, t_min, t_max).is_none() {
+            return false;
+        }
         let mut stack = [0usize; MAX_TRAVERSAL_STACK];
         let mut sp = 0usize;
+        let mut overflow: Vec<usize> = Vec::new();
         stack[sp] = 0;
         sp += 1;
 
-        while sp > 0 {
-            sp -= 1;
-            let node = &self.nodes[stack[sp]];
-            if ray_aabb(origin, dir, inv_dir, node.aabb_min, node.aabb_max, t_min, t_max).is_none() {
-                continue;
-            }
+        while sp > 0 || !overflow.is_empty() {
+            let node_idx = if let Some(idx) = overflow.pop() {
+                idx
+            } else {
+                sp -= 1;
+                stack[sp]
+            };
+            let node = &self.nodes[node_idx];
             if node.count > 0 {
                 let first = node.left_or_first as usize;
                 let end = first + node.count as usize;
@@ -376,11 +382,15 @@ impl BakeBvh {
                         return true;
                     }
                 }
-            } else if sp + 2 <= MAX_TRAVERSAL_STACK {
+            } else {
                 let left = node.left_or_first as usize;
-                stack[sp] = left;
-                stack[sp + 1] = left + 1;
-                sp += 2;
+                let right = left + 1;
+                if ray_aabb(origin, dir, inv_dir, self.nodes[left].aabb_min, self.nodes[left].aabb_max, t_min, t_max).is_some() {
+                    if sp < MAX_TRAVERSAL_STACK { stack[sp] = left; sp += 1; } else { overflow.push(left); }
+                }
+                if ray_aabb(origin, dir, inv_dir, self.nodes[right].aabb_min, self.nodes[right].aabb_max, t_min, t_max).is_some() {
+                    if sp < MAX_TRAVERSAL_STACK { stack[sp] = right; sp += 1; } else { overflow.push(right); }
+                }
             }
         }
         false
@@ -412,26 +422,25 @@ fn ray_aabb(
     t_min: f32,
     t_max: f32,
 ) -> Option<f32> {
-    let mut near = t_min;
-    let mut far = t_max;
-
-    for axis in 0..3 {
-        if dir[axis].abs() <= 1e-12 {
-            if origin[axis] < b_min[axis] || origin[axis] > b_max[axis] {
-                return None;
-            }
-            continue;
-        }
-        let t0 = (b_min[axis] - origin[axis]) * inv_dir[axis];
-        let t1 = (b_max[axis] - origin[axis]) * inv_dir[axis];
-        let (lo, hi) = if t0 <= t1 { (t0, t1) } else { (t1, t0) };
-        near = near.max(lo);
-        far = far.min(hi);
-        if near > far {
-            return None;
-        }
-    }
-    Some(near)
+    let bmin = Vec3::from_array(b_min);
+    let bmax = Vec3::from_array(b_max);
+    let t0 = (bmin - origin) * inv_dir;
+    let t1 = (bmax - origin) * inv_dir;
+    let zero = dir.abs().cmple(Vec3::splat(1e-12));
+    let outside = origin.cmplt(bmin) | origin.cmpgt(bmax);
+    let slab_min = Vec3::select(
+        zero,
+        Vec3::select(outside, Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+        t0.min(t1),
+    );
+    let slab_max = Vec3::select(
+        zero,
+        Vec3::select(outside, Vec3::splat(f32::NEG_INFINITY), Vec3::splat(f32::INFINITY)),
+        t0.max(t1),
+    );
+    let near = slab_min.x.max(slab_min.y).max(slab_min.z).max(t_min);
+    let far = slab_max.x.min(slab_max.y).min(slab_max.z).min(t_max);
+    (near <= far).then_some(near)
 }
 
 #[inline]

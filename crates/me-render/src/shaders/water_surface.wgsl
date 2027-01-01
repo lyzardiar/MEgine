@@ -5,60 +5,6 @@
 const WATER_INV_PI: f32 = 0.31830988618;
 const WATER_INV_TAU: f32 = 0.15915494309;
 
-struct FrameGlobals {
-    view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
-    light_vp: mat4x4<f32>,
-    camera_pos: vec4<f32>,
-    dir_light_dir: vec4<f32>,
-    dir_light_color: vec4<f32>,
-    fog_color: vec4<f32>,
-    env_post: vec4<f32>,
-    amb_ibl: vec4<f32>,
-    params: vec4<u32>,
-    urp_params: vec4<f32>,
-    urp_extra: vec4<f32>,
-    local_shadow_vp: array<array<mat4x4<f32>, 6>, 8>,
-    clear_srgb: vec4<f32>,
-    csm_vp: array<mat4x4<f32>, 3>,
-    csm_splits: vec4<f32>,
-    cam_forward: vec4<f32>,
-    directional_shadow: vec4<f32>,
-    reflection_probe: vec4<f32>,
-    environment_mip_counts: vec2<u32>,
-    surface_time: f32,
-    emissive_scale: f32,
-    extra_reflection_probes: array<vec4<f32>, 3>,
-    dof_params: vec4<f32>,
-    prev_view_proj: mat4x4<f32>,
-    motion_blur_params: vec4<f32>,
-    light_layer_masks: vec4<u32>,
-    color_grading_params: vec4<f32>,
-    color_grading_lift: vec4<f32>,
-    color_grading_gamma: vec4<f32>,
-    color_grading_gain: vec4<f32>,
-    vignette_params: vec4<f32>,
-    vignette_color: vec4<f32>,
-    reflection_probe_boxes_min: array<vec4<f32>, 4>,
-    reflection_probe_boxes_max: array<vec4<f32>, 4>,
-    sky_params: vec4<f32>,
-    sky_zenith: vec4<f32>,
-    sky_horizon: vec4<f32>,
-    sky_ground: vec4<f32>,
-    wind_params: vec4<f32>,
-    wind_extra: vec4<f32>,
-    cluster_params_0: vec4<f32>,
-    cluster_params_1: vec4<u32>,
-    unjittered_view_proj: mat4x4<f32>,
-    taa_jitter_params: vec4<f32>,
-    taa_params: vec4<f32>,
-    ssr_params_0: vec4<f32>,
-    ssr_params_1: vec4<f32>,
-    vol_fog_params_0: vec4<f32>,
-    vol_fog_params_1: vec4<f32>,
-    vol_fog_scatter: vec4<f32>,
-};
-
 struct WaterUniform {
     model: mat4x4<f32>,
     shallow_fade: vec4<f32>,   // rgb = shallow_color, w = depth_fade_distance
@@ -125,13 +71,13 @@ fn vs_water(
 }
 
 fn water_dir_to_equirect_uv(dir: vec3<f32>) -> vec2<f32> {
-    let d = normalize(dir);
+    let d = safe_normalize_vec3(dir, vec3<f32>(0.0, 1.0, 0.0));
     return vec2<f32>(atan2(d.z, d.x) * WATER_INV_TAU + 0.5, acos(clamp(d.y, -1.0, 1.0)) * WATER_INV_PI);
 }
 
 fn water_eval_procedural_sky(ray_dir: vec3<f32>) -> vec3<f32> {
-    let d = normalize(ray_dir);
-    let s = normalize(-globals.dir_light_dir.xyz);
+    let d = safe_normalize_vec3(ray_dir, vec3<f32>(0.0, 1.0, 0.0));
+    let s = safe_normalize_vec3(-globals.dir_light_dir.xyz, vec3<f32>(0.0, 1.0, 0.0));
     let rayleigh = globals.sky_params.y;
     let mie_strength = globals.sky_params.z;
     let g = clamp(globals.sky_params.w, 0.0, 0.99);
@@ -155,12 +101,8 @@ fn water_eval_procedural_sky(ray_dir: vec3<f32>) -> vec3<f32> {
 }
 
 fn water_view_z(uv: vec2<f32>, depth: f32) -> f32 {
-    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let wp = globals.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
-    let inv_w = select(1.0 / max(abs(wp.w), 1e-5), -1.0 / max(abs(wp.w), 1e-5), wp.w < 0.0);
-    let world_pos = wp.xyz * inv_w;
-    let fwd_len = length(globals.cam_forward.xyz);
-    let fwd = select(vec3<f32>(0.0, 0.0, -1.0), globals.cam_forward.xyz / max(fwd_len, 1e-5), fwd_len > 1e-4);
+    let world_pos = reconstruct_world_pos_from_ivp(uv, depth, globals.inv_view_proj);
+    let fwd = safe_normalize_vec3(globals.cam_forward.xyz, vec3<f32>(0.0, 0.0, -1.0));
     return max(dot(world_pos - globals.camera_pos.xyz, fwd), 0.05);
 }
 
@@ -172,7 +114,7 @@ fn water_refract_uv(screen_uv: vec2<f32>, n: vec3<f32>, water_thickness: f32, w:
 fn shade_water(in: WaterVsOut, water_thickness: f32, n: vec3<f32>, refr_uv: vec2<f32>) -> vec4<f32> {
     let w = waters[in.water_idx];
     let t = globals.surface_time * w.deep_wave.w;
-    let v = normalize(globals.camera_pos.xyz - in.world_pos);
+    let v = safe_normalize_vec3(globals.camera_pos.xyz - in.world_pos, vec3<f32>(0.0, 1.0, 0.0));
     let n_dot_v = clamp(dot(n, v), 0.001, 1.0);
 
     let bg = textureSampleLevel(opaque_tex, linear_sampler, refr_uv, 0.0).rgb;
@@ -184,7 +126,7 @@ fn shade_water(in: WaterVsOut, water_thickness: f32, n: vec3<f32>, refr_uv: vec2
     let underwater = mix(bg, water_body, clamp(0.18 + absorb * 0.78, 0.0, 0.96));
 
     // Schlick Fresnel reflection from procedural sky or environment HDR.
-    let r_dir = normalize(reflect(-v, n));
+    let r_dir = safe_normalize_vec3(reflect(-v, n), vec3<f32>(0.0, 1.0, 0.0));
     var sky_refl: vec3<f32>;
     if (globals.sky_params.x > 0.5) {
         sky_refl = water_eval_procedural_sky(r_dir);
@@ -195,8 +137,8 @@ fn shade_water(in: WaterVsOut, water_thickness: f32, n: vec3<f32>, refr_uv: vec2
     let fresnel = clamp(f0 + (1.0 - f0) * pow(1.0 - n_dot_v, max(w.surface_params.x, 1.0)), 0.0, 0.95);
 
     // Directional sun GGX specular.
-    let l_dir = normalize(-globals.dir_light_dir.xyz);
-    let h = normalize(v + l_dir);
+    let l_dir = safe_normalize_vec3(-globals.dir_light_dir.xyz, vec3<f32>(0.0, 1.0, 0.0));
+    let h = safe_normalize_vec3(v + l_dir, n);
     let n_dot_l = max(dot(n, l_dir), 0.0);
     let n_dot_h = max(dot(n, h), 0.0);
     let rough = clamp(w.surface_params.y, 0.03, 1.0);

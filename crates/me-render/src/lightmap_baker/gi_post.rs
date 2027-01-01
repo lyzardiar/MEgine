@@ -259,57 +259,78 @@ pub(crate) fn bilateral_denoise(
     out
 }
 
-/// Iteratively expands valid chart texels into surrounding gutter pixels.
+/// Wave-front BFS gutter dilation in `O(res^2)` without full-buffer copies per iteration.
 pub(crate) fn dilate_gutters(rgb: &mut [Vec3], valid: &mut [bool], res: usize, iterations: u32) {
-    let mut next_rgb = rgb.to_vec();
-    let mut next_valid = valid.to_vec();
+    if iterations == 0 || res == 0 {
+        return;
+    }
     let res_i = res as i32;
+    let total = res * res;
+    let mut queued = valid.to_vec();
+    let mut frontier: Vec<usize> = Vec::new();
+    let mut next_frontier: Vec<usize> = Vec::new();
+    let mut pending: Vec<(usize, Vec3)> = Vec::new();
 
-    for _ in 0..iterations {
-        let mut changed = false;
-        next_rgb.copy_from_slice(rgb);
-        next_valid.copy_from_slice(valid);
-
-        for y in 0..res_i {
-            for x in 0..res_i {
-                let idx = (y as usize) * res + (x as usize);
-                if valid[idx] {
-                    continue;
-                }
-                let mut sum = Vec3::ZERO;
-                let mut count = 0u32;
-                for dy in -1..=1 {
-                    let ny = y + dy;
-                    if ny < 0 || ny >= res_i {
-                        continue;
-                    }
-                    for dx in -1..=1 {
-                        if dx == 0 && dy == 0 {
-                            continue;
-                        }
-                        let nx = x + dx;
-                        if nx < 0 || nx >= res_i {
-                            continue;
-                        }
-                        let n_idx = (ny as usize) * res + (nx as usize);
-                        if valid[n_idx] {
-                            sum += rgb[n_idx];
-                            count += 1;
-                        }
-                    }
-                }
-                if count > 0 {
-                    next_rgb[idx] = sum / (count as f32);
-                    next_valid[idx] = true;
-                    changed = true;
+    // Seed frontier with invalid texels adjacent to at least one valid 8-neighbor.
+    for idx in 0..total {
+        if !valid[idx] {
+            continue;
+        }
+        let x = (idx % res) as i32;
+        let y = (idx / res) as i32;
+        for dy in -1..=1 {
+            let ny = y + dy;
+            if ny < 0 || ny >= res_i { continue; }
+            for dx in -1..=1 {
+                if dx == 0 && dy == 0 { continue; }
+                let nx = x + dx;
+                if nx < 0 || nx >= res_i { continue; }
+                let n_idx = (ny as usize) * res + (nx as usize);
+                if !queued[n_idx] {
+                    queued[n_idx] = true;
+                    frontier.push(n_idx);
                 }
             }
         }
-        rgb.copy_from_slice(&next_rgb);
-        valid.copy_from_slice(&next_valid);
-        if !changed {
+    }
+
+    for _ in 0..iterations {
+        if frontier.is_empty() {
             break;
         }
+        pending.clear();
+        next_frontier.clear();
+        for &idx in &frontier {
+            let x = (idx % res) as i32;
+            let y = (idx / res) as i32;
+            let mut sum = Vec3::ZERO;
+            let mut count = 0u32;
+            for dy in -1..=1 {
+                let ny = y + dy;
+                if ny < 0 || ny >= res_i { continue; }
+                for dx in -1..=1 {
+                    if dx == 0 && dy == 0 { continue; }
+                    let nx = x + dx;
+                    if nx < 0 || nx >= res_i { continue; }
+                    let n_idx = (ny as usize) * res + (nx as usize);
+                    if valid[n_idx] {
+                        sum += rgb[n_idx];
+                        count += 1;
+                    } else if !queued[n_idx] {
+                        queued[n_idx] = true;
+                        next_frontier.push(n_idx);
+                    }
+                }
+            }
+            if count > 0 {
+                pending.push((idx, sum / (count as f32)));
+            }
+        }
+        for &(idx, color) in &pending {
+            rgb[idx] = color;
+            valid[idx] = true;
+        }
+        std::mem::swap(&mut frontier, &mut next_frontier);
     }
 }
 

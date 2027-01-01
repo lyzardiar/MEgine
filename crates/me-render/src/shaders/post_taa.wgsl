@@ -4,72 +4,6 @@
 // - 3x3 YCoCg variance AABB clamping (gamma = 1.25)
 // - Reinhard luminance compression firefly suppression
 
-struct FrameGlobals {
-    view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
-    light_vp: mat4x4<f32>,
-    camera_pos: vec4<f32>,
-    dir_light_dir: vec4<f32>,
-    dir_light_color: vec4<f32>,
-    fog_color: vec4<f32>,
-    env_post: vec4<f32>,
-    amb_ibl: vec4<f32>,
-    params: vec4<u32>,
-    urp_params: vec4<f32>,
-    urp_extra: vec4<f32>,
-    local_shadow_vp: array<array<mat4x4<f32>, 6>, 8>,
-    clear_srgb: vec4<f32>,
-    csm_vp: array<mat4x4<f32>, 3>,
-    csm_splits: vec4<f32>,
-    cam_forward: vec4<f32>,
-    directional_shadow: vec4<f32>,
-    reflection_probe: vec4<f32>,
-    environment_mip_counts: vec2<u32>,
-    surface_time: f32,
-    emissive_scale: f32,
-    extra_reflection_probes: array<vec4<f32>, 3>,
-    dof_params: vec4<f32>,
-    prev_view_proj: mat4x4<f32>,
-    motion_blur_params: vec4<f32>,
-    light_layer_masks: vec4<u32>,
-    color_grading_params: vec4<f32>,
-    color_grading_lift: vec4<f32>,
-    color_grading_gamma: vec4<f32>,
-    color_grading_gain: vec4<f32>,
-    vignette_params: vec4<f32>,
-    vignette_color: vec4<f32>,
-    reflection_probe_boxes_min: array<vec4<f32>, 4>,
-    reflection_probe_boxes_max: array<vec4<f32>, 4>,
-    sky_params: vec4<f32>,
-    sky_zenith: vec4<f32>,
-    sky_horizon: vec4<f32>,
-    sky_ground: vec4<f32>,
-    wind_params: vec4<f32>,
-    wind_extra: vec4<f32>,
-    cluster_params_0: vec4<f32>,
-    cluster_params_1: vec4<u32>,
-    unjittered_view_proj: mat4x4<f32>,
-    taa_jitter_params: vec4<f32>, // curr_jx, curr_jy, prev_jx, prev_jy
-    taa_params: vec4<f32>,        // history_weight, sharpen_strength, enabled, history_valid
-    ssr_params_0: vec4<f32>,
-    ssr_params_1: vec4<f32>,
-    vol_fog_params_0: vec4<f32>,
-    vol_fog_params_1: vec4<f32>,
-    vol_fog_scatter: vec4<f32>,
-};
-
-struct VsOut {
-    @builtin(position) clip_pos: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-};
-
-@vertex
-fn vs_full(@builtin(vertex_index) vid: u32) -> VsOut {
-    var pos = array<vec2<f32>, 3>(vec2<f32>(-1.0, -3.0), vec2<f32>(3.0, 1.0), vec2<f32>(-1.0, 1.0));
-    var uv = array<vec2<f32>, 3>(vec2<f32>(0.0, 2.0), vec2<f32>(2.0, 0.0), vec2<f32>(0.0, 0.0));
-    return VsOut(vec4<f32>(pos[vid], 0.0, 1.0), uv[vid]);
-}
-
 @group(0) @binding(0) var hdr_in: texture_2d<f32>;
 @group(0) @binding(1) var history_in: texture_2d<f32>;
 @group(0) @binding(2) var depth_in: texture_depth_2d;
@@ -154,13 +88,22 @@ fn clip_aabb_ycocg(hist: vec3<f32>, box_min: vec3<f32>, box_max: vec3<f32>) -> v
     return hist;
 }
 
+fn sanitize_f16_rgb(c: vec3<f32>) -> vec3<f32> {
+    let ok = vec3<bool>(
+        c.x >= 0.0 && c.x <= 65504.0,
+        c.y >= 0.0 && c.y <= 65504.0,
+        c.z >= 0.0 && c.z <= 65504.0,
+    );
+    return select(vec3<f32>(0.0), c, ok);
+}
+
 @fragment
 fn fs_taa(in: VsOut) -> @location(0) vec4<f32> {
     let internal_dims = vec2<f32>(textureDimensions(hdr_in));
     let max_px = vec2<i32>(internal_dims) - vec2<i32>(1);
     let center_px = clamp(vec2<i32>(in.uv * internal_dims), vec2<i32>(0), max_px);
     let curr_center = textureSampleLevel(hdr_in, linear_sampler, in.uv, 0.0);
-    let curr_rgb = max(curr_center.rgb, vec3<f32>(0.0));
+    let curr_rgb = sanitize_f16_rgb(curr_center.rgb);
 
     if (globals.taa_params.w < 0.5 || globals.taa_params.z < 0.5) {
         return vec4<f32>(curr_rgb, curr_center.a);
@@ -203,7 +146,7 @@ fn fs_taa(in: VsOut) -> @location(0) vec4<f32> {
 
     // 3. 5-tap Catmull-Rom bicubic history lookup.
     let hist_dims = vec2<f32>(textureDimensions(history_in));
-    let hist_raw = sample_catmull_rom_5tap(history_in, linear_sampler, prev_uv, hist_dims);
+    let hist_raw = sanitize_f16_rgb(sample_catmull_rom_5tap(history_in, linear_sampler, prev_uv, hist_dims));
 
     // 4. 3x3 YCoCg variance clamping (gamma = 1.25).
     var m1 = vec3<f32>(0.0);
@@ -211,7 +154,7 @@ fn fs_taa(in: VsOut) -> @location(0) vec4<f32> {
     for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
             let p = clamp(center_px + vec2<i32>(dx, dy), vec2<i32>(0), max_px);
-            let s = rgb_to_ycocg(max(textureLoad(hdr_in, p, 0).rgb, vec3<f32>(0.0)));
+            let s = rgb_to_ycocg(sanitize_f16_rgb(textureLoad(hdr_in, p, 0).rgb));
             m1 += s;
             m2 += s * s;
         }
@@ -226,12 +169,13 @@ fn fs_taa(in: VsOut) -> @location(0) vec4<f32> {
     let weight = clamp(globals.taa_params.x, 0.0, 0.99);
     let curr_w = reinhard_compress(curr_rgb);
     let hist_w = reinhard_compress(hist_clamped);
-    let blended = reinhard_invert(mix(curr_w, hist_w, weight));
+    let blended = sanitize_f16_rgb(reinhard_invert(mix(curr_w, hist_w, weight)));
     return vec4<f32>(blended, curr_center.a);
 }
 
 @fragment
 fn fs_taa_gl(in: VsOut) -> @location(0) vec4<f32> {
     // GLES 3.1 fallback: bilinear resample without textureLoad on depth.
-    return textureSampleLevel(hdr_in, linear_sampler, in.uv, 0.0);
+    let s = textureSampleLevel(hdr_in, linear_sampler, in.uv, 0.0);
+    return vec4<f32>(sanitize_f16_rgb(s.rgb), s.a);
 }

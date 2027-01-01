@@ -19,7 +19,7 @@ image-png = ["assets", "me-asset/image-png"]
 image-jpeg = ["assets", "me-asset/image-jpeg"]
 image-webp = ["assets", "me-asset/image-webp"]
 image-hdr = ["dep:image", "image/hdr", "me-asset?/image-hdr"]
-env-ibl = ["dep:image", "image/hdr", "dep:me-jobs"]
+env-ibl = ["dep:image", "image/hdr"]
 editor-gizmos = []
 ron-format = ["dep:ron", "assets", "me-asset?/ron-format", "me-platform?/ron-format", "me-anim?/ron-format"]
 
@@ -33,7 +33,7 @@ me-asset = { workspace = true, default-features = false, optional = true }
 me-nav = { workspace = true, optional = true }
 image = { workspace = true, optional = true }
 me-gpu.workspace = true
-me-jobs = { workspace = true, optional = true }
+me-jobs.workspace = true
 me-platform = { workspace = true, default-features = false, optional = true }
 me-vfx = { workspace = true, default-features = false, optional = true }
 bytemuck.workspace = true

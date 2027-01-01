@@ -421,6 +421,7 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
     let target = || FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
     let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.pipeline.occlusion_culling = false;
     let mut left = scene.draws[0].clone();
     left.mesh_id = 0;
     left.base_color = [1.0, 0.02, 0.02, 1.0];

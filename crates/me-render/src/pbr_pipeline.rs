@@ -130,6 +130,7 @@ pub struct SceneRenderer {
     mesh_meta: Vec<MeshMetadata>,
     mesh_index_fingerprints: Vec<[u8; 32]>,
     pick_meshes: Vec<crate::gizmo::PickMeshData>,
+    lod_mesh_identities: Vec<crate::lod_group::LodMeshIdentity>,
     #[cfg(feature = "assets")]
     model_materials: model_material::ModelTextures,
     #[cfg(all(feature = "anim", feature = "assets"))]
@@ -259,6 +260,7 @@ impl SceneRenderer {
         let mut mesh_meta = Vec::new();
         let mut mesh_index_fingerprints = Vec::new();
         let mut pick_meshes = Vec::new();
+        let mut lod_mesh_identities = Vec::new();
         for (name, builtin, wire_idx) in builtins {
             let id = meshes.len() as u32;
             let alloc = mega
@@ -269,12 +271,15 @@ impl SceneRenderer {
                 .expect("builtin wire fits");
             meshes.push(alloc);
             wire_meshes.push(wire_alloc);
-            mesh_meta.push(MeshMetadata::from_cooked(id, name, None, true, &builtin));
+            let meta = MeshMetadata::from_cooked(id, name, None, true, &builtin);
+            let pick = crate::gizmo::PickMeshData::from_cooked(&builtin);
+            lod_mesh_identities.push(urp::compute_lod_mesh_identity(&meta, &pick));
+            mesh_meta.push(meta);
             #[cfg(feature = "editor-gizmos")]
             mesh_index_fingerprints.push(crate::lod_draw_evidence::index_fingerprint(&builtin.indices));
             #[cfg(not(feature = "editor-gizmos"))]
             mesh_index_fingerprints.push([0u8; 32]);
-            pick_meshes.push(crate::gizmo::PickMeshData::from_cooked(&builtin));
+            pick_meshes.push(pick);
         }
         let builtin_mesh_count = meshes.len();
         let builtin_mega_cursors = mega.cursors();
@@ -322,6 +327,7 @@ impl SceneRenderer {
             mesh_meta,
             mesh_index_fingerprints,
             pick_meshes,
+            lod_mesh_identities,
             #[cfg(feature = "assets")]
             model_materials: Default::default(),
             #[cfg(all(feature = "anim", feature = "assets"))]
@@ -414,6 +420,7 @@ impl SceneRenderer {
         self.mesh_meta.truncate(self.builtin_mesh_count);
         self.mesh_index_fingerprints.truncate(self.builtin_mesh_count);
         self.pick_meshes.truncate(self.builtin_mesh_count);
+        self.lod_mesh_identities.truncate(self.builtin_mesh_count);
         self.textures.reset_custom_layers();
         self.prev_cameras.clear();
         self.material_layers = Arc::new(());
@@ -625,12 +632,15 @@ impl SceneRenderer {
         self.meshes.push(alloc);
         self.wire_meshes.push(wire);
         self.uv2_meshes.push(Some(uv2_alloc));
-        self.mesh_meta.push(MeshMetadata::from_cooked(id, format!("Lightmapped Mesh #{id}"), None, false, &mesh));
+        let meta = MeshMetadata::from_cooked(id, format!("Lightmapped Mesh #{id}"), None, false, &mesh);
+        let pick = crate::gizmo::PickMeshData::from_cooked(&mesh);
+        self.lod_mesh_identities.push(urp::compute_lod_mesh_identity(&meta, &pick));
+        self.mesh_meta.push(meta);
         #[cfg(feature = "editor-gizmos")]
         self.mesh_index_fingerprints.push(crate::lod_draw_evidence::index_fingerprint(indices));
         #[cfg(not(feature = "editor-gizmos"))]
         self.mesh_index_fingerprints.push([0u8; 32]);
-        self.pick_meshes.push(crate::gizmo::PickMeshData::from_cooked(&mesh));
+        self.pick_meshes.push(pick);
         Some(id)
     }
 
@@ -673,12 +683,15 @@ impl SceneRenderer {
         self.wire_meshes.push(wire_alloc);
         self.uv2_meshes.push(None);
         let meta = MeshMetadata::from_cooked(id, name, source_path, false, mesh);
-        self.mesh_meta.push(if skin.is_some() { meta.with_skin_stream() } else { meta });
+        let meta = if skin.is_some() { meta.with_skin_stream() } else { meta };
+        let pick = crate::gizmo::PickMeshData::from_cooked(mesh);
+        self.lod_mesh_identities.push(urp::compute_lod_mesh_identity(&meta, &pick));
+        self.mesh_meta.push(meta);
         #[cfg(feature = "editor-gizmos")]
         self.mesh_index_fingerprints.push(crate::lod_draw_evidence::index_fingerprint(&mesh.indices));
         #[cfg(not(feature = "editor-gizmos"))]
         self.mesh_index_fingerprints.push([0u8; 32]);
-        self.pick_meshes.push(crate::gizmo::PickMeshData::from_cooked(mesh));
+        self.pick_meshes.push(pick);
         Some((id, skin_alloc))
     }
 

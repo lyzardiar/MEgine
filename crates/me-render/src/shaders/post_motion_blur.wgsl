@@ -1,84 +1,14 @@
 // Camera motion blur from depth reprojection using FrameGlobals.prev_view_proj.
 // Note: v1 computes camera-only motion vectors; per-object velocity is not included.
 
-struct FrameGlobals {
-    view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
-    light_vp: mat4x4<f32>,
-    camera_pos: vec4<f32>,
-    dir_light_dir: vec4<f32>,
-    dir_light_color: vec4<f32>,
-    fog_color: vec4<f32>,
-    env_post: vec4<f32>,
-    amb_ibl: vec4<f32>,
-    params: vec4<u32>,
-    urp_params: vec4<f32>,
-    urp_extra: vec4<f32>,
-    local_shadow_vp: array<array<mat4x4<f32>, 6>, 8>,
-    clear_srgb: vec4<f32>,
-    csm_vp: array<mat4x4<f32>, 3>,
-    csm_splits: vec4<f32>,
-    cam_forward: vec4<f32>,
-    directional_shadow: vec4<f32>,
-    reflection_probe: vec4<f32>,
-    environment_mip_counts: vec2<u32>,
-    surface_time: f32,
-    emissive_scale: f32,
-    extra_reflection_probes: array<vec4<f32>, 3>,
-    dof_params: vec4<f32>,
-    prev_view_proj: mat4x4<f32>,
-    motion_blur_params: vec4<f32>, // x=intensity, y=sample_count, z=enabled, w=max_uv_step
-    light_layer_masks: vec4<u32>,
-    color_grading_params: vec4<f32>,
-    color_grading_lift: vec4<f32>,
-    color_grading_gamma: vec4<f32>,
-    color_grading_gain: vec4<f32>,
-    vignette_params: vec4<f32>,
-    vignette_color: vec4<f32>,
-    reflection_probe_boxes_min: array<vec4<f32>, 4>,
-    reflection_probe_boxes_max: array<vec4<f32>, 4>,
-    sky_params: vec4<f32>,
-    sky_zenith: vec4<f32>,
-    sky_horizon: vec4<f32>,
-    sky_ground: vec4<f32>,
-    wind_params: vec4<f32>,
-    wind_extra: vec4<f32>,
-    cluster_params_0: vec4<f32>,
-    cluster_params_1: vec4<u32>,
-    unjittered_view_proj: mat4x4<f32>,
-    taa_jitter_params: vec4<f32>,
-    taa_params: vec4<f32>,
-    ssr_params_0: vec4<f32>,
-    ssr_params_1: vec4<f32>,
-    vol_fog_params_0: vec4<f32>,
-    vol_fog_params_1: vec4<f32>,
-    vol_fog_scatter: vec4<f32>,
-};
-
-struct VsOut {
-    @builtin(position) clip_pos: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-};
-
-@vertex
-fn vs_full(@builtin(vertex_index) vid: u32) -> VsOut {
-    var pos = array<vec2<f32>, 3>(vec2<f32>(-1.0, -3.0), vec2<f32>(3.0, 1.0), vec2<f32>(-1.0, 1.0));
-    var uv = array<vec2<f32>, 3>(vec2<f32>(0.0, 2.0), vec2<f32>(2.0, 0.0), vec2<f32>(0.0, 0.0));
-    return VsOut(vec4<f32>(pos[vid], 0.0, 1.0), uv[vid]);
-}
-
 @group(0) @binding(0) var depth_tex: texture_depth_2d;
 @group(0) @binding(1) var<uniform> globals: FrameGlobals;
 @group(0) @binding(2) var hdr_tex: texture_2d<f32>;
 @group(0) @binding(3) var linear_sampler: sampler;
 
 fn reconstruct_view_z(uv: vec2<f32>, depth: f32) -> f32 {
-    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let wp = globals.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
-    let inv_w = select(1.0 / max(abs(wp.w), 1e-5), -1.0 / max(abs(wp.w), 1e-5), wp.w < 0.0);
-    let world_pos = wp.xyz * inv_w;
-    let fwd_len = length(globals.cam_forward.xyz);
-    let fwd = select(vec3<f32>(0.0, 0.0, -1.0), globals.cam_forward.xyz / max(fwd_len, 1e-5), fwd_len > 1e-4);
+    let world_pos = reconstruct_world_pos_from_ivp(uv, depth, globals.inv_view_proj);
+    let fwd = safe_normalize_vec3(globals.cam_forward.xyz, vec3<f32>(0.0, 0.0, -1.0));
     return max(dot(world_pos - globals.camera_pos.xyz, fwd), 0.05);
 }
 
@@ -91,10 +21,6 @@ fn soft_depth_compare(z_closer: f32, z_farther: f32) -> f32 {
 
 fn cone_weight(dist: f32, vlen: f32) -> f32 {
     return clamp(1.0 - dist / max(vlen, 1e-5), 0.0, 1.0);
-}
-
-fn interleaved_gradient_noise(px: vec2<f32>) -> f32 {
-    return fract(52.9829189 * fract(dot(floor(px), vec2<f32>(0.06711056, 0.00583715))));
 }
 
 @fragment

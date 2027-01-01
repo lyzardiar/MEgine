@@ -9,7 +9,11 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use wgpu::util::DeviceExt;
 
-const WATER_SURFACE_WGSL: &str = include_str!("../shaders/water_surface.wgsl");
+pub(crate) const WATER_SURFACE_WGSL: &str = concat!(
+    include_str!("../shaders/common_globals.wgsl"),
+    "\n",
+    include_str!("../shaders/water_surface.wgsl"),
+);
 pub(crate) const MAX_WATER_SURFACES: usize = 64;
 
 #[repr(C, align(16))]
@@ -40,56 +44,23 @@ pub(crate) struct WaterPipelines {
 
 impl WaterPipelines {
     pub(crate) fn new(gpu: &GpuDevice) -> Self {
+        use super::fullscreen::{sampler_entry, storage_ro_entry, tex_2d_entry, uniform_entry};
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-water-surface"),
             source: wgpu::ShaderSource::Wgsl(WATER_SURFACE_WGSL.into()),
         });
-        let tex_entry = |binding, sample_type| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type,
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let sampler_entry = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            count: None,
-        };
         let is_gl = gpu.caps.backend == wgpu::Backend::Gl;
         let mut entries = vec![
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            tex_entry(2, wgpu::TextureSampleType::Float { filterable: true }),
+            uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
+            storage_ro_entry(1, wgpu::ShaderStages::VERTEX_FRAGMENT),
+            tex_2d_entry(2, wgpu::TextureSampleType::Float { filterable: true }, false),
         ];
         if !is_gl {
-            entries.push(tex_entry(3, wgpu::TextureSampleType::Depth));
+            entries.push(tex_2d_entry(3, wgpu::TextureSampleType::Depth, false));
         }
-        entries.push(tex_entry(4, wgpu::TextureSampleType::Float { filterable: true }));
-        entries.push(sampler_entry(5));
-        entries.push(sampler_entry(6));
+        entries.push(tex_2d_entry(4, wgpu::TextureSampleType::Float { filterable: true }, false));
+        entries.push(sampler_entry(5, wgpu::SamplerBindingType::Filtering));
+        entries.push(sampler_entry(6, wgpu::SamplerBindingType::Filtering));
         let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-water-bgl"),
             entries: &entries,
@@ -152,8 +123,12 @@ impl WaterPipelines {
     }
 
     fn ensure_mesh(&self, gpu: &GpuDevice, subdivisions: u32) -> (wgpu::Buffer, wgpu::Buffer, u32) {
+        const MAX_WATER_MESH_CACHE: usize = 16;
         let key = subdivisions.clamp(2, 128);
         let mut cache = self.meshes.lock().expect("water mesh cache lock");
+        if !cache.contains_key(&key) && cache.len() >= MAX_WATER_MESH_CACHE {
+            cache.clear();
+        }
         let entry = cache.entry(key).or_insert_with(|| {
             // Unit 1x1 plane scaled per-instance via model matrix so identical subdivisions share one mesh.
             let (verts, indices) = build_water_plane_mesh([1.0, 1.0], key);

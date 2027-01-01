@@ -1,10 +1,16 @@
 //! Camera motion blur render graph node (depth reprojection via `prev_view_proj`).
 
 use super::*;
-use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPass, DebugPipeline, begin_pass, close_pass, encode_draw};
+use super::fullscreen::{dont_care_color, make_fullscreen_pipe, run_fullscreen_pass, sampler_entry, tex_2d_entry, uniform_entry};
 use me_gpu::GpuDevice;
 
-const POST_MOTION_BLUR_WGSL: &str = include_str!("../shaders/post_motion_blur.wgsl");
+pub(crate) const POST_MOTION_BLUR_WGSL: &str = concat!(
+    include_str!("../shaders/common_globals.wgsl"),
+    "\n",
+    include_str!("../shaders/common_fullscreen.wgsl"),
+    "\n",
+    include_str!("../shaders/post_motion_blur.wgsl"),
+);
 
 pub(crate) struct MotionBlurPipelines {
     bgl: wgpu::BindGroupLayout,
@@ -20,42 +26,10 @@ impl MotionBlurPipelines {
         let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-motion-blur-bgl"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
+                tex_2d_entry(0, wgpu::TextureSampleType::Depth, false),
+                uniform_entry(1, wgpu::ShaderStages::FRAGMENT),
+                tex_2d_entry(2, wgpu::TextureSampleType::Float { filterable: true }, false),
+                sampler_entry(3, wgpu::SamplerBindingType::Filtering),
             ],
         });
         let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -64,31 +38,7 @@ impl MotionBlurPipelines {
             immediate_size: 0,
         });
         let entry = if gpu.caps.backend == wgpu::Backend::Gl { "fs_motion_blur_gl" } else { "fs_motion_blur" };
-        let pipe = DebugPipeline::new(gpu, "me-render-motion-blur-pipe", wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_full"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipe = make_fullscreen_pipe(gpu, "me-render-motion-blur-pipe", &shader, &layout, entry, wgpu::TextureFormat::Rgba16Float, None);
         Self { bgl, pipe }
     }
 }
@@ -107,43 +57,17 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for MotionBlurPassNode {
 
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         let mb = self.pipelines.motion_blur(ctx.gpu);
-        let depth_view = ctx.view(self.depth_id).expect("depth view");
-        let hdr_view = ctx.view(self.hdr_id).expect("hdr view");
-        let out_view = ctx.view(self.out_id).expect("motion blur output view");
         let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-render-motion-blur-bg"),
             layout: &mb.bgl,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth_view) },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(ctx.view(self.depth_id).expect("depth view")) },
                 wgpu::BindGroupEntry { binding: 1, resource: self.pipelines.globals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(hdr_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(ctx.view(self.hdr_id).expect("hdr view")) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.pipelines.linear_sampler) },
             ],
         });
-        // SAFETY: Fullscreen pass overwrites every output pixel with blending disabled and no discards.
-        let load = wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() });
-        let desc = wgpu::RenderPassDescriptor {
-            label: Some("motion_blur_pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: out_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
-        };
-        let info = ctx.data.is_some().then(|| {
-            let mut info = DebugPass::from_descriptor(&desc, Some(ctx.node), "motion_blur_color", "", None);
-            info.color_graph_id = Some(self.out_id);
-            info.color_full_write = true;
-            info
-        });
-        let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
-        pass.set_pipeline(&mb.pipe.raw);
-        pass.set_bind_group(0, &bg, &[]);
-        encode_draw(ctx.data, &mut pass, DebugEventKind::Draw { vertices: (0, 3), instances: (0, 1) }, "post_fullscreen", "motion_blur_pass", Some(&mb.pipe), &["main_depth", "frame globals", "hdr_color", "linear sampler"], None);
-        close_pass(pass, info.as_ref());
-        finish_pass(ctx, info);
+        run_fullscreen_pass(ctx, "motion_blur_pass", "motion_blur_color", self.out_id, false, &mb.pipe, &bg, dont_care_color(), &["main_depth", "frame globals", "hdr_color", "linear sampler"]);
     }
 }
 

@@ -500,7 +500,7 @@ fn local_light_upload_order_ignores_empty_target_layers() {
         entity
     }).collect();
     let spot_entity = world.spawn_empty().id();
-    scene.spot_lights.push(spot(spot_entity, SpotLight { intensity: 1000.0, ..Default::default() }, position, -Vec3::Z));
+    scene.spot_lights.push(spot(spot_entity, SpotLight { intensity: MAX_LIGHTS as f32 + 100.0, ..Default::default() }, position, -Vec3::Z));
     let uploaded = |scene: &ExtractedScene| LocalLightPlan::for_settings(scene, &scene.camera, false).lights
         .iter().map(|entry| entry.light.entity().unwrap()).collect::<Vec<_>>();
     let empty = crate::RenderTargetLayers3D { mask: 0 };

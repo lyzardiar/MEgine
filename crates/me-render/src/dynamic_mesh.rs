@@ -9,7 +9,7 @@ use me_ecs::transform::RuntimeDisplayTransforms;
 use me_ecs::{Entity, Query, SceneHierarchy, World, WorldTransform};
 use me_gpu::{GpuDevice, wgpu};
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Runtime-only per-frame deformed mesh component (NOT serialized).
 ///
@@ -54,8 +54,8 @@ pub struct ExtractedDynamicMesh3D {
     pub entity: Entity,
     pub model: Mat4,
     pub revision: u64,
-    pub vertices: Vec<CookedVertex>,
-    pub indices: Vec<u32>,
+    pub vertices: Arc<[CookedVertex]>,
+    pub indices: Arc<[u32]>,
     pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
@@ -64,13 +64,19 @@ pub struct ExtractedDynamicMesh3D {
     pub receive_shadows: bool,
 }
 
-fn build_extracted(entity: Entity, model: Mat4, dm: &DynamicMesh3D) -> ExtractedDynamicMesh3D {
+fn build_extracted(
+    entity: Entity,
+    model: Mat4,
+    dm: &DynamicMesh3D,
+    vertices: Arc<[CookedVertex]>,
+    indices: Arc<[u32]>,
+) -> ExtractedDynamicMesh3D {
     ExtractedDynamicMesh3D {
         entity,
         model: if dm.use_world_space { Mat4::IDENTITY } else { model },
         revision: dm.revision,
-        vertices: dm.vertices.clone(),
-        indices: dm.indices.clone(),
+        vertices,
+        indices,
         base_color: dm.base_color,
         metallic: dm.metallic,
         roughness: dm.roughness,
@@ -94,13 +100,16 @@ pub(crate) fn extract_dynamic_meshes(world: &mut World) -> Vec<ExtractedDynamicM
         if !dm.visible || dm.vertices.is_empty() || dm.indices.is_empty() || !hierarchy.is_active(entity) {
             continue;
         }
-        out.push(build_extracted(entity, wt.to_mat4(), dm));
+        let verts = Arc::from(dm.vertices.as_slice());
+        let inds = Arc::from(dm.indices.as_slice());
+        out.push(build_extracted(entity, wt.to_mat4(), dm, verts, inds));
     }
     out.sort_by_key(|m| m.entity.to_bits());
     out
 }
 
 /// Query-based extraction matching `extract_terrains` inside `extract_scene_system`.
+/// Reuses `Arc<[CookedVertex]>` / `Arc<[u32]>` from the prior frame when `revision` is unchanged.
 pub(crate) fn extract_dynamic_meshes_query(
     out: &mut crate::ExtractedScene,
     mut authority: Option<&mut crate::ExtractedScene>,
@@ -108,7 +117,11 @@ pub(crate) fn extract_dynamic_meshes_query(
     hierarchy: &SceneHierarchy<'_, '_>,
     display: Option<&RuntimeDisplayTransforms>,
 ) {
-    out.dynamic_meshes.clear();
+    let prev: HashMap<u64, (u64, Arc<[CookedVertex]>, Arc<[u32]>)> = out
+        .dynamic_meshes
+        .drain(..)
+        .map(|m| (m.entity.to_bits(), (m.revision, m.vertices, m.indices)))
+        .collect();
     if let Some(scene) = authority.as_mut() {
         scene.dynamic_meshes.clear();
     }
@@ -116,11 +129,18 @@ pub(crate) fn extract_dynamic_meshes_query(
         if !dm.visible || dm.vertices.is_empty() || dm.indices.is_empty() || !hierarchy.is_active(entity) {
             continue;
         }
+        let key = entity.to_bits();
+        let (verts, inds) = match prev.get(&key) {
+            Some((rev, v, i)) if *rev == dm.revision && v.len() == dm.vertices.len() && i.len() == dm.indices.len() => {
+                (Arc::clone(v), Arc::clone(i))
+            }
+            _ => (Arc::from(dm.vertices.as_slice()), Arc::from(dm.indices.as_slice())),
+        };
         let disp_mat = crate::display_transform(display, entity, wt).to_mat4();
         if let Some(scene) = authority.as_mut() {
-            scene.dynamic_meshes.push(build_extracted(entity, wt.to_mat4(), dm));
+            scene.dynamic_meshes.push(build_extracted(entity, wt.to_mat4(), dm, Arc::clone(&verts), Arc::clone(&inds)));
         }
-        out.dynamic_meshes.push(build_extracted(entity, disp_mat, dm));
+        out.dynamic_meshes.push(build_extracted(entity, disp_mat, dm, verts, inds));
     }
     out.dynamic_meshes.sort_by_key(|m| m.entity.to_bits());
     if let Some(scene) = authority.as_mut() {
@@ -226,8 +246,8 @@ impl DynamicMeshPipelines {
             if mesh.vertices.is_empty() || mesh.indices.is_empty() { continue; }
             let key = mesh.entity.to_bits();
             let receiver_layer = receiver_layers.get(&mesh.entity).copied().unwrap_or_default().mask();
-            let vb_bytes = std::mem::size_of_val(mesh.vertices.as_slice());
-            let ib_bytes = std::mem::size_of_val(mesh.indices.as_slice());
+            let vb_bytes = std::mem::size_of_val(mesh.vertices.as_ref());
+            let ib_bytes = std::mem::size_of_val(mesh.indices.as_ref());
             let model_cols = mesh.model.to_cols_array_2d();
 
             let mut need_upload = false;
@@ -440,8 +460,8 @@ mod tests {
             entity: Entity::PLACEHOLDER,
             model,
             revision: 3,
-            vertices: verts,
-            indices: idx,
+            vertices: Arc::from(verts),
+            indices: Arc::from(idx),
             base_color: [0.8, 0.3, 0.1, 1.0],
             metallic: 1.5,
             roughness: 0.0,

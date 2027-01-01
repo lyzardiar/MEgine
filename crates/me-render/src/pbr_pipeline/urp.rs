@@ -69,6 +69,31 @@ fn shadow_attachment(size: u32) -> ResourceDesc {
     }
 }
 
+pub(super) fn compute_lod_mesh_identity(meta: &MeshMetadata, mesh: &crate::gizmo::PickMeshData) -> LodMeshIdentity {
+    // FNV-1a with explicit little-endian words gives stable values on all hosts.
+    let mut hash = 0xcbf29ce484222325_u64;
+    let mut update = |bytes: &[u8]| {
+        for &byte in bytes { hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3); }
+    };
+    if meta.is_builtin {
+        update(b"builtin\0");
+        update(meta.name.as_bytes());
+    } else if let Some(path) = meta.source_path.as_deref().filter(|path| !path.is_empty()) {
+        update(b"asset\0");
+        for byte in path.bytes() { update(&[if byte == b'\\' { b'/' } else { byte }]); }
+        update(b"\0");
+        update(meta.name.as_bytes());
+    } else {
+        update(b"geometry\0");
+        update(&(mesh.positions.len() as u64).to_le_bytes());
+        for &position in &mesh.positions {
+            for axis in position { update(&axis.to_bits().to_le_bytes()); }
+        }
+        for &index in &mesh.indices { update(&index.to_le_bytes()); }
+    }
+    LodMeshIdentity(hash)
+}
+
 impl SceneRenderer {
     /// The 4096x4096 depth target required by a visible Scene or Game view is
     /// larger than the entire idle cache. Keep one only while it is in use,
@@ -203,30 +228,7 @@ impl SceneRenderer {
     }
 
     fn lod_mesh_identity(&self, id: u32) -> LodMeshIdentity {
-        // FNV-1a with explicit little-endian words gives stable values on all hosts.
-        let mut hash = 0xcbf29ce484222325_u64;
-        let mut update = |bytes: &[u8]| {
-            for &byte in bytes { hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3); }
-        };
-        let meta = &self.mesh_meta[id as usize];
-        if meta.is_builtin {
-            update(b"builtin\0");
-            update(meta.name.as_bytes());
-        } else if let Some(path) = meta.source_path.as_deref().filter(|path| !path.is_empty()) {
-            update(b"asset\0");
-            for byte in path.bytes() { update(&[if byte == b'\\' { b'/' } else { byte }]); }
-            update(b"\0");
-            update(meta.name.as_bytes());
-        } else {
-            update(b"geometry\0");
-            let mesh = &self.pick_meshes[id as usize];
-            update(&(mesh.positions.len() as u64).to_le_bytes());
-            for &position in &mesh.positions {
-                for axis in position { update(&axis.to_bits().to_le_bytes()); }
-            }
-            for &index in &mesh.indices { update(&index.to_le_bytes()); }
-        }
-        LodMeshIdentity(hash)
+        self.lod_mesh_identities[id as usize]
     }
 
     pub(super) fn encode_urp(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, mut debug: Option<&mut dyn FrameDebug3d>, output: UrpOutput, hud: Option<(CanvasPaint<'_>, &mut Frame2dStats)>)

@@ -99,9 +99,9 @@ impl MegaBuffer {
         let v_len = (vertices.len() as u64).next_multiple_of(16);
         let i_bytes = bytemuck::cast_slice(indices);
         // Pack u32 indices without gaps that a prefix binding would need to clear.
+        let vertex_end = self.vertex_cursor.checked_add(v_len)?;
         let index_end = self.index_cursor.checked_add(i_bytes.len() as u64)?;
-        if self.vertex_cursor + v_len > self.vertex_capacity || index_end > self.index_capacity
-        {
+        if vertex_end > self.vertex_capacity || index_end > self.index_capacity {
             return None;
         }
         let alloc = MeshAllocation {
@@ -110,11 +110,24 @@ impl MegaBuffer {
             index_offset_bytes: self.index_cursor,
             index_count: indices.len() as u32,
         };
-        gpu.queue
-            .write_buffer(&self.vertex_buffer, self.vertex_cursor, vertices);
-        gpu.queue
-            .write_buffer(&self.index_buffer, self.index_cursor, i_bytes);
-        self.vertex_cursor += v_len;
+        if !vertices.is_empty() {
+            gpu.queue
+                .write_buffer(&self.vertex_buffer, self.vertex_cursor, vertices);
+            let pad_len = (v_len - vertices.len() as u64) as usize;
+            if pad_len > 0 {
+                const ZEROS: [u8; 16] = [0; 16];
+                gpu.queue.write_buffer(
+                    &self.vertex_buffer,
+                    self.vertex_cursor + vertices.len() as u64,
+                    &ZEROS[..pad_len],
+                );
+            }
+        }
+        if !i_bytes.is_empty() {
+            gpu.queue
+                .write_buffer(&self.index_buffer, self.index_cursor, i_bytes);
+        }
+        self.vertex_cursor = vertex_end;
         // A widened binding must keep every local index inside its original mesh.
         if self.initialized_cooked_vertex_end == Some(alloc.vertex_offset_bytes) && v_len != 0
             && vertex_stride == size_of::<CookedVertex>() && vertices.len() as u64 == v_len
@@ -154,20 +167,26 @@ impl MegaBuffer {
         }
         let skin = SkinMeshAllocation { vertex_offset_bytes: self.skin_vertex_cursor, vertex_count: count };
         let vertex_stride = std::mem::size_of::<CookedVertex>();
+        let v_bytes: &[u8] = bytemuck::cast_slice(vertices);
+        let v_len = (v_bytes.len() as u64).next_multiple_of(16);
+        let vertex_end = self.vertex_cursor.checked_add(v_len)?;
         let limit = (self.vertex_capacity / vertex_stride as u64 * SKIN_VERTEX_STRIDE).min(gpu.device.limits().max_buffer_size) & !3;
         let end = skin.byte_range().end;
         let index_bytes = std::mem::size_of_val(indices) as u64;
         let wire_bytes = std::mem::size_of_val(wire_indices) as u64;
         let index_end = self.index_cursor.checked_add(index_bytes)?.checked_add(wire_bytes)?;
-        if end > limit || index_end > self.index_capacity {
+        if end > limit || vertex_end > self.vertex_capacity || index_end > self.index_capacity {
             return None;
         }
-        let mesh = self.allocate_mesh(gpu, bytemuck::cast_slice(vertices), vertex_stride, indices)?;
-        let wire = self.allocate_mesh(gpu, &[], vertex_stride, wire_indices).expect("wire index capacity was reserved");
+        // Grow auxiliary stream BEFORE advancing MegaBuffer cursors so failed growth cannot corrupt them.
         if self.skin_vertex_buffer.as_ref().is_none_or(|buffer| end > buffer.size()) {
+            let new_size = end.max(64 * 1024).next_power_of_two().min(limit);
+            if new_size < end {
+                return None;
+            }
             let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("me-gpu-mega-skin-vertex"),
-                size: end.max(64 * 1024).next_power_of_two().min(limit),
+                size: new_size,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             });
@@ -178,7 +197,10 @@ impl MegaBuffer {
             }
             self.skin_vertex_buffer = Some(buffer);
         }
-        gpu.queue.write_buffer(self.skin_vertex_buffer.as_ref().unwrap(), skin.vertex_offset_bytes, skin_vertices);
+        let mesh = self.allocate_mesh(gpu, v_bytes, vertex_stride, indices)?;
+        let wire = self.allocate_mesh(gpu, &[], vertex_stride, wire_indices).expect("wire index capacity was reserved");
+        let skin_buf = self.skin_vertex_buffer.as_ref()?;
+        gpu.queue.write_buffer(skin_buf, skin.vertex_offset_bytes, skin_vertices);
         self.skin_vertex_cursor = end;
         Some((mesh, skin, wire))
     }
@@ -199,16 +221,22 @@ impl MegaBuffer {
         if count == 0 || uv2.len() != vertices.len() { return None; }
         let uv2_alloc = Uv2MeshAllocation { vertex_offset_bytes: self.uv2_vertex_cursor, vertex_count: count };
         let vertex_stride = std::mem::size_of::<CookedVertex>();
+        let v_bytes: &[u8] = bytemuck::cast_slice(vertices);
+        let v_len = (v_bytes.len() as u64).next_multiple_of(16);
+        let vertex_end = self.vertex_cursor.checked_add(v_len)?;
         let limit = (self.vertex_capacity / vertex_stride as u64 * UV2_VERTEX_STRIDE).min(gpu.device.limits().max_buffer_size) & !3;
         let end = uv2_alloc.byte_range().end;
         let index_end = self.index_cursor.checked_add(std::mem::size_of_val(indices) as u64)?.checked_add(std::mem::size_of_val(wire_indices) as u64)?;
-        if end > limit || index_end > self.index_capacity { return None; }
-        let mesh = self.allocate_mesh(gpu, bytemuck::cast_slice(vertices), vertex_stride, indices)?;
-        let wire = self.allocate_mesh(gpu, &[], vertex_stride, wire_indices).expect("wire index capacity was reserved");
+        if end > limit || vertex_end > self.vertex_capacity || index_end > self.index_capacity { return None; }
+        // Grow auxiliary stream BEFORE advancing MegaBuffer cursors so failed growth cannot corrupt them.
         if self.uv2_vertex_buffer.as_ref().is_none_or(|b| end > b.size()) {
+            let new_size = end.max(16 * 1024).next_power_of_two().min(limit);
+            if new_size < end {
+                return None;
+            }
             let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("me-gpu-mega-uv2-vertex"),
-                size: end.max(16 * 1024).next_power_of_two().min(limit),
+                size: new_size,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             });
@@ -219,7 +247,10 @@ impl MegaBuffer {
             }
             self.uv2_vertex_buffer = Some(buffer);
         }
-        gpu.queue.write_buffer(self.uv2_vertex_buffer.as_ref().unwrap(), uv2_alloc.vertex_offset_bytes, bytemuck::cast_slice(uv2));
+        let mesh = self.allocate_mesh(gpu, v_bytes, vertex_stride, indices)?;
+        let wire = self.allocate_mesh(gpu, &[], vertex_stride, wire_indices).expect("wire index capacity was reserved");
+        let uv2_buf = self.uv2_vertex_buffer.as_ref()?;
+        gpu.queue.write_buffer(uv2_buf, uv2_alloc.vertex_offset_bytes, bytemuck::cast_slice(uv2));
         self.uv2_vertex_cursor = end;
         Some((mesh, uv2_alloc, wire))
     }
@@ -381,6 +412,8 @@ impl BindlessTextureTable {
     }
 
     pub fn upload_rgba8(&mut self, gpu: &GpuDevice, width: u32, height: u32, rgba: &[u8], srgb: bool) -> u16 {
+        let w = width.max(1);
+        let h = height.max(1);
         let format = if srgb {
             wgpu::TextureFormat::Rgba8UnormSrgb
         } else {
@@ -389,8 +422,8 @@ impl BindlessTextureTable {
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("me-gpu-rgba8-tex"),
             size: wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
+                width: w,
+                height: h,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -400,17 +433,32 @@ impl BindlessTextureTable {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        let Some(expected) = (w as usize).checked_mul(h as usize).and_then(|n| n.checked_mul(4)) else {
+            tracing::warn!(width, height, "upload_rgba8 dimensions overflow");
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            return self.push_texture(tex, view);
+        };
+        let padded;
+        let data: &[u8] = if rgba.len() >= expected {
+            &rgba[..expected]
+        } else {
+            tracing::warn!(width = w, height = h, got = rgba.len(), expected, "upload_rgba8 buffer too short; zero-padding");
+            let mut buf = vec![0u8; expected];
+            buf[..rgba.len()].copy_from_slice(rgba);
+            padded = buf;
+            &padded
+        };
         gpu.queue.write_texture(
             tex.as_image_copy(),
-            rgba,
+            data,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
             },
             wgpu::Extent3d {
-                width,
-                height,
+                width: w,
+                height: h,
                 depth_or_array_layers: 1,
             },
         );
@@ -463,12 +511,29 @@ impl BindlessTextureTable {
         });
         for (mip_level, mip) in cooked.mips.iter().enumerate() {
             let start = mip.offset as usize;
-            let end = start + mip.byte_len as usize;
+            let Some(end) = start.checked_add(mip.byte_len as usize) else {
+                tracing::warn!(mip_level, offset = mip.offset, byte_len = mip.byte_len, "cooked texture mip range overflow");
+                continue;
+            };
+            if end > cooked.data.len() || mip.width == 0 || mip.height == 0 {
+                tracing::warn!(mip_level, start, end, data_len = cooked.data.len(), width = mip.width, height = mip.height, "cooked texture mip out of bounds; skipping");
+                continue;
+            }
             let bytes_per_row = if block_bytes == 16 {
                 mip.width.div_ceil(4) * 16
             } else {
                 mip.width * 4
             };
+            let rows = if block_bytes == 16 {
+                mip.height.div_ceil(4)
+            } else {
+                mip.height
+            };
+            let min_bytes = (bytes_per_row as usize).saturating_mul(rows as usize);
+            if end - start < min_bytes {
+                tracing::warn!(mip_level, got = end - start, min_bytes, "cooked texture mip shorter than row layout; skipping");
+                continue;
+            }
             gpu.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &tex,
@@ -480,11 +545,7 @@ impl BindlessTextureTable {
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(bytes_per_row),
-                    rows_per_image: Some(if block_bytes == 16 {
-                        mip.height.div_ceil(4)
-                    } else {
-                        mip.height
-                    }),
+                    rows_per_image: Some(rows),
                 },
                 // BC, ETC2 and ASTC copies span whole blocks, including the 2x2 and 1x1 mip tail.
                 wgpu::Extent3d { width: mip.width, height: mip.height, depth_or_array_layers: 1 }.physical_size(format),

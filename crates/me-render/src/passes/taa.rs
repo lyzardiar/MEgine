@@ -1,10 +1,16 @@
 //! Temporal Anti-Aliasing (TAA) & Temporal Upscaling render graph pass node.
 
 use super::*;
-use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPass, DebugPipeline, begin_pass, close_pass, encode_draw};
+use super::fullscreen::{dont_care_color, make_fullscreen_pipe, run_fullscreen_pass, sampler_entry, tex_2d_entry, uniform_entry};
 use me_gpu::GpuDevice;
 
-const POST_TAA_WGSL: &str = include_str!("../shaders/post_taa.wgsl");
+const POST_TAA_WGSL: &str = concat!(
+    include_str!("../shaders/common_globals.wgsl"),
+    "\n",
+    include_str!("../shaders/common_fullscreen.wgsl"),
+    "\n",
+    include_str!("../shaders/post_taa.wgsl"),
+);
 
 pub(crate) struct TaaPipelines {
     bgl: wgpu::BindGroupLayout,
@@ -17,47 +23,15 @@ impl TaaPipelines {
             label: Some("me-render-post-taa"),
             source: wgpu::ShaderSource::Wgsl(POST_TAA_WGSL.into()),
         });
-        let tex_float = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
+        let float_tex = |b| tex_2d_entry(b, wgpu::TextureSampleType::Float { filterable: true }, false);
         let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-taa-bgl"),
             entries: &[
-                tex_float(0),
-                tex_float(1),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                float_tex(0),
+                float_tex(1),
+                tex_2d_entry(2, wgpu::TextureSampleType::Depth, false),
+                sampler_entry(3, wgpu::SamplerBindingType::Filtering),
+                uniform_entry(4, wgpu::ShaderStages::FRAGMENT),
             ],
         });
         let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -66,31 +40,7 @@ impl TaaPipelines {
             immediate_size: 0,
         });
         let entry = if gpu.caps.backend == wgpu::Backend::Gl { "fs_taa_gl" } else { "fs_taa" };
-        let pipe = DebugPipeline::new(gpu, "me-render-taa-pipe", wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_full"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipe = make_fullscreen_pipe(gpu, "me-render-taa-pipe", &shader, &layout, entry, wgpu::TextureFormat::Rgba16Float, None);
         Self { bgl, pipe }
     }
 }
@@ -110,54 +60,18 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for TaaPassNode {
 
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         let taa = self.pipelines.taa(ctx.gpu);
-        let hdr_view = ctx.view(self.hdr_id).expect("taa hdr view");
-        let prev_view = ctx.view(self.prev_history_id).expect("taa prev history view");
-        let depth_view = ctx.view(self.depth_id).expect("taa depth view");
-        let out_view = ctx.view(self.out_id).expect("taa output view");
         let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-render-taa-bg"),
             layout: &taa.bgl,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(hdr_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(prev_view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(depth_view) },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(ctx.view(self.hdr_id).expect("taa hdr view")) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(ctx.view(self.prev_history_id).expect("taa prev history view")) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(ctx.view(self.depth_id).expect("taa depth view")) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.pipelines.linear_sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: self.pipelines.globals_buf.as_entire_binding() },
             ],
         });
-        // SAFETY: Fullscreen pass overwrites every output pixel with blending disabled and no discards.
-        let load = wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() });
-        let desc = wgpu::RenderPassDescriptor {
-            label: Some("taa_resolve_pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: out_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
-        };
-        let info = ctx.data.is_some().then(|| {
-            let mut info = DebugPass::from_descriptor(&desc, Some(ctx.node), "taa_history_out", "", None);
-            info.color_graph_id = Some(self.out_id);
-            info.color_full_write = true;
-            info
-        });
-        let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
-        pass.set_pipeline(&taa.pipe.raw);
-        pass.set_bind_group(0, &bg, &[]);
-        encode_draw(
-            ctx.data,
-            &mut pass,
-            DebugEventKind::Draw { vertices: (0, 3), instances: (0, 1) },
-            "post_fullscreen",
-            "taa_resolve_pass",
-            Some(&taa.pipe),
-            &["hdr_color", "taa_history_in", "main_depth", "linear sampler", "frame globals"],
-            None,
-        );
-        close_pass(pass, info.as_ref());
-        finish_pass(ctx, info);
+        run_fullscreen_pass(ctx, "taa_resolve_pass", "taa_history_out", self.out_id, false, &taa.pipe, &bg, dont_care_color(), &["hdr_color", "taa_history_in", "main_depth", "linear sampler", "frame globals"]);
     }
 }
 

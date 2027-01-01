@@ -66,6 +66,35 @@ fn dist_point_to_aabb(p: Vec3, bmin: Vec3, bmax: Vec3) -> f32 {
     p.distance(q)
 }
 
+fn chunk_height_bounds(terrain: &Terrain3D, u0: f32, v0: f32, uv_span: f32) -> (f32, f32) {
+    let res = terrain.resolution as usize;
+    let fallback = (0.0, terrain.max_height.max(0.1));
+    if res < 2 || terrain.heights.len() != res * res {
+        return fallback;
+    }
+    let max_i = (res - 1) as f32;
+    let x0 = (u0 * max_i).floor().clamp(0.0, max_i) as usize;
+    let x1 = ((u0 + uv_span) * max_i).ceil().clamp(0.0, max_i) as usize;
+    let z0 = (v0 * max_i).floor().clamp(0.0, max_i) as usize;
+    let z1 = ((v0 + uv_span) * max_i).ceil().clamp(0.0, max_i) as usize;
+    let mut min_h = f32::INFINITY;
+    let mut max_h = f32::NEG_INFINITY;
+    for iz in z0..=z1 {
+        let row = &terrain.heights[iz * res + x0..=iz * res + x1];
+        for &h in row {
+            if h.is_finite() {
+                min_h = min_h.min(h);
+                max_h = max_h.max(h);
+            }
+        }
+    }
+    if min_h.is_finite() && max_h.is_finite() {
+        (min_h, max_h.max(min_h + 0.01))
+    } else {
+        fallback
+    }
+}
+
 /// Selects LOD quadtree leaf chunks for `terrain` relative to `camera_pos` and `view_proj`.
 pub fn select_terrain_chunks(
     terrain: &Terrain3D,
@@ -89,8 +118,9 @@ pub fn select_terrain_chunks(
         let z0 = (v0 - 0.5) * terrain.size_z;
         let sx = uv_span * terrain.size_x;
         let sz = uv_span * terrain.size_z;
-        let lmin = Vec3::new(x0.max(-hx), -skirt, z0.max(-hz));
-        let lmax = Vec3::new((x0 + sx).min(hx), terrain.max_height.max(0.1), (z0 + sz).min(hz));
+        let (min_h, max_h) = chunk_height_bounds(terrain, u0, v0, uv_span);
+        let lmin = Vec3::new(x0.max(-hx), min_h - skirt, z0.max(-hz));
+        let lmax = Vec3::new((x0 + sx).min(hx), max_h, (z0 + sz).min(hz));
         let (wmin, wmax) = world_aabb(world_mat, lmin, lmax);
         if cull_frustum && !aabb_in_frustum(&planes, wmin, wmax) {
             continue;

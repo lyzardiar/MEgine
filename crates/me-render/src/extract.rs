@@ -247,46 +247,36 @@ pub struct SceneQueries<'w, 's> {
 pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<RenderPipelineAsset>>, mut queries: SceneQueries,
     display: Option<Res<RuntimeDisplayTransforms>>, mut authority: Option<ResMut<AuthoritativeScene>>, mut rigs: Option<ResMut<SpriteRigAssets2D>>,
 ) {
-    me_base::profile_function!();
-    if let Some(rigs) = &mut rigs { rigs.update_diagnostics(&queries.skins, true); }
-    if let Some(p) = pipe {
-        out.pipeline = *p;
-    }
-    let display = display.as_deref();
-    extract_view(&mut out, &mut queries, display, rigs.as_deref());
-    queries.tilemaps.extract(&mut out.tilemaps, &queries.hierarchy, display);
-    let mut authority = authority.as_deref_mut().and_then(|authority| {
-        if display.is_none() {
-            authority.0 = None;
-            return None;
-        }
-        let scene = authority.0.get_or_insert_with(ExtractedScene::default);
-        scene.aspect = out.aspect;
-        scene.debug_mode = out.debug_mode;
-        scene.pipeline = out.pipeline;
-        extract_view(scene, &mut queries, None, rigs.as_deref());
-        scene.tilemaps.clone_from(&out.tilemaps);
-        queries.tilemaps.restore_authoritative_geometry(&mut scene.tilemaps);
-        Some(scene)
-    });
-    extract_meshes(&mut out, authority.as_deref_mut(), &queries.meshes, &queries.hierarchy, display);
-    crate::dynamic_mesh::extract_dynamic_meshes_query(&mut out, authority.as_deref_mut(), &queries.dynamic_meshes, &queries.hierarchy, display);
-    crate::terrain::extract_terrains(&mut out, authority, &queries.terrains, &queries.hierarchy, display);
+    extract_scene_impl(&mut out, pipe.as_deref(), &mut queries, display.as_deref(), authority.as_deref_mut(), rigs.as_deref_mut());
 }
 
 #[cfg(not(all(feature = "anim", feature = "assets")))]
 pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<RenderPipelineAsset>>, mut queries: SceneQueries,
     display: Option<Res<RuntimeDisplayTransforms>>, mut authority: Option<ResMut<AuthoritativeScene>>,
 ) {
+    extract_scene_impl(&mut out, pipe.as_deref(), &mut queries, display.as_deref(), authority.as_deref_mut());
+}
+
+fn extract_scene_impl(
+    out: &mut ExtractedScene,
+    pipe: Option<&RenderPipelineAsset>,
+    queries: &mut SceneQueries,
+    display: Option<&RuntimeDisplayTransforms>,
+    authority: Option<&mut AuthoritativeScene>,
+    #[cfg(all(feature = "anim", feature = "assets"))] mut rigs: Option<&mut SpriteRigAssets2D>,
+) {
     me_base::profile_function!();
+    #[cfg(all(feature = "anim", feature = "assets"))]
+    if let Some(rigs) = rigs.as_deref_mut() { rigs.update_diagnostics(&queries.skins, true); }
+    #[cfg(all(feature = "anim", feature = "assets"))]
+    let rigs_ref = rigs.as_deref();
     if let Some(p) = pipe {
         out.pipeline = *p;
     }
-    let display = display.as_deref();
-    extract_view(&mut out, &mut queries, display);
+    extract_view(out, queries, display, #[cfg(all(feature = "anim", feature = "assets"))] rigs_ref);
     #[cfg(feature = "assets")]
     queries.tilemaps.extract(&mut out.tilemaps, &queries.hierarchy, display);
-    let mut authority = authority.as_deref_mut().and_then(|authority| {
+    let mut authority = authority.and_then(|authority| {
         if display.is_none() {
             authority.0 = None;
             return None;
@@ -295,7 +285,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
         scene.aspect = out.aspect;
         scene.debug_mode = out.debug_mode;
         scene.pipeline = out.pipeline;
-        extract_view(scene, &mut queries, None);
+        extract_view(scene, queries, None, #[cfg(all(feature = "anim", feature = "assets"))] rigs_ref);
         #[cfg(feature = "assets")]
         {
             scene.tilemaps.clone_from(&out.tilemaps);
@@ -303,9 +293,9 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
         }
         Some(scene)
     });
-    extract_meshes(&mut out, authority.as_deref_mut(), &queries.meshes, &queries.hierarchy, display);
-    crate::dynamic_mesh::extract_dynamic_meshes_query(&mut out, authority.as_deref_mut(), &queries.dynamic_meshes, &queries.hierarchy, display);
-    crate::terrain::extract_terrains(&mut out, authority, &queries.terrains, &queries.hierarchy, display);
+    extract_meshes(out, authority.as_deref_mut(), &queries.meshes, &queries.hierarchy, display);
+    crate::dynamic_mesh::extract_dynamic_meshes_query(out, authority.as_deref_mut(), &queries.dynamic_meshes, &queries.hierarchy, display);
+    crate::terrain::extract_terrains(out, authority, &queries.terrains, &queries.hierarchy, display);
 }
 
 fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, #[cfg(all(feature = "anim", feature = "assets"))] rigs: Option<&SpriteRigAssets2D>) {
@@ -389,6 +379,91 @@ fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: O
     lighting.extract(&mut out.lighting_2d, hierarchy, display);
 }
 
+#[allow(clippy::too_many_arguments)]
+fn push_mesh_draw(
+    out: &mut ExtractedScene,
+    authority: &mut Option<&mut ExtractedScene>,
+    hierarchy: &SceneHierarchy,
+    display: Option<&RuntimeDisplayTransforms>,
+    entity: Entity,
+    mr: &MeshRenderer,
+    wt: &WorldTransform,
+    stable_id: Option<&SceneRecordId>,
+    is_static: Option<&me_ecs::SceneStatic>,
+    sway: Option<&crate::FoliageSway3D>,
+    instanced: Option<&crate::InstancedFoliage3D>,
+    advanced_pbr: Option<&crate::AdvancedPbr3D>,
+    #[cfg(feature = "anim")] morph: Option<&MorphTargets3D>,
+    #[cfg(all(feature = "anim", feature = "assets"))] skin: Option<&SkinnedMesh3D>,
+    #[cfg(all(feature = "anim", feature = "assets"))] matrices: Option<&SkinMatrices>,
+    #[cfg(all(feature = "anim", feature = "assets"))] skeleton: Option<&Skeleton>,
+    #[cfg(all(feature = "anim", feature = "assets"))] ordinary_draws: &mut usize,
+) {
+    if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
+        return;
+    }
+    let base_sway = sway.map_or([0.0; 4], crate::FoliageSway3D::to_gpu_vec4);
+    let (clearcoat_aniso, subsurface_color, subsurface_params) = advanced_pbr
+        .map_or(([0.0; 4], [0.0; 4], [0.0; 4]), crate::AdvancedPbr3D::to_gpu_vecs);
+    let make_draw = |model: Mat4, wind_sway: [f32; 4], morph_weights: Vec<f32>, #[cfg(all(feature = "anim", feature = "assets"))] skin_range| {
+        ExtractedMeshDraw {
+            entity,
+            stable_id: stable_id.map(|id| id.0),
+            dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
+            static_occlusion: mr.dynamic_occlusion && is_static.is_some_and(|flag| flag.0),
+            mesh_id: mr.mesh_id,
+            #[cfg(all(feature = "anim", feature = "assets"))]
+            skin: skin_range,
+            model,
+            base_color: mr.base_color,
+            metallic_roughness_model: [mr.metallic.clamp(0.0, 1.0), mr.roughness.clamp(0.04, 1.0), mr.shading_model as f32, mr.albedo_tex as f32],
+            emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], mr.normal_tex as f32],
+            uv_scale_offset: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
+            render_flags: [if mr.receive_shadows { 1.0 } else { 0.0 }, mr.normal_scale, mr.cast_shadows as u8 as f32, if mr.transparent { 1.0 } else { 0.0 }],
+            tex_extra: [mr.orm_tex as f32, mr.emissive_tex as f32, mr.alpha_cutoff, if mr.double_sided { 1.0 } else { 0.0 }],
+            wind_sway,
+            clearcoat_aniso,
+            subsurface_color,
+            subsurface_params,
+            morph_weights,
+        }
+    };
+    if let Some(inst) = instanced.filter(|c| c.enabled && !c.instances.is_empty()) {
+        let parent_disp = display_transform(display, entity, wt).to_mat4();
+        let parent_auth = wt.to_mat4();
+        for item in inst.effective_instances() {
+            let local = item.to_local_mat4();
+            let mut wind_sway = base_sway;
+            wind_sway[3] += item.phase_offset;
+            let draw = make_draw(parent_disp * local, wind_sway, Vec::new(), #[cfg(all(feature = "anim", feature = "assets"))] None);
+            if let Some(scene) = authority.as_mut() {
+                scene.draws.push(ExtractedMeshDraw { model: parent_auth * local, ..draw.clone() });
+            }
+            out.draws.push(draw);
+        }
+        return;
+    }
+    #[cfg(all(feature = "anim", feature = "assets"))]
+    let skin_range = {
+        let range = skin.filter(|_| *ordinary_draws < MAX_DRAWS).map(|binding| {
+            let palette = matrices.map_or(&[][..], |m| m.palette.as_slice());
+            let asset = SkinAssetIdentity::new(binding.model_guid, &binding.model_path);
+            extract_skin(&mut out.skin_matrices, asset, binding.enabled, palette, skeleton.map(|s| s.joints.len()))
+        });
+        *ordinary_draws += usize::from(!out.lod_groups.owns(entity));
+        range
+    };
+    #[cfg(feature = "anim")]
+    let morph_weights = morph.filter(|m| !m.weights.is_empty()).map_or_else(Vec::new, |m| m.weights.clone());
+    #[cfg(not(feature = "anim"))]
+    let morph_weights = Vec::new();
+    let draw = make_draw(display_transform(display, entity, wt).to_mat4(), base_sway, morph_weights, #[cfg(all(feature = "anim", feature = "assets"))] skin_range);
+    if let Some(scene) = authority.as_mut() {
+        scene.draws.push(ExtractedMeshDraw { model: wt.to_mat4(), ..draw.clone() });
+    }
+    out.draws.push(draw);
+}
+
 fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut ExtractedScene>, meshes: &MeshQueries, hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>) {
     out.lod_groups = meshes.lod.extract(hierarchy, display);
     if let Some(scene) = authority.as_mut() {
@@ -401,222 +476,19 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
         out.skin_matrices.clear();
         out.skin_matrices.push(SkinMatrixGpu::IDENTITY);
     }
-    let mut ordinary_draws = 0;
+    #[cfg(all(feature = "anim", feature = "assets"))]
+    let mut ordinary_draws = 0usize;
     #[cfg(all(feature = "anim", feature = "assets"))]
     for (entity, mr, wt, skin, matrices, skeleton, stable_id, is_static, sway, instanced, advanced_pbr, morph) in &meshes.renderers {
-        if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
-            continue;
-        }
-        let base_sway = sway.map_or([0.0; 4], crate::FoliageSway3D::to_gpu_vec4);
-        let (clearcoat_aniso, subsurface_color, subsurface_params) = advanced_pbr
-            .map_or(([0.0; 4], [0.0; 4], [0.0; 4]), crate::AdvancedPbr3D::to_gpu_vecs);
-        if let Some(inst) = instanced.filter(|c| c.enabled && !c.instances.is_empty()) {
-            let parent_disp = display_transform(display, entity, wt).to_mat4();
-            let parent_auth = wt.to_mat4();
-            for item in inst.effective_instances() {
-                let local = item.to_local_mat4();
-                let mut wind_sway = base_sway;
-                wind_sway[3] += item.phase_offset;
-                let draw = ExtractedMeshDraw {
-                    entity,
-                    stable_id: stable_id.map(|id| id.0),
-                    dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
-                    static_occlusion: mr.dynamic_occlusion && is_static.is_some_and(|flag| flag.0),
-                    mesh_id: mr.mesh_id,
-                    skin: None,
-                    model: parent_disp * local,
-                    base_color: mr.base_color,
-                    metallic_roughness_model: [mr.metallic.clamp(0.0, 1.0), mr.roughness.clamp(0.04, 1.0), mr.shading_model as f32, mr.albedo_tex as f32],
-                    emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], mr.normal_tex as f32],
-                    uv_scale_offset: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
-                    render_flags: [if mr.receive_shadows { 1.0 } else { 0.0 }, mr.normal_scale, mr.cast_shadows as u8 as f32, if mr.transparent { 1.0 } else { 0.0 }],
-                    tex_extra: [mr.orm_tex as f32, mr.emissive_tex as f32, mr.alpha_cutoff, if mr.double_sided { 1.0 } else { 0.0 }],
-                    wind_sway,
-                    clearcoat_aniso,
-                    subsurface_color,
-                    subsurface_params,
-                    morph_weights: Vec::new(),
-                };
-                if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: parent_auth * local, ..draw.clone() }); }
-                out.draws.push(draw);
-            }
-            continue;
-        }
-        let skin = skin.filter(|_| ordinary_draws < MAX_DRAWS).map(|binding| {
-            let palette = matrices.map_or(&[][..], |matrices| matrices.palette.as_slice());
-            let asset = SkinAssetIdentity::new(binding.model_guid, &binding.model_path);
-            extract_skin(&mut out.skin_matrices, asset, binding.enabled, palette, skeleton.map(|skeleton| skeleton.joints.len()))
-        });
-        ordinary_draws += usize::from(!out.lod_groups.owns(entity));
-        let draw = ExtractedMeshDraw {
-            entity,
-            stable_id: stable_id.map(|id| id.0),
-            dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
-            static_occlusion: mr.dynamic_occlusion && is_static.is_some_and(|flag| flag.0),
-            mesh_id: mr.mesh_id,
-            skin,
-            model: display_transform(display, entity, wt).to_mat4(),
-            base_color: mr.base_color,
-            metallic_roughness_model: [
-                mr.metallic.clamp(0.0, 1.0),
-                mr.roughness.clamp(0.04, 1.0),
-                mr.shading_model as f32,
-                mr.albedo_tex as f32,
-            ],
-            emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], mr.normal_tex as f32],
-            uv_scale_offset: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
-            render_flags: [
-                if mr.receive_shadows { 1.0 } else { 0.0 },
-                mr.normal_scale,
-                mr.cast_shadows as u8 as f32,
-                if mr.transparent { 1.0 } else { 0.0 },
-            ],
-            tex_extra: [
-                mr.orm_tex as f32,
-                mr.emissive_tex as f32,
-                mr.alpha_cutoff,
-                if mr.double_sided { 1.0 } else { 0.0 },
-            ],
-            wind_sway: base_sway,
-            clearcoat_aniso,
-            subsurface_color,
-            subsurface_params,
-            #[cfg(feature = "anim")]
-            morph_weights: morph.filter(|m| !m.weights.is_empty()).map_or_else(Vec::new, |m| m.weights.clone()),
-            #[cfg(not(feature = "anim"))]
-            morph_weights: Vec::new(),
-        };
-        if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: wt.to_mat4(), ..draw.clone() }); }
-        out.draws.push(draw);
+        push_mesh_draw(out, &mut authority, hierarchy, display, entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, morph, skin, matrices, skeleton, &mut ordinary_draws);
     }
     #[cfg(all(feature = "anim", not(feature = "assets")))]
     for (entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, morph) in &meshes.renderers {
-        if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
-            continue;
-        }
-        let _ = &mut ordinary_draws;
-        let base_sway = sway.map_or([0.0; 4], crate::FoliageSway3D::to_gpu_vec4);
-        let (clearcoat_aniso, subsurface_color, subsurface_params) = advanced_pbr
-            .map_or(([0.0; 4], [0.0; 4], [0.0; 4]), crate::AdvancedPbr3D::to_gpu_vecs);
-        if let Some(inst) = instanced.filter(|c| c.enabled && !c.instances.is_empty()) {
-            let parent_disp = display_transform(display, entity, wt).to_mat4();
-            let parent_auth = wt.to_mat4();
-            for item in inst.effective_instances() {
-                let local = item.to_local_mat4();
-                let mut wind_sway = base_sway;
-                wind_sway[3] += item.phase_offset;
-                let draw = ExtractedMeshDraw {
-                    entity, stable_id: stable_id.map(|id| id.0),
-                    dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
-                    static_occlusion: mr.dynamic_occlusion && is_static.is_some_and(|flag| flag.0),
-                    mesh_id: mr.mesh_id, model: parent_disp * local, base_color: mr.base_color,
-                    metallic_roughness_model: [mr.metallic.clamp(0.0, 1.0), mr.roughness.clamp(0.04, 1.0), mr.shading_model as f32, mr.albedo_tex as f32],
-                    emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], mr.normal_tex as f32],
-                    uv_scale_offset: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
-                    render_flags: [if mr.receive_shadows { 1.0 } else { 0.0 }, mr.normal_scale, mr.cast_shadows as u8 as f32, if mr.transparent { 1.0 } else { 0.0 }],
-                    tex_extra: [mr.orm_tex as f32, mr.emissive_tex as f32, mr.alpha_cutoff, if mr.double_sided { 1.0 } else { 0.0 }],
-                    wind_sway, clearcoat_aniso, subsurface_color, subsurface_params, morph_weights: Vec::new(),
-                };
-                if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: parent_auth * local, ..draw.clone() }); }
-                out.draws.push(draw);
-            }
-            continue;
-        }
-        let draw = ExtractedMeshDraw {
-            entity, stable_id: stable_id.map(|id| id.0),
-            dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
-            static_occlusion: mr.dynamic_occlusion && is_static.is_some_and(|flag| flag.0),
-            mesh_id: mr.mesh_id, model: display_transform(display, entity, wt).to_mat4(), base_color: mr.base_color,
-            metallic_roughness_model: [mr.metallic.clamp(0.0, 1.0), mr.roughness.clamp(0.04, 1.0), mr.shading_model as f32, mr.albedo_tex as f32],
-            emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], mr.normal_tex as f32],
-            uv_scale_offset: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
-            render_flags: [if mr.receive_shadows { 1.0 } else { 0.0 }, mr.normal_scale, mr.cast_shadows as u8 as f32, if mr.transparent { 1.0 } else { 0.0 }],
-            tex_extra: [mr.orm_tex as f32, mr.emissive_tex as f32, mr.alpha_cutoff, if mr.double_sided { 1.0 } else { 0.0 }],
-            wind_sway: base_sway, clearcoat_aniso, subsurface_color, subsurface_params,
-            morph_weights: morph.filter(|m| !m.weights.is_empty()).map_or_else(Vec::new, |m| m.weights.clone()),
-        };
-        if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: wt.to_mat4(), ..draw.clone() }); }
-        out.draws.push(draw);
+        push_mesh_draw(out, &mut authority, hierarchy, display, entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr, morph);
     }
     #[cfg(not(feature = "anim"))]
     for (entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr) in &meshes.renderers {
-        if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
-            continue;
-        }
-        let _ = &mut ordinary_draws;
-        let base_sway = sway.map_or([0.0; 4], crate::FoliageSway3D::to_gpu_vec4);
-        let (clearcoat_aniso, subsurface_color, subsurface_params) = advanced_pbr
-            .map_or(([0.0; 4], [0.0; 4], [0.0; 4]), crate::AdvancedPbr3D::to_gpu_vecs);
-        if let Some(inst) = instanced.filter(|c| c.enabled && !c.instances.is_empty()) {
-            let parent_disp = display_transform(display, entity, wt).to_mat4();
-            let parent_auth = wt.to_mat4();
-            for item in inst.effective_instances() {
-                let local = item.to_local_mat4();
-                let mut wind_sway = base_sway;
-                wind_sway[3] += item.phase_offset;
-                let draw = ExtractedMeshDraw {
-                    entity,
-                    stable_id: stable_id.map(|id| id.0),
-                    dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
-                    static_occlusion: mr.dynamic_occlusion && is_static.is_some_and(|flag| flag.0),
-                    mesh_id: mr.mesh_id,
-                    model: parent_disp * local,
-                    base_color: mr.base_color,
-                    metallic_roughness_model: [mr.metallic.clamp(0.0, 1.0), mr.roughness.clamp(0.04, 1.0), mr.shading_model as f32, mr.albedo_tex as f32],
-                    emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], mr.normal_tex as f32],
-                    uv_scale_offset: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
-                    render_flags: [if mr.receive_shadows { 1.0 } else { 0.0 }, mr.normal_scale, mr.cast_shadows as u8 as f32, if mr.transparent { 1.0 } else { 0.0 }],
-                    tex_extra: [mr.orm_tex as f32, mr.emissive_tex as f32, mr.alpha_cutoff, if mr.double_sided { 1.0 } else { 0.0 }],
-                    wind_sway,
-                    clearcoat_aniso,
-                    subsurface_color,
-                    subsurface_params,
-                    morph_weights: Vec::new(),
-                };
-                if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: parent_auth * local, ..draw.clone() }); }
-                out.draws.push(draw);
-            }
-            continue;
-        }
-        let draw = ExtractedMeshDraw {
-            entity,
-            stable_id: stable_id.map(|id| id.0),
-            dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
-            static_occlusion: mr.dynamic_occlusion && is_static.is_some_and(|flag| flag.0),
-            mesh_id: mr.mesh_id,
-            model: display_transform(display, entity, wt).to_mat4(),
-            base_color: mr.base_color,
-            metallic_roughness_model: [
-                mr.metallic.clamp(0.0, 1.0),
-                mr.roughness.clamp(0.04, 1.0),
-                mr.shading_model as f32,
-                mr.albedo_tex as f32,
-            ],
-            emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], mr.normal_tex as f32],
-            uv_scale_offset: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
-            render_flags: [
-                if mr.receive_shadows { 1.0 } else { 0.0 },
-                mr.normal_scale,
-                mr.cast_shadows as u8 as f32,
-                if mr.transparent { 1.0 } else { 0.0 },
-            ],
-            tex_extra: [
-                mr.orm_tex as f32,
-                mr.emissive_tex as f32,
-                mr.alpha_cutoff,
-                if mr.double_sided { 1.0 } else { 0.0 },
-            ],
-            wind_sway: base_sway,
-            clearcoat_aniso,
-            subsurface_color,
-            subsurface_params,
-            #[cfg(feature = "anim")]
-            morph_weights: morph.filter(|m| !m.weights.is_empty()).map_or_else(Vec::new, |m| m.weights.clone()),
-            #[cfg(not(feature = "anim"))]
-            morph_weights: Vec::new(),
-        };
-        if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: wt.to_mat4(), ..draw.clone() }); }
-        out.draws.push(draw);
+        push_mesh_draw(out, &mut authority, hierarchy, display, entity, mr, wt, stable_id, is_static, sway, instanced, advanced_pbr);
     }
     // LOD ownership only depends on hierarchy and renderer membership, so both views use the same palette ranges.
     #[cfg(feature = "anim")]

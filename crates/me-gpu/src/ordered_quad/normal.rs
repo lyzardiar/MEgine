@@ -125,6 +125,7 @@ impl FrameUploadBank {
 pub(super) struct DynamicQuadPool {
     banks: [FrameUploadBank; FRAME_BANKS],
     glyph_bgs: Vec<([wgpu::TextureView; 4], wgpu::BindGroup)>,
+    pub(super) scratch: super::stream::StreamScratch,
 }
 
 impl DynamicQuadPool {

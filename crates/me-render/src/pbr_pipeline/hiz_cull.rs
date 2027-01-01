@@ -280,8 +280,10 @@ impl HiZOcclusion {
     }
 
     pub(super) fn poll_readback(&mut self, gpu: &GpuDevice) {
-        if self.readback.is_empty() { return; }
-        let _ = gpu.device.poll(wgpu::PollType::Poll);
+        let has_pending = self.readback.iter().any(|s| s.state.load(Ordering::Acquire) == 1);
+        if has_pending {
+            let _ = gpu.device.poll(wgpu::PollType::Poll);
+        }
         self.drain_ready_slots();
     }
 

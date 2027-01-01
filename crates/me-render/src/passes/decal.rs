@@ -8,7 +8,11 @@ use me_gpu::GpuDevice;
 use wgpu::util::DeviceExt;
 
 pub(crate) const DECAL_RECEIVER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const DECAL_BOX_WGSL: &str = include_str!("../shaders/decal_box.wgsl");
+pub(crate) const DECAL_BOX_WGSL: &str = concat!(
+    include_str!("../shaders/common_globals.wgsl"),
+    "\n",
+    include_str!("../shaders/decal_box.wgsl"),
+);
 
 fn decal_shader(msaa: bool) -> &'static str {
     // Downlevel devices validate the entire module, including unused sample_index inputs.
@@ -103,26 +107,9 @@ pub(crate) struct DecalPipelines {
     decals_buf: wgpu::Buffer,
 }
 
-fn tex_entry(binding: u32, sample_type: wgpu::TextureSampleType, view_dimension: wgpu::TextureViewDimension, multisampled: bool) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Texture { sample_type, view_dimension, multisampled },
-        count: None,
-    }
-}
-
-fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-        count: None,
-    }
-}
-
 impl DecalPipelines {
     pub(crate) fn new(gpu: &GpuDevice, msaa: bool) -> Self {
+        use super::fullscreen::{sampler_entry, storage_ro_entry, tex_entry, uniform_entry};
         let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-decal-box"),
             source: wgpu::ShaderSource::Wgsl(decal_shader(msaa).into()),
@@ -132,34 +119,16 @@ impl DecalPipelines {
         let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-decal-bgl"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                storage_ro_entry(1, wgpu::ShaderStages::VERTEX_FRAGMENT),
                 tex_entry(depth_binding, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2, msaa),
                 tex_entry(3, wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D2Array, false),
-                sampler_entry(4),
+                sampler_entry(4, wgpu::SamplerBindingType::Filtering),
                 tex_entry(receiver_binding, wgpu::TextureSampleType::Float { filterable: false }, wgpu::TextureViewDimension::D2, msaa),
                 tex_entry(8, wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D2Array, false),
                 tex_entry(9, wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D2Array, false),
                 tex_entry(10, wgpu::TextureSampleType::Float { filterable: true }, wgpu::TextureViewDimension::D2, false),
-                sampler_entry(11),
+                sampler_entry(11, wgpu::SamplerBindingType::Filtering),
             ],
         });
         let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

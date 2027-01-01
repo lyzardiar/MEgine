@@ -7,11 +7,15 @@ use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, Vec3};
 use me_ecs::Entity;
 use me_gpu::{GpuDevice, wgpu};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use wgpu::util::DeviceExt;
 
-const TERRAIN_FORWARD_WGSL: &str = include_str!("../shaders/terrain_forward.wgsl");
+const TERRAIN_FORWARD_WGSL: &str = concat!(
+    include_str!("../shaders/common_globals.wgsl"),
+    "\n",
+    include_str!("../shaders/terrain_forward.wgsl"),
+);
 const TERRAIN_RECEIVER_WGSL: &str = include_str!("../shaders/terrain_decal_receiver.wgsl");
 const PATCH_GRID_CELLS: u32 = 16;
 
@@ -229,10 +233,10 @@ impl TerrainPipelines {
     ) -> bool {
         let mut caches = self.caches.lock().unwrap();
         let mut any_dirty = false;
-        let mut alive = Vec::with_capacity(terrains.len());
+        let mut alive = HashSet::with_capacity(terrains.len());
         for ext in terrains {
             let key = ext.entity.to_bits();
-            alive.push(key);
+            alive.insert(key);
             let t = &ext.terrain;
             let res = t.resolution.clamp(9, 257);
             let chunks = select_terrain_chunks(t, ext.model, camera_pos, view_proj, true);

@@ -1,10 +1,16 @@
 //! Screen-Space Reflections (SSR) render graph pass node.
 
 use super::*;
-use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPass, DebugPipeline, begin_pass, close_pass, encode_draw};
+use super::fullscreen::{dont_care_color, make_fullscreen_pipe, run_fullscreen_pass, sampler_entry, tex_2d_entry, uniform_entry};
 use me_gpu::GpuDevice;
 
-const POST_SSR_WGSL: &str = include_str!("../shaders/post_ssr.wgsl");
+const POST_SSR_WGSL: &str = concat!(
+    include_str!("../shaders/common_globals.wgsl"),
+    "\n",
+    include_str!("../shaders/common_fullscreen.wgsl"),
+    "\n",
+    include_str!("../shaders/post_ssr.wgsl"),
+);
 
 fn ssr_shader(include_msaa: bool) -> &'static str {
     if include_msaa {
@@ -28,39 +34,15 @@ impl SsrPipelines {
             label: Some("me-render-post-ssr"),
             source: wgpu::ShaderSource::Wgsl(ssr_shader(false).into()),
         });
-        let tex_entry = |binding, sample_type, multisampled| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type,
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled,
-            },
-            count: None,
-        };
         let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-ssr-bgl"),
             entries: &[
-                tex_entry(0, wgpu::TextureSampleType::Float { filterable: true }, false),
-                tex_entry(1, wgpu::TextureSampleType::Depth, false),
-                tex_entry(2, wgpu::TextureSampleType::Float { filterable: false }, false),
-                tex_entry(3, wgpu::TextureSampleType::Float { filterable: true }, false),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                tex_2d_entry(0, wgpu::TextureSampleType::Float { filterable: true }, false),
+                tex_2d_entry(1, wgpu::TextureSampleType::Depth, false),
+                tex_2d_entry(2, wgpu::TextureSampleType::Float { filterable: false }, false),
+                tex_2d_entry(3, wgpu::TextureSampleType::Float { filterable: true }, false),
+                sampler_entry(4, wgpu::SamplerBindingType::Filtering),
+                uniform_entry(5, wgpu::ShaderStages::FRAGMENT),
             ],
         });
         let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -68,35 +50,8 @@ impl SsrPipelines {
             bind_group_layouts: &[Some(&bgl)],
             immediate_size: 0,
         });
-        let make_pipe = |label, shader: &wgpu::ShaderModule, pl: &wgpu::PipelineLayout, entry| {
-            DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
-                label: None,
-                layout: Some(pl),
-                vertex: wgpu::VertexState {
-                    module: shader,
-                    entry_point: Some("vs_full"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: shader,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let trace_pipe = make_pipe("me-render-ssr-trace-pipe", &base_shader, &layout, "fs_ssr_trace");
-        let composite_pipe = make_pipe("me-render-ssr-composite-pipe", &base_shader, &layout, "fs_ssr_composite");
+        let trace_pipe = make_fullscreen_pipe(gpu, "me-render-ssr-trace-pipe", &base_shader, &layout, "fs_ssr_trace", wgpu::TextureFormat::Rgba16Float, None);
+        let composite_pipe = make_fullscreen_pipe(gpu, "me-render-ssr-composite-pipe", &base_shader, &layout, "fs_ssr_composite", wgpu::TextureFormat::Rgba16Float, None);
 
         let msaa_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-ssr-receiver-resolve"),
@@ -104,14 +59,14 @@ impl SsrPipelines {
         });
         let resolve_bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-ssr-receiver-resolve-bgl"),
-            entries: &[tex_entry(0, wgpu::TextureSampleType::Float { filterable: false }, true)],
+            entries: &[tex_2d_entry(0, wgpu::TextureSampleType::Float { filterable: false }, true)],
         });
         let resolve_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-render-ssr-receiver-resolve-pl"),
             bind_group_layouts: &[Some(&resolve_bgl)],
             immediate_size: 0,
         });
-        let resolve_pipe = make_pipe("me-render-ssr-receiver-resolve-pipe", &msaa_shader, &resolve_pl, "fs_resolve_receiver_msaa");
+        let resolve_pipe = make_fullscreen_pipe(gpu, "me-render-ssr-receiver-resolve-pipe", &msaa_shader, &resolve_pl, "fs_resolve_receiver_msaa", wgpu::TextureFormat::Rgba16Float, None);
 
         Self { bgl, trace_pipe, composite_pipe, resolve_bgl, resolve_pipe }
     }
@@ -149,9 +104,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsrPassNode {
         let opaque_copy_view = ctx.view(self.opaque_copy_id).expect("ssr opaque copy view");
         let depth_view = ctx.view(self.depth_id).expect("ssr depth view");
         let trace_view = ctx.view(self.trace_half_id).expect("ssr trace half view");
-        let out_view = ctx.view(self.out_id).expect("ssr output view");
+        let load = dont_care_color();
 
-        // 0. If MSAA 4x is active, resolve receiver MRT sample-0 so packed normal/R/M bits stay exact.
         let single_receiver_view = if let Some(resolved_id) = self.receiver_resolved_id {
             let msaa_view = ctx.view(self.receiver_id).expect("ssr receiver msaa view");
             let resolved_view = ctx.view(resolved_id).expect("ssr receiver resolved view");
@@ -160,8 +114,6 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsrPassNode {
                 layout: &ssr.resolve_bgl,
                 entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(msaa_view) }],
             });
-            // SAFETY: Fullscreen pass overwrites every output texel.
-            let load = wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() });
             let desc = wgpu::RenderPassDescriptor {
                 label: Some("ssr_receiver_resolve_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -181,7 +133,6 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsrPassNode {
             ctx.view(self.receiver_id).expect("ssr receiver view")
         };
 
-        // 1. Copy opaque HDR scene color so trace & composite can sample it safely.
         ctx.encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo { texture: hdr_view.texture(), mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyTextureInfo { texture: opaque_copy_view.texture(), mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
@@ -201,77 +152,12 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsrPassNode {
             ],
         });
 
-        // 2. Half-res linear + binary raymarch pass.
-        // Bind opaque_copy_view as dummy slot 3 (unread by fs_ssr_trace) to share one BGL.
         let trace_bg = make_bg("me-render-ssr-trace-bg", opaque_copy_view);
-        // SAFETY: Fullscreen pass overwrites every pixel.
-        let load = wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() });
-        let trace_desc = wgpu::RenderPassDescriptor {
-            label: Some("ssr_trace_half_pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: trace_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
-        };
-        let trace_info = ctx.data.is_some().then(|| {
-            let mut info = DebugPass::from_descriptor(&trace_desc, Some(ctx.node), "ssr_trace_half", "", None);
-            info.color_graph_id = Some(self.trace_half_id);
-            info.color_full_write = true;
-            info
-        });
-        let mut tpass = begin_pass(ctx.encoder, ctx.data, trace_desc, trace_info.as_ref());
-        tpass.set_pipeline(&ssr.trace_pipe.raw);
-        tpass.set_bind_group(0, &trace_bg, &[]);
-        encode_draw(
-            ctx.data,
-            &mut tpass,
-            DebugEventKind::Draw { vertices: (0, 3), instances: (0, 1) },
-            "post_fullscreen",
-            "ssr_trace_half_pass",
-            Some(&ssr.trace_pipe),
-            &["ssr_opaque_copy", "main_depth", "decal_receiver_layers", "ssr_opaque_copy", "linear sampler", "frame globals"],
-            None,
-        );
-        close_pass(tpass, trace_info.as_ref());
-        finish_pass(ctx, trace_info);
+        run_fullscreen_pass(ctx, "ssr_trace_half_pass", "ssr_trace_half", self.trace_half_id, false, &ssr.trace_pipe, &trace_bg, load, &["ssr_opaque_copy", "main_depth", "decal_receiver_layers", "ssr_opaque_copy", "linear sampler", "frame globals"]);
         if ctx.is_stopped() { return; }
 
-        // 3. Full-res bilateral depth-aware Fresnel composite.
         let comp_bg = make_bg("me-render-ssr-composite-bg", trace_view);
-        let comp_desc = wgpu::RenderPassDescriptor {
-            label: Some("ssr_composite_pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: out_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
-        };
-        let comp_info = ctx.data.is_some().then(|| {
-            let mut info = DebugPass::from_descriptor(&comp_desc, Some(ctx.node), "ssr_hdr", "", None);
-            info.color_graph_id = Some(self.out_id);
-            info.color_full_write = true;
-            info
-        });
-        let mut cpass = begin_pass(ctx.encoder, ctx.data, comp_desc, comp_info.as_ref());
-        cpass.set_pipeline(&ssr.composite_pipe.raw);
-        cpass.set_bind_group(0, &comp_bg, &[]);
-        encode_draw(
-            ctx.data,
-            &mut cpass,
-            DebugEventKind::Draw { vertices: (0, 3), instances: (0, 1) },
-            "post_fullscreen",
-            "ssr_composite_pass",
-            Some(&ssr.composite_pipe),
-            &["ssr_opaque_copy", "main_depth", "decal_receiver_layers", "ssr_trace_half", "linear sampler", "frame globals"],
-            None,
-        );
-        close_pass(cpass, comp_info.as_ref());
-        finish_pass(ctx, comp_info);
+        run_fullscreen_pass(ctx, "ssr_composite_pass", "ssr_hdr", self.out_id, false, &ssr.composite_pipe, &comp_bg, load, &["ssr_opaque_copy", "main_depth", "decal_receiver_layers", "ssr_trace_half", "linear sampler", "frame globals"]);
     }
 }
 

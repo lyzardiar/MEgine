@@ -12,42 +12,6 @@ const DECAL_CH_METALLIC: u32 = 8u;
 const DECAL_BLEND_MULTIPLY: u32 = 1u;
 const DECAL_BLEND_ADDITIVE: u32 = 2u;
 
-struct FrameGlobals {
-    view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
-    light_vp: mat4x4<f32>,
-    camera_pos: vec4<f32>,
-    dir_light_dir: vec4<f32>,
-    dir_light_color: vec4<f32>,
-    fog_color: vec4<f32>,
-    env_post: vec4<f32>,
-    amb_ibl: vec4<f32>,
-    params: vec4<u32>,
-    urp_params: vec4<f32>,
-    urp_extra: vec4<f32>,
-    local_shadow_vp: array<array<mat4x4<f32>, 6>, 8>,
-    clear_srgb: vec4<f32>,
-    csm_vp: array<mat4x4<f32>, 3>,
-    csm_splits: vec4<f32>,
-    cam_forward: vec4<f32>,
-    directional_shadow: vec4<f32>,
-    reflection_probe: vec4<f32>,
-    environment_mip_counts: vec2<u32>,
-    surface_time: f32,
-    emissive_scale: f32,
-    extra_reflection_probes: array<vec4<f32>, 3>,
-    dof_params: vec4<f32>,
-    prev_view_proj: mat4x4<f32>,
-    motion_blur_params: vec4<f32>,
-    light_layer_masks: vec4<u32>,
-    color_grading_params: vec4<f32>,
-    color_grading_lift: vec4<f32>,
-    color_grading_gamma: vec4<f32>,
-    color_grading_gain: vec4<f32>,
-    vignette_params: vec4<f32>,
-    vignette_color: vec4<f32>,
-};
-
 struct GpuDecal {
     model: mat4x4<f32>,
     inv_model: mat4x4<f32>,
@@ -88,10 +52,7 @@ fn vs_decal(@location(0) pos: vec3<f32>, @builtin(instance_index) inst: u32) -> 
 }
 
 fn reconstruct_world_pos(uv: vec2<f32>, depth: f32) -> vec3<f32> {
-    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let wp = globals.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
-    let inv_w = select(1.0 / max(abs(wp.w), 1e-5), -1.0 / max(abs(wp.w), 1e-5), wp.w < 0.0);
-    return wp.xyz * inv_w;
+    return reconstruct_world_pos_from_ivp(uv, depth, globals.inv_view_proj);
 }
 
 fn decal_oct_decode(p: vec2<f32>) -> vec3<f32> {
@@ -114,7 +75,7 @@ fn decal_unpack_rm(packed: f32) -> vec2<f32> {
 }
 
 fn dir_to_equirect_uv(dir: vec3<f32>) -> vec2<f32> {
-    let d = normalize(dir);
+    let d = safe_normalize_vec3(dir, vec3<f32>(0.0, 1.0, 0.0));
     return vec2<f32>(atan2(d.z, d.x) * INV_TAU + 0.5, acos(clamp(d.y, -1.0, 1.0)) * INV_PI);
 }
 
@@ -219,7 +180,7 @@ fn shade_decal(decal: GpuDecal, uv_screen: vec2<f32>, scene_d: f32, receiver_dat
     let r_base = rm_base.x;
     let m_base = rm_base.y;
 
-    let proj_axis = normalize(decal.proj_axis_opacity.xyz);
+    let proj_axis = safe_normalize_vec3(decal.proj_axis_opacity.xyz, vec3<f32>(0.0, 0.0, 1.0));
     let align = abs(dot(n_base, proj_axis));
     let fade_start = decal.params.x;
     let angle_fade = select(
@@ -262,18 +223,18 @@ fn shade_decal(decal: GpuDecal, uv_screen: vec2<f32>, scene_d: f32, receiver_dat
         }
     }
     let fallback = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(n_base.x) > 0.9);
-    var t = normalize(fallback - n_base * dot(fallback, n_base));
+    var t = safe_normalize_vec3(fallback - n_base * dot(fallback, n_base), vec3<f32>(1.0, 0.0, 0.0));
     if (dot(t_raw, t_raw) >= 1e-6) {
-        t = normalize(t_raw);
+        t = safe_normalize_vec3(t_raw, t);
     }
-    let b = normalize(cross(n_base, t));
+    let b = safe_normalize_vec3(cross(n_base, t), vec3<f32>(0.0, 1.0, 0.0));
 
     var n_final = n_base;
     if (write_normal && normal_layer > 0u) {
         let n_tex = textureSampleLevel(normal_array, mat_sampler, decal_uv, i32(normal_layer), 0.0).xyz;
         let n_xy = (n_tex.xy * 2.0 - vec2<f32>(1.0)) * decal.params.y;
         let n_z = max(n_tex.z * 2.0 - 1.0, 0.05);
-        n_final = normalize(t * n_xy.x + b * n_xy.y + n_base * n_z);
+        n_final = safe_normalize_vec3(t * n_xy.x + b * n_xy.y + n_base * n_z, n_base);
     }
 
     var orm = vec3<f32>(1.0);
@@ -284,8 +245,8 @@ fn shade_decal(decal: GpuDecal, uv_screen: vec2<f32>, scene_d: f32, receiver_dat
     let m_final = select(m_base, clamp(decal.params.w * orm.b, 0.0, 1.0), write_metallic);
 
     let inv_d = globals.inv_view_proj[2];
-    let v = normalize(select(globals.camera_pos.xyz - world_pos, -inv_d.xyz, inv_d.w == 0.0));
-    let light_dir = normalize(-globals.dir_light_dir.xyz);
+    let v = safe_normalize_vec3(select(globals.camera_pos.xyz - world_pos, -inv_d.xyz, inv_d.w == 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    let light_dir = safe_normalize_vec3(-globals.dir_light_dir.xyz, vec3<f32>(0.0, 1.0, 0.0));
     let intensity = select(0.0, globals.dir_light_color.w, (globals.light_layer_masks.x & receiver) != 0u);
     let sun_rad = globals.dir_light_color.rgb * intensity;
     let blend_mode = decal.layers.y;

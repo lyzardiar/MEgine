@@ -1,10 +1,16 @@
 //! Ray-marched Volumetric Exponential Height Fog render graph pass node.
 
 use super::*;
-use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPass, DebugPipeline, begin_pass, close_pass, encode_draw};
+use super::fullscreen::{dont_care_color, make_fullscreen_pipe, run_fullscreen_pass, sampler_entry, storage_ro_entry, tex_2d_entry, uniform_entry};
 use me_gpu::GpuDevice;
 
-const POST_VOL_FOG_WGSL: &str = include_str!("../shaders/post_volumetric_fog.wgsl");
+const POST_VOL_FOG_WGSL: &str = concat!(
+    include_str!("../shaders/common_globals.wgsl"),
+    "\n",
+    include_str!("../shaders/common_fullscreen.wgsl"),
+    "\n",
+    include_str!("../shaders/post_volumetric_fog.wgsl"),
+);
 
 pub(crate) struct VolumetricFogPipelines {
     bgl: wgpu::BindGroupLayout,
@@ -18,49 +24,18 @@ impl VolumetricFogPipelines {
             label: Some("me-render-post-volumetric-fog"),
             source: wgpu::ShaderSource::Wgsl(POST_VOL_FOG_WGSL.into()),
         });
-        let tex_entry = |binding, sample_type| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type,
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
+        let float_tex = |b| tex_2d_entry(b, wgpu::TextureSampleType::Float { filterable: true }, false);
+        let depth_tex = |b| tex_2d_entry(b, wgpu::TextureSampleType::Depth, false);
         let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-vol-fog-bgl"),
             entries: &[
-                tex_entry(0, wgpu::TextureSampleType::Float { filterable: true }),
-                tex_entry(1, wgpu::TextureSampleType::Depth),
-                tex_entry(2, wgpu::TextureSampleType::Depth),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                    count: None,
-                },
-                tex_entry(4, wgpu::TextureSampleType::Float { filterable: true }),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 6,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                float_tex(0),
+                depth_tex(1),
+                depth_tex(2),
+                sampler_entry(3, wgpu::SamplerBindingType::Comparison),
+                float_tex(4),
+                storage_ro_entry(5, wgpu::ShaderStages::FRAGMENT),
+                uniform_entry(6, wgpu::ShaderStages::FRAGMENT),
             ],
         });
         let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -68,35 +43,10 @@ impl VolumetricFogPipelines {
             bind_group_layouts: &[Some(&bgl)],
             immediate_size: 0,
         });
-        let make_pipe = |label, entry| DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_full"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
         Self {
+            march_pipe: make_fullscreen_pipe(gpu, "me-render-vol-fog-march-pipe", &shader, &layout, "fs_vol_fog_march", wgpu::TextureFormat::Rgba16Float, None),
+            composite_pipe: make_fullscreen_pipe(gpu, "me-render-vol-fog-composite-pipe", &shader, &layout, "fs_vol_fog_composite", wgpu::TextureFormat::Rgba16Float, None),
             bgl,
-            march_pipe: make_pipe("me-render-vol-fog-march-pipe", "fs_vol_fog_march"),
-            composite_pipe: make_pipe("me-render-vol-fog-composite-pipe", "fs_vol_fog_composite"),
         }
     }
 }
@@ -121,7 +71,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for VolumetricFogPassNode {
         let depth_view = ctx.view(self.depth_id).expect("vol fog depth view");
         let shadow_view = ctx.view(self.shadow_id).expect("vol fog shadow view");
         let half_view = ctx.view(self.half_id).expect("vol fog half view");
-        let out_view = ctx.view(self.out_id).expect("vol fog output view");
+        let load = dont_care_color();
 
         let make_bg = |label, fog_tex| ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(label),
@@ -137,76 +87,12 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for VolumetricFogPassNode {
             ],
         });
 
-        // 1. Half-res raymarch pass. Bind hdr_view as dummy slot 4 (unread by fs_vol_fog_march).
         let march_bg = make_bg("me-render-vol-fog-march-bg", hdr_view);
-        // SAFETY: Fullscreen pass overwrites every pixel.
-        let load = wgpu::LoadOp::DontCare(unsafe { wgpu::LoadOpDontCare::enabled() });
-        let march_desc = wgpu::RenderPassDescriptor {
-            label: Some("vol_fog_march_half_pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: half_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
-        };
-        let march_info = ctx.data.is_some().then(|| {
-            let mut info = DebugPass::from_descriptor(&march_desc, Some(ctx.node), "vol_fog_half", "", None);
-            info.color_graph_id = Some(self.half_id);
-            info.color_full_write = true;
-            info
-        });
-        let mut mpass = begin_pass(ctx.encoder, ctx.data, march_desc, march_info.as_ref());
-        mpass.set_pipeline(&vf.march_pipe.raw);
-        mpass.set_bind_group(0, &march_bg, &[]);
-        encode_draw(
-            ctx.data,
-            &mut mpass,
-            DebugEventKind::Draw { vertices: (0, 3), instances: (0, 1) },
-            "post_fullscreen",
-            "vol_fog_march_half_pass",
-            Some(&vf.march_pipe),
-            &["hdr_color", "main_depth", "shadow_csm_depth", "shadow sampler", "hdr_color", "local_lights", "frame globals"],
-            None,
-        );
-        close_pass(mpass, march_info.as_ref());
-        finish_pass(ctx, march_info);
+        run_fullscreen_pass(ctx, "vol_fog_march_half_pass", "vol_fog_half", self.half_id, false, &vf.march_pipe, &march_bg, load, &["hdr_color", "main_depth", "shadow_csm_depth", "shadow sampler", "hdr_color", "local_lights", "frame globals"]);
         if ctx.is_stopped() { return; }
 
-        // 2. Full-res bilateral depth-aware upsample and composite.
         let comp_bg = make_bg("me-render-vol-fog-composite-bg", half_view);
-        let comp_desc = wgpu::RenderPassDescriptor {
-            label: Some("vol_fog_composite_pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: out_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
-        };
-        let comp_info = ctx.data.is_some().then(|| {
-            let mut info = DebugPass::from_descriptor(&comp_desc, Some(ctx.node), "vol_fog_hdr", "", None);
-            info.color_graph_id = Some(self.out_id);
-            info.color_full_write = true;
-            info
-        });
-        let mut cpass = begin_pass(ctx.encoder, ctx.data, comp_desc, comp_info.as_ref());
-        cpass.set_pipeline(&vf.composite_pipe.raw);
-        cpass.set_bind_group(0, &comp_bg, &[]);
-        encode_draw(
-            ctx.data,
-            &mut cpass,
-            DebugEventKind::Draw { vertices: (0, 3), instances: (0, 1) },
-            "post_fullscreen",
-            "vol_fog_composite_pass",
-            Some(&vf.composite_pipe),
-            &["hdr_color", "main_depth", "shadow_csm_depth", "shadow sampler", "vol_fog_half", "local_lights", "frame globals"],
-            None,
-        );
-        close_pass(cpass, comp_info.as_ref());
-        finish_pass(ctx, comp_info);
+        run_fullscreen_pass(ctx, "vol_fog_composite_pass", "vol_fog_hdr", self.out_id, false, &vf.composite_pipe, &comp_bg, load, &["hdr_color", "main_depth", "shadow_csm_depth", "shadow sampler", "vol_fog_half", "local_lights", "frame globals"]);
     }
 }
 

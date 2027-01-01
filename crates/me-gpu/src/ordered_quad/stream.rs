@@ -39,7 +39,14 @@ impl OrderedQuadBuffer {
     }
 
     fn instance_ranges(&self, range: Range<usize>) -> impl Iterator<Item = (&InstanceBuffer, Range<u32>)> {
-        assert!(range.start <= range.end && range.end <= self.len, "cached quad range out of bounds");
+        let (start, end) = if range.start > range.end || range.end > self.len {
+            tracing::warn!(start = range.start, end = range.end, len = self.len, "cached quad range out of bounds; clamping");
+            let s = range.start.min(self.len);
+            (s, range.end.min(self.len).max(s))
+        } else {
+            (range.start, range.end)
+        };
+        let range = start..end;
         self.buffers.iter().scan(0, move |offset, buffer| {
             let start = *offset;
             *offset += buffer.contributions.len();
@@ -102,9 +109,15 @@ impl OrderedQuadRenderer {
         if draws.peek().is_none() && frame.clear.is_none() { return OrderedQuadStats::default(); }
         for draw in frame.draws {
             if let Some((buffer, _)) = draw.cached() {
-                assert!(buffer.is_empty() || buffer.is_compatible(textures), "cached quads require upload for this texture table or normal format revision");
+                if !buffer.is_empty() && !buffer.is_compatible(textures) {
+                    tracing::warn!("cached quads require upload for this texture table or normal format revision; skipping stream");
+                    return OrderedQuadStats::default();
+                }
             } else if let OrderedQuadDraw::Particle(particle) = draw {
-                assert!(Arc::ptr_eq(particle.table, &textures.identity), "particle quads belong to a different texture table");
+                if !Arc::ptr_eq(particle.table, &textures.identity) {
+                    tracing::warn!("particle quads belong to a different texture table; skipping stream");
+                    return OrderedQuadStats::default();
+                }
             }
         }
         let (mut pass, label, mut observer) = begin_traced_quad_pass(encoder, frame.target, frame.clear, None, trace);
@@ -259,6 +272,13 @@ pub(super) struct InstanceBuffer {
     contributions: Vec<QuadContribution>,
 }
 
+#[derive(Default)]
+pub(super) struct StreamScratch {
+    instance_bytes: Vec<u8>,
+    runs: Vec<PageRun>,
+    contributions: Vec<QuadContribution>,
+}
+
 #[derive(Clone, Copy)]
 struct PageRun {
     albedo: Option<usize>,
@@ -297,13 +317,21 @@ impl InstanceBuffer {
     ) -> bool {
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         let mut runs = runs_in_range(&self.runs, range.clone()).iter().peekable();
+        let mut bound_color: Option<usize> = None;
+        let mut bound_normal: Option<Option<usize>> = None;
         while let Some(run) = runs.next() {
             let page = run.color();
             if !normals.directional { while runs.next_if(|next| next.color() == page).is_some() {} }
             let range = run.start.max(range.start)..runs.peek().map_or(range.end, |next| next.start);
             let normal = run.normal.filter(|_| normals.directional);
-            pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
-            normals.bind(gpu, textures, pass, normal);
+            if bound_color != Some(page) {
+                pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
+                bound_color = Some(page);
+            }
+            if bound_normal != Some(normal) {
+                normals.bind(gpu, textures, pass, normal);
+                bound_normal = Some(normal);
+            }
             let started = observer.as_ref().map(|_| crate::time::Instant::now());
             pass.draw(0..4, range.clone());
             stats.batches += 1;
@@ -342,41 +370,63 @@ pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTex
     normals: NormalPages<'_>, vertices: u32, mut source: impl Iterator<Item = (T, bool, Option<OrderedQuadDebugSource>)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
     observer: &mut Option<&mut dyn OrderedDrawObserver>,
 ) -> bool {
-    let chunk_limit = (gpu.device.limits().max_buffer_size as usize / std::mem::size_of::<T>()).min(u32::MAX as usize);
-    let mut instances = Vec::new();
-    let mut runs = Vec::new();
-    let mut contributions = Vec::new();
+    let elem_size = std::mem::size_of::<T>();
+    if elem_size == 0 { return false; }
+    let chunk_limit = (gpu.device.limits().max_buffer_size as usize / elem_size).min(u32::MAX as usize);
+    struct ScratchGuard<'a> {
+        pool: &'a std::sync::Mutex<DynamicQuadPool>,
+        scratch: StreamScratch,
+    }
+    impl Drop for ScratchGuard<'_> {
+        fn drop(&mut self) {
+            self.pool.lock().unwrap_or_else(|e| e.into_inner()).scratch = std::mem::take(&mut self.scratch);
+        }
+    }
+    let initial = std::mem::take(&mut upload_pool.lock().unwrap_or_else(|e| e.into_inner()).scratch);
+    let mut guard = ScratchGuard { pool: upload_pool, scratch: initial };
+    let StreamScratch { instance_bytes, runs, contributions } = &mut guard.scratch;
+    let mut bound_color: Option<usize> = None;
+    let mut bound_normal: Option<Option<usize>> = None;
     loop {
-        instances.clear();
+        instance_bytes.clear();
         runs.clear();
         contributions.clear();
+        let mut count = 0u32;
         for (mut instance, starts_quad, source) in source.by_ref().take(chunk_limit) {
             let material = material(&mut instance);
-            if observer.is_some() && (starts_quad || instances.is_empty()) {
-                contributions.push(QuadContribution { start: instances.len() as u32, starts_quad, kind: material.kind(), source, lightmap_slice: material.lightmap_slice() });
+            if observer.is_some() && (starts_quad || count == 0) {
+                contributions.push(QuadContribution { start: count, starts_quad, kind: material.kind(), source, lightmap_slice: material.lightmap_slice() });
             }
-            push_pages(&mut runs, material, textures, normals.directional, instances.len() as u32);
-            instances.push(instance);
+            push_pages(runs, material, textures, normals.directional, count);
+            instance_bytes.extend_from_slice(bytemuck::bytes_of(&instance));
+            count += 1;
             if observer.is_none() { stats.quads += usize::from(starts_quad); }
         }
-        if instances.is_empty() { break; }
-        let (buffer, byte_range) = upload_pool.lock().unwrap_or_else(|e| e.into_inner()).upload_instances(gpu, bytemuck::cast_slice(&instances));
+        if count == 0 { break; }
+        let (buffer, byte_range) = upload_pool.lock().unwrap_or_else(|e| e.into_inner()).upload_instances(gpu, instance_bytes);
         pass.set_vertex_buffer(0, buffer.slice(byte_range));
-        let mut contributions = contributions.iter().peekable();
+        let mut contribs = contributions.iter().peekable();
         for (i, &run) in runs.iter().enumerate() {
             let (page, start) = (run.color(), run.start);
-            let end = runs.get(i + 1).map_or(instances.len() as u32, |next| next.start);
-            pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
-            normals.bind(gpu, textures, pass, run.normal);
+            let end = runs.get(i + 1).map_or(count, |next| next.start);
+            let normal = run.normal.filter(|_| normals.directional);
+            if bound_color != Some(page) {
+                pass.set_bind_group(1, textures.page_bind_group(gpu, page), &[]);
+                bound_color = Some(page);
+            }
+            if bound_normal != Some(normal) {
+                normals.bind(gpu, textures, pass, normal);
+                bound_normal = Some(normal);
+            }
             let started = observer.as_ref().map(|_| crate::time::Instant::now());
             pass.draw(0..vertices, start..end);
             stats.batches += 1;
             if let Some(observer) = observer.as_deref_mut() {
                 let cpu_encode_us = started.unwrap().elapsed().as_secs_f64() * 1_000_000.0;
-                let mut info = OrderedDrawInfo { vertices: 0..vertices, instances: start..end, texture_page: page, normal_texture_page: run.normal, quads_by_kind: [0; 4],
+                let mut info = OrderedDrawInfo { vertices: 0..vertices, instances: start..end, texture_page: page, normal_texture_page: normal, quads_by_kind: [0; 4],
                     sources: Vec::new(), cpu_encode_us, stencil: None };
-                while let Some(contribution) = contributions.next_if(|quad| quad.start < end) {
-                    let stop = contributions.peek().map_or(end, |next| next.start.min(end));
+                while let Some(contribution) = contribs.next_if(|quad| quad.start < end) {
+                    let stop = contribs.peek().map_or(end, |next| next.start.min(end));
                     stats.quads += usize::from(contribution.starts_quad);
                     contribution.report(&mut info, stop);
                 }

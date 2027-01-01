@@ -3,11 +3,11 @@ use me_gpu::{wgpu, GpuDevice};
 use std::sync::Mutex;
 
 const MAX_SHADOW_BG_CACHE: usize = MAX_CSM_CASCADES + MAX_LOCAL_SHADOWS * LOCAL_SHADOW_FACES;
-const MAX_FORWARD_BG_CACHE: usize = 2;
-const MAX_SSAO_BG_CACHE: usize = 2;
-const MAX_POST_BG_CACHE: usize = 2;
-const MAX_BLOOM_MIP_BG_CACHE: usize = 10;
-const MAX_TONEMAP_BG_CACHE: usize = 2;
+const MAX_FORWARD_BG_CACHE: usize = 6;
+const MAX_SSAO_BG_CACHE: usize = 6;
+const MAX_POST_BG_CACHE: usize = 6;
+const MAX_BLOOM_MIP_BG_CACHE: usize = 12;
+const MAX_TONEMAP_BG_CACHE: usize = 6;
 
 #[derive(Clone, Copy)]
 pub(crate) enum PostTexCacheSlot {
@@ -16,6 +16,7 @@ pub(crate) enum PostTexCacheSlot {
     Resolve,
 }
 
+#[derive(PartialEq)]
 struct ShadowBgKey {
     vp_buf: wgpu::Buffer,
     objects_buf: wgpu::Buffer,
@@ -26,6 +27,7 @@ struct ShadowBgKey {
     morph_weights: wgpu::Buffer,
 }
 
+#[derive(PartialEq)]
 struct ForwardBgKey {
     globals_buf: wgpu::Buffer,
     objects_buf: wgpu::Buffer,
@@ -49,18 +51,21 @@ struct ForwardBgKey {
     lightmap_array: wgpu::TextureView,
 }
 
+#[derive(PartialEq)]
 struct SsaoBgKey {
     depth_view: wgpu::TextureView,
     ssao_sampler: wgpu::Sampler,
     globals_buf: wgpu::Buffer,
 }
 
+#[derive(PartialEq)]
 struct PostTexBgKey {
     src_view: wgpu::TextureView,
     linear_sampler: wgpu::Sampler,
     globals_buf: wgpu::Buffer,
 }
 
+#[derive(PartialEq)]
 struct BloomPrefilterBgKey {
     src_view: wgpu::TextureView,
     linear_sampler: wgpu::Sampler,
@@ -69,6 +74,7 @@ struct BloomPrefilterBgKey {
     env_sampler: wgpu::Sampler,
 }
 
+#[derive(PartialEq)]
 struct TonemapBgKey {
     hdr_view: wgpu::TextureView,
     linear_sampler: wgpu::Sampler,
@@ -79,29 +85,26 @@ struct TonemapBgKey {
     ssao_view: wgpu::TextureView,
 }
 
-fn lru_hit<K>(entries: &mut Vec<(K, wgpu::BindGroup)>, matches: impl Fn(&K) -> bool) -> Option<wgpu::BindGroup> {
-    let pos = entries.iter().position(|(key, _)| matches(key))?;
-    if pos + 1 != entries.len() {
-        let entry = entries.remove(pos);
-        entries.push(entry);
-    }
-    Some(entries.last().unwrap().1.clone())
-}
-
-fn lru_store<K>(
+/// Single-lock LRU bind group lookup/insert helper.
+fn lru_get_or_insert<K>(
     entries: &mut Vec<(K, wgpu::BindGroup)>,
     cap: usize,
     matches: impl Fn(&K) -> bool,
-    key: K,
-    bg: wgpu::BindGroup,
+    make_key: impl FnOnce() -> K,
+    build: impl FnOnce() -> wgpu::BindGroup,
 ) -> wgpu::BindGroup {
-    if let Some(hit) = lru_hit(entries, matches) {
-        return hit;
+    if let Some(pos) = entries.iter().position(|(k, _)| matches(k)) {
+        if pos + 1 != entries.len() {
+            let entry = entries.remove(pos);
+            entries.push(entry);
+        }
+        return entries.last().unwrap().1.clone();
     }
+    let bg = build();
     if entries.len() >= cap {
         entries.remove(0);
     }
-    entries.push((key, bg.clone()));
+    entries.push((make_key(), bg.clone()));
     bg
 }
 
@@ -154,41 +157,43 @@ impl PbrBindGroupCache {
         morph_weights: &wgpu::Buffer,
         label: &str,
     ) -> wgpu::BindGroup {
-        let matches = |k: &ShadowBgKey| {
-            &k.vp_buf == vp_buf
-                && &k.objects_buf == objects_buf
-                && &k.albedo == albedo
-                && &k.material_sampler == material_sampler
-                && &k.skin_palette == skin_palette
-                && &k.morph_deltas == morph_deltas
-                && &k.morph_weights == morph_weights
-        };
-        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().shadow, matches) {
-            return hit;
-        }
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(label),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: vp_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: objects_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(albedo) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(material_sampler) },
-                wgpu::BindGroupEntry { binding: 4, resource: skin_palette.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: morph_deltas.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: morph_weights.as_entire_binding() },
-            ],
-        });
-        let key = ShadowBgKey {
-            vp_buf: vp_buf.clone(),
-            objects_buf: objects_buf.clone(),
-            albedo: albedo.clone(),
-            material_sampler: material_sampler.clone(),
-            skin_palette: skin_palette.clone(),
-            morph_deltas: morph_deltas.clone(),
-            morph_weights: morph_weights.clone(),
-        };
-        lru_store(&mut cache.lock().unwrap().shadow, MAX_SHADOW_BG_CACHE, matches, key, bg)
+        lru_get_or_insert(
+            &mut cache.lock().unwrap().shadow,
+            MAX_SHADOW_BG_CACHE,
+            |k| {
+                &k.vp_buf == vp_buf
+                    && &k.objects_buf == objects_buf
+                    && &k.albedo == albedo
+                    && &k.material_sampler == material_sampler
+                    && &k.skin_palette == skin_palette
+                    && &k.morph_deltas == morph_deltas
+                    && &k.morph_weights == morph_weights
+            },
+            || ShadowBgKey {
+                vp_buf: vp_buf.clone(),
+                objects_buf: objects_buf.clone(),
+                albedo: albedo.clone(),
+                material_sampler: material_sampler.clone(),
+                skin_palette: skin_palette.clone(),
+                morph_deltas: morph_deltas.clone(),
+                morph_weights: morph_weights.clone(),
+            },
+            || {
+                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: vp_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: objects_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(albedo) },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(material_sampler) },
+                        wgpu::BindGroupEntry { binding: 4, resource: skin_palette.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 5, resource: morph_deltas.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 6, resource: morph_weights.as_entire_binding() },
+                    ],
+                })
+            },
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -217,80 +222,82 @@ impl PbrBindGroupCache {
         morph_weights: &wgpu::Buffer,
         lightmap_array: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
-        let matches = |k: &ForwardBgKey| {
-            &k.globals_buf == globals_buf
-                && &k.objects_buf == objects_buf
-                && &k.lights_buf == lights_buf
-                && &k.shadow_view == shadow_view
-                && &k.shadow_sampler == shadow_sampler
-                && &k.albedo == albedo
-                && &k.normal == normal
-                && &k.material_sampler == material_sampler
-                && &k.orm == orm
-                && &k.emissive == emissive
-                && &k.env_hdr == env_hdr
-                && &k.reflection_probe == reflection_probe
-                && &k.env_sampler == env_sampler
-                && &k.local_shadow_array_view == local_shadow_array_view
-                && &k.skin_palette == skin_palette
-                && &k.cluster_grid_buf == cluster_grid_buf
-                && &k.cluster_indices_buf == cluster_indices_buf
-                && &k.morph_deltas == morph_deltas
-                && &k.morph_weights == morph_weights
-                && &k.lightmap_array == lightmap_array
-        };
-        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().forward, matches) {
-            return hit;
-        }
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-pbr-bg"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: globals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: objects_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: lights_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(shadow_view) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(albedo) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(normal) },
-                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(material_sampler) },
-                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(orm) },
-                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(emissive) },
-                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(env_hdr) },
-                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(env_sampler) },
-                wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(local_shadow_array_view) },
-                wgpu::BindGroupEntry { binding: 13, resource: skin_palette.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(reflection_probe) },
-                wgpu::BindGroupEntry { binding: 15, resource: cluster_grid_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 16, resource: cluster_indices_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 17, resource: morph_deltas.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 18, resource: morph_weights.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::TextureView(lightmap_array) },
-            ],
-        });
-        let key = ForwardBgKey {
-            globals_buf: globals_buf.clone(),
-            objects_buf: objects_buf.clone(),
-            lights_buf: lights_buf.clone(),
-            shadow_view: shadow_view.clone(),
-            shadow_sampler: shadow_sampler.clone(),
-            albedo: albedo.clone(),
-            normal: normal.clone(),
-            material_sampler: material_sampler.clone(),
-            orm: orm.clone(),
-            emissive: emissive.clone(),
-            env_hdr: env_hdr.clone(),
-            reflection_probe: reflection_probe.clone(),
-            env_sampler: env_sampler.clone(),
-            local_shadow_array_view: local_shadow_array_view.clone(),
-            skin_palette: skin_palette.clone(),
-            cluster_grid_buf: cluster_grid_buf.clone(),
-            cluster_indices_buf: cluster_indices_buf.clone(),
-            morph_deltas: morph_deltas.clone(),
-            morph_weights: morph_weights.clone(),
-            lightmap_array: lightmap_array.clone(),
-        };
-        lru_store(&mut cache.lock().unwrap().forward, MAX_FORWARD_BG_CACHE, matches, key, bg)
+        lru_get_or_insert(
+            &mut cache.lock().unwrap().forward,
+            MAX_FORWARD_BG_CACHE,
+            |k| {
+                &k.globals_buf == globals_buf
+                    && &k.objects_buf == objects_buf
+                    && &k.lights_buf == lights_buf
+                    && &k.shadow_view == shadow_view
+                    && &k.shadow_sampler == shadow_sampler
+                    && &k.albedo == albedo
+                    && &k.normal == normal
+                    && &k.material_sampler == material_sampler
+                    && &k.orm == orm
+                    && &k.emissive == emissive
+                    && &k.env_hdr == env_hdr
+                    && &k.reflection_probe == reflection_probe
+                    && &k.env_sampler == env_sampler
+                    && &k.local_shadow_array_view == local_shadow_array_view
+                    && &k.skin_palette == skin_palette
+                    && &k.cluster_grid_buf == cluster_grid_buf
+                    && &k.cluster_indices_buf == cluster_indices_buf
+                    && &k.morph_deltas == morph_deltas
+                    && &k.morph_weights == morph_weights
+                    && &k.lightmap_array == lightmap_array
+            },
+            || ForwardBgKey {
+                globals_buf: globals_buf.clone(),
+                objects_buf: objects_buf.clone(),
+                lights_buf: lights_buf.clone(),
+                shadow_view: shadow_view.clone(),
+                shadow_sampler: shadow_sampler.clone(),
+                albedo: albedo.clone(),
+                normal: normal.clone(),
+                material_sampler: material_sampler.clone(),
+                orm: orm.clone(),
+                emissive: emissive.clone(),
+                env_hdr: env_hdr.clone(),
+                reflection_probe: reflection_probe.clone(),
+                env_sampler: env_sampler.clone(),
+                local_shadow_array_view: local_shadow_array_view.clone(),
+                skin_palette: skin_palette.clone(),
+                cluster_grid_buf: cluster_grid_buf.clone(),
+                cluster_indices_buf: cluster_indices_buf.clone(),
+                morph_deltas: morph_deltas.clone(),
+                morph_weights: morph_weights.clone(),
+                lightmap_array: lightmap_array.clone(),
+            },
+            || {
+                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("me-render-pbr-bg"),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: globals_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: objects_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 2, resource: lights_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(shadow_view) },
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
+                        wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(albedo) },
+                        wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(normal) },
+                        wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(material_sampler) },
+                        wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(orm) },
+                        wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(emissive) },
+                        wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(env_hdr) },
+                        wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(env_sampler) },
+                        wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(local_shadow_array_view) },
+                        wgpu::BindGroupEntry { binding: 13, resource: skin_palette.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(reflection_probe) },
+                        wgpu::BindGroupEntry { binding: 15, resource: cluster_grid_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 16, resource: cluster_indices_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 17, resource: morph_deltas.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 18, resource: morph_weights.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::TextureView(lightmap_array) },
+                    ],
+                })
+            },
+        )
     }
 
     pub(crate) fn ssao(
@@ -301,27 +308,27 @@ impl PbrBindGroupCache {
         ssao_sampler: &wgpu::Sampler,
         globals_buf: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
-        let matches = |k: &SsaoBgKey| {
-            &k.depth_view == depth_view && &k.ssao_sampler == ssao_sampler && &k.globals_buf == globals_buf
-        };
-        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().ssao, matches) {
-            return hit;
-        }
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-ssao-bg"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(ssao_sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
-            ],
-        });
-        let key = SsaoBgKey {
-            depth_view: depth_view.clone(),
-            ssao_sampler: ssao_sampler.clone(),
-            globals_buf: globals_buf.clone(),
-        };
-        lru_store(&mut cache.lock().unwrap().ssao, MAX_SSAO_BG_CACHE, matches, key, bg)
+        lru_get_or_insert(
+            &mut cache.lock().unwrap().ssao,
+            MAX_SSAO_BG_CACHE,
+            |k| &k.depth_view == depth_view && &k.ssao_sampler == ssao_sampler && &k.globals_buf == globals_buf,
+            || SsaoBgKey {
+                depth_view: depth_view.clone(),
+                ssao_sampler: ssao_sampler.clone(),
+                globals_buf: globals_buf.clone(),
+            },
+            || {
+                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("me-render-ssao-bg"),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth_view) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(ssao_sampler) },
+                        wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
+                    ],
+                })
+            },
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -335,29 +342,29 @@ impl PbrBindGroupCache {
         globals_buf: &wgpu::Buffer,
         label: &str,
     ) -> wgpu::BindGroup {
-        let matches = |k: &PostTexBgKey| {
-            &k.src_view == src_view && &k.linear_sampler == linear_sampler && &k.globals_buf == globals_buf
-        };
-        if let Some(hit) = lru_hit(cache.lock().unwrap().post_slot(slot).0, matches) {
-            return hit;
-        }
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(label),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(linear_sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
-            ],
-        });
-        let key = PostTexBgKey {
-            src_view: src_view.clone(),
-            linear_sampler: linear_sampler.clone(),
-            globals_buf: globals_buf.clone(),
-        };
         let mut guard = cache.lock().unwrap();
         let (entries, cap) = guard.post_slot(slot);
-        lru_store(entries, cap, matches, key, bg)
+        lru_get_or_insert(
+            entries,
+            cap,
+            |k| &k.src_view == src_view && &k.linear_sampler == linear_sampler && &k.globals_buf == globals_buf,
+            || PostTexBgKey {
+                src_view: src_view.clone(),
+                linear_sampler: linear_sampler.clone(),
+                globals_buf: globals_buf.clone(),
+            },
+            || {
+                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src_view) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+                        wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
+                    ],
+                })
+            },
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -371,35 +378,37 @@ impl PbrBindGroupCache {
         env_hdr_view: &wgpu::TextureView,
         env_sampler: &wgpu::Sampler,
     ) -> wgpu::BindGroup {
-        let matches = |k: &BloomPrefilterBgKey| {
-            &k.src_view == src_view
-                && &k.linear_sampler == linear_sampler
-                && &k.globals_buf == globals_buf
-                && &k.env_hdr_view == env_hdr_view
-                && &k.env_sampler == env_sampler
-        };
-        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().bloom_prefilter, matches) {
-            return hit;
-        }
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("bloom_prefilter"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(linear_sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(env_hdr_view) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(env_sampler) },
-            ],
-        });
-        let key = BloomPrefilterBgKey {
-            src_view: src_view.clone(),
-            linear_sampler: linear_sampler.clone(),
-            globals_buf: globals_buf.clone(),
-            env_hdr_view: env_hdr_view.clone(),
-            env_sampler: env_sampler.clone(),
-        };
-        lru_store(&mut cache.lock().unwrap().bloom_prefilter, MAX_POST_BG_CACHE, matches, key, bg)
+        lru_get_or_insert(
+            &mut cache.lock().unwrap().bloom_prefilter,
+            MAX_POST_BG_CACHE,
+            |k| {
+                &k.src_view == src_view
+                    && &k.linear_sampler == linear_sampler
+                    && &k.globals_buf == globals_buf
+                    && &k.env_hdr_view == env_hdr_view
+                    && &k.env_sampler == env_sampler
+            },
+            || BloomPrefilterBgKey {
+                src_view: src_view.clone(),
+                linear_sampler: linear_sampler.clone(),
+                globals_buf: globals_buf.clone(),
+                env_hdr_view: env_hdr_view.clone(),
+                env_sampler: env_sampler.clone(),
+            },
+            || {
+                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("bloom_prefilter"),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src_view) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+                        wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(env_hdr_view) },
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(env_sampler) },
+                    ],
+                })
+            },
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -415,41 +424,43 @@ impl PbrBindGroupCache {
         bloom_view: &wgpu::TextureView,
         ssao_view: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
-        let matches = |k: &TonemapBgKey| {
-            &k.hdr_view == hdr_view
-                && &k.linear_sampler == linear_sampler
-                && &k.globals_buf == globals_buf
-                && &k.env_hdr_view == env_hdr_view
-                && &k.env_sampler == env_sampler
-                && &k.bloom_view == bloom_view
-                && &k.ssao_view == ssao_view
-        };
-        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().tonemap, matches) {
-            return hit;
-        }
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-tm-bg"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(hdr_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(linear_sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(env_hdr_view) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(env_sampler) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(bloom_view) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(ssao_view) },
-            ],
-        });
-        let key = TonemapBgKey {
-            hdr_view: hdr_view.clone(),
-            linear_sampler: linear_sampler.clone(),
-            globals_buf: globals_buf.clone(),
-            env_hdr_view: env_hdr_view.clone(),
-            env_sampler: env_sampler.clone(),
-            bloom_view: bloom_view.clone(),
-            ssao_view: ssao_view.clone(),
-        };
-        lru_store(&mut cache.lock().unwrap().tonemap, MAX_TONEMAP_BG_CACHE, matches, key, bg)
+        lru_get_or_insert(
+            &mut cache.lock().unwrap().tonemap,
+            MAX_TONEMAP_BG_CACHE,
+            |k| {
+                &k.hdr_view == hdr_view
+                    && &k.linear_sampler == linear_sampler
+                    && &k.globals_buf == globals_buf
+                    && &k.env_hdr_view == env_hdr_view
+                    && &k.env_sampler == env_sampler
+                    && &k.bloom_view == bloom_view
+                    && &k.ssao_view == ssao_view
+            },
+            || TonemapBgKey {
+                hdr_view: hdr_view.clone(),
+                linear_sampler: linear_sampler.clone(),
+                globals_buf: globals_buf.clone(),
+                env_hdr_view: env_hdr_view.clone(),
+                env_sampler: env_sampler.clone(),
+                bloom_view: bloom_view.clone(),
+                ssao_view: ssao_view.clone(),
+            },
+            || {
+                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("me-render-tm-bg"),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(hdr_view) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+                        wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(env_hdr_view) },
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(env_sampler) },
+                        wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(bloom_view) },
+                        wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(ssao_view) },
+                    ],
+                })
+            },
+        )
     }
 
     pub(crate) fn depth_resolve(
@@ -458,18 +469,21 @@ impl PbrBindGroupCache {
         layout: &wgpu::BindGroupLayout,
         depth_ms_view: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
-        let matches = |k: &wgpu::TextureView| k == depth_ms_view;
-        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().depth_resolve, matches) {
-            return hit;
-        }
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-depth-resolve-bg"),
-            layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(depth_ms_view),
-            }],
-        });
-        lru_store(&mut cache.lock().unwrap().depth_resolve, MAX_POST_BG_CACHE, matches, depth_ms_view.clone(), bg)
+        lru_get_or_insert(
+            &mut cache.lock().unwrap().depth_resolve,
+            MAX_POST_BG_CACHE,
+            |k| k == depth_ms_view,
+            || depth_ms_view.clone(),
+            || {
+                gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("me-render-depth-resolve-bg"),
+                    layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(depth_ms_view),
+                    }],
+                })
+            },
+        )
     }
 }

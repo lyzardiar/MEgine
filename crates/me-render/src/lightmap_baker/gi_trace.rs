@@ -414,7 +414,7 @@ where
     T: Send,
     F: Fn(usize, &mut [T]) + Send + Sync,
 {
-    #[cfg(feature = "env-ibl")]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         let mut rows: Vec<(usize, &mut [T])> = data.chunks_mut(row_len).enumerate().collect();
         me_jobs::par_chunks_mut(&mut rows, 4, |chunk| {
@@ -423,7 +423,7 @@ where
             }
         });
     }
-    #[cfg(not(feature = "env-ibl"))]
+    #[cfg(target_arch = "wasm32")]
     {
         for (y, row) in data.chunks_mut(row_len).enumerate() {
             f(y, row);

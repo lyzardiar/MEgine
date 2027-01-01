@@ -245,10 +245,19 @@ fn build_mesh_charts(mesh_idx: usize, mesh: &SceneMeshRef<'_>) -> Result<Vec<Cha
         if tris.len() < 2 {
             continue;
         }
-        for i in 0..tris.len() {
-            for j in (i + 1)..tris.len() {
-                adjacency[tris[i]].push(tris[j]);
-                adjacency[tris[j]].push(tris[i]);
+        if tris.len() <= 8 {
+            for i in 0..tris.len() {
+                for j in (i + 1)..tris.len() {
+                    adjacency[tris[i]].push(tris[j]);
+                    adjacency[tris[j]].push(tris[i]);
+                }
+            }
+        } else {
+            // Avoid O(k^2) adjacency blowup on degenerate non-manifold pinch edges.
+            let hub = tris[0];
+            for &other in &tris[1..] {
+                adjacency[hub].push(other);
+                adjacency[other].push(hub);
             }
         }
     }
@@ -321,8 +330,10 @@ fn project_and_split_cluster(
         tangent = -tangent;
     }
 
-    let mut kept: Vec<ChartTri> = Vec::with_capacity(cluster.len());
+    let mut projected: Vec<(usize, [Vec2; 3], Vec2, Vec2)> = Vec::with_capacity(cluster.len());
     let mut rejected: Vec<usize> = Vec::new();
+    let mut grid_min = Vec2::splat(f32::INFINITY);
+    let mut grid_max = Vec2::splat(f32::NEG_INFINITY);
 
     for &t in cluster {
         let p = world_tris[t];
@@ -336,16 +347,76 @@ fn project_and_split_cluster(
             rejected.push(t);
             continue;
         }
-        // Check interior overlap against previously kept triangles in small/medium charts.
-        let overlaps = kept.len() <= 96
-            && kept.iter().any(|existing| triangles_overlap_2d(&existing.uv_local, &uv));
+        let bmin = uv[0].min(uv[1]).min(uv[2]);
+        let bmax = uv[0].max(uv[1]).max(uv[2]);
+        grid_min = grid_min.min(bmin);
+        grid_max = grid_max.max(bmax);
+        projected.push((t, uv, bmin, bmax));
+    }
+
+    // Fast 2D uniform grid spatial index so overlap checking stays O(1) avg for charts of any size.
+    let grid_n = ((projected.len() as f32).sqrt().ceil() as usize).clamp(4, 64);
+    let span = (grid_max - grid_min).max(Vec2::splat(1e-5));
+    let inv_cell = Vec2::splat(grid_n as f32) / span;
+    let max_cell = (grid_n - 1) as isize;
+    let cell_range = |bmin: Vec2, bmax: Vec2| -> (usize, usize, usize, usize) {
+        let pad = Vec2::splat(1e-5);
+        let x0 = (((bmin.x - pad.x - grid_min.x) * inv_cell.x).floor() as isize).clamp(0, max_cell) as usize;
+        let x1 = (((bmax.x + pad.x - grid_min.x) * inv_cell.x).floor() as isize).clamp(0, max_cell) as usize;
+        let y0 = (((bmin.y - pad.y - grid_min.y) * inv_cell.y).floor() as isize).clamp(0, max_cell) as usize;
+        let y1 = (((bmax.y + pad.y - grid_min.y) * inv_cell.y).floor() as isize).clamp(0, max_cell) as usize;
+        (x0, x1, y0, y1)
+    };
+    let mut cells: Vec<Vec<usize>> = vec![Vec::new(); grid_n * grid_n];
+    let mut overflow: Vec<usize> = Vec::new();
+    let mut stamp: Vec<u32> = Vec::with_capacity(projected.len());
+    let mut kept: Vec<ChartTri> = Vec::with_capacity(projected.len());
+    let mut epoch = 0u32;
+
+    for (t, uv, bmin, bmax) in projected {
+        epoch = epoch.wrapping_add(1).max(1);
+        let (x0, x1, y0, y1) = cell_range(bmin, bmax);
+        let mut overlaps = false;
+        'check: {
+            for &idx in &overflow {
+                if triangles_overlap_2d(&kept[idx].uv_local, &uv) {
+                    overlaps = true;
+                    break 'check;
+                }
+            }
+            for cy in y0..=y1 {
+                let row = cy * grid_n;
+                for cx in x0..=x1 {
+                    for &idx in &cells[row + cx] {
+                        if stamp[idx] == epoch {
+                            continue;
+                        }
+                        stamp[idx] = epoch;
+                        if triangles_overlap_2d(&kept[idx].uv_local, &uv) {
+                            overlaps = true;
+                            break 'check;
+                        }
+                    }
+                }
+            }
+        }
         if overlaps {
             rejected.push(t);
         } else {
-            kept.push(ChartTri {
-                src_tri: t,
-                uv_local: uv,
-            });
+            let kept_idx = kept.len();
+            kept.push(ChartTri { src_tri: t, uv_local: uv });
+            stamp.push(0);
+            let cell_count = (x1 - x0 + 1) * (y1 - y0 + 1);
+            if cell_count > 256 {
+                overflow.push(kept_idx);
+            } else {
+                for cy in y0..=y1 {
+                    let row = cy * grid_n;
+                    for cx in x0..=x1 {
+                        cells[row + cx].push(kept_idx);
+                    }
+                }
+            }
         }
     }
 
@@ -460,21 +531,30 @@ fn pack_all_meshes(
     texels_per_unit: f32,
     pad: u32,
 ) -> Result<Vec<Vec<PlacedChart>>, String> {
+    // Precompute mesh ordering once outside the 14-step binary search.
+    let mut mesh_order: Vec<usize> = (0..mesh_charts.len()).collect();
+    let mesh_areas: Vec<f32> = mesh_charts
+        .iter()
+        .map(|charts| charts.iter().map(|c| c.width.max(0.01) * c.height.max(0.01)).sum())
+        .collect();
+    mesh_order.sort_by(|&a, &b| mesh_areas[b].total_cmp(&mesh_areas[a]));
+
     // Prefer minimum 2-texel chart slots so texel-center insets always preserve positive area.
     for min_slot in [2u32, 1u32] {
         if let Some(placed) =
-            try_pack_with_scale(mesh_charts, res, max_slices, texels_per_unit, pad, min_slot)
+            try_pack_with_scale(mesh_charts, &mesh_order, res, max_slices, texels_per_unit, pad, min_slot)
         {
             return Ok(placed);
         }
         // Binary search uniform downscale factor in (0, 1].
-        if try_pack_with_scale(mesh_charts, res, max_slices, 0.0, pad, min_slot).is_some() {
+        if try_pack_with_scale(mesh_charts, &mesh_order, res, max_slices, 0.0, pad, min_slot).is_some() {
             let mut lo = 0.0_f32;
             let mut hi = 1.0_f32;
             for _ in 0..14 {
                 let mid = 0.5 * (lo + hi);
                 if try_pack_with_scale(
                     mesh_charts,
+                    &mesh_order,
                     res,
                     max_slices,
                     texels_per_unit * mid,
@@ -490,6 +570,7 @@ fn pack_all_meshes(
             }
             if let Some(placed) = try_pack_with_scale(
                 mesh_charts,
+                &mesh_order,
                 res,
                 max_slices,
                 texels_per_unit * lo,
@@ -507,39 +588,28 @@ fn pack_all_meshes(
 
 fn try_pack_with_scale(
     mesh_charts: &[Vec<Chart>],
+    mesh_order: &[usize],
     res: u32,
     max_slices: u32,
     scale: f32,
     pad: u32,
     min_slot: u32,
 ) -> Option<Vec<Vec<PlacedChart>>> {
-    let mut mesh_order: Vec<(usize, f32)> = mesh_charts
-        .iter()
-        .enumerate()
-        .map(|(i, charts)| {
-            let area: f32 = charts.iter().map(|c| c.width.max(0.01) * c.height.max(0.01)).sum();
-            (i, area)
-        })
-        .collect();
-    mesh_order.sort_by(|a, b| b.1.total_cmp(&a.1));
-
     let mut slices: Vec<SliceShelf> = Vec::with_capacity(max_slices as usize);
     let mut out: Vec<Vec<PlacedChart>> = vec![Vec::new(); mesh_charts.len()];
+    let mut chart_order: Vec<(usize, u32, u32)> = Vec::new();
 
-    for (mesh_idx, _) in mesh_order {
+    for &mesh_idx in mesh_order {
         let charts = &mesh_charts[mesh_idx];
         if charts.is_empty() {
             continue;
         }
-        let mut chart_order: Vec<(usize, u32, u32)> = charts
-            .iter()
-            .enumerate()
-            .map(|(ci, c)| {
-                let w = ((c.width * scale).ceil() as u32).max(min_slot);
-                let h = ((c.height * scale).ceil() as u32).max(min_slot);
-                (ci, w, h)
-            })
-            .collect();
+        chart_order.clear();
+        chart_order.extend(charts.iter().enumerate().map(|(ci, c)| {
+            let w = ((c.width * scale).ceil() as u32).max(min_slot);
+            let h = ((c.height * scale).ceil() as u32).max(min_slot);
+            (ci, w, h)
+        }));
         chart_order.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.cmp(&a.1)));
 
         let mut placed_mesh = None;

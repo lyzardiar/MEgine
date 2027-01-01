@@ -1,11 +1,16 @@
 //! Weighted Blended Order-Independent Transparency (WBOIT) render graph node.
 
 use super::*;
-use crate::passes::geometry::{FORWARD_BINDINGS, bind_mesh_streams};
+use super::fullscreen::{make_fullscreen_pipe, run_fullscreen_pass, tex_2d_entry};
+use super::geometry::{FORWARD_BINDINGS, bind_mesh_streams};
 use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPass, DebugPipeline, begin_pass, close_pass, encode_draw};
 use me_gpu::GpuDevice;
 
-const WBOIT_COMPOSITE_WGSL: &str = include_str!("../shaders/wboit_composite.wgsl");
+pub(crate) const WBOIT_COMPOSITE_WGSL: &str = concat!(
+    include_str!("../shaders/common_fullscreen.wgsl"),
+    "\n",
+    include_str!("../shaders/wboit_composite.wgsl"),
+);
 
 pub(crate) struct WboitPipelines {
     comp_bgl: wgpu::BindGroupLayout,
@@ -18,16 +23,7 @@ impl WboitPipelines {
             label: Some("me-render-wboit-composite"),
             source: wgpu::ShaderSource::Wgsl(WBOIT_COMPOSITE_WGSL.into()),
         });
-        let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
+        let tex_entry = |binding| tex_2d_entry(binding, wgpu::TextureSampleType::Float { filterable: false }, false);
         let comp_bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-render-wboit-comp-bgl"),
             entries: &[tex_entry(0), tex_entry(1)],
@@ -37,31 +33,7 @@ impl WboitPipelines {
             bind_group_layouts: &[Some(&comp_bgl)],
             immediate_size: 0,
         });
-        let comp_pipe = DebugPipeline::new(gpu, "me-render-wboit-comp-pipe", wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_full"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_wboit_composite"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let comp_pipe = make_fullscreen_pipe(gpu, "me-render-wboit-comp-pipe", &shader, &layout, "fs_wboit_composite", wgpu::TextureFormat::Rgba16Float, Some(wgpu::BlendState::ALPHA_BLENDING));
         Self { comp_bgl, comp_pipe }
     }
 }
@@ -93,7 +65,6 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for WboitPassNode {
         let depth_view = ctx.view(self.depth_id).expect("depth view");
         let accum_view = ctx.view(self.accum_id).expect("wboit accum view");
         let reveal_view = ctx.view(self.reveal_id).expect("wboit reveal view");
-        let hdr_view = ctx.view(self.hdr_id).expect("hdr view");
 
         let bg = crate::pbr_pipeline::PbrBindGroupCache::forward(
             &self.bind_group_cache,
@@ -207,36 +178,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for WboitPassNode {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(reveal_view) },
             ],
         });
-        let comp_desc = wgpu::RenderPassDescriptor {
-            label: Some("wboit_composite_pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: hdr_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-            })],
-            ..Default::default()
-        };
-        let comp_info = ctx.data.is_some().then(|| {
-            let mut info = DebugPass::from_descriptor(&comp_desc, Some(ctx.node), "hdr_color", "", None);
-            info.color_graph_id = Some(self.hdr_id);
-            info
-        });
-        let mut comp_pass = begin_pass(ctx.encoder, ctx.data, comp_desc, comp_info.as_ref());
-        comp_pass.set_pipeline(&wp.comp_pipe.raw);
-        comp_pass.set_bind_group(0, &comp_bg, &[]);
-        encode_draw(
-            ctx.data,
-            &mut comp_pass,
-            DebugEventKind::Draw { vertices: (0, 3), instances: (0, 1) },
-            "wboit_composite",
-            "wboit_composite_pass",
-            Some(&wp.comp_pipe),
-            &["wboit_accum", "wboit_reveal"],
-            None,
-        );
-        close_pass(comp_pass, comp_info.as_ref());
-        finish_pass(ctx, comp_info);
+        run_fullscreen_pass(ctx, "wboit_composite_pass", "hdr_color", self.hdr_id, false, &wp.comp_pipe, &comp_bg, wgpu::LoadOp::Load, &["wboit_accum", "wboit_reveal"]);
     }
 }
 

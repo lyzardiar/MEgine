@@ -64,71 +64,64 @@ pub(super) struct UrpGraph<'a, 'd> {
     pub(super) counters: Arc<crate::passes::GeometryCounters>,
 }
 
+const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const LOCAL_DEPTH_LABELS: [&str; MAX_LOCAL_SHADOWS] = [
+    "shadow_local_depth[0]", "shadow_local_depth[1]", "shadow_local_depth[2]", "shadow_local_depth[3]",
+    "shadow_local_depth[4]", "shadow_local_depth[5]", "shadow_local_depth[6]", "shadow_local_depth[7]",
+];
+
+fn tex_desc(width: u32, height: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> ResourceDesc {
+    ResourceDesc { width, height, format, usage, sample_count: 1 }
+}
+
+fn add_transient<'d>(
+    graph: &mut RenderGraph<Option<&'d mut dyn FrameDebug3d>>,
+    width: u32, height: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages, sample_count: u32, label: &'static str,
+) -> GraphResourceId {
+    let id = graph.create_transient(ResourceDesc { width, height, format, usage, sample_count });
+    graph.label_resource(id, label);
+    id
+}
+
+fn import_view<'a, 'd>(
+    graph: &mut RenderGraph<Option<&'d mut dyn FrameDebug3d>>,
+    ext: &mut HashMap<GraphResourceId, &'a wgpu::TextureView>,
+    view: &'a wgpu::TextureView,
+    label: &'static str,
+) -> GraphResourceId {
+    let tex = view.texture();
+    let id = graph.import_external(tex_desc(tex.width(), tex.height(), tex.format(), tex.usage()));
+    graph.label_resource(id, label);
+    ext.insert(id, view);
+    id
+}
+
 pub(super) fn build_urp_graph<'a, 'd>(
     params: UrpGraphParams<'a>,
     wrap_forward: impl FnOnce(ForwardPbrPassNode) -> Box<dyn me_gpu::RenderNode<Option<&'d mut dyn FrameDebug3d>>>,
 ) -> UrpGraph<'a, 'd> {
     let UrpGraphParams {
-        target_view,
-        external_depth,
-        size: [width, height],
-        internal_size: [iw, ih],
-        output_format,
-        pipelines,
-        bind_group_cache,
-        views,
-        mega,
-        skin_palette,
-        morph_deltas,
-        morph_weights,
-        packets,
-        surface_pipelines,
-        indirect,
-        hiz_indirect,
-        hiz_build,
-        #[cfg(feature = "vfx")]
-        particles,
-        reuse,
-        cascade_count,
-        dir_shadow_vps,
-        shadow_wind_params,
-        shadow_wind_extra,
-        shadow_size,
-        local_face_counts,
-        sun_layers,
-        shadow_layers,
-        bloom_mip_views,
-        ssao_full_resolution,
-        is_software,
-        ssao_active,
-        fog_active,
-        dof_active,
-        motion_blur_active,
-        ssr_active,
-        vol_fog_active,
-        taa_views,
-        decals,
-        waters,
-        wboit_active,
-        split_for_mid,
-        surface_time,
-        custom_before_opaque,
-        custom_after_opaque,
-        custom_before_transparent,
-        custom_after_transparent,
-        custom_before_post,
-        custom_after_post,
-        msaa_4x,
-        linear_capture,
-        clear,
-        debug_mode,
+        target_view, external_depth, size: [width, height], internal_size: [iw, ih], output_format,
+        pipelines, bind_group_cache, views, mega, skin_palette, morph_deltas, morph_weights, packets,
+        surface_pipelines, indirect, hiz_indirect, hiz_build,
+        #[cfg(feature = "vfx")] particles,
+        reuse, cascade_count, dir_shadow_vps, shadow_wind_params, shadow_wind_extra, shadow_size,
+        local_face_counts, sun_layers, shadow_layers, bloom_mip_views, ssao_full_resolution, is_software,
+        ssao_active, fog_active, dof_active, motion_blur_active, ssr_active, vol_fog_active, taa_views,
+        decals, waters, wboit_active, split_for_mid, surface_time,
+        custom_before_opaque, custom_after_opaque, custom_before_transparent, custom_after_transparent,
+        custom_before_post, custom_after_post, msaa_4x, linear_capture, clear, debug_mode,
     } = params;
+
     let mut graph = RenderGraph::with_context();
-    let tex_desc = |w, h, format, usage| ResourceDesc { width: w, height: h, format, usage, sample_count: 1 };
-    let half_w = (width / 2).max(16);
-    let half_h = (height / 2).max(16);
-    let int_half_w = (iw / 2).max(1);
-    let int_half_h = (ih / 2).max(1);
+    let mut ext = HashMap::with_capacity(4 + MAX_LOCAL_SHADOWS + 4);
+    let color_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
+    let depth_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    let copy_usage = wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING;
+    let receiver_fmt = super::super::super::passes::DECAL_RECEIVER_FORMAT;
+    let (half_w, half_h) = ((width / 2).max(16), (height / 2).max(16));
+    let (int_half_w, int_half_h) = ((iw / 2).max(1), (ih / 2).max(1));
     let (ao_w, ao_h) = if ssao_full_resolution && !is_software {
         (iw.max(16), ih.max(16))
     } else {
@@ -136,153 +129,89 @@ pub(super) fn build_urp_graph<'a, 'd>(
     };
 
     let shadow_id = graph.create_transient(shadow_attachment(shadow_size));
-    let depth_desc = tex_desc(
-        iw, ih, wgpu::TextureFormat::Depth32Float,
-        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-    );
+    graph.label_resource(shadow_id, "shadow_csm_depth");
+    let depth_desc = tex_desc(iw, ih, DEPTH_FORMAT, depth_usage);
     let depth_id = if external_depth.is_some() { graph.import_external(depth_desc) } else { graph.create_transient(depth_desc) };
-    let color_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
-    let hdr_id = graph.create_transient(tex_desc(
-        iw, ih, wgpu::TextureFormat::Rgba16Float,
-        color_usage,
-    ));
+    graph.label_resource(depth_id, "main_depth");
+    if let Some(dv) = external_depth { ext.insert(depth_id, dv); }
+
+    let hdr_id = add_transient(&mut graph, iw, ih, HDR_FORMAT, color_usage, 1, "hdr_color");
     let (hdr_ms_id, depth_ms_id) = if msaa_4x {
-        let hm = graph.create_transient(ResourceDesc {
-            width: iw, height: ih, format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT, sample_count: 4,
-        });
-        let dm = graph.create_transient(ResourceDesc {
-            width: iw, height: ih, format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, sample_count: 4,
-        });
-        graph.label_resource(hm, "hdr_color_msaa");
-        graph.label_resource(dm, "main_depth_msaa");
+        let hm = add_transient(&mut graph, iw, ih, HDR_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT, 4, "hdr_color_msaa");
+        let dm = add_transient(&mut graph, iw, ih, DEPTH_FORMAT, depth_usage, 4, "main_depth_msaa");
         (Some(hm), Some(dm))
     } else {
         (None, None)
     };
-    let ao_desc = || tex_desc(
-        ao_w, ao_h, wgpu::TextureFormat::Rgba16Float,
-        color_usage,
-    );
-    let ssao_raw_id = graph.create_transient(ao_desc());
-    let ssao_id = graph.create_transient(ao_desc());
+    let ssao_raw_id = add_transient(&mut graph, ao_w, ao_h, HDR_FORMAT, color_usage, 1, "ssao_raw");
+    let ssao_id = add_transient(&mut graph, ao_w, ao_h, HDR_FORMAT, color_usage, 1, "ssao_blurred");
+
     // Match fs_tonemap's intensity cutoff. An unused binding can alias HDR without a mip chain.
     let bloom_active = bloom_mip_views.is_some();
     let ssr_targets = ssr_active.then(|| {
-        let copy_id = graph.create_transient(tex_desc(iw, ih, wgpu::TextureFormat::Rgba16Float, wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING));
-        let trace_id = graph.create_transient(tex_desc(int_half_w, int_half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
-        let out_id = graph.create_transient(tex_desc(iw, ih, wgpu::TextureFormat::Rgba16Float, color_usage));
-        let resolved_rec = msaa_4x.then(|| {
-            let rid = graph.create_transient(tex_desc(iw, ih, super::super::super::passes::DECAL_RECEIVER_FORMAT, color_usage));
-            graph.label_resource(rid, "decal_receiver_resolved");
-            rid
-        });
-        graph.label_resource(copy_id, "ssr_opaque_copy");
-        graph.label_resource(trace_id, "ssr_trace_half");
-        graph.label_resource(out_id, "ssr_hdr");
+        let copy_id = add_transient(&mut graph, iw, ih, HDR_FORMAT, copy_usage, 1, "ssr_opaque_copy");
+        let trace_id = add_transient(&mut graph, int_half_w, int_half_h, HDR_FORMAT, color_usage, 1, "ssr_trace_half");
+        let out_id = add_transient(&mut graph, iw, ih, HDR_FORMAT, color_usage, 1, "ssr_hdr");
+        let resolved_rec = msaa_4x.then(|| add_transient(&mut graph, iw, ih, receiver_fmt, color_usage, 1, "decal_receiver_resolved"));
         (copy_id, trace_id, out_id, resolved_rec)
     });
     let mut mid_hdr_id = ssr_targets.map_or(hdr_id, |(_, _, out_id, _)| out_id);
+    let vol_fog_input_id = mid_hdr_id;
     let vol_fog_targets = vol_fog_active.then(|| {
-        let half_id = graph.create_transient(tex_desc(int_half_w, int_half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
-        let out_id = graph.create_transient(tex_desc(iw, ih, wgpu::TextureFormat::Rgba16Float, color_usage));
-        graph.label_resource(half_id, "vol_fog_half");
-        graph.label_resource(out_id, "vol_fog_hdr");
+        let half_id = add_transient(&mut graph, int_half_w, int_half_h, HDR_FORMAT, color_usage, 1, "vol_fog_half");
+        let out_id = add_transient(&mut graph, iw, ih, HDR_FORMAT, color_usage, 1, "vol_fog_hdr");
+        mid_hdr_id = out_id;
         (half_id, out_id)
     });
-    let vol_fog_input_id = mid_hdr_id;
-    if let Some((_, out_id)) = vol_fog_targets { mid_hdr_id = out_id; }
-    let (dof_targets, mut post_hdr_id) = if dof_active {
-        let coc_id = graph.create_transient(tex_desc(int_half_w, int_half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
-        let coc_dilated_id = graph.create_transient(tex_desc(int_half_w, int_half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
-        let gather_id = graph.create_transient(tex_desc(int_half_w, int_half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
-        let out_hdr_id = graph.create_transient(tex_desc(iw, ih, wgpu::TextureFormat::Rgba16Float, color_usage));
-        graph.label_resource(coc_id, "dof_coc_half");
-        graph.label_resource(coc_dilated_id, "dof_coc_dilated_half");
-        graph.label_resource(gather_id, "dof_gather_half");
-        graph.label_resource(out_hdr_id, "dof_color");
-        (Some((coc_id, coc_dilated_id, gather_id, out_hdr_id)), out_hdr_id)
-    } else {
-        (None, mid_hdr_id)
-    };
+    let mut post_hdr_id = mid_hdr_id;
+    let dof_targets = dof_active.then(|| {
+        let coc_id = add_transient(&mut graph, int_half_w, int_half_h, HDR_FORMAT, color_usage, 1, "dof_coc_half");
+        let coc_dilated_id = add_transient(&mut graph, int_half_w, int_half_h, HDR_FORMAT, color_usage, 1, "dof_coc_dilated_half");
+        let gather_id = add_transient(&mut graph, int_half_w, int_half_h, HDR_FORMAT, color_usage, 1, "dof_gather_half");
+        let out_hdr_id = add_transient(&mut graph, iw, ih, HDR_FORMAT, color_usage, 1, "dof_color");
+        post_hdr_id = out_hdr_id;
+        (coc_id, coc_dilated_id, gather_id, out_hdr_id)
+    });
     let mb_input_id = post_hdr_id;
-    let mb_out_id = if motion_blur_active {
-        let id = graph.create_transient(tex_desc(iw, ih, wgpu::TextureFormat::Rgba16Float, color_usage));
-        graph.label_resource(id, "motion_blur_color");
+    let mb_out_id = motion_blur_active.then(|| {
+        let id = add_transient(&mut graph, iw, ih, HDR_FORMAT, color_usage, 1, "motion_blur_color");
         post_hdr_id = id;
-        Some(id)
-    } else {
-        None
-    };
+        id
+    });
     let taa_input_id = post_hdr_id;
-    let mut ext = HashMap::with_capacity(4 + MAX_LOCAL_SHADOWS + 4);
     let taa_ids = taa_views.map(|(prev_view, curr_view)| {
-        let import_taa = |graph: &mut RenderGraph<_>, view: &wgpu::TextureView, label| {
-            let tex = view.texture();
-            let id = graph.import_external(tex_desc(tex.width(), tex.height(), tex.format(), tex.usage()));
-            graph.label_resource(id, label);
-            id
-        };
-        let prev_id = import_taa(&mut graph, prev_view, "taa_history_prev");
-        let curr_id = import_taa(&mut graph, curr_view, "taa_history_out");
-        ext.insert(prev_id, prev_view);
-        ext.insert(curr_id, curr_view);
+        let prev_id = import_view(&mut graph, &mut ext, prev_view, "taa_history_prev");
+        let curr_id = import_view(&mut graph, &mut ext, curr_view, "taa_history_out");
         post_hdr_id = curr_id;
         (prev_id, curr_id)
     });
-    let bloom_id = if !bloom_active { post_hdr_id } else {
-        let id = graph.create_transient(tex_desc(half_w, half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
-        graph.label_resource(id, "bloom_mip0");
-        id
+    let bloom_id = if bloom_active {
+        add_transient(&mut graph, half_w, half_h, HDR_FORMAT, color_usage, 1, "bloom_mip0")
+    } else {
+        post_hdr_id
     };
     let out_id = graph.import_external(tex_desc(width, height, output_format, target_view.texture().usage()));
-    let ldr_id = if linear_capture { out_id } else { graph.create_transient(tex_desc(
-        width, height, wgpu::TextureFormat::Rgba16Float,
-        color_usage,
-    )) };
-    for (id, label) in [
-        (shadow_id, "shadow_csm_depth"), (depth_id, "main_depth"), (hdr_id, "hdr_color"),
-        (ssao_raw_id, "ssao_raw"), (ssao_id, "ssao_blurred"),
-        (ldr_id, "tonemapped_color"), (out_id, "viewport_color"),
-    ] {
-        graph.label_resource(id, label);
-    }
+    let ldr_id = if linear_capture {
+        out_id
+    } else {
+        add_transient(&mut graph, width, height, HDR_FORMAT, color_usage, 1, "tonemapped_color")
+    };
+    graph.label_resource(out_id, "viewport_color");
     ext.insert(out_id, target_view);
-    if let Some(dv) = external_depth {
-        ext.insert(depth_id, dv);
-    }
+
     let mut shadow_access = vec![PassAccess::Write(shadow_id)];
     let mut forward_access = vec![PassAccess::Read(shadow_id), PassAccess::Write(depth_id), PassAccess::Write(hdr_id)];
     if let (Some(hm), Some(dm)) = (hdr_ms_id, depth_ms_id) {
-        forward_access.push(PassAccess::Write(hm));
-        forward_access.push(PassAccess::Write(dm));
+        forward_access.extend([PassAccess::Write(hm), PassAccess::Write(dm)]);
     }
     let receiver_layers_id = (decals.is_some() || ssr_active).then(|| {
-        let id = graph.create_transient(ResourceDesc {
-            width: iw, height: ih, format: super::super::super::passes::DECAL_RECEIVER_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            sample_count: if msaa_4x { 4 } else { 1 },
-        });
-        graph.label_resource(id, "decal_receiver_layers");
+        let id = add_transient(&mut graph, iw, ih, receiver_fmt, depth_usage, if msaa_4x { 4 } else { 1 }, "decal_receiver_layers");
         forward_access.push(PassAccess::Write(id));
         id
     });
-    let mut import_view = |view: &wgpu::TextureView, label| {
-        let tex = view.texture();
-        let id = graph.import_external(tex_desc(tex.width(), tex.height(), tex.format(), tex.usage()));
-        graph.label_resource(id, label);
-        id
-    };
-    const LOCAL_DEPTH_LABELS: [&str; MAX_LOCAL_SHADOWS] = [
-        "shadow_local_depth[0]", "shadow_local_depth[1]", "shadow_local_depth[2]", "shadow_local_depth[3]",
-        "shadow_local_depth[4]", "shadow_local_depth[5]", "shadow_local_depth[6]", "shadow_local_depth[7]",
-    ];
     let local_shadow_ids = std::array::from_fn(|slot| {
         if local_face_counts[slot] == 0 { return None; }
-        let view = &pipelines.local_shadow_layer_views[slot];
-        let id = import_view(view, LOCAL_DEPTH_LABELS[slot]);
-        ext.insert(id, view);
+        let id = import_view(&mut graph, &mut ext, &pipelines.local_shadow_layer_views[slot], LOCAL_DEPTH_LABELS[slot]);
         let retained = reuse.local_faces[slot].count_ones() as usize;
         if retained < local_face_counts[slot] {
             if retained != 0 { shadow_access.push(PassAccess::Read(id)); }
@@ -293,12 +222,10 @@ pub(super) fn build_urp_graph<'a, 'd>(
     });
     // Keep the bound count texture separate from effects that filter or re-expose it.
     let bloom = bloom_mip_views.map(|views| {
+        const NAMES: [&str; 4] = ["bloom_mip1", "bloom_mip2", "bloom_mip3", "bloom_mip4"];
         let mut access = vec![PassAccess::Read(post_hdr_id), PassAccess::Write(bloom_id)];
-        let names = ["bloom_mip1", "bloom_mip2", "bloom_mip3", "bloom_mip4"];
         let ids = std::array::from_fn(|index| {
-            let view = &views[index];
-            let id = import_view(view, names[index]);
-            ext.insert(id, view);
+            let id = import_view(&mut graph, &mut ext, &views[index], NAMES[index]);
             access.push(PassAccess::Write(id));
             id
         });
@@ -308,65 +235,31 @@ pub(super) fn build_urp_graph<'a, 'd>(
     let counters = Arc::new(crate::passes::GeometryCounters::default());
     graph.add_pass(
         Box::new(ShadowPassNode {
-            counters: Arc::clone(&counters),
-            indirect: indirect.clone(),
-            pipelines: Arc::clone(pipelines),
-            bind_group_cache: Arc::clone(bind_group_cache),
-            views: views.clone(),
-            mega: Arc::clone(mega),
-            skin_palette: skin_palette.clone(),
-            morph_deltas: morph_deltas.clone(),
-            morph_weights: morph_weights.clone(),
-            draws: Arc::clone(packets),
-            shadow_id,
-            reuse,
-            cascade_count,
-            dir_shadow_vps,
-            shadow_wind_params,
-            shadow_wind_extra,
-            shadow_size,
-            local_shadow_ids,
-            local_face_counts,
-            sun_layers,
-            shadow_layers,
+            counters: Arc::clone(&counters), indirect: indirect.clone(),
+            pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache),
+            views: views.clone(), mega: Arc::clone(mega),
+            skin_palette: skin_palette.clone(), morph_deltas: morph_deltas.clone(), morph_weights: morph_weights.clone(),
+            draws: Arc::clone(packets), shadow_id, reuse, cascade_count, dir_shadow_vps,
+            shadow_wind_params, shadow_wind_extra, shadow_size, local_shadow_ids, local_face_counts, sun_layers, shadow_layers,
         }),
         &shadow_access,
     );
-    let (forward_surface, transparent_surface) = if split_for_mid {
-        (surface_pipelines.clone(), surface_pipelines)
-    } else {
-        (surface_pipelines, Vec::new())
-    };
+    let (forward_surface, transparent_surface) = if split_for_mid { (surface_pipelines.clone(), surface_pipelines) } else { (surface_pipelines, Vec::new()) };
     #[cfg(feature = "vfx")]
     let (forward_particles, transparent_particles) = if split_for_mid { (None, particles) } else { (particles, None) };
     let load_hdr_color = !custom_before_opaque.is_empty();
     push_custom_pass(&mut graph, "custom_before_opaque", custom_before_opaque, &pipelines.globals_buf, hdr_id, None, Some(clear), [iw, ih], surface_time);
     graph.add_pass(
         wrap_forward(ForwardPbrPassNode {
-            indirect,
-            hiz_indirect,
-            surface_pipelines: forward_surface,
-            pipelines: Arc::clone(pipelines),
-            bind_group_cache: Arc::clone(bind_group_cache),
-            views: views.clone(),
-            mega: Arc::clone(mega),
-            skin_palette: skin_palette.clone(),
-            morph_deltas: morph_deltas.clone(),
-            morph_weights: morph_weights.clone(),
+            indirect, hiz_indirect, surface_pipelines: forward_surface,
+            pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache),
+            views: views.clone(), mega: Arc::clone(mega),
+            skin_palette: skin_palette.clone(), morph_deltas: morph_deltas.clone(), morph_weights: morph_weights.clone(),
             draws: Arc::clone(packets),
             #[cfg(feature = "vfx")]
             particles: forward_particles,
-            shadow_id,
-            depth_id,
-            hdr_id,
-            hdr_ms_id,
-            depth_ms_id,
-            clear,
-            load_hdr_color,
-            debug_mode,
-            receiver_layers_id,
-            split_transparent: split_for_mid,
-            counters: Arc::clone(&counters),
+            shadow_id, depth_id, hdr_id, hdr_ms_id, depth_ms_id, clear, load_hdr_color, debug_mode,
+            receiver_layers_id, split_transparent: split_for_mid, counters: Arc::clone(&counters),
         }),
         &forward_access,
     );
@@ -377,13 +270,8 @@ pub(super) fn build_urp_graph<'a, 'd>(
         if let Some(id) = hdr_ms_id { decal_access.push(PassAccess::Write(id)); }
         graph.add_pass(
             Box::new(DecalPassNode {
-                pipelines: Arc::clone(pipelines),
-                views: views.clone(),
-                decals,
-                depth_id: decal_depth_id,
-                receiver_layers_id,
-                hdr_ms_id,
-                hdr_id,
+                pipelines: Arc::clone(pipelines), views: views.clone(), decals,
+                depth_id: decal_depth_id, receiver_layers_id, hdr_ms_id, hdr_id,
             }),
             &decal_access,
         );
@@ -391,43 +279,25 @@ pub(super) fn build_urp_graph<'a, 'd>(
     let scene_hdr_id = ssr_targets.map_or(hdr_id, |(_, _, out_id, _)| out_id);
     if let (Some((copy_id, trace_id, out_id, resolved_rec)), Some(receiver_id)) = (ssr_targets, receiver_layers_id) {
         let mut ssr_access = vec![
-            PassAccess::Read(hdr_id),
-            PassAccess::Read(depth_id),
-            PassAccess::Read(receiver_id),
-            PassAccess::Write(copy_id),
-            PassAccess::Write(trace_id),
-            PassAccess::Write(out_id),
+            PassAccess::Read(hdr_id), PassAccess::Read(depth_id), PassAccess::Read(receiver_id),
+            PassAccess::Write(copy_id), PassAccess::Write(trace_id), PassAccess::Write(out_id),
         ];
         if let Some(rid) = resolved_rec { ssr_access.push(PassAccess::Write(rid)); }
         graph.add_pass(
             Box::new(SsrPassNode {
-                pipelines: Arc::clone(pipelines),
-                hdr_id,
-                depth_id,
-                receiver_id,
-                receiver_resolved_id: resolved_rec,
-                opaque_copy_id: copy_id,
-                trace_half_id: trace_id,
-                out_id,
+                pipelines: Arc::clone(pipelines), hdr_id, depth_id, receiver_id,
+                receiver_resolved_id: resolved_rec, opaque_copy_id: copy_id, trace_half_id: trace_id, out_id,
                 internal_size: [iw, ih],
             }),
             &ssr_access,
         );
     }
     if let Some(waters) = waters {
-        let water_copy_id = graph.create_transient(tex_desc(
-            iw, ih, wgpu::TextureFormat::Rgba16Float,
-            wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
-        ));
-        graph.label_resource(water_copy_id, "water_opaque_copy");
+        let water_copy_id = add_transient(&mut graph, iw, ih, HDR_FORMAT, copy_usage, 1, "water_opaque_copy");
         graph.add_pass(
             Box::new(WaterPassNode {
-                pipelines: Arc::clone(pipelines),
-                env_hdr_view: views.env_hdr.clone(),
-                waters,
-                depth_id,
-                hdr_id: scene_hdr_id,
-                water_copy_id,
+                pipelines: Arc::clone(pipelines), env_hdr_view: views.env_hdr.clone(),
+                waters, depth_id, hdr_id: scene_hdr_id, water_copy_id,
             }),
             &[PassAccess::Read(depth_id), PassAccess::Write(water_copy_id), PassAccess::Write(scene_hdr_id)],
         );
@@ -435,54 +305,34 @@ pub(super) fn build_urp_graph<'a, 'd>(
     push_custom_pass(&mut graph, "custom_after_opaque", custom_after_opaque, &pipelines.globals_buf, scene_hdr_id, Some(depth_id), None, [iw, ih], surface_time);
     push_custom_pass(&mut graph, "custom_before_transparent", custom_before_transparent, &pipelines.globals_buf, scene_hdr_id, Some(depth_id), None, [iw, ih], surface_time);
     if wboit_active {
-        let wboit_accum_id = graph.create_transient(tex_desc(iw, ih, wgpu::TextureFormat::Rgba16Float, color_usage));
-        let wboit_reveal_id = graph.create_transient(tex_desc(iw, ih, wgpu::TextureFormat::R8Unorm, color_usage));
-        graph.label_resource(wboit_accum_id, "wboit_accum");
-        graph.label_resource(wboit_reveal_id, "wboit_reveal");
+        let wboit_accum_id = add_transient(&mut graph, iw, ih, HDR_FORMAT, color_usage, 1, "wboit_accum");
+        let wboit_reveal_id = add_transient(&mut graph, iw, ih, wgpu::TextureFormat::R8Unorm, color_usage, 1, "wboit_reveal");
         let mut wboit_access = vec![PassAccess::Read(shadow_id), PassAccess::Read(depth_id), PassAccess::Write(wboit_accum_id), PassAccess::Write(wboit_reveal_id), PassAccess::Write(scene_hdr_id)];
-        for id in local_shadow_ids.iter().flatten() { wboit_access.push(PassAccess::Read(*id)); }
+        wboit_access.extend(local_shadow_ids.iter().flatten().copied().map(PassAccess::Read));
         graph.add_pass(
             Box::new(WboitPassNode {
-                pipelines: Arc::clone(pipelines),
-                bind_group_cache: Arc::clone(bind_group_cache),
-                views: views.clone(),
-                mega: Arc::clone(mega),
-                skin_palette: skin_palette.clone(),
-                morph_deltas: morph_deltas.clone(),
-                morph_weights: morph_weights.clone(),
-                draws: Arc::clone(packets),
-                shadow_id,
-                depth_id,
-                accum_id: wboit_accum_id,
-                reveal_id: wboit_reveal_id,
-                hdr_id: scene_hdr_id,
-                counters: Arc::clone(&counters),
+                pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache),
+                views: views.clone(), mega: Arc::clone(mega),
+                skin_palette: skin_palette.clone(), morph_deltas: morph_deltas.clone(), morph_weights: morph_weights.clone(),
+                draws: Arc::clone(packets), shadow_id, depth_id,
+                accum_id: wboit_accum_id, reveal_id: wboit_reveal_id, hdr_id: scene_hdr_id, counters: Arc::clone(&counters),
             }),
             &wboit_access,
         );
     }
     if split_for_mid {
         let mut transparent_access = vec![PassAccess::Read(shadow_id), PassAccess::Read(depth_id), PassAccess::Write(scene_hdr_id)];
-        for id in local_shadow_ids.iter().flatten() { transparent_access.push(PassAccess::Read(*id)); }
+        transparent_access.extend(local_shadow_ids.iter().flatten().copied().map(PassAccess::Read));
         graph.add_pass(
             Box::new(ForwardTransparentPassNode {
-                pipelines: Arc::clone(pipelines),
-                surface_pipelines: transparent_surface,
-                bind_group_cache: Arc::clone(bind_group_cache),
-                views: views.clone(),
-                mega: Arc::clone(mega),
-                skin_palette: skin_palette.clone(),
-                morph_deltas: morph_deltas.clone(),
-                morph_weights: morph_weights.clone(),
+                pipelines: Arc::clone(pipelines), surface_pipelines: transparent_surface,
+                bind_group_cache: Arc::clone(bind_group_cache), views: views.clone(), mega: Arc::clone(mega),
+                skin_palette: skin_palette.clone(), morph_deltas: morph_deltas.clone(), morph_weights: morph_weights.clone(),
                 draws: Arc::clone(packets),
                 #[cfg(feature = "vfx")]
                 particles: transparent_particles,
-                shadow_id,
-                depth_id,
-                hdr_id: scene_hdr_id,
-                debug_mode,
-                skip_standard_transparents: wboit_active,
-                counters: Arc::clone(&counters),
+                shadow_id, depth_id, hdr_id: scene_hdr_id, debug_mode,
+                skip_standard_transparents: wboit_active, counters: Arc::clone(&counters),
             }),
             &transparent_access,
         );
@@ -492,85 +342,56 @@ pub(super) fn build_urp_graph<'a, 'd>(
     if let Some((half_id, out_id)) = vol_fog_targets {
         graph.add_pass(
             Box::new(VolumetricFogPassNode {
-                pipelines: Arc::clone(pipelines),
-                hdr_id: vol_fog_input_id,
-                depth_id,
-                shadow_id,
-                half_id,
-                out_id,
+                pipelines: Arc::clone(pipelines), hdr_id: vol_fog_input_id, depth_id, shadow_id, half_id, out_id,
             }),
             &[PassAccess::Read(vol_fog_input_id), PassAccess::Read(depth_id), PassAccess::Read(shadow_id), PassAccess::Write(half_id), PassAccess::Write(out_id)],
         );
     }
     graph.add_pass(
         Box::new(SsaoPassNode {
-            pipelines: Arc::clone(pipelines),
-            bind_group_cache: Arc::clone(bind_group_cache),
-            depth_id,
-            ssao_raw_id,
-            coverage_only: false,
+            pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache),
+            depth_id, ssao_raw_id, coverage_only: false,
         }),
         &[PassAccess::Read(depth_id), PassAccess::Write(ssao_raw_id)],
     );
     graph.add_pass(
         Box::new(SsaoBlurPassNode {
-            pipelines: Arc::clone(pipelines),
-            bind_group_cache: Arc::clone(bind_group_cache),
-            ssao_raw_id,
-            ssao_id,
+            pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache),
+            ssao_raw_id, ssao_id,
         }),
         &[PassAccess::Read(ssao_raw_id), PassAccess::Write(ssao_id)],
     );
     if let Some((coc_id, coc_dilated_id, gather_id, out_hdr_id)) = dof_targets {
         graph.add_pass(
             Box::new(DofPassNode {
-                pipelines: Arc::clone(pipelines),
-                hdr_id: mid_hdr_id,
-                depth_id,
-                coc_id,
-                coc_dilated_id,
-                gather_id,
-                out_id: out_hdr_id,
+                pipelines: Arc::clone(pipelines), hdr_id: mid_hdr_id, depth_id,
+                coc_id, coc_dilated_id, gather_id, out_id: out_hdr_id,
             }),
             &[PassAccess::Read(mid_hdr_id), PassAccess::Read(depth_id), PassAccess::Write(coc_id), PassAccess::Write(coc_dilated_id), PassAccess::Write(gather_id), PassAccess::Write(out_hdr_id)],
         );
     }
     if let Some(out_id) = mb_out_id {
         graph.add_pass(
-            Box::new(MotionBlurPassNode {
-                pipelines: Arc::clone(pipelines),
-                hdr_id: mb_input_id,
-                depth_id,
-                out_id,
-            }),
+            Box::new(MotionBlurPassNode { pipelines: Arc::clone(pipelines), hdr_id: mb_input_id, depth_id, out_id }),
             &[PassAccess::Read(mb_input_id), PassAccess::Read(depth_id), PassAccess::Write(out_id)],
         );
     }
     if let Some((prev_history_id, out_id)) = taa_ids {
         graph.add_pass(
-            Box::new(TaaPassNode {
-                pipelines: Arc::clone(pipelines),
-                hdr_id: taa_input_id,
-                depth_id,
-                prev_history_id,
-                out_id,
-            }),
+            Box::new(TaaPassNode { pipelines: Arc::clone(pipelines), hdr_id: taa_input_id, depth_id, prev_history_id, out_id }),
             &[PassAccess::Read(taa_input_id), PassAccess::Read(depth_id), PassAccess::Read(prev_history_id), PassAccess::Write(out_id)],
         );
     }
     if let Some((mip_ids, access)) = bloom {
         graph.add_pass(
             Box::new(BloomPyramidPassNode {
-                pipelines: Arc::clone(pipelines),
-                bind_group_cache: Arc::clone(bind_group_cache),
-                env_hdr_view: views.env_hdr.clone(),
-                hdr_id: post_hdr_id,
-                bloom_out_id: bloom_id,
-                mip_ids,
+                pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache),
+                env_hdr_view: views.env_hdr.clone(), hdr_id: post_hdr_id, bloom_out_id: bloom_id, mip_ids,
             }),
             &access,
         );
     }
+
     // Atmosphere fog still needs depth coverage when occlusion is disabled.
     // Keeping both SSAO producers disconnected lets the graph cull them.
     const fn tonemap_inputs(ao: &'static str) -> [[&'static str; 7]; 2] {
@@ -585,15 +406,11 @@ pub(super) fn build_urp_graph<'a, 'd>(
     let (ssao_input, bindings) = if ssao_active {
         (ssao_id, &AO)
     } else if fog_active {
-        let coverage = graph.create_transient(ao_desc());
-        graph.label_resource(coverage, "depth_coverage");
+        let coverage = add_transient(&mut graph, ao_w, ao_h, HDR_FORMAT, color_usage, 1, "depth_coverage");
         graph.add_pass(
             Box::new(SsaoPassNode {
-                pipelines: Arc::clone(pipelines),
-                bind_group_cache: Arc::clone(bind_group_cache),
-                depth_id,
-                ssao_raw_id: coverage,
-                coverage_only: true,
+                pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache),
+                depth_id, ssao_raw_id: coverage, coverage_only: true,
             }),
             &[PassAccess::Read(depth_id), PassAccess::Write(coverage)],
         );
@@ -608,41 +425,27 @@ pub(super) fn build_urp_graph<'a, 'd>(
     tonemap_access.push(PassAccess::Write(ldr_id));
     graph.add_pass(
         Box::new(ToneMapPassNode {
-            pipelines: Arc::clone(pipelines),
-            bind_group_cache: Arc::clone(bind_group_cache),
-            env_hdr_view: views.env_hdr,
-            hdr_id: post_hdr_id,
-            bloom_id,
-            ssao_input,
-            texture_bindings: &bindings[usize::from(bloom_active)],
-            out_id: ldr_id,
+            pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache),
+            env_hdr_view: views.env_hdr, hdr_id: post_hdr_id, bloom_id, ssao_input,
+            texture_bindings: &bindings[usize::from(bloom_active)], out_id: ldr_id,
         }),
         &tonemap_access,
     );
     if !linear_capture {
         graph.add_pass(
             Box::new(PostResolvePassNode {
-                pipelines: Arc::clone(pipelines),
-                bind_group_cache: Arc::clone(bind_group_cache),
-                ldr_id,
-                out_id,
-                output_format,
+                pipelines: Arc::clone(pipelines), bind_group_cache: Arc::clone(bind_group_cache),
+                ldr_id, out_id, output_format,
             }),
             &[PassAccess::Read(ldr_id), PassAccess::Write(out_id)],
         );
     }
     if let Some((mut node, mip0_view)) = hiz_build {
-        let tex = mip0_view.texture();
-        let hiz_id = graph.import_external(tex_desc(tex.width(), tex.height(), tex.format(), tex.usage()));
-        graph.label_resource(hiz_id, "hiz_pyramid");
-        ext.insert(hiz_id, mip0_view);
+        let hiz_id = import_view(&mut graph, &mut ext, mip0_view, "hiz_pyramid");
         // The Hi-Z pass needs all samples. The resolved depth keeps only the nearest sample.
         node.depth_id = depth_ms_id.unwrap_or(depth_id);
         let hiz_depth_id = node.depth_id;
-        graph.add_pass(
-            Box::new(node),
-            &[PassAccess::Read(hiz_depth_id), PassAccess::Write(hiz_id)],
-        );
+        graph.add_pass(Box::new(node), &[PassAccess::Read(hiz_depth_id), PassAccess::Write(hiz_id)]);
         graph.mark_output(hiz_id);
     }
     push_custom_pass(&mut graph, "custom_after_post", custom_after_post, &pipelines.globals_buf, out_id, None, None, [width, height], surface_time);
@@ -686,9 +489,7 @@ struct CustomInjectPassNode {
 }
 
 impl me_gpu::RenderNode<Option<&mut dyn FrameDebug3d>> for CustomInjectPassNode {
-    fn name(&self) -> &str {
-        self.label
-    }
+    fn name(&self) -> &str { self.label }
 
     fn execute(&self, ctx: &mut me_gpu::RenderPassContext<'_, Option<&mut dyn FrameDebug3d>>) {
         let Some(color_view) = ctx.view(self.color_id) else { return };
@@ -705,17 +506,10 @@ impl me_gpu::RenderNode<Option<&mut dyn FrameDebug3d>> for CustomInjectPassNode 
         }
         let depth_view = self.depth_id.and_then(|id| ctx.view(id));
         for pass in &self.passes {
-            if !pass.is_enabled() {
-                continue;
-            }
+            if !pass.is_enabled() { continue; }
             let mut custom_ctx = crate::CustomRenderPassContext {
-                gpu: ctx.gpu,
-                encoder: ctx.encoder,
-                color_view,
-                depth_view,
-                size: self.size,
-                globals_buffer: &self.globals_buffer,
-                surface_time: self.surface_time,
+                gpu: ctx.gpu, encoder: ctx.encoder, color_view, depth_view,
+                size: self.size, globals_buffer: &self.globals_buffer, surface_time: self.surface_time,
             };
             pass.execute(&mut custom_ctx);
         }

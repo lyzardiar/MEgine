@@ -1,7 +1,7 @@
 //! `RenderGraph` pass nodes for Shadow (alpha-cutout), Forward+ PBR (opaque + transparent glass
 //! + wireframe), Half-Res Depth SSAO + Bilateral Blur, 5-Mip Dual-Kawase Bloom, and AgX ToneMap.
 
-use crate::pbr_resources::{SharedPipelines, MAX_LOCAL_SHADOWS};
+use crate::pbr_resources::SharedPipelines;
 use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugMeshDraw, DebugPass, DebugPipeline, FrameDebug3d, begin_pass, close_pass, elapsed_us, encode_draw, record_clear};
 use me_base::CookedVertex;
 use me_gpu::resources::{SkinMeshAllocation, Uv2MeshAllocation};
@@ -106,6 +106,7 @@ pub(crate) struct SceneTextureViews {
 mod decal;
 pub(crate) use decal::DECAL_RECEIVER_FORMAT;
 mod dof;
+mod fullscreen;
 mod geometry;
 mod layouts;
 mod motion_blur;
@@ -118,9 +119,15 @@ mod water;
 mod wboit;
 
 pub(crate) use decal::{DecalPassNode, DecalPipelines};
+#[cfg(test)]
+pub(crate) use decal::DECAL_BOX_WGSL;
 pub(crate) use dof::{DofPassNode, DofPipelines};
+#[cfg(test)]
+pub(crate) use dof::POST_DOF_WGSL;
 pub(crate) use geometry::{ForwardPbrPassNode, ForwardTransparentPassNode, IndexedMeshIndirect, ShadowPassNode, prefix_indirect_args};
 pub(crate) use motion_blur::{MotionBlurPassNode, MotionBlurPipelines};
+#[cfg(test)]
+pub(crate) use motion_blur::POST_MOTION_BLUR_WGSL;
 pub(crate) use ssr::{SsrPassNode, SsrPipelines};
 pub(crate) use taa::{TaaPassNode, TaaPipelines};
 pub(crate) use terrain::TerrainPipelines;
@@ -128,7 +135,11 @@ pub(crate) use terrain::TerrainPipelines;
 pub(crate) use terrain::terrain_forward_wgsl;
 pub(crate) use volumetric_fog::{VolumetricFogPassNode, VolumetricFogPipelines};
 pub(crate) use water::{WaterPassNode, WaterPipelines};
+#[cfg(test)]
+pub(crate) use water::WATER_SURFACE_WGSL;
 pub(crate) use wboit::{WboitPassNode, WboitPipelines};
+#[cfg(test)]
+pub(crate) use wboit::WBOIT_COMPOSITE_WGSL;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use geometry::ForwardPrewarm;
 pub(crate) use layouts::{create_aux_bind_group_layouts, create_bloom_prefilter_bind_group_layout, create_pbr_bind_group_layout};

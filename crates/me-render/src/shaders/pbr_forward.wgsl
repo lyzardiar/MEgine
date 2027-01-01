@@ -2,66 +2,6 @@ const INV_PI: f32 = 0.31830988618;
 const INV_TAU: f32 = 0.15915494309;
 const LOCAL_SHADOW_PLANE_EPSILON: f32 = 1.2e-7;
 
-struct FrameGlobals {
-    view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
-    light_vp: mat4x4<f32>,
-    camera_pos: vec4<f32>,
-    dir_light_dir: vec4<f32>, // xyz direction, w enables directional shadow sampling
-    dir_light_color: vec4<f32>,
-    fog_color: vec4<f32>, // rgb=linear fog color, w=fog_density (0=disabled)
-    env_post: vec4<f32>,  // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
-    amb_ibl: vec4<f32>,   // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
-    params: vec4<u32>,    // x=local_light_count, y=debug_mode, z=tonemap_mode, w=output flags (bits 0..3), probe count (bits 4..6)
-    urp_params: vec4<f32>,// x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
-    urp_extra: vec4<f32>, // x=shadow_softness, y=aa_enabled, z=solid_clear, w=additive_particles
-    local_shadow_vp: array<array<mat4x4<f32>, 6>, 8>,
-    clear_srgb: vec4<f32>,
-    csm_vp: array<mat4x4<f32>, 3>,
-    csm_splits: vec4<f32>,
-    cam_forward: vec4<f32>,
-    directional_shadow: vec4<f32>,
-    reflection_probe: vec4<f32>,
-    environment_mip_counts: vec2<u32>,
-    surface_time: f32,
-    emissive_scale: f32,
-    extra_reflection_probes: array<vec4<f32>, 3>,
-    dof_params: vec4<f32>,
-    prev_view_proj: mat4x4<f32>,
-    motion_blur_params: vec4<f32>,
-    light_layer_masks: vec4<u32>,
-    color_grading_params: vec4<f32>,
-    color_grading_lift: vec4<f32>,
-    color_grading_gamma: vec4<f32>,
-    color_grading_gain: vec4<f32>,
-    vignette_params: vec4<f32>,
-    vignette_color: vec4<f32>,
-    reflection_probe_boxes_min: array<vec4<f32>, 4>,
-    reflection_probe_boxes_max: array<vec4<f32>, 4>,
-    sky_params: vec4<f32>,
-    sky_zenith: vec4<f32>,
-    sky_horizon: vec4<f32>,
-    sky_ground: vec4<f32>,
-    wind_params: vec4<f32>,
-    wind_extra: vec4<f32>,
-    cluster_params_0: vec4<f32>,
-    cluster_params_1: vec4<u32>,
-    unjittered_view_proj: mat4x4<f32>,
-    taa_jitter_params: vec4<f32>,
-    taa_params: vec4<f32>,
-    ssr_params_0: vec4<f32>,
-    ssr_params_1: vec4<f32>,
-    vol_fog_params_0: vec4<f32>,
-    vol_fog_params_1: vec4<f32>,
-    vol_fog_scatter: vec4<f32>,
-};
-struct GpuLocalLight {
-    pos_range: vec4<f32>,
-    color_intensity: vec4<f32>,
-    dir_scale: vec4<f32>, // spot direction and cone scale, or point shadow weight in x with zero scale
-    offset_shadow: vec4<f32>,
-    layers: vec4<u32>,
-};
 struct GpuDrawObject {
     model: mat4x4<f32>,
     base_color: vec4<f32>,
@@ -270,7 +210,7 @@ fn fs_wire(in: VsOut) -> @location(0) vec4<f32> {
 }
 
 fn dir_to_equirect_uv(dir: vec3<f32>) -> vec2<f32> {
-    let d = normalize(dir);
+    let d = safe_normalize_vec3(dir, vec3<f32>(0.0, 1.0, 0.0));
     let u = atan2(d.z, d.x) * INV_TAU + 0.5;
     let v = acos(clamp(d.y, -1.0, 1.0)) * INV_PI;
     return vec2<f32>(u, v);
@@ -321,7 +261,7 @@ fn sample_env_specular(dir: vec3<f32>, mip: f32) -> vec3<f32> {
 }
 
 fn environment_mips(roughness: f32, mip_count: u32) -> vec2<f32> {
-    let max_mip = f32(mip_count - 1u);
+    let max_mip = f32(max(mip_count, 1u) - 1u);
     let spec_max = min(6.0, max_mip);
     let spec_mip = clamp(roughness * (1.7 - 0.7 * roughness) * spec_max, 0.0, spec_max);
     return vec2<f32>(spec_mip, min(7.0, max_mip));
@@ -412,7 +352,10 @@ fn eval_pbr(
 fn eval_standard_blinn(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, albedo: vec3<f32>, metallic: f32, roughness: f32) -> vec3<f32> {
     let n_dot_l = max(dot(n, l), 0.0);
     if (n_dot_l <= 0.0) { return vec3<f32>(0.0); }
-    let h = normalize(v + l);
+    let h_raw = v + l;
+    let h_len2 = dot(h_raw, h_raw);
+    if (h_len2 < 1e-8) { return albedo * (1.0 - metallic * 0.5) * INV_PI * n_dot_l; }
+    let h = h_raw * inverseSqrt(h_len2);
     let shininess = mix(128.0, 6.0, roughness);
     let spec_tint = mix(vec3<f32>(0.25), albedo, metallic);
     let spec = pow(max(dot(n, h), 0.0), shininess) * spec_tint * (1.0 - roughness * 0.75);
@@ -580,12 +523,14 @@ fn local_shadow_plane_weights(center: f32) -> vec4<f32> {
 }
 
 fn local_shadow_plane_gradient(vp_x: vec3<f32>, vp_y: vec3<f32>, normal: vec3<f32>, scale: f32) -> vec2<f32> {
-    return vec2<f32>(dot(vp_x, normal), -dot(vp_y, normal)) * (scale / dot(vp_x, vp_x));
+    let denom = dot(vp_x, vp_x);
+    if (denom <= 1e-12) { return vec2<f32>(0.0); }
+    return vec2<f32>(dot(vp_x, normal), -dot(vp_y, normal)) * (scale / denom);
 }
 
 fn local_shadow_plane_pcf(slot: i32, pixel: vec2<f32>, center: vec2<f32>, origin: vec2<f32>, side: f32, inv_width: f32, depth: f32, gradient: vec2<f32>) -> f32 {
     // Merge nine overlapping bilinear footprints into one tile-safe 4x4 window.
-    let base = clamp(floor(center - 1.5) + 0.5, vec2<f32>(0.5), vec2<f32>(side - 3.5));
+    let base = clamp(floor(center - 1.5) + 0.5, vec2<f32>(0.5), vec2<f32>(max(side - 3.5, 0.5)));
     let wx = local_shadow_plane_weights(center.x - base.x);
     let wy = local_shadow_plane_weights(center.y - base.y);
     let offsets = vec4<f32>(0.0, 1.0, 2.0, 3.0);
@@ -618,6 +563,7 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
     if (major <= 0.05) { return 1.0; }
     let depth_bias = mix(0.00018, 0.00004, ndl) * light.offset_shadow.z;
     let side = floor(width / 3.0);
+    if (side < 1.0) { return 1.0; }
     let plane_distance = dot(plane.xyz, ray);
     let use_plane = light.offset_shadow.w > 0.0 && abs(plane_distance) > max(1e-9, major * plane.w);
     let plane_scale = -2.0 * light.offset_shadow.w / (side * select(1.0, plane_distance, use_plane));
@@ -640,7 +586,9 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
             let ndc = lp.xyz / lp.w;
             let pixel = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * side;
             let origin = vec2<f32>(vec2<i32>(face % 3, face / 3)) * side;
-            let center = clamp(pixel, vec2<f32>(1.5), vec2<f32>(side - 1.5));
+            let hi_pad = max(side - 1.5, 0.5);
+            let lo_pad = min(1.5, hi_pad);
+            let center = clamp(pixel, vec2<f32>(lo_pad), vec2<f32>(hi_pad));
             let uv = (origin + center) * inv_width;
             var gradient = vec2<f32>(0.0);
             var span = -1.0;
@@ -731,11 +679,11 @@ fn prepare_surface(in: VsOut, front_facing: bool) -> ForwardSurface {
     let duv_dy = dpdy(in.uv) * bias_scale;
     let plane_normal = cross(dpdx(in.world_pos), dpdy(in.world_pos));
     let receiver_plane = vec4<f32>(plane_normal, 0.001 * length(plane_normal));
-    let world_normal = normalize(in.world_normal);
+    let world_normal = safe_normalize_vec3(in.world_normal, vec3<f32>(0.0, 1.0, 0.0));
     // Affine inverse projection has a parallel view direction along clip-space depth.
     let inverse_depth_axis = globals.inv_view_proj[2];
     let orthographic = inverse_depth_axis.w == 0.0;
-    let v = normalize(select(globals.camera_pos.xyz - in.world_pos, -inverse_depth_axis.xyz, orthographic));
+    let v = safe_normalize_vec3(select(globals.camera_pos.xyz - in.world_pos, -inverse_depth_axis.xyz, orthographic), vec3<f32>(0.0, 0.0, 1.0));
     let min_alpha = min_direct_ggx_alpha(dpdx(world_normal), dpdy(world_normal), dpdx(v), dpdy(v));
 
     let obj = objects[in.obj_idx];
@@ -861,7 +809,7 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let receiver_layer = obj.skin_info.w;
     let sun_applies = (globals.light_layer_masks.x & receiver_layer) != 0u;
     let sun_intensity = select(0.0, globals.dir_light_color.w, sun_applies);
-    let l_dir = normalize(-globals.dir_light_dir.xyz);
+    let l_dir = safe_normalize_vec3(-globals.dir_light_dir.xyz, vec3<f32>(0.0, 1.0, 0.0));
     // Back-facing GGX and Standard contribute zero. Keep grazing and invalid inputs on the shadow path.
     let sun_ndl = dot(n, l_dir);
     let skip_sun_shadow = !is_foliage && !use_sss && !use_clearcoat && model_id != 1u && sun_ndl >= -1.00001 && sun_ndl < -1e-5
@@ -907,7 +855,7 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
             let wrap = 0.42;
             let wrap_ndl = clamp((raw_ndl + wrap) / ((1.0 + wrap) * (1.0 + wrap)), 0.0, 1.0);
             let extra_wrap = max(wrap_ndl - max(raw_ndl, 0.0), 0.0);
-            let back_l = normalize(l_dir + n * 0.35);
+            let back_l = safe_normalize_vec3(l_dir + n * 0.35, l_dir);
             let sss = pow(clamp(dot(v, -back_l), 0.0, 1.0), 3.0) * 0.50 + max(-raw_ndl, 0.0) * 0.22;
             let trans_tint = albedo * (albedo * 0.35 + vec3<f32>(0.65));
             radiance += trans_tint * sun_rad * (extra_wrap * 0.55 + sss) * INV_PI * mix(0.42, 1.0, shadow);

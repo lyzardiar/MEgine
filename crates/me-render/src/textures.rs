@@ -25,7 +25,7 @@ pub use sampler::{sampler_key_from_import, wrap_mode_to_sampler};
 use crate::pipeline_asset::AnisotropicMode;
 use layout::{TextureLayout, layers_for_scene};
 use me_gpu::{wgpu, GpuDevice, SamplerCache};
-use std::{collections::HashMap, sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}}};
+use std::{collections::HashMap, sync::{Mutex, atomic::{AtomicU64, Ordering}}};
 
 pub const ENV_HDR_WIDTH: u32 = 2048;
 pub const ENV_HDR_HEIGHT: u32 = 1024;
@@ -505,7 +505,7 @@ impl MaterialTextureBank {
         };
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         {
-            static CACHED: OnceLock<Vec<u8>> = OnceLock::new();
+            static CACHED: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
             std::borrow::Cow::Borrowed(CACHED.get_or_init(build))
         }
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]

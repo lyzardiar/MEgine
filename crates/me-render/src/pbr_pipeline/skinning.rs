@@ -193,6 +193,7 @@ impl SceneRenderer {
                 self.mesh_meta.truncate(first_new);
                 self.mesh_index_fingerprints.truncate(first_new);
                 self.pick_meshes.truncate(first_new);
+                self.lod_mesh_identities.truncate(first_new);
                 self.skin_meshes.allocations.retain(|&id, _| (id as usize) < first_new);
                 self.skin_meshes.versions.retain(|_, id| (*id as usize) < first_new);
                 return Err(error);
