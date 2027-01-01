@@ -66,54 +66,81 @@ pub(crate) fn sections(tree: &mut UiTree, parent: UiNodeId, start: usize) {
     let end = tree.get(parent).unwrap().children.len();
     for i in start..end {
         let id = tree.get(parent).unwrap().children[i];
-        let style = &mut tree.get_mut(id).unwrap().style;
-        if style.direction == FlexDir::Column && style.fill_color == pk::SIDE { style.fill_color = SURFACE; }
+        let should_surface = {
+            let style = &tree.get(id).unwrap().style;
+            style.direction == FlexDir::Column && style.fill_color == pk::SIDE
+        };
+        if should_surface {
+            let mut st = tree.get(id).unwrap().style;
+            st.fill_color = SURFACE;
+            tree.set_node_visual_style(id, st);
+        }
         control(tree, id, width);
     }
 }
 
 fn control(tree: &mut UiTree, id: UiNodeId, width: f32) {
-    let node = tree.get(id).unwrap();
-    let count = node.children.len();
-    let row = node.style.direction == FlexDir::Row;
-    let caption = node.children.first().copied().filter(|child| {
-        let child = tree.get(*child).unwrap();
-        row && matches!(node.kind, WidgetKind::Panel) && count >= 2 && matches!(child.kind, WidgetKind::Label { .. }) && child.style.width.is_some_and(|w| w >= 60.0) && child.style.flex_grow == 0.0 && child.style.flex_shrink > 0.0
-            && (child.name.ends_with("::caption") || child.name.ends_with("::lbl") || child.name.ends_with("::Label"))
-    });
-    let mut style = node.style;
-    let mut layout_changed = false;
-    if style.height == Some(1.0) && node.name.ends_with("::top") {
-        style.fill_color = EDGE;
-    }
-    // Do not recolor user data such as a color field's fill, sprite preview or gradient.
-    let input = matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. })
-        || matches!(node.kind, WidgetKind::Label { .. }) && node.name.ends_with("_Val");
-    if input && style.border_width == 1.0 {
-        if style.fill_color == pk::INPUT {
-            let picker = row && node.children.last().and_then(|child| tree.get(*child)).is_some_and(|child| {
+    let (count, original, is_top, input, picker, caption) = {
+        let node = tree.get(id).unwrap();
+        let count = node.children.len();
+        let row = node.style.direction == FlexDir::Row;
+        let caption = node.children.first().copied().filter(|child| {
+            let child = tree.get(*child).unwrap();
+            row && matches!(node.kind, WidgetKind::Panel) && count >= 2 && matches!(child.kind, WidgetKind::Label { .. }) && child.style.width.is_some_and(|w| w >= 60.0) && child.style.flex_grow == 0.0 && child.style.flex_shrink > 0.0
+                && (child.name.ends_with("::caption") || child.name.ends_with("::lbl") || child.name.ends_with("::Label"))
+        });
+        let is_top = node.style.height == Some(1.0) && node.name.ends_with("::top");
+        // Do not recolor user data such as a color field's fill, sprite preview or gradient.
+        let input = matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. })
+            || matches!(node.kind, WidgetKind::Label { .. }) && node.name.ends_with("_Val");
+        let picker = input && node.style.border_width == 1.0 && node.style.fill_color == pk::INPUT
+            && row && node.children.last().and_then(|child| tree.get(*child)).is_some_and(|child| {
                 child.name.ends_with("::chev") && matches!(child.kind, WidgetKind::Icon { glyph, .. } if glyph != me_ui::icons::lucide::CIRCLE)
             });
+        (count, node.style, is_top, input, picker, caption)
+    };
+    let mut style = original;
+    let mut layout_changed = false;
+    if is_top && style.fill_color != EDGE {
+        style.fill_color = EDGE;
+    }
+    if input && style.border_width == 1.0 {
+        if style.fill_color == pk::INPUT {
             style.fill_color = if picker { PICKER } else { INPUT };
             style.corner_radius = 2.0;
         }
         if style.border_color == pk::INPUT_BORDER { style.border_color = OUTLINE; }
     }
     // Keep authored hit heights and focus borders for keyboard/drag targets.
-    if let Some(label) = caption {
-        let caption = tree.get(label).unwrap();
-        if let WidgetKind::Label { text, font_size } = &caption.kind {
-            let target = label_width(width);
-            let measured = crate::kit::measure(text, *font_size, FontKind::Sans) + 1.0;
-            if measured <= target && width >= 260.0 {
-                tree.set_style(label, me_ui::UiStyle { width: Some(target), ..caption.style });
+    if let Some(label) = caption && width >= 260.0 {
+        let target = label_width(width);
+        let caption_update = tree.get(label).and_then(|cap| {
+            if cap.style.width == Some(target) && style.gap == 4.0 {
+                return None;
+            }
+            if let WidgetKind::Label { text, font_size } = &cap.kind {
+                let measured = crate::kit::measure(text, *font_size, FontKind::Sans) + 1.0;
+                if measured <= target {
+                    return Some((cap.style.width != Some(target), UiStyle { width: Some(target), ..cap.style }));
+                }
+            }
+            None
+        });
+        if let Some((update_caption, next_style)) = caption_update {
+            if update_caption {
+                tree.set_style(label, next_style);
+            }
+            if style.gap != 4.0 {
                 style.gap = 4.0;
                 layout_changed = true;
             }
         }
     }
-    if layout_changed { tree.set_style(id, style); }
-    else { tree.get_mut(id).unwrap().style = style; }
+    if layout_changed {
+        tree.set_style(id, style);
+    } else if style != original {
+        tree.set_node_visual_style(id, style);
+    }
     for i in 0..count {
         let child = tree.get(id).unwrap().children[i];
         control(tree, child, width);
@@ -129,4 +156,62 @@ pub(crate) fn event(tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str) 
     tree.add_child(panel, caption);
     tree.add_child(parent, panel);
     panel
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build_sample(width: f32) -> (UiTree, UiNodeId, UiNodeId, UiNodeId, UiNodeId, UiNodeId) {
+        let mut tree = UiTree::new();
+        let parent = tree.spawn("InspectorContent", WidgetKind::Panel, UiStyle { width: Some(width), ..Default::default() });
+        let sec = tree.spawn("Sec", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, fill_color: pk::SIDE, ..Default::default() });
+        let top = tree.spawn("Sec::top", WidgetKind::Panel, UiStyle { height: Some(1.0), fill_color: pk::SIDE, ..Default::default() });
+        let row = tree.spawn("Row", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, gap: 2.0, ..Default::default() });
+        let lbl = tree.spawn("Row::caption", WidgetKind::Label { text: "X".into(), font_size: 11.0 }, UiStyle { width: Some(64.0), flex_shrink: 1.0, ..Default::default() });
+        let btn = tree.spawn("RowBtn", WidgetKind::Button { label: "OK".into(), hovered: false, pressed: false }, UiStyle { border_width: 1.0, fill_color: pk::INPUT, border_color: pk::INPUT_BORDER, ..Default::default() });
+        tree.add_child(row, lbl);
+        tree.add_child(row, btn);
+        tree.add_child(sec, top);
+        tree.add_child(sec, row);
+        tree.add_child(parent, sec);
+        tree.set_root(parent);
+        (tree, parent, sec, top, lbl, btn)
+    }
+
+    #[test]
+    fn sections_is_idempotent_and_preserves_visual_colors_and_caption_sizing() {
+        let (mut tree, parent, sec, top, lbl, btn) = build_sample(320.0);
+        sections(&mut tree, parent, 0);
+        let expected_sec = tree.get(sec).unwrap().style;
+        let expected_top = tree.get(top).unwrap().style;
+        let expected_lbl = tree.get(lbl).unwrap().style;
+        let expected_btn = tree.get(btn).unwrap().style;
+        let expected_row = tree.get(tree.get(lbl).unwrap().parent.unwrap()).unwrap().style;
+
+        assert_eq!(expected_sec.fill_color, SURFACE);
+        assert_eq!(expected_top.fill_color, EDGE);
+        assert_eq!(expected_btn.fill_color, INPUT);
+        assert_eq!(expected_btn.border_color, OUTLINE);
+        assert_eq!(expected_btn.corner_radius, 2.0);
+        assert_eq!(expected_lbl.width, Some(label_width(320.0)));
+        assert_eq!(expected_row.gap, 4.0);
+
+        // Second pass on already-styled nodes must preserve everything unchanged.
+        sections(&mut tree, parent, 0);
+        assert_eq!(tree.get(sec).unwrap().style, expected_sec);
+        assert_eq!(tree.get(top).unwrap().style, expected_top);
+        assert_eq!(tree.get(lbl).unwrap().style, expected_lbl);
+        assert_eq!(tree.get(btn).unwrap().style, expected_btn);
+        assert_eq!(tree.get(tree.get(lbl).unwrap().parent.unwrap()).unwrap().style, expected_row);
+        assert_eq!(tree.find_by_name("RowBtn"), Some(btn));
+    }
+
+    #[test]
+    fn sections_skips_caption_widening_on_narrow_inspector() {
+        let (mut tree, parent, _, _, lbl, _) = build_sample(220.0);
+        sections(&mut tree, parent, 0);
+        assert_eq!(tree.get(lbl).unwrap().style.width, Some(64.0));
+        assert_eq!(tree.get(tree.get(lbl).unwrap().parent.unwrap()).unwrap().style.gap, 2.0);
+    }
 }

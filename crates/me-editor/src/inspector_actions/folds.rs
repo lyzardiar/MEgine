@@ -4,12 +4,20 @@ use crate::{
     state::{EditorState, FocusPanel, OpenMenu},
 };
 use me_app::App;
+use me_base::FxHashMap;
 use me_ecs::Entity;
 use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::OnceLock};
 
 const EXPAND: &str = "CompCtx_ExpandAll";
 const COLLAPSE: &str = "CompCtx_CollapseAll";
+const FOLDS_FILE: &str = "Library/EditorLayouts/inspector-folds.ron";
+const MAX_FOLDS_BYTES: u64 = 16 * 1024;
+
+fn canvas_fold_map() -> &'static FxHashMap<&'static str, &'static str> {
+    static MAP: OnceLock<FxHashMap<&'static str, &'static str>> = OnceLock::new();
+    MAP.get_or_init(|| CANVAS_FOLDS.iter().copied().map(|id| (id, id)).collect())
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fold {
@@ -150,7 +158,7 @@ impl Fold {
                     || name.starts_with("P2Fold")
                     || name == crate::inspector_lod_group::HEADER
                 {
-                    Self::Canvas(CANVAS_FOLDS.iter().copied().find(|&id| id == name)?)
+                    Self::Canvas(*canvas_fold_map().get(name)?)
                 } else {
                     return None;
                 }
@@ -348,9 +356,163 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &App) -> bool {
         for fold in sections {
             fold.set(state, owner, id == COLLAPSE);
         }
+        save_folds(state);
+        state.inspector_pro.bump_fold();
     }
     true
 }
 
+pub(crate) fn save_folds(state: &EditorState) {
+    let mut keys: Vec<&str> = Vec::new();
+    for (name, collapsed) in [
+        ("Fold_Transform", state.fold_transform),
+        ("Fold_MeshFilter", state.fold_mesh_filter),
+        ("Fold_Mesh", state.fold_mesh),
+        ("Fold_Material", state.fold_material),
+        ("Fold_SpotLight", state.fold_light),
+        ("Fold_DirLight", state.fold_directional_light),
+        ("Fold_PointLight", state.fold_point_light),
+        ("Fold_Camera", state.fold_camera),
+        ("Fold_RigidBody", state.fold_rigidbody),
+        ("Fold_Collider", state.fold_collider),
+        ("Fold_Audio", state.fold_audio),
+        ("Fold_AudioLst", state.audio.fold_listener),
+        ("Fold_Timeline", state.fold_timeline),
+        ("Fold_Animator", state.fold_animator),
+        ("Fold_SkinnedMesh3D", state.skin_ui.folded),
+        ("Fold_Trail2D", state.trail_inspector.collapsed),
+        ("Fold_UiShadow", state.graphic_effects.collapsed[Kind::Shadow as usize]),
+        ("Fold_UiOutline", state.graphic_effects.collapsed[Kind::Outline as usize]),
+    ] {
+        if collapsed { keys.push(name); }
+    }
+    let map = canvas_fold_map();
+    for &key in &state.canvas_fields_folded {
+        if map.contains_key(key) {
+            keys.push(key);
+        }
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    if let Ok(text) = ron::to_string(&keys) {
+        #[cfg(test)]
+        if let Ok(repo) = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize()
+            && state.project_root.canonicalize().ok().as_ref() == Some(&repo)
+        {
+            return;
+        }
+        let _ = crate::state::layout_file::write(&state.project_root, FOLDS_FILE, &text);
+    }
+}
+
+pub(crate) fn load_folds(state: &mut EditorState) {
+    let Ok(text) = crate::state::layout_file::read(&state.project_root, FOLDS_FILE, MAX_FOLDS_BYTES) else {
+        return;
+    };
+    let Ok(keys) = ron::from_str::<Vec<String>>(&text) else {
+        return;
+    };
+    state.fold_transform = false;
+    state.fold_mesh_filter = false;
+    state.fold_mesh = false;
+    state.fold_material = false;
+    state.fold_light = false;
+    state.fold_directional_light = false;
+    state.fold_point_light = false;
+    state.fold_camera = false;
+    state.fold_rigidbody = false;
+    state.fold_collider = false;
+    state.fold_audio = false;
+    state.audio.fold_listener = false;
+    state.fold_timeline = false;
+    state.fold_animator = false;
+    state.skin_ui.folded = false;
+    state.trail_inspector.collapsed = false;
+    state.graphic_effects.collapsed[Kind::Shadow as usize] = false;
+    state.graphic_effects.collapsed[Kind::Outline as usize] = false;
+    let map = canvas_fold_map();
+    state.canvas_fields_folded.retain(|key| !map.contains_key(key));
+    for key in keys {
+        match key.as_str() {
+            "Fold_Transform" => state.fold_transform = true,
+            "Fold_MeshFilter" => state.fold_mesh_filter = true,
+            "Fold_Mesh" => state.fold_mesh = true,
+            "Fold_Material" => state.fold_material = true,
+            "Fold_SpotLight" => state.fold_light = true,
+            "Fold_DirLight" => state.fold_directional_light = true,
+            "Fold_PointLight" => state.fold_point_light = true,
+            "Fold_Camera" => state.fold_camera = true,
+            "Fold_RigidBody" => state.fold_rigidbody = true,
+            "Fold_Collider" => state.fold_collider = true,
+            "Fold_Audio" => state.fold_audio = true,
+            "Fold_AudioLst" => state.audio.fold_listener = true,
+            "Fold_Timeline" => state.fold_timeline = true,
+            "Fold_Animator" => state.fold_animator = true,
+            "Fold_SkinnedMesh3D" => state.skin_ui.folded = true,
+            "Fold_Trail2D" => state.trail_inspector.collapsed = true,
+            "Fold_UiShadow" => state.graphic_effects.collapsed[Kind::Shadow as usize] = true,
+            "Fold_UiOutline" => state.graphic_effects.collapsed[Kind::Outline as usize] = true,
+            other => {
+                if let Some(&static_key) = map.get(other) {
+                    state.canvas_fields_folded.insert(static_key);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod persistence_tests {
+    use super::*;
+
+    #[test]
+    fn canvas_fold_map_provides_o1_lookup_for_all_entries() {
+        let map = canvas_fold_map();
+        assert_eq!(map.len(), CANVAS_FOLDS.len());
+        for &id in CANVAS_FOLDS {
+            assert_eq!(map.get(id).copied(), Some(id));
+            assert!(matches!(Fold::from_header(id), Some(Fold::Canvas(found)) if found == id));
+        }
+        assert!(map.get("Fold_DoesNotExist").is_none());
+        assert!(Fold::from_header("Fold_DoesNotExist").is_none());
+    }
+
+    #[test]
+    fn save_and_load_folds_roundtrip_with_safe_fallbacks() {
+        let artifacts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/folds-persist");
+        std::fs::create_dir_all(&artifacts).unwrap();
+        let stage = me_project::StagingDir::new(&artifacts).unwrap();
+        let mut state = EditorState::for_project(stage.path().into(), stage.path().into());
+        // Missing file silently preserves defaults.
+        load_folds(&mut state);
+        assert!(!state.fold_camera);
+
+        state.fold_camera = true;
+        state.fold_transform = true;
+        state.canvas_fields_folded.insert("Fold_UiImage");
+        state.canvas_fields_folded.insert("Fold_Rect");
+        save_folds(&state);
+
+        let mut restored = EditorState::for_project(stage.path().into(), stage.path().into());
+        load_folds(&mut restored);
+        assert!(restored.fold_camera && restored.fold_transform);
+        assert!(restored.canvas_fields_folded.contains("Fold_UiImage"));
+        assert!(restored.canvas_fields_folded.contains("Fold_Rect"));
+        assert!(restored.canvas_fields_folded.contains("Fold_RectAnchors"));
+
+        // Corrupt file falls back silently without clobbering current state.
+        crate::state::layout_file::write(&state.project_root, FOLDS_FILE, "(corrupt").unwrap();
+        load_folds(&mut restored);
+        assert!(restored.fold_camera);
+
+        // Oversized file (>16 KiB) falls back silently.
+        let huge = format!("[{}]", vec!["\"Fold_Rect\""; 2000].join(","));
+        assert!(huge.len() as u64 > MAX_FOLDS_BYTES);
+        crate::state::layout_file::write(&state.project_root, FOLDS_FILE, &huge).unwrap();
+        load_folds(&mut restored);
+        assert!(restored.fold_camera);
+    }
+}

@@ -418,7 +418,16 @@ fn can_revert_row(state: &EditorState, app: &App, entity: Entity, key: &str) -> 
     text_gradient::field_editable(key, state, &app.world, entity) && (!matches!(key, slicing::CENTER_KEY | slicing::MULTIPLIER_KEY) || slicing::editable(state, app, entity).is_some())
 }
 
-fn locate(tree: &UiTree, name: &str) -> Option<UiNodeId> { tree.iter().find(|(_, node)| node.name == name).map(|(id, _)| id) }
+fn locate(tree: &UiTree, name: &str) -> Option<UiNodeId> { tree.find_by_name(name) }
+
+fn collect_subtree(tree: &UiTree, root: UiNodeId, mut visit: impl FnMut(UiNodeId, &me_ui::UiNode)) {
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        let Some(node) = tree.get(id) else { continue; };
+        visit(id, node);
+        stack.extend(node.children.iter().rev().copied());
+    }
+}
 pub(super) fn is_whole(key: &str) -> bool { key.parse::<PrefabFieldId>().is_ok_and(|field| field.component_key() == Some(key)) }
 
 fn marks_control_directly(key: &str) -> bool {
@@ -474,8 +483,12 @@ fn mark_controls(tree: &mut UiTree, state: &EditorState, key: &str, ids: impl In
         hits.push((name, key.into()));
         if stop_after_first { break; }
     }
-    if key == sprite_bindings::SOLVERS {
-        hits.extend(tree.iter().filter(|(_, item)| sprite_bindings::solver_control(&item.name)).map(|(_, item)| (item.name.clone(), key.into())));
+    if key == sprite_bindings::SOLVERS && let Some(content) = locate(tree, "InspectorContent") {
+        collect_subtree(tree, content, |_, item| {
+            if sprite_bindings::solver_control(&item.name) {
+                hits.push((item.name.clone(), key.into()));
+            }
+        });
     }
 }
 
@@ -584,24 +597,25 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
         }
         if is_variant && section == super::PrefabMeshSection::Renderer { attach_origin(tree, state, header, "mesh", origin_label(app, entity, "mesh"), false, width); }
     }
-    let headers = tree.iter().filter_map(|(id, item)| {
+    let mut headers = Vec::new();
+    collect_subtree(tree, content, |id, item| {
         let (suffix, physics_key) = match item.name.as_str() {
-            "Fold_Mesh" => return None,
+            "Fold_Mesh" => return,
             crate::inspector_lod_group::HEADER => ("LodGroup", Some("lod_group")),
             "P2FoldBody" => ("", Some("rigid_body_2d")),
             "P2FoldCollider" => ("", Some("collider_2d")),
             name => match JOINT_2D_UI.iter().find(|(_, fold, _)| *fold == name) {
                 Some((key, ..)) => ("", Some(*key)),
-                None if !name.starts_with("Fold_") => ("", Some(fold_component(name)?)),
-                None => (name.strip_prefix("Fold_")?, None),
+                None if !name.starts_with("Fold_") => ("", match fold_component(name) { Some(k) => Some(k), None => return }),
+                None => (match name.strip_prefix("Fold_") { Some(s) => s, None => return }, None),
             },
         };
         let key = if let Some(key) = physics_key { key.to_owned() }
             else if let Some(slot) = suffix.strip_prefix("Script_") { format!("scripts.{slot}") }
-            else { fold_component(&item.name)?.to_owned() };
+            else { match fold_component(&item.name) { Some(k) => k.to_owned(), None => return } };
         let header = item.parent.filter(|&p| tree.get(p).unwrap().name.ends_with("::Header")).unwrap_or(id);
-        Some((header, item.name.clone(), suffix.to_owned(), key))
-    }).collect::<Vec<_>>();
+        headers.push((header, item.name.clone(), suffix.to_owned(), key));
+    });
     for (header, header_id, suffix, key) in headers {
         let added = node.overridden_fields.contains(&key) && source_record(app, node).is_some_and(|s| key.parse::<PrefabFieldId>().is_ok_and(|f| read_prefab_field(s, &f).is_ok_and(|v| v.is_none())));
         let covered = node.overridden_fields.iter().any(|f| me_scene::prefab_diff::in_component_scope(f, &key));
@@ -651,7 +665,6 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
         let id = slot.slot_id;
         [format!("scripts.{id}.@script"), format!("scripts.{id}.@enabled")].into_iter().chain(slot.fields.iter().map(move |f| format!("scripts.{id}.{}", f.name)))
     }).collect::<Vec<_>>();
-    let controls = tree.iter().map(|(id, n)| (n.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
     let keys = FIELDS.iter().chain(PHYSICS_FIELDS).chain(extended_joints::FIELDS).chain(authoring_2d::FIELDS).chain(sprite_bindings::FIELDS).chain(OBSTACLE_FIELDS).map(|(k, _)| *k)
         .chain(AGENT_FIELDS.iter().map(|(k, _)| *k)).chain(script_keys.iter().map(String::as_str))
         .chain(me_scene::physics_3d_inspector::COMPONENTS.iter().flat_map(|c| c.fields.iter().map(|f| f.key)));
@@ -660,7 +673,7 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
     for key in keys {
         if key == "collider_geometry_3d.shape" && !has_geometry || key.starts_with("canvas_scaler.") && has_canvas || key.starts_with("ui_canvas.") && !has_canvas { continue; }
         if entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key) { continue; }
-        let Some(control) = field_controls(key, entity).iter().find_map(|name| controls.get(name).copied()) else { continue; };
+        let Some(control) = field_controls(key, entity).iter().find_map(|name| tree.find_by_name(name)) else { continue; };
         if !occupied.insert(control) { continue; }
         let header = header_field(key);
         attach_origin(tree, state, field_row(tree, control, key, header), key, origin_label(app, entity, key), header, width);

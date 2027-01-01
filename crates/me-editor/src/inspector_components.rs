@@ -18,9 +18,79 @@ pub(crate) mod physics_3d;
 pub(crate) mod static_preview;
 use me_ui::icons::lucide as ic;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
-use std::{fs::Metadata, path::Path};
+use std::{cell::RefCell, path::{Path, PathBuf}, time::{Duration, Instant}};
+
+#[cfg(test)]
+use std::cell::Cell;
 
 pub(crate) mod code_preview;
+
+const ASSET_STAT_TTL: Duration = Duration::from_millis(500);
+
+#[derive(Clone)]
+struct AssetFileStat {
+    project_root: PathBuf,
+    path: PathBuf,
+    preview: bool,
+    cached_at: Instant,
+    asset_db_revision: u64,
+    is_file: bool,
+    is_dir: bool,
+    byte_len: u64,
+    image_dims: Option<(u32, u32)>,
+    unavailable: bool,
+    error: Option<&'static str>,
+}
+
+thread_local! {
+    static ASSET_STAT_CACHE: RefCell<Option<AssetFileStat>> = const { RefCell::new(None) };
+    #[cfg(test)]
+    static IMAGE_DIM_READS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn asset_file_stat(state: &EditorState, path: &Path, ext: &str, preview: bool) -> AssetFileStat {
+    let revision = state.asset_index_revision;
+    if let Some(hit) = ASSET_STAT_CACHE.with(|cache| {
+        cache.borrow().as_ref().filter(|entry| {
+            entry.asset_db_revision == revision
+                && entry.project_root == state.project_root
+                && entry.preview == preview
+                && entry.path == path
+                && entry.cached_at.elapsed() < ASSET_STAT_TTL
+        }).cloned()
+    }) {
+        return hit;
+    }
+
+    // Validate before any script metadata/schema access as well as before previewing source.
+    let checked = if preview { code_preview::metadata(state, path) } else { std::fs::metadata(path).map_err(|_| "Unavailable") };
+    let (is_file, is_dir, byte_len, unavailable, error) = match &checked {
+        Ok(md) => (md.is_file(), md.is_dir(), md.len(), false, None),
+        Err(err) => (false, false, 0, true, Some(*err)),
+    };
+    let image_dims = if is_file && matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "tga") {
+        #[cfg(test)]
+        IMAGE_DIM_READS.with(|c| c.set(c.get() + 1));
+        image::image_dimensions(path).ok()
+    } else {
+        None
+    };
+    let stat = AssetFileStat {
+        project_root: state.project_root.clone(),
+        path: path.to_path_buf(),
+        preview,
+        cached_at: Instant::now(),
+        asset_db_revision: revision,
+        is_file,
+        is_dir,
+        byte_len,
+        image_dims,
+        unavailable,
+        error,
+    };
+    ASSET_STAT_CACHE.with(|cache| *cache.borrow_mut() = Some(stat.clone()));
+    stat
+}
 
 fn animation_picker(tree: &mut UiTree, state: &EditorState, id: &str, value: &str, kind: CompKind) -> UiNodeId {
     let field = crate::insp_widgets::picker_field(tree, state, id, None, value, state.open_menu == OpenMenu::AnimationPick(kind));
@@ -92,10 +162,8 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let has_viewer = crate::project_panel::thumbnails::supports_inspector(path);
     let preview = !has_viewer && code_preview::supports(&ext);
-    // Validate before any script metadata/schema access as well as before previewing source.
-    let checked = if preview { code_preview::metadata(state, path) } else { std::fs::metadata(path).map_err(|_| "Unavailable") };
-    let metadata = checked.as_ref().ok();
-    let is_file = metadata.is_some_and(Metadata::is_file);
+    let stat = asset_file_stat(state, path, &ext, preview);
+    let is_file = stat.is_file;
     let script = is_file && crate::inspector_panel::script_assets::is_script(path);
     if matches!(ext.as_str(), "glb" | "gltf" | "obj" | "fbx") && is_file {
         return build_glb_model_inspector(tree, state, path, w, h);
@@ -113,7 +181,7 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
         UiStyle { direction: FlexDir::Column, gap: 0.0, width: Some(w), absolute_pos: (script || visual).then_some([0.0, -state.insp_scroll]), ..Default::default() },
     );
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let is_dir = metadata.is_some_and(Metadata::is_dir);
+    let is_dir = stat.is_dir;
     let fake_entry = crate::state::DiskAssetEntry { name: name.clone(), path: path.to_path_buf(), is_dir, ext: ext.clone() };
     let (glyph, color) = asset_icon(&fake_entry, false);
 
@@ -150,20 +218,18 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
             &ext
         },
     );
-    if let Some(md) = metadata.filter(|md| md.is_file())
-    {
-        let sz = if md.len() >= 1024 * 1024 {
-            format!("{:.2} MB", md.len() as f64 / (1024.0 * 1024.0))
-        } else if md.len() >= 1024 {
-            format!("{:.1} KB", md.len() as f64 / 1024.0)
+    if !stat.unavailable && stat.is_file {
+        let len = stat.byte_len;
+        let sz = if len >= 1024 * 1024 {
+            format!("{:.2} MB", len as f64 / (1024.0 * 1024.0))
+        } else if len >= 1024 {
+            format!("{:.1} KB", len as f64 / 1024.0)
         } else {
-            format!("{} B", md.len())
+            format!("{len} B")
         };
         meta_row(tree, sec, "Size", &sz);
     }
-    if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "tga")
-        && let Ok((iw, ih)) = image::image_dimensions(path)
-    {
+    if let Some((iw, ih)) = stat.image_dims {
         meta_row(tree, sec, "Resolution", &format!("{iw} x {ih} px"));
     }
     tree.add_child(content, sec);
@@ -196,7 +262,7 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     }
 
     if preview && !is_dir {
-        code_preview::attach(tree, content, state, path, [w, h], checked.err());
+        code_preview::attach(tree, content, state, path, [w, h], stat.error);
     }
 
     tree.add_child(body, content);
@@ -239,5 +305,66 @@ mod asset_preview_tests {
             assert_eq!(titles.next(), visual.then(|| path.to_str().unwrap()));
             assert!(titles.next().is_none());
         }
+    }
+
+    #[test]
+    fn asset_file_stat_caches_image_dimensions_and_refreshes_on_path_or_revision() {
+        let stage = stage();
+        let png_a = stage.path().join("a.png");
+        let png_b = stage.path().join("b.png");
+        let img_a = image::RgbaImage::new(8, 4);
+        let img_b = image::RgbaImage::new(16, 12);
+        img_a.save(&png_a).unwrap();
+        img_b.save(&png_b).unwrap();
+
+        let mut state = EditorState::default();
+        ASSET_STAT_CACHE.with(|c| *c.borrow_mut() = None);
+        IMAGE_DIM_READS.with(|c| c.set(0));
+
+        let mut tree = UiTree::new();
+        let root = build_asset_inspector(&mut tree, &state, &png_a, 240.0, 400.0);
+        tree.set_root(root);
+        assert_eq!(IMAGE_DIM_READS.with(Cell::get), 1);
+
+        // Second build on same asset within TTL performs zero image header reads.
+        let mut tree = UiTree::new();
+        let root = build_asset_inspector(&mut tree, &state, &png_a, 240.0, 400.0);
+        tree.set_root(root);
+        assert_eq!(IMAGE_DIM_READS.with(Cell::get), 1);
+        assert!(tree.iter().any(|(_, n)| matches!(&n.kind, WidgetKind::Label { text, .. } if text == "8 x 4 px")));
+
+        // Revision bump forces refresh.
+        state.asset_index_revision += 1;
+        let mut tree = UiTree::new();
+        build_asset_inspector(&mut tree, &state, &png_a, 240.0, 400.0);
+        assert_eq!(IMAGE_DIM_READS.with(Cell::get), 2);
+
+        // Switching path refreshes immediately and updates dimensions.
+        let mut tree = UiTree::new();
+        let root = build_asset_inspector(&mut tree, &state, &png_b, 240.0, 400.0);
+        tree.set_root(root);
+        assert_eq!(IMAGE_DIM_READS.with(Cell::get), 3);
+        assert!(tree.iter().any(|(_, n)| matches!(&n.kind, WidgetKind::Label { text, .. } if text == "16 x 12 px")));
+    }
+
+    #[test]
+    fn asset_file_stat_does_not_reuse_unvalidated_non_preview_entry_for_preview() {
+        let stage = stage();
+        let outside = stage.path().join("note.txt");
+        std::fs::write(&outside, "secret").unwrap();
+        let project = stage.path().join("proj");
+        let assets = project.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        let state = EditorState::for_project(project, assets);
+        ASSET_STAT_CACHE.with(|c| *c.borrow_mut() = None);
+
+        // Non-preview call succeeds and populates cache for `outside`.
+        let non_preview = asset_file_stat(&state, &outside, "txt", false);
+        assert!(!non_preview.unavailable);
+
+        // Preview call on the exact same path must NOT reuse the non-preview entry.
+        let preview = asset_file_stat(&state, &outside, "txt", true);
+        assert!(preview.unavailable);
+        assert_eq!(preview.error, Some("Unsafe asset path"));
     }
 }

@@ -10,6 +10,31 @@ use me_ui::{FontKind, UiNodeId, UiTree};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+#[cfg(test)]
+use std::cell::Cell;
+
+const META_TTL: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+struct CachedMeta {
+    stamp: Option<FileStamp>,
+    checked_at: Instant,
+    revision: u64,
+    settings: MeshImportSettings,
+}
+
+#[derive(Default)]
+struct MeshImportCache {
+    project_root: Option<PathBuf>,
+    drafts: HashMap<PathBuf, MeshImportSettings>,
+    meta: HashMap<PathBuf, CachedMeta>,
+}
 
 const LEVELS: [(MeshCompression, &str); 4] = [
     (MeshCompression::Off, "Off"),
@@ -26,36 +51,91 @@ const PLATFORMS: [(MeshPlatformTarget, &str, &str); 4] = [
 ];
 
 thread_local! {
-    static DRAFTS: RefCell<HashMap<PathBuf, MeshImportSettings>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<MeshImportCache> = RefCell::new(MeshImportCache::default());
+    #[cfg(test)]
+    static META_DISK_READS: Cell<usize> = const { Cell::new(0) };
 }
 
-pub(crate) fn load_settings(path: &Path) -> MeshImportSettings {
-    AssetMeta::read(path, "", ImporterKind::GltfMesh)
+fn read_stamp(path: &Path) -> Option<FileStamp> {
+    let sidecar = AssetMeta::sidecar_path(path);
+    let md = std::fs::metadata(sidecar).ok()?;
+    Some(FileStamp { len: md.len(), modified: md.modified().ok() })
+}
+
+fn sync_project_context(state: &EditorState) {
+    CACHE.with(|cache| {
+        let mut c = cache.borrow_mut();
+        if c.project_root.as_deref() != Some(state.project_root.as_path()) {
+            c.drafts.clear();
+            c.meta.clear();
+            c.project_root = Some(state.project_root.clone());
+        }
+    });
+}
+
+fn cached_settings(path: &Path, revision: u64) -> MeshImportSettings {
+    let within_ttl = CACHE.with(|cache| {
+        cache.borrow().meta.get(path).filter(|e| e.revision == revision && e.checked_at.elapsed() < META_TTL).map(|e| e.settings)
+    });
+    if let Some(settings) = within_ttl {
+        return settings;
+    }
+    let stamp = read_stamp(path);
+    if let Some(settings) = CACHE.with(|cache| {
+        let mut c = cache.borrow_mut();
+        let entry = c.meta.get_mut(path)?;
+        if entry.revision == revision && entry.stamp == stamp {
+            entry.checked_at = Instant::now();
+            return Some(entry.settings);
+        }
+        None
+    }) {
+        return settings;
+    }
+    #[cfg(test)]
+    META_DISK_READS.with(|c| c.set(c.get() + 1));
+    let settings = AssetMeta::read(path, "", ImporterKind::GltfMesh)
         .ok()
         .and_then(|meta| meta.mesh)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    CACHE.with(|cache| {
+        cache.borrow_mut().meta.insert(path.to_path_buf(), CachedMeta {
+            stamp,
+            checked_at: Instant::now(),
+            revision,
+            settings,
+        });
+    });
+    settings
+}
+
+#[cfg(test)]
+pub(crate) fn load_settings(path: &Path) -> MeshImportSettings {
+    CACHE.with(|cache| cache.borrow_mut().meta.remove(path));
+    cached_settings(path, 0)
 }
 
 pub(crate) fn current_draft(path: &Path) -> MeshImportSettings {
-    DRAFTS.with(|drafts| {
-        drafts.borrow().get(path).copied().unwrap_or_else(|| load_settings(path))
-    })
+    CACHE.with(|cache| cache.borrow().drafts.get(path).copied())
+        .unwrap_or_else(|| cached_settings(path, 0))
 }
 
 pub(crate) fn set_draft_for_path(path: &Path, settings: MeshImportSettings) {
-    DRAFTS.with(|drafts| {
-        drafts.borrow_mut().insert(path.to_path_buf(), settings);
+    CACHE.with(|cache| {
+        cache.borrow_mut().drafts.insert(path.to_path_buf(), settings);
     });
 }
 
 pub(crate) fn clear_draft_for_path(path: &Path) {
-    DRAFTS.with(|drafts| {
-        drafts.borrow_mut().remove(path);
+    CACHE.with(|cache| {
+        cache.borrow_mut().drafts.remove(path);
     });
 }
 
-fn has_dirty_draft(path: &Path) -> bool {
-    DRAFTS.with(|drafts| drafts.borrow().get(path).is_some_and(|draft| *draft != load_settings(path)))
+fn invalidate_meta_for_path(path: &Path) {
+    CACHE.with(|cache| {
+        cache.borrow_mut().meta.remove(path);
+    });
 }
 
 /// Writes mesh compression settings to the asset's `.meta` sidecar while preserving its GUID.
@@ -68,6 +148,7 @@ pub(crate) fn apply_for_path(path: &Path, draft: MeshImportSettings) -> Result<A
     meta.mesh = if draft.is_default() { None } else { Some(draft) };
     meta.write(path).map_err(|e| e.to_string())?;
     clear_draft_for_path(path);
+    invalidate_meta_for_path(path);
     Ok(meta)
 }
 
@@ -100,13 +181,15 @@ fn get_override(settings: &MeshImportSettings, platform: MeshPlatformTarget) -> 
 }
 
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, path: &Path, width: f32) {
+    sync_project_context(state);
     let open = !state.canvas_fields_folded.contains("Fold_MeshImport");
     component_header(tree, state, parent, "Fold_MeshImport", Some((ic::BOX, pk::IC_MODEL)), "Mesh Compression", open, None);
     if !open { return; }
     let sec = section_body(tree, "MeshImportBody");
     tree.add_child(parent, sec);
-    let draft = current_draft(path);
-    let dirty = has_dirty_draft(path);
+    let saved = cached_settings(path, state.asset_index_revision);
+    let draft = CACHE.with(|cache| cache.borrow().drafts.get(path).copied()).unwrap_or(saved);
+    let dirty = draft != saved;
 
     let title = kit::text(tree, "MeshImpBaseTitle", "Default Compression", 11.0, pk::TEXT, FontKind::Sans, None);
     tree.add_child(sec, title);
@@ -137,36 +220,46 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, pa
         }
     }
 
-    let actions = kit::row(tree, "MeshImpActions", 26.0, 6.0, [0.0; 2]);
+    let actions = kit::row(tree, "MeshImpActions", 26.0, 4.0, [0.0; 2]);
     tree.add_child(sec, actions);
     let apply_color = if dirty { pk::PINK } else { pk::MUTED };
     let apply = kit::text_btn(tree, state, "Btn_MeshImpApply", None, "Apply", false, 22.0, true, dirty, apply_color);
     let revert = kit::text_btn(tree, state, "Btn_MeshImpRevert", None, "Revert", false, 22.0, true, false, if dirty { pk::TEXT } else { pk::MUTED });
+    let reimport = kit::text_btn(tree, state, "MeshImportReimportBtn", None, "Reimport", false, 22.0, true, false, pk::TEXT);
     tree.add_child(actions, apply);
     tree.add_child(actions, revert);
+    tree.add_child(actions, reimport);
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut me_app::App) -> bool {
+    sync_project_context(state);
     if name == "Fold_MeshImport" {
         if !state.canvas_fields_folded.remove("Fold_MeshImport") {
             state.canvas_fields_folded.insert("Fold_MeshImport");
         }
         return true;
     }
-    if !name.starts_with("MeshImp_") && !matches!(name, "Btn_MeshImpApply" | "Btn_MeshImpRevert") {
+    if !name.starts_with("MeshImp_") && !matches!(name, "Btn_MeshImpApply" | "Btn_MeshImpRevert" | "MeshImportReimportBtn") {
         return false;
     }
     let Some(path) = state.selected_asset.clone() else { return true; };
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if !matches!(ext.as_str(), "glb" | "gltf" | "obj" | "fbx") { return true; }
 
+    if name == "MeshImportReimportBtn" {
+        invalidate_meta_for_path(&path);
+        state.reimport_selected_asset();
+        state.status_message = "Reimported mesh asset".into();
+        return true;
+    }
     if name == "Btn_MeshImpRevert" {
         clear_draft_for_path(&path);
         state.status_message = "Reverted mesh import settings".into();
         return true;
     }
     if name == "Btn_MeshImpApply" {
-        let draft = current_draft(&path);
+        let saved = cached_settings(&path, state.asset_index_revision);
+        let draft = CACHE.with(|cache| cache.borrow().drafts.get(&path).copied()).unwrap_or(saved);
         let meta_path = AssetMeta::sidecar_path(&path);
         let before_bytes = std::fs::read(&meta_path).ok();
         match apply_for_path(&path, draft) {
@@ -204,4 +297,58 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut me_app::App
         }
     }
     false
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn build_caches_meta_reads_clears_on_project_switch_and_reimport_invalidates() {
+        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/mesh-import-cache");
+        std::fs::create_dir_all(&artifacts).unwrap();
+        let stage_a = me_project::StagingDir::new(&artifacts).unwrap();
+        let stage_b = me_project::StagingDir::new(&artifacts).unwrap();
+        let glb = stage_a.path().join("Model.glb");
+        std::fs::write(&glb, b"glTF").unwrap();
+        AssetMeta::for_path("Model.glb", ImporterKind::GltfMesh).write(&glb).unwrap();
+
+        let mut app = crate::build_editor_shell_app(true);
+        let mut state = EditorState::for_project(stage_a.path().into(), stage_a.path().into());
+        state.selected_asset = Some(glb.clone());
+        CACHE.with(|c| { *c.borrow_mut() = MeshImportCache::default(); });
+        META_DISK_READS.with(|c| c.set(0));
+
+        // First build performs exactly one .meta disk read (not two).
+        let mut tree = UiTree::new();
+        let root = tree.spawn("Root", me_ui::WidgetKind::Panel, me_ui::UiStyle::default());
+        build(&mut tree, &state, root, &glb, 280.0);
+        assert_eq!(META_DISK_READS.with(Cell::get), 1);
+        assert!(tree.find_by_name("MeshImportReimportBtn").is_some());
+
+        // Second build hits the cache with zero extra disk reads.
+        let mut tree = UiTree::new();
+        let root = tree.spawn("Root", me_ui::WidgetKind::Panel, me_ui::UiStyle::default());
+        build(&mut tree, &state, root, &glb, 280.0);
+        assert_eq!(META_DISK_READS.with(Cell::get), 1);
+
+        // Draft is stored and cleared on project switch.
+        assert!(command("MeshImp_Base_2", &mut state, &mut app));
+        assert_eq!(current_draft(&glb).compression, MeshCompression::Medium);
+        let other = EditorState::for_project(stage_b.path().into(), stage_b.path().into());
+        sync_project_context(&other);
+        assert!(CACHE.with(|c| c.borrow().drafts.is_empty() && c.borrow().meta.is_empty()));
+
+        // Reimport invalidates cached meta.
+        sync_project_context(&state);
+        let mut tree = UiTree::new();
+        let root = tree.spawn("Root", me_ui::WidgetKind::Panel, me_ui::UiStyle::default());
+        build(&mut tree, &state, root, &glb, 280.0);
+        let before = META_DISK_READS.with(Cell::get);
+        assert!(command("MeshImportReimportBtn", &mut state, &mut app));
+        let mut tree = UiTree::new();
+        let root = tree.spawn("Root", me_ui::WidgetKind::Panel, me_ui::UiStyle::default());
+        build(&mut tree, &state, root, &glb, 280.0);
+        assert_eq!(META_DISK_READS.with(Cell::get), before + 1);
+    }
 }

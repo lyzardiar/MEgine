@@ -148,12 +148,68 @@ pub(super) fn base_path(app: &App, state: &EditorState, node: &PrefabInstanceNod
     (path.starts_with(&state.assets_root) && path.is_file()).then_some(path)
 }
 
+use std::cell::RefCell;
+#[cfg(test)]
+use std::cell::Cell;
+
+const MAX_MEMBER_CACHE: usize = 8;
+
+struct MemberCacheEntry {
+    world_id: me_ecs::bevy_ecs::world::WorldId,
+    root: Entity,
+    arch_gen: me_ecs::bevy_ecs::archetype::ArchetypeGeneration,
+    prefab_count: usize,
+    change_tick: u32,
+    members: Vec<Entity>,
+}
+
+thread_local! {
+    static MEMBER_CACHE: RefCell<Vec<MemberCacheEntry>> = const { RefCell::new(Vec::new()) };
+    #[cfg(test)]
+    static MEMBER_SCAN_COUNT: Cell<usize> = const { Cell::new(0) };
+}
+
+fn prefab_entity_count(world: &me_ecs::World) -> usize {
+    let Some(prefab_id) = world.component_id::<PrefabInstanceNode>() else { return 0; };
+    world.archetypes().iter().filter(|a| a.contains(prefab_id)).map(|a| a.entities().len()).sum()
+}
+
 fn members(app: &App, root: Entity) -> Vec<Entity> {
+    let world_id = app.world.id();
+    let arch_gen = app.world.archetypes().generation();
+    let prefab_count = prefab_entity_count(&app.world);
+    let change_tick = app.world.read_change_tick().get();
+
+    if let Some(cached) = MEMBER_CACHE.with(|cache| {
+        let mut entries = cache.borrow_mut();
+        if entries.first().is_some_and(|e| e.world_id != world_id) {
+            entries.clear();
+            return None;
+        }
+        entries.iter().find(|e| {
+            e.root == root
+                && e.arch_gen == arch_gen
+                && e.prefab_count == prefab_count
+                && e.change_tick == change_tick
+                && e.members.iter().all(|&m| m == root || linked(app, m).is_some_and(|n| n.instance_root == root))
+        }).map(|e| e.members.clone())
+    }) {
+        return cached;
+    }
+
+    #[cfg(test)]
+    MEMBER_SCAN_COUNT.with(|c| c.set(c.get() + 1));
+
     let mut children = std::collections::HashMap::<_, Vec<_>>::new();
-    for e in app.world.archetypes().iter().flat_map(|archetype| archetype.entities()).map(|entity| entity.id()) {
-        if e == root || !linked(app, e).is_some_and(|node| node.instance_root == root) { continue; }
-        let parent = app.world.get::<ParentEntity>(e).map_or(root, |p| p.0);
-        children.entry(parent).or_default().push(e);
+    if let Some(prefab_id) = app.world.component_id::<PrefabInstanceNode>() {
+        for archetype in app.world.archetypes().iter().filter(|a| a.contains(prefab_id)) {
+            for entity in archetype.entities() {
+                let e = entity.id();
+                if e == root || !linked(app, e).is_some_and(|node| node.instance_root == root) { continue; }
+                let parent = app.world.get::<ParentEntity>(e).map_or(root, |p| p.0);
+                children.entry(parent).or_default().push(e);
+            }
+        }
     }
     for group in children.values_mut() {
         group.sort_by_key(|&e| (app.world.get::<HierarchyOrder>(e).map_or(u32::MAX, |order| order.0), stable_id(app, e)));
@@ -164,6 +220,14 @@ fn members(app: &App, root: Entity) -> Vec<Entity> {
         result.push(entity);
         if let Some(group) = children.remove(&entity) { stack.extend(group.into_iter().rev()); }
     }
+    MEMBER_CACHE.with(|cache| {
+        let mut entries = cache.borrow_mut();
+        entries.retain(|e| e.root != root);
+        if entries.len() >= MAX_MEMBER_CACHE {
+            entries.remove(0);
+        }
+        entries.push(MemberCacheEntry { world_id, root, arch_gen, prefab_count, change_tick, members: result.clone() });
+    });
     result
 }
 
@@ -585,6 +649,13 @@ fn component_kind_key(kind: CompKind) -> Option<String> {
         CompKind::Camera => "camera", CompKind::AudioSource => "audio_source", CompKind::AudioListener => "audio_listener",
         CompKind::Timeline => "timeline", CompKind::Animator => "animator",
         CompKind::Decal => "decal_projector",
+        CompKind::AdvancedPbr3D => "advanced_pbr_3d",
+        CompKind::HumanoidAvatar3D => "humanoid_avatar_3d",
+        CompKind::TimelineDirector => "timeline_director",
+        CompKind::Tilemap => "tilemap",
+        CompKind::SpriteSkin2D => "sprite_skin_2d",
+        CompKind::TilemapCollider2D => "tilemap_collider_2d",
+        CompKind::AnimationPlayer2D => "animation_player_2d",
         CompKind::Light2D => "light_2d", CompKind::ShadowCaster2D => "shadow_caster_2d",
         CompKind::RigidBody2D => "rigid_body_2d", CompKind::Collider2D => "collider_2d",
         CompKind::RigidBody => "rigid_body_3d", CompKind::Collider => "collider_3d", CompKind::NavAgent3D => "nav_agent_3d",
@@ -594,6 +665,7 @@ fn component_kind_key(kind: CompKind) -> Option<String> {
         CompKind::NavObstacle3D => "navmesh_obstacle_3d",
         CompKind::ScriptSlot(slot) => return Some(format!("scripts.{slot}")),
         CompKind::GraphicEffect(kind) => kind.component(),
+        _ => return None,
     }.into())
 }
 
@@ -611,7 +683,7 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
     let asset = crate::workspace::find_rect(tree, variant_asset::ANCHOR).is_some();
     let entity = state.inspected_entity().filter(|entity| linked(app, *entity).is_some());
     if !asset && entity.is_none() { return false; }
-    let Some((content, _)) = tree.iter().find(|(_, node)| node.name == "InspectorContent") else { return false; };
+    let Some(content) = tree.find_by_name("InspectorContent") else { return false; };
     let Some(body) = crate::workspace::find_rect(tree, "InspectorBody") else { return false; };
     let content_rect = tree.get(content).unwrap().computed_rect;
     let mut nodes = vec![content];
@@ -644,7 +716,7 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
         }
     }
     let target = prefab_ops::focus_target(state, &order);
-    let hit = target.and_then(|name| tree.iter().find(|(_, node)| &node.name == name).map(|(id, node)| (id, node.computed_rect, node.style)));
+    let hit = target.and_then(|name| tree.find_by_name(name).and_then(|id| tree.get(id).map(|node| (id, node.computed_rect, node.style))));
     if let Some((id, rect, style)) = hit.filter(|_| state.focus_panel == FocusPanel::Inspector && state.open_menu == OpenMenu::None) {
         tree.set_style(id, UiStyle { border_width: 1.0, border_color: pk::PINK, ..style });
         // On narrow Inspectors the revert button lives in a heading above the input.
@@ -669,4 +741,56 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
         }
     }
     false
+}
+
+#[cfg(test)]
+mod member_cache_tests {
+    use super::*;
+
+    fn sample_link(root: Entity, root_id: u64, src_id: u64) -> PrefabInstanceNode {
+        PrefabInstanceNode {
+            source: PrefabSourceRef { path: "assets/Test.prefab.ron".into(), guid: None },
+            instance_root: root,
+            instance_root_id: root_id,
+            source_entity_id: src_id,
+            overridden_fields: Default::default(),
+            source_state: PrefabSourceState::MissingAsset,
+            audio_tracked: false,
+        }
+    }
+
+    #[test]
+    fn count_caches_members_across_2000_non_prefab_entities_and_invalidates_on_override() {
+        let mut app = App::new();
+        for i in 0..2000u32 {
+            app.world.spawn(SceneName(format!("Noise_{i}")));
+        }
+        let root = app.world.spawn_empty().id();
+        app.world.entity_mut(root).insert(sample_link(root, 1, 1));
+        let child = app.world.spawn((ParentEntity(root), sample_link(root, 1, 2))).id();
+
+        MEMBER_CACHE.with(|c| c.borrow_mut().clear());
+        MEMBER_SCAN_COUNT.with(|c| c.set(0));
+        assert_eq!(count(&app, root), 0);
+        assert_eq!(MEMBER_SCAN_COUNT.with(Cell::get), 1);
+
+        // Steady-state calls hit the cache without rescanning archetypes.
+        assert_eq!(count(&app, root), 0);
+        assert_eq!(count(&app, root), 0);
+        assert_eq!(MEMBER_SCAN_COUNT.with(Cell::get), 1);
+
+        // Override changes are reflected immediately even without incrementing change_tick.
+        app.world.get_mut::<PrefabInstanceNode>(child).unwrap().overridden_fields.insert("sprite.color".into());
+        assert_eq!(count(&app, root), 1);
+        assert_eq!(MEMBER_SCAN_COUNT.with(Cell::get), 1);
+
+        app.world.get_mut::<PrefabInstanceNode>(child).unwrap().overridden_fields.remove("sprite.color");
+        assert_eq!(count(&app, root), 0);
+
+        // Spawning a new member invalidates the member cache.
+        let child2 = app.world.spawn((ParentEntity(root), sample_link(root, 1, 3))).id();
+        app.world.get_mut::<PrefabInstanceNode>(child2).unwrap().overridden_fields.insert("tag".into());
+        assert_eq!(count(&app, root), 1);
+        assert_eq!(MEMBER_SCAN_COUNT.with(Cell::get), 2);
+    }
 }
