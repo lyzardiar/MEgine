@@ -91,7 +91,7 @@ impl Light3DEdit {
 
     pub(super) fn validate(self, world: &World, entity: Entity) -> Result<Self, TxError> {
         let valid = match self {
-            Self::DirectionalColor(rgb) | Self::PointColor(rgb) => rgb.into_iter().all(|channel| (0.0..=1.0).contains(&channel)),
+            Self::DirectionalColor(rgb) | Self::PointColor(rgb) => rgb.into_iter().all(|channel| (0.0..=256.0).contains(&channel)),
             Self::DirectionalIntensity(intensity) | Self::PointIntensity(intensity) | Self::PointRange(intensity) => {
                 intensity.is_finite() && intensity >= 0.0
             }

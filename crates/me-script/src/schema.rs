@@ -5,6 +5,7 @@ use crate::{CachedTsTranspileLoader, LoadedScriptModule, ScriptError, ScriptSour
 use me_base::AssetGuid;
 #[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Array, Ctx, Exception, Object, Value};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{path::Path, str::FromStr, sync::Arc};
@@ -24,13 +25,13 @@ pub struct ScriptFieldSchema {
     pub inspector: ScriptFieldInspector,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ScriptFieldOption {
     pub label: String,
     pub value: ScriptFieldValue,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScriptFieldInspector {
     pub label: Option<String>,
     pub group: Option<String>,
@@ -44,6 +45,12 @@ pub struct ScriptFieldInspector {
     pub step: Option<f64>,
     pub multiline: bool,
     pub options: Vec<ScriptFieldOption>,
+    #[serde(default)]
+    pub hide_in_inspector: bool,
+    #[serde(default)]
+    pub hdr: bool,
+    #[serde(default)]
+    pub text_area: Option<(u8, u8)>,
 }
 
 impl ScriptFieldSchema {
@@ -51,6 +58,24 @@ impl ScriptFieldSchema {
 }
 
 impl ScriptFieldInspector {
+    pub fn is_empty(&self) -> bool {
+        self.label.is_none()
+            && self.group.is_none()
+            && self.tooltip.is_none()
+            && !self.read_only
+            && self.min.is_none()
+            && self.max.is_none()
+            && self.header.is_none()
+            && self.space == 0.0
+            && !self.slider
+            && self.step.is_none()
+            && !self.multiline
+            && self.options.is_empty()
+            && !self.hide_in_inspector
+            && !self.hdr
+            && self.text_area.is_none()
+    }
+
     pub fn accepts(&self, value: &ScriptFieldValue) -> bool {
         if !self.options.is_empty() && !self.options.iter().any(|opt| &opt.value == value) {
             return false;
@@ -270,7 +295,25 @@ fn parse_inspector<'js>(ctx: &Ctx<'js>, value: Value<'js>, default: &ScriptField
         if !(0.0..=64.0).contains(&n) { return Err(Exception::throw_range(ctx, "inspector.space must be between 0 and 64")); }
         n as f32
     };
-    let (read_only, slider, multiline) = (flag("readOnly")?, flag("slider")?, flag("multiline")?);
+    let (read_only, slider, multiline, hide_in_inspector) = (flag("readOnly")?, flag("slider")?, flag("multiline")?, flag("hideInInspector")?);
+    let hdr_flag = flag("hdr")?;
+    let color_usage_val: Value = object.get("colorUsage")?;
+    let (color_usage_present, color_usage_hdr) = if color_usage_val.is_undefined() {
+        (false, false)
+    } else {
+        let usage = color_usage_val.as_object().filter(|object| !object.is_array() && !object.is_function())
+            .ok_or_else(|| Exception::throw_type(ctx, "inspector.colorUsage must be an object"))?;
+        let usage_hdr: Value = usage.get("hdr")?;
+        let parsed = if usage_hdr.is_undefined() { false } else {
+            usage_hdr.as_bool().ok_or_else(|| Exception::throw_type(ctx, "inspector.colorUsage.hdr must be a boolean"))?
+        };
+        (true, parsed)
+    };
+    let hdr = hdr_flag || color_usage_hdr;
+    if (hdr || color_usage_present) && !ScriptFieldType::of(default).supports_hdr() {
+        return Err(Exception::throw_range(ctx, "inspector.hdr is only valid for color or color[] fields"));
+    }
+    let text_area = parse_text_area(ctx, object.get("textArea")?, default)?;
     let normalize = |bound: f64| if matches!(default, ScriptFieldValue::F32(_)) { f64::from(bound as f32) } else { bound };
     let (min, max) = (number("min")?.map(normalize), number("max")?.map(normalize));
     if min.zip(max).is_some_and(|(min, max)| min > max) { return Err(Exception::throw_range(ctx, "inspector.min must be less than or equal to inspector.max")); }
@@ -290,12 +333,41 @@ fn parse_inspector<'js>(ctx: &Ctx<'js>, value: Value<'js>, default: &ScriptField
         return Err(Exception::throw_range(ctx, "inspector.multiline is only valid for string fields"));
     }
     let options = parse_options(ctx, object.get("options")?, default)?;
-    let inspector = ScriptFieldInspector { label: text("label")?, group, tooltip: text("tooltip")?, read_only, min, max, header: text("header")?, space, slider, step, multiline, options };
+    let inspector = ScriptFieldInspector { label: text("label")?, group, tooltip: text("tooltip")?, read_only, min, max, header: text("header")?, space, slider, step, multiline, options, hide_in_inspector, hdr, text_area };
     if inspector.options.iter().any(|opt| !inspector.accepts(&opt.value)) {
         return Err(Exception::throw_range(ctx, "inspector.options values must be within the inspector constraints"));
     }
     if !inspector.accepts(default) { return Err(Exception::throw_range(ctx, "field default must be within the inspector constraints")); }
     Ok(inspector)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_text_area<'js>(ctx: &Ctx<'js>, value: Value<'js>, default: &ScriptFieldValue) -> rquickjs::Result<Option<(u8, u8)>> {
+    if value.is_undefined() { return Ok(None); }
+    let parsed = if let Some(enabled) = value.as_bool() {
+        enabled.then_some((3, 6))
+    } else if let Some(array) = value.as_array() {
+        if array.len() != 2 {
+            return Err(Exception::throw_range(ctx, "inspector.textArea must be a boolean or [minLines, maxLines]"));
+        }
+        let line = |index: usize| -> rquickjs::Result<u8> {
+            let item: Value = array.get(index)?;
+            let n = item.as_number().filter(|n| n.is_finite())
+                .ok_or_else(|| Exception::throw_type(ctx, "inspector.textArea bounds must be finite numbers"))?;
+            Ok(n.round().clamp(1.0, 20.0) as u8)
+        };
+        let (min_lines, max_lines) = (line(0)?, line(1)?);
+        if min_lines > max_lines {
+            return Err(Exception::throw_range(ctx, "inspector.textArea minLines must be less than or equal to maxLines"));
+        }
+        Some((min_lines, max_lines))
+    } else {
+        return Err(Exception::throw_type(ctx, "inspector.textArea must be a boolean or [minLines, maxLines]"));
+    };
+    if parsed.is_some() && !matches!(default, ScriptFieldValue::Str(_)) {
+        return Err(Exception::throw_range(ctx, "inspector.textArea is only valid for string fields"));
+    }
+    Ok(parsed)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -506,73 +578,5 @@ fn finite_or(value: f32, fallback: f32) -> f32 {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod inspector_tests {
-    use super::*;
-    use rquickjs::{Context, Runtime};
-
-    fn parse(js: &str, default: ScriptFieldValue) -> Result<ScriptFieldInspector, String> {
-        let rt = Runtime::new().unwrap();
-        let ctx = Context::full(&rt).unwrap();
-        ctx.with(|ctx| {
-            let val: Value = ctx.eval(js).unwrap();
-            parse_inspector(&ctx, val, &default).map_err(|_| ctx.catch().as_exception().and_then(|e| e.message()).unwrap_or_default())
-        })
-    }
-
-    #[test]
-    fn parses_property_drawer_metadata_and_options() {
-        let num = parse("({ header: ' Stats ', space: 12.5, group: ' Combat / Damage ', slider: true, min: 0, max: 10, step: 0.5 })", ScriptFieldValue::F32(2.5)).unwrap();
-        assert_eq!(num.header.as_deref(), Some(" Stats "));
-        assert_eq!(num.group.as_deref(), Some("Combat/Damage"));
-        assert_eq!(num.space, 12.5);
-        assert!(num.slider);
-        assert_eq!(num.step, Some(0.5));
-        assert!(num.accepts(&ScriptFieldValue::F32(5.0)));
-        assert!(!num.accepts(&ScriptFieldValue::F32(11.0)));
-
-        let str_opts = parse("({ multiline: true, options: ['Fast', { label: 'Ultra Quality', value: 'Ultra' }] })", ScriptFieldValue::Str("Fast".into())).unwrap();
-        assert!(str_opts.multiline);
-        assert_eq!(str_opts.options.len(), 2);
-        assert_eq!(str_opts.options[0], ScriptFieldOption { label: "Fast".into(), value: ScriptFieldValue::Str("Fast".into()) });
-        assert_eq!(str_opts.options[1], ScriptFieldOption { label: "Ultra Quality".into(), value: ScriptFieldValue::Str("Ultra".into()) });
-        assert!(str_opts.accepts(&ScriptFieldValue::Str("Ultra".into())));
-        assert!(!str_opts.accepts(&ScriptFieldValue::Str("Low".into())));
-
-        let int_opts = parse("({ step: 2, options: [1, { label: 'Two', value: 2 }] })", ScriptFieldValue::I32(2)).unwrap();
-        assert_eq!(int_opts.step, Some(2.0));
-        assert!(int_opts.accepts(&ScriptFieldValue::I32(1)));
-        assert!(!int_opts.accepts(&ScriptFieldValue::I32(3)));
-
-        let f32_opts = parse("({ options: [0, 0.5, { label: 'One', value: 1.0 }] })", ScriptFieldValue::F32(-0.0)).unwrap();
-        assert!(f32_opts.accepts(&ScriptFieldValue::F32(0.0)));
-        assert!(!f32_opts.accepts(&ScriptFieldValue::F32(2.0)));
-    }
-
-    #[test]
-    fn rejects_invalid_property_drawer_metadata() {
-        for (js, def) in [
-            ("({ space: -1 })", ScriptFieldValue::F32(0.0)),
-            ("({ space: 65 })", ScriptFieldValue::F32(0.0)),
-            ("({ slider: true })", ScriptFieldValue::F32(0.0)),
-            ("({ slider: true, min: 5, max: 5 })", ScriptFieldValue::F32(5.0)),
-            ("({ slider: true, min: 0, max: 1 })", ScriptFieldValue::Bool(false)),
-            ("({ step: 0 })", ScriptFieldValue::F32(0.0)),
-            ("({ step: 0.5 })", ScriptFieldValue::I32(0)),
-            ("({ multiline: true })", ScriptFieldValue::I32(0)),
-            ("({ options: [] })", ScriptFieldValue::Str(String::new())),
-            ("({ options: ['a', 'a'] })", ScriptFieldValue::Str("a".into())),
-            ("({ options: ['a', 'b'] })", ScriptFieldValue::Str("c".into())),
-            ("({ options: [true] })", ScriptFieldValue::Bool(true)),
-            ("({ group: 'A//B' })", ScriptFieldValue::F32(0.0)),
-            ("({ group: 'A/B/C/D' })", ScriptFieldValue::F32(0.0)),
-            ("({ options: [{ label: '  ', value: 'a' }] })", ScriptFieldValue::Str("a".into())),
-            ("({ options: ['', 'a'] })", ScriptFieldValue::Str("a".into())),
-            ("({ options: ['   ', 'a'] })", ScriptFieldValue::Str("a".into())),
-            ("({ min: 0, max: 5, options: [1, 10] })", ScriptFieldValue::I32(1)),
-            ("({ min: 0, max: 1, options: [0, 1.5] })", ScriptFieldValue::F32(0.0)),
-            (&format!("({{ options: [{}] }})", (0..65).map(|i| i.to_string()).collect::<Vec<_>>().join(",")), ScriptFieldValue::I32(0)),
-        ] {
-            assert!(parse(js, def.clone()).is_err(), "expected error for {js} with {def:?}");
-        }
-    }
-}
+#[path = "schema/inspector_tests.rs"]
+mod inspector_tests;

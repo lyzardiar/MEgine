@@ -160,6 +160,8 @@ mod script_host;
 pub use script_host::{PendingReflectionProbeRenders, SceneScriptHost, ScriptImageSpriteChanges, has_script_component};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod body_mass_properties_2d_tests;
+pub mod static_flags;
+pub use static_flags::SceneStaticFlags;
 pub mod transaction;
 pub mod physics_material_2d;
 pub mod physics_material_3d;

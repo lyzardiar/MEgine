@@ -88,6 +88,7 @@ pub struct PlayWorldSnapshot {
     extras: HashMap<usize, Box<EntityRecord>>,
     has_parents: bool,
     runtime_lightmap_meshes: Vec<(u64, crate::lightmap_bake::BakedLightmapRuntimeMesh3D)>,
+    static_flags: HashMap<u64, crate::SceneStaticFlags>,
 }
 
 impl PlayWorldSnapshot {
@@ -126,6 +127,7 @@ impl PlayWorldSnapshot {
                     extras: HashMap::new(),
                     has_parents: false,
                     runtime_lightmap_meshes: Vec::new(),
+                    static_flags: HashMap::new(),
                 },
                 HashMap::new(),
             );
@@ -172,6 +174,7 @@ impl PlayWorldSnapshot {
         let mut runtime_ids = HashMap::with_capacity(order.len());
         let mut has_parents = false;
         let mut runtime_lightmap_meshes = Vec::new();
+        let mut static_flags = HashMap::new();
 
         let mut extra_query = any_extra
             .then(|| world.query_filtered::<SceneRecordData, Without<TransientSceneEntity>>());
@@ -190,6 +193,9 @@ impl PlayWorldSnapshot {
                 if let Some(&rt) = world.get::<crate::lightmap_bake::BakedLightmapRuntimeMesh3D>(e) {
                     runtime_lightmap_meshes.push((record.stable_id, rt));
                 }
+                if let Some(&flags) = world.get::<crate::SceneStaticFlags>(e) {
+                    static_flags.insert(record.stable_id, flags);
+                }
                 has_parents |= record.parent_id.is_some();
                 runtime_ids.insert(e.to_bits(), record.stable_id);
                 let ordinal = base.len();
@@ -199,6 +205,9 @@ impl PlayWorldSnapshot {
                 let er = world.entity(e);
                 let local = er.get::<LocalTransform>().copied().unwrap_or_default();
                 let stable_id = er.get::<SceneRecordId>().map_or(e.to_bits(), |id| id.0);
+                if let Some(&flags) = er.get::<crate::SceneStaticFlags>() {
+                    static_flags.insert(stable_id, flags);
+                }
                 let parent_id = er
                     .get::<ParentEntity>()
                     .and_then(|p| live_parent(p.0));
@@ -238,6 +247,7 @@ impl PlayWorldSnapshot {
                 extras,
                 has_parents,
                 runtime_lightmap_meshes,
+                static_flags,
             },
             runtime_ids,
         )
@@ -461,13 +471,21 @@ impl PlayWorldSnapshot {
             }
         }
 
+        if !self.static_flags.is_empty() {
+            for (&stable_id, &flags) in &self.static_flags {
+                if let Some(&entity) = id_map.get(&stable_id) {
+                    world.entity_mut(entity).insert(flags);
+                }
+            }
+        }
+
         crate::hierarchy::update_hierarchy_order(world);
         Ok(id_map)
     }
 }
 
 struct BaseComponentIds {
-    ids: [ComponentId; 13],
+    ids: [ComponentId; 14],
     len: usize,
 }
 
@@ -475,7 +493,7 @@ impl BaseComponentIds {
     fn from_world(world: &World, local_id: ComponentId) -> Self {
         let components = world.components();
         let mut out = Self {
-            ids: [local_id; 13],
+            ids: [local_id; 14],
             len: 0,
         };
         let mut push = |id: Option<ComponentId>| {
@@ -490,6 +508,7 @@ impl BaseComponentIds {
         push(components.component_id::<SceneActive>());
         push(components.component_id::<SceneLayer>());
         push(components.component_id::<SceneStatic>());
+        push(components.component_id::<crate::SceneStaticFlags>());
         push(components.component_id::<SiblingIndex>());
         push(components.component_id::<SiblingOrdinal>());
         push(components.component_id::<SceneRecordId>());

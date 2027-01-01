@@ -494,8 +494,11 @@ fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items
     let mut after = before.clone();
     let chosen: HashSet<_> = items.iter().map(|item| (item.source_entity_id, item.field.as_str())).collect();
     for record in &mut after.entities {
-        if let Some(link) = &mut record.prefab_link && link.instance_root_id == root_id {
-            link.overridden_fields.retain(|key| !chosen.contains(&(link.source_entity_id, key.as_str())));
+        if let Some(link) = &mut record.prefab_link && roots.contains(&link.instance_root_id) {
+            link.overridden_fields.retain(|key| !key.starts_with("@components-before-"));
+            if link.instance_root_id == root_id {
+                link.overridden_fields.retain(|key| !chosen.contains(&(link.source_entity_id, key.as_str())));
+            }
         }
     }
     let mut staged = PrefabSourceRegistry::default();

@@ -16,6 +16,8 @@ pub(in crate::transaction) enum AddedDependency {
     RigidBody2D,
     TextLinks { had_text: bool, had_rect: bool },
     PhysicsMaterial2DPath { tilemap: bool, previous_path: String },
+    StaticFlagsSync { previous_static: Option<crate::SceneStatic> },
+    StaticSync { previous_flags: Option<crate::SceneStaticFlags> },
 }
 
 pub(super) fn validate_render_texture_path(path: &str) -> Result<(), TxError> {
@@ -147,6 +149,11 @@ pub(in crate::transaction) fn apply_canvas_edit(world: &mut World, entity_bits: 
             _ => false,
         },
         CanvasComponentEdit::Tag(value) => live.get::<crate::SceneTag>() == value.as_ref(),
+        CanvasComponentEdit::StaticFlags(value) => {
+            let expected_static = value.map(|flags| crate::SceneStatic(!flags.is_empty()));
+            live.get::<crate::SceneStaticFlags>() == value.as_ref()
+                && live.get::<crate::SceneStatic>() == expected_static.as_ref()
+        }
         CanvasComponentEdit::CanvasRenderer(value) => live.get::<CanvasRendererSettings>() == value.as_ref(),
         CanvasComponentEdit::Text(value) => live.get::<UiText>() == value.as_ref(),
         CanvasComponentEdit::LocalizedText(value) => live.get::<crate::LocalizedTextBinding>() == value.as_ref(),
@@ -190,8 +197,30 @@ pub(in crate::transaction) fn apply_canvas_edit(world: &mut World, entity_bits: 
             previous_path: previous.map_or("", |_| path_hint(live.get::<crate::PhysicsMaterial2DPaths>(), tilemap)).to_owned(),
         })
     });
+    let static_flags_sync = matches!(component.as_ref(), CanvasComponentEdit::StaticFlags(_))
+        .then(|| live.get::<crate::SceneStatic>().copied());
+    let static_sync = matches!(component.as_ref(), CanvasComponentEdit::Static(_))
+        .then(|| live.get::<crate::SceneStaticFlags>().copied());
     let before = component.exchange(live);
-    let added = if let Some(dependencies) = text_links_dependencies {
+    let added = if let Some(previous_static) = static_flags_sync {
+        if let CanvasComponentEdit::StaticFlags(next) = component.as_ref() {
+            let mut entity_mut = world.entity_mut(entity);
+            match next {
+                Some(flags) => { entity_mut.insert(crate::SceneStatic(!flags.is_empty())); }
+                None => { entity_mut.remove::<crate::SceneStatic>(); }
+            }
+        }
+        AddedDependency::StaticFlagsSync { previous_static }
+    } else if let Some(previous_flags) = static_sync {
+        if let CanvasComponentEdit::Static(next) = component.as_ref() {
+            let mut entity_mut = world.entity_mut(entity);
+            match next {
+                Some(s) => { entity_mut.insert(crate::SceneStaticFlags::from_bool(s.0)); }
+                None => { entity_mut.remove::<crate::SceneStaticFlags>(); }
+            }
+        }
+        AddedDependency::StaticSync { previous_flags }
+    } else if let Some(dependencies) = text_links_dependencies {
         dependencies
     } else if let Some(dependencies @ AddedDependency::PhysicsMaterial2DPath { tilemap, .. }) = material_path {
         crate::transaction::physics_material_2d::write_path(&mut world.entity_mut(entity), tilemap, String::new());
@@ -222,6 +251,20 @@ pub(in crate::transaction) fn restore_canvas_edit(world: &mut World, entity: Ent
             }
             AddedDependency::PhysicsMaterial2DPath { tilemap, previous_path } => {
                 crate::transaction::physics_material_2d::write_path(&mut world.entity_mut(entity), tilemap, previous_path);
+            }
+            AddedDependency::StaticFlagsSync { previous_static } => {
+                let mut entity = world.entity_mut(entity);
+                match previous_static {
+                    Some(value) => { entity.insert(value); }
+                    None => { entity.remove::<crate::SceneStatic>(); }
+                }
+            }
+            AddedDependency::StaticSync { previous_flags } => {
+                let mut entity = world.entity_mut(entity);
+                match previous_flags {
+                    Some(value) => { entity.insert(value); }
+                    None => { entity.remove::<crate::SceneStaticFlags>(); }
+                }
             }
             AddedDependency::None if missing_body => { world.entity_mut(entity).remove::<RigidBody2D>(); }
             AddedDependency::None => {}

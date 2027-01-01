@@ -53,6 +53,10 @@ impl ScriptFieldType {
             _ => true,
         }
     }
+
+    pub fn supports_hdr(self) -> bool {
+        matches!(self, Self::Color | Self::ColorList)
+    }
 }
 
 macro_rules! components {

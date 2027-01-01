@@ -36,6 +36,7 @@ pub struct SceneSubtree {
     external_binding_ids: HashMap<u64, u64>,
     group_roots: HashMap<u64, Entity>,
     group_paste: Option<Box<GroupPaste>>,
+    static_flags: HashMap<u64, crate::SceneStaticFlags>,
 }
 
 /// Capture a copyable subtree. The root is first and its source parent is removed.
@@ -53,7 +54,11 @@ fn capture(world: &mut World, order: &[Entity]) -> Option<SceneSubtree> {
     let mut external_targets = HashMap::new();
     let mut external_binding_ids = HashMap::new();
     let mut group_roots = HashMap::new();
+    let mut static_flags = HashMap::new();
     for (index, record) in records.iter_mut().enumerate() {
+        if let Some(&flags) = world.get::<crate::SceneStaticFlags>(order[index]) {
+            static_flags.insert(record.stable_id, flags);
+        }
         if let Some(id) = groups::root_id(record)
             && let Some(parent) = record.parent_id.and_then(Entity::try_from_bits)
             && let Some(root) = groups::ancestor(world, parent, id)
@@ -182,7 +187,7 @@ fn capture(world: &mut World, order: &[Entity]) -> Option<SceneSubtree> {
     {
         Some(crate::transaction::reparent_local_preserving_world(world, order[roots[0].0], None).ok()?)
     } else { None };
-    Some(SceneSubtree { source_world: Some(world.id()), cut: None, detached_pose, records, roots, external_targets, external_binding_ids, group_roots, group_paste: None })
+    Some(SceneSubtree { source_world: Some(world.id()), cut: None, detached_pose, records, roots, external_targets, external_binding_ids, group_roots, group_paste: None, static_flags })
 }
 
 /// Walk preorder, preserving the input order of siblings.
@@ -370,6 +375,11 @@ impl SceneSubtree {
             crate::particle_references::remap_live(world, entities.values().copied(), &ids);
         }
         copy_prefab_links(world, &self.records, &entities);
+        for (&source_id, &flags) in &self.static_flags {
+            if let Some(&entity) = entities.get(&source_id) {
+                world.entity_mut(entity).insert(flags);
+            }
+        }
         let created: Vec<_> = self.records.iter().map(|record| entities[&record.stable_id]).collect();
         let mut attached = false;
         for &(i, original) in &self.roots {

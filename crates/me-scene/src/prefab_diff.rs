@@ -92,7 +92,7 @@ pub fn is_script_slot_identity_marker(key: &str) -> bool {
 
 /// Internal link state is saved with a missing source, but cannot be edited or applied.
 pub fn is_override_metadata(key: &str) -> bool {
-    is_script_slot_identity_marker(key)
+    is_script_slot_identity_marker(key) || key.starts_with('@')
 }
 
 impl PrefabFieldId {
