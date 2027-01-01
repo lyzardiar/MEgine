@@ -21,6 +21,7 @@ pub enum CanvasScaleMode {
     #[default]
     ScaleWithScreenSize,
     ConstantPixelSize,
+    ConstantPhysicalSize,
     /// Keep at least the entire reference area visible, extending the other axis.
     Expand,
     /// Keep both logical extents within the reference area.
@@ -50,6 +51,15 @@ impl Default for UiCanvas {
     }
 }
 
+fn default_screen_dpi() -> f32 { 96.0 }
+fn default_pixels_per_unit() -> f32 { 100.0 }
+fn default_fade_duration() -> f32 { 0.1 }
+fn is_default_fade_duration(value: &f32) -> bool { *value == 0.1 }
+fn default_color_multiplier() -> f32 { 1.0 }
+fn is_default_color_multiplier(value: &f32) -> bool { *value == 1.0 }
+fn is_zero_vec2(value: &[f32; 2]) -> bool { *value == [0.0; 2] }
+fn is_zero_vec4(value: &[f32; 4]) -> bool { *value == [0.0; 4] }
+
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[require(LocalTransform, WorldTransform)]
 #[serde(default)]
@@ -58,11 +68,25 @@ pub struct CanvasScaler {
     pub reference_resolution: [f32; 2],
     pub match_width_or_height: f32,
     pub scale_factor: f32,
+    #[serde(default = "default_screen_dpi")]
+    pub fallback_screen_dpi: f32,
+    #[serde(default = "default_screen_dpi")]
+    pub default_sprite_dpi: f32,
+    #[serde(default = "default_pixels_per_unit")]
+    pub reference_pixels_per_unit: f32,
 }
 
 impl Default for CanvasScaler {
     fn default() -> Self {
-        Self { scale_mode: CanvasScaleMode::default(), reference_resolution: [1920.0, 1080.0], match_width_or_height: 0.5, scale_factor: 1.0 }
+        Self {
+            scale_mode: CanvasScaleMode::default(),
+            reference_resolution: [1920.0, 1080.0],
+            match_width_or_height: 0.5,
+            scale_factor: 1.0,
+            fallback_screen_dpi: default_screen_dpi(),
+            default_sprite_dpi: default_screen_dpi(),
+            reference_pixels_per_unit: default_pixels_per_unit(),
+        }
     }
 }
 
@@ -76,6 +100,12 @@ pub struct SerializedUiCanvas {
     pub reference_resolution: [f32; 2],
     pub match_width_or_height: f32,
     pub scale_factor: f32,
+    #[serde(default = "default_screen_dpi")]
+    pub fallback_screen_dpi: f32,
+    #[serde(default = "default_screen_dpi")]
+    pub default_sprite_dpi: f32,
+    #[serde(default = "default_pixels_per_unit")]
+    pub reference_pixels_per_unit: f32,
     pub camera_binding: CanvasCameraBinding,
     pub plane_distance: f32,
     pub world_pixels_per_unit: f32,
@@ -103,6 +133,9 @@ impl SerializedUiCanvas {
             reference_resolution: scaler.reference_resolution,
             match_width_or_height: scaler.match_width_or_height,
             scale_factor: scaler.scale_factor,
+            fallback_screen_dpi: scaler.fallback_screen_dpi,
+            default_sprite_dpi: scaler.default_sprite_dpi,
+            reference_pixels_per_unit: scaler.reference_pixels_per_unit,
             camera_binding: canvas.camera_binding.serialize_with(&id_of),
             first_selected: canvas.first_selected.serialize_with(id_of),
             send_navigation_events: canvas.send_navigation_events,
@@ -127,6 +160,9 @@ impl SerializedUiCanvas {
             reference_resolution: self.reference_resolution,
             match_width_or_height: self.match_width_or_height,
             scale_factor: self.scale_factor,
+            fallback_screen_dpi: self.fallback_screen_dpi,
+            default_sprite_dpi: self.default_sprite_dpi,
+            reference_pixels_per_unit: self.reference_pixels_per_unit,
         }
     }
 }
@@ -195,6 +231,10 @@ pub struct UiImage {
     /// Scale sprite pixel density for sliced borders and tiled regions.
     #[serde(skip_serializing_if = "default_pixel_density")]
     pub pixels_per_unit_multiplier: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip_x: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip_y: bool,
 }
 
 fn fill_center_is_default(value: &bool) -> bool { *value }
@@ -211,6 +251,7 @@ impl Default for UiImage {
             raycast_padding: [0.0; 4], fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None,
             render_texture_guid: None, render_texture_path: String::new(), linear_gradient: None,
             fill_center: true, pixels_per_unit_multiplier: 1.0,
+            flip_x: false, flip_y: false,
         }
     }
 }
@@ -339,6 +380,22 @@ pub struct UiText {
     pub sdf_dilation: f32,
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub sdf_softness: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub character_spacing: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub word_spacing: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub paragraph_spacing: f32,
+    #[serde(default, skip_serializing_if = "is_zero_vec4")]
+    pub sdf_outline_color: [f32; 4],
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub sdf_outline_width: f32,
+    #[serde(default, skip_serializing_if = "is_zero_vec4")]
+    pub sdf_underlay_color: [f32; 4],
+    #[serde(default, skip_serializing_if = "is_zero_vec2")]
+    pub sdf_underlay_offset: [f32; 2],
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub sdf_underlay_softness: f32,
 }
 
 impl Default for UiText {
@@ -350,6 +407,9 @@ impl Default for UiText {
             inline_sprites_enabled: false, inline_sprite_bindings: Vec::new(),
             linear_gradient: None, override_color_tags: false,
             render_mode: UiTextRenderMode::Bitmap, sdf_dilation: 0.0, sdf_softness: 0.0,
+            character_spacing: 0.0, word_spacing: 0.0, paragraph_spacing: 0.0,
+            sdf_outline_color: [0.0; 4], sdf_outline_width: 0.0,
+            sdf_underlay_color: [0.0; 4], sdf_underlay_offset: [0.0; 2], sdf_underlay_softness: 0.0,
         }
     }
 }
@@ -431,6 +491,12 @@ pub struct UiButton {
     pub transition: crate::SelectableTransition,
     #[serde(skip_serializing_if = "crate::CanvasSpriteSlots::is_empty")]
     pub sprites: crate::CanvasSpriteSlots,
+    #[serde(default = "default_fade_duration", skip_serializing_if = "is_default_fade_duration")]
+    pub fade_duration: f32,
+    #[serde(default = "default_color_multiplier", skip_serializing_if = "is_default_color_multiplier")]
+    pub color_multiplier: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_clicks: Vec<ButtonClickBinding>,
 }
 
 impl Default for UiButton {
@@ -439,6 +505,15 @@ impl Default for UiButton {
             interactable: true, normal_color: [1.0; 4], hovered_color: [0.92, 0.95, 1.0, 1.0], focused_color: default_focused_color(),
             pressed_color: [0.76, 0.80, 0.88, 1.0], disabled_color: [0.55, 0.55, 0.58, 0.65], on_click: ButtonClickBinding::None,
             transition: Default::default(), sprites: Default::default(),
+            fade_duration: default_fade_duration(), color_multiplier: default_color_multiplier(), extra_clicks: Vec::new(),
         }
+    }
+}
+
+impl UiButton {
+    pub fn all_click_bindings(&self) -> impl Iterator<Item = &ButtonClickBinding> {
+        std::iter::once(&self.on_click)
+            .chain(self.extra_clicks.iter())
+            .filter(|binding| !matches!(binding, ButtonClickBinding::None))
     }
 }

@@ -21,6 +21,7 @@ impl UiRect {
 pub enum ScrollMovement {
     #[default]
     Clamped,
+    Elastic,
     Unrestricted,
 }
 
@@ -104,6 +105,11 @@ impl RectTransformSpec {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CanvasScaleSpec {
     ConstantPixelSize { scale_factor: f32 },
+    ConstantPhysicalSize {
+        fallback_screen_dpi: f32,
+        default_sprite_dpi: f32,
+        scale_factor: f32,
+    },
     ScaleWithScreenSize { reference_resolution: [f32; 2], match_width_or_height: f32 },
     Expand { reference_resolution: [f32; 2] },
     Shrink { reference_resolution: [f32; 2] },
@@ -177,6 +183,14 @@ impl CanvasScaleSpec {
         let ratio = |reference| size / Vec2::from_array(reference).max(Vec2::ONE);
         let scale_factor = match self {
             Self::ConstantPixelSize { scale_factor } => scale_factor.clamp(0.01, 100.0) * viewport.dpi_scale.max(0.5),
+            Self::ConstantPhysicalSize { fallback_screen_dpi, default_sprite_dpi, scale_factor } => {
+                let fallback_dpi = if fallback_screen_dpi.is_finite() && fallback_screen_dpi > 0.0 { fallback_screen_dpi } else { 96.0 };
+                let sprite_dpi = if default_sprite_dpi.is_finite() && default_sprite_dpi > 0.0 { default_sprite_dpi } else { 96.0 };
+                let factor = if scale_factor.is_finite() { scale_factor.clamp(0.01, 100.0) } else { 1.0 };
+                let dpi_scale = if viewport.dpi_scale.is_finite() && viewport.dpi_scale > 0.0 { viewport.dpi_scale } else { 1.0 };
+                let raw = (dpi_scale * fallback_dpi) / sprite_dpi * factor;
+                if raw.is_finite() && raw > 0.0 { raw.max(0.01) } else { 1.0 }
+            }
             Self::Expand { reference_resolution } => ratio(reference_resolution).min_element(),
             Self::Shrink { reference_resolution } => ratio(reference_resolution).max_element(),
             Self::ScaleWithScreenSize { reference_resolution, match_width_or_height } => {
@@ -246,4 +260,43 @@ pub fn contains_pixel(rect: UiRect, [x, y]: [f32; 2]) -> bool {
 
 pub fn clip_bounds(rect: UiRect) -> [f32; 4] {
     [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constant_physical_size_and_elastic_scroll_behave_safely() {
+        assert_eq!(ScrollMovement::default(), ScrollMovement::Clamped);
+        assert_ne!(ScrollMovement::Elastic, ScrollMovement::Clamped);
+        assert_ne!(ScrollMovement::Elastic, ScrollMovement::Unrestricted);
+
+        let vp = CanvasViewport::from_target(1920, 1080, 2.0);
+        let spec = CanvasScaleSpec::ConstantPhysicalSize {
+            fallback_screen_dpi: 96.0,
+            default_sprite_dpi: 96.0,
+            scale_factor: 1.0,
+        };
+        let layout = spec.solve(vp);
+        assert!((layout.scale_factor - 2.0).abs() < 1e-5);
+        assert!((layout.logical_size[0] - 960.0).abs() < 1e-4);
+        assert!((layout.logical_size[1] - 540.0).abs() < 1e-4);
+
+        let scaled = CanvasScaleSpec::ConstantPhysicalSize {
+            fallback_screen_dpi: 144.0,
+            default_sprite_dpi: 96.0,
+            scale_factor: 0.5,
+        }.solve(CanvasViewport::from_target(1280, 720, 1.0));
+        assert!((scaled.scale_factor - 0.75).abs() < 1e-5);
+        assert!(scaled.logical_size.into_iter().all(|v| v.is_finite() && v > 0.0));
+
+        let sanitized = CanvasScaleSpec::ConstantPhysicalSize {
+            fallback_screen_dpi: f32::NAN,
+            default_sprite_dpi: 0.0,
+            scale_factor: -5.0,
+        }.solve(CanvasViewport::from_target(800, 600, f32::NAN));
+        assert!(sanitized.scale_factor.is_finite() && sanitized.scale_factor > 0.0);
+        assert!(sanitized.logical_size.into_iter().all(|v| v.is_finite() && v > 0.0));
+    }
 }

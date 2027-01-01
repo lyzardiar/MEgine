@@ -111,7 +111,6 @@ pub use sprite_skin_2d::SerializedSpriteSkin2D;
 pub use me_render::SpriteShape2D as SerializedSpriteShape2D;
 pub(crate) use spawn::spawn_prepared_records;
 pub(crate) use spawn::{prepare_spawn_records, resolve_record_bindings, spawn_record, spawn_record_with_id, spawn_records};
-pub use canvas_bindings::upgrade_legacy_button;
 pub use upgrade::{normalize_current_scene_with_diagnostics, scene_for_save};
 pub use binary::SCENE_BIN_MAGIC;
 pub use binary::decode_scene_bin;
@@ -224,6 +223,8 @@ pub struct EntityRecord {
     pub ui_scroll_rect: Option<SerializedScrollRect>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_scrollbar: Option<crate::SerializedUiScrollbar>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_progress_bar: Option<crate::SerializedUiProgressBar>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_input_field: Option<SerializedUiInputField>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -458,7 +459,7 @@ impl Default for EntityRecord {
             rect_transform: None, ui_canvas: None, canvas_scaler: None, ui_image: None, ui_text: None,
             ui_shadow: None, ui_outline: None, ui_button: None, rigid_body_2d: None, collider_2d: None,
             tilemap_collider_2d: None, animation_player_2d: None, layout_group: None, layout_element: None,
-            grid_2d: None, tilemap: None, ui_rect_mask_2d: None, ui_scroll_rect: None, ui_scrollbar: None,
+            grid_2d: None, tilemap: None, ui_rect_mask_2d: None, ui_scroll_rect: None, ui_scrollbar: None, ui_progress_bar: None,
             ui_input_field: None, ui_navigation: None, scripts: Vec::new(), scripts_next_slot_id: None,
             light_2d: None, shadow_caster_2d: None, particle_system_2d: None, particle_system_3d: None,
             content_size_fitter: None, ui_slider: None, ui_toggle: None, ui_toggle_group: None,

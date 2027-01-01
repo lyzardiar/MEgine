@@ -61,7 +61,7 @@ macro_rules! components {
         pub enum ScriptComponentType { $($kind,)+ }
 
         impl ScriptComponentType {
-            pub(crate) const ALL: [Self; 12] = [$(Self::$kind,)+];
+            pub(crate) const ALL: [Self; 19] = [$(Self::$kind,)+];
 
             pub fn as_str(self) -> &'static str {
                 match self { $(Self::$kind => stringify!($kind),)+ }
@@ -74,4 +74,4 @@ macro_rules! components {
     };
 }
 
-components!(CharacterController3D, Text, Image, Button, AudioSource, Animator, Camera, Rigidbody3D, Light, ParticleSystem3D, MeshRenderer, Canvas);
+components!(CharacterController3D, Text, Image, Button, AudioSource, Animator, Camera, Rigidbody3D, Light, ParticleSystem3D, MeshRenderer, Canvas, RectTransform, CanvasGroup, Slider, Toggle, InputField, ProgressBar, Dropdown);

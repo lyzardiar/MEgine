@@ -1,4 +1,4 @@
-export type ScriptNativeComponentType = "CharacterController3D" | "Text" | "Image" | "Button" | "AudioSource" | "Animator" | "Camera" | "Rigidbody3D" | "Light" | "ParticleSystem3D" | "MeshRenderer" | "Canvas";
+export type ScriptNativeComponentType = "CharacterController3D" | "Text" | "Image" | "Button" | "AudioSource" | "Animator" | "Camera" | "Rigidbody3D" | "Light" | "ParticleSystem3D" | "MeshRenderer" | "Canvas" | "RectTransform" | "CanvasGroup" | "Slider" | "Toggle" | "InputField" | "ProgressBar" | "Dropdown";
 type ComponentInstance = Component | Transform | NativeComponent<ScriptNativeComponentType>;
 export type ComponentConstructor<T extends ComponentInstance = ComponentInstance> = abstract new (...args: never[]) => T;
 
@@ -26,6 +26,15 @@ export declare abstract class CharacterController3D extends NativeComponent<"Cha
 export declare abstract class Text extends NativeComponent<"Text"> {
   get text(): string;
   set text(value: string);
+  get fontSize(): number;
+  set fontSize(value: number);
+  get richText(): boolean;
+  set richText(value: boolean);
+  /** Frozen local tint before inherited opacity. */
+  get color(): Readonly<ScriptRgba>;
+  set color(value: Readonly<ScriptRgba>);
+  get characterSpacing(): number;
+  set characterSpacing(value: number);
 }
 export declare abstract class Image extends NativeComponent<"Image"> {
   get fillAmount(): number;
@@ -33,6 +42,14 @@ export declare abstract class Image extends NativeComponent<"Image"> {
   /** Frozen local tint before inherited opacity. */
   get color(): Readonly<ScriptRgba>;
   set color(value: Readonly<ScriptRgba>);
+  get flipX(): boolean;
+  set flipX(value: boolean);
+  get flipY(): boolean;
+  set flipY(value: boolean);
+  get cornerRadius(): number;
+  set cornerRadius(value: number);
+  get raycastTarget(): boolean;
+  set raycastTarget(value: boolean);
 }
 export declare abstract class Button extends NativeComponent<"Button"> {
   /** Local flag before inherited CanvasGroup interactability. */
@@ -123,6 +140,67 @@ export declare abstract class Canvas extends NativeComponent<"Canvas"> {
   /** The modal panel or focus target must be a descendant of this Canvas. Null clears it. */
   setModal(panel: EntityId | null): void;
   setFocus(target: EntityId | null): void;
+}
+export declare abstract class RectTransform extends NativeComponent<"RectTransform"> {
+  get anchoredPosition(): Readonly<ScriptVec2>;
+  set anchoredPosition(value: Readonly<ScriptVec2>);
+  get sizeDelta(): Readonly<ScriptVec2>;
+  set sizeDelta(value: Readonly<ScriptVec2>);
+  get anchorMin(): Readonly<ScriptVec2>;
+  set anchorMin(value: Readonly<ScriptVec2>);
+  get anchorMax(): Readonly<ScriptVec2>;
+  set anchorMax(value: Readonly<ScriptVec2>);
+  get pivot(): Readonly<ScriptVec2>;
+  set pivot(value: Readonly<ScriptVec2>);
+  get rotation(): number;
+  set rotation(value: number);
+}
+export declare abstract class CanvasGroup extends NativeComponent<"CanvasGroup"> {
+  get alpha(): number;
+  set alpha(value: number);
+  get interactable(): boolean;
+  set interactable(value: boolean);
+  get blocksRaycasts(): boolean;
+  set blocksRaycasts(value: boolean);
+  get ignoreParentGroups(): boolean;
+  set ignoreParentGroups(value: boolean);
+}
+export declare abstract class Slider extends NativeComponent<"Slider"> {
+  get value(): number;
+  set value(value: number);
+  readonly minValue: number;
+  readonly maxValue: number;
+  get interactable(): boolean;
+  set interactable(value: boolean);
+}
+export declare abstract class Toggle extends NativeComponent<"Toggle"> {
+  get isOn(): boolean;
+  set isOn(value: boolean);
+  get interactable(): boolean;
+  set interactable(value: boolean);
+}
+export declare abstract class InputField extends NativeComponent<"InputField"> {
+  get text(): string;
+  set text(value: string);
+  get readOnly(): boolean;
+  set readOnly(value: boolean);
+  get interactable(): boolean;
+  set interactable(value: boolean);
+}
+export declare abstract class ProgressBar extends NativeComponent<"ProgressBar"> {
+  get value(): number;
+  set value(value: number);
+  readonly normalizedValue: number;
+  get minValue(): number;
+  set minValue(value: number);
+  get maxValue(): number;
+  set maxValue(value: number);
+}
+export declare abstract class Dropdown extends NativeComponent<"Dropdown"> {
+  get value(): number;
+  set value(value: number);
+  get interactable(): boolean;
+  set interactable(value: boolean);
 }
 
 export declare class GameObject {

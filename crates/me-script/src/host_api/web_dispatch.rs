@@ -435,6 +435,7 @@ fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
         "getMeshRendererEnabled" => or_null(state.and_then(|entry| entry.mesh_renderer_enabled)),
         "getMaterialBaseColor" => or_null(state.and_then(|entry| entry.material_base_color).map(array)),
         "getImageColor" => or_null(state.and_then(|entry| entry.image_color).map(array)),
+        "getTextColor" => or_null(state.and_then(|entry| entry.text_color).map(array)),
         "getSpriteOrder" => or_null(state.and_then(|entry| entry.sprite_order)),
         "getSpriteColor" => or_null(state.and_then(|entry| entry.sprite_color).map(array)),
         "getSliderValue" => or_null(state.and_then(|entry| entry.slider_value)),
@@ -462,7 +463,8 @@ fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
         "getCanvasGroupIgnoreParentGroups" => or_null(state.and_then(|entry| entry.canvas_group).map(|group| group.ignore_parent_groups)),
         "getImageFillAmount" => or_null(state.and_then(|entry| entry.image_fill).map(|image| image.fill.amount)),
         "getImageFill" => state.and_then(|entry| entry.image_fill).map_or(Ok(JsValue::NULL), components::image)?,
-        _ => match extended::read(op, state) {
+        _ => match crate::ui_api::read_web(op, state.and_then(|entry| entry.ui.as_deref()))
+            .or_else(|| extended::read(op, state)) {
             Some(result) => result?,
             None => return Err(type_error("unknown script host operation")),
         },

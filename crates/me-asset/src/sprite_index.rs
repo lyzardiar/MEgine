@@ -64,9 +64,9 @@ impl SpriteAssetIndex {
             let mut seen = BTreeSet::new();
             let mut duplicate_guids = BTreeSet::new();
             for (relative, path) in &files {
-                let Some(source_relative) = relative.strip_suffix(".meta") else { continue };
+                if !relative.ends_with(".meta") { continue };
                 let bytes = std::fs::read(path)?;
-                if let Ok(meta) = AssetMeta::parse_bytes_with_legacy(&bytes, source_relative, ImporterKind::Sprite)
+                if let Ok(meta) = AssetMeta::parse_bytes(&bytes)
                     && !meta.guid.is_zero() && !seen.insert(meta.guid)
                 {
                     duplicate_guids.insert(meta.guid);

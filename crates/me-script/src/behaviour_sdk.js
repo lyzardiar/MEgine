@@ -47,12 +47,28 @@ function readNativeComponent(component, getter) {
 export class Text extends NativeComponent {
     get text() { return readNativeComponent(this, "getText"); }
     set text(value) { this.gameObject.ctx.setText(this.gameObject.entity, value); }
+    get fontSize() { return readNativeComponent(this, "getTextFontSize"); }
+    set fontSize(value) { callNativeComponent(this, "setTextFontSize", value); }
+    get richText() { return readNativeComponent(this, "getTextRichText"); }
+    set richText(value) { callNativeComponent(this, "setTextRichText", value); }
+    get color() { return readNativeComponent(this, "getTextColor"); }
+    set color(value) { callNativeComponent(this, "setTextColor", value); }
+    get characterSpacing() { return readNativeComponent(this, "getTextCharacterSpacing"); }
+    set characterSpacing(value) { callNativeComponent(this, "setTextCharacterSpacing", value); }
 }
 export class Image extends NativeComponent {
     get fillAmount() { return readNativeComponent(this, "getImageFillAmount"); }
     set fillAmount(value) { this.gameObject.ctx.setImageFillAmount(this.gameObject.entity, value); }
     get color() { return readNativeComponent(this, "getImageColor"); }
     set color(value) { this.gameObject.ctx.setImageColor(this.gameObject.entity, value); }
+    get flipX() { return readNativeComponent(this, "getImageFlipX"); }
+    set flipX(value) { callNativeComponent(this, "setImageFlipX", value); }
+    get flipY() { return readNativeComponent(this, "getImageFlipY"); }
+    set flipY(value) { callNativeComponent(this, "setImageFlipY", value); }
+    get cornerRadius() { return readNativeComponent(this, "getImageCornerRadius"); }
+    set cornerRadius(value) { callNativeComponent(this, "setImageCornerRadius", value); }
+    get raycastTarget() { return readNativeComponent(this, "getImageRaycastTarget"); }
+    set raycastTarget(value) { callNativeComponent(this, "setImageRaycastTarget", value); }
 }
 export class Button extends NativeComponent {
     get interactable() { return readNativeComponent(this, "getButtonInteractable"); }
@@ -131,8 +147,69 @@ export class Canvas extends NativeComponent {
     setModal(panel) { callNativeComponent(this, "setCanvasModal", panel); }
     setFocus(target) { callNativeComponent(this, "setCanvasFocus", target); }
 }
+export class RectTransform extends NativeComponent {
+    get anchoredPosition() { return readNativeComponent(this, "getAnchoredPosition"); }
+    set anchoredPosition(value) { callNativeComponent(this, "setAnchoredPosition", value); }
+    get sizeDelta() { return readNativeComponent(this, "getRectSizeDelta"); }
+    set sizeDelta(value) { callNativeComponent(this, "setRectSizeDelta", value); }
+    get anchorMin() { return readNativeComponent(this, "getRectAnchorMin"); }
+    set anchorMin(value) { callNativeComponent(this, "setRectAnchorMin", value); }
+    get anchorMax() { return readNativeComponent(this, "getRectAnchorMax"); }
+    set anchorMax(value) { callNativeComponent(this, "setRectAnchorMax", value); }
+    get pivot() { return readNativeComponent(this, "getRectPivot"); }
+    set pivot(value) { callNativeComponent(this, "setRectPivot", value); }
+    get rotation() { return readNativeComponent(this, "getRectRotation"); }
+    set rotation(value) { callNativeComponent(this, "setRectRotation", value); }
+}
+export class CanvasGroup extends NativeComponent {
+    get alpha() { return readNativeComponent(this, "getCanvasGroupAlpha"); }
+    set alpha(value) { callNativeComponent(this, "setCanvasGroupAlpha", value); }
+    get interactable() { return readNativeComponent(this, "getCanvasGroupInteractable"); }
+    set interactable(value) { callNativeComponent(this, "setCanvasGroupInteractable", value); }
+    get blocksRaycasts() { return readNativeComponent(this, "getCanvasGroupBlocksRaycasts"); }
+    set blocksRaycasts(value) { callNativeComponent(this, "setCanvasGroupBlocksRaycasts", value); }
+    get ignoreParentGroups() { return readNativeComponent(this, "getCanvasGroupIgnoreParentGroups"); }
+    set ignoreParentGroups(value) { callNativeComponent(this, "setCanvasGroupIgnoreParentGroups", value); }
+}
+export class Slider extends NativeComponent {
+    get value() { return readNativeComponent(this, "getSliderValue"); }
+    set value(value) { callNativeComponent(this, "setSliderValue", value, true); }
+    get minValue() { return readNativeComponent(this, "getSliderMinValue"); }
+    get maxValue() { return readNativeComponent(this, "getSliderMaxValue"); }
+    get interactable() { return readNativeComponent(this, "getSliderInteractable"); }
+    set interactable(value) { callNativeComponent(this, "setSliderInteractable", value); }
+}
+export class Toggle extends NativeComponent {
+    get isOn() { return readNativeComponent(this, "getToggleOn"); }
+    set isOn(value) { callNativeComponent(this, "setToggleOn", value, true); }
+    get interactable() { return readNativeComponent(this, "getToggleInteractable"); }
+    set interactable(value) { callNativeComponent(this, "setToggleInteractable", value); }
+}
+export class InputField extends NativeComponent {
+    get text() { return readNativeComponent(this, "getInputFieldText"); }
+    set text(value) { callNativeComponent(this, "setInputFieldText", value); }
+    get readOnly() { return readNativeComponent(this, "getInputFieldReadOnly"); }
+    set readOnly(value) { callNativeComponent(this, "setInputFieldReadOnly", value); }
+    get interactable() { return readNativeComponent(this, "getInputFieldInteractable"); }
+    set interactable(value) { callNativeComponent(this, "setInputFieldInteractable", value); }
+}
+export class ProgressBar extends NativeComponent {
+    get value() { return readNativeComponent(this, "getProgressBarValue"); }
+    set value(value) { callNativeComponent(this, "setProgressBarValue", value); }
+    get normalizedValue() { return readNativeComponent(this, "getProgressBarNormalizedValue"); }
+    get minValue() { return readNativeComponent(this, "getProgressBarMinValue"); }
+    set minValue(value) { callNativeComponent(this, "setProgressBarMinValue", value); }
+    get maxValue() { return readNativeComponent(this, "getProgressBarMaxValue"); }
+    set maxValue(value) { callNativeComponent(this, "setProgressBarMaxValue", value); }
+}
+export class Dropdown extends NativeComponent {
+    get value() { return readNativeComponent(this, "getDropdownValue"); }
+    set value(value) { callNativeComponent(this, "setDropdownValue", value, true); }
+    get interactable() { return readNativeComponent(this, "getDropdownInteractable"); }
+    set interactable(value) { callNativeComponent(this, "setDropdownInteractable", value); }
+}
 
-const nativeComponents = new Map(Object.entries({ CharacterController3D, Text, Image, Button, AudioSource, Animator, Camera, Rigidbody3D, Light, ParticleSystem3D, MeshRenderer, Canvas }));
+const nativeComponents = new Map(Object.entries({ CharacterController3D, Text, Image, Button, AudioSource, Animator, Camera, Rigidbody3D, Light, ParticleSystem3D, MeshRenderer, Canvas, RectTransform, CanvasGroup, Slider, Toggle, InputField, ProgressBar, Dropdown }));
 const nativeKinds = new Map(Array.from(nativeComponents, ([kind, type]) => [type, kind]));
 let nativeComponentFor;
 

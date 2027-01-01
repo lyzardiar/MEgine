@@ -72,7 +72,7 @@ pub(crate) struct Snapshot {
     pub(super) input: ScriptInputSample,
     pub(crate) entities: HashMap<Entity, EntitySnapshot>,
     world_index: usize,
-    native_components: Option<HashMap<Entity, u16>>,
+    native_components: Option<HashMap<Entity, u32>>,
     sibling_revision: u64,
     pub(super) scene: Option<crate::ActiveRuntimeScene>,
     pub(super) additive_scene: Option<crate::ActiveRuntimeScene>,
@@ -102,7 +102,8 @@ pub(crate) struct EntitySnapshot {
     pub(super) button_interactable: Option<bool>,
     pub(super) mesh_renderer_enabled: Option<bool>,
     pub(super) material_base_color: Option<[f32; 4]>,
-    text_color: Option<[f32; 4]>,
+    pub(super) text_color: Option<[f32; 4]>,
+    pub(super) ui: Option<Box<crate::ScriptUiSnapshot>>,
     animation: Option<crate::ScriptAnimationRun>,
     pub(super) transform: Option<LocalTransform>,
     pub(super) text: Option<String>,
@@ -364,6 +365,9 @@ impl Snapshot {
                 slider_value: if fields.slider { adapter.get_slider_value(world, entity) } else { None },
                 toggle_on: if fields.toggle { adapter.get_toggle_on(world, entity) } else { None },
                 dropdown_value: if fields.dropdown { adapter.get_dropdown_value(world, entity) } else { None },
+                ui: if fields.rect || fields.image || fields.text || fields.slider || fields.toggle || fields.dropdown || fields.input_field || fields.progress_bar {
+                    adapter.get_ui_snapshot(world, entity).map(Box::new)
+                } else { None },
                 body_motion: if fields.body_motion { adapter.get_body_motion_2d(world, entity) } else { None },
                 one_way_support: if fields.one_way { adapter.one_way_support_2d(world, entity) } else { super::ScriptOneWaySupport2D::Unsupported },
                 body_mass_properties: if read_body_mass { adapter.get_body_mass_properties_2d(world, entity) } else { None },

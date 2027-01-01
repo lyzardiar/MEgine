@@ -50,7 +50,7 @@ impl BehaviorTreeAssetIndex {
                 .read_shared_bytes(&sidecar)
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| {
-                    AssetMeta::parse_bytes_with_legacy(&bytes, &relative, ImporterKind::BehaviorTree)
+                    AssetMeta::parse_bytes(&bytes)
                         .map_err(|error| error.to_string())
                 });
             match meta {

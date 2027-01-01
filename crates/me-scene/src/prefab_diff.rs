@@ -32,7 +32,7 @@ mod slots;
 pub const ROOT_PLACEMENT_KEYS: &[&str] = &["parent_id", "sibling_index", "transform.translation", "rect_transform.anchored_position"];
 
 /// Canvas serializes its scaler inline, but each component has its own Inspector commands.
-pub(crate) const EMBEDDED_SCALER_FIELDS: &[&str] = &["ui_canvas.scale_mode", "ui_canvas.reference_resolution", "ui_canvas.match_width_or_height", "ui_canvas.scale_factor"];
+pub(crate) const EMBEDDED_SCALER_FIELDS: &[&str] = &["ui_canvas.scale_mode", "ui_canvas.reference_resolution", "ui_canvas.match_width_or_height", "ui_canvas.scale_factor", "ui_canvas.fallback_screen_dpi", "ui_canvas.default_sprite_dpi", "ui_canvas.reference_pixels_per_unit"];
 
 pub fn in_component_scope(key: &str, component: &str) -> bool {
     if EMBEDDED_SCALER_FIELDS.contains(&key) { return component == "canvas_scaler"; }

@@ -45,6 +45,8 @@ pub use virtual_list_template::VirtualListTemplateSnapshot;
 pub use animation_2d::{AnimationDriver2D, AnimationPlayer2D, AnimationTarget2D, RuntimeAnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D};
 mod canvas_layout;
 mod canvas_controls;
+mod canvas_scroll_rect;
+mod canvas_progress_bar;
 mod canvas_drag_drop;
 pub use canvas_drag_drop::{DragPreviewMode, DragScrollConflictPolicy, DragSourceBinding, DragSourceBindingData, DropZoneBinding, DropZoneBindingData,
     SerializedDragSourceBinding, SerializedDropZoneBinding, SerializedUiDragSource, SerializedUiDropZone, UiDragSource, UiDragSourceData, UiDropZone, UiDropZoneData};
@@ -216,6 +218,7 @@ pub use canvas_group::{CanvasGroup, SerializedCanvasGroup, UiCanvasGroup};
 pub use canvas_layout::{AspectRatioFitMode, AspectRatioFitter, ContentFitMode, ContentSizeFitter, GridConstraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind, LayoutPadding, LinearLayout, UiLayoutElement, UiLayoutGroup};
 pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, MAX_UI_MASK_DEPTH, RectMask2D, UiMask,
     ScrollMovementType, ScrollRect, ScrollbarAxis, SerializedScrollRect, SerializedUiInputField, SerializedUiScrollbar, UiInputField, UiScrollbar, InputFieldEditStyle};
+pub use canvas_progress_bar::{ProgressBarDirection, SerializedUiProgressBar, UiProgressBar, UiProgressBarData};
 pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption, FloatValueBinding, IntValueBinding,
     SerializedUiDropdown, SerializedUiSlider, SerializedUiToggle, UiDropdown, UiDropdownData, UiSlider, UiToggle, UiToggleGroup,
     normalize_dropdown_item_height, normalize_dropdown_max_visible_items, normalize_dropdown_value, normalize_state_color};

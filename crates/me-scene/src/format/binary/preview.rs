@@ -154,6 +154,7 @@ fn read_current(
                 || row.ui_mask.is_some()
                 || row.ui_rect_mask_2d.is_some()
                 || row.ui_scroll_rect.is_some()
+                || row.ui_progress_bar.is_some()
                 || row.layout_group.is_some()
                 || row.content_size_fitter.is_some()
                 || row.aspect_ratio_fitter.is_some()

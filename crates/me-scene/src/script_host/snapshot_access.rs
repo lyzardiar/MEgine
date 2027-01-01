@@ -30,6 +30,8 @@ pub(super) fn fields(world: &World, arch: &Archetype) -> ScriptSnapshotAccess {
         slider: has::<crate::UiSlider>(world, arch),
         toggle: has::<crate::UiToggle>(world, arch),
         dropdown: has::<crate::UiDropdown>(world, arch),
+        input_field: has::<crate::UiInputField>(world, arch),
+        progress_bar: has::<crate::UiProgressBar>(world, arch),
         body_motion: has::<me_physics::RigidBody2D>(world, arch),
         one_way: has::<me_physics::Collider2D>(world, arch)
             || has::<me_physics::TilemapCollider2D>(world, arch),

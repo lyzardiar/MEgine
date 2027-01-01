@@ -1,4 +1,4 @@
-use crate::{CanvasGroup, HierarchyOrder, RectTransform, RuntimeCanvasEntityBinding, SceneActive, SceneName, ScrollMovementType, ScrollRect, ScrollbarAxis, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup, DragSourceBindingData, DropZoneBindingData, UiDragSource, UiDropZone};
+use crate::{CanvasGroup, HierarchyOrder, RectTransform, RuntimeCanvasEntityBinding, SceneActive, SceneName, ScrollMovementType, ScrollRect, ScrollbarAxis, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiProgressBar, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup, DragSourceBindingData, DropZoneBindingData, UiDragSource, UiDropZone};
 use bevy_ecs::prelude::*;
 use crate::{TransientSceneEntity, UiVirtualList};
 use me_ecs::ParentEntity;
@@ -42,6 +42,8 @@ pub enum CanvasBindingSlot {
     SliderFill,
     SliderHandle,
     SliderTargetGraphic,
+    ProgressBarFillRect,
+    ProgressBarLabelText,
     ScrollbarHandle,
     ScrollbarScrollRect,
     VirtualListScrollRect,
@@ -104,9 +106,10 @@ pub fn resolve_scrollbar_scroll_rect(world: &World, owner: Entity) -> Result<Opt
 }
 
 impl CanvasBindingSlot {
-    pub const ALL: [Self; 26] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
+    pub const ALL: [Self; 28] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
         Self::FirstSelected, Self::SelectOnUp, Self::SelectOnDown, Self::SelectOnLeft, Self::SelectOnRight,
         Self::SliderFill, Self::SliderHandle, Self::SliderTargetGraphic,
+        Self::ProgressBarFillRect, Self::ProgressBarLabelText,
         Self::ScrollbarHandle, Self::ScrollbarScrollRect, Self::VirtualListScrollRect, Self::VirtualListRowTemplate,
         Self::ToggleGroup, Self::ToggleGraphic, Self::ToggleTargetGraphic,
         Self::DropdownCaptionText, Self::DropdownCaptionImage, Self::DropdownTargetGraphic,
@@ -129,6 +132,8 @@ impl CanvasBindingSlot {
             Self::SliderFill => Some(world.get::<UiSlider>(owner)?.fill_rect),
             Self::SliderHandle => Some(world.get::<UiSlider>(owner)?.handle_rect),
             Self::SliderTargetGraphic => Some(world.get::<UiSlider>(owner)?.target_graphic),
+            Self::ProgressBarFillRect => Some(world.get::<UiProgressBar>(owner)?.fill_rect),
+            Self::ProgressBarLabelText => Some(world.get::<UiProgressBar>(owner)?.label_text),
             Self::ScrollbarHandle => Some(world.get::<UiScrollbar>(owner)?.handle_rect),
             Self::ScrollbarScrollRect => Some(world.get::<UiScrollbar>(owner)?.scroll_rect),
             Self::ToggleGroup => Some(world.get::<UiToggle>(owner)?.group),
@@ -205,9 +210,9 @@ impl CanvasBindingSlot {
             Self::InputText | Self::InputPlaceholder => same_canvas && world.get::<UiText>(target).is_some() && in_subtree(world, target, owner),
             Self::FirstSelected => target != owner && same_canvas && selectable(),
             Self::SelectOnUp | Self::SelectOnDown | Self::SelectOnLeft | Self::SelectOnRight => target != owner && target_canvas.is_some() && selectable(),
-            Self::SliderFill | Self::SliderHandle | Self::ToggleGraphic => descendant() && world.get::<RectTransform>(target).is_some(),
+            Self::SliderFill | Self::SliderHandle | Self::ProgressBarFillRect | Self::ToggleGraphic => descendant() && world.get::<RectTransform>(target).is_some(),
             Self::SliderTargetGraphic | Self::ToggleTargetGraphic | Self::DropdownCaptionImage => descendant() && world.get::<UiImage>(target).is_some(),
-            Self::DropdownCaptionText => descendant() && world.get::<UiText>(target).is_some(),
+            Self::DropdownCaptionText | Self::ProgressBarLabelText => descendant() && world.get::<UiText>(target).is_some(),
             Self::DropdownTargetGraphic => (descendant() || target == owner) && world.get::<UiImage>(target).is_some(),
             Self::ToggleGroup => same_canvas && world.get::<UiToggleGroup>(target).is_some(),
             Self::DragSourcePreviewEntity => same_canvas && (world.get::<UiImage>(target).is_some() || world.get::<UiText>(target).is_some()),
@@ -250,6 +255,8 @@ impl CanvasBindingSlot {
             Self::SliderFill => { if let Some(mut component) = world.get_mut::<UiSlider>(owner) { component.fill_rect = binding; } }
             Self::SliderHandle => { if let Some(mut component) = world.get_mut::<UiSlider>(owner) { component.handle_rect = binding; } }
             Self::SliderTargetGraphic => { if let Some(mut component) = world.get_mut::<UiSlider>(owner) { component.target_graphic = binding; } }
+            Self::ProgressBarFillRect => { if let Some(mut component) = world.get_mut::<UiProgressBar>(owner) { component.fill_rect = binding; } }
+            Self::ProgressBarLabelText => { if let Some(mut component) = world.get_mut::<UiProgressBar>(owner) { component.label_text = binding; } }
             Self::ScrollbarHandle => { if let Some(mut component) = world.get_mut::<UiScrollbar>(owner) { component.handle_rect = binding; } }
             Self::VirtualListScrollRect => { if let Some(mut component) = world.get_mut::<UiVirtualList>(owner) { component.scroll_rect = binding; } }
             Self::VirtualListRowTemplate => { if let Some(mut component) = world.get_mut::<UiVirtualList>(owner) { component.row_template = binding; } }
@@ -296,6 +303,8 @@ impl CanvasBindingSlot {
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
             Self::SliderFill | Self::SliderHandle | Self::SliderTargetGraphic => world.query_filtered::<Entity, (With<UiSlider>, Without<TransientSceneEntity>)>().iter(world)
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
+            Self::ProgressBarFillRect | Self::ProgressBarLabelText => world.query_filtered::<Entity, (With<UiProgressBar>, Without<TransientSceneEntity>)>().iter(world)
+                .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
             Self::ScrollbarHandle | Self::ScrollbarScrollRect => world.query_filtered::<Entity, (With<UiScrollbar>, Without<TransientSceneEntity>)>().iter(world)
                 .filter_map(|owner| matching(owner, self.binding(world, owner)?, target)).collect(),
             Self::SelectOnUp | Self::SelectOnDown | Self::SelectOnLeft | Self::SelectOnRight => world.query_filtered::<Entity, (With<UiNavigation>, Without<TransientSceneEntity>)>().iter(world)
@@ -325,7 +334,7 @@ fn validate_scrollbar_scroll_rect(world: &World, owner: Entity, target: Entity) 
     let scroll = world.get::<ScrollRect>(target).ok_or(CanvasBindingError::ComponentMissing)?;
     validate_scrollbar_pair(world, owner, target)?;
     if !scroll.enabled { return Err(CanvasBindingError::ScrollRectDisabled); }
-    if scroll.movement_type != ScrollMovementType::Clamped { return Err(CanvasBindingError::ScrollRectUnrestricted); }
+    if scroll.movement_type == ScrollMovementType::Unrestricted { return Err(CanvasBindingError::ScrollRectUnrestricted); }
     let axis_enabled = match scrollbar.axis { ScrollbarAxis::Horizontal => scroll.horizontal, ScrollbarAxis::Vertical => scroll.vertical };
     if !axis_enabled { return Err(CanvasBindingError::ScrollRectAxisDisabled(scrollbar.axis)); }
     let viewport = CanvasBindingSlot::ScrollViewport.resolve(world, target).map_err(|_| CanvasBindingError::ScrollRectViewportInvalid)?;

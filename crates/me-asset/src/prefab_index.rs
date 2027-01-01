@@ -34,7 +34,7 @@ impl PrefabAssetLocation {
             }
         }
         let meta = std::fs::read(&sidecar)?;
-        let parsed = AssetMeta::parse_bytes_with_legacy(&meta, &self.relative, ImporterKind::Prefab).map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))?;
+        let parsed = AssetMeta::parse_bytes(&meta).map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))?;
         if Some(parsed.guid) != self.guid || parsed.guid.is_zero() || !matches!(parsed.importer, ImporterKind::Raw | ImporterKind::Prefab) {
             return Err(std::io::Error::new(ErrorKind::InvalidData, "Prefab sidecar identity changed"));
         }

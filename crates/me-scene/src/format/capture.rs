@@ -47,7 +47,7 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
     let mut snapshot = capture_scene(world, name.into(), |_, entity| entity.to_bits());
     let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.distance_joint_2d.is_some() || record.spring_joint_2d.is_some() || record.prismatic_joint_2d.is_some() || record.relative_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.sprite_ik_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
-    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_event_trigger.is_some() || record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some() || record.navmesh_link_3d.is_some());
+    let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_event_trigger.is_some() || record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || record.ui_progress_bar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some() || record.navmesh_link_3d.is_some());
     let preserve_document_ids = has_id_bindings || snapshot.entities.iter().any(|record| record.has_scripts() || record.buoyancy_effector_2d.is_some() || record.one_way_platform_2d.is_some());
     if preserve_document_ids { assign_document_ids(world); }
     if preserve_document_ids || snapshot.physics_3d != PhysicsSettings3D::default()
@@ -250,6 +250,7 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         buoyancy_effector_2d: world.get::<BuoyancyEffector2D>(e).map(|value| value.normalized()),
         ui_scroll_rect: scroll.copied().map(|scroll| scroll.map_bindings(control_binding)),
         ui_scrollbar: world.get::<crate::UiScrollbar>(e).copied().map(|bar| bar.map_bindings(control_binding)),
+        ui_progress_bar: world.get::<crate::UiProgressBar>(e).cloned().map(|bar| bar.map_bindings(control_binding)),
         ui_input_field: input.cloned().map(|input| input.map_bindings(control_binding)),
         ui_navigation: world.get::<UiNavigation>(e).map(|nav| nav.map_bindings(control_binding)),
         scripts: Vec::new(),

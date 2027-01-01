@@ -22,6 +22,13 @@ pub fn has_script_component(world: &World, entity: Entity, component: ScriptComp
         ParticleSystem3D => owner.contains::<me_vfx::ParticleSystem3D>(),
         MeshRenderer => owner.contains::<me_render::MeshRenderer>(),
         Canvas => owner.contains::<UiCanvas>(),
+        RectTransform => owner.contains::<crate::RectTransform>(),
+        CanvasGroup => owner.contains::<crate::CanvasGroup>(),
+        Slider => owner.contains::<crate::UiSlider>(),
+        Toggle => owner.contains::<crate::UiToggle>(),
+        InputField => owner.contains::<crate::UiInputField>(),
+        ProgressBar => owner.contains::<crate::UiProgressBar>(),
+        Dropdown => owner.contains::<crate::UiDropdown>(),
     }
 }
 

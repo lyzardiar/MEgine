@@ -139,6 +139,8 @@ pub(in crate::transaction) fn apply_canvas_edit(world: &mut World, entity_bits: 
         CanvasComponentEdit::ImageRenderTexture(value) => live.get::<UiImage>().ok_or(TxError::MissingRenderTextureImage(entity_bits))?.render_texture() == *value,
         CanvasComponentEdit::RawImage(value) => match (live.get::<crate::UiRawImage>(), value) {
             (Some(old), Some(new)) => old.texture == new.texture && old.raycast_target == new.raycast_target
+                && old.preserve_aspect == new.preserve_aspect
+                && old.raycast_padding.map(f32::to_bits) == new.raycast_padding.map(f32::to_bits)
                 && old.uv_rect.map(f32::to_bits) == new.uv_rect.map(f32::to_bits)
                 && old.tint.map(f32::to_bits) == new.tint.map(f32::to_bits),
             (None, None) => true,
@@ -154,6 +156,7 @@ pub(in crate::transaction) fn apply_canvas_edit(world: &mut World, entity_bits: 
         CanvasComponentEdit::Shadow(value) => live.get::<UiShadow>() == value.as_ref(),
         CanvasComponentEdit::Outline(value) => live.get::<UiOutline>() == value.as_ref(),
         CanvasComponentEdit::Scrollbar(value) => live.get::<UiScrollbar>() == value.as_ref(),
+        CanvasComponentEdit::ProgressBar(value) => live.get::<crate::UiProgressBar>() == value.as_ref(),
         CanvasComponentEdit::VirtualList(value) => live.get::<crate::UiVirtualList>() == value.as_ref(),
         CanvasComponentEdit::EventTrigger(value) => live.get::<crate::UiEventTrigger>() == value.as_ref(),
         CanvasComponentEdit::AspectRatioFitter(value) => live.get::<AspectRatioFitter>() == value.as_ref(),

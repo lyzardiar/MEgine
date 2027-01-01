@@ -7,7 +7,7 @@ use crate::format::camera_stack::{self, RemovedCameraStacks};
 use crate::format::{EntityRecord, JointComponents, JointComponents3D, capture_entity_record, spawn_record};
 use crate::{format::{composite_2d::{DetachedMembers, rebind_member}, lod_group::{self, RemovedLodGroup}}, joint_bindings};
 use me_physics::CompositeMember2D;
-use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiToggle, UiDragSource, UiDropZone};
+use crate::{AnimationPlayer2D, CanvasBindingSlot, RuntimeAnimationTarget2D, RuntimeCanvasCameraBinding, RuntimeCanvasEntityBinding, ScrollRect, SiblingOrdinal, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiProgressBar, UiScrollbar, UiSlider, UiToggle, UiDragSource, UiDropZone};
 use crate::record_keys::{SceneRecordId, assign_document_ids};
 use bevy_ecs::prelude::*;
 use me_ecs::ParentEntity;
@@ -47,6 +47,7 @@ pub(super) struct RemovedEntity {
     virtual_list: Option<crate::UiVirtualList>,
     slider: Option<UiSlider>,
     scrollbar: Option<UiScrollbar>,
+    progress_bar: Option<UiProgressBar>,
     toggle: Option<UiToggle>,
     drag_source: Option<UiDragSource>,
     drop_zone: Option<UiDropZone>,
@@ -121,6 +122,7 @@ impl RemovedEntity {
         let virtual_list = world.get::<crate::UiVirtualList>(entity).cloned();
         let slider = world.get::<UiSlider>(entity).cloned();
         let scrollbar = world.get::<UiScrollbar>(entity).copied();
+        let progress_bar = world.get::<UiProgressBar>(entity).cloned();
         let toggle = world.get::<UiToggle>(entity).cloned();
         let drag_source = world.get::<UiDragSource>(entity).cloned();
         let drop_zone = world.get::<UiDropZone>(entity).cloned();
@@ -158,7 +160,7 @@ impl RemovedEntity {
         let composite_members = DetachedMembers::detach(world, entity);
         world.despawn(entity);
         if sync { joint_bindings::sync_runtime_3d(world); }
-        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, local, has_world_transform, canvas, navigation, referencing_canvases, camera_follows, sprite_ik, ik_target, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, toggle, drag_source, drop_zone, event_trigger, referencing_triggers, dropdown, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, local, has_world_transform, canvas, navigation, referencing_canvases, camera_follows, sprite_ik, ik_target, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, progress_bar, toggle, drag_source, drop_zone, event_trigger, referencing_triggers, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn removed_animation_slots(&self) -> (Entity, &[(Entity, u32, u64)]) {
@@ -210,6 +212,7 @@ impl RemovedEntity {
         if let Some(list) = self.virtual_list { world.entity_mut(restored).insert(list.map_bindings(rebind_self)); }
         if let Some(slider) = self.slider { world.entity_mut(restored).insert(slider.map_bindings(rebind_self)); }
         if let Some(scrollbar) = self.scrollbar { world.entity_mut(restored).insert(scrollbar.map_bindings(rebind_self)); }
+        if let Some(progress_bar) = self.progress_bar { world.entity_mut(restored).insert(progress_bar.map_bindings(rebind_self)); }
         if let Some(toggle) = self.toggle { world.entity_mut(restored).insert(toggle.map_bindings(rebind_self)); }
         if let Some(source) = self.drag_source { world.entity_mut(restored).insert(source.map_bindings(rebind_self)); }
         if let Some(zone) = self.drop_zone { world.entity_mut(restored).insert(zone.map_bindings(rebind_self)); }
@@ -302,6 +305,7 @@ impl RemovedEntity {
         self.virtual_list = self.virtual_list.take().map(|list| list.map_bindings(rebind));
         self.slider = self.slider.take().map(|slider| slider.map_bindings(rebind));
         self.scrollbar = self.scrollbar.map(|scrollbar| scrollbar.map_bindings(rebind));
+        self.progress_bar = self.progress_bar.take().map(|bar| bar.map_bindings(rebind));
         self.toggle = self.toggle.take().map(|toggle| toggle.map_bindings(rebind));
         self.drag_source = self.drag_source.take().map(|source| source.map_bindings(rebind));
         self.drop_zone = self.drop_zone.take().map(|zone| zone.map_bindings(rebind));

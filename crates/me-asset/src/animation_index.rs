@@ -40,12 +40,10 @@ impl AnimationAssetIndex {
         }
         let mut sources = BTreeMap::<_, Vec<_>>::new();
         for relative in paths {
-            let Some(importer) = motion_importer(&relative) else { continue };
+            if motion_importer(&relative).is_none() { continue };
             let sidecar = format!("{relative}.meta");
             let meta = vfs.read_shared_bytes(&sidecar).map_err(|error| error.to_string())
-                .and_then(|bytes| {
-                    AssetMeta::parse_bytes_with_legacy(&bytes, &relative, importer).map_err(|error| error.to_string())
-                });
+                .and_then(|bytes| AssetMeta::parse_bytes(&bytes).map_err(|error| error.to_string()));
             match meta {
                 Ok(meta) => sources.entry(meta.guid).or_default().push(AnimationSource { path: PathBuf::from(&relative), relative, importer: meta.importer }),
                 Err(error) => tracing::debug!(%relative, %error, "Invalid or missing VFS 2D motion sidecar"),

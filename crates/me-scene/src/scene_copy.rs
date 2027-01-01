@@ -81,6 +81,7 @@ fn capture(world: &mut World, order: &[Entity]) -> Option<SceneSubtree> {
         let navigation = record.ui_navigation.map(|navigation| navigation.bindings());
         let slider = record.ui_slider.as_ref().map(|slider| slider.bindings());
         let scrollbar = record.ui_scrollbar.as_ref().map(|scrollbar| scrollbar.bindings());
+        let progress_bar = record.ui_progress_bar.as_ref().map(|bar| bar.bindings());
         let toggle = record.ui_toggle.as_ref().map(|toggle| toggle.bindings());
         let dropdown = record.ui_dropdown.as_ref().map(|dropdown| dropdown.bindings());
         let drag = record.ui_drag_source.as_ref().map(|source| [Some(source.preview_entity), source.on_drag_event.target().copied()]);
@@ -89,7 +90,7 @@ fn capture(world: &mut World, order: &[Entity]) -> Option<SceneSubtree> {
         let trigger_targets = record.ui_event_trigger.iter().flat_map(|trigger| crate::CanvasTriggerKind::ALL.into_iter()
             .flat_map(|kind| trigger.bindings(kind).iter().map(|row| row.target)));
         for binding in scroll.into_iter().chain(list.into_iter().flatten()).chain(text).chain(canvas.into_iter().flatten()).chain(navigation.into_iter().flatten())
-            .chain(slider.into_iter().flatten()).chain(scrollbar.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten()).chain(trigger_targets).chain(drag_targets)
+            .chain(slider.into_iter().flatten()).chain(scrollbar.into_iter().flatten()).chain(progress_bar.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten()).chain(trigger_targets).chain(drag_targets)
         {
             if let CanvasEntityBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);

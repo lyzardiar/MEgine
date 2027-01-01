@@ -185,6 +185,7 @@ pub trait ScriptHostAdapter {
     fn get_material_base_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
     /// Local UiText tint before inherited opacity or rich-text styles, in normalized RGBA.
     fn get_text_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
+    fn get_ui_snapshot(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptUiSnapshot> { None }
     /// Local UiImage tint in normalized RGBA, before any inherited CanvasGroup opacity.
     fn get_image_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
     fn get_animation_run(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptAnimationRun> { None }

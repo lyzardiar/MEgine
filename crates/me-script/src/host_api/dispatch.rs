@@ -413,6 +413,8 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |color| array(ctx, color).map(Array::into_value)),
         "getImageColor" => state.and_then(|entry| entry.image_color)
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |color| array(ctx, color).map(Array::into_value)),
+        "getTextColor" => state.and_then(|entry| entry.text_color)
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |color| array(ctx, color).map(Array::into_value)),
         "getSpriteOrder" => or_null(ctx, pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.order).or_else(|| state.and_then(|entry| entry.sprite_order))),
         "getSpriteColor" => pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.color).or_else(|| state.and_then(|entry| entry.sprite_color))
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |color| array(ctx, color).map(Array::into_value)),
@@ -436,7 +438,8 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         "isGrounded2D" => state.and_then(|entry| entry.body_motion).is_some_and(|motion| motion.grounded).into_js(ctx),
         "getCanvasSize" => state.and_then(|entry| entry.canvas_size)
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |size| array(ctx, size).map(Array::into_value)),
-        _ => match joints_anim::read(ctx, op, state) {
+        _ => match crate::ui_api::read_js(ctx, op, state.and_then(|entry| entry.ui.as_deref()))
+            .or_else(|| joints_anim::read(ctx, op, state)) {
             Some(result) => result,
             None => Err(Exception::throw_type(ctx, "unknown script host operation")),
         },

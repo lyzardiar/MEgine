@@ -372,9 +372,11 @@ const CORE: &[Component] = &[
 const CANVAS: &[Component] = &[
     component!(rect_transform: anchor_min, anchor_max, pivot, anchored_position, size_delta, rotation_degrees;),
     component!(ui_canvas: render_mode, sorting_order, pixel_perfect, scale_mode, reference_resolution, match_width_or_height, scale_factor,
+        fallback_screen_dpi, default_sprite_dpi, reference_pixels_per_unit,
         camera_binding, plane_distance, world_pixels_per_unit, first_selected, send_navigation_events;),
     component!(canvas_renderer: cull_transparent_mesh, maskable;),
-    component!(canvas_scaler: scale_mode, reference_resolution, match_width_or_height, scale_factor;),
+    component!(canvas_scaler: scale_mode, reference_resolution, match_width_or_height, scale_factor,
+        fallback_screen_dpi, default_sprite_dpi, reference_pixels_per_unit;),
     component!(camera_target_texture: ;
         Field {
             key: "camera_target_texture.target",
@@ -384,7 +386,7 @@ const CANVAS: &[Component] = &[
                 Ok(())
             },
         }),
-    Component { whole: super::image_alpha::IMAGE, ..component!(ui_image: draw_mode, color, preserve_aspect, corner_radius, clip_children, raycast_target, raycast_padding, fill_center;
+    Component { whole: super::image_alpha::IMAGE, ..component!(ui_image: draw_mode, color, preserve_aspect, corner_radius, clip_children, raycast_target, raycast_padding, fill_center, flip_x, flip_y;
         sprite!(ui_image), super::image_alpha::THRESHOLD, super::image_alpha::GRADIENT, super::image_alpha::MULTIPLIER,
         Field {
             key: "ui_image.render_texture",
@@ -396,10 +398,11 @@ const CANVAS: &[Component] = &[
         },
         field!(ui_image, PrefabImageFillField::Method.key() => fill.method), field!(ui_image, PrefabImageFillField::Origin.key() => fill.origin),
         field!(ui_image, PrefabImageFillField::Amount.key() => fill.amount), field!(ui_image, PrefabImageFillField::Clockwise.key() => fill.clockwise)) },
-    component!(ui_raw_image: texture, uv_rect, tint, raycast_target;),
+    component!(ui_raw_image: texture, uv_rect, tint, raycast_target, preserve_aspect, raycast_padding;),
     Component { whole: super::text_style::TEXT, ..component!(ui_text: text, font_size, auto_size, line_height_scale, color, h_align, v_align, wrap,
         raycast_target, raycast_padding, rich_text, underline, strikethrough, inline_sprites_enabled, inline_sprite_bindings, override_color_tags,
-        render_mode, sdf_dilation, sdf_softness;
+        render_mode, sdf_dilation, sdf_softness, character_spacing, word_spacing, paragraph_spacing,
+        sdf_outline_color, sdf_outline_width, sdf_underlay_color, sdf_underlay_offset, sdf_underlay_softness;
         super::text_style::GRADIENT, super::canvas_assets::FONT, super::canvas_assets::FALLBACK_FONTS) },
     component!(localized_text: enabled, table, entry_id, key, params;),
     component!(ui_text_links: interactable, underline, underline_thickness, normal_color, hovered_color, pressed_color, disabled_color, on_link_click;),
@@ -407,23 +410,24 @@ const CANVAS: &[Component] = &[
     super::graphic_effects::OUTLINE,
     component!(ui_safe_area: enabled, apply_left, apply_right, apply_top, apply_bottom;),
     component!(ui_tooltip: enabled, text, delay_ms, anchor_mode, preferred_side, offset, follow_cursor, max_width, show_when_disabled;),
-    component!(ui_button: interactable, normal_color, hovered_color, focused_color, pressed_color, disabled_color, on_click, transition; super::canvas_assets::BUTTON_SPRITES),
+    component!(ui_button: interactable, normal_color, hovered_color, focused_color, pressed_color, disabled_color, on_click, transition, fade_duration, color_multiplier, extra_clicks; super::canvas_assets::BUTTON_SPRITES),
     component!(ui_rect_mask_2d: enabled, padding, softness;),
     component!(ui_mask: enabled, show_mask_graphic, alpha_cutoff;),
     component!(ui_canvas_group: alpha, interactable, blocks_raycasts, ignore_parent_groups;),
-    component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
+    component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, elasticity, inertia, deceleration_rate, scroll_sensitivity, drag_threshold_px, normalized_position;),
     component!(navmesh_surface_3d: enabled, agent_type_id, settings, asset_guid, asset_path;),
     super::nav_link::COMPONENT,
     super::nav_obstacle::COMPONENT,
     super::nav_agent::COMPONENT,
     component!(ui_virtual_list: enabled, scroll_rect, row_template, item_count, row_height, row_spacing, padding, overscan_rows, max_pool_extra, on_bind_row;),
     component!(ui_scrollbar: interactable, axis, handle_rect, scroll_rect, value, size;),
+    component!(ui_progress_bar: enabled, min_value, max_value, value, display_value, smooth_speed, direction, fill_color, background_color, fill_rect, label_text, label_format;),
     component!(ui_input_field: interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
         normal_color, focused_color, disabled_color, on_value_changed, on_submit, on_end_edit, edit_style;),
     component!(ui_navigation: mode, select_on_up, select_on_down, select_on_left, select_on_right, wrap_around;),
     component!(ui_event_trigger: click_to_focus, pointer_enter, pointer_exit, pointer_click, focus_gained, focus_lost;),
     component!(layout_group: enabled, padding, child_alignment, kind;),
-    component!(layout_element: ignore_layout, min_width, min_height, preferred_width, preferred_height, flexible_width, flexible_height;),
+    component!(layout_element: ignore_layout, min_width, min_height, preferred_width, preferred_height, flexible_width, flexible_height, layout_priority;),
     component!(content_size_fitter: enabled, horizontal_fit, vertical_fit;),
     super::aspect_ratio::FITTER,
     component!(ui_slider: interactable, direction, min_value, max_value, whole_numbers, value, step_size, fill_rect, handle_rect,

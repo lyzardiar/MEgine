@@ -42,6 +42,10 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
         canvas("ui_scrollbar.handle_rect", &mut value.handle_rect);
         canvas("ui_scrollbar.scroll_rect", &mut value.scroll_rect);
     }
+    if let Some(value) = &mut record.ui_progress_bar {
+        canvas("ui_progress_bar.fill_rect", &mut value.fill_rect);
+        canvas("ui_progress_bar.label_text", &mut value.label_text);
+    }
     if let Some(value) = &mut record.ui_input_field {
         canvas("ui_input_field.text_entity", &mut value.text_entity);
         canvas("ui_input_field.placeholder_entity", &mut value.placeholder_entity);

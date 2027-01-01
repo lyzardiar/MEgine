@@ -59,7 +59,7 @@ impl VirtualListMetrics {
             f64::from,
         );
         finite_f32(match movement {
-            ScrollMovement::Clamped => offset.clamp(0.0, overflow),
+            ScrollMovement::Clamped | ScrollMovement::Elastic => offset.clamp(0.0, overflow),
             ScrollMovement::Unrestricted => offset,
         })
     }
@@ -71,7 +71,7 @@ impl VirtualListMetrics {
         match movement {
             ScrollMovement::Clamped if offset >= f64::from(finite_f32(overflow)) => 0.0,
             ScrollMovement::Clamped => finite_f32((1.0 - offset / overflow).clamp(0.0, 1.0)),
-            ScrollMovement::Unrestricted => finite_f32(1.0 - offset / overflow),
+            ScrollMovement::Elastic | ScrollMovement::Unrestricted => finite_f32(1.0 - offset / overflow),
         }
     }
 

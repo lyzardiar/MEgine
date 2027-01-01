@@ -1131,10 +1131,25 @@ export interface ScriptHostApi {
   clearMaterialPropertyBlock(target?: EntityId | null): void;
   readonly Shader: ScriptShaderApi;
   readonly Material: ScriptMaterialApi;
+  getTextColor(target?: EntityId | null): Readonly<ScriptRgba> | null;
   setTextColor(target: EntityId | null, color: ScriptRgba): void;
+  getTextFontSize(target?: EntityId | null): number | null;
+  setTextFontSize(target: EntityId | null, value: number): void;
+  getTextRichText(target?: EntityId | null): boolean | null;
+  setTextRichText(target: EntityId | null, value: boolean): void;
+  getTextCharacterSpacing(target?: EntityId | null): number | null;
+  setTextCharacterSpacing(target: EntityId | null, value: number): void;
   /** Frozen local Image tint before inherited opacity. Null means the target has no Image. */
   getImageColor(target: EntityId | null): Readonly<ScriptRgba> | null;
   setImageColor(target: EntityId | null, color: ScriptRgba): void;
+  getImageFlipX(target?: EntityId | null): boolean | null;
+  setImageFlipX(target: EntityId | null, value: boolean): void;
+  getImageFlipY(target?: EntityId | null): boolean | null;
+  setImageFlipY(target: EntityId | null, value: boolean): void;
+  getImageCornerRadius(target?: EntityId | null): number | null;
+  setImageCornerRadius(target: EntityId | null, value: number): void;
+  getImageRaycastTarget(target?: EntityId | null): boolean | null;
+  setImageRaycastTarget(target: EntityId | null, value: boolean): void;
   /** Native only. Null clears the Sprite reference and leaves tint and RenderTexture intact. */
   setImageSprite(target: EntityId | null, sprite: ScriptImageSprite | null): void;
   /** Set fixed grid columns. Use 0 to restore flexible layout. */
@@ -1151,6 +1166,14 @@ export interface ScriptHostApi {
   getAnchoredPosition(target?: EntityId | null): Readonly<ScriptVec2> | null;
   setAnchoredPosition(target: EntityId | null, position: Readonly<ScriptVec2>): void;
   setAnchoredPosition(position: Readonly<ScriptVec2>): void;
+  getRectSizeDelta(target?: EntityId | null): Readonly<ScriptVec2> | null;
+  setRectSizeDelta(target: EntityId | null, value: Readonly<ScriptVec2>): void;
+  getRectAnchorMin(target?: EntityId | null): Readonly<ScriptVec2> | null;
+  setRectAnchorMin(target: EntityId | null, value: Readonly<ScriptVec2>): void;
+  getRectAnchorMax(target?: EntityId | null): Readonly<ScriptVec2> | null;
+  setRectAnchorMax(target: EntityId | null, value: Readonly<ScriptVec2>): void;
+  getRectPivot(target?: EntityId | null): Readonly<ScriptVec2> | null;
+  setRectPivot(target: EntityId | null, value: Readonly<ScriptVec2>): void;
   /** Committed size and pivot of a fixed-anchor RectTransform, or null if unsupported. */
   getFixedRect(target?: EntityId | null): ScriptFixedRect | null;
   /** Commit dimensions in [0, 1000000] and normalized pivot coordinates together on callback success. */
@@ -1165,8 +1188,29 @@ export interface ScriptHostApi {
   getSpriteOrder(target?: EntityId | null): number | null;
   getSpriteColor(target?: EntityId | null): ScriptRgba | null;
   getSliderValue(target?: EntityId | null): number | null;
+  getSliderMinValue(target?: EntityId | null): number | null;
+  getSliderMaxValue(target?: EntityId | null): number | null;
+  getSliderInteractable(target?: EntityId | null): boolean | null;
+  setSliderInteractable(target: EntityId | null, value: boolean): void;
   getToggleOn(target?: EntityId | null): boolean | null;
+  getToggleInteractable(target?: EntityId | null): boolean | null;
+  setToggleInteractable(target: EntityId | null, value: boolean): void;
   getDropdownValue(target?: EntityId | null): number | null;
+  getDropdownInteractable(target?: EntityId | null): boolean | null;
+  setDropdownInteractable(target: EntityId | null, value: boolean): void;
+  getInputFieldText(target?: EntityId | null): string | null;
+  setInputFieldText(target: EntityId | null, value: string): void;
+  getInputFieldReadOnly(target?: EntityId | null): boolean | null;
+  setInputFieldReadOnly(target: EntityId | null, value: boolean): void;
+  getInputFieldInteractable(target?: EntityId | null): boolean | null;
+  setInputFieldInteractable(target: EntityId | null, value: boolean): void;
+  getProgressBarValue(target?: EntityId | null): number | null;
+  setProgressBarValue(target: EntityId | null, value: number): void;
+  getProgressBarNormalizedValue(target?: EntityId | null): number | null;
+  getProgressBarMinValue(target?: EntityId | null): number | null;
+  setProgressBarMinValue(target: EntityId | null, value: number): void;
+  getProgressBarMaxValue(target?: EntityId | null): number | null;
+  setProgressBarMaxValue(target: EntityId | null, value: number): void;
   setCameraFollowTarget(camera: EntityId, target: EntityId | null, mode?: "smooth" | "snap"): void;
   snapCameraFollow(camera: EntityId): void;
   setCameraFollowOffset(camera: EntityId, offset: readonly [number, number]): void;

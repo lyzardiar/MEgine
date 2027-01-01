@@ -355,6 +355,7 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
             if let Some(mut renderer) = world.get_mut::<me_render::MeshRenderer>(entity) && renderer.enabled != enabled { renderer.enabled = enabled; }
         }
         Material(command) => apply_material(world, entity, command),
+        Ui(command) => super::ui_components::apply(world, entity, command),
         TextColor(color) => {
             if let Some(mut text) = world.get_mut::<UiText>(entity) { text.color = color; }
         }

@@ -1,4 +1,4 @@
-use crate::{AnimationPlayer2D, CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiScrollbar, UiSlider, UiToggle, UiDragSource, UiDropZone};
+use crate::{AnimationPlayer2D, CanvasBindingSlot, CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiProgressBar, UiScrollbar, UiSlider, UiToggle, UiDragSource, UiDropZone};
 use bevy_ecs::prelude::*;
 use crate::{TransientSceneEntity, UiVirtualList};
 use me_ecs::LocalTransform;
@@ -87,6 +87,9 @@ pub fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
     }
     if any_with_component::<UiScrollbar>(world) {
         occupied.extend(world.query_filtered::<&UiScrollbar, Without<TransientSceneEntity>>().iter(world).flat_map(|scrollbar| scrollbar.bindings()).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<UiProgressBar>(world) {
+        occupied.extend(world.query_filtered::<&UiProgressBar, Without<TransientSceneEntity>>().iter(world).flat_map(|bar| bar.bindings()).filter_map(|binding| missing_id(binding, world)));
     }
     if any_with_component::<UiToggle>(world) {
         occupied.extend(world.query_filtered::<&UiToggle, Without<TransientSceneEntity>>().iter(world).flat_map(|toggle| toggle.bindings()).filter_map(|binding| missing_id(binding, world)));
@@ -278,6 +281,14 @@ fn reassign_canvas_binding_slots(world: &mut World, reassigned: &HashMap<Entity,
             let changed = remap_canvas_binding(&mut inner.handle_rect, reassigned)
                 | remap_canvas_binding(&mut inner.scroll_rect, reassigned);
             if changed { scrollbar.set_changed(); }
+        }
+    }
+    if any_with_component::<UiProgressBar>(world) {
+        for mut bar in world.query_filtered::<&mut UiProgressBar, Without<TransientSceneEntity>>().iter_mut(world) {
+            let inner = bar.bypass_change_detection();
+            let changed = remap_canvas_binding(&mut inner.fill_rect, reassigned)
+                | remap_canvas_binding(&mut inner.label_text, reassigned);
+            if changed { bar.set_changed(); }
         }
     }
     if any_with_component::<UiNavigation>(world) {

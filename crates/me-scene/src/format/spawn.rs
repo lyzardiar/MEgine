@@ -1,7 +1,7 @@
 //! Construct scene entities and resolve bindings after all handles are allocated.
 
 use super::{EntityRecord, JointComponents, JointComponents3D, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, camera_stack, canvas_bindings, composite_2d, font, joints_3d, lod_group, particle_record_errors, tilemap};
-use crate::{RuntimeAnimationTarget2D, UiButton, UiTextOverflow};
+use crate::{RuntimeAnimationTarget2D, UiTextOverflow};
 use crate::record_keys::{SceneRecordId, record_id};
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
@@ -77,9 +77,6 @@ pub(crate) fn spawn_prepared_records(
             None
         };
         let entity = spawn_record_with_id(world, rec, sibling_index, Some(ordinal), offset, tilemap, record_id);
-        if schema_version < 13 && let Some(mut button) = world.get_mut::<UiButton>(entity) {
-            canvas_bindings::upgrade_legacy_button(&mut button);
-        }
         id_map.insert(rec.stable_id, entity);
     }
     for id in canvas_bindings::password_text_mirrors(records) {

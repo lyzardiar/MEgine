@@ -124,7 +124,9 @@ impl Default for UiLayoutGroup {
     }
 }
 
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+fn default_layout_priority() -> i32 { 1 }
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[require(RectTransform)]
 #[serde(default)]
 pub struct UiLayoutElement {
@@ -135,6 +137,23 @@ pub struct UiLayoutElement {
     pub preferred_height: Option<f32>,
     pub flexible_width: Option<f32>,
     pub flexible_height: Option<f32>,
+    #[serde(default = "default_layout_priority")]
+    pub layout_priority: i32,
+}
+
+impl Default for UiLayoutElement {
+    fn default() -> Self {
+        Self {
+            ignore_layout: false,
+            min_width: None,
+            min_height: None,
+            preferred_width: None,
+            preferred_height: None,
+            flexible_width: None,
+            flexible_height: None,
+            layout_priority: default_layout_priority(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]

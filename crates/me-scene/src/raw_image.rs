@@ -14,6 +14,8 @@ impl RawImageTexture {
     pub fn is_empty(&self) -> bool { self.guid.is_none() && self.path.is_empty() }
 }
 
+fn no_raycast_padding(padding: &[f32; 4]) -> bool { *padding == [0.0; 4] }
+
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[serde(default)]
 pub struct UiRawImage {
@@ -21,6 +23,10 @@ pub struct UiRawImage {
     pub uv_rect: [f32; 4],
     pub tint: [f32; 4],
     pub raycast_target: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preserve_aspect: bool,
+    #[serde(default, skip_serializing_if = "no_raycast_padding")]
+    pub raycast_padding: [f32; 4],
 }
 
 impl UiRawImage {
@@ -38,7 +44,16 @@ impl UiRawImage {
 }
 
 impl Default for UiRawImage {
-    fn default() -> Self { Self { texture: RawImageTexture::default(), uv_rect: Self::FULL_UV, tint: [1.; 4], raycast_target: true } }
+    fn default() -> Self {
+        Self {
+            texture: RawImageTexture::default(),
+            uv_rect: Self::FULL_UV,
+            tint: [1.; 4],
+            raycast_target: true,
+            preserve_aspect: false,
+            raycast_padding: [0.0; 4],
+        }
+    }
 }
 
 #[cfg(test)]
@@ -54,6 +69,7 @@ mod tests {
         let raw = UiRawImage {
             texture: RawImageTexture { guid: Some(AssetGuid::from_hash(b"raw fixture")), path: "assets/raw.png".into() },
             uv_rect: [0.25, 0.5, 0.5, 0.5], tint: [0.25, 1., 0.5, 0.5], raycast_target: false,
+            preserve_aspect: true, raycast_padding: [1.0, 2.0, 3.0, 4.0],
         };
         let batch = |value| TransactionBatch { label: "Raw".into(), ops: vec![
             SceneOp::SetCanvasComponent { entity_bits: entity.to_bits(), component: Box::new(CanvasComponentEdit::RawImage(Some(value))) },

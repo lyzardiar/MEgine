@@ -377,10 +377,6 @@ impl AssetMeta {
         Ok(meta)
     }
 
-    pub(crate) fn parse_bytes_with_legacy(bytes: &[u8], _rel_path: &str, _importer: ImporterKind) -> Result<Self, AssetError> {
-        Self::parse_bytes(bytes)
-    }
-
     /// Publish a new asset and its metadata without replacing either existing file.
     #[cfg(feature = "ron-format")]
     pub fn create_asset(asset_path: &Path, rel_path: &str, importer: ImporterKind, bytes: &[u8]) -> Result<Self, AssetError> {
@@ -515,7 +511,6 @@ mod tests {
     fn rejects_legacy_v1_meta_text() {
         let sample = "schema: 1\nguid: 550e8400-e29b-41d4-a716-446655440000\nimporter: texture\n";
         assert!(AssetMeta::parse_bytes(sample.as_bytes()).is_err());
-        assert!(AssetMeta::parse_bytes_with_legacy(sample.as_bytes(), "a.png", ImporterKind::TextureColor).is_err());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Resolve authored Canvas references after the entity ID map is complete.
 
 use super::EntityRecord;
-use crate::{CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiButton, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
+use crate::{CanvasEntityBinding, RuntimeCanvasEntityBinding, ScrollRect, UiCanvas, UiDropdown, UiInputField, UiNavigation, UiProgressBar, UiSlider, UiToggle};
 use bevy_ecs::prelude::*;
 use std::collections::HashSet;
 
@@ -12,6 +12,7 @@ pub(super) struct ResolvedCanvasBindings {
     scroll: Option<ScrollRect>,
     virtual_list: Option<crate::UiVirtualList>,
     scrollbar: Option<crate::UiScrollbar>,
+    progress_bar: Option<UiProgressBar>,
     input: Option<UiInputField>,
     slider: Option<UiSlider>,
     toggle: Option<UiToggle>,
@@ -33,6 +34,7 @@ pub(super) fn resolve(record: &EntityRecord, target: impl Fn(u64) -> Option<(Ent
             bar.normalize_values();
             bar.map_bindings(binding)
         }),
+        progress_bar: record.ui_progress_bar.clone().map(|bar| bar.map_bindings(binding)),
         input: record.ui_input_field.clone().map(|input| input.map_bindings(binding)),
         slider: record.ui_slider.clone().map(|slider| {
             let mut slider = slider.map_bindings(binding);
@@ -60,6 +62,7 @@ impl ResolvedCanvasBindings {
         if let Some(scroll) = self.scroll { owner.insert(scroll); }
         if let Some(list) = self.virtual_list { owner.insert(list); }
         if let Some(scrollbar) = self.scrollbar { owner.insert(scrollbar); }
+        if let Some(progress_bar) = self.progress_bar { owner.insert(progress_bar); }
         if let Some(input) = self.input { owner.insert(input); }
         if let Some(slider) = self.slider { owner.insert(slider); }
         if let Some(toggle) = self.toggle { owner.insert(toggle); }
@@ -78,6 +81,7 @@ impl ResolvedCanvasBindings {
         if before.ui_scroll_rect != after.ui_scroll_rect { put(owner, self.scroll); }
         if before.ui_virtual_list != after.ui_virtual_list { put(owner, self.virtual_list); }
         if before.ui_scrollbar != after.ui_scrollbar { put(owner, self.scrollbar); }
+        if before.ui_progress_bar != after.ui_progress_bar { put(owner, self.progress_bar); }
         if before.ui_input_field != after.ui_input_field { put(owner, self.input); }
         if before.ui_slider != after.ui_slider { put(owner, self.slider); }
         if before.ui_toggle != after.ui_toggle { put(owner, self.toggle); }
@@ -101,12 +105,8 @@ pub(super) fn password_text_mirrors(records: &[EntityRecord]) -> impl Iterator<I
     })
 }
 
-pub fn upgrade_legacy_button(button: &mut UiButton) {
-    if button.hovered_color == button.normal_color { button.focused_color = button.normal_color; }
-}
-
 pub(super) fn has_standard_control_bindings(record: &EntityRecord) -> bool {
-    record.ui_scrollbar.is_some() || record.ui_slider.is_some() || record.ui_toggle.is_some() || record.ui_dropdown.is_some()
+    record.ui_scrollbar.is_some() || record.ui_progress_bar.is_some() || record.ui_slider.is_some() || record.ui_toggle.is_some() || record.ui_dropdown.is_some()
 }
 
 pub(super) fn normalize_standard_controls(records: &mut [EntityRecord]) {
@@ -121,6 +121,7 @@ pub(super) fn normalize_standard_controls(records: &mut [EntityRecord]) {
             bar.normalize_values();
             bar.map_bindings(binding)
         });
+        record.ui_progress_bar = record.ui_progress_bar.take().map(|bar| bar.map_bindings(binding));
         record.ui_slider = record.ui_slider.take().map(|mut slider| {
             slider.normalize_values();
             slider.map_bindings(binding)

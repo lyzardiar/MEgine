@@ -215,9 +215,6 @@ pub fn upgrade_prefab(mut prefab: PrefabAsset) -> Result<PrefabAsset, SceneForma
             record.sibling_index = *next;
             *next = next.saturating_add(1);
         }
-        if schema < 13 && let Some(button) = &mut record.ui_button {
-            crate::format::upgrade_legacy_button(button);
-        }
         let transitional_inline_text = schema == 33
             && record.ui_text.as_ref().is_some_and(crate::UiText::has_inline_sprite_data);
         if schema < 34 && !transitional_inline_text {

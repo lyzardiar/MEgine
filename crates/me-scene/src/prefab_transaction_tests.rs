@@ -106,7 +106,7 @@ fn prefab_canvas_component_reverts_split_inline_scaler_and_keep_local_references
     let (mut world, a, b) = fixture();
     let root = a[0];
     let mut log = TransactionLog::default();
-    let scaler = CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, reference_resolution: [800.0, 600.0], match_width_or_height: 0.25, scale_factor: 3.0 };
+    let scaler = CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, reference_resolution: [800.0, 600.0], match_width_or_height: 0.25, scale_factor: 3.0, ..Default::default() };
     let canvas = UiCanvas { first_selected: RuntimeCanvasEntityBinding::bind_in_world(&world, b[1]), sorting_order: 7, ..Default::default() };
     log.apply(&mut world, batch(vec![edit(root, CanvasComponentEdit::Scaler(Some(scaler))), edit(root, CanvasComponentEdit::Canvas(Some(canvas)))])).unwrap();
     let all = keys(&world, root).clone();

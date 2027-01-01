@@ -162,6 +162,7 @@ pub enum CanvasComponentEdit {
     InputField(Option<UiInputField>),
     Slider(Option<UiSlider>),
     Scrollbar(Option<UiScrollbar>),
+    ProgressBar(Option<crate::UiProgressBar>),
     Toggle(Option<UiToggle>),
     ToggleGroup(Option<UiToggleGroup>),
     SafeArea(Option<crate::UiSafeArea>),
@@ -433,6 +434,7 @@ impl CanvasComponentEdit {
             Self::InputField(value) => Self::InputField(swap(&mut entity, value)),
             Self::Slider(value) => Self::Slider(swap(&mut entity, value)),
             Self::Scrollbar(value) => Self::Scrollbar(swap(&mut entity, value)),
+            Self::ProgressBar(value) => Self::ProgressBar(swap(&mut entity, value)),
             Self::Toggle(value) => Self::Toggle(swap(&mut entity, value)),
             Self::ToggleGroup(value) => Self::ToggleGroup(swap(&mut entity, value)),
             Self::SafeArea(value) => Self::SafeArea(swap(&mut entity, value)),
@@ -448,7 +450,7 @@ impl CanvasComponentEdit {
 
     fn attaches_control(&self) -> bool {
         matches!(self, Self::RawImage(Some(_)) | Self::ContentSizeFitter(Some(_)) | Self::AspectRatioFitter(Some(_)) | Self::RectMask2D(Some(_)) | Self::UiMask(Some(_)) | Self::ScrollRect(Some(_)) | Self::VirtualList(Some(_)) | Self::InputField(Some(_)) | Self::Navigation(Some(_))
-            | Self::Slider(Some(_)) | Self::Scrollbar(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_))
+            | Self::Slider(Some(_)) | Self::Scrollbar(Some(_)) | Self::ProgressBar(Some(_)) | Self::Toggle(Some(_)) | Self::Dropdown(Some(_)) | Self::CanvasGroup(Some(_))
             | Self::SafeArea(Some(_)) | Self::Tooltip(Some(_)) | Self::DragSource(Some(_)) | Self::DropZone(Some(_)) | Self::EventTrigger(Some(_)))
     }
 
@@ -529,6 +531,7 @@ impl CanvasComponentEdit {
             Self::Navigation(Some(navigation)) => *navigation = navigation.map_bindings(rebind),
             Self::Slider(slider) => *slider = slider.take().map(|slider| slider.map_bindings(rebind)),
             Self::Scrollbar(Some(scrollbar)) => *scrollbar = scrollbar.map_bindings(rebind),
+            Self::ProgressBar(bar) => *bar = bar.take().map(|bar| bar.map_bindings(rebind)),
             Self::Toggle(toggle) => *toggle = toggle.take().map(|toggle| toggle.map_bindings(rebind)),
             Self::DragSource(source) => *source = source.take().map(|source| source.map_bindings(rebind)),
             Self::DropZone(zone) => *zone = zone.take().map(|zone| zone.map_bindings(rebind)),

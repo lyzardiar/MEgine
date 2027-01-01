@@ -38,6 +38,7 @@ mod native_components;
 pub use native_components::has_script_component;
 mod runtime_commands;
 mod snapshot_access;
+mod ui_components;
 mod virtual_list;
 mod wave12;
 mod wave13;
@@ -356,6 +357,7 @@ impl ScriptHostAdapter for SceneScriptHost {
     fn get_material_base_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> { runtime_commands::get_material_base_color(world, entity) }
     fn get_image_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> { Some(crate::normalize_state_color(world.get::<UiImage>(entity)?.color, [1.0; 4])) }
     fn get_text_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> { Some(crate::normalize_state_color(world.get::<UiText>(entity)?.color, [1.0; 4])) }
+    fn get_ui_snapshot(&self, world: &World, entity: Entity) -> Option<me_script::ScriptUiSnapshot> { ui_components::get_ui_snapshot(world, entity) }
     fn get_image_fill(&self, world: &World, entity: Entity) -> Option<ScriptImageFillState> {
         let image = world.get::<UiImage>(entity)?;
         Some(ScriptImageFillState { draw_mode: image.draw_mode, fill: image.fill.normalized() })

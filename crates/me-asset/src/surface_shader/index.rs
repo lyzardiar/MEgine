@@ -21,7 +21,7 @@ pub struct SubGraphDependency {
 impl SubGraphDependency {
     pub fn binary_metadata(&self) -> Result<Option<Vec<u8>>, String> {
         self.meta.as_deref().map(|bytes| {
-            AssetMeta::parse_bytes_with_legacy(bytes, &self.path, ImporterKind::Shader)
+            AssetMeta::parse_bytes(bytes)
                 .and_then(|meta| meta.encode_bin()).map_err(|error| format!("{}.meta: {error}", self.path))
         }).transpose()
     }
@@ -39,7 +39,7 @@ pub struct Source {
 impl Source {
     pub fn binary_metadata(&self) -> Result<Option<Vec<u8>>, String> {
         self.meta.as_deref().map(|bytes| {
-            AssetMeta::parse_bytes_with_legacy(bytes, &self.path, ImporterKind::Shader)
+            AssetMeta::parse_bytes(bytes)
                 .and_then(|meta| meta.encode_bin()).map_err(|error| format!("{}.meta: {error}", self.path))
         }).transpose()
     }
@@ -161,7 +161,7 @@ impl SubGraphResolver for Index {
 impl Storage {
     fn metadata(&self, path: &str) -> Result<Option<(AssetGuid, Vec<u8>)>, String> {
         let Some(bytes) = self.read(&format!("{path}.meta"), MAX_META)? else { return Ok(None); };
-        let metadata = AssetMeta::parse_bytes_with_legacy(&bytes, path, ImporterKind::Shader)
+        let metadata = AssetMeta::parse_bytes(&bytes)
             .map_err(|error| format!("{path}.meta: {error}"))?;
         if metadata.importer != ImporterKind::Shader || metadata.guid.is_zero()
             || !(1..=crate::meta::ASSET_META_SCHEMA_VERSION).contains(&metadata.schema_version)

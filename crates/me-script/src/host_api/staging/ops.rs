@@ -338,12 +338,13 @@ impl StagedOp {
                     let refresh_button = matches!(command, ButtonInteractable(_));
                     let refresh_mesh_renderer = matches!(command, MeshRendererEnabled(_));
                     let refresh_material_color = matches!(command, Material(crate::ScriptMaterialCommand::BaseColor(_)));
+                    let refresh_ui = matches!(command, Ui(_));
                     let refresh_text_color = matches!(command, TextColor(_));
                     let refresh_animation = matches!(command, ReplayAnimation | ReplayAnimationTracked(_));
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
                     // The adapter has no change query for these commands. Refresh conservatively.
                     if let Some(changed) = layout_changed {
-                        *changed |= matches!(command, ButtonInteractable(_) | TextColor(_) | ImageColor(_) | ImageSprite(_) | GridColumns(_) | GridSpacing(_) | CanvasInputEnabled(_) | CanvasModal(_) | CanvasFocus(_));
+                        *changed |= matches!(command, ButtonInteractable(_) | TextColor(_) | ImageColor(_) | ImageSprite(_) | GridColumns(_) | GridSpacing(_) | CanvasInputEnabled(_) | CanvasModal(_) | CanvasFocus(_) | Ui(_));
                     }
                     adapter.apply_runtime_command(world, entity, command);
                     if let Some(snapshot) = snapshot {
@@ -352,6 +353,7 @@ impl StagedOp {
                         if refresh_button { snapshot.button_interactable = adapter.get_button_interactable(world, entity); }
                         if refresh_mesh_renderer { snapshot.mesh_renderer_enabled = adapter.get_mesh_renderer_enabled(world, entity); }
                         if refresh_material_color { snapshot.material_base_color = adapter.get_material_base_color(world, entity); }
+                        if refresh_ui { snapshot.ui = adapter.get_ui_snapshot(world, entity).map(Box::new); }
                         if refresh_text_color { snapshot.text_color = adapter.get_text_color(world, entity); }
                         if refresh_animation { snapshot.animation = adapter.get_animation_run(world, entity); }
                         if refresh_motion { snapshot.body_motion = adapter.get_body_motion_2d(world, entity); }
