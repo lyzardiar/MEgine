@@ -428,7 +428,7 @@ impl PhysicsWorld2D {
                 self.warn_once(entity, Diagnostic::InvalidGravityScale, "InvalidGravityScale2D: using 1.0");
             }
             let collider = world.get::<Collider2D>(entity).filter(|collider| collider.enabled);
-            let primitive = collider.filter(|collider| !matches!(collider.shape, ColliderShape2D::Polygon { .. } | ColliderShape2D::Edge { .. }));
+            let primitive = collider.filter(|collider| !matches!(collider.shape, ColliderShape2D::Polygon { .. } | ColliderShape2D::MultiPolygon { .. } | ColliderShape2D::Edge { .. }));
             if primitive.is_some_and(|collider| !collider.shape.is_valid()) {
                 self.warn_once(entity, Diagnostic::InvalidColliderShape, "InvalidColliderShape2D");
             }

@@ -193,3 +193,156 @@ fn self_intersection_catches_bowtie_foldback_and_single_segment_loop() {
     shape[0].right_tangent[0] = f32::NAN;
     assert_eq!(prepare_spline_shape_2d(&shape, SplineShapeParams2D::default()), Err(SplineShapeError::NonFiniteValue(SplineParamField::RightTangent(0))));
 }
+
+#[test]
+fn open_two_point_and_curved_splines_emit_no_fill_and_open_stroke() {
+    let mut line = linear([[0.0, 0.0], [4.0, 0.0]]);
+    assert_eq!(prepare_spline_shape_2d(&line, SplineShapeParams2D::default()), Err(SplineShapeError::ControlPointCount(2)));
+    assert!(SplineEndCapMode2D::None.is_none());
+    assert!(!SplineEndCapMode2D::Square.is_none());
+    assert!(!SplineEndCapMode2D::Bevel.is_none());
+
+    let open_params = SplineShapeParams2D { is_closed: false, edge_width: 0.5, ..Default::default() };
+    let shape = prepare_spline_shape_2d(&line, open_params).unwrap();
+    assert!(!shape.is_closed);
+    assert_eq!(shape.ring.len(), 2);
+    assert_eq!(shape.area, 0.0);
+    assert!(shape.fill_triangles.is_empty());
+    assert_eq!(shape.arc_lengths, [0.0, 4.0]);
+    assert_eq!(shape.corner_joins.len(), 2);
+    assert_eq!(shape.stroke_edges.len(), 1);
+    assert!(shape.corner_joins.iter().all(|join| join.patches.is_none()));
+    assert_eq!(shape.stroke_edges[0].start, shape.corner_joins[0].outgoing);
+    assert_eq!(shape.stroke_edges[0].end, shape.corner_joins[1].incoming);
+
+    // Parameter validation for open contour and end_cap_length.
+    assert_eq!(prepare_spline_shape_2d(&line[..1], open_params), Err(SplineShapeError::ControlPointCount(1)));
+    assert_eq!(
+        prepare_spline_shape_2d(&line, SplineShapeParams2D { end_cap_length: -0.1, ..open_params }),
+        Err(SplineShapeError::OutOfRangeParameter(SplineParamField::EndCapLength))
+    );
+    assert_eq!(
+        prepare_spline_shape_2d(&line, SplineShapeParams2D { end_cap_length: 16.1, ..open_params }),
+        Err(SplineShapeError::OutOfRangeParameter(SplineParamField::EndCapLength))
+    );
+    assert_eq!(
+        prepare_spline_shape_2d(&line, SplineShapeParams2D { end_cap_length: f32::NAN, ..open_params }),
+        Err(SplineShapeError::NonFiniteValue(SplineParamField::EndCapLength))
+    );
+    assert_eq!(
+        prepare_spline_shape_2d(&linear([[0.0, 0.0], [1.0e-6, 0.0]]), open_params),
+        Err(SplineShapeError::DegenerateContour)
+    );
+
+    // Curved multi-point open spline: segments = points.len() - 1 (no closing segment).
+    line[0].mode = SplineTangentMode::Broken;
+    line[0].right_tangent = [0.0, 2.0];
+    line[1].mode = SplineTangentMode::Broken;
+    line[1].left_tangent = [0.0, 2.0];
+    let mut curve = line.to_vec();
+    curve.push(SplineControlPoint2D { position: [6.0, 2.0], ..Default::default() });
+    let prepared = prepare_spline_shape_2d(&curve, open_params).unwrap();
+    assert!(!prepared.is_closed);
+    assert!(prepared.ring.len() > 3);
+    assert_eq!(prepared.stroke_edges.len(), prepared.ring.len() - 1);
+    assert_eq!(prepared.arc_lengths.len(), prepared.ring.len());
+    assert_eq!(prepared.corner_joins.len(), prepared.ring.len());
+    assert!(prepared.fill_triangles.is_empty());
+    assert_eq!(prepared.ring.last().unwrap().position, DVec2::new(6.0, 2.0));
+}
+
+#[test]
+fn open_self_intersection_treats_first_and_last_segments_as_non_adjacent() {
+    let open = SplineShapeParams2D { is_closed: false, ..Default::default() };
+    // First segment (0 -> 1) crosses last segment (2 -> 3).
+    let loop_cross = linear([[0.0, 0.0], [2.0, 2.0], [0.0, 2.0], [2.0, 0.0]]);
+    assert_eq!(
+        prepare_spline_shape_2d(&loop_cross, open),
+        Err(SplineShapeError::SelfIntersecting { first_segment: 0, second_segment: 2 })
+    );
+    // Closing an open U-shape that touches start at end is a self-intersection on open contours.
+    let closed_u = linear([[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 0.0]]);
+    assert_eq!(
+        prepare_spline_shape_2d(&closed_u, open),
+        Err(SplineShapeError::SelfIntersecting { first_segment: 0, second_segment: 2 })
+    );
+    // Consecutive foldback still caught.
+    let foldback = linear([[0.0, 0.0], [2.0, 0.0], [1.0, 0.0]]);
+    assert_eq!(
+        prepare_spline_shape_2d(&foldback, open),
+        Err(SplineShapeError::SelfIntersecting { first_segment: 0, second_segment: 1 })
+    );
+    // Open U-shape with separate endpoints is valid.
+    let valid_u = linear([[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
+    assert!(prepare_spline_shape_2d(&valid_u, open).is_ok());
+}
+
+#[test]
+fn open_end_caps_square_and_bevel_build_ccw_flush_patches() {
+    let line = linear([[0.0, 0.0], [4.0, 0.0]]);
+    let patch_area = |patches: [CornerPatch2D; 2]| -> f64 {
+        patches.iter().map(|patch| {
+            let [a, b, c] = patch.positions;
+            let area2 = orient(a, b, c);
+            assert!(area2 > 0.0, "end-cap patch must be CCW, got area2={area2}");
+            assert!(patch.v.iter().all(|&v| v == 0.0 || v == 1.0));
+            area2 * 0.5
+        }).sum()
+    };
+
+    // Default end_cap_length == 0.0 -> edge_width * 0.5 == 0.25.
+    let square = prepare_spline_shape_2d(
+        &line,
+        SplineShapeParams2D { is_closed: false, edge_width: 0.5, end_cap_mode: SplineEndCapMode2D::Square, end_cap_length: 0.0, ..Default::default() },
+    ).unwrap();
+    let start_area = patch_area(square.corner_joins[0].patches.unwrap());
+    let end_area = patch_area(square.corner_joins[1].patches.unwrap());
+    assert!((start_area - 0.125).abs() < 1.0e-12);
+    assert!((end_area - 0.125).abs() < 1.0e-12);
+    // Start cap extends to x = -0.25, end cap extends to x = 4.25.
+    assert!((square.corner_joins[0].patches.unwrap()[0].positions[0].x - (-0.25)).abs() < 1.0e-12);
+    assert!((square.corner_joins[1].patches.unwrap()[0].positions[1].x - 4.25).abs() < 1.0e-12);
+
+    // Explicit end_cap_length with Bevel produces strictly smaller chamfer area than Square.
+    let bevel = prepare_spline_shape_2d(
+        &line,
+        SplineShapeParams2D { is_closed: false, edge_width: 0.5, end_cap_mode: SplineEndCapMode2D::Bevel, end_cap_length: 0.8, ..Default::default() },
+    ).unwrap();
+    assert_eq!(bevel.corner_joins[0].mode, CornerJoinMode2D::Bevel);
+    assert_eq!(bevel.corner_joins[1].mode, CornerJoinMode2D::Bevel);
+    let bevel_area = patch_area(bevel.corner_joins[0].patches.unwrap());
+    assert!((bevel_area - 0.375 * f64::from(0.8_f32)).abs() < 1.0e-12);
+    assert!((bevel.corner_joins[0].patches.unwrap()[0].positions[0].x - -f64::from(0.8_f32)).abs() < 1.0e-12);
+    assert!((bevel.corner_joins[1].patches.unwrap()[0].positions[1].x - (4.0 + f64::from(0.8_f32))).abs() < 1.0e-12);
+}
+
+#[test]
+fn simplify_polyline_rdp_handles_open_closed_and_max_vertices() {
+    // Open collinear points collapse to endpoints.
+    let collinear: Vec<[f32; 2]> = (0..10).map(|i| [i as f32, 0.0]).collect();
+    assert_eq!(simplify_polyline_rdp_2d(&collinear, 0.01, 64, false), vec![[0.0, 0.0], [9.0, 0.0]]);
+
+    // Open wave keeps endpoints and respects max_vertices cap.
+    let wave: Vec<[f32; 2]> = (0..20).map(|i| [i as f32, (i as f32 * 0.7).sin()]).collect();
+    let capped = simplify_polyline_rdp_2d(&wave, 0.0, 6, false);
+    assert_eq!(capped.len(), 6);
+    assert_eq!(capped.first(), wave.first());
+    assert_eq!(capped.last(), wave.last());
+
+    // Closed circle keeps >= 3 vertices, respects max_vertices, and preserves CCW winding.
+    let circle: Vec<[f32; 2]> = (0..32).map(|i| {
+        let a = i as f32 * std::f32::consts::TAU / 32.0;
+        [a.cos() * 2.0, a.sin() * 2.0]
+    }).collect();
+    let simplified = simplify_polyline_rdp_2d(&circle, 0.05, 10, true);
+    assert!(simplified.len() <= 10 && simplified.len() >= 3);
+    let area2 = |pts: &[[f32; 2]]| -> f64 {
+        let p0 = DVec2::from(pts[0].map(f64::from));
+        pts[1..].windows(2).map(|w| orient(p0, DVec2::from(w[0].map(f64::from)), DVec2::from(w[1].map(f64::from)))).sum()
+    };
+    assert!(area2(&simplified) > 0.0);
+
+    // Aggressive tolerance on closed contour still preserves at least 3 vertices.
+    let min_closed = simplify_polyline_rdp_2d(&circle, 100.0, 2, true);
+    assert_eq!(min_closed.len(), 3);
+}

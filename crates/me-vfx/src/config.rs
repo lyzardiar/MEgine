@@ -71,6 +71,19 @@ impl ParticleLightMode2D {
     pub fn is_unlit(&self) -> bool { *self == Self::Unlit }
 }
 
+/// Author-selected simulation backend for a 2D particle emitter.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum ParticleSimulationBackend2D {
+    #[default]
+    Cpu,
+    Auto,
+    Gpu,
+}
+
+impl ParticleSimulationBackend2D {
+    pub fn is_cpu(&self) -> bool { *self == Self::Cpu }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 pub struct ParticleSizeKey {
     pub t: f32,
@@ -177,6 +190,8 @@ pub struct ParticleSystem2D {
     pub limit_velocity: crate::ParticleLimitVelocity2D,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trails: Option<ParticleTrails2D>,
+    #[serde(default, skip_serializing_if = "ParticleSimulationBackend2D::is_cpu")]
+    pub simulation_backend: ParticleSimulationBackend2D,
 }
 
 fn is_false(value: &bool) -> bool { !value }
@@ -222,6 +237,7 @@ impl Default for ParticleSystem2D {
             noise: crate::ParticleNoise2D::default(),
             trails: None,
             limit_velocity: crate::ParticleLimitVelocity2D::default(),
+            simulation_backend: ParticleSimulationBackend2D::Cpu,
         }
     }
 }
@@ -348,7 +364,7 @@ impl ParticleSystem2D {
             ring_buffer, shape, direction_degrees, start_speed, lifetime, acceleration, start_size, size_curve,
             start_color, color_gradient, seed, simulation_space, sprite_guid, sprite_path, sprite_slice_id,
             sorting_layer, order_in_layer, sort_mode, blend_mode, light_mode, flipbook, collision, trigger_only,
-            sub_emitters, noise, limit_velocity, trails,
+            sub_emitters, noise, limit_velocity, trails, simulation_backend,
         } = self;
         *enabled == other.enabled && *play_on_awake == other.play_on_awake && *duration == other.duration
             && *looping == other.looping && *prewarm == other.prewarm && *rate_per_second == other.rate_per_second
@@ -364,6 +380,7 @@ impl ParticleSystem2D {
             && *flipbook == other.flipbook && *collision == other.collision && *trigger_only == other.trigger_only
             && *sub_emitters == other.sub_emitters && *noise == other.noise
             && *limit_velocity == other.limit_velocity && *trails == other.trails
+            && *simulation_backend == other.simulation_backend
     }
 }
 

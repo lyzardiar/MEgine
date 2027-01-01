@@ -6,10 +6,12 @@ use std::collections::BTreeMap;
 
 pub const MIN_POLYGON_VERTICES: usize = 3;
 pub const MAX_POLYGON_VERTICES: usize = 64;
+pub const MAX_MULTIPOLYGON_PATHS: usize = 16;
 pub const DEFAULT_POLYGON_VERTICES: [[f32; 2]; 4] = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PolygonError {
+    PathCount { count: usize },
     VertexCount { count: usize },
     NonFiniteVertex { vertex: usize },
     ShortEdge { edge: usize },
@@ -22,6 +24,7 @@ pub enum PolygonError {
 impl PolygonError {
     pub const fn code(self) -> &'static str {
         match self {
+            Self::PathCount { .. } => "path_count",
             Self::VertexCount { .. } => "vertex_count",
             Self::NonFiniteVertex { .. } => "non_finite_vertex",
             Self::ShortEdge { .. } => "short_edge",
@@ -68,6 +71,42 @@ pub enum PolygonEdge {
 /// Validates in author order and builds a separate normalized solve outline.
 pub fn validate_polygon(vertices: &[[f32; 2]]) -> Result<ValidatedPolygon, PolygonError> {
     validate(vertices, f64::from(MIN_COLLIDER_SIZE_2D), 1e-8)
+}
+
+/// Validates a multi-contour polygon: requires `1..=MAX_MULTIPOLYGON_PATHS` valid paths.
+pub fn validate_multi_polygon(paths: &[Vec<[f32; 2]>]) -> Result<(), PolygonError> {
+    if !(1..=MAX_MULTIPOLYGON_PATHS).contains(&paths.len()) {
+        return Err(PolygonError::PathCount { count: paths.len() });
+    }
+    for path in paths {
+        validate_polygon(path)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_multi_polygon_parts(paths: &[Vec<[f32; 2]>]) -> Result<Vec<ValidatedPolygon>, PolygonError> {
+    if !(1..=MAX_MULTIPOLYGON_PATHS).contains(&paths.len()) {
+        return Err(PolygonError::PathCount { count: paths.len() });
+    }
+    paths.iter().map(|path| validate_polygon(path)).collect()
+}
+
+/// Validates and decomposes every path in a multi-polygon, offsetting each path's
+/// `vertex_indices` by the cumulative normalized vertex count of preceding paths.
+pub fn decompose_multi_polygon(paths: &[Vec<[f32; 2]>]) -> Result<Vec<PolygonPiece>, PolygonError> {
+    let parts = validate_multi_polygon_parts(paths)?;
+    let mut all_pieces = Vec::new();
+    let mut vertex_offset = 0usize;
+    for part in parts {
+        for piece in part.pieces {
+            all_pieces.push(PolygonPiece {
+                vertex_indices: piece.vertex_indices.into_iter().map(|idx| idx + vertex_offset).collect(),
+                edges: piece.edges,
+            });
+        }
+        vertex_offset += part.vertices.len();
+    }
+    Ok(all_pieces)
 }
 
 type Point = [f64; 2];

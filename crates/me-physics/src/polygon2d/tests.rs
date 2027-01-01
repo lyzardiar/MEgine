@@ -173,3 +173,53 @@ fn degenerate_and_sheared_transforms_and_solver_rounding() {
     let map = PolygonMapping::from_world(Mat4::from_scale(Vec3::new(0.7, 1., 1.)), [0.; 2]).unwrap();
     assert!(map.solver_polygon(&polygon).is_err());
 }
+
+#[test]
+fn multi_polygon_validation_decomposition_and_shape_helpers() {
+    let left = vec![[0., 0.], [2., 0.], [2., 2.], [0., 2.]];
+    let right = vec![[5., 0.], [7., 0.], [7., 2.], [5., 2.]];
+    let concave = U.to_vec();
+
+    // Path count bounds.
+    assert_eq!(validate_multi_polygon(&[]), Err(PolygonError::PathCount { count: 0 }));
+    assert_eq!(PolygonError::PathCount { count: 0 }.code(), "path_count");
+    let too_many: Vec<_> = (0..=MAX_MULTIPOLYGON_PATHS).map(|_| left.clone()).collect();
+    assert_eq!(validate_multi_polygon(&too_many), Err(PolygonError::PathCount { count: MAX_MULTIPOLYGON_PATHS + 1 }));
+    assert!(validate_multi_polygon(&too_many[..MAX_MULTIPOLYGON_PATHS]).is_ok());
+    assert!(!ColliderShape2D::MultiPolygon { paths: Vec::new() }.is_valid());
+
+    // Invalid member path fails validation.
+    let bad = vec![left.clone(), vec![[0., 0.], [1., 0.]]];
+    assert_eq!(validate_multi_polygon(&bad), Err(PolygonError::VertexCount { count: 2 }));
+
+    // Decomposition combines pieces across disjoint paths with offset vertex indices.
+    let paths = vec![left.clone(), right.clone(), concave];
+    assert!(validate_multi_polygon(&paths).is_ok());
+    let pieces = decompose_multi_polygon(&paths).unwrap();
+    assert_eq!(pieces.len(), 1 + 1 + 6);
+    assert_eq!(pieces[0].vertex_indices, [0, 1, 2, 3]);
+    assert_eq!(pieces[1].vertex_indices, [4, 5, 6, 7]);
+    assert!(pieces[2..].iter().all(|piece| piece.vertex_indices.iter().all(|&i| (8..16).contains(&i))));
+
+    // from_polygon_paths collapse behavior and query helpers.
+    let empty = ColliderShape2D::from_polygon_paths(Vec::new());
+    assert_eq!(empty, ColliderShape2D::Polygon { vertices: Vec::new() });
+    assert!(empty.is_polygon_like());
+
+    let single = ColliderShape2D::from_polygon_paths(vec![left.clone()]);
+    assert_eq!(single, ColliderShape2D::Polygon { vertices: left.clone() });
+    assert!(single.is_polygon_like());
+    assert_eq!(single.polygon_paths(), Some(vec![left.as_slice()]));
+
+    let multi = ColliderShape2D::from_polygon_paths(vec![left.clone(), right.clone()]);
+    assert_eq!(multi, ColliderShape2D::MultiPolygon { paths: vec![left.clone(), right.clone()] });
+    assert!(multi.is_polygon_like());
+    assert_eq!(multi.polygon_paths(), Some(vec![left.as_slice(), right.as_slice()]));
+    assert!(multi.is_valid());
+    assert!(multi.same_size(&multi.clone()));
+    assert!(!multi.same_size(&single));
+
+    let ball = ColliderShape2D::Ball { radius: 1.0 };
+    assert!(!ball.is_polygon_like());
+    assert_eq!(ball.polygon_paths(), None);
+}

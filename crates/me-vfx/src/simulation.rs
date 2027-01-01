@@ -12,7 +12,8 @@ use crate::{MAX_SUB_EMITTER_BIRTHS_PER_STEP_2D, ParticleRingBuffer2D, ParticleSe
     ParticleSubEmitterStep2D, ParticleSystem2D, ParticleValidationError};
 mod particle;
 mod gpu_mirror;
-pub use gpu_mirror::{ParticleGpuMirrorJournal2D, ParticleGpuMirrorStep2D, gpu_mirror_block_reason};
+use gpu_mirror::GpuMirrorRegistry2D;
+pub use gpu_mirror::{MAX_GPU_MIRROR_PARTICLES, ParticleGpuMirrorJournal2D, ParticleGpuMirrorStep2D, gpu_mirror_block_reason};
 mod ring_buffer;
 mod sub_emitters;
 mod trails;
@@ -131,7 +132,7 @@ pub struct ParticleSimulation2D {
     step_births: Vec<ParticleStepBirth2D>,
     trails: TrailRuntime,
     trail_emitters: Vec<u64>,
-    gpu_mirror: Option<Box<ParticleGpuMirrorJournal2D>>,
+    gpu_mirrors: GpuMirrorRegistry2D,
 }
 
 fn random_seed() -> u32 { RandomState::new().build_hasher().finish() as u32 }
@@ -168,7 +169,7 @@ impl ParticleSimulation2D {
             step_births: Vec::new(),
             trails: TrailRuntime::default(),
             trail_emitters: Vec::new(),
-            gpu_mirror: None,
+            gpu_mirrors: GpuMirrorRegistry2D::default(),
         })
     }
 
@@ -185,6 +186,7 @@ impl ParticleSimulation2D {
         self.emit_candidates.clear();
         self.trails.clear();
         self.trail_emitters.clear();
+        self.gpu_mirrors.clear();
         self.query_budget.used = 0;
         self.sub_emitters.stats.step = 0;
         self.sub_emitters.clear_reports();
@@ -208,7 +210,9 @@ impl ParticleSimulation2D {
         for input in inputs {
             let emitter = self.emitters.entry(input.key).or_insert_with(|| Emitter::new(input.config, self.fixed_dt, self.capture_ring_buffer_trace));
             if emitter.generation != generation { self.order.push(input.key); }
-            reset |= emitter.sync(input, generation, self.fixed_dt, self.script_emit.as_mut());
+            let emitter_reset = emitter.sync(input, generation, self.fixed_dt, self.script_emit.as_mut());
+            if emitter_reset { self.gpu_mirrors.reject_incompatible(input.key); }
+            reset |= emitter_reset;
             has_sources |= !input.config.trigger_only && !input.config.sub_emitters.is_empty();
         }
         reset |= self.emitters.len() != self.order.len();
@@ -216,6 +220,7 @@ impl ParticleSimulation2D {
         self.emitters.retain(|key, emitter| {
             if emitter.generation != generation {
                 if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(*key); }
+                self.gpu_mirrors.reject_removed(*key);
                 return false;
             }
             alive += emitter.alive_count();
@@ -269,6 +274,7 @@ impl ParticleSimulation2D {
         if let Some(queue) = self.script_emit.as_mut() { queue.invalidate(key); }
         self.trails.remove_emitter(key);
         emitter.prewarm(self.fixed_dt, available, key, &mut self.trails);
+        self.gpu_mirrors.reject_restarted(key);
         self.reset_sub_emitter_reports();
         true
     }
@@ -279,7 +285,10 @@ impl ParticleSimulation2D {
         emitter.dynamic_diagnostic = None;
         let removed = emitter.session.take().is_some() | emitter.cancel_emits();
         self.trails.remove_emitter(key);
-        if removed { self.reset_sub_emitter_reports(); }
+        if removed {
+            self.gpu_mirrors.reject_restarted(key);
+            self.reset_sub_emitter_reports();
+        }
         removed
     }
 
@@ -291,7 +300,10 @@ impl ParticleSimulation2D {
             emitter.dynamic_diagnostic = None;
             self.trails.remove_emitter(key);
             self.trail_emitters.retain(|&current| current != key);
-            if emitter.session.take().is_some() | emitter.cancel_emits() { self.reset_sub_emitter_reports(); }
+            if emitter.session.take().is_some() | emitter.cancel_emits() {
+                self.gpu_mirrors.reject_restarted(key);
+                self.reset_sub_emitter_reports();
+            }
         }
     }
 
@@ -306,6 +318,7 @@ impl ParticleSimulation2D {
             self.order.retain(|&current| current != key);
             self.trails.remove_emitter(key);
             self.trail_emitters.retain(|&current| current != key);
+            self.gpu_mirrors.reject_removed(key);
             self.reset_sub_emitter_reports();
         }
     }
@@ -336,6 +349,7 @@ impl ParticleSimulation2D {
         session.stats.alive = 0;
         session.trace.clear();
         if let Some(trace) = &mut session.ring_buffer_trace { trace.begin_step(); }
+        self.gpu_mirrors.reject_cleared(key);
         self.reset_sub_emitter_reports();
         true
     }
@@ -417,10 +431,7 @@ impl ParticleSimulation2D {
 
     pub fn step_with_collision(&mut self, query: &dyn ParticleCollisionQuery2D) {
         let mut pending = self.script_emit.as_mut().map(ScriptEmitQueue::take_pending).unwrap_or_default();
-        let mirror_step = self.gpu_mirror.as_deref_mut().and_then(|journal| {
-            let key = journal.key;
-            journal.begin(self.emitters.get(&key), pending.contains_key(&key))
-        });
+        let mut mirror_steps = self.gpu_mirrors.begin_step(&self.emitters, &pending);
         self.step_births.clear();
         self.query_budget.used = 0;
         self.sub_emitters.stats.step = self.sub_emitters.stats.step.wrapping_add(1);
@@ -458,17 +469,18 @@ impl ParticleSimulation2D {
                 self.emit_candidates.push(*key);
             }
         }
+        let mut cpu_demand_before = 0u32;
         for key in &self.emit_candidates {
             let emitter = self.emitters.get_mut(key).unwrap();
-            alive += emit_emitter(*key, emitter, self.fixed_dt, self.capacity.saturating_sub(alive),
+            let emitted = emit_emitter(*key, emitter, self.fixed_dt, self.capacity.saturating_sub(alive),
                 &mut pending, has_pending, &mut *self.seed_source, &mut *self.sub_emitter_seed_source,
                 &mut self.session_generation, self.script_emit.as_ref(), global_step,
                 self.capture_step_births.then_some(&mut self.step_births));
+            if !mirror_steps.is_empty() { GpuMirrorRegistry2D::note_emitted(&mut mirror_steps, *key, emitted, &mut cpu_demand_before); }
+            alive += emitted;
         }
         self.sub_emitters.consume(&mut self.emitters, self.capacity.saturating_sub(alive), self.fixed_dt, child_alive);
-        if let Some(before) = mirror_step && let Some(journal) = self.gpu_mirror.as_deref_mut() {
-            journal.finish(&self.emitters[&journal.key], before);
-        }
+        self.gpu_mirrors.finish_step(&self.emitters, mirror_steps);
         if !self.trail_emitters.is_empty() {
             self.trails.reclaim(&self.emitters);
             for &key in &self.trail_emitters {

@@ -313,3 +313,72 @@ fn polygon_sensor_category_changes_and_removal_close_the_previous_entity_pair() 
     assert!(report.events.triggers.is_empty());
     assert!(report.contacts.is_empty());
 }
+
+#[test]
+fn multi_polygon_compound_queries_mass_collision_and_diagnostics() {
+    let left = vec![[0., 0.], [2., 0.], [2., 2.], [0., 2.]];
+    let right = vec![[6., 0.], [9., 0.], [9., 2.], [6., 2.]];
+    let multi = |paths: Vec<Vec<[f32; 2]>>| Collider2D {
+        shape: ColliderShape2D::MultiPolygon { paths },
+        friction: 0.0,
+        restitution: 0.0,
+        ..Default::default()
+    };
+
+    // Static disjoint islands: point containment, raycast, and collision support.
+    let mut app = app([0.0, -9.81]);
+    let islands = app.world.spawn(multi(vec![left.clone(), right.clone()])).id();
+    let ball_left = app.world.spawn((pose(1.0, 3.0), ball(0.25), RigidBody2D { lock_rotation: true, ..Default::default() })).id();
+    let ball_right = app.world.spawn((pose(7.5, 3.0), ball(0.25), RigidBody2D { lock_rotation: true, ..Default::default() })).id();
+    let ball_gap = app.world.spawn((pose(4.0, 3.0), ball(0.25), RigidBody2D { lock_rotation: true, ..Default::default() })).id();
+    sync_bodies_and_colliders_2d(&mut app.world);
+
+    let rays = [
+        probe(Vec2::new(0.5, 5.0), Vec2::NEG_Y, 10.0, true),
+        probe(Vec2::new(4.5, 5.0), Vec2::NEG_Y, 10.0, true),
+        probe(Vec2::new(8.5, 5.0), Vec2::NEG_Y, 10.0, true),
+        probe(Vec2::new(-2.0, 1.0), Vec2::X, 12.0, true),
+    ];
+    let points = [
+        (Vec2::new(1.0, 1.0), QueryFilter2D::default()),
+        (Vec2::new(4.0, 1.0), QueryFilter2D::default()),
+        (Vec2::new(7.5, 1.0), QueryFilter2D::default()),
+    ];
+    let sample = sample_physics_2d(&app.world, &rays, &points, &[]);
+    assert_eq!(sample.points, [vec![islands], vec![], vec![islands]]);
+    assert_eq!(sample.rays[0][0].entity, islands);
+    close(sample.rays[0][0].toi, 3.0);
+    assert!(sample.rays[1].is_empty());
+    assert_eq!(sample.rays[2][0].entity, islands);
+    close(sample.rays[2][0].toi, 3.0);
+    // Horizontal ray hits left island first at x = 0.0 (toi = 2.0).
+    assert_eq!(sample.rays[3][0].entity, islands);
+    close(sample.rays[3][0].toi, 2.0);
+    close_vec(sample.rays[3][0].normal, Vec2::NEG_X);
+
+    // Balls over both islands land near y = 2.25 while the gap ball falls below y = 0.0.
+    for _ in 0..90 { app.tick_fixed_once(); }
+    let bodies = sample_physics_2d(&app.world, &[], &[], &[ball_left, ball_right, ball_gap]).bodies;
+    assert!((2.20..=2.30).contains(&bodies[0].unwrap().position.y), "{:?}", bodies[0]);
+    assert!((2.20..=2.30).contains(&bodies[1].unwrap().position.y), "{:?}", bodies[1]);
+    assert!(bodies[2].unwrap().position.y < -1.0, "{:?}", bodies[2]);
+
+    // Dynamic MultiPolygon mass equals sum of island areas (4 + 6 = 10).
+    let mut dyn_app = app_world([0.0, 0.0]);
+    let dyn_entity = dyn_app.world.spawn((multi(vec![left.clone(), right.clone()]), RigidBody2D::default())).id();
+    sync_bodies_and_colliders_2d(&mut dyn_app.world);
+    let report = sample_physics_2d(&dyn_app.world, &[], &[], &[dyn_entity]);
+    close(report.bodies[0].unwrap().mass, 10.0);
+
+    // Empty MultiPolygon emits PathCount diagnostic and recovers on valid update.
+    dyn_app.world.get_mut::<Collider2D>(dyn_entity).unwrap().shape = ColliderShape2D::MultiPolygon { paths: Vec::new() };
+    sync_bodies_and_colliders_2d(&mut dyn_app.world);
+    let diag = sample_physics_2d(&dyn_app.world, &[], &[], &[]).polygon_diagnostics;
+    assert_eq!(diag.len(), 1);
+    assert_eq!(diag[0].1.issue, PolygonColliderIssue2D::InvalidShape(PolygonError::PathCount { count: 0 }));
+    dyn_app.world.get_mut::<Collider2D>(dyn_entity).unwrap().shape = ColliderShape2D::MultiPolygon { paths: vec![left, right] };
+    sync_bodies_and_colliders_2d(&mut dyn_app.world);
+    assert!(sample_physics_2d(&dyn_app.world, &[], &[], &[]).polygon_diagnostics.is_empty());
+}
+
+fn app_world(gravity: [f32; 2]) -> App { app(gravity) }

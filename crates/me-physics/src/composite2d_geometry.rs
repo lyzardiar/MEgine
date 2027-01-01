@@ -95,10 +95,11 @@ impl CompositeGeometry2D {
         let mut input = Vec::with_capacity(sources.len());
         let mut count = 0;
         for (i, source) in sources.iter().enumerate() {
-            let points = effective_outline(source, i, origin)?;
-            count += points.len();
-            if count > MAX_INPUT_EDGES { return Err(Error::EdgeLimit { count }); }
-            input.push(points);
+            for points in effective_outlines(source, i, origin)? {
+                count += points.len();
+                if count > MAX_INPUT_EDGES { return Err(Error::EdgeLimit { count }); }
+                input.push(points);
+            }
         }
         let (exact, rings) = union::outlines(input)?;
         let (points, rings) = fill::runtime_rings(&exact, rings, origin)?;
@@ -260,7 +261,7 @@ fn unit_circle(i: usize, n: usize) -> DVec2 {
     }
 }
 
-fn effective_outline(source: &EffectiveCollider2D, index: usize, origin: DVec2) -> Result<Vec<union::GridPoint>, Error> {
+fn effective_outlines(source: &EffectiveCollider2D, index: usize, origin: DVec2) -> Result<Vec<Vec<union::GridPoint>>, Error> {
     let invalid = Error::InvalidSource { source: index };
     if !source.angle.is_finite() || !source.center.is_finite() { return Err(invalid); }
     let curve = |radius: f32, half_height: f32, axis: DVec2| {
@@ -277,15 +278,21 @@ fn effective_outline(source: &EffectiveCollider2D, index: usize, origin: DVec2) 
         }
         Ok(points)
     };
-    let local: Vec<_> = match &source.shape {
+    let locals: Vec<Vec<_>> = match &source.shape {
         ColliderShape2D::Cuboid { half_extents: [x, y] } if *x > 0.0 && *y > 0.0 && x.is_finite() && y.is_finite() => {
-            [[-*x, -*y], [*x, -*y], [*x, *y], [-*x, *y]].map(|p| DVec2::from_array(p.map(f64::from))).to_vec()
+            vec![[[-*x, -*y], [*x, -*y], [*x, *y], [-*x, *y]].map(|p| DVec2::from_array(p.map(f64::from))).to_vec()]
         }
-        ColliderShape2D::Ball { radius } => curve(*radius, 0.0, DVec2::X)?,
-        ColliderShape2D::CapsuleX { half_height, radius } => curve(*radius, *half_height, DVec2::X)?,
-        ColliderShape2D::CapsuleY { half_height, radius } => curve(*radius, *half_height, DVec2::Y)?,
+        ColliderShape2D::Ball { radius } => vec![curve(*radius, 0.0, DVec2::X)?],
+        ColliderShape2D::CapsuleX { half_height, radius } => vec![curve(*radius, *half_height, DVec2::X)?],
+        ColliderShape2D::CapsuleY { half_height, radius } => vec![curve(*radius, *half_height, DVec2::Y)?],
         ColliderShape2D::Polygon { vertices } if (3..=crate::polygon2d::MAX_POLYGON_VERTICES).contains(&vertices.len()) => {
-            vertices.iter().map(|p| DVec2::from_array(p.map(f64::from))).collect()
+            vec![vertices.iter().map(|p| DVec2::from_array(p.map(f64::from))).collect()]
+        }
+        ColliderShape2D::MultiPolygon { paths }
+            if (1..=crate::polygon2d::MAX_MULTIPOLYGON_PATHS).contains(&paths.len())
+                && paths.iter().all(|p| (3..=crate::polygon2d::MAX_POLYGON_VERTICES).contains(&p.len())) =>
+        {
+            paths.iter().map(|path| path.iter().map(|p| DVec2::from_array(p.map(f64::from))).collect()).collect()
         }
         _ => return Err(invalid),
     };
@@ -294,10 +301,12 @@ fn effective_outline(source: &EffectiveCollider2D, index: usize, origin: DVec2) 
         _ => (Pose::new(Vec2::ZERO, source.angle).rotation * Vec2::X).as_dvec2().normalize(),
     };
     let center = source.center.as_dvec2() - origin;
-    local.into_iter().map(|point| {
-        if !point.is_finite() { return Err(invalid); }
-        let point = center + axis * point.x + axis.perp() * point.y;
-        union::quantize(point.to_array()).ok_or(Error::GridRange { source: index })
+    locals.into_iter().map(|local| {
+        local.into_iter().map(|point| {
+            if !point.is_finite() { return Err(invalid); }
+            let point = center + axis * point.x + axis.perp() * point.y;
+            union::quantize(point.to_array()).ok_or(Error::GridRange { source: index })
+        }).collect()
     }).collect()
 }
 

@@ -107,7 +107,7 @@ impl PhysicsWorld2D {
         let pose = self.collider_set.get(binding.handle)?.position();
         let shape = match &binding.spec.geometry {
             Geometry::Single(shape) => shape.clone(),
-            Geometry::Polygon(polygon) => ColliderShape2D::Polygon { vertices: polygon.outline_vertices().collect() },
+            Geometry::Polygon(polygon) => ColliderShape2D::from_polygon_paths(polygon.outline_paths()),
             Geometry::Edge(edge) => ColliderShape2D::Edge { vertices: edge.outline_vertices().collect() },
             Geometry::Chunk { .. } => return None,
         };
@@ -198,9 +198,9 @@ impl PhysicsWorld2D {
         let frame = TransformFrame::new(node.matrix, world.get::<LocalTransform>(member).ok_or(InvalidCollider)?);
         if !frame.valid_pose() || !frame.valid_scale() { return Err(InvalidCollider); }
         let (shape, offset) = match &collider.shape {
-            ColliderShape2D::Polygon { .. } => {
+            ColliderShape2D::Polygon { .. } | ColliderShape2D::MultiPolygon { .. } => {
                 let (polygon, offset) = self.sync_polygon(member, node.matrix, Some(collider), true).ok_or(InvalidCollider)?;
-                (ColliderShape2D::Polygon { vertices: polygon.outline_vertices().collect() }, offset)
+                (ColliderShape2D::from_polygon_paths(polygon.outline_paths()), offset)
             }
             _ => frame.geometry(collider, node.matrix).ok_or(InvalidCollider)?,
         };

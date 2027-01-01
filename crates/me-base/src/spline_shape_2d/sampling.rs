@@ -3,7 +3,8 @@ use std::{cmp::Ordering, collections::BinaryHeap};
 use glam::DVec2;
 
 use super::{
-    MAX_BEZIER_SUBDIVISION_DEPTH, MAX_SAMPLED_POLYLINE_VERTICES, MAX_SPLINE_CONTROL_POINTS, MIN_SPLINE_CONTROL_POINTS,
+    MAX_BEZIER_SUBDIVISION_DEPTH, MAX_SAMPLED_POLYLINE_VERTICES, MAX_SPLINE_CONTROL_POINTS,
+    MIN_OPEN_SPLINE_CONTROL_POINTS, MIN_SPLINE_CONTROL_POINTS,
     SplineControlPoint2D, SplineParamField, SplineShapeError, SplineTangentMode, TANGENT_LINEAR_EPSILON, validate_range,
 };
 
@@ -106,13 +107,14 @@ pub struct SampledSplineSpan2D {
 /// Samples the entire closed spline in authoring order, before deduplication and validation of the contour.
 /// The output stays available for invalid contours so the editor can highlight offending segments.
 pub fn sample_spline_segments_2d(points: &[SplineControlPoint2D], spline_detail_tolerance: f32) -> Result<Vec<SampledSplineSpan2D>, SplineShapeError> {
-    validate_sampling_inputs(points, spline_detail_tolerance)?;
+    validate_sampling_inputs(points, spline_detail_tolerance, true)?;
     let tangents: Vec<_> = points.iter().map(effective_tangents_2d).collect();
-    Ok(sample_segments(points, &tangents, f64::from(spline_detail_tolerance)))
+    Ok(sample_segments(points, &tangents, f64::from(spline_detail_tolerance), true))
 }
 
-pub(super) fn validate_sampling_inputs(points: &[SplineControlPoint2D], tolerance: f32) -> Result<(), SplineShapeError> {
-    if !(MIN_SPLINE_CONTROL_POINTS..=MAX_SPLINE_CONTROL_POINTS).contains(&points.len()) {
+pub(super) fn validate_sampling_inputs(points: &[SplineControlPoint2D], tolerance: f32, closed: bool) -> Result<(), SplineShapeError> {
+    let min_points = if closed { MIN_SPLINE_CONTROL_POINTS } else { MIN_OPEN_SPLINE_CONTROL_POINTS };
+    if !(min_points..=MAX_SPLINE_CONTROL_POINTS).contains(&points.len()) {
         return Err(SplineShapeError::ControlPointCount(points.len()));
     }
     for (i, point) in points.iter().enumerate() {
@@ -185,16 +187,17 @@ impl PartialEq for Candidate {
 
 impl Eq for Candidate {}
 
-pub(super) fn sample_segments(points: &[SplineControlPoint2D], tangents: &[(DVec2, DVec2)], tolerance: f64) -> Vec<SampledSplineSpan2D> {
-    let mut leaves = Vec::with_capacity(points.len());
+pub(super) fn sample_segments(points: &[SplineControlPoint2D], tangents: &[(DVec2, DVec2)], tolerance: f64, closed: bool) -> Vec<SampledSplineSpan2D> {
+    let segment_count = if closed { points.len() } else { points.len() - 1 };
+    let mut leaves = Vec::with_capacity(segment_count);
     let mut heap = BinaryHeap::new();
     let queue = |heap: &mut BinaryHeap<_>, leaf_index, sample: SampledSplineSpan2D| {
         if sample.depth < MAX_BEZIER_SUBDIVISION_DEPTH && sample.error_bound > tolerance {
             heap.push(Candidate { leaf_index, sample });
         }
     };
-    for i in 0..points.len() {
-        let next = (i + 1) % points.len();
+    for i in 0..segment_count {
+        let next = if closed { (i + 1) % points.len() } else { i + 1 };
         let curve = make_segment(&points[i], &points[next], tangents[i].1, tangents[next].0);
         let sample = SampledSplineSpan2D {
             segment_index: i,

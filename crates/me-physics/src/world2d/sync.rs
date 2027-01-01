@@ -261,13 +261,31 @@ impl PhysicsWorld2D {
             self.polygon_cache.remove(&entity);
             return None;
         };
-        let ColliderShape2D::Polygon { vertices } = &collider.shape else {
-            self.polygon_cache.remove(&entity);
-            return None;
+        let (multi, single_vertices, multi_paths) = match &collider.shape {
+            ColliderShape2D::Polygon { vertices } => (false, Some(vertices.as_slice()), None),
+            ColliderShape2D::MultiPolygon { paths } => (true, None, Some(paths.as_slice())),
+            _ => {
+                self.polygon_cache.remove(&entity);
+                return None;
+            }
         };
         let mapping = crate::polygon2d::PolygonMapping::from_world(matrix, collider.offset);
-        if !self.polygon_cache.get(&entity).is_some_and(|entry| entry.matches(vertices, mapping)) {
-            let entry = CachedPolygon::build(vertices, mapping);
+        let cache_hit = self.polygon_cache.get(&entity).is_some_and(|entry| match (single_vertices, multi_paths) {
+            (Some(vertices), None) => entry.matches_single(vertices, mapping),
+            (None, Some(paths)) => entry.matches(paths, mapping),
+            _ => false,
+        });
+        if !cache_hit {
+            let owned_single;
+            let paths = match (single_vertices, multi_paths) {
+                (Some(vertices), None) => {
+                    owned_single = vec![vertices.to_vec()];
+                    owned_single.as_slice()
+                }
+                (None, Some(paths)) => paths,
+                _ => unreachable!(),
+            };
+            let entry = CachedPolygon::build(paths, mapping, multi);
             if let Err(issue) = entry.result {
                 *self.polygon_diagnostic_counts.entry(entity).or_default() += 1;
                 if log_issues {

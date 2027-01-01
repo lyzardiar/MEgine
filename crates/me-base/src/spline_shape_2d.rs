@@ -1,6 +1,7 @@
-//! Shared local-XY geometry for closed SpriteShape2D contours.
+//! Shared local-XY geometry for closed and open SpriteShape2D contours.
 
 mod sampling;
+mod simplify;
 mod stroke;
 #[cfg(test)]
 mod tests;
@@ -8,8 +9,10 @@ mod tests;
 use glam::DVec2;
 
 pub use sampling::{SampledSplineSpan2D, SplineSegment2D, effective_tangents_2d, sample_spline_segments_2d, spline_segment_2d};
+pub use simplify::simplify_polyline_rdp_2d;
 pub use stroke::{CornerJoin2D, CornerJoinMode2D, CornerPatch2D, StrokeEdge2D, StrokeRails2D};
 
+pub const MIN_OPEN_SPLINE_CONTROL_POINTS: usize = 2;
 pub const MIN_SPLINE_CONTROL_POINTS: usize = 3;
 pub const MAX_SPLINE_CONTROL_POINTS: usize = 64;
 pub const MAX_BEZIER_SUBDIVISION_DEPTH: u8 = 5;
@@ -17,6 +20,20 @@ pub const MAX_SAMPLED_POLYLINE_VERTICES: usize = 512;
 pub const TANGENT_LINEAR_EPSILON: f64 = 1.0e-5;
 pub const MIN_SPLINE_EDGE: f64 = 1.0e-5;
 pub const MIN_SPLINE_AREA: f64 = 1.0e-6;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum SplineEndCapMode2D {
+    #[default]
+    None,
+    Square,
+    Bevel,
+}
+
+impl SplineEndCapMode2D {
+    pub fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum SplineTangentMode {
@@ -51,11 +68,22 @@ pub struct SplineShapeParams2D {
     pub edge_width: f32,
     pub edge_offset: f32,
     pub miter_limit: f32,
+    pub is_closed: bool,
+    pub end_cap_mode: SplineEndCapMode2D,
+    pub end_cap_length: f32,
 }
 
 impl Default for SplineShapeParams2D {
     fn default() -> Self {
-        Self { spline_detail_tolerance: 0.01, edge_width: 0.25, edge_offset: 0.0, miter_limit: 2.0 }
+        Self {
+            spline_detail_tolerance: 0.01,
+            edge_width: 0.25,
+            edge_offset: 0.0,
+            miter_limit: 2.0,
+            is_closed: true,
+            end_cap_mode: SplineEndCapMode2D::None,
+            end_cap_length: 0.0,
+        }
     }
 }
 
@@ -73,11 +101,12 @@ pub enum SplineParamField {
     EdgeWidth,
     EdgeOffset,
     MiterLimit,
+    EndCapLength,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum SplineShapeError {
-    #[error("expected 3 to 64 spline control points, got {0}")]
+    #[error("invalid spline control point count: {0}")]
     ControlPointCount(usize),
     #[error("spline field {0:?} is not finite")]
     NonFiniteValue(SplineParamField),
@@ -101,30 +130,55 @@ pub struct SplineRingVertex2D {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreparedSplineShape2D {
-    /// CCW ring anchored to control point zero, with implicit closure.
+    pub is_closed: bool,
+    /// CCW ring anchored to control point zero (with implicit closure when `is_closed`).
     pub ring: Vec<SplineRingVertex2D>,
     pub area: f64,
     pub fill_triangles: Vec<[usize; 3]>,
-    /// Cumulative lengths at ring vertices, followed by the total loop length.
+    /// Cumulative lengths at ring vertices (followed by total loop length when `is_closed`).
     pub arc_lengths: Vec<f64>,
     /// One join per ring vertex.
     pub corner_joins: Vec<CornerJoin2D>,
-    /// One strip per outgoing ring edge.
+    /// One strip per outgoing ring edge (`ring.len()` when closed, `ring.len() - 1` when open).
     pub stroke_edges: Vec<StrokeEdge2D>,
 }
 
-/// Checks authored numeric parameters before sampling the closed contour.
+/// Checks authored numeric parameters before sampling the contour.
 pub fn validate_spline_shape_params_2d(points: &[SplineControlPoint2D], params: SplineShapeParams2D) -> Result<(), SplineShapeError> {
-    sampling::validate_sampling_inputs(points, params.spline_detail_tolerance)?;
+    sampling::validate_sampling_inputs(points, params.spline_detail_tolerance, params.is_closed)?;
     validate_range(params.edge_width, params.edge_width > 0.0 && params.edge_width <= 64.0, SplineParamField::EdgeWidth)?;
     validate_range(params.edge_offset, (-1.0..=1.0).contains(&params.edge_offset), SplineParamField::EdgeOffset)?;
-    validate_range(params.miter_limit, (1.0..=8.0).contains(&params.miter_limit), SplineParamField::MiterLimit)
+    validate_range(params.miter_limit, (1.0..=8.0).contains(&params.miter_limit), SplineParamField::MiterLimit)?;
+    validate_range(params.end_cap_length, (0.0..=16.0).contains(&params.end_cap_length), SplineParamField::EndCapLength)
 }
 
 pub fn prepare_spline_shape_2d(points: &[SplineControlPoint2D], params: SplineShapeParams2D) -> Result<PreparedSplineShape2D, SplineShapeError> {
     validate_spline_shape_params_2d(points, params)?;
     let tangents: Vec<_> = points.iter().map(effective_tangents_2d).collect();
-    let samples = sampling::sample_segments(points, &tangents, f64::from(params.spline_detail_tolerance));
+    let samples = sampling::sample_segments(points, &tangents, f64::from(params.spline_detail_tolerance), params.is_closed);
+    if !params.is_closed {
+        let ring = dedup_open_ring(&samples);
+        if ring.len() < 2 {
+            return Err(SplineShapeError::DegenerateContour);
+        }
+        let total_length: f64 = ring.windows(2).map(|pair| pair[0].position.distance(pair[1].position)).sum();
+        if total_length <= MIN_SPLINE_EDGE {
+            return Err(SplineShapeError::DegenerateContour);
+        }
+        if let Some((error, _)) = first_open_intersection(&ring) {
+            return Err(error);
+        }
+        let (arc_lengths, corner_joins, stroke_edges) = stroke::build_open_stroke(&ring, params);
+        return Ok(PreparedSplineShape2D {
+            is_closed: false,
+            ring,
+            area: 0.0,
+            fill_triangles: Vec::new(),
+            arc_lengths,
+            corner_joins,
+            stroke_edges,
+        });
+    }
     let mut ring = dedup_ring(&samples);
     if ring.len() < 3 {
         return Err(SplineShapeError::DegenerateContour);
@@ -144,7 +198,7 @@ pub fn prepare_spline_shape_2d(points: &[SplineControlPoint2D], params: SplineSh
     }
     let fill_triangles = triangulate(&ring)?;
     let (arc_lengths, corner_joins, stroke_edges) = stroke::build_stroke(&ring, params);
-    Ok(PreparedSplineShape2D { ring, area: area2.abs() * 0.5, fill_triangles, arc_lengths, corner_joins, stroke_edges })
+    Ok(PreparedSplineShape2D { is_closed: true, ring, area: area2.abs() * 0.5, fill_triangles, arc_lengths, corner_joins, stroke_edges })
 }
 
 fn validate_range(value: f32, in_range: bool, field: SplineParamField) -> Result<(), SplineShapeError> {
@@ -170,6 +224,66 @@ fn dedup_ring(samples: &[SampledSplineSpan2D]) -> Vec<SplineRingVertex2D> {
         ring.pop();
     }
     ring
+}
+
+fn dedup_open_ring(samples: &[SampledSplineSpan2D]) -> Vec<SplineRingVertex2D> {
+    let mut ring: Vec<SplineRingVertex2D> = Vec::with_capacity(samples.len() + 1);
+    for sample in samples {
+        if let Some(last) = ring.last_mut().filter(|last| last.position.distance(sample.start) <= MIN_SPLINE_EDGE) {
+            last.segment_index = sample.segment_index;
+        } else {
+            ring.push(SplineRingVertex2D { position: sample.start, edge_scale: sample.start_edge_scale, segment_index: sample.segment_index });
+        }
+    }
+    if let Some(last_sample) = samples.last() {
+        if let Some(last) = ring.last_mut().filter(|last| last.position.distance(last_sample.end) <= MIN_SPLINE_EDGE) {
+            last.edge_scale = last_sample.end_edge_scale;
+            last.segment_index = last_sample.segment_index;
+        } else {
+            ring.push(SplineRingVertex2D {
+                position: last_sample.end,
+                edge_scale: last_sample.end_edge_scale,
+                segment_index: last_sample.segment_index,
+            });
+        }
+    }
+    ring
+}
+
+fn first_open_intersection(ring: &[SplineRingVertex2D]) -> Option<(SplineShapeError, DVec2)> {
+    let edge_count = ring.len().saturating_sub(1);
+    if edge_count < 2 {
+        return None;
+    }
+    let error = |a: usize, b: usize| {
+        let (a, b) = (ring[a].segment_index, ring[b].segment_index);
+        SplineShapeError::SelfIntersecting { first_segment: a.min(b), second_segment: a.max(b) }
+    };
+    for a in 0..edge_count - 1 {
+        let (p, q, r) = (ring[a].position, ring[a + 1].position, ring[a + 2].position);
+        if orient(p, q, r) == 0.0 && (p - q).dot(r - q) > 0.0 {
+            return Some((error(a, a + 1), q));
+        }
+    }
+    for a in 0..edge_count {
+        let (p, q) = (ring[a].position, ring[a + 1].position);
+        for b in a + 2..edge_count {
+            let (r, s) = (ring[b].position, ring[b + 1].position);
+            if edges_intersect(p, q, r, s) {
+                let delta = q - p;
+                let other = s - r;
+                let denominator = delta.perp_dot(other);
+                let crossing = if denominator == 0.0 {
+                    let length2 = delta.length_squared();
+                    p + delta * ((r - p).dot(delta).min((s - p).dot(delta)) / length2).clamp(0.0, 1.0)
+                } else {
+                    p + delta * ((r - p).perp_dot(other) / denominator).clamp(0.0, 1.0)
+                };
+                return Some((error(a, b), crossing));
+            }
+        }
+    }
+    None
 }
 
 /// Locates the first rejected crossing using the same deduplicated edges as contour validation.

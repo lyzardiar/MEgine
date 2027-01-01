@@ -65,6 +65,17 @@ impl TransformFrame {
             mapping.solver_polygon(&author).ok()?;
             let vertices = vertices.iter().map(|&vertex| (Vec2::from_array(vertex) * mapping.signed_scale()).to_array()).collect();
             (ColliderShape2D::Polygon { vertices }, mapping.scaled_offset())
+        } else if let ColliderShape2D::MultiPolygon { paths } = &collider.shape {
+            let mapping = crate::polygon2d::PolygonMapping::from_world(matrix, collider.offset)?;
+            let authors = crate::polygon2d::validate_multi_polygon_parts(paths).ok()?;
+            for author in &authors {
+                mapping.solver_polygon(author).ok()?;
+            }
+            let signed_scale = mapping.signed_scale();
+            let paths = paths.iter()
+                .map(|path| path.iter().map(|&vertex| (Vec2::from_array(vertex) * signed_scale).to_array()).collect())
+                .collect();
+            (ColliderShape2D::MultiPolygon { paths }, mapping.scaled_offset())
         } else if let ColliderShape2D::Edge { vertices } = &collider.shape {
             let mapping = crate::polygon2d::PolygonMapping::from_world(matrix, collider.offset)?;
             crate::edge2d::validate_edge(vertices).ok()?;

@@ -1,6 +1,6 @@
 use glam::DVec2;
 
-use super::{SplineRingVertex2D, SplineShapeParams2D, orient};
+use super::{SplineEndCapMode2D, SplineRingVertex2D, SplineShapeParams2D, orient};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CornerJoinMode2D {
@@ -67,6 +67,79 @@ pub(super) fn build_stroke(ring: &[SplineRingVertex2D], params: SplineShapeParam
         StrokeEdge2D { start, end, triangles: strip_triangles(start, end) }
     }).collect();
     (arc_lengths, joins, strips)
+}
+
+pub(super) fn build_open_stroke(ring: &[SplineRingVertex2D], params: SplineShapeParams2D) -> (Vec<f64>, Vec<CornerJoin2D>, Vec<StrokeEdge2D>) {
+    let count = ring.len();
+    let edge_count = count - 1;
+    let mut arc_lengths = Vec::with_capacity(count);
+    let mut distance = 0.0;
+    arc_lengths.push(distance);
+    let edges: Vec<_> = (0..edge_count).map(|i| {
+        let delta = ring[i + 1].position - ring[i].position;
+        let length = delta.length();
+        let tangent = delta / length;
+        distance += length;
+        arc_lengths.push(distance);
+        Edge { delta, length, tangent, normal: DVec2::new(tangent.y, -tangent.x) }
+    }).collect();
+    let mut joins = Vec::with_capacity(count);
+    joins.push(end_cap_join(ring[0], edges[0], true, params));
+    for i in 1..edge_count {
+        joins.push(corner_join(ring[i], edges[i - 1], edges[i], params));
+    }
+    joins.push(end_cap_join(ring[count - 1], edges[edge_count - 1], false, params));
+    let strips = (0..edge_count).map(|i| {
+        let start = joins[i].outgoing;
+        let end = joins[i + 1].incoming;
+        StrokeEdge2D { start, end, triangles: strip_triangles(start, end) }
+    }).collect();
+    (arc_lengths, joins, strips)
+}
+
+fn end_cap_join(vertex: SplineRingVertex2D, edge: Edge, is_start: bool, params: SplineShapeParams2D) -> CornerJoin2D {
+    let q = vertex.position;
+    let half_width = 0.5 * f64::from(params.edge_width) * vertex.edge_scale;
+    let offset = f64::from(params.edge_offset);
+    let (inside, outside) = ((offset - 1.0) * half_width, (offset + 1.0) * half_width);
+    let rails = StrokeRails2D { inner: q + inside * edge.normal, outer: q + outside * edge.normal };
+    let mode = match params.end_cap_mode {
+        SplineEndCapMode2D::Bevel => CornerJoinMode2D::Bevel,
+        SplineEndCapMode2D::None | SplineEndCapMode2D::Square => CornerJoinMode2D::ExactMiter,
+    };
+    let cap_len = if params.end_cap_length > 0.0 {
+        f64::from(params.end_cap_length)
+    } else {
+        0.5 * f64::from(params.edge_width) * vertex.edge_scale
+    };
+    let patches = if params.end_cap_mode == SplineEndCapMode2D::None
+        || (outside - inside).abs() <= 1.0e-12
+        || cap_len <= 1.0e-12
+    {
+        None
+    } else {
+        let outward = if is_start { -edge.tangent } else { edge.tangent };
+        let mid = (rails.outer + rails.inner) * 0.5;
+        let (cap_outer, cap_inner) = match params.end_cap_mode {
+            SplineEndCapMode2D::Square => (rails.outer + outward * cap_len, rails.inner + outward * cap_len),
+            SplineEndCapMode2D::Bevel => (rails.outer.lerp(mid, 0.5) + outward * cap_len, rails.inner.lerp(mid, 0.5) + outward * cap_len),
+            SplineEndCapMode2D::None => unreachable!(),
+        };
+        if is_start {
+            // CCW quad: [cap_outer, rails.outer, rails.inner, cap_inner]
+            Some([
+                CornerPatch2D { positions: [cap_outer, rails.outer, rails.inner], v: [0.0, 0.0, 1.0] },
+                CornerPatch2D { positions: [cap_outer, rails.inner, cap_inner], v: [0.0, 1.0, 1.0] },
+            ])
+        } else {
+            // CCW quad: [rails.outer, cap_outer, cap_inner, rails.inner]
+            Some([
+                CornerPatch2D { positions: [rails.outer, cap_outer, cap_inner], v: [0.0, 0.0, 1.0] },
+                CornerPatch2D { positions: [rails.outer, cap_inner, rails.inner], v: [0.0, 1.0, 1.0] },
+            ])
+        }
+    };
+    CornerJoin2D { mode, incoming: rails, outgoing: rails, patches }
 }
 
 fn corner_join(vertex: SplineRingVertex2D, incoming: Edge, outgoing: Edge, params: SplineShapeParams2D) -> CornerJoin2D {

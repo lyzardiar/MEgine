@@ -140,7 +140,7 @@ impl Geometry {
             Self::Single(ColliderShape2D::CapsuleX { half_height: 0.0, radius } | ColliderShape2D::CapsuleY { half_height: 0.0, radius }) => SharedShape::ball(radius),
             Self::Single(ColliderShape2D::CapsuleX { half_height, radius }) => SharedShape::capsule_x(half_height, radius),
             Self::Single(ColliderShape2D::CapsuleY { half_height, radius }) => SharedShape::capsule_y(half_height, radius),
-            Self::Single(ColliderShape2D::Polygon { .. } | ColliderShape2D::Edge { .. }) => return None,
+            Self::Single(ColliderShape2D::Polygon { .. } | ColliderShape2D::MultiPolygon { .. } | ColliderShape2D::Edge { .. }) => return None,
             Self::Polygon(ref geometry) => geometry.shape.clone(),
             Self::Edge(ref geometry) => geometry.shape.clone(),
             Self::Chunk { mode, signed_scale, .. } => {
@@ -176,7 +176,7 @@ pub(crate) fn collider_specs(
     let mut specs = BTreeMap::new();
     if let Some(collider) = collider
         && let Some((geometry, offset)) = match &collider.shape {
-            ColliderShape2D::Polygon { .. } | ColliderShape2D::Edge { .. } => outline,
+            ColliderShape2D::Polygon { .. } | ColliderShape2D::MultiPolygon { .. } | ColliderShape2D::Edge { .. } => outline,
             _ => frame.geometry(collider, matrix).map(|(shape, offset)| (Geometry::Single(shape), offset)),
         }
     {
