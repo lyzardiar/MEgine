@@ -179,7 +179,51 @@ mod runtime {
                         self.add_arc(pose, b, side, axis * radius, CIRCLE_STEPS / 2);
                     }
                 }
+                TypedShape::HeightField(heightfield) => self.add_heightfield(pose, heightfield),
                 _ => {}
+            }
+        }
+
+        fn add_heightfield(&mut self, pose: Pose, heightfield: &rapier3d::parry::shape::HeightField) {
+            let budget = self.limit.saturating_sub(self.lines.len());
+            if budget == 0 { return; }
+            let heights = heightfield.heights();
+            let (nrows, ncols) = (heights.nrows(), heights.ncols());
+            if nrows < 2 || ncols < 2 { return; }
+            let scale_y = heightfield.scale().y;
+            let edge_count = |rz: usize, cx: usize| rz * (cx - 1) + cx * (rz - 1);
+            let (mut rz, mut cx) = (nrows, ncols);
+            let full = edge_count(rz, cx);
+            if full > budget {
+                let ratio = (budget as f64 / full as f64).sqrt();
+                rz = ((nrows as f64 * ratio).floor() as usize).clamp(2, nrows);
+                cx = ((ncols as f64 * ratio).floor() as usize).clamp(2, ncols);
+                while edge_count(rz, cx) > budget && (rz > 2 || cx > 2) {
+                    if rz >= cx && rz > 2 { rz -= 1; } else if cx > 2 { cx -= 1; }
+                }
+            }
+            let sample_axis = |len: usize, count: usize| -> Vec<usize> {
+                let mut out = Vec::with_capacity(count);
+                for k in 0..count {
+                    let idx = (k * (len - 1)) / (count - 1);
+                    if out.last().copied() != Some(idx) { out.push(idx); }
+                }
+                out
+            };
+            let zs = sample_axis(nrows, rz);
+            let xs = sample_axis(ncols, cx);
+            let vertex = |iz: usize, ix: usize| Vec3::new(heightfield.x_at(ix), heights[(iz, ix)] * scale_y, heightfield.z_at(iz));
+            for &iz in &zs {
+                for pair in xs.windows(2) {
+                    self.add(pose, vertex(iz, pair[0]), vertex(iz, pair[1]));
+                    if self.full() { return; }
+                }
+            }
+            for &ix in &xs {
+                for pair in zs.windows(2) {
+                    self.add(pose, vertex(pair[0], ix), vertex(pair[1], ix));
+                    if self.full() { return; }
+                }
             }
         }
 

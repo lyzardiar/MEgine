@@ -4,6 +4,9 @@ use me_ecs::{Component, LocalTransform, WorldTransform, bevy_ecs};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
+const MIN_HEIGHTFIELD_SAMPLES: u32 = 2;
+const MAX_HEIGHTFIELD_SAMPLES: u32 = 513;
+
 /// Optional local geometry for the entity's Collider3D. Collider3D supplies offset,
 /// material, sensor state, and collision filtering.
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
@@ -19,6 +22,30 @@ pub enum ColliderGeometry3D {
     },
     Compound {
         parts: Vec<CompoundColliderPart3D>,
+    },
+    /// Local-space heightfield terrain for standalone, fixed, and kinematic colliders.
+    ///
+    /// Sample grid convention:
+    /// - `nrows` is the sample count along local Z (`2..=513`).
+    /// - `ncols` is the sample count along local X (`2..=513`).
+    /// - `heights` is stored in row-major order as `heights[iz * ncols + ix]`,
+    ///   where `iz in 0..nrows` maps linearly to `[-scale[2] / 2.0, +scale[2] / 2.0]`
+    ///   and `ix in 0..ncols` maps linearly to `[-scale[0] / 2.0, +scale[0] / 2.0]`.
+    /// - `scale` is `[size_x, height_scale, size_z]` (all strictly positive and finite).
+    ///
+    /// In Rapier 3D (`parry3d::shape::HeightField`), `Array2` is column-major
+    /// (`flat_index(i, j) == i + j * nrows`) with row index `i` advancing along local Z
+    /// and column index `j` advancing along local X. `cook()` converts row-major input
+    /// into that layout via `Array2::from_fn(nrows, ncols, |iz, ix| heights[iz * ncols + ix])`.
+    HeightField {
+        /// Number of height samples along local Z (rows, >= 2, <= 513).
+        nrows: u32,
+        /// Number of height samples along local X (columns, >= 2, <= 513).
+        ncols: u32,
+        /// Row-major height values (`heights[iz * ncols + ix]`), length == `nrows * ncols`.
+        heights: Vec<f32>,
+        /// Total local-space `[size_x, height_scale, size_z]`; centered on X/Z in `[-size/2, +size/2]`.
+        scale: [f32; 3],
     },
 }
 
@@ -44,11 +71,26 @@ impl ColliderGeometry3D {
             Self::ConvexHull { points } => points.len() >= 4 && finite(points) && hull_has_volume(points),
             Self::Compound { parts } => !parts.is_empty() && parts.iter().all(|part| part.shape.is_valid()
                 && part.translation.into_iter().chain(part.rotation).all(f32::is_finite) && part.rotation.into_iter().any(|v| v != 0.0)),
+            Self::HeightField { nrows, ncols, heights, scale } => valid_heightfield(*nrows, *ncols, heights, *scale),
         };
         #[cfg(feature = "physics-3d")]
         let valid = valid && self.cook(Vec3::ONE).is_some();
         valid
     }
+}
+
+fn valid_heightfield(nrows: u32, ncols: u32, heights: &[f32], scale: [f32; 3]) -> bool {
+    if !(MIN_HEIGHTFIELD_SAMPLES..=MAX_HEIGHTFIELD_SAMPLES).contains(&nrows)
+        || !(MIN_HEIGHTFIELD_SAMPLES..=MAX_HEIGHTFIELD_SAMPLES).contains(&ncols)
+    {
+        return false;
+    }
+    let Some(expected) = (nrows as usize).checked_mul(ncols as usize) else {
+        return false;
+    };
+    heights.len() == expected
+        && heights.iter().all(|v| v.is_finite())
+        && scale.iter().all(|v| v.is_finite() && *v > 0.0)
 }
 
 fn hull_has_volume(points: &[[f32; 3]]) -> bool {
@@ -65,13 +107,14 @@ mod runtime {
     use crate::transforms3d::normalized_rotation;
     use me_base::{Mat3, Quat};
     use rapier3d::{
-        parry::shape::TriMeshFlags,
+        parry::{shape::TriMeshFlags, utils::Array2},
         prelude::{Pose, SharedShape},
     };
 
     impl ColliderGeometry3D {
         pub(crate) fn supports_body_kind(&self, kind: Option<crate::BodyKind>) -> bool {
-            kind != Some(crate::BodyKind::Dynamic) || !matches!(self, Self::TriMesh { .. })
+            kind != Some(crate::BodyKind::Dynamic)
+                || !matches!(self, Self::TriMesh { .. } | Self::HeightField { .. })
         }
 
         pub(crate) fn cook(&self, scale: Vec3) -> Option<SharedShape> {
@@ -111,6 +154,25 @@ mod runtime {
                         return None;
                     }
                     SharedShape::compound(parts.iter().map(|part| part.cook(scale)).collect::<Option<Vec<_>>>()?)
+                }
+                Self::HeightField { nrows, ncols, heights, scale: hf_scale } => {
+                    if !valid_heightfield(*nrows, *ncols, heights, *hf_scale) {
+                        return None;
+                    }
+                    let rapier_scale = Vec3::from_array(*hf_scale) * scale.abs();
+                    if !rapier_scale.is_finite() || rapier_scale.x <= 0.0 || rapier_scale.y <= 0.0 || rapier_scale.z <= 0.0 {
+                        return None;
+                    }
+                    let (nrows, ncols) = (*nrows as usize, *ncols as usize);
+                    // Convert row-major heights[iz * ncols + ix] to Rapier's column-major Array2,
+                    // mirroring indices for negative X/Z scales and negating heights for negative Y.
+                    let heights_arr = Array2::from_fn(nrows, ncols, |iz, ix| {
+                        let src_iz = if scale.z < 0.0 { nrows - 1 - iz } else { iz };
+                        let src_ix = if scale.x < 0.0 { ncols - 1 - ix } else { ix };
+                        let h = heights[src_iz * ncols + src_ix];
+                        if scale.y < 0.0 { -h } else { h }
+                    });
+                    SharedShape::heightfield(heights_arr, rapier_scale)
                 }
             };
             let bounds = shape.compute_local_aabb();

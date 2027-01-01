@@ -96,6 +96,8 @@ mod one_way2d_tests;
 mod physics_3d_tests;
 #[cfg(all(test, feature = "physics-3d"))]
 mod physics_3d_extended_tests;
+#[cfg(test)]
+mod heightfield_tests;
 
 mod area_force2d;
 pub use area_force2d::AreaDirectionalForce2D;
