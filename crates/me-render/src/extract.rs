@@ -28,7 +28,7 @@ use crate::tilemap::{ExtractedTilemaps, TilemapQueries};
 use crate::lights_3d::{ExtractedSpotLight, LightingQueries3D, PointLightSource};
 use me_base::{Mat4, Vec3};
 use me_ecs::transform::RuntimeDisplayTransforms;
-use me_ecs::{Entity, Query, Res, ResMut, Resource, SceneHierarchy, SceneLayer, SceneRecordId, With, Without, World, WorldTransform};
+use me_ecs::{Entity, Or, Query, Res, ResMut, Resource, SceneHierarchy, SceneLayer, SceneRecordId, With, Without, World, WorldTransform};
 use std::collections::HashMap;
 
 /// Which scene layers a 3D light or decal projector affects. Missing masks affect all 32 layers.
@@ -62,6 +62,7 @@ pub struct ExtractedScene {
     pub decals: Vec<crate::ExtractedDecal>,
     pub water_surfaces: Vec<crate::ExtractedWaterSurface>,
     pub terrains: Vec<crate::terrain::ExtractedTerrain3D>,
+    pub dynamic_meshes: Vec<crate::dynamic_mesh::ExtractedDynamicMesh3D>,
     pub lightmaps: HashMap<Entity, crate::lightmap_gpu::BakedLightmap3D>,
     pub reflection_probes: Vec<crate::reflection_probe::ExtractedReflectionProbe>,
     pub render_target_layers_3d: HashMap<Entity, RenderTargetLayers3D>,
@@ -102,7 +103,7 @@ impl Default for ExtractedScene {
         Self {
             camera: ExtractedCamera::default(), active_camera: None, camera_cut: false, uses_runtime_display: false, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), post_process_volumes: Vec::new(), pipeline: RenderPipelineAsset::default(),
-            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), decals: Vec::new(), water_surfaces: Vec::new(), terrains: Vec::new(), lightmaps: HashMap::new(), reflection_probes: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
+            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), decals: Vec::new(), water_surfaces: Vec::new(), terrains: Vec::new(), dynamic_meshes: Vec::new(), lightmaps: HashMap::new(), reflection_probes: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
             render_target_layers_3d: HashMap::new(), render_receiver_layers_3d: HashMap::new(),
             #[cfg(feature = "assets")]
             preview_model_sections: None,
@@ -150,9 +151,9 @@ impl ExtractedScene {
     /// Whether the extracted output requires 3D drawing, including live 3D particles, terrain, or water.
     pub fn has_3d_draws(&self) -> bool {
         #[cfg(feature = "vfx")]
-        { return !self.draws.is_empty() || !self.water_surfaces.is_empty() || !self.terrains.is_empty() || !self.particle_draws_3d.is_empty(); }
+        { return !self.draws.is_empty() || !self.water_surfaces.is_empty() || !self.terrains.is_empty() || !self.dynamic_meshes.is_empty() || !self.particle_draws_3d.is_empty(); }
         #[cfg(not(feature = "vfx"))]
-        { !self.draws.is_empty() || !self.water_surfaces.is_empty() || !self.terrains.is_empty() }
+        { !self.draws.is_empty() || !self.water_surfaces.is_empty() || !self.terrains.is_empty() || !self.dynamic_meshes.is_empty() }
     }
 
     /// Clears extracted 3D particle draws when 3D VFX is enabled.
@@ -224,10 +225,11 @@ pub struct SceneQueries<'w, 's> {
     decals: crate::decal::DecalQuery<'w, 's>,
     water_surfaces: Query<'w, 's, (Entity, &'static crate::WaterSurface3D, &'static WorldTransform)>,
     terrains: Query<'w, 's, (Entity, &'static crate::terrain::Terrain3D, &'static WorldTransform, Option<&'static crate::terrain::TerrainRuntimeTextures3D>, Option<&'static crate::terrain::TerrainFoliageMeshes3D>)>,
+    dynamic_meshes: Query<'w, 's, (Entity, &'static WorldTransform, &'static crate::dynamic_mesh::DynamicMesh3D)>,
     lightmaps: Query<'w, 's, (Entity, &'static crate::lightmap_gpu::BakedLightmap3D)>,
     reflection_probes: Query<'w, 's, (Entity, &'static crate::reflection_probe::ReflectionProbe3D, &'static WorldTransform)>,
     targets_3d: Query<'w, 's, (Entity, &'static RenderTargetLayers3D)>,
-    receivers_3d: Query<'w, 's, (Entity, &'static SceneLayer), With<MeshRenderer>>,
+    receivers_3d: Query<'w, 's, (Entity, &'static SceneLayer), Or<(With<MeshRenderer>, With<crate::dynamic_mesh::DynamicMesh3D>)>>,
     sprites: SpriteQuery<'w, 's>,
     #[cfg(feature = "assets")]
     masks: crate::sprite_mask::SpriteMaskQuery<'w, 's>,
@@ -268,6 +270,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
         Some(scene)
     });
     extract_meshes(&mut out, authority.as_deref_mut(), &queries.meshes, &queries.hierarchy, display);
+    crate::dynamic_mesh::extract_dynamic_meshes_query(&mut out, authority.as_deref_mut(), &queries.dynamic_meshes, &queries.hierarchy, display);
     crate::terrain::extract_terrains(&mut out, authority, &queries.terrains, &queries.hierarchy, display);
 }
 
@@ -301,6 +304,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
         Some(scene)
     });
     extract_meshes(&mut out, authority.as_deref_mut(), &queries.meshes, &queries.hierarchy, display);
+    crate::dynamic_mesh::extract_dynamic_meshes_query(&mut out, authority.as_deref_mut(), &queries.dynamic_meshes, &queries.hierarchy, display);
     crate::terrain::extract_terrains(&mut out, authority, &queries.terrains, &queries.hierarchy, display);
 }
 

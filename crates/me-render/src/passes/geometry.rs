@@ -287,6 +287,8 @@ pub(crate) struct ShadowPassNode {
     pub(crate) shadow_size: u32,
     pub(crate) local_shadow_ids: [Option<GraphResourceId>; MAX_LOCAL_SHADOWS],
     pub(crate) local_face_counts: [usize; MAX_LOCAL_SHADOWS],
+    pub(crate) sun_layers: u32,
+    pub(crate) shadow_layers: [u32; MAX_LOCAL_SHADOWS],
 }
 
 impl ShadowPassNode {
@@ -323,10 +325,12 @@ impl ShadowPassNode {
         let view_base = layer.map_or(0, |slot| MAX_CSM_CASCADES + slot as usize * LOCAL_SHADOW_FACES);
         let directional = layer.is_none();
         let point = !directional && vp_bufs.len() == LOCAL_SHADOW_FACES;
-        let mut prefixes = PassMeshPrefixes::for_pass(&self.mega, ctx.data);
+        let light_layer_mask = layer.map_or(self.sun_layers, |slot| self.shadow_layers[slot as usize]);
         let mut indirect = self.indirect.as_deref().map(IndexedMeshIndirect::begin_pass);
         'views: for (ci, vp_buf) in vp_bufs.iter().enumerate() {
             if retained & (1 << ci) != 0 { continue; }
+            // Reset prefix binding state per view: dynamic mesh and terrain draws replace VB/IB at the end of each view.
+            let mut prefixes = PassMeshPrefixes::for_pass(&self.mega, ctx.data);
             let bg = crate::pbr_pipeline::PbrBindGroupCache::shadow(
                 &self.bind_group_cache, ctx.gpu, &self.pipelines.shadow_bgl, vp_buf, &self.pipelines.objects_buf,
                 &self.views.albedo, &self.views.material_sampler, &self.skin_palette, &self.morph_deltas, &self.morph_weights, label,
@@ -383,6 +387,9 @@ impl ShadowPassNode {
             }
             // Keep the queued draws inside this tile's viewport, scissor and bind group.
             if let Some(batch) = indirect.as_mut() { batch.flush(&mut pass, totals); }
+            if let Some(dm) = self.pipelines.dynamic_meshes_if_init() {
+                if dm.draw_shadow(ctx.gpu, &self.pipelines, &mut pass, point, light_layer_mask) > 0 { drew = true; }
+            }
             if directional && let Some(tp) = self.pipelines.terrain_if_init() {
                 tp.draw_shadow(ctx.gpu, vp_buf, &mut pass, ci);
             }
@@ -715,6 +722,10 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     }
                 }
                 if let Some(batch) = indirect.as_mut() { batch.flush(&mut pass, &mut totals); }
+
+                if let Some(dm) = self.pipelines.dynamic_meshes_if_init() {
+                    if dm.draw_forward(ctx.gpu, &self.pipelines, &mut pass, msaa, receiver_view.is_some()) > 0 { drew = true; }
+                }
 
                 if let Some(tp) = self.pipelines.terrain_if_init() {
                     let t_chunks = tp.draw_forward(ctx.gpu, &self.pipelines, &self.views, shadow_view, &mut pass, msaa, receiver_view.is_some());

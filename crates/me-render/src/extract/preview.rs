@@ -83,6 +83,7 @@ impl ExtractedScene {
             decals: Vec::new(),
             water_surfaces: Vec::new(),
             terrains: Vec::new(),
+            dynamic_meshes: Vec::new(),
             reflection_probes: Vec::new(),
             lightmaps: Default::default(),
             render_target_layers_3d: Default::default(),

@@ -32,6 +32,7 @@ pub(super) struct UrpPacketParams<'a> {
 pub(super) struct PreparedUrpPackets {
     pub(super) gpu_objs: Vec<GpuDrawObject>,
     pub(super) packets: Vec<DrawPacket>,
+    pub(super) dynamic_mesh_obj_indices: Vec<Option<u32>>,
     pub(super) surface_pipelines: Vec<Arc<super::super::frame_debug_3d::DebugPipeline>>,
     pub(super) culled_meshes: usize,
     pub(super) occluded_meshes: usize,
@@ -330,6 +331,17 @@ impl SceneRenderer {
                 });
             }
         }
+        let mut dynamic_mesh_obj_indices = Vec::with_capacity(scene.dynamic_meshes.len());
+        for dm in &scene.dynamic_meshes {
+            if gpu_objs.len() < MAX_DRAWS {
+                let obj_idx = gpu_objs.len() as u32;
+                let receiver_layer = scene.receiver_layer_3d(dm.entity);
+                gpu_objs.push(crate::dynamic_mesh::pack_dynamic_mesh_draw_object(dm, receiver_layer));
+                dynamic_mesh_obj_indices.push(Some(obj_idx));
+            } else {
+                dynamic_mesh_obj_indices.push(None);
+            }
+        }
         #[cfg(feature = "surface-shader")]
         let surface_pipelines = surface_view.map(|view| view.into_pipelines()).unwrap_or_default();
         #[cfg(not(feature = "surface-shader"))]
@@ -349,6 +361,7 @@ impl SceneRenderer {
         Some(PreparedUrpPackets {
             gpu_objs,
             packets,
+            dynamic_mesh_obj_indices,
             surface_pipelines,
             culled_meshes,
             occluded_meshes: cpu_occluded,

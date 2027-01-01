@@ -61,6 +61,8 @@ pub use decal::{
     DECAL_CHANNEL_ALBEDO, DECAL_CHANNEL_ALL, DECAL_CHANNEL_METALLIC, DECAL_CHANNEL_NORMAL,
     DECAL_CHANNEL_ROUGHNESS, DecalBlendMode, DecalProjector, ExtractedDecal, project_decal_uv,
 };
+pub mod dynamic_mesh;
+pub use dynamic_mesh::{DynamicMesh3D, ExtractedDynamicMesh3D};
 pub mod advanced_pbr;
 pub use advanced_pbr::AdvancedPbr3D;
 mod clustered_lights;

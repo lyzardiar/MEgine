@@ -551,6 +551,7 @@ pub(crate) struct SharedPipelines {
     water_pipelines: std::sync::OnceLock<crate::passes::WaterPipelines>,
     wboit_pipelines: std::sync::OnceLock<crate::passes::WboitPipelines>,
     terrain_pipelines: std::sync::OnceLock<crate::passes::TerrainPipelines>,
+    dynamic_mesh_pipelines: std::sync::OnceLock<crate::dynamic_mesh::DynamicMeshPipelines>,
     pub(crate) ssao_pipeline: DebugPipeline,
     pub(crate) ssao_blur_pipeline: DebugPipeline,
     pub(crate) bloom_prefilter_pipeline: DebugPipeline,
@@ -685,6 +686,14 @@ impl SharedPipelines {
 
     pub(crate) fn terrain_if_init(&self) -> Option<&crate::passes::TerrainPipelines> {
         self.terrain_pipelines.get()
+    }
+
+    pub(crate) fn dynamic_meshes(&self) -> &crate::dynamic_mesh::DynamicMeshPipelines {
+        self.dynamic_mesh_pipelines.get_or_init(crate::dynamic_mesh::DynamicMeshPipelines::new)
+    }
+
+    pub(crate) fn dynamic_meshes_if_init(&self) -> Option<&crate::dynamic_mesh::DynamicMeshPipelines> {
+        self.dynamic_mesh_pipelines.get()
     }
 
     pub(crate) fn overdraw_pipelines(&self, gpu: &GpuDevice) -> &[[DebugPipeline; 2]; 2] {
@@ -958,6 +967,7 @@ impl SharedPipelines {
             water_pipelines: std::sync::OnceLock::new(),
             wboit_pipelines: std::sync::OnceLock::new(),
             terrain_pipelines: std::sync::OnceLock::new(),
+            dynamic_mesh_pipelines: std::sync::OnceLock::new(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, post_pl, post_shader,
             shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,

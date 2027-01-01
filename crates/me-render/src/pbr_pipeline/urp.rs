@@ -539,9 +539,11 @@ impl SceneRenderer {
         if hiz_eligible { self.hiz_cull.clear_candidates(); }
         let cpu_occlusion_active = occ_backend == super::hiz_cull::OcclusionBackend::CpuCoarse
             && !individual_draws && scene.debug_mode == crate::DebugViewMode::Lit;
+        let local_shadow_layers = local_lights.as_ref().map_or([0; MAX_LOCAL_SHADOWS], |lights| lights.shadow_layers);
         let Some(packets::PreparedUrpPackets {
             gpu_objs,
             mut packets,
+            dynamic_mesh_obj_indices,
             surface_pipelines,
             culled_meshes,
             occluded_meshes: cpu_occluded,
@@ -565,7 +567,7 @@ impl SceneRenderer {
             geometry_evidence,
             cascade_vps: &csm.light_vps[..csm.cascade_count],
             local_shadow_matrices,
-            shadow_layers: local_lights.as_ref().map_or([0; MAX_LOCAL_SHADOWS], |lights| lights.shadow_layers),
+            shadow_layers: local_shadow_layers,
             sun_layers,
             hiz_eligible,
             cpu_occlusion_active,
@@ -637,7 +639,17 @@ impl SceneRenderer {
         } else {
             false
         };
-        if terrain_dirty {
+        let dynamic_mesh_dirty = if !overdraw && (!scene.dynamic_meshes.is_empty() || pipelines.dynamic_meshes_if_init().is_some()) {
+            pipelines.dynamic_meshes().prepare_dynamic_meshes(
+                &self.gpu,
+                &scene.dynamic_meshes,
+                &dynamic_mesh_obj_indices,
+                &scene.render_receiver_layers_3d,
+            )
+        } else {
+            false
+        };
+        if terrain_dirty || dynamic_mesh_dirty {
             self.shadow_cache.invalidate();
         }
         let views = SceneTextureViews {
@@ -722,6 +734,8 @@ impl SceneRenderer {
                 shadow_wind_extra,
                 shadow_size,
                 local_face_counts,
+                sun_layers,
+                shadow_layers: local_shadow_layers,
                 bloom_mip_views: bloom_mip_views.as_ref(),
                 ssao_full_resolution: urp.ssao_full_resolution,
                 is_software: self.gpu.caps.is_software,
