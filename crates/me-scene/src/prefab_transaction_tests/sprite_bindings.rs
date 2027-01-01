@@ -260,7 +260,7 @@ fn prefab_sprite_ik_preview_uses_staged_chains_and_rolls_back_invalid_batches() 
 
 #[test]
 fn prefab_sprite_skin_and_ik_legacy_recover_only_serializable_edits_after_projection() {
-    use crate::prefab_diff::{legacy, merge};
+    use crate::prefab_diff::merge;
     let mut source = record(11, "Arm", "parent_id: Some(10)");
     source.sprite_skin_2d = Some(SerializedSpriteSkin2D {
         shared_member: Some(SpritePartMember2D { group_root_id: 10, category_id: 20, part_id: 201 }), ..Default::default()
@@ -269,34 +269,13 @@ fn prefab_sprite_skin_and_ik_legacy_recover_only_serializable_edits_after_projec
     source.sprite_ik_2d = Some(SerializedSpriteIk2D::default());
     let mut projected = source.clone();
     projected.sprite_skin_2d.as_mut().unwrap().shared_member.as_mut().unwrap().group_root_id = 100;
-    for schema in [20, 21, 52, 53, 63, 64, 94] {
-        let mut local = record(101, "Arm", "parent_id: Some(100)");
-        let mut link = crate::SerializedPrefabLink {
-            source: crate::PrefabSourceRef { guid: None, path: "assets/Sprites.prefab.ron".into() },
-            instance_root_id: 100, source_entity_id: 11, overridden_fields: BTreeSet::new(),
-        };
-        legacy::mark(&mut link, schema);
-        local.prefab_link = Some(link);
-        let mut absent = local.clone();
-        merge::inherit_with_keys(&mut absent, &projected, false).unwrap();
-        assert_eq!(absent.sprite_skin_2d.is_none(), schema >= 21);
-        assert_eq!(absent.shared_sprite_skeleton_2d.is_none(), schema >= 53);
-        assert_eq!(absent.sprite_ik_2d.is_none(), schema >= 64);
-
-        if schema >= 21 { local.sprite_skin_2d = Some(SerializedSpriteSkin2D::default()); }
-        if schema >= 53 {
-            local.sprite_skin_2d.clone_from(&source.sprite_skin_2d);
-            local.shared_sprite_skeleton_2d.clone_from(&source.shared_sprite_skeleton_2d);
-            local.shared_sprite_skeleton_2d.as_mut().unwrap().library_path = "moved".into();
-            if schema > 53 { local.sprite_skin_2d.as_mut().unwrap().shared_member.as_mut().unwrap().part_id = 202; }
-        }
-        if schema >= 63 { local.sprite_ik_2d = Some(SerializedSpriteIk2D { weight: 0.4, ..Default::default() }); }
-        legacy::repair_references(&mut local, &source, &projected);
-        merge::inherit_with_keys(&mut local, &projected, false).unwrap();
-        let member = local.sprite_skin_2d.unwrap().shared_member.unwrap();
-        assert_eq!((member.group_root_id, member.part_id), (100, if schema > 53 { 202 } else { 201 }));
-        let expected = if schema >= 63 { BTreeSet::from(["sprite_ik_2d.weight".into(), "sprite_skin_2d.binding".into()]) } else { BTreeSet::new() };
-        assert_eq!(local.prefab_link.unwrap().overridden_fields, expected, "schema {schema}");
-        assert_eq!(local.shared_sprite_skeleton_2d.unwrap().library_path, if schema >= 53 { "moved" } else { "old" });
-    }
+    let mut local = record(101, "Arm", "parent_id: Some(100)");
+    local.prefab_link = Some(crate::SerializedPrefabLink {
+        source: crate::PrefabSourceRef { guid: None, path: "assets/Sprites.prefab.ron".into() },
+        instance_root_id: 100, source_entity_id: 11, overridden_fields: BTreeSet::new(),
+    });
+    merge::inherit_with_keys(&mut local, &projected, false).unwrap();
+    assert_eq!(local.sprite_skin_2d.unwrap().shared_member.unwrap().group_root_id, 100);
+    assert_eq!(local.shared_sprite_skeleton_2d.unwrap().library_path, "old");
+    assert!(local.sprite_ik_2d.is_some());
 }

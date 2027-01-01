@@ -3,12 +3,13 @@
 #[cfg(feature = "ron-format")]
 use super::events::canonicalize_events;
 use super::events::{AnimationEventMarker2D, ClipEventDiagnostic2D, sanitize_events, validate_events};
-use super::legacy;
 use super::track::{TrackDiagnostic2D, Track2D, TrackSample2D};
 use me_base::AssetGuid;
-use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
+use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize, rancor::Error};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fmt};
+
+const MEBIN02_MAGIC: &[u8; 8] = b"MEBIN02\0";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvDeserialize, RkyvSerialize)]
 pub struct ClipRef {
@@ -117,12 +118,25 @@ impl std::error::Error for ClipError2D {}
 
 impl AnimationClip2D {
     pub fn encode_bin(&self) -> Result<Vec<u8>, ClipError2D> {
-        legacy::encode_clip_bin(self)
+        let payload = rkyv::to_bytes::<Error>(self).map_err(|err| ClipError2D::Binary(err.to_string()))?;
+        let mut out = Vec::with_capacity(MEBIN02_MAGIC.len() + payload.len());
+        out.extend_from_slice(MEBIN02_MAGIC);
+        out.extend_from_slice(&payload);
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<(Self, Vec<ClipDiagnostic2D>), ClipError2D> {
-        if let Some(decoded) = legacy::decode_clip_bin(bytes) {
-            return decoded?.sanitize();
+        if let Some(payload) = bytes.strip_prefix(MEBIN02_MAGIC) {
+            let mut aligned = rkyv::util::AlignedVec::<16>::new();
+            let payload = if payload.as_ptr().align_offset(16) == 0 {
+                payload
+            } else {
+                aligned.extend_from_slice(payload);
+                aligned.as_slice()
+            };
+            return rkyv::from_bytes::<Self, Error>(payload)
+                .map_err(|err| ClipError2D::Binary(err.to_string()))?
+                .sanitize();
         }
         #[cfg(feature = "ron-format")]
         {
@@ -131,7 +145,7 @@ impl AnimationClip2D {
         }
         #[cfg(not(feature = "ron-format"))]
         {
-            Err(ClipError2D::Binary("RON format support is disabled; expected MEBIN01 or MEBIN02 binary 2D clip".into()))
+            Err(ClipError2D::Binary("RON format support is disabled; expected MEBIN02 binary 2D clip".into()))
         }
     }
 

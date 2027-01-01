@@ -13,18 +13,12 @@ const FIRST_RECORD: u64 = 91_001;
 const COLD_RECORD: u64 = FIRST_RECORD + 1;
 const NON_LOOPING_RECORD: u64 = FIRST_RECORD + 2;
 const PREFAB_RECORD: u64 = FIRST_RECORD + 5;
-const HISTORICAL_RECORD: u64 = 2;
-const HISTORICAL_BIN: &[u8] = include_bytes!("../../me-scene/tests/fixtures/particle-ring-buffer-v69.bin");
 const LEGACY_PREFAB: &str = "assets/ParticlePrewarmLegacy.prefab.ron";
 const MAIN_SCENE: &str = "assets/ParticlePrewarmReplay.mscene.ron";
 const EDITOR_SCENE: &str = "witnesses/ParticlePrewarmReplay.mscene.ron";
 const LEGACY_RON: &str = "assets/ParticlePrewarmLegacy.mscene.ron";
-const LEGACY_V70: &str = "witnesses/ParticlePrewarmV70.mscene.bin";
-const LEGACY_V69: &str = "witnesses/ParticlePrewarmV69.mscene.bin";
-const CONTROL_V69: &str = "witnesses/ParticlePrewarmV69Control.mscene.bin";
 pub const REPLAYS: &[(&str, &str, u64)] = &[
-    ("ppw", EDITOR_SCENE, LAST_FRAME), ("legacy-ron", LEGACY_RON, 2), ("legacy-v70", LEGACY_V70, 2),
-    ("legacy-v69", LEGACY_V69, 2), ("v69-control", CONTROL_V69, 2),
+    ("ppw", EDITOR_SCENE, LAST_FRAME), ("legacy-ron", LEGACY_RON, 2),
 ];
 
 pub fn fixture() -> ParticleSystem2D {
@@ -59,15 +53,14 @@ pub fn prepare(project: &Path, base: SceneAsset) -> Result<(), Box<dyn Error>> {
     let mut main = scene(base)?;
     let cold = main.entities.iter().find(|row| row.stable_id == COLD_RECORD).unwrap().clone();
     let mut legacy = main.clone();
-    legacy.schema_version = 70;
+    legacy.schema_version = SCENE_SCHEMA_VERSION;
     legacy.name = "ParticlePrewarmLegacy".into();
     legacy.entities.retain(|row| row.particle_system_2d.is_none() || row.stable_id == COLD_RECORD);
-    write_legacy_ron(&project.join(LEGACY_RON), &legacy)?;
-    fs::write(project.join(LEGACY_V70), crate::format::encode_ppw_v70(legacy)?)?;
+    me_scene::save_scene_ron(&project.join(LEGACY_RON), &legacy)?;
 
-    let prefab = PrefabAsset { schema_version: 70, name: "ParticlePrewarmLegacy".into(), entities: vec![cold.clone()] };
+    let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "ParticlePrewarmLegacy".into(), entities: vec![cold.clone()] };
     let prefab_path = project.join(LEGACY_PREFAB);
-    write_legacy_ron(&prefab_path, &prefab)?;
+    me_scene::save_scene_ron(&prefab_path, &SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: prefab.name.clone(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: prefab.entities.clone() })?;
     let meta = AssetMeta::load_or_create(&prefab_path, LEGACY_PREFAB, ImporterKind::Prefab)?;
     let source = PrefabSourceRef { guid: Some(meta.guid), path: LEGACY_PREFAB.into() };
     let mut registry = PrefabSourceRegistry::scan(project)?;
@@ -88,29 +81,15 @@ pub fn prepare(project: &Path, base: SceneAsset) -> Result<(), Box<dyn Error>> {
     let main_meta = AssetMeta::load_or_create(&project.join(MAIN_SCENE), MAIN_SCENE, ImporterKind::Scene)?;
     let legacy_meta = AssetMeta::load_or_create(&project.join(LEGACY_RON), LEGACY_RON, ImporterKind::Scene)?;
 
-    fs::write(project.join(LEGACY_V69), HISTORICAL_BIN)?;
     fs::create_dir_all(project.join("assets/scripts"))?;
     fs::write(project.join("assets/scripts/MoveWall.js"), include_bytes!("../../../assets/particles-2d-noise/assets/scripts/MoveWall.js"))?;
     fs::write(project.join("assets/scripts/MoveWall.js.meta"), include_bytes!("../../../assets/particles-2d-noise/assets/scripts/MoveWall.js.meta"))?;
-    let mut historical = crate::load_scene_bin(&project.join(LEGACY_V69))?;
-    for config in historical.entities.iter_mut().filter_map(|row| row.particle_system_2d.as_mut()) {
-        if config.prewarm { return Err("PPW historical archive enabled Prewarm".into()); }
-        config.prewarm = false;
-    }
-    me_scene::save_scene_bin(&project.join(CONTROL_V69), &historical)?;
     let main_guid = ron::to_string(&main_meta.guid)?;
     let legacy_guid = ron::to_string(&legacy_meta.guid)?;
     fs::write(project.join(me_project::PROJECT_FILE), format!(r#"(
         name: "Particle Prewarm Replay", engine_version: "2.0.0-alpha.0", startup_scene: "{MAIN_SCENE}",
         scenes: Some([(guid: {main_guid}, path: "{MAIN_SCENE}"), (guid: {legacy_guid}, path: "{LEGACY_RON}")]),
     )"#))?;
-    Ok(())
-}
-
-fn write_legacy_ron(path: &Path, asset: &impl serde::Serialize) -> Result<(), Box<dyn Error>> {
-    let text = ron::ser::to_string_pretty(asset, ron::ser::PrettyConfig::default())?;
-    if text.contains("prewarm:") { return Err("PPW legacy RON contains the Prewarm field".into()); }
-    fs::write(path, text)?;
     Ok(())
 }
 
@@ -135,8 +114,6 @@ const NON_LOOPING_TAIL: [Expected; 5] = [
     (0, 6, 5, &[(5, 2)]),
     (0, 6, 6, &[]),
 ];
-// MSCENE69 record 2 has one time-zero burst, zero rate, Fixed(1) and a one-second lifetime.
-const HISTORICAL: [Expected; 3] = [(0, 0, 0, &[]), (0, 1, 0, &[(0, 0)]), (0, 1, 0, &[(0, 1)])];
 
 pub fn sample(world: &World, scene_path: &Path, frame: u64) -> Result<Value, String> {
     let simulation = world.get_resource::<ParticleRuntime2D>().ok_or("missing ParticleRuntime2D")?.simulation();
@@ -149,10 +126,8 @@ pub fn sample(world: &World, scene_path: &Path, frame: u64) -> Result<Value, Str
     let checks: Vec<_> = if frame > 2 {
         if !is_main { return Err("PPW legacy replays expect F0 through F2".into()); }
         vec![(NON_LOOPING_RECORD, NON_LOOPING_TAIL[frame_index - 3], 3, 7, None, true)]
-    } else if is(LEGACY_RON) || is("ParticlePrewarmLegacy.mscene.bin") || is(LEGACY_V70) {
+    } else if is(LEGACY_RON) || is("ParticlePrewarmLegacy.mscene.bin") {
         vec![(COLD_RECORD, COLD[frame_index], 3, 7, None, false)]
-    } else if is(LEGACY_V69) || is(CONTROL_V69) {
-        vec![(HISTORICAL_RECORD, HISTORICAL[frame_index], 8, 1, None, false)]
     } else if is_main {
         EXPECTED.iter().enumerate().map(|(i, rows)| (FIRST_RECORD + i as u64, rows[frame_index], 3, 7, (i == 3).then_some(601), i != 1))
             .chain([(PREFAB_RECORD, COLD[frame_index], 3, 7, None, false)]).collect()
@@ -197,8 +172,6 @@ fn prewarm_replay_fixture_archives_and_truth() {
     prepare(project, crate::format::decode_scene_ron(source).unwrap()).unwrap();
     let manifest = me_project::Project::open(project).unwrap();
     assert_eq!(manifest.scene_list().unwrap().catalog.enabled().len(), 2);
-    assert!(fs::read(project.join(LEGACY_V70)).unwrap().starts_with(b"MSCENE70"));
-    assert!(fs::read(project.join(LEGACY_V69)).unwrap().starts_with(b"MSCENE69"));
     let mut registry = PrefabSourceRegistry::scan(project).unwrap();
     let mut main = crate::load_scene_ron(&project.join(EDITOR_SCENE)).unwrap();
     me_scene::prefab_diff::reconcile_scene_prefabs(&mut main, &mut registry).unwrap();
@@ -210,10 +183,6 @@ fn prewarm_replay_fixture_archives_and_truth() {
     assert_eq!(cold, ParticleSystem2D { prewarm: false, ..fixture() });
     assert_eq!(record(&main, PREFAB_RECORD), cold);
     assert_eq!(record(&crate::load_scene_ron(&project.join(LEGACY_RON)).unwrap(), COLD_RECORD), cold);
-    assert_eq!(record(&crate::load_scene_bin(&project.join(LEGACY_V70)).unwrap(), COLD_RECORD), cold);
-    let historical = crate::load_scene_bin(&project.join(LEGACY_V69)).unwrap();
-    let control = crate::load_scene_bin(&project.join(CONTROL_V69)).unwrap();
-    assert_eq!(record(&control, HISTORICAL_RECORD), ParticleSystem2D { prewarm: false, ..record(&historical, HISTORICAL_RECORD) });
 
     let replay = |path: &Path, scene: &SceneAsset, last_frame| {
         let mut app = me_app::App::new();
@@ -229,12 +198,9 @@ fn prewarm_replay_fixture_archives_and_truth() {
     };
     let main_frames = replay(Path::new(MAIN_SCENE), &main, LAST_FRAME);
     assert_eq!(main_frames, replay(&cooked_main, &crate::load_scene_bin(&cooked_main).unwrap(), LAST_FRAME));
-    for relative in [LEGACY_RON, LEGACY_V70] {
-        let path = project.join(relative);
-        let scene = if relative == LEGACY_RON { crate::load_scene_ron(&path) } else { crate::load_scene_bin(&path) }.unwrap();
-        for (frame, sample) in replay(&path, &scene, 2).into_iter().enumerate() {
-            assert_eq!(sample["emitters"][0], main_frames[frame]["emitters"][1]);
-        }
+    let legacy_path = project.join(LEGACY_RON);
+    let legacy_scene = crate::load_scene_ron(&legacy_path).unwrap();
+    for (frame, sample) in replay(&legacy_path, &legacy_scene, 2).into_iter().enumerate() {
+        assert_eq!(sample["emitters"][0], main_frames[frame]["emitters"][1]);
     }
-    assert_eq!(replay(Path::new(LEGACY_V69), &historical, 2), replay(Path::new(CONTROL_V69), &control, 2));
 }

@@ -3,8 +3,8 @@
 use super::{AnimationDriver2D, AnimationPlayer2D};
 use bevy_ecs::prelude::*;
 use me_anim::{anim2d::{AnimationClip2D, ClipRef, ControllerRef, SpriteFrameRef}, controller::{AnimatorController, AnimatorStateNode, AnimatorTransition, BlendTree1D, OverrideLayer2D}};
-use me_anim::controller::legacy::{decode_controller_bin, is_controller_binary};
-pub use me_anim::controller::legacy::encode_controller_bin;
+use me_anim::controller::binary::{decode_controller_bin, is_controller_binary};
+pub use me_anim::controller::binary::encode_controller_bin;
 use me_asset::{AnimationAssetIndex, ImporterKind};
 use me_base::AssetGuid;
 use me_platform::Vfs;
@@ -75,7 +75,7 @@ impl LoadedController2D {
         }
         #[cfg(not(feature = "ron-format"))]
         {
-            Err("RON format support is disabled; expected a MEBIN01 or MEBIN02 binary controller".into())
+            Err("RON format support is disabled; expected a MEBIN02 binary controller".into())
         }
     }
 

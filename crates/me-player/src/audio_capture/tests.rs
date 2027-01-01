@@ -23,7 +23,9 @@ fn cooked_startup_captures_twelve_production_steps() {
         let file = file.unwrap();
         fs::copy(file.path(), root.join("clips").join(file.file_name())).unwrap();
     }
-    fs::copy(fixture.join("ProjectSettings/AudioMixer.ron"), root.join("ProjectSettings/AudioMixer.ron")).unwrap();
+    let mixer_ron = fs::read_to_string(fixture.join("ProjectSettings/AudioMixer.ron")).unwrap()
+        .replacen("schema_version: 1,", "schema_version: 8,", 1);
+    fs::write(root.join("ProjectSettings/AudioMixer.ron"), mixer_ron).unwrap();
     let mut scene = me_scene::load_scene_ron(&fixture.join("scenes/MixerVerify.mscene.ron")).unwrap();
     let cooked = "scenes/MixerVerify.mscene.bin";
     me_scene::save_scene_bin(&root.join(cooked), &scene).unwrap();
@@ -348,7 +350,9 @@ fn sample_audio_capture_switches_cooked_scene_at_the_boundary() {
         {"frame": 800, "action": {"op": "switch_scene", "path": "silent.mscene.ron"}},
     ]}).to_string()).unwrap();
 
-    let (mut mixer, _) = AudioMixerAsset::load_state(&fixture).for_runtime();
+    let mixer_ron = fs::read_to_string(fixture.join("ProjectSettings/AudioMixer.ron")).unwrap()
+        .replacen("schema_version: 1,", "schema_version: 8,", 1);
+    let mut mixer = AudioMixerAsset::from_ron(&mixer_ron).unwrap();
     mixer.groups.iter_mut().find(|group| group.id == MixerGroupId::SFX).unwrap().low_pass = Some(MixerLowPassDef { cutoff_hz: 1000.0, bypass: false });
     for (policy, snapshot) in [(SceneLoadMixerPolicy::KeepCurrentSnapshot, "CombatFocus"), (SceneLoadMixerPolicy::ResetToStartupSnapshot, "Default")] {
         mixer.scene_load_policy = policy;

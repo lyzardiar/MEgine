@@ -323,7 +323,6 @@ pub struct MixerSnapshotDef {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AudioMixerAsset {
-    #[serde(default = "default_schema_v1")]
     pub schema_version: u32,
     #[serde(default = "default_snapshot_id", alias = "startup_snapshot")]
     pub default_snapshot: MixerSnapshotId,
@@ -333,7 +332,6 @@ pub struct AudioMixerAsset {
     pub snapshots: Vec<MixerSnapshotDef>,
 }
 
-fn default_schema_v1() -> u32 { 1 }
 fn default_snapshot_id() -> MixerSnapshotId { MixerSnapshotId::DEFAULT }
 fn default_unity_gain() -> f32 { 1.0 }
 
@@ -508,67 +506,17 @@ fn read_source(path: &Path) -> Result<Option<Vec<u8>>> {
 fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Option<u32>, ProjectError)> {
     #[derive(Deserialize)]
     struct SchemaProbe {
-        #[serde(default = "default_schema_v1")]
+        #[serde(default)]
         schema_version: u32,
     }
     let text = text.trim_start_matches('\u{feff}');
     let invalid = |error| (None, ProjectError::at("InvalidAudioMixerRon", path, error));
     let probe: SchemaProbe = ron::from_str(text).map_err(invalid)?;
-    if !matches!(probe.schema_version, 1..=AUDIO_MIXER_SCHEMA_VERSION) {
+    if probe.schema_version != AUDIO_MIXER_SCHEMA_VERSION {
         let newer = (probe.schema_version > AUDIO_MIXER_SCHEMA_VERSION).then_some(probe.schema_version);
         return Err((newer, ProjectError::at("UnsupportedAudioMixerSchema", path, probe.schema_version)));
     }
-    if probe.schema_version < AUDIO_MIXER_SCHEMA_VERSION {
-        // Legacy groups must omit fields added in later versions, including explicit None.
-        #[derive(Deserialize)]
-        struct LegacyGroups {
-            groups: Vec<LegacyGroup>,
-        }
-        #[derive(Deserialize)]
-        struct LegacyGroup {
-            #[serde(default, deserialize_with = "field_present")]
-            reverb: bool,
-            #[serde(default, deserialize_with = "field_present")]
-            low_pass: bool,
-            #[serde(default, deserialize_with = "field_present")]
-            echo: bool,
-            #[serde(default, deserialize_with = "field_present")]
-            compressor: bool,
-            #[serde(default, deserialize_with = "field_present")]
-            processing: bool,
-            #[serde(default, deserialize_with = "field_present")]
-            insert_order: bool,
-            #[serde(default, deserialize_with = "field_present")]
-            sends: bool,
-        }
-        fn field_present<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<bool, D::Error> {
-            serde::de::IgnoredAny::deserialize(value).map(|_| true)
-        }
-        let legacy: LegacyGroups = ron::from_str(text).map_err(invalid)?;
-        if probe.schema_version == 1 && legacy.groups.iter().any(|group| group.reverb) {
-            return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "reverb requires audio mixer schema version 2")));
-        }
-        if probe.schema_version < 3 && legacy.groups.iter().any(|group| group.low_pass) {
-            return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "low_pass requires audio mixer schema version 3")));
-        }
-        if probe.schema_version < 4 && legacy.groups.iter().any(|group| group.echo) {
-            return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "echo requires audio mixer schema version 4")));
-        }
-        if probe.schema_version < 5 && legacy.groups.iter().any(|group| group.compressor) {
-            return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "compressor requires audio mixer schema version 5")));
-        }
-        if probe.schema_version < 6 && legacy.groups.iter().any(|group| group.processing) {
-            return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "processing requires audio mixer schema version 6")));
-        }
-        if probe.schema_version < 7 && legacy.groups.iter().any(|group| group.insert_order) {
-            return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "insert_order requires audio mixer schema version 7")));
-        }
-        if legacy.groups.iter().any(|group| group.sends) {
-            return Err((None, ProjectError::at("InvalidAudioMixerRon", path, "sends requires audio mixer schema version 8")));
-        }
-    }
-    let mut asset: AudioMixerAsset = ron::from_str(text).map_err(invalid)?;
-    asset.schema_version = AUDIO_MIXER_SCHEMA_VERSION;
+    let asset: AudioMixerAsset = ron::from_str(text).map_err(invalid)?;
     asset.validate_at(path).map_err(|error| (None, error))?;
     Ok(asset)
 }

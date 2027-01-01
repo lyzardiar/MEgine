@@ -129,11 +129,11 @@ mod tests {
         let mount = Arc::new(MemoryMount::new());
         let mut vfs = Vfs::new();
         vfs.mount(0, mount.clone());
-        let sidecar = format!("guid: {guid}").into_bytes();
+        let sidecar = ron::to_string(&meta).unwrap().into_bytes();
         mount.insert("Timelines/Intro.mtimeline.ron", b"()".to_vec()).unwrap();
         mount.insert("Timelines/Intro.mtimeline.ron.meta", sidecar).unwrap();
         mount.insert("Timelines/Old.timeline.ron", b"()".to_vec()).unwrap();
-        mount.insert("Timelines/Old.timeline.ron.meta", format!("guid: {legacy_guid}").into_bytes()).unwrap();
+        mount.insert("Timelines/Old.timeline.ron.meta", ron::to_string(&legacy_meta).unwrap().into_bytes()).unwrap();
         let vfs_index = TimelineAssetIndex::from_vfs(
             &vfs,
             &["Timelines/Intro.mtimeline.ron".into(), "Timelines/Old.timeline.ron".into()],

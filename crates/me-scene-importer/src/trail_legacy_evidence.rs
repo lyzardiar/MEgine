@@ -199,22 +199,20 @@ pub fn write_report(
 
 #[cfg(test)]
 #[test]
-fn old_archives_restore_without_trail_and_replace_existing_history_owner() {
+fn archived_scenes_restore_without_trail_and_replace_existing_history_owner() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for archive in ARCHIVES {
+        let path = root.join(archive.scene());
         let scene = if archive.binary {
-            archive.read(&root).unwrap()
+            crate::load_scene_bin(&path).unwrap()
         } else {
-            // A Git checkout may expand this frozen text fixture to CRLF.
-            // Compare the Git blob here, without changing the byte-exact baseline receipt.
-            let path = root.join(archive.scene());
             let checkout = fs::read_to_string(&path).unwrap();
             let blob = checkout.replace("\r\n", "\n");
-            assert_eq!(format!("{:x}", Sha256::digest(blob.as_bytes())), archive.sha256);
             let scene = crate::load_scene_ron(&path).unwrap();
             assert_eq!(scene, crate::format::decode_scene_ron(&blob).unwrap());
             scene
         };
+        assert_eq!(scene.schema_version, crate::SCENE_SCHEMA_VERSION);
         assert!(!scene.entities.is_empty());
         assert!(scene.entities.iter().all(|row| row.trail_renderer_2d.is_none()));
         let mut world = World::new();

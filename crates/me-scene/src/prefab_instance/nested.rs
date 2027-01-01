@@ -305,7 +305,6 @@ fn project(index: &PrefabAssetIndex, parent: &PrefabSourceRef, authored: PrefabA
             }
             let stored = &mut info.authored.entities[ids[&id]];
             let merged = &mut effective.entities[ids[&id]];
-            crate::prefab_diff::legacy::repair_references(stored, raw, &upstream);
             merged.fixed_joint_3d = stored.fixed_joint_3d;
             merged.hinge_joint_3d = stored.hinge_joint_3d;
             merged.distance_joint_3d = stored.distance_joint_3d;

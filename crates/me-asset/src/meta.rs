@@ -377,21 +377,8 @@ impl AssetMeta {
         Ok(meta)
     }
 
-    pub(crate) fn parse_bytes_with_legacy(bytes: &[u8], rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
-        if bytes.starts_with(me_base::MEBIN_MAGIC) {
-            return Self::parse_bytes(bytes);
-        }
-        #[cfg(feature = "ron-format")]
-        {
-            let text = std::str::from_utf8(bytes)
-                .map_err(|err| AssetError::InvalidMeta(err.to_string()))?;
-            return Self::parse(text, rel_path, importer);
-        }
-        #[cfg(not(feature = "ron-format"))]
-        {
-            let _ = (rel_path, importer);
-            Err(AssetError::InvalidMeta("RON format support is disabled; expected MEBIN01 binary metadata".into()))
-        }
+    pub(crate) fn parse_bytes_with_legacy(bytes: &[u8], _rel_path: &str, _importer: ImporterKind) -> Result<Self, AssetError> {
+        Self::parse_bytes(bytes)
     }
 
     /// Publish a new asset and its metadata without replacing either existing file.
@@ -416,23 +403,11 @@ impl AssetMeta {
         Ok(created)
     }
 
-    /// Read an existing sidecar while retaining the old GUID-only formats.
-    pub fn read(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
-        if importer == ImporterKind::Font { return Ok(crate::font::read_sidecar(asset_path, rel_path)?); }
+    /// Read an existing v2 RON or `MEBIN01` sidecar.
+    pub fn read(asset_path: &Path, _rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
+        if importer == ImporterKind::Font { return Ok(crate::font::read_sidecar(asset_path, _rel_path)?); }
         let bytes = std::fs::read(Self::sidecar_path(asset_path))?;
-        Self::parse_bytes_with_legacy(&bytes, rel_path, importer)
-    }
-
-    #[cfg(feature = "ron-format")]
-    pub(crate) fn parse(text: &str, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
-        let text = text.trim_start_matches('\u{feff}');
-        match Self::parse_ron(text) {
-            Ok(meta) => Ok(meta),
-            Err(err) => {
-                let guid = extract_legacy_guid(text).ok_or(err)?;
-                Ok(Self { guid, texture: TextureImportSettings::default(), ..Self::for_path(rel_path, importer) })
-            }
-        }
+        Self::parse_bytes(&bytes)
     }
 
     #[cfg(feature = "ron-format")]
@@ -440,26 +415,6 @@ impl AssetMeta {
         let content = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?;
         crate::file::atomic_write(&Self::sidecar_path(asset_path), content.as_bytes())
     }
-}
-
-pub(crate) fn extract_legacy_guid(text: &str) -> Option<AssetGuid> {
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("guid:")
-            && let Ok(g) = rest.trim().trim_matches('"').parse::<AssetGuid>()
-        {
-            return Some(g);
-        }
-        if trimmed.contains("\"guid\"")
-            && let Some((_, rhs)) = trimmed.split_once(':')
-        {
-            let candidate = rhs.trim().trim_matches(|c| c == ',' || c == '"' || c == ' ');
-            if let Ok(g) = candidate.parse::<AssetGuid>() {
-                return Some(g);
-            }
-        }
-    }
-    None
 }
 
 /// Bidirectional registry of `AssetGuid <-> virtual path` + import settings.
@@ -557,10 +512,10 @@ mod tests {
     }
 
     #[test]
-    fn extracts_legacy_v1_guid_without_rebuilding() {
+    fn rejects_legacy_v1_meta_text() {
         let sample = "schema: 1\nguid: 550e8400-e29b-41d4-a716-446655440000\nimporter: texture\n";
-        let g = extract_legacy_guid(sample).expect("parsed guid");
-        assert_eq!(g.to_string(), "550e8400-e29b-41d4-a716-446655440000");
+        assert!(AssetMeta::parse_bytes(sample.as_bytes()).is_err());
+        assert!(AssetMeta::parse_bytes_with_legacy(sample.as_bytes(), "a.png", ImporterKind::TextureColor).is_err());
     }
 
     #[test]

@@ -121,7 +121,9 @@ mod tests {
         let mut vfs = Vfs::new();
         vfs.mount(0, mount.clone());
         let guid: AssetGuid = "12345678-1234-1234-1234-123456789abc".parse().unwrap();
-        let sidecar = format!("guid: {guid}").into_bytes();
+        let mut meta = AssetMeta::for_path("Models/Hero.GLB", ImporterKind::GltfMesh);
+        meta.guid = guid;
+        let sidecar = ron::to_string(&meta).unwrap().into_bytes();
         mount.insert("Models/Hero.GLB", vec![1]).unwrap();
         mount.insert("Models/Hero.GLB.meta", sidecar.clone()).unwrap();
         let mut paths = vec!["Models/Hero.GLB".into(), "Models/Hero.GLB.meta".into()];

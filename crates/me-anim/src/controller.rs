@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 mod blend_tree_1d;
 mod blend_tree_3d;
+pub mod binary;
 mod layers_3d;
-pub mod legacy;
 mod override_layer_2d;
 mod sub_state_machine_2d;
 mod sub_state_machine_3d;

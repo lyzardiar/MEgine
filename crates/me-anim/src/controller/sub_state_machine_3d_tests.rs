@@ -218,9 +218,10 @@ fn ssm_3d_rejects_cycles_name_collisions_and_invalid_ids() {
     assert!(bad_id.validate(&states, &params).unwrap_err().contains("invalid ID"));
     assert!(SubStateMachine3D { next_id: 0, ..bad_id }.validate(&states, &params).unwrap_err().contains("watermark"));
 
-    // Reject standalone 2D binary encoding for sub_state_machine_3d
+    // Round-trip 3D sub-state machine controller via MEBIN02
     let (ctrl, ..) = build_nested_controller();
-    assert!(legacy::encode_controller_bin(&ctrl).is_err());
+    let encoded = binary::encode_controller_bin(&ctrl).unwrap();
+    assert_eq!(binary::decode_controller_bin(&encoded).unwrap(), ctrl);
 }
 
 #[test]

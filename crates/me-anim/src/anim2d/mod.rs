@@ -5,7 +5,6 @@ mod blend;
 mod event_sweep;
 mod events;
 mod generic_property;
-mod legacy;
 mod playback;
 mod track;
 mod track_curves;

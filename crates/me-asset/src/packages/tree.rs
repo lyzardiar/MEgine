@@ -1,5 +1,5 @@
 use super::{Locked, Outcome, Package, at, descriptor, limited, transaction};
-use crate::{AssetMeta, file::is_link, meta::{ASSET_META_SCHEMA_VERSION, compatible_importer, expected_importer, extract_legacy_guid}};
+use crate::{AssetMeta, file::is_link, meta::{ASSET_META_SCHEMA_VERSION, compatible_importer, expected_importer}};
 use me_base::AssetGuid;
 use me_project::{StagingDir, open_plain_single_link_file};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{Read, Write}, path::{Path, PathBuf}};
@@ -55,9 +55,9 @@ pub(super) fn project_guids(project: &me_project::Project) -> Outcome<Identities
             else if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("meta")) {
                 // Legacy and orphan project sidecars still own their identities.
                 let bytes = limited(&path, MAX_META)?;
-                let guid = AssetMeta::parse_bytes(&bytes).ok().map(|meta| meta.guid)
-                    .or_else(|| extract_legacy_guid(std::str::from_utf8(&bytes).ok()?))
-                    .ok_or_else(|| format!("invalid project sidecar: {}", path.display()))?;
+                let guid = AssetMeta::parse_bytes(&bytes)
+                    .map(|meta| meta.guid)
+                    .map_err(|_| format!("invalid project sidecar: {}", path.display()))?;
                 reserve(&mut guids, guid, &path)?;
             }
         }

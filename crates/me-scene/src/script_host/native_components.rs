@@ -186,7 +186,36 @@ mod tests {
     #[cfg(feature = "ron-format")]
     #[test]
     fn recognizes_components_restored_from_a_legacy_scene() {
-        let scene: crate::SceneAsset = ron::from_str(include_str!("../format/fixtures/audio_legacy_v51.ron")).unwrap();
+        let ron = format!(
+            r#"(
+    schema_version: {},
+    name: "Audio buses",
+    entities: [
+        (
+            stable_id: 1,
+            name: "Explicit Bgm",
+            tag: "",
+            parent_id: None,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            audio_source: Some((bus: Bgm)),
+        ),
+        (
+            stable_id: 2,
+            name: "Implicit Sfx",
+            tag: "",
+            parent_id: None,
+            translation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 0.0, 0.0, 1.0),
+            scale: (1.0, 1.0, 1.0),
+            audio_source: Some(()),
+        ),
+    ],
+)"#,
+            crate::SCENE_SCHEMA_VERSION
+        );
+        let scene: crate::SceneAsset = ron::from_str(&ron).unwrap();
         let mut world = World::new();
         let restored = crate::restore_scene_snapshot(&mut world, &scene);
         for id in [1, 2] {

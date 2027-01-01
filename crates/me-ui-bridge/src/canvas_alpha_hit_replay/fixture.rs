@@ -73,9 +73,6 @@ pub struct Truth {
     pub authoring: Option<Value>,
 }
 
-#[derive(Deserialize)]
-pub struct Binding { source: Option<String>, slice_id: u32 }
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
@@ -95,8 +92,6 @@ pub struct Edit {
     source: Option<String>,
     slice_id: Option<u32>,
     witness: Option<String>,
-    stable_id: Option<u64>,
-    bind: Option<Binding>,
 }
 
 impl Fixture {
@@ -230,21 +225,7 @@ impl Edit {
             }
             LoadArchiveImage => {
                 let witness = self.witness.as_deref().ok_or("missing archive witness")?;
-                let (bytes, load): (&[u8], fn(&Path) -> Result<_, _>) = match witness {
-                    "bin" => (include_bytes!("../../../me-scene/src/format/fixtures/image_alpha_hit_v44.bin"), me_scene_importer::load_scene_bin),
-                    "ron" => (include_bytes!("../../../me-scene/src/format/fixtures/image_alpha_hit_v44.ron"), me_scene_importer::load_scene_ron),
-                    _ => return Err("unknown frozen archive witness".into()),
-                };
-                let archive = root.join(format!("frozen-v44.{witness}"));
-                fs::write(&archive, bytes)?;
-                let record = load(&archive)?.entities.into_iter().find(|row| Some(row.stable_id) == self.stable_id).ok_or("missing frozen record")?;
-                let mut image = record.ui_image.ok_or("frozen record has no UiImage")?;
-                if image.alpha_hit_threshold.is_some() { return Err("frozen UiImage did not migrate to Rectangle".into()); }
-                let binding = self.bind.as_ref().ok_or("missing frozen archive binding")?;
-                bind(root, &mut image, binding.source.as_deref(), binding.slice_id)?;
-                let entity = scenario.entity(world, "Top")?;
-                world.entity_mut(entity).insert(image);
-                evidence = json!({"loaded": witness, "stable_id": self.stable_id, "threshold": null, "blake3": blake3::hash(bytes).to_hex().to_string()});
+                return Err(format!("legacy archive witness {witness:?} is no longer supported after v114 cleanup").into());
             }
             SetAtlasDrawFilter => return super::verify_atlas_draw_filter(host, scenario, self.value.as_ref().and_then(Value::as_str).ok_or("missing atlas draw filter")?),
             _ => return Err(format!("unsupported runtime fixture operation {:?}", self.op).into()),

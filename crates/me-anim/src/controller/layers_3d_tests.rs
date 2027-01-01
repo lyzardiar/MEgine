@@ -414,7 +414,8 @@ fn old_asset_and_layer_ron_round_trip_and_validation() {
     assert!(multi_ron.contains("layers_3d"));
     let multi_decoded: AnimatorController = ron::from_str(&multi_ron).unwrap();
     assert_eq!(multi_decoded, multi);
-    assert!(legacy::encode_controller_bin(&multi).is_err());
+    let encoded_bin = binary::encode_controller_bin(&multi).unwrap();
+    assert_eq!(binary::decode_controller_bin(&encoded_bin).unwrap(), multi);
 
     // Reject duplicate layer names, bad weights, missing states, and mixing 2D extensions with 3D layers.
     assert!(validate_layers_3d(&legacy, &[full.clone(), full.clone()]).unwrap_err().contains("duplicate layer name"));

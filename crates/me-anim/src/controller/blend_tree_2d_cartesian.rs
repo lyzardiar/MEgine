@@ -99,7 +99,7 @@ impl AnimatorStateNode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controller::{AnimationEvent3D, AnimatorController, AnimatorParamValue, AnimatorStateNode, BlendTree2DDirectional, OverrideLayer2D, legacy};
+    use crate::controller::{AnimationEvent3D, AnimatorController, AnimatorParamValue, AnimatorStateNode, BlendTree2DDirectional, OverrideLayer2D, binary};
 
     fn tree(points: &[[f32; 2]]) -> BlendTree2DFreeformCartesian {
         BlendTree2DFreeformCartesian { parameter_x: "X".into(), parameter_y: "Y".into(), points: points.iter().enumerate().map(|(i, &[x, y])| {
@@ -169,23 +169,19 @@ mod tests {
         controller.states[0].events_3d.clear();
         controller.override_layer_2d = Some(OverrideLayer2D { weight: 0.5, default_state: "Idle".into(), states: controller.states.clone(), transitions: Vec::new() });
         assert!(controller.validate_asset().unwrap_err().contains("only Clip and empty Motion"));
-        assert!(legacy::encode_controller_bin(&controller).unwrap_err().contains("override_layer_2d"));
     }
 
     #[test]
-    fn cartesian_blend_controller_binary_selects_version_and_preserves_states() {
+    fn cartesian_blend_controller_binary_round_trips_and_rejects_legacy_header() {
         let mut controller = controller();
         controller.states.insert(0, AnimatorStateNode::empty("Spare".into(), [40.0, 60.0]));
-        let bytes = legacy::encode_controller_bin(&controller).unwrap();
-        assert!(bytes.starts_with(b"MEBIN02\0") && legacy::is_controller_binary(&bytes));
-        assert_eq!(legacy::decode_controller_bin(&bytes).unwrap(), controller);
-        assert!(legacy::decode_controller_bin(&bytes[..bytes.len() / 2]).is_err());
-        assert!(legacy::AnimatorStateNodeV98::try_from(&controller.states[1]).is_err());
-        controller.states[1].blend_tree_2d_cartesian = None;
-        let bytes = legacy::encode_controller_bin(&controller).unwrap();
-        assert!(bytes.starts_with(b"MEBIN01\0") && legacy::is_controller_binary(&bytes));
-        assert_eq!(legacy::decode_controller_bin(&bytes).unwrap(), controller);
-        assert!(!legacy::is_controller_binary(b"MEBIN02"));
+        let bytes = binary::encode_controller_bin(&controller).unwrap();
+        assert!(bytes.starts_with(b"MEBIN02\0") && binary::is_controller_binary(&bytes));
+        assert_eq!(binary::decode_controller_bin(&bytes).unwrap(), controller);
+        assert!(binary::decode_controller_bin(&bytes[..bytes.len() / 2]).is_err());
+        assert!(!binary::is_controller_binary(b"MEBIN01\0"));
+        assert!(!binary::is_controller_binary(b"MEBIN02"));
+        assert!(binary::decode_controller_bin(b"MEBIN01\0").is_err());
     }
 
     #[cfg(feature = "ron-format")]

@@ -15,7 +15,6 @@ mod plural;
 pub use plural::{PluralCategory, cldr_cardinal_category};
 
 pub const STRING_TABLE_SUFFIX: &str = ".loctable.ron";
-const LEGACY_COOK_HEADER: &[u8] = b"MEStringTable01";
 const COOK_HEADER: &[u8] = b"MEStringTable02";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
@@ -35,22 +34,6 @@ pub struct StringTableEntry {
     pub plural_translations: BTreeMap<String, BTreeMap<PluralCategory, String>>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub comment: String,
-}
-
-#[derive(Clone, Debug, Archive, RkyvSerialize, RkyvDeserialize)]
-struct LegacyStringTableAsset {
-    schema_version: u32,
-    table_name: String,
-    next_entry_id: u64,
-    entries: Vec<LegacyStringTableEntry>,
-}
-
-#[derive(Clone, Debug, Archive, RkyvSerialize, RkyvDeserialize)]
-struct LegacyStringTableEntry {
-    entry_id: u64,
-    key: String,
-    translations: BTreeMap<String, String>,
-    comment: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -153,26 +136,11 @@ impl StringTableAsset {
 
     pub fn from_cooked(bytes: &[u8]) -> Result<Self, AssetError> {
         let parts = envelope::decode(bytes)?;
-        let payload = envelope::aligned_header(&parts.payload);
-        let table = if parts.header == COOK_HEADER {
-            rkyv::from_bytes::<Self, rkyv::rancor::Error>(&payload).map_err(envelope::corrupt)?
-        } else if parts.header == LEGACY_COOK_HEADER {
-            let legacy = rkyv::from_bytes::<LegacyStringTableAsset, rkyv::rancor::Error>(&payload).map_err(envelope::corrupt)?;
-            Self {
-                schema_version: legacy.schema_version,
-                table_name: legacy.table_name,
-                next_entry_id: legacy.next_entry_id,
-                entries: legacy.entries.into_iter().map(|entry| StringTableEntry {
-                    entry_id: entry.entry_id,
-                    key: entry.key,
-                    translations: entry.translations,
-                    plural_translations: BTreeMap::new(),
-                    comment: entry.comment,
-                }).collect(),
-            }
-        } else {
+        if parts.header != COOK_HEADER {
             return Err(envelope::corrupt("invalid string table header"));
-        };
+        }
+        let payload = envelope::aligned_header(&parts.payload);
+        let table = rkyv::from_bytes::<Self, rkyv::rancor::Error>(&payload).map_err(envelope::corrupt)?;
         Ok(table.normalized()?)
     }
 }
@@ -364,26 +332,9 @@ mod tests {
         let cooked = normalized.cook().unwrap();
         assert_eq!(StringTableAsset::from_cooked(&cooked).unwrap(), normalized);
 
-        // Legacy .loctable.ron without plural_translations still deserializes cleanly.
-        let legacy_ron = r#"(schema_version: 1, table_name: "Old", next_entry_id: 2, entries: [(entry_id: 1, key: "ok", translations: {"en-US": "OK"})])"#;
-        let loaded = StringTableAsset::from_ron(legacy_ron).unwrap();
-        assert!(loaded.entries[0].plural_translations.is_empty());
-
-        // Legacy MEStringTable01 cooked payload still decodes cleanly.
-        let legacy = LegacyStringTableAsset {
-            schema_version: 1,
-            table_name: "Old".into(),
-            next_entry_id: 2,
-            entries: vec![LegacyStringTableEntry {
-                entry_id: 1,
-                key: "ok".into(),
-                translations: [("en-US".into(), "OK".into())].into(),
-                comment: String::new(),
-            }],
-        };
-        let legacy_payload = rkyv::to_bytes::<rkyv::rancor::Error>(&legacy).unwrap();
-        let legacy_cooked = envelope::encode_native(LEGACY_COOK_HEADER, &legacy_payload).unwrap();
-        assert_eq!(StringTableAsset::from_cooked(&legacy_cooked).unwrap(), loaded);
+        // Legacy MEStringTable01 header is rejected.
+        let legacy_cooked = envelope::encode_native(b"MEStringTable01", &[]).unwrap();
+        assert!(StringTableAsset::from_cooked(&legacy_cooked).is_err());
 
         // Duplicate normalized plural locale and invalid placeholders are rejected.
         let mut bad_dup = normalized.clone();

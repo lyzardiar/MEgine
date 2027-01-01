@@ -51,29 +51,6 @@ fn live_payloads(world: &mut World, entity: Entity) -> [String; 7] {
 }
 
 #[test]
-fn canvas_asset_legacy_defaults_follow_only_fields_absent_from_the_archive() {
-    let mut source = widgets();
-    source.ui_button.as_mut().unwrap().transition = SelectableTransition::SpriteSwap;
-    source.ui_toggle.as_mut().unwrap().transition = SelectableTransition::SpriteSwap;
-    let (_, reference) = prefab(source.clone());
-    for schema in [25, 29, 30, 53, 54, 94] {
-        let mut local = source.clone();
-        local.ui_text = Some(UiText::default());
-        local.ui_button = Some(UiButton::default());
-        local.ui_toggle = Some(SerializedUiToggle::default());
-        let mut link = crate::SerializedPrefabLink { source: reference.clone(), instance_root_id: 10, source_entity_id: 10, overridden_fields: BTreeSet::new() };
-        crate::prefab_diff::legacy::mark(&mut link, schema);
-        local.prefab_link = Some(link);
-        crate::prefab_diff::merge::inherit_with_keys(&mut local, &source, false).unwrap();
-        let count = if schema < 30 { 0 } else if schema < 54 { 2 } else { 7 };
-        let expected: BTreeSet<_> = FIELDS[..count].iter().map(|key| key.to_string()).collect();
-        assert_eq!(local.prefab_link.unwrap().overridden_fields, expected, "schema {schema}");
-        assert_eq!(local.ui_text.unwrap().font.is_some(), schema < 30);
-        assert_eq!(local.ui_toggle.unwrap().on_sprites.disabled.is_some(), schema < 54);
-    }
-}
-
-#[test]
 fn canvas_asset_fields_compare_identity_and_keep_typed_payloads() {
     let mut source = widgets();
     source.ui_text.as_mut().unwrap().fallback_fonts[1].guid = Some(AssetGuid::ZERO);

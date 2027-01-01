@@ -3,8 +3,6 @@ use crate::{PrefabAsset, PrefabSourceRef, SceneAsset, SerializedPrefabLink, capt
     load_scene_bin, load_scene_ron, save_scene_bin, save_scene_ron};
 use me_physics::ColliderShape2D;
 
-const OLD_MAGIC: &[u8; 8] = b"MSCENE61";
-
 fn fields(scene: &SceneAsset) -> BTreeMap<u64, (Collider2D, Option<SerializedPrefabLink>)> {
     scene.entities.iter().filter_map(|row| Some((row.stable_id, (row.collider_2d.clone()?, row.prefab_link.clone())))).collect()
 }
@@ -56,8 +54,7 @@ pub(super) fn round_trip(run: &mut Replay<'_>) -> Result {
         overridden_fields: keys.into_iter().collect(),
     });
     current_encodings(run, "edge", &source, current_queries)?;
-    malformed(run, &encode_scene_bin(&source).map_err(message)?)?;
-    legacy(run)
+    malformed(run, &encode_scene_bin(&source).map_err(message)?)
 }
 
 fn current_queries(run: &mut Replay<'_>, phase: &str) -> Result {
@@ -106,38 +103,6 @@ fn authored_fields_match(expected: &BTreeMap<u64, (Collider2D, Option<Serialized
     })
 }
 
-fn legacy(run: &mut Replay<'_>) -> Result {
-    let old_ron = run.root.join("assets/ec08-legacy.mscene.ron");
-    let old_bin = run.root.join("assets/ec08-legacy.mscene.bin");
-    for (name, copy) in [("legacy61.mscene.ron", &old_ron), ("legacy61.mscene.bin", &old_bin)] {
-        let original = run.fixtures.join(name);
-        run.inputs.insert(original.clone(), hash(&original)?);
-        fs::copy(&original, copy).map_err(message)?;
-    }
-    let bytes = fs::read(&old_bin).map_err(message)?;
-    ensure(bytes.starts_with(OLD_MAGIC), || "legacy input is not the frozen MSCENE61 archive".into())?;
-    let source = load_scene_ron(&old_ron).map_err(message)?;
-    let expected = fields(&source);
-    let decoded = fields(&load_scene_bin(&old_bin).map_err(message)?);
-    ensure(expected == decoded, || "legacy RON and BIN disagree on collider or Prefab fields".into())?;
-    for (x, shape) in [
-        (0., ColliderShape2D::Cuboid { half_extents: [0.5; 2] }), (4., ColliderShape2D::Ball { radius: 0.5 }),
-        (8., ColliderShape2D::CapsuleX { half_height: 0.5, radius: 0.5 }), (12., ColliderShape2D::CapsuleY { half_height: 0.5, radius: 0.5 }),
-        (16., ColliderShape2D::Polygon { vertices: vec![[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] }),
-    ] {
-        ensure(source.entities.iter().any(|row| close(row.translation[0], x) && row.collider_2d.as_ref().is_some_and(|c| c.shape == shape)),
-            || format!("legacy RON fixture has no {shape:?} at x={x}"))?;
-    }
-    for (label, path) in [("legacy-ron", old_ron), ("legacy-bin", old_bin)] {
-        run.load(&path)?;
-        legacy_queries(run, label)?;
-        let captured = capture_scene_document(run.world(), &source.name);
-        ensure(authored_fields_match(&expected, &fields(&captured)), || format!("{label}: old collider fields changed on load"))?;
-        current_encodings(run, label, &captured, legacy_queries)?;
-    }
-    Ok(())
-}
-
 fn malformed(run: &mut Replay<'_>, archive: &[u8]) -> Result {
     for (label, bytes) in [("unknown", b"MSCENEXX".as_slice()), ("truncated", &archive[..archive.len().min(16)])] {
         let malformed = run.root.join("assets").join(format!("ec08-{label}.mscene.bin"));
@@ -145,18 +110,6 @@ fn malformed(run: &mut Replay<'_>, archive: &[u8]) -> Result {
         let actual = load_scene_bin(&malformed);
         run.steps.push(json!({"label":label,"fixed_step":0,"error":actual.as_ref().err().map(message),"path":malformed}));
         ensure(matches!(actual, Err(crate::format::SceneFormatError::Binary(_))), || format!("{label} scene archive should fail with binary decode error"))?;
-    }
-    Ok(())
-}
-
-fn legacy_queries(run: &mut Replay<'_>, phase: &str) -> Result {
-    let [xs, tois] = [[0., 4., 8., 12., 16.], [2.5, 2.5, 2.5, 2., 2.5]];
-    let rays = xs.map(|x| ray(Vec2::new(x, 3.), Vec2::NEG_Y, 4.));
-    let sample = run.sample(phase, 0, &rays, &[], &[])?;
-    for (index, (x, toi)) in xs.into_iter().zip(tois).enumerate() {
-        let hits = &sample.rays[index];
-        ensure(matches!(hits.as_slice(), [hit] if close(hit.toi, toi) && hit.point.distance(Vec2::new(x, 3. - toi)) <= EPS && hit.normal.distance(Vec2::Y) <= EPS),
-            || format!("{phase}: unexpected old-shape ray x={x}, TOI={toi}, actual {hits:?}"))?;
     }
     Ok(())
 }

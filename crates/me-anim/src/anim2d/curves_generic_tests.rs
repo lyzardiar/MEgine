@@ -357,7 +357,7 @@ fn all_24_generic_properties_round_trip_ron_and_mebin02_and_validate() {
 }
 
 #[test]
-fn mebin01_freeze_and_legacy_ron_without_key_curves_remain_compatible() {
+fn mebin02_encoding_rejects_legacy_mebin01_header() {
     let legacy_clip = AnimationClip2D {
         tracks: vec![Track2D::new(1, TrackKind2D::SpriteOpacity {
             interpolation: CurveInterpMode::Linear,
@@ -365,13 +365,14 @@ fn mebin01_freeze_and_legacy_ron_without_key_curves_remain_compatible() {
         })],
         ..Default::default()
     };
-    let bin_v1 = legacy_clip.encode_bin().unwrap();
-    assert!(bin_v1.starts_with(me_base::MEBIN_MAGIC));
-    let (decoded_v1, diags) = AnimationClip2D::from_bytes(&bin_v1).unwrap();
+    let bin = legacy_clip.encode_bin().unwrap();
+    assert!(bin.starts_with(b"MEBIN02\0"));
+    let (decoded, diags) = AnimationClip2D::from_bytes(&bin).unwrap();
     assert!(diags.is_empty());
-    assert_eq!(decoded_v1, legacy_clip);
+    assert_eq!(decoded, legacy_clip);
 
-    // Adding a key curve switches encoding to MEBIN02
+    assert!(AnimationClip2D::from_bytes(me_base::MEBIN_MAGIC).is_err());
+
     let mut curved_clip = legacy_clip.clone();
     assert!(curved_clip.tracks[0].set_key_curve(0, curve_with_mode(CurveInterpMode::Smooth)));
     let bin_v2 = curved_clip.encode_bin().unwrap();
@@ -380,7 +381,7 @@ fn mebin01_freeze_and_legacy_ron_without_key_curves_remain_compatible() {
     assert!(diags.is_empty());
     assert_eq!(decoded_v2, curved_clip);
 
-    // Legacy RON without key_curves decodes cleanly and omits key_curves on re-serialize
+    // RON without key_curves decodes cleanly and omits key_curves on re-serialize.
     let legacy_ron = "(version: 1, tracks: [(slot: 1, kind: SpriteOpacity(keys: [(tick: 0, value: 0.2), (tick: 60, value: 0.8)]))])";
     let (from_legacy_ron, diags) = AnimationClip2D::from_ron(legacy_ron).unwrap();
     assert!(diags.is_empty());

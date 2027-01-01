@@ -45,7 +45,7 @@ fn precompile_file(path: &Path, relative: &str) -> Result<(), WebBuildError> {
         return Ok(());
     };
     let bytes = fs::read(path).map_err(WebBuildError::io)?;
-    if bytes.starts_with(MEBIN_MAGIC) || matches!(kind, Kind::AnimController2D) && me_anim::controller::legacy::is_controller_binary(&bytes) {
+    if bytes.starts_with(MEBIN_MAGIC) || matches!(kind, Kind::AnimController2D) && me_anim::controller::binary::is_controller_binary(&bytes) {
         return Ok(());
     }
     let encoded = match kind {

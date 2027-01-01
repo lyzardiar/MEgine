@@ -529,7 +529,7 @@ fn read_entry(path: PathBuf, relative: &str, importer: ImporterKind) -> TileEntr
 fn read_sidecar_guid(path: &Path) -> Option<AssetGuid> {
     let text = std::fs::read_to_string(path).ok()?;
     let text = text.trim_start_matches('\u{feff}');
-    ron::from_str::<SidecarIdentity>(text).ok().map(|identity| identity.guid).or_else(|| crate::meta::extract_legacy_guid(text))
+    ron::from_str::<SidecarIdentity>(text).ok().map(|identity| identity.guid)
 }
 
 #[cfg(feature = "ron-format")]
@@ -545,7 +545,6 @@ fn read_entry(path: PathBuf, relative: &str, importer: ImporterKind) -> TileEntr
             Ok(meta) => meta,
             Err(error) => {
                 guid = ron::from_str::<SidecarIdentity>(text).ok().map(|identity| identity.guid);
-                if importer != ImporterKind::Tile && guid.is_none() { guid = crate::meta::extract_legacy_guid(text); }
                 return Err(invalid(format!("invalid {name} sidecar: {error}")));
             }
         };

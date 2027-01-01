@@ -148,23 +148,16 @@ fn rejects_typos_and_conflicting_modes_before_opening_a_project() {
 }
 
 #[test]
-fn upgrades_the_original_v97_archive_and_restores_it_byte_for_byte() {
+fn rejects_legacy_v97_archive_after_v114_cleanup() {
     let (_scratch, project) = fixture();
-    let original = include_bytes!("../../../me-scene-importer/tests/fixtures/mscene97-original.bin");
     let path = project.root.join(BIN);
-    fs::write(&path, original).unwrap();
-    let (expected, diagnostics) = load_scene_bin_bytes_with_diagnostics(&path, original).unwrap();
-    assert_eq!(diagnostics.source_schema_version, 97);
-    assert!(expected.entities[0].rig_3d.is_none());
-    let id = run(&project.root, &Options::default()).unwrap().unwrap();
-    assert_eq!(me_scene::load_scene_bin(&path).unwrap(), expected);
-    assert!(run(&project.root, &Options::default()).unwrap().is_none());
-    run(&project.root, &restore(&id)).unwrap();
-    assert_eq!(fs::read(path).unwrap(), original.as_slice());
+    fs::write(&path, b"MSCENE97").unwrap();
+    assert!(run(&project.root, &Options::default()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"MSCENE97");
 }
 
 #[test]
-fn reads_both_old_archives_preserves_current_bytes_and_round_trips_sidecars() {
+fn reads_current_scenes_preserves_bytes_and_round_trips_sidecars() {
     let (_scratch, project) = fixture();
     let root = &project.root;
     let old_meta = legacy(root);
@@ -178,7 +171,6 @@ fn reads_both_old_archives_preserves_current_bytes_and_round_trips_sidecars() {
     let binary = me_scene::load_scene_bin(&root.join(BIN)).unwrap();
     assert_eq!(text, binary);
     assert_eq!(text.schema_version, SCENE_SCHEMA_VERSION);
-    assert_eq!(text, me_scene_importer::load_scene_ron_bytes_with_diagnostics(&root.join(RON), OLD_RON).unwrap().0);
     let new_meta = fs::read_to_string(root.join(META)).unwrap();
     assert_eq!(new_meta.replace("schema_version:2", "schema_version:1").as_bytes(), old_meta);
     assert_eq!(AssetMeta::parse_bytes(new_meta.as_bytes()).unwrap().schema_version, 2);
@@ -225,13 +217,13 @@ fn restores_from_the_actual_written_prefix_and_tolerates_interrupted_restore() {
     let revision = files::digest(&fs::read(root.join(PROJECT_FILE)).unwrap());
     let paths = files::inventory(&project, true).unwrap();
     let (plan, _) = upgrade(root, &paths).unwrap();
-    assert_eq!(plan.len(), 3);
+    assert_eq!(plan.len(), 1);
     let id = backup::save(root, &revision, &plan).unwrap();
     run(root, &restore(&id)).unwrap();
-    backup::apply(root, &revision, &plan[..2]).unwrap();
+    backup::apply(root, &revision, &plan).unwrap();
     let (revert, skipped) = backup::restore(root, &revision, &id, &paths).unwrap();
-    assert_eq!((revert.len(), skipped), (2, 1));
-    backup::apply(root, &revision, &revert[..1]).unwrap();
+    assert_eq!((revert.len(), skipped), (1, 0));
+    backup::apply(root, &revision, &revert).unwrap();
     run(root, &restore(&id)).unwrap();
     assert_eq!(fs::read(root.join(BIN)).unwrap(), OLD_BIN);
     assert_eq!(fs::read(root.join(RON)).unwrap(), OLD_RON);
@@ -258,7 +250,7 @@ fn late_conflict_rolls_back_only_own_files_and_restore_rejects_external_edits() 
     assert!(run(root, &restore(&id)).unwrap_err().contains("modified since upgrade"));
     assert_eq!(fs::read(root.join(BIN)).unwrap(), saved);
     fs::write(root.join(META), upgraded).unwrap();
-    fs::write(root.join(backup::BASE).join(&id).join("2.original"), b"corrupt").unwrap();
+    fs::write(root.join(backup::BASE).join(&id).join("0.original"), b"corrupt").unwrap();
     assert!(run(root, &restore(&id)).unwrap_err().contains("checksum"));
     assert_eq!(fs::read(root.join(BIN)).unwrap(), saved);
 }
@@ -268,11 +260,8 @@ fn metadata_requires_the_same_source_and_scene_only_mode_preserves_legacy_sideca
     let (_scratch, project) = fixture();
     let root = &project.root;
     let original = legacy(root);
-    let id = run(root, &Options::default()).unwrap().unwrap();
+    assert!(run(root, &Options::default()).unwrap().is_none());
     assert_eq!(fs::read(root.join(META)).unwrap(), original);
-    fs::write(root.join(META), "changed identity").unwrap();
-    assert!(run(root, &restore(&id)).unwrap_err().contains("companion"));
-    fs::write(root.join(META), original).unwrap();
     let id = run(root, &all()).unwrap().unwrap();
     fs::write(root.join(RON), "external").unwrap();
     assert!(run(root, &restore(&id)).unwrap_err().contains("companion"));
@@ -316,7 +305,7 @@ fn replacement_of_an_open_file_rolls_back_the_written_prefix() {
     let (_scratch, project) = fixture();
     let root = &project.root;
     legacy(root);
-    let handle = fs::OpenOptions::new().read(true).share_mode(1).open(root.join(RON)).unwrap();
+    let handle = fs::OpenOptions::new().read(true).share_mode(1).open(root.join(META)).unwrap();
     assert!(run(root, &all()).unwrap_err().contains("Backup retained"));
     assert_eq!(fs::read(root.join(BIN)).unwrap(), OLD_BIN);
     drop(handle);

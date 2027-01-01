@@ -113,10 +113,6 @@ pub(crate) use spawn::spawn_prepared_records;
 pub(crate) use spawn::{prepare_spawn_records, resolve_record_bindings, spawn_record, spawn_record_with_id, spawn_records};
 pub use canvas_bindings::upgrade_legacy_button;
 pub use upgrade::{normalize_current_scene_with_diagnostics, scene_for_save};
-
-pub fn mark_legacy_prefab_schema(link: &mut crate::SerializedPrefabLink, schema: u32) {
-    crate::prefab_diff::legacy::mark(link, schema);
-}
 pub use binary::SCENE_BIN_MAGIC;
 pub use binary::decode_scene_bin;
 pub use binary::{BinaryPreviewNode, read_binary_scene_preview};

@@ -204,7 +204,6 @@ pub fn upgrade_prefab(mut prefab: PrefabAsset) -> Result<PrefabAsset, SceneForma
     let ids: HashSet<_> = prefab.entities.iter().map(|record| record.stable_id).collect();
     if ids.len() != prefab.entities.len() { return Err(invalid("duplicate source entity ID")); }
     crate::particle_references::validate_prefab_closure(&prefab.entities)?;
-    crate::prefab_diff::legacy::repair_nested_skins(&mut prefab.entities, prefab.schema_version);
     let groups = crate::sprite_parts_2d::references::prefab_roots(&prefab.entities)?;
     let order = crate::transaction::prefab_subtree_order(&prefab.entities, root);
     if order.len() != ids.len() { return Err(invalid("cyclic or disconnected source hierarchy")); }
@@ -218,9 +217,6 @@ pub fn upgrade_prefab(mut prefab: PrefabAsset) -> Result<PrefabAsset, SceneForma
         }
         if schema < 13 && let Some(button) = &mut record.ui_button {
             crate::format::upgrade_legacy_button(button);
-        }
-        if let Some(link) = &mut record.prefab_link {
-            crate::prefab_diff::legacy::mark(link, schema);
         }
         let transitional_inline_text = schema == 33
             && record.ui_text.as_ref().is_some_and(crate::UiText::has_inline_sprite_data);

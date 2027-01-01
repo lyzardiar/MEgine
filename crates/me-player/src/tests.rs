@@ -5,7 +5,6 @@ use me_physics::{PhysicsWorld2D, QueryFilter2D};
 use me_scene::SceneName;
 
 mod async_data;
-mod render_texture_v57;
 
 #[test]
 fn desktop_physics_layers_reject_invalid_config_before_script_session() {
@@ -23,24 +22,27 @@ fn desktop_physics_layers_reject_invalid_config_before_script_session() {
 }
 
 #[test]
-fn desktop_player_switches_original_v99_package_scenes_transactionally() {
+fn desktop_player_switches_v114_package_scenes_transactionally() {
     use me_asset::{AssetMeta, ImporterKind};
     use me_project::{Project, ProjectManifest, ProjectSceneEntry, StagingDir};
     use me_scene::scene_switch::{SceneChangeKind, begin, read_target, target_entities};
     use me_script::{SceneSwitchQueue, SceneSwitchTarget, ScriptSessionOptions};
     use std::fs;
 
-    const LEGACY: &[u8] = include_bytes!("../../me-scene-importer/src/format/legacy/fixtures/mscene99-before-nav-obstacle.bin");
     const START: &str = "assets/scenes/Start.mscene.bin";
     const NEXT: &str = "assets/scenes/Next.mscene.bin";
-    assert!(LEGACY.starts_with(b"MSCENE99"));
+    let mut world = me_ecs::World::new();
+    world.spawn((SceneName("CurrentRig".into()), LocalTransform::IDENTITY));
+    let scene_bytes = me_scene::format::encode_scene_bin(&me_scene::capture_scene_document(&mut world, "CurrentRig")).unwrap();
+    let legacy = scene_bytes.as_slice();
+    assert!(legacy.starts_with(me_scene::format::SCENE_BIN_MAGIC));
     let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
     fs::create_dir_all(&artifacts).unwrap();
     let stage = StagingDir::new(&artifacts).unwrap();
     let root = stage.path();
     fs::create_dir_all(root.join("assets/scenes")).unwrap();
     let scenes = [START, NEXT].into_iter().map(|path| {
-        fs::write(root.join(path), LEGACY).unwrap();
+        fs::write(root.join(path), legacy).unwrap();
         let meta = AssetMeta::for_path(path, ImporterKind::Scene);
         meta.write(&root.join(path)).unwrap();
         ProjectSceneEntry { guid: meta.guid, path: path.into(), enabled: true }
@@ -58,12 +60,12 @@ fn desktop_player_switches_original_v99_package_scenes_transactionally() {
     let expected = me_physics::PhysicsLayerMatrix { layers_2d: layers.layers_2d, layers_3d: layers.layers_3d };
     let project = Project::open(root).unwrap();
     let mut app = load_app(&project.root, Some(Path::new(START)), true).unwrap();
-    let main = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world).find(|(_, name)| name.0 == "LegacyRig").unwrap().0;
+    let main = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world).find(|(_, name)| name.0 == "CurrentRig").unwrap().0;
     let scripts = ScriptSessionOptions::player(&project.root, None).with_adapter(me_scene::SceneScriptHost);
     begin(&mut app.world, project.scene_list().unwrap().catalog, START, scripts, 0);
     begin_player_session(&mut app, &project.root, None).unwrap();
     assert_eq!(app.world.resource::<me_physics::PhysicsLayerMatrix>(), &expected);
-    assert_eq!(read_target(&project.root, Path::new(NEXT)).unwrap_err().code, "SceneCorruptOrUnsupported");
+    assert!(read_target(&project.root, Path::new(NEXT)).is_ok());
 
     let request = |world: &mut me_ecs::World, target| assert!(world.resource_mut::<SceneSwitchQueue>().request(target));
     let assert_unchanged = |world: &me_ecs::World, code| {
@@ -77,11 +79,11 @@ fn desktop_player_switches_original_v99_package_scenes_transactionally() {
     request(&mut app.world, SceneSwitchTarget::Index(1));
     assert_eq!(scene_switch::advance_with(&mut app.world, |_, _| panic!("missing scene reached preflight")), None);
     assert_unchanged(&app.world, "SceneFileMissing");
-    fs::write(root.join(NEXT), &LEGACY[..LEGACY.len() / 2]).unwrap();
+    fs::write(root.join(NEXT), &legacy[..legacy.len() / 2]).unwrap();
     request(&mut app.world, SceneSwitchTarget::AdditiveIndex(1));
     assert_eq!(scene_switch::advance_with(&mut app.world, |_, _| panic!("corrupt scene reached preflight")), None);
     assert_unchanged(&app.world, "SceneCorruptOrUnsupported");
-    fs::write(root.join(NEXT), LEGACY).unwrap();
+    fs::write(root.join(NEXT), legacy).unwrap();
     request(&mut app.world, SceneSwitchTarget::AdditiveIndex(1));
     assert_eq!(scene_switch::advance_with(&mut app.world, |_, _| Err("injected host preflight failure".into())), None);
     assert_unchanged(&app.world, "SceneCorruptOrUnsupported");

@@ -203,38 +203,8 @@ impl SpriteAssetIndex {
 
 fn read_authoring_sprite_meta(path: &Path, relative: &str) -> Result<AssetMeta, AssetError> {
     let bytes = std::fs::read(AssetMeta::sidecar_path(path))?;
-    if bytes.starts_with(me_base::MEBIN_MAGIC) { return AssetMeta::parse_bytes(&bytes); }
-    let text = String::from_utf8(bytes).map_err(|err| AssetError::InvalidMeta(err.to_string()))?;
-    let text = text.trim_start_matches('\u{feff}').trim();
-    #[cfg(feature = "ron-format")]
-    if let Ok(meta) = ron::from_str::<AssetMeta>(text) { return Ok(meta); }
-
-    // The runtime's legacy reader can recover a GUID from a malformed document.
-    // Explicit saves require a complete legacy document and a compatible importer.
-    #[derive(Deserialize)]
-    struct LegacySpriteMeta<'a> {
-        guid: &'a str,
-        importer: Option<&'a str>,
-    }
-    let invalid = || AssetError::InvalidSprite(format!("invalid Sprite sidecar: {relative}"));
-    let legacy = if let Ok(legacy) = serde_json::from_str::<LegacySpriteMeta<'_>>(text) {
-        legacy
-    } else {
-        let mut fields = BTreeMap::new();
-        for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
-            let (key, value) = line.split_once(':').ok_or_else(invalid)?;
-            let (key, value) = (key.trim(), value.trim().trim_matches('"'));
-            if !matches!(key, "schema" | "fileFormatVersion" | "guid" | "importer") || value.is_empty() || fields.insert(key, value).is_some() {
-                return Err(invalid());
-            }
-        }
-        LegacySpriteMeta { guid: fields.get("guid").copied().ok_or_else(invalid)?, importer: fields.get("importer").copied() }
-    };
-    let guid = legacy.guid.parse().map_err(|_| invalid())?;
-    if legacy.importer.is_some_and(|name| !name.eq_ignore_ascii_case("sprite")) {
-        return Err(AssetError::InvalidSprite(format!("{relative}: legacy sidecar importer is not Sprite")));
-    }
-    Ok(AssetMeta { guid, ..AssetMeta::for_path(relative, ImporterKind::Sprite) })
+    AssetMeta::parse_bytes(&bytes)
+        .map_err(|err| AssetError::InvalidSprite(format!("invalid Sprite sidecar: {relative}: {err}")))
 }
 
 pub(crate) fn normalize_asset_path(path: &str) -> Result<String, AssetError> {

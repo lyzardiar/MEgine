@@ -123,7 +123,14 @@ fn player_cli_keeps_v1_schema_and_captures_private_safe_screen_reader_evidence()
 
     for (name, private) in [("password-short", "SR_Z4"), ("password-long", "SR_PRIVATE_A17")] {
         let path = format!("assets/canvas-screen-reader/scenes/{name}.mscene.ron");
-        let scene = source.replacen("text: \"小雨\", character_limit: 8", &format!("text: \"{private}\", character_limit: 64, content_type: Password"), 1);
+        let mut parsed = me_scene::format::decode_scene_ron(&source).unwrap();
+        let field = parsed.entities.iter_mut()
+            .find_map(|record| record.ui_input_field.as_mut().filter(|f| f.text == "小雨" && f.character_limit == 8))
+            .expect("nickname input field");
+        field.text = private.into();
+        field.character_limit = 64;
+        field.content_type = me_scene::InputContentType::Password;
+        let scene = ron::ser::to_string_pretty(&parsed, ron::ser::PrettyConfig::default()).unwrap();
         assert_ne!(scene, source);
         fs::write(root.join(&path), scene).unwrap();
         let report = replay(&root, name, &path, PASSWORD, true);

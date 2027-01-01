@@ -16,7 +16,6 @@ mod nav_link;
 pub(crate) mod nav_obstacle;
 pub(crate) use nav_link::bits as nav_link_bits;
 mod image_alpha;
-pub(crate) mod legacy;
 mod text_style;
 pub(crate) mod merge;
 mod mesh_textures;
@@ -93,7 +92,7 @@ pub fn is_script_slot_identity_marker(key: &str) -> bool {
 
 /// Internal link state is saved with a missing source, but cannot be edited or applied.
 pub fn is_override_metadata(key: &str) -> bool {
-    is_script_slot_identity_marker(key) || legacy::version(key).is_some()
+    is_script_slot_identity_marker(key)
 }
 
 impl PrefabFieldId {

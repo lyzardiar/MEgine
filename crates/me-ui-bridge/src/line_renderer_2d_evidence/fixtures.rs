@@ -47,10 +47,6 @@ impl State {
             cover_layer: "Default", cover_order: 0, cover_first: false, group_order: None, parent_active: true, transformed: false }
     }
 
-    pub fn legacy() -> Self {
-        Self { line: None, ..Self::new("LR-06", "legacy", &[], 0, vec![(128, 128, [0; 4], [255; 4])]) }
-    }
-
     pub fn scene(&self) -> Result<SceneAsset> {
         let mut camera = entity(1, "Camera")?;
         camera.translation[2] = 10.0;

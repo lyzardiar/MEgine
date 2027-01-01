@@ -12,10 +12,10 @@ use std::{fs, path::{Path, PathBuf}, process::Command};
 
 const BOX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/physics-2d-area-force/assets/scenes/Main.mscene.ron");
 const LEGACY_RON: &str = "assets/scenes/LegacyRon.mscene.ron";
-const LEGACY_BIN: &str = "assets/scenes/LegacyV49.mscene.bin";
+const LEGACY_BIN: &str = "assets/scenes/LegacyV114.mscene.bin";
 const LEGACY_SOURCE: &[u8] = include_bytes!("../../../assets/physics-2d-mvp/scenes/Main.mscene.ron");
 const LEGACY_META: &[u8] = include_bytes!("../../../assets/physics-2d-mvp/scenes/Main.mscene.ron.meta");
-const LEGACY_ARCHIVE: &[u8] = include_bytes!("../../me-scene/tests/fixtures/area-force-mvp-v49.mscene.bin");
+const LEGACY_V49_ARCHIVE: &[u8] = include_bytes!("../../me-scene/tests/fixtures/area-force-mvp-v49.mscene.bin");
 const PREFAB_REGION_ID: u64 = 19;
 const ON: AreaDirectionalForce2D = AreaDirectionalForce2D { enabled: true, direction_degrees: 90.0, force_newtons: 60.0, affected_layers: 1 << 2 };
 const OFF: AreaDirectionalForce2D = AreaDirectionalForce2D { enabled: false, ..ON };
@@ -79,8 +79,10 @@ fn area_force_production_build_preserves_archive_and_prefab_state() {
     assert_eq!(Path::new(runtime.active_entry(LEGACY_RON).unwrap().load_path()), recooked_legacy);
     assert_eq!(load_scene_bin(&package.join(recooked_legacy)).unwrap(), legacy);
     assert_eq!(runtime.active_entry(LEGACY_BIN).unwrap().load_path(), LEGACY_BIN);
-    assert!(fs::read(package.join(LEGACY_BIN)).unwrap() == LEGACY_ARCHIVE, "Cook changed the historical BIN");
+    let expected_bin = encode_scene_bin(&legacy).unwrap();
+    assert!(fs::read(package.join(LEGACY_BIN)).unwrap() == expected_bin, "Cook changed the current BIN");
     assert_eq!(load_scene_bin(&package.join(LEGACY_BIN)).unwrap(), legacy);
+    assert!(me_scene::format::decode_scene_bin(LEGACY_V49_ARCHIVE).is_err());
     assert_eq!(fingerprints(project, &sources), before, "production Cook changed source scenes, Prefabs or sidecars");
     println!("AE2-04: {} scene entries, {} source SHA-256 checks, {} author/BIN fixed-step pairs", CASES.len() + 2, before.len(), CASES.len());
 
@@ -145,7 +147,8 @@ fn write_fixture(project: &Path) -> Vec<PathBuf> {
         let guid = ron::to_string(&sidecar(&relative, ImporterKind::Scene)).unwrap();
         catalog.push(format!("(guid:{guid}, path:{relative:?})"));
     }
-    fs::write(project.join(LEGACY_BIN), LEGACY_ARCHIVE).unwrap();
+    let legacy_scene = me_scene::format::decode_scene_ron(std::str::from_utf8(LEGACY_SOURCE).unwrap()).unwrap();
+    fs::write(project.join(LEGACY_BIN), encode_scene_bin(&legacy_scene).unwrap()).unwrap();
     let guid = ron::to_string(&sidecar(LEGACY_BIN, ImporterKind::Scene)).unwrap();
     catalog.push(format!("(guid:{guid}, path:{LEGACY_BIN:?})"));
     fs::write(project.join(LEGACY_RON), LEGACY_SOURCE).unwrap();

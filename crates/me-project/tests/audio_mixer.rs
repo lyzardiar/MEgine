@@ -41,7 +41,7 @@ fn fixed_ids_and_ron() {
     assert!(default.overrides.is_empty());
 
     let ron = ron::to_string(&mixer).unwrap();
-    let aliases = ron.replace("schema_version:8,", "").replace("default_snapshot:", "startup_snapshot:").replace("output:", "parent:");
+    let aliases = ron.replace("default_snapshot:", "startup_snapshot:").replace("output:", "parent:");
     let aliases = aliases.replace(",volume:1.0,muted:false", "").replace("scene_load_policy:ResetToStartupSnapshot,", "");
     assert_eq!(AudioMixerAsset::from_ron(&aliases).unwrap(), mixer);
 
@@ -96,90 +96,20 @@ fn group(id: MixerGroupId, name: &str, parent: MixerGroupId) -> MixerGroupDef {
 }
 
 #[test]
-fn mixer_legacy_read_is_lossless_until_explicit_current_save() {
+fn mixer_rejects_legacy_schema_versions() {
     let stage = StagingDir::new(&std::env::temp_dir()).unwrap();
     let project = stage.path();
     let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut authored = AudioMixerAsset::builtin_default();
-    assert_eq!(authored.schema_version, 8);
-    authored.groups[1].volume = 0.5;
+    let authored = AudioMixerAsset::builtin_default();
+    assert_eq!(authored.schema_version, AUDIO_MIXER_SCHEMA_VERSION);
     let current = ron::to_string(&authored).unwrap();
-    let v1 = current.replacen("schema_version:8,", "schema_version:1,", 1);
-    let implicit_v1 = current.replacen("schema_version:8,", "", 1);
-    for legacy in [&v1, &implicit_v1] {
-        let exact = format!("\u{feff}// Keep legacy text\r\n{legacy}\r\n");
-        fs::write(&path, &exact).unwrap();
-        let AudioMixerLoadState::Ready(loaded) = AudioMixerAsset::load_state(project) else { panic!("legacy mixer did not load"); };
-        assert_eq!(loaded, authored);
-        assert!(loaded.groups.iter().all(|group| group.reverb.is_none()));
-        assert_eq!(read_mixer_ron(project).unwrap().as_deref(), Some(exact.as_str()));
-        assert_eq!(fs::read(&path).unwrap(), exact.as_bytes());
-        loaded.save(project).unwrap();
-        let saved = fs::read_to_string(&path).unwrap();
-        assert!(saved.contains("schema_version: 8"));
-        assert!(!saved.contains("reverb:"));
-        assert!(!saved.contains("low_pass:"));
-        assert_eq!(AudioMixerAsset::from_ron(&saved).unwrap(), loaded);
-
-        for insert in ["None", "Some((bypass:false,wet:0.25,decay_seconds:1.2))"] {
-            let forbidden = legacy.replacen("name:\"Music\",", &format!("name:\"Music\",reverb:{insert},"), 1);
-            fs::write(&path, &forbidden).unwrap();
-            assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::BlockedCorruptFile(_)));
-            assert!(read_mixer_ron(project).unwrap_err().message.contains("reverb requires"));
-            assert!(loaded.save(project).is_err());
-            assert_eq!(fs::read(&path).unwrap(), forbidden.as_bytes());
-        }
-    }
-
-    authored.groups[1].reverb = Some(MixerReverbDef { bypass: true, wet: 0.75, decay_seconds: 2.5 });
-    let v2 = ron::to_string(&authored).unwrap().replace("schema_version:8,", "schema_version:2,");
-    let exact = format!("\u{feff}// Keep v2 reverb text\r\n{v2}\r\n");
-    fs::write(&path, &exact).unwrap();
-    assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::Ready(loaded) if loaded == authored));
-    assert_eq!(read_mixer_ron(project).unwrap().as_deref(), Some(exact.as_str()));
-    assert_eq!(fs::read(&path).unwrap(), exact.as_bytes());
-    authored.save(project).unwrap();
-    let saved = fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("schema_version: 8"));
-    assert!(!saved.contains("low_pass:"));
-    assert_eq!(AudioMixerAsset::from_ron(&saved).unwrap(), authored);
-
-    for legacy in [&implicit_v1, &v1, &v2] {
-        for insert in ["None", "Some((cutoff_hz:5000.0,bypass:false))"] {
-            let forbidden = legacy.replacen("name:\"Music\",", &format!("name:\"Music\",low_pass:{insert},"), 1);
-            fs::write(&path, &forbidden).unwrap();
-            assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::BlockedCorruptFile(_)));
-            assert!(read_mixer_ron(project).unwrap_err().message.contains("low_pass requires audio mixer schema version 3"));
-            assert!(authored.save(project).unwrap_err().message.contains("low_pass requires audio mixer schema version 3"));
-            assert_eq!(fs::read(&path).unwrap(), forbidden.as_bytes());
-        }
-    }
-
-    authored.groups[1].low_pass = Some(MixerLowPassDef { cutoff_hz: 1234.5, bypass: true });
-    let v3 = ron::to_string(&authored).unwrap().replacen("schema_version:8,", "schema_version:3,", 1);
-    let exact = format!("\u{feff}// Keep v3 insert text\r\n{v3}\r\n");
-    fs::write(&path, &exact).unwrap();
-    let AudioMixerLoadState::Ready(loaded) = AudioMixerAsset::load_state(project) else { panic!("v3 mixer did not load"); };
-    assert_eq!(loaded, authored);
-    assert_eq!(read_mixer_ron(project).unwrap().as_deref(), Some(exact.as_str()));
-    assert_eq!(fs::read(&path).unwrap(), exact.as_bytes());
-    loaded.save(project).unwrap();
-    let saved = fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("schema_version: 8") && !saved.contains("echo:"));
-    assert_eq!(AudioMixerAsset::from_ron(&saved).unwrap(), authored);
-
-    for legacy in [&implicit_v1, &v1, &v2, &v3] {
-        for insert in ["None", "Some((delay_ms:250.0,feedback:0.35,wet:0.25,bypass:false))"] {
-            let forbidden = legacy.replacen("name:\"Music\",", &format!("name:\"Music\",echo:{insert},"), 1);
-            fs::write(&path, &forbidden).unwrap();
-            assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::BlockedCorruptFile(_)));
-            let error = read_mixer_ron(project).unwrap_err();
-            assert_eq!(error.code, "InvalidAudioMixerRon");
-            assert!(error.message.contains("echo requires audio mixer schema version 4"));
-            assert!(authored.save(project).unwrap_err().message.contains("echo requires audio mixer schema version 4"));
-            assert_eq!(fs::read(&path).unwrap(), forbidden.as_bytes());
-        }
+    for version in ["", "schema_version:1,", "schema_version:2,", "schema_version:3,", "schema_version:4,", "schema_version:5,", "schema_version:6,", "schema_version:7,"] {
+        let legacy = current.replacen("schema_version:8,", version, 1);
+        fs::write(&path, &legacy).unwrap();
+        assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::BlockedCorruptFile(_)));
+        assert_eq!(read_mixer_ron(project).unwrap_err().code, "UnsupportedAudioMixerSchema", "{version}");
+        assert_eq!(AudioMixerAsset::from_ron(&legacy).unwrap_err().code, "UnsupportedAudioMixerSchema", "{version}");
     }
 }
 
@@ -256,29 +186,11 @@ fn cmp05_compressor_archive_versions_and_validation() {
     assert!(matches!(AudioMixerAsset::load_state(root), AudioMixerLoadState::Legacy));
     assert!(!path.exists());
     let mut asset = AudioMixerAsset::builtin_default();
-    let empty = ron::to_string(&asset).unwrap();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    for version in ["", "schema_version:1,", "schema_version:2,", "schema_version:3,", "schema_version:4,", "schema_version:5,", "schema_version:6,", "schema_version:7,", "schema_version:8,"] {
-        let source = empty.replacen("schema_version:8,", version, 1);
-        fs::write(&path, &source).unwrap();
-        let AudioMixerLoadState::Ready(loaded) = AudioMixerAsset::load_state(root) else { panic!("failed to load {version}"); };
-        assert_eq!(loaded, asset);
-        assert_eq!(fs::read_to_string(&path).unwrap(), source);
-    }
     let parameters = MixerCompressorDef { threshold_db: -18.25, ratio: 2.75, attack_ms: 10.25, release_ms: 123.5, bypass: true };
     asset.groups[1].low_pass = Some(MixerLowPassDef::default());
     asset.groups[1].reverb = Some(MixerReverbDef::default());
-    let v3 = ron::to_string(&asset).unwrap().replacen("schema_version:8,", "schema_version:3,", 1);
-    fs::write(&path, &v3).unwrap();
-    let AudioMixerLoadState::Ready(legacy) = AudioMixerAsset::load_state(root) else { panic!("failed to load v3"); };
-    assert_eq!(legacy, asset);
-    assert_eq!(fs::read_to_string(&path).unwrap(), v3);
     asset.groups[1].echo = Some(MixerEchoDef { delay_ms: 123.5, feedback: 0.625, wet: 0.375, bypass: true });
-    let v4 = ron::to_string(&asset).unwrap().replacen("schema_version:8,", "schema_version:4,", 1);
-    fs::write(&path, &v4).unwrap();
-    let AudioMixerLoadState::Ready(legacy) = AudioMixerAsset::load_state(root) else { panic!("failed to load v4"); };
-    assert_eq!(legacy, asset);
-    assert_eq!(fs::read_to_string(&path).unwrap(), v4);
     asset.groups[1].compressor = Some(parameters);
     asset.save(root).unwrap();
     let AudioMixerLoadState::Ready(reopened) = AudioMixerAsset::load_state(root) else { panic!("failed to reopen current mixer"); };
@@ -287,16 +199,6 @@ fn cmp05_compressor_archive_versions_and_validation() {
     assert!(good.contains("schema_version: 8"));
     assert_eq!(good.matches("echo:").count(), 1);
     assert_eq!(good.matches("compressor:").count(), 1);
-
-    let value = ron::to_string(&Some(parameters)).unwrap();
-    for version in ["", "schema_version:1,", "schema_version:2,", "schema_version:3,", "schema_version:4,"] {
-        for seen in ["None", &value] {
-            let legacy = empty.replacen("schema_version:8,", version, 1)
-                .replacen("name:\"Music\",", &format!("name:\"Music\",compressor:{seen},"), 1);
-            fs::write(&path, legacy).unwrap();
-            assert!(read_mixer_ron(root).unwrap_err().message.contains("compressor requires"));
-        }
-    }
     for (index, compressor, code) in [
         (0, parameters, "InvalidMixerMasterCompressor"),
         (1, MixerCompressorDef { ratio: f32::NAN, ..parameters }, "InvalidMixerCompressor"),
@@ -332,8 +234,6 @@ fn mixer_v4_echo_round_trip_and_shared_validation() {
     asset.save(project).unwrap();
     let saved = fs::read_to_string(&path).unwrap();
     assert!(saved.contains("schema_version: 8"));
-    let v4 = saved.replacen("schema_version: 8", "schema_version: 4", 1);
-    assert_eq!(AudioMixerAsset::from_ron(&v4).unwrap(), asset);
     assert_eq!(saved.matches("echo:").count(), 3);
     assert_eq!(AudioMixerAsset::from_ron(&saved).unwrap(), asset);
     assert!(matches!(AudioMixerAsset::load_state(project), AudioMixerLoadState::Ready(loaded) if loaded == asset));
@@ -511,14 +411,9 @@ fn disk_round_trip_and_protection(project: &Path) {
 
 #[test]
 fn processing_schema_round_trip_and_graph_validation() {
-    let mut legacy = AudioMixerAsset::builtin_default();
-    legacy.groups[1].low_pass = Some(MixerLowPassDef::default());
-    legacy.groups[2].compressor = Some(MixerCompressorDef::default());
-    let legacy_ron = ron::to_string(&legacy).unwrap().replacen("schema_version:8,", "schema_version:5,", 1);
-    assert!(!legacy_ron.contains("processing"));
-    assert_eq!(AudioMixerAsset::from_ron(&legacy_ron).unwrap(), legacy);
-
-    let mut asset = legacy;
+    let mut asset = AudioMixerAsset::builtin_default();
+    asset.groups[1].low_pass = Some(MixerLowPassDef::default());
+    asset.groups[2].compressor = Some(MixerCompressorDef::default());
     let duck = MixerDuckingDef::new(MixerGroupId::MUSIC);
     let mut eq = MixerEqDef::default();
     eq.bands[0].gain_db = 5.5;
@@ -532,7 +427,7 @@ fn processing_schema_round_trip_and_graph_validation() {
     assert_eq!(AudioMixerAsset::from_ron(&saved).unwrap(), asset);
 
     let wrong_version = saved.replacen("schema_version: 8", "schema_version: 5", 1);
-    assert!(AudioMixerAsset::from_ron(&wrong_version).unwrap_err().message.contains("processing requires audio mixer schema version 6"));
+    assert_eq!(AudioMixerAsset::from_ron(&wrong_version).unwrap_err().code, "UnsupportedAudioMixerSchema");
     for source in [MixerGroupId::MASTER, MixerGroupId::SFX, MixerGroupId::default()] {
         asset.groups[2].processing.ducking = Some(MixerDuckingDef { source, ..duck });
         assert_eq!(asset.save(stage.path()).unwrap_err().code, "InvalidMixerDuckingSource");
@@ -547,25 +442,21 @@ fn processing_schema_round_trip_and_graph_validation() {
 }
 
 #[test]
-fn mixer_insert_order_ron_preserves_legacy_and_rejects_invalid_chains() {
+fn mixer_insert_order_ron_round_trips_and_rejects_invalid_chains() {
     use MixerInsert::*;
     let mut asset = AudioMixerAsset::builtin_default();
     let group = &mut asset.groups[1];
     group.processing.high_pass = Some(MixerFilterDef::default());
     group.echo = Some(MixerEchoDef { bypass: true, ..Default::default() });
     group.compressor = Some(MixerCompressorDef::default());
-    let old = ron::to_string(&asset).unwrap().replacen("schema_version:8,", "schema_version:6,", 1);
-    assert!(!old.contains("insert_order"));
-    let legacy = AudioMixerAsset::from_ron(&old).unwrap();
-    assert_eq!(legacy, asset);
-    assert_eq!(legacy.groups[1].ordered_inserts(), [HighPass, Echo, Compressor]);
+    assert_eq!(asset.groups[1].ordered_inserts(), [HighPass, Echo, Compressor]);
 
     let stage = StagingDir::new(&std::env::temp_dir()).unwrap();
     asset.groups[1].insert_order = Some(vec![Compressor, Echo, HighPass]);
     asset.save(stage.path()).unwrap();
     let archived = fs::read_to_string(stage.path().join(PROJECT_AUDIO_MIXER_REL_PATH)).unwrap();
     assert_eq!(AudioMixerAsset::from_ron(&archived).unwrap(), asset);
-    assert!(AudioMixerAsset::from_ron(&archived.replacen("schema_version: 8", "schema_version: 6", 1)).unwrap_err().message.contains("insert_order requires"));
+    assert_eq!(AudioMixerAsset::from_ron(&archived.replacen("schema_version: 8", "schema_version: 6", 1)).unwrap_err().code, "UnsupportedAudioMixerSchema");
 
     for order in [vec![], vec![HighPass, Echo], vec![HighPass, Echo, Echo], vec![HighPass, Echo, Reverb], vec![HighPass, Echo, Compressor, Eq]] {
         asset.groups[1].insert_order = Some(order);
@@ -578,12 +469,6 @@ fn mixer_insert_order_ron_preserves_legacy_and_rejects_invalid_chains() {
 #[test]
 fn mixer_sends_schema_v8_round_trip_and_cycle_validation() {
     let mut asset = AudioMixerAsset::builtin_default();
-    let v7 = ron::to_string(&asset).unwrap().replacen("schema_version:8,", "schema_version:7,", 1);
-    assert!(!v7.contains("sends"));
-    let legacy = AudioMixerAsset::from_ron(&v7).unwrap();
-    assert_eq!(legacy, asset);
-    assert!(legacy.groups.iter().all(|g| g.sends.is_empty()));
-
     let reverb_bus = custom_id(50);
     let delay_bus = custom_id(51);
     let sfx_child = custom_id(52);
@@ -600,11 +485,8 @@ fn mixer_sends_schema_v8_round_trip_and_cycle_validation() {
     assert!(saved.contains("schema_version: 8") && saved.contains("sends:"));
     assert_eq!(AudioMixerAsset::from_ron(&saved).unwrap(), asset);
 
-    // Reject v7 or earlier assets carrying sends (even empty vec).
     let v7_with_sends = saved.replacen("schema_version: 8", "schema_version: 7", 1);
-    assert!(AudioMixerAsset::from_ron(&v7_with_sends).unwrap_err().message.contains("sends requires audio mixer schema version 8"));
-    let v7_empty_sends = v7.replacen("name:\"Music\",", "name:\"Music\",sends:[],", 1);
-    assert!(AudioMixerAsset::from_ron(&v7_empty_sends).unwrap_err().message.contains("sends requires audio mixer schema version 8"));
+    assert_eq!(AudioMixerAsset::from_ron(&v7_with_sends).unwrap_err().code, "UnsupportedAudioMixerSchema");
 
     // Master cannot have sends.
     let mut bad = asset.clone();

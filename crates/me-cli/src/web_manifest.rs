@@ -444,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_mscene96_sources_are_recooked_for_desktop_web_and_android() {
+    fn legacy_mscene96_sources_are_rejected_for_desktop_web_and_android() {
         let work = StagingDir::new(&std::env::temp_dir()).unwrap();
         let project = work.path().join("project");
         let relative = "assets/scenes/Camera.mscene.bin";
@@ -452,18 +452,9 @@ mod tests {
         let original = include_bytes!("../../me-scene/tests/fixtures/legacy-v96.bin");
         write(&project, relative, original);
         let project = project.canonicalize().unwrap();
-        let desktop = work.path().join("desktop");
-        crate::package_scenes::PackageScenes::read(&project, true).unwrap().archive(&project, &desktop).unwrap();
-        let web = work.path().join("web");
-        ScenePlan::read_from(&project, &project, None, false).unwrap().archive(&project, &web, Profile::Release).unwrap();
-        let android = work.path().join("android");
-        ScenePlan::read_from(&project, &project, None, true).unwrap().archive_android(&project, &android, BTreeMap::new()).unwrap();
-        let bundle = bundle_path(Path::new(relative));
-        for output in [desktop.join(relative), web.join(&bundle), android.join(&bundle)] {
-            let bytes = fs::read(output).unwrap();
-            assert!(bytes.starts_with(me_scene::format::SCENE_BIN_MAGIC));
-            assert_eq!(me_scene::format::decode_scene_bin(&bytes).unwrap().name, "NewScene2D");
-        }
+        assert!(crate::package_scenes::PackageScenes::read(&project, true).is_err());
+        assert!(ScenePlan::read_from(&project, &project, None, false).is_err());
+        assert!(ScenePlan::read_from(&project, &project, None, true).is_err());
         assert_eq!(fs::read(project.join(relative)).unwrap(), original.as_slice());
     }
 
