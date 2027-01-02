@@ -2,11 +2,16 @@ use me_base::Vec3;
 
 use crate::{ParticleShape, ParticleSystem2D};
 
+#[inline]
+pub(crate) fn pcg_hash(x: u32) -> u32 {
+    let s = x.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+    let w = ((s >> ((s >> 28) + 4)) ^ s).wrapping_mul(277_803_737);
+    (w >> 22) ^ w
+}
+
 pub(crate) fn sample_unit(seed: u32, ordinal: u64, slot: u32) -> f64 {
     let x = seed ^ (ordinal as u32).wrapping_mul(0x9E3779B9) ^ ((ordinal >> 32) as u32).wrapping_mul(0x85EBCA6B) ^ (slot + 1).wrapping_mul(0xC2B2AE35);
-    let s = x.wrapping_mul(747796405).wrapping_add(2891336453);
-    let w = ((s >> ((s >> 28) + 4)) ^ s).wrapping_mul(277803737);
-    f64::from(((w >> 22) ^ w) >> 8) * (1.0 / 16777216.0)
+    f64::from(pcg_hash(x) >> 8) * (1.0 / 16777216.0)
 }
 
 pub(crate) fn sample_range([min, max]: [impl Into<f64>; 2], seed: u32, ordinal: u64, slot: u32) -> f64 {

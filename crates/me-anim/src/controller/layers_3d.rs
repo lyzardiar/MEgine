@@ -50,22 +50,74 @@ impl AnimatorMask3D {
         Ok(())
     }
 
+    pub(crate) fn fingerprint(&self) -> (u64, u64) {
+        use std::hash::Hasher;
+        let mut h1 = std::collections::hash_map::DefaultHasher::new();
+        let mut h2 = 0xcbf2_9ce4_8422_2325_u64;
+        let mut mix = |bytes: &[u8]| {
+            h1.write(bytes);
+            for &b in bytes {
+                h2 ^= u64::from(b);
+                h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        mix(&[u8::from(self.inverted)]);
+        mix(&(self.roots.len() as u64).to_le_bytes());
+        for root in &self.roots {
+            mix(&(root.len() as u64).to_le_bytes());
+            mix(root.as_bytes());
+        }
+        (h1.finish(), h2)
+    }
+
+    pub(crate) fn skeleton_fingerprint(skeleton: &Skeleton) -> (u64, u64) {
+        use std::hash::Hasher;
+        let mut h1 = std::collections::hash_map::DefaultHasher::new();
+        let mut h2 = 0xcbf2_9ce4_8422_2325_u64;
+        let mut mix = |bytes: &[u8]| {
+            h1.write(bytes);
+            for &b in bytes {
+                h2 ^= u64::from(b);
+                h2 = h2.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        mix(&(skeleton.joints.len() as u64).to_le_bytes());
+        for joint in &skeleton.joints {
+            match joint.parent {
+                None => mix(&[0]),
+                Some(p) => { mix(&[1]); mix(&(p as u64).to_le_bytes()); }
+            }
+            mix(&(joint.name.len() as u64).to_le_bytes());
+            mix(joint.name.as_bytes());
+        }
+        (h1.finish(), h2)
+    }
+
     /// Resolve this mask into per-joint weights in skeleton order, reusing `weights`.
     pub fn resolve_into(&self, skeleton: &Skeleton, weights: &mut Vec<f32>) {
         let count = skeleton.joints.len();
         weights.clear();
         weights.resize(count, 0.0);
         if !self.roots.is_empty() {
-            let mut paths = Vec::with_capacity(count);
-            for (index, joint) in skeleton.joints.iter().enumerate() {
-                let path = match joint.parent.filter(|&parent| parent < index) {
-                    Some(parent) => format!("{}/{}", paths[parent], joint.name),
-                    None => joint.name.clone(),
-                };
-                if self.roots.iter().any(|entry| if entry.contains('/') { entry == &path } else { entry == &joint.name }) {
-                    weights[index] = 1.0;
+            let needs_paths = self.roots.iter().any(|entry| entry.contains('/'));
+            if needs_paths {
+                let mut paths = Vec::with_capacity(count);
+                for (index, joint) in skeleton.joints.iter().enumerate() {
+                    let path = match joint.parent.filter(|&parent| parent < index) {
+                        Some(parent) => format!("{}/{}", paths[parent], joint.name),
+                        None => joint.name.clone(),
+                    };
+                    if self.roots.iter().any(|entry| if entry.contains('/') { entry == &path } else { entry == &joint.name }) {
+                        weights[index] = 1.0;
+                    }
+                    paths.push(path);
                 }
-                paths.push(path);
+            } else {
+                for (index, joint) in skeleton.joints.iter().enumerate() {
+                    if self.roots.iter().any(|entry| entry == &joint.name) {
+                        weights[index] = 1.0;
+                    }
+                }
             }
             for (index, joint) in skeleton.joints.iter().enumerate() {
                 if let Some(parent) = joint.parent.filter(|&parent| parent < index) && weights[parent] == 1.0 {

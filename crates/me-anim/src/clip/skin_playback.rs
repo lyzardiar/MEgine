@@ -134,6 +134,7 @@ impl AnimatorStateMachine {
     pub fn seek(&mut self, time: f32) {
         self.fade = None;
         self.skin.head_pending = false;
+        self.has_sampled = false;
         let duration = f64::from(self.effective_duration());
         self.set_skin_time(finite(time).clamp(0.0, duration));
     }
@@ -164,7 +165,7 @@ impl AnimatorStateMachine {
         self.current_state.clear();
         self.current_state.push_str(motion);
         self.skin.state_speed = speed;
-        self.skin.controller_state = Some(controller.current_state.clone());
+        self.skin.controller_state.get_or_insert_with(String::new).clone_from(&controller.current_state);
         self.seek(initial_time);
         self.skin.head_pending = true;
         controller.active_transition = None;
@@ -294,7 +295,7 @@ impl AnimatorStateMachine {
         // Clocks have advanced for this step. Capture the base before replacing the nominal root-motion source.
         let pose = if fading && self.fade.is_some() {
             let published = std::mem::take(&mut self.sampled_poses);
-            self.sample_poses(skeleton.joints.len(), skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks);
+            self.sample_poses(skeleton.joints.len(), skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks_with_hints);
             Some(FadePose::Frozen(std::mem::replace(&mut self.sampled_poses, published)))
         } else { None };
         controller.current_state.clear();
@@ -303,8 +304,12 @@ impl AnimatorStateMachine {
         let from_state = std::mem::replace(&mut self.current_state, motion.to_owned());
         let from = FadeMotion { state: from_state, blend: self.skin.blend.take(), clock: self.skin.clock };
         self.fade = fading.then_some(ActiveCrossFade { from, pose, from_speed: self.skin.state_speed, elapsed: 0.0, duration });
+        if fading {
+            std::mem::swap(&mut self.track_hints, &mut self.fade_track_hints);
+            std::mem::swap(&mut self.morph_hints, &mut self.fade_morph_hints);
+        }
         self.refresh_blend(controller, self.skin.controller_state_idx);
-        self.skin.controller_state = Some(controller.current_state.clone());
+        self.skin.controller_state.get_or_insert_with(String::new).clone_from(&controller.current_state);
         self.skin.state_speed = speed;
         let (clip_duration, _) = self.motion_timing(motion, fallback_duration, looping);
         self.set_skin_time(if finite(self.speed) * finite(speed) < 0.0 { clip_duration } else { 0.0 });
@@ -331,7 +336,7 @@ impl AnimatorStateMachine {
         mut events: Option<&mut StepEvents<'_>>,
         defer_triggers: Option<&mut Vec<usize>>,
     ) -> (bool, RootMotionDelta) {
-        self.resolve_deferred_fade(skeleton.joints.len(), skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks);
+        self.resolve_deferred_fade(skeleton.joints.len(), skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks_with_hints);
         let advancing = self.skin.playing && finite(self.speed) != 0.0 && dt.is_finite() && dt > 0.0;
         let Some(controller) = controller.filter(|controller| controller.incompatible_3d_extension().is_none()) else {
             let unbound = self.skin.controller_state.take().is_some();

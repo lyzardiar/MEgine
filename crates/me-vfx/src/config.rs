@@ -439,13 +439,31 @@ pub fn sample_color_gradient(keys: &[ParticleColorKey], t: f32) -> [f32; 4] {
 }
 
 fn sample<K, V>(keys: &[K], t: f32, empty: V, pair: impl Fn(&K) -> (f32, V), interpolate: impl Fn(V, V, f32) -> V) -> V {
-    let Some(first) = keys.first() else { return empty; };
-    let upper = keys.partition_point(|key| pair(key).0 <= t);
-    if upper == 0 { return pair(first).1; }
-    let (start, a) = pair(&keys[upper - 1]);
-    let Some(next) = keys.get(upper) else { return a; };
-    let (end, b) = pair(next);
-    interpolate(a, b, (t - start) / (end - start))
+    match keys {
+        [] => empty,
+        [only] => pair(only).1,
+        [k0, k1] => {
+            let (start, a) = pair(k0);
+            if t.is_nan() || t <= start { return a; }
+            let (end, b) = pair(k1);
+            if t >= end { return b; }
+            let span = end - start;
+            if !span.is_finite() || span <= 1e-6 { return a; }
+            interpolate(a, b, (t - start) / span)
+        }
+        _ => {
+            let first = &keys[0];
+            if t.is_nan() { return pair(first).1; }
+            let upper = keys.partition_point(|key| pair(key).0 <= t);
+            if upper == 0 { return pair(first).1; }
+            let (start, a) = pair(&keys[upper - 1]);
+            let Some(next) = keys.get(upper) else { return a; };
+            let (end, b) = pair(next);
+            let span = end - start;
+            if !span.is_finite() || span <= 1e-6 { return a; }
+            interpolate(a, b, (t - start) / span)
+        }
+    }
 }
 
 #[cfg(test)]

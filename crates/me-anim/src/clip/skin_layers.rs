@@ -1,8 +1,9 @@
 //! Runtime state machines, pose blending, and event emission for additional 3D Animator layers.
 
 use super::{
-    ActiveCrossFade, AnimationClip, AnimationLayers3D, AnimatorStateMachine, DeferredFadePose, FadeMotion, FadePose,
-    RootMotion3D, RootMotionDelta, blend_frozen_poses,
+    ActiveCrossFade, AnimationClip, AnimationLayers3D, AnimatorStateMachine, FadeMotion, FadePose,
+    RootMotion3D, RootMotionDelta, blend_frozen_poses, clear_completed_fade_slot, defer_interrupted_fade_pose,
+    fade_weight, resolve_deferred_fade_slot,
     skin_blend::SkinBlend,
     skin_events::{SkinAnimationEvents3D, StepEvents},
     skin_playback::{ClipClock, clip_duration, finite},
@@ -31,6 +32,10 @@ pub(crate) struct AnimatorLayerRuntime3D {
     weight_override: Option<f32>,
     active_transition: Option<(usize, f32)>,
     ssm_cache: Option<crate::controller::ResolvedGraphCache3D>,
+    mask_cache_key: Option<((u64, u64), (u64, u64))>,
+    mask_weights: Vec<f32>,
+    track_hints: Vec<usize>,
+    fade_track_hints: Vec<usize>,
 }
 
 impl AnimatorLayerRuntime3D {
@@ -109,23 +114,11 @@ impl AnimatorLayerRuntime3D {
     }
 
     fn clear_completed_fade(&mut self) {
-        if self.fade.as_ref().is_some_and(|fade| (fade.elapsed / f64::from(fade.duration)) as f32 >= 1.0) {
-            self.fade = None;
-        }
+        clear_completed_fade_slot(&mut self.fade);
     }
 
     fn defer_interrupted_pose(&mut self) -> Option<FadePose> {
-        self.clear_completed_fade();
-        let fade = self.fade.take()?;
-        let weight = (fade.elapsed / f64::from(fade.duration)).clamp(0.0, 1.0) as f32;
-        if weight == 0.0 && fade.pose.is_some() { return fade.pose; }
-        let frozen_from = match fade.pose {
-            Some(FadePose::Frozen(poses)) => Some(poses),
-            Some(deferred @ FadePose::Deferred(_)) => return Some(deferred),
-            None => None,
-        };
-        let to = FadeMotion { state: self.current_clip.clone(), blend: self.blend.clone(), clock: self.clock };
-        Some(FadePose::Deferred(Box::new(DeferredFadePose { from: fade.from, to, frozen_from, weight })))
+        defer_interrupted_fade_pose(&mut self.fade, &self.current_clip, &self.blend, self.clock)
     }
 
     fn transition_to(&mut self, clips: &HashMap<String, AnimationClip>, parameters: &[AnimatorParam], layer: &AnimatorLayer3D, index: usize, target_name: &str, duration: f32, global_speed: f32) {
@@ -139,6 +132,9 @@ impl AnimatorLayerRuntime3D {
         let from_clip = std::mem::replace(&mut self.current_clip, motion.to_owned());
         let from = FadeMotion { state: from_clip, blend: self.blend.take(), clock: self.clock };
         self.fade = fading.then_some(ActiveCrossFade { from, pose, from_speed: self.state_speed, elapsed: 0.0, duration });
+        if fading {
+            std::mem::swap(&mut self.track_hints, &mut self.fade_track_hints);
+        }
         self.refresh_blend(clips, parameters, layer);
         self.state_speed = speed;
         let (clip_duration, _) = self.motion_timing(clips, fallback_duration, fallback_looping);
@@ -246,18 +242,16 @@ impl AnimatorLayerRuntime3D {
     }
 
     fn resolve_deferred_fade(&mut self, clips: &HashMap<String, AnimationClip>, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, fade_scratch: &mut Vec<JointPose>, blend_scratch: &mut Vec<JointPose>) {
-        let Some(fade) = &mut self.fade else { return; };
-        let Some(FadePose::Deferred(pending)) = &fade.pose else { return; };
-        let mut poses = Vec::new();
-        pending.to.sample(clips, &mut poses, joint_count, rest.clone(), AnimationClip::sample_tracks, blend_scratch);
-        let from = if let Some(frozen) = &pending.frozen_from {
-            frozen
-        } else {
-            pending.from.sample(clips, fade_scratch, joint_count, rest.clone(), AnimationClip::sample_tracks, blend_scratch);
-            fade_scratch
-        };
-        blend_frozen_poses(&mut poses, from, rest, pending.weight);
-        fade.pose = Some(FadePose::Frozen(poses));
+        resolve_deferred_fade_slot(
+            &mut self.fade,
+            clips,
+            joint_count,
+            rest,
+            AnimationClip::sample_tracks_with_hints,
+            fade_scratch,
+            blend_scratch,
+            &mut self.fade_track_hints,
+        );
     }
 
     fn sample_pose(&mut self, clips: &HashMap<String, AnimationClip>, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, out: &mut Vec<JointPose>, fade_scratch: &mut Vec<JointPose>, blend_scratch: &mut Vec<JointPose>) {
@@ -267,17 +261,17 @@ impl AnimatorLayerRuntime3D {
         if let Some(blend) = &self.blend {
             blend.sample(clips, self.clock.seconds(), rest.clone(), out, blend_scratch);
         } else if let Some(clip) = clips.get(&self.current_clip) {
-            clip.sample_tracks(self.clock.seconds() as f32, out);
+            clip.sample_tracks_with_hints(self.clock.seconds() as f32, out, &mut self.track_hints);
         }
         self.clear_completed_fade();
         self.resolve_deferred_fade(clips, joint_count, rest.clone(), fade_scratch, blend_scratch);
         let Some(fade) = &self.fade else { return; };
-        let weight = (fade.elapsed / f64::from(fade.duration)).clamp(0.0, 1.0) as f32;
+        let weight = fade_weight(fade);
         if let Some(FadePose::Frozen(poses)) = &fade.pose {
             blend_frozen_poses(out, poses, rest, weight);
             return;
         }
-        fade.from.sample(clips, fade_scratch, joint_count, rest, AnimationClip::sample_tracks, blend_scratch);
+        fade.from.sample_with_hints(clips, fade_scratch, joint_count, rest, AnimationClip::sample_tracks_with_hints, blend_scratch, &mut self.fade_track_hints);
         for (pose, from) in out.iter_mut().zip(fade_scratch.iter()) {
             *pose = from.lerp(*pose, weight);
         }
@@ -366,7 +360,8 @@ impl AnimatorStateMachine {
             return (false, RootMotionDelta::default());
         }
         let mut step_events = events.map(|(sink, player)| StepEvents::new(sink, player));
-        let mut consumed_triggers = Vec::new();
+        let mut consumed_triggers = std::mem::take(&mut self.trigger_scratch);
+        consumed_triggers.clear();
         let (mut updated, delta) = self.step_skin_inner(
             dt,
             Some(controller),
@@ -390,11 +385,12 @@ impl AnimatorStateMachine {
                 step_events.as_mut(),
             );
         }
-        for idx in consumed_triggers {
+        for idx in consumed_triggers.drain(..) {
             if let Some(param) = controller.parameters.get_mut(idx) {
                 param.value = crate::AnimatorParamValue::Trigger(false);
             }
         }
+        self.trigger_scratch = consumed_triggers;
         (updated, delta)
     }
 
@@ -444,16 +440,24 @@ impl AnimatorStateMachine {
         rig_layer_dt: f64,
     ) {
         let joint_count = skeleton.joints.len();
-        self.sample_poses(joint_count, skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks);
+        self.sample_poses(joint_count, skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks_with_hints);
         if !layers.is_empty() {
+            let mut skeleton_fp: Option<(u64, u64)> = None;
             self.layer_runtimes.resize_with(layers.len(), AnimatorLayerRuntime3D::default);
             for (runtime, layer) in self.layer_runtimes.iter_mut().zip(layers) {
                 let weight = unit(runtime.weight_override.unwrap_or(layer.weight));
                 if weight == 0.0 { continue; }
                 let has_mask = if let Some(mask) = &layer.mask {
-                    mask.resolve_into(skeleton, &mut self.layer_mask_scratch);
+                    let skel_fp = *skeleton_fp.get_or_insert_with(|| crate::AnimatorMask3D::skeleton_fingerprint(skeleton));
+                    let mask_fp = mask.fingerprint();
+                    let cache_key = (skel_fp, mask_fp);
+                    if runtime.mask_cache_key != Some(cache_key) {
+                        mask.resolve_into(skeleton, &mut runtime.mask_weights);
+                        runtime.mask_cache_key = Some(cache_key);
+                    }
                     true
                 } else {
+                    runtime.mask_cache_key = None;
                     false
                 };
                 match layer.blend_mode {
@@ -465,7 +469,7 @@ impl AnimatorStateMachine {
                     }
                 }
                 for (index, (pose, &layer_pose)) in self.sampled_poses.iter_mut().zip(&self.layer_pose_scratch).enumerate() {
-                    let mask_w = if has_mask { unit(self.layer_mask_scratch.get(index).copied().unwrap_or(0.0)) } else { 1.0 };
+                    let mask_w = if has_mask { unit(runtime.mask_weights.get(index).copied().unwrap_or(0.0)) } else { 1.0 };
                     let influence = weight * mask_w;
                     if influence == 0.0 { continue; }
                     *pose = match layer.blend_mode {

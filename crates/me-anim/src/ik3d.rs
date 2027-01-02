@@ -16,21 +16,51 @@ pub struct AimConstraint3D {
 impl AimConstraint3D {
     /// Preserves the sampled translation and scale while aiming the joint's local axis at a model-space point.
     pub fn solve(&self, skeleton: &Skeleton, poses: &mut [JointPose]) -> bool {
-        let weight = self.weight.clamp(0.0, 1.0);
-        if !self.weight.is_finite() || weight == 0.0 { return false; }
+        let Some(weight) = valid_weight(self.weight) else { return false; };
         let Some(pose) = poses.get(self.joint).copied() else { return false; };
         let Some(parent_model) = joint_parent_model(skeleton, poses, self.joint) else { return false; };
-        let determinant = parent_model.determinant();
-        if !determinant.is_finite() || determinant == 0.0 { return false; }
+        let Some(inv_parent) = valid_parent_inverse(parent_model) else { return false; };
         let rotation = normalize_joint_rotation(pose.rotation);
         let model_offset = self.target - parent_model.transform_point3(pose.translation);
-        let target = parent_model.inverse().transform_vector3(model_offset);
+        let target = inv_parent.transform_vector3(model_offset);
         let axis = pose.scale * self.local_axis;
         let (Some(from), Some(to)) = (axis.try_normalize().map(|axis| rotation * axis), target.try_normalize()) else { return false; };
         let aimed = Quat::from_rotation_arc(from, to) * rotation;
         poses[self.joint].rotation = slerp_joint_rotation(rotation, aimed, weight);
         true
     }
+}
+
+#[inline]
+pub(crate) fn valid_weight(weight: f32) -> Option<f32> {
+    if !weight.is_finite() {
+        return None;
+    }
+    let w = weight.clamp(0.0, 1.0);
+    (w > 0.0).then_some(w)
+}
+
+#[inline]
+pub(crate) fn valid_parent_inverse(parent_model: Mat4) -> Option<Mat4> {
+    let det = parent_model.determinant();
+    if !det.is_finite() || det.abs() <= 1e-12 {
+        return None;
+    }
+    let inv = parent_model.inverse();
+    inv.is_finite().then_some(inv)
+}
+
+pub(crate) fn resolve_constraint_frames(
+    skeleton: &Skeleton,
+    poses: &[JointPose],
+    source_joint: usize,
+    joint: usize,
+) -> Option<(Mat4, Mat4, Mat4)> {
+    let source_model = joint_parent_model(skeleton, poses, source_joint)? * poses.get(source_joint)?.to_mat4();
+    valid_parent_inverse(source_model)?;
+    let parent_model = joint_parent_model(skeleton, poses, joint)?;
+    let inv_parent = valid_parent_inverse(parent_model)?;
+    Some((source_model, parent_model, inv_parent))
 }
 
 pub(crate) fn joint_parent_model(skeleton: &Skeleton, poses: &[JointPose], mut joint: usize) -> Option<Mat4> {
@@ -41,6 +71,19 @@ pub(crate) fn joint_parent_model(skeleton: &Skeleton, poses: &[JointPose], mut j
         joint = parent;
     }
     Some(model)
+}
+
+pub(crate) fn eval_model_space(skeleton: &Skeleton, poses: &[JointPose], out: &mut Vec<Mat4>) {
+    let n = skeleton.joints.len().min(poses.len());
+    out.clear();
+    out.resize(n, Mat4::IDENTITY);
+    for i in 0..n {
+        let local = poses[i].to_mat4();
+        out[i] = match skeleton.joints[i].parent {
+            Some(p) if p < i => out[p] * local,
+            _ => local,
+        };
+    }
 }
 
 /// Rotates a direct three-joint chain toward a model-space target and bend pole.
@@ -58,18 +101,20 @@ impl TwoBoneIk3D {
     /// Updates only the root and middle rotations. Invalid and degenerate chains keep their pose.
     /// The root and middle joints require positive uniform local scale.
     pub fn solve(&self, skeleton: &Skeleton, poses: &mut [JointPose]) -> bool {
+        let Some(parent_model) = joint_parent_model(skeleton, poses, self.root) else { return false; };
+        self.solve_with_parent_model(skeleton, poses, parent_model)
+    }
+
+    pub(crate) fn solve_with_parent_model(&self, skeleton: &Skeleton, poses: &mut [JointPose], parent_model: Mat4) -> bool {
         let [root, mid, tip] = [self.root, self.mid, self.tip];
-        let weight = self.weight.clamp(0.0, 1.0);
-        if !weight.is_finite() || weight == 0.0 || root >= mid || mid >= tip || tip >= poses.len()
+        let Some(weight) = valid_weight(self.weight) else { return false; };
+        if root >= mid || mid >= tip || tip >= poses.len()
             || skeleton.joints.get(mid).and_then(|joint| joint.parent) != Some(root)
             || skeleton.joints.get(tip).and_then(|joint| joint.parent) != Some(mid) { return false; }
         let [a, b, c] = [poses[root], poses[mid], poses[tip]];
         if !uniform_positive(a.scale) || !uniform_positive(b.scale) { return false; }
 
-        let Some(parent_model) = joint_parent_model(skeleton, poses, root) else { return false; };
-        let determinant = parent_model.determinant();
-        if !determinant.is_finite() || determinant == 0.0 { return false; }
-        let inv_parent = parent_model.inverse();
+        let Some(inv_parent) = valid_parent_inverse(parent_model) else { return false; };
         let goal = inv_parent.transform_point3(self.target) - a.translation;
         let pole = inv_parent.transform_point3(self.pole) - a.translation;
         let (a_rot, b_rot) = (normalize_joint_rotation(a.rotation), normalize_joint_rotation(b.rotation));

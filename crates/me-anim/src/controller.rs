@@ -15,6 +15,7 @@ mod layers_3d;
 mod override_layer_2d;
 mod sub_state_machine_2d;
 mod sub_state_machine_3d;
+mod sub_state_machine_3d_cache;
 mod sub_state_machine_3d_ops;
 pub use layers_3d::{AnimatorLayer3D, AnimatorMask3D, LayerBlendMode3D, validate_layers_3d};
 pub use override_layer_2d::OverrideLayer2D;
@@ -373,11 +374,11 @@ impl AnimatorController {
             let idx = self.take_matching_transition(phase, elapsed)?;
             (idx, self.transitions[idx].to_state.clone(), self.transitions[idx].duration)
         };
-        self.current_state = next.clone();
+        self.current_state.clone_from(&next);
         self.state_time = 0.0;
         self.precise_state_time = 0.0;
         self.normalized_time = 0.0;
-        self.active_transition = (dur > 1e-4).then_some((idx, 0.0));
+        self.active_transition = (dur.is_finite() && dur > 1e-4).then_some((idx, 0.0));
         Some((next, dur))
     }
 
@@ -426,7 +427,13 @@ impl AnimatorController {
             .states
             .iter()
             .find(|s| s.name == self.current_state)
-            .map(|s| (s.speed, s.duration.max(0.1), s.looping, s.bob_amp, s.spin_deg))
+            .map(|s| {
+                let spd = if s.speed.is_finite() { s.speed } else { 0.0 };
+                let dur = if s.duration.is_finite() { s.duration.max(0.1) } else { 1.0 };
+                let bob = if s.bob_amp.is_finite() { s.bob_amp } else { 0.0 };
+                let spin = if s.spin_deg.is_finite() { s.spin_deg } else { 0.0 };
+                (spd, dur, s.looping, bob, spin)
+            })
             .unwrap_or((1.0, 1.0, true, 0.0, 0.0));
 
         let previous = self.state_time.abs() / dur;
@@ -443,9 +450,9 @@ impl AnimatorController {
             let dur = self.sub_state_machine_3d.as_ref()
                 .and_then(|ssm| ssm.edges.get(idx).map(|e| e.duration))
                 .or_else(|| self.transitions.get(idx).map(|tr| tr.duration));
-            self.active_transition = dur.filter(|&d| d > 1e-4).and_then(|d| {
+            self.active_transition = dur.filter(|&d| d.is_finite() && d > 1e-4).and_then(|d| {
                 let next = prog + dt / d;
-                (next < 1.0).then_some((idx, next))
+                (next.is_finite() && next < 1.0).then_some((idx, next))
             });
         }
 

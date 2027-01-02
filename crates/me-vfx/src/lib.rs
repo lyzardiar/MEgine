@@ -46,3 +46,6 @@ pub use flipbook::{
     MAX_PARTICLE_FLIPBOOK_FPS, MAX_PARTICLE_FLIPBOOK_FRAMES, ParticleFlipbook2D, ParticleFlipbookFrame2D,
     ParticleFlipbookMode2D, eval_flipbook_raw_step,
 };
+
+#[cfg(test)]
+mod m4_tests;

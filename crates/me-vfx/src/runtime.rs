@@ -4,7 +4,7 @@ use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use me_app::{App, ParticleFixedUpdate2D, PhysicsFixedUpdate, Plugin, Stage, Time};
 use me_ecs::bevy_ecs::schedule::{IntoScheduleConfigs, common_conditions::{any_with_component, resource_exists}};
 use me_ecs::propagate_transforms_system;
-use me_ecs::{Entity, HierarchyOrder, Query, ResMut, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform};
+use me_ecs::{DetectChanges, Entity, HierarchyOrder, Query, Ref, ResMut, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform};
 #[cfg(feature = "physics-2d")]
 use me_ecs::Res;
 use me_ecs::bevy_ecs::system::RunSystemOnce;
@@ -15,7 +15,7 @@ use crate::ParticleSystem2D;
 use crate::script_emit::ScriptEmitQueue;
 use crate::simulation::{EmitterInput2D, InvalidParticleFixedStep2D, ParticleDiagnostic2D, ParticleSimulation2D};
 
-type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem2D, Option<&'static HierarchyOrder>, &'static WorldTransform)>;
+type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, Ref<'static, ParticleSystem2D>, Option<&'static HierarchyOrder>, &'static WorldTransform)>;
 type RecordQuery<'w, 's> = Query<'w, 's, (Entity, &'static SceneRecordId)>;
 
 /// Refresh the emitter pose after fixed scripts and physics before advancing particles.
@@ -70,13 +70,22 @@ impl ParticleRuntime2D {
     pub fn simulation_mut(&mut self) -> &mut ParticleSimulation2D { &mut self.simulation }
 
     fn sync(&mut self, emitters: &EmitterQuery<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>, records: &RecordQuery<'_, '_>) {
-        self.simulation.sync_inputs_with_record_ids(emitters.iter().map(|(entity, config, hierarchy_order, transform)| EmitterInput2D {
-            key: entity.to_bits(),
-            hierarchy_order: hierarchy_order.map_or(u32::MAX, |order| order.0),
-            hierarchy_active: hierarchy.is_active(entity),
-            config,
-            world_transform: transform.to_mat4(),
-        }), records.iter().map(|(entity, id)| (id.0, entity.to_bits())));
+        self.simulation.sync_inputs_with_record_ids_and_hints(
+            emitters.iter().map(|(entity, config, hierarchy_order, transform)| {
+                let changed = config.is_changed();
+                (
+                    EmitterInput2D {
+                        key: entity.to_bits(),
+                        hierarchy_order: hierarchy_order.map_or(u32::MAX, |order| order.0),
+                        hierarchy_active: hierarchy.is_active(entity),
+                        config: config.into_inner(),
+                        world_transform: transform.to_mat4(),
+                    },
+                    changed,
+                )
+            }),
+            records.iter().map(|(entity, id)| (id.0, entity.to_bits())),
+        );
     }
 
     fn report_diagnostics(&mut self) {

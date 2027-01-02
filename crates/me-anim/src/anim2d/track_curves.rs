@@ -1,7 +1,7 @@
 //! Sparse per-key interpolation modes and Hermite tangents for 2D clip tracks.
 
 use super::track::{BonePoseKey2D, Key2D, TrackError2D, TrackProperty2D, shortest_angle_delta_deg};
-use crate::clip::{CurveInterpMode, hermite_scalar, key_at_or_before};
+use crate::clip::{CurveInterpMode, hermite_scalar, key_at_or_before, sorted_find_by, sorted_remove_by, sorted_upsert_by};
 use me_base::JointPose2D;
 use serde::{Deserialize, Serialize};
 
@@ -70,7 +70,7 @@ impl KeyCurve2D {
 }
 
 fn find(curves: &[KeyCurveEntry2D], tick: u32) -> Result<usize, usize> {
-    curves.binary_search_by_key(&tick, |entry| entry.tick)
+    sorted_find_by(curves, |entry| entry.tick.cmp(&tick))
 }
 
 pub(super) fn at(curves: &[KeyCurveEntry2D], tick: u32) -> KeyCurve2D {
@@ -100,14 +100,12 @@ pub(super) fn set(curves: &mut Vec<KeyCurveEntry2D>, tick: u32, curve: KeyCurve2
 }
 
 fn insert(curves: &mut Vec<KeyCurveEntry2D>, entry: KeyCurveEntry2D) {
-    match find(curves, entry.tick) {
-        Ok(index) => curves[index] = entry,
-        Err(index) => curves.insert(index, entry),
-    }
+    let tick = entry.tick;
+    sorted_upsert_by(curves, entry, |existing| existing.tick.cmp(&tick));
 }
 
 pub(super) fn remove_tick(curves: &mut Vec<KeyCurveEntry2D>, tick: u32) -> Option<KeyCurveEntry2D> {
-    find(curves, tick).ok().map(|index| curves.remove(index))
+    sorted_remove_by(curves, |entry| entry.tick.cmp(&tick))
 }
 
 pub(super) fn move_tick(curves: &mut Vec<KeyCurveEntry2D>, from: u32, to: u32) {

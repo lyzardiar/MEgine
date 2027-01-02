@@ -39,9 +39,7 @@ impl ParticleNoise2D {
 
 fn lattice(seed: u32, x: u32, y: u32, salt: u32) -> f64 {
     let key = seed ^ x.wrapping_mul(0x9E37_79B9) ^ y.wrapping_mul(0x85EB_CA6B) ^ salt;
-    let s = key.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
-    let w = ((s >> ((s >> 28) + 4)) ^ s).wrapping_mul(277_803_737);
-    let h = (w >> 22) ^ w;
+    let h = crate::sampling::pcg_hash(key);
     f64::from(h >> 8) / 8_388_608.0 - 1.0
 }
 

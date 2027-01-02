@@ -142,6 +142,8 @@ impl TrackedEmitter {
     }
 }
 
+const MAX_PENDING_STEPS: usize = 32;
+
 /// Lightweight O(1)-per-emitter schedule tracker used when 3D emitters simulate on GPU.
 #[derive(Default)]
 pub struct ParticleGpuJournal3D {
@@ -150,17 +152,44 @@ pub struct ParticleGpuJournal3D {
     steps: VecDeque<ParticleGpuStepRecord3D>,
     generation: u64,
     removed: Vec<u64>,
+    keys_scratch: Vec<u64>,
     pub(crate) fixed_step: u64,
 }
 
 impl ParticleGpuJournal3D {
+    fn push_removed(&mut self, key: u64) {
+        if !self.removed.contains(&key) {
+            self.removed.push(key);
+        }
+    }
+
+    fn push_step(&mut self, mut record: ParticleGpuStepRecord3D) {
+        let max_records = MAX_PENDING_STEPS
+            .saturating_mul(self.emitters.len().max(1))
+            .min(MAX_PENDING_STEPS * 256);
+        while self.steps.len() >= max_records {
+            if let Some(evicted) = self.steps.pop_front()
+                && evicted.reset
+            {
+                if let Some(next) = self.steps.iter_mut().find(|r| r.key == evicted.key) {
+                    next.reset = true;
+                } else if record.key == evicted.key {
+                    record.reset = true;
+                } else if let Some(emitter) = self.emitters.get_mut(&evicted.key) {
+                    emitter.pending_reset = true;
+                }
+            }
+        }
+        self.steps.push_back(record);
+    }
+
     pub fn set_owned(&mut self, key: u64, owned: bool) {
         if owned {
             self.owned.insert(key);
         } else {
             self.owned.remove(&key);
             self.emitters.remove(&key);
-            self.removed.push(key);
+            self.push_removed(key);
         }
     }
 
@@ -186,36 +215,71 @@ impl ParticleGpuJournal3D {
         out
     }
 
-    pub(crate) fn sync<'a>(&mut self, inputs: &[(crate::EmitterInput3D<'a>, Option<&'a ParticleModules3D>)], fixed_dt: f64) {
+    pub(crate) fn sync_begin(&mut self) -> u64 {
         self.generation = self.generation.wrapping_add(1);
-        let sync_gen = self.generation;
-        for &(input, _) in inputs {
-            if !self.owned.contains(&input.key) { continue; }
-            let emitter = self.emitters.entry(input.key).or_insert_with(|| TrackedEmitter::new(input.config, fixed_dt));
-            let was_eligible = emitter.eligible;
-            let config_changed = &emitter.config != input.config;
-            emitter.seen_generation = sync_gen;
-            emitter.hierarchy_order = input.hierarchy_order;
-            emitter.world_transform = input.world_transform;
-            if config_changed {
-                emitter.config = input.config.clone();
-                emitter.schedule = input.config.validate().ok().map(|_| EmissionSchedule::new(input.config.duration, &input.config.bursts, input.config.rate_per_second, fixed_dt));
-            }
-            let active = input.hierarchy_active && input.config.enabled && emitter.schedule.is_some();
-            emitter.eligible = active && TrackedEmitter::pose_valid(input.world_transform, input.config);
-            if !emitter.eligible {
-                if emitter.playing { emitter.reset_session(false); }
-            } else if config_changed || !was_eligible {
-                let start = emitter.playing || emitter.config.play_on_awake;
-                emitter.reset_session(start);
+        self.generation
+    }
+
+    pub(crate) fn sync_input(&mut self, input: crate::EmitterInput3D<'_>, config_maybe_changed: bool, fixed_dt: f64, sync_gen: u64) {
+        if !self.owned.contains(&input.key) { return; }
+        let mut inserted = false;
+        let emitter = self.emitters.entry(input.key).or_insert_with(|| {
+            inserted = true;
+            TrackedEmitter::new(input.config, fixed_dt)
+        });
+        let was_eligible = emitter.eligible;
+        let config_changed = !inserted && config_maybe_changed && &emitter.config != input.config;
+        emitter.seen_generation = sync_gen;
+        emitter.hierarchy_order = input.hierarchy_order;
+        emitter.world_transform = input.world_transform;
+        if config_changed {
+            emitter.config.clone_from(input.config);
+            emitter.schedule = input.config.validate().ok().map(|_| EmissionSchedule::new(input.config.duration, &input.config.bursts, input.config.rate_per_second, fixed_dt));
+        }
+        let active = input.hierarchy_active && input.config.enabled && emitter.schedule.is_some();
+        emitter.eligible = active && TrackedEmitter::pose_valid(input.world_transform, input.config);
+        if !emitter.eligible {
+            if emitter.playing { emitter.reset_session(false); }
+        } else if inserted || config_changed || !was_eligible {
+            let start = emitter.playing || emitter.config.play_on_awake;
+            emitter.reset_session(start);
+        }
+    }
+
+    pub(crate) fn sync_finish(&mut self, sync_gen: u64) {
+        self.keys_scratch.clear();
+        for (&k, e) in &self.emitters {
+            if e.seen_generation != sync_gen {
+                self.keys_scratch.push(k);
             }
         }
-        let removed_keys: Vec<_> = self.emitters.iter().filter(|(_, e)| e.seen_generation != sync_gen).map(|(&k, _)| k).collect();
-        for key in removed_keys {
+        let mut removed_keys = std::mem::take(&mut self.keys_scratch);
+        for &key in &removed_keys {
             self.emitters.remove(&key);
             self.owned.remove(&key);
-            self.removed.push(key);
+            self.push_removed(key);
         }
+        // Prune owned keys that were never present in live inputs (e.g. despawned before first sync).
+        removed_keys.clear();
+        for &key in &self.owned {
+            if !self.emitters.contains_key(&key) {
+                removed_keys.push(key);
+            }
+        }
+        for &key in &removed_keys {
+            self.owned.remove(&key);
+            self.push_removed(key);
+        }
+        self.keys_scratch = removed_keys;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sync<'a>(&mut self, inputs: &[(crate::EmitterInput3D<'a>, Option<&'a ParticleModules3D>)], fixed_dt: f64) {
+        let sync_gen = self.sync_begin();
+        for &(input, _) in inputs {
+            self.sync_input(input, true, fixed_dt, sync_gen);
+        }
+        self.sync_finish(sync_gen);
     }
 
     pub(crate) fn apply_playback(&mut self, key: u64, command: crate::ParticlePlayback3D) {
@@ -231,33 +295,44 @@ impl ParticleGpuJournal3D {
 
     pub(crate) fn record_step(&mut self, global_step: u64) {
         self.fixed_step = global_step;
-        let mut keys: Vec<_> = self.emitters.keys().copied().collect();
+        let mut keys = std::mem::take(&mut self.keys_scratch);
+        keys.clear();
+        keys.extend(self.emitters.keys().copied());
         keys.sort_unstable_by_key(|k| (self.emitters[k].hierarchy_order, *k));
-        for key in keys {
-            let emitter = self.emitters.get_mut(&key).unwrap();
-            if !emitter.playing || !emitter.eligible {
-                if emitter.pending_reset {
-                    emitter.pending_reset = false;
-                    self.steps.push_back(ParticleGpuStepRecord3D {
+        for &key in &keys {
+            let record = {
+                let emitter = self.emitters.get_mut(&key).unwrap();
+                if !emitter.playing || !emitter.eligible {
+                    if emitter.pending_reset {
+                        emitter.pending_reset = false;
+                        Some(ParticleGpuStepRecord3D {
+                            key, hierarchy_order: emitter.hierarchy_order, config: emitter.config.clone(),
+                            world_transform: emitter.world_transform, fixed_step: 0,
+                            request_count: 0, request_base_ordinal: 0, reset: true,
+                        })
+                    } else {
+                        None
+                    }
+                } else if let Some(schedule) = &emitter.schedule {
+                    emitter.fixed_step += 1;
+                    let request_count = schedule.requests(emitter.fixed_step, &mut emitter.phase, emitter.config.looping);
+                    let request_base_ordinal = emitter.requested;
+                    emitter.requested += request_count;
+                    let reset = std::mem::take(&mut emitter.pending_reset);
+                    Some(ParticleGpuStepRecord3D {
                         key, hierarchy_order: emitter.hierarchy_order, config: emitter.config.clone(),
-                        world_transform: emitter.world_transform, fixed_step: 0,
-                        request_count: 0, request_base_ordinal: 0, reset: true,
-                    });
+                        world_transform: emitter.world_transform, fixed_step: emitter.fixed_step,
+                        request_count, request_base_ordinal, reset,
+                    })
+                } else {
+                    None
                 }
-                continue;
+            };
+            if let Some(record) = record {
+                self.push_step(record);
             }
-            let Some(schedule) = &emitter.schedule else { continue; };
-            emitter.fixed_step += 1;
-            let request_count = schedule.requests(emitter.fixed_step, &mut emitter.phase, emitter.config.looping);
-            let request_base_ordinal = emitter.requested;
-            emitter.requested += request_count;
-            let reset = std::mem::take(&mut emitter.pending_reset);
-            self.steps.push_back(ParticleGpuStepRecord3D {
-                key, hierarchy_order: emitter.hierarchy_order, config: emitter.config.clone(),
-                world_transform: emitter.world_transform, fixed_step: emitter.fixed_step,
-                request_count, request_base_ordinal, reset,
-            });
         }
+        self.keys_scratch = keys;
     }
 
     pub fn clear(&mut self) {
@@ -265,5 +340,6 @@ impl ParticleGpuJournal3D {
         self.emitters.clear();
         self.steps.clear();
         self.removed.clear();
+        self.keys_scratch.clear();
     }
 }

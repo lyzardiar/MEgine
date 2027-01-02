@@ -209,22 +209,48 @@ impl ParticleSimulation2D {
     /// Project stable scene record IDs onto current session keys. Include non-emitter records to distinguish
     /// missing targets from ineligible ones. Input and record iteration order never controls birth order.
     pub fn sync_inputs_with_record_ids<'a>(&mut self, inputs: impl IntoIterator<Item = EmitterInput2D<'a>>, record_ids: impl IntoIterator<Item = (u64, u64)>) {
+        self.sync_inputs_with_record_ids_and_hints(inputs.into_iter().map(|input| (input, true)), record_ids);
+    }
+
+    pub(crate) fn sync_inputs_with_record_ids_and_hints<'a>(&mut self, inputs: impl IntoIterator<Item = (EmitterInput2D<'a>, bool)>, record_ids: impl IntoIterator<Item = (u64, u64)>) {
         self.sync_generation = self.sync_generation.wrapping_add(1);
         let generation = self.sync_generation;
-        self.order.clear();
+        let mut seen = 0usize;
+        let mut order_dirty = false;
+        let mut trails_dirty = false;
         let mut reset = false;
         let mut has_sources = false;
         let mut cancelled_batches = 0usize;
-        for input in inputs {
-            let emitter = self.emitters.entry(input.key).or_insert_with(|| Emitter::new(input.config, self.fixed_dt, self.capture_ring_buffer_trace));
-            if emitter.generation != generation { self.order.push(input.key); }
-            let (emitter_reset, cancelled) = emitter.sync(input, generation, self.fixed_dt, self.script_emit.as_mut());
+        for (input, config_maybe_changed) in inputs {
+            let mut inserted = false;
+            let emitter = self.emitters.entry(input.key).or_insert_with(|| {
+                inserted = true;
+                Emitter::new(input.config, self.fixed_dt, self.capture_ring_buffer_trace)
+            });
+            let prev_order = emitter.hierarchy_order;
+            let prev_trail = emitter.eligible() && emitter.config.trails.is_some();
+            if emitter.generation != generation {
+                seen += 1;
+                if inserted {
+                    self.order.push(input.key);
+                    order_dirty = true;
+                }
+            }
+            let (emitter_reset, cancelled) = emitter.sync_with_hint(input, inserted || config_maybe_changed, generation, self.fixed_dt, self.script_emit.as_mut());
+            if !inserted && prev_order != input.hierarchy_order {
+                order_dirty = true;
+            }
+            let now_trail = emitter.eligible() && emitter.config.trails.is_some();
+            if inserted || prev_trail != now_trail {
+                trails_dirty = true;
+            }
             cancelled_batches += cancelled;
             if emitter_reset { self.gpu_mirrors.reject_incompatible(input.key); }
             reset |= emitter_reset;
             has_sources |= !input.config.trigger_only && !input.config.sub_emitters.is_empty();
         }
-        reset |= self.emitters.len() != self.order.len();
+        let removed_any = self.emitters.len() != seen;
+        reset |= removed_any;
         let mut alive = 0;
         self.emitters.retain(|key, emitter| {
             if emitter.generation != generation {
@@ -236,14 +262,27 @@ impl ParticleSimulation2D {
             alive += emitter.alive_count();
             true
         });
+        if removed_any {
+            let emitters = &self.emitters;
+            self.order.retain(|key| emitters.contains_key(key));
+            order_dirty = true;
+            trails_dirty = true;
+        }
         self.queued_emit_total = self.queued_emit_total.saturating_sub(cancelled_batches);
-        self.order.sort_unstable_by_key(|key| (self.emitters[key].hierarchy_order, *key));
+        if order_dirty {
+            self.order.sort_unstable_by_key(|key| (self.emitters[key].hierarchy_order, *key));
+            trails_dirty = true;
+        }
         self.sub_emitters.sync_records(has_sources, record_ids);
         if reset { self.trails.reclaim(&self.emitters); }
-        self.trail_emitters.clear();
+        if trails_dirty {
+            self.trail_emitters.clear();
+        }
         for key in &self.order {
             let emitter = self.emitters.get_mut(key).unwrap();
-            if emitter.eligible() && emitter.config.trails.is_some() { self.trail_emitters.push(*key); }
+            if trails_dirty && emitter.eligible() && emitter.config.trails.is_some() {
+                self.trail_emitters.push(*key);
+            }
             if emitter.awake {
                 emitter.awake = false;
                 emitter.start(&mut *self.seed_source, &mut *self.sub_emitter_seed_source, &mut self.session_generation);

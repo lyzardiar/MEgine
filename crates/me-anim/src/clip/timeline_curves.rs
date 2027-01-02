@@ -1,6 +1,6 @@
 //! Sparse Position and Scale curve overrides, stored against their authored key times.
 
-use super::{CurveInterpMode, TimelinePlayer, key_at_or_before, relocate_key};
+use super::{CurveInterpMode, TimelinePlayer, key_at_or_before, relocate_key, sorted_find_by, sorted_remove_by, sorted_upsert_by};
 use me_base::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -85,18 +85,16 @@ impl TimelinePlayer {
     }
 }
 
-fn find(curves: &[TimelineKeyCurveEntry], time: f32) -> Result<usize, usize> { curves.binary_search_by(|entry| entry.time.total_cmp(&time)) }
+fn find(curves: &[TimelineKeyCurveEntry], time: f32) -> Result<usize, usize> { sorted_find_by(curves, |entry| entry.time.total_cmp(&time)) }
 
 fn at(curves: &[TimelineKeyCurveEntry], time: f32) -> TimelineKeyCurve { find(curves, time).ok().map_or_else(TimelineKeyCurve::default, |index| curves[index].curve) }
 
 fn insert(curves: &mut Vec<TimelineKeyCurveEntry>, entry: TimelineKeyCurveEntry) {
-    match find(curves, entry.time) {
-        Ok(index) => curves[index] = entry,
-        Err(index) => curves.insert(index, entry),
-    }
+    let time = entry.time;
+    sorted_upsert_by(curves, entry, |existing| existing.time.total_cmp(&time));
 }
 
-pub(super) fn remove(curves: &mut Vec<TimelineKeyCurveEntry>, time: f32) -> Option<TimelineKeyCurveEntry> { find(curves, time).ok().map(|index| curves.remove(index)) }
+pub(super) fn remove(curves: &mut Vec<TimelineKeyCurveEntry>, time: f32) -> Option<TimelineKeyCurveEntry> { sorted_remove_by(curves, |entry| entry.time.total_cmp(&time)) }
 
 pub(super) fn move_key(keys: &mut [(f32, Vec3)], curves: &mut Vec<TimelineKeyCurveEntry>, index: usize, time: f32) -> Option<usize> {
     let old = keys.get(index)?.0;
@@ -126,16 +124,18 @@ pub(crate) fn hermite_scalar(v0: f32, v1: f32, a: f32, dt_seconds: f64, blend: f
 
 pub(super) fn sample(keys: &[(f32, Vec3)], curves: &[TimelineKeyCurveEntry], time: f32, fallback: CurveInterpMode) -> Option<Vec3> {
     let &(first_time, first) = keys.first()?;
-    if keys.len() == 1 || time <= first_time { return Some(first); }
+    if keys.len() == 1 || !time.is_finite() || time <= first_time { return Some(first); }
     let &(last_time, last) = keys.last().unwrap();
     if time >= last_time { return Some(last); }
     let index = key_at_or_before(keys, |(time_key, _)| *time_key <= time);
     let (t0, v0) = keys[index];
-    let (t1, v1) = keys[index + 1];
     let left = at(curves, t0);
     let mode = left.mode.unwrap_or(fallback);
+    if mode == CurveInterpMode::Stepped || time == t0 { return Some(v0); }
+    let (t1, v1) = keys[index + 1];
     let dt = t1 - t0;
-    let a = (time - t0) / dt.max(1e-6);
+    if !dt.is_finite() || dt <= 1e-6 { return Some(v0); }
+    let a = (time - t0) / dt;
     let blend = mode.remap_alpha(a);
     let value = v0.lerp(v1, blend);
     if mode != CurveInterpMode::Smooth || curves.is_empty() { return Some(value); }

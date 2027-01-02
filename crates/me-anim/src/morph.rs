@@ -59,13 +59,21 @@ pub(crate) fn clamp_morph_weight(w: f32) -> f32 {
 impl AnimationClip {
     /// Evaluates morph target weight tracks at `time` (with looping/clamping) into `out`.
     pub fn evaluate_morph_weights(&self, time: f32, out: &mut [f32]) {
+        let mut hints = Vec::new();
+        self.evaluate_morph_weights_with_hints(time, out, &mut hints);
+    }
+
+    pub(crate) fn evaluate_morph_weights_with_hints(&self, time: f32, out: &mut [f32], hints: &mut Vec<usize>) {
         if self.morph_tracks.is_empty() || out.is_empty() {
             return;
         }
+        if hints.len() < self.morph_tracks.len() {
+            hints.resize(self.morph_tracks.len(), 0);
+        }
         let t = self.normalized_time(time);
-        for track in &self.morph_tracks {
+        for (i, track) in self.morph_tracks.iter().enumerate() {
             if let Some(slot) = out.get_mut(track.target_index)
-                && let Some(w) = track.channel.sample(t, |a, b, alpha| a + (b - a) * alpha)
+                && let Some(w) = track.channel.sample_with_hint(t, &mut hints[i], |a, b, alpha| a + (b - a) * alpha)
             {
                 *slot = clamp_morph_weight(w);
             }
@@ -77,13 +85,17 @@ impl AnimationClip {
     }
 }
 
-pub(crate) fn sample_morph_weights(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sample_morph_weights_with_scratch(
     clips: &HashMap<String, AnimationClip>,
     current_state: &str,
     current_time: f32,
     fade: Option<&ActiveCrossFade>,
     blend: Option<&SkinBlend>,
     out: &mut Vec<f32>,
+    scratch: &mut Vec<f32>,
+    hints: &mut Vec<usize>,
+    fade_hints: &mut Vec<usize>,
 ) {
     let mut count = blend
         .map(|b| b.samples.iter().filter(|(_, w)| *w > 0.0).filter_map(|(n, _)| clips.get(n)).map(AnimationClip::morph_target_count).max().unwrap_or(0))
@@ -100,43 +112,56 @@ pub(crate) fn sample_morph_weights(
     }
     out.clear();
     out.resize(count, 0.0);
-    sample_motion_morphs(clips, current_state, current_time, blend, out);
+    sample_motion_morphs(clips, current_state, current_time, blend, out, scratch, hints);
     if let Some(f) = fade {
-        let weight = (f.elapsed / f64::from(f.duration)).clamp(0.0, 1.0) as f32;
+        let weight = crate::clip::fade_weight(f);
         if weight < 1.0 {
-            let mut from_weights = vec![0.0; count];
-            sample_motion_morphs(clips, &f.from.state, f.from.clock.seconds() as f32, f.from.blend.as_deref(), &mut from_weights);
-            for (dst, src) in out.iter_mut().zip(from_weights) {
+            let mut from_weights = std::mem::take(scratch);
+            from_weights.clear();
+            from_weights.resize(count, 0.0);
+            let mut blend_tmp = Vec::new();
+            sample_motion_morphs(clips, &f.from.state, f.from.clock.seconds() as f32, f.from.blend.as_deref(), &mut from_weights, &mut blend_tmp, fade_hints);
+            for (dst, &src) in out.iter_mut().zip(&from_weights) {
                 *dst = clamp_morph_weight(src + (*dst - src) * weight);
             }
+            *scratch = from_weights;
         }
     }
 }
 
-fn sample_motion_morphs(clips: &HashMap<String, AnimationClip>, state: &str, time: f32, blend: Option<&SkinBlend>, out: &mut [f32]) {
+fn sample_motion_morphs(
+    clips: &HashMap<String, AnimationClip>,
+    state: &str,
+    time: f32,
+    blend: Option<&SkinBlend>,
+    out: &mut [f32],
+    scratch: &mut Vec<f32>,
+    hints: &mut Vec<usize>,
+) {
     if let Some(blend) = blend {
         let mut total = 0.0;
         let phase = (f64::from(time) / blend.duration.max(1e-6)).clamp(0.0, 1.0);
-        let mut scratch = vec![0.0; out.len()];
+        scratch.clear();
+        scratch.resize(out.len(), 0.0);
         for (name, weight) in &blend.samples {
             if *weight <= 0.0 { continue; }
             let Some(clip) = clips.get(name) else { continue; };
             let t = (phase * f64::from(clip.duration.max(0.0))) as f32;
             if total == 0.0 {
                 total = *weight;
-                clip.evaluate_morph_weights(t, out);
+                clip.evaluate_morph_weights_with_hints(t, out, hints);
             } else {
                 total += *weight;
                 scratch.fill(0.0);
-                clip.evaluate_morph_weights(t, &mut scratch);
+                clip.evaluate_morph_weights_with_hints(t, scratch, hints);
                 let alpha = *weight / total;
-                for (dst, src) in out.iter_mut().zip(&scratch) {
+                for (dst, src) in out.iter_mut().zip(scratch.iter()) {
                     *dst = clamp_morph_weight(*dst + (*src - *dst) * alpha);
                 }
             }
         }
     } else if let Some(clip) = clips.get(state) {
-        clip.evaluate_morph_weights(time, out);
+        clip.evaluate_morph_weights_with_hints(time, out, hints);
     }
 }
 

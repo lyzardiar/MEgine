@@ -25,6 +25,7 @@ impl EmissionSchedule {
     }
 
     pub(crate) fn request_counts(&self, fixed_step: u64, phase: &mut u64, looping: bool) -> [u64; 2] {
+        if fixed_step == 0 { return [0, 0]; }
         let index = fixed_step - 1;
         if !looping && index >= self.duration { return [0, 0]; }
         let tick = index % self.duration;

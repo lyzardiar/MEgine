@@ -5,7 +5,7 @@ use me_base::Mat4;
 use me_ecs::bevy_ecs::system::RunSystemOnce;
 #[cfg(feature = "physics-3d")]
 use me_ecs::Res;
-use me_ecs::{Entity, HierarchyOrder, Query, ResMut, Resource, SceneHierarchy, World, WorldTransform};
+use me_ecs::{DetectChanges, Entity, HierarchyOrder, Query, Ref, ResMut, Resource, SceneHierarchy, World, WorldTransform};
 #[cfg(feature = "physics-3d")]
 use me_physics::PhysicsWorld3D;
 
@@ -14,7 +14,7 @@ use crate::ParticleCollisionQuery3D;
 use crate::{EmitterInput3D, InvalidParticleFixedStep3D, ParticleGpuJournal3D, ParticleModules3D, ParticleSimulation3D, ParticleSystem3D};
 use crate::simulation_3d::SyncMode;
 
-type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem3D, Option<&'static ParticleModules3D>, Option<&'static HierarchyOrder>, Option<&'static WorldTransform>)>;
+type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, Ref<'static, ParticleSystem3D>, Option<Ref<'static, ParticleModules3D>>, Option<&'static HierarchyOrder>, Option<&'static WorldTransform>)>;
 
 #[derive(Clone, Copy)]
 pub enum ParticlePlayback3D { Restart, Stop }
@@ -40,15 +40,27 @@ impl ParticleRuntime3D {
 
     fn sync(&mut self, emitters: &EmitterQuery<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>, mode: SyncMode) {
         let fixed_dt = self.simulation.fixed_dt();
-        let all: Vec<_> = emitters.iter().map(|(entity, config, modules, order, transform)| (EmitterInput3D {
-            key: entity.to_bits(),
-            hierarchy_order: order.map_or(u32::MAX, |order| order.0),
-            hierarchy_active: hierarchy.is_active(entity),
-            config,
-            world_transform: transform.map_or(Mat4::ZERO, WorldTransform::to_mat4),
-        }, modules)).collect();
-        self.gpu_journal.sync(&all, fixed_dt);
-        self.simulation.sync(all.into_iter().filter(|(input, _)| !self.gpu_journal.is_owned(input.key)), mode);
+        let gpu_gen = self.gpu_journal.sync_begin();
+        let sim_gen = self.simulation.sync_begin();
+        for (entity, config, modules, order, transform) in emitters.iter() {
+            let key = entity.to_bits();
+            let config_changed = config.is_changed();
+            let modules_changed = modules.as_ref().is_some_and(DetectChanges::is_changed);
+            let input = EmitterInput3D {
+                key,
+                hierarchy_order: order.map_or(u32::MAX, |order| order.0),
+                hierarchy_active: hierarchy.is_active(entity),
+                config: &config,
+                world_transform: transform.map_or(Mat4::ZERO, WorldTransform::to_mat4),
+            };
+            if self.gpu_journal.is_owned(key) {
+                self.gpu_journal.sync_input(input, config_changed, fixed_dt, gpu_gen);
+            } else {
+                self.simulation.sync_input(input, modules.as_deref(), config_changed, modules_changed, sim_gen, mode);
+            }
+        }
+        self.gpu_journal.sync_finish(gpu_gen);
+        self.simulation.sync_finish(sim_gen);
     }
 
     pub fn sync_owned_changes(&mut self, emitters: &EmitterQuery<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>) {

@@ -50,8 +50,26 @@ impl RootMotionDelta {
 
     pub(super) fn sample(clip: &AnimationClip, joint: usize, rest: JointPose, interval: ClockAdvance, duration: f64) -> Self {
         if interval.wraps == 0.0 && interval.start == interval.end { return Self::default(); }
+        let mut primary = None;
+        let mut extra = Vec::new();
+        for track in &clip.tracks {
+            if track.joint_index == joint {
+                if primary.is_none() {
+                    primary = Some(track);
+                } else {
+                    extra.push(track);
+                }
+            }
+        }
         let at = |time: f64| {
-            let pose = clip.sample_joint(joint, time as f32, rest);
+            let mut pose = rest;
+            let t = time as f32;
+            if let Some(track) = primary {
+                pose = track.sample_with_rest(t, pose);
+                for track in &extra {
+                    pose = track.sample_with_rest(t, pose);
+                }
+            }
             Self { translation: pose.translation, rotation: normalize_joint_rotation(pose.rotation) }
         };
         let from = at(interval.start);

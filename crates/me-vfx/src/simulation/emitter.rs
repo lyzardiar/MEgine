@@ -92,12 +92,14 @@ impl Emitter {
         (std::mem::take(&mut self.pending_emit_count) > 0, batches)
     }
 
-    pub(super) fn sync(&mut self, input: EmitterInput2D<'_>, generation: u64, fixed_dt: f64, queue: Option<&mut ScriptEmitQueue>) -> (bool, usize) {
+    pub(super) fn sync_with_hint(&mut self, input: EmitterInput2D<'_>, config_maybe_changed: bool, generation: u64, fixed_dt: f64, queue: Option<&mut ScriptEmitQueue>) -> (bool, usize) {
         let was_eligible = self.eligible();
         let was_running = self.automatic_running();
         let allow_resize = self.schedule.is_ok() && self.config.ring_buffer != ParticleRingBuffer2D::Disabled
             && (1..=16_384).contains(&input.config.max_particles);
-        let config_changed = if allow_resize && self.config.max_particles != input.config.max_particles {
+        let config_changed = if !config_maybe_changed {
+            false
+        } else if allow_resize && self.config.max_particles != input.config.max_particles {
             if self.config.eq_ignoring_max_particles(input.config) {
                 self.config.max_particles = input.config.max_particles;
                 false
@@ -216,6 +218,10 @@ impl Emitter {
     fn advance_particles_with(&mut self, fixed_dt: f32, mut events: Option<&mut TriggerCapture<'_>>, perturb: impl Fn(&mut Particle)) -> usize {
         let (Some(session), Some(plane)) = (&mut self.session, self.plane) else { return 0 };
         clear_step_collision(session, &mut self.dynamic_diagnostic);
+        if session.particles.is_empty() {
+            session.stats.alive = 0;
+            return 0;
+        }
         let limit_velocity = self.config.limit_velocity;
         session.particles.retain_mut(|particle| {
             match particle.advance_age(self.config.ring_buffer) {
@@ -253,6 +259,10 @@ impl Emitter {
         mut events: Option<&mut TriggerCapture<'_>>, perturb: impl Fn(&mut Particle)) -> usize {
         let (Some(session), Some(plane)) = (&mut self.session, self.plane) else { return 0 };
         clear_step_collision(session, &mut self.dynamic_diagnostic);
+        if session.particles.is_empty() {
+            session.stats.alive = 0;
+            return 0;
+        }
         let limit_velocity = self.config.limit_velocity;
         let mut step = CollisionStep { stats: &mut session.stats.collision, budget, trace: capture.then_some(&mut session.trace) };
         session.particles.retain_mut(|particle| {
@@ -325,7 +335,7 @@ impl Emitter {
         births.consume(session, groups, record);
         session.stats.alive = session.particles.len();
         if !session.manual && !self.config.looping && session.frame >= schedule.duration && session.particles.is_empty() { session.running = false; }
-        (session.stats.alive - previous_alive, consumed_batches)
+        (session.stats.alive.saturating_sub(previous_alive), consumed_batches)
     }
 }
 
@@ -340,7 +350,7 @@ struct OrdinaryBirths<'a> {
 impl OrdinaryBirths<'_> {
     fn consume(mut self, session: &mut Session, groups: impl IntoIterator<Item = (u64, ParticleBirthKind2D)>, mut record: Option<&mut BirthRecorder<'_>>) {
         if self.config.ring_buffer == ParticleRingBuffer2D::Disabled {
-            let mut slots = self.available.min(self.config.max_particles as usize - session.particles.len()) as u64;
+            let mut slots = self.available.min((self.config.max_particles as usize).saturating_sub(session.particles.len())) as u64;
             for (count, kind) in groups {
                 let accepted = count.min(slots);
                 let first = session.stats.requested;

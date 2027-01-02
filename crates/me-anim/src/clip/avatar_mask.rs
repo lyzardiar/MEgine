@@ -43,11 +43,12 @@ pub struct AnimationLayer3D {
     pub looping: Option<bool>,
     clock: ClipClock,
     bound_clip: Option<Arc<AnimationClip>>,
+    track_hints: Vec<usize>,
 }
 
 impl AnimationLayer3D {
     pub fn new(clip: impl Into<String>, mask: AvatarMask) -> Self {
-        Self { clip: clip.into(), mask, weight: 1.0, speed: 1.0, playing: true, looping: None, clock: ClipClock::default(), bound_clip: None }
+        Self { clip: clip.into(), mask, weight: 1.0, speed: 1.0, playing: true, looping: None, clock: ClipClock::default(), bound_clip: None, track_hints: Vec::new() }
     }
 
     /// Binds a layer to a resolved asset clip independently of the base animation names.
@@ -88,9 +89,18 @@ impl AnimatorStateMachine {
             let weight = unit(layer.weight);
             if weight == 0.0 { continue; }
             self.layer_scratch.clone_from(&self.sampled_poses);
-            for track in &clip.tracks {
+            let needed = clip.tracks.len() * 3;
+            if layer.track_hints.len() < needed {
+                layer.track_hints.resize(needed, 0);
+            }
+            for (track_idx, track) in clip.tracks.iter().enumerate() {
                 if layer.mask.weight(track.joint_index) > 0.0 && let Some(pose) = self.layer_scratch.get_mut(track.joint_index) {
-                    *pose = track.sample_with_rest(time, *pose);
+                    let base = track_idx * 3;
+                    let mut local = [layer.track_hints[base], layer.track_hints[base + 1], layer.track_hints[base + 2]];
+                    *pose = track.sample_with_rest_hints(time, *pose, &mut local);
+                    layer.track_hints[base] = local[0];
+                    layer.track_hints[base + 1] = local[1];
+                    layer.track_hints[base + 2] = local[2];
                 }
             }
             for (index, (pose, &layer_pose)) in self.sampled_poses.iter_mut().zip(&self.layer_scratch).enumerate() {

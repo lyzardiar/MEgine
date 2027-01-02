@@ -41,6 +41,9 @@ impl ClipTiming2D {
 }
 
 fn wrap_time(time: f64, duration: f64, wrap_mode: WrapMode2D) -> f64 {
+    if !duration.is_finite() || duration <= 0.0 || !time.is_finite() {
+        return 0.0;
+    }
     match wrap_mode {
         WrapMode2D::Once => time.clamp(0.0, duration),
         WrapMode2D::Loop => time.rem_euclid(duration),
@@ -377,6 +380,9 @@ impl StateTiming {
     }
 
     fn normalized_time(&self, seconds: f64) -> f64 {
+        if !self.duration.is_finite() || self.duration <= 0.0 {
+            return 0.0;
+        }
         wrap_time(self.raw_time(seconds), self.duration, self.wrap_mode) / self.duration
     }
 

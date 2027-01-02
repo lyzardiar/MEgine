@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 mod avatar_mask;
+mod fade;
 mod root_motion;
 pub(crate) mod skin_blend;
 mod skin_events;
@@ -15,6 +16,8 @@ mod skin_playback;
 mod timeline_curves;
 mod timeline_key_offset;
 pub use avatar_mask::{AnimationLayer3D, AnimationLayers3D, AvatarMask};
+pub(crate) use fade::{ActiveCrossFade, FadeMotion, fade_weight};
+use fade::{FadePose, blend_frozen_poses, clear_completed_fade_slot, defer_interrupted_fade_pose, resolve_deferred_fade_slot};
 pub use root_motion::{RootMotion3D, RootMotionDelta};
 pub use skin_events::{SkinAnimationEvents3D, SkinEvent3D, SkinPlaybackSet3D};
 pub use skin_layers::additive_blend;
@@ -78,12 +81,16 @@ impl<T: Copy> JointChannel<T> {
             *hint = self.keys.len() - 1;
             return Some((last.1, false));
         }
-        let index = if self.keys.len() == 2 {
+        let len = self.keys.len();
+        let h = *hint;
+        let index = if len == 2 {
             0
-        } else if *hint + 1 < self.keys.len() && self.keys[*hint].0 <= time && time < self.keys[*hint + 1].0 {
-            *hint
-        } else if *hint + 2 < self.keys.len() && self.keys[*hint + 1].0 <= time && time < self.keys[*hint + 2].0 {
-            *hint + 1
+        } else if h < len && h.saturating_add(1) < len && self.keys[h].0 <= time && time < self.keys[h + 1].0 {
+            h
+        } else if h.saturating_add(2) < len && self.keys[h + 1].0 <= time && time < self.keys[h + 2].0 {
+            h + 1
+        } else if h > 0 && h < len && self.keys[h - 1].0 <= time && time < self.keys[h].0 {
+            h - 1
         } else {
             key_at_or_before(&self.keys, |(t, _)| *t <= time)
         };
@@ -148,9 +155,14 @@ impl JointTrack {
     }
 
     pub fn sample_with_rest(&self, time: f32, rest: JointPose) -> JointPose {
+        let mut hints = [0usize; 3];
+        self.sample_with_rest_hints(time, rest, &mut hints)
+    }
+
+    pub(crate) fn sample_with_rest_hints(&self, time: f32, rest: JointPose, hints: &mut [usize; 3]) -> JointPose {
         use crate::skeleton::{normalize_joint_rotation, slerp_joint_rotation};
         match &self.keys {
-            JointTrackKeys::Poses(channel) => match channel.sample_with_interpolated(time, JointPose::lerp) {
+            JointTrackKeys::Poses(channel) => match channel.sample_with_interpolated_hint(time, &mut hints[0], JointPose::lerp) {
                 Some((pose, true)) => pose,
                 Some((mut pose, false)) => {
                     pose.rotation = normalize_joint_rotation(pose.rotation);
@@ -159,14 +171,14 @@ impl JointTrack {
                 None => JointPose { rotation: normalize_joint_rotation(rest.rotation), ..rest },
             },
             JointTrackKeys::Trs { translation, rotation, scale } => {
-                let (rot, normalized) = match rotation.as_ref().and_then(|c| c.sample_with_interpolated(time, slerp_joint_rotation)) {
+                let (rot, normalized) = match rotation.as_ref().and_then(|c| c.sample_with_interpolated_hint(time, &mut hints[1], slerp_joint_rotation)) {
                     Some(pair) => pair,
                     None => (rest.rotation, false),
                 };
                 JointPose {
-                    translation: translation.as_ref().and_then(|c| c.sample(time, Vec3::lerp)).unwrap_or(rest.translation),
+                    translation: translation.as_ref().and_then(|c| c.sample_with_hint(time, &mut hints[0], Vec3::lerp)).unwrap_or(rest.translation),
                     rotation: if normalized { rot } else { normalize_joint_rotation(rot) },
-                    scale: scale.as_ref().and_then(|c| c.sample(time, Vec3::lerp)).unwrap_or(rest.scale),
+                    scale: scale.as_ref().and_then(|c| c.sample_with_hint(time, &mut hints[2], Vec3::lerp)).unwrap_or(rest.scale),
                 }
             }
         }
@@ -184,12 +196,16 @@ pub struct AnimationClip {
 
 impl AnimationClip {
     pub(crate) fn normalized_time(&self, time: f32) -> f32 {
-        if self.duration <= 1e-6 { 0.0 } else if self.looping { time.rem_euclid(self.duration) } else { time.clamp(0.0, self.duration) }
+        if !self.duration.is_finite() || self.duration <= 1e-6 || !time.is_finite() { 0.0 } else if self.looping { time.rem_euclid(self.duration) } else { time.clamp(0.0, self.duration) }
     }
 
     /// Samples over the supplied local poses. Missing tracks and TRS channels keep their input values.
     pub fn sample_into(&self, time: f32, out_poses: &mut [JointPose]) {
         self.sample_tracks(self.normalized_time(time), out_poses);
+    }
+
+    pub(crate) fn sample_into_with_hints(&self, time: f32, out_poses: &mut [JointPose], hints: &mut Vec<usize>) {
+        self.sample_tracks_with_hints(self.normalized_time(time), out_poses, hints);
     }
 
     pub(super) fn sample_tracks(&self, time: f32, out_poses: &mut [JointPose]) {
@@ -200,52 +216,22 @@ impl AnimationClip {
         }
     }
 
-    fn sample_joint(&self, joint: usize, time: f32, rest: JointPose) -> JointPose {
-        self.tracks.iter().filter(|track| track.joint_index == joint).fold(rest, |pose, track| track.sample_with_rest(time, pose))
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct FadeMotion {
-    pub(crate) state: String,
-    pub(crate) blend: Option<Box<skin_blend::SkinBlend>>,
-    pub(crate) clock: skin_playback::ClipClock,
-}
-
-impl FadeMotion {
-    pub(in crate::clip) fn sample(&self, clips: &HashMap<String, AnimationClip>, poses: &mut Vec<JointPose>, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, sample: fn(&AnimationClip, f32, &mut [JointPose]), layer_scratch: &mut Vec<JointPose>) {
-        poses.clear();
-        poses.extend(rest.clone().take(joint_count));
-        poses.resize(joint_count, JointPose::default());
-        if let Some(blend) = &self.blend {
-            blend.sample(clips, self.clock.seconds(), rest, poses, layer_scratch);
-        } else if let Some(clip) = clips.get(&self.state) {
-            sample(clip, self.clock.seconds() as f32, poses);
+    pub(super) fn sample_tracks_with_hints(&self, time: f32, out_poses: &mut [JointPose], hints: &mut Vec<usize>) {
+        let needed = self.tracks.len() * 3;
+        if hints.len() < needed {
+            hints.resize(needed, 0);
+        }
+        for (i, track) in self.tracks.iter().enumerate() {
+            if let Some(slot) = out_poses.get_mut(track.joint_index) {
+                let base = i * 3;
+                let mut local = [hints[base], hints[base + 1], hints[base + 2]];
+                *slot = track.sample_with_rest_hints(time, *slot, &mut local);
+                hints[base] = local[0];
+                hints[base + 1] = local[1];
+                hints[base + 2] = local[2];
+            }
         }
     }
-}
-
-#[derive(Clone, Debug)]
-pub(in crate::clip) enum FadePose {
-    Frozen(Vec<JointPose>),
-    Deferred(Box<DeferredFadePose>),
-}
-
-#[derive(Clone, Debug)]
-pub(in crate::clip) struct DeferredFadePose {
-    pub(in crate::clip) from: FadeMotion,
-    pub(in crate::clip) to: FadeMotion,
-    pub(in crate::clip) frozen_from: Option<Vec<JointPose>>,
-    pub(in crate::clip) weight: f32,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ActiveCrossFade {
-    pub(crate) from: FadeMotion,
-    pub(in crate::clip) pose: Option<FadePose>,
-    pub(in crate::clip) from_speed: f32,
-    pub(crate) elapsed: f64,
-    pub(crate) duration: f32,
 }
 
 /// Named animation state machine with smooth cross-fade blending.
@@ -261,8 +247,17 @@ pub struct AnimatorStateMachine {
     blend_scratch: Vec<JointPose>,
     layer_scratch: Vec<JointPose>,
     layer_pose_scratch: Vec<JointPose>,
-    layer_mask_scratch: Vec<f32>,
     layer_runtimes: Vec<skin_layers::AnimatorLayerRuntime3D>,
+    track_hints: Vec<usize>,
+    fade_track_hints: Vec<usize>,
+    morph_hints: Vec<usize>,
+    fade_morph_hints: Vec<usize>,
+    morph_scratch: Vec<f32>,
+    trigger_scratch: Vec<usize>,
+    last_sampled_state: String,
+    last_sampled_time: f32,
+    has_sampled: bool,
+    has_morph_tracks: bool,
     skin: skin_playback::SkinPlayback,
 }
 
@@ -276,7 +271,9 @@ impl AnimatorStateMachine {
     }
 
     pub fn add_clip(&mut self, clip: AnimationClip) {
+        self.has_morph_tracks |= !clip.morph_tracks.is_empty();
         self.clips.insert(clip.name.clone(), clip);
+        self.has_sampled = false;
     }
 
     pub fn transition_to(&mut self, target_state: impl Into<String>, fade_duration: f32) {
@@ -284,8 +281,13 @@ impl AnimatorStateMachine {
         if target == self.current_state || !self.clips.contains_key(&target) {
             return;
         }
-        if fade_duration > 1e-4 && self.clips.contains_key(&self.current_state) {
-            let pose = self.defer_interrupted_pose();
+        if fade_duration.is_finite() && fade_duration > 1e-4 && self.clips.contains_key(&self.current_state) {
+            let pose = defer_interrupted_fade_pose(
+                &mut self.fade,
+                &self.current_state,
+                &self.skin.blend,
+                skin_playback::ClipClock::at(f64::from(self.current_time)),
+            );
             let from = FadeMotion { state: self.current_state.clone(), blend: self.skin.blend.take(), clock: skin_playback::ClipClock::at(f64::from(self.current_time)) };
             self.fade = Some(ActiveCrossFade {
                 from, pose,
@@ -293,95 +295,120 @@ impl AnimatorStateMachine {
                 elapsed: 0.0,
                 duration: fade_duration,
             });
+            std::mem::swap(&mut self.track_hints, &mut self.fade_track_hints);
+            std::mem::swap(&mut self.morph_hints, &mut self.fade_morph_hints);
         } else {
             self.fade = None;
         }
         self.current_state = target;
         self.skin.blend = None;
         self.current_time = 0.0;
-    }
-
-    // The direct transition API receives the skeleton's rest pose on the next sample.
-    fn defer_interrupted_pose(&mut self) -> Option<FadePose> {
-        self.clear_completed_fade();
-        let fade = self.fade.take()?;
-        let weight = (fade.elapsed / f64::from(fade.duration)).clamp(0.0, 1.0) as f32;
-        if weight == 0.0 && fade.pose.is_some() { return fade.pose; }
-        let frozen_from = match fade.pose {
-            Some(FadePose::Frozen(poses)) => Some(poses),
-            // Both clock advance paths resolve a deferred pose before another interruption.
-            Some(deferred @ FadePose::Deferred(_)) => return Some(deferred),
-            None => None,
-        };
-        let to = FadeMotion { state: self.current_state.clone(), blend: self.skin.blend.clone(), clock: skin_playback::ClipClock::at(f64::from(self.current_time)) };
-        Some(FadePose::Deferred(Box::new(DeferredFadePose { from: fade.from, to, frozen_from, weight })))
+        self.has_sampled = false;
     }
 
     pub fn is_blending(&self) -> bool {
         self.fade.is_some()
     }
 
+    pub(crate) fn needs_resample(&self, joint_count: usize) -> bool {
+        !self.has_sampled
+            || self.fade.is_some()
+            || self.sampled_poses.len() != joint_count
+            || self.last_sampled_time != self.current_time
+            || self.last_sampled_state != self.current_state
+    }
+
     pub fn advance(&mut self, dt: f32, joint_count: usize, rest_poses: &[JointPose]) {
-        let step = dt * self.speed;
+        if !dt.is_finite() || dt < 0.0 {
+            return;
+        }
+        let speed = if self.speed.is_finite() { self.speed } else { 0.0 };
+        let step = dt * speed;
         self.current_time += step;
         if let Some(fade) = &mut self.fade {
             fade.from.clock = skin_playback::ClipClock::at(f64::from(fade.from.clock.seconds() as f32 + step));
             fade.elapsed += f64::from(dt);
         }
-        self.sample_poses(joint_count, rest_poses.iter().copied(), AnimationClip::sample_into);
+        self.sample_poses(joint_count, rest_poses.iter().copied(), AnimationClip::sample_into_with_hints);
     }
 
-    fn sample_poses(&mut self, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, sample: fn(&AnimationClip, f32, &mut [JointPose])) {
+    fn sample_poses(
+        &mut self,
+        joint_count: usize,
+        rest: impl Iterator<Item = JointPose> + Clone,
+        sample: fn(&AnimationClip, f32, &mut [JointPose], &mut Vec<usize>),
+    ) {
         self.sampled_poses.clear();
         self.sampled_poses.extend(rest.clone().take(joint_count));
         self.sampled_poses.resize(joint_count, JointPose::default());
-        if let Some(blend) = &self.skin.blend {
+        let current_has_morph = if let Some(blend) = &self.skin.blend {
             blend.sample(&self.clips, f64::from(self.current_time), rest.clone(), &mut self.sampled_poses, &mut self.layer_scratch);
+            false
         } else if let Some(clip) = self.clips.get(&self.current_state) {
-            sample(clip, self.current_time, &mut self.sampled_poses);
-        }
+            sample(clip, self.current_time, &mut self.sampled_poses, &mut self.track_hints);
+            !clip.morph_tracks.is_empty()
+        } else {
+            false
+        };
 
         self.clear_completed_fade();
-        crate::morph::sample_morph_weights(&self.clips, &self.current_state, self.current_time, self.fade.as_ref(), self.skin.blend.as_deref(), &mut self.sampled_morph_weights);
+        let needs_morph = current_has_morph
+            || self.skin.blend.is_some()
+            || self.fade.is_some()
+            || self.has_morph_tracks
+            || !self.sampled_morph_weights.is_empty();
+        if needs_morph {
+            crate::morph::sample_morph_weights_with_scratch(
+                &self.clips,
+                &self.current_state,
+                self.current_time,
+                self.fade.as_ref(),
+                self.skin.blend.as_deref(),
+                &mut self.sampled_morph_weights,
+                &mut self.morph_scratch,
+                &mut self.morph_hints,
+                &mut self.fade_morph_hints,
+            );
+            if self.sampled_morph_weights.is_empty() && !self.clips.values().any(|c| !c.morph_tracks.is_empty()) {
+                self.has_morph_tracks = false;
+            }
+        }
+        self.last_sampled_state.clone_from(&self.current_state);
+        self.last_sampled_time = self.current_time;
+        self.has_sampled = true;
         self.resolve_deferred_fade(joint_count, rest.clone(), sample);
         let Some(fade) = &self.fade else { return; };
-        let weight = (fade.elapsed / f64::from(fade.duration)).clamp(0.0, 1.0) as f32;
+        let weight = fade_weight(fade);
         if let Some(FadePose::Frozen(poses)) = &fade.pose {
             blend_frozen_poses(&mut self.sampled_poses, poses, rest, weight);
             return;
         }
-        fade.from.sample(&self.clips, &mut self.blend_scratch, joint_count, rest, sample, &mut self.layer_scratch);
+        fade.from.sample_with_hints(&self.clips, &mut self.blend_scratch, joint_count, rest, sample, &mut self.layer_scratch, &mut self.fade_track_hints);
         for (pose, from) in self.sampled_poses.iter_mut().zip(&self.blend_scratch) {
             *pose = from.lerp(*pose, weight);
         }
     }
 
-    fn resolve_deferred_fade(&mut self, joint_count: usize, rest: impl Iterator<Item = JointPose> + Clone, sample: fn(&AnimationClip, f32, &mut [JointPose])) {
-        let Some(fade) = &mut self.fade else { return; };
-        let Some(FadePose::Deferred(pending)) = &fade.pose else { return; };
-        let mut poses = Vec::new();
-        pending.to.sample(&self.clips, &mut poses, joint_count, rest.clone(), sample, &mut self.layer_scratch);
-        let from = if let Some(frozen) = &pending.frozen_from {
-            frozen
-        } else {
-            pending.from.sample(&self.clips, &mut self.blend_scratch, joint_count, rest.clone(), sample, &mut self.layer_scratch);
-            &self.blend_scratch
-        };
-        blend_frozen_poses(&mut poses, from, rest, pending.weight);
-        fade.pose = Some(FadePose::Frozen(poses));
+    fn resolve_deferred_fade(
+        &mut self,
+        joint_count: usize,
+        rest: impl Iterator<Item = JointPose> + Clone,
+        sample: fn(&AnimationClip, f32, &mut [JointPose], &mut Vec<usize>),
+    ) {
+        resolve_deferred_fade_slot(
+            &mut self.fade,
+            &self.clips,
+            joint_count,
+            rest,
+            sample,
+            &mut self.blend_scratch,
+            &mut self.layer_scratch,
+            &mut self.fade_track_hints,
+        );
     }
 
     fn clear_completed_fade(&mut self) {
-        if self.fade.as_ref().is_some_and(|fade| (fade.elapsed / f64::from(fade.duration)) as f32 >= 1.0) {
-            self.fade = None;
-        }
-    }
-}
-
-pub(in crate::clip) fn blend_frozen_poses(poses: &mut [JointPose], frozen: &[JointPose], rest: impl Iterator<Item = JointPose>, weight: f32) {
-    let from = frozen.iter().copied().chain(rest.skip(frozen.len())).chain(std::iter::repeat(JointPose::default()));
-    for (pose, from) in poses.iter_mut().zip(from) {
-        *pose = from.lerp(*pose, weight);
+        clear_completed_fade_slot(&mut self.fade);
     }
 }
 
@@ -554,22 +581,48 @@ pub(crate) fn key_at_or_before<T>(keys: &[T], is_at_or_before: impl FnMut(&T) ->
     keys.partition_point(is_at_or_before).saturating_sub(1)
 }
 
+#[inline]
+pub(crate) fn sorted_find_by<T>(items: &[T], cmp: impl FnMut(&T) -> std::cmp::Ordering) -> Result<usize, usize> {
+    items.binary_search_by(cmp)
+}
+
+#[inline]
+pub(crate) fn sorted_upsert_by<T>(items: &mut Vec<T>, entry: T, cmp: impl FnMut(&T) -> std::cmp::Ordering) {
+    match items.binary_search_by(cmp) {
+        Ok(index) => items[index] = entry,
+        Err(index) => items.insert(index, entry),
+    }
+}
+
+#[inline]
+pub(crate) fn sorted_remove_by<T>(items: &mut Vec<T>, cmp: impl FnMut(&T) -> std::cmp::Ordering) -> Option<T> {
+    items.binary_search_by(cmp).ok().map(|index| items.remove(index))
+}
+
 fn sample_quat_keys(keys: &[(f32, Quat)], time: f32, mode: CurveInterpMode) -> Option<Quat> {
+    use crate::skeleton::{normalize_joint_rotation, slerp_joint_rotation};
     if keys.is_empty() {
         return None;
     }
-    if keys.len() == 1 || time <= keys[0].0 {
-        return Some(keys[0].1);
+    if keys.len() == 1 || !time.is_finite() || time <= keys[0].0 {
+        return Some(normalize_joint_rotation(keys[0].1));
     }
     let last = keys.len() - 1;
     if time >= keys[last].0 {
-        return Some(keys[last].1);
+        return Some(normalize_joint_rotation(keys[last].1));
     }
     let idx = key_at_or_before(keys, |(t, _)| *t <= time);
     let (t0, q0) = keys[idx];
+    if mode == CurveInterpMode::Stepped || time == t0 {
+        return Some(normalize_joint_rotation(q0));
+    }
     let (t1, q1) = keys[idx + 1];
-    let a = mode.remap_alpha((time - t0) / (t1 - t0).max(1e-6));
-    Some(q0.slerp(q1, a))
+    let span = t1 - t0;
+    if !span.is_finite() || span <= 1e-6 {
+        return Some(normalize_joint_rotation(q0));
+    }
+    let a = mode.remap_alpha((time - t0) / span);
+    Some(slerp_joint_rotation(q0, q1, a))
 }
 
 #[cfg(test)]

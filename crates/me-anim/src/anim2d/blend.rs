@@ -14,10 +14,10 @@ pub enum BlendCurve2D {
 
 impl BlendCurve2D {
     pub fn weight(self, progress: f64) -> f64 {
-        let u = progress.clamp(0.0, 1.0);
+        let t = progress.clamp(0.0, 1.0);
         match self {
-            Self::Linear => u,
-            Self::SmoothStep => u * u * (3.0 - 2.0 * u),
+            Self::Linear => t,
+            Self::SmoothStep => t * t * (3.0 - 2.0 * t),
         }
     }
 }

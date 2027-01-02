@@ -1,4 +1,4 @@
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::{HashMap, VecDeque, hash_map::Entry};
 
 use me_base::{Mat4, Vec3};
 
@@ -47,18 +47,37 @@ impl<'a> EmitterTrails2D<'a> {
     /// Iterate histories in painter order, including particles without a visible quad.
     pub fn particles(&self) -> impl Iterator<Item = ParticleTrail2D<'a>> + '_ {
         let mut particles = self.session.particles.iter();
-        std::iter::from_fn(move || loop {
-            let histories = self.histories?;
-            let particle = match self.particle_config.sort_mode {
-                ParticleSortMode::OldestFirst => particles.next(),
-                ParticleSortMode::YoungestFirst => particles.next_back(),
-            }?;
-            if let Some(history) = histories.particles.get(&particle.ordinal) {
-                return Some(ParticleTrail2D {
-                    ordinal: particle.ordinal,
-                    color: particle.color(self.particle_config),
-                    points: ParticleTrailPoints2D { pool: self.pool, next: history.head, remaining: history.len },
-                });
+        let mut histories = self.histories.map(|h| h.particles.iter());
+        let mut current_history: Option<&(u64, History)> = None;
+        let oldest_first = matches!(self.particle_config.sort_mode, ParticleSortMode::OldestFirst);
+        std::iter::from_fn(move || {
+            let h_iter = histories.as_mut()?;
+            loop {
+                let particle = if oldest_first {
+                    particles.next()?
+                } else {
+                    particles.next_back()?
+                };
+                if current_history.is_none() {
+                    current_history = if oldest_first { h_iter.next() } else { h_iter.next_back() };
+                }
+                while let Some(&(ord, _)) = current_history {
+                    let cmp = if oldest_first { ord.cmp(&particle.ordinal) } else { particle.ordinal.cmp(&ord) };
+                    match cmp {
+                        std::cmp::Ordering::Less => {
+                            current_history = if oldest_first { h_iter.next() } else { h_iter.next_back() };
+                        }
+                        std::cmp::Ordering::Equal => {
+                            let history = &current_history.take()?.1;
+                            return Some(ParticleTrail2D {
+                                ordinal: particle.ordinal,
+                                color: particle.color(self.particle_config),
+                                points: ParticleTrailPoints2D { pool: self.pool, next: history.head, remaining: history.len },
+                            });
+                        }
+                        std::cmp::Ordering::Greater => break,
+                    }
+                }
             }
         })
     }
@@ -158,13 +177,18 @@ impl TrailRuntime {
                 self.points_dropped_budget = self.points_dropped_budget.saturating_add(samples.count() as u64);
                 return;
             }
-            Entry::Vacant(entry) => entry.insert(EmitterHistories { generation: session.generation, particles: HashMap::new() }),
+            Entry::Vacant(entry) => entry.insert(EmitterHistories { generation: session.generation, particles: VecDeque::new() }),
         };
         let min_distance_squared = f64::from(config.min_vertex_distance).powi(2);
+        let mut cursor = 0usize;
         for particle in samples {
             let point = ParticleTrailPoint2D { center: particle.position, completed_step: session.emission_step };
-            let previous = histories.particles.get_mut(&particle.ordinal);
-            if let Some(history) = previous {
+            while cursor < histories.particles.len() && histories.particles[cursor].0 < particle.ordinal {
+                cursor += 1;
+            }
+            if cursor < histories.particles.len() && histories.particles[cursor].0 == particle.ordinal {
+                let history = &mut histories.particles[cursor].1;
+                cursor += 1;
                 let delta = point.center.truncate().as_dvec2() - self.pool.nodes[history.tail.unwrap()].point.center.truncate().as_dvec2();
                 let distance_squared = delta.length_squared();
                 if distance_squared == 0.0 || distance_squared < min_distance_squared { continue; }
@@ -173,27 +197,55 @@ impl TrailRuntime {
                     history.push_back(&mut self.pool, point);
                     continue;
                 }
+                if self.pool.retained >= self.limit {
+                    self.points_dropped_budget = self.points_dropped_budget.saturating_add(1);
+                    continue;
+                }
+                history.push_back(&mut self.pool, point);
+            } else {
+                if self.pool.retained >= self.limit {
+                    self.points_dropped_budget = self.points_dropped_budget.saturating_add(1);
+                    continue;
+                }
+                let mut history = History::default();
+                history.push_back(&mut self.pool, point);
+                if cursor == histories.particles.len() {
+                    histories.particles.push_back((particle.ordinal, history));
+                } else {
+                    histories.particles.insert(cursor, (particle.ordinal, history));
+                }
+                cursor += 1;
             }
-            if self.pool.retained >= self.limit {
-                self.points_dropped_budget = self.points_dropped_budget.saturating_add(1);
-                continue;
-            }
-            histories.particles.entry(particle.ordinal).or_default().push_back(&mut self.pool, point);
         }
     }
 }
 
 struct EmitterHistories {
     generation: u64,
-    particles: HashMap<u64, History>,
+    /// Sorted by ascending spawn ordinal to match `Session::particles`.
+    particles: VecDeque<(u64, History)>,
 }
 
 impl EmitterHistories {
     fn reclaim(&mut self, session: Option<&Session>, pool: &mut PointPool) {
-        let session = session.filter(|session| session.generation == self.generation);
-        self.particles.retain(|ordinal, history| {
-            // Survival and births preserve ordinal order in the particle deque.
-            if session.is_some_and(|session| session.particles.binary_search_by_key(ordinal, |particle| particle.ordinal).is_ok()) {
+        let Some(session) = session.filter(|session| session.generation == self.generation) else {
+            for (_, history) in &mut self.particles {
+                history.release(pool);
+            }
+            self.particles.clear();
+            return;
+        };
+        // Both deques are sorted by ascending ordinal: reclaim in a single O(N + M) pass.
+        let mut alive = session.particles.iter().peekable();
+        self.particles.retain_mut(|(ordinal, history)| {
+            while let Some(particle) = alive.peek() {
+                if particle.ordinal < *ordinal {
+                    alive.next();
+                } else {
+                    break;
+                }
+            }
+            if alive.peek().is_some_and(|particle| particle.ordinal == *ordinal) {
                 return true;
             }
             history.release(pool);
@@ -202,7 +254,9 @@ impl EmitterHistories {
     }
 
     fn release(mut self, pool: &mut PointPool) {
-        for history in self.particles.values_mut() { history.release(pool); }
+        for (_, history) in &mut self.particles {
+            history.release(pool);
+        }
     }
 }
 

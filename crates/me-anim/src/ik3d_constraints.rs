@@ -1,19 +1,13 @@
 //! Multi-bone skeletal constraints and 3D foot grounding IK in model space.
 
-use crate::ik3d::{AimConstraint3D, TwoBoneIk3D, joint_parent_model};
+use crate::ik3d::{
+    AimConstraint3D, TwoBoneIk3D, eval_model_space, joint_parent_model, resolve_constraint_frames, valid_parent_inverse,
+    valid_weight,
+};
 use crate::skeleton::{normalize_joint_rotation, slerp_joint_rotation};
 use crate::{JointPose, Skeleton};
 use me_base::{Mat4, Quat, Vec3};
 use me_ecs::{Component, bevy_ecs};
-
-fn valid_parent_inverse(parent_model: Mat4) -> Option<Mat4> {
-    let det = parent_model.determinant();
-    (det.is_finite() && det.abs() > 1e-12).then(|| parent_model.inverse())
-}
-
-fn joint_model(skeleton: &Skeleton, poses: &[JointPose], joint: usize) -> Option<Mat4> {
-    Some(joint_parent_model(skeleton, poses, joint)? * poses.get(joint)?.to_mat4())
-}
 
 fn smooth_alpha(speed: f32, dt: f32) -> f32 {
     if !speed.is_finite() || speed <= 0.0 {
@@ -28,14 +22,6 @@ fn smooth_alpha(speed: f32, dt: f32) -> f32 {
 fn valid_rotation(q: Quat) -> Option<Quat> {
     let len_sq = q.length_squared();
     (q.is_finite() && len_sq.is_finite() && len_sq > 1e-12).then(|| q / len_sq.sqrt())
-}
-
-fn valid_weight(weight: f32) -> Option<f32> {
-    if !weight.is_finite() {
-        return None;
-    }
-    let w = weight.clamp(0.0, 1.0);
-    (w > 0.0).then_some(w)
 }
 
 fn clamp_normal_tilt(normal: Vec3, max_deg: f32) -> Vec3 {
@@ -78,12 +64,7 @@ impl ParentConstraint3D {
         {
             return false;
         }
-        let Some(source_model) = joint_model(skeleton, poses, self.source_joint) else { return false; };
-        if valid_parent_inverse(source_model).is_none() {
-            return false;
-        }
-        let Some(parent_model) = joint_parent_model(skeleton, poses, self.joint) else { return false; };
-        let Some(inv_parent) = valid_parent_inverse(parent_model) else { return false; };
+        let Some((source_model, parent_model, inv_parent)) = resolve_constraint_frames(skeleton, poses, self.source_joint, self.joint) else { return false; };
 
         let (_, src_rot_raw, src_pos) = source_model.to_scale_rotation_translation();
         let Some(src_rot) = valid_rotation(src_rot_raw) else { return false; };
@@ -136,14 +117,7 @@ impl RotationConstraint3D {
         {
             return false;
         }
-        let Some(source_model) = joint_model(skeleton, poses, self.source_joint) else { return false; };
-        if valid_parent_inverse(source_model).is_none() {
-            return false;
-        }
-        let Some(parent_model) = joint_parent_model(skeleton, poses, self.joint) else { return false; };
-        if valid_parent_inverse(parent_model).is_none() {
-            return false;
-        }
+        let Some((source_model, parent_model, _)) = resolve_constraint_frames(skeleton, poses, self.source_joint, self.joint) else { return false; };
         let (_, src_rot_raw, _) = source_model.to_scale_rotation_translation();
         let Some(src_rot) = valid_rotation(src_rot_raw) else { return false; };
         let (_, parent_rot_raw, _) = parent_model.to_scale_rotation_translation();
@@ -180,12 +154,7 @@ impl PositionConstraint3D {
         {
             return false;
         }
-        let Some(source_model) = joint_model(skeleton, poses, self.source_joint) else { return false; };
-        if valid_parent_inverse(source_model).is_none() {
-            return false;
-        }
-        let Some(parent_model) = joint_parent_model(skeleton, poses, self.joint) else { return false; };
-        let Some(inv_parent) = valid_parent_inverse(parent_model) else { return false; };
+        let Some((source_model, _, inv_parent)) = resolve_constraint_frames(skeleton, poses, self.source_joint, self.joint) else { return false; };
 
         let src_pos = source_model.w_axis.truncate();
         let desired_model_pos = src_pos + self.offset;
@@ -316,9 +285,20 @@ impl FootGroundingIk3D {
             state.animated_ankles.resize(self.feet.len(), None);
         }
 
+        let mut model_space = Vec::new();
+        eval_model_space(skeleton, poses, &mut model_space);
+        let parent_of = |models: &[Mat4], joint: usize| -> Option<Mat4> {
+            match skeleton.joints.get(joint)?.parent {
+                None => Some(Mat4::IDENTITY),
+                Some(p) if p < joint => models.get(p).copied(),
+                Some(_) => None,
+            }
+        };
+
         let mut target_pelvis_drop = 0.0_f32;
         for (i, foot) in self.feet.iter().enumerate() {
-            state.animated_ankles[i] = joint_model(skeleton, poses, foot.ankle)
+            state.animated_ankles[i] = model_space
+                .get(foot.ankle)
                 .map(|m| m.w_axis.truncate())
                 .filter(|p| p.is_finite())
                 .map(|p| p.to_array());
@@ -367,14 +347,16 @@ impl FootGroundingIk3D {
         state.last_applied_pelvis_drop = 0.0;
 
         let mut any_applied = false;
+        let mut model_dirty = false;
         if pelvis_drop.abs() > 1e-6
-            && let Some(inv_parent) = joint_parent_model(skeleton, poses, self.pelvis).and_then(valid_parent_inverse)
+            && let Some(inv_parent) = parent_of(&model_space, self.pelvis).and_then(valid_parent_inverse)
         {
             let local_offset = inv_parent.transform_vector3(Vec3::new(0.0, pelvis_drop, 0.0));
             if local_offset.is_finite() {
                 poses[self.pelvis].translation += local_offset;
                 state.last_applied_pelvis_drop = pelvis_drop;
                 any_applied = true;
+                model_dirty = true;
             }
         }
 
@@ -388,9 +370,14 @@ impl FootGroundingIk3D {
             if w <= 0.0 {
                 continue;
             }
-            let (Some(knee_mat), Some(ankle_mat)) = (
-                joint_model(skeleton, poses, foot.knee),
-                joint_model(skeleton, poses, foot.ankle),
+            if model_dirty {
+                eval_model_space(skeleton, poses, &mut model_space);
+                model_dirty = false;
+            }
+            let (Some(knee_mat), Some(ankle_mat), Some(hip_parent)) = (
+                model_space.get(foot.knee).copied(),
+                model_space.get(foot.ankle).copied(),
+                parent_of(&model_space, foot.hip),
             ) else {
                 continue;
             };
@@ -400,25 +387,34 @@ impl FootGroundingIk3D {
             let target = Vec3::new(ankle_pos.x, hit.point_model.y + foot_h, ankle_pos.z);
             let pole_offset = if foot.pole_offset.is_finite() { foot.pole_offset } else { Vec3::Z };
             let ik = TwoBoneIk3D { root: foot.hip, mid: foot.knee, tip: foot.ankle, target, pole: knee_pos + pole_offset, weight: w };
-            any_applied |= ik.solve(skeleton, poses);
+            let solved_ik = ik.solve_with_parent_model(skeleton, poses, hip_parent);
+            any_applied |= solved_ik;
+            model_dirty |= solved_ik;
 
-            if self.align_foot_rotation
-                && let Some(parent_model) = joint_parent_model(skeleton, poses, foot.ankle)
-                && valid_parent_inverse(parent_model).is_some()
-            {
-                let (_, parent_rot_raw, _) = parent_model.to_scale_rotation_translation();
-                let Some(parent_rot) = valid_rotation(parent_rot_raw) else { continue; };
-                let clamped_normal = clamp_normal_tilt(hit.normal_model, self.max_foot_tilt_deg);
-                let cur_local_rot = normalize_joint_rotation(poses[foot.ankle].rotation);
-                let cur_model_rot = normalize_joint_rotation(parent_rot * cur_local_rot);
-                let up_axis = foot.foot_up_axis.try_normalize().filter(|v| v.is_finite()).unwrap_or(Vec3::Y);
-                let cur_up_model = (cur_model_rot * up_axis).try_normalize().unwrap_or(Vec3::Y);
-                let swing = Quat::from_rotation_arc(cur_up_model, clamped_normal);
-                let desired_model_rot = normalize_joint_rotation(swing * cur_model_rot);
-                let desired_local_rot = normalize_joint_rotation(parent_rot.conjugate() * desired_model_rot);
-                if desired_local_rot.is_finite() {
-                    poses[foot.ankle].rotation = slerp_joint_rotation(cur_local_rot, desired_local_rot, w);
-                    any_applied = true;
+            if self.align_foot_rotation {
+                let parent_model = if solved_ik {
+                    joint_parent_model(skeleton, poses, foot.ankle)
+                } else {
+                    parent_of(&model_space, foot.ankle)
+                };
+                if let Some(parent_model) = parent_model
+                    && valid_parent_inverse(parent_model).is_some()
+                {
+                    let (_, parent_rot_raw, _) = parent_model.to_scale_rotation_translation();
+                    let Some(parent_rot) = valid_rotation(parent_rot_raw) else { continue; };
+                    let clamped_normal = clamp_normal_tilt(hit.normal_model, self.max_foot_tilt_deg);
+                    let cur_local_rot = normalize_joint_rotation(poses[foot.ankle].rotation);
+                    let cur_model_rot = normalize_joint_rotation(parent_rot * cur_local_rot);
+                    let up_axis = foot.foot_up_axis.try_normalize().filter(|v| v.is_finite()).unwrap_or(Vec3::Y);
+                    let cur_up_model = (cur_model_rot * up_axis).try_normalize().unwrap_or(Vec3::Y);
+                    let swing = Quat::from_rotation_arc(cur_up_model, clamped_normal);
+                    let desired_model_rot = normalize_joint_rotation(swing * cur_model_rot);
+                    let desired_local_rot = normalize_joint_rotation(parent_rot.conjugate() * desired_model_rot);
+                    if desired_local_rot.is_finite() {
+                        poses[foot.ankle].rotation = slerp_joint_rotation(cur_local_rot, desired_local_rot, w);
+                        any_applied = true;
+                        model_dirty = true;
+                    }
                 }
             }
         }

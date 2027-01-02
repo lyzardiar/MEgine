@@ -131,6 +131,8 @@ pub struct ParticleSimulation3D {
     capacity: usize,
     emitters: HashMap<u64, Emitter>,
     order: Vec<u64>,
+    order_dirty: bool,
+    seen_count: usize,
     sync_generation: u64,
 }
 
@@ -145,7 +147,7 @@ impl ParticleSimulation3D {
 
     pub fn with_capacity(fixed_dt: f64, capacity: usize) -> Result<Self, InvalidParticleFixedStep3D> {
         if !crate::fixed_step::is_valid_fixed_step(fixed_dt) { return Err(InvalidParticleFixedStep3D(fixed_dt)); }
-        Ok(Self { fixed_dt, fixed_step: 0, capacity: capacity.min(MAX_PARTICLES_PER_SESSION_3D), emitters: HashMap::new(), order: Vec::new(), sync_generation: 0 })
+        Ok(Self { fixed_dt, fixed_step: 0, capacity: capacity.min(MAX_PARTICLES_PER_SESSION_3D), emitters: HashMap::new(), order: Vec::new(), order_dirty: false, seen_count: 0, sync_generation: 0 })
     }
 
     pub fn fixed_dt(&self) -> f64 { self.fixed_dt }
@@ -161,18 +163,63 @@ impl ParticleSimulation3D {
         self.sync(inputs, SyncMode::Snapshot);
     }
 
-    pub(crate) fn sync<'a>(&mut self, inputs: impl IntoIterator<Item = (EmitterInput3D<'a>, Option<&'a ParticleModules3D>)>, mode: SyncMode) {
+    pub(crate) fn sync_begin(&mut self) -> u64 {
         self.sync_generation = self.sync_generation.wrapping_add(1);
-        self.order.clear();
-        for (input, modules) in inputs {
-            let emitter = self.emitters.entry(input.key).or_insert_with(|| Emitter::new(input.config, modules, self.fixed_dt));
-            emitter.sync(input, modules, self.fixed_dt, self.sync_generation, mode);
-            self.order.push(input.key);
+        self.seen_count = 0;
+        self.order_dirty = false;
+        self.sync_generation
+    }
+
+    pub(crate) fn sync_input<'a>(
+        &mut self,
+        input: EmitterInput3D<'a>,
+        modules: Option<&'a ParticleModules3D>,
+        config_maybe_changed: bool,
+        modules_maybe_changed: bool,
+        sync_generation: u64,
+        mode: SyncMode,
+    ) {
+        let mut inserted = false;
+        let emitter = self.emitters.entry(input.key).or_insert_with(|| {
+            inserted = true;
+            Emitter::new(input.config, modules, self.fixed_dt)
+        });
+        let prev_gen = emitter.sync_generation;
+        let prev_order = emitter.hierarchy_order;
+        if prev_gen != sync_generation {
+            self.seen_count += 1;
+            if inserted {
+                self.order.push(input.key);
+                self.order_dirty = true;
+            }
         }
-        self.emitters.retain(|_, emitter| emitter.sync_generation == self.sync_generation);
-        // An ECS handle only breaks ties for inputs with no distinct authored order.
-        self.order.sort_unstable_by_key(|key| (self.emitters[key].hierarchy_order, *key));
-        self.order.dedup();
+        emitter.sync_with_hints(input, modules, inserted || config_maybe_changed, inserted || modules_maybe_changed, self.fixed_dt, sync_generation, mode);
+        if !inserted && prev_order != input.hierarchy_order {
+            self.order_dirty = true;
+        }
+    }
+
+    pub(crate) fn sync_finish(&mut self, sync_generation: u64) {
+        if self.emitters.len() != self.seen_count {
+            self.emitters.retain(|_, emitter| emitter.sync_generation == sync_generation);
+            let emitters = &self.emitters;
+            self.order.retain(|key| emitters.contains_key(key));
+            self.order_dirty = true;
+        }
+        if self.order_dirty {
+            // An ECS handle only breaks ties for inputs with no distinct authored order.
+            self.order.sort_unstable_by_key(|key| (self.emitters[key].hierarchy_order, *key));
+            self.order.dedup();
+            self.order_dirty = false;
+        }
+    }
+
+    pub(crate) fn sync<'a>(&mut self, inputs: impl IntoIterator<Item = (EmitterInput3D<'a>, Option<&'a ParticleModules3D>)>, mode: SyncMode) {
+        let sync_gen = self.sync_begin();
+        for (input, modules) in inputs {
+            self.sync_input(input, modules, true, true, sync_gen, mode);
+        }
+        self.sync_finish(sync_gen);
     }
 
     /// Start an eligible emitter explicitly, including preview of a Play on Awake disabled emitter.
@@ -201,10 +248,10 @@ impl ParticleSimulation3D {
         self.fixed_step += 1;
         let mut collision = CollisionStep3D { query, remaining: self.capacity };
         let alive: usize = self.order.iter().map(|key| self.emitters.get_mut(key).expect("ordered emitter is synchronized").advance(*key, self.fixed_dt as f32, &mut collision)).sum();
-        let mut available = self.capacity - alive;
+        let mut available = self.capacity.saturating_sub(alive);
         for key in &self.order {
             let emitter = self.emitters.get_mut(key).expect("ordered emitter is synchronized");
-            available -= emitter.emit(self.fixed_dt, available);
+            available = available.saturating_sub(emitter.emit(self.fixed_dt, available));
         }
     }
 
@@ -319,10 +366,21 @@ impl Emitter {
         Ok(EmissionSchedule::new(config.duration, &config.bursts, config.rate_per_second, fixed_dt))
     }
 
-    fn sync(&mut self, input: EmitterInput3D<'_>, modules: Option<&ParticleModules3D>, fixed_dt: f64, sync_generation: u64, mode: SyncMode) {
+    fn sync_with_hints(
+        &mut self,
+        input: EmitterInput3D<'_>,
+        modules: Option<&ParticleModules3D>,
+        config_maybe_changed: bool,
+        modules_maybe_changed: bool,
+        fixed_dt: f64,
+        sync_generation: u64,
+        mode: SyncMode,
+    ) {
         let was_eligible = self.pose.is_some();
         let moved = self.pose.is_some_and(|pose| pose.world != input.world_transform);
-        let config_changed = &self.config != input.config || self.modules.as_ref() != modules;
+        let config_changed = (config_maybe_changed && &self.config != input.config)
+            || self.modules.is_some() != modules.is_some()
+            || (modules_maybe_changed && self.modules.as_ref() != modules);
         self.sync_generation = sync_generation;
         self.hierarchy_order = input.hierarchy_order;
         if config_changed {
@@ -346,9 +404,9 @@ impl Emitter {
                 particle.center = input.world_transform.transform_point3(particle.position);
                 particle.center.is_finite()
             });
-            let invalid = session.stats.alive - session.particles.len();
+            let invalid = session.stats.alive.saturating_sub(session.particles.len());
             if invalid != 0 {
-                session.stats.alive -= invalid;
+                session.stats.alive = session.stats.alive.saturating_sub(invalid);
                 session.stats.invalid += invalid as u64;
                 session.invalid_on_sync = true;
                 self.diagnostic = Some(ParticleDiagnostic3D::NonFiniteState);
@@ -359,12 +417,16 @@ impl Emitter {
     fn advance(&mut self, key: u64, dt: f32, collision: &mut CollisionStep3D<'_>) -> usize {
         let (Some(session), Some(pose)) = (&mut self.session, &self.pose) else { return 0 };
         self.diagnostic = std::mem::take(&mut session.invalid_on_sync).then_some(ParticleDiagnostic3D::NonFiniteState);
+        session.fixed_step += 1;
+        if session.particles.is_empty() {
+            session.stats.alive = 0;
+            return 0;
+        }
         let local = self.config.simulation_space == ParticleSimulationSpace::Local;
         let delta_v = Vec3::from_array(self.config.gravity) * dt;
         let gravity_offset = delta_v * (0.5 * dt);
         let collides = self.modules.as_ref().filter(|modules| modules.collision.enabled && collision.query.is_some());
         let collision_space = collides.and_then(|_| if local { pose.world.try_inverse().map(|inverse| (pose.world, inverse)) } else { Some((Mat4::IDENTITY, Mat4::IDENTITY)) });
-        session.fixed_step += 1;
         session.particles.retain_mut(|particle| {
             particle.age_ticks += 1;
             if particle.age_ticks >= particle.life_ticks {
@@ -378,14 +440,19 @@ impl Emitter {
             if let Some((modules, (world, inverse))) = collides.zip(collision_space) {
                 let age = (particle.age_ticks as f64 / particle.life_ticks as f64) as f32;
                 let radius = particle.start_size * sample_size_curve(&self.config.size_curve, age) * (0.5 * modules.collision.radius_scale);
-                let from = world.transform_point3(previous);
-                if let Some((center, velocity)) = collision.bounce(key, from, world.transform_vector3(delta), world.transform_vector3(particle.velocity), radius, modules.collision) {
-                    particle.position = inverse.transform_point3(center);
-                    particle.velocity = inverse.transform_vector3(velocity);
+                if local {
+                    let from = world.transform_point3(previous);
+                    if let Some((center, velocity)) = collision.bounce(key, from, world.transform_vector3(delta), world.transform_vector3(particle.velocity), radius, modules.collision) {
+                        particle.position = inverse.transform_point3(center);
+                        particle.velocity = inverse.transform_vector3(velocity);
+                    }
+                } else if let Some((center, velocity)) = collision.bounce(key, previous, delta, particle.velocity, radius, modules.collision) {
+                    particle.position = center;
+                    particle.velocity = velocity;
                 }
             }
             particle.center = if local { pose.world.transform_point3(particle.position) } else { particle.position };
-            if particle.center.is_finite() { return true; }
+            if particle.center.is_finite() && particle.position.is_finite() && particle.velocity.is_finite() { return true; }
             session.stats.invalid += 1;
             self.diagnostic = Some(ParticleDiagnostic3D::NonFiniteState);
             false
@@ -397,7 +464,7 @@ impl Emitter {
     fn emit(&mut self, fixed_dt: f64, available: usize) -> usize {
         let (Some(session), Some(pose), Ok(schedule)) = (&mut self.session, &self.pose, &self.schedule) else { return 0 };
         let requested = schedule.requests(session.fixed_step, &mut session.phase, self.config.looping);
-        let room = (self.config.max_particles as usize - session.stats.alive).min(available);
+        let room = (self.config.max_particles as usize).saturating_sub(session.stats.alive).min(available);
         let accepted = requested.min(room as u64);
         let first_ordinal = session.stats.requested;
         session.stats.requested += requested;
@@ -428,7 +495,7 @@ impl Emitter {
                 start_size,
             });
         }
-        let added = session.particles.len() - session.stats.alive;
+        let added = session.particles.len().saturating_sub(session.stats.alive);
         session.stats.alive = session.particles.len();
         added
     }
