@@ -16,7 +16,7 @@ const RECENT_FILE: &str = "Library/EditorLayouts/recent-components.ron";
 #[cfg_attr(test, allow(dead_code))]
 const MAX_RECENT_BYTES: u64 = 8 * 1024;
 
-pub(crate) const DEFAULT_LABEL_SPLIT_RATIO: f32 = 0.40;
+pub(crate) const DEFAULT_LABEL_SPLIT_RATIO: f32 = 0.38;
 pub(crate) const MIN_LABEL_SPLIT_RATIO: f32 = 0.26;
 pub(crate) const MAX_LABEL_SPLIT_RATIO: f32 = 0.62;
 pub(crate) const MIN_PREVIEW_VP_H: f32 = 64.0;
@@ -27,6 +27,30 @@ pub(crate) const MAX_PREVIEW_VP_H: f32 = 420.0;
 pub(crate) struct CompDragState {
     pub trigger: String,
     pub insert_before: Option<String>,
+}
+
+/// Active Unity-style Project panel asset ping (reveal, scroll-center, and golden pulse).
+#[derive(Clone, Debug)]
+pub(crate) struct ProjectPing {
+    pub path: PathBuf,
+    pub slice_id: Option<u32>,
+    pub started_at: std::time::Instant,
+    pub pending_scroll: Cell<bool>,
+}
+
+impl ProjectPing {
+    pub(crate) const DURATION_SECS: f32 = 1.4;
+
+    /// Returns smooth golden pulse intensity `0.0..=1.0` while active, or `None` once expired.
+    pub(crate) fn pulse(&self) -> Option<f32> {
+        let elapsed = self.started_at.elapsed().as_secs_f32();
+        if elapsed >= Self::DURATION_SECS {
+            return None;
+        }
+        let fade = 1.0 - (elapsed / Self::DURATION_SECS).clamp(0.0, 1.0);
+        let wave = 0.65 + 0.35 * (elapsed * std::f32::consts::TAU * 2.2).cos().abs();
+        Some((fade * wave).clamp(0.0, 1.0))
+    }
 }
 
 /// Per-tab state for secondary Inspector tabs (`"inspector#2"`..=`"inspector#4"`).
@@ -88,6 +112,8 @@ pub(crate) struct InspectorProState {
     pub submenu_grace: Option<(String, std::time::Instant)>,
     /// Whether verbose MeshFilter telemetry lines are expanded.
     pub mesh_filter_details_open: bool,
+    /// Active Unity-style Project panel asset ping highlight & scroll reveal.
+    pub project_ping: Option<ProjectPing>,
 }
 
 impl Default for InspectorProState {
@@ -112,11 +138,21 @@ impl Default for InspectorProState {
             main_menu_scroll: 0.0,
             submenu_grace: None,
             mesh_filter_details_open: false,
+            project_ping: None,
         }
     }
 }
 
 impl InspectorProState {
+    #[cfg(test)]
+    pub(crate) fn has_active_ping(&self) -> bool {
+        self.project_ping.as_ref().is_some_and(|p| p.pulse().is_some())
+    }
+    pub(crate) fn needs_ping_redraw(&self) -> bool {
+        self.project_ping.as_ref().is_some_and(|p| {
+            p.started_at.elapsed().as_secs_f32() < ProjectPing::DURATION_SECS + 0.12
+        })
+    }
     pub(crate) fn effective_label_ratio(&self) -> f32 {
         self.label_split_ratio.clamp(MIN_LABEL_SPLIT_RATIO, MAX_LABEL_SPLIT_RATIO)
     }

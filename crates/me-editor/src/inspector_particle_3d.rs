@@ -84,6 +84,19 @@ impl Default for Inspector {
     }
 }
 
+impl Inspector {
+    pub(crate) fn fold_bits(&self) -> u32 {
+        let mut bits = 0u32;
+        for (i, flag) in self.folds.into_iter().enumerate() {
+            if flag { bits |= 1u32 << i; }
+        }
+        for (i, flag) in self.module_folds.into_iter().enumerate() {
+            if flag { bits |= 1u32 << (i + 5); }
+        }
+        bits
+    }
+}
+
 fn settings<'a>(state: &EditorState, app: &'a App) -> Option<&'a ParticleSystem3D> {
     app.world.get::<ParticleSystem3D>(state.inspected_entity()?)
 }

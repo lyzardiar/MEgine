@@ -524,7 +524,32 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
         let _ = thumbnails::attach(tree, icon, i, entry, 18.0, 0.0);
     }
     prefab_ping_border(tree, state, row, &entry.path);
+    apply_ping_highlight(tree, state, row, &entry.path, None);
     row
+}
+
+pub(super) fn apply_ping_highlight(
+    tree: &mut UiTree,
+    state: &EditorState,
+    id: UiNodeId,
+    path: &std::path::Path,
+    slice_id: Option<u32>,
+) {
+    let Some(ping) = &state.inspector_pro.project_ping else { return; };
+    if ping.path != path || ping.slice_id.filter(|&s| s > 0) != slice_id {
+        return;
+    }
+    let Some(pulse) = ping.pulse() else { return; };
+    let Some(style) = tree.get(id).map(|n| n.style) else { return; };
+    tree.set_style(
+        id,
+        UiStyle {
+            border_width: 2.0,
+            border_color: [0.98, 0.76, 0.22, 0.95 * pulse],
+            fill_color: [0.98, 0.76, 0.22, 0.30 * pulse],
+            ..style
+        },
+    );
 }
 
 fn prefab_ping_border(tree: &mut UiTree, state: &EditorState, id: UiNodeId, path: &std::path::Path) {
@@ -575,7 +600,23 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
     let hov = state.hovered == id;
     let kb_focus = project_asset_keyboard_focus(state, &e.path);
     let renaming = state.focused_input == FocusedInput::ProjectRename && state.rename_asset_path.as_ref() == Some(&e.path);
-    let fill = if hov && !selected { with_alpha(pk::WHITE, 0.06) } else { pk::CLEAR };
+    let ping_active = state.inspector_pro.project_ping.as_ref().is_some_and(|p| {
+        p.path == e.path && p.slice_id.filter(|&s| s > 0).is_none() && p.pulse().is_some()
+    });
+    let fill = if selected && !ping_active {
+        with_alpha(pk::ACCENT_FILL, 0.26)
+    } else if hov && !selected {
+        with_alpha(pk::WHITE, 0.06)
+    } else {
+        pk::CLEAR
+    };
+    let (border_width, border_color) = if kb_focus {
+        (2.0, pk::HI)
+    } else if selected && !ping_active {
+        (1.0, pk::ACCENT)
+    } else {
+        (0.0, pk::CLEAR)
+    };
     let tile = tree.spawn(
         id.clone(),
         WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -586,8 +627,8 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
             gap: 4.0,
             pad: Some([2.0, 4.0, 2.0, 4.0]),
             corner_radius: 5.0,
-            border_width: if kb_focus { 2.0 } else { 0.0 },
-            border_color: if kb_focus { pk::HI } else { pk::CLEAR },
+            border_width,
+            border_color,
             fill_color: fill,
             align_items: Some(Align::Center),
             flex_shrink: 0.0,
@@ -595,6 +636,7 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
         },
     );
     prefab_ping_border(tree, state, tile, &e.path);
+    apply_ping_highlight(tree, state, tile, &e.path, None);
     let thumb = tree.spawn(
         format!("{id}::thumb"),
         WidgetKind::Panel,

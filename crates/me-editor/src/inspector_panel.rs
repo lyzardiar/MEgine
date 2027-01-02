@@ -188,9 +188,19 @@ pub fn build_inspector_for_tab(tree: &mut UiTree, app: &App, state: &EditorState
         state.lod_inspector.clear_layout();
         state.audio.focus_order.borrow_mut().clear();
     }
-    let (root, is_asset_early_return) = build_inspector_uncached(tree, app, state, tab_id, &targets_slice, effective_locked, effective_scroll, effective_debug, &effective_query, w, h);
+    let show_asset_bar = asset_active && w >= 210.0 && h >= 180.0;
+    let resolved_bar_asset = show_asset_bar
+        .then(|| crate::inspector_pro::ping::resolve_inspected_asset_path(state, tab_id, effective_locked))
+        .flatten();
+    let inner_h = if resolved_bar_asset.is_some() { h - crate::inspector_pro::ping::ASSET_LOCATE_BAR_H } else { h };
+    let (root, is_asset_early_return) = build_inspector_uncached(tree, app, state, tab_id, &targets_slice, effective_locked, effective_scroll, effective_debug, &effective_query, w, inner_h);
     if !asset_active && !is_asset_early_return {
         crate::inspector_pro::cache::store_built_subtree(tree, root, app, state, &cache_view, w, h);
+    }
+    if is_asset_early_return
+        && let Some(asset_path) = resolved_bar_asset
+    {
+        return crate::inspector_pro::ping::wrap_asset_locate_bar(tree, state, root, &asset_path, tab_id, w, h);
     }
     root
 }

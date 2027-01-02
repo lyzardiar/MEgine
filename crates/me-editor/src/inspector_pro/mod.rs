@@ -11,6 +11,7 @@ pub(crate) mod debug_view;
 pub(crate) mod expr;
 pub(crate) mod extended_menu;
 pub(crate) mod field_menu;
+pub(crate) mod ping;
 pub(crate) mod presets;
 pub(crate) mod state_ext;
 pub(crate) mod toolbar;

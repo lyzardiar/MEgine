@@ -99,12 +99,36 @@ pub fn default_field_value(field_id: &str) -> Option<&'static str> {
 
 /// Build universal context menu entries for a property field, appending any
 /// Prefab override `Apply` / `Revert` entries after a separator.
+#[cfg(test)]
 pub fn build_field_context_entries(
     target: &FieldContextTarget,
     has_clipboard: bool,
     prefab_entries: Vec<MenuEntry>,
 ) -> Vec<MenuEntry> {
-    let mut entries = vec![
+    build_field_context_entries_with_locate(target, has_clipboard, false, prefab_entries)
+}
+
+/// Build universal context menu entries for a property field, optionally prepending
+/// `"Locate Asset in Project"` when the field holds a resolvable project asset reference.
+pub fn build_field_context_entries_with_locate(
+    target: &FieldContextTarget,
+    has_clipboard: bool,
+    can_locate_asset: bool,
+    prefab_entries: Vec<MenuEntry>,
+) -> Vec<MenuEntry> {
+    let mut entries = Vec::with_capacity(6 + prefab_entries.len());
+    if can_locate_asset {
+        entries.push(item_ex(
+            super::ping::FIELD_CTX_LOCATE_ASSET,
+            Some(ic::LOCATE_FIXED),
+            "Locate Asset in Project",
+            "",
+            true,
+            false,
+        ));
+        entries.push(MenuEntry::Separator);
+    }
+    entries.extend([
         item_ex("FieldMenu_CopyValue", Some(ic::COPY), "Copy Value", "", true, false),
         item_ex(
             "FieldMenu_PasteValue",
@@ -130,7 +154,7 @@ pub fn build_field_context_entries(
             !target.property_path.is_empty(),
             false,
         ),
-    ];
+    ]);
     if !prefab_entries.is_empty() {
         entries.push(MenuEntry::Separator);
         entries.extend(prefab_entries);

@@ -35,6 +35,9 @@ impl NativeEditorRunner {
             || s.lighting_slider.is_some() || s.lighting_number.is_some()
             || s.project_split.dragging() || s.sprite_normal_preview.drag.is_some()
             || s.inspector_pro.submenu_grace.is_some()
+            || s.inspector_pro.needs_ping_redraw()
+            || s.prefab_ui.ping.as_ref().is_some_and(|(_, t)| t.elapsed().as_millis() < 650)
+            || s.script_ui.hierarchy_flash.as_ref().is_some_and(|(_, t)| t.elapsed().as_secs_f32() < 1.25)
             || project_panel::marquee::active(s)
             || matches!(s.particle_preview.playback(), particle_preview::Playback::Playing | particle_preview::Playback::Seeking(_))
             || s.anim2d.preview.as_ref().is_some_and(|p| p.playing)
@@ -314,6 +317,7 @@ impl NativeEditorRunner {
                             || over.starts_with("InspToolbar")
                             || over.starts_with("PreviewMode_")
                             || over.starts_with("PrevShade_")
+                            || crate::inspector_pro::ping::is_command(over.as_str())
                             || matches!(
                                 over.as_str(),
                                 "InspTagPick" | "InspLayerPick" | "InspLayerBtn" | "InspStaticFlagsBtn"
@@ -522,6 +526,11 @@ impl NativeEditorRunner {
                     {
                         self.editor_state.inspector_pro.submenu_grace = None;
                         crate::menu_engine::navigation::truncate(&mut self.editor_state, 0);
+                    }
+                    if self.editor_state.inspector_pro.project_ping.as_ref().is_some_and(|p| {
+                        p.started_at.elapsed().as_secs_f32() >= crate::inspector_pro::state_ext::ProjectPing::DURATION_SECS + 0.12
+                    }) {
+                        self.editor_state.inspector_pro.project_ping = None;
                     }
                     profiler_panel::memory::sample_visible(&mut self.editor_state, &self.app, &comp.scene_renderer);
                     let mut tree = self.editor_state.layout_live_viewport_tree(&mut self.app, [cfg.width, cfg.height]);

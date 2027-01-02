@@ -71,6 +71,7 @@ struct CacheKey {
     preview_hash: u64,
     canvas_focus: Option<String>,
     particle_folds: u64,
+    particle_3d_folds: u32,
     standard_dropdown_page: Option<(Entity, usize)>,
     canvas_control_order: Option<[crate::inspector_canvas_control_actions::Control; 3]>,
 }
@@ -341,6 +342,10 @@ fn entity_ticks_clean(world: &me_ecs::World, targets: &[Entity], related: &[(Ent
     true
 }
 
+fn particle_3d_fold_bits(state: &EditorState) -> u32 {
+    state.particle_3d_inspector.fold_bits()
+}
+
 fn hash_tag_layers(state: &EditorState) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for slot in 0u8..32 {
@@ -391,6 +396,7 @@ fn key_matches(
         || cached.pressed_in_inspector.as_deref() != local_pressed
         || cached.canvas_focus.as_deref() != state.canvas_controls.focus.as_deref()
         || cached.particle_folds != state.particle_inspector.fold_bits()
+        || cached.particle_3d_folds != particle_3d_fold_bits(state)
         || cached.standard_dropdown_page != state.standard_dropdown_page
         || cached.canvas_control_order != view.targets.first().map(|&e| state.canvas_controls.order(e))
         || cached.selected_asset != view.selected_asset
@@ -525,6 +531,7 @@ fn build_key(
         preview_hash: hash_preview_state(state),
         canvas_focus: state.canvas_controls.focus.clone(),
         particle_folds: state.particle_inspector.fold_bits(),
+        particle_3d_folds: particle_3d_fold_bits(state),
         standard_dropdown_page: state.standard_dropdown_page,
         canvas_control_order: view.targets.first().map(|&e| state.canvas_controls.order(e)),
     }

@@ -1,7 +1,7 @@
 //! Wave 3A Inspector Pro command handlers, menu builders, and field right-click routing.
 
-use super::field_menu::{FieldContextTarget, build_field_context_entries, canonical_property_path, default_field_value};
-use super::{extended_menu, presets, toolbar};
+use super::field_menu::{FieldContextTarget, build_field_context_entries_with_locate, canonical_property_path, default_field_value};
+use super::{extended_menu, ping, presets, toolbar};
 use crate::inspector_actions::{components, field_ops, folds, transforms};
 use crate::menu_engine::{MenuEntry, item_ex, submenu};
 use crate::state::{CompKind, EditorState, FocusedInput, OpenMenu};
@@ -144,13 +144,14 @@ pub(crate) fn build_static_flags_menu(state: &EditorState, app: &App) -> Vec<Men
     toolbar::build_static_flags_entries(common_static_flags(state, app))
 }
 
-pub(crate) fn build_field_context_menu(state: &EditorState, _app: &App) -> Vec<MenuEntry> {
+pub(crate) fn build_field_context_menu(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(target) = &state.inspector_pro.field_context_target else {
         return vec![item_ex("FieldMenu_None", None, "No field selected", "", false, false)];
     };
     let has_clip = !state.clipboard_text.trim().is_empty()
         || crate::inspector_panel::script_console::paste_text().is_some_and(|s| !s.trim().is_empty());
-    build_field_context_entries(target, has_clip, state.inspector_pro.field_context_prefab_entries.clone())
+    let can_locate = ping::resolve_slot_asset(state, app, &target.node_id).is_some();
+    build_field_context_entries_with_locate(target, has_clip, can_locate, state.inspector_pro.field_context_prefab_entries.clone())
 }
 
 fn normalize_field_target(name: &str) -> &str {
@@ -184,6 +185,18 @@ fn resolve_extended_property_path(name: &str) -> Option<String> {
         "InspStaticToggle" => "gameObject.isStatic",
         "InspMeshField" => "meshFilter.sharedMesh",
         "MaterialPickBtn" => "meshRenderer.sharedMaterial",
+        "SurfaceShaderPickBtn" => "meshRenderer.surfaceShader",
+        "Btn_Col3dMaterialPick" => "collider3d.material",
+        "Particle3DMesh" => "particleSystem3D.mesh",
+        "Particle3DTexture" => "particleSystem3D.texture",
+        "Slot_Skin3dModel" => "skinnedMesh3D.model",
+        "Slot_Anim2dClip" => "animationPlayer2D.clip",
+        "Slot_Anim2dController" => "animationPlayer2D.controller",
+        "Slot_AnimStateMotion2D" => "animatorController.state.motion2D",
+        "SpriteMask2D_Source" => "spriteMask2D.sprite",
+        "RawImageTexturePick" => "rawImage.texture",
+        "AudioClipPickBtn" => "audioSource.clip",
+        "UiTextFontPickBtn" => "uiText.font",
         "OpenColor_DirLight" => "directionalLight.color",
         "OpenColor_PointLight" => "pointLight.color",
         "OpenColor_Spot" => "spotLight.color",
@@ -265,6 +278,18 @@ pub(crate) fn open_field_context_with_prefab(
                 | "InspLayerBtn"
                 | "InspMeshField"
                 | "MaterialPickBtn"
+                | "SurfaceShaderPickBtn"
+                | "Btn_Col3dMaterialPick"
+                | "Particle3DMesh"
+                | "Particle3DTexture"
+                | "Slot_Skin3dModel"
+                | "Slot_Anim2dClip"
+                | "Slot_Anim2dController"
+                | "Slot_AnimStateMotion2D"
+                | "SpriteMask2D_Source"
+                | "RawImageTexturePick"
+                | "AudioClipPickBtn"
+                | "UiTextFontPickBtn"
                 | "InspActiveToggle"
                 | "InspStaticToggle"
         )
@@ -461,9 +486,13 @@ pub(crate) fn is_command(name: &str) -> bool {
         || name.starts_with("InspToolbarDebug_")
         || name.starts_with("StaticFlag_")
         || name.starts_with("CompPresetLoad_")
+        || ping::is_command(name)
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if ping::is_command(name) {
+        return ping::command(name, state, app);
+    }
     state.inspector_pro.prune_closed_mut(&state.dock);
     if let Some(tab_id) = name.strip_prefix("InspSecondaryLockBtn_") {
         let targets = state.selected_entities().to_vec();

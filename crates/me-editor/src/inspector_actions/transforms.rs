@@ -398,12 +398,6 @@ impl Scrub {
         changed
     }
 
-    #[cfg(test)]
-    pub(crate) fn finish(self, state: &mut EditorState, app: &mut App, x: f32) {
-        let (shift, alt, ctrl) = self.mods;
-        self.finish_with_modifiers(state, app, x, shift, alt, ctrl);
-    }
-
     pub(crate) fn finish_with_modifiers(self, state: &mut EditorState, app: &mut App, x: f32, shift: bool, alt: bool, ctrl: bool) {
         let changed = self.restore(app);
         if self.valid(state, app) {

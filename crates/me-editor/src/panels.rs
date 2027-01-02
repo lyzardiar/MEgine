@@ -260,10 +260,19 @@ fn build_entity_row(
     let first_drag_badge = if narrow && !renaming { drag_badges.next() } else { None };
     let gap = if first_drag_badge.is_some() { layout.gap.min(2.0) } else { layout.gap };
 
+    let flash_t = state
+        .script_ui
+        .hierarchy_flash
+        .filter(|(entity, _)| *entity == e)
+        .map(|(_, time)| time.elapsed().as_secs_f32())
+        .filter(|&elapsed| elapsed < 1.2);
     let (mut fill, bw, bc) = if let Some(color) = crate::state::audio::overlay::drop_color(state, &id) {
         (pk::SEL, 1.0, color)
-    } else if state.script_ui.hierarchy_flash.is_some_and(|(entity, time)| entity == e && time.elapsed().as_secs_f32() < 1.2) {
-        (pk::SEL, 1.5, pk::PINK)
+    } else if let Some(elapsed) = flash_t {
+        let fade = (1.0 - elapsed / 1.2).clamp(0.0, 1.0);
+        let wave = 0.65 + 0.35 * (elapsed * std::f32::consts::TAU * 2.2).cos().abs();
+        let pulse = (fade * wave).clamp(0.0, 1.0);
+        ([0.98, 0.76, 0.22, 0.08 + 0.20 * pulse], 1.5, [0.98, 0.76, 0.22, 0.35 + 0.65 * pulse])
     } else if state.multi_selected() && state.selected == Some(e) {
         (pk::SEL, 1.0, pk::PINK)
     } else {

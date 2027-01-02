@@ -287,11 +287,18 @@ pub(super) fn build(
     let reveal_path = state.tile_palette.project_reveal();
     let script_reveal = state.script_ui.project_reveal.replace(false);
     let requested = if script_reveal { state.selected_asset.as_deref() } else { reveal_path.as_deref() };
+    let ping_target = state.inspector_pro.project_ping.as_ref().and_then(|ping| {
+        (ping.pulse().is_some() && ping.pending_scroll.replace(false))
+            .then(|| (ping.path.clone(), ping.slice_id.unwrap_or(0)))
+    });
     let input = state.script_ui.project_scroll.get().unwrap_or(state.project_scroll);
 
     let mut cache = state.project_rows.0.borrow_mut();
     let previous = cache.as_ref().filter(|layout| {
-        layout.same_view(state, filtered) && layout.reflow.input == input && requested.is_none()
+        layout.same_view(state, filtered)
+            && layout.reflow.input == input
+            && requested.is_none()
+            && ping_target.is_none()
     });
     let mut reflow = previous.map_or_else(anchor::Reflow::default, |layout| layout.reflow);
     reflow.input = input;
@@ -324,7 +331,12 @@ pub(super) fn build(
             .prefab_ui
             .ping
             .as_ref()
-            .is_some_and(|(asset, time)| asset == path && time.elapsed().as_millis() < 600);
+            .is_some_and(|(asset, time)| asset == path && time.elapsed().as_millis() < 600)
+            || state
+                .inspector_pro
+                .project_ping
+                .as_ref()
+                .is_some_and(|p| p.path == path && p.pulse().is_some());
         let offset = if ping {
             let row_height = layout.row_top(row + 1, asset_stride, slice_stride) - row_top - gap;
             row_top - (height - row_height) * 0.5
@@ -337,6 +349,13 @@ pub(super) fn build(
         } else {
             state.tile_palette.set_project_reveal_offset(scroll);
         }
+    } else if let Some((path, slice_id)) = ping_target
+        && let Some(row) = layout.reveal(state, items, &path, slice_id)
+    {
+        let row_top = layout.row_top(row, asset_stride, slice_stride);
+        let row_height = layout.row_top(row + 1, asset_stride, slice_stride) - row_top - gap;
+        scroll = (row_top - (height - row_height) * 0.5).clamp(0.0, maximum);
+        state.script_ui.project_scroll.set(Some(scroll));
     }
 
     let first = layout.row_at((scroll - top).max(0.0), asset_stride, slice_stride);
@@ -428,6 +447,7 @@ pub(super) fn build(
                         tree.set_style(row, UiStyle { fill_color: pk::ZEBRA, ..style });
                     }
                 }
+                super::apply_ping_highlight(tree, state, row, &entry.path, Some(slice.id));
                 row
             }
         };

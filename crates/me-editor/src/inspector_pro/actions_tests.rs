@@ -228,6 +228,191 @@ fn inspector_ux_overhaul_axis_caps_fields_o1_scroll_and_reorder() {
     let content_y = tree2.get(tree2.find_by_name("InspectorContent").unwrap()).unwrap().style.absolute_pos.unwrap()[1];
     assert!((content_y + 96.0).abs() < 0.01);
 
-    // 5. Component drag-reorder updates in-memory order cleanly.
+    // 5. Component drag-reorder updates in-memory order cleanly (isolated temp dir).
+    let tmp = std::env::temp_dir().join(format!("me_reorder_hermetic_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    state.project_root = tmp.clone();
+    state.inspector_order = crate::inspector_actions::components::order::State::load(&tmp);
     assert!(apply_comp_reorder(&mut state, &mut app, "Fold_PointLight", Some("Fold_MeshFilter")));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+fn setup_ping_project(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("me_ping_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let assets = root.join("assets");
+    for sub in ["materials", "textures", "shaders", "physics", "timelines", "ai"] {
+        std::fs::create_dir_all(assets.join(sub)).unwrap();
+    }
+    std::fs::write(assets.join("materials/Hero.mmat.ron"), "()").unwrap();
+    std::fs::write(assets.join("textures/Albedo.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(assets.join("textures/Decal.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(assets.join("shaders/Toon.wgsl"), "// wgsl").unwrap();
+    std::fs::write(assets.join("physics/Ice.pmat3d.ron"), "()").unwrap();
+    std::fs::write(assets.join("timelines/Cutscene.mtimeline.ron"), "()").unwrap();
+    std::fs::write(assets.join("ai/Guard.mbt.ron"), "()").unwrap();
+    (root, assets)
+}
+
+#[test]
+fn ping_project_asset_reveals_clears_filters_pulses_and_preserves_inspector_selection() {
+    let (root, assets) = setup_ping_project("nondestructive");
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.project_root = root.clone();
+    state.assets_root = assets.clone();
+    let e = app.world.spawn((SceneName("KeepMe".into()), LocalTransform::IDENTITY)).id();
+    state.select_entity(Some(e), &app);
+    state.focus_panel = crate::state::FocusPanel::Inspector;
+    state.project_search = "stale-filter".into();
+    state.project_favorite = Some(crate::state::AssetFavorite::AllModels);
+    state.project_type_filter = crate::state::AssetTypeFilter::Scripts;
+
+    let mat = assets.join("materials/Hero.mmat.ron");
+    assert!(ping::ping_project_asset(&mut state, &mat, None, false));
+    assert!(state.dock.is_tab_present("project"));
+    assert!(state.project_search.is_empty());
+    assert_eq!(state.project_favorite, None);
+    assert_eq!(state.project_type_filter, crate::state::AssetTypeFilter::All);
+    assert_eq!(state.current_dir, assets.join("materials"));
+    assert_eq!(state.selected, Some(e), "non-destructive ping must keep inspected entity");
+    assert_eq!(state.selected_asset, None, "non-destructive ping must not overwrite selected_asset");
+    assert_eq!(state.focus_panel, crate::state::FocusPanel::Inspector);
+
+    let p = state.inspector_pro.project_ping.as_ref().expect("project_ping should be set");
+    assert_eq!(p.path, mat);
+    assert!(p.pulse().is_some_and(|v| v > 0.0));
+    assert!(p.pending_scroll.get());
+    assert!(state.inspector_pro.has_active_ping());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn resolve_slot_asset_and_ping_command_cover_core_asset_slots() {
+    let (root, assets) = setup_ping_project("slots");
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.project_root = root.clone();
+    state.assets_root = assets.clone();
+
+    let mut maps = me_scene::MaterialMaps::default();
+    maps.set_map(
+        me_scene::MaterialMap::Base,
+        Some(me_scene::TextureReference { path: "assets/textures/Albedo.png".into(), guid: None }),
+    );
+    let mat_entity = app.world.spawn((
+        SceneName("HeroMat".into()),
+        LocalTransform::IDENTITY,
+        me_render::MeshRenderer::default(),
+        me_scene::MeshSurfaceShaderRef { guid: None, path: "assets/materials/Hero.mmat.ron".into() },
+        maps,
+        me_render::DecalProjector { albedo_path: "assets/textures/Decal.png".into(), ..Default::default() },
+        me_physics::ColliderMaterial3D { path: "assets/physics/Ice.pmat3d.ron".into(), resolved: None },
+        me_scene::TimelineDirector { asset_path: "assets/timelines/Cutscene.mtimeline.ron".into(), ..Default::default() },
+        me_scene::BehaviorTreeAgent3D { asset_path: "assets/ai/Guard.mbt.ron".into(), ..Default::default() },
+    )).id();
+    state.select_entity(Some(mat_entity), &app);
+
+    assert_eq!(
+        ping::resolve_slot_asset(&state, &app, "MatPingAssetBtn").unwrap().0,
+        assets.join("materials/Hero.mmat.ron")
+    );
+    assert_eq!(
+        ping::resolve_slot_asset(&state, &app, "AlbedoTexPingBtn").unwrap().0,
+        assets.join("textures/Albedo.png")
+    );
+    assert_eq!(
+        ping::resolve_slot_asset(&state, &app, "DecalTexPingBtn").unwrap().0,
+        assets.join("textures/Decal.png")
+    );
+    assert_eq!(
+        ping::resolve_slot_asset(&state, &app, "Btn_Col3dMaterialPing").unwrap().0,
+        assets.join("physics/Ice.pmat3d.ron")
+    );
+    assert_eq!(
+        ping::resolve_slot_asset(&state, &app, "Btn_TimelinePingAsset").unwrap().0,
+        assets.join("timelines/Cutscene.mtimeline.ron")
+    );
+    assert_eq!(
+        ping::resolve_slot_asset(&state, &app, "Btn_W12BtPingAsset").unwrap().0,
+        assets.join("ai/Guard.mbt.ron")
+    );
+
+    // SurfaceShaderPingBtn resolves non-material shader paths.
+    app.world.get_mut::<me_scene::MeshSurfaceShaderRef>(mat_entity).unwrap().path =
+        "assets/shaders/Toon.wgsl".into();
+    assert_eq!(
+        ping::resolve_slot_asset(&state, &app, "SurfaceShaderPingBtn").unwrap().0,
+        assets.join("shaders/Toon.wgsl")
+    );
+    assert!(command("SurfaceShaderPingBtn", &mut state, &mut app));
+    assert_eq!(
+        state.inspector_pro.project_ping.as_ref().unwrap().path,
+        assets.join("shaders/Toon.wgsl")
+    );
+
+    // Right-click FieldContext exposes Locate Asset in Project on bound asset slots.
+    assert!(open_field_context(&mut state, &app, "SurfaceShaderPickBtn", [12.0, 24.0]));
+    let entries = build_field_context_menu(&state, &app);
+    assert!(matches!(
+        entries.first(),
+        Some(MenuEntry::Item { id, .. }) if id == ping::FIELD_CTX_LOCATE_ASSET
+    ));
+    assert_eq!(ping::FIELD_CTX_LOCATE_ASSET, "FieldMenu_LocateAsset");
+    assert!(
+        !crate::inspector_panel::prefab::prefab_ops::click("FieldMenu_LocateAsset", &mut state, &mut app),
+        "prefab_ops::click must not swallow FieldMenu_LocateAsset"
+    );
+    assert!(command(ping::FIELD_CTX_LOCATE_ASSET, &mut state, &mut app));
+    assert_eq!(state.current_dir, assets.join("shaders"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn ping_project_asset_reconciles_verbatim_canonical_path_to_asset_index_entry() {
+    let (root, assets) = setup_ping_project("reconcile");
+    let mut state = EditorState::default();
+    state.project_root = root.clone();
+    state.assets_root = assets.clone();
+    let mat = assets.join("materials/Hero.mmat.ron");
+    state.asset_index.push(crate::state::DiskAssetEntry {
+        name: "Hero.mmat.ron".into(),
+        path: mat.clone(),
+        is_dir: false,
+        ext: "ron".into(),
+    });
+
+    let canon = std::fs::canonicalize(&mat).unwrap();
+    assert!(ping::ping_project_asset(&mut state, &canon, None, false));
+    assert_eq!(state.inspector_pro.project_ping.as_ref().unwrap().path, mat);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn asset_inspector_displays_locate_bar_and_pings_asset_in_project() {
+    let (root, assets) = setup_ping_project("header");
+    let shader = assets.join("shaders/Toon.wgsl");
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.project_root = root.clone();
+    state.assets_root = assets.clone();
+    state.selected_asset = Some(shader.clone());
+    state.focus_panel = crate::state::FocusPanel::Project;
+
+    let mut tree = UiTree::new_reusing_layout();
+    let root_node = crate::inspector_panel::build_inspector(&mut tree, &app, &state, 320.0, 480.0);
+    tree.set_root(root_node);
+    tree.compute_layout(320.0, 480.0);
+
+    assert!(tree.find_by_name("InspAssetLocateBar").is_some());
+    assert!(tree.find_by_name(ping::ASSET_LOCATE_BTN).is_some());
+    assert!(command(ping::ASSET_LOCATE_BTN, &mut state, &mut app));
+    assert_eq!(state.inspector_pro.project_ping.as_ref().unwrap().path, shader);
+    assert_eq!(state.current_dir, assets.join("shaders"));
+
+    let _ = std::fs::remove_dir_all(&root);
 }
