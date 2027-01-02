@@ -2,7 +2,7 @@
 
 use crate::{FileStamp, MemoryMount, OsDirectoryMount, VfsError, VfsMount, vfs::normalize_virtual_path};
 use ndk::asset::{Asset, AssetManager};
-use std::{ffi::CString, fs, io::{Read, Write}, os::fd::OwnedFd, path::PathBuf};
+use std::{ffi::CString, fs, io::Read, os::fd::OwnedFd, path::PathBuf};
 
 pub struct AndroidAssetMount(AssetManager);
 
@@ -82,13 +82,8 @@ impl AndroidSaveMount {
         if !parent.starts_with(root.canonicalize()?) {
             return Err(VfsError::InvalidPath(path.display().to_string()));
         }
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let temporary = parent.join(format!(".save-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
-        let result = file.write_all(data).and_then(|()| file.sync_all()).and_then(|()| fs::rename(&temporary, &path));
-        if result.is_err() { let _ = fs::remove_file(&temporary); }
-        result.map_err(Into::into)
+        me_base::fs_safe::atomic_write(&path, data)?;
+        Ok(())
     }
 }
 

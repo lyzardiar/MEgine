@@ -106,9 +106,8 @@ impl ReplayControl {
 }
 
 fn publish(path: &Path, receipt: &Receipt<'_>) -> Result<(), String> {
-    let temporary = path.with_extension("tmp");
     let bytes = serde_json::to_vec(receipt).map_err(|err| err.to_string())?;
-    fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, path))
+    me_base::fs_safe::atomic_write(path, &bytes)
         .map_err(|err| format!("publish Canvas replay receipt {}: {err}", path.display()))
 }
 

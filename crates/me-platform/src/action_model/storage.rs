@@ -13,8 +13,6 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "ron-format")]
 use std::str;
 use std::sync::OnceLock;
-#[cfg(feature = "ron-format")]
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(feature = "ron-format")]
 mod authoring;
@@ -207,31 +205,22 @@ fn encode_ron(value: &impl Serialize) -> Result<Vec<u8>, ron::Error> {
 }
 
 #[cfg(feature = "ron-format")]
-fn write_atomic(path: &Path, contents: &[u8], can_replace: impl FnOnce() -> io::Result<bool>) -> io::Result<bool> {
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
-    let (temporary, mut file) = open_temporary(parent, path)?;
-    let written = file.write_all(contents).and_then(|()| file.sync_all());
-    drop(file);
-    let result = written.and_then(|()| {
-        if !can_replace()? { return Ok(false); }
-        fs::rename(&temporary, path)?;
-        Ok(true)
-    });
-    if !matches!(result, Ok(true)) { let _ = fs::remove_file(temporary); }
-    result
-}
-
-#[cfg(feature = "ron-format")]
-fn open_temporary(parent: &Path, target: &Path) -> io::Result<(PathBuf, File)> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    loop {
-        let path = parent.join(format!(".input-actions-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        if path.file_name() == target.file_name() { continue; }
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => return Ok((path, file)),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(err),
-        }
+fn write_atomic(path: &Path, contents: &[u8], can_replace: impl FnMut() -> io::Result<bool>) -> io::Result<bool> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        me_base::fs_safe::atomic_write_with(
+            path,
+            contents,
+            me_base::fs_safe::AtomicWriteOptions::default(),
+            can_replace,
+        )
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (path, contents, can_replace);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "atomic write unavailable on wasm32",
+        ))
     }
 }

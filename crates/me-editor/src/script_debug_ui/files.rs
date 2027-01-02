@@ -1,18 +1,21 @@
 use serde_json::{Value, json};
-use std::{fs, io::{self, Write}, ops::Range, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+use std::{fs, io, ops::Range, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 const ATTACH: &str = "Attach to MEngine Editor";
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let serial = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    let temporary = path.with_extension(format!("{}.{}.tmp", std::process::id(), serial));
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
-    let result = file.write_all(bytes);
-    drop(file);
-    let result = result.and_then(|()| fs::rename(&temporary, path));
-    if result.is_err() { let _ = fs::remove_file(temporary); }
-    result
+    me_base::fs_safe::atomic_write_with(
+        path,
+        bytes,
+        me_base::fs_safe::AtomicWriteOptions {
+            create_parent: false,
+            sync: true,
+            reject_symlink_target: false,
+        },
+        || Ok(true),
+    )?;
+    Ok(())
 }
 
 pub(super) struct SessionFile { path: PathBuf, bytes: Vec<u8> }

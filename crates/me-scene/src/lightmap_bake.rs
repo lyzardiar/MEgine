@@ -12,7 +12,6 @@ use me_render::{
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Runtime-only mapping between an entity's authored mesh ID and its UV2 lightmapped mesh slot.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -325,32 +324,17 @@ pub fn save_lightmap_sidecar(
 ) -> Result<PathBuf, String> {
     let path = lightmap_sidecar_path(scene_path);
     let bytes = encode_melm01(atlas)?;
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
+    #[cfg(not(target_arch = "wasm32"))]
     {
-        std::fs::create_dir_all(parent)
-            .map_err(|err| format!("failed to create lightmap directory: {err}"))?;
+        me_base::fs_safe::atomic_write(&path, &bytes)
+            .map_err(|err| format!("failed to write lightmap sidecar: {err}"))?;
+        Ok(path)
     }
-    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(
-        ".{}.tmp-{}-{seq}",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("lightmaps.melm"),
-        std::process::id()
-    );
-    let tmp_path = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
-        _ => PathBuf::from(tmp_name),
-    };
-    if let Err(err) = std::fs::write(&tmp_path, &bytes) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!("failed to write temporary lightmap sidecar: {err}"));
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (path, bytes);
+        Err("lightmap sidecar saving is unsupported on wasm32".into())
     }
-    if let Err(err) = std::fs::rename(&tmp_path, &path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(format!("failed to finalize lightmap sidecar: {err}"));
-    }
-    Ok(path)
 }
 
 /// Loads and validates a scene's `MELM01` lightmap sidecar if it exists.

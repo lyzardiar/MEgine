@@ -43,28 +43,13 @@ pub(crate) fn on_scene_loaded_with_mode(world: &mut World, project: &Path, is_ad
     });
 }
 
-fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return true;
-        }
-    }
-    false
-}
-
 fn read_manifest_file(path: &Path, sign_key: Option<&[u8]>) -> Result<Option<DlcManifest>, String> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(format!("stat {}: {err}", path.display())),
     };
-    if is_symlink_or_reparse(&meta) {
+    if me_base::fs_safe::is_reparse_or_symlink(&meta) {
         return Err(format!("refusing symlink or reparse point {}", path.display()));
     }
     if !meta.is_file() {
@@ -116,7 +101,7 @@ fn mount_project_dlc_with_key(
             return Err(msg);
         }
     };
-    if is_symlink_or_reparse(&dlc_meta) || !dlc_meta.is_dir() {
+    if me_base::fs_safe::is_reparse_or_symlink(&dlc_meta) || !dlc_meta.is_dir() {
         let msg = format!("refusing non-plain DLC directory {}", dlc_dir.display());
         tracing::error!("{msg}");
         return Err(msg);
@@ -144,7 +129,7 @@ fn mount_project_dlc_with_key(
                 }
             }
             Err(err) => Some(format!("failed to stat {}: {err}", pak_path.display())),
-            Ok(meta) if is_symlink_or_reparse(&meta) || !meta.is_file() => {
+            Ok(meta) if me_base::fs_safe::is_reparse_or_symlink(&meta) || !meta.is_file() => {
                 Some(format!("{} is not a plain file", pak_path.display()))
             }
             Ok(meta) if entry.chunk_blake3.is_empty() && meta.len() != entry.size_bytes => {

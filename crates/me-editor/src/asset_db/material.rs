@@ -252,12 +252,9 @@ impl PreparedMap {
 
 #[cfg(test)]
 fn publish(state: &EditorState, name: &str, text: &str) -> std::io::Result<PathBuf> {
-    let device = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    if name.is_empty() || name.starts_with('.') || name.trim() != name || name.ends_with('.')
-        || name.chars().any(|c| c.is_control() || "/\\:<>\"|?*".contains(c))
-        || matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || ["COM", "LPT"].iter().any(|prefix| device.strip_prefix(prefix).is_some_and(|n|
-            matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")))
+    if name.is_empty() || name.starts_with('.') || name.trim() != name
+        || name.contains(['/', '\\', ':']) || name.chars().any(char::is_control)
+        || me_base::fs_safe::is_invalid_windows_name(name)
     {
         return Err(std::io::Error::other("Rename the object to a valid file name without paths or reserved characters"));
     }

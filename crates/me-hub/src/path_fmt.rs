@@ -18,15 +18,7 @@ pub fn format_byte_size(bytes: u64) -> String {
     else { format!("{:.2} GB", bytes as f64 / GB as f64) }
 }
 pub fn clean_error_text(text: &str) -> String {
-    let mut parts = text.split(r"\\?\");
-    let mut clean = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        if part.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"UNC\")) {
-            clean.push_str(r"\\");
-            clean.push_str(&part[4..]);
-        } else { clean.push_str(part); }
-    }
-    clean
+    me_base::fs_safe::strip_verbatim_str(text).into_owned()
 }
 
 fn sep(c: char) -> bool { matches!(c, '\\' | '/') }

@@ -8,7 +8,7 @@ use me_render::SceneRenderer;
 use me_ui::{FontKind, UiNodeId, UiTree};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use winit::keyboard::KeyCode;
@@ -104,23 +104,20 @@ impl Slot {
     }
 
     fn publish(&mut self, header: &[u8], scene: &[u8]) -> io::Result<()> {
-        let temp = self.path.with_extension("tmp");
-        remove_if_present(&temp)?;
-        let mut output = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temp)?;
-        let written = (|| {
-            output.write_all(header)?;
-            output.write_all(b"\n")?;
-            output.write_all(scene)?;
-            output.sync_all()
-        })();
-        drop(output);
-        if let Err(error) = written.and_then(|()| fs::rename(&temp, &self.path)) {
-            let _ = remove_if_present(&temp);
-            return Err(error);
-        }
+        let mut payload = Vec::with_capacity(header.len() + 1 + scene.len());
+        payload.extend_from_slice(header);
+        payload.push(b'\n');
+        payload.extend_from_slice(scene);
+        me_base::fs_safe::atomic_write_with(
+            &self.path,
+            &payload,
+            me_base::fs_safe::AtomicWriteOptions {
+                create_parent: false,
+                sync: true,
+                reject_symlink_target: false,
+            },
+            || Ok(true),
+        )?;
         self.clean = false;
         Ok(())
     }

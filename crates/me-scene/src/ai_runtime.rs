@@ -328,17 +328,25 @@ impl BehaviorTreeRegistry3D {
 
 #[cfg(feature = "ron-format")]
 fn read_plain_bt_bytes(path: &Path) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let file = me_project::open_plain_file(path, false, false).ok()?;
-    if file.metadata().ok()?.len() > MAX_BT_ASSET_BYTES {
-        return None;
+    #[cfg(any(windows, unix))]
+    {
+        use std::io::Read;
+        let file = me_project::open_plain_file(path, false, false).ok()?;
+        if file.metadata().ok()?.len() > MAX_BT_ASSET_BYTES {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_BT_ASSET_BYTES + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > MAX_BT_ASSET_BYTES {
+            return None;
+        }
+        Some(bytes)
     }
-    let mut bytes = Vec::new();
-    file.take(MAX_BT_ASSET_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > MAX_BT_ASSET_BYTES {
-        return None;
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = path;
+        None
     }
-    Some(bytes)
 }
 
 pub(super) fn asset_cache_key(guid: Option<AssetGuid>, path: &str) -> String {

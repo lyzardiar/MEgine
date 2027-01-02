@@ -143,8 +143,7 @@ pub fn atomic_bytes_checked(path: &Path, scratch: &Path, bytes: &[u8], replace: 
 
 #[cfg(windows)]
 fn transient_handle_error(err: &io::Error) -> bool {
-    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
-    err.raw_os_error().is_some_and(|code| matches!(code as u32, ERROR_ACCESS_DENIED | ERROR_LOCK_VIOLATION | ERROR_SHARING_VIOLATION))
+    me_base::fs_safe::is_transient_windows_error(err)
 }
 
 #[cfg(windows)]

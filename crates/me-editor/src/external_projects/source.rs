@@ -532,13 +532,7 @@ pub(super) fn check_chain(path: &Path) -> Result<(), ReadError> {
 }
 
 fn is_link(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    { metadata.file_type().is_symlink() }
+    me_base::fs_safe::is_reparse_or_symlink(metadata)
 }
 
 #[cfg(any(windows, unix))]

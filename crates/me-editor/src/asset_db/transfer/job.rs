@@ -11,12 +11,7 @@ pub(super) struct Plan {
 }
 
 pub(super) fn display_path(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    #[cfg(windows)]
-    if let Some(tail) = text.strip_prefix(r"\\?\") {
-        return tail.strip_prefix("UNC\\").map_or_else(|| tail.to_owned(), |unc| format!(r"\\{unc}"));
-    }
-    text.into_owned()
+    me_base::fs_safe::strip_verbatim_prefix(path).to_string_lossy().into_owned()
 }
 
 fn resolve(project: &Path, field: &str) -> Result<PathBuf, String> {

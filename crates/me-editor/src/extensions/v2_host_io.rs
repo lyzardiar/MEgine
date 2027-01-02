@@ -62,15 +62,8 @@ impl ScopedProjectHost {
 
     fn reject_reparse(path: &Path) -> Result<(), String> {
         let meta = fs::symlink_metadata(path).map_err(|e| format!("Cannot inspect path: {e}"))?;
-        if meta.file_type().is_symlink() {
-            return Err(format!("Symlink paths are forbidden: {}", path.display()));
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if meta.file_attributes() & 0x0400 != 0 {
-                return Err(format!("Reparse points are forbidden: {}", path.display()));
-            }
+        if me_base::fs_safe::is_reparse_or_symlink(&meta) {
+            return Err(format!("Symlink or reparse point paths are forbidden: {}", path.display()));
         }
         Ok(())
     }
@@ -78,15 +71,8 @@ impl ScopedProjectHost {
     fn reject_symlink_chain(root: &Path, rel: &Path) -> Result<(), String> {
         match fs::symlink_metadata(root) {
             Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err(format!("Symlink project root is forbidden: {}", root.display()));
-                }
-                #[cfg(windows)]
-                {
-                    use std::os::windows::fs::MetadataExt;
-                    if meta.file_attributes() & 0x0400 != 0 {
-                        return Err(format!("Reparse point project root is forbidden: {}", root.display()));
-                    }
+                if me_base::fs_safe::is_reparse_or_symlink(&meta) {
+                    return Err(format!("Symlink or reparse point project root is forbidden: {}", root.display()));
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),

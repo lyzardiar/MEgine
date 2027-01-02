@@ -168,18 +168,7 @@ impl DlcMountRegistry {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return true;
-        }
-    }
-    false
+    me_base::fs_safe::is_reparse_or_symlink(meta)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -253,34 +242,9 @@ fn validate_dlc_rel_path(rel_path: &str) -> Result<PathBuf, String> {
 }
 
 fn parse_blake3_hex(hex: &str) -> Result<[u8; 32], String> {
-    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("InvalidBlake3Hex".into());
-    }
-    let mut out = [0u8; 32];
-    let bytes = hex.as_bytes();
-    for (i, slot) in out.iter_mut().enumerate() {
-        let hi = hex_nibble(bytes[i * 2])?;
-        let lo = hex_nibble(bytes[i * 2 + 1])?;
-        *slot = (hi << 4) | lo;
-    }
-    Ok(out)
-}
-
-fn hex_nibble(b: u8) -> Result<u8, String> {
-    match b {
-        b'0'..=b'9' => Ok(b - b'0'),
-        b'a'..=b'f' => Ok(b - b'a' + 10),
-        b'A'..=b'F' => Ok(b - b'A' + 10),
-        _ => Err("InvalidBlake3Hex".into()),
-    }
+    me_base::fs_safe::hex_decode_32(hex, true).ok_or_else(|| "InvalidBlake3Hex".into())
 }
 
 fn encode_hex(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(64);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
+    me_base::fs_safe::hex_encode(bytes)
 }

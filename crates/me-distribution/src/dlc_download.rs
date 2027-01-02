@@ -223,13 +223,7 @@ fn build_agent(is_https: bool, is_loopback: bool) -> ureq::Agent {
 }
 
 fn is_link(meta: &std::fs::Metadata) -> bool {
-    if meta.is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    { use std::os::windows::fs::MetadataExt; meta.file_attributes() & 0x0400 != 0 }
-    #[cfg(not(windows))]
-    { false }
+    me_base::fs_safe::is_reparse_or_symlink(meta)
 }
 
 fn reject_symlink_or_reparse(path: &Path) -> Result<(), DlcError> {

@@ -1,4 +1,4 @@
-use std::{fs, io::Write, path::Path, sync::atomic::{AtomicU64, Ordering}};
+use std::{fs, path::Path};
 use glam::Vec3;
 use image::{Rgb, codecs::hdr::HdrEncoder};
 use me_gpu::{OffscreenCaptureTarget, wgpu};
@@ -63,17 +63,14 @@ fn read_output(path: &Path) -> Result<Option<Vec<u8>>, String> {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let temp = path.with_file_name(format!(".probe-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let result = (|| {
-        let mut file = fs::File::options().write(true).create_new(true).open(&temp)?;
-        let result = file.write_all(bytes).and_then(|()| file.sync_all());
-        drop(file);
-        let result = result.and_then(|()| fs::rename(&temp, path));
-        if result.is_err() { let _ = fs::remove_file(temp); }
-        result
-    })();
-    result.map_err(|error| format!("{}: {error}", path.display()))
+    let opts = me_base::fs_safe::AtomicWriteOptions {
+        create_parent: false,
+        sync: true,
+        reject_symlink_target: false,
+    };
+    me_base::fs_safe::atomic_write_with(path, bytes, opts, || Ok(true))
+        .map(|_| ())
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// Validate every slot for packaging. Legacy callers receive the lowest occupied slot.

@@ -126,14 +126,14 @@ pub(crate) fn unix_o_nofollow() -> Option<i32> {
     None
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_link(meta: &std::fs::Metadata) -> bool {
-    if meta.is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    { use std::os::windows::fs::MetadataExt; meta.file_attributes() & 0x0400 != 0 }
-    #[cfg(not(windows))]
-    { false }
+    me_base::fs_safe::is_reparse_or_symlink(meta)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn is_link(meta: &std::fs::Metadata) -> bool {
+    meta.is_symlink()
 }
 
 /// In-memory mount for embedded files and verified browser payloads.

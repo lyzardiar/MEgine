@@ -7,8 +7,8 @@ use me_distribution::dlc::{
 use me_platform::{PakArchiveMount, write_pak_file};
 use serde::Serialize;
 use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "me-cli dlc pack <source-dir> --out <bundle.mepak> --id <bundle-id> --version <semver> [--chunk-size <bytes>] [--priority <i32>] [--url <url>] [--manifest <manifest.json>] [--channel <str>] [--release-id <str>] [--sign-key-env <ENV>]\nme-cli dlc verify <manifest.json> --bundles-dir <dir> [--sign-key-env <ENV>]";
@@ -16,7 +16,6 @@ pub const USAGE: &str = "me-cli dlc pack <source-dir> --out <bundle.mepak> --id 
 const DEFAULT_CHUNK_SIZE: u32 = 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 const DEFAULT_CHANNEL: &str = "stable";
-static TMP_FILE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Debug)]
 struct PackArgs {
@@ -209,16 +208,7 @@ fn validate_output_mepak(path: &Path) -> Result<String, (i32, String)> {
 }
 
 fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        return (meta.file_attributes() & 0x0400) != 0;
-    }
-    #[cfg(not(windows))]
-    false
+    me_base::fs_safe::is_reparse_or_symlink(meta)
 }
 
 fn require_plain_dir(path: &Path, label: &str) -> Result<(), (i32, String)> {
@@ -310,9 +300,6 @@ fn walk_dir_deterministic(
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), (i32, String)> {
-    if let Some(parent) = path.parent() && !parent.as_os_str().is_empty() {
-        fs::create_dir_all(parent).map_err(|e| (3, format!("failed to create `{}`: {e}", parent.display())))?;
-    }
     match fs::symlink_metadata(path) {
         Ok(meta) if is_symlink_or_reparse(&meta) || !meta.is_file() => {
             return Err((3, format!("refusing symlink, reparse point, or non-file destination `{}`", path.display())));
@@ -321,15 +308,13 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), (i32, String)> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
         Err(err) => return Err((3, format!("failed to stat `{}`: {err}", path.display()))),
     }
-    let seq = TMP_FILE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let base = path.file_name().and_then(|s| s.to_str()).unwrap_or("manifest.json");
-    let tmp_name = format!("{base}.tmp.{}.{seq}", std::process::id());
-    let tmp_path = path.with_file_name(tmp_name);
-    let write_res = File::create(&tmp_path).and_then(|mut f| { f.write_all(bytes)?; f.sync_all() });
-    if let Err(err) = write_res.and_then(|()| fs::rename(&tmp_path, path)) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err((3, format!("failed to write `{}`: {err}", path.display())));
-    }
+    let opts = me_base::fs_safe::AtomicWriteOptions {
+        create_parent: true,
+        sync: true,
+        reject_symlink_target: true,
+    };
+    me_base::fs_safe::atomic_write_with(path, bytes, opts, || Ok(true))
+        .map_err(|err| (3, format!("failed to write `{}`: {err}", path.display())))?;
     Ok(())
 }
 

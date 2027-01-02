@@ -55,10 +55,7 @@ pub(super) fn create(state: &mut EditorState) {
         let name = name.len().checked_sub(extension.len()).filter(|&end| {
             name.get(end..).is_some_and(|suffix| suffix.eq_ignore_ascii_case(extension))
         }).map_or(name, |end| &name[..end]);
-        let device = name.split('.').next().unwrap_or("").to_ascii_uppercase();
-        let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-            || ["COM", "LPT"].iter().any(|prefix| device.strip_prefix(prefix).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")));
-        if name.is_empty() || reserved || name.ends_with(['.', ' ']) || name.contains(['/', '\\', ':', '<', '>', '"', '|', '?', '*']) || name.chars().any(char::is_control) {
+        if name.is_empty() || name == "." || me_base::fs_safe::is_invalid_windows_name(name) || name.contains(['/', '\\', ':']) || name.chars().any(char::is_control) {
             return Err("Enter a valid Rule Tile file name".into());
         }
         let path = state.rel_path(&dialog.folder.join(format!("{name}{extension}")));

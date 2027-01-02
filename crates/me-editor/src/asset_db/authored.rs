@@ -10,9 +10,8 @@ pub(super) fn format(path: &Path) -> Option<(&'static str, ImporterKind)> {
 pub(super) fn stem(name: &str, fallback: &str) -> String {
     let clean: String = name.chars().take(80).map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
     let stem = clean.trim_matches([' ', '.']);
-    let device = stem.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
     if stem.is_empty() { return fallback.into(); }
-    if matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL") || ["COM", "LPT"].iter().any(|p| device.strip_prefix(p).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))) {
+    if me_base::fs_safe::is_windows_reserved_device_name(stem) {
         return format!("_{stem}");
     }
     stem.into()

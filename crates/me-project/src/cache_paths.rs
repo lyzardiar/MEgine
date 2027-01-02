@@ -44,21 +44,9 @@ pub fn to_verbatim_fs_path(path: &Path) -> io::Result<PathBuf> {
 #[cfg(not(windows))]
 pub fn to_verbatim_fs_path(path: &Path) -> io::Result<PathBuf> { std::path::absolute(path) }
 
-#[cfg(windows)]
 pub fn to_display_path(path: &Path) -> PathBuf {
-    use std::{ffi::OsString, os::windows::ffi::{OsStrExt, OsStringExt}, path::{Component, Prefix}};
-    let Some(Component::Prefix(prefix)) = path.components().next() else { return path.to_owned(); };
-    let units: Vec<_> = path.as_os_str().encode_wide().collect();
-    let wide: Vec<_> = match prefix.kind() {
-        Prefix::VerbatimDisk(_) => units[4..].to_vec(),
-        Prefix::VerbatimUNC(..) => [b'\\' as u16; 2].into_iter().chain(units.into_iter().skip(8)).collect(),
-        _ => return path.to_owned(),
-    };
-    PathBuf::from(OsString::from_wide(&wide))
+    me_base::fs_safe::strip_verbatim_prefix(path)
 }
-
-#[cfg(not(windows))]
-pub fn to_display_path(path: &Path) -> PathBuf { path.to_owned() }
 
 pub fn display(path: &Path) -> String { to_display_path(path).to_string_lossy().into_owned() }
 
@@ -84,13 +72,10 @@ pub(crate) fn same_component(name: &OsStr, expected: &str) -> bool {
 }
 
 pub fn is_reparse_or_symlink(meta: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    meta.file_type().is_symlink()
+    #[cfg(not(target_arch = "wasm32"))]
+    { me_base::fs_safe::is_reparse_or_symlink(meta) }
+    #[cfg(target_arch = "wasm32")]
+    { meta.file_type().is_symlink() }
 }
 
 pub fn query_reparse_kind(path: &Path) -> ReparseKind {

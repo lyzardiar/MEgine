@@ -381,47 +381,13 @@ pub fn is_safe_mepak_filename(name: &str) -> bool {
         return false;
     }
     let device_stem = stem.split('.').next().unwrap_or(stem);
-    !is_windows_reserved_device_name(device_stem)
-}
-
-fn is_windows_reserved_device_name(stem: &str) -> bool {
-    stem.eq_ignore_ascii_case("CON")
-        || stem.eq_ignore_ascii_case("PRN")
-        || stem.eq_ignore_ascii_case("AUX")
-        || stem.eq_ignore_ascii_case("NUL")
-        || matches!(stem.len(), 4)
-            && matches!(stem.as_bytes()[3], b'1'..=b'9')
-            && (stem[..3].eq_ignore_ascii_case("COM") || stem[..3].eq_ignore_ascii_case("LPT"))
+    !me_base::fs_safe::is_windows_reserved_device_name(device_stem)
 }
 
 pub(crate) fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
+    me_base::fs_safe::hex_encode(bytes)
 }
 
 pub(crate) fn hex_decode_32(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 {
-        return None;
-    }
-    let bytes = hex.as_bytes();
-    let mut out = [0u8; 32];
-    for i in 0..32 {
-        let hi = hex_nibble_lower(bytes[i * 2])?;
-        let lo = hex_nibble_lower(bytes[i * 2 + 1])?;
-        out[i] = (hi << 4) | lo;
-    }
-    Some(out)
-}
-
-fn hex_nibble_lower(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        _ => None,
-    }
+    me_base::fs_safe::hex_decode_32_lower(hex)
 }

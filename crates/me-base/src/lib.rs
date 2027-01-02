@@ -13,6 +13,7 @@ pub mod drag_drop;
 pub mod canvas_layout_probe;
 mod follow_transition;
 pub mod font_ref;
+pub mod fs_safe;
 pub mod hash;
 pub mod id;
 pub mod image_fill;

@@ -99,15 +99,7 @@ pub fn sanitize_preset_name(raw: &str) -> Result<String, String> {
             return Err(format!("Preset name contains forbidden character: {ch:?}."));
         }
     }
-    let stem = trimmed.split('.').next().unwrap_or(trimmed).trim_end();
-    let upper = stem.to_ascii_uppercase();
-    let is_reserved = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || ["COM", "LPT"].iter().any(|prefix| {
-            upper.strip_prefix(prefix).is_some_and(|suffix| {
-                matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
-            })
-        });
-    if is_reserved {
+    if me_base::fs_safe::is_windows_reserved_device_name(trimmed) {
         return Err(format!("Preset name cannot be a reserved device name: {trimmed:?}."));
     }
     Ok(trimmed.to_owned())
@@ -116,7 +108,7 @@ pub fn sanitize_preset_name(raw: &str) -> Result<String, String> {
 fn reject_symlink_if_exists(path: &Path) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
-            if meta.file_type().is_symlink() || me_project::cache_paths::is_reparse_or_symlink(&meta) {
+            if me_base::fs_safe::is_reparse_or_symlink(&meta) {
                 return Err(format!("Refusing symlink or reparse point: {}", path.display()));
             }
             Ok(())
@@ -265,14 +257,17 @@ pub fn save_preset(project_root: &Path, preset: &ComponentPreset) -> Result<Path
     if body.len() as u64 > MAX_PRESET_BYTES {
         return Err("Serialized preset exceeds 64 KiB limit.".into());
     }
-    let tmp = path.with_extension("ron.tmp");
-    reject_symlink_if_exists(&tmp)?;
-    fs::write(&tmp, body).map_err(|e| format!("Failed to write preset temp file: {e}"))?;
-    reject_symlink_if_exists(&path)?;
-    fs::rename(&tmp, &path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("Failed to finalize preset file: {e}")
-    })?;
+    me_base::fs_safe::atomic_write_with(
+        &path,
+        body.as_bytes(),
+        me_base::fs_safe::AtomicWriteOptions {
+            create_parent: true,
+            sync: true,
+            reject_symlink_target: true,
+        },
+        || Ok(true),
+    )
+    .map_err(|e| format!("Failed to finalize preset file: {e}"))?;
     Ok(path)
 }
 
@@ -290,7 +285,7 @@ pub fn load_preset(project_root: &Path, kind_slug: &str, name: &str) -> Result<C
             .map_err(|e| format!("Preset path containment check failed: {e}"))?;
     }
     let meta = fs::symlink_metadata(&path).map_err(|e| format!("Failed to stat preset: {e}"))?;
-    if meta.file_type().is_symlink() || me_project::cache_paths::is_reparse_or_symlink(&meta) {
+    if me_base::fs_safe::is_reparse_or_symlink(&meta) {
         return Err("Refusing symlink preset file.".into());
     }
     if meta.len() > MAX_PRESET_BYTES {

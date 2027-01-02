@@ -61,16 +61,9 @@ impl FontSnapshot for Snapshot {
     }
 }
 
-fn reparse(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    { use std::os::windows::fs::MetadataExt; metadata.file_attributes() & 0x400 != 0 }
-    #[cfg(not(windows))]
-    { metadata.is_symlink() }
-}
-
 fn stamp(path: &Path) -> Option<FileStamp> {
     let metadata = fs::symlink_metadata(path).ok()?;
-    Some(FileStamp(metadata.len(), metadata.modified().ok()?, metadata.created().ok(), reparse(&metadata)))
+    Some(FileStamp(metadata.len(), metadata.modified().ok()?, metadata.created().ok(), me_base::fs_safe::is_reparse_or_symlink(&metadata)))
 }
 
 fn relative(project: &Path, path: &Path) -> Result<String, FontIssue> {

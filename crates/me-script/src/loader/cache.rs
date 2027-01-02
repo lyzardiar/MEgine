@@ -1,7 +1,7 @@
 use super::{LoadedScriptModule, RawJsSourceLoader, ScriptSourceLoader, quickjs_utf16_column, read_source};
 use crate::{ScriptError, ScriptFault, ScriptFaultKind, SourceLocation, StackFrameMapper, diagnostics::js_fault, sourcemap::SourceMapV3, ts_strip::{self, StripError}};
 use me_base::AssetGuid;
-use std::{collections::HashMap, fs::{self, File, OpenOptions}, io::{self, Read, Write}, path::{Path, PathBuf}, sync::{Arc, RwLock, atomic::{AtomicU64, Ordering}}};
+use std::{collections::HashMap, fs::{self, File}, io::{self, Read}, path::{Path, PathBuf}, sync::{Arc, RwLock}};
 
 /// Increment whenever the emitted JavaScript or map changes for the same TS input.
 const TRANSPILER_REV: &[u8] = b"mengine-ts-strip-8\0";
@@ -254,15 +254,10 @@ fn read_bounded(path: &Path, limit: u64) -> Option<String> {
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let name = path.file_name().unwrap().to_string_lossy();
-    let temp = path.with_file_name(format!(".{name}.{}.{now}.{sequence}.tmp", std::process::id()));
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
-    let result = file.write_all(bytes);
-    drop(file);
-    let result = result.and_then(|()| fs::rename(&temp, path));
-    if result.is_err() { let _ = fs::remove_file(temp); }
-    result
+    let opts = me_base::fs_safe::AtomicWriteOptions {
+        create_parent: false,
+        sync: false,
+        reject_symlink_target: false,
+    };
+    me_base::fs_safe::atomic_write_with(path, bytes, opts, || Ok(true)).map(|_| ())
 }

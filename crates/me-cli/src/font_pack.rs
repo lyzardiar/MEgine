@@ -180,13 +180,7 @@ pub(crate) fn regular_source(root: &Path, relative: &Path) -> Result<Option<Path
 }
 
 pub(crate) fn reparse(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    { metadata.file_type().is_symlink() }
+    me_base::fs_safe::is_reparse_or_symlink(metadata)
 }
 
 pub(crate) fn is_loose_font(path: &Path) -> bool {

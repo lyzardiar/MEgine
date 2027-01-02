@@ -1,6 +1,6 @@
 use super::{App, EditorState, Inspector, Table, UiNodeId, UiTree, actions, csv, edited_table, kit, pk, table_locales, ui};
 use me_asset::{AssetMeta, ImporterKind, meta::ASSET_META_SCHEMA_VERSION};
-use std::{fs::{self, File, OpenOptions}, io::{self, Read, Write}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+use std::{fs::{self, File}, io::{self, Read}, path::{Path, PathBuf}};
 
 #[path = "localization_table_ui_xliff_codec.rs"]
 mod codec;
@@ -147,16 +147,17 @@ fn original(path: &Path) -> Result<String, String> {
 }
 
 fn save(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let nonce = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temporary = parent.join(format!(".string-table-xliff-{}-{nonce}.tmp", std::process::id()));
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
-    let finished = file.write_all(bytes).and_then(|_| file.sync_all());
-    drop(file);
-    let result = finished.and_then(|_| fs::rename(&temporary, path));
-    if result.is_err() { let _ = fs::remove_file(&temporary); }
-    result
+    me_base::fs_safe::atomic_write_with(
+        path,
+        bytes,
+        me_base::fs_safe::AtomicWriteOptions {
+            create_parent: false,
+            sync: true,
+            reject_symlink_target: false,
+        },
+        || Ok(true),
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

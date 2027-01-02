@@ -60,12 +60,9 @@ impl Settings {
 }
 
 fn validate_basename(name: &str) -> Result<(), String> {
-    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    let numbered_device = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"))
-        .is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"));
-    if name.is_empty() || name.starts_with('.') || name.ends_with(['.', ' ']) || name.encode_utf16().count() > 255
-        || name.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
-        || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || numbered_device
+    if name.is_empty() || name.starts_with('.') || name.encode_utf16().count() > 255
+        || name.contains(['/', '\\', ':']) || name.chars().any(char::is_control)
+        || me_base::fs_safe::is_invalid_windows_name(name)
     { return Err(format!("Use a valid Windows filename: {name}")); }
     Ok(())
 }

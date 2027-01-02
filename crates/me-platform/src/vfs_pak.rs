@@ -3,10 +3,9 @@
 use crate::vfs::{FileStamp, VfsError, VfsMount, is_link, normalize_virtual_path, normalize_virtual_path_cow};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::OpenOptions;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 pub const MEPAK_MAGIC: [u8; 8] = *b"MEPAK001";
@@ -16,7 +15,6 @@ pub const MAX_PAK_PATH_LEN: usize = 512;
 pub const MAX_PAK_BYTES: u64 = 512 * 1024 * 1024;
 const HEADER_LEN: usize = 8 + 4 + 4;
 const MIN_ENTRY_HEADER_LEN: usize = 4 + 1 + 8 + 8 + 32;
-static TMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, thiserror::Error)]
 pub enum PakError {
@@ -336,25 +334,24 @@ pub fn write_pak_file(path: &Path, entries: &[(String, Vec<u8>)]) -> Result<([u8
     let bytes = write_pak_bytes(entries)?;
     let hash = *blake3::hash(&bytes).as_bytes();
     let total_bytes = bytes.len() as u64;
-    if let Some(parent) = path.parent() && !parent.as_os_str().is_empty() {
-        std::fs::create_dir_all(parent)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let opts = me_base::fs_safe::AtomicWriteOptions {
+            create_parent: true,
+            sync: true,
+            reject_symlink_target: true,
+        };
+        me_base::fs_safe::atomic_write_with(path, &bytes, opts, || Ok(true))?;
+        Ok((hash, total_bytes))
     }
-    let seq = TMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(
-        "{}.tmp.{}.{seq}",
-        path.file_name().and_then(|s| s.to_str()).unwrap_or("archive.mepak"),
-        std::process::id()
-    );
-    let tmp_path = path.with_file_name(tmp_name);
-    let write_res = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp_path)?;
-        file.write_all(&bytes)?;
-        file.sync_all()
-    })();
-    if let Err(err) = write_res { let _ = std::fs::remove_file(&tmp_path); return Err(PakError::Io(err)); }
-    if let Err(err) = reject_symlink_or_reparse(path, true) { let _ = std::fs::remove_file(&tmp_path); return Err(err); }
-    if let Err(err) = std::fs::rename(&tmp_path, path) { let _ = std::fs::remove_file(&tmp_path); return Err(PakError::Io(err)); }
-    Ok((hash, total_bytes))
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (path, hash, total_bytes);
+        Err(PakError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "atomic pak write unavailable on wasm32",
+        )))
+    }
 }
 
 fn reject_symlink_or_reparse(path: &Path, allow_missing: bool) -> Result<(), PakError> {

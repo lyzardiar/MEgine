@@ -11,9 +11,7 @@ pub(super) fn validate_path(path: &str) -> std::result::Result<(), &'static str>
         if part.chars().any(|ch| ch < '\u{20}' || matches!(ch, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')) {
             return Err("Windows path component contains a reserved character");
         }
-        let stem = part.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
-        if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$")
-            || ["COM", "LPT"].into_iter().any(|prefix| stem.strip_prefix(prefix).is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))) {
+        if me_base::fs_safe::is_windows_reserved_device_name(part) {
             return Err("Windows device name is reserved");
         }
     }

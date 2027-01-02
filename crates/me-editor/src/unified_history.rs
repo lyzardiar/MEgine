@@ -348,14 +348,6 @@ pub(crate) fn journal_path(project_root: &Path, scene_key: &str) -> PathBuf {
     project_root.join(HISTORY_DIR).join(format!("{key_hash}.history.ron"))
 }
 
-fn strip_windows_verbatim(path: &Path) -> &Path {
-    #[cfg(windows)]
-    if let Some(s) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
-        return Path::new(s);
-    }
-    path
-}
-
 fn validate_history_dir(project_root: &Path, create: bool) -> Result<PathBuf, String> {
     let library = project_root.join("Library");
     let history = project_root.join(HISTORY_DIR);
@@ -395,10 +387,12 @@ pub(crate) fn validate_contained_plain_file(project_root: &Path, path: &Path) ->
     if !canonical_path.starts_with(&canonical_root) {
         return Err("path escapes project root".into());
     }
-    let stripped_cand = strip_windows_verbatim(&candidate);
-    let (base, rel) = if let Ok(rel) = stripped_cand.strip_prefix(strip_windows_verbatim(project_root)) {
+    let stripped_cand = me_base::fs_safe::strip_verbatim_prefix(&candidate);
+    let stripped_root = me_base::fs_safe::strip_verbatim_prefix(project_root);
+    let stripped_canon = me_base::fs_safe::strip_verbatim_prefix(&canonical_root);
+    let (base, rel) = if let Ok(rel) = stripped_cand.strip_prefix(&stripped_root) {
         (project_root, rel)
-    } else if let Ok(rel) = stripped_cand.strip_prefix(strip_windows_verbatim(&canonical_root)) {
+    } else if let Ok(rel) = stripped_cand.strip_prefix(&stripped_canon) {
         (canonical_root.as_path(), rel)
     } else {
         return Err("path escapes project root".into());

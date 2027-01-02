@@ -42,16 +42,9 @@ pub(super) fn navigable_source(state: &EditorState, path: &str) -> Option<(PathB
     (!creator_folder(&relative)).then_some((file, relative))
 }
 
-#[cfg(windows)]
 pub(crate) fn display_path(path: PathBuf) -> PathBuf {
-    let Some(path_text) = path.to_str() else { return path };
-    if let Some(unc) = path_text.strip_prefix(r"\\?\UNC\") { return PathBuf::from(format!(r"\\{unc}")); }
-    if let Some(local) = path_text.strip_prefix(r"\\?\") { return PathBuf::from(local); }
-    path
+    me_base::fs_safe::strip_verbatim_prefix(&path)
 }
-
-#[cfg(not(windows))]
-pub(crate) fn display_path(path: PathBuf) -> PathBuf { path }
 
 pub(super) fn open_project(state: &mut EditorState) {
     let result = state.project_root.canonicalize().and_then(|path| spawn_code(&[display_path(path).as_os_str()]));

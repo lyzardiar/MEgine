@@ -275,11 +275,7 @@ pub fn relative_path(path: &Path) -> Result<PathBuf> {
 }
 
 fn reserved_windows_name(part: &str) -> bool {
-    if part == "." { return false; }
-    let upper = part.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    part.ends_with(['.', ' ']) || part.contains(['<', '>', '"', '|', '?', '*'])
-        || matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || ["COM", "LPT"].iter().any(|prefix| upper.strip_prefix(prefix).is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")))
+    me_base::fs_safe::is_invalid_windows_name(part)
 }
 
 // The caller supplies a resolved root. A file alias is accepted only within that root.
@@ -317,8 +313,7 @@ pub fn asset_entry_visible(entry: &fs::DirEntry) -> bool {
 
 #[cfg(windows)]
 fn is_reparse_point(entry: &fs::DirEntry) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    entry.metadata().is_ok_and(|metadata| metadata.file_attributes() & 0x400 != 0)
+    entry.metadata().is_ok_and(|m| me_base::fs_safe::is_reparse_or_symlink(&m))
 }
 
 #[cfg(not(windows))]

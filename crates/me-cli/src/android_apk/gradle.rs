@@ -92,12 +92,7 @@ fn copy_payload(source: &Path, destination: &Path) -> io::Result<()> {
 }
 
 fn reparse(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)] {
-        use std::os::windows::fs::MetadataExt;
-        return meta.file_attributes() & 0x400 != 0;
-    }
-    #[cfg(not(windows))]
-    meta.file_type().is_symlink()
+    me_base::fs_safe::is_reparse_or_symlink(meta)
 }
 
 fn directory(parent: &Path, name: &str) -> io::Result<PathBuf> {
@@ -149,12 +144,9 @@ fn orientation(value: AndroidOrientation) -> &'static str {
 }
 
 fn path_property(path: &Path) -> Result<String> {
-    let path = absolute(path);
+    let path = me_base::fs_safe::strip_verbatim_prefix(&absolute(path));
     let value = path.to_str().ok_or_else(|| AndroidBuildError::io("non-Unicode Android toolchain path"))?;
-    let value = match value.strip_prefix(r"\\?\UNC\") {
-        Some(unc) => format!("//{}", unc.replace('\\', "/")),
-        None => value.strip_prefix(r"\\?\").unwrap_or(value).replace('\\', "/"),
-    };
+    let value = value.replace('\\', "/");
     Ok(property(&value))
 }
 
