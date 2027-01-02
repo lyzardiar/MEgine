@@ -3,7 +3,7 @@ pub(crate) fn transition_frames(rate: u32) -> u32 {
 }
 
 pub(crate) fn suppress_denormal(sample: f32) -> f32 {
-    if sample.abs() < 1e-20 { 0.0 } else { sample }
+    if !sample.is_finite() || sample.abs() < 1e-20 { 0.0 } else { sample }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

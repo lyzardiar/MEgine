@@ -18,7 +18,11 @@ impl GroupCompressor {
     }
 
     fn coefficient(rate: u32, time_ms: f32) -> f64 {
-        (-1000.0 / (f64::from(rate) * f64::from(time_ms))).exp()
+        if rate == 0 || !time_ms.is_finite() || time_ms <= 0.0 {
+            0.0
+        } else {
+            (-1000.0 / (f64::from(rate) * f64::from(time_ms))).exp()
+        }
     }
 
     pub fn change_sample_rate(&mut self, rate: u32) {
@@ -54,11 +58,14 @@ impl GroupCompressor {
                 continue;
             }
             let peak = f64::from(frame.left.abs().max(frame.right.abs()));
-            let desired_db = if peak > 0.0 && ratio > 1.0 {
+            let desired_db = if peak.is_finite() && peak > 0.0 && ratio > 1.0 {
                 (20.0 * peak.log10() - f64::from(self.shell.target.threshold_db)).max(0.0) * (1.0 - ratio.recip())
             } else {
                 0.0
             };
+            if !self.attenuation_db.is_finite() {
+                self.attenuation_db = 0.0;
+            }
             let coefficient = if desired_db > self.attenuation_db { self.attack } else { self.release };
             self.attenuation_db = desired_db + (self.attenuation_db - desired_db) * coefficient;
             if self.attenuation_db != 0.0 {

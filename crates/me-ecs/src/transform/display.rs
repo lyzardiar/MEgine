@@ -4,6 +4,7 @@ use super::{LocalTransform, ParentEntity, WorldTransform};
 use crate::SceneActive;
 use bevy_ecs::prelude::*;
 use me_base::{FxHashMap, Mat4, Vec2};
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// World XY and the rotation adjustment to the current world basis of a live body.
@@ -46,6 +47,24 @@ struct InputNode {
     active: bool,
 }
 
+const NO_SLOT: u32 = u32::MAX;
+
+#[derive(Default)]
+struct DisplaySampleScratch {
+    raw: Vec<(Entity, InputNode)>,
+    entity_to_idx: FxHashMap<Entity, u32>,
+    parent_idx: Vec<u32>,
+    first_child: Vec<u32>,
+    next_sibling: Vec<u32>,
+    order: Vec<u32>,
+    visited: Vec<bool>,
+    node_buf: Vec<DisplayNode>,
+}
+
+thread_local! {
+    static SAMPLE_SCRATCH: RefCell<DisplaySampleScratch> = RefCell::new(DisplaySampleScratch::default());
+}
+
 impl RuntimeDisplayTransforms {
     pub fn get(&self, entity: Entity) -> Option<&WorldTransform> { self.nodes.get(&entity)?.transform.as_ref() }
 
@@ -81,60 +100,118 @@ impl RuntimeDisplayTransforms {
             }
         }
         let mut query = world.query::<(Entity, &LocalTransform, Option<&WorldTransform>, Option<&ParentEntity>, Option<&SceneActive>)>();
-        let inputs: FxHashMap<_, _> = query.iter(world).map(|(entity, local, world, parent, active)| (entity, InputNode {
-            local: Mat4::from(local.to_affine()), world: world.map(WorldTransform::to_mat4),
-            parent: parent.map(|link| link.0), active: active.is_none_or(|active| active.0),
-        })).collect();
-        let mut children = FxHashMap::<Entity, Vec<Entity>>::default();
-        let mut order = Vec::with_capacity(inputs.len());
-        for (&entity, input) in &inputs {
-            match input.parent {
-                Some(parent) if inputs.contains_key(&parent) => children.entry(parent).or_default().push(entity),
-                _ => order.push(entity),
+        SAMPLE_SCRATCH.with(|cell| {
+            let mut scratch = cell.borrow_mut();
+            scratch.raw.clear();
+            scratch.entity_to_idx.clear();
+            scratch.parent_idx.clear();
+            scratch.first_child.clear();
+            scratch.next_sibling.clear();
+            scratch.order.clear();
+            scratch.visited.clear();
+            scratch.node_buf.clear();
+
+            for (entity, local, world, parent, active) in query.iter(world) {
+                let idx = scratch.raw.len() as u32;
+                scratch.entity_to_idx.insert(entity, idx);
+                scratch.raw.push((entity, InputNode {
+                    local: Mat4::from(local.to_affine()),
+                    world: world.map(WorldTransform::to_mat4),
+                    parent: parent.map(|link| link.0),
+                    active: active.is_none_or(|active| active.0),
+                }));
             }
-        }
-        let mut nodes = FxHashMap::<Entity, DisplayNode>::with_capacity_and_hasher(inputs.len(), Default::default());
-        let mut index = 0;
-        while let Some(&entity) = order.get(index) {
-            let input = &inputs[&entity];
-            let parent = input.parent.and_then(|parent| nodes.get(&parent));
-            let matrix = parent.and_then(|parent| parent.authority).unwrap_or(Mat4::IDENTITY) * input.local;
-            let authority = input.world.filter(|matrix| matrix.is_finite()).or_else(|| matrix.is_finite().then_some(matrix));
-            let mut valid_chain = input.active && input.local.is_finite() && input.world.is_none_or(|matrix| matrix.is_finite()) && authority.is_some()
-                && (input.parent.is_none() || parent.is_some_and(|parent| parent.valid_chain));
-            let mut transform = authority;
-            let mut interpolation_source = None;
-            if valid_chain {
-                let authority = authority.expect("valid world basis");
-                let (mut display, source) = if let Some(body) = bodies.get(&entity) {
-                    (body.apply(authority), body.interpolating.then_some(entity))
-                } else if let Some(parent) = parent {
-                    (parent.transform.expect("valid parent basis").to_mat4() * input.local, parent.interpolation_source)
-                } else { (authority, None) };
-                if let Some(center) = camera_centers.get(&entity) {
-                    display.w_axis.x = center.x;
-                    display.w_axis.y = center.y;
-                }
-                if display.is_finite() {
-                    transform = Some(display);
-                    interpolation_source = source;
-                } else {
-                    valid_chain = false;
-                }
-            }
-            nodes.insert(entity, DisplayNode { authority, transform: transform.map(|matrix| WorldTransform { matrix: matrix.to_cols_array() }),
-                valid_chain, interpolation_source });
-            order.extend(children.remove(&entity).into_iter().flatten());
-            index += 1;
-        }
-        // A cycle and its dependent nodes have no valid parent-first ordering.
-        for (entity, input) in inputs {
-            nodes.entry(entity).or_insert_with(|| {
-                let authority = input.world.filter(|matrix| matrix.is_finite());
-                DisplayNode { authority, valid_chain: false, interpolation_source: None, transform: authority.map(|matrix| WorldTransform { matrix: matrix.to_cols_array() }) }
+            let count = scratch.raw.len();
+            scratch.parent_idx.resize(count, NO_SLOT);
+            scratch.first_child.resize(count, NO_SLOT);
+            scratch.next_sibling.resize(count, NO_SLOT);
+            scratch.visited.resize(count, false);
+            scratch.node_buf.resize(count, DisplayNode {
+                authority: None,
+                transform: None,
+                valid_chain: false,
+                interpolation_source: None,
             });
-        }
-        Self { alpha, nodes }
+            for i in 0..count {
+                if let Some(parent_entity) = scratch.raw[i].1.parent {
+                    if let Some(&p) = scratch.entity_to_idx.get(&parent_entity) {
+                        scratch.parent_idx[i] = p;
+                        let prev = scratch.first_child[p as usize];
+                        scratch.next_sibling[i] = prev;
+                        scratch.first_child[p as usize] = i as u32;
+                        continue;
+                    }
+                }
+                scratch.order.push(i as u32);
+            }
+
+            let mut index = 0;
+            while index < scratch.order.len() {
+                let i = scratch.order[index] as usize;
+                index += 1;
+                let (entity, ref input) = scratch.raw[i];
+                let p_idx = scratch.parent_idx[i];
+                let parent = (p_idx != NO_SLOT).then(|| &scratch.node_buf[p_idx as usize]);
+                let matrix = parent.and_then(|parent| parent.authority).unwrap_or(Mat4::IDENTITY) * input.local;
+                let authority = input.world.filter(|matrix| matrix.is_finite()).or_else(|| matrix.is_finite().then_some(matrix));
+                let mut valid_chain = input.active && input.local.is_finite() && input.world.is_none_or(|matrix| matrix.is_finite()) && authority.is_some()
+                    && (input.parent.is_none() || parent.is_some_and(|parent| parent.valid_chain));
+                let mut transform = authority;
+                let mut interpolation_source = None;
+                if valid_chain {
+                    let authority = authority.expect("valid world basis");
+                    let (mut display, source) = if let Some(body) = bodies.get(&entity) {
+                        (body.apply(authority), body.interpolating.then_some(entity))
+                    } else if let Some(parent) = parent {
+                        (parent.transform.expect("valid parent basis").to_mat4() * input.local, parent.interpolation_source)
+                    } else { (authority, None) };
+                    if let Some(center) = camera_centers.get(&entity) {
+                        display.w_axis.x = center.x;
+                        display.w_axis.y = center.y;
+                    }
+                    if display.is_finite() {
+                        transform = Some(display);
+                        interpolation_source = source;
+                    } else {
+                        valid_chain = false;
+                    }
+                }
+                scratch.node_buf[i] = DisplayNode {
+                    authority,
+                    transform: transform.map(|matrix| WorldTransform { matrix: matrix.to_cols_array() }),
+                    valid_chain,
+                    interpolation_source,
+                };
+                scratch.visited[i] = true;
+                let mut child = scratch.first_child[i];
+                while child != NO_SLOT {
+                    scratch.order.push(child);
+                    child = scratch.next_sibling[child as usize];
+                }
+            }
+
+            let mut nodes = FxHashMap::<Entity, DisplayNode>::with_capacity_and_hasher(count, Default::default());
+            for i in 0..count {
+                let (entity, ref input) = scratch.raw[i];
+                let node = if scratch.visited[i] {
+                    scratch.node_buf[i]
+                } else {
+                    // A cycle and its dependent nodes have no valid parent-first ordering.
+                    let authority = input.world.filter(|matrix| matrix.is_finite());
+                    DisplayNode {
+                        authority,
+                        valid_chain: false,
+                        interpolation_source: None,
+                        transform: authority.map(|matrix| WorldTransform { matrix: matrix.to_cols_array() }),
+                    }
+                };
+                nodes.insert(entity, node);
+            }
+            scratch.raw.clear();
+            scratch.entity_to_idx.clear();
+            scratch.order.clear();
+            Self { alpha, nodes }
+        })
     }
 }
 
@@ -188,5 +265,63 @@ mod tests {
             assert_eq!(tree.get(entity), Some(&authority));
             assert_eq!(tree.interpolation_source(entity), None);
         }
+    }
+
+    #[test]
+    #[ignore = "Release microbenchmark"]
+    fn bench_m3_transform_10k_static_50_dynamic() {
+        use crate::propagate_transforms_system;
+        use bevy_ecs::schedule::Schedule;
+        use std::time::Instant;
+
+        let mut world = World::new();
+        world.init_resource::<crate::HierarchyBuckets>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(propagate_transforms_system);
+
+        for r in 0..1_000 {
+            let root = world.spawn((LocalTransform::from_translation(Vec3::new(r as f32, 0.0, 0.0)), WorldTransform::IDENTITY)).id();
+            for c in 0..9 {
+                world.spawn((LocalTransform::from_translation(Vec3::new(0.0, c as f32, 0.0)), WorldTransform::IDENTITY, ParentEntity(root)));
+            }
+        }
+        let mut dynamic = Vec::with_capacity(50);
+        for i in 0..50 {
+            let e = world.spawn((LocalTransform::from_translation(Vec3::new(i as f32, 1.0, 0.0)), WorldTransform::IDENTITY)).id();
+            dynamic.push(e);
+        }
+        schedule.run(&mut world);
+
+        let iters = 200u32;
+        let mut rebuild_ns = 0u128;
+        for _ in 0..40 {
+            world.resource_mut::<crate::HierarchyBuckets>().topology_dirty = true;
+            let t = Instant::now();
+            schedule.run(&mut world);
+            rebuild_ns += t.elapsed().as_nanos();
+        }
+        let rebuild_us = rebuild_ns as f64 / (40.0 * 1e3);
+
+        let mut dyn_ns = 0u128;
+        for k in 0..iters {
+            for &e in &dynamic {
+                world.get_mut::<LocalTransform>(e).unwrap().translation[2] = k as f32 * 0.02;
+            }
+            let t = Instant::now();
+            schedule.run(&mut world);
+            dyn_ns += t.elapsed().as_nanos();
+        }
+        let dyn_us = dyn_ns as f64 / (iters as f64 * 1e3);
+
+        let t_idle = Instant::now();
+        for _ in 0..iters {
+            schedule.run(&mut world);
+        }
+        let idle_us = t_idle.elapsed().as_secs_f64() * 1e6 / iters as f64;
+        println!(
+            "[BENCH me-ecs transform 10050 entities] rebuild={rebuild_us:.1}us | 50-dyn={dyn_us:.1}us ({:.1}x) | 0-dyn={idle_us:.1}us ({:.1}x)",
+            rebuild_us / dyn_us.max(1e-6),
+            rebuild_us / idle_us.max(1e-6)
+        );
     }
 }

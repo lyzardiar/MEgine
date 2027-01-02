@@ -39,6 +39,9 @@ impl AudioEngine {
     }
 
     pub fn update_controlled_2d(&mut self, id: VoiceId, volume: f32, looping: bool) -> Result<(), AudioError> {
+        if !volume.is_finite() {
+            return Err(AudioError::InvalidVoiceParameter("volume"));
+        }
         let Some(voice) = self.voices.get(&id).filter(|voice| voice.is_active()) else { return Ok(()); };
         let Some(control) = voice.control.as_ref() else { return Ok(()); };
         let volume = control.source_gain * volume.clamp(0.0, 1.0);

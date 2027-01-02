@@ -32,8 +32,6 @@ impl<K: Clone + Eq + Hash, V: Clone> Lru<K, V> {
         self.bytes = 0;
     }
 
-    pub fn peek(&self, key: &K) -> Option<&V> { self.entries.get(key).map(|(value, _)| value) }
-
     pub fn get(&mut self, key: &K) -> Option<V> {
         let (value, _) = self.entries.get(key)?;
         self.order.retain(|other| other != key);
@@ -328,8 +326,71 @@ impl Residency {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+impl<V: Clone> Lru<StaticKey, V> {
+    pub fn peek_by(&self, key: StaticKeyRef<'_>) -> Option<&V> {
+        let lookup: &dyn StaticKeyBorrow = &key;
+        self.entries.get(lookup).map(|(value, _)| value)
+    }
+
+    pub fn get_by(&mut self, key: StaticKeyRef<'_>) -> Option<V> {
+        let lookup: &dyn StaticKeyBorrow = &key;
+        let (owned, (value, _)) = self.entries.get_key_value(lookup)?;
+        let value = value.clone();
+        if self.order.back().is_none_or(|back| back.as_key() != key) {
+            let owned = owned.clone();
+            self.order.retain(|other| other.as_key() != key);
+            self.order.push_back(owned);
+        }
+        Some(value)
+    }
+}
+
+#[derive(Clone)]
 pub(crate) enum StaticKey { Name(String), Asset(AssetGuid) }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum StaticKeyRef<'a> { Name(&'a str), Asset(AssetGuid) }
+
+pub(crate) trait StaticKeyBorrow {
+    fn as_key(&self) -> StaticKeyRef<'_>;
+}
+
+impl StaticKeyBorrow for StaticKey {
+    fn as_key(&self) -> StaticKeyRef<'_> {
+        match self {
+            Self::Name(name) => StaticKeyRef::Name(name.as_str()),
+            Self::Asset(guid) => StaticKeyRef::Asset(*guid),
+        }
+    }
+}
+
+impl StaticKeyBorrow for StaticKeyRef<'_> {
+    fn as_key(&self) -> StaticKeyRef<'_> { *self }
+}
+
+impl<'a> std::borrow::Borrow<dyn StaticKeyBorrow + 'a> for StaticKey {
+    fn borrow(&self) -> &(dyn StaticKeyBorrow + 'a) { self }
+}
+
+impl PartialEq for dyn StaticKeyBorrow + '_ {
+    fn eq(&self, other: &Self) -> bool { self.as_key() == other.as_key() }
+}
+
+impl Eq for dyn StaticKeyBorrow + '_ {}
+
+impl Hash for dyn StaticKeyBorrow + '_ {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) { self.as_key().hash(state); }
+}
+
+impl PartialEq for StaticKey {
+    fn eq(&self, other: &Self) -> bool { self.as_key() == other.as_key() }
+}
+
+impl Eq for StaticKey {}
+
+impl Hash for StaticKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) { self.as_key().hash(state); }
+}
 
 pub(crate) fn read_exact_vec(reader: &mut impl Read, bytes: u64, limit: u64) -> Result<Vec<u8>, String> {
     let size = usize::try_from(bytes).ok().filter(|_| bytes <= limit).ok_or_else(|| "audio residency size limit exceeded".to_string())?;

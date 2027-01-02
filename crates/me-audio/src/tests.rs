@@ -663,6 +663,95 @@ fn vorbis_crc_damage_releases_and_fades_without_using_a_cursor_as_output() {
     println!("vorbis_crc_faults=1 stopped_files=0 pcm_tail_peak=0");
 }
 
+#[test]
+fn dsp_and_spatial_apis_resist_nan_and_inf_poisoning() {
+    use crate::{
+        mixer_compressor::GroupCompressor, mixer_echo::GroupEcho, mixer_insert::InsertBoundary,
+        mixer_low_pass::GroupLowPass, mixer_reverb::GroupReverb,
+    };
+
+    // Spatial gain/pan & one-shot 2D gain
+    assert_eq!(compute_spatial_gain_pan(Vec3::splat(f32::NAN), Vec3::X, Vec3::ZERO, 1.0, 10.0), (0.0, 0.0));
+    assert_eq!(compute_spatial_gain_pan(Vec3::ZERO, Vec3::X, Vec3::splat(f32::INFINITY), 1.0, 10.0), (0.0, 0.0));
+    assert_eq!(compute_spatial_gain_pan(Vec3::ZERO, Vec3::X, Vec3::X, f32::NAN, 10.0), (0.0, 0.0));
+    assert_eq!(compute_spatial_gain_pan(Vec3::ZERO, Vec3::X, Vec3::X, 1.0, f32::NAN), (0.0, 0.0));
+    let source = AudioSource { volume: 0.5, clip: AudioClipRef::BuiltIn("beep".into()), ..Default::default() };
+    assert_eq!(source.one_shot_2d_gain(f32::NAN), 0.0);
+    assert_eq!(source.one_shot_2d_gain(f32::INFINITY), 0.0);
+
+    // Controlled 2D voice rejects non-finite volume without blasting to 1.0
+    let mut engine = AudioEngine::new_headless();
+    let vm = std::sync::Arc::new(());
+    let owner = std::sync::Arc::downgrade(&vm);
+    let id = engine.play_controlled(&owner, 0, &source, 0.25, true, None).unwrap();
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(engine.update_controlled_2d(id, bad, true), Err(AudioError::InvalidVoiceParameter("volume")));
+    }
+    assert_eq!(engine.controlled_voice(&owner, 0), Some((id, PlaybackState::Playing)));
+
+    // DSP inserts must recover cleanly with finite history after NaN/Inf input samples
+    let boundary = InsertBoundary::default();
+    let make_poisoned = |len: usize| {
+        let mut frames = vec![Frame::new(0.25, -0.25); len];
+        frames[0] = Frame::new(f32::NAN, f32::INFINITY);
+        frames[1] = Frame::new(f32::NEG_INFINITY, f32::NAN);
+        frames
+    };
+    let tail_finite = |frames: &[Frame], skip: usize| {
+        frames[skip..].iter().all(|f| f.left.is_finite() && f.right.is_finite())
+    };
+
+    let mut lp = GroupLowPass::new(MixerLowPassDef { cutoff_hz: 1000.0, bypass: false }, 0, 48_000);
+    let mut lp_frames = make_poisoned(128);
+    lp.process(&mut lp_frames, 128, boundary, None);
+    assert!(tail_finite(&lp_frames, 0));
+
+    let mut rev = GroupReverb::new(MixerReverbDef { wet: 0.5, decay_seconds: 0.5, bypass: false }, 0, 48_000);
+    let mut rev_frames = make_poisoned(4_800);
+    rev.process(&mut rev_frames, 4_800, boundary, None);
+    assert!(tail_finite(&rev_frames, 2));
+
+    let mut echo = GroupEcho::new(MixerEchoDef { delay_ms: 1.0, feedback: 0.5, wet: 0.5, bypass: false }, 0, 48_000);
+    let mut echo_frames = make_poisoned(512);
+    echo.process(&mut echo_frames, 512, boundary, None);
+    assert!(tail_finite(&echo_frames, 2));
+
+    let mut comp = GroupCompressor::new(MixerCompressorDef { threshold_db: -12.0, ratio: 4.0, attack_ms: 1.0, release_ms: 10.0, bypass: false }, 0, 48_000);
+    let mut comp_frames = make_poisoned(128);
+    comp.process(&mut comp_frames, 128, boundary, None);
+    assert!(tail_finite(&comp_frames, 2));
+}
+
+#[test]
+fn deactivating_active_spatial_voice_stops_before_no_listener_warning() {
+    let mut app = App::new();
+    app.add_plugin(AudioPlugin { headless: true });
+    app.world.insert_resource(ExternalHeadlessAudioClock);
+    let listener = app.world.spawn((WorldTransform::IDENTITY, AudioListener::default())).id();
+    let entity = app.world.spawn((
+        WorldTransform::IDENTITY,
+        AudioSource {
+            clip: AudioClipRef::BuiltIn("chime".into()),
+            looping: true,
+            spatial: true,
+            play_on_awake: true,
+            ..Default::default()
+        },
+    )).id();
+    begin_play_session(&mut app.world);
+    app.tick(1.0 / 60.0);
+    assert!(app.world.non_send::<AudioEngine>().entity_voice(entity).is_some());
+    assert_eq!(app.world.non_send::<AudioEngine>().totals.no_active_listener_warnings, 0);
+
+    // Deactivate both listener and spatial voice in the same frame: voice must stop before fallback check.
+    app.world.entity_mut(listener).insert(SceneActive(false));
+    app.world.entity_mut(entity).insert(SceneActive(false));
+    app.tick(1.0 / 60.0);
+    let audio = app.world.non_send::<AudioEngine>();
+    assert!(audio.entity_voice(entity).is_none(), "deactivated source voice must stop immediately");
+    assert_eq!(audio.totals.no_active_listener_warnings, 0, "deactivated voice must not trigger NoActiveListener");
+}
+
 #[path = "mixer_tests.rs"] mod mixer_runtime;
 #[path = "mixer_processing_tests.rs"] mod mixer_processing;
 #[path = "mixer_echo_tests.rs"] mod mixer_echo;

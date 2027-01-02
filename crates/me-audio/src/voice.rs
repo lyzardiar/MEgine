@@ -2,7 +2,7 @@ use crate::{
     AudioBus, AudioClipRef, AudioError, AudioSessionMode, AudioSource, BuiltInAudioClip,
     ListenerTelemetry, MixerGroupId, MixerGroupRef, PlaybackState, VoiceId, VoiceLimitPolicy, VoiceParams, VoiceTelemetry, sanitize_pitch,
     mixer_graph::Mixer, voice_routing::ActiveRoute, render_sound::{GainFade, Input, Shared, VoiceSound},
-    residency::{Clip, Residency, StaticKey}, streaming::{STREAM_VOICE_LIMIT, StreamLease, StreamPool, unpack},
+    residency::{Clip, Residency, StaticKeyRef}, streaming::{STREAM_VOICE_LIMIT, StreamLease, StreamPool, unpack},
     voice_occlusion::{Occlusion, VoiceOcclusion},
 };
 use kira::{Frame, sound::static_sound::StaticSoundData};
@@ -109,6 +109,7 @@ pub struct AudioEngine {
     pub(crate) device_loss: bool,
     pub(crate) commands: HashMap<Entity, Vec<crate::AudioVoiceCommand>>,
     pub(crate) inactive_scratch: Vec<Entity>,
+    pub(crate) reap_scratch: Vec<VoiceId>,
     pub(crate) last_app_frame: u64,
     pub(crate) mock_capture_limit: usize,
     pub(crate) reverb_zones: Vec<crate::reverb_zone::AudioReverbZoneDef>,
@@ -125,7 +126,7 @@ impl AudioEngine {
     pub fn set_voice_limit_policy(&mut self, policy: VoiceLimitPolicy) { self.policy = policy; }
 
     fn resolve_named(&mut self, id: &str, built_in_only: bool) -> Result<Clip, AudioError> {
-        let named = if built_in_only { None } else { self.residency.static_pcm.get(&StaticKey::Name(id.to_string())) };
+        let named = if built_in_only { None } else { self.residency.static_pcm.get_by(StaticKeyRef::Name(id)) };
         let clip = named.or_else(|| BuiltInAudioClip::from_name(id).map(|clip| self.built_ins[clip as usize].clone()));
         clip.map(Clip::Static).ok_or_else(|| AudioError::ClipNotFound(id.into()))
     }
@@ -186,7 +187,7 @@ impl AudioEngine {
                 return Some(header.total_frames as f64 / f64::from(header.sample_rate_hz));
             }
             AudioClipRef::BuiltIn(name) => builtin(name)?,
-            AudioClipRef::None => self.residency.static_pcm.peek(&StaticKey::Name(source.clip_id.clone()))
+            AudioClipRef::None => self.residency.static_pcm.peek_by(StaticKeyRef::Name(&source.clip_id))
                 .or_else(|| builtin(&source.clip_id))?,
         };
         (pcm.sample_rate > 0 && !pcm.frames.is_empty()).then(|| pcm.frames.len() as f64 / f64::from(pcm.sample_rate))
@@ -458,8 +459,11 @@ impl AudioEngine {
     }
 
     pub(crate) fn reap_finished(&mut self) {
-        let ids: Vec<_> = self.voices.iter().filter(|(_, voice)| !voice.is_active()).map(|(id, _)| *id).collect();
-        for id in ids { self.remove_voice(id, false, true); }
+        let mut ids = std::mem::take(&mut self.reap_scratch);
+        ids.clear();
+        ids.extend(self.voices.iter().filter(|(_, voice)| !voice.is_active()).map(|(id, _)| *id));
+        for id in ids.drain(..) { self.remove_voice(id, false, true); }
+        self.reap_scratch = ids;
     }
 
     pub(crate) fn switch_mixer(&mut self, mixer: Mixer) {

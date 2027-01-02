@@ -350,7 +350,12 @@ impl Default for AudioSource {
 }
 
 impl AudioSource {
-    pub fn one_shot_2d_gain(&self, volume_scale: f32) -> f32 { sanitize_gain(self.volume) * volume_scale.clamp(0.0, 1.0) }
+    pub fn one_shot_2d_gain(&self, volume_scale: f32) -> f32 {
+        if !volume_scale.is_finite() {
+            return 0.0;
+        }
+        sanitize_gain(self.volume) * volume_scale.clamp(0.0, 1.0)
+    }
 
     pub fn effective_gain_pan(&self, listener: &ListenerTelemetry, position: Vec3) -> (f32, f32) {
         let volume = sanitize_gain(self.volume);
@@ -379,13 +384,23 @@ pub(crate) fn sanitize_gain(gain: f32) -> f32 {
 
 /// Distance falloff and stereo pan in world space.
 pub fn compute_spatial_gain_pan(listener_pos: Vec3, listener_right: Vec3, source_pos: Vec3, min_dist: f32, max_dist: f32) -> (f32, f32) {
+    if !listener_pos.is_finite() || !source_pos.is_finite() || !min_dist.is_finite() || !max_dist.is_finite() {
+        return (0.0, 0.0);
+    }
     let delta = source_pos - listener_pos;
     let dist = delta.length();
+    if !delta.is_finite() || !dist.is_finite() {
+        return (0.0, 0.0);
+    }
     let min_d = min_dist.max(0.01);
     let max_d = max_dist.max(min_d + 0.01);
     let gain = if dist <= min_d { 1.0 } else if dist >= max_d { 0.0 } else { 1.0 - (dist - min_d) / (max_d - min_d) };
-    let pan = if dist > 1e-4 { (delta / dist).dot(listener_right.normalize_or_zero()).clamp(-1.0, 1.0) } else { 0.0 };
-    (gain, pan)
+    let pan = if dist > 1e-4 && listener_right.is_finite() {
+        (delta / dist).dot(listener_right.normalize_or_zero()).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    (gain, if pan.is_finite() { pan } else { 0.0 })
 }
 
 pub fn evaluate_source_spatial(listener_pos: Vec3, listener_right: Vec3, source_pos: Vec3, min_dist: f32, max_dist: f32) -> (f32, f32) {

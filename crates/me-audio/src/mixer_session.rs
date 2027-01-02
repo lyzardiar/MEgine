@@ -100,6 +100,27 @@ impl AudioEngine {
 
     pub fn set_mixer_group_solo(&mut self, id: MixerGroupId, solo: bool) -> Result<(), AudioError> { self.mixer.set_solo(id, solo) }
 
+    fn set_mixer_group_insert<T: Copy + PartialEq>(
+        &mut self,
+        id: MixerGroupId,
+        value: T,
+        missing_msg: &'static str,
+        invalid_msg: &'static str,
+        get: impl FnOnce(&me_project::audio_mixer::MixerGroupDef) -> Option<T>,
+        is_valid: impl FnOnce(T) -> bool,
+        enqueue: impl FnOnce(&mut Mixer, usize, T),
+    ) -> Result<(), AudioError> {
+        let slot = self.mixer.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
+        let Some(current) = get(&self.mixer.asset.groups[slot]) else {
+            return Err(AudioError::InvalidMixer(missing_msg.into()));
+        };
+        if !is_valid(value) {
+            return Err(AudioError::InvalidMixer(invalid_msg.into()));
+        }
+        if current != value { enqueue(&mut self.mixer, slot, value); }
+        Ok(())
+    }
+
     /// Returns the last accepted insert parameters, including changes waiting for a render boundary.
     pub fn mixer_group_low_pass(&self, id: MixerGroupId) -> Option<MixerLowPassDef> {
         self.mixer.asset.groups[self.mixer.slot(id)?].low_pass
@@ -107,15 +128,7 @@ impl AudioEngine {
 
     /// Edits an existing insert in place. Adding or removing an insert requires applying a mixer asset.
     pub fn set_mixer_group_low_pass(&mut self, id: MixerGroupId, low_pass: MixerLowPassDef) -> Result<(), AudioError> {
-        let slot = self.mixer.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
-        let Some(current) = self.mixer.asset.groups[slot].low_pass else {
-            return Err(AudioError::InvalidMixer("mixer group has no low-pass insert".into()));
-        };
-        if !low_pass.is_valid() {
-            return Err(AudioError::InvalidMixer("low-pass cutoff_hz must be in 20..=20000".into()));
-        }
-        if current != low_pass { self.mixer.queue_low_pass(slot, low_pass); }
-        Ok(())
+        self.set_mixer_group_insert(id, low_pass, "mixer group has no low-pass insert", "low-pass cutoff_hz must be in 20..=20000", |g| g.low_pass, MixerLowPassDef::is_valid, Mixer::queue_low_pass)
     }
 
     /// Returns the last accepted insert parameters, including changes waiting for a render boundary.
@@ -125,15 +138,7 @@ impl AudioEngine {
 
     /// Edits an existing insert in place. Adding or removing an insert requires applying a mixer asset.
     pub fn set_mixer_group_reverb(&mut self, id: MixerGroupId, reverb: MixerReverbDef) -> Result<(), AudioError> {
-        let slot = self.mixer.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
-        let Some(current) = self.mixer.asset.groups[slot].reverb else {
-            return Err(AudioError::InvalidMixer("mixer group has no reverb insert".into()));
-        };
-        if !reverb.is_valid() {
-            return Err(AudioError::InvalidMixer("reverb wet must be in 0..=1 and decay_seconds in 0.2..=5".into()));
-        }
-        if current != reverb { self.mixer.queue_reverb(slot, reverb); }
-        Ok(())
+        self.set_mixer_group_insert(id, reverb, "mixer group has no reverb insert", "reverb wet must be in 0..=1 and decay_seconds in 0.2..=5", |g| g.reverb, MixerReverbDef::is_valid, Mixer::queue_reverb)
     }
 
     /// Returns the last accepted parameters, including a pending render command.
@@ -143,13 +148,7 @@ impl AudioEngine {
 
     /// Updates an existing compressor. Inserting or removing one requires applying a mixer asset.
     pub fn set_mixer_group_compressor(&mut self, id: MixerGroupId, compressor: MixerCompressorDef) -> Result<(), AudioError> {
-        let slot = self.mixer.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
-        let Some(current) = self.mixer.asset.groups[slot].compressor else {
-            return Err(AudioError::InvalidMixer("mixer group has no compressor insert".into()));
-        };
-        if !compressor.is_valid() { return Err(AudioError::InvalidMixer("compressor parameter outside its valid range".into())); }
-        if current != compressor { self.mixer.queue_compressor(slot, compressor); }
-        Ok(())
+        self.set_mixer_group_insert(id, compressor, "mixer group has no compressor insert", "compressor parameter outside its valid range", |g| g.compressor, MixerCompressorDef::is_valid, Mixer::queue_compressor)
     }
 
     /// Returns the last accepted insert parameters, including changes waiting for a render boundary.
@@ -159,15 +158,7 @@ impl AudioEngine {
 
     /// Edits an existing insert in place. Adding or removing an insert requires applying a mixer asset.
     pub fn set_mixer_group_echo(&mut self, id: MixerGroupId, echo: MixerEchoDef) -> Result<(), AudioError> {
-        let slot = self.mixer.slot(id).ok_or(AudioError::MixerGroupNotFound(id))?;
-        let Some(current) = self.mixer.asset.groups[slot].echo else {
-            return Err(AudioError::InvalidMixer("mixer group has no echo insert".into()));
-        };
-        if !echo.is_valid() {
-            return Err(AudioError::InvalidMixer("echo delay_ms must be in 1..=2000, feedback in 0..=0.95 and wet in 0..=1".into()));
-        }
-        if current != echo { self.mixer.queue_echo(slot, echo); }
-        Ok(())
+        self.set_mixer_group_insert(id, echo, "mixer group has no echo insert", "echo delay_ms must be in 1..=2000, feedback in 0..=0.95 and wet in 0..=1", |g| g.echo, MixerEchoDef::is_valid, Mixer::queue_echo)
     }
 
     /// Returns the authored sends for a group, including pending live level updates.

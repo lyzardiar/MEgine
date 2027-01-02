@@ -175,7 +175,7 @@ impl RenderSound {
         let advance = self.fraction + step;
         let whole = (advance + 1e-12).floor() as usize;
         let end = self.source.region.map_or(self.source.total, |r| r[1]);
-        let limited = if self.source.region.is_none() { whole.min((end - self.cursor) as usize) } else { whole };
+        let limited = if self.source.region.is_none() { whole.min(usize::try_from(end.saturating_sub(self.cursor)).unwrap_or(whole)) } else { whole };
         // At an integral position only the current sample needs interpolation data.
         let lookahead = if self.fraction == 0.0 { 1 } else { 3 };
         let required = limited.max(lookahead);

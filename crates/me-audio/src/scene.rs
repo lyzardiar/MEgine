@@ -180,7 +180,8 @@ impl AudioEngine {
 
     pub fn end_play_session(&mut self) {
         self.stop_all_voices();
-        self.stop_all_scene_voices();
+        self.awake.clear();
+        self.commands.clear();
         self.mixer.end_insert_session();
         self.session_paused = false;
         self.session_stepping = false;
@@ -276,7 +277,7 @@ pub fn stop_all_scene_voices(world: &mut World) {
     }
 }
 
-fn update_listener(audio: &mut AudioEngine, listener: ListenerTelemetry) {
+fn update_listener(audio: &mut AudioEngine, listener: &ListenerTelemetry) {
     if listener.active.is_some() { audio.warned_no_listener = false; }
     if !listener.conflict_record_ids.is_empty() && audio.listener.conflict_record_ids != listener.conflict_record_ids {
         const MAX_WARNED_LISTENERS: usize = 64;
@@ -288,7 +289,17 @@ fn update_listener(audio: &mut AudioEngine, listener: ListenerTelemetry) {
         }
     }
     let moved = audio.listener.position != listener.position || audio.listener.right != listener.right;
-    audio.listener = listener;
+    audio.listener.active = listener.active;
+    audio.listener.position = listener.position;
+    audio.listener.right = listener.right;
+    audio.listener.active_record_id = listener.active_record_id;
+    audio.listener.tier = listener.tier;
+    if audio.listener.conflicts != listener.conflicts {
+        audio.listener.conflicts.clone_from(&listener.conflicts);
+    }
+    if audio.listener.conflict_record_ids != listener.conflict_record_ids {
+        audio.listener.conflict_record_ids.clone_from(&listener.conflict_record_ids);
+    }
     if moved {
         audio.refresh_spatial_voices();
         audio.refresh_reverb_zone();
@@ -309,20 +320,30 @@ pub fn sync_audio_sources_system(
     audio.reap_finished();
     let mut inactive = std::mem::take(&mut audio.inactive_scratch);
     inactive.clear();
-    inactive.extend(audio.entities.keys().copied().filter(|entity| !hierarchy.is_active(*entity) || q_sources.get(*entity).is_err()));
+    inactive.extend(
+        audio
+            .entities
+            .keys()
+            .copied()
+            .filter(|&entity| q_sources.get(entity).is_err() || !hierarchy.is_active(entity)),
+    );
     for entity in inactive.drain(..) { audio.stop_entity_voice(entity); }
     audio.inactive_scratch = inactive;
     if !audio.awake.is_empty() {
-        audio.awake.retain(|&entity| hierarchy.is_active(entity) && q_sources.get(entity).is_ok());
+        audio.awake.retain(|&entity| q_sources.get(entity).is_ok() && hierarchy.is_active(entity));
     }
     if !audio.record_ids.is_empty() {
         audio.record_ids.retain(|&entity, _| q_listener.get(entity).is_ok() || q_sources.get(entity).is_ok());
     }
-    let listener = frame.map_or_else(|| resolve_active_listener(q_listener.iter().filter_map(|(entity, listener, transform, order, record)| {
-        if !listener.enabled || !hierarchy.is_active(entity) { return None; }
-        Some(ListenerCandidate { entity, transform: transform?, camera_active: None, hierarchy_order: order.map(|order| order.0), record_id: record.map(|record| record.0).or_else(|| audio.record_ids.get(&entity).copied()) })
-    })), |frame| frame.0.clone());
-    update_listener(&mut audio, listener);
+    if let Some(frame) = frame {
+        update_listener(&mut audio, &frame.0);
+    } else {
+        let listener = resolve_active_listener(q_listener.iter().filter_map(|(entity, listener, transform, order, record)| {
+            if !listener.enabled || !hierarchy.is_active(entity) { return None; }
+            Some(ListenerCandidate { entity, transform: transform?, camera_active: None, hierarchy_order: order.map(|order| order.0), record_id: record.map(|record| record.0).or_else(|| audio.record_ids.get(&entity).copied()) })
+        }));
+        update_listener(&mut audio, &listener);
+    }
 
     let diagnose_fallback = audio.session == AudioSessionMode::Play && audio.listener.active.is_none() && !audio.warned_no_listener;
     let mut playing_spatial = diagnose_fallback && audio.has_playing_spatial_voice();
@@ -330,7 +351,11 @@ pub fn sync_audio_sources_system(
     for (entity, world, mut source) in &mut q_sources {
         let requested = source.play_requested;
         if requested { source.play_requested = false; }
-        if !hierarchy.is_active(entity) { continue; }
+        if !hierarchy.is_active(entity) {
+            audio.stop_entity_voice(entity);
+            audio.awake.remove(&entity);
+            continue;
+        }
         let has_reference = source.clip != crate::AudioClipRef::None || !source.clip_id.is_empty();
         let implicit_play = if audio.session == AudioSessionMode::Play {
             let awake = audio.awake.insert(entity) && source.play_on_awake && has_reference;

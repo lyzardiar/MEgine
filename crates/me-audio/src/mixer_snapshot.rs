@@ -355,13 +355,27 @@ impl Effect for TrackEffect {
                     sends.tap(true, &frames[..advancing], send_buses, clock, boundary, editor_muted);
                 }
             }
-            for (offset, frame) in frames.iter_mut().enumerate() {
-                let gain = fader.gain.value();
-                if gain == 0.0 { *frame = Frame::ZERO; }
-                else if gain != 1.0 { *frame *= gain; }
-                if offset < advancing {
-                    fader.gain.advance(step);
-                    fader.volume.advance(step);
+            if fader.gain.done() {
+                let gain = fader.gain.target;
+                if gain == 0.0 {
+                    frames.fill(Frame::ZERO);
+                } else if gain != 1.0 {
+                    for frame in frames.iter_mut() {
+                        *frame *= gain;
+                    }
+                }
+                if !fader.volume.done() {
+                    fader.volume.advance(step * advancing as f64);
+                }
+            } else {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    let gain = fader.gain.value();
+                    if gain == 0.0 { *frame = Frame::ZERO; }
+                    else if gain != 1.0 { *frame *= gain; }
+                    if offset < advancing {
+                        fader.gain.advance(step);
+                        fader.volume.advance(step);
+                    }
                 }
             }
             if let Some(sends) = &mut self.sends && advancing != 0 {

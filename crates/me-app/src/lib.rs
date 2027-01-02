@@ -13,17 +13,18 @@ use me_jobs::{init_task_pools, TaskPoolConfig};
 use std::collections::HashSet;
 
 /// Unified stage ordering executed on every frame tick.
+#[repr(usize)]
 #[derive(ScheduleLabel, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Stage {
-    First,
-    Input,
-    FixedUpdate,
-    ScriptUpdate,
-    Physics,
-    Animation,
-    PostUpdate,
-    RenderExtract,
-    Last,
+    First = 0,
+    Input = 1,
+    FixedUpdate = 2,
+    ScriptUpdate = 3,
+    Physics = 4,
+    Animation = 5,
+    PostUpdate = 6,
+    RenderExtract = 7,
+    Last = 8,
 }
 
 /// Fixed-step physics systems, ordered after script callbacks when both are installed.
@@ -101,6 +102,9 @@ impl Time {
     }
 
     pub fn fixed_interpolation_alpha(&self) -> f32 {
+        if !self.fixed_accumulator.is_finite() {
+            return 0.0;
+        }
         (self.fixed_accumulator / self.effective_fixed_step_seconds()).clamp(0.0, 1.0) as f32
     }
 
@@ -154,7 +158,7 @@ impl Time {
     }
 
     fn advance_fixed_once(&mut self) {
-        let dt = self.fixed_step_seconds().max(1e-4);
+        let dt = self.effective_fixed_step_seconds().max(1e-4);
         self.begin_frame(dt, dt);
         self.fixed_steps_this_frame = 1;
         self.single_fixed_step = true;
@@ -174,6 +178,7 @@ pub trait Plugin: Send + Sync + 'static {
 pub struct App {
     pub world: World,
     schedules: [Schedule; 9],
+    stage_has_systems: [bool; 9],
     installed_plugins: HashSet<&'static str>,
 }
 
@@ -210,6 +215,7 @@ impl App {
         let mut app = Self {
             world,
             schedules,
+            stage_has_systems: [false; 9],
             installed_plugins: HashSet::new(),
         };
         // Core transform propagation always runs in PostUpdate.
@@ -219,17 +225,7 @@ impl App {
 
     #[inline]
     fn stage_index(stage: Stage) -> usize {
-        match stage {
-            Stage::First => 0,
-            Stage::Input => 1,
-            Stage::FixedUpdate => 2,
-            Stage::ScriptUpdate => 3,
-            Stage::Physics => 4,
-            Stage::Animation => 5,
-            Stage::PostUpdate => 6,
-            Stage::RenderExtract => 7,
-            Stage::Last => 8,
-        }
+        stage as usize
     }
 
     pub fn add_plugin<P: Plugin>(&mut self, plugin: P) -> &mut Self {
@@ -250,7 +246,9 @@ impl App {
         stage: Stage,
         systems: impl IntoScheduleConfigs<bevy_ecs::system::ScheduleSystem, M>,
     ) -> &mut Self {
-        self.schedules[Self::stage_index(stage)].add_systems(systems);
+        let idx = Self::stage_index(stage);
+        self.schedules[idx].add_systems(systems);
+        self.stage_has_systems[idx] = true;
         self
     }
 
@@ -312,7 +310,10 @@ impl App {
     #[inline]
     fn run_stage<G>(&mut self, stage: Stage, scope: &mut impl FnMut(Stage) -> G) {
         let _guard = scope(stage);
-        self.schedules[Self::stage_index(stage)].run(&mut self.world);
+        let idx = Self::stage_index(stage);
+        if self.stage_has_systems[idx] {
+            self.schedules[idx].run(&mut self.world);
+        }
     }
 
     /// Editor-only presentation refresh: propagates transforms and extracts the render scene
@@ -338,9 +339,8 @@ impl Plugin for CorePlugin {
         "me.core"
     }
 
-    fn build(&self, app: &mut App) {
+    fn build(&self, _app: &mut App) {
         let _ = std::mem::size_of::<WorldTransform>();
-        app.register_type::<LocalTransform>();
     }
 }
 
@@ -472,6 +472,22 @@ mod tests {
         play.retain(|stage| *stage != Stage::FixedUpdate);
         assert_eq!(*events.lock().unwrap(), expected(&play));
         assert_eq!(time(&app), (2, 0, 0.0, 0.15625, 0.03125));
+    }
+
+    #[test]
+    fn time_nan_safety_in_fixed_once_and_interpolation_alpha() {
+        let mut time = Time { fixed_dt: f32::NAN, fixed_accumulator: f64::NAN, ..Time::default() };
+        assert_eq!(time.fixed_interpolation_alpha(), 0.0);
+        time.fixed_accumulator = f64::INFINITY;
+        assert_eq!(time.fixed_interpolation_alpha(), 0.0);
+        time.fixed_accumulator = f64::NEG_INFINITY;
+        assert_eq!(time.fixed_interpolation_alpha(), 0.0);
+        time.advance_fixed_once();
+        assert!(time.delta_seconds.is_finite() && time.delta_seconds > 0.0);
+        assert!(time.elapsed_seconds.is_finite() && time.elapsed_seconds > 0.0);
+        assert!(time.unscaled_delta_seconds.is_finite() && time.unscaled_delta_seconds > 0.0);
+        assert!(time.unscaled_elapsed_seconds.is_finite() && time.unscaled_elapsed_seconds > 0.0);
+        assert_eq!((time.fixed_steps_this_frame, time.single_fixed_step), (1, true));
     }
 
     #[derive(Default, Resource)]

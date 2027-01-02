@@ -21,41 +21,39 @@ impl Default for SendBusAccumulator {
 }
 
 impl SendBusAccumulator {
-    pub fn write(&mut self, start_clock: u64, frames: &[Frame], gain: f32, boundary: InsertBoundary) {
+    #[inline]
+    fn sync_boundary(&mut self, boundary: InsertBoundary) {
         if self.boundary != boundary {
             self.stamps.fill(u64::MAX);
             self.boundary = boundary;
         }
+    }
+
+    #[inline]
+    fn write_sample(&mut self, stamp: u64, frame: Frame, gain: f32) {
+        let idx = stamp as usize % SEND_RING_LEN;
+        let scaled = if gain == 0.0 { Frame::ZERO } else if gain == 1.0 { frame } else { frame * gain };
+        if self.stamps[idx] == stamp {
+            self.samples[idx] += scaled;
+        } else {
+            self.samples[idx] = scaled;
+            self.stamps[idx] = stamp;
+        }
+    }
+
+    pub fn write(&mut self, start_clock: u64, frames: &[Frame], gain: f32, boundary: InsertBoundary) {
+        self.sync_boundary(boundary);
         for (offset, &frame) in frames.iter().enumerate() {
-            let stamp = start_clock + offset as u64;
-            let idx = stamp as usize % SEND_RING_LEN;
-            let scaled = if gain == 0.0 { Frame::ZERO } else if gain == 1.0 { frame } else { frame * gain };
-            if self.stamps[idx] == stamp {
-                self.samples[idx] += scaled;
-            } else {
-                self.samples[idx] = scaled;
-                self.stamps[idx] = stamp;
-            }
+            self.write_sample(start_clock + offset as u64, frame, gain);
         }
     }
 
     pub fn write_ramped(&mut self, start_clock: u64, frames: &[Frame], ramp: &mut InsertRamp, duration: u32, boundary: InsertBoundary) {
-        if self.boundary != boundary {
-            self.stamps.fill(u64::MAX);
-            self.boundary = boundary;
-        }
+        self.sync_boundary(boundary);
         for (offset, &frame) in frames.iter().enumerate() {
             let gain = ramp.value(duration);
             ramp.advance();
-            let stamp = start_clock + offset as u64;
-            let idx = stamp as usize % SEND_RING_LEN;
-            let scaled = if gain == 0.0 { Frame::ZERO } else if gain == 1.0 { frame } else { frame * gain };
-            if self.stamps[idx] == stamp {
-                self.samples[idx] += scaled;
-            } else {
-                self.samples[idx] = scaled;
-                self.stamps[idx] = stamp;
-            }
+            self.write_sample(start_clock + offset as u64, frame, gain);
         }
     }
 

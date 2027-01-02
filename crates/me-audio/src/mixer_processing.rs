@@ -83,7 +83,9 @@ impl Biquad {
     }
 }
 
-fn quiet(value: f64) -> f64 { if value.abs() < 1e-20 { 0.0 } else { value } }
+fn quiet(value: f64) -> f64 {
+    if !value.is_finite() || value.abs() < 1e-20 { 0.0 } else { value }
+}
 
 pub(crate) struct SidechainTap {
     samples: [(u64, f32); MIX_BLOCK * 2],
@@ -126,7 +128,13 @@ pub(crate) struct GroupDucking {
 impl GroupDucking {
     pub fn new(settings: MixerDuckingDef, sample_rate: u32) -> Self {
         let linear = |db: f32| 10.0_f64.powf(f64::from(db) / 20.0);
-        let coefficient = |time_ms: f32| (-1000.0 / (f64::from(sample_rate) * f64::from(time_ms))).exp();
+        let coefficient = |time_ms: f32| {
+            if !time_ms.is_finite() || time_ms <= 0.0 || sample_rate == 0 {
+                0.0
+            } else {
+                (-1000.0 / (f64::from(sample_rate) * f64::from(time_ms))).exp()
+            }
+        };
         Self {
             threshold: linear(settings.threshold_db), reduced_gain: linear(-settings.reduction_db),
             attack: coefficient(settings.attack_ms), release: coefficient(settings.release_ms), gain: 1.0, boundary: InsertBoundary::default(),

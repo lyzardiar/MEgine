@@ -23,13 +23,35 @@ pub fn listener_pose(world: &WorldTransform) -> (Vec3, Vec3) {
 }
 
 pub fn resolve_active_listener<'a>(candidates: impl IntoIterator<Item = ListenerCandidate<'a>>) -> ListenerTelemetry {
-    let mut candidates: Vec<_> = candidates.into_iter().map(|candidate| {
+    let mut iter = candidates.into_iter();
+    let Some(first) = iter.next() else {
+        return ListenerTelemetry::default();
+    };
+    let candidate_key = |candidate: &ListenerCandidate<'a>| {
         let bits = candidate.entity.to_bits();
-        let key = (u8::from(candidate.camera_active == Some(false)), candidate.hierarchy_order.unwrap_or(u32::MAX), candidate.record_id.unwrap_or(bits), bits);
-        (key, candidate)
-    }).collect();
+        (u8::from(candidate.camera_active == Some(false)), candidate.hierarchy_order.unwrap_or(u32::MAX), candidate.record_id.unwrap_or(bits), bits)
+    };
+    let Some(second) = iter.next() else {
+        let (tier, _, record_id, _) = candidate_key(&first);
+        let (position, right) = listener_pose(first.transform);
+        return ListenerTelemetry {
+            active: Some(first.entity),
+            position,
+            right,
+            conflicts: Vec::new(),
+            active_record_id: Some(record_id),
+            tier: Some(tier),
+            conflict_record_ids: Vec::new(),
+        };
+    };
+    let mut candidates = Vec::new();
+    candidates.push((candidate_key(&first), first));
+    candidates.push((candidate_key(&second), second));
+    for candidate in iter {
+        candidates.push((candidate_key(&candidate), candidate));
+    }
     candidates.sort_unstable_by_key(|(key, _)| *key);
-    let Some(&((tier, _, record_id, _), ref winner)) = candidates.first() else { return ListenerTelemetry::default(); };
+    let &((tier, _, record_id, _), ref winner) = &candidates[0];
     let (position, right) = listener_pose(winner.transform);
     let mut conflicts = Vec::new();
     let mut conflict_record_ids = Vec::new();
