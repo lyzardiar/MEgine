@@ -17,6 +17,8 @@ pub(super) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
     let target = state.canvas_controls.focus.as_deref().filter(|id| state.focus_panel == FocusPanel::Inspector && highlight_control(id));
     let mut highlight = None;
     let (mut inspector, mut content, mut settings_pane, mut font_content) = (None, None, None, None);
+    let mut secondary_bounds: std::collections::HashMap<String, (Option<me_ui::UiRect>, Option<me_ui::UiRect>)> =
+        std::collections::HashMap::new();
     for (id, node) in tree.iter() {
         let name = node.name.as_str();
         if crate::gpu_profiler_ui::is_timeline(name) { continue; }
@@ -27,7 +29,17 @@ pub(super) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
             "FontSettingsContent" => Some(&mut font_content),
             _ => None,
         };
-        if let Some(bounds) = bounds { bounds.get_or_insert(node.computed_rect); }
+        if let Some(bounds) = bounds {
+            bounds.get_or_insert(node.computed_rect);
+        } else if let Some(tab_id) = name.strip_prefix("InspectorBody_") {
+            if !tab_id.is_empty() {
+                secondary_bounds.entry(tab_id.to_owned()).or_default().0.get_or_insert(node.computed_rect);
+            }
+        } else if let Some(tab_id) = name.strip_prefix("InspectorContent_") {
+            if !tab_id.is_empty() {
+                secondary_bounds.entry(tab_id.to_owned()).or_default().1.get_or_insert(node.computed_rect);
+            }
+        }
         physics_3d.visit(id, node);
         physics_2d.visit(id, node);
         skin.visit(node);
@@ -56,7 +68,16 @@ pub(super) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
     drop(tab_order);
     if let Some(id) = highlight { crate::inspector_canvas_controls::highlight_check_at(tree, id); }
     if let (Some(content), Some(body)) = (content, inspector) {
-        crate::panels::set_scroll_max(state, 3, content.height - body.height + 16.0);
+        let max = (content.height - body.height + 16.0).max(0.0);
+        crate::panels::set_scroll_max(state, 3, max);
+        crate::panels::inspector_scroll::sync_after_layout(tree, state, "inspector", body, max);
+    }
+    for (tab_id, (sec_body, sec_content)) in secondary_bounds {
+        if let (Some(sec_content), Some(sec_body)) = (sec_content, sec_body) {
+            let max = (sec_content.height - sec_body.height + 16.0).max(0.0);
+            state.inspector_pro.set_secondary_scroll_max(&tab_id, max);
+            crate::panels::inspector_scroll::sync_after_layout(tree, state, &tab_id, sec_body, max);
+        }
     }
 }
 

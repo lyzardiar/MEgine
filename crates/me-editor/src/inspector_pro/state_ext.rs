@@ -16,6 +16,19 @@ const RECENT_FILE: &str = "Library/EditorLayouts/recent-components.ron";
 #[cfg_attr(test, allow(dead_code))]
 const MAX_RECENT_BYTES: u64 = 8 * 1024;
 
+pub(crate) const DEFAULT_LABEL_SPLIT_RATIO: f32 = 0.40;
+pub(crate) const MIN_LABEL_SPLIT_RATIO: f32 = 0.26;
+pub(crate) const MAX_LABEL_SPLIT_RATIO: f32 = 0.62;
+pub(crate) const MIN_PREVIEW_VP_H: f32 = 64.0;
+pub(crate) const MAX_PREVIEW_VP_H: f32 = 420.0;
+
+/// Visual state for active component header drag-to-reorder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CompDragState {
+    pub trigger: String,
+    pub insert_before: Option<String>,
+}
+
 /// Per-tab state for secondary Inspector tabs (`"inspector#2"`..=`"inspector#4"`).
 pub(crate) struct SecondaryInspectorTab {
     pub locked: bool,
@@ -23,6 +36,7 @@ pub(crate) struct SecondaryInspectorTab {
     pub locked_asset_path: Option<PathBuf>,
     pub locked_asset: Option<LockedAsset>,
     pub scroll: f32,
+    pub scroll_max: Cell<f32>,
     pub debug_mode: bool,
     pub search_query: String,
     pub search_match_count: Cell<Option<(usize, usize)>>,
@@ -36,6 +50,7 @@ impl Default for SecondaryInspectorTab {
             locked_asset_path: None,
             locked_asset: None,
             scroll: 0.0,
+            scroll_max: Cell::new(0.0),
             debug_mode: false,
             search_query: String::new(),
             search_match_count: Cell::new(None),
@@ -44,7 +59,6 @@ impl Default for SecondaryInspectorTab {
 }
 
 /// Consolidated Inspector Pro state attached to `EditorState` as a single field.
-#[derive(Default)]
 pub(crate) struct InspectorProState {
     pub debug_mode: bool,
     pub search_query: String,
@@ -53,15 +67,100 @@ pub(crate) struct InspectorProState {
     pub cache_revision: u64,
     pub fold_revision: u64,
     pub field_context_target: Option<FieldContextTarget>,
+    pub field_context_prefab_entries: Vec<crate::menu_engine::MenuEntry>,
     pub secondary_tabs: RefCell<HashMap<String, SecondaryInspectorTab>>,
     pub recent_components: Vec<String>,
     /// Identifies which Inspector tab owns the currently open `InspectorPanelMenu` or search focus.
     pub active_tab: String,
     /// Active numeric `_Val` drag-scrub session `(field_id, base_val, start_x)`.
     pub value_scrub: Option<(String, f32, f32)>,
+    /// User-resized Preview drawer viewport height (`None` uses compact default).
+    pub preview_height: Option<f32>,
+    /// User-resized Inspector label/value split ratio (`0.26..=0.62`).
+    pub label_split_ratio: f32,
+    /// Active component header drag-reorder visual state.
+    pub comp_drag: Option<CompDragState>,
+    /// Currently left-pressed Inspector widget name (for pressed feedback).
+    pub pressed_node: Option<String>,
+    /// Vertical scroll offset for tall main-window popup menus.
+    pub main_menu_scroll: f32,
+    /// Diagonal hover-intent grace timer `(open_submenu_id, left_submenu_at)`.
+    pub submenu_grace: Option<(String, std::time::Instant)>,
+    /// Whether verbose MeshFilter telemetry lines are expanded.
+    pub mesh_filter_details_open: bool,
+}
+
+impl Default for InspectorProState {
+    fn default() -> Self {
+        Self {
+            debug_mode: false,
+            search_query: String::new(),
+            search_match_count: Cell::new(None),
+            transform_world_space: false,
+            cache_revision: 0,
+            fold_revision: 0,
+            field_context_target: None,
+            field_context_prefab_entries: Vec::new(),
+            secondary_tabs: RefCell::new(HashMap::new()),
+            recent_components: Vec::new(),
+            active_tab: String::new(),
+            value_scrub: None,
+            preview_height: None,
+            label_split_ratio: DEFAULT_LABEL_SPLIT_RATIO,
+            comp_drag: None,
+            pressed_node: None,
+            main_menu_scroll: 0.0,
+            submenu_grace: None,
+            mesh_filter_details_open: false,
+        }
+    }
 }
 
 impl InspectorProState {
+    pub(crate) fn effective_label_ratio(&self) -> f32 {
+        self.label_split_ratio.clamp(MIN_LABEL_SPLIT_RATIO, MAX_LABEL_SPLIT_RATIO)
+    }
+
+    pub(crate) fn set_label_ratio(&mut self, ratio: f32) {
+        let clamped = ratio.clamp(MIN_LABEL_SPLIT_RATIO, MAX_LABEL_SPLIT_RATIO);
+        if (self.label_split_ratio - clamped).abs() > 0.0005 {
+            self.label_split_ratio = clamped;
+            self.bump_cache();
+        }
+    }
+
+    pub(crate) fn set_preview_height(&mut self, height: f32) {
+        let clamped = height.clamp(MIN_PREVIEW_VP_H, MAX_PREVIEW_VP_H);
+        if self.preview_height.is_none_or(|prev| (prev - clamped).abs() > 0.5) {
+            self.preview_height = Some(clamped);
+            self.bump_cache();
+        }
+    }
+
+    pub(crate) fn secondary_scroll_max(&self, tab_id: &str) -> f32 {
+        self.with_secondary(tab_id, |t| t.scroll_max.get()).unwrap_or(0.0)
+    }
+
+    pub(crate) fn set_secondary_scroll_max(&self, tab_id: &str, max: f32) {
+        self.with_secondary(tab_id, |t| t.scroll_max.set(max.max(0.0)));
+    }
+
+    pub(crate) fn set_search_query_for(&mut self, tab_id: &str, query: String) {
+        let slot = self.search_query_mut(tab_id);
+        if *slot != query {
+            *slot = query;
+            self.bump_cache();
+        }
+    }
+
+    pub(crate) fn clear_search_match_count_for(&self, tab_id: &str) {
+        if tab_id == "inspector" || tab_id.is_empty() {
+            self.search_match_count.set(None);
+        } else {
+            self.set_secondary_search_match_count(tab_id, None);
+        }
+    }
+
     pub(crate) fn bump_cache(&mut self) {
         self.cache_revision = self.cache_revision.wrapping_add(1);
     }

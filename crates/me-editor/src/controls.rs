@@ -45,6 +45,14 @@ use winit::keyboard::{KeyCode, ModifiersState};
 
 pub(crate) use drag::ActiveDrag;
 
+#[derive(Clone, Debug)]
+pub(crate) enum InspectorDrag {
+    InspectorScroll { tab_id: String, grab_offset: f32 },
+    PreviewResize { start_y: f32, start_h: f32 },
+    InspectorLabelSplit { start_x: f32, panel_w: f32, start_ratio: f32 },
+    CompReorder { trigger: String, start_y: f32, active: bool },
+}
+
 pub struct EditorInputController {
     pub modifiers: ModifiersState,
     pub cursor_px: [f32; 2],
@@ -53,6 +61,7 @@ pub struct EditorInputController {
     pub space_held: bool,
     pub(crate) editor_shortcut_keys: HashSet<KeyCode>,
     pub(crate) active_drag: Option<ActiveDrag>,
+    pub(crate) inspector_drag: Option<InspectorDrag>,
     ignored_button_releases: HashSet<MouseButton>,
     pub(crate) editor_touch: bool,
     game_transport_left_held: bool,
@@ -60,6 +69,8 @@ pub struct EditorInputController {
     weight_brush_left_held: bool,
     tile_brush_has_pointer: bool,
     pub(crate) value_scrub_dragging: bool,
+    pub(crate) value_scrub_origin_y: Option<f32>,
+    pub(crate) transform_scrub_well: Option<([f32; 2], bool)>,
 }
 
 impl Default for EditorInputController {
@@ -72,6 +83,7 @@ impl Default for EditorInputController {
             space_held: false,
             editor_shortcut_keys: HashSet::new(),
             active_drag: None,
+            inspector_drag: None,
             ignored_button_releases: HashSet::new(),
             editor_touch: false,
             game_transport_left_held: false,
@@ -79,6 +91,8 @@ impl Default for EditorInputController {
             weight_brush_left_held: false,
             tile_brush_has_pointer: false,
             value_scrub_dragging: false,
+            value_scrub_origin_y: None,
+            transform_scrub_well: None,
         }
     }
 }
@@ -219,6 +233,40 @@ impl EditorInputController {
             }
             return;
         }
+        if let Some(drag) = self.inspector_drag.clone() {
+            if crate::modal_windows::blocks_workspace(state) {
+                state.inspector_pro.comp_drag = None;
+                self.inspector_drag = None;
+                return;
+            }
+            match drag {
+                InspectorDrag::InspectorScroll { tab_id, grab_offset } => {
+                    if let Some(tree) = tree {
+                        crate::panels::inspector_scroll::drag(tree, state, &tab_id, y, grab_offset);
+                    }
+                }
+                InspectorDrag::PreviewResize { start_y, start_h } => {
+                    state.inspector_pro.set_preview_height(start_h + (start_y - y));
+                }
+                InspectorDrag::InspectorLabelSplit { start_x, panel_w, start_ratio } => {
+                    state.inspector_pro.set_label_ratio(start_ratio + (x - start_x) / panel_w.max(1.0));
+                }
+                InspectorDrag::CompReorder { trigger, start_y, active } => {
+                    let now_active = active || (y - start_y).abs() >= 6.0;
+                    if now_active {
+                        let insert_before = tree.and_then(|t| {
+                            crate::inspector_pro::actions::resolve_comp_reorder_target(t, state, &trigger, y)
+                        });
+                        state.inspector_pro.comp_drag = Some(crate::inspector_pro::state_ext::CompDragState {
+                            trigger: trigger.clone(),
+                            insert_before,
+                        });
+                    }
+                    self.inspector_drag = Some(InspectorDrag::CompReorder { trigger, start_y, active: now_active });
+                }
+            }
+            return;
+        }
         if crate::modal_windows::blocks_workspace(state) {
             state.asset_preview.release();
             crate::project_panel::marquee::cancel(state);
@@ -235,6 +283,17 @@ impl EditorInputController {
         }
         if self.move_gizmo_to_cursor(state, app) { return; }
         if let Some(ActiveDrag::ScrubTransform(drag)) = self.active_drag.as_mut() {
+            if let Some(([start_x, start_y], active)) = self.transform_scrub_well.as_mut() {
+                let adx = (x - *start_x).abs();
+                let ady = (y - *start_y).abs();
+                if !*active {
+                    if adx >= 6.0 && adx > ady * 1.5 {
+                        *active = true;
+                    } else {
+                        return;
+                    }
+                }
+            }
             let (shift, alt, ctrl) = (self.modifiers.shift_key(), self.modifiers.alt_key(), self.modifiers.control_key());
             if state.code.debugger.paused.is_some() || !drag.preview_with_modifiers(state, app, x, shift, alt, ctrl) {
                 self.finish_transform_scrub(state, app, false);
@@ -262,7 +321,13 @@ impl EditorInputController {
         if crate::inspector_panel::script_actions::move_scrub_with_mods(state, app, x, self.modifiers.shift_key(), self.modifiers.alt_key(), self.modifiers.control_key()) { return; }
         if let Some((field, base_val, start_x)) = state.inspector_pro.value_scrub.clone() {
             let delta = x - start_x;
-            if delta.abs() >= 3.0 || self.value_scrub_dragging {
+            let crossed = if let Some(start_y) = self.value_scrub_origin_y {
+                let dy = (y - start_y).abs();
+                delta.abs() >= 6.0 && delta.abs() > dy * 1.5
+            } else {
+                delta.abs() >= 3.0
+            };
+            if self.value_scrub_dragging || crossed {
                 if !self.value_scrub_dragging {
                     self.value_scrub_dragging = true;
                     crate::prefab_input::begin(state, app);
@@ -274,7 +339,8 @@ impl EditorInputController {
                     state.numeric_draft.clear();
                     state.canvas_replace_draft = false;
                 }
-                if delta.abs() >= 3.0 {
+                let bare = field.strip_prefix("Scrub_").unwrap_or(&field);
+                if crate::inspector_actions::transforms::Axis::parse(bare).is_some() {
                     crate::inspector_actions::fields::scrub_numeric_field_delta(
                         state,
                         app,
@@ -286,10 +352,28 @@ impl EditorInputController {
                         self.modifiers.control_key(),
                     );
                 } else {
-                    let bare = field.strip_prefix("Scrub_").unwrap_or(&field);
-                    crate::inspector_actions::fields::set(state, app, bare, base_val, false);
+                    let mult = if self.modifiers.alt_key() {
+                        10.0
+                    } else if self.modifiers.shift_key() {
+                        0.1
+                    } else {
+                        1.0
+                    };
+                    let step = crate::inspector_actions::fields::scrub_step(bare);
+                    let raw = base_val + delta * step * mult;
+                    let whole = crate::inspector_actions::fields::whole_number(bare);
+                    let next = if self.modifiers.control_key() {
+                        let snap = if whole { 1.0 } else { 0.1 };
+                        (raw / snap).round() * snap
+                    } else if whole {
+                        raw.round()
+                    } else {
+                        raw
+                    };
+                    if next.is_finite() {
+                        crate::inspector_actions::fields::set(state, app, bare, next, false);
+                    }
                 }
-                state.inspector_pro.bump_cache();
                 return;
             }
         }

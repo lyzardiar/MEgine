@@ -290,8 +290,11 @@ fn build_inspector_uncached(
     let read_only_secondary = !is_primary && effective_locked && targets != state.inspected_entities();
     let locked = read_only_secondary || targets.iter().any(|e| state.locked_entities.contains(&e.to_bits()));
     let mesh_comp = sel.filter(|_| !multiple).and_then(|e| app.world.get::<MeshRenderer>(e).copied());
+    let scroll_max = crate::panels::inspector_scroll::current_scroll_max(state, tab_id);
+    let content_w = crate::panels::inspector_scroll::content_width(w, scroll_max);
+    let label_ratio = state.inspector_pro.effective_label_ratio();
     let outer = tree.spawn(
-        "InspectorOuter",
+        crate::panels::inspector_scroll::outer_name(tab_id),
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: crate::inspector_style::SURFACE, flex_shrink: 0.0, ..Default::default() },
     );
@@ -318,11 +321,10 @@ fn build_inspector_uncached(
     }
     let preview = mesh_comp.map(|_| PreviewDrawerLayout::new(state, w, room - 80.0, false));
     let scroll_h = (room - preview.map_or(0.0, PreviewDrawerLayout::height)).max(1.0);
-    let body_name = if is_primary { "InspectorBody".to_owned() } else { format!("InspectorBody_{tab_id}") };
     let body = tree.spawn(
-        body_name,
+        crate::panels::inspector_scroll::body_name(tab_id),
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(scroll_h), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Column, width: Some(content_w), height: Some(scroll_h), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
 
     let Some(e) = sel else {
@@ -341,19 +343,19 @@ fn build_inspector_uncached(
     };
 
     let content = tree.spawn(
-        "InspectorContent",
+        crate::panels::inspector_scroll::content_name(tab_id),
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -effective_scroll.max(0.0)]), width: Some(w), ..Default::default() },
+        UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -effective_scroll.max(0.0)]), width: Some(content_w), ..Default::default() },
     );
     if effective_debug {
-        crate::inspector_pro::debug_view::build_debug_inspector_filtered(tree, app, state, content, e, w, effective_query);
+        crate::inspector_pro::debug_view::build_debug_inspector_filtered(tree, app, state, content, e, content_w, effective_query);
         tree.add_child(body, content);
-        tree.add_child(outer, body);
+        crate::panels::inspector_scroll::attach(tree, state, outer, body, tab_id, w, scroll_h, effective_scroll, scroll_max);
         return (outer, false);
     }
     if !multiple {
-        prefab::build_banner(tree, app, state, content, e, w);
-        crate::inspector_virtual_list::banner(tree, app, state, content, e, w);
+        prefab::build_banner(tree, app, state, content, e, content_w);
+        crate::inspector_virtual_list::banner(tree, app, state, content, e, content_w);
     }
 
     // Unity Header Row 1: [x] Active | Icon | Editable Name | [ ] Static
@@ -402,9 +404,15 @@ fn build_inspector_uncached(
     tree.add_child(hdr, st_cb);
     let st_lbl = kit::text(tree, "InspStaticToggle::lbl", "Static", 11.5, if locked { pk::MUTED } else { pk::TEXT }, FontKind::Sans, None);
     tree.add_child(hdr, st_lbl);
-    if w >= 240.0 && !locked {
+    if w >= 210.0 && !locked {
         let sf_open = state.open_menu == OpenMenu::StaticFlagsPick;
-        let sf_btn = kit::icon_btn(tree, state, "InspStaticFlagsBtn", ic::CHEVRON_DOWN, 16.0, 10.5, sf_open, pk::MUTED);
+        let sf_color = if sf_open { pk::ACCENT } else { pk::MUTED };
+        let sf_btn = kit::icon_btn(tree, state, "InspStaticFlagsBtn", ic::CHEVRON_DOWN, 22.0, 11.5, sf_open, sf_color);
+        if sf_open && let Some(node) = tree.get_mut(sf_btn) {
+            node.style.border_width = 1.0;
+            node.style.border_color = pk::ACCENT;
+            node.style.fill_color = crate::theme_ext::with_alpha(pk::ACCENT_FILL, 0.35);
+        }
         tree.set_tooltip(sf_btn, "Static Editor Flags");
         tree.add_child(hdr, sf_btn);
     }
@@ -492,17 +500,18 @@ fn build_inspector_uncached(
     }
 
     if multiple {
-        multi::build(tree, app, state, content, w);
-        crate::inspector_style::sections(tree, content, start);
+        multi::build(tree, app, state, content, content_w);
+        crate::inspector_style::sections_with_ratio(tree, content, start, label_ratio);
         if is_primary {
             state.inspector_folds.publish(tree, content, targets);
         }
-        add_button(tree, state, content, w);
+        add_button(tree, state, content, content_w);
         if read_only_secondary {
             disable_secondary_controls(tree, content, sections_start);
         }
         tree.add_child(body, content);
-        tree.add_child(outer, body);
+        attach_label_split_strips(tree, state, content, tab_id, content_w, label_ratio);
+        crate::panels::inspector_scroll::attach(tree, state, outer, body, tab_id, w, scroll_h, effective_scroll, scroll_max);
         return (outer, false);
     }
 
@@ -621,10 +630,10 @@ fn build_inspector_uncached(
     if is_primary {
         state.inspector_order.publish(tree, content, e, state);
     }
-    crate::inspector_style::sections(tree, content, start);
+    crate::inspector_style::sections_with_ratio(tree, content, start, label_ratio);
     if is_primary {
         state.inspector_folds.publish(tree, content, targets);
-        prefab::decorate(tree, app, state, content, e, w);
+        prefab::decorate(tree, app, state, content, e, content_w);
     }
     if !effective_query.is_empty() {
         let counts = crate::inspector_pro::toolbar::filter_inspector_sections(tree, content, sections_start, effective_query);
@@ -639,12 +648,16 @@ fn build_inspector_uncached(
         state.inspector_pro.set_secondary_search_match_count(tab_id, None);
     }
 
-    add_button(tree, state, content, w);
+    if is_primary && let Some(ref drag) = state.inspector_pro.comp_drag {
+        insert_comp_reorder_line(tree, content, content_w, drag.insert_before.as_deref());
+    }
+    add_button(tree, state, content, content_w);
     if read_only_secondary {
         disable_secondary_controls(tree, content, sections_start);
     }
     tree.add_child(body, content);
-    tree.add_child(outer, body);
+    attach_label_split_strips(tree, state, content, tab_id, content_w, label_ratio);
+    crate::panels::inspector_scroll::attach(tree, state, outer, body, tab_id, w, scroll_h, effective_scroll, scroll_max);
 
     if let (Some(mr), Some(preview)) = (mesh_comp, preview) {
         let meta = resolve_mesh_meta(state, mr.mesh_id);
@@ -652,6 +665,117 @@ fn build_inspector_uncached(
         attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), preview);
     }
     (outer, false)
+}
+
+fn attach_label_split_strips(tree: &mut UiTree, state: &EditorState, content: UiNodeId, tab_id: &str, content_w: f32, ratio: f32) {
+    if content_w < 260.0 {
+        return;
+    }
+    let label_w = crate::inspector_style::label_width_for(content_w, ratio);
+    let strip_id = if crate::panels::inspector_scroll::is_primary(tab_id) {
+        crate::panels::inspector_scroll::LABEL_SPLIT_ID.to_owned()
+    } else {
+        format!("{}_{tab_id}", crate::panels::inspector_scroll::LABEL_SPLIT_ID)
+    };
+    let active = state.hovered == strip_id
+        || state.inspector_pro.pressed_node.as_deref() == Some(strip_id.as_str());
+    let Some(sections) = tree.get(content).map(|n| n.children.clone()) else {
+        return;
+    };
+    for sec in sections {
+        let Some(rows) = tree.get(sec).and_then(|n| {
+            let is_body = matches!(n.kind, WidgetKind::Panel)
+                && n.style.direction == FlexDir::Column
+                && n.style.height.is_none_or(|h| h > 12.0)
+                && !n.name.ends_with("::top")
+                && !n.name.starts_with("Fold_")
+                && n.name != "InspAddWrap"
+                && !n.children.is_empty();
+            is_body.then(|| n.children.clone())
+        }) else {
+            continue;
+        };
+        for row in rows {
+            let Some(row_h) = tree.get(row).and_then(|n| {
+                if !matches!(n.kind, WidgetKind::Panel)
+                    || n.style.direction != FlexDir::Row
+                    || n.children.len() < 2
+                {
+                    return None;
+                }
+                let h = n.style.height.unwrap_or(FIELD_H);
+                if h < 12.0 {
+                    return None;
+                }
+                let cap = tree.get(n.children[0])?;
+                let is_caption = matches!(cap.kind, WidgetKind::Label { .. })
+                    && cap.style.flex_grow == 0.0
+                    && cap.style.flex_shrink > 0.0
+                    && cap.style.width.is_some_and(|cw| (cw - label_w).abs() < 0.5)
+                    && (cap.name.ends_with("::caption")
+                        || cap.name.ends_with("::lbl")
+                        || cap.name.ends_with("::Label"));
+                is_caption.then_some(h)
+            }) else {
+                continue;
+            };
+            let strip = tree.spawn(
+                &strip_id,
+                WidgetKind::Panel,
+                UiStyle {
+                    absolute_pos: Some([(label_w - 0.5).max(0.0), 0.0]),
+                    width: Some(5.0),
+                    height: Some(row_h),
+                    fill_color: pk::CLEAR,
+                    ..Default::default()
+                },
+            );
+            if active {
+                let line = tree.spawn(
+                    format!("{strip_id}::line"),
+                    WidgetKind::Panel,
+                    UiStyle {
+                        absolute_pos: Some([2.0, 0.0]),
+                        width: Some(1.0),
+                        height: Some(row_h),
+                        fill_color: crate::theme_ext::with_alpha(pk::ACCENT, 0.72),
+                        hit_test_transparent: true,
+                        ..Default::default()
+                    },
+                );
+                tree.add_child(strip, line);
+            }
+            tree.add_child(row, strip);
+        }
+    }
+}
+
+fn insert_comp_reorder_line(tree: &mut UiTree, content: UiNodeId, content_w: f32, insert_before: Option<&str>) {
+    let line = tree.spawn(
+        "InspCompReorderLine",
+        WidgetKind::Panel,
+        UiStyle {
+            width: Some(content_w),
+            height: Some(2.0),
+            flex_shrink: 0.0,
+            fill_color: pk::ACCENT,
+            corner_radius: 1.0,
+            hit_test_transparent: true,
+            ..Default::default()
+        },
+    );
+    let Some(mut children) = tree.get(content).map(|n| n.children.clone()) else {
+        return;
+    };
+    let insert_idx = insert_before.and_then(|target| {
+        children.iter().position(|&id| {
+            let Some(name) = tree.get(id).map(|n| n.name.as_str()) else { return false };
+            name == target || name.strip_suffix("::top") == Some(target)
+        })
+    }).unwrap_or(children.len());
+    tree.add_child(content, line);
+    children.insert(insert_idx, line);
+    tree.reorder_children(content, &children);
 }
 
 fn play_notice(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, room: f32) -> f32 {

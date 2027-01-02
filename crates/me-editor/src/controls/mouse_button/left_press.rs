@@ -2,7 +2,7 @@
 
 use super::{
     ActiveDrag, App, EditorInputController, EditorState, ElementState, Entity, FocusPanel,
-    FocusedInput, MouseButton, OpenMenu, SceneRenderer, UiTree, apply_slider_value,
+    FocusedInput, InspectorDrag, MouseButton, OpenMenu, SceneRenderer, UiTree, apply_slider_value,
     find_named_rect, handle_unity_command, material, material_inspector, parse_dock_tab_id,
     route_dynamic_click, sprite_asset, sync_focus_panel_from_tab, tile_brush, window,
 };
@@ -61,6 +61,14 @@ impl EditorInputController {
         }
         if crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["SceneToolsOverlay", "SceneViewOverlay"]).is_some() {
             state.focus_panel = FocusPanel::Scene;
+        }
+        if crate::controls_ctx::region_at(
+            tree,
+            self.cursor_px[0],
+            self.cursor_px[1],
+            &["InspectorBody", "InspectorBody_inspector#2", "InspectorBody_inspector#3", "InspectorBody_inspector#4"],
+        ).is_some() {
+            state.inspector_pro.pressed_node = Some(name.clone());
         }
         if crate::inspector_2d::inspector_sprite_shape_2d::fields::Slider::press(state, app, rect, &name, self.cursor_px[0], thumb_x) { return; }
         if let Some(drag) = crate::localization_actions::ParamDrag::begin(state, app, &name, self.cursor_px[0]) {
@@ -242,6 +250,120 @@ impl EditorInputController {
             return;
         }
 
+        if crate::panels::inspector_scroll::is_scrollbar_node(&name).is_some()
+            && let Some((tab_id, grab_offset)) = crate::panels::inspector_scroll::press(tree, state, &name, self.cursor_px[1])
+        {
+            state.close_menus();
+            state.focus_panel = FocusPanel::Inspector;
+            self.inspector_drag = Some(InspectorDrag::InspectorScroll { tab_id, grab_offset });
+            return;
+        }
+        if name == crate::mesh_inspector::RESIZE_GRIP {
+            state.close_menus();
+            state.focus_panel = FocusPanel::Inspector;
+            let start_h = find_named_rect(tree, "MaterialPreviewViewport")
+                .map(|r| r.height)
+                .unwrap_or_else(|| state.inspector_pro.preview_height.unwrap_or(crate::mesh_inspector::DEFAULT_VP_H));
+            self.inspector_drag = Some(InspectorDrag::PreviewResize {
+                start_y: self.cursor_px[1],
+                start_h,
+            });
+            return;
+        }
+        if name == crate::panels::inspector_scroll::LABEL_SPLIT_ID
+            || name.starts_with("InspLabelSplit_")
+        {
+            state.close_menus();
+            state.focus_panel = FocusPanel::Inspector;
+            let tab_id = name.strip_prefix("InspLabelSplit_").unwrap_or("inspector");
+            let panel_w = find_named_rect(tree, &crate::panels::inspector_scroll::body_name(tab_id))
+                .map_or(320.0, |r| r.width);
+            self.inspector_drag = Some(InspectorDrag::InspectorLabelSplit {
+                start_x: self.cursor_px[0],
+                panel_w,
+                start_ratio: state.inspector_pro.effective_label_ratio(),
+            });
+            return;
+        }
+        if let Some(base) = name.strip_suffix("::ax") {
+            if let Some(kind) = base.strip_prefix("Scrub_")
+                && crate::insp_widgets::is_transform_axis(kind)
+                && !state.inspected_entities().is_empty()
+            {
+                if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) {
+                    return;
+                }
+                crate::keyboard::finish_text_focus(state, app);
+                state.close_menus();
+                state.focus_panel = FocusPanel::Inspector;
+                if kind.starts_with("Pos_") && let Some(e) = state.inspected_entity()
+                    && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation")
+                {
+                    state.status_message = "Nested placement is locked in the scene".into();
+                    return;
+                }
+                self.transform_scrub_well = None;
+                self.active_drag = crate::inspector_actions::transforms::Scrub::begin(
+                    state, app, kind, self.cursor_px[0], self.modifiers.shift_key(),
+                ).map(ActiveDrag::ScrubTransform);
+                return;
+            }
+            if let Some(kind) = base.strip_prefix("Scrub_") && kind.starts_with("Uv") {
+                if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) {
+                    return;
+                }
+                crate::keyboard::finish_text_focus(state, app);
+                state.close_menus();
+                state.focus_panel = FocusPanel::Inspector;
+                if let Some(owner) = material_inspector::target_mesh(state, app) {
+                    if !owner.valid(state) { return; }
+                    if matches!(owner, material_inspector::Target::Asset(_)) || state.inspected_entities().len() > 1 {
+                        let initial = if matches!(owner, material_inspector::Target::Asset(_)) {
+                            crate::inspector_actions::fields::read(state, app, kind)
+                        } else {
+                            None
+                        };
+                        crate::prefab_input::begin(state, app);
+                        self.active_drag = Some(ActiveDrag::ScrubUv {
+                            owner: Some(owner),
+                            kind: kind.into(),
+                            start_x: self.cursor_px[0],
+                            initial,
+                        });
+                    } else if let Some(e) = state.inspected_entity() && material::begin_uv(state, app, e, kind) {
+                        self.active_drag = Some(ActiveDrag::ScrubUv {
+                            owner: None,
+                            kind: kind.to_owned(),
+                            start_x: self.cursor_px[0],
+                            initial: None,
+                        });
+                    }
+                } else if let Some(e) = state.inspected_entity() && material::begin_uv(state, app, e, kind) {
+                    self.active_drag = Some(ActiveDrag::ScrubUv {
+                        owner: None,
+                        kind: kind.to_owned(),
+                        start_x: self.cursor_px[0],
+                        initial: None,
+                    });
+                }
+                return;
+            }
+            if let Some(kind) = crate::insp_widgets::number_control(base) && kind.ends_with("_Val") {
+                if let Some(owner) = material_inspector::target_mesh(state, app) && !owner.valid(state) { return; }
+                if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
+                crate::keyboard::finish_text_focus(state, app);
+                state.close_menus();
+                state.focus_panel = FocusPanel::Inspector;
+                if let Some(base_val) = crate::inspector_actions::fields::read(state, app, kind) {
+                    crate::prefab_input::begin(state, app);
+                    self.value_scrub_dragging = true;
+                    self.value_scrub_origin_y = None;
+                    state.inspector_pro.value_scrub = Some((kind.to_owned(), base_val, self.cursor_px[0]));
+                }
+                return;
+            }
+        }
+
         if let Some(bits) = name.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) { if crate::font_importer::guard_dynamic(&name, dbl, state) { return; }
             let entity = Entity::from_bits(bits);
             if self.modifiers.control_key() || self.modifiers.shift_key() {
@@ -284,6 +406,7 @@ impl EditorInputController {
                 state.focus_panel = FocusPanel::Inspector;
                 if let Some(base_val) = crate::inspector_actions::fields::read(state, app, kind) {
                     self.value_scrub_dragging = false;
+                    self.value_scrub_origin_y = Some(self.cursor_px[1]);
                     state.inspector_pro.value_scrub = Some((kind.to_owned(), base_val, self.cursor_px[0]));
                 }
                 crate::inspector_actions::begin_number_edit(state, app, kind);
@@ -308,6 +431,7 @@ impl EditorInputController {
                         state.status_message = "Nested placement is locked in the scene".into();
                         return;
                     }
+                    self.transform_scrub_well = Some((self.cursor_px, false));
                     self.active_drag = crate::inspector_actions::transforms::Scrub::begin(state, app, kind, self.cursor_px[0], self.modifiers.shift_key()).map(ActiveDrag::ScrubTransform);
                 }
                 return;
@@ -330,6 +454,7 @@ impl EditorInputController {
                     self.active_drag = Some(ActiveDrag::ScrubUv { owner: None, kind: kind.to_owned(), start_x: self.cursor_px[0], initial: None });
                 }
             } else {
+                self.transform_scrub_well = Some((self.cursor_px, false));
                 self.active_drag = crate::inspector_actions::transforms::Scrub::begin(state, app, kind, self.cursor_px[0], self.modifiers.shift_key()).map(ActiveDrag::ScrubTransform);
             }
             return;
@@ -387,13 +512,14 @@ impl EditorInputController {
             return;
         }
         if (button == MouseButton::Left && self.begin_mixer_fader(&name, rect, state, app)) || self.begin_canvas_field(&name, rect, thumb_x, state, app) { return; }
-        if name.starts_with("Slider_") && name != "Slider_SliderValue" {
+        let is_w12_slider = crate::inspector_wave12_actions::is_slider(&name);
+        if (name.starts_with("Slider_") && name != "Slider_SliderValue") || is_w12_slider {
             let graph = name.starts_with("Slider_Anim") && name != crate::animator_override_layers::SLIDER;
             let timeline = name == "Slider_TlClipDur";
             let scrub = matches!(name.as_str(), "Slider_TlScrub" | "Slider_TlPreview");
             if crate::preview_lighting::is_slider(&name) {
                 crate::preview_lighting::begin(state, app, crate::preview_lighting::Gesture::Slider);
-            } else if !graph && !timeline && !scrub {
+            } else if !graph && !timeline && !scrub && !is_w12_slider {
                 crate::prefab_input::begin(state, app);
             }
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
@@ -471,11 +597,16 @@ impl EditorInputController {
                 OpenMenu::NormalTexPick => OpenMenu::TexturePick(crate::asset_db::MaterialMap::Normal),
                 other => other,
             };
-            if crate::component_search::active(m) { crate::component_search::reset(state); }
-            if matches!(m, OpenMenu::MeshPick | OpenMenu::ShadowModePick | OpenMenu::ShaderPick | OpenMenu::SurfaceShaderPick) { state.skin_ui.mesh_menu_owner = state.inspected_entity().map(|entity| (m, entity)); }
+            let closing = state.open_menu == m;
+            if !closing {
+                if crate::component_search::active(m) { crate::component_search::reset(state); }
+                if matches!(m, OpenMenu::MeshPick | OpenMenu::ShadowModePick | OpenMenu::ShaderPick | OpenMenu::SurfaceShaderPick) {
+                    state.skin_ui.mesh_menu_owner = state.inspected_entity().map(|entity| (m, entity));
+                }
+            }
             state.submenu_id = None;
             state.menu_navigation.reset();
-            state.open_menu = if state.open_menu == m { OpenMenu::None } else { m };
+            state.open_menu = if closing { OpenMenu::None } else { m };
             return;
         }
         if crate::tile_anim_scene_preview::click(&name, state) { return; }
@@ -515,10 +646,54 @@ impl EditorInputController {
             && crate::viewport_tabs::canvas_warnings::routes_in_menu(&name);
         let keep_canvas_mode = name == crate::canvas_binding_ui::MODE_PICKER && state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(name.as_str());
         let keep_mask_picker = crate::inspector_2d::inspector_ui_mask_actions::keep_sprite_picker(state, &name);
-        if !hierarchy_create && !keep_mask_picker && !keep_canvas_warning && !keep_audio_menu && !keep_canvas_mode && !crate::inspector_particle_3d::keep_shared_picker(state, &name) && !crate::inspector_tilemap::keep_picker(state, &name) && !crate::inspector_skin2d::swap::keep_picker(state, &name) && !crate::inspector_2d::text_overflow::keep_picker(state, &name) && !crate::inspector_canvas_sprite_swap::keep_picker(state, &name) && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) && !crate::texture_inspector::keep_picker(state, &name) { state.close_menus(); }
+        let keep_inspector_menu = matches!(
+            name.as_str(),
+            "InspStaticFlagsBtn" | "InspPanelMenuBtn" | "DirLightType" | "PointLightType" | "SpotLightType"
+        ) || name.starts_with("StaticFlag_")
+            || name.starts_with("InspPanelMenuBtn_")
+            || name.starts_with("CompMenu_")
+            || name.starts_with("OpenColor_");
+        if name == "InspStaticFlagsBtn" && state.open_menu == OpenMenu::StaticFlagsPick {
+            state.close_menus();
+            return;
+        }
+        if (name == "InspPanelMenuBtn" || name.starts_with("InspPanelMenuBtn_"))
+            && state.open_menu == OpenMenu::InspectorPanelMenu
+            && state.context_anchor_id == name
+        {
+            state.close_menus();
+            return;
+        }
+        if !hierarchy_create && !keep_mask_picker && !keep_canvas_warning && !keep_audio_menu && !keep_canvas_mode && !keep_inspector_menu && !crate::inspector_particle_3d::keep_shared_picker(state, &name) && !crate::inspector_tilemap::keep_picker(state, &name) && !crate::inspector_skin2d::swap::keep_picker(state, &name) && !crate::inspector_2d::text_overflow::keep_picker(state, &name) && !crate::inspector_canvas_sprite_swap::keep_picker(state, &name) && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) && !crate::texture_inspector::keep_picker(state, &name) { state.close_menus(); }
+        let is_reorderable_fold = !state.is_playing
+            && !state.multi_selected()
+            && state.inspected_entity().is_some()
+            && !matches!(name.as_str(), "Fold_Transform" | "Fold_Hierarchy" | "Fold_Assets")
+            && (matches!(
+                name.as_str(),
+                "Fold_MeshFilter" | "Fold_Mesh" | "Fold_DecalProjector" | "Fold_Material"
+                    | "Fold_DirLight" | "Fold_PointLight" | "Fold_SpotLight" | "Fold_Camera"
+                    | "Fold_Light2D" | "Fold_ShadowCaster2D" | "Fold_NavLink3D" | "Fold_NavObstacle3D"
+                    | "Fold_NavSurface3D" | "Fold_NavAgent3D" | "Fold_RigidBody" | "Fold_Collider"
+                    | "Fold_Timeline" | "Fold_Animator" | "Fold_Audio" | "Fold_AudioLst"
+            ) || name == crate::inspector_components::physics_3d::advanced::FOLD)
+            && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["InspectorBody"]).is_some();
+        if is_reorderable_fold {
+            state.focus_panel = FocusPanel::Inspector;
+            self.inspector_drag = Some(InspectorDrag::CompReorder {
+                trigger: name,
+                start_y: self.cursor_px[1],
+                active: false,
+            });
+            return;
+        }
         let handled = handle_unity_command(&name, state, app, renderer.as_deref_mut());
         if hierarchy_create && state.open_menu == OpenMenu::HierContext { state.close_menus(); }
         if handled {
+            if name == "InspSearchBox" || name.starts_with("InspSearchBox_") {
+                let tab = state.inspector_pro.active_tab.clone();
+                crate::name_edit::begin_search(state, &tab);
+            }
             crate::inspector_2d::text_edit::press(state, app, &name, tree, self.cursor_px, self.modifiers.shift_key());
             crate::physics_2d::area_force::begin_number_drag(state, &name, self.cursor_px[0]);
             crate::sprite_authoring_ui::capture_input(state, &name);

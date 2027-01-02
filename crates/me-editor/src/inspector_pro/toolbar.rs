@@ -49,6 +49,7 @@ pub fn build_filter_bar(
         },
     );
 
+    let debug_mode = state.inspector_pro.debug_mode_for(tab_id);
     let box_id = tree.spawn(
         &search_box_id,
         WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -64,16 +65,27 @@ pub fn build_filter_bar(
             border_width: 1.0,
             border_color: if focused { pk::ACCENT } else { style::OUTLINE },
             fill_color: style::INPUT,
+            clip_children: true,
             ..Default::default()
         },
     );
     let search_ic = kit::icon(tree, format!("{search_box_id}::ic"), ic::SEARCH, 11.5, if focused { pk::HI } else { pk::MUTED });
     tree.add_child(box_id, search_ic);
 
-    let display_text = if query.is_empty() { "Filter..." } else { query };
-    let text_color = if query.is_empty() { pk::DIM } else { pk::HI };
-    let q_lbl = kit::text_grow(tree, format!("{search_box_id}::text"), display_text, 11.0, text_color, FontKind::Sans);
-    tree.add_child(box_id, q_lbl);
+    if focused {
+        let reserved = 5.0 + 11.5 + 3.0 + 4.0
+            + if !narrow && match_summary.is_some() { 36.0 } else { 0.0 }
+            + if !query.is_empty() { 19.0 } else { 0.0 };
+        let buttons_w = if narrow { 4.0 * 2.0 + 2.0 * 3.0 + 20.0 + 20.0 + 34.0 } else { 6.0 * 2.0 + 4.0 * 3.0 + 20.0 + 20.0 + 46.0 };
+        let inner_w = (w - buttons_w - reserved).max(24.0);
+        let line = crate::name_edit::editable_line(tree, state, &search_box_id, "Filter...", inner_w);
+        tree.add_child(box_id, line);
+    } else {
+        let display_text = if query.is_empty() { "Filter..." } else { query };
+        let text_color = if query.is_empty() { pk::DIM } else { pk::HI };
+        let q_lbl = kit::text_grow(tree, format!("{search_box_id}::text"), display_text, 11.0, text_color, FontKind::Sans);
+        tree.add_child(box_id, q_lbl);
+    }
 
     if !narrow
         && let Some((matched, total)) = match_summary
@@ -105,6 +117,15 @@ pub fn build_filter_bar(
     tree.add_child(bar, expand);
 
     let dbg_hov = state.hovered == dbg_id;
+    let dbg_border = if debug_mode || dbg_hov { pk::ACCENT } else { style::OUTLINE };
+    let dbg_fill = if debug_mode {
+        crate::theme_ext::with_alpha(pk::ACCENT_FILL, 0.38)
+    } else if dbg_hov {
+        pk::HOVER
+    } else {
+        style::INPUT
+    };
+    let dbg_text_col = if debug_mode { pk::HI } else { pk::TEXT };
     let dbg_btn = tree.spawn(
         &dbg_id,
         WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -113,15 +134,15 @@ pub fn build_filter_bar(
             pad: Some([5.0, 0.0, 5.0, 0.0]),
             corner_radius: 10.0,
             border_width: 1.0,
-            border_color: if dbg_hov { pk::ACCENT } else { style::OUTLINE },
-            fill_color: if dbg_hov { pk::HOVER } else { style::INPUT },
+            border_color: dbg_border,
+            fill_color: dbg_fill,
             align_items: Some(Align::Center),
             justify: Some(Align::Center),
             flex_shrink: 0.0,
             ..Default::default()
         },
     );
-    let dbg_lbl = kit::text(tree, format!("{dbg_id}::lbl"), if narrow { "Dbg" } else { "Debug" }, 10.0, pk::TEXT, FontKind::SansSemibold, None);
+    let dbg_lbl = kit::text(tree, format!("{dbg_id}::lbl"), if narrow { "Dbg" } else { "Debug" }, 10.0, dbg_text_col, FontKind::SansSemibold, None);
     tree.add_child(dbg_btn, dbg_lbl);
     tree.add_child(bar, dbg_btn);
 

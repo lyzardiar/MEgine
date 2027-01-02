@@ -150,41 +150,228 @@ pub(crate) fn build_field_context_menu(state: &EditorState, _app: &App) -> Vec<M
     };
     let has_clip = !state.clipboard_text.trim().is_empty()
         || crate::inspector_panel::script_console::paste_text().is_some_and(|s| !s.trim().is_empty());
-    build_field_context_entries(target, has_clip, Vec::new())
+    build_field_context_entries(target, has_clip, state.inspector_pro.field_context_prefab_entries.clone())
 }
 
+fn normalize_field_target(name: &str) -> &str {
+    let name = name.strip_suffix("::ax").unwrap_or(name);
+    let base = name
+        .strip_suffix("::caption")
+        .or_else(|| name.strip_suffix("::lbl"))
+        .or_else(|| name.strip_suffix("::Label"))
+        .or_else(|| name.strip_suffix("::v"))
+        .unwrap_or(name);
+    match base {
+        "Pos_Row" => "Scrub_Pos_X",
+        "Rot_Row" => "Scrub_Rot_X",
+        "Scale_Row" => "Scrub_Scale_X",
+        "DirLightColorRow" => "OpenColor_DirLight",
+        "PointLightColorRow" => "OpenColor_PointLight",
+        "SpotColorRow" => "OpenColor_Spot",
+        "CamClearRow" => "OpenColor_Camera",
+        other => other,
+    }
+}
+
+fn resolve_extended_property_path(name: &str) -> Option<String> {
+    if let Some(p) = canonical_property_path(name) {
+        return Some(p);
+    }
+    let exact = match name {
+        "InspTagPick" => "gameObject.tag",
+        "InspLayerPick" | "InspLayerBtn" => "gameObject.layer",
+        "InspActiveToggle" => "gameObject.activeSelf",
+        "InspStaticToggle" => "gameObject.isStatic",
+        "InspMeshField" => "meshFilter.sharedMesh",
+        "MaterialPickBtn" => "meshRenderer.sharedMaterial",
+        "OpenColor_DirLight" => "directionalLight.color",
+        "OpenColor_PointLight" => "pointLight.color",
+        "OpenColor_Spot" => "spotLight.color",
+        "OpenColor_Camera" => "camera.backgroundColor",
+        "OpenColor_Base" => "material.baseColor",
+        "OpenColor_Emissive" => "material.emissiveColor",
+        _ => "",
+    };
+    if !exact.is_empty() {
+        return Some(exact.to_owned());
+    }
+    if let Some(rest) = name.strip_prefix("OpenColor_") {
+        return (!rest.is_empty()).then(|| format!("inspector.color.{}", rest.to_ascii_lowercase()));
+    }
+    if let Some(rest) = name.strip_prefix("W12") {
+        let rest = rest.strip_suffix("_Val").unwrap_or(rest);
+        return (!rest.is_empty()).then(|| format!("wave12.{rest}"));
+    }
+    if name.ends_with("Toggle") || name.ends_with("Pick") || name.ends_with("PickBtn") {
+        return Some(format!("inspector.{name}"));
+    }
+    None
+}
+
+fn read_extended_display_value(state: &EditorState, app: &App, name: &str) -> Option<String> {
+    if let Some(v) = field_ops::read_field_display_value(state, app, name) {
+        return Some(v);
+    }
+    let entity = state.inspected_entity()?;
+    match name {
+        "InspTagPick" => Some(crate::inspector_actions::header::tag(app, entity).to_owned()),
+        "InspLayerPick" | "InspLayerBtn" => {
+            Some(crate::inspector_actions::header::layer(app, entity).to_string())
+        }
+        "InspActiveToggle" => Some(crate::inspector_actions::header::active(app, entity).to_string()),
+        "InspStaticToggle" => common_static_flags(state, app).map(|m| (m != 0).to_string()),
+        "OpenColor_DirLight" => app.world.get::<me_render::DirectionalLight>(entity)
+            .map(|d| format!("{:.3}, {:.3}, {:.3}", d.color[0], d.color[1], d.color[2])),
+        "OpenColor_PointLight" => app.world.get::<me_render::PointLight>(entity)
+            .map(|p| format!("{:.3}, {:.3}, {:.3}", p.color[0], p.color[1], p.color[2])),
+        "OpenColor_Spot" => app.world.get::<me_render::SpotLight>(entity)
+            .map(|s| format!("{:.3}, {:.3}, {:.3}", s.color[0], s.color[1], s.color[2])),
+        "OpenColor_Camera" => app.world.get::<me_render::Camera3D>(entity)
+            .map(|c| format!("{:.3}, {:.3}, {:.3}, {:.3}", c.clear_color[0], c.clear_color[1], c.clear_color[2], c.clear_color[3])),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn open_field_context(state: &mut EditorState, app: &App, name: &str, cursor: [f32; 2]) -> bool {
-    let is_field = name.starts_with("Scrub_")
-        || name.starts_with("Slider_")
-        || name.starts_with("CanvasEdit_");
+    open_field_context_with_prefab(state, app, name, cursor, Vec::new())
+}
+
+pub(crate) fn open_field_context_with_prefab(
+    state: &mut EditorState,
+    app: &App,
+    node_name: &str,
+    cursor: [f32; 2],
+    prefab_entries: Vec<crate::menu_engine::MenuEntry>,
+) -> bool {
+    let normalized = normalize_field_target(node_name);
+    let slider_val_owned;
+    let resolved = if normalized.starts_with("Slider_") && normalized.ends_with("_Row") {
+        let stem = normalized.strip_suffix("_Row").unwrap();
+        slider_val_owned = format!("{stem}_Val");
+        slider_val_owned.as_str()
+    } else {
+        normalized
+    };
+    let is_field = resolved.starts_with("Scrub_")
+        || resolved.starts_with("Slider_")
+        || resolved.starts_with("CanvasEdit_")
+        || resolved.starts_with("OpenColor_")
+        || resolved.starts_with("W12")
+        || matches!(
+            resolved,
+            "InspTagPick"
+                | "InspLayerPick"
+                | "InspLayerBtn"
+                | "InspMeshField"
+                | "MaterialPickBtn"
+                | "InspActiveToggle"
+                | "InspStaticToggle"
+        )
+        || resolved.ends_with("Toggle")
+        || resolved.ends_with("Pick")
+        || resolved.ends_with("PickBtn");
     if !is_field {
         return false;
     }
-    let Some(path) = canonical_property_path(name) else {
+    let Some(path) = resolve_extended_property_path(resolved) else {
         return false;
     };
-    let current = field_ops::read_field_display_value(state, app, name).unwrap_or_default();
-    let default = default_field_value(name)
-        .or_else(|| name.strip_suffix("_Val").and_then(default_field_value))
-        .or_else(|| name.strip_prefix("Scrub_").and_then(default_field_value))
+    let current = read_extended_display_value(state, app, resolved).unwrap_or_default();
+    let default = default_field_value(resolved)
+        .or_else(|| resolved.strip_suffix("_Val").and_then(default_field_value))
+        .or_else(|| resolved.strip_prefix("Scrub_").and_then(default_field_value))
         .map(str::to_owned);
     let targets = state.inspected_entities();
     let editable = !state.is_playing
         && !targets.is_empty()
         && targets.iter().all(|e| !state.locked_entities.contains(&e.to_bits()));
     state.inspector_pro.field_context_target = Some(FieldContextTarget {
-        node_id: name.to_owned(),
+        node_id: resolved.to_owned(),
         property_path: path,
         current_value: current,
         default_value: default,
         editable,
     });
+    state.inspector_pro.field_context_prefab_entries = prefab_entries;
     state.focus_panel = crate::state::FocusPanel::Inspector;
     state.context_anchor_id.clear();
     state.context_pos = cursor;
     state.menu_navigation.reset();
     state.open_menu = OpenMenu::FieldContext;
     true
+}
+
+const REORDER_HEADERS: &[&str] = &[
+    "Fold_MeshFilter",
+    "Fold_Mesh",
+    "Fold_DecalProjector",
+    "Fold_Material",
+    "Fold_DirLight",
+    "Fold_PointLight",
+    "Fold_SpotLight",
+    "Fold_Camera",
+    "Fold_Light2D",
+    "Fold_ShadowCaster2D",
+    "Fold_NavLink3D",
+    "Fold_NavObstacle3D",
+    "Fold_NavSurface3D",
+    "Fold_NavAgent3D",
+    "Fold_RigidBody",
+    "Fold_Collider",
+    crate::inspector_components::physics_3d::advanced::FOLD,
+    "Fold_Timeline",
+    "Fold_Animator",
+    "Fold_Audio",
+    "Fold_AudioLst",
+];
+
+/// Determine which sibling component header `insert_before` the drag indicator should precede.
+/// Returns `None` to append after the last sibling component.
+pub(crate) fn resolve_comp_reorder_target(
+    tree: &me_ui::UiTree,
+    state: &EditorState,
+    trigger: &str,
+    cursor_y: f32,
+) -> Option<String> {
+    if state.is_playing || !REORDER_HEADERS.contains(&trigger) {
+        return None;
+    }
+    let content_id = tree.find_by_name("InspectorContent")?;
+    let content = tree.get(content_id)?;
+    let mut siblings: Vec<(&str, f32)> = Vec::new();
+    for &child_id in &content.children {
+        let Some(child) = tree.get(child_id) else { continue; };
+        let header = child.name.as_str();
+        if header == trigger || !REORDER_HEADERS.contains(&header) {
+            continue;
+        }
+        if !state.inspector_order.same_barrier_group(trigger, header) {
+            continue;
+        }
+        siblings.push((header, child.computed_rect.y + child.computed_rect.height * 0.5));
+    }
+    siblings.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    siblings.into_iter().find(|&(_, mid_y)| mid_y > cursor_y).map(|(h, _)| h.to_owned())
+}
+
+/// Apply a drag-to-reorder component move in the project-wide Inspector display order.
+pub(crate) fn apply_comp_reorder(
+    state: &mut EditorState,
+    _app: &mut App,
+    trigger: &str,
+    insert_before: Option<&str>,
+) -> bool {
+    if state.is_playing || !REORDER_HEADERS.contains(&trigger) {
+        return false;
+    }
+    if state.inspector_order.move_before(&state.project_root, trigger, insert_before) {
+        state.inspector_pro.bump_cache();
+        state.status_message = "Inspector display order saved for this project. Execution order unchanged.".into();
+        true
+    } else {
+        false
+    }
 }
 
 pub(crate) fn append_component_extras(
@@ -249,6 +436,7 @@ pub(crate) fn is_command(name: &str) -> bool {
             | "InspSearchClear"
             | "InspTransformSpaceBtn"
             | "InspStaticFlagsBtn"
+            | "MeshFilterDetailsToggle"
             | "CompCtx_CopyPos"
             | "CompCtx_CopyRot"
             | "CompCtx_CopyScale"
@@ -403,6 +591,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             state.submenu_id = None;
             state.menu_navigation.reset();
             state.open_menu = OpenMenu::StaticFlagsPick;
+            true
+        }
+        "MeshFilterDetailsToggle" => {
+            state.inspector_pro.mesh_filter_details_open = !state.inspector_pro.mesh_filter_details_open;
+            state.inspector_pro.bump_cache();
             true
         }
         "CompCtx_CopyPos" | "CompCtx_CopyRot" | "CompCtx_CopyScale" => {
@@ -639,166 +832,5 @@ fn load_component_preset(preset_name: &str, state: &mut EditorState, app: &mut A
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use me_ecs::LocalTransform;
-    use me_scene::{SceneActive, SceneLayer, SceneName, SceneTag};
-    use me_ui::{UiTree, WidgetKind};
-
-    fn collect_text(tree: &UiTree, root: me_ui::UiNodeId) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut stack = vec![root];
-        while let Some(id) = stack.pop() {
-            let Some(n) = tree.get(id) else { continue };
-            if let WidgetKind::Label { text, .. } = &n.kind {
-                out.push(text.clone());
-            }
-            stack.extend_from_slice(&n.children);
-        }
-        out
-    }
-
-    #[test]
-    fn secondary_locked_inspector_shows_own_values_is_readonly_and_prunes_when_closed() {
-        let mut app = crate::build_editor_app(true);
-        let mut state = EditorState::default();
-        let e_a = app.world.spawn((
-            SceneName("PrimaryA".into()),
-            SceneActive(true),
-            SceneTag("Player".into()),
-            SceneLayer(1),
-            LocalTransform { translation: [1.0, 2.0, 3.0], ..LocalTransform::IDENTITY },
-            me_ecs::WorldTransform::IDENTITY,
-        )).id();
-        let e_b = app.world.spawn((
-            SceneName("SecondaryB".into()),
-            SceneActive(false),
-            SceneTag("Enemy".into()),
-            SceneLayer(2),
-            LocalTransform { translation: [9.0, 8.0, 7.0], ..LocalTransform::IDENTITY },
-            me_ecs::WorldTransform::IDENTITY,
-            me_render::PointLight::default(),
-        )).id();
-        state.select_entity(Some(e_b), &app);
-        let tab_id = state.dock.add_secondary_inspector("").unwrap();
-        assert_eq!(tab_id, "inspector#2");
-        assert!(command("InspSecondaryLockBtn_inspector#2", &mut state, &mut app));
-
-        // Change primary selection away from e_b so secondary tab becomes read-only.
-        state.select_entity(Some(e_a), &app);
-        let mut tree = UiTree::new_reusing_layout();
-        let root = crate::inspector_panel::build_inspector_for_tab(&mut tree, &app, &state, "inspector#2", 320.0, 720.0);
-        tree.set_root(root);
-        tree.compute_layout(320.0, 720.0);
-
-        assert!(tree.find_by_name("InspectorBody_inspector#2").is_some());
-        let texts = collect_text(&tree, root);
-        assert!(texts.iter().any(|t| t == "SecondaryB"));
-        assert!(texts.iter().any(|t| t == "Enemy"));
-        assert!(texts.iter().any(|t| t == "Locked Secondary Inspector (read-only)"));
-        // Mutating controls inside a locked secondary tab must be neutralized to Panel.
-        let add_btn = tree.find_by_name("OpenAddCompBtn").unwrap();
-        assert!(matches!(tree.get(add_btn).unwrap().kind, WidgetKind::Panel));
-        let name_box = tree.find_by_name("InspEntityName").unwrap();
-        assert!(matches!(tree.get(name_box).unwrap().kind, WidgetKind::Panel));
-
-        // Closing the tab prunes stale state.
-        let (path, idx) = state.dock.tab_location("inspector#2").unwrap();
-        state.dock.close_tab(&path, idx);
-        state.inspector_pro.prune_closed(&state.dock);
-        assert!(state.inspector_pro.with_secondary("inspector#2", |_| ()).is_none());
-    }
-
-    #[test]
-    fn debug_and_toolbar_ids_target_explicit_tabs_and_reset_order_works_from_panel_menu() {
-        let mut app = crate::build_editor_app(true);
-        let mut state = EditorState::default();
-        let tab_id = state.dock.add_secondary_inspector("").unwrap();
-        assert_eq!(tab_id, "inspector#2");
-
-        // Primary button toggles primary even when active_tab points at secondary.
-        state.inspector_pro.active_tab = "inspector#2".into();
-        assert!(command("InspDebugModeBtn", &mut state, &mut app));
-        assert!(state.inspector_pro.debug_mode_for("inspector"));
-        assert!(!state.inspector_pro.debug_mode_for("inspector#2"));
-
-        assert!(command("InspToolbarDebug_inspector#2", &mut state, &mut app));
-        assert!(state.inspector_pro.debug_mode_for("inspector#2"));
-
-        assert!(command("InspSearchBox_inspector#2", &mut state, &mut app));
-        assert_eq!(state.inspector_pro.active_tab, "inspector#2");
-        state.inspector_pro.search_query_mut("inspector#2").push_str("light");
-        assert!(command("InspSearchClear_inspector#2", &mut state, &mut app));
-        assert!(state.inspector_pro.search_query_for("inspector#2").is_empty());
-
-        // P1-1: Reset order works directly from panel menu without context_comp.
-        let tmp = std::env::temp_dir().join(format!("me_reset_order_{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&tmp);
-        state.project_root = tmp.clone();
-        state.context_comp = None;
-        assert!(command("InspPanelMenu_ResetOrder", &mut state, &mut app));
-        assert!(state.status_message.contains("reset"));
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn set_all_folds_updates_legacy_canvas_camera_script_particle_and_line_folds() {
-        let mut app = crate::build_editor_app(true);
-        let mut state = EditorState::default();
-        let e = app.world.spawn((
-            LocalTransform::IDENTITY,
-            me_script::ScriptComponents {
-                slots: vec![me_script::ScriptSlot { slot_id: 7, ..Default::default() }],
-                ..Default::default()
-            },
-        )).id();
-        state.select_entity(Some(e), &app);
-
-        set_all_folds(&mut state, &app, true);
-        assert!(state.fold_transform);
-        assert!(state.canvas_fields_folded.contains("Fold_UiImage"));
-        assert!(state.camera_follow.folded.contains(crate::inspector_camera_follow_2d::FOLD));
-        assert!(state.script_ui.folded_slots.contains(&(e, 7)));
-        assert!(!state.particle_3d_inspector.folds[0]);
-        assert_eq!(state.line_renderer_2d.collapsed_for, Some(e));
-
-        set_all_folds(&mut state, &app, false);
-        assert!(!state.fold_transform);
-        assert!(CANVAS_FOLD_IDS.iter().all(|id| !state.canvas_fields_folded.contains(id)));
-        assert!(state.camera_follow.folded.is_empty());
-        assert!(state.script_ui.folded_slots.is_empty());
-        assert!(state.particle_3d_inspector.folds[0]);
-        assert_eq!(state.line_renderer_2d.collapsed_for, None);
-    }
-
-    #[test]
-    fn field_context_allows_both_slider_rail_and_val_box_and_vcam_reset_skips_rig_only() {
-        let mut app = crate::build_editor_app(true);
-        let mut state = EditorState::default();
-        let e = app.world.spawn((
-            LocalTransform::IDENTITY,
-            me_render::PointLight::default(),
-            me_render::VirtualCameraRig2D::default(),
-        )).id();
-        state.select_entity(Some(e), &app);
-
-        assert!(open_field_context(&mut state, &app, "Slider_LightIntensity", [10.0, 20.0]));
-        assert_eq!(
-            state.inspector_pro.field_context_target.as_ref().unwrap().property_path,
-            "pointLight.intensity"
-        );
-        assert!(open_field_context(&mut state, &app, "Slider_LightIntensity_Val", [10.0, 20.0]));
-        assert_eq!(
-            state.inspector_pro.field_context_target.as_ref().unwrap().property_path,
-            "pointLight.intensity"
-        );
-
-        // P1-5: rig-only entity must not gain a spurious VirtualCamera2D on Reset, nor expose CompMenu_VirtualCamera2D.
-        let mut tree = UiTree::new();
-        let content = tree.spawn("Content", WidgetKind::Panel, me_ui::UiStyle::default());
-        crate::inspector_virtual_camera_2d::build(&mut tree, &app, &state, content, e, 300.0);
-        assert!(tree.find_by_name("CompMenu_VirtualCamera2D").is_none());
-        assert!(extended_menu::context_action("CompCtx_Reset", &mut state, &mut app, e, CompKind::VirtualCamera2D));
-        assert!(app.world.get::<me_render::VirtualCamera2D>(e).is_none());
-    }
-}
+#[path = "actions_tests.rs"]
+mod tests;

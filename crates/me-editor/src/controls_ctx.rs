@@ -74,6 +74,9 @@ pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> 
         if n.name.ends_with("::readonly") && n.accessible_label.is_some() {
             return Some((n.name.clone(), n.computed_rect));
         }
+        if n.name.starts_with("Scrub_") && n.name.ends_with("::ax") {
+            return Some((n.name.clone(), n.computed_rect));
+        }
         if !n.name.contains("::") && !n.name.starts_with("SortingGroupBounds_") || crate::scene_skin2d_overlay::handle_id(&n.name).is_some() || crate::scene_ik2d_overlay::is_handle(&n.name) || crate::lighting_panel::probe::is_action(&n.name) {
             return Some((n.name.clone(), n.computed_rect));
         }
@@ -171,11 +174,30 @@ pub(crate) fn update_menu_hover(tree: &UiTree, x: f32, y: f32, state: &mut Edito
     if state.open_menu != OpenMenu::None {
         use crate::menu_engine::navigation;
         if let Some((depth, id)) = navigation::row_branch(&over) {
+            state.inspector_pro.submenu_grace = None;
             navigation::open(state, depth, id);
+        } else if navigation::card_depth(&over).is_some_and(|d| d > 0) {
+            state.inspector_pro.submenu_grace = None;
         } else if navigation::card_depth(&over).is_none() {
             let mut hit = tree.hit_test(x, y);
             while let Some(node) = hit.and_then(|id| tree.get(id)) {
                 if let Some(depth) = navigation::card_depth(&node.name) {
+                    if depth == 0 && let Some(open_id) = state.submenu_id.clone() {
+                        let still_grace = match state.inspector_pro.submenu_grace.as_ref() {
+                            Some((g_id, started)) if g_id == &open_id => {
+                                started.elapsed() < std::time::Duration::from_millis(220)
+                            }
+                            _ => {
+                                state.inspector_pro.submenu_grace = Some((open_id, std::time::Instant::now()));
+                                true
+                            }
+                        };
+                        if still_grace {
+                            state.menu_navigation.focus = Some(over);
+                            break;
+                        }
+                    }
+                    state.inspector_pro.submenu_grace = None;
                     navigation::truncate(state, depth);
                     state.menu_navigation.focus = Some(over);
                     break;
@@ -202,6 +224,11 @@ pub(crate) fn dispatch_right_click(
 ) {
     use crate::project_panel::hit::{Context, current};
     if !current(tree, cursor_px, name, state) { return; }
+    if state.open_menu == OpenMenu::ColorPicker
+        && crate::color_picker::wheel::contains_point(tree, cursor_px)
+    {
+        return;
+    }
     state.submenu_id = None;
     state.context_pos = cursor_px;
 
@@ -227,7 +254,7 @@ pub(crate) fn dispatch_right_click(
         return;
     }
     if crate::inspector_actions::folds::right_click(state, app, name) { return; }
-    if crate::inspector_pro::actions::open_field_context(state, app, name, cursor_px) { return; }
+    if crate::inspector_pro::actions::open_field_context_with_prefab(state, app, name, cursor_px, Vec::new()) { return; }
     if name.starts_with("ProjSlice_") {
         if let Some((path, key)) = state.project_slice_at(name) {
             Context::slice(path.to_owned(), key, cursor_px).open(state, app);
@@ -684,7 +711,7 @@ pub(crate) fn finish_text_focus_on_press(name: &str, state: &mut EditorState, ap
     if matches!(name, "PlayButton" | "InspLockBtn") || !state.inspector_locked && (name == "HierSceneRoot" || name.starts_with("Hier_")) {
         crate::physics_2d::cancel_joint_and_buoyancy_drafts(state);
     }
-    if !(name == "scene_view" && (crate::physics_2d::relative_draft_active(state) || crate::physics_2d::buoyancy_draft_active(state))) && !matches!(
+    if !(name == "scene_view" && (crate::physics_2d::relative_draft_active(state) || crate::physics_2d::buoyancy_draft_active(state))) && !name.starts_with("InspSearchBox_") && !matches!(
         name,
         "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "InspSearchBox" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ConsolePathInput" | crate::git_vcs_ui::COMMIT_INPUT_ID | "QuickSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
     ) && !(state.focused_input == FocusedInput::InspectorNumber && crate::insp_widgets::number_control(name).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))

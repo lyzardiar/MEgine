@@ -19,6 +19,8 @@ pub(crate) struct NameEdit {
     cursor: TextEdit,
     original: Option<String>,
     number_field: Option<String>,
+    search_tab: String,
+    search_draft: String,
     pub(crate) inspector_target: Option<Entity>,
     preedit_cursor: Option<(usize, usize)>,
     scroll: Cell<f32>,
@@ -27,10 +29,19 @@ pub(crate) struct NameEdit {
     redo: VecDeque<Snapshot>,
 }
 
+pub(crate) fn search_box_id(tab_id: &str) -> String {
+    if tab_id.is_empty() || tab_id == "inspector" {
+        "InspSearchBox".into()
+    } else {
+        format!("InspSearchBox_{tab_id}")
+    }
+}
+
 pub(crate) fn id(focus: FocusedInput) -> Option<&'static str> {
     match focus {
         FocusedInput::HierarchyRename => Some(HIERARCHY),
         FocusedInput::InspectorName => Some(INSPECTOR),
+        FocusedInput::InspectorSearch => Some("InspSearchBox"),
         FocusedInput::ProjectRename => Some(PROJECT),
         _ => None,
     }
@@ -40,21 +51,92 @@ fn value(state: &EditorState) -> &str {
     match state.focused_input {
         FocusedInput::HierarchyRename => &state.rename_draft,
         FocusedInput::InspectorName => &state.insp_name_draft,
+        FocusedInput::InspectorSearch => &state.name_edit.search_draft,
         FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => &state.numeric_draft,
         FocusedInput::ProjectRename => &state.asset_rename_draft,
         _ => unreachable!("name editor is inactive"),
     }
 }
 
-fn parts(state: &mut EditorState) -> (&mut NameEdit, &mut String) {
-    let value = match state.focused_input {
-        FocusedInput::HierarchyRename => &mut state.rename_draft,
-        FocusedInput::InspectorName => &mut state.insp_name_draft,
-        FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => &mut state.numeric_draft,
-        FocusedInput::ProjectRename => &mut state.asset_rename_draft,
-        _ => unreachable!("name editor is inactive"),
+fn active_search_tab(state: &EditorState) -> String {
+    if state.inspector_pro.active_tab.is_empty() {
+        "inspector".into()
+    } else {
+        state.inspector_pro.active_tab.clone()
+    }
+}
+
+pub(crate) fn begin_search(state: &mut EditorState, tab_id: &str) {
+    let tab = if tab_id.is_empty() { "inspector" } else { tab_id };
+    state.inspector_pro.active_tab = tab.to_owned();
+    state.focused_input = FocusedInput::InspectorSearch;
+    state.ime_preedit.clear();
+    let current = state.inspector_pro.search_query_for(tab);
+    let mut cursor = TextEdit::default();
+    cursor.select_all(&current);
+    state.name_edit = NameEdit {
+        cursor,
+        original: Some(current.clone()),
+        search_tab: tab.to_owned(),
+        search_draft: current,
+        ..Default::default()
     };
-    (&mut state.name_edit, value)
+}
+
+fn prepare_search(state: &mut EditorState) {
+    let tab = active_search_tab(state);
+    let current = state.inspector_pro.search_query_for(&tab);
+    if state.name_edit.search_tab != tab || state.name_edit.search_draft != current {
+        let mut cursor = TextEdit::new(current.chars().count());
+        if state.name_edit.search_tab == tab {
+            let max = current.chars().count();
+            let caret = state.name_edit.cursor.caret().min(max);
+            cursor.move_to(&current, caret, false);
+        }
+        state.name_edit.cursor = cursor;
+        state.name_edit.search_tab = tab;
+        state.name_edit.search_draft = current;
+        state.name_edit.undo.clear();
+        state.name_edit.redo.clear();
+    }
+}
+
+fn sync_search_back(state: &mut EditorState) {
+    if state.focused_input != FocusedInput::InspectorSearch {
+        return;
+    }
+    let tab = active_search_tab(state);
+    let next = state.name_edit.search_draft.clone();
+    if next.is_empty() {
+        state.inspector_pro.clear_search_match_count_for(&tab);
+    }
+    state.inspector_pro.set_search_query_for(&tab, next);
+}
+
+fn with_text_mut<R>(state: &mut EditorState, f: impl FnOnce(&mut TextEdit, &mut String) -> R) -> R {
+    match state.focused_input {
+        FocusedInput::HierarchyRename => f(&mut state.name_edit.cursor, &mut state.rename_draft),
+        FocusedInput::InspectorName => f(&mut state.name_edit.cursor, &mut state.insp_name_draft),
+        FocusedInput::InspectorSearch => f(&mut state.name_edit.cursor, &mut state.name_edit.search_draft),
+        FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => f(&mut state.name_edit.cursor, &mut state.numeric_draft),
+        FocusedInput::ProjectRename => f(&mut state.name_edit.cursor, &mut state.asset_rename_draft),
+        _ => unreachable!("name editor is inactive"),
+    }
+}
+
+fn with_history_mut<R>(
+    state: &mut EditorState,
+    f: impl FnOnce(&mut TextEdit, &mut VecDeque<Snapshot>, &mut VecDeque<Snapshot>, &mut String) -> R,
+) -> R {
+    let e = &mut state.name_edit;
+    match state.focused_input {
+        FocusedInput::HierarchyRename => f(&mut e.cursor, &mut e.undo, &mut e.redo, &mut state.rename_draft),
+        FocusedInput::InspectorName => f(&mut e.cursor, &mut e.undo, &mut e.redo, &mut state.insp_name_draft),
+        FocusedInput::InspectorSearch => f(&mut e.cursor, &mut e.undo, &mut e.redo, &mut e.search_draft),
+        FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => f(&mut e.cursor, &mut e.undo, &mut e.redo, &mut state.numeric_draft),
+        FocusedInput::ProjectRename => f(&mut e.cursor, &mut e.undo, &mut e.redo, &mut state.asset_rename_draft),
+        _ => unreachable!("name editor is inactive"),
+    }
 }
 
 pub(crate) fn begin(state: &mut EditorState, focus: FocusedInput) {
@@ -117,7 +199,9 @@ pub(crate) fn clear(state: &mut EditorState) {
 }
 
 pub(crate) fn cancel(state: &mut EditorState) {
-    if let Some(original) = state.name_edit.original.take() { *parts(state).1 = original; }
+    if let Some(original) = state.name_edit.original.take() {
+        with_text_mut(state, |_, text| *text = original);
+    }
     state.rename_entity = None;
     state.rename_asset_path = None;
     state.rename_asset_source = None;
@@ -126,20 +210,33 @@ pub(crate) fn cancel(state: &mut EditorState) {
 }
 
 fn edit(state: &mut EditorState, change: impl FnOnce(&mut TextEdit, &mut String) -> bool) {
-    let (editor, text) = parts(state);
-    let before = (text.clone(), editor.cursor.clone());
-    if change(&mut editor.cursor, text) {
-        if editor.undo.len() == HISTORY_LIMIT { editor.undo.pop_front(); }
-        editor.undo.push_back(before);
-        editor.redo.clear();
+    let changed = with_history_mut(state, |cursor, undo, redo, text| {
+        let before = (text.clone(), cursor.clone());
+        let changed = change(cursor, text);
+        if changed {
+            if undo.len() == HISTORY_LIMIT { undo.pop_front(); }
+            undo.push_back(before);
+            redo.clear();
+        }
+        changed
+    });
+    if changed {
+        sync_search_back(state);
     }
 }
 
-fn history(state: &mut EditorState, redo: bool) {
-    let (editor, text) = parts(state);
-    let (source, destination) = if redo { (&mut editor.redo, &mut editor.undo) } else { (&mut editor.undo, &mut editor.redo) };
-    if let Some((next, cursor)) = source.pop_back() {
-        destination.push_back((std::mem::replace(text, next), std::mem::replace(&mut editor.cursor, cursor)));
+fn history(state: &mut EditorState, redo_op: bool) {
+    let changed = with_history_mut(state, |cursor, undo, redo, text| {
+        let (source, destination) = if redo_op { (redo, undo) } else { (undo, redo) };
+        if let Some((next, next_cursor)) = source.pop_back() {
+            destination.push_back((std::mem::replace(text, next), std::mem::replace(cursor, next_cursor)));
+            true
+        } else {
+            false
+        }
+    });
+    if changed {
+        sync_search_back(state);
     }
 }
 
@@ -193,6 +290,7 @@ fn delete(cursor: &mut TextEdit, text: &mut String, backward: bool, options: Tex
 
 pub(crate) fn insert(state: &mut EditorState, input: &str) -> bool {
     if editing_number(state) { prepare_number(state); }
+    else if state.focused_input == FocusedInput::InspectorSearch { prepare_search(state); }
     else if id(state.focused_input).is_none() { return false; }
     state.name_edit.preedit_cursor = None;
     let clean: String = input.chars().filter(|c| !c.is_control()).collect();
@@ -232,9 +330,29 @@ pub(crate) fn number_key(state: &mut EditorState, app: &mut App, input: EditorKe
 pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<'_>, mods: ModifiersState) {
     use KeyCode::*;
     if !input.pressed { return; }
+    if state.focused_input == FocusedInput::InspectorSearch {
+        prepare_search(state);
+    }
     if input.code == Some(Escape) && !input.repeat {
-        if state.ime_preedit.is_empty() { cancel(state); }
-        else { state.ime_preedit.clear(); state.name_edit.preedit_cursor = None; }
+        if !state.ime_preedit.is_empty() {
+            state.ime_preedit.clear();
+            state.name_edit.preedit_cursor = None;
+        } else if state.focused_input == FocusedInput::InspectorSearch {
+            let tab = active_search_tab(state);
+            if !state.name_edit.search_draft.is_empty() {
+                state.name_edit.search_draft.clear();
+                state.name_edit.cursor = TextEdit::default();
+                state.name_edit.undo.clear();
+                state.name_edit.redo.clear();
+                state.inspector_pro.clear_search_match_count_for(&tab);
+                state.inspector_pro.set_search_query_for(&tab, String::new());
+            } else {
+                state.focused_input = FocusedInput::None;
+                clear(state);
+            }
+        } else {
+            cancel(state);
+        }
         return;
     }
     if !state.ime_preedit.is_empty() { return; }
@@ -242,10 +360,13 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
     let shift = mods.shift_key();
     let options = TextEditOptions::default();
     match input.code {
+        Some(Tab) if state.focused_input == FocusedInput::InspectorName && !command && !mods.alt_key() && !input.repeat => {
+            crate::keyboard::finish_text_focus(state, app);
+            crate::inspector_2d_actions::tab_field(state, app, shift);
+        }
         Some(Enter | NumpadEnter | Tab) if !command && !mods.alt_key() && !input.repeat => crate::keyboard::finish_text_focus(state, app),
         Some(KeyA) if command => {
-            let (editor, text) = parts(state);
-            editor.cursor.select_all(text);
+            with_text_mut(state, |cursor, text| cursor.select_all(text));
         }
         Some(KeyC | KeyX) if command && !input.repeat => {
             if let Some(copy) = state.name_edit.cursor.copy_selection(value(state), options).map(str::to_owned) {
@@ -261,8 +382,8 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
         Some(KeyZ | KeyY) if command && !input.repeat => history(state, shift || input.code == Some(KeyY)),
         Some(Backspace | Delete) => edit(state, |cursor, text| delete(cursor, text, input.code == Some(Backspace), options)),
         Some(key) if crate::kit::text_move_from_key(key).is_some() => {
-            let (editor, text) = parts(state);
-            move_caret(&mut editor.cursor, text, crate::kit::text_move_from_key(key).unwrap(), shift);
+            let dir = crate::kit::text_move_from_key(key).unwrap();
+            with_text_mut(state, |cursor, text| move_caret(cursor, text, dir, shift));
         }
         _ if !command => {
             if let Some(text) = input.text { insert(state, text); }
@@ -279,11 +400,23 @@ fn paste() -> Option<String> {
 
 pub(crate) fn preedit_cursor(state: &mut EditorState, cursor: Option<(usize, usize)>) {
     if editing_number(state) { prepare_number(state); }
+    else if state.focused_input == FocusedInput::InspectorSearch { prepare_search(state); }
     else if id(state.focused_input).is_none() { return; }
     state.name_edit.preedit_cursor = cursor;
 }
 
 pub(crate) fn display(state: &EditorState) -> me_ui::text_edit::TextEditDisplay {
+    if state.focused_input == FocusedInput::InspectorSearch {
+        let tab = active_search_tab(state);
+        let current = state.inspector_pro.search_query_for(&tab);
+        let mut cursor = if state.name_edit.search_tab == tab && state.name_edit.search_draft == current {
+            state.name_edit.cursor.clone()
+        } else {
+            TextEdit::new(current.chars().count())
+        };
+        cursor.set_preedit(&state.ime_preedit, state.name_edit.preedit_cursor, TextEditOptions::default());
+        return cursor.display(&current, Default::default(), true);
+    }
     let text = value(state);
     let mut cursor = match state.focused_input {
         FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas if state.name_edit.number_field != state.numeric_field => number_cursor(state),
@@ -296,15 +429,19 @@ pub(crate) fn display(state: &EditorState) -> me_ui::text_edit::TextEditDisplay 
 }
 
 pub(crate) fn field(tree: &mut UiTree, state: &EditorState, id: &str, placeholder: &str, width: f32, style: UiStyle) -> UiNodeId {
-    let text = value(state);
     let display = display(state);
     let button = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
         direction: me_ui::FlexDir::Row, align_items: Some(me_ui::Align::Center), clip_children: true, ..style
     });
-    tree.get_mut(button).unwrap().accessible_label = Some(format!("{placeholder}, {text}"));
+    tree.get_mut(button).unwrap().accessible_label = Some(format!("{placeholder}, {}", display.text));
     let line = kit::editable_line(tree, id, placeholder, &display, width.max(8.0), &state.name_edit.scroll, true);
     tree.add_child(button, line);
     button
+}
+
+pub(crate) fn editable_line(tree: &mut UiTree, state: &EditorState, id: &str, placeholder: &str, width: f32) -> UiNodeId {
+    let display = display(state);
+    kit::editable_line(tree, id, placeholder, &display, width.max(8.0), &state.name_edit.scroll, true)
 }
 
 fn grapheme_offset(text: &str, x: f32) -> usize {
@@ -324,9 +461,13 @@ fn grapheme_offset(text: &str, x: f32) -> usize {
 }
 
 fn place(state: &mut EditorState, local_x: f32, extend: bool) {
-    let (editor, text) = parts(state);
-    let index = grapheme_offset(text, local_x + editor.scroll.get());
-    editor.cursor.move_to(text, index, extend);
+    // Number inputs shift `{id}::input` itself via `follow_inline_edit_caret`;
+    // `kit::editable_line` keeps `{id}::input` fixed and tracks offset in `scroll`.
+    let scroll = if editing_number(state) { 0.0 } else { state.name_edit.scroll.get() };
+    with_text_mut(state, |cursor, text| {
+        let index = grapheme_offset(text, local_x + scroll);
+        cursor.move_to(text, index, extend);
+    });
     sync_number_selection(state);
 }
 
@@ -336,6 +477,8 @@ fn active_field(state: &EditorState, hit: &str) -> bool {
     }
     if state.focused_input == FocusedInput::InspectorNumber {
         crate::insp_widgets::number_control(hit).is_some_and(|field| state.numeric_field.as_deref() == Some(field))
+    } else if state.focused_input == FocusedInput::InspectorSearch {
+        hit == search_box_id(&state.inspector_pro.active_tab)
     } else { id(state.focused_input) == Some(hit) }
 }
 
@@ -359,6 +502,7 @@ pub(crate) fn pointer(state: &mut EditorState, app: &mut App, tree: &UiTree, poi
     if state.open_menu == OpenMenu::None && active_field(state, &hit) && let Some(x) = input_x(tree, &hit, point[0]) {
         if state.ime_preedit.is_empty() {
             if number { prepare_number(state); }
+            else if state.focused_input == FocusedInput::InspectorSearch { prepare_search(state); }
             place(state, x, shift);
             state.name_edit.dragging = Some(hit);
         }

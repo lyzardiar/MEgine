@@ -334,7 +334,8 @@ pub(crate) fn distances_enabled(state: &EditorState, app: &App) -> bool {
 fn distance(id: &str) -> bool { matches!(id, "Slider_MultiMinDistance" | "Slider_MultiMaxDistance") }
 
 pub(crate) fn range(id: &str) -> Option<(f32, f32)> {
-    number(control(id), 0.0).map(|n| (n.min, n.max))
+    let id = control(id);
+    number(id, 0.0).map(|n| (n.min, n.max)).or_else(|| ext_static_range(id))
 }
 
 fn control(field: &str) -> &str {
@@ -346,16 +347,423 @@ fn control(field: &str) -> &str {
 }
 
 pub(crate) fn supports(field: &str) -> bool {
-    field == "MultiSortingGroupOrder_Val" || super::light3d::shadow_number(field).is_some() || number(control(field), 0.0).is_some()
+    let id = control(field);
+    field == "MultiSortingGroupOrder_Val"
+        || super::light3d::shadow_number(field).is_some()
+        || number(id, 0.0).is_some()
+        || ext_static_range(id).is_some()
+        || id.starts_with("Slider_ShdProp_")
 }
 
 pub(crate) fn whole_number(field: &str) -> bool {
-    matches!(control(field), "Slider_MultiPriority" | "Slider_MultiDecalOrder" | "MultiSortingGroupOrder")
+    matches!(
+        control(field),
+        "Slider_MultiPriority"
+            | "Slider_MultiDecalOrder"
+            | "MultiSortingGroupOrder"
+            | "Slider_TerrainMaxLod"
+            | "Slider_LightmapSlice"
+            | "Slider_WaterSubdiv"
+    )
+}
+
+fn ext_static_range(id: &str) -> Option<(f32, f32)> {
+    use std::f32::consts::TAU;
+    if let Some(r) = crate::inspector_wave12_actions::slider_range(id) {
+        return Some(r);
+    }
+    if id.starts_with("Slider_DecalOpacity@") || id.starts_with("Slider_DecalFadeAngle@")
+        || id.starts_with("Slider_DecalMetallic@")
+    {
+        return Some((0.0, 1.0));
+    }
+    if id.starts_with("Slider_DecalNormalStrength@") {
+        return Some((0.0, 2.0));
+    }
+    if id.starts_with("Slider_DecalRoughness@") {
+        return Some((0.04, 1.0));
+    }
+    Some(match id {
+        // Advanced PBR component
+        "Slider_AdvPbr_Clearcoat"
+        | "Slider_AdvPbr_SssStrength"
+        | "Slider_AdvPbr_SssWrap"
+        | "Slider_AdvPbr_SssColorR"
+        | "Slider_AdvPbr_SssColorG"
+        | "Slider_AdvPbr_SssColorB" => (0.0, 1.0),
+        "Slider_AdvPbr_ClearcoatRoughness" => (0.04, 1.0),
+        "Slider_AdvPbr_Anisotropy" => (-1.0, 1.0),
+        "Slider_AdvPbr_AnisotropyRotation" => (0.0, TAU),
+        "Slider_AdvPbr_SssThickness" => (0.05, 10.0),
+
+        // Material asset (.mat.ron / .mmat) Advanced PBR
+        "Slider_MatAssetAdv_Clearcoat"
+        | "Slider_MatAssetAdv_SssStrength"
+        | "Slider_MatAssetAdv_SssWrap" => (0.0, 1.0),
+        "Slider_MatAssetAdv_ClearcoatRoughness" => (0.04, 1.0),
+        "Slider_MatAssetAdv_Anisotropy" => (-1.0, 1.0),
+        "Slider_MatAssetAdv_AnisotropyRotation" => (0.0, TAU),
+        "Slider_MatAssetAdv_SssThickness" => (0.05, 10.0),
+
+        // Typed material (.mmat.ron)
+        "Slider_TypedMat_BaseR"
+        | "Slider_TypedMat_BaseG"
+        | "Slider_TypedMat_BaseB"
+        | "Slider_TypedMat_BaseA"
+        | "Slider_TypedMat_Metallic"
+        | "Slider_TypedMat_Occlusion"
+        | "Slider_TypedMat_AlphaCutoff"
+        | "Slider_TypedMat_EmisR"
+        | "Slider_TypedMat_EmisG"
+        | "Slider_TypedMat_EmisB"
+        | "Slider_TypedMat_Clearcoat"
+        | "Slider_TypedMat_SssStrength"
+        | "Slider_TypedMat_SssWrap" => (0.0, 1.0),
+        "Slider_TypedMat_Roughness" | "Slider_TypedMat_ClearcoatRough" => (0.04, 1.0),
+        "Slider_TypedMat_NormalScale" => (0.0, 2.0),
+        "Slider_TypedMat_EmisStrength" => (0.0, 16.0),
+        "Slider_TypedMat_Aniso" => (-1.0, 1.0),
+        "Slider_TypedMat_AnisoRot" => (0.0, TAU),
+        "Slider_TypedMat_SssThick" => (0.05, 10.0),
+
+        // Terrain & Lightmap
+        "Slider_TerrainSizeX" | "Slider_TerrainSizeZ" => (4.0, 256.0),
+        "Slider_TerrainMaxH" => (1.0, 128.0),
+        "Slider_TerrainLodDist" => (0.25, 8.0),
+        "Slider_TerrainSkirt" => (0.0, 8.0),
+        "Slider_TerrainMaxLod" => (0.0, 5.0),
+        "Slider_TerrainBrushRadius" => (0.5, 32.0),
+        "Slider_TerrainBrushStrength" => (0.05, 4.0),
+        "Slider_TerrainBrushFalloff" => (0.0, 1.0),
+        "Slider_TerrainBrushDensity" => (0.05, 2.0),
+        "Slider_LightmapSlice" => (0.0, 15.0),
+        "Slider_LightmapIntensity" => (0.0, 4.0),
+        "Slider_LightmapUvScaleX" | "Slider_LightmapUvScaleY" => (0.01, 8.0),
+        "Slider_LightmapUvOffX" | "Slider_LightmapUvOffY" => (-4.0, 4.0),
+
+        // Environment 3D (Water / Foliage Sway)
+        "Slider_WaterShallowR"
+        | "Slider_WaterShallowG"
+        | "Slider_WaterShallowB"
+        | "Slider_WaterDeepR"
+        | "Slider_WaterDeepG"
+        | "Slider_WaterDeepB"
+        | "Slider_WaterFoamR"
+        | "Slider_WaterFoamG"
+        | "Slider_WaterFoamB" => (0.0, 1.0),
+        "Slider_WaterDepthFade" => (0.05, 50.0),
+        "Slider_WaterWaveSpeed" => (0.0, 10.0),
+        "Slider_WaterWaveScale" => (0.05, 10.0),
+        "Slider_WaterWaveAmp" => (0.0, 2.0),
+        "Slider_WaterNormalStr" => (0.0, 3.0),
+        "Slider_WaterRefract" => (0.0, 0.25),
+        "Slider_WaterFresnel" => (0.5, 12.0),
+        "Slider_WaterRoughness" => (0.02, 1.0),
+        "Slider_WaterFoamDepth" => (0.0, 5.0),
+        "Slider_WaterSizeX" | "Slider_WaterSizeZ" => (0.5, 200.0),
+        "Slider_WaterSubdiv" => (2.0, 128.0),
+        "Slider_SwayBend" => (0.0, 2.0),
+        "Slider_SwayFlutter" => (0.0, 1.0),
+        "Slider_SwayPivotY" | "Slider_SwayPhase" => (-10.0, 10.0),
+
+        // Timeline Director
+        "Slider_TimelineSpeed" => (0.0, crate::inspector_timeline_director::MAX_SPEED),
+        "Slider_TimelineScrub" => (0.0, 10.0),
+
+        // Wave 13 Networking
+        "Slider_W13NetObjSyncInterval" => (0.01, 1.0),
+        "Slider_W13NetTfInterpDelay" => (0.0, 0.5),
+        "Slider_W13NetTfReconThresh" => (0.0, 1.0),
+        _ => return None,
+    })
+}
+
+fn shd_prop_info(state: &EditorState, app: &App, id: &str) -> Option<(f32, f32, f32, f32)> {
+    use me_asset::surface_shader::GraphPropertyKind;
+    let rest = id.strip_prefix("Slider_ShdProp_")?;
+    let entity = state.inspected_entity()?;
+    let program = crate::mesh_inspector::shader_props::resolve_program(app, state, entity)?;
+    let (prop_name, channel) = match rest.rsplit_once("_C") {
+        Some((p, c)) if c.len() == 1 && matches!(c, "0" | "1" | "2" | "3") => (p, c.parse::<usize>().ok()),
+        _ => (rest, None),
+    };
+    let prop = program.properties().iter().find(|p| p.name == prop_name)?;
+    let defaults = program.default_custom_params();
+    let layout = program.property_layout();
+    let mpb = app.world.get::<me_render::MaterialPropertyBlock>(entity);
+    let packed = mpb.map_or(defaults, |b| b.pack_custom_params(defaults, layout));
+    let mut val = [0.0f32; 4];
+    if let Some(slot) = layout.and_then(|l| l.slot_by_id(prop.id())) {
+        let row = packed[usize::from(slot.vec4_index)];
+        let start = usize::from(slot.component);
+        for i in 0..usize::from(slot.width).min(4) {
+            val[i] = row[start + i];
+        }
+    } else {
+        val = prop.kind.default_floats();
+    }
+    let ci = channel.unwrap_or(0);
+    Some(match &prop.kind {
+        GraphPropertyKind::Float(_) => (val[0], -10.0, 10.0, 1.0),
+        GraphPropertyKind::Range { min, max, power, .. } => (val[0], *min, *max, *power),
+        GraphPropertyKind::Color(_) => (val[ci.min(3)], 0.0, 1.0, 1.0),
+        GraphPropertyKind::HdrColor { .. } => {
+            if ci == 3 {
+                let peak = val[0].max(val[1]).max(val[2]).max(0.0);
+                (peak.clamp(0.0, 8.0), 0.0, 8.0, 1.0)
+            } else {
+                let norm = crate::color_picker::hdr::normalize_rgb([val[0], val[1], val[2]]);
+                (norm[ci.min(2)], 0.0, 1.0, 1.0)
+            }
+        }
+        GraphPropertyKind::Vec2(_) | GraphPropertyKind::Vec3(_) | GraphPropertyKind::Vec4(_) => {
+            (val[ci.min(3)], -10.0, 10.0, 1.0)
+        }
+        GraphPropertyKind::Bool(_) => return None,
+    })
+}
+
+fn ext_range_dynamic(state: &EditorState, app: &App, id: &str) -> Option<(f32, f32, f32)> {
+    if id.starts_with("Slider_ShdProp_") {
+        let (_, lo, hi, power) = shd_prop_info(state, app, id)?;
+        return Some((lo, hi, power));
+    }
+    if id == "Slider_TimelineScrub" {
+        let entity = state.inspected_entity()?;
+        let dur = app.world.get::<me_scene::TimelineDirector>(entity)?
+            .loaded_asset.as_ref().map_or(1.0, |a| a.effective_duration().max(0.5));
+        return Some((0.0, dur, 1.0));
+    }
+    let (lo, hi) = ext_static_range(id)?;
+    Some((lo, hi, 1.0))
+}
+
+fn ext_read(state: &EditorState, app: &App, id: &str) -> Option<f32> {
+    if crate::inspector_wave12_actions::is_slider(id) {
+        let entity = state.inspected_entity()?;
+        return crate::inspector_wave12_actions::read_slider(app, entity, id);
+    }
+    if id.starts_with("Slider_MatAssetAdv_") {
+        let p = material_inspector::advanced(state)?;
+        return Some(match id {
+            "Slider_MatAssetAdv_Clearcoat" => p.clearcoat,
+            "Slider_MatAssetAdv_ClearcoatRoughness" => p.clearcoat_roughness,
+            "Slider_MatAssetAdv_Anisotropy" => p.anisotropy,
+            "Slider_MatAssetAdv_AnisotropyRotation" => p.anisotropy_rotation,
+            "Slider_MatAssetAdv_SssStrength" => p.subsurface_strength,
+            "Slider_MatAssetAdv_SssWrap" => p.subsurface_wrap,
+            "Slider_MatAssetAdv_SssThickness" => p.subsurface_thickness,
+            _ => return None,
+        });
+    }
+    if id.starts_with("Slider_TypedMat_") {
+        let path = state.selected_asset.as_ref()?;
+        let asset = crate::asset_db::typed_material::editor::get_or_load(state, path)?;
+        return Some(match id {
+            "Slider_TypedMat_BaseR" => asset.base_color[0],
+            "Slider_TypedMat_BaseG" => asset.base_color[1],
+            "Slider_TypedMat_BaseB" => asset.base_color[2],
+            "Slider_TypedMat_BaseA" => asset.base_color[3],
+            "Slider_TypedMat_Metallic" => asset.metallic,
+            "Slider_TypedMat_Roughness" => asset.roughness,
+            "Slider_TypedMat_NormalScale" => asset.normal_scale,
+            "Slider_TypedMat_Occlusion" => asset.occlusion_strength,
+            "Slider_TypedMat_AlphaCutoff" => asset.alpha_cutoff,
+            "Slider_TypedMat_EmisR" => asset.emissive[0],
+            "Slider_TypedMat_EmisG" => asset.emissive[1],
+            "Slider_TypedMat_EmisB" => asset.emissive[2],
+            "Slider_TypedMat_EmisStrength" => asset.emissive_strength,
+            "Slider_TypedMat_Clearcoat" => asset.clearcoat,
+            "Slider_TypedMat_ClearcoatRough" => asset.clearcoat_roughness,
+            "Slider_TypedMat_Aniso" => asset.anisotropy,
+            "Slider_TypedMat_AnisoRot" => asset.anisotropy_rotation,
+            "Slider_TypedMat_SssStrength" => asset.subsurface_strength,
+            "Slider_TypedMat_SssWrap" => asset.subsurface_wrap,
+            "Slider_TypedMat_SssThick" => asset.subsurface_thickness,
+            _ => return None,
+        });
+    }
+    if id.starts_with("Slider_ShdProp_") {
+        return shd_prop_info(state, app, id).map(|(v, _, _, _)| v);
+    }
+    if id.starts_with("Slider_TerrainBrush") {
+        let b = &state.tools.terrain_brush;
+        return Some(match id {
+            "Slider_TerrainBrushRadius" => b.radius,
+            "Slider_TerrainBrushStrength" => b.strength,
+            "Slider_TerrainBrushFalloff" => b.falloff,
+            "Slider_TerrainBrushDensity" => b.foliage_density,
+            _ => return None,
+        });
+    }
+    if let Some(bits) = id.split_once('@').and_then(|(_, b)| b.parse::<u64>().ok())
+        && let Some(owner) = Entity::try_from_bits(bits)
+        && let Some(d) = app.world.get::<me_render::DecalProjector>(owner)
+    {
+        if id.starts_with("Slider_DecalOpacity@") { return Some(d.opacity); }
+        if id.starts_with("Slider_DecalFadeAngle@") { return Some(d.fade_angle); }
+        if id.starts_with("Slider_DecalNormalStrength@") { return Some(d.normal_strength); }
+        if id.starts_with("Slider_DecalRoughness@") { return Some(d.roughness); }
+        if id.starts_with("Slider_DecalMetallic@") { return Some(d.metallic); }
+    }
+    let entity = state.inspected_entity()?;
+    if id.starts_with("Slider_AdvPbr_") {
+        let p = app.world.get::<me_render::AdvancedPbr3D>(entity)?;
+        return Some(match id {
+            "Slider_AdvPbr_Clearcoat" => p.clearcoat,
+            "Slider_AdvPbr_ClearcoatRoughness" => p.clearcoat_roughness,
+            "Slider_AdvPbr_Anisotropy" => p.anisotropy,
+            "Slider_AdvPbr_AnisotropyRotation" => p.anisotropy_rotation,
+            "Slider_AdvPbr_SssStrength" => p.subsurface_strength,
+            "Slider_AdvPbr_SssWrap" => p.subsurface_wrap,
+            "Slider_AdvPbr_SssThickness" => p.subsurface_thickness,
+            "Slider_AdvPbr_SssColorR" => p.subsurface_color[0],
+            "Slider_AdvPbr_SssColorG" => p.subsurface_color[1],
+            "Slider_AdvPbr_SssColorB" => p.subsurface_color[2],
+            _ => return None,
+        });
+    }
+    if id.starts_with("Slider_Terrain") {
+        let t = app.world.get::<me_render::Terrain3D>(entity)?;
+        return Some(match id {
+            "Slider_TerrainSizeX" => t.size_x,
+            "Slider_TerrainSizeZ" => t.size_z,
+            "Slider_TerrainMaxH" => t.max_height,
+            "Slider_TerrainLodDist" => t.lod_distance_scale,
+            "Slider_TerrainSkirt" => t.skirt_depth,
+            "Slider_TerrainMaxLod" => t.max_lod_depth as f32,
+            _ => return None,
+        });
+    }
+    if id.starts_with("Slider_Lightmap") {
+        let lm = app.world.get::<me_render::BakedLightmap3D>(entity)?;
+        return Some(match id {
+            "Slider_LightmapSlice" => lm.slice as f32,
+            "Slider_LightmapIntensity" => lm.intensity,
+            "Slider_LightmapUvScaleX" => lm.uv_scale[0],
+            "Slider_LightmapUvScaleY" => lm.uv_scale[1],
+            "Slider_LightmapUvOffX" => lm.uv_offset[0],
+            "Slider_LightmapUvOffY" => lm.uv_offset[1],
+            _ => return None,
+        });
+    }
+    if id.starts_with("Slider_Water") {
+        let w = app.world.get::<me_render::WaterSurface3D>(entity)?;
+        return Some(match id {
+            "Slider_WaterShallowR" => w.shallow_color[0],
+            "Slider_WaterShallowG" => w.shallow_color[1],
+            "Slider_WaterShallowB" => w.shallow_color[2],
+            "Slider_WaterDeepR" => w.deep_color[0],
+            "Slider_WaterDeepG" => w.deep_color[1],
+            "Slider_WaterDeepB" => w.deep_color[2],
+            "Slider_WaterDepthFade" => w.depth_fade_distance,
+            "Slider_WaterWaveSpeed" => w.wave_speed,
+            "Slider_WaterWaveScale" => w.wave_scale,
+            "Slider_WaterWaveAmp" => w.wave_amplitude,
+            "Slider_WaterNormalStr" => w.normal_strength,
+            "Slider_WaterRefract" => w.refraction_strength,
+            "Slider_WaterFresnel" => w.fresnel_power,
+            "Slider_WaterRoughness" => w.specular_roughness,
+            "Slider_WaterFoamDepth" => w.foam_depth,
+            "Slider_WaterFoamR" => w.foam_color[0],
+            "Slider_WaterFoamG" => w.foam_color[1],
+            "Slider_WaterFoamB" => w.foam_color[2],
+            "Slider_WaterSizeX" => w.plane_size[0],
+            "Slider_WaterSizeZ" => w.plane_size[1],
+            "Slider_WaterSubdiv" => w.subdivisions as f32,
+            _ => return None,
+        });
+    }
+    if id.starts_with("Slider_Sway") {
+        let s = app.world.get::<me_render::FoliageSway3D>(entity)?;
+        return Some(match id {
+            "Slider_SwayBend" => s.bend_amplitude,
+            "Slider_SwayFlutter" => s.flutter_amplitude,
+            "Slider_SwayPivotY" => s.height_pivot_y,
+            "Slider_SwayPhase" => s.phase_offset,
+            _ => return None,
+        });
+    }
+    if id == "Slider_TimelineSpeed" {
+        return app.world.get::<me_scene::TimelineDirector>(entity).map(|d| d.speed);
+    }
+    if id == "Slider_TimelineScrub" {
+        return app.world.get::<me_scene::TimelineDirector>(entity).map(|d| d.time);
+    }
+    if id == "Slider_W13NetObjSyncInterval" {
+        return app.world.get::<me_scene::NetworkObject3D>(entity).map(|v| v.sync_interval_secs);
+    }
+    if id == "Slider_W13NetTfInterpDelay" {
+        return app.world.get::<me_scene::NetworkTransform3D>(entity).map(|v| v.interpolation_delay_secs);
+    }
+    if id == "Slider_W13NetTfReconThresh" {
+        return app.world.get::<me_scene::NetworkTransform3D>(entity).map(|v| v.reconciliation_threshold);
+    }
+    None
+}
+
+fn ext_apply(state: &mut EditorState, app: &mut App, id: &str, edit: super::NumberEdit, fraction: bool) -> bool {
+    if !(ext_static_range(id).is_some() || id.starts_with("Slider_ShdProp_")) {
+        return false;
+    }
+    let Some(current) = ext_read(state, app, id) else { return false; };
+    let Some((min, max, power)) = ext_range_dynamic(state, app, id) else { return false; };
+    let Some(input) = edit.resolve_for(current, 0, 1, 0) else {
+        state.status_message = "Number is outside the supported range".into();
+        return true;
+    };
+    if !fraction && whole_number(id) && input.fract() != 0.0 {
+        state.status_message = "Number is outside the supported range".into();
+        return true;
+    }
+    let unit = if fraction {
+        input.clamp(0.0, 1.0)
+    } else {
+        let clamped = if whole_number(id) { input.round().clamp(min, max) } else { input.clamp(min, max) };
+        let span = (max - min).max(1e-6);
+        let linear = ((clamped - min) / span).clamp(0.0, 1.0);
+        if (power - 1.0).abs() < 1e-4 || power <= 0.0 { linear } else { linear.powf(1.0 / power) }
+    };
+    if crate::inspector_wave12_actions::is_slider(id) {
+        let val = if fraction { min + unit * (max - min) } else { input.clamp(min, max) };
+        return crate::inspector_wave12_actions::apply_slider_number(state, app, id, val);
+    }
+    if id.starts_with("Slider_MatAssetAdv_") {
+        return material_inspector::slider(id, unit, state);
+    }
+    if id.starts_with("Slider_AdvPbr_") {
+        return crate::inspector_advanced_pbr::slider(id, unit, state, app);
+    }
+    if id.starts_with("Slider_TypedMat_") {
+        return crate::asset_db::typed_material::editor::slider(id, unit, state);
+    }
+    if id.starts_with("Slider_ShdProp_") {
+        return crate::mesh_inspector::shader_props::slider(id, unit, state, app);
+    }
+    if id.starts_with("Slider_Terrain") || id.starts_with("Slider_Lightmap") {
+        return crate::inspector_terrain_3d::slider(id, unit, state, app);
+    }
+    if id.starts_with("Slider_Water") || id.starts_with("Slider_Sway") {
+        return crate::inspector_environment_3d::slider(id, unit, state, app);
+    }
+    if id.starts_with("Slider_Decal") {
+        return crate::inspector_decal::slider(state, app, id, unit);
+    }
+    if matches!(id, "Slider_TimelineSpeed" | "Slider_TimelineScrub") {
+        return crate::inspector_timeline_director::slider(id, unit, state, app);
+    }
+    if id.starts_with("Slider_W13Net") {
+        return crate::inspector_wave13::slider(id, unit, state, app);
+    }
+    false
 }
 
 pub(crate) fn read(state: &EditorState, app: &App, field: &str) -> Option<f32> {
-    let n = number(control(field), 0.0)?;
-    if control(field) == "Slider_MultiSliderValue" {
+    let id = control(field);
+    let Some(n) = number(id, 0.0) else {
+        return ext_read(state, app, id);
+    };
+    if id == "Slider_MultiSliderValue" {
         return super::header::common(state, app, |a, e| a.world.get::<me_scene::UiSlider>(e).map(|v| v.effective_values().effective_value)).flatten();
     }
     if n.kind == Kind::Material && let Some(mesh) = material_inspector::preview(state) {
@@ -366,10 +774,14 @@ pub(crate) fn read(state: &EditorState, app: &App, field: &str) -> Option<f32> {
 
 pub(super) fn draft(state: &EditorState, app: &App, field: &str) -> Option<String> {
     if let Some(field) = super::light3d::shadow_number(field) { return super::light3d::shadow_draft(state, app, field); }
-    let n = number(control(field), 0.0)?;
+    let id = control(field);
+    let Some(n) = number(id, 0.0) else {
+        let v = ext_read(state, app, id)?;
+        return Some(if whole_number(id) { (v.round() as i64).to_string() } else { v.to_string() });
+    };
     if n.kind == Kind::Decal && state.inspected_entities().len() < 2 { return None; }
     if n.kind == Kind::Standard(Control::Scrollbar) && !standard::selection::independent(state, app) { return None; }
-    if distance(control(field)) && !distances_enabled(state, app) { return None; }
+    if distance(id) && !distances_enabled(state, app) { return None; }
     if !material_inspector::active(state) && state.inspected_entities().iter().any(|&e| !super::multi_components::editable(state, e, n.kind) || !super::multi_components::exists(app, e, n.kind)) { return None; }
     Some(read(state, app, field).map_or_else(|| super::transforms::MIXED.to_owned(), |v| v.to_string()))
 }
@@ -385,6 +797,22 @@ pub(crate) fn scrub_uv_with_modifiers(state: &mut EditorState, app: &mut App, fi
             let next = snap_val((n.get)(value) + delta);
             if next.is_finite() { (n.write)(value, next); }
         });
+    }
+}
+
+/// Comfortable per-pixel drag delta scaled to a field's range.
+pub(crate) fn scrub_step(field: &str) -> f32 {
+    let bare = field.strip_prefix("Scrub_").unwrap_or(field);
+    let Some((lo, hi)) = range(bare) else { return 0.01; };
+    let span = (hi - lo).abs();
+    if span <= 2.0 {
+        0.005
+    } else if span <= 20.0 {
+        0.02
+    } else if span <= 200.0 {
+        0.1
+    } else {
+        (span * 0.001).clamp(0.25, 2.0)
     }
 }
 
@@ -415,13 +843,18 @@ pub(crate) fn scrub_numeric_field_delta(
         if next.is_finite() { axis.apply(state, app, &super::NumberEdit::Set(next)); }
         return;
     }
-    let rate = range(bare)
-        .map(|(lo, hi)| ((hi - lo).abs()).max(1.0) * 0.005)
-        .unwrap_or_else(|| base_val.abs().max(1.0) * 0.01);
+    let rate = if range(bare).is_some() {
+        scrub_step(bare)
+    } else {
+        base_val.abs().max(1.0) * 0.01
+    };
     let raw = base_val + delta_px * rate * mult;
+    let whole = whole_number(bare);
     let next = if ctrl {
-        let step = if whole_number(bare) { 1.0 } else { 0.1 };
+        let step = if whole { 1.0 } else { 0.1 };
         (raw / step).round() * step
+    } else if whole {
+        raw.round()
     } else {
         raw
     };
@@ -437,7 +870,9 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
 pub(super) fn apply_number(state: &mut EditorState, app: &mut App, field: &str, edit: super::NumberEdit, fraction: bool) -> bool {
     let id = control(field);
     let duration = if id == "Slider_TlTime" { duration(state, app) } else { 0.0 };
-    let Some(n) = number(id, duration) else { return false; };
+    let Some(n) = number(id, duration) else {
+        return ext_apply(state, app, id, edit, fraction);
+    };
     if n.kind == Kind::Decal && state.inspected_entities().len() < 2 { return true; }
     if n.kind == Kind::Standard(Control::Scrollbar) && !standard::selection::independent(state, app) { return true; }
     if distance(id) && !distances_enabled(state, app) { return true; }

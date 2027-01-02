@@ -22,7 +22,7 @@ pub(crate) fn attach_native_hover_tooltip(
     if state.open_menu != OpenMenu::None || state.hovered.is_empty() {
         return false;
     }
-    let Some(hovered_id) = tree.find_by_name(&state.hovered) else {
+    let Some(hovered_id) = find_tooltip_node(tree, state) else {
         return false;
     };
     let Some(text) = tree.tooltip(hovered_id).filter(|s| !s.trim().is_empty()).map(str::to_owned) else {
@@ -86,6 +86,44 @@ pub(crate) fn attach_native_hover_tooltip(
     }
     tree.add_child(root, panel);
     true
+}
+
+fn find_tooltip_node(tree: &UiTree, state: &EditorState) -> Option<UiNodeId> {
+    let target = state.hovered.as_str();
+    let active_tab = state.inspector_pro.active_tab.as_str();
+    let preferred_outer = if !active_tab.is_empty() && active_tab != "inspector" {
+        Some(format!("InspectorOuter_{active_tab}"))
+    } else {
+        Some("InspectorOuter".to_owned())
+    };
+    let mut fallback = None;
+    let mut preferred_hit = None;
+    for (id, node) in tree.iter() {
+        if node.name != target {
+            continue;
+        }
+        if fallback.is_none() {
+            fallback = Some(id);
+        }
+        if let Some(ref outer_name) = preferred_outer {
+            let mut cur = node.parent;
+            while let Some(pid) = cur {
+                let Some(pnode) = tree.get(pid) else { break };
+                if &pnode.name == outer_name {
+                    if tree.tooltip(id).is_some_and(|s| !s.trim().is_empty()) {
+                        return Some(id);
+                    }
+                    preferred_hit = Some(id);
+                    break;
+                }
+                cur = pnode.parent;
+            }
+        }
+        if preferred_hit.is_none() && tree.tooltip(id).is_some_and(|s| !s.trim().is_empty()) {
+            fallback = Some(id);
+        }
+    }
+    preferred_hit.or(fallback)
 }
 
 fn wrap_lines(text: &str, max_w: f32) -> Vec<String> {

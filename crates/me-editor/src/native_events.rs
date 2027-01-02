@@ -29,10 +29,12 @@ impl NativeEditorRunner {
             || s.frame_timing.profiler_recording && self.profiler_output_drawable()
             || !self.controls.fly_keys.is_empty()
             || self.controls.active_drag.is_some()
+            || self.controls.inspector_drag.is_some()
             || s.dock_drag.is_some() || s.prefab_drag.is_some() || s.material_drag.is_some()
             || s.hier_drag_entity.is_some() || s.ik2d_drag.is_some()
             || s.lighting_slider.is_some() || s.lighting_number.is_some()
             || s.project_split.dragging() || s.sprite_normal_preview.drag.is_some()
+            || s.inspector_pro.submenu_grace.is_some()
             || project_panel::marquee::active(s)
             || matches!(s.particle_preview.playback(), particle_preview::Playback::Playing | particle_preview::Playback::Seeking(_))
             || s.anim2d.preview.as_ref().is_some_and(|p| p.playing)
@@ -261,9 +263,27 @@ impl NativeEditorRunner {
                     Some(ResizeDirection::NorthWest | ResizeDirection::SouthEast) => CursorIcon::NwseResize,
                     Some(ResizeDirection::NorthEast | ResizeDirection::SouthWest) => CursorIcon::NeswResize,
                     None => {
-                        if over == project_panel::split::ID || self.editor_state.project_split.dragging() { CursorIcon::ColResize }
-                        else if over == "SortingGroupOrderScrub" || inspector_sorting_group::actions::dragging(&self.editor_state) { CursorIcon::EwResize }
-                        else if let Some(sp) = over.strip_prefix("DockSplit_") {
+                        if self.controls.value_scrub_dragging
+                            || matches!(self.controls.active_drag, Some(crate::controls::ActiveDrag::ScrubTransform(_) | crate::controls::ActiveDrag::ScrubUv { .. }))
+                            || over == "SortingGroupOrderScrub"
+                            || inspector_sorting_group::actions::dragging(&self.editor_state)
+                            || (over.starts_with("Scrub_") && over.ends_with("::ax"))
+                        {
+                            CursorIcon::EwResize
+                        } else if over == crate::mesh_inspector::RESIZE_GRIP
+                            || matches!(self.controls.inspector_drag, Some(crate::controls::InspectorDrag::PreviewResize { .. }))
+                            || over == "Splitter_LeftV"
+                            || over == crate::inspector_components::static_preview::GRIP
+                        {
+                            CursorIcon::RowResize
+                        } else if over == crate::panels::inspector_scroll::LABEL_SPLIT_ID
+                            || over.starts_with("InspLabelSplit_")
+                            || matches!(self.controls.inspector_drag, Some(crate::controls::InspectorDrag::InspectorLabelSplit { .. }))
+                            || over == project_panel::split::ID
+                            || self.editor_state.project_split.dragging()
+                        {
+                            CursorIcon::ColResize
+                        } else if let Some(sp) = over.strip_prefix("DockSplit_") {
                             let is_h = self
                                 .editor_state
                                 .dock_split_rects
@@ -272,8 +292,36 @@ impl NativeEditorRunner {
                                 .find(|(p, _, _)| p == sp)
                                 .is_some_and(|(_, ax, _)| *ax == SplitAxis::Horizontal);
                             if is_h { CursorIcon::ColResize } else { CursorIcon::RowResize }
-                        } else if over == "Splitter_LeftV" || over == crate::inspector_components::static_preview::GRIP {
-                            CursorIcon::RowResize
+                        } else if matches!(self.controls.active_drag, Some(crate::controls::ActiveDrag::PreviewOrbit))
+                            || matches!(self.controls.inspector_drag, Some(crate::controls::InspectorDrag::CompReorder { active: true, .. }))
+                        {
+                            CursorIcon::Grabbing
+                        } else if over == "MaterialPreviewViewport" {
+                            CursorIcon::Grab
+                        } else if over == "InspEntityName"
+                            || over == "InspSearchBox"
+                            || over.starts_with("InspSearchBox_")
+                            || over.ends_with("_Val")
+                            || (over.starts_with("Scrub_") && !over.ends_with("::ax"))
+                        {
+                            CursorIcon::Text
+                        } else if over.starts_with("InspectorScrollThumb")
+                            || over.starts_with("OpenColor_")
+                            || over.starts_with("Fold_")
+                            || over.starts_with("CompMenu_")
+                            || over.starts_with("InspPanelMenuBtn")
+                            || over.starts_with("InspDebugModeBtn")
+                            || over.starts_with("InspToolbar")
+                            || over.starts_with("PreviewMode_")
+                            || over.starts_with("PrevShade_")
+                            || matches!(
+                                over.as_str(),
+                                "InspTagPick" | "InspLayerPick" | "InspLayerBtn" | "InspStaticFlagsBtn"
+                                    | "InspActiveToggle" | "InspStaticToggle" | "OpenAddCompBtn"
+                                    | "MaterialPickBtn" | "InspMeshField" | "PrevResetOrbitBtn"
+                            )
+                        {
+                            CursorIcon::Pointer
                         } else if over.starts_with("FloatResize_") {
                             CursorIcon::NwseResize
                         } else if over == "FdAttachmentViewport" && self.editor_state.tools.frame_dbg.pixel_history.picking {
@@ -467,6 +515,14 @@ impl NativeEditorRunner {
                     }
                     if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Update, Instant::now()); }
                     if let Some(timing) = &mut frame_timing { timing.ui_started = Some(Instant::now()); }
+                    if self.editor_state.open_menu == state::OpenMenu::None || self.editor_state.submenu_id.is_none() {
+                        self.editor_state.inspector_pro.submenu_grace = None;
+                    } else if let Some((_, since)) = self.editor_state.inspector_pro.submenu_grace.as_ref()
+                        && since.elapsed() >= std::time::Duration::from_millis(220)
+                    {
+                        self.editor_state.inspector_pro.submenu_grace = None;
+                        crate::menu_engine::navigation::truncate(&mut self.editor_state, 0);
+                    }
                     profiler_panel::memory::sample_visible(&mut self.editor_state, &self.app, &comp.scene_renderer);
                     let mut tree = self.editor_state.layout_live_viewport_tree(&mut self.app, [cfg.width, cfg.height]);
                     let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);

@@ -414,6 +414,107 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     true
 }
 
+pub(crate) fn slider_range(id: &str) -> Option<(f32, f32)> {
+    let id = id.strip_suffix("_Val").unwrap_or(id);
+    Some(match id {
+        "W12BtTickInterval" => (0.0, 0.5),
+
+        "W12PercVisionRange" => (1.0, 60.0),
+        "W12PercVisionHalfAngle" => (5.0, 180.0),
+        "W12PercPeripheralRange" => (0.0, 15.0),
+        "W12PercHearingRange" => (0.0, 60.0),
+        "W12PercMemoryDuration" => (0.5, 30.0),
+
+        "W12StimVisMult" => (0.0, 3.0),
+        "W12StimNoiseRadius" => (0.0, 40.0),
+        "W12StimNoiseLoudness" => (0.0, 2.0),
+
+        "W12VehEngineForce" => (1000.0, 30000.0),
+        "W12VehBrakeForce" => (1000.0, 40000.0),
+        "W12VehMaxSteer" => (5.0, 60.0),
+        "W12VehAckermann" => (0.0, 1.0),
+        "W12VehAntiRoll" => (0.0, 15000.0),
+        "W12VehMaxSpeed" => (5.0, 100.0),
+        "W12VehThrottle" => (-1.0, 1.0),
+        "W12VehSteer" => (-1.0, 1.0),
+        "W12VehBrake" => (0.0, 1.0),
+
+        "W12ClothWidth" => (0.5, 10.0),
+        "W12ClothHeight" => (0.5, 10.0),
+        "W12ClothStretchComp" => (0.0, 0.05),
+        "W12ClothBendComp" => (0.0, 0.5),
+        "W12ClothDamping" => (0.0, 0.2),
+        "W12ClothWindX" => (-10.0, 10.0),
+        "W12ClothWindZ" => (-10.0, 10.0),
+        "W12ClothWindTurb" => (0.0, 2.0),
+
+        "W12SoftMass" => (0.5, 50.0),
+        "W12SoftStretchComp" => (0.0, 0.05),
+        "W12SoftVolumeComp" => (0.0, 0.02),
+        "W12SoftDamping" => (0.0, 0.2),
+        "W12SoftFriction" => (0.0, 1.0),
+        _ => return None,
+    })
+}
+
+pub(crate) fn is_slider(id: &str) -> bool {
+    slider_range(id).is_some()
+}
+
+pub(crate) fn read_slider(app: &App, entity: Entity, id: &str) -> Option<f32> {
+    let id = id.strip_suffix("_Val").unwrap_or(id);
+    match id {
+        "W12BtTickInterval" => Some(app.world.get::<BehaviorTreeAgent3D>(entity)?.tick_interval_secs),
+
+        "W12PercVisionRange" => Some(app.world.get::<AiPerception3D>(entity)?.config.vision_range),
+        "W12PercVisionHalfAngle" => Some(app.world.get::<AiPerception3D>(entity)?.config.vision_half_angle_deg),
+        "W12PercPeripheralRange" => Some(app.world.get::<AiPerception3D>(entity)?.config.peripheral_range),
+        "W12PercHearingRange" => Some(app.world.get::<AiPerception3D>(entity)?.config.hearing_range),
+        "W12PercMemoryDuration" => Some(app.world.get::<AiPerception3D>(entity)?.config.memory_duration_secs),
+
+        "W12StimVisMult" => Some(app.world.get::<AiStimulusSource3D>(entity)?.visibility_multiplier),
+        "W12StimNoiseRadius" => Some(app.world.get::<AiStimulusSource3D>(entity)?.noise_radius),
+        "W12StimNoiseLoudness" => Some(app.world.get::<AiStimulusSource3D>(entity)?.noise_loudness),
+
+        "W12VehEngineForce" => Some(app.world.get::<Vehicle3D>(entity)?.engine_force_max),
+        "W12VehBrakeForce" => Some(app.world.get::<Vehicle3D>(entity)?.brake_force_max),
+        "W12VehMaxSteer" => Some(app.world.get::<Vehicle3D>(entity)?.max_steer_angle_deg),
+        "W12VehAckermann" => Some(app.world.get::<Vehicle3D>(entity)?.ackermann_factor),
+        "W12VehAntiRoll" => Some(app.world.get::<Vehicle3D>(entity)?.anti_roll_stiffness),
+        "W12VehMaxSpeed" => Some(app.world.get::<Vehicle3D>(entity)?.max_speed_mps),
+        "W12VehThrottle" => Some(app.world.get::<Vehicle3D>(entity)?.throttle),
+        "W12VehSteer" => Some(app.world.get::<Vehicle3D>(entity)?.steer),
+        "W12VehBrake" => Some(app.world.get::<Vehicle3D>(entity)?.brake),
+
+        "W12ClothWidth" => Some(app.world.get::<Cloth3D>(entity)?.width),
+        "W12ClothHeight" => Some(app.world.get::<Cloth3D>(entity)?.height),
+        "W12ClothStretchComp" => Some(app.world.get::<Cloth3D>(entity)?.stretch_compliance),
+        "W12ClothBendComp" => Some(app.world.get::<Cloth3D>(entity)?.bend_compliance),
+        "W12ClothDamping" => Some(app.world.get::<Cloth3D>(entity)?.damping),
+        "W12ClothWindX" => Some(app.world.get::<Cloth3D>(entity)?.wind_velocity[0]),
+        "W12ClothWindZ" => Some(app.world.get::<Cloth3D>(entity)?.wind_velocity[2]),
+        "W12ClothWindTurb" => Some(app.world.get::<Cloth3D>(entity)?.wind_turbulence),
+
+        "W12SoftMass" => Some(app.world.get::<SoftBody3D>(entity)?.total_mass),
+        "W12SoftStretchComp" => Some(app.world.get::<SoftBody3D>(entity)?.stretch_compliance),
+        "W12SoftVolumeComp" => Some(app.world.get::<SoftBody3D>(entity)?.volume_compliance),
+        "W12SoftDamping" => Some(app.world.get::<SoftBody3D>(entity)?.damping),
+        "W12SoftFriction" => Some(app.world.get::<SoftBody3D>(entity)?.friction),
+        _ => None,
+    }
+}
+
+pub(crate) fn apply_slider_number(state: &mut EditorState, app: &mut App, id: &str, value: f32) -> bool {
+    let bare = id.strip_suffix("_Val").unwrap_or(id);
+    let Some((min, max)) = slider_range(bare) else { return false; };
+    if !value.is_finite() {
+        return false;
+    }
+    let span = (max - min).max(1e-6);
+    let t = ((value - min) / span).clamp(0.0, 1.0);
+    slider(bare, t, state, app)
+}
+
 pub(crate) fn slider(name: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
     if !name.starts_with("W12") {
         return false;

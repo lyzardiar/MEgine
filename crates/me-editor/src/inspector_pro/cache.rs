@@ -44,8 +44,8 @@ struct CacheKey {
     locked_entities_hash: u64,
     width_bits: u32,
     height_bits: u32,
-    scroll_bits: u32,
     hovered_in_inspector: Option<String>,
+    pressed_in_inspector: Option<String>,
     focused_input: FocusedInput,
     open_menu: OpenMenu,
     context_comp: Option<CompKind>,
@@ -57,6 +57,11 @@ struct CacheKey {
     fold_state_hash: u64,
     cache_revision: u64,
     asset_index_revision: u64,
+    tag_layers_hash: u64,
+    add_comp_flashing: bool,
+    label_split_bits: u32,
+    preview_height_bits: Option<u32>,
+    mesh_filter_details_open: bool,
     scene_dirty: bool,
     tx_undo_len: usize,
     tx_redo_len: usize,
@@ -144,6 +149,7 @@ fn should_bypass(state: &EditorState) -> bool {
         || state.lighting_number.is_some()
         || state.script_ui.preview.is_some()
         || state.inspector_pro.value_scrub.is_some()
+        || state.inspector_pro.comp_drag.is_some()
         || state.material_drag.is_some()
         || state.audio.drop_feedback.is_some()
         || state.canvas_picker.is_some()
@@ -335,6 +341,17 @@ fn entity_ticks_clean(world: &me_ecs::World, targets: &[Entity], related: &[(Ent
     true
 }
 
+fn hash_tag_layers(state: &EditorState) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for slot in 0u8..32 {
+        if let Some(name) = state.tag_layers.layer(state, slot) {
+            slot.hash(&mut h);
+            name.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 fn key_matches(
     cached: &CacheKey,
     app: &App,
@@ -343,12 +360,12 @@ fn key_matches(
     w: f32,
     h: f32,
     local_hover: Option<&str>,
+    local_pressed: Option<&str>,
 ) -> bool {
     if cached.world_id != app.world.id()
         || cached.arch_gen != app.world.archetypes().generation()
         || cached.width_bits != w.to_bits()
         || cached.height_bits != h.to_bits()
-        || cached.scroll_bits != view.scroll.max(0.0).to_bits()
         || cached.inspector_locked != view.inspector_locked
         || cached.read_only_secondary != view.read_only_secondary
         || cached.debug_mode != view.debug_mode
@@ -361,11 +378,17 @@ fn key_matches(
         || cached.fold_revision != state.inspector_pro.fold_revision
         || cached.cache_revision != state.inspector_pro.cache_revision
         || cached.asset_index_revision != state.asset_index_revision
+        || cached.tag_layers_hash != hash_tag_layers(state)
+        || cached.add_comp_flashing != state.script_ui.flashing("OpenAddCompBtn")
+        || cached.label_split_bits != state.inspector_pro.effective_label_ratio().to_bits()
+        || cached.preview_height_bits != state.inspector_pro.preview_height.map(f32::to_bits)
+        || cached.mesh_filter_details_open != state.inspector_pro.mesh_filter_details_open
         || cached.scene_dirty != state.scene_dirty
         || cached.is_playing != state.is_playing
         || cached.is_paused != state.is_paused
         || cached.play_step_count != state.play_step_count
         || cached.hovered_in_inspector.as_deref() != local_hover
+        || cached.pressed_in_inspector.as_deref() != local_pressed
         || cached.canvas_focus.as_deref() != state.canvas_controls.focus.as_deref()
         || cached.particle_folds != state.particle_inspector.fold_bits()
         || cached.standard_dropdown_page != state.standard_dropdown_page
@@ -454,6 +477,7 @@ fn build_key(
     w: f32,
     h: f32,
     hovered_in_inspector: Option<String>,
+    pressed_in_inspector: Option<String>,
 ) -> CacheKey {
     let tx_log = app.world.get_resource::<TransactionLog>();
     let related_entities = collect_related_entities(&app.world, view.targets);
@@ -474,8 +498,8 @@ fn build_key(
         locked_entities_hash: hash_locked_entities(state),
         width_bits: w.to_bits(),
         height_bits: h.to_bits(),
-        scroll_bits: view.scroll.max(0.0).to_bits(),
         hovered_in_inspector,
+        pressed_in_inspector,
         focused_input: state.focused_input,
         open_menu: state.open_menu,
         context_comp: state.context_comp,
@@ -487,6 +511,11 @@ fn build_key(
         fold_state_hash: hash_fold_state(state),
         cache_revision: state.inspector_pro.cache_revision,
         asset_index_revision: state.asset_index_revision,
+        tag_layers_hash: hash_tag_layers(state),
+        add_comp_flashing: state.script_ui.flashing("OpenAddCompBtn"),
+        label_split_bits: state.inspector_pro.effective_label_ratio().to_bits(),
+        preview_height_bits: state.inspector_pro.preview_height.map(f32::to_bits),
+        mesh_filter_details_open: state.inspector_pro.mesh_filter_details_open,
         scene_dirty: state.scene_dirty,
         tx_undo_len: tx_log.map_or(0, TransactionLog::undo_len),
         tx_redo_len: tx_log.map_or(0, TransactionLog::redo_len),
@@ -558,13 +587,16 @@ pub(crate) fn try_splice_cached(
         };
         let local_hover = (!state.hovered.is_empty() && entry.node_names.contains(&state.hovered))
             .then_some(state.hovered.as_str());
-        if !key_matches(&entry.key, app, state, view, w, h, local_hover) {
+        let local_pressed = state.inspector_pro.pressed_node.as_deref()
+            .filter(|name| !name.is_empty() && entry.node_names.contains(*name));
+        if !key_matches(&entry.key, app, state, view, w, h, local_hover, local_pressed) {
             if idx == 0 {
                 cache.last_slot = None;
             }
             return None;
         }
         let root = tree.splice_subtree(&entry.snapshot)?;
+        crate::panels::inspector_scroll::update_cached_scroll(tree, view.tab_id, view.scroll);
         if view.tab_id == "inspector" {
             state.inspector_pro.search_match_count.set(entry.search_match_count);
             state.prefab_ui.layout_owner.set(entry.prefab_owner);
@@ -609,7 +641,10 @@ pub(crate) fn store_built_subtree(
     let node_names: FxHashSet<String> = snapshot.nodes().iter().map(|n| n.name.clone()).collect();
     let local_hover = (!state.hovered.is_empty() && node_names.contains(&state.hovered))
         .then(|| state.hovered.clone());
-    let key = build_key(app, state, view, w, h, local_hover);
+    let local_pressed = state.inspector_pro.pressed_node.as_deref()
+        .filter(|name| !name.is_empty() && node_names.contains(*name))
+        .map(str::to_owned);
+    let key = build_key(app, state, view, w, h, local_hover, local_pressed);
     let search_match_count = if view.tab_id == "inspector" {
         state.inspector_pro.search_match_count.get()
     } else {

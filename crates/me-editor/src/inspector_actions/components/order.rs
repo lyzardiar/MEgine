@@ -134,6 +134,57 @@ impl State {
         view.rows.clear();
     }
 
+    pub(crate) fn same_barrier_group(&self, a: &str, b: &str) -> bool {
+        let Some(ka) = SECTIONS.iter().position(|s| s.1 == a) else { return false; };
+        let Some(kb) = SECTIONS.iter().position(|s| s.1 == b) else { return false; };
+        let view = self.layout.borrow();
+        let (Some(ra), Some(rb)) = (
+            view.rows.iter().find(|r| r.key == ka),
+            view.rows.iter().find(|r| r.key == kb),
+        ) else {
+            return false;
+        };
+        ra.group == rb.group
+    }
+
+    pub(crate) fn move_before(&mut self, root: &Path, trigger: &str, insert_before: Option<&str>) -> bool {
+        let Some(moved_key) = SECTIONS.iter().position(|s| s.1 == trigger) else { return false; };
+        let target_key = match insert_before {
+            Some(before) => {
+                if before == trigger { return false; }
+                let Some(k) = SECTIONS.iter().position(|s| s.1 == before) else { return false; };
+                Some(k)
+            }
+            None => None,
+        };
+        let mut next = self.priority.clone();
+        let Some(from_idx) = next.iter().position(|&k| k == moved_key) else { return false; };
+        let moved = next.remove(from_idx);
+        let to_idx = match target_key {
+            Some(k) => next.iter().position(|&x| x == k).unwrap_or(next.len()),
+            None => next.len(),
+        };
+        if to_idx == from_idx { return false; }
+        next.insert(to_idx, moved);
+        #[cfg(test)]
+        let skip_disk = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .ok()
+            .is_some_and(|repo| root.canonicalize().ok().as_ref() == Some(&repo));
+        #[cfg(not(test))]
+        let skip_disk = false;
+        if !skip_disk {
+            let names: Vec<_> = next.iter().map(|&key| SECTIONS[key].1).collect();
+            if let Ok(text) = ron::ser::to_string(&names) {
+                let _ = layout_file::write(root, PATH, &text);
+            }
+        }
+        self.priority = next;
+        self.clear_layout();
+        true
+    }
+
     pub(super) fn begin_menu(&mut self) {
         self.menu.clone_from(self.layout.get_mut());
         self.menu_id = self.menu_id.wrapping_add(1);

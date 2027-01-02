@@ -1,9 +1,9 @@
 //! Mouse button release completion for active drags and context menus.
 
 use super::{
-    ActiveDrag, App, EditorInputController, EditorState, FocusPanel, MouseButton, OpenMenu,
-    SceneRenderer, UiTree, animator_graph, find_named_rect, hover_name, route_dynamic_click,
-    scene_ray, scene_rmb_dragged, sprite_asset, tile_brush,
+    ActiveDrag, App, EditorInputController, EditorState, FocusPanel, InspectorDrag, MouseButton,
+    OpenMenu, SceneRenderer, UiTree, animator_graph, find_named_rect, hover_name,
+    route_dynamic_click, scene_ray, scene_rmb_dragged, sprite_asset, tile_brush,
 };
 
 impl EditorInputController {
@@ -15,6 +15,27 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+            state.inspector_pro.pressed_node = None;
+            if button == MouseButton::Left
+                && let Some(insp_drag) = self.inspector_drag.take()
+            {
+                match insp_drag {
+                    InspectorDrag::InspectorScroll { tab_id, grab_offset } => {
+                        crate::panels::inspector_scroll::drag(tree, state, &tab_id, self.cursor_px[1], grab_offset);
+                    }
+                    InspectorDrag::PreviewResize { .. } | InspectorDrag::InspectorLabelSplit { .. } => {}
+                    InspectorDrag::CompReorder { trigger, active, .. } => {
+                        let drag = state.inspector_pro.comp_drag.take();
+                        if active {
+                            let target = drag.and_then(|d| d.insert_before);
+                            crate::inspector_pro::actions::apply_comp_reorder(state, app, &trigger, target.as_deref());
+                        } else {
+                            crate::control_actions::handle_unity_command(&trigger, state, app, renderer.as_deref_mut());
+                        }
+                    }
+                }
+                return;
+            }
             let released = self.active_drag.take();
             if button == MouseButton::Left {
                 self.finish_value_scrub(state, app, true);
@@ -104,7 +125,6 @@ impl EditorInputController {
                     if uv_click && !uv_invalid { crate::inspector_actions::begin_number_edit(state, app, &kind); }
                     return;
                 }
-                Some(ActiveDrag::ScrubTransform(drag)) => { drag.finish(state, app, self.cursor_px[0]); return; }
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
                 Some(ActiveDrag::CanvasField(drag, thumb_x)) => drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, thumb_x != Some(self.cursor_px[0])),
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app, find_named_rect(tree, "scene_view")),

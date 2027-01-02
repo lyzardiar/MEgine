@@ -1,8 +1,8 @@
 //! Mouse button routing for editor tools, captured drags, and Game input.
 
 use super::{
-    ActiveDrag, EditorInputController, animator_graph, scene_rmb_dragged, sprite_asset,
-    tile_brush, window,
+    ActiveDrag, EditorInputController, InspectorDrag, animator_graph, scene_rmb_dragged,
+    sprite_asset, tile_brush, window,
 };
 use crate::asset_db::material_inspector;
 use crate::control_actions::{apply_slider_value, handle_unity_command, parse_dock_tab_id, route_dynamic_click};
@@ -31,7 +31,10 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
         if btn_state.is_pressed() { crate::agent_panel::approval_keys::clear(state); }
-        if button == MouseButton::Left && !btn_state.is_pressed() { crate::code_editor::release(state); }
+        if button == MouseButton::Left && !btn_state.is_pressed() {
+            state.inspector_pro.pressed_node = None;
+            crate::code_editor::release(state);
+        }
         if self.workspace_pointer(button, btn_state, tree, state) { return; }
         let prefab_slider = state.prefab_drag.is_some() && matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. })
             if !id.starts_with("Slider_Color") && !material::owns_slider(state, id) && !material::dragging(state));
@@ -56,6 +59,19 @@ impl EditorInputController {
                     drag.motion(Some(tree), state, self.cursor_px[1]);
                 }
             }
+            return;
+        }
+        if self.inspector_drag.is_some() && button == MouseButton::Right && btn_state.is_pressed() {
+            state.inspector_pro.pressed_node = None;
+            if let Some(drag) = self.inspector_drag.take() {
+                match drag {
+                    InspectorDrag::CompReorder { .. } => state.inspector_pro.comp_drag = None,
+                    InspectorDrag::PreviewResize { start_h, .. } => state.inspector_pro.set_preview_height(start_h),
+                    InspectorDrag::InspectorLabelSplit { start_ratio, .. } => state.inspector_pro.set_label_ratio(start_ratio),
+                    InspectorDrag::InspectorScroll { .. } => {}
+                }
+            }
+            self.ignored_button_releases.insert(MouseButton::Left);
             return;
         }
         if self.cancel_stale_canvas_picker(state, app)

@@ -25,6 +25,7 @@ mod sidebar_layout_tests;
 pub(crate) mod hierarchy_order;
 pub(crate) mod hierarchy_scroll;
 pub(crate) mod hierarchy_search;
+pub(crate) mod inspector_scroll;
 #[cfg(test)]
 mod hierarchy_search_tests;
 

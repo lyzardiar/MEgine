@@ -122,6 +122,7 @@ impl EditorInputController {
     pub(crate) fn finish_value_scrub(&mut self, state: &mut EditorState, app: &mut App, commit: bool) -> bool {
         let was_scrub = state.inspector_pro.value_scrub.take().is_some();
         let was_dragging = std::mem::take(&mut self.value_scrub_dragging);
+        self.value_scrub_origin_y = None;
         if was_dragging {
             crate::prefab_input::finish(app, state, commit);
             state.inspector_pro.bump_cache();
@@ -131,10 +132,15 @@ impl EditorInputController {
     }
 
     pub(crate) fn finish_transform_scrub(&mut self, state: &mut EditorState, app: &mut App, commit: bool) {
+        let scrub_well = self.transform_scrub_well.take();
         if !matches!(self.active_drag, Some(ActiveDrag::ScrubTransform(_))) { return; }
         if let Some(ActiveDrag::ScrubTransform(drag)) = self.active_drag.take() {
             if commit && state.code.debugger.paused.is_none() {
-                drag.finish_with_modifiers(state, app, self.cursor_px[0], self.modifiers.shift_key(), self.modifiers.alt_key(), self.modifiers.control_key());
+                let finish_x = match scrub_well {
+                    Some(([start_x, _], false)) => start_x,
+                    _ => self.cursor_px[0],
+                };
+                drag.finish_with_modifiers(state, app, finish_x, self.modifiers.shift_key(), self.modifiers.alt_key(), self.modifiers.control_key());
             } else if drag.restore(app) {
                 state.sync_after_scene_edit(app);
             }
@@ -180,6 +186,15 @@ impl EditorInputController {
         }
         self.cancel_project_split(state);
         if matches!(self.active_drag, Some(ActiveDrag::HierarchyScroll(_))) { self.active_drag = None; }
+        state.inspector_pro.pressed_node = None;
+        if let Some(drag) = self.inspector_drag.take() {
+            match drag {
+                super::InspectorDrag::CompReorder { .. } => state.inspector_pro.comp_drag = None,
+                super::InspectorDrag::PreviewResize { start_h, .. } => state.inspector_pro.set_preview_height(start_h),
+                super::InspectorDrag::InspectorLabelSplit { start_ratio, .. } => state.inspector_pro.set_label_ratio(start_ratio),
+                super::InspectorDrag::InspectorScroll { .. } => {}
+            }
+        }
         state.asset_preview.release();
         crate::color_picker::wheel::blur(state, app);
         if crate::preview_lighting::finish(state, app, crate::preview_lighting::Gesture::Slider, false) {

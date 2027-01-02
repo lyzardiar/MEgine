@@ -34,12 +34,6 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::inspector_2d::text_edit::insert(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
-        FocusedInput::InspectorSearch => {
-            let tab = state.inspector_pro.active_tab.clone();
-            let q = state.inspector_pro.search_query_mut(&tab);
-            q.extend(s.chars().filter(|ch| !ch.is_control()));
-            state.inspector_pro.bump_cache();
-        }
         FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }
         FocusedInput::RenderTextureSearch => { crate::render_texture_actions::text(state, s); }
         FocusedInput::CameraFollowTargetSearch => { crate::inspector_camera_follow_2d::picker::text(state, s); }
@@ -49,7 +43,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::CodeEditor => crate::code_editor::insert(state, s),
         FocusedInput::AgentPrompt => crate::code_editor::assistant::insert_prompt(state, s),
         FocusedInput::HierarchySearch => { state.hierarchy_search.push_str(s); hierarchy_search::reset_scroll(state); }
-        FocusedInput::HierarchyRename | FocusedInput::ProjectRename | FocusedInput::InspectorName | FocusedInput::InspectorNumber => {}
+        FocusedInput::HierarchyRename | FocusedInput::ProjectRename | FocusedInput::InspectorName | FocusedInput::InspectorNumber | FocusedInput::InspectorSearch => {}
         FocusedInput::InspectorCanvas => {
             if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
             state.numeric_draft.push_str(s);
@@ -92,6 +86,11 @@ fn commit_project_rename(state: &mut EditorState, app: &mut App) {
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     crate::agent_panel::approval_keys::clear(state);
     if crate::name_edit::id(state.focused_input).is_some() {
+        if state.focused_input == FocusedInput::InspectorSearch {
+            state.focused_input = FocusedInput::None;
+            crate::name_edit::clear(state);
+            return;
+        }
         if crate::name_edit::unchanged(state) {
             crate::name_edit::cancel(state);
         } else {

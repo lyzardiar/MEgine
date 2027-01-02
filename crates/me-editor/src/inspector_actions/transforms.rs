@@ -398,6 +398,7 @@ impl Scrub {
         changed
     }
 
+    #[cfg(test)]
     pub(crate) fn finish(self, state: &mut EditorState, app: &mut App, x: f32) {
         let (shift, alt, ctrl) = self.mods;
         self.finish_with_modifiers(state, app, x, shift, alt, ctrl);

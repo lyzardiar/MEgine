@@ -20,6 +20,19 @@ impl EditorInputController {
             self.editor_shortcut_keys.insert(KeyCode::Escape);
             return;
         }
+        if input.pressed && input.code == Some(KeyCode::Escape)
+            && let Some(drag) = self.inspector_drag.take()
+        {
+            match drag {
+                crate::controls::InspectorDrag::CompReorder { .. } => state.inspector_pro.comp_drag = None,
+                crate::controls::InspectorDrag::PreviewResize { start_h, .. } => state.inspector_pro.set_preview_height(start_h),
+                crate::controls::InspectorDrag::InspectorLabelSplit { start_ratio, .. } => state.inspector_pro.set_label_ratio(start_ratio),
+                crate::controls::InspectorDrag::InspectorScroll { .. } => {}
+            }
+            self.ignore_left_release();
+            self.editor_shortcut_keys.insert(KeyCode::Escape);
+            return;
+        }
         self.cancel_stale_canvas_picker(state, app);
         if let Some(code) = input.code {
             if !input.pressed {
@@ -168,7 +181,8 @@ impl EditorInputController {
         }
         if workspace_input && crate::name_edit::id(state.focused_input).is_some() {
             state.input_actions.consume_owned_key(&input);
-            let shortcut = input.pressed && !input.repeat && state.ime_preedit.is_empty() && state.focused_input != FocusedInput::ProjectRename
+            let shortcut = input.pressed && !input.repeat && state.ime_preedit.is_empty()
+                && !matches!(state.focused_input, FocusedInput::ProjectRename | FocusedInput::InspectorSearch)
                 && input.code.is_some_and(|code| self.scene_name_shortcut(code, state, app));
             if !shortcut { crate::name_edit::key(state, app, input, self.modifiers); }
             if let Some(code) = input.code {
@@ -590,18 +604,6 @@ impl EditorInputController {
                     if state.ime_preedit.is_empty() { hierarchy_search::navigate(state, app, key); }
                     return;
                 }
-                Some(KeyCode::Escape) if state.focused_input == FocusedInput::InspectorSearch => {
-                    let tab = state.inspector_pro.active_tab.clone();
-                    let q = state.inspector_pro.search_query_mut(&tab);
-                    if !q.is_empty() {
-                        q.clear();
-                        state.inspector_pro.search_match_count.set(None);
-                    } else {
-                        state.focused_input = FocusedInput::None;
-                    }
-                    state.inspector_pro.bump_cache();
-                    return;
-                }
                 Some(KeyCode::Escape) if crate::lighting_panel::probe::clear_field(state) => { crate::name_edit::clear(state); return; }
                 Some(KeyCode::Escape) if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_transform_axis(field) || crate::inspector_actions::material::uv_field(field) || field == "OrderInLayer") => {
                     self.dismiss_editor_escape(state, app);
@@ -616,7 +618,7 @@ impl EditorInputController {
                         FocusedInput::CodeEditor => {}
                         FocusedInput::AgentPrompt => {}
                         FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); hierarchy_search::reset_scroll(state); }
-                        FocusedInput::HierarchyRename | FocusedInput::ProjectRename | FocusedInput::InspectorName | FocusedInput::InspectorNumber => {}
+                        FocusedInput::HierarchyRename | FocusedInput::ProjectRename | FocusedInput::InspectorName | FocusedInput::InspectorNumber | FocusedInput::InspectorSearch => {}
                         FocusedInput::InspectorCanvas if std::mem::take(&mut state.canvas_replace_draft) => state.numeric_draft.clear(),
                         FocusedInput::InspectorCanvas => { state.numeric_draft.pop(); }
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
@@ -624,11 +626,6 @@ impl EditorInputController {
                         FocusedInput::ConsolePath => { state.console_io.path.pop(); }
                         FocusedInput::GitCommitMessage => { state.git_vcs.commit_message.pop(); }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); crate::console_panel::reset_scroll(state); }
-                        FocusedInput::InspectorSearch => {
-                            let tab = state.inspector_pro.active_tab.clone();
-                            state.inspector_pro.search_query_mut(&tab).pop();
-                            state.inspector_pro.bump_cache();
-                        }
                         FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::ProfRemoteAddr | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::PhysicsMaterialSearch | FocusedInput::RenderTextureSearch => {}
                     }
                     crate::inspector_ik2d::preview_field(state, app);

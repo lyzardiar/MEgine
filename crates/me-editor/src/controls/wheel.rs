@@ -18,7 +18,12 @@ impl EditorInputController {
         }
         crate::project_panel::marquee::cancel(state);
         if crate::modal_windows::blocks_workspace(state) { return; }
-        if state.project_split.dragging() || matches!(self.active_drag, Some(ActiveDrag::HierarchyScroll(_))) { return; }
+        if state.project_split.dragging()
+            || self.inspector_drag.is_some()
+            || matches!(self.active_drag, Some(ActiveDrag::HierarchyScroll(_)))
+        {
+            return;
+        }
         if crate::external_project_ui::wheel(delta, tree, self.cursor_px, state) { return; }
         if state.ik2d_drag.is_some() || crate::physics_2d::joints_gizmo::active(state) || crate::state::audio::overlay::gizmos::captured(state) { return; }
         if state.code.debugger.paused.is_some() {
@@ -47,8 +52,10 @@ impl EditorInputController {
         if tree.is_some_and(|tree| crate::menu_engine::native::wheel(tree, state, self.cursor_px, scroll)) { return; }
         if tree.is_some_and(|tree| crate::urp_settings::scroll_quality(state, tree, self.cursor_px, scroll)) { return; }
         if crate::inspector_2d::sprite_browser::wheel(state, scroll) { return; }
-        if crate::color_picker::wheel::active(state) { return; }
+        if tree.is_some_and(|tree| crate::color_picker::wheel::contains_point(tree, self.cursor_px)) { return; }
         if tree.is_some_and(|tree| crate::component_search::wheel(state, app, tree, self.cursor_px, scroll) || crate::inspector_skin2d::swap::wheel(state, app, tree, self.cursor_px, scroll)) { return; }
+        if tree.is_some_and(|tree| crate::inspector_particle_2d::scroll(state, tree, self.cursor_px, scroll)) { return; }
+        if tree.is_some_and(|tree| crate::menu_engine::wheel_main_menu(tree, state, self.cursor_px, scroll)) { return; }
         if tree.is_some_and(|tree| self.wheel_sprite_preview(tree, state, scroll)) { return; }
         if tree.is_some_and(|tree| state.game_wheel(tree, self.cursor_px, delta, self.modifiers.shift_key(), app)) { return; }
         if crate::particle_preview::input::scroll(&mut state.particle_preview, tree, self.cursor_px, scroll) { return; }
@@ -60,7 +67,7 @@ impl EditorInputController {
             if crate::code_editor::wheel(state, tree, self.cursor_px, horizontal, scroll, self.modifiers.shift_key()) { return; }
             if crate::gpu_profiler_ui::scroll(state, tree, self.cursor_px, [horizontal, scroll]) { return; }
             if crate::inspector_particle_3d::scroll(state, self.cursor_px, scroll) { return; }
-            if crate::inspector_components::physics_3d::scroll(state, tree, self.cursor_px, scroll) || crate::inspector_particle_2d::scroll(state, tree, self.cursor_px, scroll) || crate::physics_2d::scroll(state, app, tree, self.cursor_px, scroll) { return; }
+            if crate::inspector_components::physics_3d::scroll(state, tree, self.cursor_px, scroll) || crate::physics_2d::scroll(state, app, tree, self.cursor_px, scroll) { return; }
             let [x, y] = self.cursor_px;
             if self.active_drag.is_none() && self.modifiers.control_key()
                 && crate::project_panel::split::zoom_wheel(tree, state, self.cursor_px, scroll) { return; }
@@ -92,15 +99,15 @@ impl EditorInputController {
                 state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
                 return;
             }
+            let insp_lines = match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+            };
             for tab_id in ["inspector#2", "inspector#3", "inspector#4"] {
-                let body_name = format!("InspectorBody_{tab_id}");
-                if crate::controls_ctx::region_at(tree, x, y, &[body_name.as_str()]).is_some()
-                    && let Some(body_id) = tree.find_by_name(&body_name)
-                    && let Some(body) = tree.get(body_id)
-                {
-                    let content_h = body.children.first().and_then(|&cid| tree.get(cid)).map_or(0.0, |c| c.computed_rect.height);
-                    let max_scroll = (content_h - body.computed_rect.height).max(0.0);
-                    let step = scroll * 3.0 * 22.0;
+                let body_name = crate::panels::inspector_scroll::body_name(tab_id);
+                if crate::controls_ctx::region_at(tree, x, y, &[body_name.as_str()]).is_some() {
+                    let max_scroll = state.inspector_pro.secondary_scroll_max(tab_id).max(0.0);
+                    let step = insp_lines * 3.0 * 22.0;
                     let tab = state.inspector_pro.secondary_mut(tab_id);
                     tab.scroll = (tab.scroll - step).clamp(0.0, max_scroll);
                     return;
