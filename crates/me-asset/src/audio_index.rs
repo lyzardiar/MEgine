@@ -31,6 +31,18 @@ impl AudioAssetIndex {
         Ok(index)
     }
 
+    /// Build an audio index from a reusable [`crate::ProjectFileSnapshot`] without re-walking disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_snapshot(snapshot: &crate::ProjectFileSnapshot) -> Result<Self, AssetError> {
+        let project = snapshot.root().canonicalize()?;
+        let mut index = Self::empty(project.clone());
+        for (relative, _) in snapshot.files() {
+            let path = project.join(relative);
+            if is_audio(&path) { index.add_file(relative.clone(), path)?; }
+        }
+        Ok(index)
+    }
+
     pub(crate) fn empty(project: PathBuf) -> Self {
         Self { project, sources: BTreeMap::new() }
     }

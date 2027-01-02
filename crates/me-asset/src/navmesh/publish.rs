@@ -1,5 +1,5 @@
 #![cfg_attr(not(feature = "ron-format"), allow(dead_code, unused_imports))]
-use super::{NavMeshAssetError, NavMeshAssetIndex, NavMeshAssetSource, Storage, NAVMESH_SUFFIX, checked_path, duplicate, reserved};
+use super::{NavMeshAssetError, NavMeshAssetIndex, NavMeshAssetSource, Storage, NAVMESH_SUFFIX, checked_path, duplicate};
 use crate::{AssetMeta, ImporterKind, file};
 use me_base::AssetGuid;
 use me_nav::{NavMeshArchiveV1, NavMeshFormatError};
@@ -10,7 +10,7 @@ fn safe_name(name: &str, fallback: &str) -> String {
         if c.is_whitespace() || c.is_control() || "<>:\"/\\|?*.".contains(c) { '_' } else { c }
     }).collect();
     if name.is_empty() { fallback.into() }
-    else if reserved(&name) { format!("_{}", name.chars().take(47).collect::<String>()) }
+    else if me_base::fs_safe::is_windows_reserved_device_name(&name) { format!("_{}", name.chars().take(47).collect::<String>()) }
     else { name }
 }
 

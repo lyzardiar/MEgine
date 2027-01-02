@@ -10,12 +10,10 @@ const MAX_FILES: usize = 131072;
 
 // Enforce the same names on case-sensitive and case-insensitive hosts.
 pub(super) fn portable(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    !name.is_empty() && !name.starts_with('.') && !name.ends_with(['.', ' '])
-        && !name.contains(['/', '\\', '<', '>', ':', '"', '|', '?', '*']) && !name.chars().any(char::is_control)
+    !name.is_empty() && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':']) && !name.chars().any(char::is_control)
         && !matches!(name.to_ascii_lowercase().as_str(), "library" | "target" | "tmp" | "meproject.ron")
-        && !matches!(stem.as_str(), "CON" | "AUX" | "NUL" | "PRN" | "CONIN$" | "CONOUT$")
-        && !["LPT", "COM"].iter().any(|prefix| stem.strip_prefix(prefix).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")))
+        && !me_base::fs_safe::is_invalid_windows_name(name)
 }
 
 pub(super) fn directory(dir: &Path) -> Outcome<()> {

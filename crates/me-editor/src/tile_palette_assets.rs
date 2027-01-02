@@ -54,8 +54,9 @@ impl Catalog {
     pub(super) fn update(&mut self, state: &EditorState) {
         if self.revision == Some(state.asset_index_revision) { return; }
         self.revision = Some(state.asset_index_revision);
-        self.tiles = TileAssetIndex::scan(&state.project_root).ok();
-        self.sprites = SpriteAssetIndex::scan(&state.project_root).ok();
+        let snapshot = me_asset::ProjectFileSnapshot::scan(&state.project_root).ok();
+        self.tiles = snapshot.as_ref().map(TileAssetIndex::from_snapshot);
+        self.sprites = snapshot.as_ref().and_then(|snapshot| SpriteAssetIndex::from_snapshot(snapshot).ok());
         self.atlases = self.sprites.as_ref().and_then(|sprites| SpriteAtlasCatalog::open(&state.project_root, sprites).ok());
         self.atlas_paths = state.asset_index.iter().filter(|entry| SpriteAtlas::is_asset_path(&entry.path))
             .filter_map(|entry| Some((AssetMeta::read(&entry.path, "", ImporterKind::SpriteAtlas).ok()?.guid, entry.path.clone()))).collect();

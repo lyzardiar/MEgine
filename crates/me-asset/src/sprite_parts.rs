@@ -1,10 +1,11 @@
 //! Shared Sprite skeleton and part library authoring records.
 
-use crate::sprite_index::{project_asset_files, regular_file};
-use crate::{AssetError, AssetMeta, ImporterKind, Skeleton2DAsset, SpriteAssetIndex, SpriteAssetSource, SpriteRigError, SpriteSkinMesh2D};
+use crate::sidecar_index::{GuidAssetIndex, GuidLookup, join_relatives};
+use crate::sprite_index::project_asset_files;
+use crate::{AssetError, ImporterKind, Skeleton2DAsset, SpriteAssetIndex, SpriteAssetSource, SpriteRigError, SpriteSkinMesh2D};
 use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -126,23 +127,35 @@ impl SpritePart2D {
 /// GUID lookup shared by authoring and packaged project readers. Path hints are diagnostic.
 #[derive(Default)]
 pub struct SpritePartsAssetIndex {
-    sources: BTreeMap<AssetGuid, Vec<SpriteAssetSource>>,
+    index: GuidAssetIndex<SpriteAssetSource>,
 }
 
 impl SpritePartsAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, AssetError> {
         let (_, files) = project_asset_files(project)?;
-        let mut index = Self::default();
-        for (relative, path) in files {
-            let importer = if SpriteSkeleton2DAsset::is_asset_path(&path) { ImporterKind::SpriteSkeleton2D }
-                else if SpriteParts2DAsset::is_asset_path(&path) { ImporterKind::SpriteParts2D }
-                else { continue };
-            if !regular_file(&AssetMeta::sidecar_path(&path)) { continue; }
-            if let Ok(meta) = AssetMeta::read(&path, &relative, importer) && !meta.guid.is_zero() {
-                index.sources.entry(meta.guid).or_default().push(SpriteAssetSource { path, relative, meta });
-            }
+        Ok(Self::from_files(&files))
+    }
+
+    /// Build a sprite parts index from a reusable [`crate::ProjectFileSnapshot`] without re-walking disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_snapshot(snapshot: &crate::ProjectFileSnapshot) -> Self {
+        Self::from_files(snapshot.files())
+    }
+
+    fn from_files(files: &[(String, std::path::PathBuf)]) -> Self {
+        Self {
+            index: GuidAssetIndex::from_files(
+                files,
+                |_, path| {
+                    if SpriteSkeleton2DAsset::is_asset_path(path) { Some(ImporterKind::SpriteSkeleton2D) }
+                    else if SpriteParts2DAsset::is_asset_path(path) { Some(ImporterKind::SpriteParts2D) }
+                    else { None }
+                },
+                |meta| !meta.guid.is_zero(),
+                |path, relative, meta| SpriteAssetSource { path: path.to_owned(), relative: relative.to_owned(), meta },
+                "shared Sprite",
+            ),
         }
-        Ok(index)
     }
 
     #[cfg(feature = "ron-format")]
@@ -162,11 +175,11 @@ impl SpritePartsAssetIndex {
     }
 
     fn resolve(&self, guid: AssetGuid, hint: &str, importer: ImporterKind) -> Result<&SpriteAssetSource, AssetError> {
-        match self.sources.get(&guid).map(Vec::as_slice) {
-            Some([source]) if source.meta.importer == importer => Ok(source),
-            Some([source]) => Err(invalid(format!("{}: expected {importer:?}, found {:?}", source.relative, source.meta.importer))),
-            Some(sources) => Err(invalid(format!("duplicate shared Sprite asset GUID {guid}: {}", sources.iter().map(|source| source.relative.as_str()).collect::<Vec<_>>().join(", ")))),
-            None => Err(invalid(format!("missing {importer:?} GUID {guid} (path hint {hint:?})"))),
+        match self.index.lookup(guid) {
+            GuidLookup::Unique(entry) if entry.meta.meta.importer == importer => Ok(&entry.meta),
+            GuidLookup::Unique(entry) => Err(invalid(format!("{}: expected {importer:?}, found {:?}", entry.relative, entry.meta.meta.importer))),
+            GuidLookup::Duplicate(sources) => Err(invalid(format!("duplicate shared Sprite asset GUID {guid}: {}", join_relatives(sources)))),
+            GuidLookup::Missing => Err(invalid(format!("missing {importer:?} GUID {guid} (path hint {hint:?})"))),
         }
     }
 }

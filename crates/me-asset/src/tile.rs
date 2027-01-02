@@ -274,10 +274,24 @@ pub struct TileAssetIndex {
 
 impl TileAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, AssetError> {
+        let files = asset_files(project)?;
+        Ok(Self::from_asset_files(project, &files))
+    }
+
+    /// Build a tile index from a reusable [`crate::ProjectFileSnapshot`] without re-walking disk.
+    ///
+    /// Matches [`Self::scan`] by indexing only entries under `assets/` even when `snapshot.is_flat()`
+    /// is `true` (flat snapshots without an `assets/` directory yield an empty index).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_snapshot(snapshot: &crate::ProjectFileSnapshot) -> Self {
+        Self::from_asset_files(snapshot.root(), snapshot.files())
+    }
+
+    fn from_asset_files(project: &Path, files: &[(String, PathBuf)]) -> Self {
         let mut index = Self { project: project.to_path_buf(), entries: BTreeMap::new(), by_guid: BTreeMap::new() };
         let mut candidates = BTreeMap::new();
-        let files = asset_files(project)?;
-        for (relative, _) in &files {
+        for (relative, _) in files {
+            if !relative.starts_with("assets/") { continue; }
             let asset = relative.strip_suffix(".meta").unwrap_or(relative);
             if let Some(importer) = tile_importer(asset) { candidates.insert(asset.to_owned(), importer); }
         }
@@ -293,8 +307,9 @@ impl TileAssetIndex {
         }
         if !strict_guids.is_empty() {
             for (relative, path) in files {
+                if !relative.starts_with("assets/") { continue; }
                 let Some(relative) = relative.strip_suffix(".meta").filter(|asset| !index.entries.contains_key(*asset)) else { continue; };
-                if let Some(guid) = read_sidecar_guid(&path).filter(|guid| strict_guids.contains(guid)) {
+                if let Some(guid) = read_sidecar_guid(path).filter(|guid| strict_guids.contains(guid)) {
                     index.by_guid.entry(guid).or_default().push(relative.to_owned());
                 }
             }
@@ -302,7 +317,7 @@ impl TileAssetIndex {
                 if let Some(paths) = index.by_guid.get_mut(&guid) { paths.sort_unstable(); }
             }
         }
-        Ok(index)
+        index
     }
 
     pub fn refresh(&mut self) -> Result<(), AssetError> {

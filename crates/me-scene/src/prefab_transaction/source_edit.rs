@@ -31,7 +31,7 @@ impl SourceRevision {
         Ok(())
     }
 
-    fn replace(&self, next: &Self, recheck: impl FnOnce() -> io::Result<()>) -> Result<(), PrefabApplyError> {
+    fn replace(&self, next: &Self, recheck: impl FnMut() -> io::Result<()>) -> Result<(), PrefabApplyError> {
         self.location.replace_for_apply_checked(&self.bytes, &next.bytes.0, recheck).map_err(|source| {
             if source.kind() == io::ErrorKind::AlreadyExists { PrefabApplyError::Changed }
             else { file_error(&self.location, source) }

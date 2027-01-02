@@ -186,15 +186,7 @@ impl AssetTableIndex {
     }
 
     pub fn scan(project: &Path) -> Result<Self, AssetError> {
-        let mut sources = Vec::new();
-        for (relative, path) in Self::paths(project)? {
-            match Self::read(&relative, &path) {
-                Ok(source) => sources.push(source),
-                Err(error) => tracing::warn!(asset = %relative, %error, "Asset table import failed"),
-            }
-        }
-        sources.sort_by(|left, right| left.path.cmp(&right.path));
-        Ok(Self { sources })
+        Ok(Self { sources: crate::sidecar_index::scan_table_sources(Self::paths(project)?, Self::read, |s| s.path.as_str(), "Asset table") })
     }
 
     pub fn read(relative: &str, path: &Path) -> Result<AssetTableSource, AssetError> {
@@ -205,31 +197,14 @@ impl AssetTableIndex {
         #[cfg(feature = "ron-format")]
         let table = AssetTableAsset::load(path)?;
         #[cfg(not(feature = "ron-format"))]
-        let table: AssetTableAsset = {
-            let _ = path;
-            return Err(AssetError::InvalidMeta("RON format support is disabled".into()));
-        };
-        Ok(AssetTableSource {
-            guid: meta.guid,
-            path: relative.into(),
-            table,
-        })
+        let table: AssetTableAsset = { let _ = path; return Err(AssetError::InvalidMeta("RON format support is disabled".into())); };
+        Ok(AssetTableSource { guid: meta.guid, path: relative.into(), table })
     }
 
-    pub fn sources(&self) -> &[AssetTableSource] {
-        &self.sources
-    }
+    pub fn sources(&self) -> &[AssetTableSource] { &self.sources }
 
     pub fn resolve(&self, reference: &AssetTableRef) -> Option<&AssetTableSource> {
-        if let Some(guid) = reference.guid.filter(|guid| !guid.is_zero()) {
-            let mut matches = self.sources.iter().filter(|source| source.guid == guid);
-            let first = matches.next();
-            if first.is_some() {
-                return first.filter(|_| matches.next().is_none());
-            }
-        }
-        let target = reference.path.replace('\\', "/");
-        self.sources.iter().find(|source| source.path == target)
+        crate::sidecar_index::resolve_table_source(&self.sources, reference.guid, &reference.path, |s| s.guid, |s| s.path.as_str())
     }
 }
 

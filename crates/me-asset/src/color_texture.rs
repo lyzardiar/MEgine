@@ -3,7 +3,7 @@ use crate::{AssetMeta, CookCache, CookKey, CookedTexture, ImporterKind, SpriteFi
 use crate::sprite_index::{normalize_asset_path, project_asset_files, regular_file};
 use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, HashSet}, path::{Path, PathBuf}};
 
 pub const PACKAGED_DIRECTORY: &str = "Library/RawImage";
 pub const PACKAGE_INDEX: &str = "Library/RawImage/index.ron";
@@ -32,15 +32,27 @@ pub struct ColorTextureIndex {
 impl ColorTextureIndex {
     pub fn scan(project: &Path) -> Result<Self, String> {
         let (flat, files) = project_asset_files(project).map_err(|e| e.to_string())?;
+        Self::from_files(flat, &files)
+    }
+
+    /// Build a color texture index from a reusable [`crate::ProjectFileSnapshot`] without re-walking disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_snapshot(snapshot: &crate::ProjectFileSnapshot) -> Result<Self, String> {
+        Self::from_files(snapshot.is_flat(), snapshot.files())
+    }
+
+    fn from_files(flat: bool, files: &[(String, PathBuf)]) -> Result<Self, String> {
+        let sidecars: HashSet<&str> = files.iter().filter_map(|(rel, _)| rel.strip_suffix(".meta")).collect();
         let mut by_path = BTreeMap::new();
         for (relative, path) in files {
-            let sidecar = AssetMeta::sidecar_path(&path);
+            if relative.ends_with(".meta") || !sidecars.contains(relative.as_str()) { continue; }
+            let sidecar = AssetMeta::sidecar_path(path);
             if !regular_file(&sidecar) { continue; }
-            let is_image = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "tga" | "bmp"));
+            let is_image = is_color_texture_image(path);
             let source = std::fs::read(sidecar).map_err(|e| e.to_string())
                 .and_then(|bytes| AssetMeta::parse_bytes(&bytes).map_err(|e| e.to_string()))
-                .map(|meta| ColorTextureSource { path, relative: relative.clone(), meta, is_image });
-            by_path.insert(relative, source);
+                .map(|meta| ColorTextureSource { path: path.clone(), relative: relative.clone(), meta, is_image });
+            by_path.insert(relative.clone(), source);
         }
         Ok(Self { flat, by_path })
     }
@@ -73,6 +85,12 @@ pub fn normalized_reference(flat: bool, path: &str) -> Result<String, String> {
     if !flat { return normalize_asset_path(path).map_err(|e| e.to_string()); }
     let path = path.replace('\\', "/");
     me_project::relative_path(Path::new(&path)).map(|path| path.to_string_lossy().replace('\\', "/")).map_err(|e| e.to_string())
+}
+
+fn is_color_texture_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "tga" | "bmp"))
 }
 
 impl ColorTextureSource {

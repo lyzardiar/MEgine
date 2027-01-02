@@ -4,7 +4,7 @@ use crate::{AssetMeta, ImporterKind, SpriteFilterMode, meta::ASSET_META_SCHEMA_V
 use me_base::AssetGuid;
 use me_platform::Vfs;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io, path::{Path, PathBuf}, sync::Arc};
+use std::{collections::BTreeMap, io, path::{Path, PathBuf}, sync::Arc};
 
 #[path = "render_texture/io.rs"]
 mod metadata_io;
@@ -169,20 +169,11 @@ impl RenderTextureAssetIndex {
     pub(crate) fn scan_except(project: &Path, skip: Option<&Path>, cancelled: &impl Fn() -> bool) -> io::Result<Self> {
         let root = project.canonicalize()?;
         let mut index = Self { root: Some(root.clone()), ..Self::default() };
-        let mut pending = vec![root.clone()];
-        while let Some(directory) = pending.pop() {
-            if cancelled() { return Err(io::ErrorKind::Interrupted.into()); }
-            if skip == Some(directory.as_path()) { continue; }
-            let relative = directory.strip_prefix(&root).expect("directory in project");
-            if !relative.as_os_str().is_empty() && check_native_path(&root, relative).is_err() { continue; }
-            for entry in fs::read_dir(directory)? {
-                if cancelled() { return Err(io::ErrorKind::Interrupted.into()); }
-                let entry = entry?;
-                let path = entry.path();
-                if entry.file_type()?.is_dir() && me_project::asset_entry_visible(&entry) { pending.push(path); }
-                else { index.observe(&path); }
-            }
-        }
+        let options = crate::tree_walk::WalkOptions {
+            skip_dir: skip, check_visibility: true, strict_assets_root: false, cancelled,
+            ..crate::tree_walk::WalkOptions::for_scope(crate::tree_walk::WalkScope::ProjectRoot)
+        };
+        crate::tree_walk::walk_asset_tree(&root, &options, |_, path| { index.observe(path); Ok(()) })?;
         Ok(index)
     }
 

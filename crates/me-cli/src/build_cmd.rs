@@ -187,16 +187,19 @@ pub(crate) fn build_native_project(project_dir: &Path, out_dir: &Path, mixer: Au
         me_asset::window_icon::from_project(project_dir, guid).and_then(|pixels| me_asset::window_icon::packaged_png(&pixels))
             .map_err(|error| BuildError::ScenePreflight(me_project::ProjectError::at("InvalidWindowIcon", Path::new(PLAYER_SETTINGS_PATH), error)))
     }).transpose()?;
+    let mut project_snapshot = None;
     if player_settings.splash.enabled && let Some(guid) = player_settings.splash.logo_guid {
-        windows_package::validate_splash_logo(project_dir, guid)
+        windows_package::validate_splash_logo_with(project_dir, guid, &mut project_snapshot)
             .map_err(|error| BuildError::ScenePreflight(me_project::ProjectError::at("InvalidSplashLogo", Path::new(PLAYER_SETTINGS_PATH), error)))?;
     }
     // The Editor already compiled before freezing its input snapshot. A normal CLI build owns this step itself.
     let creator_scripts = if crate::editor_scenes::root(project_dir) == project_dir {
-        me_project::creator_scripts::compile_if_enabled(project_dir)
-    } else { me_project::creator_scripts::enabled(project_dir) }.map_err(BuildError::ScenePreflight)?;
+        let compiled = me_project::creator_scripts::compile_if_enabled(project_dir).map_err(BuildError::ScenePreflight)?;
+        if compiled { project_snapshot = None; }
+        compiled
+    } else { me_project::creator_scripts::enabled(project_dir).map_err(BuildError::ScenePreflight)? };
     let scenes = PackageScenes::read(project_dir, true)?;
-    let mut native_assets = NativeAssets::collect(project_dir, &scenes.inputs, scenes.runtime_records()).map_err(BuildError::ScenePreflight)?;
+    let mut native_assets = NativeAssets::collect_with(project_dir, &scenes.inputs, scenes.runtime_records(), &mut project_snapshot).map_err(BuildError::ScenePreflight)?;
     native_assets.add_scene_probes(&scenes.inputs, scenes.iter().map(|(path, _)| path)).map_err(BuildError::ScenePreflight)?;
     if scenes.template == Some(me_project::ProjectTemplate::CavernLantern) {
         native_assets.add_sample_notice(project_dir)?;

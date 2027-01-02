@@ -1,5 +1,5 @@
 use crate::font_pack::regular_source;
-use me_asset::{AssetMeta, BehaviorTreeAssetIndex, ModelAssetIndex, is_behavior_tree_path};
+use me_asset::{AssetMeta, BehaviorTreeAssetIndex, ModelAssetIndex, ProjectFileSnapshot, is_behavior_tree_path};
 use me_project::{PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings, ProjectError, open_plain_file};
 use me_render::reflection_probe::{reflection_probe_paths, validate_reflection_probe};
 use me_scene::SceneAsset;
@@ -98,16 +98,11 @@ pub(crate) fn valid_program_name(name: &str) -> bool {
 }
 
 fn valid_component(name: &str) -> bool {
-    let device = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
     !name.is_empty()
         && !name.starts_with('.')
-        && !name.ends_with(['.', ' '])
         && name.encode_utf16().count() <= 255
-        && !name.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
-        && !matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        && !["COM", "LPT"].iter().any(|prefix| {
-            device.strip_prefix(prefix).is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
-        })
+        && !name.chars().any(|c| c.is_control() || matches!(c, ':' | '/' | '\\'))
+        && !me_base::fs_safe::is_invalid_windows_name(name)
 }
 
 fn has_extension(name: &str, ext: &str) -> bool {
@@ -156,7 +151,18 @@ impl NativeAssets {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn collect<'a>(project: &Path, inputs: &Path, scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>) -> Result<Self, ProjectError> {
+        let mut snapshot = None;
+        Self::collect_with(project, inputs, scenes, &mut snapshot)
+    }
+
+    pub(super) fn collect_with<'a>(
+        project: &Path,
+        inputs: &Path,
+        scenes: impl IntoIterator<Item = (&'a Path, &'a SceneAsset)>,
+        snapshot: &mut Option<Result<ProjectFileSnapshot, String>>,
+    ) -> Result<Self, ProjectError> {
         let mut assets = Self::default();
         let mut index = None;
         let mut bt_index = None;
@@ -179,10 +185,8 @@ impl NativeAssets {
                             checked_asset_path(hint).map_err(&context)?;
                         }
                         let relative = if let Some(guid) = guid {
-                            let bt_index = bt_index
-                                .get_or_insert_with(|| BehaviorTreeAssetIndex::scan(project))
-                                .as_ref()
-                                .map_err(|e| context(e.clone()))?;
+                            let snap = ensure_snapshot(snapshot, project).map_err(&context)?;
+                            let bt_index = bt_index.get_or_insert_with(|| BehaviorTreeAssetIndex::from_snapshot(snap));
                             let resolved = bt_index.resolve(guid).map_err(&context)?;
                             let rel = resolved
                                 .strip_prefix(&canon_project)
@@ -219,8 +223,9 @@ impl NativeAssets {
                     if !hint.is_empty() {
                         checked_asset_path(hint).map_err(&context)?;
                     }
+                    let snap = ensure_snapshot(snapshot, project).map_err(&context)?;
                     let index =
-                        index.get_or_insert_with(|| ModelAssetIndex::scan(project).map_err(|e| e.to_string())).as_ref().map_err(|e| context(e.clone()))?;
+                        index.get_or_insert_with(|| ModelAssetIndex::from_snapshot(snap).map_err(|e| e.to_string())).as_ref().map_err(|e| context(e.clone()))?;
                     let model = index.resolve(guid, hint).map_err(&context)?;
                     if !models.insert(model.relative.clone()) {
                         continue;
@@ -328,8 +333,23 @@ pub(crate) fn valid_native_payload_path(path: &str) -> bool {
         || checked_asset_path(path).is_ok_and(|relative| slash(&relative) == path)
 }
 
-pub(crate) fn validate_splash_logo(project_dir: &Path, guid: me_base::AssetGuid) -> Result<(), String> {
-    let index = me_asset::color_texture::ColorTextureIndex::scan(project_dir)?;
+fn ensure_snapshot<'a>(
+    snapshot: &'a mut Option<Result<ProjectFileSnapshot, String>>,
+    project: &Path,
+) -> Result<&'a ProjectFileSnapshot, String> {
+    snapshot
+        .get_or_insert_with(|| ProjectFileSnapshot::scan(project).map_err(|e| e.to_string()))
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+pub(super) fn validate_splash_logo_with(
+    project_dir: &Path,
+    guid: me_base::AssetGuid,
+    snapshot: &mut Option<Result<ProjectFileSnapshot, String>>,
+) -> Result<(), String> {
+    let snap = ensure_snapshot(snapshot, project_dir)?;
+    let index = me_asset::color_texture::ColorTextureIndex::from_snapshot(snap)?;
     index.resolve(Some(guid), "").map(|_| ())
 }
 

@@ -59,16 +59,25 @@ impl ScriptExecutionOrder {
 impl ScriptAssetIndex {
     pub fn scan(project_root: &Path) -> Result<Self, AssetError> {
         let root = project_root.canonicalize()?;
+        Ok(Self::from_files(root.clone(), &Self::source_files(&root)?))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_snapshot(snapshot: &crate::ProjectFileSnapshot) -> Result<Self, AssetError> {
+        Ok(Self::from_files(snapshot.root().canonicalize()?, snapshot.files()))
+    }
+
+    fn from_files(root: PathBuf, files: &[(String, PathBuf)]) -> Self {
         let mut paths = BTreeMap::<_, Vec<_>>::new();
-        for (relative, path) in Self::source_files(&root)? {
-            if !regular_file(&AssetMeta::sidecar_path(&path)) { continue; }
-            match AssetMeta::read(&path, &relative, ImporterKind::Script) {
-                Ok(meta) if !meta.guid.is_zero() => paths.entry(meta.guid).or_default().push(relative),
+        for (relative, path) in files {
+            if !is_script_asset(path) || !regular_file(&AssetMeta::sidecar_path(path)) { continue; }
+            match AssetMeta::read(path, relative, ImporterKind::Script) {
+                Ok(meta) if !meta.guid.is_zero() => paths.entry(meta.guid).or_default().push(relative.clone()),
                 Ok(_) => {}
                 Err(error) => tracing::debug!(%relative, %error, "Invalid script sidecar"),
             }
         }
-        Ok(Self { root, paths })
+        Self { root, paths }
     }
 
     /// Runnable sources in the project asset mount, including path-only dependencies.

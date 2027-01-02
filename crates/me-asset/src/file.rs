@@ -1,18 +1,26 @@
 use crate::AssetError;
 use std::io::Write;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn unique_name() -> String {
-    static SERIAL: AtomicU64 = AtomicU64::new(0);
-    let nanos = me_base::time::SystemTime::now().duration_since(me_base::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    #[cfg(not(target_arch = "wasm32"))]
-    let pid = std::process::id();
-    #[cfg(target_arch = "wasm32")]
-    let pid = 0;
-    format!("{pid}-{nanos:x}-{}", SERIAL.fetch_add(1, Ordering::Relaxed))
+    me_base::fs_safe::unique_token()
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn unique_name() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let nanos = me_base::time::SystemTime::now().duration_since(me_base::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    format!("0-{nanos:x}-{}", SERIAL.fetch_add(1, Ordering::Relaxed))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), AssetError> {
+    Ok(me_base::fs_safe::atomic_write(path, bytes)?)
+}
+
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), AssetError> {
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
@@ -20,7 +28,22 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), AssetError> 
     Ok(atomic_replace(path, bytes, || Ok(()))?)
 }
 
-pub(crate) fn atomic_replace(path: &Path, bytes: &[u8], recheck: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn atomic_replace(path: &Path, bytes: &[u8], mut recheck: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    let opts = me_base::fs_safe::AtomicWriteOptions {
+        create_parent: false,
+        sync: true,
+        reject_symlink_target: false,
+    };
+    me_base::fs_safe::atomic_write_with(path, bytes, opts, || {
+        recheck()?;
+        Ok(true)
+    })?;
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn atomic_replace(path: &Path, bytes: &[u8], mut recheck: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temp = path.with_file_name(format!(".{name}.{}.tmp", unique_name()));
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
@@ -31,14 +54,13 @@ pub(crate) fn atomic_replace(path: &Path, bytes: &[u8], recheck: impl FnOnce() -
     published
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
+    me_base::fs_safe::is_reparse_or_symlink(metadata)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 

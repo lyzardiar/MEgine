@@ -580,16 +580,10 @@ fn resolve_external_buffer_uri(base: &Path, uri: &str) -> Result<std::path::Path
         #[cfg(not(windows))]
         let normalized_str = decoded.as_ref().to_owned();
         let candidate = Path::new(&normalized_str);
-        let stripped_canon: Option<std::borrow::Cow<'_, str>> = canon_base.to_str().and_then(|s| {
-            if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
-                Some(std::borrow::Cow::Owned(format!(r"\\{unc}")))
-            } else {
-                s.strip_prefix(r"\\?\").map(std::borrow::Cow::Borrowed)
-            }
-        });
+        let stripped_canon = me_base::fs_safe::strip_verbatim_prefix(&canon_base);
         if let Ok(rel) = candidate.strip_prefix(&canon_base) {
             rel.to_path_buf()
-        } else if let Some(rel) = stripped_canon.as_deref().and_then(|b| candidate.strip_prefix(b).ok()) {
+        } else if let Ok(rel) = candidate.strip_prefix(&stripped_canon) {
             rel.to_path_buf()
         } else if let Ok(rel) = candidate.strip_prefix(base_dir) {
             rel.to_path_buf()

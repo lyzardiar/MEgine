@@ -52,6 +52,12 @@ impl SpriteAssetIndex {
         Self::scan_with_authoring_checks(project, false)
     }
 
+    /// Build a sprite index from a reusable [`crate::ProjectFileSnapshot`] without re-walking disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_snapshot(snapshot: &crate::ProjectFileSnapshot) -> Result<Self, AssetError> {
+        Self::from_files(snapshot.root(), snapshot.is_flat(), snapshot.files(), false)
+    }
+
     /// Read-only scan for explicit saves. Includes cross-importer and orphan sidecar identities.
     pub fn scan_for_authoring(project: &Path) -> Result<Self, AssetError> {
         Self::scan_with_authoring_checks(project, true)
@@ -59,11 +65,15 @@ impl SpriteAssetIndex {
 
     fn scan_with_authoring_checks(project: &Path, authoring: bool) -> Result<Self, AssetError> {
         let (flat, files) = project_asset_files(project)?;
+        Self::from_files(project, flat, &files, authoring)
+    }
+
+    fn from_files(project: &Path, flat: bool, files: &[(String, PathBuf)], authoring: bool) -> Result<Self, AssetError> {
         let mut index = Self { flat, ..Self::default() };
         if authoring {
             let mut seen = BTreeSet::new();
             let mut duplicate_guids = BTreeSet::new();
-            for (relative, path) in &files {
+            for (relative, path) in files {
                 if !relative.ends_with(".meta") { continue };
                 let bytes = std::fs::read(path)?;
                 if let Ok(meta) = AssetMeta::parse_bytes(&bytes)
@@ -75,18 +85,18 @@ impl SpriteAssetIndex {
             index.authoring = Some(AuthoringSpriteChecks { project: project.canonicalize()?, duplicate_guids });
         }
         for (relative, path) in files {
-            if !is_image(&path) || !regular_file(&AssetMeta::sidecar_path(&path)) { continue; }
-            let meta = if authoring { read_authoring_sprite_meta(&path, &relative) } else { AssetMeta::read(&path, &relative, ImporterKind::Sprite) };
+            if !is_image(path) || !regular_file(&AssetMeta::sidecar_path(path)) { continue; }
+            let meta = if authoring { read_authoring_sprite_meta(path, relative) } else { AssetMeta::read(path, relative, ImporterKind::Sprite) };
             match meta {
                 Ok(meta) if meta.importer == ImporterKind::Sprite => {
                     index.by_guid.entry(meta.guid).or_default().push(relative.clone());
-                    index.sources.insert(relative.clone(), SpriteAssetSource { path, relative, meta });
+                    index.sources.insert(relative.clone(), SpriteAssetSource { path: path.clone(), relative: relative.clone(), meta });
                 }
                 Ok(meta) => {
                     index.other_by_guid.entry(meta.guid).or_default().push(relative.clone());
-                    index.other_importers.insert(relative, (meta.guid, meta.importer));
+                    index.other_importers.insert(relative.clone(), (meta.guid, meta.importer));
                 }
-                Err(error) => { index.invalid_sidecars.insert(relative, error.to_string()); }
+                Err(error) => { index.invalid_sidecars.insert(relative.clone(), error.to_string()); }
             }
         }
         Ok(index)
@@ -234,52 +244,16 @@ pub(crate) fn project_asset_files(project: &Path) -> Result<(bool, Vec<(String, 
 }
 
 pub(crate) fn files_for_layout(project: &Path, flat: bool) -> Result<Vec<(String, PathBuf)>, AssetError> {
-    if !flat { return asset_files(project); }
-    let mut files = Vec::new();
-    collect(project, "", &mut files)?;
-    files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    Ok(files)
+    crate::tree_walk::collect_layout_files(project, flat)
 }
 
 pub(crate) fn asset_files(project: &Path) -> Result<Vec<(String, PathBuf)>, AssetError> {
-    let root = project.join("assets");
-    let metadata = match std::fs::symlink_metadata(&root) {
-        Ok(metadata) => metadata,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(err) => return Err(err.into()),
-    };
-    if !metadata.is_dir() || crate::file::is_link(&metadata) {
-        return Err(AssetError::InvalidSprite("project assets root must be a regular directory".into()));
-    }
-    let mut files = Vec::new();
-    collect(&root, "assets", &mut files)?;
-    files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    Ok(files)
+    crate::tree_walk::collect_layout_files(project, false)
 }
 
+#[cfg(test)]
 pub(crate) fn collect(dir: &Path, relative: &str, out: &mut Vec<(String, PathBuf)>) -> Result<(), AssetError> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else { continue };
-        if relative.is_empty() && !me_project::asset_entry_visible(&entry) { continue; }
-        let path = entry.path();
-        let relative = if relative.is_empty() { name.to_owned() } else { format!("{relative}/{name}") };
-        let metadata = entry.metadata()?;
-        if crate::file::is_link(&metadata) { continue; }
-        if metadata.is_dir() {
-            // Windows returns the directory enumeration snapshot. Recheck before descending.
-            #[cfg(windows)]
-            {
-                let current = std::fs::symlink_metadata(&path)?;
-                if !current.is_dir() || crate::file::is_link(&current) { continue; }
-            }
-            collect(&path, &relative, out)?;
-        } else if metadata.is_file() {
-            out.push((relative, path));
-        }
-    }
-    Ok(())
+    crate::tree_walk::collect_dir_files(dir, relative, out)
 }
 
 pub(crate) fn checked_folder(project: &Path, name: &str) -> Result<String, AssetError> {

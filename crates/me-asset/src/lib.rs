@@ -53,12 +53,16 @@ pub use prefab_index::{PrefabAssetIndex, PrefabAssetLocation, PrefabAssetMatch, 
 mod rule_tile;
 mod rule_tile_variant;
 mod script_index;
+mod sidecar_index;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub mod server;
 mod source_image;
 pub use source_image::{decode_source_image, source_image_dimensions};
 pub mod sprite_atlas;
 mod sprite_index;
+mod tree_walk;
+#[cfg(not(target_arch = "wasm32"))]
+pub use tree_walk::ProjectFileSnapshot;
 #[cfg(feature = "ron-format")]
 pub mod color_texture;
 #[cfg(all(feature = "ron-format", feature = "image-png", any(target_os = "windows", target_os = "macos", target_os = "linux")))]

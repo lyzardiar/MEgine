@@ -59,11 +59,19 @@ fn refresh_index(world: &mut World, root: &Path) {
 
 fn refresh_index_inner(world: &mut World, root: &Path, skip_empty_sources: bool) {
     if let Some(mut runtime) = world.get_non_send_mut::<Runtime>() {
-        let entries = scan(root);
+        let snapshot = me_asset::ProjectFileSnapshot::scan(root).ok();
+        let entries: Vec<(PathBuf, AssetGuid)> = match &snapshot {
+            Some(snapshot) => snapshot.files().iter()
+                .filter(|(_, path)| super::super::is_audio(path))
+                .filter_map(|(_, path)| Some((path.clone(), sidecar(root, path).ok()?.guid)))
+                .collect(),
+            None => scan_audio_best_effort(root),
+        };
         let sources = if skip_empty_sources && entries.is_empty() {
             None
         } else {
-            AudioAssetIndex::scan(root).ok()
+            snapshot.as_ref().and_then(|snapshot| AudioAssetIndex::from_snapshot(snapshot).ok())
+                .or_else(|| AudioAssetIndex::scan(root).ok())
         };
         runtime.assets.catalog = Rc::new(Catalog::new(root, entries));
         runtime.assets.sources = sources;
@@ -72,23 +80,23 @@ fn refresh_index_inner(world: &mut World, root: &Path, skip_empty_sources: bool)
     }
 }
 
-fn scan(root: &Path) -> Vec<(PathBuf, AssetGuid)> {
+fn scan_audio_best_effort(root: &Path) -> Vec<(PathBuf, AssetGuid)> {
     let mount = me_project::asset_mount(root);
-    let mut entries = Vec::new();
-    let mut dirs = vec![mount];
-    while let Some(dir) = dirs.pop() {
-        let Ok(children) = fs::read_dir(dir) else { continue; };
-        for entry in children.flatten().filter(me_project::asset_entry_visible) {
-            let Ok(kind) = entry.file_type() else { continue; };
+    let mut stack = vec![mount];
+    let mut out = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = std::fs::read_dir(dir) else { continue };
+        for entry in read.flatten() {
+            if !me_project::asset_entry_visible(&entry) { continue; }
+            let Ok(kind) = entry.file_type() else { continue };
             let path = entry.path();
-            if kind.is_dir() { dirs.push(path); }
-            else if kind.is_file() && super::super::is_audio(&path)
-                && let Ok(meta) = sidecar(root, &path) {
-                entries.push((path, meta.guid));
+            if kind.is_dir() { stack.push(path); }
+            else if kind.is_file() && super::super::is_audio(&path) && let Ok(meta) = sidecar(root, &path) {
+                out.push((path, meta.guid));
             }
         }
     }
-    entries
+    out
 }
 
 pub(crate) fn index_ready(app: &App, root: &Path) -> Option<bool> {

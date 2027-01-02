@@ -1,10 +1,11 @@
 //! GUID resolution and authoring file IO. Indexing reads identities only.
 
 use super::{SpriteRig2DAsset, SpriteRigError, invalid};
+use crate::sidecar_index::{GuidAssetIndex, GuidLookup, join_relatives};
 use crate::sprite_index::{project_asset_files, regular_file};
 use crate::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
@@ -17,36 +18,35 @@ pub struct SpriteRigAssetSource {
 
 #[derive(Default)]
 pub struct SpriteRigAssetIndex {
-    sources: BTreeMap<AssetGuid, Vec<SpriteRigAssetSource>>,
+    index: GuidAssetIndex<SpriteRigAssetSource>,
 }
 
 impl SpriteRigAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, SpriteRigError> {
         let (_, files) = project_asset_files(project).map_err(|error| file_error(project, error))?;
-        let mut index = Self::default();
-        for (relative, path) in files {
-            if !SpriteRig2DAsset::is_asset_path(&path) || !regular_file(&AssetMeta::sidecar_path(&path)) { continue; }
-            if let Ok(meta) = AssetMeta::read(&path, &relative, ImporterKind::SpriteRig2D)
-                && !meta.guid.is_zero()
-            {
-                index.sources.entry(meta.guid).or_default().push(SpriteRigAssetSource { path, relative, meta });
-            }
-        }
-        Ok(index)
+        Ok(Self {
+            index: GuidAssetIndex::from_files(
+                &files,
+                |_, path| SpriteRig2DAsset::is_asset_path(path).then_some(ImporterKind::SpriteRig2D),
+                |meta| !meta.guid.is_zero(),
+                |path, relative, meta| SpriteRigAssetSource { path: path.to_owned(), relative: relative.to_owned(), meta },
+                "SpriteRig2D",
+            ),
+        })
     }
 
     /// Resolve a unique sidecar GUID. The caller's path hint is used only in diagnostics.
     pub fn resolve(&self, guid: AssetGuid, hint: &str) -> Result<&SpriteRigAssetSource, SpriteRigError> {
-        match self.sources.get(&guid).map(Vec::as_slice) {
-            Some([source]) => {
-                let meta = read_identity(&source.path, &source.relative, Some(guid), hint)?;
+        match self.index.lookup(guid) {
+            GuidLookup::Unique(entry) => {
+                let meta = read_identity(&entry.path, &entry.relative, Some(guid), hint)?;
                 if meta.guid != guid {
                     return Err(missing(Some(guid), hint));
                 }
-                Ok(source)
+                Ok(&entry.meta)
             }
-            Some(sources) => Err(invalid(None, None, format!("duplicate rig GUID {guid}: {}", sources.iter().map(|source| source.relative.as_str()).collect::<Vec<_>>().join(", ")))),
-            None => Err(missing(Some(guid), hint)),
+            GuidLookup::Duplicate(sources) => Err(invalid(None, None, format!("duplicate rig GUID {guid}: {}", join_relatives(sources)))),
+            GuidLookup::Missing => Err(missing(Some(guid), hint)),
         }
     }
 

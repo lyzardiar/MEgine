@@ -1,93 +1,41 @@
 //! GUID lookup for `.mtimeline.ron` timeline assets with identity-bearing sidecars.
 
-use crate::sprite_index::{project_asset_files, regular_file};
-use crate::{AssetMeta, ImporterKind};
+use crate::ImporterKind;
+use crate::sidecar_index::GuidAssetIndex;
+use crate::sprite_index::project_asset_files;
 use me_base::AssetGuid;
-use me_platform::vfs::{Vfs, normalize_virtual_path};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use me_platform::vfs::Vfs;
+use std::path::Path;
 
 pub struct TimelineAssetIndex {
-    sources: BTreeMap<AssetGuid, Vec<TimelineSource>>,
-}
-
-struct TimelineSource {
-    path: PathBuf,
-    relative: String,
-    importer: ImporterKind,
+    index: GuidAssetIndex<ImporterKind>,
 }
 
 impl TimelineAssetIndex {
     pub fn scan(project_root: &Path) -> Result<Self, String> {
-        let (_, files) = project_asset_files(project_root).map_err(|error| error.to_string())?;
-        let mut sources = BTreeMap::<_, Vec<_>>::new();
-        for (relative, path) in files {
-            if !is_timeline_path(&relative) || !regular_file(&AssetMeta::sidecar_path(&path)) {
-                continue;
-            }
-            match AssetMeta::read(&path, &relative, ImporterKind::Timeline) {
-                Ok(meta) => sources.entry(meta.guid).or_default().push(TimelineSource {
-                    path,
-                    relative,
-                    importer: meta.importer,
-                }),
-                Err(error) => tracing::debug!(%relative, %error, "Invalid timeline sidecar"),
-            }
-        }
-        Ok(Self { sources })
+        let (_, files) = project_asset_files(project_root).map_err(|e| e.to_string())?;
+        Ok(Self::from_files(&files))
     }
 
-    /// Index the mounted timeline list without filesystem access or sidecar creation.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_snapshot(snapshot: &crate::ProjectFileSnapshot) -> Self {
+        Self::from_files(snapshot.files())
+    }
+
+    fn from_files(files: &[(String, std::path::PathBuf)]) -> Self {
+        Self { index: GuidAssetIndex::from_files(files, |r, _| is_timeline_path(r).then_some(ImporterKind::Timeline), |_| true, |_, _, m| m.importer, "timeline") }
+    }
+
     pub fn from_vfs(vfs: &Vfs, mounted_paths: &[String]) -> Result<Self, String> {
-        let mut paths = BTreeSet::new();
-        for path in mounted_paths.iter().filter(|path| is_timeline_path(path)) {
-            paths.insert(normalize_virtual_path(path).map_err(|error| error.to_string())?);
-        }
-        let mut sources = BTreeMap::<_, Vec<_>>::new();
-        for relative in paths {
-            let sidecar = format!("{relative}.meta");
-            let meta = vfs
-                .read_shared_bytes(&sidecar)
-                .map_err(|error| error.to_string())
-                .and_then(|bytes| {
-                    AssetMeta::parse_bytes(&bytes)
-                        .map_err(|error| error.to_string())
-                });
-            match meta {
-                Ok(meta) => sources.entry(meta.guid).or_default().push(TimelineSource {
-                    path: PathBuf::from(&relative),
-                    relative,
-                    importer: meta.importer,
-                }),
-                Err(error) => tracing::debug!(%relative, %error, "Invalid or missing VFS timeline sidecar"),
-            }
-        }
-        Ok(Self { sources })
+        Ok(Self { index: GuidAssetIndex::from_vfs(vfs, mounted_paths, is_timeline_path, |m| m.importer, "timeline")? })
     }
 
-    /// Resolve a timeline GUID to a native path or mounted virtual path.
     pub fn resolve(&self, guid: AssetGuid) -> Result<&Path, String> {
-        match self.sources.get(&guid).map(Vec::as_slice) {
-            Some([source]) if source.importer == ImporterKind::Timeline => Ok(&source.path),
-            Some([source]) => Err(format!(
-                "timeline {guid} has importer {:?}, expected Timeline: {}",
-                source.importer, source.relative
-            )),
-            Some(paths) => Err(format!(
-                "duplicate timeline GUID {guid}: {}",
-                paths.iter().map(|s| s.relative.as_str()).collect::<Vec<_>>().join(", ")
-            )),
-            None => Err(format!("missing timeline asset or sidecar: {guid}")),
-        }
+        self.index.resolve_importer(guid, ImporterKind::Timeline, "timeline")
     }
 
-    pub fn len(&self) -> usize {
-        self.sources.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.sources.is_empty()
-    }
+    pub fn len(&self) -> usize { self.index.len() }
+    pub fn is_empty(&self) -> bool { self.index.is_empty() }
 }
 
 fn is_timeline_path(path: &str) -> bool {
@@ -97,6 +45,7 @@ fn is_timeline_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AssetMeta;
     use me_platform::MemoryMount;
     use std::sync::Arc;
 

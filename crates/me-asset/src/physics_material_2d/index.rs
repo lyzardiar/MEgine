@@ -4,7 +4,7 @@ use super::{PhysicsMaterial2DAsset, bounded_read, check_directory, is_material_p
 use crate::{AssetMeta, ImporterKind, meta::ASSET_META_SCHEMA_VERSION};
 use me_base::{AssetGuid, normalize_material_guid};
 use serde::Deserialize;
-use std::{collections::{BTreeMap, BTreeSet, HashSet}, fs, io, path::{Path, PathBuf}, sync::OnceLock};
+use std::{collections::{BTreeMap, BTreeSet, HashSet}, io, path::{Path, PathBuf}, sync::OnceLock};
 
 #[derive(Clone, Debug)]
 struct Entry {
@@ -25,34 +25,19 @@ impl MaterialIndex {
     pub fn scan(project: &Path) -> Result<Self, String> {
         let root = project.canonicalize().map_err(|error| format!("{}: {error}", project.display()))?;
         check_directory(&root)?;
-        let mount = me_project::asset_mount(&root);
-        match fs::symlink_metadata(&mount) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(error) => return Err(format!("{}: {error}", mount.display())),
-            Ok(_) => {}
-        }
         let mut paths = BTreeMap::new();
-        let mut directories = vec![mount];
-        while let Some(dir) = directories.pop() {
-            check_directory(&dir)?;
-            let entries = fs::read_dir(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
-            for entry in entries {
-                let entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
-                if !me_project::asset_entry_visible(&entry) { continue; }
-                let kind = entry.file_type().map_err(|error| error.to_string())?;
-                let path = entry.path();
-                if kind.is_dir() {
-                    directories.push(path);
-                } else if kind.is_file() {
-                    if is_material_path(&path) {
-                        paths.insert(path, true);
-                    } else if path.extension().is_some_and(|ext| ext == "meta") {
-                        let source = path.with_extension("");
-                        if is_material_path(&source) { paths.entry(source).or_insert(false); }
-                    }
-                }
+        let options = crate::tree_walk::WalkOptions {
+            check_visibility: true, ..crate::tree_walk::WalkOptions::for_scope(crate::tree_walk::WalkScope::AssetsMount)
+        };
+        crate::tree_walk::walk_asset_tree(&root, &options, |_, path| {
+            if is_material_path(path) {
+                paths.insert(path.to_owned(), true);
+            } else if path.extension().is_some_and(|ext| ext == "meta") {
+                let source = path.with_extension("");
+                if is_material_path(&source) { paths.entry(source).or_insert(false); }
             }
-        }
+            Ok(())
+        }).map_err(|error| format!("{}: {error}", root.display()))?;
         Ok(Self::collect(&root, paths))
     }
 

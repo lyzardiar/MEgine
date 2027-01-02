@@ -46,6 +46,20 @@ impl ModelAssetIndex {
         Ok(index)
     }
 
+    /// Build a model index from a reusable [`crate::ProjectFileSnapshot`] without re-walking disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_snapshot(snapshot: &crate::ProjectFileSnapshot) -> Result<Self, AssetError> {
+        let project = snapshot.root().canonicalize()?;
+        let mut index = Self::default();
+        for (relative, _) in snapshot.files() {
+            let path = project.join(relative);
+            if is_model(&path) {
+                index.insert(ModelSource::read(relative.clone(), path));
+            }
+        }
+        Ok(index)
+    }
+
     /// Index verified, pre-mounted GLB files and their optional adjacent metadata.
     pub fn from_vfs(vfs: &Vfs, paths: &[String]) -> Result<Self, AssetError> {
         let mut index = Self { mounted: true, flat: true, ..Default::default() };

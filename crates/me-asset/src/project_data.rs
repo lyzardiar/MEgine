@@ -2,7 +2,7 @@
 
 pub mod typed;
 
-use crate::{AssetError, AssetMeta, ImporterKind, file, meta::ASSET_META_SCHEMA_VERSION, sprite_index::{collect, regular_file}};
+use crate::{AssetError, AssetMeta, ImporterKind, file, meta::ASSET_META_SCHEMA_VERSION, sprite_index::regular_file, tree_walk::collect_dir_files};
 use me_base::AssetGuid;
 use me_platform::VfsMount;
 #[cfg(any(windows, unix))]
@@ -53,7 +53,7 @@ fn visit_index(project: &Path, require_typed_meta: bool, mut register: impl FnMu
     let Some(assets) = exact_directory(&project.canonicalize()?, "assets")? else { return Ok(()); };
     let Some(data) = exact_directory(&assets, "Data")? else { return Ok(()); };
     let mut files = Vec::new();
-    collect(&data, DATA_ROOT, &mut files)?;
+    collect_dir_files(&data, DATA_ROOT, &mut files)?;
     files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let mut identities = DataIdentities::default();
     for (relative, source) in files {

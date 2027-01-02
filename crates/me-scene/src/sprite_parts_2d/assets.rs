@@ -6,8 +6,22 @@ pub(super) type Catalogs = BTreeMap<AssetGuid, Result<Arc<Catalog>, SpritePartFa
 
 pub(super) fn load(project: &Path, bindings: Vec<SharedSpriteSkeleton2D>) -> Catalogs {
     if bindings.is_empty() { return BTreeMap::new(); }
-    let index = SpritePartsAssetIndex::scan(project).map_err(|err| SpritePartFault2D::InvalidLibrary(err.to_string()));
-    let sprites = SpriteAssetIndex::scan(project).map_err(|err| SpritePartFault2D::MissingSlice(err.to_string()));
+    #[cfg(not(target_arch = "wasm32"))]
+    let (index, sprites) = match me_asset::ProjectFileSnapshot::scan(project) {
+        Ok(snapshot) => (
+            Ok(SpritePartsAssetIndex::from_snapshot(&snapshot)),
+            SpriteAssetIndex::from_snapshot(&snapshot).map_err(|err| SpritePartFault2D::MissingSlice(err.to_string())),
+        ),
+        Err(err) => (
+            Err(SpritePartFault2D::InvalidLibrary(err.to_string())),
+            Err(SpritePartFault2D::MissingSlice(err.to_string())),
+        ),
+    };
+    #[cfg(target_arch = "wasm32")]
+    let (index, sprites) = (
+        SpritePartsAssetIndex::scan(project).map_err(|err| SpritePartFault2D::InvalidLibrary(err.to_string())),
+        SpriteAssetIndex::scan(project).map_err(|err| SpritePartFault2D::MissingSlice(err.to_string())),
+    );
     let mut catalogs = BTreeMap::new();
     for binding in bindings {
         catalogs.entry(binding.library_guid).or_insert_with(|| {

@@ -1,7 +1,7 @@
 use super::{assets::Inventory, project_file, record};
 use crate::{font_pack::FontPack, mesh_texture_pkg::MeshTexturePack, navmesh_pack::NavMeshPack,
     physics_material_pack::PhysicsMaterialPack, render_texture_pkg::{self, RenderTexturePack}, sprite_normals::{AuthoredSprites, Collection}};
-use me_asset::{AudioAssetIndex, BehaviorTreeAssetIndex, ModelAssetIndex, SpriteAssetIndex, TileAssetIndex, color_texture::ColorTextureIndex, is_behavior_tree_path};
+use me_asset::{AudioAssetIndex, BehaviorTreeAssetIndex, ModelAssetIndex, ProjectFileSnapshot, SpriteAssetIndex, TileAssetIndex, color_texture::ColorTextureIndex, is_behavior_tree_path};
 use me_audio::AudioClipRef;
 use me_project::Project;
 use me_scene::SceneAsset;
@@ -39,9 +39,12 @@ pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf
     record(crate::surface_shader_pack::SurfaceShaderPack::collect(root, entries()), issues);
     record(render_texture_pkg::validate_metadata(root), issues);
     record(RenderTexturePack::collect(root, entries()), issues);
-    if let Some(sprites) = record(SpriteAssetIndex::scan(root), issues)
+    let snapshot = ProjectFileSnapshot::scan(root).map_err(|error| error.to_string());
+    if let Some(snap) = record(snapshot.as_ref(), issues)
+        && let Some(sprites) = record(SpriteAssetIndex::from_snapshot(snap), issues)
         && let Some(authored) = record(AuthoredSprites::collect(root, &sprites, Path::new(""), entries(), Collection::Web).map_err(String::from), issues)
-        && let Some(tiles) = record(TileAssetIndex::scan(root), issues) {
+    {
+        let tiles = TileAssetIndex::from_snapshot(snap);
         for ((guid, hint), origin) in authored.tiles {
             record(tiles.resolve_tile(guid, &hint).map_err(|error| format!("{origin}: {error}")), issues);
         }
@@ -60,7 +63,10 @@ pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf
         for entity in &scene.entities {
             let context = |field, error| format!("{}: entity {} ({}) {field}: {error}", path.display(), entity.stable_id, entity.name);
             if let Some(AudioClipRef::Asset { guid, path }) = entity.audio_source.as_ref().map(|source| &source.clip) {
-                let index = audio.get_or_insert_with(|| AudioAssetIndex::scan(root)).as_ref().map_err(ToString::to_string);
+                let index = audio
+                    .get_or_insert_with(|| snapshot.as_ref().map_err(Clone::clone).and_then(|snap| AudioAssetIndex::from_snapshot(snap).map_err(|e| e.to_string())))
+                    .as_ref()
+                    .map_err(Clone::clone);
                 record(index.and_then(|index| index.resolve(*guid, path).map_err(|error| error.to_string()))
                     .map_err(|error| context("AudioSource", error)), issues);
             }
@@ -83,7 +89,10 @@ pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf
                     record::<(), _>(Err(context("BehaviorTreeAgent3D", error)), issues);
                 } else if guid.is_some() || !hint.is_empty() {
                     let resolved = if let Some(guid) = guid {
-                        let index = behavior_trees.get_or_insert_with(|| BehaviorTreeAssetIndex::scan(root)).as_ref().map_err(ToString::to_string);
+                        let index = behavior_trees
+                            .get_or_insert_with(|| snapshot.as_ref().map(BehaviorTreeAssetIndex::from_snapshot).map_err(Clone::clone))
+                            .as_ref()
+                            .map_err(Clone::clone);
                         index.and_then(|index| index.resolve(guid).map(Path::to_path_buf))
                     } else {
                         project_file(root, Path::new(hint))
@@ -102,11 +111,17 @@ pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf
             let particle_mesh = entity.particle_system_3d.as_ref().and(entity.particle_modules_3d.as_ref())
                 .map(|modules| ("3D particle mesh", modules.mesh_guid.filter(|guid| !guid.is_zero()), &modules.mesh_path));
             for (field, guid, path) in static_mesh.chain(skinned_mesh).chain(particle_mesh).filter(|(_, guid, path)| guid.is_some() || !path.is_empty()) {
-                let index = models.get_or_insert_with(|| ModelAssetIndex::scan(root)).as_ref().map_err(ToString::to_string);
+                let index = models
+                    .get_or_insert_with(|| snapshot.as_ref().map_err(Clone::clone).and_then(|snap| ModelAssetIndex::from_snapshot(snap).map_err(|e| e.to_string())))
+                    .as_ref()
+                    .map_err(Clone::clone);
                 record(index.and_then(|index| index.resolve(guid, path)).map_err(|error| context(field, error)), issues);
             }
             if let Some(image) = entity.ui_raw_image.as_ref().filter(|image| !image.texture.is_empty()) {
-                let index = textures.get_or_insert_with(|| ColorTextureIndex::scan(root)).as_ref().map_err(ToString::to_string);
+                let index = textures
+                    .get_or_insert_with(|| snapshot.as_ref().map_err(Clone::clone).and_then(ColorTextureIndex::from_snapshot))
+                    .as_ref()
+                    .map_err(Clone::clone);
                 let result = index.and_then(|index| index.resolve(image.texture.guid, &image.texture.path))
                     .and_then(|source| texture_decodes.entry(source.relative.clone()).or_insert_with(|| source.validate_decode()).clone());
                 record(result.map_err(|error| context("Raw Image", error)), issues);

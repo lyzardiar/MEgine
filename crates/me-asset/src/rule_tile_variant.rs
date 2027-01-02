@@ -128,7 +128,7 @@ impl RuleTileVariantAsset {
 
     /// Recheck the resolved destination immediately before publishing a prepared snapshot.
     #[cfg(feature = "ron-format")]
-    pub fn update_checked(&self, project: &Path, relative: &str, guid: AssetGuid, check: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<RuleTileVariantAssetSource, AssetError> {
+    pub fn update_checked(&self, project: &Path, relative: &str, guid: AssetGuid, mut check: impl FnMut(&Path) -> std::io::Result<()>) -> Result<RuleTileVariantAssetSource, AssetError> {
         let mut asset = self.clone();
         asset.normalize()?;
         let index = TileAssetIndex::scan(project)?;

@@ -205,15 +205,7 @@ impl StringTableIndex {
     }
 
     pub fn scan(project: &Path) -> Result<Self, AssetError> {
-        let mut sources = Vec::new();
-        for (relative, path) in Self::paths(project)? {
-            match Self::read(&relative, &path) {
-                Ok(source) => sources.push(source),
-                Err(error) => tracing::warn!(asset = %relative, %error, "String table import failed"),
-            }
-        }
-        sources.sort_by(|left, right| left.path.cmp(&right.path));
-        Ok(Self { sources })
+        Ok(Self { sources: crate::sidecar_index::scan_table_sources(Self::paths(project)?, Self::read, |s| s.path.as_str(), "String table") })
     }
 
     pub fn read(relative: &str, path: &Path) -> Result<StringTableSource, AssetError> {
@@ -236,12 +228,7 @@ impl StringTableIndex {
     pub fn sources(&self) -> &[StringTableSource] { &self.sources }
 
     pub fn resolve(&self, reference: &StringTableRef) -> Option<&StringTableSource> {
-        if let Some(guid) = reference.guid.filter(|guid| !guid.is_zero()) {
-            let mut matches = self.sources.iter().filter(|source| source.guid == guid);
-            let first = matches.next();
-            if first.is_some() { return first.filter(|_| matches.next().is_none()); }
-        }
-        self.sources.iter().find(|source| source.path == reference.path.replace('\\', "/"))
+        crate::sidecar_index::resolve_table_source(&self.sources, reference.guid, &reference.path, |s| s.guid, |s| s.path.as_str())
     }
 }
 

@@ -63,6 +63,17 @@ impl CollisionAssets {
         if !dirty && !self.watched.iter().any(|(path, previous)| stamp(path) != *previous) {
             return HashSet::new();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let snapshot = match me_asset::ProjectFileSnapshot::scan(project) {
+            Ok(snapshot) => Some(snapshot),
+            Err(error) => {
+                tracing::warn!(project = %project.display(), %error, "Tilemap collision asset scan failed");
+                None
+            }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let index = snapshot.as_ref().map(TileAssetIndex::from_snapshot);
+        #[cfg(target_arch = "wasm32")]
         let index = match TileAssetIndex::scan(project) {
             Ok(index) => Some(index),
             Err(error) => {
@@ -76,6 +87,11 @@ impl CollisionAssets {
         let mut rules = HashMap::new();
         let mut watched = HashSet::new();
         let mut sources = index.iter().flat_map(TileAssetIndex::iter_rule_tiles).peekable();
+        #[cfg(not(target_arch = "wasm32"))]
+        let sprites = sources
+            .peek()
+            .and_then(|_| snapshot.as_ref().and_then(|snap| SpriteAssetIndex::from_snapshot(snap).ok()));
+        #[cfg(target_arch = "wasm32")]
         let sprites = sources.peek().and_then(|_| SpriteAssetIndex::scan(project).ok());
         let mut validation = RuleSpriteValidation::default();
         for source in sources {

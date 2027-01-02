@@ -47,7 +47,7 @@ impl PrefabAssetLocation {
     }
 
     /// Recheck dependencies immediately before publication, under the same lock as ordinary Apply.
-    pub fn replace_for_apply_checked(&self, expected: &(Vec<u8>, Vec<u8>), bytes: &[u8], recheck: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+    pub fn replace_for_apply_checked(&self, expected: &(Vec<u8>, Vec<u8>), bytes: &[u8], mut recheck: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
         static APPLY: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _write = APPLY.lock().map_err(|_| std::io::Error::other("Prefab publication lock is poisoned"))?;
         file::atomic_replace(&self.path, bytes, || {
@@ -90,6 +90,18 @@ impl PrefabAssetIndex {
             index.add_file(relative, path);
         }
         Ok(index)
+    }
+
+    /// Build a prefab index from a reusable [`crate::ProjectFileSnapshot`] without re-walking disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_snapshot(snapshot: &crate::ProjectFileSnapshot) -> Self {
+        let mut index = Self::empty(snapshot.root(), snapshot.is_flat());
+        for (relative, path) in snapshot.files() {
+            if is_prefab_path(relative) {
+                index.add_file(relative.clone(), path.clone());
+            }
+        }
+        index
     }
 
     pub(crate) fn empty(project: &Path, flat: bool) -> Self {
