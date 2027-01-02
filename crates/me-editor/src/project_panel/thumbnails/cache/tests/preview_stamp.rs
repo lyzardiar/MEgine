@@ -97,7 +97,7 @@ fn thumbnail_preview_stamp_updates_document_for_same_size_texture_and_sidecar_ch
         &path,
         format!(
             r#"
-            (schema_version:42,name:"Preview",entities:[(
+            (schema_version:114,name:"Preview",entities:[(
                 stable_id:1,parent_id:None,translation:(0.0,0.0,0.0),
                 rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0),
                 sprite:Some((sprite_path:"assets/Picture.png",sprite_slice_id:{id})),

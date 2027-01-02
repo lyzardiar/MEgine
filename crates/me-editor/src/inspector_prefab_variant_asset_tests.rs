@@ -7,7 +7,7 @@ use me_scene::{PrefabInstanceNode, PrefabSourceRef, prefab_diff::PrefabFieldValu
 use std::fs;
 
 const BASE: &str = "assets/Prefabs/Very Long Base Prefab Name That Wraps In A Narrow Inspector.prefab.ron";
-const PAYLOAD: &str = r#"(schema_version: 2, name: "Base", entities: [
+const PAYLOAD: &str = r#"(schema_version: 114, name: "Base", entities: [
     (stable_id: 1, name: "Root", tag: "", translation: (0.0,0.0,0.0), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0)),
     (stable_id: 11, name: "Image", tag: "", parent_id: Some(1), translation: (0.0,0.0,0.0), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0), sprite: Some((order_in_layer: 1))),
 ])"#;

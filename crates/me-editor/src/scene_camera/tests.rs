@@ -413,7 +413,7 @@ fn scene_placement_prefab_release_uses_root_pivot_and_keeps_children() {
     std::fs::create_dir_all(&artifacts).unwrap();
     let stage = me_project::StagingDir::new(&artifacts).unwrap();
     let project = stage.path().canonicalize().unwrap();
-    let asset = me_asset::create_prefab_asset(&project, "assets/Placed.prefab.ron", br#"(schema_version: 2, name: "Placed", entities: [
+    let asset = me_asset::create_prefab_asset(&project, "assets/Placed.prefab.ron", br#"(schema_version: 114, name: "Placed", entities: [
         (stable_id: 1, name: "Placed Root", tag: "", translation: (7.0,3.0,-2.0), rotation: (0.0,0.0,0.0,1.0), scale: (2.0,3.0,4.0)),
         (stable_id: 2, name: "Placed Child", tag: "", parent_id: Some(1), translation: (1.0,0.0,0.0), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0)),
     ])"#).unwrap();

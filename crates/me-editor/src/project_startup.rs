@@ -139,8 +139,6 @@ pub(crate) fn editor_state_with(project: Option<Project>, windowed: bool) -> Edi
     let canvas = project.as_ref().and_then(|project| project.manifest.template).is_some_and(me_project::ProjectTemplate::is_canvas);
     let mut state = EditorState::for_startup(project.map(|project| (project.root, project.assets)), windowed);
     state.canvas_project = canvas;
-    // Capture and headless validation upgrade in memory. Only a native project open may write back.
-    state.auto_convert_legacy_scenes_on_load = windowed;
     state
 }
 
@@ -247,15 +245,16 @@ mod tests {
     }
 
     #[test]
-    fn capture_and_headless_preserve_legacy_scene_sources() {
+    fn capture_and_headless_preserve_current_and_reject_legacy_scene_sources() {
         use me_asset::{AssetMeta, ImporterKind};
         use std::fs;
 
         let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-tests");
         fs::create_dir_all(&parent).unwrap();
-        let ron = br#"(schema_version: 95, name: "Legacy", entities: [])"#;
-        let bin = include_bytes!("../../me-scene/tests/fixtures/particle-ring-buffer-v69.bin");
-        for (rel, source) in [("assets/scenes/Main.mscene.ron", ron.as_slice()), ("assets/scenes/Main.mscene.bin", bin.as_slice())] {
+        let current_ron_str = format!(r#"(schema_version: {}, name: "Current", entities: [])"#, me_scene::SCENE_SCHEMA_VERSION);
+        let current_bin = me_scene::format::encode_scene_bin(&me_scene::format::decode_scene_ron(&current_ron_str).unwrap()).unwrap();
+        let current_ron = current_ron_str.into_bytes();
+        for (rel, source) in [("assets/scenes/Main.mscene.ron", current_ron.as_slice()), ("assets/scenes/Main.mscene.bin", current_bin.as_slice())] {
             let stage = me_project::StagingDir::new(&parent).unwrap();
             let root = stage.path().canonicalize().unwrap();
             let path = root.join(rel);
@@ -284,9 +283,26 @@ mod tests {
             let mut state = native_editor_state(project);
             state.finish_native_startup_assets();
             state.load_launch_scene(&scene.unwrap(), false, &mut crate::build_editor_app(true), None).unwrap();
-            let upgraded = if rel.ends_with(".bin") { me_scene::load_scene_bin(&path) } else { me_scene::load_scene_ron(&path) };
-            assert_eq!(upgraded.unwrap().schema_version, me_scene::SCENE_SCHEMA_VERSION);
+            assert_eq!(fs::read(&path).unwrap(), source);
             assert_eq!(fs::read(&sidecar).unwrap(), meta);
+        }
+
+        // Legacy scene versions are strictly rejected without modifying on-disk bytes.
+        let legacy_ron = br#"(schema_version: 95, name: "Legacy", entities: [])"#;
+        let legacy_bin = include_bytes!("../../me-scene/tests/fixtures/particle-ring-buffer-v69.bin");
+        for (rel, source) in [("assets/scenes/Main.mscene.ron", legacy_ron.as_slice()), ("assets/scenes/Main.mscene.bin", legacy_bin.as_slice())] {
+            let stage = me_project::StagingDir::new(&parent).unwrap();
+            let root = stage.path().canonicalize().unwrap();
+            let path = root.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(root.join(me_project::PROJECT_FILE), format!(r#"(name: "Legacy", engine_version: "2.0.0", startup_scene: "{rel}")"#)).unwrap();
+            fs::write(&path, source).unwrap();
+            AssetMeta::load_or_create(&path, rel, ImporterKind::Scene).unwrap();
+            let args = ["--nographics".into(), "--project".into(), root.into_os_string()];
+            let Startup { project, scene, reporter: _lock, .. } = Startup::parse_capture(&args).unwrap();
+            let mut state = editor_state(project);
+            assert!(state.load_launch_scene(&scene.unwrap(), false, &mut crate::build_editor_app(true), None).is_err());
+            assert_eq!(fs::read(&path).unwrap(), source);
         }
     }
 

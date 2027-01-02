@@ -11,14 +11,37 @@ use crate::state::{ActiveModal, BuildTarget, EditorState};
 use me_project::{ProjectSceneEntry, cache_paths::to_display_path};
 use std::{
     fs::{self, File}, io::{self, Read, Seek, SeekFrom},
-    path::{Path, PathBuf}, process::{Command, Stdio},
-    sync::mpsc, thread::{self, JoinHandle},
+    path::{Path, PathBuf}, process::{Child, Command, Stdio},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc},
+    thread::{self, JoinHandle},
+    time::Duration,
 };
 use winit::window::Window;
+
+#[derive(Clone, Default)]
+struct CancelHandle {
+    cancelled: Arc<AtomicBool>,
+    child: Arc<Mutex<Option<Child>>>,
+}
+
+impl CancelHandle {
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(child) = guard.as_mut() {
+            let _ = child.kill();
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
 
 struct Job {
     worker: JoinHandle<Result<PathBuf, BuildFailure>>,
     started: mpsc::Receiver<PathBuf>,
+    cancel: CancelHandle,
     clear_before: Option<u64>,
     project: PathBuf,
     target: BuildTarget,
@@ -121,8 +144,11 @@ impl BuildFailure {
 impl Drop for BuildState {
     fn drop(&mut self) {
         // Normal project switches and exits poll first. An OS event-loop shutdown
-        // can bypass them: finish reaping the CLI before releasing project state.
-        if let Some(job) = self.job.take() { let _ = job.worker.join(); }
+        // can bypass them: terminate any in-flight CLI before releasing project state.
+        if let Some(job) = self.job.take() {
+            job.cancel.cancel();
+            let _ = job.worker.join();
+        }
     }
 }
 
@@ -370,11 +396,13 @@ pub(crate) fn start(state: &mut EditorState) {
     let project = request.project.clone();
     let target = request.target;
     let (sender, started) = mpsc::channel();
+    let cancel = CancelHandle::default();
+    let worker_cancel = cancel.clone();
     let clear_before = state.console_auto_clear.build.then(|| state.console_checkpoint());
     let label = format!("Preparing {} build from the saved scenes…", request.target.cli_name());
-    match thread::Builder::new().name("player-build".into()).spawn(move || request.run(sender)) {
+    match thread::Builder::new().name("player-build".into()).spawn(move || request.run(sender, worker_cancel)) {
         Ok(worker) => {
-            state.player_build.job = Some(Job { worker, started, clear_before, project, target });
+            state.player_build.job = Some(Job { worker, started, cancel, clear_before, project, target });
             report(state, "INFO", label);
         }
         Err(error) => report(state, "ERROR", format!("Could not start Player build: {error}")),
@@ -394,7 +422,7 @@ struct Request {
 }
 
 impl Request {
-    fn run(self, started: mpsc::Sender<PathBuf>) -> Result<PathBuf, BuildFailure> {
+    fn run(self, started: mpsc::Sender<PathBuf>, cancel: CancelHandle) -> Result<PathBuf, BuildFailure> {
         let root = self.project.canonicalize().map_err(|e| e.to_string())?;
         let editor = std::env::current_exe().map_err(|e| e.to_string())?;
         // Cargo may put test binaries in <profile>/deps or <profile>/build/<package>/<hash>/out.
@@ -428,6 +456,7 @@ impl Request {
                     "Install an executable me-player for this platform and architecture beside me-cli.", error)
             })?;
         }
+        if cancel.is_cancelled() { return Err("Player build cancelled.".into()); }
         let parent = validate_parent(&root, &self.parent)?;
         let creator_prepared = if self.target.is_desktop() {
             // Compile before freezing Build inputs. The generated scripts and sidecars are part of that snapshot.
@@ -468,9 +497,52 @@ impl Request {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
-        let mut child = command.spawn().map_err(|e| format!("Could not launch {}: {e}", cli.display()))?;
+        if cancel.is_cancelled() { return Err("Player build cancelled.".into()); }
+        let spawned = command.spawn().map_err(|e| format!("Could not launch {}: {e}", cli.display()))?;
+        {
+            let mut guard = cancel.child.lock().unwrap_or_else(|e| e.into_inner());
+            if cancel.is_cancelled() {
+                let mut spawned = spawned;
+                let _ = spawned.kill();
+                let _ = spawned.wait();
+                return Err("Player build cancelled.".into());
+            }
+            *guard = Some(spawned);
+        }
         let _ = started.send(log_path.clone());
-        let status = child.wait().map_err(|e| format!("Could not wait for {}: {e}", cli.display()))?;
+        let status = loop {
+            let waited = {
+                let mut guard = cancel.child.lock().unwrap_or_else(|e| e.into_inner());
+                match guard.as_mut() {
+                    Some(child) => child.try_wait(),
+                    None => break Err("Player build cancelled.".into()),
+                }
+            };
+            match waited {
+                Ok(Some(status)) => {
+                    let mut guard = cancel.child.lock().unwrap_or_else(|e| e.into_inner());
+                    let _ = guard.take();
+                    break Ok(status);
+                }
+                Ok(None) => {
+                    if cancel.is_cancelled() {
+                        let mut guard = cancel.child.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(mut child) = guard.take() {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        }
+                        break Err("Player build cancelled.".into());
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => {
+                    let mut guard = cancel.child.lock().unwrap_or_else(|e| e.into_inner());
+                    let _ = guard.take();
+                    break Err(format!("Could not wait for {}: {e}", cli.display()));
+                }
+            }
+        }?;
+        if cancel.is_cancelled() { return Err("Player build cancelled.".into()); }
         if !status.success() {
             return Err(BuildFailure::cli_failed(&log_path, self.target, status));
         }

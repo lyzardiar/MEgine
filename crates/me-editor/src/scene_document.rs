@@ -279,59 +279,14 @@ impl EditorState {
         crate::scene_leave::check_replacement(self, app)?;
         let mut timer = crate::project_startup::LoadTimer::start();
         let (mut scene, diagnostics) = decode_document(&path, &bytes)?;
-        let mut revision = blake3::hash(&bytes);
+        let revision = blake3::hash(&bytes);
         drop(bytes);
         timer.mark("document_decode");
-        // Keep the disk upgrade independent of in-memory Prefab reconciliation.
-        let upgrade = (diagnostics.upgraded_from_legacy() && self.auto_convert_legacy_scenes_on_load && !crate::scene_recovery::pending(self)).then(|| {
-            if is_binary_scene(&path) {
-                me_scene::format::encode_scene_bin(&scene)
-            } else {
-                me_scene::format::prepare_scene_ron_canonical(&path, &scene).map(String::into_bytes)
-            }
-        });
         let content = self.prepare_scene_content(&mut scene, &mut timer).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
-        let mut auto_convert_dirty = false;
-        let mut auto_converted = None;
-        if let Some(encoded) = upgrade {
-            let old_ver = diagnostics.source_schema_version;
-            match encoded
-                .map_err(io::Error::other)
-                .and_then(|out| with_scene_writer(&self.project_root, &path, || {
-                    atomic_write_checked(&path, &out, true, || check_scene_revision(&path, revision))?;
-                    Ok(out)
-                }))
-            {
-                Ok(out) => {
-                    revision = blake3::hash(&out);
-                    auto_converted = Some(old_ver);
-                }
-                Err(error) => {
-                    auto_convert_dirty = true;
-                    self.log(
-                        "WARN",
-                        format!(
-                            "Failed to auto-convert legacy scene '{}' from v{old_ver} to v{}: {error}",
-                            self.rel_path(&path),
-                            me_scene::SCENE_SCHEMA_VERSION
-                        ),
-                    );
-                }
-            }
-        }
         let origin = DocumentOrigin { path: path.clone(), revision, identity: read_scene_meta_identity(&path, &self.rel_path(&path)) };
-        self.restore_scene_content(app, Some(origin), content, diagnostics, auto_convert_dirty, false, &mut timer);
+        self.restore_scene_content(app, Some(origin), content, diagnostics, false, false, &mut timer);
         open_recent::remember(self);
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
-        if let Some(old_ver) = auto_converted {
-            let msg = format!(
-                "Auto-converted legacy scene '{}' from v{old_ver} to v{}",
-                self.rel_path(&path),
-                me_scene::SCENE_SCHEMA_VERSION
-            );
-            self.log("INFO", msg.clone());
-            self.status_message = msg;
-        }
         Ok(())
     }
 

@@ -6,7 +6,7 @@ use me_app::App;
 use me_base::AssetGuid;
 use me_ecs::bevy_ecs;
 use me_ecs::bevy_ecs::prelude::Resource;
-use me_project::atomic_ron_checked;
+use me_project::atomic_bytes_checked;
 use me_scene::{SceneOp, TransactionLog};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -232,11 +232,11 @@ pub(crate) fn has_unified_entry(app: &App, redo: bool) -> bool {
         || log.is_editor_history::<AssetMetaHistory>(redo)
 }
 
-/// Returns `Some(true)` on success, `Some(false)` when blocked, or `None` if not a unified entry.
-pub(crate) fn replay_unified_entry(state: &mut EditorState, app: &mut App, redo: bool) -> Option<bool> {
+/// Returns `Some(Some(label))` on success, `Some(None)` when blocked, or `None` if not a unified entry.
+pub(crate) fn replay_unified_entry(state: &mut EditorState, app: &mut App, redo: bool) -> Option<Option<String>> {
     let log = app.world.get_resource::<TransactionLog>()?;
     if let Some((id, movement, targets)) = log.editor_history::<ProjectMove>(redo) {
-        return Some(movement.replay(state, app, id, targets, redo).is_some());
+        return Some(movement.replay(state, app, id, targets, redo));
     }
     if let Some((id, batch, _)) = log.editor_history::<ProjectBatchHistory>(redo) {
         return Some(replay_batch(state, app, id, &batch, redo));
@@ -250,36 +250,37 @@ pub(crate) fn replay_unified_entry(state: &mut EditorState, app: &mut App, redo:
     None
 }
 
-fn replay_batch(state: &mut EditorState, app: &mut App, id: u64, batch: &ProjectBatchHistory, redo: bool) -> bool {
+fn replay_batch(state: &mut EditorState, app: &mut App, id: u64, batch: &ProjectBatchHistory, redo: bool) -> Option<String> {
     let action = if redo { "Redo" } else { "Undo" };
     if batch.project != state.project_root || batch.assets != state.assets_root {
         state.log("WARN", format!("{action} batch blocked: project root changed."));
-        return false;
+        return None;
     }
     if !redo {
         let is_delete = batch.inverse_steps.lock().ok().is_some_and(|g| g.as_ref().is_some_and(BatchSteps::is_delete));
         if is_delete {
             crate::project_panel::batch::request_copy_undo_review(state, app, batch.batch_id);
-            return false;
+            return None;
         }
     }
     let (src_slot, dst_slot) = if redo { (&batch.redo_steps, &batch.inverse_steps) } else { (&batch.inverse_steps, &batch.redo_steps) };
     let Some(mut steps) = src_slot.lock().ok().and_then(|mut g| g.take()) else {
         state.log("WARN", format!("{action} batch blocked: no replay steps stored."));
-        return false;
+        return None;
     };
     match steps.execute(state, app) {
         Ok(next_inverse) => {
             if let Ok(mut g) = dst_slot.lock() { *g = Some(next_inverse); }
             if !redo { state.project_selection.batch.clear_undo_matching(batch.batch_id); }
-            let _ = app.world.resource_mut::<TransactionLog>().finish_editor_history(redo, id);
-            state.log("INFO", format!("{action} `{}`", batch.label));
-            true
+            let label = app.world.resource_mut::<TransactionLog>().finish_editor_history(redo, id)
+                .unwrap_or_else(|| batch.label.clone());
+            state.log("INFO", format!("{action} `{label}`"));
+            Some(label)
         }
         Err(error) => {
             if let Ok(mut g) = src_slot.lock() { *g = Some(steps); }
             state.log("WARN", format!("{action} `{}` blocked: {error}", batch.label));
-            false
+            None
         }
     }
 }
@@ -289,18 +290,18 @@ fn replay_file_edit(
     state: &mut EditorState, app: &mut App, id: u64, path: &Path,
     before_bytes: &[u8], after_bytes: &[u8], before_hash: [u8; 32], after_hash: [u8; 32],
     redo: bool, is_material: bool,
-) -> bool {
+) -> Option<String> {
     let action = if redo { "Redo" } else { "Undo" };
     let kind = if is_material { "material" } else { "metadata" };
     let (expected_hash, target_bytes) = if redo { (before_hash, after_bytes) } else { (after_hash, before_bytes) };
     if let Err(error) = verify_and_write_asset_file(&state.assets_root, path, expected_hash, target_bytes) {
         state.log("WARN", format!("{action} {kind} blocked ({}): {error}", state.asset_rel(path)));
-        return false;
+        return None;
     }
     let label = app.world.resource_mut::<TransactionLog>().finish_editor_history(redo, id).unwrap_or_else(|| kind.to_owned());
     if is_material { crate::asset_db::material_inspector::force_reload_path(state, path); } else { state.refresh_assets(); }
     state.log("INFO", format!("{action} `{label}`"));
-    true
+    Some(label)
 }
 
 fn verify_and_write_asset_file(assets_root: &Path, path: &Path, expected_hash: [u8; 32], target_bytes: &[u8]) -> Result<(), String> {
@@ -430,7 +431,7 @@ pub(crate) fn saved_entry_count(app: &App, project_root: &Path, scene_key: &str)
 }
 
 pub(crate) fn save_persistent_history_if_enabled(state: &EditorState, app: &mut App) {
-    if !state.persist_editor_history { return; }
+    if !state.persist_editor_history || state.is_playing { return; }
     let key = scene_history_key(state.active_scene_path.as_deref(), &state.active_scene_name);
     let Some(log) = app.world.get_resource::<TransactionLog>() else { return; };
     if let Ok(saved) = save_persistent_history(&state.project_root, &key, log, app.world.get_resource::<HistoryJournalLedger>()) {
@@ -467,6 +468,18 @@ pub(crate) fn restore_persistent_history_if_enabled(state: &mut EditorState, app
     }
 }
 
+#[derive(Serialize)]
+struct JournalRef<'a> {
+    schema_version: u32,
+    scene_key: &'a str,
+    entries: &'a [PersistentEntry],
+}
+
+fn encode_journal(scene_key: &str, entries: &[PersistentEntry]) -> Result<String, String> {
+    let view = JournalRef { schema_version: JOURNAL_SCHEMA_VERSION, scene_key, entries };
+    ron::ser::to_string_pretty(&view, ron::ser::PrettyConfig::default()).map_err(|e| e.to_string())
+}
+
 pub(crate) fn save_persistent_history(
     project_root: &Path, scene_key: &str, log: &TransactionLog, ledger: Option<&HistoryJournalLedger>,
 ) -> Result<usize, String> {
@@ -474,20 +487,32 @@ pub(crate) fn save_persistent_history(
         log.undo_labels().into_iter().filter_map(|(id, _)| l.entries.get(&id).cloned()).collect()
     }).unwrap_or_default();
     if entries.len() > MAX_PERSISTED_ENTRIES { entries.drain(0..(entries.len() - MAX_PERSISTED_ENTRIES)); }
-    let mut journal = PersistentHistoryJournal { schema_version: JOURNAL_SCHEMA_VERSION, scene_key: scene_key.to_owned(), entries };
-    loop {
-        let encoded = ron::ser::to_string_pretty(&journal, ron::ser::PrettyConfig::default()).map_err(|e| e.to_string())?;
-        if encoded.len() <= MAX_JOURNAL_BYTES { break; }
-        if journal.entries.is_empty() { return Err("Persistent history journal exceeds size limit".into()); }
-        journal.entries.remove(0);
-    }
+    let full = encode_journal(scene_key, &entries)?;
+    let (kept, encoded) = if full.len() <= MAX_JOURNAL_BYTES {
+        (entries.len(), full)
+    } else {
+        let (mut start, mut hi) = (1usize, entries.len());
+        let mut best: Option<(usize, String)> = None;
+        while start <= hi {
+            let mid = start + (hi - start) / 2;
+            let candidate = encode_journal(scene_key, &entries[mid..])?;
+            if candidate.len() <= MAX_JOURNAL_BYTES {
+                best = Some((entries.len() - mid, candidate));
+                if mid == 0 { break; }
+                hi = mid - 1;
+            } else {
+                start = mid + 1;
+            }
+        }
+        best.ok_or_else(|| "Persistent history journal exceeds size limit".to_owned())?
+    };
     let dir = validate_history_dir(project_root, true)?;
     let path = journal_path(project_root, scene_key);
     if let Ok(meta) = fs::symlink_metadata(&path) && (meta.file_type().is_symlink() || !meta.is_file()) {
         return Err("Persistent history journal target is a symlink or not a regular file".into());
     }
-    atomic_ron_checked(&path, &dir, &journal, path.exists(), || Ok(())).map_err(|e| e.message)?;
-    Ok(journal.entries.len())
+    atomic_bytes_checked(&path, &dir, encoded.as_bytes(), path.exists(), || Ok(())).map_err(|e| e.message)?;
+    Ok(kept)
 }
 
 pub(crate) fn load_persistent_history(project_root: &Path, scene_key: &str) -> Result<PersistentHistoryJournal, String> {

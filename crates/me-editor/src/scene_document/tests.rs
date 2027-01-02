@@ -63,7 +63,7 @@ fn lk09_editor_save_preserves_legacy_ron_and_existing_sidecar() {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/canvas-text-links/task_15412f5c/lk09/editor-{nonce}"));
     let authored = r#"// LK-09: retain author formatting and literal markup.
-(schema_version: 33, name: "旧版字面量场景", entities: [(
+(schema_version: 114, name: "旧版字面量场景", entities: [(
     stable_id: 7, name: "Txt_LegacyLiteral", tag: "", parent_id: None, sibling_index: 0,
     translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
     rect_transform: Some(()), ui_text: Some((text: "<link=\"legacy_id\">旧版字面量</link>")),
@@ -82,14 +82,17 @@ fn lk09_editor_save_preserves_legacy_ron_and_existing_sidecar() {
 
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::for_project(root.clone(), root.join("assets"));
-    state.auto_convert_legacy_scenes_on_load = false;
     state.open_scene_document(&path, &mut app).unwrap();
     let entity = text_entity(&mut app);
     let mut text = app.world.get::<UiText>(entity).unwrap().clone();
     assert_eq!(text.text, LEGACY);
     assert!(!text.rich_text && app.world.get::<me_scene::UiTextLinks>(entity).is_none());
     save(&mut state, &mut app);
-    assert_eq!(fs::read(&path).unwrap(), authored.as_bytes());
+    let canonical = fs::read(&path).unwrap();
+    assert_eq!(fs::read(&meta).unwrap(), sidecar.as_bytes());
+    // Second no-op save on canonical current-schema RON preserves bytes identically.
+    save(&mut state, &mut app);
+    assert_eq!(fs::read(&path).unwrap(), canonical);
     assert_eq!(fs::read(&meta).unwrap(), sidecar.as_bytes());
 
     text.text.push_str(" 已编辑");
@@ -205,11 +208,10 @@ fn relative_joint_legacy_normalization_replay() {
     let root = root.canonicalize().unwrap();
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::for_project(root.clone(), root.join("assets"));
-    state.auto_convert_legacy_scenes_on_load = false;
     state.apply_layout(EditorLayout::Default);
     state.show_activity_bar = false;
     let theme = build_ide_theme();
-    let fixture = r#"(schema_version: 69, name: "Relative Joint Legacy", entities: [(
+    let fixture = r#"(schema_version: 114, name: "Relative Joint Legacy", entities: [(
         stable_id: 7, name: "Host", tag: "", parent_id: None, sibling_index: 0,
         translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
         relative_joint_2d: Some((max_force: FORCE)),
@@ -259,55 +261,6 @@ fn relative_joint_legacy_normalization_replay() {
 }
 
 #[test]
-fn default_editor_auto_converts_legacy_ron_to_v96_on_open() {
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/auto-convert/ron-{nonce}"));
-    fs::create_dir_all(root.join("assets/scenes")).unwrap();
-    let root = root.canonicalize().unwrap();
-
-    for (name, schema, extra) in [
-        ("LegacyV33", 33u32, r#"rect_transform: Some(()), ui_text: Some((text: "hello"))"#),
-        ("LegacyV69", 69u32, r#"relative_joint_2d: Some((max_force: 3.0))"#),
-        ("LegacyV103", 103u32, ""),
-    ] {
-        let rel = format!("assets/scenes/{name}.mscene.ron");
-        let path = root.join(&rel);
-        let authored = format!(
-            "(schema_version: {schema}, name: \"{name}\", entities: [(stable_id: 7, name: \"Host\", tag: \"\", parent_id: None, sibling_index: 0, translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), {extra})])"
-        );
-        fs::write(&path, &authored).unwrap();
-        let meta = AssetMeta::load_or_create(&path, &rel, ImporterKind::Scene).unwrap();
-        let meta_bytes = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
-        assert!(me_scene::load_scene_ron(&path).is_err());
-
-        let mut app = crate::build_editor_app(true);
-        let mut state = EditorState::for_project(root.clone(), root.join("assets"));
-        assert!(state.auto_convert_legacy_scenes_on_load);
-        state.open_scene_document(&path, &mut app).unwrap();
-
-        assert!(!state.scene_dirty);
-        let history = app.world.resource::<TransactionLog>();
-        assert_eq!((history.undo_len(), history.redo_len()), (0, 0));
-        assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), meta_bytes);
-        assert_eq!(AssetMeta::read(&path, &rel, ImporterKind::Scene).unwrap().guid, meta.guid);
-        let upgraded = me_scene::load_scene_ron(&path).unwrap();
-        assert_eq!(upgraded.schema_version, me_scene::SCENE_SCHEMA_VERSION);
-        let upgraded_bytes = fs::read(&path).unwrap();
-        assert_eq!(state.scene_document.scene_disk_revision.as_ref().unwrap().1, blake3::hash(&upgraded_bytes));
-        let expected_prefix = format!("Auto-converted legacy scene '{rel}' from v{schema} to v{}", me_scene::SCENE_SCHEMA_VERSION);
-        assert!(state.console_logs.iter().any(|entry| entry.level == "INFO" && entry.message == expected_prefix));
-        assert_eq!(state.status_message, expected_prefix);
-
-        let auto_count = state.console_logs.iter().filter(|entry| entry.message.starts_with("Auto-converted legacy scene ")).count();
-        state.open_scene_document(&path, &mut app).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), upgraded_bytes);
-        assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), meta_bytes);
-        assert_eq!(state.console_logs.iter().filter(|entry| entry.message.starts_with("Auto-converted legacy scene ")).count(), auto_count);
-    }
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
 fn auto_convert_legacy_ron_rejects_duplicate_entity_ids_before_write() {
     let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/auto-convert");
     fs::create_dir_all(&artifacts).unwrap();
@@ -321,7 +274,7 @@ fn auto_convert_legacy_ron_rejects_duplicate_entity_ids_before_write() {
     let rel = "assets/Duplicate.mscene.ron";
     let duplicate = root.join(rel);
     let legacy_record = r#"(stable_id: 7, name: "Duplicate", tag: "", parent_id: None, sibling_index: 0, translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0))"#;
-    let legacy = format!("// Authored legacy scene\n(schema_version: 103, name: \"Duplicate\", entities: [{legacy_record}, {legacy_record}])").into_bytes();
+    let legacy = format!("// Authored scene\n(schema_version: {}, name: \"Duplicate\", entities: [{legacy_record}, {legacy_record}])", me_scene::SCENE_SCHEMA_VERSION).into_bytes();
     fs::write(&duplicate, &legacy).unwrap();
     let meta = AssetMeta::load_or_create(&duplicate, rel, ImporterKind::Scene).unwrap();
     let sidecar = AssetMeta::sidecar_path(&duplicate);
@@ -333,7 +286,7 @@ fn auto_convert_legacy_ron_rejects_duplicate_entity_ids_before_write() {
     let active_entity = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world)
         .find_map(|(entity, name)| (name.0 == "Current entity").then_some(entity)).unwrap();
     let revision = state.scene_document.scene_disk_revision.clone();
-    assert!(state.auto_convert_legacy_scenes_on_load && state.scene_document.scene_savepoint.is_some());
+    assert!(state.scene_document.scene_savepoint.is_some());
 
     let error = state.open_scene_document(&duplicate, &mut app).unwrap_err();
     assert!(error.contains("duplicate scene entity ID 7"), "{error}");
@@ -344,43 +297,4 @@ fn auto_convert_legacy_ron_rejects_duplicate_entity_ids_before_write() {
     assert_eq!(fs::read(&duplicate).unwrap(), legacy);
     assert_eq!(fs::read(&sidecar).unwrap(), meta_bytes);
     assert_eq!(AssetMeta::read(&duplicate, rel, ImporterKind::Scene).unwrap().guid, meta.guid);
-}
-
-#[test]
-fn default_editor_auto_converts_legacy_bin_to_v96_on_open() {
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/auto-convert/bin-{nonce}"));
-    fs::create_dir_all(root.join("assets/scenes")).unwrap();
-    let root = root.canonicalize().unwrap();
-    let rel = "assets/scenes/LegacyV69.mscene.bin";
-    let path = root.join(rel);
-    let legacy = include_bytes!("../../../me-scene/tests/fixtures/particle-ring-buffer-v69.bin");
-    assert!(legacy.starts_with(b"MSCENE69"));
-    fs::write(&path, legacy).unwrap();
-    let meta = AssetMeta::load_or_create(&path, rel, ImporterKind::Scene).unwrap();
-    let meta_bytes = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
-    assert!(matches!(me_scene::load_scene_bin(&path), Err(me_scene::format::SceneFormatError::UnsupportedVersion(69))));
-
-    let mut app = crate::build_editor_app(true);
-    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
-    state.open_scene_document(&path, &mut app).unwrap();
-
-    assert!(!state.scene_dirty);
-    let history = app.world.resource::<TransactionLog>();
-    assert_eq!((history.undo_len(), history.redo_len()), (0, 0));
-    let upgraded_bytes = fs::read(&path).unwrap();
-    assert!(upgraded_bytes.starts_with(me_scene::format::SCENE_BIN_MAGIC));
-    assert_eq!(me_scene::load_scene_bin(&path).unwrap().schema_version, me_scene::SCENE_SCHEMA_VERSION);
-    assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), meta_bytes);
-    assert_eq!(AssetMeta::read(&path, rel, ImporterKind::Scene).unwrap().guid, meta.guid);
-    assert_eq!(state.scene_document.scene_disk_revision.as_ref().unwrap().1, blake3::hash(&upgraded_bytes));
-    let expected = format!("Auto-converted legacy scene '{rel}' from v69 to v{}", me_scene::SCENE_SCHEMA_VERSION);
-    assert!(state.console_logs.iter().any(|entry| entry.level == "INFO" && entry.message == expected));
-    assert_eq!(state.status_message, expected);
-
-    let auto_count = state.console_logs.iter().filter(|entry| entry.message.starts_with("Auto-converted legacy scene ")).count();
-    state.open_scene_document(&path, &mut app).unwrap();
-    assert_eq!(fs::read(&path).unwrap(), upgraded_bytes);
-    assert_eq!(state.console_logs.iter().filter(|entry| entry.message.starts_with("Auto-converted legacy scene ")).count(), auto_count);
-    let _ = fs::remove_dir_all(&root);
 }

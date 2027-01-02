@@ -11,7 +11,7 @@ fn node(id: u64, parent: Option<u64>, values: &str) -> String {
 
 fn write_scene(project: &Path, name: &str, nodes: &[String]) -> std::path::PathBuf {
     let path = project.join("assets").join(name);
-    fs::write(&path, format!("(schema_version:42, name:\"Preview\", entities:[{}])", nodes.join(","))).unwrap();
+    fs::write(&path, format!("(schema_version:114, name:\"Preview\", entities:[{}])", nodes.join(","))).unwrap();
     path
 }
 

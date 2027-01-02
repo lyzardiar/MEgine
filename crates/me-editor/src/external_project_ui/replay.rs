@@ -216,7 +216,7 @@ fn native_picker_keeps_canvas_template_and_headless_source() -> Result<(), Strin
     use std::fs;
     let (fixture, destination) = native_picker_fixture();
     let path = destination.join(NATIVE_PICKER_SCENE);
-    let source = br#"(schema_version: 95, name: "Overlay", entities: [])"#;
+    let source = br#"(schema_version: 114, name: "Overlay", entities: [])"#;
     fs::write(&path, source).unwrap();
     fs::write(destination.join(me_project::PROJECT_FILE), format!(r#"(name: "Overlay", engine_version: "2.0.0", template: Some(Canvas2D), startup_scene: "{NATIVE_PICKER_SCENE}")"#)).unwrap();
     let mut state = EditorState::for_replay(fixture.path());
@@ -228,7 +228,7 @@ fn native_picker_keeps_canvas_template_and_headless_source() -> Result<(), Strin
     }
     let mut next = native::prepare(&mut state, &destination, false).ok_or("native project switch failed")?;
     next.state.finish_native_startup_assets();
-    assert!(next.state.canvas_project && next.state.auto_convert_legacy_scenes_on_load);
+    assert!(next.state.canvas_project);
     assert_eq!(next.scene.as_deref(), Some(path.as_path()));
     Ok(())
 }

@@ -35,6 +35,7 @@ mod play_keep;
 pub(crate) struct PlayRestoreState {
     pub(crate) edit_snapshot: Option<(PlayWorldSnapshot, std::collections::HashMap<u64, u64>)>,
     pub(crate) edit_transactions: Option<TransactionLog>,
+    edit_history_ledger: Option<crate::unified_history::HistoryJournalLedger>,
     edit_physics_layers: Option<me_physics::PhysicsLayerMatrix>,
     keep_edits: Vec<(u64, Vec<play_keep::Edit>)>,
     pub(crate) pre_play_dirty: bool,
@@ -248,6 +249,8 @@ impl EditorState {
         self.play_restore.edit_snapshot = Some((snapshot, authored_ids));
         self.play_restore.edit_transactions = app.world.remove_resource::<TransactionLog>();
         app.world.insert_resource(TransactionLog::default());
+        self.play_restore.edit_history_ledger = app.world.remove_resource::<crate::unified_history::HistoryJournalLedger>();
+        app.world.insert_resource(crate::unified_history::HistoryJournalLedger::default());
         self.play_restore.pre_play_dirty = self.scene_dirty;
         self.play_restore.pre_play_insp_scroll = self.insp_scroll;
         self.release_game_input();
@@ -480,6 +483,11 @@ impl EditorState {
         let mut transactions = self.play_restore.edit_transactions.take().unwrap_or_default();
         transactions.rebind_scene_entities(&id_map);
         app.world.insert_resource(transactions);
+        if let Some(ledger) = self.play_restore.edit_history_ledger.take() {
+            app.world.insert_resource(ledger);
+        } else {
+            app.world.remove_resource::<crate::unified_history::HistoryJournalLedger>();
+        }
         if let Some(subtree) = &mut self.copied_entity { subtree.rebind_scene_entities(&id_map); }
         let restored_camera = self.play_restore.pre_play_game_camera.take().and_then(|camera| id_map.get(&camera.to_bits()).copied());
         crate::game_input::camera::set(&mut app.world, restored_camera);
@@ -562,7 +570,7 @@ impl EditorState {
             | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. })) { return None; }
         crate::controls::scene_2d_gizmo_input::cancel_transaction_previews(self, app);
         let label = batch.label.clone();
-        let journal_ops = batch.ops.clone();
+        let journal_ops = (self.persist_editor_history && !self.is_playing).then(|| batch.ops.clone());
         let keep = self.play_restore.edit_snapshot.as_ref().filter(|_| self.is_playing)
             .map(|(_, authored)| play_keep::capture(&app.world, &batch.ops, authored)).unwrap_or_default();
         let mut log = app.world.remove_resource::<TransactionLog>()?;
@@ -576,7 +584,9 @@ impl EditorState {
             Ok((tx_id, spawned)) => {
                 if !discarded.is_empty() { self.play_restore.keep_edits.retain(|(id, _)| !discarded.contains(id)); }
                 if !keep.is_empty() { self.play_restore.keep_edits.push((tx_id, keep)); }
-                crate::unified_history::record_scene_commit(app, tx_id, &label, &journal_ops);
+                if let Some(ops) = journal_ops {
+                    crate::unified_history::record_scene_commit(app, tx_id, &label, &ops);
+                }
                 self.scene_dirty = true;
                 self.sync_after_scene_edit(app);
                 crate::unified_history::save_persistent_history_if_enabled(self, app);
@@ -609,13 +619,10 @@ impl EditorState {
         if history::cancel_preview(self, app) || !redo && self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
         if let Some(replayed) = crate::unified_history::replay_unified_entry(self, app, redo) {
-            if replayed {
+            if let Some(label) = replayed {
                 crate::unified_history::save_persistent_history_if_enabled(self, app);
                 self.project_selection.batch.sync_top(app);
-                let label = app.world.get_resource::<TransactionLog>()
-                    .and_then(|log| if redo { log.last_undo_label() } else { log.last_redo_label() })
-                    .map(str::to_owned);
-                return label;
+                return Some(label);
             }
             return None;
         }

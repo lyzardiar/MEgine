@@ -15,7 +15,7 @@ fn prefab_asset_open_defers_source_recovery_until_stop_and_restores_edit_history
     let project = ProjectDir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/prefab-play-{}-{nonce}", std::process::id())));
     fs::create_dir_all(project.0.join("assets")).unwrap();
     let original = r#"(
-        schema_version: 25, name: "Input Template", entities: [(
+        schema_version: 114, name: "Input Template", entities: [(
             stable_id: 10, name: "Input Template", tag: "", translation: (0.0, 0.0, 0.0),
             rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
             ui_image: Some((fill: (method: Radial360, origin: 1, amount: 0.25, clockwise: true))),

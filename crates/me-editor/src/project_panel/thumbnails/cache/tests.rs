@@ -349,7 +349,7 @@ fn document_cache_rechecks_missing_and_replaced_dependencies_without_scene_chang
     let scene = dir.path().join("assets/Mounted.prefab.ron");
     let source = dir.path().join("assets/Sprite.png");
     fs::write(&scene, r#"
-        (schema_version:42,name:"Mounted",entities:[(
+        (schema_version:114,name:"Mounted",entities:[(
             stable_id:1,parent_id:None,translation:(0.0,0.0,0.0),
             rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0),
             sprite:Some((sprite_path:"assets/Sprite.png",)),

@@ -152,7 +152,7 @@ fn clipboard_document_snapshot_pose_and_order_survive_repeated_pastes_and_redo()
 fn clipboard_document_linked_copy_keeps_local_overrides_after_undo_redo_and_reopen() {
     let (project, mut state, mut app) = editor();
     let data = r#"(
-        schema_version: 25, name: "Widget", entities: [(
+        schema_version: 114, name: "Widget", entities: [(
             stable_id: 10, name: "Widget", tag: "", translation: (0.0, 0.0, 0.0),
             rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
         )],

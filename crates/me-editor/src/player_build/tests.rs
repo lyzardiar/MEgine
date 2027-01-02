@@ -21,7 +21,7 @@ fn scene(path: &str) -> ProjectSceneEntry {
 fn finish_fixture(state: &mut EditorState, target: BuildTarget, result: Result<PathBuf, BuildFailure>) {
     let (_notify, started) = mpsc::channel();
     state.player_build.job = Some(Job {
-        project: state.project_root.clone(), target, started, clear_before: None,
+        project: state.project_root.clone(), target, started, cancel: CancelHandle::default(), clear_before: None,
         worker: thread::spawn(move || result),
     });
     assert!(published_player(state).is_none());
@@ -266,7 +266,7 @@ fn web_single_js_toggle_keeps_the_three_cards_and_locks_during_build() {
         assert!(label.x + label.width <= dialog.x + dialog.width);
     }
     let (_notify, started) = mpsc::channel();
-    state.player_build.job = Some(Job { project: state.project_root.clone(), target: BuildTarget::WebWasm, started, clear_before: None,
+    state.player_build.job = Some(Job { project: state.project_root.clone(), target: BuildTarget::WebWasm, started, cancel: CancelHandle::default(), clear_before: None,
         worker: thread::spawn(|| Err("fixture".into())) });
     action(toggle, &mut state, &mut app);
     assert!(state.player_build.web_single_js());
@@ -464,7 +464,7 @@ fn active_job_survives_dismissal_and_blocks_duplicate_launch_or_exit_until_polle
     assert!(blocked(&state).unwrap().contains("Save the active scene"));
     let (release, wait) = mpsc::channel();
     let (_notify, started) = mpsc::channel();
-    state.player_build.job = Some(Job { project: state.project_root.clone(), target: state.build_target, started, clear_before: None, worker: thread::spawn(move || {
+    state.player_build.job = Some(Job { project: state.project_root.clone(), target: state.build_target, started, cancel: CancelHandle::default(), clear_before: None, worker: thread::spawn(move || {
         wait.recv().unwrap();
         Err("fixture failure".into())
     }) });
@@ -836,7 +836,7 @@ fn console_auto_clear_build_requires_cli_start_and_preserves_new_diagnostics() {
             if launched { send.send(PathBuf::from("build.log")).unwrap(); }
             Err("build diagnostic".into())
         });
-        state.player_build.job = Some(Job { worker, started, clear_before: checkpoint, project: state.project_root.clone(), target: state.build_target });
+        state.player_build.job = Some(Job { worker, started, cancel: CancelHandle::default(), clear_before: checkpoint, project: state.project_root.clone(), target: state.build_target });
         state.log("WARN", "during preparation");
         while state.player_build.running() {
             finish(&mut state);

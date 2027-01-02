@@ -20,7 +20,6 @@ fn entity(app: &App, record: u64) -> Entity {
 fn fixture() -> (EditorState, App, Instant) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let mut state = EditorState::for_project(root.clone(), root.join("assets"));
-    state.auto_convert_legacy_scenes_on_load = false;
     let mut app = crate::build_editor_app(true);
     state.open_scene_document(&root.join("assets/particles-2d-subemitters/scenes/Lethal.mscene.ron"), &mut app).unwrap();
     state.scene_is_2d = true;
