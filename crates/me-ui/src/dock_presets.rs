@@ -48,7 +48,7 @@ impl DockWorkspace {
         Self {
             main: DockNode::Split {
                 axis: SplitAxis::Horizontal,
-                ratio: 0.77,
+                ratio: 0.74,
                 first: Box::new(left_center),
                 second: Box::new(right),
             },

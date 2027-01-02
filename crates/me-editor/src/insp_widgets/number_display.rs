@@ -31,7 +31,9 @@ pub(crate) fn line(tree: &mut UiTree, id: &str, viewport: &str, placeholder: &st
     for rect in layout.preedit_underlines(display.preedit) { mark(tree, "preedit", rect, pk::IC_CANVAS); }
     if let Some(caret) = layout.caret_rect(display.caret) {
         mark(tree, "caret", UiRect { width: 1.0, ..caret }, pk::HI);
-        tree.follow_inline_edit_caret(view, caret.x);
+        // Shifts `{id}::input` and all mark leaves together so `name_edit::input_x`
+        // (which reads `input.computed_rect.x`) stays aligned with the visible text.
+        tree.follow_inline_edit_caret(view, caret.x.clamp(0.0, text_width));
     }
     view
 }

@@ -98,7 +98,6 @@ fn animation_picker(tree: &mut UiTree, state: &EditorState, id: &str, value: &st
     node.accessible_label = Some(format!("{}: {value}", kind.label()));
     node.style.pad = Some([4.0, 0.0, 3.0, 0.0]);
     node.style.gap = 2.0;
-    crate::controls::material_drop::highlight(state, tree, field);
     field
 }
 

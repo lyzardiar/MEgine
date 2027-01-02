@@ -130,7 +130,6 @@ impl Form<'_> {
         let open = if id == "AudioOutputGroupPickBtn" { self.state.mixer_group_picker == self.state.active_inspected_entity() }
             else { self.state.open_menu == menu && (menu != OpenMenu::CanvasPicker || self.state.canvas_picker.as_deref() == Some(id)) };
         let control = picker_field(tree, self.state, id, None, value.unwrap_or("—"), open);
-        crate::controls::material_drop::highlight(self.state, tree, control);
         if let Some(color) = crate::state::audio::overlay::drop_color(self.state, id) {
             let style = &mut tree.get_mut(control).unwrap().style;
             style.border_color = color;
@@ -212,7 +211,12 @@ impl Form<'_> {
                 } else { self.picker(tree, "InspMeshField", "Mesh", mesh.as_deref(), OpenMenu::MeshPick); }
             }
             Kind::MeshRenderer => {
-                if self.enabled { self.picker(tree, "MaterialPickBtn", "Element 0", Some("Copy from..."), OpenMenu::MaterialPick); }
+                if self.enabled {
+                    let mat_label = header::common(state, app, |a, e| {
+                        a.world.get::<MeshRenderer>(e).map(|mr| crate::mesh_inspector::bound_material_label(a, e, mr))
+                    }).flatten();
+                    self.picker(tree, "MaterialPickBtn", "Element 0", mat_label.as_deref(), OpenMenu::MaterialPick);
+                }
                 let mode = header::common(state, app, |a, e| a.world.get::<MeshRenderer>(e).unwrap().cast_shadows);
                 self.picker(tree, "ShadowModePickBtn", "Cast Shadows", mode.map(|v| v.label()), OpenMenu::ShadowModePick);
             }

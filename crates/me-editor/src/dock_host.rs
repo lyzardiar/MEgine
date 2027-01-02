@@ -321,13 +321,33 @@ fn build_tabs_group(
             chat_widths = [first, tabs_width - first];
         }
     }
+    let insp_priority = shrink && !compact_chat && me_ui::is_inspector_tab_id(active_id) && tabs.len() > 1;
+    let (insp_active_tw, insp_other_tw) = if insp_priority {
+        let inactive = (tabs.len() - 1) as f32;
+        let min_inactive = (46.0_f32).min((tabs_width / tabs.len() as f32).max(1.0));
+        let max_active = (tabs_width - inactive * min_inactive).max(compact_width);
+        let needed = headers[active].3 + 28.0 + if headers[active].2 { 16.0 } else { 0.0 };
+        let act_w = needed.clamp(compact_width, max_active);
+        let oth_w = ((tabs_width - act_w) / inactive).max(1.0);
+        (act_w, oth_w)
+    } else {
+        (compact_width, compact_width)
+    };
 
     for (i, (tab, (title, width, can_close, title_width))) in tabs.iter().zip(headers).enumerate() {
         let is_act = i == active;
         let tab_node_id = format!("DockTab_{path}_{i}");
         let close_id = format!("DockClose_{path}_{i}");
         let (glyph, ic_col) = panel_icon(&tab.id);
-        let tw = if compact_chat { chat_widths[i] } else if shrink { compact_width } else { width };
+        let tw = if compact_chat {
+            chat_widths[i]
+        } else if insp_priority {
+            if is_act { insp_active_tw } else { insp_other_tw }
+        } else if shrink {
+            compact_width
+        } else {
+            width
+        };
         let tight = compact_chat || tw < 62.0 || (me_ui::is_inspector_tab_id(active_id) && shrink);
         let font = if is_act { FontKind::SansSemibold } else { FontKind::Sans };
         let icon_only = if compact_chat { tw < title_width } else { me_ui::is_inspector_tab_id(active_id) && tw < 62.0 };

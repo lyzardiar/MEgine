@@ -23,8 +23,9 @@ use std::path::Path;
 mod preview_drawer;
 pub(crate) mod shader_props;
 pub(crate) use preview_drawer::{
-    PREVIEW_CONTROLS_H, PREVIEW_FOOT_H, PREVIEW_HDR_H, PREVIEW_VP_H, PreviewDrawerLayout,
-    attach_dual_preview_drawer, next_preview_light, next_preview_primitive, preview_shading,
+    DEFAULT_VP_H, PREVIEW_CONTROLS_H, PREVIEW_FOOT_H, PREVIEW_HDR_H, PREVIEW_VP_H,
+    PreviewDrawerLayout, RESIZE_GRIP, attach_dual_preview_drawer, next_preview_light,
+    next_preview_primitive, preview_shading,
 };
 
 #[cfg(test)]
@@ -99,7 +100,7 @@ pub fn build_unity_mesh_sections(
         if short.is_some() { tree.get_mut(f).unwrap().accessible_label = Some(mesh_badge); }
         tree.add_child(r, f);
 
-        if !unassigned { mesh_statistics(tree, sec, meta.as_ref()); }
+        if !unassigned { mesh_statistics(tree, state, sec, meta.as_ref()); }
     }
 
     // 2. MESH RENDERER COMPONENT
@@ -113,17 +114,28 @@ pub fn build_unity_mesh_sections(
         if crate::insp_widgets::section_fold(tree, state, sec, MATERIALS_GROUP, "Materials",
             !state.canvas_fields_folded.contains(MATERIALS_GROUP)) {
             let mr_row = crate::insp_widgets::property_rows(tree, sec, "MrMatElem0", "Element 0", 168.0, 4.0).1;
-            let picker = picker_field(tree, state, "MaterialPickBtn", Some((ic::CIRCLE, pk::IC_MESH)), "Copy from...", state.open_menu == OpenMenu::MaterialPick);
+            let mat_label = bound_material_label(app, e, mr);
+            let picker = picker_field(tree, state, "MaterialPickBtn", Some((ic::CIRCLE, pk::IC_MESH)), &mat_label, state.open_menu == OpenMenu::MaterialPick);
             let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", None, "Save As", false, 22.0, true, false,
                 if state.is_playing { pk::MUTED } else { pk::TEXT });
             if state.is_playing { tree.get_mut(save_btn).unwrap().kind = WidgetKind::Panel; }
-            crate::controls::material_drop::highlight(state, tree, picker);
             tree.add_child(mr_row, picker);
             tree.add_child(mr_row, save_btn);
             let drop_id = crate::asset_db::typed_material::drop_name(e);
-            let mf = kit::text(tree, drop_id, "Drop .mmat or .mmat.ron here", 11.0, pk::MUTED, FontKind::Sans, None);
-            tree.get_mut(mf).unwrap().accessible_label = Some("Drop a compatible .mmat.ron or .mmat file to apply material factors".into());
-            tree.add_child(sec, mf);
+            let dragging_mat = crate::controls::material_drop::is_material_drag(state);
+            let drop_chip = tree.spawn(drop_id.clone(), WidgetKind::Panel, UiStyle {
+                direction: FlexDir::Row, height: Some(20.0), pad: Some([6.0, 0.0, 6.0, 0.0]),
+                corner_radius: 2.0, border_width: 1.0, flex_shrink: 0.0,
+                border_color: if dragging_mat { pk::ACCENT } else { style::EDGE },
+                fill_color: style::INPUT, align_items: Some(Align::Center), justify: Some(Align::Center),
+                ..Default::default()
+            });
+            tree.get_mut(drop_chip).unwrap().accessible_label = Some("Drop a compatible .mmat.ron or .mmat file to apply material factors".into());
+            let mf = kit::text(tree, format!("{drop_id}::lbl"), "Drop .mmat or .mmat.ron here", 10.5,
+                if dragging_mat { pk::HI } else { pk::MUTED }, FontKind::Sans, None);
+            tree.get_mut(mf).unwrap().style.hit_test_transparent = true;
+            tree.add_child(drop_chip, mf);
+            tree.add_child(sec, drop_chip);
         }
 
         if crate::insp_widgets::section_fold(tree, state, sec, LIGHTING_GROUP, "Lighting & Shadows",
@@ -183,6 +195,25 @@ pub(crate) fn shader_name(model: u32) -> &'static str {
     SHADERS.get(model as usize).copied().unwrap_or(SHADERS[0])
 }
 
+pub(crate) fn bound_material_label(app: &App, entity: Entity, mr: &MeshRenderer) -> String {
+    if let Some(binding) = app.world.get::<me_scene::MeshSurfaceShaderRef>(entity)
+        && !binding.path.is_empty()
+    {
+        let lower = binding.path.to_ascii_lowercase();
+        if lower.ends_with(".mmat.ron") || lower.ends_with(".mmat") || lower.ends_with(".mat.ron") {
+            let path = Path::new(&binding.path);
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(&binding.path);
+            let stem = Path::new(stem).file_stem().and_then(|s| s.to_str()).unwrap_or(stem);
+            return stem.to_owned();
+        }
+    }
+    if mr.shading_model == 0 {
+        "Default Lit (Inline)".into()
+    } else {
+        format!("{} (Inline)", shader_name(mr.shading_model))
+    }
+}
+
 fn mat_sub_fold(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, open: bool, action: Option<(&str, char)>) -> bool {
     let bar = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
         direction: FlexDir::Row, height: Some(17.0), flex_shrink: 0.0, gap: 4.0, pad: Some([2.0, 0.0, 2.0, 0.0]),
@@ -231,7 +262,6 @@ pub(crate) fn material_properties(tree: &mut UiTree, state: &EditorState, sec: U
         });
         tree.add_child(base_row, badge);
         let field = picker_field(tree, state, MaterialMap::Base.button(), Some((ic::IMAGE, pk::IC_IMAGE)), &base_value, state.open_menu == OpenMenu::TexturePick(MaterialMap::Base));
-        crate::controls::material_drop::highlight(state, tree, field);
         tree.add_child(base_row, field);
         let sw = color_swatch_btn(tree, state, "OpenColor_Base", mr.base_color);
         tree.set_style(sw, UiStyle { width: Some(46.0), flex_grow: 0.0, flex_shrink: 0.0, ..tree.get(sw).unwrap().style });
@@ -273,27 +303,54 @@ pub(crate) fn mesh_counts(meta: &MeshMetadata, separator: &str) -> String {
     format!("{} vertices{separator}{} {triangles}{separator}{} {sections}", meta.vertex_count, meta.triangle_count, meta.submesh_count)
 }
 
-fn mesh_statistics(tree: &mut UiTree, parent: UiNodeId, meta: Option<&MeshMetadata>) {
+fn mesh_statistics(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, meta: Option<&MeshMetadata>) {
     let Some(meta) = meta.filter(|m| m.vertex_count > 0) else {
         crate::insp_widgets::property_message(tree, parent, "MeshFilterCard::missing", "Mesh unavailable. Check the model reference.", pk::ERR);
         return;
     };
-    let c = meta.local_center();
-    let s = meta.local_size();
-    let streams = if meta.skin_vertex_stride > 0 { format!(" + Skin ({} B/vtx)", meta.skin_vertex_stride) } else { String::new() };
-    let space = if meta.skin_vertex_stride > 0 { "Bind Pose · " } else { "" };
-    let stats = [
-        mesh_counts(meta, ", "),
-        format!("Pos · Norm · UV0 · Tan ({} B/vtx){streams}", meta.vertex_stride),
-        format!("{space}Center ({:.2}, {:.2}, {:.2})   Size ({:.2}, {:.2}, {:.2})", c[0], c[1], c[2], s[0], s[1], s[2]),
-        format!("Mesh data {:.1} KiB · GPU Slot #{}", meta.vram_bytes as f32 / 1024.0, meta.mesh_id),
-    ];
+    let expanded = state.inspector_pro.mesh_filter_details_open;
+    let size = format!("{:.1} KiB", meta.vram_bytes as f32 / 1024.0);
+    let summary = if meta.submesh_count > 1 {
+        format!("{} verts · {} tris · {} mesh sections · {size}", meta.vertex_count, meta.triangle_count, meta.submesh_count)
+    } else {
+        format!("{} verts · {} tris · {size}", meta.vertex_count, meta.triangle_count)
+    };
     let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
     let width = crate::insp_widgets::inspector_available_width(tree, parent) - left - right - 2.0;
     let group = tree.spawn("MeshFilterCard", WidgetKind::Panel, UiStyle { gap: 1.0, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(parent, group);
-    for (index, line) in stats.iter().enumerate() {
-        crate::canvas_binding_ui::wrapped_label(tree, group, &format!("MeshFilterCard::l{index}"), line, if index == 0 { pk::TEXT } else { pk::MUTED }, width);
+
+    let hovered = state.hovered == "MeshFilterDetailsToggle";
+    let pressed = state.inspector_pro.pressed_node.as_deref() == Some("MeshFilterDetailsToggle");
+    let toggle = tree.spawn("MeshFilterDetailsToggle", WidgetKind::Button { label: String::new(), hovered, pressed }, UiStyle {
+        direction: FlexDir::Row, height: Some(18.0), gap: 3.0, pad: Some([2.0, 0.0, 4.0, 0.0]),
+        align_items: Some(Align::Center), corner_radius: 2.0, flex_shrink: 0.0,
+        fill_color: if pressed { style::INPUT } else if hovered { style::HEADER_HOVER } else { pk::CLEAR },
+        ..Default::default()
+    });
+    tree.get_mut(toggle).unwrap().accessible_label = Some(if expanded { "Hide mesh details" } else { "Show mesh details" }.into());
+    let chev = kit::icon(tree, "MeshFilterDetailsToggle::chev", if expanded { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 10.5, pk::MUTED);
+    tree.get_mut(chev).unwrap().style.hit_test_transparent = true;
+    let l0 = kit::text_grow(tree, "MeshFilterCard::l0", &summary, 10.5, pk::MUTED, FontKind::Sans);
+    tree.get_mut(l0).unwrap().style.hit_test_transparent = true;
+    tree.add_child(toggle, chev);
+    tree.add_child(toggle, l0);
+    tree.add_child(group, toggle);
+
+    if expanded {
+        let c = meta.local_center();
+        let s = meta.local_size();
+        let streams = if meta.skin_vertex_stride > 0 { format!(" + Skin ({} B/vtx)", meta.skin_vertex_stride) } else { String::new() };
+        let space = if meta.skin_vertex_stride > 0 { "Bind Pose · " } else { "" };
+        let details = [
+            mesh_counts(meta, ", "),
+            format!("Pos · Norm · UV0 · Tan ({} B/vtx){streams}", meta.vertex_stride),
+            format!("{space}Center ({:.2}, {:.2}, {:.2})   Size ({:.2}, {:.2}, {:.2})", c[0], c[1], c[2], s[0], s[1], s[2]),
+            format!("Mesh data {size} · GPU Slot #{}", meta.mesh_id),
+        ];
+        for (index, line) in details.iter().enumerate() {
+            crate::canvas_binding_ui::wrapped_label(tree, group, &format!("MeshFilterCard::l{}", index + 1), line, pk::MUTED, width);
+        }
     }
 }
 
@@ -392,7 +449,6 @@ fn texture_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, mr: &Me
     let value = texture_value(state, map, map.layer(mr), maps.and_then(|maps| maps.get_map(map)));
     let row = crate::insp_widgets::property_rows(tree, parent, row, label, 125.0, 4.0).1;
     let field = picker_field(tree, state, map.button(), Some((ic::IMAGE, pk::IC_IMAGE)), &value, state.open_menu == OpenMenu::TexturePick(map));
-    crate::controls::material_drop::highlight(state, tree, field);
     tree.add_child(row, field);
 }
 

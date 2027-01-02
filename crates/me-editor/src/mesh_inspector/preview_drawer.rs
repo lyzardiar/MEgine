@@ -4,9 +4,14 @@ use super::*;
 
 pub(crate) const PREVIEW_HDR_H: f32 = 28.0;
 pub(crate) const PREVIEW_VP_H: f32 = 148.0;
+pub(crate) const DEFAULT_VP_H: f32 = 116.0;
 pub(crate) const PREVIEW_FOOT_H: f32 = 22.0;
 pub(crate) const PREVIEW_CONTROLS_H: f32 = 46.0;
+pub(crate) const RESIZE_GRIP: &str = "PreviewResizeGrip";
 
+const PREVIEW_GRIP_H: f32 = 5.0;
+const SHADE_ROW_H: f32 = 24.0;
+const SHADE_PILL_GAP: f32 = 1.0;
 const PREVIEW_BUTTON_GAP: f32 = 3.0;
 const PREVIEW_PAD: f32 = 4.0;
 const PREVIEW_ICON: f32 = 24.0;
@@ -33,20 +38,20 @@ pub(crate) const PREVIEW_LIGHTS: [(me_render::PreviewLightPreset, &str); 4] = [
     (me_render::PreviewLightPreset::Neutral, "Neutral"),
 ];
 
-const SHADING_BUTTONS: [(&str, &str, DebugViewMode); 9] = [
-    ("PrevShade_Lit", "Lit", DebugViewMode::Lit),
-    ("PrevShade_ShadedWire", "Shaded wire", DebugViewMode::ShadedWireframe),
-    ("PrevShade_Wire", "Wireframe", DebugViewMode::Wireframe),
-    ("PrevShade_Norm", "Normals", DebugViewMode::Normal),
-    ("PrevShade_Albedo", "Albedo", DebugViewMode::Albedo),
-    ("PrevShade_Rough", "Rough", DebugViewMode::Roughness),
-    ("PrevShade_Metal", "Metal", DebugViewMode::Metallic),
-    ("PrevShade_AO", "AO", DebugViewMode::AmbientOcclusion),
-    ("PrevShade_Emis", "Emis", DebugViewMode::Emission),
+const SHADING_BUTTONS: [(&str, &str, &str, DebugViewMode); 9] = [
+    ("PrevShade_Lit", "Lit", "Lit", DebugViewMode::Lit),
+    ("PrevShade_ShadedWire", "S+W", "Shaded wire", DebugViewMode::ShadedWireframe),
+    ("PrevShade_Wire", "Wire", "Wireframe", DebugViewMode::Wireframe),
+    ("PrevShade_Norm", "Norm", "Normals", DebugViewMode::Normal),
+    ("PrevShade_Albedo", "Alb", "Albedo", DebugViewMode::Albedo),
+    ("PrevShade_Rough", "Rgh", "Rough", DebugViewMode::Roughness),
+    ("PrevShade_Metal", "Met", "Metal", DebugViewMode::Metallic),
+    ("PrevShade_AO", "AO", "AO", DebugViewMode::AmbientOcclusion),
+    ("PrevShade_Emis", "Emi", "Emis", DebugViewMode::Emission),
 ];
 
 pub(crate) fn preview_shading(id: &str) -> Option<DebugViewMode> {
-    SHADING_BUTTONS.iter().find_map(|&(command, _, mode)| (id == command).then_some(mode))
+    SHADING_BUTTONS.iter().find_map(|&(command, _, _, mode)| (id == command).then_some(mode))
 }
 
 pub(crate) fn next_preview_primitive(current: u32) -> u32 {
@@ -71,6 +76,10 @@ fn preview_text_width(label: &str) -> f32 {
     (kit::measure(label, 12.0, FontKind::Sans) + 10.0).ceil().max(PREVIEW_ICON)
 }
 
+fn shade_pill_width(label: &str) -> f32 {
+    (kit::measure(label, 11.0, FontKind::Sans) + 8.0).ceil().max(PREVIEW_ICON)
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct PreviewDrawerLayout {
     width: f32,
@@ -78,9 +87,9 @@ pub(crate) struct PreviewDrawerLayout {
     show_modes: bool,
     show_mat_tools: bool,
     expanded: bool,
-    stacked: bool,
     title_visible: bool,
     shade_rows: [usize; SHADING_BUTTONS.len()],
+    shade_row_count: usize,
     pub(super) viewport_height: f32,
     pub(super) controls_height: f32,
     mesh_status: Option<&'static str>,
@@ -93,6 +102,7 @@ impl PreviewDrawerLayout {
         let active_mode = crate::inspector_skinned_3d::preview_mode(state);
         let show_mat_tools = expanded && active_mode == PreviewMode::Material;
         let inner = (width - 2.0 * PREVIEW_PAD).max(1.0);
+        let tray_inner = (inner - 4.0).max(1.0);
         let title_width = (kit::measure("Preview", 12.0, FontKind::SansSemibold) + 2.0).ceil();
         let geometry_width: f32 = if !show_modes { 0.0 } else {
             GEOMETRY_BUTTONS.iter().map(|&(_, label, _)| preview_text_width(label) + PREVIEW_BUTTON_GAP).sum()
@@ -100,31 +110,35 @@ impl PreviewDrawerLayout {
         let top_width = if expanded { 2.0 * (PREVIEW_ICON + PREVIEW_BUTTON_GAP) + geometry_width } else {
             PREVIEW_ICON + PREVIEW_BUTTON_GAP
         };
-        let shade_width: f32 = SHADING_BUTTONS.iter().map(|&(_, label, _)| preview_text_width(label) + PREVIEW_BUTTON_GAP).sum();
         let title_visible = top_width + title_width + if expanded { PREVIEW_BUTTON_GAP } else { 0.0 } <= inner;
-        let stacked = expanded && top_width + title_width + shade_width + PREVIEW_BUTTON_GAP > inner;
+
         let mut shade_rows = [0; SHADING_BUTTONS.len()];
-        if stacked {
-            let mut row = 1;
+        let shade_row_count = if expanded {
+            let mut row = 0;
             let mut row_width = 0.0;
-            for (index, &(_, label, _)) in SHADING_BUTTONS.iter().enumerate() {
-                let button = preview_text_width(label).min(inner);
-                if row_width > 0.0 && row_width + PREVIEW_BUTTON_GAP + button > inner {
+            for (index, &(_, label, _, _)) in SHADING_BUTTONS.iter().enumerate() {
+                let button = shade_pill_width(label).min(tray_inner);
+                if row_width > 0.0 && row_width + SHADE_PILL_GAP + button > tray_inner {
                     row += 1;
                     row_width = 0.0;
                 }
                 shade_rows[index] = row;
-                row_width += if row_width > 0.0 { PREVIEW_BUTTON_GAP + button } else { button };
+                row_width += if row_width > 0.0 { SHADE_PILL_GAP + button } else { button };
             }
-        }
+            row + 1
+        } else {
+            0
+        };
         let mat_bar_rows = usize::from(show_mat_tools);
-        let header_height = (1 + shade_rows.last().copied().unwrap_or_default() + mat_bar_rows) as f32 * PREVIEW_HDR_H + 1.0;
+        let grip_h = if expanded { PREVIEW_GRIP_H } else { 0.0 };
+        let header_height = 1.0 + grip_h + (1 + mat_bar_rows) as f32 * PREVIEW_HDR_H + shade_row_count as f32 * SHADE_ROW_H;
         let available = room - header_height - PREVIEW_FOOT_H;
         let controls_height = if expanded && asset_model && available >= PREVIEW_CONTROLS_H + 32.0
             && crate::inspector_skinned_3d::has_preview_controls(state)
         { PREVIEW_CONTROLS_H } else { 0.0 };
-        let viewport_height = if expanded { (available - controls_height).clamp(0.0, PREVIEW_VP_H) } else { 0.0 };
-        Self { width, asset_model, show_modes, show_mat_tools, expanded, stacked, title_visible, shade_rows, viewport_height, controls_height, mesh_status: None }
+        let target_vp_h = state.inspector_pro.preview_height.unwrap_or(DEFAULT_VP_H);
+        let viewport_height = if expanded { (available - controls_height).clamp(0.0, target_vp_h) } else { 0.0 };
+        Self { width, asset_model, show_modes, show_mat_tools, expanded, title_visible, shade_rows, shade_row_count, viewport_height, controls_height, mesh_status: None }
     }
 
     pub(crate) fn with_renderer(mut self, renderer: &MeshRenderer, skin: Option<&me_render::SkinnedMesh3D>) -> Self {
@@ -135,8 +149,9 @@ impl PreviewDrawerLayout {
     }
 
     pub(crate) fn height(self) -> f32 {
-        let headers = (1 + self.shade_rows.last().copied().unwrap_or_default() + usize::from(self.show_mat_tools)) as f32 * PREVIEW_HDR_H;
-        1.0 + headers + self.controls_height + if self.viewport_height >= 1.0 { self.viewport_height + PREVIEW_FOOT_H } else { 0.0 }
+        let grip_h = if self.expanded { PREVIEW_GRIP_H } else { 0.0 };
+        let headers = PREVIEW_HDR_H + usize::from(self.show_mat_tools) as f32 * PREVIEW_HDR_H + self.shade_row_count as f32 * SHADE_ROW_H;
+        1.0 + grip_h + headers + self.controls_height + if self.viewport_height >= 1.0 { self.viewport_height + PREVIEW_FOOT_H } else { 0.0 }
     }
 }
 
@@ -157,20 +172,39 @@ fn preview_row(tree: &mut UiTree, name: impl Into<String>, width: f32, fill: [f3
     row
 }
 
+fn shading_tray_row(tree: &mut UiTree, index: usize, width: f32) -> (UiNodeId, UiNodeId) {
+    let name = format!("PreviewShadingBar_{index}");
+    let row = kit::row(tree, &name, SHADE_ROW_H, 0.0, [PREVIEW_PAD; 2]);
+    tree.set_style(row, UiStyle { fill_color: style::GROUP, align_items: Some(Align::Center), ..tree.get(row).unwrap().style });
+    add_hairline(tree, row, format!("{name}::bot"), SHADE_ROW_H - 1.0, width);
+    let tray = tree.spawn(format!("{name}::tray"), WidgetKind::Panel, UiStyle {
+        direction: FlexDir::Row, flex_grow: 1.0, width: Some(0.0), height: Some(22.0),
+        gap: SHADE_PILL_GAP, pad: Some([1.0, 0.0, 1.0, 0.0]), corner_radius: 3.0,
+        border_width: 1.0, border_color: style::OUTLINE, fill_color: style::INPUT,
+        align_items: Some(Align::Center), clip_children: true, ..Default::default()
+    });
+    tree.add_child(row, tray);
+    (row, tray)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn preview_button(
     tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, label: &str,
     accessible: &str, width: f32, active: bool, active_fg: [f32; 4],
 ) -> UiNodeId {
+    let hovered = state.hovered == id;
+    let pressed = state.inspector_pro.pressed_node.as_deref() == Some(id);
     let (fill, border_width, border_color) = if active {
         (pk::BTN, 1.0, pk::BTN_BORDER)
-    } else if state.hovered == id {
+    } else if pressed {
+        (style::INPUT, 0.0, pk::CLEAR)
+    } else if hovered {
         (pk::HOVER, 0.0, pk::CLEAR)
     } else {
         (pk::CLEAR, 0.0, pk::CLEAR)
     };
     let fg = if active { active_fg } else { pk::MUTED };
-    let button = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+    let button = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered, pressed }, UiStyle {
         direction: FlexDir::Row, width: Some(width), height: Some(22.0), pad: Some([4.0, 0.0, 4.0, 0.0]),
         corner_radius: 2.0, border_width, border_color, fill_color: fill,
         align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default()
@@ -183,6 +217,35 @@ fn preview_button(
     button
 }
 
+#[allow(clippy::too_many_arguments)]
+fn shading_pill(
+    tree: &mut UiTree, state: &EditorState, tray: UiNodeId, id: &str, label: &str,
+    accessible: &str, width: f32, active: bool,
+) -> UiNodeId {
+    let hovered = state.hovered == id;
+    let pressed = state.inspector_pro.pressed_node.as_deref() == Some(id);
+    let (fill, border_width, border_color, fg) = if active {
+        ([pk::ACCENT[0], pk::ACCENT[1], pk::ACCENT[2], 0.22], 1.0, pk::ACCENT, pk::INFO)
+    } else if pressed {
+        ([pk::ACCENT[0], pk::ACCENT[1], pk::ACCENT[2], 0.14], 0.0, pk::CLEAR, pk::HI)
+    } else if hovered {
+        (pk::HOVER, 0.0, pk::CLEAR, pk::HI)
+    } else {
+        (pk::CLEAR, 0.0, pk::CLEAR, pk::MUTED)
+    };
+    let button = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered, pressed }, UiStyle {
+        direction: FlexDir::Row, width: Some(width), height: Some(20.0), pad: Some([3.0, 0.0, 3.0, 0.0]),
+        corner_radius: 2.0, border_width, border_color, fill_color: fill,
+        align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default()
+    });
+    tree.get_mut(button).unwrap().accessible_label = Some(accessible.into());
+    let text = kit::text_grow(tree, format!("{id}::lbl"), label, 11.0, fg, if active { FontKind::SansSemibold } else { FontKind::Sans });
+    tree.get_mut(text).unwrap().style.text_align = TextAlign::Center;
+    tree.add_child(button, text);
+    tree.add_child(tray, button);
+    button
+}
+
 /// Interactive Mesh and Material preview at the bottom of the Inspector.
 pub(crate) fn attach_dual_preview_drawer(
     tree: &mut UiTree, outer: UiNodeId, state: &EditorState, meta: Option<&MeshMetadata>, layout: PreviewDrawerLayout,
@@ -190,6 +253,23 @@ pub(crate) fn attach_dual_preview_drawer(
     let line = kit::hline(tree, "MatPreview::line");
     tree.get_mut(line).unwrap().style.fill_color = style::EDGE;
     tree.add_child(outer, line);
+
+    if layout.expanded {
+        let grip_hot = state.hovered == RESIZE_GRIP;
+        let grip_pressed = state.inspector_pro.pressed_node.as_deref() == Some(RESIZE_GRIP);
+        let grip = tree.spawn(RESIZE_GRIP, WidgetKind::Button { label: String::new(), hovered: grip_hot, pressed: grip_pressed }, UiStyle {
+            width: Some(layout.width), height: Some(PREVIEW_GRIP_H), corner_radius: 0.0,
+            fill_color: style::HEADER, align_items: Some(Align::Center), justify: Some(Align::Center),
+            flex_shrink: 0.0, ..Default::default()
+        });
+        tree.set_tooltip(grip, "Drag to resize Preview viewport");
+        let pill = tree.spawn(format!("{RESIZE_GRIP}::pill"), WidgetKind::Panel, UiStyle {
+            width: Some(36.0), height: Some(2.0), corner_radius: 1.0, hit_test_transparent: true,
+            fill_color: if grip_hot || grip_pressed { pk::ACCENT } else { pk::DIM }, ..Default::default()
+        });
+        tree.add_child(grip, pill);
+        tree.add_child(outer, grip);
+    }
 
     let bar = preview_row(tree, "PreviewHeaderBar", layout.width, style::HEADER);
     let fold = kit::icon_btn(tree, state, "ToggleMatPreviewBtn",
@@ -212,26 +292,27 @@ pub(crate) fn attach_dual_preview_drawer(
             preview_button(tree, state, bar, id, caption, label, preview_text_width(caption), active_mode == mode, pk::HI);
         }
     }
-    if layout.stacked {
-        let sp = kit::spacer(tree, "PreviewHeaderBar::sp");
-        tree.add_child(bar, sp);
-    }
-
+    let sp = kit::spacer(tree, "PreviewHeaderBar::sp");
+    tree.add_child(bar, sp);
     let reset = kit::icon_btn(tree, state, "PrevResetOrbitBtn", ic::ROTATE_CCW, PREVIEW_ICON, 13.0, false, pk::TEXT);
     tree.get_mut(reset).unwrap().accessible_label = Some("Reset preview orbit and zoom".into());
-    if layout.stacked { tree.add_child(bar, reset); }
+    tree.add_child(bar, reset);
 
-    let (mut row, mut row_index) = (bar, 0);
-    for (&(id, label, mode), index) in SHADING_BUTTONS.iter().zip(layout.shade_rows) {
-        if index != row_index {
-            row_index = index;
-            row = preview_row(tree, format!("PreviewShadingBar_{index}"), layout.width, style::GROUP);
-            tree.add_child(outer, row);
-        }
-        let width = preview_text_width(label).min((layout.width - 2.0 * PREVIEW_PAD).max(1.0));
-        preview_button(tree, state, row, id, label, label, width, state.preview_debug == mode, pk::INFO);
+    let tray_inner = (layout.width - 2.0 * PREVIEW_PAD - 4.0).max(1.0);
+    let mut current_row: Option<(usize, UiNodeId)> = None;
+    for (&(id, label, accessible, mode), index) in SHADING_BUTTONS.iter().zip(layout.shade_rows) {
+        let tray = match current_row {
+            Some((row_idx, tray)) if row_idx == index => tray,
+            _ => {
+                let (row, tray) = shading_tray_row(tree, index, layout.width);
+                tree.add_child(outer, row);
+                current_row = Some((index, tray));
+                tray
+            }
+        };
+        let width = shade_pill_width(label).min(tray_inner);
+        shading_pill(tree, state, tray, id, label, accessible, width, state.preview_debug == mode);
     }
-    if !layout.stacked { tree.add_child(bar, reset); }
 
     if layout.show_mat_tools {
         let mat_row = preview_row(tree, "PreviewMaterialBar", layout.width, style::GROUP);

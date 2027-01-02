@@ -4,18 +4,26 @@ use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub(crate) const HEADER_H: f32 = 28.0;
 pub(crate) const GROUP_H: f32 = 24.0;
-pub(crate) const SURFACE: [f32; 4] = hex(0x383838);
-pub(crate) const HEADER: [f32; 4] = hex(0x3E3E3E);
-pub(crate) const HEADER_HOVER: [f32; 4] = hex(0x484848);
-pub(crate) const GROUP: [f32; 4] = hex(0x333333);
-pub(crate) const INPUT: [f32; 4] = hex(0x2A2A2A);
-pub(crate) const PICKER: [f32; 4] = hex(0x515151);
-pub(crate) const OUTLINE: [f32; 4] = hex(0x212121);
-pub(crate) const TRACK: [f32; 4] = hex(0x585858);
-pub(crate) const EDGE: [f32; 4] = hex(0x232323);
+pub(crate) const SURFACE: [f32; 4] = hex(0x2B2D31);
+pub(crate) const HEADER: [f32; 4] = hex(0x3D4047);
+pub(crate) const HEADER_HOVER: [f32; 4] = hex(0x474B54);
+pub(crate) const GROUP: [f32; 4] = hex(0x32353A);
+pub(crate) const INPUT: [f32; 4] = hex(0x1F2125);
+pub(crate) const PICKER: [f32; 4] = hex(0x3E424A);
+pub(crate) const OUTLINE: [f32; 4] = hex(0x17191D);
+pub(crate) const TRACK: [f32; 4] = hex(0x4E525B);
+pub(crate) const EDGE: [f32; 4] = hex(0x1A1C20);
+
+pub(crate) fn label_width_for(width: f32, ratio: f32) -> f32 {
+    if width < 226.0 {
+        62.0
+    } else {
+        (width * ratio.clamp(0.26, 0.62) - 10.0).clamp(72.0, (width - 110.0).max(72.0))
+    }
+}
 
 pub(crate) fn label_width(width: f32) -> f32 {
-    if width < 226.0 { 62.0 } else { (width * 0.38 - 10.0).clamp(76.0, 166.0) }
+    label_width_for(width, 0.40)
 }
 
 pub(crate) fn slider_columns(width: f32, inner: f32, number: f32, overridden: bool) -> (f32, f32) {
@@ -61,25 +69,33 @@ pub(crate) fn slider_grab(tree: &UiTree, hit: UiNodeId, [x, y]: [f32; 2]) -> Opt
     (handle && thumb.computed_rect.contains(x, y)).then_some(x)
 }
 
+#[cfg(test)]
 pub(crate) fn sections(tree: &mut UiTree, parent: UiNodeId, start: usize) {
+    sections_with_ratio(tree, parent, start, 0.40);
+}
+
+pub(crate) fn sections_with_ratio(tree: &mut UiTree, parent: UiNodeId, start: usize, ratio: f32) {
     let width = crate::insp_widgets::inspector_available_width(tree, parent);
     let end = tree.get(parent).unwrap().children.len();
     for i in start..end {
         let id = tree.get(parent).unwrap().children[i];
-        let should_surface = {
+        let should_group = {
             let style = &tree.get(id).unwrap().style;
-            style.direction == FlexDir::Column && style.fill_color == pk::SIDE
+            style.direction == FlexDir::Column
+                && (style.fill_color == pk::SIDE
+                    || style.fill_color == SURFACE
+                    || style.fill_color == GROUP)
         };
-        if should_surface {
+        if should_group {
             let mut st = tree.get(id).unwrap().style;
-            st.fill_color = SURFACE;
+            st.fill_color = GROUP;
             tree.set_node_visual_style(id, st);
         }
-        control(tree, id, width);
+        control(tree, id, width, ratio);
     }
 }
 
-fn control(tree: &mut UiTree, id: UiNodeId, width: f32) {
+fn control(tree: &mut UiTree, id: UiNodeId, width: f32, ratio: f32) {
     let (count, original, is_top, input, picker, caption) = {
         let node = tree.get(id).unwrap();
         let count = node.children.len();
@@ -113,7 +129,7 @@ fn control(tree: &mut UiTree, id: UiNodeId, width: f32) {
     }
     // Keep authored hit heights and focus borders for keyboard/drag targets.
     if let Some(label) = caption && width >= 260.0 {
-        let target = label_width(width);
+        let target = label_width_for(width, ratio);
         let caption_update = tree.get(label).and_then(|cap| {
             if cap.style.width == Some(target) && style.gap == 4.0 {
                 return None;
@@ -143,7 +159,7 @@ fn control(tree: &mut UiTree, id: UiNodeId, width: f32) {
     }
     for i in 0..count {
         let child = tree.get(id).unwrap().children[i];
-        control(tree, child, width);
+        control(tree, child, width, ratio);
     }
 }
 
@@ -189,7 +205,7 @@ mod tests {
         let expected_btn = tree.get(btn).unwrap().style;
         let expected_row = tree.get(tree.get(lbl).unwrap().parent.unwrap()).unwrap().style;
 
-        assert_eq!(expected_sec.fill_color, SURFACE);
+        assert_eq!(expected_sec.fill_color, GROUP);
         assert_eq!(expected_top.fill_color, EDGE);
         assert_eq!(expected_btn.fill_color, INPUT);
         assert_eq!(expected_btn.border_color, OUTLINE);

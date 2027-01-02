@@ -51,7 +51,7 @@ pub(crate) fn build(tree: &mut me_ui::UiTree, app: &App, state: &EditorState, pa
                 ("Slider_MatAssetAdv_SssWrap", "SSS Wrap", pbr.subsurface_wrap, 0.0, 1.0),
                 ("Slider_MatAssetAdv_SssThickness", "SSS Thickness", pbr.subsurface_thickness, 0.05, 10.0),
             ] {
-                crate::insp_widgets::slider_row(tree, sec, id, label, val, min, max);
+                crate::insp_widgets::slider_row_editable(tree, state, sec, id, label, val, min, max);
             }
         }
     } else if let Some(Err(error)) = state.material_assets.entries.get(path) {
@@ -271,6 +271,7 @@ fn draft(state: &EditorState) -> Option<&Draft> { state.material_assets.entries.
 
 pub(crate) fn active(state: &EditorState) -> bool { draft(state).is_some() }
 pub(crate) fn preview(state: &EditorState) -> Option<MeshRenderer> { draft(state).map(Draft::preview) }
+pub(crate) fn advanced(state: &EditorState) -> Option<me_render::AdvancedPbr3D> { Some(draft(state)?.data.advanced.unwrap_or_default()) }
 pub(crate) fn maps(state: &EditorState) -> Option<&MaterialMaps> { Some(&draft(state)?.data.maps) }
 pub(crate) fn preserve(state: &EditorState, map: MaterialMap) -> bool { draft(state).is_some_and(|d| d.data.preserve[map as usize]) }
 
