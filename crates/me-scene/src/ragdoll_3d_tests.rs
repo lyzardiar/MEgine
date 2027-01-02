@@ -297,3 +297,89 @@ fn ragdoll_script_sdk_enables_impulses_and_disables() {
         RagdollMode::BlendingToAnimated | RagdollMode::Animated
     ));
 }
+
+#[test]
+fn entity_world_matrix_terminates_on_parent_cycle() {
+    let mut world = World::new();
+    let a = world.spawn(LocalTransform::from_translation(Vec3::new(1.0, 2.0, 3.0))).id();
+    let b = world.spawn((LocalTransform::from_translation(Vec3::new(4.0, 5.0, 6.0)), ParentEntity(a))).id();
+    world.entity_mut(a).insert(ParentEntity(b));
+
+    let mat = entity_world_matrix(&world, a);
+    assert_eq!(mat, Mat4::IDENTITY);
+    let mat_self = {
+        let c = world.spawn(LocalTransform::from_translation(Vec3::X)).id();
+        world.entity_mut(c).insert(ParentEntity(c));
+        entity_world_matrix(&world, c)
+    };
+    assert_eq!(mat_self, Mat4::IDENTITY);
+}
+
+#[test]
+fn clear_ragdoll_3d_runtime_on_play_snapshot_and_scene_restore() {
+    let mut app = App::new();
+    app.add_plugin(PhysicsPlugin);
+    register_ragdoll_3d_systems(&mut app);
+
+    let hero = app
+        .world
+        .spawn((
+            SceneName("Hero".into()),
+            LocalTransform::IDENTITY,
+            WorldTransform::IDENTITY,
+            build_humanoid_skeleton(),
+            Ragdoll3D { start_as_ragdoll: true, ..Default::default() },
+        ))
+        .id();
+    let snap = crate::PlayWorldSnapshot::capture(&mut app.world, "RagdollRestore");
+    let doc = capture_scene_document(&mut app.world, "RagdollRestore");
+
+    app.tick_fixed_once();
+    assert!(app.world.contains_resource::<RagdollRegistry3D>());
+    assert!(app.world.get::<RagdollRuntime3D>(hero).is_some());
+
+    snap.restore(&mut app.world);
+    assert!(!app.world.contains_resource::<RagdollRegistry3D>());
+    assert_eq!(app.world.query_filtered::<Entity, With<RagdollRuntime3D>>().iter(&app.world).count(), 0);
+
+    // Insert stale runtime state and verify full scene restore also clears it.
+    app.world.init_resource::<RagdollRegistry3D>();
+    let any_e = app.world.query::<Entity>().iter(&app.world).next().unwrap();
+    app.world.entity_mut(any_e).insert(RagdollRuntime3D::default());
+    restore_scene_snapshot(&mut app.world, &doc);
+    assert!(!app.world.contains_resource::<RagdollRegistry3D>());
+    assert_eq!(app.world.query_filtered::<Entity, With<RagdollRuntime3D>>().iter(&app.world).count(), 0);
+}
+
+#[test]
+#[ignore = "Release microbenchmark"]
+fn bench_m3_scene_idle_subsystems_10k_entities() {
+    use std::time::Instant;
+    let mut app = App::new();
+    app.add_plugin(crate::ScenePlugin);
+    app.add_plugin(PhysicsPlugin);
+    for i in 0..10_000 {
+        app.world.spawn((
+            SceneName(format!("Prop_{i}")),
+            LocalTransform::from_translation(Vec3::new((i % 100) as f32, 0.0, (i / 100) as f32)),
+        ));
+    }
+    app.tick_fixed_once();
+    app.tick(1.0 / 60.0);
+
+    let iters = 200u32;
+    let t_fixed = Instant::now();
+    for _ in 0..iters {
+        app.tick_fixed_once();
+    }
+    let fixed_us = t_fixed.elapsed().as_secs_f64() * 1e6 / iters as f64;
+
+    let t_upd = Instant::now();
+    for _ in 0..iters {
+        app.tick(1.0 / 60.0);
+    }
+    let upd_us = t_upd.elapsed().as_secs_f64() * 1e6 / iters as f64;
+    println!(
+        "[BENCH me-scene 10k plain entities idle run_if] fixed_tick={fixed_us:.1}us | full_update={upd_us:.1}us"
+    );
+}

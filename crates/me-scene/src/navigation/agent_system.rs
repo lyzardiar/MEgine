@@ -3,28 +3,25 @@ use super::{
     is_navigation_play, nav_agent_avoidance_3d, published_navigation, world_pose,
 };
 use crate::navigation::agent_link::step_link;
-use bevy_ecs::system::SystemState;
 use me_app::Time;
 use me_base::{Quat, Vec3};
-use me_ecs::{Entity, HierarchyOrder, LocalTransform, Query, SceneHierarchy, World};
+use me_ecs::{Entity, HierarchyOrder, LocalTransform, World};
 use me_nav::{
-    NavAgentStep3D, NavAvoidanceAgent3D, NavAvoidanceParticipant3D,
-    step_nav_ground_with_configured_avoidance_3d,
+    NavAgentStep3D, NavAvoidanceAgent3D, NavAvoidanceParticipant3D, NavCrowdIndex3D,
+    step_nav_ground_with_crowd_index_3d,
 };
 use std::collections::BTreeMap;
 
 pub fn step_nav_agents_3d_system(world: &mut World) {
-    if !is_navigation_play(world) {
+    if !is_navigation_play(world) || !crate::hierarchy::has_live_component::<NavAgent3D>(world) {
         return;
     }
     let dt = world.get_resource::<Time>().map_or(1.0 / 60.0, |time| time.fixed_dt);
     let snapshot = published_navigation(world);
-    type Agents = Query<'static, 'static, (Entity, &'static NavAgent3D, Option<&'static HierarchyOrder>)>;
-    let mut state: SystemState<(Agents, SceneHierarchy)> = SystemState::new(world);
-    let (query, hierarchy) = state.get(world).expect("navigation agent queries");
+    let mut query = world.query::<(Entity, &NavAgent3D, Option<&HierarchyOrder>)>();
     let mut agents: Vec<_> = query
-        .iter()
-        .map(|(id, agent, order)| (id, *agent, order.copied(), hierarchy.is_active(id)))
+        .iter(world)
+        .map(|(id, agent, order)| (id, *agent, order.copied(), crate::hierarchy::is_hierarchy_active(world, id)))
         .collect();
     me_base::sort::sort_by_key(&mut agents, |(id, _, order, _)| {
         (order.map_or(u32::MAX, |order| order.0), id.to_bits())
@@ -61,6 +58,10 @@ pub fn step_nav_agents_3d_system(world: &mut World) {
             });
             (entity, agent, active, pose, visitor)
         })
+        .collect();
+    let crowd_indices: BTreeMap<u32, NavCrowdIndex3D> = crowds
+        .iter()
+        .map(|(&agent_type_id, crowd)| (agent_type_id, NavCrowdIndex3D::build(crowd)))
         .collect();
     for (entity, agent, active, pose, visitor) in agents {
         let slot = snapshot.for_agent_type(agent.agent_type_id);
@@ -156,8 +157,11 @@ pub fn step_nav_agents_3d_system(world: &mut World) {
             continue;
         }
         let crowd = crowds.get(&agent.agent_type_id).map(Vec::as_slice).unwrap_or(&[]);
-        let avoidance = visitor.filter(|_| crowd.len() > 1).map(|visitor| (visitor, crowd));
-        let next = step_nav_ground_with_configured_avoidance_3d(
+        let crowd_index = crowd_indices.get(&agent.agent_type_id);
+        let avoidance = visitor
+            .filter(|_| crowd.len() > 1)
+            .and_then(|visitor| crowd_index.map(|index| (visitor, crowd, index)));
+        let next = step_nav_ground_with_crowd_index_3d(
             settings,
             step,
             &runtime.waypoints,

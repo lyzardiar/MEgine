@@ -81,6 +81,10 @@ impl TransactionLog {
                     Err(err) => errors.push(err.to_string()),
                 }
             }
+            if let Some(result) = component_op::try_dry_simple(world, &despawned, &mut staged, op) {
+                dry_res!(result);
+                continue;
+            }
             match op {
                 SceneOp::PatchTileCells { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. } => {}
                 SceneOp::SetCameraStack2D { .. } => {}
@@ -293,15 +297,6 @@ impl TransactionLog {
                     *previous = *agent;
                     Ok(changed)
                 })()),
-                SceneOp::SetRagdoll3D { entity_bits, ragdoll } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.ragdolls, *entity_bits, ragdoll.as_deref(), ragdoll_3d::changed)),
-                SceneOp::SetDecalProjector { entity_bits, decal } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.decals, *entity_bits, decal.as_deref(), decals::changed)),
-                SceneOp::SetReflectionProbe { entity_bits, probe } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.probes, *entity_bits, probe.as_deref(), reflection_probes::changed)),
-                SceneOp::SetWaterSurface3D { entity_bits, water } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.water, *entity_bits, water.as_deref(), |p, n| Ok(wave8_transaction::changed_water(p, n)))),
-                SceneOp::SetFoliageSway3D { entity_bits, sway } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.foliage_sway, *entity_bits, sway.as_deref(), |p, n| Ok(wave8_transaction::changed_foliage_sway(p, n)))),
-                SceneOp::SetInstancedFoliage3D { entity_bits, foliage } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.instanced_foliage, *entity_bits, foliage.as_deref(), |p, n| Ok(wave8_transaction::changed_instanced_foliage(p, n)))),
-                SceneOp::SetAdvancedPbr3D { entity_bits, pbr } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.advanced_pbr, *entity_bits, pbr.as_deref(), wave9_transaction::changed_advanced_pbr)),
-                SceneOp::SetMorphTargets3D { entity_bits, morph } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.morph_targets, *entity_bits, morph.as_deref(), wave10_transaction::changed_morph_targets)),
-                SceneOp::SetHumanoidAvatar3D { entity_bits, avatar } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.humanoid_avatars, *entity_bits, avatar.as_deref(), wave10_transaction::changed_humanoid_avatar)),
                 SceneOp::SetTimelineDirector { entity_bits, director } => dry_res!((|| {
                     let entity = component_op::check_authored(world, *entity_bits)?;
                     if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
@@ -310,17 +305,13 @@ impl TransactionLog {
                     *previous = director.as_deref().cloned();
                     Ok(changed)
                 })()),
-                SceneOp::SetTerrain3D { entity_bits, value } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.terrains, *entity_bits, value.as_deref(), wave11_transaction::changed_terrain)),
-                SceneOp::SetBakedLightmap3D { entity_bits, value } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.lightmaps, *entity_bits, value.as_ref(), wave11_transaction::changed_baked_lightmap)),
-                SceneOp::SetBehaviorTreeAgent3D { entity_bits, value } => dry_res!(wave12_transaction::dry_behavior_tree(world, &despawned, &mut staged.bt, *entity_bits, value.as_deref())),
-                SceneOp::SetAiPerception3D { entity_bits, value } => dry_res!(wave12_transaction::dry_ai_perception(world, &despawned, &mut staged.perception, *entity_bits, value.as_deref())),
-                SceneOp::SetAiStimulusSource3D { entity_bits, value } => dry_res!(wave12_transaction::dry_ai_stimulus(world, &despawned, &mut staged.stimulus, *entity_bits, value.as_deref())),
-                SceneOp::SetVehicle3D { entity_bits, value } => dry_res!(wave12_transaction::dry_vehicle(world, &despawned, &mut staged.vehicles, *entity_bits, value.as_deref())),
-                SceneOp::SetCloth3D { entity_bits, value } => dry_res!(wave12_transaction::dry_cloth(world, &despawned, &mut staged.clothes, *entity_bits, value.as_deref())),
-                SceneOp::SetSoftBody3D { entity_bits, value } => dry_res!(wave12_transaction::dry_soft_body(world, &despawned, &mut staged.soft_bodies, *entity_bits, value.as_deref())),
-                SceneOp::SetNetworkObject3D { entity_bits, value } => dry_res!(wave13_transaction::dry_network_object(world, &despawned, &mut staged.net_objects, *entity_bits, value.as_deref())),
-                SceneOp::SetNetworkTransform3D { entity_bits, value } => dry_res!(wave13_transaction::dry_network_transform(world, &despawned, &mut staged.net_transforms, *entity_bits, value.as_deref())),
-                SceneOp::SetPostProcessVolume3D { entity_bits, volume } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.post_volumes, *entity_bits, volume.as_deref(), post_process_volume::changed)),
+                SceneOp::SetRagdoll3D { .. } | SceneOp::SetDecalProjector { .. } | SceneOp::SetReflectionProbe { .. }
+                | SceneOp::SetWaterSurface3D { .. } | SceneOp::SetFoliageSway3D { .. } | SceneOp::SetInstancedFoliage3D { .. }
+                | SceneOp::SetAdvancedPbr3D { .. } | SceneOp::SetMorphTargets3D { .. } | SceneOp::SetHumanoidAvatar3D { .. }
+                | SceneOp::SetTerrain3D { .. } | SceneOp::SetBakedLightmap3D { .. } | SceneOp::SetBehaviorTreeAgent3D { .. }
+                | SceneOp::SetAiPerception3D { .. } | SceneOp::SetAiStimulusSource3D { .. } | SceneOp::SetVehicle3D { .. }
+                | SceneOp::SetCloth3D { .. } | SceneOp::SetSoftBody3D { .. } | SceneOp::SetNetworkObject3D { .. }
+                | SceneOp::SetNetworkTransform3D { .. } | SceneOp::SetPostProcessVolume3D { .. } => unreachable!("handled by try_dry_simple"),
                 SceneOp::SetNavMeshObstacle3D { entity_bits, obstacle } => dry_res!(component_op::dry_component(world, &despawned, &mut staged.obstacles, *entity_bits, obstacle.as_ref(), |p, n| nav_3d::obstacle_changed(p.copied(), n.copied()))),
                 SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } => {
                     if Entity::try_from_bits(*entity_bits).is_some_and(|entity| !despawned.contains(&entity) && world.get_entity(entity).is_ok()) {

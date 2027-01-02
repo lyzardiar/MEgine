@@ -271,6 +271,7 @@ impl Plugin for ScenePlugin {
     }
 
     fn build(&self, app: &mut App) {
+        app.insert_resource(hierarchy::HierarchyOrderRevision::default());
         app.add_plugin(NavigationPlugin3D);
         app.add_plugin(TimelineDirectorPlugin);
         app.add_plugin(AiPlugin3D);
@@ -280,7 +281,13 @@ impl Plugin for ScenePlugin {
         #[cfg(all(feature = "script", feature = "animation"))]
         skinning_3d::events::install(app);
         #[cfg(all(not(feature = "script"), feature = "physics-3d", feature = "animation"))]
-        app.add_systems(Stage::FixedUpdate, skinning_3d::foot_ik::update_foot_grounding_3d_system.after(PhysicsFixedUpdate).before(me_anim::SkinPlaybackSet3D));
+        app.add_systems(
+            Stage::FixedUpdate,
+            skinning_3d::foot_ik::update_foot_grounding_3d_system
+                .after(PhysicsFixedUpdate)
+                .before(me_anim::SkinPlaybackSet3D)
+                .run_if(skinning_3d::foot_ik::should_update_foot_grounding),
+        );
         app.world.register_component::<UiDragSource>();
         app.world.register_component::<UiDropZone>();
         app.world.register_component::<me_render::CameraFollow2D>();
@@ -302,7 +309,12 @@ impl Plugin for ScenePlugin {
         app.world.register_component::<terrain_runtime::TerrainColliderSync3D>();
         app.world.register_component::<lightmap_bake::BakedLightmapRuntimeMesh3D>();
         #[cfg(feature = "physics-3d")]
-        app.add_systems(Stage::FixedUpdate, terrain_runtime::sync_terrain_colliders_system.before(PhysicsFixedUpdate));
+        app.add_systems(
+            Stage::FixedUpdate,
+            terrain_runtime::sync_terrain_colliders_system
+                .before(PhysicsFixedUpdate)
+                .run_if(terrain_runtime::should_sync_terrain_colliders),
+        );
         use me_render::trail_2d::{TrailRenderer2D, TrailRuntime2D, prune_trail_history, sample_trails_fixed};
         app.add_systems(Stage::FixedUpdate, (me_ecs::propagate_transforms_system.run_if(any_with_component::<TrailRenderer2D>), sample_trails_fixed)
             .chain().after(PhysicsFixedUpdate).after(me_app::ParticleFixedUpdate2D).after(me_script::ScriptPhysicsEvents)

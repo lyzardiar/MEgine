@@ -159,10 +159,23 @@ pub fn register_ragdoll_3d_systems(app: &mut App) {
     app.add_systems(
         Stage::FixedUpdate,
         (
-            sync_ragdoll_3d_before_physics.after(me_script::ScriptFixedUpdate).before(PhysicsFixedUpdate),
-            sync_ragdoll_3d_after_physics.after(PhysicsFixedUpdate).after(SkinPlaybackSet3D),
+            sync_ragdoll_3d_before_physics
+                .after(me_script::ScriptFixedUpdate)
+                .before(PhysicsFixedUpdate)
+                .run_if(any_ragdoll_or_active),
+            sync_ragdoll_3d_after_physics
+                .after(PhysicsFixedUpdate)
+                .after(SkinPlaybackSet3D)
+                .run_if(any_ragdoll_or_active),
         ),
     );
+}
+
+fn any_ragdoll_or_active(
+    ragdolls: Query<(), With<Ragdoll3D>>,
+    registry: Option<Res<RagdollRegistry3D>>,
+) -> bool {
+    !ragdolls.is_empty() || registry.is_some_and(|r| !r.handles.is_empty())
 }
 
 /// Clear the scene-side handles after replacing its physics world.
@@ -253,15 +266,21 @@ pub fn build_ragdoll_sources_from_skeleton(
         .collect()
 }
 
-fn entity_world_matrix(world: &World, entity: Entity) -> Mat4 {
-    let mut chain = Vec::new();
+pub(crate) fn entity_world_matrix(world: &World, entity: Entity) -> Mat4 {
+    const MAX_DEPTH: usize = 256;
+    let mut chain = [Entity::PLACEHOLDER; MAX_DEPTH];
+    let mut len = 0usize;
     let mut cursor = Some(entity);
     while let Some(e) = cursor {
-        chain.push(e);
+        if len >= MAX_DEPTH || chain[..len].contains(&e) {
+            return Mat4::IDENTITY;
+        }
+        chain[len] = e;
+        len += 1;
         cursor = world.get::<ParentEntity>(e).map(|p| p.0);
     }
     let mut mat = Mat4::IDENTITY;
-    for e in chain.into_iter().rev() {
+    for &e in chain[..len].iter().rev() {
         if let Some(local) = world.get::<LocalTransform>(e) {
             mat *= Mat4::from_scale_rotation_translation(
                 Vec3::from_array(local.scale),
@@ -351,8 +370,10 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
         .collect();
 
     for entity in entities {
-        let Some(ragdoll) = world.get::<Ragdoll3D>(entity).cloned() else { continue; };
-        if !ragdoll.enabled {
+        let Some((enabled, start_as_ragdoll)) = world.get::<Ragdoll3D>(entity).map(|r| (r.enabled, r.start_as_ragdoll)) else {
+            continue;
+        };
+        if !enabled {
             if let Some(old) = world.resource_mut::<RagdollRegistry3D>().handles.remove(&entity) {
                 world.resource_mut::<PhysicsWorld3D>().remove_ragdoll(old);
             }
@@ -370,12 +391,14 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
         }
 
         let needs_rebuild = {
+            let Some(ragdoll) = world.get::<Ragdoll3D>(entity) else { continue; };
             let Some(rt) = world.get::<RagdollRuntime3D>(entity) else { continue; };
             rt.handle.is_none()
-                || rt.built_config.as_ref() != Some(&ragdoll)
+                || rt.built_config.as_ref() != Some(ragdoll)
                 || rt.built_joint_count != joint_count
         };
         if needs_rebuild {
+            let Some(ragdoll) = world.get::<Ragdoll3D>(entity).cloned() else { continue; };
             if let Some(old) = world.get::<RagdollRuntime3D>(entity).and_then(|rt| rt.handle) {
                 world.resource_mut::<PhysicsWorld3D>().remove_ragdoll(old);
                 world.resource_mut::<RagdollRegistry3D>().handles.remove(&entity);
@@ -399,7 +422,7 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
                 rt.mode = RagdollMode::Animated;
                 rt.body_count = 0;
                 rt.joint_count = 0;
-                rt.built_config = Some(ragdoll.clone());
+                rt.built_config = Some(ragdoll);
                 rt.built_joint_count = joint_count;
                 if let Some((parents, inverse_binds)) = cached {
                     rt.cached_parents = parents;
@@ -411,6 +434,15 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
 
         let Some(handle) = world.get::<RagdollRuntime3D>(entity).and_then(|rt| rt.handle) else {
             continue;
+        };
+        let (has_pending_work, need_captured_locals) = {
+            let Some(rt) = world.get::<RagdollRuntime3D>(entity) else { continue; };
+            let auto_enable = start_as_ragdoll && !rt.auto_started;
+            let pending = rt.pending_enable
+                || auto_enable
+                || rt.pending_disable_blend.is_some()
+                || !rt.pending_impulses.is_empty();
+            (pending, pending && rt.last_local_poses.len() != joint_count)
         };
         let root_world = entity_world_matrix(world, entity);
         let Some(models) = world.get::<Skeleton>(entity).map(|s| current_model_matrices(s, world.get::<SkinMatrices>(entity))) else {
@@ -430,30 +462,40 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
                 .collect()
         };
 
-        let Some(need_captured_locals) = world.get::<RagdollRuntime3D>(entity).map(|rt| rt.last_local_poses.len() != joint_count) else {
+        if !has_pending_work {
+            if let Some(mut rt) = world.get_mut::<RagdollRuntime3D>(entity) {
+                rt.previous_world_poses = bone_world_poses;
+            }
             continue;
-        };
+        }
+
         let fallback_locals = need_captured_locals
             .then(|| world.get::<Skeleton>(entity).map(|s| local_poses_from_models(s, &models)))
             .flatten();
-        let (do_enable, disable_blend, impulses, prev_poses, captured_locals) = {
+        let (do_enable, disable_blend, impulses, prev_poses, captured_locals, bone_world_poses) = {
             let Some(mut rt) = world.get_mut::<RagdollRuntime3D>(entity) else { continue; };
-            let auto_enable = ragdoll.start_as_ragdoll && !rt.auto_started;
+            let auto_enable = start_as_ragdoll && !rt.auto_started;
             if auto_enable { rt.auto_started = true; }
             let do_enable = rt.pending_enable || auto_enable;
             rt.pending_enable = false;
             let disable_blend = rt.pending_disable_blend.take();
             let impulses = std::mem::take(&mut rt.pending_impulses);
-            let prev = std::mem::replace(&mut rt.previous_world_poses, bone_world_poses.clone());
+            let (prev, current_poses) = if do_enable {
+                let prev = std::mem::replace(&mut rt.previous_world_poses, bone_world_poses.clone());
+                (prev, Some(bone_world_poses))
+            } else {
+                rt.previous_world_poses = bone_world_poses;
+                (Vec::new(), None)
+            };
             let captured = if rt.last_local_poses.len() == joint_count {
                 rt.last_local_poses.clone()
             } else {
                 fallback_locals.unwrap_or_default()
             };
-            (do_enable, disable_blend, impulses, prev, captured)
+            (do_enable, disable_blend, impulses, prev, captured, current_poses)
         };
 
-        if do_enable {
+        if do_enable && let Some(bone_world_poses) = bone_world_poses {
             let velocities = if prev_poses.len() == bone_world_poses.len() {
                 estimate_bone_velocities(&prev_poses, &bone_world_poses, dt)
             } else {
@@ -466,6 +508,7 @@ pub fn sync_ragdoll_3d_before_physics(world: &mut World) {
                 && let Some(mut rt) = world.get_mut::<RagdollRuntime3D>(entity)
             {
                 rt.last_local_poses = captured_locals.clone();
+                rt.previous_world_poses = bone_world_poses;
             }
         }
         if let Some(blend_duration) = disable_blend {
@@ -516,6 +559,11 @@ pub fn sync_ragdoll_3d_after_physics(world: &mut World) {
         .collect();
 
     for entity in entities {
+        if !world.get::<Ragdoll3D>(entity).is_some_and(|r| r.enabled)
+            || !crate::hierarchy::is_hierarchy_active(world, entity)
+        {
+            continue;
+        }
         let Some(handle) = world.get::<RagdollRuntime3D>(entity).and_then(|rt| rt.handle) else {
             continue;
         };

@@ -1,7 +1,7 @@
 use super::sorting_group_transaction::{restore_group, restore_peers, set_parent};
 use super::mesh_textures;
 use me_ecs::{LocalTransform, WorldTransform};
-use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, decals, reflection_probes, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, post_process_volume, prefab_transaction, ragdoll_3d, record_id, replace_animator_motion, restore_legacy_component, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction, wave8_transaction, wave9_transaction, wave10_transaction, wave11_transaction, wave12_transaction, wave13_transaction};
+use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, component_op, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, prefab_transaction, record_id, replace_animator_motion, restore_legacy_component, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction};
 use bevy_ecs::prelude::{Entity, World};
 use crate::SceneName;
 use me_ecs::{ParentEntity, tilemap::{Grid2D, Tilemap}};
@@ -97,6 +97,10 @@ pub(super) fn rebind_entity(entities: &HashMap<u64, Entity>, entity: &mut Entity
 }
 
 pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool) -> Option<(Entity, Entity)> {
+    let inv = match component_op::try_reverse_simple(world, inv) {
+        Ok(()) => return None,
+        Err(inv) => inv,
+    };
     match inv {
         InverseOp::Noop | InverseOp::PatchTileCells(..) => {}
         InverseOp::RestorePrefabInstance(_) => unreachable!("instance inverses expand in reverse_ops"),
@@ -142,27 +146,15 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreNavMeshLink3D(entity, previous) => nav_3d::restore_link(world, entity, previous),
         InverseOp::RestoreNavMeshObstacle3D(entity, previous) => nav_3d::restore_obstacle(world, entity, previous),
         InverseOp::RestoreNavAgent3D(entity, previous) => nav_3d::restore_agent(world, entity, previous),
-        InverseOp::RestoreRagdoll3D(entity, previous) => ragdoll_3d::restore(world, entity, previous),
-        InverseOp::RestoreDecalProjector(entity, previous) => decals::restore(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreReflectionProbe(entity, previous) => reflection_probes::restore(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreWaterSurface3D(entity, previous) => wave8_transaction::restore_water(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreFoliageSway3D(entity, previous) => wave8_transaction::restore_foliage_sway(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreInstancedFoliage3D(entity, previous) => wave8_transaction::restore_instanced_foliage(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreAdvancedPbr3D(entity, previous) => wave9_transaction::restore_advanced_pbr(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreMorphTargets3D(entity, previous) => wave10_transaction::restore_morph_targets(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreHumanoidAvatar3D(entity, previous) => wave10_transaction::restore_humanoid_avatar(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreTimelineDirector(entity, previous) => wave10_transaction::restore_timeline_director(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreTerrain3D(entity, previous) => wave11_transaction::restore_terrain(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreBakedLightmap3D(entity, previous) => wave11_transaction::restore_baked_lightmap(world, entity, previous),
-        InverseOp::RestoreBehaviorTreeAgent3D(entity, previous) => wave12_transaction::restore_behavior_tree(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreAiPerception3D(entity, previous) => wave12_transaction::restore_ai_perception(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreAiStimulusSource3D(entity, previous) => wave12_transaction::restore_ai_stimulus(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreVehicle3D(entity, previous) => wave12_transaction::restore_vehicle(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreCloth3D(entity, previous) => wave12_transaction::restore_cloth(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreSoftBody3D(entity, previous) => wave12_transaction::restore_soft_body(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreNetworkObject3D(entity, previous) => wave13_transaction::restore_network_object(world, entity, previous.map(|v| *v)),
-        InverseOp::RestoreNetworkTransform3D(entity, previous) => wave13_transaction::restore_network_transform(world, entity, previous.map(|v| *v)),
-        InverseOp::RestorePostProcessVolume3D(entity, previous) => post_process_volume::restore(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreRagdoll3D(..) | InverseOp::RestoreDecalProjector(..) | InverseOp::RestoreReflectionProbe(..)
+        | InverseOp::RestoreWaterSurface3D(..) | InverseOp::RestoreFoliageSway3D(..) | InverseOp::RestoreInstancedFoliage3D(..)
+        | InverseOp::RestoreAdvancedPbr3D(..) | InverseOp::RestoreMorphTargets3D(..) | InverseOp::RestoreHumanoidAvatar3D(..)
+        | InverseOp::RestoreTimelineDirector(..) | InverseOp::RestoreTerrain3D(..) | InverseOp::RestoreBakedLightmap3D(..)
+        | InverseOp::RestoreBehaviorTreeAgent3D(..) | InverseOp::RestoreAiPerception3D(..) | InverseOp::RestoreAiStimulusSource3D(..)
+        | InverseOp::RestoreVehicle3D(..) | InverseOp::RestoreCloth3D(..) | InverseOp::RestoreSoftBody3D(..)
+        | InverseOp::RestoreNetworkObject3D(..) | InverseOp::RestoreNetworkTransform3D(..) | InverseOp::RestorePostProcessVolume3D(..) => {
+            unreachable!("handled by try_reverse_simple")
+        }
         InverseOp::RestoreLineRenderer2D(entity, previous) => restore_line_renderer_2d(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),
         InverseOp::RestorePhysicsMaterial2D(entity, tilemap, material, path) => super::physics_material_2d::restore(world, entity, tilemap, material, path),

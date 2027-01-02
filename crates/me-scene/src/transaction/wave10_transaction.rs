@@ -1,7 +1,7 @@
 //! Transaction helpers for Wave 10 animation/timeline components:
 //! `MorphTargets3D`, `HumanoidAvatar3D`, and `TimelineDirector`.
 
-use super::component_op::{apply_component, check_authored, restore_component, validate_if_some};
+use super::component_op::{check_authored, restore_component, simple_component_tx, validate_if_some};
 use super::{InverseOp, TxError};
 use crate::record_keys::record_id;
 use crate::{HumanoidAvatar3D, SerializedTimelineDirector, TimelineDirector};
@@ -18,35 +18,8 @@ pub(super) fn is_valid_morph_targets(morph: &MorphTargets3D) -> bool {
         && morph.default_weights.iter().copied().all(unit)
 }
 
-pub(super) fn changed_morph_targets(
-    previous: Option<&MorphTargets3D>,
-    next: Option<&MorphTargets3D>,
-) -> Result<bool, TxError> {
-    validate_if_some(previous, next, is_valid_morph_targets, TxError::InvalidMorphTargets3D)
-}
-
-pub(super) fn apply_morph_targets(world: &mut World, bits: u64, morph: Option<&MorphTargets3D>) -> Result<InverseOp, TxError> {
-    apply_component(world, bits, morph, changed_morph_targets, restore_morph_targets, |e, p| InverseOp::RestoreMorphTargets3D(e, p.map(Box::new)))
-}
-
-pub(super) fn restore_morph_targets(world: &mut World, entity: Entity, morph: Option<MorphTargets3D>) {
-    restore_component(world, entity, morph);
-}
-
-pub(super) fn changed_humanoid_avatar(
-    previous: Option<&HumanoidAvatar3D>,
-    next: Option<&HumanoidAvatar3D>,
-) -> Result<bool, TxError> {
-    validate_if_some(previous, next, HumanoidAvatar3D::is_valid, TxError::InvalidHumanoidAvatar3D)
-}
-
-pub(super) fn apply_humanoid_avatar(world: &mut World, bits: u64, avatar: Option<&HumanoidAvatar3D>) -> Result<InverseOp, TxError> {
-    apply_component(world, bits, avatar, changed_humanoid_avatar, restore_humanoid_avatar, |e, p| InverseOp::RestoreHumanoidAvatar3D(e, p.map(Box::new)))
-}
-
-pub(super) fn restore_humanoid_avatar(world: &mut World, entity: Entity, avatar: Option<HumanoidAvatar3D>) {
-    restore_component(world, entity, avatar);
-}
+simple_component_tx!(some_boxed changed_morph_targets, dry_morph_targets, apply_morph_targets, restore_morph_targets, MorphTargets3D, RestoreMorphTargets3D, TxError::InvalidMorphTargets3D, is_valid_morph_targets, ());
+simple_component_tx!(some_boxed changed_humanoid_avatar, dry_humanoid_avatar, apply_humanoid_avatar, restore_humanoid_avatar, HumanoidAvatar3D, RestoreHumanoidAvatar3D, TxError::InvalidHumanoidAvatar3D, HumanoidAvatar3D::is_valid, ());
 
 pub(super) fn changed_timeline_director(
     previous: Option<&SerializedTimelineDirector>,

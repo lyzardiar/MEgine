@@ -57,7 +57,8 @@ impl Plugin for ClothSoftBodyPlugin3D {
                 step_cloth_softbody_3d_system,
             )
                 .chain()
-                .after(PhysicsFixedUpdate),
+                .after(PhysicsFixedUpdate)
+                .run_if(any_cloth_softbody_or_runtime),
         );
         app.add_systems(
             Stage::FixedUpdate,
@@ -65,7 +66,10 @@ impl Plugin for ClothSoftBodyPlugin3D {
                 .after(PhysicsFixedUpdate)
                 .run_if(any_with_component::<Vehicle3D>),
         );
-        app.add_systems(Stage::PostUpdate, sync_cloth_softbody_preview_system);
+        app.add_systems(
+            Stage::PostUpdate,
+            sync_cloth_softbody_preview_system.run_if(any_cloth_softbody_or_preview),
+        );
     }
 }
 
@@ -75,6 +79,25 @@ fn any_cloth_or_softbody(
     softs: Query<(), With<SoftBody3D>>,
 ) -> bool {
     !clothes.is_empty() || !softs.is_empty()
+}
+
+/// Condition returning true when any cloth/soft-body component or live runtime exists.
+fn any_cloth_softbody_or_runtime(
+    clothes: Query<(), With<Cloth3D>>,
+    softs: Query<(), With<SoftBody3D>>,
+    cloth_rt: Query<(), With<ClothRuntime3D>>,
+    soft_rt: Query<(), With<SoftBodyRuntime3D>>,
+) -> bool {
+    !clothes.is_empty() || !softs.is_empty() || !cloth_rt.is_empty() || !soft_rt.is_empty()
+}
+
+/// Condition returning true when any cloth/soft-body component or preview sync handle exists.
+fn any_cloth_softbody_or_preview(
+    clothes: Query<(), With<Cloth3D>>,
+    softs: Query<(), With<SoftBody3D>>,
+    previews: Query<(), With<ClothSoftBodyPreviewSync3D>>,
+) -> bool {
+    !clothes.is_empty() || !softs.is_empty() || !previews.is_empty()
 }
 
 /// Synchronize direct child wheel visual entities matching `wheel.visual_child_name` using `SceneName` or `Name`.
@@ -94,200 +117,228 @@ pub fn step_cloth_softbody_3d_system(world: &mut World) {
         .get_resource::<PhysicsSettings3D>()
         .map_or(Vec3::new(0.0, -9.81, 0.0), |s| s.effective_gravity());
 
-    #[cfg(feature = "physics-3d")]
-    let colliders: Vec<ColliderPrimitive3D> = world
-        .get_resource::<me_physics::PhysicsWorld3D>()
-        .map(|pw| pw.collider_primitives_snapshot(None))
-        .unwrap_or_default();
-    #[cfg(not(feature = "physics-3d"))]
-    let colliders: Vec<ColliderPrimitive3D> = Vec::new();
-
-    let terrains: Vec<(Mat4, Terrain3D)> = {
-        let mut q = world.query::<(&Terrain3D, Option<&WorldTransform>)>();
-        q.iter(world)
-            .filter(|(t, _)| t.enabled)
-            .map(|(t, wt)| (wt.map_or(Mat4::IDENTITY, WorldTransform::to_mat4), t.clone()))
-            .collect()
-    };
-    let sample_terrain = |wx: f32, wz: f32| -> Option<f32> {
-        let mut best: Option<f32> = None;
-        for (mat, terrain) in &terrains {
-            if let Some(h) = terrain.sample_height_world(*mat, wx, wz) {
-                best = Some(best.map_or(h, |cur| cur.max(h)));
-            }
-        }
-        best
-    };
-
-    step_clothes(world, dt, gravity, &colliders, &sample_terrain);
-    step_soft_bodies(world, dt, gravity, &colliders, &sample_terrain);
-    cleanup_orphans(world);
-}
-
-fn step_clothes(
-    world: &mut World,
-    dt: f32,
-    gravity: Vec3,
-    colliders: &[ColliderPrimitive3D],
-    sample_terrain: &dyn Fn(f32, f32) -> Option<f32>,
-) {
-    let entries: Vec<(Entity, Cloth3D, Mat4)> = {
+    // Phase 1: classify cloth/soft-body entities without cloning component payloads.
+    let mut active_clothes: Vec<(Entity, Mat4, bool)> = Vec::new();
+    let mut inactive_clothes: Vec<Entity> = Vec::new();
+    let mut any_collides = false;
+    {
         let mut q = world.query::<(Entity, &Cloth3D, Option<&WorldTransform>)>();
-        let mut list: Vec<_> = q
-            .iter(world)
-            .map(|(e, c, wt)| (e, c.clone(), wt.map_or(Mat4::IDENTITY, WorldTransform::to_mat4)))
-            .collect();
-        list.sort_by_key(|(e, _, _)| e.to_bits());
-        list
-    };
-
-    for (entity, cloth, world_mat) in entries {
-        if !cloth.enabled {
-            if let Ok(mut em) = world.get_entity_mut(entity) {
-                em.remove::<ClothRuntime3D>();
-                if !em.contains::<SoftBody3D>() {
-                    em.remove::<(DynamicMesh3D, ClothSoftBodyPreviewSync3D)>();
-                }
+        for (e, c, wt) in q.iter(world) {
+            if c.enabled && crate::hierarchy::is_hierarchy_active(world, e) {
+                any_collides |= c.collide_with_scene;
+                active_clothes.push((e, wt.map_or(Mat4::IDENTITY, WorldTransform::to_mat4), c.collide_with_scene));
+            } else {
+                inactive_clothes.push(e);
             }
-            continue;
-        }
-
-        let mut rt = world.get::<ClothRuntime3D>(entity).cloned().unwrap_or_default();
-        let config_hash = cloth.config_hash();
-        if rt.state.config_hash != config_hash || rt.state.positions.is_empty() {
-            rt.state = cloth.build_xpbd_state(world_mat);
-        }
-        let impulse = std::mem::take(&mut rt.pending_impulse);
-        if impulse != Vec3::ZERO {
-            rt.state.add_impulse(impulse);
-        }
-
-        let params = XpbdStepParams {
-            substeps: cloth.substeps,
-            damping: cloth.damping,
-            gravity_scale: cloth.gravity_scale,
-            wind_velocity: Vec3::from_array(cloth.wind_velocity),
-            wind_turbulence: cloth.wind_turbulence,
-            friction: 0.2,
-            restitution: 0.0,
-            collision_margin: cloth.collision_margin,
-            ground_plane_y: cloth.ground_plane_y,
-            is_cloth: true,
-        };
-        let active_colliders: &[ColliderPrimitive3D] =
-            if cloth.collide_with_scene { colliders } else { &[] };
-        step_xpbd(
-            &mut rt.state,
-            &params,
-            world_mat,
-            gravity,
-            active_colliders,
-            |x, z| if cloth.collide_with_scene { sample_terrain(x, z) } else { None },
-            dt,
-        );
-        rt.revision = rt.revision.wrapping_add(1);
-
-        let dm = DynamicMesh3D {
-            revision: rt.revision,
-            vertices: rt.state.build_cooked_vertices(),
-            indices: rt.state.surface_indices.clone(),
-            base_color: cloth.base_color,
-            metallic: cloth.metallic,
-            roughness: cloth.roughness,
-            double_sided: cloth.double_sided,
-            cast_shadows: cloth.cast_shadows,
-            receive_shadows: true,
-            use_world_space: true,
-            visible: true,
-        };
-        if let Ok(mut em) = world.get_entity_mut(entity) {
-            em.remove::<ClothSoftBodyPreviewSync3D>();
-            em.insert((rt, dm));
         }
     }
-}
+    active_clothes.sort_by_key(|(e, _, _)| e.to_bits());
 
-fn step_soft_bodies(
-    world: &mut World,
-    dt: f32,
-    gravity: Vec3,
-    colliders: &[ColliderPrimitive3D],
-    sample_terrain: &dyn Fn(f32, f32) -> Option<f32>,
-) {
-    let entries: Vec<(Entity, SoftBody3D, Mat4)> = {
+    let mut active_softs: Vec<(Entity, Mat4, bool)> = Vec::new();
+    let mut inactive_softs: Vec<Entity> = Vec::new();
+    {
         let mut q = world.query::<(Entity, &SoftBody3D, Option<&WorldTransform>)>();
-        let mut list: Vec<_> = q
-            .iter(world)
-            .map(|(e, s, wt)| (e, s.clone(), wt.map_or(Mat4::IDENTITY, WorldTransform::to_mat4)))
-            .collect();
-        list.sort_by_key(|(e, _, _)| e.to_bits());
-        list
+        for (e, s, wt) in q.iter(world) {
+            if s.enabled && crate::hierarchy::is_hierarchy_active(world, e) {
+                any_collides |= s.collide_with_scene;
+                active_softs.push((e, wt.map_or(Mat4::IDENTITY, WorldTransform::to_mat4), s.collide_with_scene));
+            } else {
+                inactive_softs.push(e);
+            }
+        }
+    }
+    active_softs.sort_by_key(|(e, _, _)| e.to_bits());
+
+    for entity in inactive_clothes {
+        if let Ok(mut em) = world.get_entity_mut(entity) {
+            em.remove::<ClothRuntime3D>();
+            if !em.contains::<SoftBody3D>() {
+                em.remove::<(DynamicMesh3D, ClothSoftBodyPreviewSync3D)>();
+            }
+        }
+    }
+    for entity in inactive_softs {
+        if let Ok(mut em) = world.get_entity_mut(entity) {
+            em.remove::<SoftBodyRuntime3D>();
+            if !em.contains::<Cloth3D>() {
+                em.remove::<(DynamicMesh3D, ClothSoftBodyPreviewSync3D)>();
+            }
+        }
+    }
+
+    if active_clothes.is_empty() && active_softs.is_empty() {
+        cleanup_orphans(world);
+        return;
+    }
+
+    #[cfg(feature = "physics-3d")]
+    let colliders: Vec<ColliderPrimitive3D> = if any_collides {
+        world
+            .get_resource::<me_physics::PhysicsWorld3D>()
+            .map(|pw| pw.collider_primitives_snapshot(None))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(feature = "physics-3d"))]
+    let colliders: Vec<ColliderPrimitive3D> = {
+        let _ = any_collides;
+        Vec::new()
     };
 
-    for (entity, soft, world_mat) in entries {
-        if !soft.enabled {
-            if let Ok(mut em) = world.get_entity_mut(entity) {
-                em.remove::<SoftBodyRuntime3D>();
-                if !em.contains::<Cloth3D>() {
-                    em.remove::<(DynamicMesh3D, ClothSoftBodyPreviewSync3D)>();
+    // Phase 2: move existing runtime states out (zero clone of vertex/position buffers).
+    let mut cloth_work: Vec<(Entity, Mat4, bool, ClothRuntime3D)> = Vec::with_capacity(active_clothes.len());
+    for (entity, world_mat, collide) in active_clothes {
+        let rt = world
+            .get_mut::<ClothRuntime3D>(entity)
+            .map(|mut rt| std::mem::take(&mut *rt))
+            .unwrap_or_default();
+        cloth_work.push((entity, world_mat, collide, rt));
+    }
+    let mut soft_work: Vec<(Entity, Mat4, bool, SoftBodyRuntime3D)> = Vec::with_capacity(active_softs.len());
+    for (entity, world_mat, collide) in active_softs {
+        let rt = world
+            .get_mut::<SoftBodyRuntime3D>(entity)
+            .map(|mut rt| std::mem::take(&mut *rt))
+            .unwrap_or_default();
+        soft_work.push((entity, world_mat, collide, rt));
+    }
+
+    // Phase 3: step XPBD while borrowing Terrain3D, Cloth3D, and SoftBody3D directly (zero multi-MB clones).
+    let mut cloth_meshes: Vec<DynamicMesh3D> = Vec::with_capacity(cloth_work.len());
+    let mut soft_meshes: Vec<DynamicMesh3D> = Vec::with_capacity(soft_work.len());
+    {
+        let terrains: Vec<(Mat4, &Terrain3D)> = if any_collides {
+            let mut q = world.query::<(Entity, &Terrain3D, Option<&WorldTransform>)>();
+            q.iter(world)
+                .filter(|(e, t, _)| t.enabled && crate::hierarchy::is_hierarchy_active(world, *e))
+                .map(|(_, t, wt)| (wt.map_or(Mat4::IDENTITY, WorldTransform::to_mat4), t))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let sample_terrain = |wx: f32, wz: f32| -> Option<f32> {
+            let mut best: Option<f32> = None;
+            for (mat, terrain) in &terrains {
+                if let Some(h) = terrain.sample_height_world(*mat, wx, wz) {
+                    best = Some(best.map_or(h, |cur| cur.max(h)));
                 }
             }
-            continue;
-        }
-
-        let mut rt = world.get::<SoftBodyRuntime3D>(entity).cloned().unwrap_or_default();
-        let config_hash = soft.config_hash();
-        if rt.state.config_hash != config_hash || rt.state.positions.is_empty() {
-            rt.state = soft.build_xpbd_state(world_mat);
-        }
-        let impulse = std::mem::take(&mut rt.pending_impulse);
-        if impulse != Vec3::ZERO {
-            rt.state.add_impulse(impulse);
-        }
-
-        let params = XpbdStepParams {
-            substeps: soft.substeps,
-            damping: soft.damping,
-            gravity_scale: soft.gravity_scale,
-            wind_velocity: Vec3::ZERO,
-            wind_turbulence: 0.0,
-            friction: soft.friction,
-            restitution: soft.restitution,
-            collision_margin: soft.collision_margin,
-            ground_plane_y: soft.ground_plane_y,
-            is_cloth: false,
+            best
         };
-        let active_colliders: &[ColliderPrimitive3D] =
-            if soft.collide_with_scene { colliders } else { &[] };
-        step_xpbd(
-            &mut rt.state,
-            &params,
-            world_mat,
-            gravity,
-            active_colliders,
-            |x, z| if soft.collide_with_scene { sample_terrain(x, z) } else { None },
-            dt,
-        );
-        rt.revision = rt.revision.wrapping_add(1);
 
-        let dm = DynamicMesh3D {
-            revision: rt.revision,
-            vertices: rt.state.build_cooked_vertices(),
-            indices: rt.state.surface_indices.clone(),
-            base_color: soft.base_color,
-            metallic: soft.metallic,
-            roughness: soft.roughness,
-            double_sided: false,
-            cast_shadows: soft.cast_shadows,
-            receive_shadows: true,
-            use_world_space: true,
-            visible: true,
-        };
+        for (entity, world_mat, collide, rt) in &mut cloth_work {
+            let cloth = world.get::<Cloth3D>(*entity).expect("active Cloth3D present");
+            let config_hash = cloth.config_hash();
+            if rt.state.config_hash != config_hash || rt.state.positions.is_empty() {
+                rt.state = cloth.build_xpbd_state(*world_mat);
+            }
+            let impulse = std::mem::take(&mut rt.pending_impulse);
+            if impulse != Vec3::ZERO {
+                rt.state.add_impulse(impulse);
+            }
+            let params = XpbdStepParams {
+                substeps: cloth.substeps,
+                damping: cloth.damping,
+                gravity_scale: cloth.gravity_scale,
+                wind_velocity: Vec3::from_array(cloth.wind_velocity),
+                wind_turbulence: cloth.wind_turbulence,
+                friction: 0.2,
+                restitution: 0.0,
+                collision_margin: cloth.collision_margin,
+                ground_plane_y: cloth.ground_plane_y,
+                is_cloth: true,
+            };
+            let active_colliders: &[ColliderPrimitive3D] = if *collide { &colliders } else { &[] };
+            step_xpbd(
+                &mut rt.state,
+                &params,
+                *world_mat,
+                gravity,
+                active_colliders,
+                |x, z| if *collide { sample_terrain(x, z) } else { None },
+                dt,
+            );
+            rt.revision = rt.revision.wrapping_add(1);
+            cloth_meshes.push(DynamicMesh3D {
+                revision: rt.revision,
+                vertices: rt.state.build_cooked_vertices(),
+                indices: rt.state.surface_indices.clone(),
+                base_color: cloth.base_color,
+                metallic: cloth.metallic,
+                roughness: cloth.roughness,
+                double_sided: cloth.double_sided,
+                cast_shadows: cloth.cast_shadows,
+                receive_shadows: true,
+                use_world_space: true,
+                visible: true,
+            });
+        }
+
+        for (entity, world_mat, collide, rt) in &mut soft_work {
+            let soft = world.get::<SoftBody3D>(*entity).expect("active SoftBody3D present");
+            let config_hash = soft.config_hash();
+            if rt.state.config_hash != config_hash || rt.state.positions.is_empty() {
+                rt.state = soft.build_xpbd_state(*world_mat);
+            }
+            let impulse = std::mem::take(&mut rt.pending_impulse);
+            if impulse != Vec3::ZERO {
+                rt.state.add_impulse(impulse);
+            }
+            let params = XpbdStepParams {
+                substeps: soft.substeps,
+                damping: soft.damping,
+                gravity_scale: soft.gravity_scale,
+                wind_velocity: Vec3::ZERO,
+                wind_turbulence: 0.0,
+                friction: soft.friction,
+                restitution: soft.restitution,
+                collision_margin: soft.collision_margin,
+                ground_plane_y: soft.ground_plane_y,
+                is_cloth: false,
+            };
+            let active_colliders: &[ColliderPrimitive3D] = if *collide { &colliders } else { &[] };
+            step_xpbd(
+                &mut rt.state,
+                &params,
+                *world_mat,
+                gravity,
+                active_colliders,
+                |x, z| if *collide { sample_terrain(x, z) } else { None },
+                dt,
+            );
+            rt.revision = rt.revision.wrapping_add(1);
+            soft_meshes.push(DynamicMesh3D {
+                revision: rt.revision,
+                vertices: rt.state.build_cooked_vertices(),
+                indices: rt.state.surface_indices.clone(),
+                base_color: soft.base_color,
+                metallic: soft.metallic,
+                roughness: soft.roughness,
+                double_sided: false,
+                cast_shadows: soft.cast_shadows,
+                receive_shadows: true,
+                use_world_space: true,
+                visible: true,
+            });
+        }
+    }
+
+    // Phase 4: commit updated runtimes and dynamic meshes.
+    for ((entity, _, _, rt), dm) in cloth_work.into_iter().zip(cloth_meshes) {
         if let Ok(mut em) = world.get_entity_mut(entity) {
             em.remove::<ClothSoftBodyPreviewSync3D>();
             em.insert((rt, dm));
         }
     }
+    for ((entity, _, _, rt), dm) in soft_work.into_iter().zip(soft_meshes) {
+        if let Ok(mut em) = world.get_entity_mut(entity) {
+            em.remove::<ClothSoftBodyPreviewSync3D>();
+            em.insert((rt, dm));
+        }
+    }
+
+    cleanup_orphans(world);
 }
 
 fn cleanup_orphans(world: &mut World) {
@@ -321,103 +372,117 @@ fn cleanup_orphans(world: &mut World) {
 /// Synchronize local-space Edit-mode preview [`DynamicMesh3D`] meshes for `Cloth3D` and `SoftBody3D`
 /// entities that do not currently have active runtime simulation state.
 pub fn sync_cloth_softbody_preview(world: &mut World) {
-    let clothes: Vec<(Entity, Cloth3D, Option<ClothSoftBodyPreviewSync3D>, Option<u64>)> = {
+    let mut cloth_disable: Vec<Entity> = Vec::new();
+    let mut cloth_rebuild: Vec<(Entity, u64, u64, u64)> = Vec::new();
+    {
         let mut q = world.query_filtered::<(
             Entity,
             &Cloth3D,
             Option<&ClothSoftBodyPreviewSync3D>,
             Option<&DynamicMesh3D>,
         ), Without<ClothRuntime3D>>();
-        q.iter(world)
-            .map(|(e, c, s, dm)| (e, c.clone(), s.copied(), dm.map(|m| m.revision)))
-            .collect()
-    };
-
-    for (entity, cloth, sync, prev_rev) in clothes {
-        if !cloth.enabled {
-            if let Ok(mut em) = world.get_entity_mut(entity)
-                && !em.contains::<SoftBody3D>()
-            {
-                em.remove::<(DynamicMesh3D, ClothSoftBodyPreviewSync3D)>();
+        for (entity, cloth, sync, dm) in q.iter(world) {
+            if !cloth.enabled || !crate::hierarchy::is_hierarchy_active(world, entity) {
+                cloth_disable.push(entity);
+                continue;
             }
-            continue;
+            let config_hash = cloth.config_hash();
+            let visual_hash = hash_visual(
+                cloth.base_color,
+                cloth.metallic,
+                cloth.roughness,
+                cloth.double_sided,
+                cloth.cast_shadows,
+            );
+            let prev_rev = dm.map(|m| m.revision);
+            if sync.copied() == Some(ClothSoftBodyPreviewSync3D { config_hash, visual_hash }) && prev_rev.is_some() {
+                continue;
+            }
+            cloth_rebuild.push((entity, config_hash, visual_hash, prev_rev.unwrap_or(0).wrapping_add(1)));
         }
-        let config_hash = cloth.config_hash();
-        let visual_hash = hash_visual(
-            cloth.base_color,
-            cloth.metallic,
-            cloth.roughness,
-            cloth.double_sided,
-            cloth.cast_shadows,
-        );
-        if sync == Some(ClothSoftBodyPreviewSync3D { config_hash, visual_hash }) && prev_rev.is_some() {
-            continue;
+    }
+
+    for entity in cloth_disable {
+        if let Ok(mut em) = world.get_entity_mut(entity)
+            && !em.contains::<SoftBody3D>()
+        {
+            em.remove::<(DynamicMesh3D, ClothSoftBodyPreviewSync3D)>();
         }
-        let next_rev = prev_rev.unwrap_or(0).wrapping_add(1);
-        let (vertices, indices) = cloth.build_rest_mesh();
-        let dm = DynamicMesh3D {
-            revision: next_rev,
-            vertices,
-            indices,
-            base_color: cloth.base_color,
-            metallic: cloth.metallic,
-            roughness: cloth.roughness,
-            double_sided: cloth.double_sided,
-            cast_shadows: cloth.cast_shadows,
-            receive_shadows: true,
-            use_world_space: false,
-            visible: true,
-        };
+    }
+    for (entity, config_hash, visual_hash, next_rev) in cloth_rebuild {
+        let Some(dm) = world.get::<Cloth3D>(entity).map(|cloth| {
+            let (vertices, indices) = cloth.build_rest_mesh();
+            DynamicMesh3D {
+                revision: next_rev,
+                vertices,
+                indices,
+                base_color: cloth.base_color,
+                metallic: cloth.metallic,
+                roughness: cloth.roughness,
+                double_sided: cloth.double_sided,
+                cast_shadows: cloth.cast_shadows,
+                receive_shadows: true,
+                use_world_space: false,
+                visible: true,
+            }
+        }) else { continue };
         if let Ok(mut em) = world.get_entity_mut(entity) {
             em.insert((dm, ClothSoftBodyPreviewSync3D { config_hash, visual_hash }));
         }
     }
 
-    let softs: Vec<(Entity, SoftBody3D, Option<ClothSoftBodyPreviewSync3D>, Option<u64>)> = {
+    let mut soft_disable: Vec<Entity> = Vec::new();
+    let mut soft_rebuild: Vec<(Entity, u64, u64, u64)> = Vec::new();
+    {
         let mut q = world.query_filtered::<(
             Entity,
             &SoftBody3D,
             Option<&ClothSoftBodyPreviewSync3D>,
             Option<&DynamicMesh3D>,
         ), (Without<SoftBodyRuntime3D>, Without<Cloth3D>)>();
-        q.iter(world)
-            .map(|(e, s, sync, dm)| (e, s.clone(), sync.copied(), dm.map(|m| m.revision)))
-            .collect()
-    };
-
-    for (entity, soft, sync, prev_rev) in softs {
-        if !soft.enabled {
-            if let Ok(mut em) = world.get_entity_mut(entity) {
-                em.remove::<(DynamicMesh3D, ClothSoftBodyPreviewSync3D)>();
+        for (entity, soft, sync, dm) in q.iter(world) {
+            if !soft.enabled || !crate::hierarchy::is_hierarchy_active(world, entity) {
+                soft_disable.push(entity);
+                continue;
             }
-            continue;
+            let config_hash = soft.config_hash();
+            let visual_hash = hash_visual(
+                soft.base_color,
+                soft.metallic,
+                soft.roughness,
+                false,
+                soft.cast_shadows,
+            );
+            let prev_rev = dm.map(|m| m.revision);
+            if sync.copied() == Some(ClothSoftBodyPreviewSync3D { config_hash, visual_hash }) && prev_rev.is_some() {
+                continue;
+            }
+            soft_rebuild.push((entity, config_hash, visual_hash, prev_rev.unwrap_or(0).wrapping_add(1)));
         }
-        let config_hash = soft.config_hash();
-        let visual_hash = hash_visual(
-            soft.base_color,
-            soft.metallic,
-            soft.roughness,
-            false,
-            soft.cast_shadows,
-        );
-        if sync == Some(ClothSoftBodyPreviewSync3D { config_hash, visual_hash }) && prev_rev.is_some() {
-            continue;
+    }
+
+    for entity in soft_disable {
+        if let Ok(mut em) = world.get_entity_mut(entity) {
+            em.remove::<(DynamicMesh3D, ClothSoftBodyPreviewSync3D)>();
         }
-        let next_rev = prev_rev.unwrap_or(0).wrapping_add(1);
-        let (vertices, indices) = soft.build_rest_mesh();
-        let dm = DynamicMesh3D {
-            revision: next_rev,
-            vertices,
-            indices,
-            base_color: soft.base_color,
-            metallic: soft.metallic,
-            roughness: soft.roughness,
-            double_sided: false,
-            cast_shadows: soft.cast_shadows,
-            receive_shadows: true,
-            use_world_space: false,
-            visible: true,
-        };
+    }
+    for (entity, config_hash, visual_hash, next_rev) in soft_rebuild {
+        let Some(dm) = world.get::<SoftBody3D>(entity).map(|soft| {
+            let (vertices, indices) = soft.build_rest_mesh();
+            DynamicMesh3D {
+                revision: next_rev,
+                vertices,
+                indices,
+                base_color: soft.base_color,
+                metallic: soft.metallic,
+                roughness: soft.roughness,
+                double_sided: false,
+                cast_shadows: soft.cast_shadows,
+                receive_shadows: true,
+                use_world_space: false,
+                visible: true,
+            }
+        }) else { continue };
         if let Ok(mut em) = world.get_entity_mut(entity) {
             em.insert((dm, ClothSoftBodyPreviewSync3D { config_hash, visual_hash }));
         }
@@ -459,4 +524,104 @@ pub(crate) fn clear_cloth_softbody_runtime(world: &mut World) {
     remove_all!(SoftBodyRuntime3D);
     remove_all!(DynamicMesh3D);
     remove_all!(ClothSoftBodyPreviewSync3D);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_ecs::{LocalTransform, ParentEntity, SceneActive};
+
+    #[test]
+    fn step_cloth_softbody_skips_inactive_entities() {
+        let mut world = World::new();
+        let inactive_root = world
+            .spawn((
+                LocalTransform::IDENTITY,
+                WorldTransform::IDENTITY,
+                SceneActive(false),
+                Cloth3D { collide_with_scene: false, ..Default::default() },
+            ))
+            .id();
+        let inactive_child = world
+            .spawn((
+                LocalTransform::IDENTITY,
+                WorldTransform::IDENTITY,
+                ParentEntity(inactive_root),
+                SoftBody3D { collide_with_scene: false, ..Default::default() },
+            ))
+            .id();
+        let active_cloth = world
+            .spawn((
+                LocalTransform::IDENTITY,
+                WorldTransform::IDENTITY,
+                SceneActive(true),
+                Cloth3D { collide_with_scene: false, ..Default::default() },
+            ))
+            .id();
+
+        step_cloth_softbody_3d_system(&mut world);
+
+        assert!(world.get::<ClothRuntime3D>(inactive_root).is_none());
+        assert!(world.get::<DynamicMesh3D>(inactive_root).is_none());
+        assert!(world.get::<SoftBodyRuntime3D>(inactive_child).is_none());
+        assert!(world.get::<DynamicMesh3D>(inactive_child).is_none());
+        assert!(world.get::<ClothRuntime3D>(active_cloth).is_some());
+        assert!(world.get::<DynamicMesh3D>(active_cloth).is_some());
+
+        // Deactivating a previously simulating cloth cleans up its runtime & dynamic mesh.
+        world.entity_mut(active_cloth).insert(SceneActive(false));
+        step_cloth_softbody_3d_system(&mut world);
+        assert!(world.get::<ClothRuntime3D>(active_cloth).is_none());
+        assert!(world.get::<DynamicMesh3D>(active_cloth).is_none());
+    }
+
+    #[test]
+    fn sync_cloth_softbody_preview_skips_inactive_hierarchy_entities() {
+        let mut world = World::new();
+        let inactive_root = world
+            .spawn((
+                LocalTransform::IDENTITY,
+                WorldTransform::IDENTITY,
+                SceneActive(false),
+            ))
+            .id();
+        let inactive_cloth = world
+            .spawn((
+                LocalTransform::IDENTITY,
+                WorldTransform::IDENTITY,
+                ParentEntity(inactive_root),
+                Cloth3D::default(),
+            ))
+            .id();
+        let inactive_soft = world
+            .spawn((
+                LocalTransform::IDENTITY,
+                WorldTransform::IDENTITY,
+                ParentEntity(inactive_root),
+                SoftBody3D::default(),
+            ))
+            .id();
+        let active_cloth = world
+            .spawn((
+                LocalTransform::IDENTITY,
+                WorldTransform::IDENTITY,
+                SceneActive(true),
+                Cloth3D::default(),
+            ))
+            .id();
+
+        sync_cloth_softbody_preview(&mut world);
+
+        assert!(world.get::<DynamicMesh3D>(inactive_cloth).is_none());
+        assert!(world.get::<ClothSoftBodyPreviewSync3D>(inactive_cloth).is_none());
+        assert!(world.get::<DynamicMesh3D>(inactive_soft).is_none());
+        assert!(world.get::<ClothSoftBodyPreviewSync3D>(inactive_soft).is_none());
+        assert!(world.get::<DynamicMesh3D>(active_cloth).is_some());
+
+        // Deactivating an existing preview removes it instead of rebuilding.
+        world.entity_mut(active_cloth).insert(SceneActive(false));
+        sync_cloth_softbody_preview(&mut world);
+        assert!(world.get::<DynamicMesh3D>(active_cloth).is_none());
+        assert!(world.get::<ClothSoftBodyPreviewSync3D>(active_cloth).is_none());
+    }
 }

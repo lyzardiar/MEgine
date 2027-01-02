@@ -92,6 +92,16 @@ pub fn remove_nav_carve_obstacle_3d(world: &mut World, id: u64) -> bool {
 
 pub(super) fn refresh_authored_obstacles(world: &mut World) {
     if !super::agent::is_navigation_play(world) { return; }
+    let has_authored_component = crate::hierarchy::has_live_component::<NavMeshObstacle3D>(world);
+    let has_tracked_obstacles = world.get_resource::<NavMeshRegistry3D>().is_some_and(|reg| {
+        !reg.obstacles.authored.is_empty()
+            || !reg.obstacles.authored_carve.is_empty()
+            || !reg.obstacles.manual.is_empty()
+            || !reg.obstacles.manual_carve.is_empty()
+    });
+    if !has_authored_component && !has_tracked_obstacles && !world.contains_resource::<NavMeshCarverStates>() {
+        return;
+    }
     let dt = world.get_resource::<Time>().map_or(1.0 / 60.0, |time| time.fixed_dt);
     let mut query = world.query::<(Entity, &NavMeshObstacle3D)>();
     let mut authored = BTreeMap::new();

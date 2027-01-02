@@ -12,15 +12,20 @@ use me_physics::{PhysicsWorld3D, QueryFilter3D};
 use std::collections::HashSet;
 
 fn entity_world_matrix(world: &World, entity: Entity) -> Option<Mat4> {
-    let mut visited = Vec::new();
-    let mut chain = Vec::new();
+    const MAX_DEPTH: usize = 257;
+    let mut chain = [Entity::PLACEHOLDER; MAX_DEPTH];
+    let mut len = 0usize;
     let mut cursor = Some(entity);
-    let mut depth = 0usize;
     while let Some(current) = cursor {
-        if depth > 256 || visited.contains(&current) {
+        if len >= MAX_DEPTH || chain[..len].contains(&current) {
             return None;
         }
-        visited.push(current);
+        chain[len] = current;
+        len += 1;
+        cursor = world.get::<ParentEntity>(current).map(|p| p.0);
+    }
+    let mut mat = Mat4::IDENTITY;
+    for &current in chain[..len].iter().rev() {
         let local = world.get::<LocalTransform>(current)?;
         let t = Vec3::from_array(local.translation);
         let r = Quat::from_array(local.rotation);
@@ -29,13 +34,7 @@ fn entity_world_matrix(world: &World, entity: Entity) -> Option<Mat4> {
         if !t.is_finite() || !r.is_finite() || !s.is_finite() || !r_len_sq.is_finite() || r_len_sq <= 1e-12 {
             return None;
         }
-        chain.push(Mat4::from_scale_rotation_translation(s, r / r_len_sq.sqrt(), t));
-        cursor = world.get::<ParentEntity>(current).map(|p| p.0);
-        depth += 1;
-    }
-    let mut mat = Mat4::IDENTITY;
-    for local in chain.into_iter().rev() {
-        mat *= local;
+        mat *= Mat4::from_scale_rotation_translation(s, r / r_len_sq.sqrt(), t);
     }
     let det = mat.determinant();
     (mat.is_finite() && det.is_finite() && det.abs() > 1e-12).then_some(mat)
@@ -71,6 +70,14 @@ struct FootRayRequest {
     inv_world: Mat4,
     normal_mat: Mat4,
     ankle_worlds: Vec<Vec3>,
+}
+
+/// Guard returning true when any foot-grounding hits or authored rigs exist.
+pub(crate) fn should_update_foot_grounding(
+    hits: Query<(), With<FootGroundingHits3D>>,
+    rigs: Query<(), (With<SerializedRig3D>, With<AuthoredRigPlayback3D>)>,
+) -> bool {
+    !hits.is_empty() || !rigs.is_empty()
 }
 
 /// Cast downward physics rays for every active foot-grounding IK rig and update `FootGroundingHits3D`.

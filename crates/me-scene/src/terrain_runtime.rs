@@ -101,6 +101,15 @@ pub fn sync_terrain_colliders(world: &mut World) -> usize {
     }
 }
 
+/// Guard returning true when any [`me_render::Terrain3D`] or [`TerrainColliderSync3D`] exists.
+#[cfg(feature = "physics-3d")]
+pub(crate) fn should_sync_terrain_colliders(
+    terrains: bevy_ecs::prelude::Query<(), bevy_ecs::prelude::With<me_render::Terrain3D>>,
+    synced: bevy_ecs::prelude::Query<(), bevy_ecs::prelude::With<TerrainColliderSync3D>>,
+) -> bool {
+    !terrains.is_empty() || !synced.is_empty()
+}
+
 /// Exclusive ECS system wrapper that keeps 3D terrain colliders synchronized before physics ticks.
 pub fn sync_terrain_colliders_system(world: &mut World) {
     let _ = sync_terrain_colliders(world);

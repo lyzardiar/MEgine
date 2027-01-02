@@ -151,6 +151,7 @@ pub struct NetworkWorld3D {
     pub client_render_time: f64,
     pub local_addr: String,
     last_sent_transforms: HashMap<u64, NetTransformSample>,
+    entity_sync_accum: HashMap<u64, f32>,
 }
 
 impl NetworkWorld3D {
@@ -223,6 +224,7 @@ impl NetworkWorld3D {
         self.incoming_rpcs.clear();
         self.last_inputs.clear();
         self.last_sent_transforms.clear();
+        self.entity_sync_accum.clear();
     }
 
     pub fn status(&self) -> ScriptNetStatus {

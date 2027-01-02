@@ -1,21 +1,11 @@
 //! Transaction helpers for `ReflectionProbe3D`.
 
-use super::component_op::{apply_component, restore_component, validate_if_changed};
+use super::component_op::simple_component_tx;
 use super::{InverseOp, TxError};
 use me_ecs::{Entity, World};
 use me_render::ReflectionProbe3D;
 
-pub(super) fn changed(previous: Option<&ReflectionProbe3D>, next: Option<&ReflectionProbe3D>) -> Result<bool, TxError> {
-    validate_if_changed(previous, next, ReflectionProbe3D::is_valid, TxError::InvalidReflectionProbe)
-}
-
-pub(super) fn apply(world: &mut World, bits: u64, probe: Option<&ReflectionProbe3D>) -> Result<InverseOp, TxError> {
-    apply_component(world, bits, probe, changed, restore, |e, p| InverseOp::RestoreReflectionProbe(e, p.map(Box::new)))
-}
-
-pub(super) fn restore(world: &mut World, entity: Entity, probe: Option<ReflectionProbe3D>) {
-    restore_component(world, entity, probe);
-}
+simple_component_tx!(changed_boxed changed, apply, restore, ReflectionProbe3D, RestoreReflectionProbe, TxError::InvalidReflectionProbe, ReflectionProbe3D::is_valid);
 
 #[cfg(test)]
 mod tests {

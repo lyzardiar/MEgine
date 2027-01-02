@@ -663,3 +663,91 @@ fn v113_blackboard_remove_clears_authored_override_without_ghost_value() {
     app.tick(0.05);
     assert_eq!(host.get_blackboard_value(&app.world, agent, "alert_level"), None);
 }
+
+#[test]
+fn v113_noise_queue_drains_without_perception_entities() {
+    let mut app = App::new();
+    app.add_plugin(ScenePlugin);
+    app.world.resource_mut::<AiNoiseQueue3D>().push(me_ai::NoiseEvent {
+        source_entity_id: 0,
+        position: [1.0, 2.0, 3.0],
+        radius: 10.0,
+        loudness: 1.0,
+        team_id: 0,
+    });
+    assert_eq!(app.world.resource::<AiNoiseQueue3D>().events.len(), 1);
+    app.world.resource_mut::<Time>().fixed_dt = 0.05;
+    app.tick(0.05);
+    assert!(app.world.resource::<AiNoiseQueue3D>().events.is_empty());
+}
+
+#[test]
+fn v113_bt_respects_tick_interval_on_init_and_registry_clear_invalidates_cache() {
+    let mut app = App::new();
+    app.add_plugin(ScenePlugin);
+    let mut bt = sample_bt();
+    bt.tick_interval_secs = 0.2;
+    let agent = app
+        .world
+        .spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, bt))
+        .id();
+
+    app.world.resource_mut::<Time>().fixed_dt = 0.05;
+    app.tick(0.05);
+    let rt = app.world.get::<BehaviorTreeRuntime3D>(agent).expect("runtime initialized");
+    assert!(rt.initialized);
+    assert!((rt.tick_accumulator - 0.05).abs() < 1e-5);
+    assert!(rt.pending_actions.is_empty());
+
+    // Registry clear must bump revision and invalidate a loaded external asset on next tick.
+    #[cfg(feature = "ron-format")]
+    {
+        let dir = std::env::temp_dir().join(format!("me-scene-bt-rev-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ai_dir = dir.join("assets").join("ai");
+        std::fs::create_dir_all(&ai_dir).unwrap();
+        let asset_file = ai_dir.join("guard.mbt.ron");
+        let tree = sample_bt().inline_tree.unwrap();
+        let ron_str = tree.to_ron_string().unwrap();
+        std::fs::write(&asset_file, &ron_str).unwrap();
+
+        let mut reg_app = App::new();
+        reg_app.add_plugin(ScenePlugin);
+        reg_app.world.resource_mut::<crate::BehaviorTreeRegistry3D>().set_project_root(dir.clone());
+        let ext_agent = reg_app
+            .world
+            .spawn((
+                LocalTransform::IDENTITY,
+                WorldTransform::IDENTITY,
+                BehaviorTreeAgent3D {
+                    enabled: true,
+                    tick_interval_secs: 0.0,
+                    asset_guid: None,
+                    asset_path: "assets/ai/guard.mbt.ron".into(),
+                    inline_tree: None,
+                    blackboard_overrides: Vec::new(),
+                },
+            ))
+            .id();
+
+        reg_app.world.resource_mut::<Time>().fixed_dt = 0.05;
+        reg_app.tick(0.05);
+        let first_rev = reg_app.world.resource::<crate::BehaviorTreeRegistry3D>().revision();
+        assert!(
+            reg_app.world.get::<BehaviorTreeRuntime3D>(ext_agent).unwrap().loaded_asset.is_some(),
+            "expected external BT asset to load"
+        );
+
+        reg_app.world.resource_mut::<crate::BehaviorTreeRegistry3D>().clear();
+        let second_rev = reg_app.world.resource::<crate::BehaviorTreeRegistry3D>().revision();
+        assert!(second_rev > first_rev);
+
+        // Removing the file after clear must drop the stale loaded asset on the next tick.
+        std::fs::remove_file(&asset_file).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        reg_app.tick(0.05);
+        let rt_after = reg_app.world.get::<BehaviorTreeRuntime3D>(ext_agent).unwrap();
+        assert!(!rt_after.initialized);
+        assert!(rt_after.loaded_asset.is_none());
+    }
+}

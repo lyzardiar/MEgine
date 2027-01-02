@@ -1,10 +1,10 @@
 //! Shared scene simulation for orthographic camera follow.
 
 use crate::{is_camera_follow_target_allowed, record_keys::SceneRecordId};
-use bevy_ecs::{prelude::*, system::{RunSystemOnce, SystemState}};
+use bevy_ecs::{prelude::*, system::RunSystemOnce};
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage, Time};
 use me_base::{Affine3A, FollowTransitionMode, Vec3, camera_follow_2d::{FollowBounds2D, SanitizedFollowParams2D}, camera_polygon_2d::ConvexPolygon2D};
-use me_ecs::{HierarchyBuckets, HierarchyOrder, LocalTransform, ParentEntity, SceneActive, SceneHierarchy, WorldTransform, propagate_transforms_system};
+use me_ecs::{HierarchyBuckets, HierarchyOrder, LocalTransform, ParentEntity, SceneActive, WorldTransform, propagate_transforms_system};
 use me_ecs::transform::RuntimeDisplayTransforms;
 use me_render::{Camera3D, CameraFollow2D, CameraFollowBoundsShape, CameraFollowRuntimeState2D, CameraFollowViewport2D, CameraProjection, MeshRenderer, RuntimeEntityBinding};
 
@@ -146,9 +146,13 @@ fn camera_follow_2d_publish_display_system(world: &mut World) {
 
 // The same ordered pass handles starting, fixed integration and zero-dt pose/target changes.
 fn advance(world: &mut World, fixed_dt: Option<f64>, starting: bool) {
+    if !has_live_component::<CameraFollow2D>(world) && !has_live_component::<CameraFollowRuntimeState2D>(world) {
+        return;
+    }
     let removed: Vec<_> = world.query_filtered::<Entity, (With<CameraFollowRuntimeState2D>, Or<(Without<CameraFollow2D>, (Without<Camera3D>, Without<me_render::VirtualCamera2D>))>)>()
         .iter(world).collect();
     for entity in removed { world.entity_mut(entity).remove::<(CameraFollowRuntimeState2D, CameraCenterHistory)>(); }
+    if !has_live_component::<CameraFollow2D>(world) { return; }
     let mut cameras: Vec<_> = world.query_filtered::<(Entity, Option<&HierarchyOrder>, &CameraFollow2D), Or<(With<Camera3D>, With<me_render::VirtualCamera2D>)>>()
         .iter(world).map(|(entity, order, follow)| (order.map_or(u32::MAX, |order| order.0), entity.to_bits(), entity, follow.bounds_enabled && follow.enabled)).collect();
     if cameras.is_empty() { return; }
@@ -197,9 +201,9 @@ fn advance(world: &mut World, fixed_dt: Option<f64>, starting: bool) {
 }
 
 fn scene_has_3d_draws(world: &mut World) -> bool {
-    let mut state = SystemState::<(Query<(Entity, &MeshRenderer, &WorldTransform)>, SceneHierarchy)>::new(world);
-    let (meshes, hierarchy) = state.get(world).expect("scene draw queries");
-    meshes.iter().any(|(entity, mesh, _)| mesh.enabled && mesh.mesh_id != u32::MAX && hierarchy.is_active(entity))
+    if !has_live_component::<MeshRenderer>(world) { return false; }
+    let mut meshes = world.query_filtered::<(Entity, &MeshRenderer), With<WorldTransform>>();
+    meshes.iter(world).any(|(entity, mesh)| mesh.enabled && mesh.mesh_id != u32::MAX && crate::hierarchy::is_hierarchy_active(world, entity))
 }
 
 pub fn camera_follow_polygon_screen_role(world: &World, entity: Entity) -> bool {

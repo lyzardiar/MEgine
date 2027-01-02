@@ -104,6 +104,148 @@ pub(super) fn restore_component_and<T: Component, R: Bundle>(
     }
 }
 
+/// Generates `changed`/`dry`/`apply`/`restore` transaction helpers for a single ECS component.
+macro_rules! simple_component_tx {
+    // Validated boxed InverseOp with `validate_if_some` and optional runtime removal bundle.
+    (some_boxed $changed:ident, $dry:ident, $apply:ident, $restore:ident, $ty:ty, $inv:ident, $err:expr, $valid:expr, ($($runtime:ty),*)) => {
+        #[allow(dead_code)]
+        pub(super) fn $changed(previous: Option<&$ty>, next: Option<&$ty>) -> Result<bool, TxError> {
+            super::component_op::validate_if_some(previous, next, $valid, $err)
+        }
+        #[allow(dead_code)]
+        pub(super) fn $dry(
+            world: &World, despawned: &std::collections::HashSet<Entity>,
+            staged: &mut std::collections::HashMap<Entity, Option<$ty>>,
+            bits: u64, next: Option<&$ty>,
+        ) -> Result<bool, TxError> {
+            super::component_op::dry_component(world, despawned, staged, bits, next, $changed)
+        }
+        pub(super) fn $apply(world: &mut World, bits: u64, next: Option<&$ty>) -> Result<InverseOp, TxError> {
+            super::component_op::apply_component(world, bits, next, $changed, $restore, |e, p| InverseOp::$inv(e, p.map(Box::new)))
+        }
+        pub(super) fn $restore(world: &mut World, entity: Entity, value: Option<$ty>) {
+            super::component_op::restore_component_and::<$ty, ($($runtime,)*)>(world, entity, value);
+        }
+    };
+    // Validated boxed InverseOp with `validate_if_changed`.
+    (changed_boxed $changed:ident, $apply:ident, $restore:ident, $ty:ty, $inv:ident, $err:expr, $valid:expr) => {
+        pub(super) fn $changed(previous: Option<&$ty>, next: Option<&$ty>) -> Result<bool, TxError> {
+            super::component_op::validate_if_changed(previous, next, $valid, $err)
+        }
+        pub(super) fn $apply(world: &mut World, bits: u64, next: Option<&$ty>) -> Result<InverseOp, TxError> {
+            super::component_op::apply_component(world, bits, next, $changed, $restore, |e, p| InverseOp::$inv(e, p.map(Box::new)))
+        }
+        pub(super) fn $restore(world: &mut World, entity: Entity, value: Option<$ty>) {
+            super::component_op::restore_component(world, entity, value);
+        }
+    };
+    // Equality-only boxed InverseOp (no validator).
+    (eq_boxed $changed:ident, $apply:ident, $restore:ident, $ty:ty, $inv:ident) => {
+        pub(super) fn $changed(previous: Option<&$ty>, next: Option<&$ty>) -> bool {
+            previous != next
+        }
+        pub(super) fn $apply(world: &mut World, bits: u64, next: Option<&$ty>) -> Result<InverseOp, TxError> {
+            super::component_op::apply_component(world, bits, next, |p, n| Ok($changed(p, n)), $restore, |e, p| InverseOp::$inv(e, p.map(Box::new)))
+        }
+        pub(super) fn $restore(world: &mut World, entity: Entity, value: Option<$ty>) {
+            super::component_op::restore_component(world, entity, value);
+        }
+    };
+}
+pub(super) use simple_component_tx;
+
+/// Central dry-run dispatch for simple single-component `SceneOp` variants.
+pub(super) fn try_dry_simple(
+    world: &World,
+    despawned: &HashSet<Entity>,
+    staged: &mut StagedComponents,
+    op: &super::SceneOp,
+) -> Option<Result<bool, TxError>> {
+    use super::*;
+    Some(match op {
+        SceneOp::SetRagdoll3D { entity_bits, ragdoll } => dry_component(world, despawned, &mut staged.ragdolls, *entity_bits, ragdoll.as_deref(), ragdoll_3d::changed),
+        SceneOp::SetDecalProjector { entity_bits, decal } => dry_component(world, despawned, &mut staged.decals, *entity_bits, decal.as_deref(), decals::changed),
+        SceneOp::SetReflectionProbe { entity_bits, probe } => dry_component(world, despawned, &mut staged.probes, *entity_bits, probe.as_deref(), reflection_probes::changed),
+        SceneOp::SetWaterSurface3D { entity_bits, water } => dry_component(world, despawned, &mut staged.water, *entity_bits, water.as_deref(), |p, n| Ok(wave8_transaction::changed_water(p, n))),
+        SceneOp::SetFoliageSway3D { entity_bits, sway } => dry_component(world, despawned, &mut staged.foliage_sway, *entity_bits, sway.as_deref(), |p, n| Ok(wave8_transaction::changed_foliage_sway(p, n))),
+        SceneOp::SetInstancedFoliage3D { entity_bits, foliage } => dry_component(world, despawned, &mut staged.instanced_foliage, *entity_bits, foliage.as_deref(), |p, n| Ok(wave8_transaction::changed_instanced_foliage(p, n))),
+        SceneOp::SetAdvancedPbr3D { entity_bits, pbr } => dry_component(world, despawned, &mut staged.advanced_pbr, *entity_bits, pbr.as_deref(), wave9_transaction::changed_advanced_pbr),
+        SceneOp::SetMorphTargets3D { entity_bits, morph } => dry_component(world, despawned, &mut staged.morph_targets, *entity_bits, morph.as_deref(), wave10_transaction::changed_morph_targets),
+        SceneOp::SetHumanoidAvatar3D { entity_bits, avatar } => dry_component(world, despawned, &mut staged.humanoid_avatars, *entity_bits, avatar.as_deref(), wave10_transaction::changed_humanoid_avatar),
+        SceneOp::SetTerrain3D { entity_bits, value } => dry_component(world, despawned, &mut staged.terrains, *entity_bits, value.as_deref(), wave11_transaction::changed_terrain),
+        SceneOp::SetBakedLightmap3D { entity_bits, value } => dry_component(world, despawned, &mut staged.lightmaps, *entity_bits, value.as_ref(), wave11_transaction::changed_baked_lightmap),
+        SceneOp::SetBehaviorTreeAgent3D { entity_bits, value } => wave12_transaction::dry_behavior_tree(world, despawned, &mut staged.bt, *entity_bits, value.as_deref()),
+        SceneOp::SetAiPerception3D { entity_bits, value } => wave12_transaction::dry_ai_perception(world, despawned, &mut staged.perception, *entity_bits, value.as_deref()),
+        SceneOp::SetAiStimulusSource3D { entity_bits, value } => wave12_transaction::dry_ai_stimulus(world, despawned, &mut staged.stimulus, *entity_bits, value.as_deref()),
+        SceneOp::SetVehicle3D { entity_bits, value } => wave12_transaction::dry_vehicle(world, despawned, &mut staged.vehicles, *entity_bits, value.as_deref()),
+        SceneOp::SetCloth3D { entity_bits, value } => wave12_transaction::dry_cloth(world, despawned, &mut staged.clothes, *entity_bits, value.as_deref()),
+        SceneOp::SetSoftBody3D { entity_bits, value } => wave12_transaction::dry_soft_body(world, despawned, &mut staged.soft_bodies, *entity_bits, value.as_deref()),
+        SceneOp::SetNetworkObject3D { entity_bits, value } => wave13_transaction::dry_network_object(world, despawned, &mut staged.net_objects, *entity_bits, value.as_deref()),
+        SceneOp::SetNetworkTransform3D { entity_bits, value } => wave13_transaction::dry_network_transform(world, despawned, &mut staged.net_transforms, *entity_bits, value.as_deref()),
+        SceneOp::SetPostProcessVolume3D { entity_bits, volume } => dry_component(world, despawned, &mut staged.post_volumes, *entity_bits, volume.as_deref(), post_process_volume::changed),
+        _ => return None,
+    })
+}
+
+/// Central apply dispatch for simple single-component `SceneOp` variants.
+pub(super) fn try_apply_simple(world: &mut World, op: &super::SceneOp) -> Option<Result<InverseOp, TxError>> {
+    use super::*;
+    Some(match op {
+        SceneOp::SetRagdoll3D { entity_bits, ragdoll } => ragdoll_3d::apply(world, *entity_bits, ragdoll.as_deref()),
+        SceneOp::SetDecalProjector { entity_bits, decal } => decals::apply(world, *entity_bits, decal.as_deref()),
+        SceneOp::SetReflectionProbe { entity_bits, probe } => reflection_probes::apply(world, *entity_bits, probe.as_deref()),
+        SceneOp::SetWaterSurface3D { entity_bits, water } => wave8_transaction::apply_water(world, *entity_bits, water.as_deref()),
+        SceneOp::SetFoliageSway3D { entity_bits, sway } => wave8_transaction::apply_foliage_sway(world, *entity_bits, sway.as_deref()),
+        SceneOp::SetInstancedFoliage3D { entity_bits, foliage } => wave8_transaction::apply_instanced_foliage(world, *entity_bits, foliage.as_deref()),
+        SceneOp::SetAdvancedPbr3D { entity_bits, pbr } => wave9_transaction::apply_advanced_pbr(world, *entity_bits, pbr.as_deref()),
+        SceneOp::SetMorphTargets3D { entity_bits, morph } => wave10_transaction::apply_morph_targets(world, *entity_bits, morph.as_deref()),
+        SceneOp::SetHumanoidAvatar3D { entity_bits, avatar } => wave10_transaction::apply_humanoid_avatar(world, *entity_bits, avatar.as_deref()),
+        SceneOp::SetTimelineDirector { entity_bits, director } => wave10_transaction::apply_timeline_director(world, *entity_bits, director.as_deref()),
+        SceneOp::SetTerrain3D { entity_bits, value } => wave11_transaction::apply_terrain(world, *entity_bits, value.as_deref()),
+        SceneOp::SetBakedLightmap3D { entity_bits, value } => wave11_transaction::apply_baked_lightmap(world, *entity_bits, *value),
+        SceneOp::SetBehaviorTreeAgent3D { entity_bits, value } => wave12_transaction::apply_behavior_tree(world, *entity_bits, value.as_deref()),
+        SceneOp::SetAiPerception3D { entity_bits, value } => wave12_transaction::apply_ai_perception(world, *entity_bits, value.as_deref()),
+        SceneOp::SetAiStimulusSource3D { entity_bits, value } => wave12_transaction::apply_ai_stimulus(world, *entity_bits, value.as_deref()),
+        SceneOp::SetVehicle3D { entity_bits, value } => wave12_transaction::apply_vehicle(world, *entity_bits, value.as_deref()),
+        SceneOp::SetCloth3D { entity_bits, value } => wave12_transaction::apply_cloth(world, *entity_bits, value.as_deref()),
+        SceneOp::SetSoftBody3D { entity_bits, value } => wave12_transaction::apply_soft_body(world, *entity_bits, value.as_deref()),
+        SceneOp::SetNetworkObject3D { entity_bits, value } => wave13_transaction::apply_network_object(world, *entity_bits, value.as_deref()),
+        SceneOp::SetNetworkTransform3D { entity_bits, value } => wave13_transaction::apply_network_transform(world, *entity_bits, value.as_deref()),
+        SceneOp::SetPostProcessVolume3D { entity_bits, volume } => post_process_volume::apply(world, *entity_bits, volume.as_deref()),
+        _ => return None,
+    })
+}
+
+/// Central reverse dispatch for simple single-component `InverseOp` variants.
+pub(super) fn try_reverse_simple(world: &mut World, inv: InverseOp) -> Result<(), InverseOp> {
+    use super::*;
+    match inv {
+        InverseOp::RestoreRagdoll3D(entity, previous) => ragdoll_3d::restore(world, entity, previous),
+        InverseOp::RestoreDecalProjector(entity, previous) => decals::restore(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreReflectionProbe(entity, previous) => reflection_probes::restore(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreWaterSurface3D(entity, previous) => wave8_transaction::restore_water(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreFoliageSway3D(entity, previous) => wave8_transaction::restore_foliage_sway(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreInstancedFoliage3D(entity, previous) => wave8_transaction::restore_instanced_foliage(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreAdvancedPbr3D(entity, previous) => wave9_transaction::restore_advanced_pbr(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreMorphTargets3D(entity, previous) => wave10_transaction::restore_morph_targets(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreHumanoidAvatar3D(entity, previous) => wave10_transaction::restore_humanoid_avatar(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreTimelineDirector(entity, previous) => wave10_transaction::restore_timeline_director(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreTerrain3D(entity, previous) => wave11_transaction::restore_terrain(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreBakedLightmap3D(entity, previous) => wave11_transaction::restore_baked_lightmap(world, entity, previous),
+        InverseOp::RestoreBehaviorTreeAgent3D(entity, previous) => wave12_transaction::restore_behavior_tree(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreAiPerception3D(entity, previous) => wave12_transaction::restore_ai_perception(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreAiStimulusSource3D(entity, previous) => wave12_transaction::restore_ai_stimulus(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreVehicle3D(entity, previous) => wave12_transaction::restore_vehicle(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreCloth3D(entity, previous) => wave12_transaction::restore_cloth(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreSoftBody3D(entity, previous) => wave12_transaction::restore_soft_body(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreNetworkObject3D(entity, previous) => wave13_transaction::restore_network_object(world, entity, previous.map(|v| *v)),
+        InverseOp::RestoreNetworkTransform3D(entity, previous) => wave13_transaction::restore_network_transform(world, entity, previous.map(|v| *v)),
+        InverseOp::RestorePostProcessVolume3D(entity, previous) => post_process_volume::restore(world, entity, previous.map(|v| *v)),
+        other => return Err(other),
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct StagedComponents {
     pub(super) trails: HashMap<Entity, Option<me_render::TrailRenderer2D>>,

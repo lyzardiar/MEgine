@@ -5,15 +5,67 @@ use super::{
     BehaviorTreeAgent3D, BehaviorTreeRegistry3D, BehaviorTreeRuntime3D, EmittedBtAction,
     MAX_PENDING_BT_ACTIONS, asset_cache_key,
 };
-use bevy_ecs::system::SystemState;
 use me_ai::{
-    BehaviorTreeAsset, BtCommand, BtRunner, BtTickInput, StimulusCandidate, step_perception,
-    sync_perception_to_blackboard,
+    AiPerceptionState, BehaviorTreeAsset, Blackboard, BlackboardValue, BtCommand, BtRunner,
+    BtTickInput, StimulusCandidate, step_perception,
 };
 use me_app::Time;
 use me_base::{Quat, Vec3};
-use me_ecs::{Entity, LocalTransform, ParentEntity, Query, SceneHierarchy, World, WorldTransform};
+use me_ecs::{Entity, LocalTransform, ParentEntity, World, WorldTransform};
 use std::sync::Arc;
+
+/// Write only changed perception keys to `bb` to avoid redundant writes and allocations.
+fn sync_changed_perception_to_blackboard(state: &AiPerceptionState, bb: &mut Blackboard) {
+    use me_ai::perception::{
+        BB_AWARENESS, BB_HAS_TARGET, BB_LAST_NOISE_POS, BB_TARGET_ENTITY, BB_TARGET_POS,
+        BB_TARGET_VISIBLE,
+    };
+    let set_bool = |bb: &mut Blackboard, key: &str, v: bool| {
+        if bb.get(key) != Some(&BlackboardValue::Bool(v)) {
+            bb.set(key, BlackboardValue::Bool(v));
+        }
+    };
+    let set_float = |bb: &mut Blackboard, key: &str, v: f32| {
+        if bb.get(key) != Some(&BlackboardValue::Float(v)) {
+            bb.set(key, BlackboardValue::Float(v));
+        }
+    };
+    let set_vec3 = |bb: &mut Blackboard, key: &str, v: [f32; 3]| {
+        if bb.get(key) != Some(&BlackboardValue::Vec3(v)) {
+            bb.set(key, BlackboardValue::Vec3(v));
+        }
+    };
+    let set_entity = |bb: &mut Blackboard, key: &str, v: u64| {
+        if bb.get(key) != Some(&BlackboardValue::EntityId(v)) {
+            bb.set(key, BlackboardValue::EntityId(v));
+        }
+    };
+    let remove_if_present = |bb: &mut Blackboard, key: &str| {
+        if bb.get(key).is_some() {
+            bb.remove(key);
+        }
+    };
+
+    if let Some(target) = &state.primary_target {
+        set_bool(bb, BB_HAS_TARGET, true);
+        set_entity(bb, BB_TARGET_ENTITY, target.target_id);
+        set_vec3(bb, BB_TARGET_POS, target.last_known_pos);
+        set_float(bb, BB_AWARENESS, target.awareness);
+        set_bool(bb, BB_TARGET_VISIBLE, target.currently_visible);
+    } else {
+        set_bool(bb, BB_HAS_TARGET, false);
+        remove_if_present(bb, BB_TARGET_ENTITY);
+        remove_if_present(bb, BB_TARGET_POS);
+        set_float(bb, BB_AWARENESS, 0.0);
+        set_bool(bb, BB_TARGET_VISIBLE, false);
+    }
+
+    if let Some(noise_pos) = state.last_noise_pos {
+        set_vec3(bb, BB_LAST_NOISE_POS, noise_pos);
+    } else {
+        remove_if_present(bb, BB_LAST_NOISE_POS);
+    }
+}
 
 fn safe_rotation_from_mat4(mat: me_base::Mat4, fallback: Quat) -> Quat {
     if mat.is_finite() && mat.determinant().abs() > 1e-8 {
@@ -77,14 +129,10 @@ pub fn step_ai_perception_3d_system(world: &mut World) {
         .unwrap_or_default();
 
     let observers: Vec<(Entity, AiPerception3D, Vec3, Quat, Vec3)> = {
-        let mut state: SystemState<(
-            Query<(Entity, &AiPerception3D, Option<&WorldTransform>, Option<&LocalTransform>)>,
-            SceneHierarchy,
-        )> = SystemState::new(world);
-        let (query, hierarchy) = state.get(world).expect("perception query state");
+        let mut query = world.query::<(Entity, &AiPerception3D, Option<&WorldTransform>, Option<&LocalTransform>)>();
         let mut out = Vec::new();
-        for (entity, perception, wt, local) in query.iter() {
-            if !perception.enabled || !hierarchy.is_active(entity) {
+        for (entity, perception, wt, local) in query.iter(world) {
+            if !perception.enabled || !crate::hierarchy::is_hierarchy_active(world, entity) {
                 continue;
             }
             let (pos, rot, forward) = entity_world_pos_rot_forward(wt, local);
@@ -98,14 +146,10 @@ pub fn step_ai_perception_3d_system(world: &mut World) {
     }
 
     let candidates: Vec<StimulusCandidate> = {
-        let mut state: SystemState<(
-            Query<(Entity, &AiStimulusSource3D, Option<&WorldTransform>, Option<&LocalTransform>)>,
-            SceneHierarchy,
-        )> = SystemState::new(world);
-        let (query, hierarchy) = state.get(world).expect("stimulus query state");
+        let mut query = world.query::<(Entity, &AiStimulusSource3D, Option<&WorldTransform>, Option<&LocalTransform>)>();
         let mut out = Vec::new();
-        for (entity, src, wt, local) in query.iter() {
-            if !src.enabled || !hierarchy.is_active(entity) {
+        for (entity, src, wt, local) in query.iter(world) {
+            if !src.enabled || !crate::hierarchy::is_hierarchy_active(world, entity) {
                 continue;
             }
             let (base_pos, src_rot, _) = entity_world_pos_rot_forward(wt, local);
@@ -126,86 +170,101 @@ pub fn step_ai_perception_3d_system(world: &mut World) {
     let no_inputs = candidates.is_empty() && noises.is_empty();
 
     for (observer_entity, perception, obs_pos, obs_rot, obs_fwd) in observers {
-        let has_runtime = world.get::<AiPerceptionRuntime3D>(observer_entity).is_some();
-        let mut runtime = if let Some(mut rt_mut) = world.get_mut::<AiPerceptionRuntime3D>(observer_entity) {
-            std::mem::take(&mut *rt_mut)
+        let (has_runtime, idle) = match world.get::<AiPerceptionRuntime3D>(observer_entity) {
+            Some(rt) => (
+                true,
+                no_inputs
+                    && rt.state.records.is_empty()
+                    && rt.state.primary_target.is_none()
+                    && rt.state.last_noise_pos.is_none(),
+            ),
+            None => (false, no_inputs),
+        };
+        if idle {
+            // Avoid dirtying Changed<AiPerceptionRuntime3D> while completely idle.
+            if !has_runtime
+                && let Ok(mut em) = world.get_entity_mut(observer_entity)
+            {
+                em.insert(AiPerceptionRuntime3D::default());
+            }
+            continue;
+        }
+        let mut runtime = if has_runtime {
+            world
+                .get_mut::<AiPerceptionRuntime3D>(observer_entity)
+                .map(|mut rt_mut| std::mem::take(&mut *rt_mut))
+                .unwrap_or_default()
         } else {
             AiPerceptionRuntime3D::default()
         };
         runtime.elapsed += dt;
-        let idle = no_inputs
-            && runtime.state.records.is_empty()
-            && runtime.state.primary_target.is_none()
-            && runtime.state.last_noise_pos.is_none();
-        if !idle {
-            let elapsed = runtime.elapsed;
-            let mut sense_cfg = perception.config.clone();
-            sense_cfg.eye_offset = (obs_rot * Vec3::from_array(sense_cfg.eye_offset)).to_array();
+        let elapsed = runtime.elapsed;
+        let mut sense_cfg = perception.config.clone();
+        sense_cfg.eye_offset = (obs_rot * Vec3::from_array(sense_cfg.eye_offset)).to_array();
 
-            #[cfg(feature = "physics-3d")]
-            {
-                let physics = world.get_resource::<me_physics::PhysicsWorld3D>();
-                let los_mask = perception.los_layer_mask;
-                step_perception(
-                    obs_pos.to_array(),
-                    obs_fwd.to_array(),
-                    observer_entity.to_bits(),
-                    &sense_cfg,
-                    &candidates,
-                    &noises,
-                    |eye, target, target_id| {
-                        let Some(physics) = physics else {
-                            return true;
-                        };
-                        let eye_v = Vec3::from_array(eye);
-                        let target_v = Vec3::from_array(target);
-                        let delta = target_v - eye_v;
-                        let dist = delta.length();
-                        if !dist.is_finite() || dist <= 1e-5 {
-                            return true;
+        #[cfg(feature = "physics-3d")]
+        {
+            let physics = world.get_resource::<me_physics::PhysicsWorld3D>();
+            let los_mask = perception.los_layer_mask;
+            step_perception(
+                obs_pos.to_array(),
+                obs_fwd.to_array(),
+                observer_entity.to_bits(),
+                &sense_cfg,
+                &candidates,
+                &noises,
+                |eye, target, target_id| {
+                    let Some(physics) = physics else {
+                        return true;
+                    };
+                    let eye_v = Vec3::from_array(eye);
+                    let target_v = Vec3::from_array(target);
+                    let delta = target_v - eye_v;
+                    let dist = delta.length();
+                    if !dist.is_finite() || dist <= 1e-5 {
+                        return true;
+                    }
+                    let dir = delta / dist;
+                    let filter = me_physics::QueryFilter3D {
+                        layer_mask: los_mask,
+                        include_sensors: false,
+                        include_solids: true,
+                        exclude_entity: Some(observer_entity),
+                    };
+                    let hit = physics.raycast_filtered(eye_v, dir, dist, true, filter);
+                    match hit {
+                        None => true,
+                        Some(h) => {
+                            let target_entity = Entity::from_bits(target_id);
+                            h.entity
+                                .is_some_and(|hit_entity| is_same_or_descendant(world, hit_entity, target_entity))
                         }
-                        let dir = delta / dist;
-                        let filter = me_physics::QueryFilter3D {
-                            layer_mask: los_mask,
-                            include_sensors: false,
-                            include_solids: true,
-                            exclude_entity: Some(observer_entity),
-                        };
-                        let hit = physics.raycast_filtered(eye_v, dir, dist, true, filter);
-                        match hit {
-                            None => true,
-                            Some(h) => {
-                                let target_entity = Entity::from_bits(target_id);
-                                h.entity
-                                    .is_some_and(|hit_entity| is_same_or_descendant(world, hit_entity, target_entity))
-                            }
-                        }
-                    },
-                    dt,
-                    elapsed,
-                    &mut runtime.state,
-                );
-            }
+                    }
+                },
+                dt,
+                elapsed,
+                &mut runtime.state,
+            );
+        }
 
-            #[cfg(not(feature = "physics-3d"))]
-            {
-                step_perception(
-                    obs_pos.to_array(),
-                    obs_fwd.to_array(),
-                    observer_entity.to_bits(),
-                    &sense_cfg,
-                    &candidates,
-                    &noises,
-                    |_eye, _target, _target_id| true,
-                    dt,
-                    elapsed,
-                    &mut runtime.state,
-                );
-            }
+        #[cfg(not(feature = "physics-3d"))]
+        {
+            step_perception(
+                obs_pos.to_array(),
+                obs_fwd.to_array(),
+                observer_entity.to_bits(),
+                &sense_cfg,
+                &candidates,
+                &noises,
+                |_eye, _target, _target_id| true,
+                dt,
+                elapsed,
+                &mut runtime.state,
+            );
+        }
 
-            if let Some(mut bt_rt) = world.get_mut::<BehaviorTreeRuntime3D>(observer_entity) {
-                sync_perception_to_blackboard(&runtime.state, &mut bt_rt.blackboard);
-            }
+        if let Some(mut bt_rt) = world.get_mut::<BehaviorTreeRuntime3D>(observer_entity) {
+            sync_changed_perception_to_blackboard(&runtime.state, &mut bt_rt.blackboard);
         }
         if has_runtime {
             if let Some(mut rt_mut) = world.get_mut::<AiPerceptionRuntime3D>(observer_entity) {
@@ -221,118 +280,160 @@ pub fn step_ai_perception_3d_system(world: &mut World) {
 pub fn step_behavior_trees_3d_system(world: &mut World) {
     let dt = fixed_dt(world);
 
-    let agents: Vec<(Entity, BehaviorTreeAgent3D, Vec3, Vec3, bool)> = {
-        let mut state: SystemState<(
-            Query<(Entity, &BehaviorTreeAgent3D, Option<&WorldTransform>, Option<&LocalTransform>)>,
-            SceneHierarchy,
-        )> = SystemState::new(world);
-        let (query, hierarchy) = state.get(world).expect("behavior tree query state");
+    let agents: Vec<(Entity, Vec3, Vec3, bool, f32)> = {
+        let mut query = world.query::<(Entity, &BehaviorTreeAgent3D, Option<&WorldTransform>, Option<&LocalTransform>)>();
         let mut out = Vec::new();
-        for (entity, agent, wt, local) in query.iter() {
-            let active = agent.enabled && hierarchy.is_active(entity);
+        for (entity, agent, wt, local) in query.iter(world) {
+            let active = agent.enabled && crate::hierarchy::is_hierarchy_active(world, entity);
             let (pos, _, fwd) = entity_world_pos_rot_forward(wt, local);
-            out.push((entity, agent.clone(), pos, fwd, active));
+            out.push((entity, pos, fwd, active, agent.tick_interval_secs));
         }
         out.sort_by_key(|(e, _, _, _, _)| e.to_bits());
         out
     };
 
-    for (entity, agent, agent_pos, agent_fwd, active) in agents {
+    for (entity, agent_pos, agent_fwd, active, tick_interval_secs) in agents {
         if !active {
             reset_bt_runtime(world, entity);
             continue;
         }
-        let (desired_key, resolved_asset, is_inline) = resolve_agent_asset(world, &agent);
+        let (desired_key, resolved_asset, is_inline, registry_rev) = resolve_agent_asset(world, entity);
         let Some(asset) = resolved_asset else {
             reset_bt_runtime(world, entity);
             continue;
         };
 
-        let mut rt = world
-            .get::<BehaviorTreeRuntime3D>(entity)
-            .cloned()
-            .unwrap_or_default();
-
-        let asset_changed = match (rt.loaded_asset.as_ref(), is_inline) {
-            (None, _) => true,
-            (Some(loaded), true) => loaded.as_ref() != asset.as_ref(),
-            (Some(loaded), false) => !Arc::ptr_eq(loaded, &asset),
+        let has_rt = world.get::<BehaviorTreeRuntime3D>(entity).is_some();
+        let (needs_init, asset_changed, was_loaded, initialized) = match world.get::<BehaviorTreeRuntime3D>(entity) {
+            Some(rt) => {
+                let changed = match (rt.loaded_asset.as_ref(), is_inline) {
+                    (None, _) => true,
+                    (Some(loaded), true) => !Arc::ptr_eq(loaded, &asset) && loaded.as_ref() != asset.as_ref(),
+                    (Some(loaded), false) => !Arc::ptr_eq(loaded, &asset),
+                };
+                (!rt.initialized || rt.loaded_key != desired_key || changed, changed, rt.loaded_asset.is_some(), rt.initialized)
+            }
+            None => (true, true, false, false),
         };
-        let was_loaded = rt.loaded_asset.is_some();
+        let _ = asset_changed;
 
-        if !rt.initialized || rt.loaded_key != desired_key || asset_changed {
-            if !rt.initialized {
+        let interval = if tick_interval_secs.is_finite() {
+            tick_interval_secs.max(0.0)
+        } else {
+            0.0
+        };
+
+        // Fast path: skip cloning/inserting BehaviorTreeRuntime3D when tick interval has not elapsed.
+        if has_rt && !needs_init && interval > 0.0 {
+            let should_tick = if let Some(mut rt_mut) = world.get_mut::<BehaviorTreeRuntime3D>(entity) {
+                rt_mut.elapsed += dt;
+                rt_mut.tick_accumulator += dt;
+                rt_mut.tick_accumulator + 1e-6 >= interval
+            } else {
+                false
+            };
+            if !should_tick {
+                continue;
+            }
+        }
+
+        let mut rt = if has_rt {
+            world
+                .get_mut::<BehaviorTreeRuntime3D>(entity)
+                .map(|mut rt_mut| std::mem::take(&mut *rt_mut))
+                .unwrap_or_default()
+        } else {
+            BehaviorTreeRuntime3D::default()
+        };
+
+        if needs_init {
+            let overrides = world
+                .get::<BehaviorTreeAgent3D>(entity)
+                .map(|a| a.blackboard_overrides.clone())
+                .unwrap_or_default();
+            if !initialized {
                 let prior_script_entries = rt.blackboard.snapshot_entries();
                 rt.blackboard.clear();
                 rt.blackboard.apply_entries(&asset.default_blackboard);
-                rt.blackboard.apply_entries(&agent.blackboard_overrides);
+                rt.blackboard.apply_entries(&overrides);
                 rt.blackboard.apply_entries(&prior_script_entries);
             } else if was_loaded {
                 rt.blackboard.clear();
                 rt.blackboard.apply_entries(&asset.default_blackboard);
-                rt.blackboard.apply_entries(&agent.blackboard_overrides);
+                rt.blackboard.apply_entries(&overrides);
             }
             rt.runner.reset();
             rt.loaded_asset = Some(Arc::clone(&asset));
             rt.loaded_key = desired_key;
+            rt.loaded_registry_rev = registry_rev;
             rt.initialized = true;
             rt.tick_accumulator = 0.0;
             rt.elapsed = 0.0;
+        } else if !is_inline {
+            rt.loaded_registry_rev = registry_rev;
         }
 
         let perceived_target = if let Some(perception_rt) = world.get::<AiPerceptionRuntime3D>(entity) {
-            sync_perception_to_blackboard(&perception_rt.state, &mut rt.blackboard);
+            sync_changed_perception_to_blackboard(&perception_rt.state, &mut rt.blackboard);
             perception_rt.state.primary_target.clone()
         } else {
             None
         };
 
-        rt.elapsed += dt;
-        rt.tick_accumulator += dt;
-        let interval = if agent.tick_interval_secs.is_finite() {
-            agent.tick_interval_secs.max(0.0)
-        } else {
-            0.0
-        };
+        if needs_init || interval <= 0.0 {
+            rt.elapsed += dt;
+            rt.tick_accumulator += dt;
+        }
         let should_tick = interval <= 0.0 || rt.tick_accumulator + 1e-6 >= interval;
-        let mut commands = Vec::new();
-        let step_dt = if should_tick {
-            let step = if interval <= 0.0 {
-                dt
-            } else {
-                let s = rt.tick_accumulator;
-                rt.tick_accumulator = 0.0;
-                s
-            };
-            let input = BtTickInput {
-                dt: step,
-                elapsed_time: rt.elapsed,
-                agent_position: agent_pos.to_array(),
-                agent_forward: agent_fwd.to_array(),
-                perceived_target,
-            };
-            let output = BtRunner::tick(&asset, &mut rt.runner, &mut rt.blackboard, &input);
-            rt.last_status = output.status;
-            commands = output.commands;
-            step
-        } else {
+        if !should_tick {
+            if has_rt {
+                if let Some(mut rt_mut) = world.get_mut::<BehaviorTreeRuntime3D>(entity) {
+                    *rt_mut = rt;
+                }
+            } else if let Ok(mut em) = world.get_entity_mut(entity) {
+                em.insert(rt);
+            }
+            continue;
+        }
+        let step_dt = if interval <= 0.0 {
             dt
+        } else {
+            let s = rt.tick_accumulator;
+            rt.tick_accumulator = 0.0;
+            s
         };
+        let input = BtTickInput {
+            dt: step_dt,
+            elapsed_time: rt.elapsed,
+            agent_position: agent_pos.to_array(),
+            agent_forward: agent_fwd.to_array(),
+            perceived_target,
+        };
+        let output = BtRunner::tick(&asset, &mut rt.runner, &mut rt.blackboard, &input);
+        rt.last_status = output.status;
+        let commands = output.commands;
 
         for cmd in commands {
             execute_bt_command(world, entity, cmd, step_dt, &mut rt.pending_actions);
         }
 
-        if let Ok(mut em) = world.get_entity_mut(entity) {
+        if has_rt {
+            if let Some(mut rt_mut) = world.get_mut::<BehaviorTreeRuntime3D>(entity) {
+                *rt_mut = rt;
+            }
+        } else if let Ok(mut em) = world.get_entity_mut(entity) {
             em.insert(rt);
         }
     }
 }
 
 fn reset_bt_runtime(world: &mut World, entity: Entity) {
-    if let Some(mut rt) = world.get_mut::<BehaviorTreeRuntime3D>(entity) {
+    if let Some(mut rt) = world.get_mut::<BehaviorTreeRuntime3D>(entity)
+        && (rt.initialized || rt.loaded_asset.is_some() || !rt.pending_actions.is_empty())
+    {
         rt.loaded_asset = None;
         rt.loaded_key.clear();
+        rt.loaded_registry_rev = 0;
         rt.pending_actions.clear();
         rt.runner.reset();
         rt.initialized = false;
@@ -343,23 +444,49 @@ fn reset_bt_runtime(world: &mut World, entity: Entity) {
 
 fn resolve_agent_asset(
     world: &mut World,
-    agent: &BehaviorTreeAgent3D,
-) -> (String, Option<Arc<BehaviorTreeAsset>>, bool) {
+    entity: Entity,
+) -> (String, Option<Arc<BehaviorTreeAsset>>, bool, u64) {
+    let registry_rev = world
+        .get_resource::<BehaviorTreeRegistry3D>()
+        .map_or(0, BehaviorTreeRegistry3D::revision);
+    let existing = world
+        .get::<BehaviorTreeRuntime3D>(entity)
+        .and_then(|rt| {
+            rt.loaded_asset
+                .as_ref()
+                .map(|a| (rt.loaded_key.as_str(), rt.loaded_registry_rev, a))
+        });
+    let Some(agent) = world.get::<BehaviorTreeAgent3D>(entity) else {
+        return (String::new(), None, false, registry_rev);
+    };
     if let Some(inline) = &agent.inline_tree {
         let key = format!("inline:{}", inline.name);
-        if inline.validate().is_err() {
-            return (key, None, true);
+        if let Some((existing_key, _, existing_asset)) = existing
+            && existing_key == key
+            && existing_asset.as_ref() == inline
+        {
+            return (key, Some(Arc::clone(existing_asset)), true, registry_rev);
         }
-        return (key, Some(Arc::new(inline.clone())), true);
+        if inline.validate().is_err() {
+            return (key, None, true, registry_rev);
+        }
+        return (key, Some(Arc::new(inline.clone())), true, registry_rev);
     }
     let key = asset_cache_key(agent.asset_guid, &agent.asset_path);
     if key.is_empty() {
-        return (key, None, false);
+        return (key, None, false, registry_rev);
     }
+    if let Some((existing_key, existing_rev, existing_asset)) = existing
+        && existing_key == key
+        && existing_rev == registry_rev
+    {
+        return (key, Some(Arc::clone(existing_asset)), false, registry_rev);
+    }
+    let (guid, path) = (agent.asset_guid, agent.asset_path.clone());
     let asset = world
         .get_resource_mut::<BehaviorTreeRegistry3D>()
-        .and_then(|mut reg| reg.resolve_asset(agent.asset_guid, &agent.asset_path));
-    (key, asset, false)
+        .and_then(|mut reg| reg.resolve_asset(guid, &path));
+    (key, asset, false, registry_rev)
 }
 
 fn execute_bt_command(
@@ -391,12 +518,19 @@ fn execute_bt_command(
                             .and_then(|slot| slot.mesh.as_ref())
                             .is_some();
                     if has_navmesh {
-                        crate::navigation::set_agent_destination_3d(
-                            world,
-                            entity,
-                            Vec3::from_array(target),
-                            crate::navigation::NavQueryOptions3D::default(),
-                        );
+                        let target_vec = Vec3::from_array(target);
+                        let already_targeted = world.get::<crate::NavAgentRuntime3D>(entity).is_some_and(|rt| {
+                            rt.state == crate::navigation::AgentState::Moving
+                                && rt.destination.is_some_and(|dest| dest.distance_squared(target_vec) < 1e-4)
+                        });
+                        if !already_targeted {
+                            crate::navigation::set_agent_destination_3d(
+                                world,
+                                entity,
+                                target_vec,
+                                crate::navigation::NavQueryOptions3D::default(),
+                            );
+                        }
                         true
                     } else {
                         false

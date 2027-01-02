@@ -40,6 +40,87 @@ pub use capture::{
     capture_entity_record, capture_scene_document, capture_scene_snapshot, document_fingerprint,
     live_document_fingerprint,
 };
+
+/// Single source of truth for plain `Option<T>` component capture & spawn on `EntityRecord`.
+/// Keeps `format/capture.rs` and `format/spawn.rs` in lockstep without changing serialization layout.
+macro_rules! plain_record_components {
+    (@body $mode:ident, $a:expr, $b:expr, $c:expr; clone: [$($cf:ident : $ct:ty),* $(,)?]; copy: [$($kf:ident : $kt:ty),* $(,)?]) => {
+        plain_record_components!(@emit $mode, $a, $b, $c; clone: [$($cf : $ct),*]; copy: [$($kf : $kt),*]);
+    };
+    (@emit capture, $world:expr, $e:expr, $rec:expr; clone: [$($cf:ident : $ct:ty),*]; copy: [$($kf:ident : $kt:ty),*]) => {{
+        $( $rec.$cf = $world.get::<$ct>($e).cloned(); )*
+        $( $rec.$kf = $world.get::<$kt>($e).copied(); )*
+    }};
+    (@emit spawn, $cmd:expr, $rec:expr, $_u:expr; clone: [$($cf:ident : $ct:ty),*]; copy: [$($kf:ident : $kt:ty),*]) => {{
+        $( if let Some(v) = &$rec.$cf { $cmd.insert(v.clone()); } )*
+        $( if let Some(v) = $rec.$kf { $cmd.insert(v); } )*
+    }};
+    (capture: $world:expr, $e:expr, $rec:expr) => {
+        plain_record_components!(@table capture, $world, $e, $rec);
+    };
+    (spawn: $cmd:expr, $rec:expr) => {
+        plain_record_components!(@table spawn, $cmd, $rec, ());
+    };
+    (@table $mode:ident, $a:expr, $b:expr, $c:expr) => {
+        plain_record_components!(@body $mode, $a, $b, $c;
+            clone: [
+                trail_renderer_2d: me_render::TrailRenderer2D,
+                line_renderer_2d: me_render::LineRenderer2D,
+                sorting_group: me_render::SortingGroup,
+                shared_sprite_skeleton_2d: me_render::sprite_skin::SharedSpriteSkeleton2D,
+                ui_raw_image: crate::UiRawImage,
+                navmesh_surface_3d: crate::NavMeshSurface3D,
+                instanced_foliage_3d: me_render::InstancedFoliage3D,
+                humanoid_avatar_3d: crate::HumanoidAvatar3D,
+                terrain_3d: me_render::Terrain3D,
+                behavior_tree_3d: crate::BehaviorTreeAgent3D,
+                ai_perception_3d: crate::AiPerception3D,
+                ai_stimulus_3d: crate::AiStimulusSource3D,
+                vehicle_3d: me_physics::Vehicle3D,
+                cloth_3d: me_physics::Cloth3D,
+                soft_body_3d: me_physics::SoftBody3D,
+                network_object_3d: crate::NetworkObject3D,
+                network_transform_3d: crate::NetworkTransform3D,
+                light_2d: crate::format::SerializedLight2D,
+                shadow_caster_2d: crate::format::SerializedShadowCaster2D,
+                particle_system_2d: crate::format::SerializedParticleSystem2D,
+                particle_system_3d: crate::format::SerializedParticleSystem3D,
+                particle_modules_3d: me_vfx::SerializedParticleModules3D,
+                rig_3d: crate::SerializedRig3D,
+                collider_2d: me_physics::Collider2D,
+                collider_geometry_3d: me_physics::ColliderGeometry3D,
+                sprite_shape_2d: crate::format::SerializedSpriteShape2D,
+                mesh_surface_shader: crate::MeshSurfaceShaderRef,
+                sprite_mask_2d: crate::format::SerializedSpriteMask2D,
+                ui_text_links: crate::UiTextLinks,
+                localized_text: crate::LocalizedTextBinding,
+                camera_target_texture: crate::CameraTargetTexture,
+            ];
+            copy: [
+                virtual_camera_2d: me_render::VirtualCamera2D,
+                canvas_renderer: crate::format::CanvasRendererSettings,
+                rigid_body_2d: me_physics::RigidBody2D,
+                tilemap_collider_2d: me_physics::SerializedTilemapCollider2D,
+                content_size_fitter: crate::ContentSizeFitter,
+                aspect_ratio_fitter: crate::AspectRatioFitter,
+                ui_mask: crate::UiMask,
+                ui_toggle_group: crate::UiToggleGroup,
+                navmesh_link_3d: crate::NavMeshLink3D,
+                navmesh_obstacle_3d: crate::NavMeshObstacle3D,
+                water_surface_3d: me_render::WaterSurface3D,
+                foliage_sway_3d: me_render::FoliageSway3D,
+                advanced_pbr_3d: me_render::AdvancedPbr3D,
+                baked_lightmap_3d: me_render::BakedLightmap3D,
+                render_target_layers_3d: me_render::RenderTargetLayers3D,
+                nav_agent_3d: crate::NavAgent3D,
+                rigid_body_3d: me_physics::RigidBody3D,
+                character_controller_3d: me_physics::CharacterController3D,
+                composite_collider_2d: me_physics::CompositeCollider2D,
+            ]
+        );
+    };
+}
+pub(super) use plain_record_components;
 mod canvas_renderer;
 pub use canvas_renderer::CanvasRendererSettings;
 mod error;

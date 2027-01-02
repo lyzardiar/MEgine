@@ -74,6 +74,9 @@ pub struct AnimationRuntime2D {
     prepared_parts: PreparedSpriteParts2D,
     ignored_shared_tracks: std::collections::HashSet<(Entity, bool)>,
     initial_events_dispatched: bool,
+    cached_preorder: Vec<Entity>,
+    cached_preorder_rev: Option<u64>,
+    cached_preorder_hash: Option<u64>,
 }
 
 impl AnimationRuntime2D {
@@ -120,7 +123,7 @@ impl AnimationRuntime2D {
         world.insert_resource(Self { fixed_dt, steps: 0, assets, players: HashMap::new(), pending_restarts: HashMap::new(), baselines: HashMap::new(),
             light2d_inner_baselines: HashMap::new(), rotation_baselines: HashMap::new(), diagnostics: Vec::new(),
             pose: AnimationPose2D::default(), events: EventTrace::default(), tree_diagnostics: Vec::new(), has_event_clips, prepared_parts: Default::default(),
-            initial_events_dispatched: false, ignored_shared_tracks: Default::default() });
+            initial_events_dispatched: false, ignored_shared_tracks: Default::default(), cached_preorder: Vec::new(), cached_preorder_rev: None, cached_preorder_hash: None });
         Self::refresh(world);
     }
 
@@ -361,8 +364,36 @@ impl AnimationRuntime2D {
         let mut fallback = Vec::new();
         self.players.retain(|entity, _| world.get::<AnimationPlayer2D>(*entity).is_some());
         self.pending_restarts.retain(|entity, state| world.get::<AnimationPlayer2D>(*entity).is_some_and(|player| state.driver == player.driver));
-        if world.query::<&AnimationPlayer2D>().iter(world).next().is_some() {
-            for owner in crate::hierarchy::scene_preorder(world) {
+        if crate::hierarchy::has_live_component::<AnimationPlayer2D>(world) {
+            let rev = world
+                .get_resource::<crate::hierarchy::HierarchyOrderRevision>()
+                .map(|r| r.0);
+            let live_count = world.query::<&AnimationPlayer2D>().iter(world).count();
+            let same_players = !self.cached_preorder.is_empty()
+                && self.cached_preorder.len() == live_count
+                && self.cached_preorder.iter().all(|e| world.get::<AnimationPlayer2D>(*e).is_some());
+            let ancestor_hash = if same_players {
+                crate::hierarchy::preorder_ancestor_hash(world, &self.cached_preorder)
+            } else {
+                None
+            };
+            let can_reuse = same_players
+                && self.cached_preorder_rev == rev
+                && self.cached_preorder_hash.is_some()
+                && self.cached_preorder_hash == ancestor_hash;
+            if !can_reuse {
+                self.cached_preorder.clear();
+                self.cached_preorder.extend(
+                    crate::hierarchy::scene_preorder(world)
+                        .into_iter()
+                        .filter(|&e| world.get::<AnimationPlayer2D>(e).is_some()),
+                );
+                self.cached_preorder_rev = rev;
+                self.cached_preorder_hash =
+                    crate::hierarchy::preorder_ancestor_hash(world, &self.cached_preorder);
+            }
+            for i in 0..self.cached_preorder.len() {
+                let owner = self.cached_preorder[i];
                 let Some(player) = world.get::<AnimationPlayer2D>(owner) else { continue };
                 let mut fresh = self.players.get(&owner).is_none_or(|state| state.driver != player.driver);
                 if advance && let Some(state) = self.pending_restarts.remove(&owner) {

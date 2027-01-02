@@ -80,19 +80,56 @@ pub(crate) fn committed_pose(world: &World, entity: Entity, remaining: usize) ->
 }
 
 pub(super) fn publish_display(world: &mut World, alpha: f32, latest: bool) {
-    let mut query = world.query_filtered::<(Entity, &WorldTransform), With<RigidBody2D>>();
-    let bodies = query.iter(world).filter_map(|(entity, transform)| {
-        let (physics, body, sample) = committed_body(world, entity)?;
-        let interpolating = body.kind != BodyKind::Fixed && body.interpolation == RigidBodyInterpolation2D::Interpolate;
-        let fraction = (interpolating && !latest).then_some(alpha);
-        Some((entity, display_body(physics, entity, sample, transform.to_mat4(), fraction, interpolating)))
-    }).collect();
-    let tree = RuntimeDisplayTransforms::sample(world, alpha, &bodies, &HashMap::new());
-    let mut cameras = world.query::<(Entity, Option<&Camera3D>, Option<&me_render::VirtualCamera2D>, &CameraFollow2D, &CameraCenterHistory, Option<&WorldTransform>)>();
+    let bodies: HashMap<Entity, RuntimeDisplayBody2D> = if crate::hierarchy::has_live_component::<RigidBody2D>(world) {
+        let mut query = world.query_filtered::<(Entity, &WorldTransform), With<RigidBody2D>>();
+        query.iter(world).filter_map(|(entity, transform)| {
+            let (physics, body, sample) = committed_body(world, entity)?;
+            let interpolating = body.kind != BodyKind::Fixed && body.interpolation == RigidBodyInterpolation2D::Interpolate;
+            let fraction = (interpolating && !latest).then_some(alpha);
+            Some((entity, display_body(physics, entity, sample, transform.to_mat4(), fraction, interpolating)))
+        }).collect()
+    } else {
+        HashMap::new()
+    };
+    let has_follow_history = crate::hierarchy::has_live_component::<CameraFollow2D>(world)
+        && crate::hierarchy::has_live_component::<CameraCenterHistory>(world);
+    if !has_follow_history {
+        let tree = RuntimeDisplayTransforms::sample(world, alpha, &bodies, &HashMap::new());
+        world.insert_resource(tree);
+        return;
+    }
+
     let viewport = *world.resource::<CameraFollowViewport2D>();
     let virtual_viewport = crate::virtual_camera_2d::follow_viewport(world, viewport);
+    let mut cameras = world.query::<(Entity, Option<&Camera3D>, Option<&me_render::VirtualCamera2D>, &CameraFollow2D, &CameraCenterHistory, Option<&WorldTransform>)>();
     let has_bounds = cameras.iter(world).any(|(_, _, _, follow, _, _)| follow.bounds_enabled);
     let has_draws = has_bounds && scene_has_3d_draws(world);
+
+    // Fast path: when there are no 2D rigid bodies, compute centers directly from WorldTransform
+    // so RuntimeDisplayTransforms::sample runs only once even when camera_centers is non-empty.
+    if bodies.is_empty() {
+        let centers: HashMap<_, _> = cameras.iter(world).filter_map(|(entity, camera, virtual_camera, follow, history, world_transform)| {
+            let virtual_camera = virtual_camera.filter(|vc| vc.supplies_follow(camera.is_some()));
+            let camera = virtual_camera.map(|vc| vc.follow_camera()).or(camera.copied())?;
+            if !camera.active || !follow.enabled || camera.projection != CameraProjection::Orthographic { return None; }
+            let transform = world_transform?;
+            let mut center = history.current;
+            if let Some(bounds) = follow.active_bounds(&camera) {
+                let pose = Affine3A::from_mat4(transform.to_mat4());
+                let vp = if virtual_camera.is_some() { virtual_viewport } else { viewport };
+                let half = vp.half_extents(&camera, pose, has_draws)?;
+                center = bounds.clamp_center(center, half);
+            }
+            let center = Vec2::new(center[0] as f32, center[1] as f32);
+            (center != transform.translation().truncate()).then_some((entity, center))
+        }).collect();
+        let tree = RuntimeDisplayTransforms::sample(world, alpha, &bodies, &centers);
+        world.insert_resource(tree);
+        return;
+    }
+
+    let tree = RuntimeDisplayTransforms::sample(world, alpha, &bodies, &HashMap::new());
+    let mut cameras = world.query::<(Entity, Option<&Camera3D>, Option<&me_render::VirtualCamera2D>, &CameraFollow2D, &CameraCenterHistory, Option<&WorldTransform>)>();
     let centers: HashMap<_, _> = cameras.iter(world).filter_map(|(entity, camera, virtual_camera, follow, history, world_transform)| {
         let virtual_camera = virtual_camera.filter(|virtual_camera| virtual_camera.supplies_follow(camera.is_some()));
         let camera = virtual_camera.map(|camera| camera.follow_camera()).or(camera.copied())?;

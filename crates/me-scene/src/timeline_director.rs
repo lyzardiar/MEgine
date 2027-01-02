@@ -14,8 +14,19 @@ use me_ecs::{LocalTransform, ParentEntity, World};
 use me_render::Camera3D;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+
+#[derive(Resource, Default)]
+struct TimelinePathCache {
+    entries: HashMap<(Entity, String), Entity>,
+}
+
+pub(crate) fn clear_timeline_path_cache(world: &mut World) {
+    if let Some(mut cache) = world.get_resource_mut::<TimelinePathCache>() {
+        cache.entries.clear();
+    }
+}
 
 /// Serialized representation of [`TimelineDirector`] stored in `EntityRecord`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
@@ -152,13 +163,15 @@ impl Plugin for TimelineDirectorPlugin {
     }
 
     fn build(&self, app: &mut App) {
-        use bevy_ecs::schedule::IntoScheduleConfigs;
+        use bevy_ecs::schedule::{IntoScheduleConfigs, common_conditions::any_with_component};
         app.world.register_component::<TimelineDirector>();
         app.world.register_component::<crate::HumanoidAvatar3D>();
         app.world.register_component::<me_anim::MorphTargets3D>();
         app.add_systems(
             Stage::Animation,
-            step_timeline_directors_system.after(me_anim::update_animators_system),
+            step_timeline_directors_system
+                .after(me_anim::update_animators_system)
+                .run_if(any_with_component::<TimelineDirector>),
         );
     }
 }
@@ -186,7 +199,7 @@ pub fn step_timeline_directors_system(world: &mut World) {
         if !is_active {
             continue;
         }
-        let Some((asset, prev_time, playing, speed, wrap_override, bindings)) =
+        let Some((asset, prev_time, playing, speed, wrap_override)) =
             world.get::<TimelineDirector>(director_entity).map(|d| {
                 (
                     d.loaded_asset.clone(),
@@ -194,7 +207,6 @@ pub fn step_timeline_directors_system(world: &mut World) {
                     d.playing,
                     d.speed,
                     d.wrap_mode_override,
-                    d.bindings.clone(),
                 )
             })
         else {
@@ -218,15 +230,26 @@ pub fn step_timeline_directors_system(world: &mut World) {
             (prev_time, false)
         };
 
-        if let Some(mut director) = world.get_mut::<TimelineDirector>(director_entity) {
-            director.time = curr_time;
-            director.last_fired_events = fired_events;
+        let should_eval = playing || dt == 0.0;
+        let bindings = if let Some(mut director) = world.get_mut::<TimelineDirector>(director_entity) {
+            if director.time != curr_time {
+                director.time = curr_time;
+            }
+            if !director.last_fired_events.is_empty() || !fired_events.is_empty() {
+                director.last_fired_events = fired_events;
+            }
             if finished {
                 director.playing = false;
             }
-        }
-        if playing || dt == 0.0 {
+            should_eval.then(|| std::mem::take(&mut director.bindings))
+        } else {
+            None
+        };
+        if let Some(bindings) = bindings {
             evaluate_tracks(world, director_entity, &bindings, &asset, curr_time);
+            if let Some(mut director) = world.get_mut::<TimelineDirector>(director_entity) {
+                director.bindings = bindings;
+            }
         }
     }
 }
@@ -355,6 +378,41 @@ fn resolve_relative_path(world: &mut World, root: Entity, path: &str) -> Option<
     if trimmed.is_empty() || trimmed == "." {
         return Some(root);
     }
+    let key = (root, trimmed.to_owned());
+    if let Some(cache) = world.get_resource::<TimelinePathCache>()
+        && let Some(&target) = cache.entries.get(&key)
+        && verify_relative_path(world, root, trimmed, target)
+    {
+        return Some(target);
+    }
+    let found = scan_relative_path(world, root, trimmed);
+    if let Some(target) = found {
+        let mut cache = world.get_resource_or_insert_with(TimelinePathCache::default);
+        cache.entries.insert(key, target);
+    } else if let Some(mut cache) = world.get_resource_mut::<TimelinePathCache>() {
+        cache.entries.remove(&key);
+    }
+    found
+}
+
+fn verify_relative_path(world: &World, root: Entity, path: &str, target: Entity) -> bool {
+    if world.get_entity(target).is_err() {
+        return false;
+    }
+    let mut current = target;
+    for segment in path.split('/').rev().filter(|s| !s.is_empty() && *s != ".") {
+        if world.get::<SceneName>(current).is_none_or(|n| n.0 != segment) {
+            return false;
+        }
+        let Some(parent) = world.get::<ParentEntity>(current).map(|p| p.0) else {
+            return false;
+        };
+        current = parent;
+    }
+    current == root
+}
+
+fn scan_relative_path(world: &mut World, root: Entity, trimmed: &str) -> Option<Entity> {
     let mut current = root;
     for segment in trimmed.split('/').filter(|s| !s.is_empty() && *s != ".") {
         let mut found = None;
@@ -369,20 +427,46 @@ fn resolve_relative_path(world: &mut World, root: Entity, path: &str) -> Option<
     Some(current)
 }
 
-fn is_hierarchy_active(world: &World, mut entity: Entity) -> bool {
-    let mut hops = 0usize;
-    while hops < 1024 {
-        if world.get::<SceneActive>(entity).is_some_and(|a| !a.0) {
-            return false;
-        }
-        let Some(parent) = world.get::<ParentEntity>(entity).map(|p| p.0) else {
-            return true;
-        };
-        if parent == entity {
-            return true;
-        }
-        entity = parent;
-        hops += 1;
+pub(crate) fn is_hierarchy_active(world: &World, entity: Entity) -> bool {
+    crate::hierarchy::is_hierarchy_active(world, entity)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_hierarchy_active_returns_false_on_cycle() {
+        let mut world = World::new();
+        let a = world.spawn((LocalTransform::IDENTITY, SceneActive(true))).id();
+        let b = world.spawn((LocalTransform::IDENTITY, SceneActive(true), ParentEntity(a))).id();
+        world.entity_mut(a).insert(ParentEntity(b));
+        assert!(!is_hierarchy_active(&world, a));
+        assert!(!is_hierarchy_active(&world, b));
+
+        let self_loop = world.spawn((LocalTransform::IDENTITY, SceneActive(true))).id();
+        world.entity_mut(self_loop).insert(ParentEntity(self_loop));
+        assert!(!is_hierarchy_active(&world, self_loop));
+
+        let ok = world.spawn((LocalTransform::IDENTITY, SceneActive(true))).id();
+        assert!(is_hierarchy_active(&world, ok));
     }
-    true
+
+    #[test]
+    fn timeline_path_cache_resolves_after_rename_without_revision_resource() {
+        let mut world = World::new();
+        let root = world.spawn((LocalTransform::IDENTITY, SceneName("Root".into()))).id();
+        let child = world
+            .spawn((LocalTransform::IDENTITY, ParentEntity(root), SceneName("Wrong".into())))
+            .id();
+
+        // Negative lookup must not be cached.
+        assert_eq!(resolve_relative_path(&mut world, root, "Target"), None);
+        world.get_mut::<SceneName>(child).unwrap().0 = "Target".into();
+        assert_eq!(resolve_relative_path(&mut world, root, "Target"), Some(child));
+
+        // Renaming away invalidates the cached positive hit immediately.
+        world.get_mut::<SceneName>(child).unwrap().0 = "Renamed".into();
+        assert_eq!(resolve_relative_path(&mut world, root, "Target"), None);
+    }
 }

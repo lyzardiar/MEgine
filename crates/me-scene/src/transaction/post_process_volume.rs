@@ -1,22 +1,12 @@
 //! Transaction helpers for `PostProcessVolume3D`.
 
-use super::component_op::{apply_component, restore_component, validate_if_changed};
+use super::component_op::simple_component_tx;
 use super::{InverseOp, TxError};
 use crate::format::post_process_volume::is_valid_post_process_volume;
 use me_ecs::{Entity, World};
 use me_render::PostProcessVolume3D;
 
-pub(super) fn changed(previous: Option<&PostProcessVolume3D>, next: Option<&PostProcessVolume3D>) -> Result<bool, TxError> {
-    validate_if_changed(previous, next, is_valid_post_process_volume, TxError::InvalidPostProcessVolume3D)
-}
-
-pub(super) fn apply(world: &mut World, bits: u64, volume: Option<&PostProcessVolume3D>) -> Result<InverseOp, TxError> {
-    apply_component(world, bits, volume, changed, restore, |e, p| InverseOp::RestorePostProcessVolume3D(e, p.map(Box::new)))
-}
-
-pub(super) fn restore(world: &mut World, entity: Entity, volume: Option<PostProcessVolume3D>) {
-    restore_component(world, entity, volume);
-}
+simple_component_tx!(changed_boxed changed, apply, restore, PostProcessVolume3D, RestorePostProcessVolume3D, TxError::InvalidPostProcessVolume3D, is_valid_post_process_volume);
 
 #[cfg(test)]
 mod tests {

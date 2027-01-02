@@ -462,3 +462,40 @@ fn animation_runtime_tracks_fixed_step_changes_during_play() {
     steps(&mut app, 1);
     assert!((tick(&app) - 26.25).abs() < 1e-6);
 }
+
+#[test]
+fn paused_players_reorder_immediately_without_waiting_for_post_update() {
+    use me_ecs::SiblingIndex;
+    use TrackProperty2D::ImageOpacity;
+    use TrackValue2D::Opacity;
+
+    let project = Project::new();
+    let (mut app, player_a, target) = setup();
+    let player_b = app.world.spawn((
+        me_ecs::LocalTransform::IDENTITY,
+        me_ecs::WorldTransform::IDENTITY,
+        SiblingIndex(1),
+        AnimationPlayer2D::default(),
+    )).id();
+    app.world.entity_mut(player_a).insert(SiblingIndex(0));
+
+    let clip_a = AnimationClip2D { tracks: vec![track(1, ImageOpacity, [(0, Opacity(0.25))])], ..Default::default() };
+    let clip_b = AnimationClip2D { tracks: vec![track(1, ImageOpacity, [(0, Opacity(0.75))])], ..Default::default() };
+    let ref_a = project.clip("OpacityA.anim2d.ron", &clip_a);
+    let ref_b = project.clip("OpacityB.anim2d.ron", &clip_b);
+    set_driver(&mut app.world, player_a, target, AnimationDriver2D::Timeline(ref_a));
+    set_driver(&mut app.world, player_b, target, AnimationDriver2D::Timeline(ref_b));
+
+    let assets = AnimationAssets2D::load(&mut app.world, &project.0).unwrap();
+    AnimationRuntime2D::begin(&mut app.world, assets);
+    assert!((app.world.get::<UiImage>(target).unwrap().color[3] - 0.25).abs() < 1e-6);
+
+    app.world.resource_mut::<AnimationRuntime2D>().pause_player(player_a);
+    app.world.resource_mut::<AnimationRuntime2D>().pause_player(player_b);
+
+    // Swap sibling order directly on World without running PostUpdate.
+    app.world.get_mut::<SiblingIndex>(player_a).unwrap().0 = 10;
+    app.world.get_mut::<SiblingIndex>(player_b).unwrap().0 = 0;
+    AnimationRuntime2D::refresh(&mut app.world);
+    assert!((app.world.get::<UiImage>(target).unwrap().color[3] - 0.75).abs() < 1e-6);
+}

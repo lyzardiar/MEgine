@@ -1,17 +1,66 @@
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::RunSystemOnce;
-use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
+use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 use me_physics::{Collider2D, Collider3D, RigidBody3D, TilemapCollider2D};
 use me_render::{CameraStack2D, LineRenderer2D, SortingGroup, SpriteMask2D, SpriteRenderer, TrailRenderer2D};
 use me_ecs::tilemap::Tilemap;
 use me_vfx::{ParticleSystem2D, ParticleSystem3D};
 use std::collections::{HashMap, HashSet};
 
+/// Monotonic counter bumped when scene hierarchy topology or sibling order changes.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HierarchyOrderRevision(pub u64);
+
+impl HierarchyOrderRevision {
+    #[inline]
+    pub(crate) fn bump(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+    }
+}
+
+/// Returns true if any non-empty archetype currently contains component `T`.
+#[inline]
+pub(crate) fn has_live_component<T: Component>(world: &World) -> bool {
+    let Some(id) = world.components().component_id::<T>() else { return false };
+    world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id))
+}
+
+/// Cycle-safe hierarchy active check matching `me_ecs::SceneHierarchy::is_active`.
+/// Uses Floyd's tortoise-and-hare cycle detection: O(depth) time, O(1) memory, zero allocations.
+pub(crate) fn is_hierarchy_active(world: &World, mut entity: Entity) -> bool {
+    if world.get_entity(entity).is_err() { return false; }
+    if world.get::<SceneActive>(entity).is_some_and(|flag| !flag.0) { return false; }
+    let Some(mut parent) = world.get::<ParentEntity>(entity).map(|p| p.0) else { return true };
+    let mut hare = Some(parent);
+    loop {
+        if let Some(h) = hare {
+            hare = if world.get_entity(h).is_ok() {
+                if world.get::<SceneActive>(h).is_some_and(|flag| !flag.0) { return false; }
+                match world.get::<ParentEntity>(h).map(|p| p.0) {
+                    Some(p2) if world.get_entity(p2).is_ok() => {
+                        if world.get::<SceneActive>(p2).is_some_and(|flag| !flag.0) { return false; }
+                        world.get::<ParentEntity>(p2).map(|p| p.0)
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if hare == Some(entity) { return false; }
+        }
+        entity = parent;
+        if world.get_entity(entity).is_err() { return true; }
+        if world.get::<SceneActive>(entity).is_some_and(|flag| !flag.0) { return false; }
+        let Some(next_parent) = world.get::<ParentEntity>(entity).map(|p| p.0) else { return true };
+        parent = next_parent;
+    }
+}
+
 type HierarchyNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool);
-type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool, bool, bool, bool, bool, (bool, bool, bool, bool, bool));
-type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<SpriteMask2D>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<Collider2D>, Has<TilemapCollider2D>, Has<me_audio::AudioListener>, Has<CameraStack2D>, (Has<SortingGroup>, Has<Tilemap>, Has<TrailRenderer2D>, Has<ParticleSystem3D>, Has<LineRenderer2D>));
+type QueriedNode<'a> = (Entity, Option<&'a ParentEntity>, Option<&'a SiblingIndex>, Option<&'a SiblingOrdinal>, Option<&'a HierarchyOrder>, bool, bool, bool, bool, bool, bool, bool, bool, bool, (bool, bool, bool, bool, bool, bool));
+type HierarchyNodes = (Entity, Option<&'static ParentEntity>, Option<&'static SiblingIndex>, Option<&'static SiblingOrdinal>, Option<&'static HierarchyOrder>, Has<SpriteRenderer>, Has<SpriteMask2D>, Has<ParticleSystem2D>, Has<RigidBody3D>, Has<Collider3D>, Has<Collider2D>, Has<TilemapCollider2D>, Has<me_audio::AudioListener>, Has<CameraStack2D>, (Has<SortingGroup>, Has<Tilemap>, Has<TrailRenderer2D>, Has<ParticleSystem3D>, Has<LineRenderer2D>, Has<crate::animation_2d::AnimationPlayer2D>));
 type HierarchyFilter = Or<(With<LocalTransform>, With<Tilemap>)>;
-type TopologyChanges = Or<(Added<SortingGroup>, Added<Tilemap>, Or<(Added<TrailRenderer2D>, Added<LineRenderer2D>)>, Added<LocalTransform>, Added<SpriteRenderer>, Added<SpriteMask2D>, Or<(Added<ParticleSystem2D>, Added<ParticleSystem3D>)>, Added<RigidBody3D>, Added<Collider3D>, Added<Collider2D>, Added<TilemapCollider2D>, Or<(Added<CameraStack2D>, Added<me_audio::AudioListener>)>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
+type TopologyChanges = Or<(Added<SortingGroup>, Added<Tilemap>, Or<(Added<TrailRenderer2D>, Added<LineRenderer2D>, Added<crate::animation_2d::AnimationPlayer2D>)>, Added<LocalTransform>, Added<SpriteRenderer>, Added<SpriteMask2D>, Or<(Added<ParticleSystem2D>, Added<ParticleSystem3D>)>, Added<RigidBody3D>, Added<Collider3D>, Added<Collider2D>, Added<TilemapCollider2D>, Or<(Added<CameraStack2D>, Added<me_audio::AudioListener>)>, Changed<ParentEntity>, Changed<SiblingIndex>, Changed<SiblingOrdinal>)>;
 
 pub(crate) fn sync_hierarchy_order(
     mut commands: Commands,
@@ -24,50 +73,85 @@ pub(crate) fn sync_hierarchy_order(
     mut removed_groups: RemovedComponents<SortingGroup>,
     stale: Query<Entity, (With<HierarchyOrder>, Without<LocalTransform>, Without<Tilemap>)>,
     mut removed_tilemaps: RemovedComponents<Tilemap>,
+    mut revision: Option<ResMut<HierarchyOrderRevision>>,
 ) {
     let removed = removed_transforms.read().count() + removed_parents.read().count()
         + removed_siblings.read().count() + removed_ordinals.read().count() + removed_tilemaps.read().count() + removed_groups.read().count();
     if removed == 0 && changed.is_empty() { return; }
+    if let Some(ref mut rev) = revision { rev.bump(); }
     for entity in &stale { commands.entity(entity).remove::<HierarchyOrder>(); }
+    if !nodes.iter().map(hierarchy_node).any(|n| n.5 || n.4.is_some()) { return; }
     for (entity, order) in changed_orders(nodes.iter().map(hierarchy_node)) {
         if let Some(order) = order { commands.entity(entity).insert(order); } else { commands.entity(entity).remove::<HierarchyOrder>(); }
     }
 }
 
 pub(crate) fn refresh_group_order(world: &mut World, force: bool) {
-    if !force && world.query_filtered::<Entity, With<SortingGroup>>().iter(world).next().is_none() { return; }
+    if !force && !has_live_component::<SortingGroup>(world) { return; }
     update_hierarchy_order(world);
+    if let Some(mut rev) = world.get_resource_mut::<HierarchyOrderRevision>() { rev.bump(); }
     world.get_resource_or_init::<me_ecs::HierarchyBuckets>().mark_topology_dirty();
     world.run_system_once(me_ecs::propagate_transforms_system).expect("sorting group transaction transform propagation");
 }
 
 fn any_ordered_component(world: &World) -> bool {
-    let has = |id: Option<bevy_ecs::component::ComponentId>| {
-        id.is_some_and(|id| world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id)))
-    };
-    let c = world.components();
-    has(c.component_id::<HierarchyOrder>())
-        || has(c.component_id::<SpriteRenderer>())
-        || has(c.component_id::<SpriteMask2D>())
-        || has(c.component_id::<ParticleSystem2D>())
-        || has(c.component_id::<RigidBody3D>())
-        || has(c.component_id::<Collider3D>())
-        || has(c.component_id::<Collider2D>())
-        || has(c.component_id::<TilemapCollider2D>())
-        || has(c.component_id::<me_audio::AudioListener>())
-        || has(c.component_id::<CameraStack2D>())
-        || has(c.component_id::<SortingGroup>())
-        || has(c.component_id::<Tilemap>())
-        || has(c.component_id::<TrailRenderer2D>())
-        || has(c.component_id::<ParticleSystem3D>())
-        || has(c.component_id::<LineRenderer2D>())
+    has_live_component::<HierarchyOrder>(world)
+        || has_live_component::<SpriteRenderer>(world)
+        || has_live_component::<SpriteMask2D>(world)
+        || has_live_component::<ParticleSystem2D>(world)
+        || has_live_component::<RigidBody3D>(world)
+        || has_live_component::<Collider3D>(world)
+        || has_live_component::<Collider2D>(world)
+        || has_live_component::<TilemapCollider2D>(world)
+        || has_live_component::<me_audio::AudioListener>(world)
+        || has_live_component::<CameraStack2D>(world)
+        || has_live_component::<SortingGroup>(world)
+        || has_live_component::<Tilemap>(world)
+        || has_live_component::<TrailRenderer2D>(world)
+        || has_live_component::<ParticleSystem3D>(world)
+        || has_live_component::<LineRenderer2D>(world)
+        || has_live_component::<crate::animation_2d::AnimationPlayer2D>(world)
+}
+
+/// Hashes live ancestor chains for `entities` to detect immediate reparenting/reordering
+/// in any stage without waiting for `PostUpdate`. Returns `None` on cycles or depth overflow.
+pub(crate) fn preorder_ancestor_hash(world: &World, entities: &[Entity]) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for &start in entities {
+        let mut current = start;
+        let mut depth = 0usize;
+        loop {
+            if depth >= 256 {
+                return None;
+            }
+            depth += 1;
+            current.to_bits().hash(&mut hasher);
+            world.get::<LocalTransform>(current).is_some().hash(&mut hasher);
+            world.get::<Tilemap>(current).is_some().hash(&mut hasher);
+            world.get::<SiblingIndex>(current).map(|s| s.0).hash(&mut hasher);
+            world.get::<SiblingOrdinal>(current).map(|s| s.0).hash(&mut hasher);
+            let parent = world.get::<ParentEntity>(current).map(|p| p.0);
+            parent.map(Entity::to_bits).hash(&mut hasher);
+            match parent {
+                Some(p) if world.get_entity(p).is_ok() => current = p,
+                _ => break,
+            }
+        }
+        0xff_u8.hash(&mut hasher);
+    }
+    Some(hasher.finish())
 }
 
 pub(crate) fn update_hierarchy_order(world: &mut World) {
     if !any_ordered_component(world) { return; }
     let updates = changed_orders(world.query_filtered::<HierarchyNodes, HierarchyFilter>().iter(world).map(hierarchy_node));
+    let changed = !updates.is_empty();
     for (entity, order) in updates {
         if let Some(order) = order { world.entity_mut(entity).insert(order); } else { world.entity_mut(entity).remove::<HierarchyOrder>(); }
+    }
+    if changed && let Some(mut rev) = world.get_resource_mut::<HierarchyOrderRevision>() {
+        rev.bump();
     }
 }
 
@@ -85,8 +169,8 @@ pub fn selected_subtrees(world: &mut World, selection: &[Entity]) -> Vec<Entity>
     }).collect()
 }
 
-fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, mask, particle, body, collider, collider_2d, tilemap_collider, listener, camera_stack, (group, tilemap, trail, particle_3d, line)): QueriedNode<'_>) -> HierarchyNode<'_> {
-    (entity, parent, sibling, ordinal, order, sprite || mask || particle || body || collider || collider_2d || tilemap_collider || listener || camera_stack || group || tilemap || trail || particle_3d || line)
+fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, mask, particle, body, collider, collider_2d, tilemap_collider, listener, camera_stack, (group, tilemap, trail, particle_3d, line, anim_player)): QueriedNode<'_>) -> HierarchyNode<'_> {
+    (entity, parent, sibling, ordinal, order, sprite || mask || particle || body || collider || collider_2d || tilemap_collider || listener || camera_stack || group || tilemap || trail || particle_3d || line || anim_player)
 }
 
 fn changed_orders<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>) -> Vec<(Entity, Option<HierarchyOrder>)> {

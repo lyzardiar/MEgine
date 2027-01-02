@@ -5,12 +5,12 @@ use super::{
     MeshRenderer, ParentEntity, PatchEffects, PointLight, Quat, SceneName, SceneOp, SceneTag,
     Tilemap, TilemapStyle, TxError, Vec3, WorldTransform, apply_canvas_edit, apply_control_binding,
     audio_transaction, camera_follow_transaction, camera_stack_transaction, canvas_transaction,
-    composite_2d_transaction, decals, reflection_probes, entity_from_bits, get_grid, get_tilemap, joint_3d_transaction,
+    component_op, composite_2d_transaction, entity_from_bits, get_grid, get_tilemap, joint_3d_transaction,
     light3d, lighting_transaction, lod_group_transaction, mesh_textures, nav_3d,
     particle_2d_transaction, particle_3d, physics_3d_transaction, physics_material_2d,
-    post_process_volume, prefab_transaction, ragdoll_3d, script_transaction, sorting_group_transaction, spot_light,
+    prefab_transaction, script_transaction, sorting_group_transaction, spot_light,
     sprite_ik_transaction, sprite_shape_transaction, sprite_skin_2d_transaction,
-    tilemap_transaction, trail_2d_transaction, wave8_transaction, wave9_transaction, wave10_transaction, wave11_transaction, wave12_transaction, wave13_transaction,
+    tilemap_transaction, trail_2d_transaction,
 };
 use bevy_ecs::prelude::*;
 
@@ -61,6 +61,9 @@ pub(super) fn apply_single_op(
     spawned: &mut Vec<Entity>,
     effects: &mut PatchEffects,
 ) -> Result<InverseOp, TxError> {
+    if let Some(result) = component_op::try_apply_simple(world, op) {
+        return result;
+    }
     match op {
         SceneOp::PatchTileCells { entity_bits, edits } => effects.apply(world, entity_from_bits(*entity_bits)?, edits),
         SceneOp::SpawnTilemap { grid, layout } => {
@@ -132,27 +135,15 @@ pub(super) fn apply_single_op(
         SceneOp::SetNavMeshLink3D { entity_bits, link } => nav_3d::apply_link(world, *entity_bits, *link),
         SceneOp::SetNavMeshObstacle3D { entity_bits, obstacle } => nav_3d::apply_obstacle(world, *entity_bits, *obstacle),
         SceneOp::SetNavAgent3D { entity_bits, agent } => nav_3d::apply_agent(world, *entity_bits, *agent),
-        SceneOp::SetRagdoll3D { entity_bits, ragdoll } => ragdoll_3d::apply(world, *entity_bits, ragdoll.as_deref()),
-        SceneOp::SetDecalProjector { entity_bits, decal } => decals::apply(world, *entity_bits, decal.as_deref()),
-        SceneOp::SetReflectionProbe { entity_bits, probe } => reflection_probes::apply(world, *entity_bits, probe.as_deref()),
-        SceneOp::SetWaterSurface3D { entity_bits, water } => wave8_transaction::apply_water(world, *entity_bits, water.as_deref()),
-        SceneOp::SetFoliageSway3D { entity_bits, sway } => wave8_transaction::apply_foliage_sway(world, *entity_bits, sway.as_deref()),
-        SceneOp::SetInstancedFoliage3D { entity_bits, foliage } => wave8_transaction::apply_instanced_foliage(world, *entity_bits, foliage.as_deref()),
-        SceneOp::SetAdvancedPbr3D { entity_bits, pbr } => wave9_transaction::apply_advanced_pbr(world, *entity_bits, pbr.as_deref()),
-        SceneOp::SetMorphTargets3D { entity_bits, morph } => wave10_transaction::apply_morph_targets(world, *entity_bits, morph.as_deref()),
-        SceneOp::SetHumanoidAvatar3D { entity_bits, avatar } => wave10_transaction::apply_humanoid_avatar(world, *entity_bits, avatar.as_deref()),
-        SceneOp::SetTimelineDirector { entity_bits, director } => wave10_transaction::apply_timeline_director(world, *entity_bits, director.as_deref()),
-        SceneOp::SetTerrain3D { entity_bits, value } => wave11_transaction::apply_terrain(world, *entity_bits, value.as_deref()),
-        SceneOp::SetBakedLightmap3D { entity_bits, value } => wave11_transaction::apply_baked_lightmap(world, *entity_bits, *value),
-        SceneOp::SetBehaviorTreeAgent3D { entity_bits, value } => wave12_transaction::apply_behavior_tree(world, *entity_bits, value.as_deref()),
-        SceneOp::SetAiPerception3D { entity_bits, value } => wave12_transaction::apply_ai_perception(world, *entity_bits, value.as_deref()),
-        SceneOp::SetAiStimulusSource3D { entity_bits, value } => wave12_transaction::apply_ai_stimulus(world, *entity_bits, value.as_deref()),
-        SceneOp::SetVehicle3D { entity_bits, value } => wave12_transaction::apply_vehicle(world, *entity_bits, value.as_deref()),
-        SceneOp::SetCloth3D { entity_bits, value } => wave12_transaction::apply_cloth(world, *entity_bits, value.as_deref()),
-        SceneOp::SetSoftBody3D { entity_bits, value } => wave12_transaction::apply_soft_body(world, *entity_bits, value.as_deref()),
-        SceneOp::SetNetworkObject3D { entity_bits, value } => wave13_transaction::apply_network_object(world, *entity_bits, value.as_deref()),
-        SceneOp::SetNetworkTransform3D { entity_bits, value } => wave13_transaction::apply_network_transform(world, *entity_bits, value.as_deref()),
-        SceneOp::SetPostProcessVolume3D { entity_bits, volume } => post_process_volume::apply(world, *entity_bits, volume.as_deref()),
+        SceneOp::SetRagdoll3D { .. } | SceneOp::SetDecalProjector { .. } | SceneOp::SetReflectionProbe { .. }
+        | SceneOp::SetWaterSurface3D { .. } | SceneOp::SetFoliageSway3D { .. } | SceneOp::SetInstancedFoliage3D { .. }
+        | SceneOp::SetAdvancedPbr3D { .. } | SceneOp::SetMorphTargets3D { .. } | SceneOp::SetHumanoidAvatar3D { .. }
+        | SceneOp::SetTimelineDirector { .. } | SceneOp::SetTerrain3D { .. } | SceneOp::SetBakedLightmap3D { .. }
+        | SceneOp::SetBehaviorTreeAgent3D { .. } | SceneOp::SetAiPerception3D { .. } | SceneOp::SetAiStimulusSource3D { .. }
+        | SceneOp::SetVehicle3D { .. } | SceneOp::SetCloth3D { .. } | SceneOp::SetSoftBody3D { .. }
+        | SceneOp::SetNetworkObject3D { .. } | SceneOp::SetNetworkTransform3D { .. } | SceneOp::SetPostProcessVolume3D { .. } => {
+            unreachable!("handled by try_apply_simple")
+        }
         SceneOp::EditTrail2D { entity_bits, edit } => trail_2d_transaction::apply(world, *entity_bits, edit),
         SceneOp::SpawnSpriteShape2D { local, sibling_index } => Ok(sprite_shape_transaction::spawn(world, *local, *sibling_index, spawned)),
         SceneOp::AddSpriteShape2D { entity_bits } => sprite_shape_transaction::Edit::Add.apply(world, *entity_bits),

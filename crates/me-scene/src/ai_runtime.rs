@@ -119,6 +119,7 @@ pub struct EmittedBtAction {
 pub struct BehaviorTreeRuntime3D {
     pub loaded_asset: Option<Arc<BehaviorTreeAsset>>,
     pub loaded_key: String,
+    pub loaded_registry_rev: u64,
     pub runner: BtRunnerState,
     pub blackboard: Blackboard,
     pub initialized: bool,
@@ -133,6 +134,7 @@ impl Default for BehaviorTreeRuntime3D {
         Self {
             loaded_asset: None,
             loaded_key: String::new(),
+            loaded_registry_rev: 0,
             runner: BtRunnerState::new(),
             blackboard: Blackboard::new(),
             initialized: false,
@@ -183,6 +185,7 @@ pub struct BehaviorTreeRegistry3D {
     vfs: Option<Arc<me_platform::Vfs>>,
     cache: HashMap<String, Arc<BehaviorTreeAsset>>,
     failed_keys: HashSet<String>,
+    revision: u64,
     #[cfg(feature = "ron-format")]
     disk_index: Option<Arc<BehaviorTreeAssetIndex>>,
     #[cfg(feature = "ron-format")]
@@ -192,6 +195,12 @@ pub struct BehaviorTreeRegistry3D {
 }
 
 impl BehaviorTreeRegistry3D {
+    /// Monotonic cache revision bumped whenever cached entries are invalidated or replaced.
+    #[inline]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn set_project_root(&mut self, root: PathBuf) {
         if self.project_root.as_ref() != Some(&root) {
             self.project_root = Some(root);
@@ -219,6 +228,7 @@ impl BehaviorTreeRegistry3D {
                 .map(Arc::new);
             self.cache.clear();
             self.failed_keys.clear();
+            self.revision = self.revision.wrapping_add(1);
         }
         #[cfg(not(feature = "ron-format"))]
         {
@@ -229,6 +239,7 @@ impl BehaviorTreeRegistry3D {
     pub fn clear(&mut self) {
         self.cache.clear();
         self.failed_keys.clear();
+        self.revision = self.revision.wrapping_add(1);
         #[cfg(feature = "ron-format")]
         {
             self.disk_index = None;
@@ -363,6 +374,13 @@ pub(super) fn asset_cache_key(guid: Option<AssetGuid>, path: &str) -> String {
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AiBehaviorFixedUpdate;
 
+fn should_step_ai_perception(
+    perceptions: bevy_ecs::prelude::Query<(), bevy_ecs::prelude::With<AiPerception3D>>,
+    queue: Option<bevy_ecs::prelude::Res<AiNoiseQueue3D>>,
+) -> bool {
+    !perceptions.is_empty() || queue.is_some_and(|q| !q.events.is_empty())
+}
+
 /// Plugin registering AI perception, stimulus sources, behavior tree agents, and fixed-step systems.
 pub struct AiPlugin3D;
 
@@ -384,21 +402,24 @@ impl Plugin for AiPlugin3D {
             Stage::FixedUpdate,
             step_ai_perception_3d_system
                 .after(me_script::ScriptFixedUpdate)
-                .before(AiBehaviorFixedUpdate),
+                .before(AiBehaviorFixedUpdate)
+                .run_if(should_step_ai_perception),
         );
         #[cfg(feature = "navigation")]
         app.add_systems(
             Stage::FixedUpdate,
             step_behavior_trees_3d_system
                 .in_set(AiBehaviorFixedUpdate)
-                .before(crate::navigation::NavAgentFixedUpdate),
+                .before(crate::navigation::NavAgentFixedUpdate)
+                .run_if(bevy_ecs::schedule::common_conditions::any_with_component::<BehaviorTreeAgent3D>),
         );
         #[cfg(not(feature = "navigation"))]
         app.add_systems(
             Stage::FixedUpdate,
             step_behavior_trees_3d_system
                 .in_set(AiBehaviorFixedUpdate)
-                .before(PhysicsFixedUpdate),
+                .before(PhysicsFixedUpdate)
+                .run_if(bevy_ecs::schedule::common_conditions::any_with_component::<BehaviorTreeAgent3D>),
         );
     }
 }

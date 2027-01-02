@@ -1,21 +1,11 @@
 //! Transaction helpers for `DecalProjector`.
 
-use super::component_op::{apply_component, restore_component, validate_if_changed};
+use super::component_op::simple_component_tx;
 use super::{InverseOp, TxError};
 use me_ecs::{Entity, World};
 use me_render::DecalProjector;
 
-pub(super) fn changed(previous: Option<&DecalProjector>, next: Option<&DecalProjector>) -> Result<bool, TxError> {
-    validate_if_changed(previous, next, DecalProjector::is_valid, TxError::InvalidDecalProjector)
-}
-
-pub(super) fn apply(world: &mut World, bits: u64, decal: Option<&DecalProjector>) -> Result<InverseOp, TxError> {
-    apply_component(world, bits, decal, changed, restore, |e, p| InverseOp::RestoreDecalProjector(e, p.map(Box::new)))
-}
-
-pub(super) fn restore(world: &mut World, entity: Entity, decal: Option<DecalProjector>) {
-    restore_component(world, entity, decal);
-}
+simple_component_tx!(changed_boxed changed, apply, restore, DecalProjector, RestoreDecalProjector, TxError::InvalidDecalProjector, DecalProjector::is_valid);
 
 #[cfg(test)]
 mod tests {

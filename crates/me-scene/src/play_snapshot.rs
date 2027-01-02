@@ -85,7 +85,7 @@ pub struct PlayWorldSnapshot {
     pub physics_3d: PhysicsSettings3D,
     pub audio_startup_snapshot: Option<me_project::audio_mixer::MixerSnapshotId>,
     base: Vec<BaseEntityRecord>,
-    extras: HashMap<usize, Box<EntityRecord>>,
+    extras: Vec<(usize, Box<EntityRecord>)>,
     has_parents: bool,
     runtime_lightmap_meshes: Vec<(u64, crate::lightmap_bake::BakedLightmapRuntimeMesh3D)>,
     static_flags: HashMap<u64, crate::SceneStaticFlags>,
@@ -124,7 +124,7 @@ impl PlayWorldSnapshot {
                     physics_3d,
                     audio_startup_snapshot,
                     base: Vec::new(),
-                    extras: HashMap::new(),
+                    extras: Vec::new(),
                     has_parents: false,
                     runtime_lightmap_meshes: Vec::new(),
                     static_flags: HashMap::new(),
@@ -170,7 +170,7 @@ impl PlayWorldSnapshot {
         me_base::sort::sort_unstable_by_key(&mut order, |(key, _, _)| *key);
 
         let mut base = Vec::with_capacity(order.len());
-        let mut extras = HashMap::new();
+        let mut extras: Vec<(usize, Box<EntityRecord>)> = Vec::new();
         let mut runtime_ids = HashMap::with_capacity(order.len());
         let mut has_parents = false;
         let mut runtime_lightmap_meshes = Vec::new();
@@ -200,7 +200,7 @@ impl PlayWorldSnapshot {
                 runtime_ids.insert(e.to_bits(), record.stable_id);
                 let ordinal = base.len();
                 base.push(BaseEntityRecord::from_entity_record(&record));
-                extras.insert(ordinal, Box::new(record));
+                extras.push((ordinal, Box::new(record)));
             } else {
                 let er = world.entity(e);
                 let local = er.get::<LocalTransform>().copied().unwrap_or_default();
@@ -263,20 +263,26 @@ impl PlayWorldSnapshot {
 
     pub fn entity_record(&self, stable_id: u64) -> Option<&EntityRecord> {
         self.extras
-            .values()
-            .find(|record| record.stable_id == stable_id)
-            .map(Box::as_ref)
+            .iter()
+            .find(|(_, record)| record.stable_id == stable_id)
+            .map(|(_, record)| record.as_ref())
     }
 
     pub fn to_scene_asset(&self) -> SceneAsset {
+        let mut extra_idx = 0usize;
         let entities = self
             .base
             .iter()
             .enumerate()
             .map(|(ordinal, base)| {
-                self.extras
-                    .get(&ordinal)
-                    .map_or_else(|| base.to_entity_record(), |extra| (**extra).clone())
+                if let Some((extra_ord, extra)) = self.extras.get(extra_idx)
+                    && *extra_ord == ordinal
+                {
+                    extra_idx += 1;
+                    (**extra).clone()
+                } else {
+                    base.to_entity_record()
+                }
             })
             .collect();
         SceneAsset {
@@ -297,14 +303,13 @@ impl PlayWorldSnapshot {
     }
 
     pub fn try_restore(&self, world: &mut World) -> Result<HashMap<u64, Entity>, SceneFormatError> {
-        let mut extra_entries: Vec<(usize, &EntityRecord)> = self
+        let extra_entries: Vec<(usize, &EntityRecord)> = self
             .extras
             .iter()
-            .map(|(&ordinal, rec)| (ordinal, rec.as_ref()))
+            .map(|(ordinal, rec)| (*ordinal, rec.as_ref()))
             .collect();
         let mut extra_tilemaps: Vec<Option<me_ecs::tilemap::Tilemap>> = Vec::new();
         if !extra_entries.is_empty() {
-            me_base::sort::sort_unstable_by_key(&mut extra_entries, |(ordinal, _)| *ordinal);
             extra_tilemaps.reserve(extra_entries.len());
             for &(_, rec) in &extra_entries {
                 validate_line_renderers(std::slice::from_ref(rec))?;
@@ -338,6 +343,8 @@ impl PlayWorldSnapshot {
         reset_particle_simulation_3d(world);
         crate::ai_runtime::clear_ai_runtime(world);
         crate::cloth_runtime::clear_cloth_softbody_runtime(world);
+        crate::ragdoll_3d::clear_ragdoll_3d_runtime(world);
+        crate::timeline_director::clear_timeline_path_cache(world);
         crate::net_runtime::clear_net_runtime(world);
 
         if world.components().component_id::<LocalTransform>().is_some() {
@@ -390,26 +397,29 @@ impl PlayWorldSnapshot {
         } else {
             let mut base_ids = Vec::with_capacity(self.base.len().saturating_sub(extra_entries.len()));
             let mut base_bundles = Vec::with_capacity(base_ids.capacity());
+            let mut extra_idx = 0usize;
             for (ordinal, rec) in self.base.iter().enumerate() {
-                if !self.extras.contains_key(&ordinal) {
-                    base_ids.push(rec.stable_id);
-                    base_bundles.push((
-                        SceneName(rec.name.clone()),
-                        SceneTag(rec.tag.clone()),
-                        SceneActive(rec.active),
-                        SceneLayer(rec.layer),
-                        SceneStatic(rec.is_static),
-                        SiblingIndex(rec.sibling_index),
-                        SiblingOrdinal(ordinal),
-                        SceneRecordId(rec.stable_id),
-                        LocalTransform::from_trs(
-                            Vec3::from_array(rec.translation),
-                            Quat::from_array(rec.rotation),
-                            Vec3::from_array(rec.scale),
-                        ),
-                        WorldTransform::IDENTITY,
-                    ));
+                if self.extras.get(extra_idx).is_some_and(|(o, _)| *o == ordinal) {
+                    extra_idx += 1;
+                    continue;
                 }
+                base_ids.push(rec.stable_id);
+                base_bundles.push((
+                    SceneName(rec.name.clone()),
+                    SceneTag(rec.tag.clone()),
+                    SceneActive(rec.active),
+                    SceneLayer(rec.layer),
+                    SceneStatic(rec.is_static),
+                    SiblingIndex(rec.sibling_index),
+                    SiblingOrdinal(ordinal),
+                    SceneRecordId(rec.stable_id),
+                    LocalTransform::from_trs(
+                        Vec3::from_array(rec.translation),
+                        Quat::from_array(rec.rotation),
+                        Vec3::from_array(rec.scale),
+                    ),
+                    WorldTransform::IDENTITY,
+                ));
             }
             if !base_bundles.is_empty() {
                 for (stable_id, entity) in base_ids.into_iter().zip(world.spawn_batch(base_bundles)) {
@@ -526,26 +536,25 @@ impl BaseComponentIds {
     }
 }
 
-fn clear_password_text_mirrors_map(extras: &mut HashMap<usize, Box<EntityRecord>>) {
-    let mirrors: HashSet<(u64, String)> = extras
-        .values()
-        .filter_map(|record| {
-            let input = record.ui_input_field.as_ref()?;
-            if input.content_type != InputContentType::Password || input.text.is_empty() {
-                return None;
-            }
-            let CanvasEntityBinding::Entity(target) = input.text_entity else {
-                return None;
-            };
-            Some((target, input.text.clone()))
-        })
-        .collect();
+fn clear_password_text_mirrors_map(extras: &mut [(usize, Box<EntityRecord>)]) {
+    let mut mirrors: HashMap<u64, Vec<String>> = HashMap::new();
+    for (_, record) in extras.iter() {
+        let Some(input) = record.ui_input_field.as_ref() else { continue };
+        if input.content_type != InputContentType::Password || input.text.is_empty() {
+            continue;
+        }
+        if let CanvasEntityBinding::Entity(target) = input.text_entity {
+            mirrors.entry(target).or_default().push(input.text.clone());
+        }
+    }
     if mirrors.is_empty() {
         return;
     }
-    for record in extras.values_mut() {
+    for (_, record) in extras.iter_mut() {
         if let Some(text) = record.ui_text.as_mut()
-            && mirrors.contains(&(record.stable_id, text.text.clone()))
+            && mirrors
+                .get(&record.stable_id)
+                .is_some_and(|list| list.iter().any(|s| s == &text.text))
         {
             text.text.clear();
         }

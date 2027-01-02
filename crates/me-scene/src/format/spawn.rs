@@ -224,7 +224,7 @@ pub(crate) fn spawn_record_with_id(
         (None, Some(id)) => world.spawn((name, tag, active, layer, is_static, sibling, id, local, world_tf)),
         (None, None) => world.spawn((name, tag, active, layer, is_static, sibling, local, world_tf)),
     };
-    if let Some(shader) = &rec.mesh_surface_shader { cmd.insert(shader.clone()); }
+    super::plain_record_components!(spawn: cmd, rec);
     if let Some(mesh) = &rec.mesh {
         let mut mesh = materialize_mesh(mesh);
         if let Some(refs) = rec.mesh_textures.as_ref().filter(|refs| !refs.is_empty()) {
@@ -247,12 +247,8 @@ pub(crate) fn spawn_record_with_id(
     if let Some(timeline) = &rec.timeline_player { cmd.insert(timeline.resolve()); }
     if let Some(graph) = &rec.animator_controller { cmd.insert(graph.resolve()); }
     if let Some(binding) = &rec.skinned_mesh_3d { cmd.insert(me_render::SkinnedMesh3D::from(binding)); }
-    if let Some(rig) = &rec.rig_3d { cmd.insert(rig.clone()); }
     super::ragdoll_3d::insert(rec, &mut cmd);
-    if let Some(c) = &rec.camera {
-        cmd.insert(*c);
-    }
-    if let Some(camera) = rec.virtual_camera_2d { cmd.insert(camera); }
+    if let Some(c) = &rec.camera { cmd.insert(*c); }
     if let Some(light) = rec.dir_light { cmd.insert(light.normalized_shadows()); }
     if let Some(l) = rec.spot_light { cmd.insert(l.normalized()); }
     if let Some(l) = &rec.point_light {
@@ -263,88 +259,41 @@ pub(crate) fn spawn_record_with_id(
         });
     }
     if let Some(sprite) = &rec.sprite { cmd.insert(sprite.clone()); }
-    if let Some(trail) = &rec.trail_renderer_2d { cmd.insert(trail.clone()); }
-    if let Some(line) = &rec.line_renderer_2d { cmd.insert(line.clone()); }
-    if let Some(group) = &rec.sorting_group { cmd.insert(group.clone()); }
-    if let Some(mask) = &rec.sprite_mask_2d { cmd.insert(mask.clone()); }
-    if let Some(root) = &rec.shared_sprite_skeleton_2d { cmd.insert(root.clone()); }
     if let Some(skin) = &rec.sprite_skin_2d { cmd.insert(SpriteSkin2D::from(skin)); }
-    if let Some(shape) = &rec.sprite_shape_2d { cmd.insert(shape.clone()); }
-    if let Some(light) = &rec.light_2d { cmd.insert(light.clone()); }
-    if let Some(caster) = &rec.shadow_caster_2d { cmd.insert(caster.clone()); }
     if let Some(source) = &rec.audio_source { cmd.insert(me_audio::AudioSource::from(source)); }
     if let Some(listener) = rec.audio_listener { cmd.insert(me_audio::AudioListener::from(listener)); }
-    if let Some(particle) = &rec.particle_system_2d { cmd.insert(particle.clone()); }
-    if let Some(particle) = &rec.particle_system_3d { cmd.insert(particle.clone()); }
-    if let Some(modules) = &rec.particle_modules_3d { cmd.insert(modules.clone()); }
-    if let Some(group) = rec.ui_toggle_group { cmd.insert(group); }
     if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
     if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
     if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
-    if let Some(target) = &rec.camera_target_texture { cmd.insert(target.clone()); }
-    if let Some(renderer) = rec.canvas_renderer { cmd.insert(renderer); }
-    if let Some(raw) = &rec.ui_raw_image { cmd.insert(raw.clone()); }
     if let Some(image) = &rec.ui_image { cmd.insert(image.clone().normalized()); }
     if let Some(text) = &rec.ui_text { cmd.insert(font::normalize_ui_text_fonts(text.clone()).normalized_sdf()); }
     if let Some(mode) = UiTextOverflow::canonical(rec.ui_text_overflow) { cmd.insert(mode); }
-    if let Some(binding) = &rec.localized_text { cmd.insert(binding.clone()); }
-    if let Some(links) = &rec.ui_text_links { cmd.insert(links.clone()); }
     if let Some(shadow) = rec.ui_shadow { cmd.insert(shadow.normalized()); }
     if let Some(outline) = rec.ui_outline { cmd.insert(outline.normalized()); }
     if let Some(button) = &rec.ui_button { cmd.insert(button.clone()); }
-    if let Some(body) = rec.rigid_body_2d { cmd.insert(body); }
-    if let Some(collider) = &rec.collider_2d { cmd.insert(collider.clone()); }
     if let Some(platform) = super::one_way::authoring_value(rec) { cmd.insert(platform); }
     if let Some(area) = rec.area_directional_force_2d { cmd.insert(area.normalized()); }
     if let Some(effector) = rec.surface_effector_2d { cmd.insert(effector.normalized()); }
     if let Some(force) = rec.constant_force_2d { cmd.insert(force.normalized()); }
     if let Some(effector) = rec.buoyancy_effector_2d { cmd.insert(effector.normalized()); }
-    if let Some(group) = rec.composite_collider_2d { cmd.insert(group); }
-    if let Some(surface) = &rec.navmesh_surface_3d { cmd.insert(surface.clone()); }
-    if let Some(link) = rec.navmesh_link_3d { cmd.insert(link); }
-    if let Some(obstacle) = rec.navmesh_obstacle_3d { cmd.insert(obstacle); }
     if let Some(decal) = &rec.decal_projector { cmd.insert(super::decals::normalized(decal)); }
     if let Some(probe) = rec.reflection_probe { cmd.insert(probe.normalized()); }
-    if let Some(water) = rec.water_surface_3d { cmd.insert(water); }
-    if let Some(sway) = rec.foliage_sway_3d { cmd.insert(sway); }
-    if let Some(foliage) = &rec.instanced_foliage_3d { cmd.insert(foliage.clone()); }
-    if let Some(pbr) = rec.advanced_pbr_3d { cmd.insert(pbr); }
     if let Some(morph) = &rec.morph_targets_3d { cmd.insert(morph.sanitized()); }
-    if let Some(avatar) = &rec.humanoid_avatar_3d { cmd.insert(avatar.clone()); }
-    if let Some(terrain) = &rec.terrain_3d { cmd.insert(terrain.clone()); }
-    if let Some(lm) = rec.baked_lightmap_3d { cmd.insert(lm); }
-    if let Some(bt) = &rec.behavior_tree_3d { cmd.insert(bt.clone()); }
-    if let Some(perc) = &rec.ai_perception_3d { cmd.insert(perc.clone()); }
-    if let Some(stim) = &rec.ai_stimulus_3d { cmd.insert(stim.clone()); }
-    if let Some(vehicle) = &rec.vehicle_3d { cmd.insert(vehicle.clone()); }
-    if let Some(cloth) = &rec.cloth_3d { cmd.insert(cloth.clone()); }
-    if let Some(soft) = &rec.soft_body_3d { cmd.insert(soft.clone()); }
-    if let Some(net_obj) = &rec.network_object_3d { cmd.insert(net_obj.clone()); }
-    if let Some(net_tf) = &rec.network_transform_3d { cmd.insert(net_tf.clone()); }
-    if let Some(mask) = rec.render_target_layers_3d { cmd.insert(mask); }
     if let Some(volume) = rec.post_process_volume_3d { cmd.insert(me_render::PostProcessVolume3D::from(volume)); }
-    if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }
-    if let Some(body) = rec.rigid_body_3d { cmd.insert(body); }
     if let Some(collider) = rec.collider_3d {
         cmd.insert(collider);
         if let Some(material) = &rec.collider_material_3d { cmd.insert(material.clone()); }
         if let Some(combine) = rec.physics_combine_3d { cmd.insert(combine); }
     }
-    if let Some(geometry) = &rec.collider_geometry_3d { cmd.insert(geometry.clone()); }
-    if let Some(controller) = rec.character_controller_3d { cmd.insert(controller); }
-    if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
     if let Some(paths) = super::PhysicsMaterial2DPaths::from_record(rec) { cmd.insert(paths); }
     if let Some(group) = rec.layout_group { cmd.insert(group); }
     if let Some(element) = rec.layout_element { cmd.insert(element); }
-    if let Some(fitter) = rec.content_size_fitter { cmd.insert(fitter); }
-    if let Some(fitter) = rec.aspect_ratio_fitter { cmd.insert(fitter); }
     if let Some(grid) = rec.grid_2d { cmd.insert(Grid2D::from(grid)); }
     if let Some(tilemap) = tilemap {
         cmd.insert(tilemap);
         if let Some(map) = &rec.tilemap && !map.light_mode.is_lit() { cmd.insert(map.light_mode); }
     }
     if let Some(mask) = rec.ui_rect_mask_2d { cmd.insert(mask); }
-    if let Some(mask) = rec.ui_mask { cmd.insert(mask); }
     if let Some(group) = rec.ui_canvas_group { cmd.insert(group.normalized()); }
     cmd.id()
 }
